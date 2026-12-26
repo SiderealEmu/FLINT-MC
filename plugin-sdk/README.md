@@ -15,7 +15,8 @@ and reaches the network only where the server's owner allows it (see
 
 The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.136.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
-[JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
+[JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), one for
+[Go](go/README.md), and example plugins.
 
 Flint's official plugins are in their own repository,
 [FLINT-MC-PLUGINS](https://github.com/SiderealEmu/FLINT-MC-PLUGINS).
@@ -772,12 +773,28 @@ def welcome(player):
     server.send_message(player, f"§eWelcome, {player.name}!")
 ```
 
+**Go** has one, too, for the ordinary Go compiler and with most of Go's library: `flint --new-plugin my-plugin go`, and see
+[its page](go/README.md). It makes files of about 5 MB.
+
+```go
+func init() {
+	flint.OnJoin(func(player flint.Player) flint.Outcome {
+		player.SendMessage("§eWelcome, " + player.Name + "!")
+		return flint.Allow
+	})
+}
+```
+
 Beyond that, a plugin is a WebAssembly component (WASI 0.2) that targets the `plugin` world in
 [`wit/flint.wit`](wit/flint.wit). Any language with component tooling can produce one, for
-example C and C++ (`wit-bindgen c`), C# (`componentize-dotnet`) or Go (TinyGo). The world
+example C and C++ (`wit-bindgen c`) or C# (`componentize-dotnet`). The world
 exports `info`, `content`, `enable`, `disable` and the `events` interface, and imports `server`.
 Nobody has tried those yet. An event that a plugin answers with `unhandled` is not sent to
 it again, so answer `allow` for one that is none of its business this time.
+
+A compiler that knows nothing of components will do as well: Flint takes a plain WebAssembly module, too, with functions named as
+the component model's canonical ABI has them, and with WASI's first version (`wasi_snapshot_preview1`) if it needs that. Add the
+text of `flint.wit` to it as a custom section called `flint-wit`, so that Flint knows what it was built for.
 
 ## License
 

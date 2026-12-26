@@ -1,0 +1,3 @@
+# What the first build makes of flint.wit.
+/flint/api_*.go
+/flint/layout.txt

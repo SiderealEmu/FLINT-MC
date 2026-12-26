@@ -1,0 +1,40 @@
+# `flint --test-plugin` plays this, for Java and for Bedrock.
+
+before every test
+  Alex joins as an operator
+
+test memory is tidied up while the server hands things over
+  Alex runs /small
+  Alex sees "small: minecraft:grass_block"
+  Alex runs /large
+  Alex sees "large: 10"
+  Alex runs /garbage
+  Alex sees "garbage: 600000"
+
+test files, goroutines and jobs
+  Alex runs /files
+  Alex sees "files: {x [1 2]} dir true"
+  Alex runs /goroutines
+  Alex sees "goroutines: 8"
+  Alex runs /jobs
+  Alex sees "jobs: 49999995000000, expected integer"
+
+test a mistake ends only what it is in
+  Alex says panic
+  console sees "assignment to entry in nil map"
+  Alex sees "panic"
+  Alex runs /nothing
+  console sees "strain/main.go"
+  Alex runs /later
+  wait 1 second
+  console sees "it went wrong later"
+  Alex runs /no
+  Alex sees "No, not now."
+
+test what a plugin answers
+  Alex says loud
+  Alex sees "LOUD"
+  Alex says second
+  Alex sees "the second one hears it, too"
+  Alex says hush
+  Alex does not see "hush"
