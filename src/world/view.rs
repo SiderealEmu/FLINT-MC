@@ -108,6 +108,13 @@ impl Views {
     }
 }
 
+impl World {
+    /// What its players see.
+    pub fn seen_by(&self) -> Vec<View> {
+        self.views.all()
+    }
+}
+
 /// One player's view, taken back when dropped.
 #[derive(Default)]
 pub struct Viewer {
@@ -287,17 +294,21 @@ mod tests {
     fn left_behind_chunks_are_called_off() {
         let Some((dir, w)) = world("left", 2) else { return };
         let (here, away) = (ChunkPos { x: 40, z: -30 }, ChunkPos { x: 4000, z: 4000 });
-        let list = square(here, 6);
+        // Many more chunks than the threads have under way at once: these come in all together, and
+        // of a small view nothing is left to call off once the first ones are there.
+        const FAR: i32 = 10;
+        let list = square(here, FAR);
+        let all = list.len();
         let before = w.loaded_chunks();
         let mut v = Viewer::default();
-        v.look(&w, here, 6);
-        assert_eq!(ask(&w, here, 6), 0);
+        v.look(&w, here, FAR);
+        assert_eq!(ask(&w, here, FAR), 0);
         // Leave when the work is well under way.
         wait("no chunk was made", || w.loaded_chunks() >= before + 10);
         v.look(&w, away, 0);
         wait("the requests were never called off", || stats(&w).1 == 0);
         let made = list.iter().filter(|p| w.is_loaded(**p)).count();
-        assert!(made < 169, "every chunk was made for nobody");
+        assert!(made < all, "every chunk was made for nobody");
         // (The world hears of it a moment after the pipeline has let go.)
         wait("chunks were still marked as asked for", || w.pending.iter().all(|s| s.lock().is_empty()));
         // What stays is the rim of the chunks that were made, not the whole square.
@@ -305,17 +316,17 @@ mod tests {
         let (left, _) = stats(&w);
         eprintln!("{made} chunks made, {left} kept for later");
         // Back again, now to stay.
-        v.look(&w, here, 6);
-        ask(&w, here, 6);
+        v.look(&w, here, FAR);
+        ask(&w, here, FAR);
         wait("a chunk never came", || list.iter().all(|p| w.is_loaded(*p)));
         let Some((dir2, calm)) = world("calm", 2) else { return };
         let mut v2 = Viewer::default();
-        v2.look(&calm, here, 6);
-        ask(&calm, here, 6);
+        v2.look(&calm, here, FAR);
+        ask(&calm, here, FAR);
         wait("a chunk never came", || list.iter().all(|p| calm.is_loaded(*p)));
         let n = differing(&w, &calm, &list);
-        eprintln!("{n} blocks of {} differ from an undisturbed world", 169 * 384 * 256);
-        assert!(n < 169 * 384 * 256 / 500, "{n} blocks differ");
+        eprintln!("{n} blocks of {} differ from an undisturbed world", all * 384 * 256);
+        assert!(n < all * 384 * 256 / 500, "{n} blocks differ");
         w.stop_generation();
         calm.stop_generation();
         let _ = std::fs::remove_dir_all(&dir);
