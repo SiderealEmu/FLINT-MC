@@ -1312,6 +1312,26 @@ impl Pipeline {
         self.work.notify_all();
     }
 
+    /// To be called every five seconds: chunks that wait for a neighbour nobody has asked for yet
+    /// (the edge of what players see) leave the memory after a minute. At most `limit` at once.
+    /// Returns how many did.
+    pub fn rest(&self, limit: usize) -> usize {
+        let all: Vec<Small> = {
+            let g = self.inner.lock();
+            let of = |s: &Slot| match (&s.proto, &s.chunk) {
+                (Some(Held::Packed(k)), _) => Some(k.body.clone()),
+                (_, Some(c)) => c.try_lock().and_then(|c| c.packed()),
+                _ => None,
+            };
+            g.slots.values().filter(|s| !s.busy).filter_map(of).collect()
+        };
+        let mut n = 0;
+        for s in all {
+            n += (n < limit && s.rest()) as usize;
+        }
+        n
+    }
+
     /// What `tidy` is for the pipeline of the real chunks, for a far one whose players moved: call
     /// off what nobody sees any more and put the rest in order of distance to the nearest player.
     /// What was made of the others stays until `trim` takes it.

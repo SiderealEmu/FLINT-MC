@@ -245,7 +245,7 @@ impl Far {
                 }
             }
         }
-        n + hard
+        n + hard + self.pipeline.rest(super::HARDENED)
     }
 
     /// (surface chunks held, chunks in the far pipeline, chunks asked for).

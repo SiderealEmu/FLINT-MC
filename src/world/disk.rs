@@ -11,6 +11,11 @@ pub fn low(dir: &Path) -> bool {
     free(dir).is_some_and(|n| n < LOW)
 }
 
+/// Whether at least so many bytes are left. (Yes, if the system does not say.)
+pub fn has(dir: &Path, bytes: u64) -> bool {
+    free(dir).is_none_or(|n| n >= bytes)
+}
+
 /// The bytes this process may still write.
 #[cfg(unix)]
 #[allow(clippy::unnecessary_cast)] // (The fields' sizes differ between systems.)
@@ -50,5 +55,6 @@ mod tests {
         assert!(super::free(&std::env::temp_dir()).is_some_and(|n| n > 0));
         assert_eq!(super::free(std::path::Path::new("no such folder/at all")), None);
         assert!(!super::low(std::path::Path::new("no such folder/at all")));
+        assert!(super::has(&std::env::temp_dir(), 1) && !super::has(&std::env::temp_dir(), u64::MAX));
     }
 }

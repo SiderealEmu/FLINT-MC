@@ -13,7 +13,7 @@
 //! [`lie_in`], and where the folder cannot be written to or the disk is full.
 
 use parking_lot::Mutex;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::File;
 use std::io;
@@ -22,6 +22,11 @@ use std::sync::{Arc, OnceLock};
 
 /// What is smaller is not worth a place in the file.
 const SMALL: usize = 512;
+
+/// So much of the disk is left to others,
+const SPARE: u64 = 1 << 30;
+/// and how much is left is asked for whenever the file grows into another stretch of so many bytes.
+const STRETCH: u64 = 1 << 20;
 
 /// Bytes that are rarely asked for. A copy is the same ones.
 #[derive(Clone)]
@@ -41,6 +46,8 @@ struct Place {
 
 struct Store {
     file: File,
+    /// Where it is.
+    folder: PathBuf,
     room: Mutex<Room>,
 }
 
@@ -50,38 +57,50 @@ struct Room {
     end: u64,
     /// What is free before the end: where, and how much. No two of them touch.
     free: BTreeMap<u64, u64>,
+    /// The same: how much, and where.
+    by_len: BTreeSet<(u64, u64)>,
 }
 
 impl Room {
     fn take(&mut self, len: u64) -> u64 {
         // The smallest that is large enough.
-        let fits = self.free.iter().filter(|(_, n)| **n >= len).min_by_key(|(_, n)| **n);
-        let Some((&at, &n)) = fits else {
+        let Some(&(n, at)) = self.by_len.range((len, 0)..).next() else {
             let at = self.end;
             self.end += len;
             return at;
         };
-        self.free.remove(&at);
+        self.fill(at, n);
         if n > len {
-            self.free.insert(at + len, n - len);
+            self.clear(at + len, n - len);
         }
         at
     }
 
+    fn clear(&mut self, at: u64, len: u64) {
+        self.free.insert(at, len);
+        self.by_len.insert((len, at));
+    }
+
+    fn fill(&mut self, at: u64, len: u64) {
+        self.free.remove(&at);
+        self.by_len.remove(&(len, at));
+    }
+
     /// Whether the file can be shorter now.
     fn give(&mut self, mut at: u64, mut len: u64) -> bool {
-        if let Some(n) = self.free.remove(&(at + len)) {
+        if let Some(&n) = self.free.get(&(at + len)) {
+            self.fill(at + len, n);
             len += n;
         }
         if let Some((&before, &n)) = self.free.range(..at).next_back().filter(|(b, n)| **b + **n == at) {
-            self.free.remove(&before);
+            self.fill(before, n);
             (at, len) = (before, len + n);
         }
         let last = at + len == self.end;
         if last {
             self.end = at;
         } else {
-            self.free.insert(at, len);
+            self.clear(at, len);
         }
         last
     }
@@ -138,12 +157,22 @@ pub(super) fn nameless() -> io::Result<File> {
 
 impl Store {
     fn open(folder: &Path) -> io::Result<Store> {
-        Ok(Store { file: made_in(folder)?, room: Mutex::default() })
+        Ok(Store { file: made_in(folder)?, folder: folder.to_path_buf(), room: Mutex::default() })
     }
 
     /// Err: it does not fit on the disk, or whatever else is wrong with it.
     fn put(&'static self, bytes: &[u8]) -> io::Result<Place> {
-        let place = Place { store: self, at: self.room.lock().take(bytes.len() as u64), len: bytes.len() };
+        let len = bytes.len() as u64;
+        let (at, grew) = {
+            let mut room = self.room.lock();
+            let was = room.end;
+            (room.take(len), was.div_ceil(STRETCH) < room.end.div_ceil(STRETCH))
+        };
+        let place = Place { store: self, at, len: bytes.len() };
+        // Worlds are saved on the same disk, as a rule: it is not for this file to fill it.
+        if grew && !crate::world::disk::has(&self.folder, SPARE) {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
         write_at(&self.file, bytes, place.at)?;
         Ok(place)
     }
@@ -215,6 +244,19 @@ impl Cold {
 
     pub fn read(&self) -> io::Result<Vec<u8>> {
         self.part(0, self.len())
+    }
+
+    /// The same for what the server cannot do without. A disk that does not answer now may a
+    /// moment later; one that is gone has the world on it, too.
+    pub fn surely(&self) -> Vec<u8> {
+        for wait in [1, 10, 100, 1000] {
+            match self.read() {
+                Ok(b) => return b,
+                Err(e) => log::error!("reading what lies in the cache folder failed: {e}"),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+        }
+        self.read().expect("the disk with the cache folder can be read")
     }
 
     /// Up to `len` bytes from `from` on, fewer at the end.
@@ -338,7 +380,7 @@ mod tests {
         assert_eq!(Cold::kept(some(2, 5000), || None).read().unwrap(), some(2, 5000));
         #[cfg(target_os = "linux")]
         {
-            let full: &'static Store = Box::leak(Box::new(Store { file: File::options().read(true).write(true).open("/dev/full").unwrap(), room: Mutex::default() }));
+            let full: &'static Store = Box::leak(Box::new(Store { file: File::options().read(true).write(true).open("/dev/full").unwrap(), folder: std::env::temp_dir(), room: Mutex::default() }));
             let c = Cold::kept(some(3, 5000), || Some(full));
             assert!(matches!(*c.0, Lies::Here(_)) && c.read().unwrap() == some(3, 5000));
             assert_eq!(full.room.lock().end, 0);
