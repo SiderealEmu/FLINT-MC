@@ -179,6 +179,18 @@ func same(a, b string, stay time.Duration) error {
 	if wrong > 0 {
 		return fmt.Errorf("%d kinds of packets differ", wrong)
 	}
+	// Who comes back is told the recipes they know, as all they know and not as news.
+	for i, url := range []string{a, b} {
+		back, err := listen(url, stay)
+		if err != nil {
+			return err
+		}
+		first := []*told{one, two}[i].said[packet.IDUnlockedRecipes]
+		again := back.said[packet.IDUnlockedRecipes]
+		if len(first) == 0 || first[0][0] != 1 || len(again) == 0 || again[0][0] != 1 || !bytes.Contains(again[0], []byte("crafting_table")) {
+			return fmt.Errorf("%s: known recipes at the first visit %.60q, at the second %.60q", url, first, again)
+		}
+	}
 	if len(one.said[packet.IDLevelChunk]) == 0 || len(one.said[packet.IDCraftingData]) != 1 {
 		return fmt.Errorf("no land or no recipes came")
 	}

@@ -523,8 +523,10 @@ struct Conn {
     recipes_due: Option<Instant>,
     /// The recipe table the client has (`recipes::table`), once it has one.
     recipes_sent: usize,
-    /// The recipes its player learned that the client is not told of yet.
+    /// The recipes its player knew when it joined, until the client is told of them (`recipe_words`),
     known_recipes: Vec<u16>,
+    /// and those learned since that it is not told of yet.
+    learned: Vec<u16>,
     /// Live updates: held until the player is in the game (an update waits for logins).
     login: Option<crate::upgrade::LoginGuard>,
     began: Instant,
@@ -837,6 +839,7 @@ impl Conn {
             recipes_due: None,
             recipes_sent: 0,
             known_recipes: Vec::new(),
+            learned: Vec::new(),
             login: None,
             began: Instant::now(),
             pace: Pace::default(),
@@ -1810,6 +1813,8 @@ impl Conn {
     /// The client may show itself in the world; and the list of items.
     fn spawn_words(&mut self) {
         self.spawn_sent = true;
+        // (What was learned meanwhile is told after `recipe_words`: they are all the player knows.)
+        self.recipes_due.get_or_insert_with(Instant::now);
         self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_PLAYER_SPAWN));
         self.flush_batch();
         let creative = self.shared.creative.clone();
@@ -1818,12 +1823,12 @@ impl Conn {
 
     /// All recipes, and which of them the player knows.
     fn recipe_words(&mut self) {
-        self.recipes_due = None;
         let table = super::recipes::table();
         self.recipes_sent = table as *const _ as usize;
         self.send_raw_batch(table.batch.clone());
         let known = std::mem::take(&mut self.known_recipes);
-        self.unlocked(Unlock::All, &known);
+        self.send(UNLOCKED_RECIPES, |b| super::recipes::put_unlocked(b, Unlock::All, &known));
+        self.recipes_due = None;
     }
 
     fn start_game(&mut self, join: Result<crate::game::JoinInfo, Text>, rx: crate::game::EventRx) -> Result<(), String> {
@@ -3707,25 +3712,31 @@ impl Conn {
     fn unlocked(&mut self, how: Unlock, list: &[u16]) {
         if !self.spawn_sent || self.recipes_due.is_some() {
             match how {
-                Unlock::All => self.known_recipes = list.to_vec(),
-                Unlock::New => self.known_recipes.extend(list),
-                Unlock::Gone => self.known_recipes.retain(|r| !list.contains(r)),
+                Unlock::All => {
+                    self.known_recipes = list.to_vec();
+                    self.learned.clear();
+                }
+                Unlock::New => self.learned.extend(list),
+                Unlock::Gone => {
+                    self.known_recipes.retain(|r| !list.contains(r));
+                    self.learned.retain(|r| !list.contains(r));
+                }
             }
             return;
         }
         // What it learned at once is one note on the screen.
         if how == Unlock::New {
-            return self.known_recipes.extend(list);
+            return self.learned.extend(list);
         }
         self.tell_learned();
         self.send(UNLOCKED_RECIPES, |b| super::recipes::put_unlocked(b, how, list));
     }
 
     fn tell_learned(&mut self) {
-        if self.known_recipes.is_empty() || !self.spawn_sent || self.recipes_due.is_some() {
+        if self.learned.is_empty() || !self.spawn_sent || self.recipes_due.is_some() {
             return;
         }
-        let list = std::mem::take(&mut self.known_recipes);
+        let list = std::mem::take(&mut self.learned);
         // (Some are no secret on Bedrock.)
         if super::recipes::any_locked(&list) {
             self.send(UNLOCKED_RECIPES, |b| super::recipes::put_unlocked(b, Unlock::New, &list));
