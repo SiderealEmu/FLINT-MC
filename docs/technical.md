@@ -694,6 +694,11 @@ what it sends.
   tick to tick the same way and only put right: among 3,000 mobs a hit, an effect or a summoning costs
   0.03 ms where it took 1.5, so a blast that reaches 300 of them no longer holds the game up.
   In tests every kept picture is compared with a new one.
+  Item frames, paintings, displays, interactions and markers to whom nothing happens are left out
+  of everything that goes through the mobs (src/game/sim/at_rest.rs) until something is due or
+  somebody asks for one to change it; then it catches up on what it missed. 2,209 item
+  frames take 0.2 ms a tick instead of 4 (vanilla: 0.5), as many text displays 0.16 instead of 1.9
+  (vanilla: 0.6).
   A player's way is made of the moves its client sent since the last tick and of the step the
   server makes with its own copy of the player (src/game/sim/player_blocks.rs), so somebody
   who runs or falls fast sets off every tripwire on the way and is caught by a cobweb between

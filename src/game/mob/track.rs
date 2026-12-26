@@ -662,7 +662,8 @@ pub fn rounds_missed(m: &mut Mob, rounds: u32) {
     // (`felt` would have counted, too, but asks for that only of what lives.)
 }
 
-/// `ServerEntity.sendChanges`: the updates for this tick (empty when nothing changed).
+/// `ServerEntity.sendChanges`: the updates for this tick (empty when nothing changed). What it
+/// tells of one that does not live has to be known in `silent_rounds`, too.
 pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     if !m.tracker.started {
         m.tracker = Tracker::start(m);

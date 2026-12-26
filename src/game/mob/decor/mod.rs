@@ -764,7 +764,8 @@ impl Behavior for Hanging {
     }
 
     /// `BlockAttachedEntity.tick`: falling out of the world aside, every 101st tick it
-    /// checks that it can still hang where it is.
+    /// checks that it can still hang where it is. (The turns between are left out: whatever
+    /// else is to happen in one has to be known in `at_rest.rs`.)
     fn tick(&self, m: &mut Mob, cx: &mut Cx) {
         if m.pos[1] < (cx.dim.min_y - 64) as f64 {
             m.removed = true;
