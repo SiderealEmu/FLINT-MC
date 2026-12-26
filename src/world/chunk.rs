@@ -428,6 +428,38 @@ impl Blocks {
         self.kinds(|k| k.iter().any(|&s| f(s)))
     }
 
+    /// Which blocks of some layers are such, a bit each: 4 x 64 a layer, x fastest. (Of the
+    /// other layers nothing is said.) None if no block is.
+    pub fn which(&self, is: impl Fn(u16) -> bool, layers: std::ops::Range<usize>) -> Option<[[u64; 4]; 16]> {
+        let (palette, idx) = match self.look() {
+            Inside::One(v) => return is(v).then_some([[u64::MAX; 4]; 16]),
+            Inside::Many(palette, idx) => (palette, idx),
+        };
+        let mut out = [[0; 4]; 16];
+        if palette.len() <= 64 {
+            let such = palette.iter().enumerate().fold(0u64, |all, (i, &v)| all | (is(v) as u64) << i);
+            if such == 0 {
+                return None;
+            }
+            if let Some(b) = self.bricks() {
+                b.which(such, layers, &mut out);
+                return Some(out);
+            }
+            let mut room = [0; 320];
+            for y in layers {
+                for (word, idx) in out[y].iter_mut().zip(idx.layer(y, &mut room).as_chunks::<64>().0) {
+                    *word = idx.iter().rev().fold(0, |all, &i| all << 1 | such >> i & 1);
+                }
+            }
+            return Some(out);
+        }
+        let such: Vec<bool> = palette.iter().map(|&v| is(v)).collect();
+        for i in layers.flat_map(|y| y << 8..(y + 1) << 8) {
+            out[i >> 8][i >> 6 & 3] |= (such[idx.get(i) as usize] as u64) << (i & 63);
+        }
+        Some(out)
+    }
+
     pub fn set(&mut self, i: usize, v: u16, min_bits: u8) -> u16 {
         let old = self.get(i);
         if old == v {
@@ -691,9 +723,6 @@ pub struct Section {
     pub fluids: u16,
     /// Blocks (and lava) that take random ticks (vanilla `isRandomlyTicking`).
     pub ticking: u16,
-    /// A bit for each of the 16 layers that may have one of those (never one too few), so
-    /// that most random draws need not look at the blocks.
-    pub ticking_layers: u16,
 }
 
 /// Whether a state takes random ticks: the block itself or its fluid (lava).
@@ -704,7 +733,7 @@ pub fn random_ticks(state: u16) -> bool {
 
 impl Section {
     pub fn empty(biome: u8) -> Self {
-        Self { blocks: Blocks::one(ids::AIR), biomes: Blocks::one(biome as u16), non_air: 0, fluids: 0, ticking: 0, ticking_layers: 0 }
+        Self { blocks: Blocks::one(ids::AIR), biomes: Blocks::one(biome as u16), non_air: 0, fluids: 0, ticking: 0 }
     }
     pub fn recount(&mut self) {
         self.count(None);
@@ -720,30 +749,21 @@ impl Section {
             !i.has(flag::AIR) as u64 | (i.has(flag::HAS_FLUID) as u64) << FLUID | (random_ticks(s) as u64) << TICKS
         };
         let what: Vec<u64> = self.blocks.kinds(|k| k.iter().map(what).collect());
-        let (mut sum, mut layers) = (0, 0);
-        match self.blocks.look() {
+        let sum: u64 = match self.blocks.look() {
             Inside::Many(_, idx) if what.iter().any(|w| *w != what[0]) => {
                 let mut all = [0; 4096];
                 let all = known.unwrap_or_else(|| {
                     idx.unpack(&mut all);
                     &all
                 });
-                for (y, layer) in all.chunks_exact(256).enumerate() {
-                    let n: u64 = layer.iter().map(|&i| what[i as usize]).sum();
-                    sum += n;
-                    layers |= ((n >> TICKS != 0) as u16) << y;
-                }
+                all.iter().map(|&i| what[i as usize]).sum()
             }
             // (All count alike, as in most of the rock.)
-            _ => {
-                sum = what[0] * 4096;
-                layers = if sum >> TICKS == 0 { 0 } else { u16::MAX };
-            }
-        }
+            _ => what[0] * 4096,
+        };
         self.non_air = sum as u16;
         self.fluids = (sum >> FLUID) as u16;
         self.ticking = (sum >> TICKS) as u16;
-        self.ticking_layers = layers;
     }
     pub fn is_empty(&self) -> bool {
         self.non_air == 0
@@ -972,7 +992,6 @@ impl Chunk {
         }
         if random_ticks(v) {
             s.ticking += 1;
-            s.ticking_layers |= 1 << (y & 15);
         }
         let col = (z * 16 + x) as usize;
         for kind in 0..4 {
@@ -1427,8 +1446,6 @@ mod ticking_tests {
         }
     }
 
-    /// No layer with a block that takes random ticks may be missing from `ticking_layers`,
-    /// or that block would stop growing.
     /// Vanilla marks each block entity in the file; `/data` never shows the mark.
     #[test]
     fn marks_of_the_file_stay_out_of_block_entities() {
@@ -1446,7 +1463,7 @@ mod ticking_tests {
     }
 
     #[test]
-    fn ticking_layers_miss_nothing() {
+    fn ticking_blocks_are_counted() {
         let r = registry();
         let by = |n: &str| r.state(n, |_| None).unwrap();
         let states = [ids::AIR, by("stone"), by("grass_block"), by("wheat"), by("lava"), by("water"), by("dirt")];
@@ -1462,13 +1479,7 @@ mod ticking_tests {
                     continue;
                 }
                 let s = &c.sections[2];
-                let ticks: Vec<bool> = (0..4096).map(|i| random_ticks(s.blocks.get(i))).collect();
-                assert_eq!(s.ticking as usize, ticks.iter().filter(|t| **t).count());
-                let layers = (0..16).filter(|y| ticks[y * 256..(y + 1) * 256].contains(&true)).fold(0u16, |l, y| l | 1 << y);
-                assert_eq!(layers & !s.ticking_layers, 0);
-                if step % 150 == 0 {
-                    assert_eq!(layers, s.ticking_layers, "exact right after a recount");
-                }
+                assert_eq!(s.ticking as usize, (0..4096).filter(|&i| random_ticks(s.blocks.get(i))).count());
             }
         }
     }
