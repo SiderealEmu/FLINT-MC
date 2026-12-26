@@ -29,6 +29,7 @@ pub mod fill;
 mod fit;
 mod game_pictures;
 mod ground;
+pub mod coats;
 pub mod content;
 pub mod config;
 pub mod counts;
@@ -84,6 +85,7 @@ pub mod toasts;
 pub mod pack_files;
 pub mod repaint;
 pub mod perms;
+pub mod luckperms;
 pub mod pictured;
 pub mod pictures;
 mod pieces;
@@ -103,6 +105,7 @@ pub mod sparks;
 pub mod starter;
 pub mod typed;
 pub mod stash;
+pub mod strangers;
 pub mod times;
 pub mod traits;
 mod trims;
@@ -245,7 +248,9 @@ pub fn collect(s: &Settings) -> Collected {
     // Done, whatever comes of it: the game does not load the same files a second time.
     s.preloaded.1.store(true, std::sync::atomic::Ordering::Release);
     runtime::tidy_code(s);
-    let Some(mut rt) = Runtime::load(s) else { return Collected(None) };
+    let rt = Runtime::load(s);
+    strangers::look(&s.folder, &ids_of(rt.as_ref()));
+    let Some(mut rt) = rt else { return Collected(None) };
     let mut declared = rt.content();
     for n in std::mem::take(&mut declared.notes) {
         rt.add_note(n);
@@ -271,7 +276,19 @@ pub fn collect(s: &Settings) -> Collected {
 /// Whether this Flint would run the plugins of a folder: a line for each file, and whether all
 /// that are to run do. (`flint --check-plugins`, for whoever is about to update a server.)
 pub fn check_folder(s: &Settings) -> (Vec<String>, bool) {
-    Ready::make(s).map_or((Vec::new(), true), |r| r.report())
+    let ready = Ready::make(s);
+    let strangers = strangers::in_folder(&s.folder, &ready.as_ref().map(Ready::ids).unwrap_or_default());
+    let (mut lines, good) = ready.map_or((Vec::new(), true), |r| r.report());
+    if !strangers.is_empty() {
+        lines.extend(strangers);
+        lines.push(strangers::more());
+    }
+    (lines, good)
+}
+
+/// The ids of all plugins that are there, also of those that do not run.
+pub fn ids_of(rt: Option<&Runtime>) -> Vec<String> {
+    rt.map(|rt| rt.standings().into_iter().map(|p| p.info.id).collect()).unwrap_or_default()
 }
 
 /// The loaded plugins and what they add, between the two steps of the start.
@@ -2499,6 +2516,7 @@ impl Plugins {
         let engine = self.rt.as_ref().filter(|_| again != Again::All).and_then(|rt| rt.engine());
         let begun = std::thread::Builder::new().name("flint-plugin-code".into()).stack_size(8 << 20).spawn(move || {
             let made = Fresh::make(&s, engine);
+            strangers::look(&s.folder, &ids_of(made.as_ref().map(|m| &*m.rt)));
             crate::memory::release();
             let _ = tx.send(made);
         });
@@ -2853,11 +2871,12 @@ impl Plugins {
     /// What is wrong with the plugins, one line each, for the owner: those that do not run
     /// though they should, and files that are no use.
     pub fn troubles(&self) -> Vec<String> {
-        let Some(rt) = &self.rt else { return Vec::new() };
+        let Some(rt) = &self.rt else { return strangers::lines() };
         let mut out: Vec<String> =
             rt.standings().into_iter().filter(|p| !p.runs && !p.off).map(|p| format!("{} does not run: {}", p.info.id, p.why.unwrap_or_else(|| "it has not started".into()))).collect();
         out.extend(rt.unused().iter().map(|(file, why)| format!("{file} is not used: {why}")));
-        let here: Vec<String> = rt.standings().into_iter().map(|p| p.info.id).collect();
+        out.extend(strangers::lines());
+        let here = ids_of(Some(rt));
         out.extend(missing_plugins(|id| here.iter().any(|h| h == id)));
         out
     }

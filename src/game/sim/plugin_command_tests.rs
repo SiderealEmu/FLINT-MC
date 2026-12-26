@@ -337,6 +337,33 @@ fn plugins_can_list_the_commands() {
     assert!(pl::Host::known_commands(&mut *s, Some(-5)).is_empty());
 }
 
+/// `/perm import` takes over what LuckPerms wrote down.
+#[test]
+fn what_luckperms_had_comes_along() {
+    let Some((mut s, ..)) = world("commands-luckperms", &["hello"]) else { return };
+    s.plugin_settings.folder = std::env::temp_dir().join(format!("flint-luckperms-{}", std::process::id()));
+    let console = |s: &mut Sim, line: &str| strip_codes(&console(s, line));
+    assert!(console(&mut s, "perm import").starts_with("There is no export of LuckPerms here"));
+    assert!(console(&mut s, "perm import ../old.json").starts_with("There is no file ../old.json here"));
+    let dir = s.plugin_settings.folder.join("LuckPerms");
+    std::fs::create_dir_all(&dir).unwrap();
+    let nodes = |key: &str, more: serde_json::Value| serde_json::json!({ "nodes": [{ "key": key, "value": true }, more] });
+    let alex = "069a79f4-44e9-4726-a5be-fca90e38aaf5";
+    let export = serde_json::json!({
+        "groups": { "vip": nodes("gems.fly", serde_json::json!({ "key": "gems.give", "value": true, "context": { "world": "nether" } })) },
+        "users": { alex: nodes("group.vip", serde_json::json!({ "key": "minecraft.command.kick", "value": true })) },
+        "tracks": { "ranks": { "groups": ["vip"] } },
+    });
+    std::fs::write(dir.join("old.json"), export.to_string()).unwrap();
+    for file in ["", " old", " old.json"] {
+        let said = console(&mut s, &format!("perm import{file}"));
+        assert!(said.starts_with("Took over 1 group(s) and 1 player(s) from ") && said.contains("entries: 1 for one world or server only") && said.contains("no tracks"), "{said}");
+    }
+    let has = |node: &str| s.plugins.perms.has(uuid::Uuid::parse_str(alex).unwrap(), 0, node);
+    assert!(has("gems.fly") && has("minecraft.command.kick") && !has("gems.give"));
+    std::fs::remove_dir_all(&s.plugin_settings.folder).unwrap();
+}
+
 /// Commands without forms take any words, as they always did, and run wherever commands do.
 #[test]
 fn commands_of_any_words_run_everywhere_too() {

@@ -1614,7 +1614,18 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         // Its coat (`minecraft:variant` in Mojang's Bedrock wolf).
         let coats = ["pale", "ashen", "black", "chestnut", "rusty", "snowy", "spotted", "striped", "woods"];
         let coat = crate::game::mob::kinds::animal::variant_name("wolf_variant", d.get(m::WOLF_VARIANT).as_int());
-        variant = Some(coats.iter().position(|c| Some(*c) == coat).unwrap_or(0) as i32);
+        let own = coat.and_then(|name| crate::plugin::coats::of("wolf_variant", name));
+        variant = Some(own.map_or_else(|| coats.iter().position(|c| Some(*c) == coat).unwrap_or(0) as i32, |own| own.number));
+    }
+    // Those that go by the climate have a property for it, and a number only if a data pack brings more of them.
+    let by_climate = match d.ty {
+        ty::PIG => Some(("pig_variant", m::PIG_VARIANT)),
+        ty::COW => Some(("cow_variant", m::COW_VARIANT)),
+        ty::CHICKEN => Some(("chicken_variant", m::CHICKEN_VARIANT)),
+        _ => None,
+    };
+    if let Some((registry, i)) = by_climate {
+        variant = crate::plugin::coats::number(registry, crate::game::mob::kinds::animal::variant_name(registry, d.get(i).as_int()));
     }
     if d.ty == ty::HORSE {
         variant = Some(d.get(m::HORSE_ID_TYPE_VARIANT).as_int() & 255);
@@ -1772,9 +1783,11 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
     if d.ty == ty::FROG {
         use crate::game::mob::data::pose;
         // BDS numbers them temperate, cold, warm.
-        variant = Some(match crate::game::mob::kinds::animal::variant_name("frog_variant", d.get(m::FROG_VARIANT).as_int()) {
-            Some("cold") => 1,
-            Some("warm") => 2,
+        let name = crate::game::mob::kinds::animal::variant_name("frog_variant", d.get(m::FROG_VARIANT).as_int()).unwrap_or("temperate");
+        variant = Some(match (crate::plugin::coats::of("frog_variant", name), name) {
+            (Some(own), _) => own.number,
+            (_, "cold") => 1,
+            (_, "warm") => 2,
             _ => 0,
         });
         let now = d.get(m::ENTITY_POSE).as_int();
@@ -1906,6 +1919,7 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
             "jellie" => 10,
             _ => 1,
         });
+        variant = crate::plugin::coats::of("cat_variant", name).map(|own| own.number).or(variant);
         if d.get(m::TAMABLE_ANIMAL_FLAGS).as_byte() & 4 != 0 {
             color = Some(d.get(m::CAT_COLLAR_COLOR).as_int() as u8 & 15);
         }
