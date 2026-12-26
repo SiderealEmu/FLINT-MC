@@ -351,7 +351,7 @@ def serve(side, d, case, vdir, flint, port, backwards=False, few=False, touch={}
                 for k, c in enumerate(asks.get(dim, [])):
                     until(lambda t: 'answered-%d-%d-' % (i, k) in t, 90)
                     answer = text().split(' ask-%d-%d-' % (i, k), 1)[-1].split('answered-%d-%d-' % (i, k))[0].splitlines()[1:-1]
-                    told.append((c, [re.sub(r'^\[[^]]*\] (\[Server thread/INFO\]: )?(System chat: )?', '', l) for l in answer if 'Locating element' not in l]))
+                    told.append((c, [re.sub(r'^\[[^]]*\] (\[Server thread/[A-Z]*\]: )?(System chat: )?', '', l) for l in answer if 'Locating element' not in l and 'Trying to mark a block for post processing' not in l]))
                 answers[dim] = told
                 say('execute in %s run forceload remove all' % dim)
         json.dump(answers, open(d + '/answers.json', 'w'))

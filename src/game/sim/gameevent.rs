@@ -120,6 +120,8 @@ pub struct Listener {
     pub dirty: bool,
     /// Listed in `Listeners::active`.
     queued: bool,
+    /// Its place in the ticker list: who was there first goes first (`World::turn_at`).
+    turn: u64,
     /// Just put down: what it is given as it is placed (an item's or a command's data) is read
     /// again when it starts to tick.
     pub placed: bool,
@@ -897,7 +899,8 @@ impl Sim {
     /// in the mobs' own ticks).
     pub(super) fn tick_listeners(&mut self) {
         if !self.eng.listeners.active.is_empty() {
-            let active = std::mem::take(&mut self.eng.listeners.active);
+            let mut active = std::mem::take(&mut self.eng.listeners.active);
+            active.sort_by_cached_key(|p| self.eng.listeners.blocks.get(p).map(|l| (l.turn, *p)));
             let mut keep = Vec::with_capacity(active.len());
             let border = self.world.border();
             for p in active {
@@ -972,7 +975,7 @@ impl Sim {
             }
             let be = self.world.block_entity(p[0], p[1], p[2]);
             let be = be.as_ref();
-            let mut l = Listener { kind, data: Data::default(), last_frequency: 0, warning_level: 0, cursors: Vec::new(), dirty: false, queued: false, placed: false };
+            let mut l = Listener { kind, data: Data::default(), last_frequency: 0, warning_level: 0, cursors: Vec::new(), dirty: false, queued: false, turn: self.world.turn_at(p).unwrap_or(u64::MAX), placed: false };
             match kind {
                 BlockListener::Sensor | BlockListener::Calibrated => {
                     l.last_frequency = be.and_then(|c| c.int("last_vibration_frequency")).unwrap_or(0) as i32;
@@ -1039,6 +1042,15 @@ impl Sim {
         // Whatever stands there next is a new block entity to the ticker list.
         if self.ticking.remove(&p) {
             self.tickers_seen = u32::MAX;
+        }
+    }
+
+    /// The block at `p` has read data (a command's, a template's): one that listens goes by them, and what it
+    /// heard until then is forgotten.
+    pub(super) fn listener_loaded(&mut self, p: P) {
+        if self.eng.listeners.blocks.contains_key(&p) {
+            self.forget_listener(p);
+            self.listeners_arrived(vec![p]);
         }
     }
 

@@ -17,7 +17,7 @@ impl Sim {
         let lo = [from.x.min(to.x), from.y.min(to.y), from.z.min(to.z)];
         let mut living = Vec::new();
         if entities {
-            for e in self.things_in(lo, [area.width as i32, area.height as i32, area.depth as i32]) {
+            for e in self.things_in(lo, [area.width as i32, area.height as i32, area.depth as i32], false) {
                 let mut data = e.nbt;
                 for own in ["UUID", "Pos"] {
                     data.remove(own);

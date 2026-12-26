@@ -2,7 +2,7 @@
 
 use flint_plugin::prelude::*;
 
-pub const NAMES: [&str; 20] = [
+pub const NAMES: [&str; 21] = [
     "lines",
     "fog",
     "picture",
@@ -13,6 +13,7 @@ pub const NAMES: [&str; 20] = [
     "lights",
     "flight",
     "shake",
+    "closer",
     "totem",
     "guardian",
     "list",
@@ -99,6 +100,10 @@ pub fn show(p: &Player, start: &Location, what: &str) -> Result<(), String> {
             p.shake_camera(0.5, 60);
             Ok(())
         }
+        "closer" => {
+            server::set_zoom(p.id, 2.0, 20);
+            Ok(())
+        }
         "totem" => {
             p.show_screen_effect(ScreenEffect::Totem);
             Ok(())
@@ -146,6 +151,7 @@ pub fn undo(p: &Player) {
     let _ = p.show_lights([]);
     p.release_camera();
     p.shake_camera(0.0, 0);
+    server::set_zoom(p.id, 1.0, 0);
     p.clear_sidebar();
     p.remove_boss_bar("tour");
     server::set_player_time(p.id, None);

@@ -87,7 +87,7 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`agenda`](../examples/agenda/src/lib.rs) does at set times what its owner wrote down, a line for each: a party on
   Friday evening, a reward at noon. It can stop the server every morning, and tells everybody ahead.
 - [`tour`](../examples/tour/src/lib.rs) leads a player with a real phone, console or computer from one thing to
-  the next: some 60 stops, many of them from these examples. It says what each should look like and writes down what
+  the next: some 70 stops, many of them from these examples. It says what each should look like and writes down what
   they answer. Your own stops for it are [a text file](#a-tour-of-your-own-plugin).
 - [`sheriff`](../examples/sheriff/src/lib.rs) keeps order: warnings, timeouts, a list of bans, a server closed
   to guests, and word to the staff of every ban and new operator.
