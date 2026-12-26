@@ -499,7 +499,8 @@ fn things_of_data_packs_look_and_work_as_they_say() {
     let snack = "trial_key[food={nutrition:4,saturation:2f},consumable={consume_seconds:1f}]";
     let hat = "ominous_trial_key[equippable={slot:\"head\"}]";
     let head = "poisonous_potato[item_model=\"minecraft:player_head\",profile=Friend]";
-    let given = [block, gone, wand, snack, hat, head, "stick[item_model=\"shield\"]", "potato[item_model=\"minecraft:diamond\"]"];
+    let worn_out = "clock[max_damage=1024,max_stack_size=1]";
+    let given = [worn_out, block, gone, wand, snack, hat, head, "stick[item_model=\"shield\"]", "potato[item_model=\"minecraft:diamond\"]"];
     let stacks = given.map(|s| item_stack(s).unwrap());
     let friend = heads::Known { pictures: vec![Image::new(64, 64)], whose: [("@friend".to_string(), 0)].into() };
     let (packs, mut files) = (BTreeMap::new(), BTreeMap::new());
@@ -514,16 +515,19 @@ fn things_of_data_packs_look_and_work_as_they_say() {
     let held = item_uses::Held { pose: super::super::HeldPose::Bow, lasts: Some(65535), speed: 0.2 };
     assert_eq!(own(wand).map(|(_, icon, kind)| (icon, kind)), Some(("flint_own_icon_blaze_rod", Kind::Held(held))));
     assert_eq!(own(snack).map(|(_, icon, kind)| (icon, kind)), Some(("flint_own_icon_trial_key", Kind::Food { drink: false })));
+    let clock = looks.of(&stacks[0]).unwrap();
+    assert_eq!((clock.icon.as_str(), clock.max_stack, clock.uses.as_ref().unwrap().info.max_damage), ("flint_own_icon_clock", 1, 1024));
     // On a head it has to be told how it lies there.
     let attachable = String::from_utf8(files[&format!("attachables/{}.json", own(hat).unwrap().0.replace(':', "_"))].clone()).unwrap();
     assert!(attachable.contains("geometry.flint_look_"), "{attachable}");
-    assert_eq!(looks.of(&stacks[4]).unwrap().uses.as_ref().unwrap().info.equip_slot, slot::HEAD);
+    assert_eq!(looks.of(&stacks[5]).unwrap().uses.as_ref().unwrap().info.equip_slot, slot::HEAD);
     let icon_of_one = own("player_head[profile=Friend]").map(|(_, icon, _)| icon);
     assert!(icon_of_one.is_some() && own(head).map(|(_, icon, _)| icon) == icon_of_one);
 
     // Everything else is what it is to them.
     let others = [
         "blaze_rod",
+        "clock[max_stack_size=1]",
         "blaze_rod[custom_name=\"Rod\"]",
         "blaze_rod[consumable={consume_seconds:0f}]",
         "diamond_block[item_model=\"diamond_block\"]",

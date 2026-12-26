@@ -461,13 +461,13 @@ fn held_as(s: &ItemStack) -> Option<u8> {
     HELD.iter().position(|p| *p == pose).map(|i| i as u8)
 }
 
-/// Whether Bedrock's players have to be told of a plain thing for what is done with it: it is eaten or held or worn, and
-/// others of its kind are not.
+/// Whether Bedrock's players have to be told of a plain thing for what is done with it: it is eaten or held or worn, or wears
+/// out, and others of its kind do not.
 fn is_unusual(s: &ItemStack, ways: &Ways) -> bool {
-    let told = ways.food.is_some() || ways.worn != slot::NONE;
+    let told = ways.food.is_some() || ways.worn != slot::NONE || ways.wear > 0;
     told && item_uses::does_nothing(s.info().name) && {
         let usual = Ways::of(&ItemStack::new(s.id, 1), &BTreeMap::new());
-        ways.food.is_some() && usual.food.is_none() || ways.worn != slot::NONE && usual.worn == slot::NONE
+        ways.food.is_some() && usual.food.is_none() || ways.worn != slot::NONE && usual.worn == slot::NONE || ways.wear > 0 && usual.wear == 0
     }
 }
 
@@ -829,7 +829,7 @@ impl<'a> Found<'a> {
             let key = (looks.look(s).filter(|l| looks.usual.get(&s.id) != Some(l)), Ways::of(s, &looks.assets));
             let unusual = is_unusual(s, &key.1);
             if unusual {
-                looks.about.insert("consumable".into());
+                looks.about.extend(["consumable", "max_damage"].map(str::to_string));
             }
             if key.0.is_some() || key.1.asset.is_some() || unusual {
                 based.extend(key.0);

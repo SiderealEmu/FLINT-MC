@@ -23,8 +23,8 @@ const MOST: usize = 32 << 20;
 
 /// What is in a bottle that is none of the game's potions.
 const FILLS: [&str; 2] = ["custom_color", "custom_effects"];
-/// What makes a thing one that is eaten, drunk or held, though it may look as always.
-const DOES: [&str; 1] = ["consumable"];
+/// What makes a thing one that is eaten, drunk or held, or wears out, though it may look as always.
+const DOES: [&str; 2] = ["consumable", "max_damage"];
 /// Heads with a skin of their own look as nobody's game knows them.
 const HEADS: [&str; 1] = ["player_head"];
 /// Texts that name pictures, and so many of those there are at most.
