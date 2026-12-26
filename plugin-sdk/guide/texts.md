@@ -7,6 +7,7 @@
 A command that says how it is written is shown, completed and checked by the game, on both
 editions, before the plugin hears of it:
 
+<!-- code: impl Shown { fn place(&self, name: &str) -> Option<Location> { any() } } -->
 ```rust
 Command::new("warp")
     .description("Go to a place by its name")
@@ -118,10 +119,13 @@ let line = words::fill_in(self, &settings::text("greeting"), Some(&player));
 A plugin that knows something others may want to show has words, too. Their names begin with its id
 and a dot:
 
+<!-- code: impl Shown { fn coins(&self, who: &Player) -> i64 { any() } fn richest(&self, place: usize) -> Option<String>
+  { any() } } -->
 ```rust
 fn enable() -> Result<Self, String> {
     words::register("bank.balance", "how many coins the player has")?;
-    // …
+    words::register("bank.richest", "the names of the richest, `{bank.richest:3}` the third")?;
+    Ok(Self::default())
 }
 
 fn on_word(&mut self, word: String, detail: String, about: Option<Player>) -> Option<String> {

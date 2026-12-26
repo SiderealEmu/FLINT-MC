@@ -254,6 +254,7 @@ fn fold(seed: i64) -> u32 {
 /// Numbers between -1 and 1 that change smoothly from place to place, the same for the same seed:
 /// for hills, caves, and whatever else has no edges (Perlin's noise).
 ///
+/// <!-- code: let chunk: LandChunk -->
 /// ```ignore
 /// let hills = Noise::new(chunk.seed(), 4);
 /// let stone = chunk.kind("stone");

@@ -7,6 +7,7 @@
 What a server's staff needs is about one player at a time. All of it works for Java and
 Bedrock players, and ends when your plugin stops or the player leaves.
 
+<!-- code: let other: Player -->
 ```rust
 p.allow_flight(true);                                   // fly in survival
 p.set_flight(Flight { allowed: true, flying: true, speed: 4.0 });
@@ -45,6 +46,7 @@ p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))
 - **Players who are away** are found with `KnownPlayer::find(name or UUID)`, or
   `server::known_players()` for the names of everybody the server remembers:
 
+  <!-- code: let spawn: Location -->
   ```rust
   let who = KnownPlayer::find("Steve").ok_or("never been here")?;
   if let Some(a) = who.away() {
@@ -106,6 +108,7 @@ Flint knows how fast players can run, how far their arms reach and how long digg
 undoes what no honest game does ([docs/anti-cheat.md](../../docs/anti-cheat.md)). Plugins hear of
 each such thing, and may see it another way than the server's settings do:
 
+<!-- code: self.testers: Vec<String> -->
 ```rust
 fn on_suspicion(&mut self, player: Player, what: Suspicion, details: String, times: u32, prevents: bool) -> SuspicionOutcome {
     if self.testers.contains(&player.uuid) {
@@ -192,10 +195,11 @@ for a in server::advancements() { /* a.id, a.title, a.parent, a.criteria */ }
 and rankings: the game has done the counting, whichever way a player did it. Say first which of them you
 need, or your plugin is called for every block and every step:
 
+<!-- code: impl Shown { fn pays(&mut self, player: &Player, coins: i32) {} } -->
 ```rust
 fn enable() -> Result<Self, String> {
     server::hear_statistics(&["mined", "killed:zombie", "custom:walk_one_cm"])?;    // whole kinds, or single ones
-    // ...
+    Ok(Self::default())
 }
 
 fn on_statistics(&mut self, player: Player, counted: Vec<Counted>) -> Outcome {
@@ -225,6 +229,7 @@ advancements screen: they get the message in the chat and the rewards.
 
 **Borders** are the world border of a dimension, or one that a single player has in its place:
 
+<!-- code: let x: f64; let z: f64 -->
 ```rust
 Dimension::Overworld.set_border(Border::around(0.0, 0.0, 2000.0))?;                 // for all
 let ring = Border::around(x, z, 200.0).moving_to(20.0, 5 * 60 * 20).harm(1.0, 0.0); // 5 minutes
@@ -240,6 +245,7 @@ your plugin stops. Mobs, arrows and blocks go by the dimension's.
 **Finding places:** the nearest structure or biome, or the nearest of a tag. This can take
 seconds, so it goes on in the background, and the answer comes later:
 
+<!-- code: self.search: u32 -->
 ```rust
 self.search = p.block_pos().find_structure("#minecraft:village")?;
 
@@ -270,6 +276,7 @@ The [`scout`](../examples/scout/src/lib.rs) example has a command for each of th
 What a fight feels like is made of three things, and plugins have a say in each: how far a blow throws
 somebody, how soon the next one counts, and what happens when nothing is left.
 
+<!-- code: impl Shown { fn falls(&mut self, player: i32) -> bool { any() } } -->
 ```rust
 fn on_dying(&mut self, entity: Entity, _cause: String, _attacker: Option<i32>, totem: Option<ItemStack>) -> DyingOutcome {
     if entity.kind == "minecraft:player" && totem.is_none() && self.falls(entity.id) {
@@ -311,6 +318,7 @@ The example [`brawl`](../examples/brawl/src/lib.rs) has players knocked out unti
 anybody gets anything. It says whom it reaches, with how much of it (1 next to it, less farther away),
 and you say who is spared:
 
+<!-- code: impl Shown { fn team_of(&self, who: Option<i32>) -> Option<u32> { any() } } -->
 ```rust
 fn on_splash(&mut self, splash: Splash) -> SplashOutcome {
     let team = self.team_of(splash.thrower);
@@ -340,6 +348,8 @@ of things next door, so it is a good place to start from. What it hears of:
 - **What the world does:** `on_block_change`, `on_piston`, `on_dispense`, `on_hopper_move`,
   `on_tree_grow`, `on_portal_open`, `on_lightning`. Here the question is where it comes from:
 
+<!-- code: impl Shown { fn may(&self, who: &Player, at: BlockPos) -> bool { any() } fn reaches(&self, from: BlockPos,
+  to: BlockPos) -> bool { any() } } -->
 ```rust
 fn on_block_change(&mut self, pos: BlockPos, _old: String, _new: String, cause: BlockCause) -> Outcome {
     let from = server::get_origin();
@@ -400,6 +410,7 @@ A uniform for each team, a costume from a shop, the skin of a friend: a plugin c
 another skin while they play. It is on their body, in their hand, in the menus and on the player list,
 for everybody and for themself, on both editions.
 
+<!-- code: let value: String; let signature: String -->
 ```rust
 player.set_skin(NpcSkin::Player("Notch".into()))?;      // anybody who has the game
 player.set_skin(NpcSkin::Custom("knight".into()))?;     // one of your `Content::skin`s
@@ -493,6 +504,7 @@ says what stands on it. Flint says it for all that the game does with a mob ("Mi
 "Talk" for people who are no players as soon as a plugin has `on_interact_entity`. For everybody else with
 whom a click does something because of your plugin, say it, or nobody can click on them on a phone:
 
+<!-- code: let npc: Entity -->
 ```rust
 let cow = server::spawn_entity("minecraft:cow", at, None)?;
 server::set_touch_button(cow, Some("Ask the oracle"))?;

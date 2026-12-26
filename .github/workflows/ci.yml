@@ -155,6 +155,10 @@ jobs:
           done
         shell: bash
         working-directory: plugin-sdk/csharp
+      # The code that the guides show, in all these languages.
+      - name: Code in the plugin guides
+        if: matrix.name == 'linux-x86_64'
+        run: python3 tools/guide_code/check.py
       # (On one system also with the checks that only debug builds have.)
       - name: Build tests
         run: cargo test --profile ci --locked --no-run ${{ matrix.name == 'linux-x86_64' && '--config .github/tests-with-checks.toml' || '' }}

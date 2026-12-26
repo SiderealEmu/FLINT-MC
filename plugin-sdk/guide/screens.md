@@ -115,6 +115,7 @@ fn on_menu_close(&mut self, player: Player, menu: u32, items: Vec<MenuItem>) -> 
 A menu can have *open* slots, which players use as they do a chest's: a backpack, a trade
 window, a workbench, a bin. All its other slots stay buttons.
 
+<!-- code: fn gilded(player: &Player) -> Option<ItemStack> { any() } -->
 ```rust
 // A backpack: 27 slots that keep what is in them, one for each player.
 player.show_menu(&ItemMenu::new("Backpack", 3).open(0..27).stash(&player.uuid))?;
@@ -209,6 +210,7 @@ player.set_menu_title("Market: Light", &["menus:stall"])?;
 The screen villagers trade on, with offers of the plugin's own. The game does the trading: it
 takes the payment, hands over the goods, and crosses out what is sold out.
 
+<!-- code: let sword: ItemStack -->
 ```rust
 let offers = [
     TradeOffer::new(ItemStack::new("minecraft:emerald", 1), ItemStack::new("market:coin", 4)),
@@ -307,6 +309,7 @@ Players do not know what your plugins can do, and typing commands is slow on a p
 place where they find it all, whichever plugin it is from: the server's menu. A plugin puts something
 into it once, and hears who picks it:
 
+<!-- code: fn shop() -> ItemMenu { any() } fn prices() -> Form { any() } -->
 ```rust
 fn enable() -> Result<Self, String> {
     server::set_menu_entry(&MenuEntry::new("shop", "Shop").about("Buy and sell").with_item("minecraft:emerald"))?;
@@ -346,6 +349,7 @@ Blocks and entities can be on one player's screen and on nobody else's: the outl
 they are about to build, a path to follow, words that float for them, a find that is only
 theirs.
 
+<!-- code: let outline: Vec<BlockPos>; let over: Location; self.words: String -->
 ```rust
 p.show_block(pos, Some("minecraft:gold_block"))?;        // nothing in the world changes
 p.show_blocks(outline, Some("minecraft:lime_stained_glass"))?;
@@ -390,6 +394,7 @@ fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String,
   0 for all columns that are not open water: Flint does not look what is there. Whatever is shown
   by `show_block` goes before the sea at the same place.
 
+  <!-- code: let chunk: ChunkPos; fn wave(x: i32, z: i32) -> i8 { any() } -->
   ```rust
   // x + z * 16; y is that of the still sea's highest blocks of water.
   let heights = (0..256).map(|i| wave(chunk.x * 16 + i % 16, chunk.z * 16 + i / 16)).collect();
@@ -400,6 +405,7 @@ fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String,
   each column which of them lies on its water (0: none, 1: the first). It goes up and down with the water, and
   costs next to nothing beside it.
 
+  <!-- code: let sea: ShownSea; let cover: Vec<u8> -->
   ```rust
   p.show_covered_sea(&["ocean:foam"], &[CoveredSea { sea, cover }])?;   // cover: x + z * 16, like the heights
   ```
@@ -442,6 +448,7 @@ builds there. The setting of their own game still counts, and what their device 
 Lines, arrows, the edges of boxes, circles and words in the world, for one player: where a claim ends, what an
 editor has marked, how far a tower shoots, the way to the next quest.
 
+<!-- code: let low: BlockPos; let high: BlockPos; let goal: Location; let tower: Location -->
 ```rust
 p.draw(&[
     Drawing::blocks("claim", low, high).color(0x55ff55).through_blocks().lasts(200),    // ticks
@@ -477,6 +484,7 @@ is marked) use it.
 The locator bar stands above the hotbar and shows which way others are. A plugin can put marks of
 its own there, for one player at a time: where a quest leads, the place somebody died, a friend.
 
+<!-- code: let cave: BlockPos; let home: BlockPos; let friend: Player -->
 ```rust
 player.set_mark("home", &Mark::at(home))?;                              // the game's dot
 player.set_mark("quest", &Mark::at(cave).icon("quests:star"))?;         // a picture of yours
@@ -508,6 +516,7 @@ A plugin can take a player's camera away from their eyes and fly it from place t
 of a story, a flight over the new arena, a look at the boss that has just woken up. And it can cover
 their screen with a colour, slowly, so that nobody sees how the camera comes and goes.
 
+<!-- code: let throne: Vec3; let above_throne: Location -->
 ```rust
 let gate = Location::new(120.5, 80.0, -40.5);
 player.move_camera(&[
@@ -588,6 +597,7 @@ an elder guardian, or a totem of undying that springs up. It does nothing to the
 
 A plugin can draw. On a player's screen, over the game like the hotbar:
 
+<!-- code: let pixels: Vec<u32> -->
 ```rust
 fn content() -> Content {
     Content::new().pictures()      // the resource pack then carries what draws them
@@ -602,6 +612,7 @@ server::hide_picture(p.id, "map");
 
 and on maps, for everyone:
 
+<!-- code: let pixels: Vec<u32> -->
 ```rust
 let id = server::new_map()?;       // once: keep the id in `storage`
 server::draw_map(id, 0, 0, 128, 128, &pixels)?;
@@ -641,6 +652,7 @@ server::give_item(p.id, &item)?;
 
 A picture can also fill the screen: a map to look over, a board to play on.
 
+<!-- code: let pixels: Vec<u32> -->
 ```rust
 let (width, height, scale) = if p.edition == Edition::Java { (480, 240, 1) } else { (160, 90, 2) };
 server::show_full_picture(p.id, &FullPicture { width, height, scale, pixels })?;   // again: changes it
@@ -673,8 +685,10 @@ p.hold_still(false);
 A fog file in the pack is the same for everybody. `set_fogs` lays one over the biome's for a single
 player, such as clearer water for who wears a diver's helmet:
 
+<!-- code: const CLEAR_WATER: &str = "{}" -->
 ```rust
 Content::new().bedrock_file("fogs/clear_water.json", CLEAR_WATER)  // "identifier": "diver:clear_water"
+
 player.set_fogs(&["diver:clear_water"])?;                          // and set_fogs(&[]) to take it back
 ```
 
@@ -692,6 +706,7 @@ Content::new()
     .world_file("storms/timeline/haze.json", r#"{"clock": "storms:haze", "tracks": {
         "minecraft:visual/fog_end_distance": {"modifier": "multiply", "keyframes": [{"ticks": 0, "value": 1.0}, {"ticks": 1000, "value": 0.05}]}}}"#)
     .world_file("minecraft/tags/timeline/in_overworld.json", r#"{"values": ["storms:haze"]}"#)
+
 player.set_clock("storms:haze", Some(PlayerTime { ticks: 400, moving: false }))?;  // None: the world's again
 ```
 

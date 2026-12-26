@@ -168,10 +168,11 @@ pub mod part {
 
 /// What the parts of the command being handled were given ([`Command::given`]).
 ///
+/// <!-- code: fn give(to: Option<Player>, count: Option<i32>) {} fn top() {} -->
 /// ```ignore
 /// let given = Command::given();
 /// match given.parts()[..] {
-///     ["give", "to", "count"] => give(given.player("to")?, given.whole("count")?),
+///     ["give", "to", "count"] => give(given.player("to"), given.whole("count")),
 ///     ["top"] => top(),
 ///     _ => {}
 /// }
