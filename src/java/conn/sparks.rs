@@ -10,7 +10,7 @@
 
 use super::Play;
 use crate::game::command_out::CmdEvent;
-use crate::game::mob::types_gen::{id, meta, ser};
+use crate::game::mob::types_gen::{meta, ser};
 use crate::java::packets::{JavaPut, cb};
 use crate::net::buf::Put;
 use crate::plugin::content;
@@ -19,6 +19,8 @@ use crate::text::Text;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
+
+mod effects;
 
 /// The numbers of these entities: after those of `apart`, and before those of cracks in blocks.
 const FIRST: i32 = -(1 << 29);
@@ -44,6 +46,7 @@ pub(super) const BRIGHT: i32 = 15 << 4 | 15 << 20;
 /// The particles a client has.
 pub(super) struct Sparks {
     all: Vec<Spark>,
+    effects: effects::Effects,
     /// Their ticks are counted from here.
     since: Instant,
     told: i32,
@@ -51,28 +54,37 @@ pub(super) struct Sparks {
 
 impl Default for Sparks {
     fn default() -> Sparks {
-        Sparks { all: Vec::new(), since: Instant::now(), told: 0 }
+        Sparks { all: Vec::new(), effects: Default::default(), since: Instant::now(), told: 0 }
     }
 }
 
 impl Sparks {
     /// All entities, for a client that is to forget them.
     pub(super) fn ids(&self) -> impl Iterator<Item = i32> + '_ {
-        self.all.iter().map(|s| s.id)
+        self.all.iter().map(|s| s.id).chain(self.effects.ids())
     }
 
     /// The client is in another dimension and has forgotten them all.
     pub(super) fn clear(&mut self) {
         self.all.clear();
+        self.effects = Default::default();
     }
 
     /// When the client has to be told something of one of them.
     pub(super) fn deadline(&self) -> Option<Instant> {
-        self.all.iter().map(|s| s.born + s.due() as u64).min().map(|tick| self.since + TICK * tick as u32)
+        let all = self.all.iter().map(|s| s.born + s.due() as u64);
+        all.chain(self.effects.due()).min().map(|tick| self.since + TICK * tick as u32)
     }
 
     fn now(&self) -> u64 {
         (self.since.elapsed().as_millis() / TICK.as_millis()) as u64
+    }
+
+    /// The number of the next one.
+    fn number(&mut self) -> i32 {
+        let number = FIRST + self.told;
+        self.told = (self.told + 1) % NUMBERS;
+        number
     }
 }
 
@@ -282,6 +294,9 @@ impl Play {
             }
             return;
         }
+        if kind.effect.is_some() {
+            return self.effect_begins(&kind, burst);
+        }
         let Some(n) = self.particle_count(burst.count.clamp(1, MOST), burst.force) else { return };
         for _ in 0..n {
             // A client whose particles are set to "decreased" leaves out every third.
@@ -292,7 +307,7 @@ impl Play {
     }
 
     fn spark(&mut self, kind: &Arc<Kind>, burst: &Burst) {
-        if self.sparks.all.len() >= self.tune.tuner.particle_count(MOST_AT_ONCE) as usize {
+        if self.sparks.all.len() + self.sparks.effects.len() >= self.tune.tuner.particle_count(MOST_AT_ONCE) as usize {
             return;
         }
         let speed = burst.speed as f64;
@@ -301,8 +316,7 @@ impl Play {
             0 => (burst.pos, spread.map(|v| v * speed)),
             _ => ([0, 1, 2].map(|i| burst.pos[i] + gaussian() * spread[i]), [(); 3].map(|_| gaussian() * speed)),
         };
-        let number = FIRST + self.sparks.told;
-        self.sparks.told = (self.sparks.told + 1) % NUMBERS;
+        let number = self.sparks.number();
         let [r, g, b] = burst.tint.map(|v| (v * 255.0).round() as u8);
         let mut s = Spark {
             id: number,
@@ -323,15 +337,7 @@ impl Play {
         };
         let way = s.go_on();
         s.ticks = way.map_or(0, |(_, ticks)| ticks);
-        self.c.send(cb::ADD_ENTITY, |b| {
-            b.var(number);
-            b.uuid(&Uuid::new_v4());
-            b.var(crate::java::mobs::entity_type(id::TEXT_DISPLAY));
-            pos.iter().for_each(|v| b.f64_be(*v));
-            b.u8(0); // velocity (LpVec3 zero)
-            b.bytes(&[0; 3]); // angles
-            b.var(0);
-        });
+        self.spark_appears(number, pos);
         self.c.send(cb::SET_ENTITY_DATA, |b| {
             b.var(number);
             if s.ticks > 0 {
@@ -358,6 +364,18 @@ impl Play {
         self.sparks.all.push(s);
     }
 
+    fn spark_appears(&mut self, id: i32, pos: [f64; 3]) {
+        self.c.send(cb::ADD_ENTITY, |b| {
+            b.var(id);
+            b.uuid(&Uuid::new_v4());
+            b.var(crate::java::mobs::entity_type(crate::game::mob::types_gen::id::TEXT_DISPLAY));
+            pos.iter().for_each(|v| b.f64_be(*v));
+            b.u8(0); // velocity (LpVec3 zero)
+            b.bytes(&[0; 3]); // angles
+            b.var(0);
+        });
+    }
+
     /// `way` in 1/4096 blocks: more than a packet can say takes several.
     fn spark_flies(&mut self, id: i32, mut way: [i64; 3]) {
         while way != [0; 3] {
@@ -373,10 +391,11 @@ impl Play {
 
     /// Tell the client what is due of its particles.
     pub(super) fn sparks_turn(&mut self) {
+        let now = self.sparks.now();
+        self.effects_turn(now);
         if self.sparks.all.is_empty() {
             return;
         }
-        let now = self.sparks.now();
         let mut all = std::mem::take(&mut self.sparks.all);
         let mut gone = Vec::new();
         all.retain_mut(|s| {
@@ -469,6 +488,7 @@ mod tests {
             spin: 0.0,
             glows: false,
             fades: false,
+            file: None,
         }
     }
 

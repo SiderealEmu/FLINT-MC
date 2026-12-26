@@ -87,7 +87,7 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`agenda`](../examples/agenda/src/lib.rs) does at set times what its owner wrote down, a line for each: a party on
   Friday evening, a reward at noon. It can stop the server every morning, and tells everybody ahead.
 - [`tour`](../examples/tour/src/lib.rs) leads a player with a real phone, console or computer from one thing to
-  the next: some 60 stops, many of them from these examples. It says what each should look like and writes down what
+  the next: some 70 stops, many of them from these examples. It says what each should look like and writes down what
   they answer. Your own stops for it are [a text file](#a-tour-of-your-own-plugin).
 - [`sheriff`](../examples/sheriff/src/lib.rs) keeps order: warnings, timeouts, a list of bans, a server closed
   to guests, and word to the staff of every ban and new operator.
@@ -152,7 +152,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`parlour`](../examples/parlour/src/lib.rs) is furniture larger than a block and seats: a table, a sofa,
   a wardrobe, a statue, a quilted bed, and `/invite` has the nearest creature sit down beside you.
 - [`party`](../examples/party/src/lib.rs) has [particles of its own](sounds.md#particles-of-your-own): party poppers that
-  shoot confetti, and `/party lights` for lights that dance around you.
+  shoot confetti, `/party lights` for lights that dance around you, and `/party fountain`, [an effect made with
+  Snowstorm](sounds.md#whole-effects-from-a-file).
 - [`sprinkler`](../examples/sprinkler/src/lib.rs) is a machine that keeps the field around it wet, and
   knows of every sprinkler however it got there (see [where your machines are](machines.md#where-your-machines-are)).
 - [`survey`](../examples/survey/src/lib.rs) counts what the ground around you is made of, thousands of
@@ -173,6 +174,10 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`visits`](../js/examples/visits.js) is a [script](../js/README.md#scripts), a plugin that nobody has to build: it greets
   players, counts their visits, and has a golden ticket for whoever comes often.
 - [`dragon`](../js/examples/dragon.js), another script, brings the dragon of the End back an hour after it was beaten.
+- [`lamps`](../js/examples/lamps.js) is a script with blocks of its own, a lamp with a dimmer and a lava lamp, that needs no
+  picture file: it names [the game's own](items.md#the-games-own-pictures).
+- [`quests`](../js/examples/quests.ts) is a script in TypeScript: three quests a day, such as five creepers or eight fish, and a
+  form that shows how far one is and gives the rewards. The quests stand in a file of their own, to be changed.
 - [`museum`](../js/examples/museum.js) is a script too, one for your own server: put the file into the plugins folder, and `/museum`
   leads into halls with all blocks, items and mobs that the other plugins bring. Point at a piece to read its name and id.
 - [`saltmarsh`](../addons/saltmarsh.mcaddon) is a [Bedrock add-on](addons.md) that Java players have too: amber with its ore, tools

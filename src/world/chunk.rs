@@ -496,6 +496,14 @@ impl Blocks {
         self.which_of(is, Self::cubes_at(side), None, rows)
     }
 
+    /// The same where only the rows and columns of a box are sure to be right, from one of its corners to the other.
+    pub(super) fn which_in(&self, is: impl Fn(u16) -> bool, from: [i32; 3], to: [i32; 3], rows: &mut lanes::Rows) -> Option<bool> {
+        let [x, y, z] = std::array::from_fn(|a| (0xf << (from[a] >> 2) & 0xf >> (3 - (to[a] >> 2))) as u64);
+        // (`of` for each bit of `at`, so many bits apart.)
+        let spread = |at: u64, of: u64, apart: u64| (0..4).filter(|i| at >> i & 1 != 0).fold(0, |all, i| all | of << (i * apart));
+        self.which_of(is, spread(y, spread(z, x, 4), 16), None, rows)
+    }
+
     /// The cubes of a section at the side to the chunk so many chunks away (`Bricks::which`).
     fn cubes_at([dx, dz]: [i32; 2]) -> u64 {
         // Of a layer of them.
@@ -1132,10 +1140,11 @@ impl Chunk {
         if (0..super::height()).contains(&y) { self.get(x, y, z) } else { ids::AIR }
     }
 
-    /// The height of the first free block above the column's top match of heightmap `kind`.
+    /// The height of the first free block above the column's top match of heightmap `kind`, the
+    /// bottom of the dimension if there is none.
     #[inline]
     pub fn top(&self, kind: usize, x: i32, z: i32) -> i32 {
-        self.heightmaps.get(kind, (((z & 15) << 4) | (x & 15)) as usize) as i32 + super::min_y()
+        (self.heightmaps.get(kind, (((z & 15) << 4) | (x & 15)) as usize) as i32 + super::min_y()).max(self.dim.min_y())
     }
 
     /// Set a block (y as for `get`); keeps counts and heightmaps current.

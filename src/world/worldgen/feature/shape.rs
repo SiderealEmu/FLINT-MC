@@ -303,72 +303,26 @@ fn is_vegetation(c: &str) -> bool {
 /// `StructureTemplate.updateShapeAtEdge` over a voxel set (trees): every face of the shape
 /// updates the block inside against the one outside and the other way round.
 pub fn update_shape_at_edge(l: &mut Region, shape: &Voxels, flags: u32) {
-    let (sx, sy, sz) = (shape.sx, shape.sy, shape.sz);
-    let mut face = |l: &mut Region, d: Dir, x: i32, y: i32, z: i32| {
-        let p = P::new(shape.x0 + x, shape.y0 + y, shape.z0 + z);
-        let np = p.rel(d);
-        let s = l.get(p);
-        let ns = l.get(np);
-        let new = update_shape(l, s, p, d, ns);
-        if new != s {
-            l.set(p, new, flags & !1);
-        }
-        let nn = update_shape(l, ns, np, d.opposite(), new);
-        if nn != ns {
-            l.set(np, nn, flags & !1);
-        }
-    };
-    // Z faces: x, y, then z
-    for x in 0..sx {
-        for y in 0..sy {
-            let mut last = false;
-            for z in 0..=sz {
-                let full = z != sz && shape.get(x, y, z);
-                if !last && full {
-                    face(l, Dir::North, x, y, z);
-                }
-                if last && !full {
-                    face(l, Dir::South, x, y, z - 1);
-                }
-                last = full;
+    l.note(|| Deed::Edge(shape.clone(), flags));
+    l.quietly(|l| {
+        shape.faces(|p, d| {
+            let np = p.rel(d);
+            let s = l.get(p);
+            let ns = l.get(np);
+            let new = update_shape(l, s, p, d, ns);
+            if new != s {
+                l.set(p, new, flags & !1);
             }
-        }
-    }
-    // Y faces: z, x, then y
-    for z in 0..sz {
-        for x in 0..sx {
-            let mut last = false;
-            for y in 0..=sy {
-                let full = y != sy && shape.get(x, y, z);
-                if !last && full {
-                    face(l, Dir::Down, x, y, z);
-                }
-                if last && !full {
-                    face(l, Dir::Up, x, y - 1, z);
-                }
-                last = full;
+            let nn = update_shape(l, ns, np, d.opposite(), new);
+            if nn != ns {
+                l.set(np, nn, flags & !1);
             }
-        }
-    }
-    // X faces: y, z, then x
-    for y in 0..sy {
-        for z in 0..sz {
-            let mut last = false;
-            for x in 0..=sx {
-                let full = x != sx && shape.get(x, y, z);
-                if !last && full {
-                    face(l, Dir::West, x, y, z);
-                }
-                if last && !full {
-                    face(l, Dir::East, x - 1, y, z);
-                }
-                last = full;
-            }
-        }
-    }
+        });
+    });
 }
 
 /// A box of voxels (`BitSetDiscreteVoxelShape`) placed at x0, y0, z0.
+#[derive(Clone)]
 pub struct Voxels {
     pub x0: i32,
     pub y0: i32,
@@ -407,5 +361,59 @@ impl Voxels {
     #[inline]
     pub fn fill_at(&mut self, p: P) {
         self.fill(p.x - self.x0, p.y - self.y0, p.z - self.z0)
+    }
+
+    /// `forAllFaces`: each block of the shape that has none of it beside it on a side, and which side.
+    pub fn faces(&self, mut face: impl FnMut(P, Dir)) {
+        let (sx, sy, sz) = (self.sx, self.sy, self.sz);
+        let mut at = |d: Dir, x: i32, y: i32, z: i32| face(P::new(self.x0 + x, self.y0 + y, self.z0 + z), d);
+        // Z faces: x, y, then z
+        for x in 0..sx {
+            for y in 0..sy {
+                let mut last = false;
+                for z in 0..=sz {
+                    let full = z != sz && self.get(x, y, z);
+                    if !last && full {
+                        at(Dir::North, x, y, z);
+                    }
+                    if last && !full {
+                        at(Dir::South, x, y, z - 1);
+                    }
+                    last = full;
+                }
+            }
+        }
+        // Y faces: z, x, then y
+        for z in 0..sz {
+            for x in 0..sx {
+                let mut last = false;
+                for y in 0..=sy {
+                    let full = y != sy && self.get(x, y, z);
+                    if !last && full {
+                        at(Dir::Down, x, y, z);
+                    }
+                    if last && !full {
+                        at(Dir::Up, x, y - 1, z);
+                    }
+                    last = full;
+                }
+            }
+        }
+        // X faces: y, z, then x
+        for y in 0..sy {
+            for z in 0..sz {
+                let mut last = false;
+                for x in 0..=sx {
+                    let full = x != sx && self.get(x, y, z);
+                    if !last && full {
+                        at(Dir::West, x, y, z);
+                    }
+                    if last && !full {
+                        at(Dir::East, x - 1, y, z);
+                    }
+                    last = full;
+                }
+            }
+        }
     }
 }

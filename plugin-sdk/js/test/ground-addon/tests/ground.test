@@ -114,3 +114,13 @@ test What somebody has in the bag
   Alex does not see "six"
   Alex does not see "bones here"
   Alex does not see "a wand on the head"
+
+test An effect of its own, for all and for one
+  Kim joins
+  console runs /scriptevent ground:puff alone
+  Alex sees ground:puff particles
+  Kim does not see ground:puff particles
+  console runs /scriptevent ground:puff all
+  Kim sees ground:puff particles
+  Alex runs /particle ground:puff ~ ~1 ~
+  Alex runs /particle ground:puff{variables:{"wide":2.0}} ~ ~1 ~

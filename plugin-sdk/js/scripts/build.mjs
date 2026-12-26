@@ -23,8 +23,9 @@ world script {
 
 package flint:script {
   interface source {
-    /// The script's file without the \`.js\`, which is the plugin's id.
+    /// The script's file without its ending, which is the plugin's id, and with it.
     name: func() -> string;
+    main: func() -> string;
     /// A file of the script, by its path in the plugins folder.
     read: func(path: string) -> result<list<u8>, string>;
     /// What the first copy of the plugin made of the script, for the copies after it.

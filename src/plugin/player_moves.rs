@@ -9,8 +9,11 @@
 //!   and which one plays (`flint:animate`), and moves the bones itself. Without it the body
 //!   makes one of the movements every game knows (`plain-move`).
 
-use super::shapes::{self, Animation, Channels, End, Key};
+use super::formula::Facts;
+use super::shapes::{self, Animation, Bone, Channels, End, Key};
 use super::{PlainMove, PlayerAnimations};
+use crate::game::command_out::CmdEvent;
+use crate::game::mob::ride;
 use crate::net::buf::Put;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -26,6 +29,21 @@ const BONES: [&str; 8] = ["root", "waist", "head", "rightArm", "leftArm", "right
 const HEAD: u16 = 2;
 /// The one Bedrock has not.
 const VIEW: u16 = 7;
+/// Where each of them turns, on which other one it is, and after them the points things are held at: what an animation gives
+/// off comes from there. The way the game draws a person, they are a little smaller than their file.
+const BODY: [(&str, Option<u16>, [f32; 3]); 10] = [
+    ("root", None, [0.0, 0.0, 0.0]),
+    ("waist", Some(0), [0.0, 12.0, 0.0]),
+    ("head", Some(1), [0.0, 24.0, 0.0]),
+    ("rightArm", Some(1), [-5.0, 22.0, 0.0]),
+    ("leftArm", Some(1), [5.0, 22.0, 0.0]),
+    ("rightLeg", Some(0), [-1.9, 12.0, 0.0]),
+    ("leftLeg", Some(0), [1.9, 12.0, 0.0]),
+    ("view", Some(0), [0.0, 24.0, 0.0]),
+    ("rightItem", Some(3), [-6.0, 12.0, -2.0]),
+    ("leftItem", Some(4), [6.0, 12.0, -2.0]),
+];
+const DRAWN: f64 = 0.9375 / 16.0;
 /// Seconds an animation takes to take the body over, and to give it back before its end.
 const FADE_IN: f32 = 0.08;
 const FADE_OUT: f32 = 0.15;
@@ -45,6 +63,17 @@ pub struct Move {
     instead: Option<PlainMove>,
 }
 
+/// One that a player's body plays.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Playing {
+    /// Which of all.
+    pub play: usize,
+    /// The tick it is over. None: when a plugin says so.
+    pub until: Option<u64>,
+    /// For how many ticks players have been told of what it gives off.
+    pub told: u32,
+}
+
 impl Move {
     /// How long it goes on, in ticks. None: until it is stopped.
     pub fn ticks(&self) -> Option<u32> {
@@ -58,6 +87,36 @@ impl Move {
 
     pub fn instead(&self) -> Option<PlainMove> {
         self.instead
+    }
+
+    /// What is wrong with what it gives off (`shapes::Shape::wrong_cues`).
+    pub fn wrong_cues(&self, theirs: impl Fn(&str, bool) -> bool) -> Vec<String> {
+        self.animation.wrong_cues(self.plugin(), theirs)
+    }
+
+    fn plugin(&self) -> &str {
+        self.id.split(':').next().unwrap_or("")
+    }
+
+    /// What it gives off in the tick after it went on for so many, for one who stands there with their body turned to `yaw`
+    /// and is this much larger than others: what players are told, where, and how far away it is seen or heard.
+    pub fn given_off(&self, ticks: u32, feet: [f64; 3], yaw: f32, size: f64, mut seed: impl FnMut() -> i64) -> Vec<(CmdEvent, [f64; 3], f64)> {
+        let time = |ticks: u32| ticks as f64 / 20.0;
+        let cues: Vec<_> = self.animation.due(time(ticks), time(ticks + 1)).collect();
+        if cues.is_empty() {
+            return Vec::new();
+        }
+        let bones = BODY.map(|(name, parent, pivot)| Bone::bare(name, parent, pivot));
+        let now = time(ticks) as f32;
+        let (facts, mut stand) = (Facts { life_time: now, ..Default::default() }, Vec::new());
+        shapes::stand(&bones, None, std::iter::once((&self.animation, now)), &facts, 0.0, &mut stand);
+        let one = |c: &super::cues::Cue| {
+            let away = c.spot.map_or([0.0; 3], |spot| ride::rotate(shapes::point(&bones, &stand, spot).map(|v| v as f64 * DRAWN * size), yaw));
+            let at = [0, 1, 2].map(|i| feet[i] + away[i]);
+            let (event, range) = c.event(self.plugin(), facts, at, super::sounds::category(super::SoundCategory::Player), seed())?;
+            Some((event, at, range))
+        };
+        cues.into_iter().filter_map(one).collect()
     }
 
     /// What Bedrock's pack calls it.
@@ -92,7 +151,7 @@ pub fn check(declared: Vec<(String, PlayerAnimations)>) -> Vec<Move> {
             // (The companion mod wants numbers, and so does the way there from where the bones are.)
             let name = a.name.clone();
             let numbers = if a.length > MAX_LENGTH { Ok(a) } else { a.plain() };
-            let a = match numbers {
+            let a = match numbers.and_then(|mut a| settle(&mut a).map(|()| a)) {
                 Ok(a) => a,
                 Err(why) => {
                     log::error!("plugin {plugin}: the animation \"{name}\" for players is left out: it {why}");
@@ -120,6 +179,19 @@ pub fn check(declared: Vec<(String, PlayerAnimations)>) -> Vec<Move> {
         }
     }
     out.into_values().collect()
+}
+
+/// Find the points that it gives something off at.
+fn settle(a: &mut Animation) -> Result<(), String> {
+    for c in &mut a.cues {
+        let Some(on) = &c.on else { continue };
+        let at = BODY.iter().position(|b| b.0.eq_ignore_ascii_case(on)).ok_or_else(|| {
+            let all: Vec<_> = BODY.iter().map(|b| b.0).collect();
+            format!("gives something off at \"{on}\", which players do not have: there are {}", all.join(", "))
+        })?;
+        c.spot = Some((at as u16, BODY[at].2));
+    }
+    Ok(())
 }
 
 /// A number as Bedrock's expressions have it.

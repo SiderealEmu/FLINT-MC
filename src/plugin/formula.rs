@@ -6,13 +6,17 @@
 //! nothing that chance decides. What is sent to Bedrock is written anew with all its brackets, so
 //! that both read the same into it whatever version of the language a pack asks for.
 //!
+//! The formulas of particles (`particle_files`) may do more: they are worked out for one player alone, so chance is no harm there,
+//! and they keep numbers in variables (`Steps`).
+//!
 //! After Mojang's documentation of Molang for 1.26: angles are in degrees, true is 1, and what cannot be
 //! worked out, such as a division by nothing, is 0.
 
 use std::fmt::{self, Display, Formatter};
 
-/// The longest a formula may be.
+/// The longest a formula may be, and several steps together.
 const MAX_TEXT: usize = 1000;
+const MAX_STEPS: usize = 4000;
 /// How deep its brackets may go.
 const MAX_DEPTH: usize = 40;
 
@@ -182,6 +186,145 @@ enum Node {
     Choice(Box<[Node; 3]>),
     Math(usize, Vec<Node>),
     Eased(usize, Way, Box<[Node; 3]>),
+    /// What is kept in a variable, or something else as long as nothing is.
+    Kept(usize, Option<Box<Node>>),
+    /// So many numbers by chance, added up: how many, the least and the most, and whether they are whole.
+    Chance(Box<[Node; 3]>, bool),
+}
+
+/// What a formula has to go by.
+struct Ground<'a> {
+    facts: &'a Facts,
+    /// What the variables hold, by their places in [`Names`]: not a number where nothing was put there yet.
+    kept: &'a [f32],
+    rng: &'a mut fastrand::Rng,
+}
+
+/// The variables of some formulas that belong together, by their names without `variable.` in front.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Names(Vec<String>);
+
+impl Names {
+    /// The place of one, which it gets now if it has none.
+    pub fn place(&mut self, name: &str) -> usize {
+        self.find(name).unwrap_or_else(|| {
+            self.0.push(name.into());
+            self.0.len() - 1
+        })
+    }
+
+    pub fn find(&self, name: &str) -> Option<usize> {
+        self.0.iter().position(|n| n == name)
+    }
+
+    /// Room for all of them, with nothing in it.
+    pub fn room(&self) -> Vec<f32> {
+        vec![f32::NAN; self.0.len()]
+    }
+}
+
+/// A formula that may keep numbers in variables, as in `variable.a = math.random(1, 2); variable.a * 3`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Steps(Vec<Step>);
+
+#[derive(Clone, Debug, PartialEq)]
+enum Step {
+    /// What something comes to, and the variable that keeps it.
+    Number(Option<usize>, Node),
+    /// `return ...`: that is all.
+    Return(Node),
+    /// `variable.a ?? { ... }`: only while none of these variables has anything in it.
+    Unless(Vec<usize>, Vec<Step>),
+    /// `... ? { ... } : { ... }`
+    Either(Node, [Vec<Step>; 2]),
+}
+
+/// Does them, one after the other: what the last came to, and whether that was a `return`.
+fn run_all(steps: &[Step], kept: &mut [f32], rng: &mut fastrand::Rng) -> (f32, bool) {
+    let mut last = 0.0;
+    for step in steps {
+        let of = |node: &Node, kept: &[f32], rng: &mut fastrand::Rng| node.of(&mut Ground { facts: &Facts::default(), kept, rng });
+        let block = match step {
+            Step::Number(into, node) => {
+                last = of(node, kept, rng);
+                if let Some(v) = into.and_then(|i| kept.get_mut(i)) {
+                    *v = last;
+                }
+                continue;
+            }
+            Step::Return(node) => return (of(node, kept, rng), true),
+            Step::Unless(these, _) if these.iter().any(|i| kept.get(*i).is_some_and(|v| !v.is_nan())) => continue,
+            Step::Unless(_, block) => block,
+            Step::Either(node, [yes, no]) => {
+                if of(node, kept, rng) != 0.0 {
+                    yes
+                } else {
+                    no
+                }
+            }
+        };
+        if let (v, true) = run_all(block, kept, rng) {
+            return (v, true);
+        }
+        last = 0.0;
+    }
+    (last, false)
+}
+
+impl Steps {
+    pub fn read(text: &str, names: &mut Names) -> Result<Steps, String> {
+        if text.len() > MAX_STEPS {
+            return Err(format!("is longer than {MAX_STEPS} letters"));
+        }
+        let mut r = Reader { text: text.as_bytes(), at: 0, depth: 0, names: Some(names) };
+        let all = r.steps()?;
+        match r.next() {
+            None => Ok(Steps(all)),
+            Some(_) => Err(format!("goes on with \"{}\", which makes no sense there", r.rest())),
+        }
+    }
+
+    pub fn number(v: f32) -> Steps {
+        Steps(vec![Step::Number(None, Node::Number(v))])
+    }
+
+    /// What it always comes to, if that is one number.
+    pub fn always(&self) -> Option<f32> {
+        match self.0.as_slice() {
+            [Step::Number(None, Node::Number(n)) | Step::Return(Node::Number(n))] => Some(*n),
+            _ => None,
+        }
+    }
+
+    /// The same, with what it comes to divided by a number.
+    pub fn divided(mut self, by: f32) -> Steps {
+        divide(&mut self.0, by, true);
+        self
+    }
+
+    /// Do them, one after the other. What the last of them comes to.
+    pub fn run(&self, kept: &mut [f32], rng: &mut fastrand::Rng) -> f32 {
+        run_all(&self.0, kept, rng).0
+    }
+}
+
+/// Divides what they come to: the last of them, if it `ends` them, and each `return`.
+fn divide(steps: &mut [Step], by: f32, ends: bool) {
+    let all = steps.len();
+    for (i, step) in steps.iter_mut().enumerate() {
+        let counts = matches!(step, Step::Return(_)) || ends && i + 1 == all;
+        match step {
+            Step::Number(_, node) | Step::Return(node) if counts => {
+                *node = match std::mem::replace(node, Node::Number(0.0)) {
+                    Node::Number(n) => Node::Number(n / by),
+                    n => Node::Two(1, Box::new([n, Node::Number(by)])),
+                }
+            }
+            Step::Number(..) | Step::Return(_) => {}
+            Step::Unless(_, block) => divide(block, by, false),
+            Step::Either(_, both) => both.iter_mut().for_each(|block| divide(block, by, false)),
+        }
+    }
 }
 
 /// A formula that has been read.
@@ -194,7 +337,7 @@ impl Formula {
         if text.len() > MAX_TEXT {
             return Err(format!("is longer than {MAX_TEXT} letters"));
         }
-        let mut r = Reader { text: text.as_bytes(), at: 0, depth: 0 };
+        let mut r = Reader { text: text.as_bytes(), at: 0, depth: 0, names: None };
         let node = r.choice()?;
         match r.next() {
             None => Ok(Formula(node)),
@@ -204,7 +347,8 @@ impl Formula {
     }
 
     pub fn of(&self, facts: &Facts) -> f32 {
-        self.0.of(facts)
+        // (Nothing in it goes by chance.)
+        self.0.of(&mut Ground { facts, kept: &[], rng: &mut fastrand::Rng::with_seed(0) })
     }
 
     /// Whether it asks for anything (else it is always the same), and whether for more than the time.
@@ -228,23 +372,35 @@ impl Display for Formula {
 }
 
 impl Node {
-    fn of(&self, facts: &Facts) -> f32 {
+    fn of(&self, on: &mut Ground) -> f32 {
         let v = match self {
             Node::Number(n) => *n,
-            Node::Asks(q) => QUERIES[*q].1(facts),
-            Node::Minus(a) => -a.of(facts),
-            Node::Not(a) => (a.of(facts) == 0.0) as u8 as f32,
-            Node::Two(o, ab) => OPERATORS[*o].1(ab[0].of(facts), ab[1].of(facts)),
+            Node::Asks(q) => QUERIES[*q].1(on.facts),
+            Node::Minus(a) => -a.of(on),
+            Node::Not(a) => (a.of(on) == 0.0) as u8 as f32,
+            Node::Two(o, ab) => OPERATORS[*o].1(ab[0].of(on), ab[1].of(on)),
             Node::Choice(abc) => {
                 let [a, b, c] = &**abc;
-                if a.of(facts) != 0.0 { b.of(facts) } else { c.of(facts) }
+                if a.of(on) != 0.0 { b.of(on) } else { c.of(on) }
             }
             Node::Math(k, list) => {
                 let mut v = [0.0; 3];
-                list.iter().zip(&mut v).for_each(|(n, v)| *v = n.of(facts));
+                list.iter().zip(&mut v).for_each(|(n, v)| *v = n.of(on));
                 FUNCTIONS[*k].2(v)
             }
-            Node::Eased(curve, way, abc) => eased(*curve, *way, abc.each_ref().map(|n| n.of(facts))),
+            Node::Eased(curve, way, abc) => eased(*curve, *way, abc.each_ref().map(|n| n.of(on))),
+            Node::Kept(i, or) => match (on.kept.get(*i).copied().unwrap_or(f32::NAN), or) {
+                (v, Some(or)) if v.is_nan() => or.of(on),
+                (v, _) => v,
+            },
+            Node::Chance(abc, whole) => {
+                let [times, least, most] = abc.each_ref().map(|n| n.of(on));
+                let one = |rng: &mut fastrand::Rng| match whole {
+                    true => (least + rng.f32() * (most - least + 1.0)).floor().min(most),
+                    false => least + rng.f32() * (most - least),
+                };
+                (0..times.clamp(0.0, 100.0) as u32).map(|_| one(on.rng)).sum()
+            }
         };
         if v.is_finite() { v } else { 0.0 }
     }
@@ -255,7 +411,8 @@ impl Node {
             Node::Number(_) | Node::Asks(_) => {}
             Node::Minus(a) | Node::Not(a) => a.each(f),
             Node::Two(_, ab) => ab.iter().for_each(|n| n.each(f)),
-            Node::Choice(abc) | Node::Eased(_, _, abc) => abc.iter().for_each(|n| n.each(f)),
+            Node::Choice(abc) | Node::Eased(_, _, abc) | Node::Chance(abc, _) => abc.iter().for_each(|n| n.each(f)),
+            Node::Kept(_, or) => or.iter().for_each(|n| n.each(f)),
             Node::Math(_, list) => list.iter().for_each(|n| n.each(f)),
         }
     }
@@ -286,6 +443,9 @@ impl Display for Node {
             Node::Not(a) => write!(f, "(!{a})"),
             Node::Two(o, ab) => write!(f, "({} {} {})", ab[0], OPERATORS[*o].0, ab[1]),
             Node::Choice(abc) => write!(f, "({} ? {} : {})", abc[0], abc[1], abc[2]),
+            // (Only in steps, which are sent as they came.)
+            Node::Kept(i, _) => write!(f, "variable.{i}"),
+            Node::Chance(..) => write!(f, "math.random"),
         }
     }
 }
@@ -294,6 +454,8 @@ struct Reader<'a> {
     text: &'a [u8],
     at: usize,
     depth: usize,
+    /// The variables, where there can be some: then there is chance too.
+    names: Option<&'a mut Names>,
 }
 
 type Read = Result<Node, String>;
@@ -326,6 +488,92 @@ impl Reader<'_> {
             Some(_) => format!("needs a \"{what}\" before \"{}\"", self.rest()),
             None => format!("ends where a \"{what}\" is missing"),
         })
+    }
+
+    /// All steps up to the end, or to the bracket that closes the block they are in.
+    fn steps(&mut self) -> Result<Vec<Step>, String> {
+        let mut all = Vec::new();
+        loop {
+            while self.eat(";") {}
+            if self.next().is_none_or(|c| c == b'}') {
+                return Ok(all);
+            }
+            let step = self.step()?;
+            // (Behind a block nothing has to stand.)
+            let block = matches!(step, Step::Unless(..) | Step::Either(..));
+            all.push(step);
+            if !block && self.next().is_some_and(|c| c != b';' && c != b'}') {
+                return Err(format!("goes on with \"{}\", which makes no sense there", self.rest()));
+            }
+        }
+    }
+
+    fn step(&mut self) -> Result<Step, String> {
+        let from = self.at;
+        if self.next().is_some_and(|c| c.is_ascii_alphabetic()) {
+            let name = self.word();
+            if name == "return" {
+                return self.choice().map(Step::Return);
+            }
+            if self.next() == Some(b'=') && self.text.get(self.at + 1) != Some(&b'=') {
+                self.at += 1;
+                let into = self.variable(&name).ok_or_else(|| format!("puts something into \"{name}\", which is no variable"))?;
+                return Ok(Step::Number(Some(into), self.choice()?));
+            }
+            if self.eat("??") && self.next() == Some(b'{') {
+                let place = self.variable(&name).ok_or_else(|| format!("asks whether there is a \"{name}\", which is no variable"))?;
+                let block = self.block()?;
+                // (`variable.at` is there if `variable.at.x` is.)
+                let names = self.names.as_deref().map_or(&[][..], |n| &n.0);
+                let parts = format!("{}.", names[place]);
+                return Ok(Step::Unless((0..names.len()).filter(|i| *i == place || names[*i].starts_with(&parts)).collect(), block));
+            }
+            self.at = from;
+        }
+        let asked = self.row(RANKS.len())?;
+        if self.next() == Some(b'?') {
+            self.at += 1;
+            if self.next() == Some(b'{') {
+                let yes = self.block()?;
+                let no = if self.eat(":") { self.block()? } else { Vec::new() };
+                return Ok(Step::Either(asked, [yes, no]));
+            }
+        }
+        self.at = from;
+        self.choice().map(|node| Step::Number(None, node))
+    }
+
+    /// Steps in `{ }`.
+    fn block(&mut self) -> Result<Vec<Step>, String> {
+        self.need("{")?;
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(format!("has more than {MAX_DEPTH} brackets in each other"));
+        }
+        let all = self.steps()?;
+        self.depth -= 1;
+        self.need("}")?;
+        Ok(all)
+    }
+
+    /// The place of a variable, by its whole name.
+    fn variable(&mut self, name: &str) -> Option<usize> {
+        let names = self.names.as_mut()?;
+        let (family, own) = name.split_once('.').filter(|(_, own)| !own.is_empty())?;
+        match family {
+            "v" | "variable" => Some(names.place(own)),
+            // (Those that last for one formula only. Nobody can tell them from others here.)
+            "t" | "temp" => Some(names.place(&format!("temp.{own}"))),
+            _ => None,
+        }
+    }
+
+    fn word(&mut self) -> String {
+        let from = self.at;
+        while self.text.get(self.at).is_some_and(|c| c.is_ascii_alphanumeric() || b"._".contains(c)) {
+            self.at += 1;
+        }
+        String::from_utf8_lossy(&self.text[from..self.at]).to_ascii_lowercase()
     }
 
     fn choice(&mut self) -> Read {
@@ -396,25 +644,51 @@ impl Reader<'_> {
     }
 
     fn name(&mut self) -> Read {
-        let from = self.at;
-        while self.text.get(self.at).is_some_and(|c| c.is_ascii_alphanumeric() || b"._".contains(c)) {
-            self.at += 1;
+        let name = self.word();
+        if let Some(place) = self.variable(&name) {
+            let or = if self.eat("??") { Some(Box::new(self.one()?)) } else { None };
+            return Ok(Node::Kept(place, or));
         }
-        let name = String::from_utf8_lossy(&self.text[from..self.at]).to_ascii_lowercase();
         let (family, own) = name.split_once('.').unwrap_or((&name, ""));
         match family {
             "true" => Ok(Node::Number(1.0)),
             "false" => Ok(Node::Number(0.0)),
             "q" | "query" => match QUERIES.iter().position(|q| q.0 == own) {
                 Some(q) => Ok(Node::Asks(q)),
+                // (Nothing stands behind a particle that could be asked.)
+                None if self.names.is_some() => Ok(Node::Number(0.0)),
                 None => Err(format!("asks for \"{name}\": what can be asked is {}", QUERIES.map(|q| q.0).join(", "))),
             },
             "math" if own == "pi" => Ok(Node::Number(std::f32::consts::PI)),
+            "math" if self.names.is_some() && (own.starts_with("random") || own.starts_with("die_roll")) => self.chance(&name, own),
             "math" if own.starts_with("random") || own.starts_with("die_roll") => Err(format!("has \"{name}\": chance would show every player something else")),
             "math" => self.function(&name, own),
             "v" | "variable" | "t" | "temp" | "c" | "context" => Err(format!("has \"{name}\": there are no variables here")),
             _ => Err(format!("has \"{name}\", which is not known")),
         }
+    }
+
+    /// What stands in brackets behind the name of a function.
+    fn list(&mut self) -> Result<Vec<Node>, String> {
+        self.need("(")?;
+        let mut list = vec![self.choice()?];
+        while self.eat(",") {
+            list.push(self.choice()?);
+        }
+        self.need(")")?;
+        Ok(list)
+    }
+
+    /// `math.random(least, most)`, `math.die_roll(times, least, most)`, and the same with whole numbers.
+    fn chance(&mut self, name: &str, own: &str) -> Read {
+        let mut list = self.list()?;
+        match own {
+            "random" | "random_integer" => list.insert(0, Node::Number(1.0)),
+            "die_roll" | "die_roll_integer" => {}
+            _ => return Err(format!("has \"{name}\", which is not known")),
+        }
+        let list = <[Node; 3]>::try_from(list).map_err(|l| format!("gives \"{name}\" {} numbers, not as many as it takes", l.len()))?;
+        Ok(Node::Chance(Box::new(list), own.ends_with("_integer")))
     }
 
     fn function(&mut self, name: &str, own: &str) -> Read {
@@ -428,12 +702,7 @@ impl Reader<'_> {
             (_, Some(k)) => FUNCTIONS[k].1,
             _ => return Err(format!("has \"{name}\", which is not known")),
         };
-        self.need("(")?;
-        let mut list = vec![self.choice()?];
-        while self.eat(",") {
-            list.push(self.choice()?);
-        }
-        self.need(")")?;
+        let list = self.list()?;
         if list.len() != takes {
             return Err(format!("gives \"{name}\" {} number{} instead of {takes}", list.len(), if list.len() == 1 { "" } else { "s" }));
         }
@@ -493,6 +762,50 @@ mod tests {
         // What cannot be worked out is nothing.
         near("1 / 0 + math.sqrt(-1) + math.ln(0)", 0.0);
         near("0.00001 * 100000", 1.0);
+    }
+
+    #[test]
+    fn steps_keep_numbers_and_go_by_chance() {
+        let mut names = Names::default();
+        let mut rng = fastrand::Rng::with_seed(1);
+        let mut run = |text: &str, names: &mut Names| {
+            let steps = Steps::read(text, names).unwrap();
+            steps.run(&mut names.room(), &mut rng)
+        };
+        assert_eq!(run("variable.a = 2; v.b = v.a * 3; return v.b + variable.A;", &mut names), 8.0);
+        assert_eq!((names.find("a"), names.find("b"), names.find("c")), (Some(0), Some(1), None));
+        assert_eq!(run("v.color.r ?? 0.5", &mut names), 0.5);
+        assert_eq!(run("v.color.r + 1", &mut names), 1.0);
+        assert_eq!(run("v.x = v.a == 0 ? 4 : 5; temp.y = v.x; t.y", &mut names), 4.0);
+        assert_eq!(run("query.nobody_knows + q.anim_time + 1", &mut names), 1.0);
+        // Blocks, as in the game's own files.
+        assert_eq!(run("v.at ?? { v.at.x = 3; v.at.y = 4; }; v.at.x + v.at.y", &mut names), 7.0);
+        assert_eq!(run("v.at.y = 1; v.at ?? { v.at.x = 3; v.at.y = 4; }; v.at.x + v.at.y", &mut names), 1.0);
+        assert_eq!(run("v.p = 2; v.p > 1 ? { v.q = 5; } : { v.q = 6; } v.p < 1 ? { return 9; }; v.q", &mut names), 5.0);
+        assert_eq!(run("v.p = 2; v.p > 1 ? { return v.p * 4; }; 3", &mut names), 8.0);
+        let half = Steps::read("v.p ?? { return 8; }; v.p = 1; 6", &mut names).unwrap().divided(2.0);
+        let mut room = names.room();
+        assert_eq!((half.run(&mut room, &mut fastrand::Rng::new()), names.find("p")), (4.0, Some(names.place("p"))));
+        room[names.place("p")] = 0.0;
+        assert_eq!(half.run(&mut room, &mut fastrand::Rng::new()), 3.0);
+        assert_eq!(run("", &mut names), 0.0);
+        let seen: std::collections::BTreeSet<i32> = (0..200).map(|_| run("math.random_integer(1, 3)", &mut names) as i32).collect();
+        assert_eq!(seen.into_iter().collect::<Vec<_>>(), [1, 2, 3]);
+        assert!((0..200).map(|_| run("math.random(-1, 1)", &mut names)).all(|v| (-1.0..1.0).contains(&v)));
+        assert!((0..200).map(|_| run("math.die_roll(3, 1, 2)", &mut names)).all(|v| (3.0..6.0).contains(&v)));
+        assert_eq!([Steps::read("0.5", &mut names).unwrap().always(), Steps::read("v.a", &mut names).unwrap().always()], [Some(0.5), None]);
+        for (wrong, why) in [
+            ("query.x = 2", "no variable"),
+            ("v.a = 2 v.b", "makes no sense"),
+            ("math.random(1)", "not as many"),
+            ("loop(3, {v.a = 1;})", "not known"),
+            ("v.a =", "ends where"),
+            ("v.a ?? { v.a = 1;", "is missing"),
+            ("v.a = 1; }", "makes no sense"),
+        ] {
+            let said = Steps::read(wrong, &mut names).unwrap_err();
+            assert!(said.contains(why), "{wrong}: {said}");
+        }
     }
 
     #[test]

@@ -118,8 +118,12 @@ fn halves_well(png: &[u8]) -> Cow<'_, [u8]> {
     let Some((w, h)) = size else { return Cow::Borrowed(png) };
     let by = 16 >> (w | h).trailing_zeros();
     // (Each pixel becomes several; a large picture gets a few more instead.)
-    let side = |n: u32| if w.max(h).saturating_mul(by) <= 256 { n * by } else { n.next_multiple_of(16) };
-    Image::decode_png(png).map_or(Cow::Borrowed(png), |image| Cow::Owned(image.scaled(side(w), side(h)).encode_png()))
+    // (A column of pictures, of those that move, stays as many times as high as it is wide.)
+    let column = h % w == 0;
+    let largest = if column { w } else { w.max(h) };
+    let side = |n: u32| if largest.saturating_mul(by) <= 256 { n * by } else { n.next_multiple_of(16) };
+    let to = [side(w), if column { side(w) * (h / w) } else { side(h) }];
+    Image::decode_png_within(png, 4096).map_or(Cow::Borrowed(png), |image| Cow::Owned(image.scaled(to[0], to[1]).encode_png()))
 }
 
 #[cfg(test)]
@@ -176,6 +180,7 @@ mod tests {
         assert_eq!([size(16, 16), size(128, 128), size(48, 16)], [(16, 16), (128, 128), (48, 16)], "as they are");
         assert_eq!([size(1, 1), size(8, 8), size(20, 20), size(24, 24)], [(16, 16), (16, 16), (80, 80), (48, 48)]);
         assert_eq!([size(100, 100), size(511, 511)], [(112, 112), (512, 512)]);
+        assert_eq!([size(20, 200), size(24, 72), size(100, 300)], [(80, 800), (48, 144), (112, 336)], "columns");
         let png = spots.encode_png();
         let larger = Image::decode_png(&halves_well(&png)).unwrap();
         assert_eq!([(6, 10), (7, 11), (8, 10), (5, 11)].map(|(x, y)| larger.get(x, y)[0]), [200, 200, 0, 0]);

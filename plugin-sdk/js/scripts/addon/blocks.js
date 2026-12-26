@@ -79,6 +79,31 @@ export class Blocks {
     this.loot = loot
     this.textures = addon.merged('textures/terrain_texture.json', file => file.texture_data ?? {})
     this.drawn = addon.merged('blocks.json')
+    const flipbook = 'textures/flipbook_textures.json'
+    /** Which of the pictures move, by their short names. */
+    this.flips = new Map()
+    for (const { folder } of addon.resources) {
+      const all = addon.known.has(folder + flipbook) ? addon.json(folder + flipbook) : []
+      if (Array.isArray(all)) for (const one of all) if (one?.atlas_tile) this.flips.set(one.atlas_tile, one)
+    }
+  }
+
+  /** How the picture in a file moves, by the file's path, once it was asked for. */
+  flipping = new Map()
+
+  /** A picture of a block that is drawn now. If it moves this is all of it, and `moves` says how. */
+  picture(path, how, most) {
+    const flip = this.flipping.get(path)
+    const column = flip && this.addon.sized(path, 'column', most)
+    const count = column ? column.height / column.width : 1
+    if (count <= 1 || !Number.isInteger(count)) return this.addon.picture(path, how, most)
+    // (There is one way to move for all pictures of a block.)
+    this.moves ??= {
+      ticks: Math.min(Math.max(Math.round(flip.ticks_per_frame ?? 1), 1), 1200),
+      blend: flip.blend_frames ?? true,
+      order: Array.isArray(flip.frames) ? flip.frames.filter(n => Number.isInteger(n) && n >= 0 && n < count).slice(0, 256) : [],
+    }
+    return column.png
   }
 
   /** The picture that Bedrock knows by a short name (`cool_table`): the path of its file. */
@@ -86,7 +111,11 @@ export class Blocks {
     const of = this.textures[short]?.textures ?? this.addon.game.block(short)
     const first = Array.isArray(of) ? of[0] : of
     const path = typeof first === 'string' ? first : (first?.variations?.[0]?.path ?? first?.path)
-    if (path) return path
+    if (path) {
+      const flip = this.flips.get(short) ?? (this.textures[short] ? undefined : this.addon.game.flip(short))
+      if (flip) this.flipping.set(path, flip)
+      return path
+    }
     this.addon.note(`there is no block picture ${short}`)
     return undefined
   }
@@ -152,13 +181,17 @@ export class Blocks {
     const large = elements.length ? (elements.length > 256 ? `it has ${elements.length} boxes, and 256 are the most` : tooLarge(elements)) : 'nothing of it can be seen'
     if (large) return void this.addon.note(`${block} is drawn as a plain cube: ${large}`)
     if (uneven) this.addon.note(`${block}: ${uneven} boxes of its model are turned round several lines at once, which Java cannot draw: they stand straighter`)
+    const before = this.moves
+    this.moves = undefined
     const textures = [...pictures].flatMap(([path, key]) => {
-      const png = this.addon.picture(path, 'square', 64)
+      const png = this.picture(path, 'square', 256)
       return png ? [[key, png]] : []
     })
+    const { moves } = this
+    this.moves = before
     if (textures.length < pictures.size) return undefined
     const name = `${block}${this.models.some(model => model.name === block) ? `_${this.models.length}` : ''}`
-    this.models.push({ name, model: JSON.stringify({ elements }), textures })
+    this.models.push({ name, model: JSON.stringify({ elements }), textures, moves })
     this.reach ??= new Map()
     this.reach.set(name, elements)
     return name
@@ -166,7 +199,7 @@ export class Blocks {
 
   /** The pictures of a drawing as a block of Flint's has them. */
   pictures({ textures, any, model }) {
-    const png = path => (path ? this.addon.picture(path, 'first', 512) : undefined)
+    const png = path => (path ? this.picture(path, 'first', 512) : undefined)
     if (!textures) return { texture: png(any), model }
     const texture = png(any)
     const other = path => (path && path !== any ? png(path) : undefined)
@@ -216,6 +249,7 @@ export class Blocks {
     const plain = look(first)
     const drawing = this.drawing(id, name, plain)
     const { shape, plant } = this.shapeOf(plain, drawing, turnsBy, has(position, 'vertical_half'))
+    this.moves = undefined
     const made = this.pictures(drawing)
     made.texture ??= missing()
 
@@ -249,6 +283,7 @@ export class Blocks {
       waterlogs: Boolean(component(plain, 'liquid_detection')?.detection_rules?.some(rule => rule.can_contain_liquid)) && shape !== 'halves' && !plant && Boolean(drawing.model || drawing.through),
       properties,
       sounds: likeSound && this.soundsOf(likeSound),
+      moves: this.moves,
     }
     if (item) {
       block.itemTexture = item.texture

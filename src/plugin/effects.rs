@@ -2,7 +2,7 @@
 //! the flame of a torch, the smoke of a chimney, the hum of a machine. The server shows it to who is
 //! near, now and then, as Java clients do on their own for the game's blocks.
 
-use super::sparks::{self, Burst};
+use super::sparks::{self, Burst, Options};
 use super::{BlockEffect, GivenOff};
 use crate::command::reader::Reader;
 use crate::command::snbt::parse_compound;
@@ -33,10 +33,41 @@ pub const FAR: f64 = 32.0;
 
 type Place = [i32; 3];
 
-enum What {
-    Own { id: String, tint: [f32; 3], scale: f32 },
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum What {
+    Own(String, Options),
     Game(Particle),
     Sound { id: String, range: Option<f32>, category: u8, volume: f32, pitch: f32 },
+}
+
+impl What {
+    /// A sound of a plugin's own, or one of the game's, which goes into this category.
+    pub fn sound(id: String, volume: f32, pitch: f32, category: u8) -> What {
+        let all = super::content::get();
+        let own = all.as_ref().and_then(|c| c.sound(&id));
+        let (range, category) = (own.map(|s| s.range as f32), own.map_or(category, |s| super::sounds::category(s.category)));
+        What::Sound { id, range, category, volume, pitch }
+    }
+
+    pub fn told(&self, pos: [f64; 3], spread: [f32; 3], speed: f32, count: i32, seed: i64) -> CmdEvent {
+        match self {
+            What::Own(id, Options { tint, scale, given }) => {
+                CmdEvent::Burst(Burst { id: id.clone(), tint: *tint, scale: *scale, force: false, pos, spread, speed, count, given: given.clone() })
+            }
+            What::Game(particle) => CmdEvent::Particle { particle: particle.clone(), force: false, pos, delta: spread, speed, count },
+            What::Sound { id, range, category, volume, pitch } => {
+                CmdEvent::Sound { id: id.clone(), range: *range, category: *category, pos, volume: *volume, pitch: *pitch, seed }
+            }
+        }
+    }
+
+    /// How far away players are told of it.
+    pub fn range(&self) -> f64 {
+        match self {
+            What::Sound { range, volume, .. } => range.unwrap_or(16.0) as f64 * volume.max(1.0) as f64,
+            _ => FAR,
+        }
+    }
 }
 
 /// One effect, checked.
@@ -78,15 +109,7 @@ impl Shown {
     }
 
     fn told(&self, pos: [f64; 3], spread: [f32; 3], seed: i64) -> CmdEvent {
-        let Effect { what, count, speed, .. } = &*self.effect;
-        let (count, speed) = (*count, *speed);
-        match what {
-            What::Own { id, tint, scale } => CmdEvent::Burst(Burst { id: id.clone(), tint: *tint, scale: *scale, force: false, pos, spread, speed, count }),
-            What::Game(particle) => CmdEvent::Particle { particle: particle.clone(), force: false, pos, delta: spread, speed, count },
-            What::Sound { id, range, category, volume, pitch } => {
-                CmdEvent::Sound { id: id.clone(), range: *range, category: *category, pos, volume: *volume, pitch: *pitch, seed }
-            }
-        }
+        self.effect.what.told(pos, spread, self.effect.speed, self.effect.count, seed)
     }
 
     pub fn is_sound(&self) -> bool {
@@ -198,25 +221,22 @@ fn read(e: BlockEffect) -> Result<Effect, String> {
             if !(volume > 0.0 && volume <= 4.0) || !(0.5..=2.0).contains(&pitch) {
                 return Err(format!("a sound's volume is up to 4 and its pitch 0.5 to 2, not {volume} and {pitch}"));
             }
-            let own = super::content::get();
-            let own = own.as_ref().and_then(|c| c.sound(&id));
-            let category = own.map_or(super::SoundCategory::Block, |s| s.category);
-            let (range, category) = (own.map(|s| s.range as f32), super::sounds::category(category));
-            Ok(Effect { what: What::Sound { id, range, category, volume, pitch }, count: 0, speed: 0.0, spread: [0.0; 3], at, one_in })
+            let what = What::sound(id, volume, pitch, super::sounds::category(super::SoundCategory::Block));
+            Ok(Effect { what, count: 0, speed: 0.0, spread: [0.0; 3], at, one_in })
         }
     }
 }
 
 /// The particle a text names, with its options after the name as in `spawn-particle`.
-fn particles(text: &str) -> Result<What, String> {
+pub(super) fn particles(text: &str) -> Result<What, String> {
     let (name, options) = text.split_at(text.find('{').unwrap_or(text.len()));
     let wrong = |e: String| format!("bad options for {name}: {e}");
     let read = |s: &str| parse_compound(&mut Reader::new(s)).map_err(|e| wrong(e.msg().to_plain()));
     let options = Some(options.trim()).filter(|o| !o.is_empty()).map(read).transpose()?;
     let id = with_space(name.trim());
-    if super::content::get().is_some_and(|c| c.particle(&id).is_some()) {
-        let (tint, scale) = sparks::options(options.as_ref()).map_err(wrong)?;
-        return Ok(What::Own { id, tint, scale });
+    if let Some(own) = super::content::get().and_then(|c| c.particle(&id)) {
+        let options = sparks::options(options.as_ref(), own.effect.is_some()).map_err(wrong)?;
+        return Ok(What::Own(id, options));
     }
     let ty = particle::by_name(&id).ok_or_else(|| format!("unknown particle {name}"))?;
     Ok(What::Game(particle::parse(ty, options.as_ref()).map_err(wrong)?.asked_for()))
@@ -263,13 +283,9 @@ fn shown(effect: &Arc<Effect>, state: u16) -> Shown {
         let to_wall = turned([0.0, 0.22, 0.27], facing);
         at = std::array::from_fn(|i| at[i] + to_wall[i]);
     }
-    let range = match &effect.what {
-        What::Sound { range, volume, .. } => range.unwrap_or(16.0) as f64 * volume.max(1.0) as f64,
-        _ => FAR,
-    };
     // (How far they are spread out is a size; with a count of 0 it is the way one flies.)
     let spread = if effect.count == 0 { spread } else { spread.map(f64::abs) };
-    Shown { effect: effect.clone(), at: at.map(|v| v + 0.5), spread: spread.map(|v| v as f32), one_in: effect.one_in, range }
+    Shown { effect: effect.clone(), at: at.map(|v| v + 0.5), spread: spread.map(|v| v as f32), one_in: effect.one_in, range: effect.what.range() }
 }
 
 /// A way or a point from the middle of a block that is made with its front to the north, once it

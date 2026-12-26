@@ -43,6 +43,7 @@ use super::in_hand;
 use super::liquids;
 use super::mobs::{self, OwnMob};
 use super::menu_pictures;
+use super::moving;
 use super::models::{self, Model};
 use super::pieces;
 use super::languages::{Line, Names};
@@ -83,6 +84,9 @@ use uuid::Uuid;
 pub const MARK: &str = "flint:item";
 /// The vanilla item plugin items are made of (see the module documentation).
 const CARRIER: &str = "recovery_compass";
+/// The folder in Bedrock's pack with the first pictures of what moves, for forms. (No block has a `/` in its name, nor the
+/// name of the folder with models' pictures.)
+const STILL: &str = "still";
 /// The carrier's own stack limit: items that keep it need no `max_stack_size` component.
 const CARRIER_STACK: u8 = 64;
 /// Limits on what a plugin may add.
@@ -211,6 +215,8 @@ pub struct Block {
     pub id: String,
     /// The name players see.
     pub display: String,
+    /// Its pictures may move (`plugin::moving`).
+    pub moves: bool,
     pub material: BlockMaterial,
     pub hardness: f32,
     pub blast_resistance: f32,
@@ -321,6 +327,12 @@ impl Drawn {
 }
 
 impl Block {
+    /// Which of its pictures stands for it in a slot, as the end of the file's name.
+    fn slot_part(&self) -> &str {
+        let [side, _, _, front, ..] = &self.drawn[0].parts;
+        if self.shape == blocks::Shape::Cube { front } else { side }
+    }
+
     /// Drawn with a model, and drawn at all.
     fn has_model(&self) -> bool {
         self.look != blocks::Look::Unseen && self.drawn[0].model.is_some()
@@ -694,6 +706,7 @@ fn block_problem(b: &CustomBlock) -> Option<String> {
     name_problem(&b.name)
         .or_else(|| stands_for(&b.name).map(|_| "Flint has blocks of that name".into()))
         .or_else(|| display_problem(&b.display_name))
+        .or_else(|| moving::problem(b.moves.as_ref()))
         .or_else(|| texture_problem("texture", &b.texture))
         .or_else(|| sides_problem(b.turns, &sides_of(b)))
         .or_else(|| {
@@ -1487,6 +1500,13 @@ pub fn check(mut declared: Declared) -> Checked {
     let actors: std::collections::HashSet<&str> = models.iter().map(|m| m.id.as_str()).chain(mobs::shapes_of(&mobs).map(|s| s.actor.as_str())).collect();
     let paintings = arts::settle(declared.paintings, |name| actors.contains(name));
     let particles = sparks::check(declared.particles, &mut left_out);
+    let there = |id: &str, sound: bool| if sound { sounds.iter().any(|s| s.id == id) } else { particles.iter().any(|p| p.id == id) };
+    for shape in mobs::shapes_of(&mobs) {
+        shape.wrong_cues(there).iter().for_each(|why| log::warn!("plugin {}: the mob {}: {why}", split(&shape.id).0, shape.id));
+    }
+    for m in &moves {
+        m.wrong_cues(there).iter().for_each(|why| log::warn!("plugin {}: for players: {why}", split(&m.id).0));
+    }
     let menu_pictures = menu_pictures::check(declared.menu_pictures, &mut left_out);
     Checked { names: declared.names, order, items, blocks, icons, menu_pictures, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, leaves, looks_of_players, sounds, mobs, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages), left_out }
 }
@@ -1732,12 +1752,12 @@ impl Registry {
                 Some(own) => Some(Cow::Borrowed(own.as_slice())),
                 // (Of a tall one the upper half, as of vanilla's.)
                 None if b.fluid.is_some() => Some(Cow::Owned(liquids::bucket(&b.texture))),
-                None if shape_of(b) == blocks::Shape::TallPlant => Some(Cow::Borrowed(b.top.as_ref().unwrap_or(&b.texture).as_slice())),
+                None if shape_of(b) == blocks::Shape::TallPlant => Some(moving::still(b.top.as_ref().unwrap_or(&b.texture))),
                 None if shape_of(b).is_hung() => Some(Cow::Owned(hung::icon(shape_of(b), &b.texture))),
                 None if matches!(b.shape, BlockShape::Lever | BlockShape::Torch) => {
                     Some(Cow::Owned(fixed::icon(shape_of(b), &b.texture, b.top.as_ref().unwrap_or(&b.texture))))
                 }
-                None if b.plant.is_some() || matches!(shape_of(b), blocks::Shape::Pane | blocks::Shape::Rail(_)) => Some(Cow::Borrowed(b.texture.as_slice())),
+                None if b.plant.is_some() || matches!(shape_of(b), blocks::Shape::Pane | blocks::Shape::Rail(_)) => Some(moving::still(&b.texture)),
                 None if !b.places.is_empty() || b.shape == BlockShape::Bed => {
                     let id = with_values(b, 0).model.map(|name| format!("{}:{name}", split(id).0));
                     models.iter().find(|m| Some(&m.id) == id.as_ref()).map(|m| Cow::Owned(whole::icon(m)))
@@ -1828,6 +1848,7 @@ impl Registry {
                 Block {
                     id: id.clone(),
                     display: b.display_name.trim().to_string(),
+                    moves: b.moves.is_some(),
                     material: b.material,
                     hardness: b.hardness,
                     blast_resistance: b.blast_resistance,
@@ -2020,9 +2041,9 @@ impl Registry {
         if b.has_model() {
             return Some(flat(format!("slot/{name}")));
         }
-        let [side, _, _, front, ..] = &b.drawn[0].parts;
-        let part = if b.shape == blocks::Shape::Cube { front } else { side };
-        Some((format!("{ns}:block/{name}{part}"), format!("textures/blocks/{ns}/{name}{part}")))
+        let part = b.slot_part();
+        let folder = if b.moves { format!("{ns}/{STILL}") } else { ns.into() };
+        Some((format!("{ns}:block/{name}{part}"), format!("textures/blocks/{folder}/{name}{part}")))
     }
 
     /// The path of one of their icons in Bedrock's pack. (On Java it is a character.)
@@ -3100,7 +3121,7 @@ fn java_pack(
         }
         // (Those that move: `leaves`.)
         for (part, png) in pictures.iter().filter(|_| !matches!(b.look, blocks::Look::Leaves(_))) {
-            zip.picture(&format!("assets/{ns}/textures/block/{name}{part}.png"), png);
+            moving::java(&mut zip, &format!("assets/{ns}/textures/block/{name}{part}.png"), png);
         }
     }
     // Those whose looks are in the hands of entities.
@@ -3394,15 +3415,18 @@ fn bedrock_pack(
         ));
     }
     if !blocks.is_empty() {
-        let mut terrain = serde_json::Map::new();
+        let mut tiles = moving::Tiles::default();
         let mut sounds = serde_json::Map::new();
         sounds.insert("format_version".into(), serde_json::json!([1, 1, 0]));
         for (b, pngs) in blocks.iter().zip(block_textures) {
             let (ns, name) = split(&b.id);
             let atlas = b.drawn[0].textures[0].strip_suffix(b.drawn[0].parts[0].as_str()).unwrap_or_default();
             for (part, png) in pngs.iter().filter(|_| !matches!(b.look, blocks::Look::Leaves(_))) {
-                terrain.insert(format!("{atlas}{part}"), serde_json::json!({ "textures": format!("textures/blocks/{ns}/{name}{part}") }));
-                files.push((format!("textures/blocks/{ns}/{name}{part}.png"), png.to_vec()));
+                tiles.add(format!("{atlas}{part}"), format!("textures/blocks/{ns}/{name}{part}"), png, &mut files);
+                if b.moves && part == b.slot_part() {
+                    // (A form would show all pictures of the column.)
+                    files.push((format!("textures/blocks/{ns}/{STILL}/{name}{part}.png"), moving::still(png).into_owned()));
+                }
             }
             let sound = if b.sounds.is_some() { b.id.as_str() } else { bedrock_sound(b) };
             sounds.insert(b.id.clone(), serde_json::json!({ "sound": sound }));
@@ -3447,8 +3471,7 @@ fn bedrock_pack(
                 let atlas = file.split('.').next().unwrap_or(file);
                 if pictured.insert(atlas) {
                     for (key, png) in m.keys.iter().zip(&m.textures) {
-                        terrain.insert(model_picture(atlas, key), serde_json::json!({ "textures": format!("textures/blocks/{ns}/model/{name}/{key}") }));
-                        files.push((format!("textures/blocks/{ns}/model/{name}/{key}.png"), png.clone()));
+                        tiles.add(model_picture(atlas, key), format!("textures/blocks/{ns}/model/{name}/{key}"), png, &mut files);
                     }
                 }
             } else if fences::is_joined(b.shape) {
@@ -3515,18 +3538,14 @@ fn bedrock_pack(
         }
         if let Some(leaves) = leaves {
             let tile = |id: &str| blocks.iter().find(|b| b.id == id).map(|b| b.drawn[0].textures[0].clone());
-            leaves.bedrock_files(tile, &mut terrain, &mut files);
+            leaves.bedrock_files(tile, &mut tiles.named, &mut files);
         }
         let nothing = |d: &Drawn| d.pictures.iter().any(|(_, picture)| picture == UNSEEN);
         if blocks.iter().any(|b| b.look == blocks::Look::Unseen || b.drawn.iter().any(nothing)) {
             // What a block that is not drawn is drawn with.
-            terrain.insert(UNSEEN.into(), serde_json::json!({ "textures": "textures/blocks/flint_unseen" }));
-            files.push(("textures/blocks/flint_unseen.png".into(), Image::new(16, 16).encode_png()));
+            tiles.add(UNSEEN.into(), "textures/blocks/flint_unseen".into(), &Image::new(16, 16).encode_png(), &mut files);
         }
-        files.push((
-            "textures/terrain_texture.json".into(),
-            json(serde_json::json!({ "resource_pack_name": "vanilla", "texture_name": "atlas.terrain", "padding": 8, "num_mip_levels": 4, "texture_data": terrain })),
-        ));
+        tiles.write(&mut files);
         files.push(("blocks.json".into(), json(sounds.into())));
         let own = blocks.iter().filter_map(|b| {
             let template = template_of(b.shape.is_plant(), b.shape == blocks::Shape::Fluid, b.material).0;
@@ -3624,7 +3643,7 @@ pub mod tests {
         BlockValue { name: name.into(), texture: None, top: None, bottom: None, front: None, back: None, left: None, right: None, model: None, light: None, drops: None }
     }
 
-    fn block(name: &str, shown: &str) -> CustomBlock {
+    pub fn block(name: &str, shown: &str) -> CustomBlock {
         CustomBlock {
             name: name.into(),
             display_name: shown.into(),
@@ -3655,6 +3674,7 @@ pub mod tests {
             waterlogs: false,
             item_texture: None,
             redstone_only: false,
+            moves: None,
             sapling: None,
             decays: false,
             item_traits: None,
@@ -3735,6 +3755,7 @@ pub mod tests {
             name: "wheel".into(),
             model: r##"{"elements": [{"from": [1, 7, 1], "to": [15, 9, 15], "faces": {"up": {"texture": "#side"}, "north": {"texture": "#rim"}}}]}"##.into(),
             textures: vec![("side".into(), png(16, [120, 120, 120, 255])), ("rim".into(), png(16, [60, 60, 60, 255]))],
+            moves: None,
         }
     }
 
@@ -3748,6 +3769,7 @@ pub mod tests {
                 r#"{{"elements": [{{"from": [0, 0, 0], "to": [32, 8, 16], "faces": {faces}}}, {{"from": [20, 8, 4], "to": [28, 32, 12], "faces": {faces}}}]}}"#
             ),
             textures: vec![("wood".into(), png(16, [150, 110, 60, 255]))],
+            moves: None,
         }
     }
 
@@ -5275,7 +5297,7 @@ pub mod tests {
         }
         let model = |name: &str, to: f32| {
             let boxes = format!(r##"{{"elements": [{{"from": [0, 0, -16], "to": [16, 4, {to}], "faces": {{"up": {{"texture": "#a"}}}}}}]}}"##);
-            ("inn".to_string(), CustomModel { name: name.into(), model: boxes, textures: vec![("a".into(), png(16, [9, 9, 9, 255]))] })
+            ("inn".to_string(), CustomModel { name: name.into(), model: boxes, textures: vec![("a".into(), png(16, [9, 9, 9, 255]))], moves: None })
         };
         let with = |name: &str, m: &str| ("inn".to_string(), CustomBlock { model: Some(m.into()), ..of(name) });
         let blocks = vec![("inn".to_string(), of("cot")), with("mat", "mat"), with("half", "head_alone"), with("lost", "nowhere")];
@@ -5906,6 +5928,68 @@ pub mod tests {
         assert_eq!(chest.drawn[0].pictures[1].1, "flint_gems_chest_left");
         let bedrock = super::super::zip::read(&reg.bedrock.zip);
         assert_eq!(file(&bedrock, "textures/blocks/gems/chest-1-1_front.png"), color(23).unwrap());
+    }
+
+    /// A picture that is a column moves in the world, on both editions, and everything else takes its first one.
+    #[test]
+    fn pictures_that_move_are_in_both_packs() {
+        let colors = [[200, 0, 0, 255], [0, 200, 0, 255], [0, 0, 200, 255]];
+        let column = crate::plugin::moving::tests::column(16, &colors);
+        let moves = Some(crate::plugin::PictureMoves { ticks: 6, blend: true, order: vec![0, 1, 2, 1] });
+        let wheel = CustomModel {
+            name: "wheel".into(),
+            model: serde_json::json!({ "elements": [{ "from": [0, 0, 0], "to": [16, 8, 16], "faces": { "up": { "texture": "#rim" }, "north": { "texture": "#hub" } } }] }).to_string(),
+            textures: vec![("rim".into(), column.clone()), ("hub".into(), png(16, [9, 9, 9, 255]))],
+            moves: moves.clone(),
+        };
+        let lit = BlockProperty { name: "lit".into(), values: vec![value("false"), BlockValue { front: Some(column.clone()), ..value("true") }] };
+        let blocks = vec![
+            CustomBlock { moves: moves.clone(), properties: vec![lit], ..block("oven", "Oven") },
+            CustomBlock { moves: moves.clone(), texture: column.clone(), top: Some(png(16, [1, 2, 3, 255])), ..block("lamp", "Lamp") },
+            CustomBlock { moves, model: Some("wheel".into()), look: BlockLook::SeeThrough, ..block("mill", "Mill") },
+            CustomBlock { texture: column.clone(), ..block("still", "Still") },
+        ];
+        let mut c = crate::plugin::moving::tests::content(blocks, vec![wheel]);
+        let mut notes = Vec::new();
+        crate::plugin::moving::cut("gems", &mut c, &mut notes);
+        assert_eq!(notes, [""; 0]);
+        let of = |b| ("gems".to_string(), b);
+        let declared = Declared { blocks: c.blocks.into_iter().map(of).collect(), models: c.models.into_iter().map(|m| ("gems".to_string(), m)).collect(), ..Default::default() };
+        let checked = check(declared);
+        assert!(checked.blocks.iter().all(|b| b.1.name != "still"), "one that does not say that it moves has a picture that is not square");
+        let reg = Registry::build(checked, 900).unwrap();
+
+        let java = super::super::zip::read(&reg.java.zip);
+        for name in ["oven-1_front", "lamp", "model/wheel/rim"] {
+            assert_eq!(file(&java, &format!("assets/gems/textures/block/{name}.png")), column, "{name}");
+            let how = parsed(&java, &format!("assets/gems/textures/block/{name}.png.mcmeta"));
+            assert_eq!(how, serde_json::json!({ "animation": { "frametime": 6, "interpolate": true, "frames": [0, 1, 2, 1] } }));
+        }
+        assert_eq!(java.iter().filter(|(n, _)| n.ends_with(".png.mcmeta")).count(), 3);
+
+        let bedrock = super::super::zip::read(&reg.bedrock.zip);
+        let moving = parsed(&bedrock, "textures/flipbook_textures.json");
+        let one = |tile: &str| moving.as_array().unwrap().iter().find(|m| m["atlas_tile"] == tile).unwrap_or_else(|| panic!("{tile} in {moving}")).clone();
+        assert_eq!(moving.as_array().unwrap().len(), 3);
+        assert_eq!(
+            one("flint_gems_lamp"),
+            serde_json::json!({ "flipbook_texture": "textures/blocks/gems/lamp", "atlas_tile": "flint_gems_lamp", "ticks_per_frame": 6, "blend_frames": true, "frames": [0, 1, 2, 1] })
+        );
+        assert_eq!(file(&bedrock, "textures/blocks/gems/lamp.png"), column);
+        assert_eq!(file(&bedrock, "textures/blocks/gems/model/wheel/rim.png"), column);
+        let terrain = parsed(&bedrock, "textures/terrain_texture.json");
+        assert_eq!(terrain["texture_data"][one("flint_gems_oven-1_front")["atlas_tile"].as_str().unwrap()]["textures"], "textures/blocks/gems/oven-1_front");
+        // A form shows one of them.
+        let (sprite, path) = reg.slot_picture("gems:lamp").unwrap();
+        assert_eq!((sprite.as_str(), path.as_str()), ("gems:block/lamp", "textures/blocks/gems/still/lamp"));
+        assert_eq!(Image::decode_png(file(&bedrock, &format!("{path}.png"))).unwrap().get(3, 3), colors[0]);
+        // The model on its own is an entity there, which shows one picture of all its sides after the other.
+        let controller = parsed(&bedrock, "render_controllers/flint_gems_wheel.json");
+        let controller = &controller["render_controllers"]["controller.render.flint.gems_wheel"];
+        assert_eq!(controller["arrays"]["textures"]["Array.steps"], serde_json::json!(["Texture.default", "Texture.skin1", "Texture.skin2", "Texture.skin1"]));
+        assert_eq!(controller["textures"][0], "Array.steps[math.mod(math.floor(q.life_time * 20 / 6), 4)]");
+        let third = Image::decode_png(file(&bedrock, "textures/entity/flint/gems_wheel_2.png")).unwrap();
+        assert_eq!((third.w, third.h, third.get(3, 3), third.get(3, 20)), (16, 32, colors[2], [9, 9, 9, 255]));
     }
 
     #[test]

@@ -26,7 +26,8 @@ p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))
 
 - **Flying:** a player who may fly takes no fall damage. `speed` is a multiple of creative
   mode's, 0 to 10. It outlives a change of game mode; creative and spectator players may
-  always fly.
+  always fly. Who glides with an elytra gets a push from `p.boost_glide(None)`, as from a firework
+  rocket: for rings in the air to fly through, or a wind that carries.
 - **Hiding:** other players lose the hidden one from the world and from the player list,
   and are not told when they come or go in it. With a permission named, whoever has it
   sees them still, and that follows `/perm` within a second. A player who joins is shown
@@ -303,6 +304,8 @@ player.set_breath(300)?;                                    // and `breath()` sa
 - After a blow the game lets nobody be hurt for half a second, except by something stronger, and then
   only by as much as it is stronger. That time is what `set_rest_after_hurt` changes: 0 for fights with
   fast blows, longer for calmer ones. A mob keeps it, a player has it until they leave.
+- `p.attack_strength()` is how far what a player hits with has recharged since their last blow, from 0 to 1: a
+  weapon of yours can wait for the full swing before it does something special.
 - Whoever is saved is saved where they are: in the void or in lava they are asked about again soon, so
   put them somewhere else. `/kill` and what plugins do themselves ask nobody, and neither do the ender
   dragon and armour stands.
@@ -464,7 +467,9 @@ more. An animation fades in and out by itself, and the next one takes over from 
 is, so blows of a combo flow into each other. (It takes 0.15 seconds to fade out: have a whole turn
 of the body done by then, or it turns back.) One that loops, or stays at its end, goes on until
 `Player::stop_playing`. Formulas work as in mobs' animations if they ask for the time only
-(`query.anim_time`) and the animation has a length.
+(`query.anim_time`) and the animation has a length. [Particles and sounds](mobs.md#mobs-of-your-own) work as there
+too: sparks along a blade, a stamp. They come from the player's feet, from one of the bones above, or from
+`rightItem` and `leftItem`, the hands, and every player near sees and hears them, with or without the mod.
 
 - **Bedrock** players see it on others and on themselves from outside. Through their own eyes they
   see the game's own blow.

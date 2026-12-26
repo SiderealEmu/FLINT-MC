@@ -1,4 +1,4 @@
-//! `flint --new-plugin <name>.js`: a script, a plugin that needs no building (see `scripts.rs`), and what
+//! `flint --new-plugin <name>.js` (or `.ts`): a script, a plugin that needs no building (see `scripts.rs`), and what
 //! editors go by, beside it.
 
 use super::{API_VERSION, text};
@@ -8,6 +8,8 @@ use std::path::Path;
 const CODE: &str = include_str!("../../../plugin-sdk/js/scripts/starter.js");
 const TESTS: &str = include_str!("../../../plugin-sdk/js/starter/hello.test");
 const CONFIG: &str = include_str!("../../../plugin-sdk/js/scripts/jsconfig.json");
+/// What stands in a config from before there were scripts in TypeScript.
+const ONLY_JS: &str = r#""include": ["*.js", "*/**/*.js", "flint-plugin.d.ts"]"#;
 /// The types of what scripts can use. (What was there of an older Flint is renewed.)
 const TYPES: &str = "flint-plugin.d.ts";
 
@@ -22,7 +24,8 @@ pub fn make(file: &Path) -> Result<String, String> {
     };
     let new = !file.exists();
     if new {
-        write(file, text(CODE).replace("my-plugin", &id))?;
+        let ending = file.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+        write(file, text(CODE).replace("my-plugin.js", &format!("my-plugin.{ending}")).replace("my-plugin", &id))?;
         if !own.exists() {
             write(&own.join(format!("tests/{id}.test")), text(TESTS))?;
         }
@@ -31,7 +34,8 @@ pub fn make(file: &Path) -> Result<String, String> {
     if let Some(types) = &types {
         write(&folder.join(TYPES), types.clone())?;
         let config = folder.join("jsconfig.json");
-        if !config.exists() {
+        let before = std::fs::read_to_string(&config).ok();
+        if before.as_ref().is_none_or(|c| c.contains(ONLY_JS)) {
             write(&config, text(CONFIG))?;
         }
     }
@@ -66,8 +70,13 @@ mod tests {
         assert_eq!(read("my-shop.js"), "mine");
         if crate::plugin::scripts_run_here() {
             let types = read(TYPES);
-            assert!(types.contains("declare const server: typeof") && types.contains("declare module '*.png'") && read("jsconfig.json").contains(TYPES));
+            assert!(types.contains("declare const server: typeof") && types.contains("declare module '*.png'") && read("jsconfig.json").contains("checkJs"));
         }
+        // In TypeScript just as well, also beside one that was begun before that was possible.
+        std::fs::write(dir.join("jsconfig.json"), format!("{{ {ONLY_JS} }}")).unwrap();
+        make(&dir.join("typed.ts")).unwrap();
+        assert!(read("typed.ts").contains("--test-plugin typed.ts`") && read("typed/tests/typed.test").contains("/hello"));
+        assert_eq!(read("jsconfig.json").contains("\"*.ts\""), crate::plugin::scripts_run_here());
         assert!(make(&dir.join("My Shop.js")).unwrap_err().contains("lowercase"));
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -103,6 +103,31 @@ tool, pistons push them, TNT breaks them, mobs walk on them, light spreads from 
 the world saves them under their own names. Commands know them: `/setblock ~ ~ ~
 gems:ruby_ore`, `/fill`, `/execute if block`.
 
+### Pictures that move
+
+A picture that moves, as those of a sea lantern or a magma block do, is a column: square pictures of one size, one below
+the other in the same PNG. Say with `moves` how it goes on:
+
+```rust
+CustomBlock::new("beacon_core", "Beacon Core", include_bytes!("../assets/beacon_core.png"))
+    .light(12)
+    .moves(PictureMoves::every(4).blend().order(&[0, 1, 2, 1]))
+```
+
+- `every(ticks)` is how long each is seen, `blend()` has each go over into the next, and `order(...)` says in which order they
+  come, counted from 0 at the top (from top to bottom without it).
+- It counts for all pictures of the block that are taller than wide, those of its sides and of the [values of its
+  properties](#blocks-with-properties-of-their-own) too; square ones stand still. So an oven's front can burn while it is lit and its
+  sides do not move. One of [the game's own](items.md#the-games-own-pictures) can be such a column too:
+  `b"minecraft:block/sea_lantern"`.
+- At most 64 pictures in a column, and 4096 pixels from top to bottom. Without `moves` a column is no square picture, and the block
+  is left out with an error in the log.
+- [Models](#models-and-shapes) have the same `moves`. A model in the world [on its own](machines.md#models-that-turn-and-spin)
+  jumps from one picture to the next on Bedrock, also with `blend()`, and stands still there if all its pictures together
+  are very large (more than 4 million pixels).
+- All of this is in the packs: it costs nothing while the server runs. Checked with scripted clients of both editions and seen in
+  the real Java game, not yet in a real Bedrock game.
+
 ### Redstone
 
 A plugin's block hears the redstone around it as a dispenser does: when the

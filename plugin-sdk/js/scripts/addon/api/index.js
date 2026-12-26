@@ -4,13 +4,14 @@ import { server } from '../../../sdk/server.js'
 import { trace } from '../../../sdk/globals.js'
 import { made, used } from '../../link.js'
 import * as blocks from './blocks.js'
-import { DEEDS, doDeed, familyTag, foresee, lineOf } from './commands.js'
+import { deeds, doDeed, familyTag, foresee, lineOf } from './commands.js'
 import { capital, full, lacks, list, own, short } from './core.js'
 import { Entity, entityFrom } from './entities.js'
 import { asks, isWanted, told } from './events.js'
 import { familiesOf } from './families.js'
 import { entityOf, itemOf } from './ids.js'
 import * as items from './items.js'
+import { MolangVariableMap } from './particles.js'
 import { blockComponentRegistry, itemComponentRegistry, startParts } from './parts.js'
 import * as players from './players.js'
 import * as scores from './scores.js'
@@ -26,17 +27,6 @@ Object.assign(own, { entityNamed: entityOf, itemNamed: itemOf, entityOf: entityF
 // ----- the modules -----
 
 class CommandError extends Error {}
-class MolangVariableMap {
-  setColorRGB(name, colour) {
-    this.colour = colour
-  }
-  setColorRGBA(name, colour) {
-    this.colour = colour
-  }
-  setFloat() {}
-  setSpeedAndDirection() {}
-  setVector3() {}
-}
 const all = (kind, make) => ({ get: id => make(id), getAll: () => server.registry(kind).map(id => make(id)) })
 /** A class with nothing but its name, for what scripts only name. */
 const named = name => ({ [name]: class {} })[name]
@@ -133,7 +123,7 @@ const givenAs = ({ tag, val }) => {
   return val
 }
 export function command(sender, name, args) {
-  if (name === DEEDS) {
+  if (name === deeds()) {
     doDeed(args[0])
     return true
   }
@@ -157,13 +147,13 @@ export function command(sender, name, args) {
 // ----- running them -----
 
 /** What the scripts know of the add-on. */
-export function about({ addon, names, scripts, drops, sounds, items, blocks, mobs, states, projectiles, icons }) {
+export function about({ addon, names, scripts, drops, sounds, particles, items, blocks, mobs, states, projectiles, icons }) {
   Object.assign(own, { addon, scripts, items, blocks, mobs, projectiles, icons, loot: drops })
   // (`1.12.0-beta`: the names of many things changed from version 1 to 2.)
   const wanted = scripts.flatMap(({ manifest }) => manifest.dependencies ?? []).find(one => one.module_name === '@minecraft/server')?.version
   own.functions = new Map()
   own.version = Array.isArray(wanted) ? wanted[0] : /^1\./.test(wanted) ? 1 : 2
-  Object.assign(addon, { names, sounds, states })
+  Object.assign(addon, { names, sounds, particles, states })
   own.structuresInPacks = new Map(addon.behaviours.flatMap(pack => pack.below('structures', '.mcstructure').map(file => {
     const parts = file.slice('structures/'.length, -'.mcstructure'.length).split('/')
     return [parts.length > 1 ? `${parts[0]}:${parts.slice(1).join('/')}` : `mystructure:${parts[0]}`, pack.folder + file]
@@ -203,7 +193,7 @@ const vanillaMobs = 'allay armadillo axolotl bat bee blaze bogged breeze camel c
 
 export function start() {
   own.running = true
-  server.registerCommand({ name: DEEDS, description: 'What commands of the add-on do that Flint has none for', usage: '', aliases: [], opLevel: 2, permission: undefined, forms: [] })
+  server.registerCommand({ name: deeds(), description: 'What commands of the add-on do that Flint has none for', usage: '', aliases: [], opLevel: 2, permission: undefined, forms: [] })
   if (!own.scripts.length) return
   const use = used(JSON.parse(host.kept()), pathOf, name => (/^@minecraft\//.test(name) ? moduleOf(name) : undefined))
   for (const entry of entries()) use(entry)

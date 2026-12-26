@@ -66,6 +66,7 @@
   "own-land": { "caves": false },
   "patrol-task": { "rest": 0, "back-and-forth": false, "speed": 1 },
   "permission-spec": { "description": "" },
+  "picture-moves": { "order": [] },
   "plugin-clash": { "versions": "*" },
   "plugin-info": { "description": "", "asked": "normally", "updates": "" },
   "plugin-need": { "versions": "*" },

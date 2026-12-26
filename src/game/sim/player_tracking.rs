@@ -8,6 +8,7 @@
 //! connection passes on what is about a body it has.
 
 use super::plugin_disguises::bodies_gone;
+use crate::plugin::player_moves::Playing;
 use super::*;
 
 /// What decides who sees a player and whom that player sees.
@@ -177,7 +178,7 @@ impl Sim {
         if self.eng.spins.contains_key(&id) {
             out.push(Event::SpinAttack { id, on: true });
         }
-        if let Some(&(play, _)) = self.plugins.playing.get(&id) {
+        if let Some(&Playing { play, .. }) = self.plugins.playing.get(&id) {
             out.push(Event::PlayerMove {
                 id,
                 play: Some(play),

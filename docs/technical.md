@@ -1807,9 +1807,9 @@ what it sends.
   really needs a browser is refused with its name. It also has the module count the bytes of its
   objects, and gives them more room as soon as those in use fill half of it. The engine by itself would
   wait until nearly nothing can be freed, and spend a plugin's whole time on looking for it.
-  A single `.js` file runs without being built (`src/plugin/scripts.rs`): Flint has one component in it that holds the
+  A single `.js` or `.ts` file runs without being built (`src/plugin/scripts.rs`): Flint has one component in it that holds the
   JavaScript engine and the SDK (`plugin-sdk/js/scripts`), whose machine code all scripts share. The first instance of a
-  script asks for its text, rewrites what the engine does not have by itself (`import`, `await`) without moving a line, and
+  script asks for its text, rewrites what the engine does not have by itself (`import`, `await`, TypeScript's types) without moving a line, and
   hands the result back to be kept, so that the others and the next start of the server begin with that.
   A Bedrock add-on in the plugins folder (`.mcaddon`, `.mcpack`) is run by the same component, which makes a plugin of its files
   (`plugin-sdk/js/scripts/addon`): its JSON becomes what a plugin's `content` is made of, with geometry as the boxes of a Java
@@ -1818,6 +1818,10 @@ what it sends.
   The add-on's scripts run in the same instance: `addon/api` is Mojang's `@minecraft/server` and `@minecraft/server-ui`, written with
   the SDK. What an add-on names and does not bring is the game's own (`addon/game.js`): those files come from Mojang's samples, one by
   one, and stay in the cache (`vanilla::bedrock::file`). Commands in Bedrock's words become Java's, or, where there is no such command, a call of the add-on's own that does it.
+  Where a plugin names one of the game's own pictures, it is put in as soon as the plugin's content is there
+  (`src/plugin/game_pictures.rs`), so nothing after that has to know. A picture that moves is cut to its first one at the same
+  place, and that PNG carries the whole column along in a chunk of its own, which only what writes the packs looks for
+  (`src/plugin/moving.rs`): colours, cracks, icons and forms all see an ordinary picture.
   Plugins in C# hold .NET's runtime (Mono), which interprets them. `plugin-sdk/csharp/runner` makes one WebAssembly module of it
   and of what is between it and the server, in Rust, before Flint is built. The SDK's tool (`plugin-sdk/csharp/tool`)
   copies that for each plugin and puts into it the plugin's code, what that uses of .NET's libraries, and only those of the

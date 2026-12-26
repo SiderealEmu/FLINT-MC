@@ -185,6 +185,45 @@ grows, fades and changes its picture) before they are packed: a fountain that ne
 made of a few than of hundreds a second. At most 512 are there for a Java player at the same time, and
 fewer on a slow line. One who refused the server's pack sees dust in the particle's colour instead.
 
+### Whole effects from a file
+
+A fountain, a portal that swirls, a ring of sparks: such an effect has many particles, and a rule for each part of what
+they do. [Snowstorm](https://snowstorm.app/) is a free editor for them that runs in the browser and shows what you make while you
+make it. It saves a `.particle.json`, the kind of file Bedrock's resource packs have. Give Flint that file and its
+picture, and players of both editions see the effect:
+
+```rust
+fn content() -> Content {
+    let sparks = include_bytes!("../assets/sparks.png");
+    Content::new().particle(CustomParticle::from_file("fountain", sparks, include_bytes!("../assets/fountain.particle.json")))
+}
+```
+
+<!-- code: -->
+```rust
+let nowhere = Vec3 { x: 0.0, y: 0.0, z: 0.0 };
+server::spawn_particle("party:fountain", at, 1, nowhere, 0.0, None)?;
+// This one flies higher: the file asks for `variable.high`.
+server::spawn_particle("party:fountain{variables:{high:12.0}}", at, 1, nowhere, 0.0, None)?;
+```
+
+- One effect starts with each call, and the file says all the rest: how long it lasts, how many particles come and when,
+  how they fly. A count, a spread and a speed change nothing, nor does what else `CustomParticle` has.
+- The file's formulas may ask for **variables** that you give: `variable.high ?? 7` is 7 where nobody gave one. As with the
+  particles above, `color:[1.0,0.2,0.2]` works too, as `variable.color.r`, `.g` and `.b`, and `scale` as `variable.scale`.
+- What the file calls itself and its picture does not matter: Flint puts in `party:fountain` and the picture it was given,
+  which may be up to 512x512 with many small ones on it. (A picture that lies in Snowstorm as a texture has to
+  be saved from there as well.)
+- An effect that never ends (`emitter_lifetime_looping`) goes on until the player is far away. To end one when you
+  want to, let it last a second or two and spawn it again.
+- Bedrock's game plays the file by itself. For Java's game the server works out each particle's way and tells
+  it only where that bends, so a Java player sees the same with nothing installed. There, particles fly **through** blocks
+  where the file has them bounce off, one effect has at most 96 particles at a time, and the most pictures that
+  one effect picks from is 32.
+- A file with a mistake is left out, and the log says which part of it is wrong.
+
+The [`party`](../examples/party/src/lib.rs) example has one: `/party fountain`.
+
 ## Blocks that smoke, spark and hum
 
 A torch flickers, a chimney smokes, a machine hums: say once what blocks give off, and Flint shows it

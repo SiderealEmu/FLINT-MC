@@ -150,7 +150,7 @@ const bare = text => text.replace(/^\((.*)\)$/, (whole, inner) => (closes(inner)
 /**
  * An animation for a body with these bones, or undefined if nothing of it moves. `note(why)` hears what is left out.
  */
-export function movement(animation, bones, variables, { length, note }) {
+export function movement(animation, bones, variables, { length, note, named }) {
   const own = new Map(bones.map(bone => [bone.name.toLowerCase(), bone]))
   const moved = {}
   for (const [name, channels] of Object.entries(animation.bones ?? {})) {
@@ -179,7 +179,8 @@ export function movement(animation, bones, variables, { length, note }) {
     }
     if (Object.keys(all).length) moved[bone.name] = all
   }
-  if (!Object.keys(moved).length) return undefined
+  const cues = named && cuesOf(animation, bones, variables, named)
+  if (!Object.keys(moved).length && !(cues && Object.keys({ ...cues.particle_effects, ...cues.sound_effects }).length)) return undefined
   const { loop, animation_length: long, anim_time_update: clock } = animation
   let time
   try {
@@ -187,7 +188,35 @@ export function movement(animation, bones, variables, { length, note }) {
   } catch {
     // (Then it goes by as time does.)
   }
-  return { loop, animation_length: long ?? length, anim_time_update: typeof time === 'string' ? time : undefined, bones: moved }
+  return { loop, animation_length: long ?? length, anim_time_update: typeof time === 'string' ? time : undefined, bones: moved, ...cues }
+}
+
+const list = value => (value === undefined || value === null ? [] : Array.isArray(value) ? value : [value])
+
+/**
+ * What an animation gives off, by Flint's names. `named`: what the mob's look calls its particles and its sounds, as
+ * `{ particles, sounds }`, functions that are undefined for what nobody knows.
+ */
+export function cuesOf({ particle_effects: particles = {}, sound_effects: sounds = {} }, bones, variables, named) {
+  const points = new Set(bones.flatMap(bone => [bone.name, ...Object.keys(bone.locators ?? {})]).map(name => name.toLowerCase()))
+  const told = script => String(script ?? '').split(';').flatMap(one => {
+    const [, name, formula] = /^\s*(?:variable|v)\.([\w.]+)\s*=(?!=)([^]*)$/i.exec(one) ?? []
+    try {
+      return name ? [`variable.${name} = ${written(formula, variables, 0)}`] : []
+    } catch {
+      return []
+    }
+  }).slice(0, 16).join('; ')
+  const of = (all, name) => Object.fromEntries(Object.entries(all).flatMap(([time, some]) => {
+    const good = list(some).flatMap(one => {
+      const effect = name(typeof one === 'string' ? one : one?.effect)
+      if (!effect) return []
+      const script = told(one.pre_effect_script)
+      return [{ effect, ...(points.has(String(one.locator).toLowerCase()) && { locator: one.locator }), ...(script && { pre_effect_script: script }) }]
+    })
+    return good.length ? [[time, good]] : []
+  }))
+  return { particle_effects: of(particles, named.particles), sound_effects: of(sounds, named.sounds) }
 }
 
 /** How long one takes that says nothing of it, by what it is for. */

@@ -87,6 +87,11 @@ impl Costume {
         mob::body::set_light(&mut self.mob, light);
     }
 
+    /// What its movements gave off in this tick (`mob::body::given_off`).
+    pub fn given_off(&mut self, seed: impl FnMut() -> i64) -> Vec<(super::command_out::CmdEvent, [f64; 3], f64)> {
+        mob::body::given_off(&mut self.mob, seed)
+    }
+
     /// Some Java player sees it.
     pub fn watch(&mut self, watched: bool) {
         mob::body::watch(&mut self.mob, watched);
