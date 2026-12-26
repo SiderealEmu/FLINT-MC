@@ -74,17 +74,22 @@ impl Sim {
             self.vault_cycle_display(p, cur, &mut l);
         }
         let mut changed = false;
-        if now >= l.now.resumes_at {
+        let step = now >= l.now.resumes_at;
+        if step {
             let next = self.vault_step(p, cur, now, &mut l);
             if next != cur {
                 self.vault_set_state(p, cur, next, &mut l);
                 changed = true;
             }
         }
-        if changed || l.shared_dirty() {
+        let shown = changed || l.shared_dirty();
+        if shown {
             self.vault_show(p, &mut l);
         }
         self.eng.spawners.vault.insert(p, l);
+        if step || shown {
+            self.contents_changed(p);
+        }
     }
 
     /// `VaultState.tickAndGetNext`.
