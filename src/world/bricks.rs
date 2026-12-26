@@ -404,7 +404,7 @@ impl Bricks {
     /// 4 x 64, x fastest. Only the four layers around each of `layers` are looked at.
     pub fn which(&self, such: u64, layers: std::ops::Range<usize>, out: &mut [[u64; 4]; 16]) {
         for n in (layers.start >> 2) << 4..layers.end.div_ceil(4) << 4 {
-            let head = self.all()[n];
+            let head = self.head_of(n);
             let v = head & (VALUES - 1);
             let is = |v: u16| if v < 64 { such >> v & 1 } else { 0 };
             let bits = if head < VALUES {
@@ -413,6 +413,13 @@ impl Bricks {
                 let d: &[u16; 5] = self.all()[v as usize..].first_chunk().expect("a cube of two kinds");
                 let second = d[1] as u64 | (d[2] as u64) << 16 | (d[3] as u64) << 32 | (d[4] as u64) << 48;
                 is(d[0] >> 8).wrapping_neg() & second | is(d[0] & 0xff).wrapping_neg() & !second
+            } else if head >> AT == PICKED {
+                let (mut others, mut bits) = (0, 0);
+                self.picks(v as usize, |i, v| {
+                    others |= 1 << i;
+                    bits |= is(v) << i;
+                });
+                bits | is(self.all()[v as usize] & 0xff).wrapping_neg() & !others
             } else {
                 (0..64).fold(0, |all, i| all | is(self.within(head >> AT, v as usize, i)) << i)
             };
