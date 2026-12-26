@@ -1,0 +1,520 @@
+//! Bedrock add-ons as plugins: a `.mcaddon` or `.mcpack` file in the plugins folder, as it is downloaded.
+//! What it adds is there for players of both editions, and nobody has to download it.
+//!
+//! What runs scripts makes a plugin of it (plugin-sdk/js/scripts/addon). Here is what it cannot do itself:
+//! read the file, its pictures, and Flint's lists of what Bedrock calls the things that Java has as well.
+
+use crate::game::sim::ZipFile;
+use crate::skin::image::Image;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// The most there can be in an add-on, and in one of its files.
+const MOST_FILES: usize = 65_536;
+const MOST: usize = 1 << 30;
+const MOST_IN_ONE: usize = 64 << 20;
+
+/// How many folders deep an add-on that is not packed is looked through.
+const DEEPEST: u32 = 12;
+
+/// The larger side a picture can have here.
+const LARGEST: u32 = 1024;
+
+fn ends_in(name: &str, endings: &[&str]) -> bool {
+    let name = name.to_ascii_lowercase();
+    endings.iter().any(|e| name.ends_with(e))
+}
+
+/// Whether something in the plugins folder is an add-on, by its name.
+pub fn is_one(file: &Path) -> bool {
+    file.file_name().is_some_and(|n| ends_in(&n.to_string_lossy(), &[".mcaddon", ".mcpack"]))
+}
+
+/// The files of an add-on, by their paths in it.
+pub struct Pack {
+    files: BTreeMap<String, Place>,
+    zips: Vec<ZipFile>,
+    /// The files it was read from: more than one if its packs came as files of their own.
+    pub from: Vec<PathBuf>,
+}
+
+enum Place {
+    Disk(PathBuf),
+    /// In which of the zip files, and where there.
+    Zip(usize, usize),
+}
+
+impl Pack {
+    /// The add-on in this file, or in the folder of that name, which is one that was unpacked.
+    pub fn open(file: &Path) -> Result<Pack, String> {
+        let mut pack = Pack::nothing();
+        if file.is_dir() {
+            pack.add_folder(file, "", DEEPEST)?;
+        } else {
+            let zip = std::fs::read(file).map_err(|e| format!("cannot be read: {e}"))?;
+            pack.add_zip(zip, "", &mut 0)?;
+        }
+        pack.from.push(file.into());
+        if !pack.files.keys().any(|f| f.rsplit('/').next() == Some("manifest.json")) {
+            return Err("this is no add-on: there is no manifest.json in it".into());
+        }
+        Ok(pack)
+    }
+
+    fn nothing() -> Pack {
+        Pack { files: BTreeMap::new(), zips: Vec::new(), from: Vec::new() }
+    }
+
+    /// The add-on in this file, with the packs it needs that lie beside it as files of their own (`.mcpack`).
+    pub fn whole(file: &Path) -> Result<Pack, String> {
+        let mut pack = Pack::open(file)?;
+        let beside: Vec<PathBuf> = single(file).then(|| packs_in(file.parent()?)).flatten().unwrap_or_default();
+        let mut needs = pack.about().needs;
+        let mut unpacked = 0;
+        let mut others = Vec::new();
+        for other in beside.iter().filter(|f| *f != file) {
+            let Ok(about) = Pack::open(other).map(|p| p.about()) else { continue };
+            if about.ids.iter().any(|id| needs.contains(id)) {
+                needs.extend(about.needs);
+                others.push(other.clone());
+            }
+        }
+        if !others.is_empty() {
+            // (Each in a folder of its own.)
+            pack = Pack::nothing();
+            for (n, file) in std::iter::once(file).chain(others.iter().map(PathBuf::as_path)).enumerate() {
+                let zip = std::fs::read(file).map_err(|e| format!("{} cannot be read: {e}", file.display()))?;
+                pack.add_zip(zip, &format!("{n}/"), &mut unpacked)?;
+                pack.from.push(file.into());
+            }
+        }
+        Ok(pack)
+    }
+
+    /// What its manifests say of its packs.
+    fn about(&self) -> About {
+        let mut about = About { data: false, ids: Vec::new(), needs: Vec::new() };
+        for file in self.files.keys().filter(|f| f.rsplit('/').next() == Some("manifest.json")) {
+            let text = self.read(file).unwrap_or_default();
+            let text = String::from_utf8_lossy(&text);
+            about.data |= ["\"data\"", "\"script\"", "\"javascript\""].iter().any(|kind| text.contains(kind));
+            let (own, needs) = text.split_once("\"dependencies\"").unwrap_or((&text, ""));
+            // (Which stand in any order: what comes after them is the packs' own.)
+            let mut open = 0;
+            let end = needs.char_indices().find(|(_, c)| {
+                open += (*c == '[') as i32 - (*c == ']') as i32;
+                *c == ']' && open <= 0
+            });
+            let (needs, more) = needs.split_at(end.map_or(needs.len(), |(at, _)| at));
+            about.needs.extend(uuids(needs));
+            about.ids.extend(uuids(own).chain(uuids(more)));
+        }
+        about
+    }
+
+    fn add(&mut self, name: String, place: Place) -> Result<(), String> {
+        self.files.insert(name, place);
+        if self.files.len() > MOST_FILES { Err(format!("it has more than {MOST_FILES} files")) } else { Ok(()) }
+    }
+
+    fn add_folder(&mut self, folder: &Path, within: &str, levels: u32) -> Result<(), String> {
+        for file in std::fs::read_dir(folder).map_err(|e| format!("{} cannot be read: {e}", folder.display()))?.flatten() {
+            let (path, name) = (file.path(), format!("{within}{}", file.file_name().to_string_lossy()));
+            match path.is_dir() {
+                true if levels > 0 => self.add_folder(&path, &format!("{name}/"), levels - 1)?,
+                true => {}
+                false => self.add(name, Place::Disk(path))?,
+            }
+        }
+        Ok(())
+    }
+
+    /// `unpacked`: how much there is in it so far.
+    fn add_zip(&mut self, zip: Vec<u8>, within: &str, unpacked: &mut usize) -> Result<(), String> {
+        let zip = ZipFile::new(zip).map_err(|e| format!("it is damaged, or no add-on: {e}"))?;
+        let at = self.zips.len();
+        let mut packed = Vec::new();
+        for (n, (name, size)) in zip.files().enumerate() {
+            *unpacked = unpacked.saturating_add(size);
+            if *unpacked > MOST {
+                return Err(format!("there is more than {} MB in it", MOST >> 20));
+            }
+            // (Some programs of Windows write the paths its way.)
+            let name = name.replace('\\', "/");
+            if name.ends_with('/') || name.starts_with("__MACOSX/") {
+                continue;
+            }
+            // An add-on often holds its packs as files of their own.
+            if within.is_empty() && ends_in(&name, &[".mcpack", ".mcaddon", ".zip"]) {
+                packed.push((n, name));
+            } else {
+                self.add(format!("{within}{name}"), Place::Zip(at, n))?;
+            }
+        }
+        self.zips.push(zip);
+        for (n, name) in packed {
+            let inner = self.zips[at].read_up_to(n, MOST_IN_ONE).ok_or_else(|| format!("{name} in it is damaged"))?;
+            self.add_zip(inner, &format!("{name}/"), unpacked)?;
+        }
+        Ok(())
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        self.files.keys().cloned().collect()
+    }
+
+    pub fn read(&self, name: &str) -> Result<Vec<u8>, String> {
+        let damaged = || format!("{name} is damaged or too large");
+        match self.files.get(name).ok_or_else(|| format!("there is no {name}"))? {
+            Place::Zip(zip, n) => self.zips[*zip].read_up_to(*n, MOST_IN_ONE).ok_or_else(damaged),
+            Place::Disk(path) if path.metadata().is_ok_and(|m| m.len() > MOST_IN_ONE as u64) => Err(damaged()),
+            Place::Disk(path) => std::fs::read(path).map_err(|e| format!("{name} cannot be read: {e}")),
+        }
+    }
+
+    /// The id of the plugin this is: what stands before the colon in the names of most of its things, which stays the
+    /// same from one version to the next. Or what its owner put before a `=` in the file's name (`gems=Cool Pack.mcaddon`).
+    pub fn id(&self, file: &Path) -> Result<String, String> {
+        let stem = file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if let Some((id, _)) = stem.split_once('=') {
+            let id = id.trim();
+            return super::valid_name(id)
+                .then(|| id.to_string())
+                .ok_or_else(|| format!("\"{id}\" before the = in its name can be no plugin's id: lowercase letters, digits, - and _"));
+        }
+        let mut names: BTreeMap<String, usize> = BTreeMap::new();
+        let of_things = |f: &str| ["items/", "blocks/", "entities/", "entity/"].iter().any(|of| f.starts_with(of) || f.contains(&format!("/{of}")));
+        for file in self.files.keys().filter(|f| f.ends_with(".json") && of_things(f)) {
+            let text = self.read(file).unwrap_or_default();
+            if let Some((space, _)) = identifier(&String::from_utf8_lossy(&text)).and_then(|id| id.split_once(':')).filter(|(space, _)| *space != "minecraft") {
+                *names.entry(as_id(space)).or_default() += 1;
+            }
+        }
+        // (Of those that are named as often, the first.)
+        let most = names.into_iter().rev().max_by_key(|(_, n)| *n).map(|(space, _)| space);
+        let id = most.unwrap_or_else(|| as_id(&stem));
+        super::valid_name(&id)
+            .then_some(id)
+            .ok_or_else(|| "nothing in it says what it is called: put an id and a = before its name, as in gems=pack.mcaddon".into())
+    }
+}
+
+struct About {
+    /// One of them is a behaviour pack.
+    data: bool,
+    ids: Vec<String>,
+    /// The packs they cannot do without.
+    needs: Vec<String>,
+}
+
+fn uuids(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split("\"uuid\"")
+        .skip(1)
+        .filter_map(|after| Some(after.trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?.split_once('"')?.0.to_lowercase()))
+}
+
+/// Whether it is one pack in a file, which may be only a part of an add-on.
+fn single(file: &Path) -> bool {
+    file.extension().is_some_and(|e| e.eq_ignore_ascii_case("mcpack")) && file.is_file()
+}
+
+fn packs_in(folder: &Path) -> Option<Vec<PathBuf>> {
+    let mut all: Vec<PathBuf> = std::fs::read_dir(folder).ok()?.flatten().map(|e| e.path()).filter(|p| single(p)).collect();
+    all.sort();
+    Some(all)
+}
+
+/// Of the files in the plugins folder, takes out the packs that belong to an add-on whose behaviour pack is a file of its
+/// own beside them: they come with that one (`Pack::whole`).
+pub fn without_parts(files: &mut Vec<PathBuf>) {
+    let singles: Vec<(PathBuf, About)> = files.iter().filter(|f| single(f)).filter_map(|f| Some((f.clone(), Pack::open(f).ok()?.about()))).collect();
+    if singles.len() < 2 {
+        return;
+    }
+    let needed = |about: &About| singles.iter().any(|(_, other)| other.data && about.ids.iter().any(|id| other.needs.contains(id)));
+    let parts: Vec<&PathBuf> = singles.iter().filter(|(_, about)| !about.data && needed(about)).map(|(file, _)| file).collect();
+    files.retain(|f| !parts.contains(&f));
+}
+
+/// The files of an add-on that is a folder.
+pub fn files_of(folder: &Path) -> Vec<PathBuf> {
+    let mut pack = Pack::nothing();
+    let _ = pack.add_folder(folder, "", DEEPEST);
+    pack.files.into_values().filter_map(|place| if let Place::Disk(path) = place { Some(path) } else { None }).collect()
+}
+
+/// The first `"identifier": "..."` in a file. (Comments are allowed in these, and all else that is no JSON.)
+fn identifier(text: &str) -> Option<&str> {
+    let after = text.split_once("\"identifier\"")?.1.trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+    after.split_once('"').map(|(id, _)| id)
+}
+
+/// A name as a plugin's id can be.
+fn as_id(name: &str) -> String {
+    let plain: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
+    let words: Vec<&str> = plain.split('_').filter(|w| !w.is_empty()).collect();
+    words.join("_").chars().take(32).collect()
+}
+
+/// What Java calls an item (or a block, as an item) of Bedrock's, by its name of today or of older versions.
+pub fn java_item(name: &str, data: u32) -> Option<String> {
+    let plain = name.strip_prefix("minecraft:").unwrap_or(name).to_lowercase();
+    crate::bedrock::java_item(&plain, data as u16).map(|n| format!("minecraft:{n}"))
+}
+
+/// What Java calls a sound of Bedrock's: of several the first.
+pub fn java_sound(name: &str) -> Option<String> {
+    crate::bedrock::sounds::java(name).map(|n| format!("minecraft:{n}"))
+}
+
+/// A picture of an add-on, as PNG or TGA, made what Flint can use: a PNG whose sides are at most `most` long. `how` it
+/// gets there: `whole` as it is, `first` of several that lie below one another in it (which the game shows in turn) the
+/// first, `square` that one drawn out to a square, `middle` the same but with nothing around it to make it one; whole
+/// with every pixel there or not, `cut` those that are there by half, `any` those that are there at all, `full` each. And
+/// how large it was.
+pub fn picture(bytes: &[u8], how: &str, most: u32) -> Result<(Vec<u8>, u32, u32), String> {
+    let was = if bytes.starts_with(b"\x89PNG") { Image::decode_png(bytes)? } else { targa(bytes).ok_or("it is no PNG or TGA file")? };
+    let (w, h) = (was.w, was.h);
+    let mut now = was;
+    // From how much of a pixel is there it counts as there.
+    let there = match how {
+        "cut" => Some(128),
+        "any" => Some(1),
+        "full" => Some(0),
+        _ => None,
+    };
+    if let Some(from) = there {
+        now.rgba.iter_mut().skip(3).step_by(4).for_each(|a| *a = if *a >= from { 255 } else { 0 });
+    } else if how != "whole" && h > w && h % w == 0 {
+        now = Image { w, h: w, rgba: now.rgba[..(w * w * 4) as usize].to_vec() };
+    }
+    if how == "middle" && now.w != now.h {
+        let side = now.w.max(now.h);
+        let mut around = Image::new(side, side);
+        around.blit(&now, [0, 0, now.w, now.h], [(side - now.w) / 2, (side - now.h) / 2, now.w, now.h], false);
+        now = around;
+    }
+    let most = most.clamp(1, LARGEST);
+    let larger = now.w.max(now.h);
+    let (nw, nh) = match how {
+        // (As models have them: 16, 32, 64...)
+        "square" => {
+            let side = larger.next_power_of_two().clamp(16, most.max(16));
+            (side, side)
+        }
+        _ if larger > most => ((now.w * most / larger).max(1), (now.h * most / larger).max(1)),
+        _ => (now.w, now.h),
+    };
+    if (nw, nh) != (now.w, now.h) {
+        now = now.scaled(nw, nh);
+    }
+    Ok((now.encode_png(), w, h))
+}
+
+/// A Truevision TGA file, which Bedrock takes as well: plain or run-length encoded, with 8 to 32 bits a pixel.
+fn targa(d: &[u8]) -> Option<Image> {
+    let u16_at = |i: usize| Some(u16::from_le_bytes([*d.get(i)?, *d.get(i + 1)?]) as usize);
+    let (kind, map) = (*d.get(2)?, *d.get(1)? == 1);
+    let (first, colours, map_bits) = (u16_at(3)?, u16_at(5)?, *d.get(7)? as usize);
+    let (w, h, bits, about) = (u16_at(12)?, u16_at(14)?, *d.get(16)? as usize, *d.get(17)?);
+    if w == 0 || h == 0 || w.max(h) > LARGEST as usize || !matches!(bits, 8 | 15 | 16 | 24 | 32) {
+        return None;
+    }
+    let colour = |p: &[u8], bits: usize| -> Option<[u8; 4]> {
+        Some(match bits {
+            8 => [p[0], p[0], p[0], 255],
+            15 | 16 => {
+                let v = u16::from_le_bytes([p[0], p[1]]);
+                let five = |s: u32| ((v >> s & 31) as u32 * 255 / 31) as u8;
+                [five(10), five(5), five(0), if bits == 16 && about & 15 == 1 && v >> 15 == 0 { 0 } else { 255 }]
+            }
+            24 => [p[2], p[1], p[0], 255],
+            32 => [p[2], p[1], p[0], p[3]],
+            _ => return None,
+        })
+    };
+    let mut at = 18 + *d.first()? as usize;
+    let table = d.get(at..)?;
+    let map_size = map_bits.div_ceil(8);
+    if map {
+        at += colours * map_size;
+    }
+    let size = bits.div_ceil(8);
+    let one = |p: &[u8]| -> Option<[u8; 4]> {
+        if kind & 7 != 1 {
+            return colour(p, bits);
+        }
+        let n = if size == 2 { u16::from_le_bytes([p[0], p[1]]) as usize } else { p[0] as usize };
+        let i = n.checked_sub(first)? * map_size;
+        colour(table.get(i..i + map_size)?, map_bits)
+    };
+    let all = w * h;
+    let mut pixels = Vec::with_capacity(all);
+    match kind {
+        1..=3 => {
+            for p in d.get(at..at + all * size)?.chunks_exact(size) {
+                pixels.push(one(p)?);
+            }
+        }
+        9..=11 => {
+            while pixels.len() < all {
+                let head = *d.get(at)? as usize;
+                let n = (head & 127) + 1;
+                at += 1;
+                if head & 128 != 0 {
+                    let p = one(d.get(at..at + size)?)?;
+                    pixels.extend(std::iter::repeat_n(p, n));
+                    at += size;
+                } else {
+                    for p in d.get(at..at + n * size)?.chunks_exact(size) {
+                        pixels.push(one(p)?);
+                    }
+                    at += n * size;
+                }
+            }
+            pixels.truncate(all);
+        }
+        _ => return None,
+    }
+    let mut out = Image::new(w as u32, h as u32);
+    for (i, p) in pixels.into_iter().enumerate() {
+        let (x, y) = (i % w, i / w);
+        let x = if about & 16 != 0 { w - 1 - x } else { x };
+        let y = if about & 32 != 0 { y } else { h - 1 - y };
+        out.set(x as u32, y as u32, p);
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = super::super::zip::Zip::new();
+        files.iter().for_each(|(name, data)| out.file(name, data));
+        out.finish()
+    }
+
+    #[test]
+    fn an_add_on_is_read_packed_twice_or_not_at_all() {
+        let dir = std::env::temp_dir().join(format!("flint-tests-addon-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("open.mcpack/items")).unwrap();
+        let item = br#"{ /* one */ "minecraft:item": { "description": { "identifier" : "Cool_Gems:ruby" } } }"#;
+        let inner = zip(&[("manifest.json", b"{}"), ("items/ruby.json", item)]);
+        std::fs::write(dir.join("Cool Pack v1.2.mcaddon"), zip(&[("bp.mcpack", &inner), ("rp/manifest.json", b"{}"), ("rp\\a.txt", b"a")])).unwrap();
+        std::fs::write(dir.join("open.mcpack/manifest.json"), "{}").unwrap();
+        std::fs::write(dir.join("open.mcpack/items/x.json"), "nothing").unwrap();
+        let packed = dir.join("Cool Pack v1.2.mcaddon");
+        let pack = Pack::open(&packed).unwrap();
+        assert_eq!(pack.names(), ["bp.mcpack/items/ruby.json", "bp.mcpack/manifest.json", "rp/a.txt", "rp/manifest.json"]);
+        assert_eq!((pack.read("rp/a.txt"), pack.read("rp/b.txt")), (Ok(b"a".to_vec()), Err("there is no rp/b.txt".into())));
+        assert_eq!(pack.id(&packed), Ok("cool_gems".into()));
+        assert_eq!(pack.id(&dir.join("mine=Cool Pack.mcaddon")), Ok("mine".into()));
+        assert!(pack.id(&dir.join("My Own=Cool Pack.mcaddon")).unwrap_err().contains("\"My Own\""));
+        let open = Pack::open(&dir.join("open.mcpack")).unwrap();
+        assert_eq!((open.names(), open.id(&dir.join("Open Ä (1).mcpack"))), (vec!["items/x.json".into(), "manifest.json".into()], Ok("open_1".into())));
+        std::fs::write(&packed, zip(&[("a.txt", b"")])).unwrap();
+        assert!(Pack::open(&packed).is_err_and(|e| e.contains("manifest.json")));
+        std::fs::write(&packed, "no zip").unwrap();
+        assert!(Pack::open(&packed).is_err_and(|e| e.contains("damaged")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn packs_that_came_as_files_of_their_own_are_one_add_on() {
+        let dir = std::env::temp_dir().join(format!("flint-tests-packs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pack = |name: &str, kind: &str, own: &str, needs: &[&str]| {
+            let needs: Vec<String> = needs.iter().map(|id| format!(r#"{{ "uuid" : "{id}", "version": [1, 0, 0] }}"#)).collect();
+            let manifest = format!(
+                r#"{{ "header": {{ "uuid": "{own}" }}, "dependencies": [{}], "modules": [{{ "type": "{kind}", "uuid": "{own}-m" }}] }}"#,
+                needs.join(",")
+            );
+            let file = dir.join(name);
+            std::fs::write(&file, zip(&[("manifest.json", manifest.as_bytes()), (&format!("{kind}.txt"), b"")])).unwrap();
+            file
+        };
+        let (behaviour, looks, more) =
+            (pack("a.mcpack", "data", "A", &["x", "B"]), pack("b.mcpack", "resources", "b", &["a"]), pack("c.mcpack", "resources", "c", &[]));
+        let found = Pack::whole(&behaviour).unwrap();
+        assert_eq!(found.names(), ["0/data.txt", "0/manifest.json", "1/manifest.json", "1/resources.txt"]);
+        assert_eq!(found.from, [behaviour.clone(), looks.clone()]);
+        assert_eq!(Pack::whole(&more).unwrap().names(), ["manifest.json", "resources.txt"]);
+        let mut files = vec![behaviour.clone(), looks, more.clone(), dir.join("d.wasm")];
+        without_parts(&mut files);
+        assert_eq!(files, [behaviour, more, dir.join("d.wasm")]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bedrocks_names_are_javas() {
+        for (name, data, java) in [
+            ("minecraft:diamond", 0, "diamond"),
+            ("minecraft:planks", 1, "spruce_planks"),
+            ("wool", 14, "red_wool"),
+            ("minecraft:red_wool", 0, "red_wool"),
+            ("minecraft:dye", 15, "bone_meal"),
+            ("minecraft:grass", 0, "grass_block"),
+            ("minecraft:grass_block", 0, "grass_block"),
+            ("minecraft:stone", 0, "stone"),
+            ("minecraft:beef", 0, "beef"),
+            ("minecraft:cooked_porkchop", 0, "cooked_porkchop"),
+        ] {
+            assert_eq!(java_item(name, data).as_deref(), Some(format!("minecraft:{java}").as_str()), "{name} {data}");
+        }
+        assert_eq!(java_item("minecraft:no_such_thing", 0), None);
+        assert_eq!(java_sound("random.orb").as_deref(), Some("minecraft:entity.experience_orb.pickup"));
+        assert_eq!(java_sound("no.such.sound"), None);
+    }
+
+    #[test]
+    fn pictures_are_made_what_flint_can_use() {
+        let mut two = Image::new(4, 8);
+        two.set(1, 1, [255, 0, 0, 255]);
+        two.set(1, 5, [0, 0, 255, 255]);
+        let made = |how: &str, most: u32| {
+            let (png, w, h) = picture(&two.encode_png(), how, most).unwrap();
+            assert_eq!((w, h), (4, 8));
+            Image::decode_png(&png).unwrap()
+        };
+        assert_eq!(made("whole", 64), two);
+        let first = made("first", 64);
+        assert_eq!((first.w, first.h, first.get(1, 1)), (4, 4, [255, 0, 0, 255]));
+        let square = made("square", 64);
+        assert_eq!((square.w, square.h, square.get(4, 4), square.get(7, 7), square.get(8, 8)), (16, 16, [255, 0, 0, 255], [255, 0, 0, 255], [0; 4]));
+        assert_eq!((made("whole", 4).w, made("whole", 4).h), (2, 4));
+        let mut wide = Image::new(6, 2);
+        wide.set(0, 0, [1, 2, 3, 255]);
+        let middle = Image::decode_png(&picture(&wide.encode_png(), "middle", 64).unwrap().0).unwrap();
+        assert_eq!((middle.w, middle.h, middle.get(0, 2)), (6, 6, [1, 2, 3, 255]));
+        assert!(picture(b"neither", "whole", 64).is_err());
+        let mut thin = Image::new(16, 16);
+        thin.set(0, 0, [9, 9, 9, 200]);
+        thin.set(1, 0, [9, 9, 9, 3]);
+        let there = |how: &str| {
+            let made = Image::decode_png(&picture(&thin.encode_png(), how, 64).unwrap().0).unwrap();
+            [0, 1, 2].map(|x| made.get(x, 0)[3])
+        };
+        assert_eq!((there("whole"), there("cut"), there("any"), there("full")), ([200, 3, 0], [255, 0, 0], [255, 255, 0], [255; 3]));
+    }
+
+    #[test]
+    fn targa_files_are_read() {
+        // Two by two: red, green below blue, a clear one. (From the lower left, blue first.)
+        let head = |kind: u8, bits: u8, about: u8| [&[0, 0, kind, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, bits, about][..]].concat();
+        let rows = [[0, 0, 255, 255], [0, 255, 0, 255], [255, 0, 0, 255], [0, 0, 0, 0]].concat();
+        let plain = targa(&[head(2, 32, 8), rows.clone()].concat()).unwrap();
+        let all = |i: &Image| [i.get(0, 1), i.get(1, 1), i.get(0, 0), i.get(1, 0)];
+        let wanted = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [0; 4]];
+        assert_eq!(all(&plain), wanted);
+        // The same in runs: two single ones, then two of the same.
+        let runs = targa(&[head(10, 24, 32), vec![1, 0, 0, 255, 0, 255, 0, 129, 255, 0, 0]].concat()).unwrap();
+        assert_eq!((runs.get(0, 0), runs.get(1, 0), runs.get(0, 1), runs.get(1, 1)), ([255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [0, 0, 255, 255]));
+        // Cut short, or with a size nobody has: no picture, and no harm.
+        for cut in 0..18 + rows.len() {
+            assert!(targa(&[head(2, 32, 8), rows.clone()].concat()[..cut]).is_none(), "{cut}");
+        }
+        assert!(targa(&[255; 40]).is_none());
+    }
+}

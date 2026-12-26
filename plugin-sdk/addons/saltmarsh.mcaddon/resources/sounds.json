@@ -1,0 +1,12 @@
+{
+  "entity_sounds": {
+    "entities": {
+      "marsh:heron": {
+        "volume": 1.0,
+        "pitch": [0.9, 1.1],
+        "events": { "ambient": "mob.marsh.heron.call", "hurt": "mob.marsh.heron.call", "death": "mob.marsh.heron.call" }
+      },
+      "marsh:mudling": { "volume": 0.8, "pitch": [0.6, 0.8], "events": {"ambient": "mob.slime.squish", "hurt": "mob.slime.squish", "death": "mob.slime.squish"} }
+    }
+  }
+}

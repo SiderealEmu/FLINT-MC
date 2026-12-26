@@ -1,0 +1,14 @@
+{
+  "format_version": "1.21.60",
+  "minecraft:block": {
+    "description": { "identifier": "marsh:amber_block", "menu_category": {"category": "construction"} },
+    "components": {
+      "minecraft:material_instances": { "*": {"texture": "marsh_amber_block", "render_method": "blend"} },
+      "minecraft:destructible_by_mining": { "seconds_to_destroy": 3 },
+      "minecraft:destructible_by_explosion": { "explosion_resistance": 6 },
+      "tag:minecraft:is_pickaxe_item_destructible": {},
+      "minecraft:light_dampening": 0,
+      "minecraft:map_color": "#f79d1e"
+    }
+  }
+}

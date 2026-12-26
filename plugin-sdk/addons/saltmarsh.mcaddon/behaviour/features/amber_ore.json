@@ -1,0 +1,8 @@
+{
+  "format_version": "1.17.0",
+  "minecraft:ore_feature": {
+    "description": { "identifier": "marsh:amber_ore" },
+    "count": 5,
+    "replace_rules": [{"places_block": "marsh:amber_ore", "may_replace": ["minecraft:stone", "minecraft:andesite", "minecraft:granite", "minecraft:diorite"]}]
+  }
+}

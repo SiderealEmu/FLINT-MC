@@ -1,0 +1,7 @@
+{
+  "format_version": "1.21.60",
+  "minecraft:item": {
+    "description": { "identifier": "marsh:salt", "menu_category": {"category": "items"} },
+    "components": { "minecraft:icon": "marsh_salt", "minecraft:display_name": {"value": "item.marsh:salt"}, "minecraft:compostable": {"composting_chance": 30} }
+  }
+}

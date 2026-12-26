@@ -91,7 +91,7 @@ pub fn read(args: &[String]) -> Result<Start, String> {
         let Some(name) = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')).filter(|n| !n.is_empty()) else {
             match arg.as_str() {
                 "nogui" => {}
-                _ if arg.ends_with(".wasm") || arg.ends_with(".js") => out.plugins.push(arg.into()),
+                _ if arg.ends_with(".wasm") || arg.ends_with(".js") || crate::plugin::is_addon(arg.as_ref()) => out.plugins.push(arg.into()),
                 _ if out.config.is_some() => return Err(format!("One file with settings is enough: what is {arg:?}?")),
                 // (Or a slip of the pen would make a file of that name, and a new world.)
                 _ if !arg.ends_with(".toml") && !std::path::Path::new(arg).is_file() => {

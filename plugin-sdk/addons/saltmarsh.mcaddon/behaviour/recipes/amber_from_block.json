@@ -1,0 +1,10 @@
+{
+  "format_version": "1.21.60",
+  "minecraft:recipe_shapeless": {
+    "description": { "identifier": "marsh:amber_from_block" },
+    "tags": ["crafting_table"],
+    "ingredients": [{"item": "marsh:amber_block"}],
+    "unlock": [{"item": "marsh:amber_block"}],
+    "result": { "item": "marsh:amber", "count": 9 }
+  }
+}

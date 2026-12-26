@@ -824,8 +824,9 @@ fn plugin_files(s: &Settings) -> Vec<PathBuf> {
     }
     let Ok(dir) = std::fs::read_dir(&s.folder) else { return Vec::new() };
     let mut files: Vec<PathBuf> =
-        dir.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| is_plugin(p) && p.is_file()).collect();
+        dir.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| is_plugin(p) && (p.is_file() || super::addons::is_one(p))).collect();
     files.sort();
+    super::addons::without_parts(&mut files);
     files
 }
 
@@ -1191,7 +1192,18 @@ impl Runtime {
         let mut lengths = BTreeMap::new();
         for mut p in self.plugins.iter_mut() {
             let p = &mut *p;
-            if let Some(c) = call(p, &mut NoServer, deadline, For::Itself, None, |b, s| b.call_content(s)) {
+            // (An add-on is only read now, all of it.)
+            let addon = p.store.data().script.clone().filter(|s| s.is_addon());
+            let usual = p.store.data().timeout;
+            if addon.is_some() {
+                p.store.data_mut().timeout = scripts::FIRST_LOOK;
+            }
+            let told = call(p, &mut NoServer, deadline, For::Itself, None, |b, s| b.call_content(s));
+            p.store.data_mut().timeout = usual;
+            if let Some(addon) = addon {
+                addon.close();
+            }
+            if let Some(c) = told {
                 out.names.push((p.info.id.clone(), p.info.name.clone()));
                 if !c.languages.is_empty() {
                     let texts = Arc::new(super::languages::read(&p.info.id, c.languages, &mut out.notes));

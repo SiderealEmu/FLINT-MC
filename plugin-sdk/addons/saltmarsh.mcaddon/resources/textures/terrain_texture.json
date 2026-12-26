@@ -1,0 +1,16 @@
+{
+  "resource_pack_name": "marsh",
+  "texture_name": "atlas.terrain",
+  "padding": 8,
+  "num_mip_levels": 4,
+  "texture_data": {
+    "marsh_amber_ore": { "textures": "textures/blocks/amber_ore" },
+    "marsh_amber_block": { "textures": "textures/blocks/amber_block" },
+    "marsh_reed_side": { "textures": "textures/blocks/reed_side" },
+    "marsh_reed_top": { "textures": "textures/blocks/reed_top" },
+    "marsh_planks": { "textures": "textures/blocks/planks" },
+    "marsh_lamp": { "textures": "textures/blocks/lamp" },
+    "marsh_lamp_out": { "textures": "textures/blocks/lamp_out" },
+    "marsh_cattail": { "textures": "textures/blocks/cattail" }
+  }
+}
