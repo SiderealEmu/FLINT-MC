@@ -285,7 +285,8 @@ struct Answer {
 impl Answer {
     fn land(&mut self) -> Option<Land> {
         let (mut land, n, blocks) = self.land.take()?;
-        land.blocks = blocks.iter().copied().take(n).collect();
+        land.blocks = blocks.to_vec();
+        land.blocks.truncate(n);
         Some(land)
     }
 
@@ -361,7 +362,7 @@ impl Own {
     /// One column of it, from the lowest layer to the highest block: ground, liquids, and what is open.
     pub fn column(&self, g: &Generator, x: i32, z: i32) -> Vec<u16> {
         let i = ((z & 15) * 16 + (x & 15)) as usize;
-        let kept = |a: &mut Answer| a.land.as_ref().map(|(_, _, b)| b.iter().skip(i).step_by(256).copied().collect());
+        let kept = |a: &mut Answer| a.land.as_ref().map(|(_, _, b)| (i..b.len()).step_by(256).map(|i| b[i]).collect());
         let new = |_: &mut Answer, land: &mut Option<Land>| land.iter().flat_map(|l| l.blocks.iter().skip(i).step_by(256).copied()).collect();
         let column: Vec<u16> = self.answer(g.seed, g.min_y, g.height, (x >> 4, z >> 4), kept, new).unwrap_or_default();
         own_ground::column(&column)
