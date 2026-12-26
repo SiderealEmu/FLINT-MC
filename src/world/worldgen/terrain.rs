@@ -1283,32 +1283,37 @@ mod tests {
         let mixed = |v: &Value| json!({"type": "upscale", "input": v, "x": cell, "y": cell, "z": cell});
         // (Whoever only knows that this is 0.5 to 1 thinks that it is ground.)
         let clamped = json!({"type": "clamp", "input": mixed(&root), "min": 0.5, "max": 1});
+        // (Above 0 from x = 57 on, so the cells from 60 on have only numbers at their corners.)
+        let east = json!({"type": "gradient", "axis": "x", "from_coordinate": 48, "to_coordinate": 64, "from_value": -1.1, "to_value": 0.9});
         let (mut vein, mut none) = (0, 0);
         for density in [mixed(&land), clamped, land.clone()] {
             let mut settings = crate::data::items::datapack_json("worldgen/noise_settings/overworld").unwrap();
             settings["noise_router"]["final_density"] = density;
             // An ore vein is wherever its density is not 0 or less.
             settings["material_rule"] = json!({"type": "ore_vein", "ore_block": "gold_ore", "raw_ore_block": "gold_ore", "filler_block": "dirt", "raw_ore_chance": 0,
-                "density": {"type": "clamp", "input": mixed(&json!({"type": "log", "input": {"type": "noise", "noise": "surface", "xz_scale": 9, "y_scale": 0}})), "min": -1, "max": -0.5}, "richness": 0, "filler_gap": 0});
+                "density": {"type": "clamp", "input": mixed(&json!({"type": "log", "input": east})), "min": -1, "max": -0.5}, "richness": 0, "filler_gap": 0});
             let g = Generator::with_settings(&settings, Source::MultiNoise(biome::preset("overworld").unwrap()), 77, -64, 384).unwrap();
-            let p = g.generate(3, 3);
+            let p = g.generate(3, 5);
             let column = |x: i32, z: i32| (0..p.height).map(|y| p.blocks[(y << 8 | z << 4 | x) as usize]).collect::<Vec<_>>();
             let (mut deep, mut dry) = (0, 0);
-            for (x, z) in (0..256).map(|i| (i & 15, i >> 4)) {
+            // (A column by itself that stands on the corners of cells asks for nothing beside it, in vanilla too, and may be a number
+            // where the chunk has none.)
+            for (x, z) in (0..256).map(|i| (i & 15, i >> 4)).filter(|(x, z)| x & 3 != 0 && z & 3 != 0) {
                 let c = column(x, z);
                 c.iter().for_each(|&b| assert!(registry().info(b).emission < 16, "{x} {z}"));
-                let ground = g.base_column(48 + x, 48 + z).1;
+                let ground = g.base_column(48 + x, 80 + z).1;
                 deep += (!ground.contains(&SOLID) && c[126] == crate::data::generated::WATER) as i32;
                 if let Some(y) = ground.iter().position(|&b| b == SOLID) {
                     dry += 1;
                     let dirt = c[y] == crate::data::generated::DIRT;
+                    assert_eq!(dirt, x < 12, "{x} {y} {z}");
                     vein += dirt as i32;
                     none += !dirt as i32;
                 }
             }
-            assert!(deep > 20 && dry > 20, "{deep} {dry}");
+            assert!(deep > 10 && dry > 20, "{deep} {dry}");
         }
-        assert!(vein > 20 && none > 20, "{vein} {none}");
+        assert!(vein > 20 && none > 5, "{vein} {none}");
     }
 
     /// `GenDump terrain 12345 /tmp/gd/terrain.txt overworld 0,0 -37,112 5,-3 100,100 -200,50 33,-77`

@@ -467,12 +467,14 @@ def flat(rng, van, n, most):
         where = rng.choice(['overworld', 'overworld', 'overworld', 'nether', 'end'])
         names = NETHER if where == 'nether' else END if where == 'end' else [b for b in van.names('biome') if b not in NETHER + END]
         biome, told = rng.choice(names), [where]
-        layers = [{'block': f'minecraft:{rng.choice(COMMON if rng.random() < 0.6 else blocks)}', 'height': rng.choice([1, 1, 2, 3, 8, 20, 60])} for _ in range(rng.choice([0, 1, 2, 4, 7]))]
+        # (Vanilla forgets the layers that do not block motion when the first chunk gets its features: structures before that stand higher.)
+        built = rng.random() < 0.7
+        layers = [{'block': f'minecraft:{rng.choice(COMMON[2 * built:] if built or rng.random() < 0.6 else blocks)}', 'height': rng.choice([1, 1, 2, 3, 8, 20, 60])} for _ in range(rng.choice([0, 1, 2, 4, 7]))]
         s = {'layers': layers, 'biome': 't:X', 'lakes': rng.random() < 0.3, 'features': rng.random() < 0.5}
         files = {'worldgen/biome/X': van.read(f'biome/{biome}')}
         told.append(f'{biome}: {json.dumps(s)}')
         files.update(heights(rng, van, where, {'noise': {}}, told))
-        if rng.random() < 0.7:
+        if built:
             some = rng.sample(sorted(k for k in kinds if k != 'end_city'), rng.choice([1, 1, 3]))
             for i, k in enumerate(some):
                 files[f'worldgen/structure/X{i}'] = {**kinds[k], 'biomes': ['t:X']}
@@ -483,7 +485,7 @@ def flat(rng, van, n, most):
 
 
 # What flat land is mostly made of here (else any block).
-COMMON = 'stone dirt grass_block sand gravel water lava air snow_block deepslate netherrack end_stone oak_leaves ice glass bedrock short_grass snow'.split()
+COMMON = 'short_grass snow stone dirt grass_block sand gravel water lava air snow_block deepslate netherrack end_stone oak_leaves ice glass bedrock'.split()
 
 
 MAKERS = {'flat': flat, 'features': features, 'terrain': terrain, 'functions': functions, 'structures': structures}
@@ -684,19 +686,29 @@ def main():
     far, z = set(), zipfile.ZipFile(pack)
     within = {d: [z.read(f'data/t/{k}/{d}.json').decode() for k in ('worldgen/biome', 'dimension') if f'data/t/{k}/{d}.json' in z.namelist()] for d in dims}
 
+    touch = {}
+    for d in dims if kind == 'flat' else []:
+        ty = json.loads(z.read(f'data/t/dimension/{d}.json'))['type']
+        path = f"data/t/dimension_type/{short(ty)}.json"
+        touch[f't:{d}'] = json.loads(z.read(path))['min_y'] if path in z.namelist() else -64 if short(ty) == 'overworld' else 0
+
     def run(who):
         """`who`: (name, side, dimensions) of servers that run at once."""
         def one(i, name, side, dims, backwards=False):
             nonlocal far
             W.CASES[name] = ('minecraft:normal', pack, [(f't:{d}', 0, 0) for d in dims])
             t = time.time()
-            wrong = W.serve(side, f'{work}/{name}', name, vdir, os.path.abspath(flint), 26180 + 2 * i, backwards, True)
+            wrong = W.serve(side, f'{work}/{name}', name, vdir, os.path.abspath(flint), 26180 + 2 * i, backwards, True, touch)
             print(f'{name}: {time.time() - t:.0f} s' + (f', {wrong}' if wrong else ''), flush=True)
             if name != 'v':
                 return
             # (Features that reach out of the chunks around: vanilla says so, and breaks if it is too far.)
             wide = {n for n in re.findall(r'currently generating: ResourceKey\[[^\]]* / t:([a-z]\d+)_', open(f'{work}/{name}/log.txt', errors='replace').read())}
             more = {d for d in dims if any(f'"t:{n}_' in v for n in wide for v in within[d])} - far
+            if wrong and not more and 'did not start' not in wrong:
+                # (It breaks for another reason: the first it did not get through.)
+                done = set(re.findall(r'Unmarked all force loaded chunks in t:(\w+)', open(f'{work}/{name}/log.txt', errors='replace').read()))
+                more = set([d for d in dims if d not in done][:1])
             far |= more
             if wrong and more:
                 one(i, name, side, [d for d in dims if d not in far])
@@ -708,9 +720,9 @@ def main():
     elif os.environ['KEEP'] == 'v':
         run([('f', 'f', dims)])
     if far:
-        print(f'{len(far)} left out: what is in them reaches too far:', ' '.join(sorted(far)))
+        print(f'{len(far)} left out: vanilla cannot make them, or what is in them reaches too far:', ' '.join(sorted(far)))
         for d in sorted(far):
-            print('  ', d, told[d])
+            print('  ', d, str(told[d])[:600])
     dims = [d for d in dims if d not in far]
     got = differ(f'{work}/v', f'{work}/f', dims)
     bad = [d for d in dims if got[d][0] or got[d][1]]
