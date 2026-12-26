@@ -1,0 +1,11 @@
+{
+  "format_version": "1.21.40",
+  "minecraft:single_block_feature": {
+    "description": { "identifier": "marsh:one_cattail" },
+    "places_block": "marsh:cattail",
+    "enforce_placement_rules": true,
+    "enforce_survivability_rules": true,
+    "may_attach_to": { "bottom": ["minecraft:grass_block", "minecraft:dirt", "minecraft:mud", "minecraft:sand", "minecraft:clay"] },
+    "may_replace": ["minecraft:air", "minecraft:short_grass", "minecraft:tall_grass"]
+  }
+}

@@ -1,4 +1,4 @@
-// Bedrock's loot tables as the lists of drops that blocks and mobs of plugins have.
+// Bedrock's loot tables: as the lists of drops that blocks and mobs of plugins have, and as files of a data pack, for chests and scripts.
 import { molang } from './molang.js'
 
 const range = (value, otherwise = 1) => {
@@ -8,16 +8,82 @@ const range = (value, otherwise = 1) => {
   return [min, max]
 }
 
+const pathOf = path => path.replace(/^\.?\//, '').toLowerCase()
+/** A number of a data pack. */
+const told = (value, otherwise, of = Math.round) => {
+  const [min, max] = range(value, otherwise).map(one => of(Number(one) || 0))
+  return max > min ? { type: 'minecraft:uniform', min, max } : min
+}
+
 export class Loot {
+  /** What Flint calls those that are files of a data pack now, by their paths, and the files. */
+  made = new Map()
+  files = []
+
   constructor(addon, names) {
     this.addon = addon
     this.names = names
     this.tables = new Map(addon.all(addon.behaviours, 'loot_tables').map(([path, table]) => [path.toLowerCase(), table]))
   }
 
+  /** What Flint calls the table in this file: `cool:addon/chests/hut`. Undefined: the add-on has none there. */
+  named(path) {
+    const key = pathOf(path)
+    if (!this.made.has(key) && this.tables.has(key)) {
+      // (Until it is done, whoever names it goes round in a circle.)
+      this.made.set(key, undefined)
+      const name = `addon/${key.replace(/^loot_tables\//, '').replace(/\.json$/, '').replace(/[^a-z0-9_./-]/g, '_')}`
+      const pools = (this.tables.get(key).pools ?? []).flatMap(pool => this.pool(pool, path))
+      this.files.push({ path: `${this.names.id}/loot_table/${name}.json`, contents: JSON.stringify({ type: 'minecraft:chest', pools }) })
+      this.made.set(key, `${this.names.id}:${name}`)
+    }
+    return this.made.get(key)
+  }
+
+  pool({ rolls, bonus_rolls: more, entries = [], conditions = [], tiers }, path) {
+    const there = tiers ? [] : entries.flatMap(entry => this.entry(entry, path))
+    const when = this.when(conditions)
+    return there.length && when ? [{ rolls: told(rolls), ...(more !== undefined && { bonus_rolls: told(more, 0, Number) }), entries: there, ...when }] : []
+  }
+
+  entry({ type, name, weight = 1, quality = 0, conditions = [], functions = [] }, path) {
+    const when = this.when(conditions)
+    if (!when) return []
+    const about = { weight: Math.max(1, Math.round(weight)), ...(quality && { quality: Math.round(quality) }), ...when }
+    if (type === 'empty') return [{ type: 'minecraft:empty', ...about }]
+    if (type === 'loot_table') {
+      const value = this.named(name)
+      if (!value) this.addon.note(`${path}: ${name} in it is no table of the add-on's`)
+      return value ? [{ type: 'minecraft:loot_table', value, ...about }] : []
+    }
+    const item = this.names.item(name, this.data(functions))
+    if (!item) this.addon.note(`${path}: there is no ${name}`)
+    const modifier = functions.flatMap(one => this.step(one))
+    return item ? [{ type: 'minecraft:item', name: item, ...about, ...(modifier.length && { modifier }) }] : []
+  }
+
+  /** How likely it is, `undefined` if that is never. */
+  when(conditions) {
+    const chance = this.chance(conditions)
+    return chance >= 1 ? {} : chance > 0 ? { condition: { type: 'minecraft:random_chance', chance } } : undefined
+  }
+
+  /** What is done with an item. (What asks for who killed a mob does nothing in a chest.) */
+  step({ function: name = '', count, damage, levels, treasure, name: called, lore }) {
+    const kind = name.replace(/^minecraft:/, '')
+    const as = more => [{ type: `minecraft:${kind}`, ...more }]
+    if (kind === 'set_count') return as({ count: told(count) })
+    if (kind === 'set_damage') return as({ damage: told(damage, 1, Number) })
+    if (kind === 'enchant_randomly') return as({ options: '#minecraft:on_random_loot' })
+    if (kind === 'enchant_with_levels') return as({ levels: told(levels, 30), options: treasure ? '#minecraft:on_random_loot' : '#minecraft:in_enchanting_table' })
+    if (kind === 'set_name' && called) return as({ name: String(called) })
+    if (kind === 'set_lore' && Array.isArray(lore)) return as({ lore: lore.map(String), mode: 'append' })
+    return []
+  }
+
   /** What the table in this file gives: `{ item, min, max, chance }` for each thing. */
   drops(path, depth = 0) {
-    const table = this.tables.get(path.replace(/^\.?\//, '').toLowerCase())
+    const table = this.tables.get(pathOf(path))
     if (!table) throw new Error(`there is no ${path}`)
     const all = []
     for (const { rolls, entries = [], conditions = [], tiers } of table.pools ?? []) {

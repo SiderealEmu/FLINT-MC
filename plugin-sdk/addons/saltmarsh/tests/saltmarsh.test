@@ -116,3 +116,25 @@ test A picnic
   Alex sees marsh:glitter particles
   Alex sees "Mind the mudlings"
   check block 1 -60 0 marsh:reed_chair
+
+test A willow, with what hangs on it
+  console runs /place feature marsh:willow 4 -60 0
+  check block 4 -60 0 minecraft:oak_log
+  check block 4 -61 0 minecraft:dirt
+  check block 5 -55 0 minecraft:oak_leaves
+
+test A hide for whoever watches herons
+  console runs /place template marsh:addon/marsh/hide 1 -60 1
+  check block 2 -59 2 marsh:reed_chair[facing=south]
+  check block 1 -57 2 marsh:reed_bundle[axis=z]
+  check block 4 -58 2 marsh:lamp[lit=true]
+  Alex uses 4 -59 2
+  Alex clicks marsh:reed_tea with shift
+  Alex has marsh:reed_tea
+
+test A hide stands where there is room for one
+  console runs /place feature marsh:hide 5 -60 5
+
+test Cattails in a patch
+  console runs /place feature marsh:cattails 4 -60 0
+  console runs /fill 0 -60 -5 9 -60 5 minecraft:gold_block replace marsh:cattail

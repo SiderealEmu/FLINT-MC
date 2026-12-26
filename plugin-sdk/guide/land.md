@@ -418,6 +418,9 @@ Content::new()
   yours `needs` or `can_use` come before yours, so yours can build on them. The world's own
   data packs come after and win. A plugin's pack cannot be disabled: switch the plugin off
   instead.
+- A loot table among them (`gems/loot_table/chests/shrine.json`) names plugins' items as it does the game's:
+  `{"type": "minecraft:item", "name": "gems:ruby"}`. That goes for the tables of any data pack. A template may also be a
+  file of Bedrock's structure blocks: `gems/structure/shrine.nbt` with what was in `shrine.mcstructure`.
 - Flint compares the files. When two plugins bring the same file, or set the same key of one
   to different things, `/plugins` says which file and key, and whose counts. A plugin that
   names the other with `needs` or `can_use` means to, and nothing is said.

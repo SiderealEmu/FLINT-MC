@@ -1,0 +1,9 @@
+{
+  "format_version": "1.21.40",
+  "minecraft:single_block_feature": {
+    "description": { "identifier": "ground:one_lamp" },
+    "places_block": { "name": "ground:lamp", "states": { "ground:lit": true, "ground:charge": 1 } },
+    "may_attach_to": { "bottom": "minecraft:stone" },
+    "may_replace": ["minecraft:air"]
+  }
+}

@@ -26,7 +26,7 @@ export const itemId = once(java => ownIds().get(java) ?? (java.startsWith('minec
 
 // ----- blocks -----
 
-const parts = text => {
+export const parts = text => {
   const [name, states] = text.split('[')
   return [name, Object.fromEntries((states?.slice(0, -1).split(',') ?? []).map(one => one.split('=')))]
 }
@@ -77,6 +77,8 @@ export const blockId = once(java => {
   return found ? { name: found[0], states: JSON.parse(found[1]) } : { name, states: given }
 })
 const nothing = { turnsBy: 'fixed', offset: 0, shape: 'cube', properties: [], traits: [] }
+/** One of the add-on's own blocks as Flint has it, `how` its states are here (see `Blocks.states`): `cool:reeds[age=3]`. */
+export const ownBlock = (flints, how, states) => (states ? written(flints, ownProperties(how ?? nothing, states)) : flints)
 
 const javaBlock = once(key => {
   const at = key.indexOf(' ')
@@ -86,7 +88,7 @@ const javaBlock = once(key => {
 export function blockOf(name, states = {}) {
   const id = full(name).toLowerCase()
   const flints = own.addon.names.own.get(id)
-  if (flints) return written(flints, ownProperties(own.addon.states.get(id) ?? nothing, states))
+  if (flints) return ownBlock(flints, own.addon.states.get(id), states)
   if (!id.startsWith('minecraft:')) return written(id, states)
   // The blocks are settled only after the plugins said what they bring, functions among it: their lines name the block as Bedrock
   // does, between two marks, and Flint sees to it as it loads them (`addons::blocks_named`).

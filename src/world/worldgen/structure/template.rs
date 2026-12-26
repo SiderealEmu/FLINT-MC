@@ -409,6 +409,9 @@ fn parse(bytes: &[u8]) -> Option<Template> {
         let mut raw = Vec::new();
         flate2::read::GzDecoder::new(bytes).read_to_end(&mut raw).ok()?;
         read(&raw).ok()
+    } else if let Some(root) = crate::world::building::root_of_bedrock(bytes) {
+        // (One of an add-on's.)
+        crate::world::building::from_bedrock(&root).inspect_err(|e| log::warn!("a structure of an add-on: {e}")).ok()
     } else {
         read(bytes).ok()
     }
