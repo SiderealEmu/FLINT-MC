@@ -36,9 +36,11 @@ export function trace(error) {
   const cause = error.cause === undefined ? '' : `\nbecause of ${trace(error.cause)}`
   return [`${error.name}: ${error.message}`, ...stack].join('\n') + cause
 }
+/** (A stack that a script puts into a text says where it was in the script's own files as well.) */
+const placed = text => (text.includes('(<input>:') ? readable(text, [], globalThis.__flint_script).join('\n') : text)
 const say = level =>
   (...values) => {
-    const line = values.map(value => told(value)).join(' ')
+    const line = values.map(value => told(typeof value === 'string' ? placed(value) : value)).join(' ')
     if (isRunning()) server.log(level, line)
     else building.push(line)
   }

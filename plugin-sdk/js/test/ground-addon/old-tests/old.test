@@ -1,0 +1,23 @@
+# An add-on whose scripts are for version 1 of @minecraft/server.
+
+before every test
+  Alex joins as an operator in survival
+
+test What was otherwise in version 1
+  Alex sees "old: all is well" in chat
+
+test A bell
+  console runs /setblock 2 -60 0 old:bell
+  Alex uses 2 -60 0
+  Alex sees "ding 0" in chat
+  check block 2 -60 0 old:bell[rung=1]
+  Alex breaks 2 -60 0
+  Alex sees "no more old:bell" in chat
+
+test A form instead of a compass
+  console runs /give Alex minecraft:compass
+  Alex uses
+  Alex sees "Where to?" in the form
+  Alex fills "Far" with "5"
+  Alex sends
+  Alex sees "5 true 1 Kim" in chat
