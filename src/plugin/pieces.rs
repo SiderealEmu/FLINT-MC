@@ -107,6 +107,12 @@ fn kind(shape: Shape) -> &'static str {
     }
 }
 
+/// The folder of the models of one of its pieces. (That of a post is not the one of the post which the
+/// blocks in the world have, `fence_post/`: see [`super::fences::java_models`].)
+fn folder_of(shape: Shape, p: &Piece) -> String {
+    format!("{}_piece_{}/", kind(shape), p.name)
+}
+
 /// The pieces' models, which all blocks of the shape take theirs from: the name of each file under
 /// `models/block`, and what is in it.
 pub fn java_templates(shape: Shape) -> Vec<(String, Json)> {
@@ -121,8 +127,8 @@ pub fn java_templates(shape: Shape) -> Vec<(String, Json)> {
 /// pictures: the name of each under `models/block`, and what is in it.
 pub fn java_models(shape: Shape, file: &str, pictures: &Json) -> Vec<(String, Json)> {
     let one = |p: Piece| {
-        let name = format!("{}_{}", kind(shape), p.name);
-        (format!("{name}/{file}"), json!({ "parent": format!("flint:block/piece/{name}"), "textures": pictures }))
+        let parent = format!("flint:block/piece/{}_{}", kind(shape), p.name);
+        (format!("{}{file}", folder_of(shape, &p)), json!({ "parent": parent, "textures": pictures }))
     };
     pieces(shape).into_iter().map(one).collect()
 }
@@ -130,7 +136,7 @@ pub fn java_models(shape: Shape, file: &str, pictures: &Json) -> Vec<(String, Js
 /// The item an entity holds of it.
 pub fn java_item(shape: Shape, ns: &str, file: &str) -> Json {
     let one = |(k, p): (usize, Piece)| {
-        let model = json!({ "type": "minecraft:model", "model": format!("{ns}:block/{}_{}/{file}", kind(shape), p.name) });
+        let model = json!({ "type": "minecraft:model", "model": format!("{ns}:block/{}{file}", folder_of(shape, &p)) });
         if p.always {
             return model;
         }
