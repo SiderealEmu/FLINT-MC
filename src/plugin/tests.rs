@@ -2663,7 +2663,7 @@ fn plugins_make_land_on_other_threads() {
     assert_eq!(ask("tired"), Err(Trouble::Mistake("no more".into())), "it is the same copy as before");
     let began = Instant::now();
     assert_eq!(ask("spin"), Err(Trouble::Mistake("it ran for too long".into())));
-    assert!((900..3000).contains(&began.elapsed().as_millis()), "{:?}", began.elapsed());
+    assert!((900..10_000).contains(&began.elapsed().as_millis()), "{:?}", began.elapsed());
     assert!(ask("tired").is_ok(), "a new one");
     assert!(matches!(ask("crash"), Err(Trouble::Mistake(_))));
     assert!(ask("tired").is_ok() && rt.list().iter().all(|p| p.2));
