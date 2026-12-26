@@ -109,7 +109,9 @@ fn what_is_given_for_a_while_ends() {
     let said = perm(&mut s, "player Bodo add minecraft.command.time for 1h30m");
     assert!(said.contains("for 90 minutes") && time(&s, bodo), "{said}");
     // So much longer, or anew.
-    assert!(perm(&mut s, "player Anna group add vip for +1w").contains("now has group vip for 37 days"));
+    // (36 full days are left once a second has passed since the first.)
+    let said = perm(&mut s, "player Anna group add vip for +1w");
+    assert!(["36", "37"].iter().any(|n| said.contains(&format!("now has group vip for {n} days"))), "{said}");
     assert!(perm(&mut s, "player Anna group add vip for 2d").contains("now has group vip for 2 days"));
     let told = perm(&mut s, "player Anna");
     assert!(told.contains("groups vip (for ") && told.contains(" more), default"), "{told}");

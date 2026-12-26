@@ -7,6 +7,7 @@
 use super::{Action, Cx, Damage, Mob, combat};
 use crate::game::ItemStack;
 use crate::game::loot::{self, Ctx};
+use uuid::Uuid;
 
 /// What a table is rolled for (vanilla's `LootContextParamSets`).
 #[derive(Debug)]
@@ -19,8 +20,9 @@ pub enum About {
     Interact { tool: ItemStack, by: Option<i32> },
     /// `PiglinAi.getBarterResponseItems`.
     Barter,
-    /// `LivingEntity.dropFromLootTable`: it was killed. `killer`: the player who gets the credit.
-    Death { damage: Damage, killer: Option<i32>, seed: i64 },
+    /// `LivingEntity.dropFromLootTable`: it was killed. `killer`: the player who hurt it lately, if
+    /// they are still around.
+    Death { damage: Damage, killer: Option<Uuid>, seed: i64 },
     /// The block an enderman carried, mined with a tool.
     Held(u16, ItemStack),
 }
@@ -45,7 +47,9 @@ impl std::fmt::Debug for Then {
 
 /// Roll a table for a mob, and do `then` with what it gives: at once for vanilla's own tables.
 pub fn roll(m: &mut Mob, cx: &mut Cx, table: &str, about: About, then: impl FnOnce(&mut Mob, &mut Cx, Vec<ItemStack>) + Send + 'static) {
-    if loot::from_outside(table) {
+    // (Whether a player who is not in sight is anywhere at all is for the simulation to say.)
+    let unsure = matches!(&about, About::Death { killer: Some(u), .. } if !cx.scene.player_by_uuid(*u).is_some_and(|p| p.alive()));
+    if unsure || loot::from_outside(table) {
         cx.push(Action::Roll(Box::new(Roll { id: m.id, table: table.to_string(), about, then: Then(Box::new(then)) })));
         return;
     }
@@ -72,11 +76,11 @@ fn at_once(m: &Mob, cx: &Cx, table: &str, about: &About) -> Vec<ItemStack> {
         About::Shearing(tool) | About::Interact { tool, .. } => loot::roll(table, &Ctx { tool: Some(tool), ..ctx }),
         About::Held(state, tool) => loot::roll(table, &Ctx { tool: Some(tool), block_state: Some(*state), ..ctx }),
         About::Death { damage: d, killer, seed } => {
-            let view = |id: Option<i32>| id.and_then(|a| cx.scene.get(a)).map(combat::attacker_view);
-            let (attacker, direct) = (view(d.attacker), view(d.direct.filter(|_| d.direct != d.attacker)));
+            let direct = d.direct.filter(|_| d.direct != d.attacker).and_then(|a| cx.scene.get(a));
+            let (attacker, direct) = (cx.doer(d).map(combat::attacker_view), direct.map(combat::attacker_view));
             let ctx = Ctx {
                 killed_by_player: killer.is_some(),
-                looting: d.attacker.and_then(|a| cx.scene.get(a)).map_or(0, |e| e.looting),
+                looting: cx.doer(d).map_or(0, |e| e.looting),
                 attacker: attacker.as_ref(),
                 direct: if d.direct == d.attacker { attacker.as_ref() } else { direct.as_ref() },
                 damage: Some(d.kind),

@@ -531,6 +531,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   and `/debug function` traces, 5,000 chains without a difference in order or result
 - [x] Arithmetic of scores at random (`tools/parity/score_fuzz.py`): 1,000 functions of up to 40 lines
   with extreme numbers, stores, forks, small limits and objectives that cannot be written
+- [x] Deeds of players who are elsewhere (`tools/parity/far_deeds.py`): nearly sixty scenes with
+  their shots, blasts, pets and angry mobs while they are in another dimension, far off or dead
 - [x] Commands of functions timed against vanilla (`tools/parity/command_speed.py`): most
   kinds are faster than there
 - [x] Loot tables compared with vanilla by random ones with chance in every part, 2,600 of them
@@ -1167,6 +1169,8 @@ What has been built since the list began, and the ideas that are left (see
 - [x] A game loop that never waits on chunk generation (only commands to new land still do)
 - [x] Java players get the same chunks as from vanilla for a view distance: one further than it,
   with the corners rounded off
+- [x] Land made ahead around the spawn while the server has little to do (`[idle_terrain]`, off by default); maps
+  show it once a player comes there
 - [x] Up to 96 chunks of view for Bedrock (`[far_terrain]`), with plugins' and packs' structures in
   the distant land and moving structures shown as blocks from afar. Tested with scripted clients;
   how it looks on real devices still needs checking.

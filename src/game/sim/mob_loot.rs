@@ -7,6 +7,9 @@ use crate::game::mob::drops::{About, Roll};
 impl Sim {
     /// What a mob gets out of a table that it could not roll by itself.
     pub(super) fn mob_loot(&mut self, r: &Roll) -> Vec<ItemStack> {
+        if let About::Death { killer: Some(u), .. } = r.about {
+            self.reach_player(u);
+        }
         let Some(m) = self.mobs.list.get(&r.id) else { return Vec::new() };
         let me = Some(r.id);
         let at = LootCtx { this: me, origin: Some(m.pos), random: self.sequences.dice(), ..Default::default() };
@@ -20,9 +23,9 @@ impl Sim {
                 LootCtx { block, block_entity: Some(None), tool: Some(tool.clone()), ..at }
             }
             About::Death { damage, killer, seed } => {
-                let player = killer.and_then(|id| self.players.get(&id));
-                let luck = player.map_or(0.0, |p| p.attr(super::attribute::LUCK) as f32);
-                LootCtx { damage: Some(*damage), killer: player.and(*killer), luck, random: self.sequences.seeded(*seed), ..at }
+                let killer = killer.and_then(|u| self.body_by_uuid(u));
+                let luck = killer.and_then(|id| self.players.get(&id)).map_or(0.0, |p| p.attr(super::attribute::LUCK) as f32);
+                LootCtx { damage: Some(*damage), killer, luck, random: self.sequences.seeded(*seed), ..at }
             }
         };
         self.roll_loot(&r.table, at)
@@ -37,7 +40,7 @@ impl Sim {
         }
         let Some(p) = self.players.get(&id).filter(|p| p.gamemode != 3) else { return };
         let pos = p.feet();
-        let killer = p.hurt_by_player.filter(|by| by.1 > 0).and_then(|by| self.players.get(&self.online_by_uuid(by.0)?));
+        let killer = p.hurt_by_player.filter(|by| by.1 > 0).and_then(|by| self.players.get(&self.body_by_uuid(by.0)?));
         let luck = killer.map_or(0.0, |p| p.attr(super::attribute::LUCK) as f32);
         let at = LootCtx { this: Some(id), origin: Some(pos), damage: Some(*damage), killer: killer.map(|p| p.snap.id), luck, random: self.sequences.dice(), ..Default::default() };
         for stack in self.roll_loot(TABLE, at) {

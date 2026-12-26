@@ -319,7 +319,7 @@ impl Behavior for Wither {
         if combat::invulnerable_to_source(m, cx, &d) {
             return Some(false);
         }
-        let by = d.attacker.and_then(|a| cx.scene.get(a)).map(|a| a.ty);
+        let by = cx.doer(&d).map(|a| a.ty);
         if d.kind.wither_immune() || by == Some(ty::WITHER) {
             return Some(false);
         }

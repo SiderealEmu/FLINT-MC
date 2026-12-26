@@ -617,6 +617,9 @@ self.seen = news.upto;
 - `changed_chunks` lists the chunks that were made or had a block changed since the last
   call, whatever changed them. The count begins again when the server starts: do not store
   it, begin with 0 in `enable`.
+- Land the server made ahead of its players (`[idle_terrain]` in `flint.toml`) is no news yet:
+  until a player comes there, `read_chunk` gives `None` for it and `changed_chunks` leaves it out.
+  `saved_chunks` does name it.
 
 **Land nobody has seen yet** can be looked at too, for a map of it or for a mod that draws it:
 `server::look_from_afar(&chunks)`, in a [job](#work-on-other-cores), gives up to 64 chunks as they look

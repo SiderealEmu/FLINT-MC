@@ -2109,6 +2109,11 @@ enabled = false
 real_distance = 8         # chunks around each player that are real: loaded, ticking, top to bottom
 view_distance = 96        # the most a player sees, surface chunks included (replaces view_distance when on)
 
+[idle_terrain]            # land made while there is little else to do, see below (off by default)
+enabled = false
+radius = 1000             # how far from the spawn, in blocks; 1000 is about 150 MB on the disk
+cpu_percent = 20          # how much of one CPU core it may use
+
 [upgrade]                 # live updates, see docs/live-updates.md
 watch = false             # update by itself when the binary on disk changes
 binary = ""               # the binary an update starts; empty = the one that is running
@@ -2369,6 +2374,32 @@ player is only told of the blocks that differ (`world/reveal.rs` finds them,
 
 A chunk with more than 16,384 blocks to change in plain sight is sent
 whole.
+
+### Land made ahead
+
+With `[idle_terrain]` on, the server makes the land around the world's spawn that nobody has been
+to yet while it has little else to do, the nearest first, up to `radius` blocks away
+(`world/ahead.rs`). Players then find it ready. One thread works on it at a low priority for
+`cpu_percent` of the time. It stops within one step of a chunk (some milliseconds) when anybody waits
+for land or the game's ticks take a quarter of their time, and goes on after three quiet seconds. It
+also works with nobody online, when the game itself sleeps, and carries on after a restart or a live
+update.
+
+A chunk made this way goes straight to the world's files, so the game never
+has it in memory and nothing happens in it. It is the chunk a player would have got (a test compares the two). Plugins are not told of it
+until a player comes there or the game needs it: `changed_chunks` leaves it out and `read_chunk` gives
+nothing, so the Maps plugin only shows what was explored. `saved_chunks` does name it, as it is in the
+files. In the file it has the tag `flint:unseen` until then, which vanilla ignores.
+
+Measured on 4 cores: the land within 1,000 blocks is 12,060 chunks and 147 MB. It takes a minute and a
+half with a whole core, so about eight minutes at 20 %. With two players who fly over new land at 22
+blocks a second the thread rests nearly all the time, and their ticks were as long as without it
+(9.8 ms and 9.5 ms on average, half of them under 7.2 ms and 6.4 ms; one run each). An empty server
+used about 75 MB of memory while it made land.
+
+Limits: only the overworld, and only where land is made from a seed (superflat worlds need none).
+At least 2 GB of the disk stay free. Land stays as it was made: turn it on after the plugins and
+data packs that change the land are in place.
 
 ### Split screen
 
@@ -2783,6 +2814,10 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Scores.** [`tools/parity/score_fuzz.py`](../tools/parity/score_fuzz.py) plays functions full of random
   score arithmetic on both servers, compares all scores, stores and answers, and names the first line
   that makes a difference.
+- **Owners who are elsewhere.** [`tools/parity/far_deeds.py`](../tools/parity/far_deeds.py) plays nearly sixty
+  scenes with somebody's arrows, TNT, potions, wolves and pearls on both servers while that player stands beside
+  them, is far off, in the Nether, dead or gone from the server, or leaves while the shot is in the air, and
+  compares who gets the kills, scores and advancements.
 - **The Nether and the End.** [`tools/parity/odd_dims.py`](../tools/parity/odd_dims.py) gives a world two
   flat dimensions with their rules. With `DIM=fuzz:nether` or `DIM=fuzz:end` most of these random
   tests play there.

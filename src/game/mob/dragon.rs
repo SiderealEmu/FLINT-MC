@@ -1434,7 +1434,7 @@ impl Behavior for DragonBehavior {
         if amount < 0.01 {
             return Some(false);
         }
-        let by_player = dmg.attacker.and_then(|a| cx.scene.get(a)).is_some_and(|e| e.player);
+        let by_player = cx.doer(&dmg).is_some_and(|e| e.player);
         if !by_player && !dmg.kind.always_hurts_ender_dragons() {
             return Some(true);
         }

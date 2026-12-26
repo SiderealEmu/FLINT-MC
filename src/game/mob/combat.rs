@@ -62,7 +62,7 @@ pub fn frost_walker(m: &Mob) -> bool {
 pub fn invulnerable_to(m: &Mob, cx: &Cx, d: &Damage) -> bool {
     let kind = d.kind;
     // (`isCreativePlayer`.)
-    let creative = || d.attacker.and_then(|a| cx.scene.get(a)).is_some_and(|e| e.player && e.has(super::scene::Ent::CREATIVE));
+    let creative = || cx.doer(d).is_some_and(|e| e.player && e.has(super::scene::Ent::CREATIVE));
     m.removed
         || (m.is_invulnerable() && !kind.bypasses_invulnerability() && !creative())
         || (kind.is_fire() && m.fire_immune())
@@ -266,7 +266,7 @@ pub fn dies_or_cries(m: &mut Mob, cx: &mut Cx, d: Damage, full: bool, totem: boo
 /// remembers who hurt it (returned if it may be angry about it: id, UUID, whether a player).
 pub fn blame(m: &mut Mob, cx: &Cx, d: &Damage) -> Option<(i32, uuid::Uuid, bool)> {
     let a = d.attacker?;
-    let e = cx.scene.get(a)?;
+    let e = cx.doer(d)?;
     let mut hurt_by = None;
     if e.living() && !d.kind.no_anger() && !(d.kind == DamageKind::WindCharge && m.tagged("no_anger_from_wind_charge")) {
         m.last_hurt_by_mob = Some(a);
@@ -277,11 +277,10 @@ pub fn blame(m: &mut Mob, cx: &Cx, d: &Damage) -> Option<(i32, uuid::Uuid, bool)
     if e.player {
         m.last_hurt_by_player = Some((a, e.uuid));
         m.last_hurt_by_player_time = 100;
-    } else if e.ty == super::types_gen::id::WOLF && e.owner.is_some() {
-        if let Some(o) = e.owner.and_then(|u| cx.scene.player_by_uuid(u)) {
-            m.last_hurt_by_player = Some((o.id, o.uuid));
-            m.last_hurt_by_player_time = 100;
-        }
+    } else if e.ty == super::types_gen::id::WOLF && e.has(super::scene::Ent::TAME) {
+        // (Its owner may be anywhere, and be nobody.)
+        m.last_hurt_by_player = e.owner.map(|u| (cx.scene.player_by_uuid(u).map_or(0, |p| p.id), u));
+        m.last_hurt_by_player_time = if e.owner.is_some() { 100 } else { 0 };
     }
     hurt_by
 }
@@ -344,7 +343,7 @@ fn actually_hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, mut dmg: f32) {
 /// statistics (in tenths of a point, as vanilla counts damage).
 fn dealt_stat(cx: &mut Cx, d: &Damage, which: u32, amount: f32) {
     if amount > 0.0 && amount < 3.4028235e37 {
-        if let Some(player) = d.attacker.filter(|a| cx.scene.get(*a).is_some_and(|e| e.player)) {
+        if let Some(player) = cx.doer(d).filter(|e| e.player).map(|e| e.id) {
             cx.push(Action::Stat { player, stat: crate::game::stats::Stat::custom(which), n: (amount * 10.0).round() as i32 });
         }
     }
@@ -511,15 +510,14 @@ pub fn die(m: &mut Mob, cx: &mut Cx, d: Damage) {
     b.handle_killing_blow(m, cx);
     m.b.on_death(m, cx, &d);
     super::kinds::raider::die(m, cx, &d);
-    let killer = d.attacker.or(m.last_hurt_by_mob);
     // Zombie.killedEntity: a villager a zombie kills may turn instead of dying.
     if super::kinds::zombie_villager::infect(m, cx, &d) {
         return;
     }
     drop_all_loot(m, cx, &d);
-    // Creeper.killedEntity: a charged creeper's kill drops the victim's head (once per
+    // Creeper.killedEntity: what a charged creeper blows up drops its head (once per
     // creeper: the first victim whose table gives something).
-    if let Some(k) = killer.and_then(|k| cx.scene.get(k)).filter(|k| k.has(super::scene::Ent::CHARGED)) {
+    if let Some(k) = d.attacker.and_then(|k| cx.scene.get(k)).filter(|k| k.has(super::scene::Ent::CHARGED)) {
         if cx.mob_drops {
             let creeper = k.id;
             let seed = m.death_loot.as_ref().map_or(0, |l| l.1);
@@ -530,8 +528,9 @@ pub fn die(m: &mut Mob, cx: &mut Cx, d: Damage) {
             });
         }
     }
-    // A wither kill grows a wither rose (`createWitherRose`).
-    if let Some(k) = killer.and_then(|k| cx.scene.get(k)) {
+    // A kill that is put down to a wither, and to no player (`getKillCredit`), grows a wither
+    // rose (`createWitherRose`).
+    if let Some(k) = m.last_hurt_by_mob.filter(|_| m.last_hurt_by_player.is_none()).and_then(|k| cx.scene.get(k)) {
         if k.ty == super::types_gen::id::WITHER {
             cx.push(Action::WitherRose { pos: m.pos, by: k.id });
         }
@@ -549,11 +548,10 @@ pub fn falls_dead(m: &mut Mob, cx: &mut Cx) {
 fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
     cx.push(Action::Dying { id: m.id });
     let by_player = m.last_hurt_by_player_time > 0;
-    let looting = d.attacker.and_then(|a| cx.scene.get(a)).map_or(0, |e| e.looting);
+    let looting = cx.doer(d).map_or(0, |e| e.looting);
     if m.b.drops_loot(m) && cx.mob_drops {
         if let Some(table) = m.loot_table().map(str::to_string) {
-            // (A player who has left gets no credit.)
-            let killer = m.last_hurt_by_player.filter(|_| by_player).and_then(|p| cx.scene.player_by_uuid(p.1)).map(|p| p.id);
+            let killer = m.last_hurt_by_player.filter(|_| by_player).map(|p| p.1);
             let seed = m.death_loot.as_ref().map_or(0, |l| l.1);
             drops::drop(m, cx, &table, About::Death { damage: *d, killer, seed });
         }
@@ -562,7 +560,7 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
         m.b.drop_custom_loot(m, cx, d, by_player, looting);
         // Looting works on this for players alone (and by the tables in `cx.guard`, on a
         // weapon that has enchantments of a data pack).
-        let player = d.attacker.and_then(|a| cx.scene.get(a)).is_some_and(|e| e.player);
+        let player = cx.doer(d).is_some_and(|e| e.player);
         let counts = player && !cx.guard.as_ref().is_some_and(|g| g.weapon);
         drop_equipment(m, cx, by_player, if counts { looting } else { 0 });
     }

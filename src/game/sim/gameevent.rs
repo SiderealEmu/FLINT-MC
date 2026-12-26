@@ -454,19 +454,30 @@ impl Sim {
     /// `LivingEntity.die`: the death is heard (`GameEvent.ENTITY_DIE`). A sculk catalyst in
     /// range takes the experience (`xp`); else it drops as orbs when `drop` is set.
     pub(super) fn entity_died(&mut self, id: i32, pos: [f64; 3], xp: i32, drop: bool) {
-        for by in self.mobs.list.get(&id).map_or([None; 2], |m| [m.last_hurt_by_player.map(|p| p.0), m.last_hurt_by_mob]) {
+        let hurt = self.mobs.list.get(&id).map(|m| (m.ty, m.last_hurt_by_player, m.last_hurt_by_mob, m.last_damage.and_then(|d| d.attacker)));
+        if let Some((_, player, mob, by)) = hurt {
+            if let Some((_, u)) = player {
+                self.reach_player(u);
+            }
+            self.reach_doer(mob);
             self.reach_doer(by);
         }
         self.mob_death_message(id); // a pet's owner is told, a named mob's death logged
-        // The statistics of the player who gets the kill (`Player.killedEntity`).
-        if let Some((ty, Some((killer, _)))) = self.mobs.list.get(&id).map(|m| (m.ty, m.last_hurt_by_player)) {
-            self.kill_stats(killer, ty as i32);
-            self.kill_scores(killer, id);
-            self.adv_mob_died(id);
-        }
-        if self.log.is_some() {
-            let killer = self.mobs.list.get(&id).and_then(|m| m.last_hurt_by_player).map(|k| k.0);
-            self.died_noted(id, killer);
+        // `LivingEntity.die`: the statistics and scores of the player who gets the kill, then
+        // those of whoever struck the last blow.
+        if let Some((ty, _, _, by)) = hurt {
+            let credit = self.mobs.list.get(&id).and_then(|m| self.mob_kill_credit(m)).filter(|k| self.players.contains_key(k));
+            if let Some(killer) = credit {
+                self.kill_stats(killer, false);
+                self.kill_scores(killer, id);
+                self.adv_mob_died(id, killer);
+            }
+            if let Some(by) = by {
+                self.killed_stat(by, ty as i32);
+            }
+            if self.log.is_some() {
+                self.died_noted(id, credit);
+            }
         }
         if !self.eng.listeners.is_empty() {
             self.eng.dying = Some((id, xp));
