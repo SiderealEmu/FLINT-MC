@@ -80,6 +80,20 @@ fn a_search_in_all_levels_misses_nobody() {
     assert_eq!([count(&mut s, "@e[tag=a]"), count(&mut s, "@e[tag=far]"), count(&mut s, "@e[type=marker]")], [0, 1, 1]);
 }
 
+/// Over a column with nothing in it is the bottom of its dimension, which in the End is higher than
+/// the room all dimensions share.
+#[test]
+fn over_the_void_is_the_bottom_of_the_dimension() {
+    let mut s = sim("command-over-void");
+    cmd(&mut s, "execute in the_end run forceload add 300 300");
+    for map in ["world_surface", "motion_blocking", "motion_blocking_no_leaves", "ocean_floor"] {
+        cmd(&mut s, &format!("execute in the_end positioned 300 50 300 positioned over {map} run summon marker ~ ~ ~ {{Tags:[\"{map}\"]}}"));
+        assert!(cmd(&mut s, &format!("data get entity @e[tag={map},limit=1] Pos[1]")).ends_with(" 0.0d"), "{map}");
+    }
+    cmd(&mut s, "execute in the_end run setblock 300 7 300 stone");
+    assert_eq!(cmd(&mut s, "execute in the_end positioned 300 50 300 positioned over world_surface run setblock ~ ~ ~ stone"), "Changed the block at 300, 8, 300");
+}
+
 #[test]
 fn a_range_of_rotation_without_an_end_stops_at_359() {
     let mut s = sim("command-rotation");
