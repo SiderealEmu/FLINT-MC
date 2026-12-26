@@ -86,13 +86,16 @@ fn an_author_sees_what_in_a_plugin_takes_the_time() {
     s.console_command("ask misbehave nosy 300", false);
     s.plugins.looks[0].1 -= Duration::from_secs(1);
     let sight = s.plugins.looked().pop().unwrap().1.unwrap();
-    let most = sight.most(&sight.server);
-    assert!(most[0].0 == "dimensions" && most[0].1 > 0.3 && sight.server_part() < 1.0, "{most:?}");
+    // (For the shortest of the calls the clock has no name, and on a busy machine those are many: GitHub's Windows had
+    // twice as many of them.)
+    let named = |s: &pl::Sight| s.most(&s.server).into_iter().find(|(name, _)| !name.is_empty()).unwrap_or_default();
+    let most = named(&sight);
+    assert!(most.0 == "dimensions" && most.1 > 0.1 && sight.server_part() < 1.0, "{:?}", sight.most(&sight.server));
     // The longer one of the two calls is told by itself.
     let (what, took, longest) = sight.longest.as_ref().unwrap();
-    assert!(what.name() == "on_ask" && took.as_millis() >= 300 && longest.beats < sight.beats && longest.most(&longest.server)[0].0 == "dimensions");
+    assert!(what.name() == "on_ask" && took.as_millis() >= 300 && longest.beats < sight.beats && named(longest).0 == "dimensions");
     let said = super::plugin_times::found_told("misbehave", &sight);
-    assert!(said.iter().any(|l| strip_codes(l).starts_with("The longest call took ") && l.contains(" for on_ask: dimensions ")), "{said:?}");
+    assert!(said.iter().any(|l| strip_codes(l).starts_with("The longest call took ") && l.contains(" for on_ask: ") && l.contains("dimensions ")), "{said:?}");
     // A plugin that has the console asked is told nothing: it could show it in the game.
     let told = pl::Host::run_quietly(&mut *s, "plugins times");
     assert!(format!("{told:?}").contains("on the server's console") && !format!("{told:?}").contains(" ms"), "{told:?}");
