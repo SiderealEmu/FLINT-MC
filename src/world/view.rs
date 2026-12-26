@@ -108,6 +108,13 @@ impl Views {
     }
 }
 
+impl World {
+    /// What its players see.
+    pub fn seen_by(&self) -> Vec<View> {
+        self.views.all()
+    }
+}
+
 /// One player's view, taken back when dropped.
 #[derive(Default)]
 pub struct Viewer {

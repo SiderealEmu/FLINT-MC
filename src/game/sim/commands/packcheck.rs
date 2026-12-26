@@ -162,6 +162,7 @@ mod tests {
         assert_eq!(shaped(json!([" a", " a"]), json!({"a": "#planks"})), "");
         assert_eq!(shaped(json!(["ab"]), json!({"a": "stick"})), "Pattern references symbol 'b' but it's not defined in the key");
         assert_eq!(shaped(json!(["a"]), json!({"a": "stick", "b": "stone", "c": "dirt"})), "Key defines symbols that aren't used in pattern: {b, c}");
+        assert_eq!(shaped(json!(["a", 7]), json!({"a": "stick", "b": "stone"})), "Not a string: 7; Key defines symbols that aren't used in pattern: {b}");
         assert_eq!(shaped(json!(["aa", "a"]), json!({"a": "stick"})), "Invalid pattern: each row must be the same width");
         assert_eq!(shaped(json!(["a"]), json!({"a": []})), "Map entry 'a' : List must have contents");
         assert_eq!(told(json!({"type": "nope"})), "Unknown registry key in ResourceKey[minecraft:root / minecraft:recipe_serializer]: minecraft:nope");
