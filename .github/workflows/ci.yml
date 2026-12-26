@@ -123,6 +123,21 @@ jobs:
           done
         shell: bash
         working-directory: plugin-sdk/java
+      # Plugins in Go: the same (course, hello-go, and strain for what is hard), and where the compiler puts
+      # what Flint hands over.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: false
+      - name: Go plugin SDK
+        run: |
+          for plugin in examples/course examples/hello-go tests/strain; do
+            go run ./flint-plugin build "$plugin" --out "../target/wasm32-wasip2/release/${plugin#*/}.wasm"
+          done
+          go run ./flint-plugin layout > flint/layout.txt
+          go vet ./examples/... ./tests/...
+        shell: bash
+        working-directory: plugin-sdk/go
       # (On one system also with the checks that only debug builds have.)
       - name: Build tests
         run: cargo test --profile ci --locked --no-run ${{ matrix.name == 'linux-x86_64' && '--config .github/tests-with-checks.toml' || '' }}
@@ -133,6 +148,7 @@ jobs:
           FLINT_REQUIRE_JS_PLUGIN: 1
           FLINT_REQUIRE_PYTHON_PLUGIN: 1
           FLINT_REQUIRE_JAVA_PLUGIN: 1
+          FLINT_REQUIRE_GO_PLUGIN: 1
       # The SCTP library has Flint's own way of sending (vendor/sctp-proto/FLINT.md).
       - name: Test the SCTP library
         if: matrix.name == 'linux-x86_64'

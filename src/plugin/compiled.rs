@@ -59,7 +59,7 @@ impl Hasher for Sum {
 }
 
 /// What changes a plugin file before it becomes code.
-const CHANGED_BY: [&str; 3] = [include_str!("older.rs"), include_str!("older/shim.rs"), include_str!("java.rs")];
+const CHANGED_BY: [&str; 4] = [include_str!("older.rs"), include_str!("older/shim.rs"), include_str!("java.rs"), include_str!("modules.rs")];
 
 /// What the code of a plugin file is made from: the file, the plugin API it is made to fit, what Flint does to
 /// make it fit, and all that wasmtime says matters (its version and settings, and what this processor can do).
@@ -99,7 +99,7 @@ pub fn component(engine: &Engine, file: &Path, folder: &Path, making: impl FnOnc
         return Ok(c);
     }
     making();
-    let wasm = super::java::component(wasm)?;
+    let wasm = super::modules::component(wasm)?;
     let wasm = match older::carry(&wasm, API)? {
         Carried::AsItIs => wasm,
         Carried::From(_, wrapped) => wrapped,

@@ -75,6 +75,8 @@ webpki-roots = "1"
 # (gc: for plugins in Java, whose objects are the engine's to look after. call-hook: for a close look at one.)
 wasmtime = { version = "51", default-features = false, features = ["cranelift", "parallel-compilation", "runtime", "component-model", "std", "addr2line", "gc", "gc-copying", "call-hook"] }
 wasmtime-wasi = { version = "51", default-features = false, features = ["p2"] }
+# Plugins in languages whose compilers know only the first version of WASI, such as Go.
+wasi-preview1-component-adapter-provider = "51"
 # (On all cores: a plugin in Python takes one core 15 seconds.)
 rayon = "1.12"
 # Plugins built for an older plugin API are wrapped up for this one (the versions wasmtime has).

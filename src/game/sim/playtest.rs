@@ -1557,6 +1557,7 @@ mod tests {
             "fortune" => "FLINT_REQUIRE_JS_PLUGIN",
             "quiz" => "FLINT_REQUIRE_PYTHON_PLUGIN",
             "contest" | "homes" | "hello-java" | "hello-kotlin" => "FLINT_REQUIRE_JAVA_PLUGIN",
+            "course" | "hello-go" | "strain" => "FLINT_REQUIRE_GO_PLUGIN",
             _ => "FLINT_REQUIRE_PLUGIN_TESTS",
         };
         if !wasm.exists() && std::env::var_os(must).is_none() {
@@ -1599,9 +1600,10 @@ mod tests {
         names.retain(|n| !["misbehave", "flood"].contains(&n.as_str()));
         names.sort();
         assert!(names.iter().all(|n| example(n).join("tests").is_dir()), "an example has no tests: {names:?}");
-        // One in JavaScript, one in Python, and those in Java and Kotlin.
+        // One in JavaScript, one in Python, and those in Java, Kotlin and Go.
         names.extend(["../js/examples/fortune", "../python/examples/quiz"].map(String::from));
         names.extend(["contest", "homes", "hello-java", "hello-kotlin"].map(|n| format!("../java/examples/{n}")));
+        names.extend(["examples/course", "examples/hello-go", "tests/strain"].map(|n| format!("../go/{n}")));
         let mut wrong = Vec::new();
         for name in names.iter().skip(quarter).step_by(4) {
             let plugin = name.rsplit('/').next().unwrap();
