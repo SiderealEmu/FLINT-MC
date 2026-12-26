@@ -15,11 +15,13 @@ test Imports, and what an async function can hold
   Alex sees "job: 0,1,4,9"
   Alex runs /every globals
   Alex sees "globals: true true function function true"
+  Alex runs /every names
+  Alex sees "names: a script has to name what it calls, as in server.kick(...)"
 
 test An error says where it was
   Alex joins as an operator
   Alex runs /fails
-  console sees "every.js:77"
+  console sees "every.js:86"
   Alex runs /far
   wait 5 ticks
   console sees "every/more/counter.js:15"

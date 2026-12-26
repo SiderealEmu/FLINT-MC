@@ -101,6 +101,9 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - Where a place is asked for, any place will do: `server.get_block(player.location)`, `server.get_block((1, 64, 3))` or
   `(1, 64, 3, "nether")`. Without a dimension it is the overworld, and in the classes the dimension comes last:
   `BlockPos(1, 64, 3, "nether")`.
+- Write the names of calls out, as in `server.add_ban(...)`: the plugin's file then asks for these calls only, and
+  [the owner sees](../README.md#what-a-plugin-may-do) that it cannot do more. With `getattr(server, name)` it asks
+  for all.
 - A record can also be written as a dict: `{"id": "minecraft:bread", "count": 3}`.
 - A name the API does not have, or a value it cannot take, is an error in the log that says what is wrong and in which
   line of your file. Nothing else stops because of it.
