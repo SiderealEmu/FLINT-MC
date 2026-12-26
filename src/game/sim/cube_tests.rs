@@ -209,7 +209,7 @@ fn dead_cubes_split_in_half() {
     for k in &kids {
         let m = &t.mobs.list[k];
         assert_eq!((size(m), m.health), (2, 4.0), "half the size, full health");
-        assert!(m.custom_name.is_some() && m.tags[..] == ["big"] && m.persistent, "name, tags and persistence carry over");
+        assert!(m.custom_name.is_some() && m.tags.len() == 1 && m.tags.has("big") && m.persistent, "name, tags and persistence carry over");
         assert!((m.pos[1] - -59.5).abs() < 0.6, "half a block up");
     }
     // Each of those splits into tiny ones, which leave nothing.

@@ -186,7 +186,7 @@ impl Sim {
             ("tag", _) => {
                 let mut tags: Vec<String> = Vec::new();
                 for id in self.suggested_entities(a, "targets", src) {
-                    tags.extend(self.in_ent_level(id, |s| s.ent_tags(id).into_owned()));
+                    tags.extend(self.in_ent_level(id, |s| s.ent_tags(id).into_owned()).iter().map(|t| t.to_string()));
                 }
                 b.words(tags);
             }

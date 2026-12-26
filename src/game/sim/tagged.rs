@@ -12,10 +12,16 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 /// So many tags an entity can have (`Entity.addTag`).
 pub const MOST: usize = 1024;
 
-/// The tags of an entity.
+/// Whether two names are the same, which one copy is with itself.
+#[inline]
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && (a.as_ptr() == b.as_ptr() || a == b)
+}
+
+/// The tags of an entity. The list its entity is in has one copy of each name, for all.
 #[derive(Debug, Default)]
 pub struct Tags {
-    names: Vec<String>,
+    names: Vec<Arc<str>>,
     /// The list its entity is in knows of all of them.
     noted: bool,
 }
@@ -23,23 +29,27 @@ pub struct Tags {
 impl Tags {
     pub const NONE: &'static Tags = &Tags { names: Vec::new(), noted: true };
 
+    pub fn has(&self, name: &str) -> bool {
+        self.names.iter().any(|t| same(t, name))
+    }
+
     /// To change them.
-    pub fn names_mut(&mut self) -> &mut Vec<String> {
+    pub fn names_mut(&mut self) -> &mut Vec<Arc<str>> {
         self.noted = false;
         &mut self.names
     }
 
     /// One more. Whether the list knows of the others: then it has to hear only of this one
     /// (`Tagged::add`).
-    pub fn push(&mut self, name: &str) -> bool {
+    pub fn push(&mut self, name: Arc<str>) -> bool {
         self.noted = self.noted();
-        self.names.push(name.to_string());
+        self.names.push(name);
         self.noted
     }
 
     /// One less, which is nothing to tell the list.
     pub fn take_away(&mut self, name: &str) {
-        self.names.retain(|t| t != name);
+        self.names.retain(|t| !same(t, name));
     }
 
     /// There are some, and the list its entity comes into knows of none of them.
@@ -56,21 +66,21 @@ impl Tags {
 }
 
 impl Deref for Tags {
-    type Target = [String];
-    fn deref(&self) -> &[String] {
+    type Target = [Arc<str>];
+    fn deref(&self) -> &[Arc<str>] {
         &self.names
     }
 }
 
-impl From<Vec<String>> for Tags {
-    fn from(names: Vec<String>) -> Tags {
+impl From<Vec<Arc<str>>> for Tags {
+    fn from(names: Vec<Arc<str>>) -> Tags {
         Tags { names, noted: false }
     }
 }
 
-impl FromIterator<String> for Tags {
-    fn from_iter<I: IntoIterator<Item = String>>(names: I) -> Tags {
-        names.into_iter().collect::<Vec<_>>().into()
+impl<T: Into<Arc<str>>> FromIterator<T> for Tags {
+    fn from_iter<I: IntoIterator<Item = T>>(names: I) -> Tags {
+        names.into_iter().map(T::into).collect::<Vec<_>>().into()
     }
 }
 
@@ -88,6 +98,8 @@ pub struct Tagged {
     tags: Vec<(Arc<str>, Ids)>,
     /// The one that was noted last: the next is often the same.
     last: usize,
+    /// How many tags there may be before those that nobody has any more are forgotten.
+    room: usize,
 }
 
 /// Ids going up. Some of them may be gone, or have lost the tag since.
@@ -101,19 +113,28 @@ struct Ids {
 }
 
 const FEW: usize = 16;
+/// So many tags are kept whether somebody has them or not.
+const KNOWN: usize = 512;
 
 impl Tagged {
     /// Notes who has these tags. `has` tells whether somebody has a tag still.
     pub fn note(&mut self, id: i32, tags: &mut Tags, has: impl Fn(i32, &str) -> bool) {
         tags.noted = true;
-        for t in &tags.names {
+        for t in &mut tags.names {
             self.add(id, t, &has);
+            t.clone_from(&self.tags[self.last].0);
         }
     }
 
-    /// Notes that somebody has got a tag.
-    pub fn add(&mut self, id: i32, tag: &str, has: &impl Fn(i32, &str) -> bool) {
-        if self.tags.get(self.last).is_none_or(|t| &*t.0 != tag) {
+    /// The one copy of a tag's name.
+    pub fn name(&mut self, tag: &str) -> Arc<str> {
+        self.find(tag);
+        self.tags[self.last].0.clone()
+    }
+
+    /// Makes `last` a tag's place.
+    fn find(&mut self, tag: &str) {
+        if self.tags.get(self.last).is_none_or(|t| !same(&t.0, tag)) {
             self.last = match self.places.get(tag) {
                 Some(&at) => at,
                 None => {
@@ -124,6 +145,14 @@ impl Tagged {
                 }
             };
         }
+    }
+
+    /// Notes that somebody has got a tag.
+    pub fn add(&mut self, id: i32, tag: &str, has: &impl Fn(i32, &str) -> bool) {
+        if self.tags.len() >= self.room.max(KNOWN) {
+            self.forget(has);
+        }
+        self.find(tag);
         let ids = &mut self.tags[self.last].1;
         if ids.list.len() >= ids.room.max(FEW) || *ids.thin.get_mut() {
             ids.list.retain(|&i| has(i, tag));
@@ -135,6 +164,13 @@ impl Tagged {
         } else if let Err(i) = ids.list.binary_search(&id) {
             ids.list.insert(i, id);
         }
+    }
+
+    /// Forgets the tags nobody has: there are packs that give everything they make a tag of its own.
+    fn forget(&mut self, has: &impl Fn(i32, &str) -> bool) {
+        self.tags.retain(|(tag, ids)| ids.list.iter().any(|&i| has(i, tag)));
+        self.places = self.tags.iter().enumerate().map(|(at, t)| (t.0.clone(), at)).collect();
+        (self.last, self.room) = (0, self.tags.len() * 2);
     }
 
     /// The ids of all with a tag, going up, and of some who had it.
@@ -164,7 +200,7 @@ mod tests {
         let have: RefCell<Vec<i32>> = RefCell::new(Vec::new());
         let has = |id: i32, tag: &str| tag == "x" && have.borrow().contains(&id);
         let mut all = Tagged::default();
-        let mut one: Tags = vec!["x".to_string(), "y".to_string()].into();
+        let mut one: Tags = ["x", "y"].into_iter().collect();
         have.borrow_mut().push(5);
         assert!(!one.noted());
         all.note(5, &mut one, has);
@@ -175,9 +211,11 @@ mod tests {
         have.borrow_mut().push(3);
         all.note(3, &mut other, has);
         assert_eq!(all.with("x"), [3, 5]);
+        // There is one copy of a name.
+        assert!(Arc::ptr_eq(&one[0], &other[0]) && Arc::ptr_eq(&one[1], &all.name("y")));
         // Those that are gone do not pile up.
         for id in 10..10_000 {
-            let mut t: Tags = vec!["x".to_string()].into();
+            let mut t: Tags = ["x"].into_iter().collect();
             all.note(id, &mut t, has);
             assert!(all.with("x").len() <= FEW + 1);
         }
@@ -185,11 +223,25 @@ mod tests {
         // Not even where many had it at once.
         have.borrow_mut().extend(20_000..21_000);
         for id in 20_000..21_000 {
-            all.note(id, &mut vec!["x".to_string()].into(), has);
+            all.note(id, &mut ["x"].into_iter().collect(), has);
         }
         have.borrow_mut().retain(|&id| id < 20_000);
         all.had("x", 2);
-        all.note(21_000, &mut vec!["x".to_string()].into(), has);
+        all.note(21_000, &mut ["x"].into_iter().collect(), has);
         assert_eq!(all.with("x"), [3, 5, 21_000]);
+    }
+
+    #[test]
+    fn tags_nobody_has_are_forgotten() {
+        let mut all = Tagged::default();
+        for id in 0..10_000 {
+            // Everybody has two of their own, and only every hundredth keeps them.
+            let has = |i: i32, tag: &str| i == id || i % 100 == 0 && tag.ends_with(&format!(".{i}"));
+            let mut own: Tags = [format!("a.{id}"), format!("b.{id}")].into_iter().collect();
+            all.note(id, &mut own, has);
+            assert!(all.tags.len() <= KNOWN + 2 && all.places.len() == all.tags.len());
+            assert_eq!((all.with(&own[0]), all.with(&own[1])), (&[id][..], &[id][..]));
+        }
+        assert!((0..100).all(|i| all.with(&format!("a.{}", i * 100)) == [i * 100]));
     }
 }

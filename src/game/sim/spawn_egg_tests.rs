@@ -64,7 +64,7 @@ fn an_eggs_entity_data_is_merged_into_its_mob() {
         r#"{entity_data:{id:"minecraft:zombie",NoAI:1b,Tags:["x"],equipment:{head:{id:"minecraft:iron_helmet",count:1}}}}"#,
     )
     .unwrap();
-    assert!(m.no_ai && m.tags[..] == ["x"] && m.equipment[mob::slot::HEAD].info().name == "iron_helmet");
+    assert!(m.no_ai && m.tags.len() == 1 && m.tags.has("x") && m.equipment[mob::slot::HEAD].info().name == "iron_helmet");
     assert_eq!([m.pos[0], m.pos[2]], [0.5, 0.5]);
     // The data may name another type, and that is what comes out.
     let m = hatch(&mut s, id, "zombie_spawn_egg", r#"{entity_data:{id:"minecraft:pig",Age:-100}}"#).unwrap();
