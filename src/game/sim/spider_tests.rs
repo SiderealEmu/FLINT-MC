@@ -99,7 +99,8 @@ fn spiders_hunt_only_in_the_dark() {
     let mut t = sim("spider-dark");
     noon(&mut t);
     let (p, _rp) = join(&mut t, [5.5, -60.0, 0.5]);
-    let sp = t.summon("spider", [0.5, -60.0, 0.5]).unwrap();
+    // (A plain one: one in a hundred would carry a skeleton, and leave the fighting to it.)
+    let sp = t.summon_nbt("spider", [0.5, -60.0, 0.5], &Default::default()).unwrap();
     run(&mut t, 200);
     assert_eq!(t.mobs.list[&sp].target, None, "no new targets in daylight");
     night(&mut t);
@@ -117,10 +118,11 @@ fn spiders_hunt_only_in_the_dark() {
         }
     }
     assert!(hunted, "hunts the player at night (spider at {:?})", t.mobs.list[&sp].pos);
-    // In bright light the chase ends one tick in a hundred (and no new target is taken).
+    // In bright light the chase ends one time in a hundred (and no new target is taken). It is
+    // asked every other tick: it takes 220 ticks on average, and one spider in a thousand more than 1,500.
     noon(&mut t);
     let mut gave_up = false;
-    for _ in 0..1500 {
+    for _ in 0..6000 {
         run(&mut t, 1);
         t.players.get_mut(&p).unwrap().health = 20.0;
         if t.mobs.list[&sp].target.is_none() {
