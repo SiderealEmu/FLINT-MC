@@ -83,7 +83,7 @@ export class Blocks {
 
   /** The picture that Bedrock knows by a short name (`cool_table`): the path of its file. */
   file(short) {
-    const of = this.textures[short]?.textures
+    const of = this.textures[short]?.textures ?? this.addon.game.block(short)
     const first = Array.isArray(of) ? of[0] : of
     const path = typeof first === 'string' ? first : (first?.variations?.[0]?.path ?? first?.path)
     if (path) return path

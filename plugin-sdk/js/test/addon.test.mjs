@@ -4,16 +4,26 @@ import { register } from 'node:module'
 import test from 'node:test'
 
 // (The server reads the files, and here nobody asks it to.)
+const files = {
+  'models/entity/cow.geo.json': { 'geometry.cow.v1.8:geometry.box': { bones: [{ name: 'horn' }] } },
+  'models/mobs.json': { 'geometry.box': { bones: [{ name: 'all' }] } },
+  'textures/item_texture.json': { texture_data: { apple: { textures: 'textures/items/apple' } } },
+}
 const nothing = [
-  'export const name = () => "marsh"; export const [read, files, picture, png, javaSound, mobHas, bedrockItem, bedrockBlock, kept, keep] = Array(10).fill(() => undefined)',
+  'export const name = () => "marsh"; export const [read, packs, picture, png, javaSound, mobHas, bedrockItem, bedrockBlock, kept, keep, gamePicture] = Array(11).fill(() => undefined)',
   'export const javaItem = id => id.replace("minecraft:porkchop_raw", "minecraft:porkchop"); export const javaBlock = (id, states) => (id.includes("nothing") ? undefined : id + (states === "{}" ? "[usual=true]" : "[java=true]"))',
   'export const [functions, unnamed, types, events] = [{}, [], {}, []]; export const version = ""; export const now = () => 0; export const set = () => {}',
+  // (Three files of the game's.)
+  `const game_ = ${JSON.stringify(files)}`,
+  'export const game = path => (game_[path] ? new TextEncoder().encode(JSON.stringify(game_[path])) : undefined)',
 ].join(';')
 const hook = `export const resolve = (what, about, next) => (what.startsWith('flint:') ? { url: 'data:text/javascript,${encodeURIComponent(nothing)}', shortCircuit: true } : next(what, about))`
 register(`data:text/javascript,${encodeURIComponent(hook)}`)
 const { lineOf, translated } = await import('../scripts/addon/api/commands.js')
 const { own } = await import('../scripts/addon/api/core.js')
-const { looseJson, title, versionOf } = await import('../scripts/addon/files.js')
+const { title, versionOf } = await import('../scripts/addon/files.js')
+const { filesFor, Game } = await import('../scripts/addon/game.js')
+const { looseJson } = await import('../scripts/addon/json.js')
 const { Look } = await import('../scripts/addon/looks.js')
 const { molang, holds } = await import('../scripts/addon/molang.js')
 const { movement, variablesOf } = await import('../scripts/addon/moves.js')
@@ -176,4 +186,23 @@ test('commands of Bedrock as those of Java', () => {
   assert.equal(lineOf('fill 0 0 0 1 1 1 air replace light_block'), 'fill 0 0 0 1 1 1 \x01minecraft:air {}\x02 replace \x01minecraft:light_block\x02')
   assert.match(lineOf('scriptevent marsh:x hi'), /^marsh:add-on-deed f\d+$/)
   assert.match(lineOf('execute as @a run scriptevent marsh:x hi'), /^execute as @a run marsh:add-on-deed f\d+$/)
+})
+
+test("what an add-on names and does not bring is the game's", () => {
+  for (const [name, files, skip] of [
+    ['geometry.cow.v1.8', ['cow']],
+    ['geometry.cow.v2', ['cow.v2', 'cow']],
+    ['geometry.cow.baby', ['baby_cow', 'cow']],
+    ['geometry.cow.warm', ['cow.warm']],
+    ['geometry.zombie.husk.v1.8', ['husk']],
+    ['animation.humanoid.move', ['humanoid']],
+    ['controller.render.cow.v3', ['cow.v3', 'cow'], 2],
+  ]) assert.deepEqual(filesFor(name, skip), files, name)
+  const game = new Game()
+  assert.deepEqual(game.shape('geometry.cow.v1.8').bones.map(bone => bone.name), ['all', 'horn'])
+  assert.equal(game.shape('geometry.cow.v9'), undefined)
+  assert.equal(game.shape('../etc'), undefined)
+  assert.equal(game.item('apple'), 'textures/items/apple')
+  assert.equal(game.block('stone'), undefined)
+  assert.equal(game.animation('animation.cow.walk'), undefined)
 })

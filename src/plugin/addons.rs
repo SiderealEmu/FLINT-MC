@@ -14,6 +14,7 @@ use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// The most there can be in an add-on, and in one of its files.
 const MOST_FILES: usize = 65_536;
@@ -371,6 +372,25 @@ pub fn java_sound(name: &str) -> Option<String> {
     crate::bedrock::sounds::java(name).map(|n| format!("minecraft:{n}"))
 }
 
+/// A file of Bedrock's own resource pack, which an add-on may name without bringing it. When Mojang cannot be reached, nobody
+/// is made to wait for it again and again: what is missing then comes with the next start.
+pub fn game_file(path: &str) -> Option<Vec<u8>> {
+    static AWAY: AtomicBool = AtomicBool::new(false);
+    const FOLDERS: [&str; 4] = ["textures/", "models/", "animations/", "render_controllers/"];
+    let fine = |b: u8| b.is_ascii_alphanumeric() || b"/_-.".contains(&b);
+    let named = path.len() <= 200 && path.bytes().all(fine) && !path.contains("..") && FOLDERS.iter().any(|f| path.starts_with(f));
+    if !named {
+        return None;
+    }
+    let found = crate::vanilla::bedrock::file(&format!("resource_pack/{path}"), !AWAY.load(Relaxed));
+    found.unwrap_or_else(|why| {
+        if !AWAY.swap(true, Relaxed) {
+            log::warn!("an add-on uses pictures of the game's that are not there yet, they are looked for again at the next start: {why}");
+        }
+        None
+    })
+}
+
 /// A picture of an add-on, as PNG or TGA, made what Flint can use: a PNG whose sides are at most `most` long. `how` it
 /// gets there: `whole` as it is, `first` of several that lie below one another in it (which the game shows in turn) the
 /// first, `square` that one drawn out to a square, `middle` the same but with nothing around it to make it one; whole
@@ -573,6 +593,14 @@ mod tests {
         assert_eq!(bedrock_item("minecraft:beef").as_deref(), Some("minecraft:beef"));
         assert_eq!(bedrock_item("minecraft:end_crystal").as_deref(), Some("minecraft:end_crystal"));
         assert_eq!(bedrock_item("minecraft:no_such_thing"), None);
+    }
+
+    /// Nobody asks Mojang for what is no file of a resource pack, wherever an add-on's words may lead.
+    #[test]
+    fn only_files_of_the_resource_pack_are_the_games() {
+        for path in ["", "../x.json", "textures/../../x.png", "entity/cow.entity.json", "https://example.com/textures/a.png", "textures/a b.png", "textures/ä.png"] {
+            assert_eq!(game_file(path), None, "{path}");
+        }
     }
 
     #[test]

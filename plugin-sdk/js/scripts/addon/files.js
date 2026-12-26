@@ -1,6 +1,8 @@
 // The files of a Bedrock add-on: which packs are in it, their JSON, texts and pictures.
 import * as host from 'flint:script/source'
 import { text as textOf } from '../../sdk/text.js'
+import { Game } from './game.js'
+import { looseJson } from './json.js'
 
 /** What Bedrock draws where there is no picture. */
 export const missing = () => {
@@ -9,22 +11,6 @@ export const missing = () => {
     return [pink ? 248 : 0, 0, pink ? 248 : 0, 255][i % 4]
   })
   return host.png(16, 16, pixels)
-}
-
-const string = '"(?:[^"\\\\]|\\\\[^])*"'
-const comments = new RegExp(`${string}|//[^\\n]*|/\\*[^]*?\\*/`, 'g')
-const commas = new RegExp(`${string}|,(?=\\s*[}\\]])`, 'g')
-const breaks = /[\n\r\t]/g
-
-/** JSON as Bedrock reads it: with comments, and commas before a closing bracket. */
-export function looseJson(text) {
-  text = text.replace(/^\uFEFF/, '')
-  try {
-    return JSON.parse(text)
-  } catch {
-    const plain = text.replace(comments, part => (part[0] === '"' ? part : ' ')).replace(commas, part => (part[0] === '"' ? part.replace(breaks, ' ') : ''))
-    return JSON.parse(plain)
-  }
 }
 
 /** One pack of an add-on: `behaviour`, `resources` or both, and the folder it is in. */
@@ -115,20 +101,23 @@ export class Addon {
   sized(path, how, most) {
     if (!path) return undefined
     const file = this.fileOf(path, ['.png', '.tga'])
-    if (!file) return void this.note(`there is no picture ${path}`)
-    const key = `${file} ${how} ${most}`
+    const key = `${file ?? path} ${how} ${most}`
     if (!this.pictures.has(key)) {
-      const made = this.try(file, () => host.picture(file, how, most))
-      this.pictures.set(key, made && { png: made[0], width: made[1], height: made[2] })
+      const made = file && this.try(file, () => host.picture(file, how, most))
+      this.pictures.set(key, file ? made && { png: made[0], width: made[1], height: made[2] } : this.game.picture(path, how, most))
+      if (!file && !this.pictures.get(key)) this.note(`there is no picture ${path}`)
     }
     return this.pictures.get(key)
   }
 
   pictures = new Map()
+  /** What the game itself has, for what the add-on names and does not bring. */
+  game = new Game()
 
   /** Lets go of all that was read. */
   forget(texts = true) {
     this.pictures = new Map()
+    this.game = new Game()
     this.languages = new Map()
     if (texts) this.read = undefined
   }

@@ -112,5 +112,8 @@ export class Look {
   }
 }
 
-/** All render controllers in the files of an add-on, by their names. */
-export const controllersOf = addon => new Map(addon.all(addon.resources, 'render_controllers').flatMap(([, file]) => Object.entries(file.render_controllers ?? {})))
+/** All render controllers in the files of an add-on, and the game's, by their names. */
+export function controllersOf(addon) {
+  const own = new Map(addon.all(addon.resources, 'render_controllers').flatMap(([, file]) => Object.entries(file.render_controllers ?? {})))
+  return { get: name => own.get(name) ?? addon.game.controller(name) }
+}

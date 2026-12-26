@@ -33,7 +33,7 @@ function things(addon, folder, key) {
 function picturesIn(addon, names, code) {
   const paths = new Set([...code.matchAll(/\btextures\/[\w/.-]*\w/g)].map(([path]) => path.replace(/\.png$/, '')))
   return [...paths].flatMap(path => {
-    const texture = addon.fileOf(path, ['.png', '.tga']) && addon.picture(path, 'square', 64)
+    const texture = addon.picture(path, 'square', 64)
     return texture ? [[path, { name: names.nameOf(path.slice('textures/'.length).replace(/[^\w]/g, '_')), texture }]] : []
   })
 }
