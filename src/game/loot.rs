@@ -462,15 +462,19 @@ fn load_file(kind: &str, name: &str) -> Option<Arc<Value>> {
     if items::hidden(&key) {
         return None;
     }
-    let mut c = cache().lock();
-    let read = || {
-        let mut v = items::datapack_json(&key)?;
-        if kind == "villager_trade" {
-            crate::plugin::loot::name_own_goods(&mut v);
+    if kind == "villager_trade" {
+        if let Some(have) = cache().lock().get(&key) {
+            return have.clone();
         }
-        Some(Arc::new(v))
-    };
-    c.entry(key.clone()).or_insert_with(read).clone()
+        // (What it does with its items may name other files: the cache is free meanwhile.)
+        let read = items::datapack_json(&key).map(|mut v| {
+            crate::plugin::loot::name_own_goods(&mut v);
+            super::trade::as_read(&mut v);
+            Arc::new(v)
+        });
+        return cache().lock().entry(key).or_insert(read).clone();
+    }
+    cache().lock().entry(key.clone()).or_insert_with(|| items::datapack_json(&key).map(Arc::new)).clone()
 }
 
 /// Roll a loot table ("blocks/stone", "entities/zombie"...). Unknown tables drop nothing.
