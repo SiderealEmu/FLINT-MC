@@ -141,8 +141,10 @@ const particles = {
   sculk_soul_particle: 'sculk_soul', sculk_charge_pop_particle: 'sculk_charge_pop', sonic_explosion: 'sonic_boom', wax_particle: 'wax_on', electric_spark_particle: 'electric_spark', cherry_leaves_particle: 'cherry_leaves', spore_blossom_shower_particle: 'falling_spore_blossom', spore_blossom_ambient_particle: 'spore_blossom_air', sparkler_emitter: 'firework', ice_evaporation_emitter: 'cloud', falling_dust_sand_particle: 'white_ash', crimson_spore_particle: 'crimson_spore', warped_spore_particle: 'warped_spore', ash_particle: 'ash', white_ash_particle: 'white_ash', mycelium_dust_particle: 'mycelium', squid_ink_bubble: 'squid_ink', squid_flee_particle: 'squid_ink',
   ink_emitter: 'squid_ink', glow_particle: 'glow', llama_spit_smoke: 'spit', eyeofender_death_explode_particle: 'portal', breeze_wind_explosion_emitter: 'gust_emitter_small', wind_explosion_emitter: 'gust_emitter_large', wind_charged_emitter: 'small_gust', trial_spawner_detection: 'trial_spawner_detection', vault_connection_particle: 'vault_connection', stunned_emitter: 'crit', shulker_bullet: 'end_rod', dolphin_move_particle: 'dolphin', obsidian_glow_dust_particle: 'dripping_obsidian_tear', infested_emitter: 'infested', oozing_emitter: 'item_slime', weaving_emitter: 'item_cobweb', silverfish_grief_emitter: 'poof', camera_shoot_explosion: 'poof', misc_fire_vapor_particle: 'smoke', cauldron_bubble_particle: 'bubble_pop', cauldron_splash_particle: 'splash', falling_border_dust_particle: 'white_ash', guardian_attack_particle: 'bubble', guardian_water_move_particle: 'bubble', phantom_trail_particle: 'mycelium', enchanted_hit_particle: 'enchanted_hit',
 }
-/** Java's particle that looks most like one of Bedrock's. */
+/** The add-on's own particle, or Java's that looks most like one of Bedrock's. */
 export const particleOf = once(id => {
+  const mine = own.addon.particles?.get(id.toLowerCase())
+  if (mine) return mine
   const name = short(id)
   return id.includes(':') && !id.startsWith('minecraft:') ? undefined : `minecraft:${particles[name] ?? name.replace(/_(particle|emitter|manual)$/, '')}`
 })

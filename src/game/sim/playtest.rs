@@ -1646,6 +1646,7 @@ mod tests {
             "examples/visits.js",
             "examples/museum.js",
             "examples/dragon.js",
+            "examples/lamps.js",
             "test/scripts/every.js",
             "../addons/saltmarsh.mcaddon",
             "test/ground-addon/ground.mcaddon test/ground-addon/tests",

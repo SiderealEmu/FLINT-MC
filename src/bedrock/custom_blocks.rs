@@ -677,6 +677,7 @@ pub(crate) mod tests {
         let twin = Block {
             id: "minecraft:snow_bricks".into(),
             display: "Snow Bricks".into(),
+            moves: false,
             material: BlockMaterial::Dirt,
             hardness: 0.5,
             blast_resistance: 0.5,

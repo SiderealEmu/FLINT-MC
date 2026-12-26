@@ -146,6 +146,7 @@ fn on_prepare_result(&mut self, player: Player, _screen: String, _block: Option<
   `minecraft:inventory`, and what is in its small grid is `Screen(0)` to `Screen(3)`. In creative
   mode, what a player takes out of nowhere is told too. A plugin's own item menus and trade
   screens have events of their own, and do not come here.
+- `cursor_item` tells at any time what hangs on the pointer, and `set_cursor_item` hangs something else there.
 - Cancel it and the player's screen is put right: for them the items jump back. The event comes
   for every click that moves something, so be quick, and look at `block` first.
 - **`on_prepare_result`** comes when the game has something to make of what lies in a crafting

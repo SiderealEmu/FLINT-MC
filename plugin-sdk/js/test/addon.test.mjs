@@ -19,6 +19,7 @@ const nothing = [
 ].join(';')
 const hook = `export const resolve = (what, about, next) => (what.startsWith('flint:') ? { url: 'data:text/javascript,${encodeURIComponent(nothing)}', shortCircuit: true } : next(what, about))`
 register(`data:text/javascript,${encodeURIComponent(hook)}`)
+const { Blocks } = await import('../scripts/addon/blocks.js')
 const { lineOf, translated } = await import('../scripts/addon/api/commands.js')
 const { own } = await import('../scripts/addon/api/core.js')
 const { title, versionOf } = await import('../scripts/addon/files.js')
@@ -27,6 +28,9 @@ const { looseJson } = await import('../scripts/addon/json.js')
 const { Look } = await import('../scripts/addon/looks.js')
 const { molang, holds } = await import('../scripts/addon/molang.js')
 const { movement, variablesOf } = await import('../scripts/addon/moves.js')
+const { Names } = await import('../scripts/addon/names.js')
+const { particlesOf } = await import('../scripts/addon/particles.js')
+const { MolangVariableMap, particleText } = await import('../scripts/addon/api/particles.js')
 const { coversGround, cross, elementsOf, geometries, sideAfter, tooLarge, turns } = await import('../scripts/addon/shapes.js')
 
 test('JSON as Bedrock reads it', () => {
@@ -184,8 +188,54 @@ test('commands of Bedrock as those of Java', () => {
   assert.equal(lineOf('# a note'), '')
   assert.equal(lineOf('setblock ~ ~ ~ oak_log ["pillar_axis"="x"]'), 'setblock ~ ~ ~ \x01minecraft:oak_log {"pillar_axis":"x"}\x02')
   assert.equal(lineOf('fill 0 0 0 1 1 1 air replace light_block'), 'fill 0 0 0 1 1 1 \x01minecraft:air {}\x02 replace \x01minecraft:light_block\x02')
-  assert.match(lineOf('scriptevent marsh:x hi'), /^marsh:add-on-deed f\d+$/)
-  assert.match(lineOf('execute as @a run scriptevent marsh:x hi'), /^execute as @a run marsh:add-on-deed f\d+$/)
+  assert.match(lineOf('scriptevent marsh:x hi'), /^marsh:marsh-deed f\d+$/)
+  assert.match(lineOf('execute as @a run scriptevent marsh:x hi'), /^execute as @a run marsh:marsh-deed f\d+$/)
+})
+
+test('its particles, and what scripts tell them', () => {
+  const file = (identifier, texture) => ({ particle_effect: { description: { identifier, basic_render_parameters: { texture } } } })
+  const files = [['a.json', file('marsh:Glitter', 'textures/particle/glitter')], ['b.json', file('minecraft:basic_flame_particle')], ['c.json', file('other:ring')], ['d.json', file('marsh:bare', 'nowhere')], ['e.json', {}]]
+  const notes = []
+  const found = particlesOf({ resources: [], all: () => files, note: text => notes.push(text), picture: path => (path === 'nowhere' ? undefined : path) }, new Names('marsh'))
+  assert.deepEqual([...found].map(([id, { name, texture }]) => [id, name, texture]), [['marsh:glitter', 'glitter', 'textures/particle/glitter'], ['other:ring', 'other_ring', 'textures/particle/particles']])
+  assert.deepEqual(JSON.parse(found.get('marsh:glitter').file), files[0][1])
+  assert.equal(notes.length, 1)
+
+  own.addon = { particles: new Map([['marsh:glitter', 'marsh:glitter']]) }
+  const told = new MolangVariableMap()
+  assert.equal(particleText('marsh:Glitter', told), 'marsh:glitter')
+  told.setColorRGB('variable.color', { red: 1, green: 0.5, blue: 0 })
+  told.setSpeedAndDirection('v.way', 2, { x: 0, y: 1, z: -0.5 })
+  told.setFloat('variable.Many', 3)
+  assert.equal(particleText('marsh:glitter', told), 'marsh:glitter{variables:{"color.r":1.0,"color.g":0.5,"color.b":0.0,"way.speed":2.0,"way.direction_x":0.0,"way.direction_y":1.0,"way.direction_z":-0.5,"many":3.0}}')
+  assert.equal(particleText('marsh:nothing'), undefined)
+  assert.equal(particleText('minecraft:heart_particle', told), 'minecraft:heart')
+  assert.equal(particleText('minecraft:redstone_wire_dust_particle'), 'minecraft:dust{color:[1.0,0.0,0.0],scale:1.0}')
+  assert.equal(particleText('minecraft:redstone_wire_dust_particle', told), 'minecraft:dust{color:[1.0,0.5,0.0],scale:1.0}')
+})
+
+test('pictures of blocks that move', () => {
+  const lists = {
+    'textures/terrain_texture.json': { lamp: { textures: 'textures/blocks/lamp' }, planks: { textures: ['textures/blocks/planks'] }, odd: { textures: 'textures/blocks/odd' } },
+  }
+  const heights = { 'textures/blocks/lamp': 48, 'textures/blocks/odd': 40 }
+  const blocks = new Blocks({
+    resources: [{ folder: '' }],
+    known: new Set(['textures/flipbook_textures.json']),
+    merged: path => lists[path] ?? {},
+    json: () => [{ atlas_tile: 'lamp', ticks_per_frame: 6, frames: [0, 2, 9, 1] }, { atlas_tile: 'odd' }, null],
+    game: { block: short => (short === 'magma' ? 'textures/blocks/magma' : undefined), flip: short => (short === 'magma' ? { blend_frames: false } : undefined) },
+    picture: (path, how) => `${path} ${how}`,
+    sized: (path, how) => ({ png: `${path} ${how}`, width: 16, height: heights[path] ?? 32 }),
+  })
+  const seen = (...tiles) => {
+    blocks.moves = undefined
+    return [...tiles.map(tile => blocks.picture(blocks.file(tile), 'first', 512).split(' ')[1]), blocks.moves]
+  }
+  assert.deepEqual(seen('planks'), ['first', undefined])
+  assert.deepEqual(seen('planks', 'lamp'), ['first', 'column', { ticks: 6, blend: true, order: [0, 2, 1] }])
+  assert.deepEqual(seen('odd'), ['first', undefined])
+  assert.deepEqual(seen('magma', 'lamp'), ['column', 'column', { ticks: 1, blend: false, order: [] }], "the game's own, and the first has the say")
 })
 
 test("what an add-on names and does not bring is the game's", () => {

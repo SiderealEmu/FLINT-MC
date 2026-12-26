@@ -12,6 +12,7 @@ import { oresOf } from './land.js'
 import { Loot } from './loot.js'
 import { Mobs } from './mobs.js'
 import { Names } from './names.js'
+import { particlesOf } from './particles.js'
 import { recipesOf } from './recipes.js'
 import { geometries } from './shapes.js'
 import { Sounds } from './sounds.js'
@@ -67,8 +68,8 @@ function contentOf(addon, names, uses, scripts) {
   const makeItems = new Items(addon, names)
   const makeBlocks = new Blocks(addon, names, shapes, loot, runs)
   const makeMobs = new Mobs(addon, names, shapes, loot, sounds, makeItems)
-  const made = { items: [], blocks: [], mobs: [], recipes: [], tags: [], icons: [], worldFiles: [] }
-  const type = { items: 'CustomItem', blocks: 'CustomBlock', mobs: 'CustomMob', recipes: 'CustomRecipe' }
+  const made = { items: [], blocks: [], mobs: [], recipes: [], particles: [], tags: [], icons: [], worldFiles: [] }
+  const type = { items: 'CustomItem', blocks: 'CustomBlock', mobs: 'CustomMob', recipes: 'CustomRecipe', particles: 'CustomParticle' }
   // (What is wrong with one is told, and the others are there all the same.)
   const add = (kind, what, make) => addon.try(what, () => void made[kind].push(...[make()].flat().map(one => convert(type[kind], one, what))))
 
@@ -129,9 +130,13 @@ function contentOf(addon, names, uses, scripts) {
     // (So can a function.)
     const heard = new Map(Object.keys(sounds.definitions).map(sound => [sound, sounds.id(sound)]))
     const drops = new Map([...loot.tables.keys()].map(path => [`loot_tables/${path.replace(/^loot_tables\//, '')}`, addon.try(path, () => loot.drops(path)) ?? []]))
+    // (Nothing else of an add-on asks for particles by their names.)
+    const particles = particlesOf(addon, names)
+    for (const [id, one] of particles) add('particles', id, () => one)
     api.about({
       addon, names, scripts, drops, states: makeBlocks.states, projectiles: uses.projectiles,
       sounds: { id: sound => heard.get(sound) },
+      particles: new Map([...particles].map(([id, { name }]) => [id, `${names.id}:${name}`])),
       icons: new Map(pictures.map(([path, icon]) => [path, `${names.id}:${icon.name}`])),
       items: new Map(items.map(([id, [, item]]) => [id.toLowerCase(), item.components ?? {}])),
       blocks: new Map(blocks.map(([id, [, { components = {}, permutations = [] }]]) => [id.toLowerCase(), { components, permutations }])),

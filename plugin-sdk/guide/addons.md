@@ -16,6 +16,10 @@ Restart the server, or type `/plugins reload changed`. From then on it is a plug
 add-on's files itself and makes of them what [a plugin's content](items.md#items-of-your-own) is made of, once
 at each start.
 
+With its web address the console gets it for you, and newer versions later on, as it does [other
+plugins](../README.md#getting-plugins-and-newer-versions): `/plugins get https://example.org/saltmarsh.mcaddon`, or
+`/plugins get github:someone/saltmarsh`.
+
 An add-on belongs to who made it, and many may not be passed on or used on a server without asking:
 look at its licence first.
 
@@ -38,6 +42,7 @@ look at its licence first.
 | Recipes | crafting, furnaces, campfires, stonecutters, smithing tables, brewing |
 | Ores | `minecraft:ore_feature` and where its rule puts it |
 | Sounds | those that its mobs make, from `.ogg` files |
+| Particles | the effects in `particles/`, which its scripts, functions and events show |
 | Texts | names in every language the add-on has, for Java players too |
 | The game's own pictures, shapes and movements | an add-on may name them without bringing them (`apple_golden`, `textures/blocks/stone`, `geometry.cow.v2`), as on Bedrock |
 | Scripts | they run, for players of both editions: [Scripts and functions](#scripts-and-functions) |
@@ -70,7 +75,8 @@ of the plugin:
   screens (`ui/`) are not taken.
 - **What one walks against** is one of [the shapes blocks can have](blocks.md#models-and-shapes): a full block, a slab, a
   thin rod, a sheet on the ground, or nothing at all.
-- **Pictures in a block's model** are at most 64 pixels wide, and of a picture that moves the first one is shown.
+- **Pictures in a block's model** are at most 256 pixels wide. Pictures of blocks move as `flipbook_textures.json` says, but all of
+  one block at the same pace. Those of items stand still.
 - **Trees, plants and structures** of an add-on's `feature_rules` do not get into the land: only ores do.
 
 ## Scripts and functions
@@ -80,7 +86,11 @@ player like any other to them. Nothing has to be changed for it, and there is no
 of the example [`saltmarsh.mcaddon`](../addons/saltmarsh.mcaddon):
 
 ```js
-import { EquipmentSlot, ItemStack, system, world } from '@minecraft/server'
+import { EquipmentSlot, ItemStack, MolangVariableMap, system, world } from '@minecraft/server'
+
+// The colour of what glitters where amber lies: `marsh:glitter` in the resource pack asks for it.
+const amber = new MolangVariableMap()
+amber.setColorRGB('variable.color', { red: 1, green: 0.72, blue: 0.2 })
 
 // A heron takes a salted cod and gives a piece of amber for it, but only one a day.
 world.beforeEvents.playerInteractWithEntity.subscribe(event => {
@@ -97,6 +107,7 @@ world.beforeEvents.playerInteractWithEntity.subscribe(event => {
     if (hand.amount > 1) hand.amount--
     else hand.setItem(undefined)
     heron.dimension.spawnItem(new ItemStack('marsh:amber'), heron.location)
+    heron.dimension.spawnParticle('marsh:glitter', heron.location, amber)
     heron.dimension.playSound('mob.marsh.heron.call', heron.location)
   })
 })
@@ -108,6 +119,8 @@ world.beforeEvents.playerInteractWithEntity.subscribe(event => {
   commands, `/scriptevent`, dynamic properties, scoreboards, structures and `system.run`, `runInterval` and `runJob`.
 - **Commands** are Bedrock's: `runCommand('execute as @a[r=5] run give @s porkchop 2')` does what it does there, with Bedrock's
   names of blocks, items, effects and sounds. The same goes for the lines of functions and for `queue_command` in a mob's events.
+- **Particles** of the add-on's own (`particles/` in the resource pack) play for players of both editions, with the variables a
+  script gives them. [What differs on Java](sounds.md#whole-effects-from-a-file) is little: there they do not bounce off blocks.
 - **What is kept** is there after a restart: the dynamic properties of the world and of players lie in the plugin's folder in
   `plugins/`, those of a mob go with the mob, and those of an item with the item.
 - **What scripts may do** is told as of every plugin: `/plugins info marsh` says that they type commands or change game rules,

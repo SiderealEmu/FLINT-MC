@@ -276,8 +276,24 @@ impl Sim {
         }
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let stack = p.inv.slots[slot].clone();
-        let bedrock = p.snap.edition == Edition::Bedrock;
-        let Some(s) = self.shooter(id) else { return false };
+        if self.rocket_behind(id, &stack).is_none() {
+            return false;
+        }
+        self.used_stat(id, slot);
+        let p = self.players.get_mut(&id).unwrap();
+        if p.gamemode != 1 {
+            let mut st = stack;
+            st.shrink(1);
+            p.inv.set(slot, st);
+        }
+        self.swing(id);
+        true
+    }
+
+    /// A rocket stuck to a gliding player, wherever it comes from. Its id.
+    pub(in crate::game::sim) fn rocket_behind(&mut self, id: i32, stack: &ItemStack) -> Option<i32> {
+        let bedrock = self.players.get(&id)?.snap.edition == Edition::Bedrock;
+        let s = self.shooter(id)?;
         // Whatever the glider holds on leads is let go (`dropAllLeashConnections`).
         if self.drop_all_leash_connections(id, None) {
             self.sound_from(None, id, s.pos, "item.lead.break", 1.0, 1.0, 6);
@@ -286,8 +302,7 @@ impl Sim {
         let m = pj::firework_attached(stack.clone(), &s);
         let lasts = pj::proj(&m).map_or(0, |p| p.lifetime.max(0)) as u64;
         let shot = self.add_mob(m);
-        self.shot_fx(shot, &stack);
-        self.used_stat(id, slot);
+        self.shot_fx(shot, stack);
         if bedrock {
             if let Some(p) = self.players.get(&id) {
                 p.send(Event::Fx(Fx::Driven { by: Drive::Rocket, ticks: lasts as i32 }));
@@ -297,13 +312,7 @@ impl Sim {
         let p = self.players.get_mut(&id).unwrap();
         // (Its client hears of the rocket, and of its end, a bit later.)
         p.guard.rocket = p.guard.rocket.max(now + lasts + 40);
-        if p.gamemode != 1 {
-            let mut st = stack;
-            st.shrink(1);
-            p.inv.set(slot, st);
-        }
-        self.swing(id);
-        true
+        Some(shot)
     }
 
     /// `FireworkRocketItem.asProjectile` from a dispenser: a rocket shot at an angle from
