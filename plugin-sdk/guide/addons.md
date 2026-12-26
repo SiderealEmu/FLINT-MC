@@ -161,7 +161,7 @@ For Java's game Flint knows what the same is called there and how it lies in the
 | Mobs and what is worn or held (`entity/`, `attachables/` with an identifier of the game's), with the shapes and movements they name | yes | another picture, yes. Another shape: no, the mob stays as it was |
 | Sounds, by the names of the game's files, by `sound_definitions.json` or by `sounds.json` | yes | those in `.ogg` files, for what makes a sound in both games |
 | Texts (`texts/*.lang`) | yes | what items, blocks and mobs are called |
-| Pages of signs for texts (`font/glyph_E1.png`, shown by `\uE100`) | yes | yes, as tall as a line. Flint's own signs begin at `E300` |
+| Pages of signs for texts (`font/glyph_E1.png`, shown by `\uE100`) | yes | yes, as large as on Bedrock, where a place of 16 pixels is as high as two letters. Flint's own signs begin at `E300` |
 | Colours, fog, sounds and music of the game's biomes (`biomes/*.client_biome.json`, `biomes_client.json`, `fogs/`) | yes | yes, whatever is not as in Mojang's own files. Of a fog the colour, and how far one sees if that is said in blocks |
 | Screens (`ui/`), light (`lighting/`, `color_grading/`, `atmospherics/`...), texture sets | yes | no: its game has nothing that takes them |
 
@@ -193,7 +193,7 @@ Java players get its files as they are. For Bedrock's game Flint knows what the 
 | Sounds (`sounds.json`, files by the names of the game's own), also new ones for `/playsound cool:chime` | yes | yes |
 | Texts of the game (`assets/minecraft/lang/`) | yes | what says the same in both games: items, blocks, mobs and much of the menus, in 29 languages |
 | Words of the pack's own (`assets/cool/lang/`), which commands, books and item names ask for with `{translate:"cool.hello"}` | yes | yes, each player in their own language: the server puts them into the text |
-| Signs for texts (`font/default.json`, with a picture for `\uE200`) | yes | yes, as tall as a line. From `E000` to `E1FF` Bedrock's game has signs of its own, for the buttons of controllers, which are gone then. Flint's own begin at `E300` |
+| Signs and pictures in texts (`font/*.json` of any name, for `{text:"a",font:"cool:icons"}`; `{sprite:"item/apple"}`) | yes | [yes](#signs-in-texts), up to 32 pixels high |
 | Items with a look of their own (`items/`, `models/`), given out as `minecraft:stick[item_model="cool:wand"]` or with `custom_model_data`, and other shapes for the game's own items | yes | [yes](#items-with-a-look-of-their-own) |
 | What armour looks like when it is worn (`equipment/`), for items whose `equippable` names it | yes | yes, on players |
 | Other shapes for blocks (`blockstates/`, `models/block/`), screens (`textures/gui/`), particles, shaders | yes | no |
@@ -259,6 +259,23 @@ belongs to an item, so Flint tells Bedrock players of one more item for each loo
 - **A Bedrock player's crafting grid** does not take it for what it was made of.
 - **Some keep the look the game gives them:** shields, crossbows, tridents, spears, spyglasses, elytra, brushes, bundles, maps and books, since
   Bedrock's game does what they do by their name.
+
+### Signs in texts
+
+A font of Java's (`assets/cool/font/icons.json`) makes a picture of any character: `{"text":"a","font":"cool:icons"}` is a coin. Packs
+draw their menus, bars and little icons this way. Bedrock's game has one font, in which a pack may fill pages with signs of its own.
+So Flint puts the pictures of all fonts on such pages, and wherever it sends a text to a Bedrock player it puts in the sign that stands
+for the same picture: in the chat, in titles, on signs and in the names of items, mobs and menus.
+
+- **They are as large as on Java**, by the font's `height`. Bedrock's game draws a sign in the pixels that its letters have, 8 to a line,
+  so a picture of 16 pixels that is 8 high on Java loses detail.
+- **What is higher than 32 pixels or wider than 64 is left out**: that is the background of a menu, and Bedrock's menus have their own.
+- **Steps to the left** (`"type": "space"` with a number below zero) do nothing there, and steps to the right become spaces. So what a
+  pack draws over one another stands side by side.
+- **Letters in another hand** (a picture with a whole alphabet or all digits) are the game's own letters.
+- **Pictures that a text names** (`{"sprite":"item/apple","atlas":"items"}`) are seen if a function, a dialog, an advancement or another
+  file of a data pack in `plugins/` has them when the server starts. Any other one is its name in brackets.
+- There is room for about 3,800 signs, and a font with more than 1,024 pictures is left out. Fonts from files (`"type": "ttf"`) are the game's own letters.
 
 ## What is different, and what is left out
 

@@ -3372,9 +3372,15 @@ fn a_resource_pack_for_java_is_for_players_of_both_editions() {
     for name in ["textures/blocks/grass_side.tga", "textures/items/leather_helmet.tga", "textures/entity/chest/double_normal.png", "textures/entity/chest/normal.png"] {
         there(name);
     }
-    let signs = crate::skin::image::Image::decode_png(there("font/glyph_E2.png")).unwrap();
+    // Its signs: two for all texts, which keep their numbers, and three in a font of their own.
+    let mut with_signs = extra.clone();
+    let fonts = super::fonts::make(&mut with_signs, 0..0, &Default::default(), &|_| None).unwrap();
+    let mut told = String::new();
+    fonts.write("abc", Some("frostfall:icons"), &mut told);
+    assert_eq!(told, "\u{e202}\u{e203}\u{e204}");
+    let signs = crate::skin::image::Image::decode_png(&with_signs.bedrock["font/glyph_E2.png"]).unwrap();
     let drawn = |c: u32| (0..256).any(|i| signs.get(c * 16 + i % 16, i / 16)[3] > 0);
-    assert_eq!((signs.w, signs.h, drawn(0), drawn(1), drawn(2)), (256, 256, true, true, false));
+    assert_eq!((signs.w, signs.h, drawn(0), drawn(1), drawn(4), drawn(5)), (256, 256, true, true, true, false));
     let sounds: serde_json::Value = serde_json::from_slice(there("sounds/sound_definitions.json")).unwrap();
     assert_eq!(sounds["sound_definitions"]["frostfall:chime"]["sounds"], serde_json::json!([{ "name": "sounds/frostfall/chime" }]));
     assert_eq!(there("sounds/frostfall/chime.ogg"), &extra.java["assets/frostfall/sounds/chime.ogg"]);

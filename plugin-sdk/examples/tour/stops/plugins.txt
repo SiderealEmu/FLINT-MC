@@ -436,6 +436,14 @@ see A wagon made of blocks drives away from you and comes back, smoothly.
 see You can stand on it and go along without falling through or being thrown back.
 after types /wagon gone
 
+stop Signs in texts
+needs frostfall
+/execute as @s run function frostfall:signs
+/setblock ~ ~ ~3 minecraft:oak_sign[rotation=8]{front_text:{messages:["",{text:"abc",font:"frostfall:icons",color:"white"},"",""]}}
+see The last line in the chat has small pictures between its words: a snowflake, a yellow star, a green tree, a blue wand and a golden apple.
+see Each is about as high as the letters beside it, not twice as high, and stands on the same line.
+see On the sign in front of you are the snowflake, the star and the tree.
+
 stop Runes on things
 needs runes
 /setblock ~2 ~ ~4 minecraft:enchanting_table

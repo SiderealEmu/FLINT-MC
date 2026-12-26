@@ -63,3 +63,10 @@ test Somebody's head is given, carried and set down
   Kim uses 2 -61 3
   check block 2 -60 3 player_head
   check block 2 -60 3 player_head{profile:{texture:"minecraft:entity/player/slim/noor"}}
+
+test Signs in a line of the chat
+  Alex joins on java
+  Kim joins on bedrock
+  console runs execute as @a run function frostfall:signs
+  Alex sees "Snow a star b tree c wand" in chat
+  Kim sees "Snow a star b tree c wand" in chat

@@ -4,7 +4,7 @@
 /// Mojang serves skins of 64×64 or 64×32; nothing a skin or cape needs is larger than this.
 const MAX_SIDE: u32 = 1024;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Image {
     pub w: u32,
     pub h: u32,

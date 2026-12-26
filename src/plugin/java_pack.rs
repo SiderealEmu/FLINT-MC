@@ -235,7 +235,6 @@ pub fn read(names: &[String], read: &Files) -> Result<Made, String> {
     }
 
     sounds(&all, &have, &value, &mut made);
-    letters(&have, &value, &mut made);
     made.items = all.keys().filter(|p| super::item_looks::is_told_of(p)).count();
     if all.keys().any(|p| p.starts_with("minecraft/models/block/") || p.starts_with("minecraft/blockstates/")) {
         made.notes.insert("other shapes for the game's own blocks (models/block/, blockstates/) are for Java players only".into());
@@ -378,62 +377,6 @@ fn sounds(all: &BTreeMap<String, String>, have: &dyn Fn(&str) -> Option<Vec<u8>>
     if !out.is_empty() {
         let file = json!({ "format_version": "1.20.20", "sound_definitions": out });
         made.files.push(PackFile { edition: PackEdition::Bedrock, path: "sounds/sound_definitions.json".into(), contents: file.to_string().into_bytes() });
-    }
-}
-
-/// The side of one letter's place on a page for Bedrock, at the most.
-const LARGEST_LETTER: u32 = 64;
-
-/// Signs that texts show in between (`\uE100`): Java's fonts name a picture for each, Bedrock has pages of 256.
-fn letters(have: &dyn Fn(&str) -> Option<Vec<u8>>, value: &dyn Fn(&str) -> Option<Value>, made: &mut Made) {
-    let font = value("minecraft/font/default.json").unwrap_or_default();
-    // Each letter's picture, by its number.
-    let mut drawn: BTreeMap<u32, Image> = BTreeMap::new();
-    for one in font["providers"].as_array().into_iter().flatten().filter(|p| p["type"].as_str().is_some_and(|t| t.trim_start_matches("minecraft:") == "bitmap"))
-    {
-        let Some((space, path)) = one["file"].as_str().map(|f| f.split_once(':').unwrap_or(("minecraft", f))) else { continue };
-        let rows: Vec<Vec<char>> = one["chars"].as_array().into_iter().flatten().filter_map(|r| Some(r.as_str()?.chars().collect())).collect();
-        let columns = rows.first().map_or(0, Vec::len);
-        let own = |c: &char| (0xe000..=0xf8ff).contains(&(*c as u32));
-        if columns == 0 || rows.iter().any(|r| r.len() != columns) || !rows.iter().flatten().any(own) {
-            continue;
-        }
-        let Some(page) = have(&format!("{space}/textures/{path}")).and_then(|png| Image::decode_png_within(&png, 8192).ok()) else { continue };
-        let (w, h) = (page.w / columns as u32, page.h / rows.len() as u32);
-        if w == 0 || h == 0 {
-            continue;
-        }
-        for (y, x, c) in rows.iter().enumerate().flat_map(|(y, row)| row.iter().enumerate().map(move |(x, c)| (y as u32, x as u32, c))).filter(|(.., c)| own(c))
-        {
-            // (Of a letter that is there twice the first one counts.)
-            drawn.entry(*c as u32).or_insert_with(|| {
-                let mut letter = Image::new(w, h);
-                letter.blit(&page, [x * w, y * h, w, h], [0, 0, w, h], false);
-                letter
-            });
-        }
-    }
-    let pages: BTreeSet<u32> = drawn.keys().map(|c| c >> 8).collect();
-    for page in pages {
-        let name = format!("font/glyph_{page:02X}.png");
-        let on_it = || drawn.range(page << 8..(page + 1) << 8);
-        if page < 0xe2 {
-            made.notes.insert(format!(
-                "for Bedrock players its signs from U+{page:02X}00 on take the place of the game's own, which shows buttons of controllers and the like with them: from U+E200 on all are free"
-            ));
-        }
-        let cell = on_it().map(|(_, l)| l.w.max(l.h)).max().unwrap_or(16).clamp(16, LARGEST_LETTER).next_power_of_two();
-        let mut sheet = Image::new(cell * 16, cell * 16);
-        for (c, letter) in on_it() {
-            let (x, y) = ((c & 15) * cell, (c >> 4 & 15) * cell);
-            // As tall as the line, unless it is wider than that.
-            let (w, h) = match letter.w > letter.h {
-                true => (cell, (letter.h * cell / letter.w).max(1)),
-                false => ((letter.w * cell / letter.h).max(1), cell),
-            };
-            sheet.blit(letter, [0, 0, letter.w, letter.h], [x, y + (cell - h) / 2, w, h], false);
-        }
-        made.files.push(PackFile { edition: PackEdition::Bedrock, path: name, contents: sheet.encode_png() });
     }
 }
 

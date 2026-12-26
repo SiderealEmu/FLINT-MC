@@ -309,6 +309,7 @@ fn letters(page: &str, file: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     if was.w != was.h || was.w < 16 {
         return Err(format!("it is {}x{} pixels large, and a page of letters is a square", was.w, was.h));
     }
+    let was_wide = was.w;
     // (The game takes none that are larger, each.)
     let side = was.w.next_multiple_of(16).min(16 * 256);
     let page_of = if side == was.w { was } else { was.scaled(side, side) };
@@ -320,8 +321,9 @@ fn letters(page: &str, file: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         return Ok(Vec::new());
     }
     let name = format!("font/glyph_{page}.png");
-    // As tall as a line, as Bedrock's are.
-    let font = json!({ "providers": [{ "type": "bitmap", "file": format!("minecraft:{name}"), "ascent": 8, "height": 9, "chars": rows }] });
+    // Bedrock draws each pixel of a page as large as one of its letters, and the page's places stand on the line.
+    let high = (was_wide / 16).clamp(1, 256);
+    let font = json!({ "providers": [{ "type": "bitmap", "file": format!("minecraft:{name}"), "ascent": high - 1, "height": high, "chars": rows }] });
     let mut out = vec![(format!("minecraft/textures/{name}"), page_of.encode_png())];
     out.extend(["default", "uniform"].map(|font_of| (format!("minecraft/font/{font_of}.json"), font.to_string().into_bytes())));
     Ok(out)

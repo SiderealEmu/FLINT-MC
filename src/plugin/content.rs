@@ -58,6 +58,7 @@ use super::sounds::{self, Sound};
 use super::sparks::{self, Kind};
 use super::worn;
 use super::runtime::bindings::flint::plugin::types::{BlockSeat, PlantBoneMeal, Tree as PluginTree, Vec3};
+use super::fonts;
 use super::whole;
 use super::zip::Zip;
 use super::beds;
@@ -583,6 +584,8 @@ pub struct Registry {
     paintings: Vec<Painting>,
     /// Kinds of the game's animals.
     pub(super) coats: Coats,
+    /// What Bedrock's players see of the signs in packs' fonts, and of the pictures that texts name.
+    pub fonts: Option<fonts::Fonts>,
     particles: Vec<Arc<Kind>>,
     /// The names of all this in the languages the plugins have them in.
     pub names: Names,
@@ -1748,8 +1751,9 @@ impl Registry {
     /// when this is the content the server runs with.
     pub fn build(checked: Checked, first_bedrock_id: i16) -> Option<Registry> {
         let bare = checked.is_empty();
-        // (Heads that data packs hand out are worth a pack for Bedrock's players.)
-        if bare && !item_looks::given::has_heads() {
+        // (Heads that data packs hand out are worth a pack for Bedrock's players, and pictures in their texts.)
+        let in_texts = item_looks::given::pictures();
+        if bare && in_texts.is_empty() && !item_looks::given::has_heads() {
             return None;
         }
         let only_biomes = checked.adds_nothing();
@@ -2005,9 +2009,10 @@ impl Registry {
         let looks = looks_apart(&blocks);
         let crack_tints = crack_tints(&blocks, &block_textures, &models);
         let coats = coats::make(&mut extra);
+        let fonts = fonts::make(&mut extra, FIRST_ICON..FIRST_ICON + icons.len() as u32, &in_texts, &item_looks::games());
         let sent = !(items.is_empty() && icons.is_empty() && models.is_empty() && extra.bedrock.is_empty());
         let item_looks = item_looks::make(&mut extra, &skins, first_bedrock_id as i32 + items.len() as i32, sent);
-        if bare && item_looks.is_none() {
+        if bare && item_looks.is_none() && extra.is_empty() {
             return None;
         }
         let java = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, &menu_pictures, on_screen, toasts, leaves.as_deref(), &translated, &extra.java);
@@ -2046,6 +2051,7 @@ impl Registry {
             skins,
             paintings,
             coats,
+            fonts,
             particles,
             names: translated,
             own_spawns: OnceLock::new(),
@@ -2485,7 +2491,7 @@ impl Registry {
     /// Whether two registries hold the same content (a reload found nothing new). The order the
     /// plugins declared it in does not count.
     pub fn same_as(&self, other: &Registry) -> bool {
-        self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts() && self.mobs == other.mobs && self.mob_changes == other.mob_changes && self.extra.look == other.extra.look && self.moves == other.moves && self.skins == other.skins && self.paintings == other.paintings && self.particles == other.particles
+        self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts() && self.mobs == other.mobs && self.fonts == other.fonts && self.mob_changes == other.mob_changes && self.extra.look == other.extra.look && self.moves == other.moves && self.skins == other.skins && self.paintings == other.paintings && self.particles == other.particles
     }
 
     /// What is not in the packs: how blocks and items behave.
@@ -3346,20 +3352,10 @@ fn bedrock_sound(b: &Block) -> &'static str {
     }
 }
 
-/// A Bedrock glyph sheet: 16 rows of 16 pictures, each in a square cell as tall as the
-/// tallest of them. A picture stands at the left of its cell, as tall as the cell (the
-/// game draws a cell as tall as a line of text and as wide as what is in it).
+/// A Bedrock glyph sheet: 16 rows of 16 icons, each as high as a letter, as on Java.
 fn glyph_sheet(pictures: &[&[u8]]) -> Vec<u8> {
-    let images: Vec<Option<Image>> = pictures.iter().map(|png| Image::decode_png(png).ok()).collect();
-    let cell = images.iter().flatten().map(|i| i.h).max().unwrap_or(1);
-    let mut sheet = Image::new(cell * 16, cell * 16);
-    for (k, img) in images.iter().enumerate() {
-        let Some(img) = img else { continue };
-        let (x, y) = ((k as u32 % 16) * cell, (k as u32 / 16) * cell);
-        let w = (img.w * cell / img.h).clamp(1, cell);
-        sheet.blit(img, [0, 0, img.w, img.h], [x, y, w, cell], false);
-    }
-    sheet.encode_png()
+    let icons: Vec<Option<Image>> = pictures.iter().map(|png| fonts::icon(png)).collect();
+    fonts::page(16, icons.iter().enumerate().filter_map(|(i, icon)| Some((i as u32, icon.as_ref()?))))
 }
 
 /// The Bedrock resource pack: each item's icon in the item atlas, each block's pictures
@@ -5869,11 +5865,11 @@ pub mod tests {
         let bedrock = super::super::zip::read(&reg.bedrock.zip);
         let sheet = Image::decode_png(file(&bedrock, "font/glyph_E3.png")).expect("a picture");
         assert_eq!((sheet.w, sheet.h), (256, 256));
-        assert_eq!((sheet.get(0, 0), sheet.get(15, 15)), (white, white), "the 8x8 star fills the first cell");
-        assert_eq!((sheet.get(16, 0), sheet.get(31, 15)), (gold, gold), "the coin is the second");
-        assert_eq!((sheet.get(32, 0), sheet.get(39, 15)), (red, red), "the heart is twice its size, half a cell wide");
-        assert_eq!(sheet.get(40, 0), [0, 0, 0, 0]);
-        assert_eq!((sheet.get(48, 0), sheet.get(0, 16)), ([0, 0, 0, 0], [0, 0, 0, 0]), "the other cells are empty");
+        let none = [0, 0, 0, 0];
+        assert_eq!((sheet.get(0, 8), sheet.get(7, 15), sheet.get(0, 7), sheet.get(8, 15)), (white, white, none, none), "the star is as high as a letter");
+        assert_eq!((sheet.get(16, 8), sheet.get(23, 15), sheet.get(16, 7), sheet.get(24, 15)), (gold, gold, none, none), "the coin is half as large");
+        assert_eq!((sheet.get(32, 8), sheet.get(35, 15), sheet.get(36, 15)), (red, red, none), "the heart is half as wide");
+        assert_eq!((sheet.get(48, 15), sheet.get(0, 31)), (none, none), "the other cells are empty");
         assert!(!bedrock.iter().any(|(n, _)| n == "font/glyph_E4.png" || n == "textures/item_texture.json"));
         assert_eq!(super::super::marks::bedrock_texture("gems:coin"), "textures/flint/marks/gems/coin");
         assert_eq!(file(&bedrock, "textures/flint/marks/gems/coin.png"), icon("coin", 16, 16, gold).texture);
@@ -5884,7 +5880,7 @@ pub mod tests {
         assert_eq!(reg.icon("m:i256"), Some('\u{E400}'));
         let bedrock = super::super::zip::read(&reg.bedrock.zip);
         let second = Image::decode_png(file(&bedrock, "font/glyph_E4.png")).expect("a picture");
-        assert_eq!((second.w, second.get(0, 0), second.get(2, 0)), (32, red, [0, 0, 0, 0]));
+        assert_eq!((second.w, second.get(0, 15), second.get(7, 8), second.get(8, 15)), (256, red, red, none));
     }
 
     /// A block with a property of its own looks as each value says: in the packs, a model and
