@@ -152,7 +152,7 @@ fn breach_goes_through_armour() {
             }
             t.console_command(&format!("item replace entity @e[tag=by] weapon.mainhand with {held}"), false);
             t.console_command(&format!("damage @e[tag=of,limit=1] 10 {kind} by @e[tag=by,limit=1]"), false);
-            let of = t.mobs.list.values().find(|m| m.tags.iter().any(|t| t == "of")).unwrap();
+            let of = t.mobs.list.values().find(|m| m.tags.has("of")).unwrap();
             assert!((of.health - left).abs() < 0.9, "{kind} with {held}: {}", of.health);
         }
     }

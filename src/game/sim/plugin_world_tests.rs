@@ -272,7 +272,7 @@ fn a_world_can_be_a_copy() {
     s.console_command("execute in pit:base run worldborder set 60", false);
     let count = |s: &mut Sim, d: Dimension| {
         s.enter(known(d));
-        let pigs: Vec<uuid::Uuid> = s.mobs.list.values().filter(|m| m.tags.iter().any(|t| t == "first")).map(|m| m.uuid).collect();
+        let pigs: Vec<uuid::Uuid> = s.mobs.list.values().filter(|m| m.tags.has("first")).map(|m| m.uuid).collect();
         s.enter(Dim::Overworld);
         pigs
     };

@@ -748,8 +748,9 @@ impl Sim {
         let targets = if op == "remove" && self.unheard(src) { self.arg_tagged(a, "targets", src, name)? } else { self.arg_entities(a, "targets", src)? };
         let mut tr = Tracker::new();
         if matches!(op, "add" | "remove") {
+            let one = (targets.len() > 1).then(|| self.mobs.list.tag_name(name));
             for &id in &targets {
-                tr.track(id, self.set_ent_tag(id, name, op == "add") as i32);
+                tr.track(id, self.set_ent_tag(id, one.as_deref().unwrap_or(name), op == "add") as i32);
             }
         }
         match op {
@@ -760,7 +761,7 @@ impl Sim {
                 self.respond(src, &tr, true, true, Some("commands.tag.remove.failed"), |n, _| Text::tr("commands.tag.remove.success.single", vec![t(name), n]), |c, _| Text::tr("commands.tag.remove.success.multiple", vec![t(name), t(c)]))
             }
             _ => {
-                let mut all: Vec<String> = Vec::new();
+                let mut all: Vec<Arc<str>> = Vec::new();
                 for &id in &targets {
                     let tags = self.in_ent_level(id, |s| s.ent_tags(id).into_owned());
                     // (Only those with tags count: a lone entity without any is "0 entities".)
@@ -774,7 +775,7 @@ impl Sim {
                 if all.is_empty() {
                     self.respond(src, &tr, true, false, None, |n, _| Text::tr("commands.tag.list.single.empty", vec![n]), |c, _| Text::tr("commands.tag.list.multiple.empty", vec![t(c)]))?;
                 } else {
-                    let list = Text::name_list(all.clone());
+                    let list = Text::name_list(all.iter().map(|t| t.to_string()).collect());
                     self.respond(src, &tr, true, false, None, |n, _| Text::tr("commands.tag.list.single.success", vec![n, t(all.len()), list.clone()]), |c, _| Text::tr("commands.tag.list.multiple.success", vec![t(c), t(all.len()), list.clone()]))?;
                 }
                 Ok(all.len() as i32)

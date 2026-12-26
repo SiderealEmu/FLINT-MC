@@ -266,6 +266,11 @@ macro_rules! logged {
                 self.map.get(&id).map_or_else(|| self.sections.is_out(id), |e| !e.gone() && has_tag(e, tag))
             }
 
+            /// The one copy of a scoreboard tag's name in this list: `set_tag` is done sooner with it.
+            pub fn tag_name(&mut self, tag: &str) -> Arc<str> {
+                self.tagged.name(tag)
+            }
+
             /// Gives one a scoreboard tag, or takes it away, which moves nobody. Whether that
             /// changed anything; None if it is not here, or has nothing to keep tags in.
             pub fn set_tag(&mut self, id: i32, tag: &str, on: bool) -> Option<bool> {
@@ -279,7 +284,7 @@ macro_rules! logged {
                 let tags = e.tags_mut()?;
                 if !on {
                     tags.take_away(tag);
-                } else if tags.push(tag) {
+                } else if tags.push(self.tagged.name(tag)) {
                     let mut tagged = std::mem::take(&mut self.tagged);
                     tagged.add(id, tag, &|id, tag| self.keeps_tag(id, tag));
                     self.tagged = tagged;
@@ -465,7 +470,7 @@ logged!(
 );
 
 fn has_tag(e: &impl Lives, tag: &str) -> bool {
-    e.tags().iter().any(|t| t == tag)
+    e.tags().has(tag)
 }
 
 /// With fewer mobs than this, looking at each is done sooner than sharing them out.
