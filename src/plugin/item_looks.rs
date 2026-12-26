@@ -175,6 +175,15 @@ impl<T: Clone> Node<T> {
     }
 }
 
+impl Node<Models> {
+    /// How many ends it has, and how many models there are at all of them.
+    fn size(&self) -> [usize; 2] {
+        let mut ends = Vec::new();
+        self.ends(&mut ends);
+        [ends.len(), ends.iter().map(|models| models.len()).sum()]
+    }
+}
+
 enum Answer {
     Number(f32),
     Word(String),
@@ -257,6 +266,10 @@ impl Asks {
     }
 }
 
+/// How many looks parts that are drawn together may make of one item, and how many models all of these may have.
+const MOST_WAYS: usize = 1024;
+const MOST_MODELS: usize = 16_384;
+
 /// Models that are drawn together, each with its colours. Empty: as the game has it.
 type Models = Vec<(String, Tints)>;
 
@@ -305,7 +318,15 @@ fn read(v: &Json, place: &str, deep: usize) -> Node<Models> {
         "composite" => {
             let mut all: Node<Models> = nothing();
             for one in v["models"].as_array().into_iter().flatten() {
-                all = all.with(&next(one)).map(&mut |(a, b)| [a.as_slice(), b.as_slice()].concat());
+                let mut one = next(one);
+                // (A painting with a choice of colours for each of its dots: nobody can draw all there are beforehand, so
+                // the dots are what they are on a new one.)
+                let ([ways, models], [more, others]) = (all.size(), one.size());
+                if ways * more > MOST_WAYS || ways * others + models * more > MOST_MODELS {
+                    let new = ItemStack::new(items::item_id("stick").unwrap_or_default(), 1);
+                    one = Node::Is(one.of(&new).clone());
+                }
+                all = all.with(&one).map(&mut |(a, b)| [a.as_slice(), b.as_slice()].concat());
             }
             all
         }

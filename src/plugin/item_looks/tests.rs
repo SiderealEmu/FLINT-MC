@@ -216,6 +216,27 @@ fn what_a_stack_says_picks_its_look() {
     assert_eq!(boots.uses.as_ref().map(|u| u.info.equip_slot), Some(slot::FEET));
 }
 
+/// A painting with forty dots, each in one of 16 colours: 16^40 looks. The first few dots change, the others stay as they are
+/// on a new one.
+#[test]
+fn a_thing_of_too_many_looks_is_drawn_as_a_new_one() {
+    let dot = |i: usize| {
+        let cases: Vec<Json> = (0..15).map(|c| json!({ "when": format!("{c}"), "model": { "type": "model", "model": "wands:item/ice" } })).collect();
+        let property = json!({ "type": "select", "property": "custom_model_data", "index": i, "cases": cases });
+        let mut dot = property.as_object().unwrap().clone();
+        dot.insert("fallback".into(), json!({ "type": "model", "model": "wands:item/fire" }));
+        Json::Object(dot)
+    };
+    let all: Vec<Json> = (0..40).map(dot).collect();
+    let Node::Cases(_, cases, _) = read(&json!({ "type": "composite", "models": all }), "gui", 0) else { panic!("no choice left") };
+    let node = &cases[3].1;
+    let [ways, models] = node.size();
+    assert!(ways <= 16 && models == ways * 40, "{ways} {models}");
+    let stack = item_stack("stick[custom_model_data={strings:['3','4','5','6']}]").unwrap();
+    let names: Vec<&str> = node.of(&stack).iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!((names[..2].to_vec(), &names[3..], names.len()), (vec!["wands:item/ice"; 2], &["wands:item/fire"; 37][..], 40));
+}
+
 #[test]
 fn a_picture_may_be_another_one_in_other_colours() {
     let pixels = |all: &[[u8; 4]]| Image { w: all.len() as u32, h: 1, rgba: all.concat() }.encode_png();
