@@ -21,6 +21,11 @@ pub enum Do {
         on: bool,
         sure: bool,
     },
+    /// Take it out of the folder.
+    Remove {
+        plugin: String,
+        sure: bool,
+    },
     /// Get the newest version of one, or of all.
     Update(Option<String>),
     /// Put the version before back.

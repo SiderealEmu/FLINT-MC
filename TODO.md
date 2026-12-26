@@ -691,6 +691,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
   version when its tag is pushed; its steps are tried for every language with scripts, not yet on GitHub itself
 - [x] New plugins are found from inside the game: `/plugins find <words>` lists the projects on GitHub that say they have
   some, and which plugins are in one; the same on buttons in `/plugins menu`. Tested with scripted clients.
+- [x] Data packs and resource packs from Modrinth: `/plugins find <words>` lists them, `/plugins get modrinth:<name>` installs one with
+  what it needs, and `/plugins updates` and `update` look after it. One this Flint cannot read is not installed.
+  `/plugins remove` takes a pack or plugin out of the folder again, and `/plugins back` undoes that.
 - [x] Looking after plugins with buttons, for operators on phones and consoles: `/plugins menu` on both
   editions. Tested with scripted clients.
 - [x] Plugins' commands with parts (numbers, players, places, items, lists of names of their own): shown,

@@ -15,16 +15,25 @@ use crate::plugin::updates::{self, Answer, Found, Have, Wish};
 use crate::plugin::{self as pl, API_VERSION, Again, Asked, AskedBy, Downloads, Standing};
 use crate::text::Text;
 
-const USAGE: &str = "§cUsage: /plugins [list|menu [<plugin>]|check|reload [changed|<plugin>]|stopped|room|on <plugin>|off <plugin>|forbid <plugin> <what>|allow <plugin> <what>|updates|update <plugin>|update all|back <plugin>|find [<words>|<address>]|get <address> [<plugin>]|words [<text>]|settings [<plugin> [<setting> [<value>]]]|<plugin>]";
+const USAGE: &str = "§cUsage: /plugins [list|menu [<plugin>]|check|reload [changed|<plugin>]|stopped|room|on <plugin>|off <plugin>|remove <plugin>|forbid <plugin> <what>|allow <plugin> <what>|updates|update <plugin>|update all|back <plugin>|find [<words>|<address>]|get <address> [<plugin>]|words [<text>]|settings [<plugin> [<setting> [<value>]]]|<plugin>]";
 
 /// What `/plugins` takes besides plugins' names.
-const WORDS: [&str; 17] = ["allow", "back", "check", "find", "forbid", "get", "list", "menu", "off", "on", "reload", "room", "settings", "stopped", "update", "updates", "words"];
+const WORDS: [&str; 18] = ["allow", "back", "check", "find", "forbid", "get", "list", "menu", "off", "on", "reload", "remove", "room", "settings", "stopped", "update", "updates", "words"];
 
 /// What to type next about something that was found.
 fn next_of(f: &Found) -> String {
     match f {
         Found::Project { address, .. } => format!("plugins find {address}"),
         Found::Plugin { get, .. } => format!("plugins get {get}"),
+    }
+}
+
+/// `950`, `12 thousand`, `3 million`.
+fn many(n: u64) -> String {
+    match n {
+        0..10_000 => n.to_string(),
+        10_000..1_000_000 => format!("{} thousand", n / 1000),
+        _ => format!("{} million", n / 1_000_000),
     }
 }
 
@@ -133,11 +142,12 @@ impl Sim {
             [way @ ("forbid" | "allow"), id, what] => self.forbid_plugin(id, what, way == "forbid"),
             ["updates"] => return self.fetch_plugins(origin, Wish::Look(self.plugins_here(|_| true))),
             ["update", "all"] => return self.fetch_plugins(origin, Wish::Update(self.plugins_here(|_| true))),
-            ["update", id] => return self.fetch_plugins(origin, Wish::Update(self.plugins_here(|p| p.info.id == id))),
+            ["update", id] => return self.fetch_plugins(origin, Wish::Update(self.plugins_of(id))),
             ["get", address] => return self.fetch_plugins(origin, Wish::Get(address.into(), None)),
             ["get", address, id] => return self.fetch_plugins(origin, Wish::Get(address.into(), Some(id.into()))),
             ["find", ..] => return self.fetch_plugins(origin, Wish::Find(words[1..].join(" "))),
             ["back", id] => return self.plugin_back(origin, id),
+            ["remove", id] => return self.remove_plugin(origin, id),
             ["settings", ..] => return self.config_command(origin, &words[1..]),
             ["words"] => self.words_told(None, who),
             ["words", ..] => self.words_told(Some(&words[1..].join(" ")), who),
@@ -162,7 +172,7 @@ impl Sim {
             [_] => WORDS.iter().map(|w| w.to_string()).chain(ids(&|_| true)).collect(),
             [way, _] if way == "on" => ids(&|p| p.off),
             [way, _] if way == "off" => ids(&|p| !p.off),
-            [way, _] if way == "menu" => ids(&|_| true),
+            [way, _] if way == "menu" || way == "remove" => ids(&|_| true),
             [way, _] if way == "reload" => ids(&|p| !p.off).into_iter().chain(["changed".to_string()]).collect(),
             [way, _] if way == "update" => ids(&|_| true).into_iter().chain(["all".to_string()]).collect(),
             [way, _] if way == "back" => updates::kept(&self.plugin_settings),
@@ -357,6 +367,12 @@ impl Sim {
         all.into_iter().filter(|p| which(p)).map(|p| Have { id: p.info.id, version: p.info.version, file: p.file, updates: p.info.updates, wants: p.wants }).collect()
     }
 
+    /// A plugin, and what is updated with it.
+    pub(super) fn plugins_of(&self, id: &str) -> Vec<Have> {
+        let with = updates::goes_with(&self.plugin_settings, id);
+        self.plugins_here(|p| p.info.id == id || with.as_ref() == Some(&p.info.id))
+    }
+
     fn fetch_plugins(&mut self, origin: Origin, wish: Wish) {
         let by = if let Origin::Player(id) = origin { AskedBy::Player(id) } else { AskedBy::Console };
         let answer = match self.fetch_begun(by, wish) {
@@ -414,11 +430,15 @@ impl Sim {
                     lines.push(match here {
                         Some(h) if h.version == got.version => format!("§a{} {} is installed anew", got.id, got.version),
                         Some(h) => format!("§a{} goes from {} to {} (/plugins back {} undoes that)", got.id, h.version, got.version, got.id),
-                        None => format!("§a{} {} is installed", got.id, got.version),
+                        None => {
+                            let why = got.needed_by.map(|by| format!(", since {by} needs it")).unwrap_or_default();
+                            format!("§a{} {} is installed{why}", got.id, got.version)
+                        }
                     });
                     if let Some(new) = powers::news(before, got.wants) {
                         lines.push(format!("§e{new} (/plugins forbid {} ... if you do not want that)", got.id));
                     }
+                    lines.extend(got.notes);
                 }
             }
         }
@@ -455,7 +475,7 @@ impl Sim {
             }
         }
         let more = match (projects, may_get) {
-            (true, _) => "§7/plugins find <address> tells which plugins are there",
+            (true, _) => "§7/plugins find <address> tells what is there",
             (_, true) => "§7/plugins get <address> [<plugin>] installs one. Get plugins from people you trust",
             _ => "§7New plugins are got from the server's console: plugins get <address> [<plugin>]",
         };
@@ -466,8 +486,9 @@ impl Sim {
     pub(super) fn found_told(&self, f: &Found) -> String {
         let about = |t: &str| if t.is_empty() { String::new() } else { format!(": {t}") };
         match f {
-            Found::Project { address, about: said, stars } => {
-                format!("§a{address}§r{}{}", if *stars == 0 { String::new() } else { format!(" ({stars} stars)") }, about(said))
+            Found::Project { address, about: said, liked } => {
+                let what = if address.starts_with(updates::modrinth::START) { "downloads" } else { "stars" };
+                format!("§a{address}§r{}{}", if *liked == 0 { String::new() } else { format!(" ({} {what})", many(*liked)) }, about(said))
             }
             Found::Plugin { id, version, news, .. } => {
                 let here = self.plugins_here(|p| p.info.id.replace('_', "-") == id.replace('_', "-")).pop();
@@ -483,8 +504,41 @@ impl Sim {
         if self.plugins.reloading.is_some() || self.plugins.fetching.is_some() {
             return Err("The plugins are being changed: try again in a moment".into());
         }
-        let here = self.plugins_here(|p| p.info.id == id).pop();
-        updates::back(&self.plugin_settings, id, here.as_ref().map(|h| h.file.as_str()))
+        let back = |id: &str| updates::back(&self.plugin_settings, id, self.plugins_here(|p| p.info.id == id).pop().as_ref().map(|h| h.file.as_str()));
+        let with = updates::goes_back_with(&self.plugin_settings, id);
+        back(id)?;
+        with.map_or(Ok(()), |with| back(&with))
+    }
+
+    /// Take a plugin out of the folder, and what came with it. What there is to tell.
+    pub(super) fn removed(&self, id: &str) -> Result<String, String> {
+        if self.plugins.reloading.is_some() || self.plugins.fetching.is_some() {
+            return Err("The plugins are being changed: try again in a moment".into());
+        }
+        let all = self.plugins_of(id);
+        if all.is_empty() {
+            return Err(format!("There is no plugin {id}"));
+        }
+        let off: Vec<String> = self.plugins_here(|p| p.off).into_iter().map(|p| p.id).collect();
+        for p in &all {
+            updates::remove(&self.plugin_settings, &p.id, &p.file)?;
+            // (If it comes back, it is to run.)
+            if off.contains(&p.id) {
+                pl::switch(&self.plugin_settings, &p.id, true)?;
+            }
+        }
+        let names = all.iter().map(|p| p.id.as_str()).collect::<Vec<_>>().join(" and ");
+        Ok(format!("{names} {} out of the plugins folder (/plugins back {id} undoes that)", if all.len() == 1 { "is" } else { "are" }))
+    }
+
+    fn remove_plugin(&mut self, origin: Origin, id: &str) {
+        match self.removed(id) {
+            Ok(done) => {
+                self.send_to(origin, Text::plain(done));
+                self.load_plugins_again(origin, false, Again::Changed);
+            }
+            Err(why) => self.send_to(origin, Text::plain(format!("§c{why}"))),
+        }
     }
 
     fn plugin_back(&mut self, origin: Origin, id: &str) {

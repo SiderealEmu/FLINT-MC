@@ -45,6 +45,7 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins reload` | starts all plugins anew, as if the server had just started |
 | `/plugins <plugin>` | one plugin: whether it runs, what it needs, who uses it, its commands, [what it may do](#what-a-plugin-may-do) |
 | `/plugins off <plugin>`, `/plugins on <plugin>` | switches one off, or on again, without touching its file (`plugins/off.txt` has the list) |
+| `/plugins remove <plugin>` | takes its file out of the folder. It is kept, and `/plugins back <plugin>` puts it back |
 | `/plugins stopped` | which plugin kept something from happening lately, such as a block that would not break |
 | `plugins times`, `plugins times <plugin>` | only on the server's console: how much of each tick the plugins took in the last minute, or one of them, what for, and how long it took to start |
 | `plugins times <plugin> 10` | only there too: look at a plugin closely for 10 seconds (60 at most), and see which calls to the server and which of its own functions take the time |
@@ -53,7 +54,7 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins updates` | asks which plugins there is a newer version of |
 | `/plugins update <plugin>`, `/plugins update all` | gets the newer version and puts it to use |
 | `/plugins back <plugin>` | puts the version back that was there before; once more, and the newer one is back |
-| `/plugins find <words>` | [looks for plugins](#getting-plugins-and-newer-versions) on GitHub; with an address, says which plugins are there |
+| `/plugins find <words>` | [looks for plugins](#getting-plugins-and-newer-versions) on GitHub and data packs on Modrinth; with an address, says what is there |
 | `/plugins get <address> [<plugin>]` | installs a plugin from the network |
 | `/plugins words`, `/plugins words <text>` | lists the [words](guide/texts.md#words-that-stand-for-something) texts can hold, such as `{player.health}`, or says what becomes of a text |
 | `/plugins forbid <plugin> <what>`, `/plugins allow <plugin> <what>` | what a plugin may not do, such as ban players, and that it may again |
@@ -72,8 +73,8 @@ what it may do.
 
 `/plugins menu` puts the plugins before you as buttons, those that need a look first, with what is wrong
 above them. Behind each plugin is what `/plugins <plugin>` says, and buttons to change its settings, choose
-what it may do, get its newest version, put the version from before back, restart it, or switch it off or
-on. When others need a plugin that you switch off, you are told which and asked first. "Find new plugins" looks for
+what it may do, get its newest version, put the version from before back, restart it, switch it off or
+on, or remove it. When others need a plugin that you switch off or remove, you are told which and asked first. "Find new plugins" looks for
 more of them. What takes a moment, such as getting a newer version, says there how it went. Close the form instead
 of waiting, and the chat tells you.
 
@@ -138,6 +139,21 @@ plugins find github:someone/many-plugins
 
 In the game a click on a line goes on from there, and `/plugins menu` has the same on buttons. Anybody can put a
 project there, and nobody has looked at them for you: get plugins from people you trust.
+
+**Data packs and resource packs from [Modrinth](https://modrinth.com)** are got the same way, by their name in the address of
+their page there. They work for [players of both editions](guide/addons.md#data-packs-and-packs-that-are-both):
+
+```
+plugins find caves
+plugins get modrinth:terralith
+```
+
+- It is the newest finished version for the game's version that this Flint is for. If there is none, it is the newest there is, and you are told so.
+- What the pack cannot do without comes with it: other packs, and a resource pack that its author put beside it. One that is only
+  nice to have you are told about.
+- Flint reads the pack first. Is there something in it that would keep the server from starting, it is not installed, and you are told what it is.
+- Mods and plugins for other servers (`.jar`) are on Modrinth too. Those Flint cannot run, and says so.
+- A pack counts from the next start of the server on. One that shapes the land belongs there before the world is made.
 
 `plugins/sources.txt` keeps where each plugin came from, a line with its id and the address, and
 that is where `/plugins updates` and `/plugins update` look. You can write lines there for plugins

@@ -139,7 +139,8 @@ impl ChunkPos {
 const ENCODED_SECS: u32 = 60;
 
 /// The same where nobody else is within `NOBODY_NEAR` chunks of seeing it: no one will ask for it
-/// again soon, and players who live far apart have some hundred such chunks each.
+/// again soon, and players who live far apart have some hundred such chunks each. (Most went as soon as
+/// the player had them: `World::have_gone`.)
 const ENCODED_SECS_ALONE: u32 = 3;
 const NOBODY_NEAR: i32 = 2;
 
@@ -227,6 +228,12 @@ fn worth_it(uses: &AtomicU32) -> bool {
     uses.swap(0, Ordering::Relaxed) >= MANY_USES
 }
 
+/// Whether no more than one player sees a chunk or is `NOBODY_NEAR` chunks from it. (The game holds a
+/// view for each beside that of their connection.)
+fn only_one_near(views: &[view::View], p: ChunkPos) -> bool {
+    views.iter().filter(|v| v.has(p, NOBODY_NEAR)).nth(2).is_none()
+}
+
 /// `LiveChunk::settled` of a chunk `World::stow_idle` has not come by yet, and of one it has
 /// seen once. Many chunks are only loaded to be sent, and are stowed away the second time.
 const FRESH: u64 = u64::MAX;
@@ -278,6 +285,14 @@ impl LiveChunk {
         if self.edits.load(Ordering::Acquire) == edits {
             *place = Some(encoded.clone());
         }
+    }
+
+    /// Nobody will ask for the packets made of the chunk soon.
+    fn drop_encoded(&self) {
+        self.java.write().take();
+        self.bedrock.write().take();
+        self.java_uses.store(MANY_USES, Ordering::Relaxed);
+        self.bedrock_uses.store(MANY_USES, Ordering::Relaxed);
     }
 
     /// The packets made of the chunk so far say something else than they would now.
@@ -1982,6 +1997,14 @@ impl World {
         Some(e)
     }
 
+    /// A player has got these chunks: what was made to be sent goes at once where nobody else is near.
+    pub fn have_gone(&self, list: impl Iterator<Item = ChunkPos>) {
+        let views = self.views.all();
+        for l in list.filter(|p| only_one_near(&views, *p)).filter_map(|p| self.loaded(p)) {
+            l.drop_encoded();
+        }
+    }
+
     /// Whether a chunk is as it was when `e` was made.
     pub fn bedrock_is_still(&self, pos: ChunkPos, e: &Arc<BedrockChunk>) -> bool {
         let Some(live) = self.loaded(pos) else { return false };
@@ -3110,8 +3133,7 @@ impl World {
     pub fn stow_idle(&self) -> usize {
         let now = self.look_at_clock();
         let views = self.views.all();
-        // (The game holds a view for each player beside that of their connection.)
-        let alone = |p: ChunkPos| views.iter().filter(|v| v.has(p, NOBODY_NEAR)).nth(2).is_none();
+        let alone = |p: ChunkPos| only_one_near(&views, p);
         let (mut n, mut hard) = (0, 0);
         for shard in &self.shards {
             let all: Vec<(ChunkPos, Arc<LiveChunk>)> = shard.read().iter().map(|(p, l)| (*p, l.clone())).collect();
@@ -3133,10 +3155,7 @@ impl World {
                 }
                 let quiet = now.saturating_sub(l.sent.load(Ordering::Relaxed));
                 if quiet >= ENCODED_SECS || quiet >= ENCODED_SECS_ALONE && l.is_encoded() && alone(pos) {
-                    l.java.write().take();
-                    l.bedrock.write().take();
-                    l.java_uses.store(MANY_USES, Ordering::Relaxed);
-                    l.bedrock_uses.store(MANY_USES, Ordering::Relaxed);
+                    l.drop_encoded();
                 }
                 let rested = l.chunk.rested();
                 if quiet >= ENCODED_SECS && hard < HARDENED && l.chunk.harden(rested && self.far_out(pos)) {

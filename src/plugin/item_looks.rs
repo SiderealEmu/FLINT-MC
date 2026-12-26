@@ -600,7 +600,7 @@ impl<'a> Found<'a> {
         let files = Files::of(packs, games);
         let mut looks = Looks::default();
         let mut models: Vec<[Models; 2]> = Vec::new();
-        let mut known: HashMap<[Models; 2], u16> = HashMap::new();
+        let mut known: HashMap<[Models; 2], Option<u16>> = HashMap::new();
         let mut read_all: Vec<(String, Node<Option<u16>>)> = Vec::new();
         // (An item without a word on it is drawn with the model of its name.)
         let unsaid = packs.keys().filter_map(|path| {
@@ -634,7 +634,12 @@ impl<'a> Found<'a> {
                 // (The game's own look of this very item, or none.)
                 let own = |m: &Models| {
                     let same = |id: &str| {
-                        ns == "minecraft" && !files.has_model(id) && (id == format!("minecraft:item/{name}") || id == format!("minecraft:block/{name}"))
+                        let Some(rest) = ["minecraft:item/", "minecraft:block/"].iter().find_map(|of| id.strip_prefix(of)?.strip_prefix(name)) else {
+                            return false;
+                        };
+                        // (Fences, walls, buttons and mushrooms have one of their own for slots; armour has one for each trim.)
+                        let its_own = rest.is_empty() || rest == "_inventory" || rest.starts_with('_') && rest.ends_with("_trim");
+                        ns == "minecraft" && its_own && !files.has_model(id)
                     };
                     m.iter().all(|(id, _)| same(id))
                 };
@@ -643,12 +648,12 @@ impl<'a> Found<'a> {
                 }
                 let key = [slot.clone(), if own(hand) { slot.clone() } else { hand.clone() }];
                 if let Some(n) = known.get(&key) {
-                    return Some(*n);
+                    return *n;
                 }
-                let n = models.len();
+                let n = (models.len() < MOST_LOOKS).then_some(models.len() as u16);
                 models.push(key.clone());
-                known.insert(key, n as u16);
-                (n < MOST_LOOKS).then_some(n as u16)
+                known.insert(key, n);
+                n
             });
             read_all.push((id, node));
         }
@@ -938,10 +943,19 @@ pub fn is_told_of(path: &str) -> bool {
     (matches!(path.split('/').nth(1), Some("items" | "equipment")) || path.starts_with("minecraft/models/item/")) && path.ends_with(".json")
 }
 
-/// The game's own pictures by their name (`item/stick`), each asked for once.
+/// The game's own pictures by their name (`item/stick`), each asked for once, and its models (`block/anvil.json`).
 pub fn games() -> impl Fn(&str) -> Option<Vec<u8>> + Sync {
     let known: Mutex<HashMap<String, Option<Vec<u8>>>> = Mutex::default();
+    let models: OnceLock<HashMap<String, String>> = OnceLock::new();
     move |id| {
+        if let Some(name) = id.strip_suffix(".json") {
+            let read = || {
+                let all = crate::vanilla::client::models();
+                all.map_err(|e| log::warn!("plugins: what resource packs make from the game's own models may look wrong to Bedrock players: {e}"))
+                    .unwrap_or_default()
+            };
+            return Some(models.get_or_init(|| read().into_iter().collect()).get(name)?.clone().into_bytes());
+        }
         if let Some(have) = known.lock().get(id) {
             return have.clone();
         }

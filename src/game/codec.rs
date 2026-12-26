@@ -74,6 +74,28 @@ thread_local! {
     static NAMED: std::cell::RefCell<Option<(&'static [&'static str], Named)>> = const { std::cell::RefCell::new(None) };
     /// What `partly` left out.
     static LEFT_OUT: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The first exception (`throw`).
+    static THROWN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// An exception in vanilla, as few of its constructors have one: it costs the whole file (`caught`), also where what
+/// cannot be read is passed over or something else is tried.
+pub fn throw<T>(what: impl Into<String>) -> Read<T> {
+    let what = what.into();
+    THROWN.with_borrow_mut(|t| {
+        t.get_or_insert_with(|| what.clone());
+    });
+    Read::fail(what)
+}
+
+/// Read a file: nothing comes of it after an exception, which is all that is told then.
+pub fn caught<T>(f: impl FnOnce() -> Read<T>) -> Read<T> {
+    let before = THROWN.take();
+    let r = f();
+    match THROWN.replace(before) {
+        Some(e) => Read::fail(e),
+        None => r,
+    }
 }
 
 /// Read files that are loaded together: one can name another that is not there yet, so those
@@ -88,6 +110,11 @@ pub fn loading_of<R>(regs: &'static [&'static str], names: &mut Named, f: impl F
     let out = f();
     *names = NAMED.replace(before).map(|n| n.1).unwrap_or_default();
     out
+}
+
+/// What the world is made of is read before anything `/reload` reads: such a file cannot name one of those.
+fn out_of_reach(reg: &str) -> bool {
+    RELOADED.contains(&reg) && NAMED.with_borrow(|n| n.as_ref().is_some_and(|(regs, _)| !regs.contains(&reg)))
 }
 
 /// Whether what a file names is looked for later (`loading`).
@@ -717,6 +744,9 @@ fn set(reg: &str, t: &Tag, of: &C, alone: bool) -> Read {
         None => Read::fail("Not a tag id"),
     });
     if let (Some(id), None) = (&tag.val, &tag.err) {
+        if out_of_reach(reg) {
+            return Read::fail(format!("Registry minecraft:{reg} is not available in this context"));
+        }
         return if later(reg, true, id) || ANY_TAG.get() || tag_members(reg, id).is_some() { Read::ok(Tag::String(format!("#{id}"))) } else { Read::fail(format!("Missing tag: '{id}' in 'minecraft:{reg}'")) };
     }
     let one = |t: &Tag| read(of, t);
@@ -792,6 +822,7 @@ pub fn read(c: &C, t: &Tag) -> Read {
         }),
         C::Id => id(t).map(Tag::String),
         C::Enum(names) => string(t).then(|s| if names.contains(&s.as_str()) { Read::ok(Tag::String(s)) } else { Read::fail(format!("Unknown element name: {s}")) }),
+        C::Reg(reg) if out_of_reach(reg) => id(t).then(|_| Read::fail(format!("Registry does not exist: minecraft:{reg}"))),
         C::Reg(reg) => id(t).then(|id| if later(reg, false, &id) || known(reg, &id) { Read::ok(Tag::String(id)) } else { Read::fail(no_element(reg, &id)) }),
         C::Named(reg) => id(t).then(|id| {
             if known(reg, &id) { Read::ok(Tag::String(id)) } else { Read::fail(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:{reg}]: {id}")) }
