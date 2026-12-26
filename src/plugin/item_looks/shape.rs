@@ -298,8 +298,10 @@ fn whole(id: &str, files: &Files) -> Result<Whole, String> {
         let (_, name) = id.split_once(':').unwrap_or_default();
         out.flat |= matches!(name, "builtin/generated" | "item/generated") && out.elements.is_none();
         out.handheld |= name.starts_with("item/handheld");
-        if name == "builtin/entity" {
-            // What the game draws by itself: chests, banners, heads. Bedrock's does as well.
+        let games = |name: &str| id.starts_with("minecraft:block/") && name.ends_with("_inventory") && files.json("models", &id).is_none();
+        if name == "builtin/entity" || games(name) {
+            // What the game draws by itself: chests, banners, heads, and the fences, walls, buttons and mushrooms
+            // that lie in a slot. Bedrock's does as well.
             return Err(String::new());
         }
         let model = files.json("models", &id).or_else(|| known(&id, files)).ok_or_else(|| format!("there is no model \"{id}\""))?;

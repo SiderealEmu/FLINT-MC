@@ -1503,6 +1503,36 @@ mod tests {
         assert!(mud.iter().any(|b| b.ends_with("gold_block")) && mud.iter().any(|b| b.ends_with("muddy_mangrove_roots")) && !mud.iter().any(|b| b.starts_with("other:")), "{mud:?}");
     }
 
+    /// One broken pack in the plugins folder is left out alone: what the others bring counts.
+    #[test]
+    fn a_plugins_broken_recipe_costs_only_that_plugin() {
+        use crate::game::plugin_packs::{self, PluginPack};
+        use crate::game::sim::commands::functions::Functions;
+        use crate::plugin::{WorldFile, WorldFileMode};
+        let Some(dir) = own_process("a_plugins_broken_recipe_costs_only_that_plugin") else { return };
+        let file = |path: &str, text: &str| WorldFile { path: path.into(), contents: text.into(), mode: WorldFileMode::Replace };
+        plugin_packs::install(vec![
+            PluginPack::new("old", "Old", vec![file("old/recipe/map.json", r#"{"type": "minecraft:crafting_shapeless", "ingredients": 5}"#), file("old/function/a.mcfunction", "say old")]),
+            PluginPack::new("older", "Older", vec![file("older/predicate/p.json", "[7]"), file("older/function/a.mcfunction", "say older")]),
+            PluginPack::new("good", "Good", vec![file("good/function/a.mcfunction", "say good"), file("good/loot_table/x.json", r#"{"type": "minecraft:chest"}"#)]),
+        ]);
+        read(&dir, None);
+        check().unwrap();
+        let mut fns = Functions::load(&dir, 2, Default::default());
+        let there = |fns: &Functions| ["old:a", "older:a", "good:a"].map(|id| fns.has(id));
+        assert_eq!(there(&fns), [false, false, true]);
+        let told = fns.plugins_left_out();
+        assert!(told.len() == 2 && told[0].starts_with("old has data pack files") && told[1].starts_with("older has"), "{told:?}");
+        // They stay out, or `/reload` would keep what it has for good.
+        assert!(fns.reload(None));
+        assert_eq!(there(&fns), [false, false, true]);
+        // A pack of the world's own is another matter: as in vanilla, nothing is read then.
+        pack(&dir, &[("own/recipe/map.json", json!({"type": "minecraft:crafting_shapeless", "ingredients": 5}))]);
+        assert!(!fns.reload(None));
+        assert_eq!(there(&fns), [false, false, true]);
+        assert_eq!(there(&Functions::load(&dir, 2, Default::default())), [false; 3]);
+    }
+
     #[test]
     fn items_need_their_songs() {
         let Some(dir) = own_process("items_need_their_songs") else { return };

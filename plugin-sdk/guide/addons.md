@@ -225,6 +225,9 @@ plugins/
 - **Two files**, one with `data/` and one with `assets/`, as many packs come, work the same: put both in `plugins/`.
 - **A data pack alone** works there as well. It is only a matter of where you like it better.
 - It is read once, when the server starts. After a change of it start the server anew: `/reload` does not look at it again.
+- **One pack that is too old or broken does not take the others with it.** If its recipes, loot tables, predicates or advancements cannot be read,
+  that pack is left out, and the log and `/plugins` say so. (In `datapacks` one such pack switches all of them off, as in Minecraft.)
+  Is it land that cannot be read, the server does not start, so that no wrong land is made.
 - Put a pack that shapes the land there before the world is made, or new land will not fit the old.
 - The log says at the start if a pack in `datapacks` has something for players that they do not get there.
 

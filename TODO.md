@@ -1118,6 +1118,7 @@ side ([guide](plugin-sdk/README.md), in chapters).
     own words in every player's language
   - [x] Bottles in the colour of what is in them, for potions the game does not have
   - [x] Paintings, songs and kinds of cats, wolves, frogs, pigs, cows and chickens that a data pack brings
+  - [x] A data pack among the plugins that is too old or broken is left out alone, the others count
   - [x] Signs and pictures in texts from fonts of the pack's own ([guide](plugin-sdk/guide/addons.md#signs-in-texts)), as large as on
     Java, and plugins' icons too. Checked with scripted clients; no real Bedrock game has been looked at yet
   - [ ] Blocks with a look of their own (`blockstates/note_block.json` and the like)

@@ -24,4 +24,15 @@ for way in true false; do
   printf 'gamerule respawn_radius 0\ngamerule spawn_mobs false\ngamerule random_tick_speed 0\nkill @e\n' >&"$console"
   for i in $(seq 1 600); do grep -q "NetherNet signaling on" "$dir/flint.log" 2>/dev/null || ! kill -0 $! 2>/dev/null && break; sleep 0.2; done
 done
+# Both give the same resource pack, unless a file of Mojang's could not be fetched at first: then the
+# server asks for it again after a minute, and is worth waiting for.
+whole() {
+  local missing found
+  missing=$(grep "do not get Java's" "$1" | grep -vc "Java's look yet" || true)
+  found=$(grep -c "It has Java's" "$1" || true)
+  grep -q "get Java's look: a resource pack" "$1" && [ "$found" -ge "$missing" ]
+}
+for way in true false; do
+  for i in $(seq 1 500); do whole "quick_join_bedrock/$way/flint.log" && break; sleep 0.2; done
+done
 tools/nethernet_bot/nethernet_bot same "http://$ip:19160" "http://$ip:19162" || { cat quick_join_bedrock/*/flint.log; exit 1; }
