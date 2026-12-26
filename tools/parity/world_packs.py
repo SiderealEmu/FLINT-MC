@@ -266,9 +266,10 @@ def from_file(case):
     return name
 
 
-def serve(side, d, case, vdir, flint, port, backwards=False, few=False):
+def serve(side, d, case, vdir, flint, port, backwards=False, few=False, touch={}):
     """Makes the land and stops again. `backwards`: one chunk after the other from the far corner on, so in another order.
-    `few`: an area is let go before the next, for many of them."""
+    `few`: an area is let go before the next, for many of them. `touch`: the lowest layer of flat dimensions, where each chunk gets
+    another block: Flint does not save flat land that nobody changed."""
     level, pack, areas = CASES[case]
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(os.path.join(d, 'world'))
@@ -333,6 +334,8 @@ def serve(side, d, case, vdir, flint, port, backwards=False, few=False):
                     say('execute in %s if loaded %d 64 %d run say %s' % (dim, cx * 16, cz * 16, mark))
                     time.sleep(0.02 if k or few else 0.3)
             if few:
+                for cx, cz in [(cx, cz) for cx in range(x, x + SIZE) for cz in range(z, z + SIZE)] if dim in touch else []:
+                    say('execute in %s run setblock %d %d %d barrier strict' % (dim, cx * 16, touch[dim], cz * 16))
                 # (Chunks tick when those around are there. A command that looks at a block waits for its chunk.)
                 for cx, cz in [(cx, cz) for cx in range(x - 2, x + SIZE + 2) for cz in range(z - 2, z + SIZE + 2) if not (x - 1 <= cx <= x + SIZE and z - 1 <= cz <= z + SIZE)]:
                     say('execute in %s if block %d 64 %d stone' % (dim, cx * 16, cz * 16))
