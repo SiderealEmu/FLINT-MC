@@ -11,12 +11,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/df-mc/go-nethernet/endpoint"
+	"github.com/google/uuid"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
@@ -27,6 +31,28 @@ func link(url string, stay time.Duration) error {
 	start := time.Now()
 	d := dialer()
 	d.IdentityData.DisplayName = "LinkBot"
+	if os.Getenv("LINK_PACKS") == "0" { // (it has the server's packs from an earlier visit)
+		d.DownloadResourcePack = func(uuid.UUID, string, int, int) bool { return false }
+	}
+	ms := func(t time.Time) float64 { return float64(t.Sub(start).Microseconds()) / 1000 }
+	// When each kind of packet came or went first while joining, by its number (went: below 0).
+	steps := map[int]float64{}
+	var mu sync.Mutex
+	local := ""
+	d.PacketFunc = func(h packet.Header, _ []byte, src, _ net.Addr) {
+		mu.Lock()
+		defer mu.Unlock()
+		id := int(h.PacketID)
+		if local == "" { // (the first packet is the client's)
+			local = src.String()
+		}
+		if src.String() == local {
+			id = -id
+		}
+		if _, ok := steps[id]; !ok {
+			steps[id] = ms(time.Now())
+		}
+	}
 	var conn *minecraft.Conn
 	var err error
 	if addr, ok := strings.CutPrefix(url, "raknet:"); ok {
@@ -41,12 +67,12 @@ func link(url string, stay time.Duration) error {
 	if err := conn.DoSpawn(); err != nil {
 		return fmt.Errorf("spawn: %w", err)
 	}
-	ms := func(t time.Time) float64 { return float64(t.Sub(start).Microseconds()) / 1000 }
 	out := struct {
-		Start  int64        `json:"start"`
-		Spawn  float64      `json:"spawn"`
-		Chunks []float64    `json:"chunks"`
-		Lines  [][2]float64 `json:"lines"` // when it came, and how long it took
+		Start  int64           `json:"start"`
+		Spawn  float64         `json:"spawn"`
+		Chunks []float64       `json:"chunks"`
+		Lines  [][2]float64    `json:"lines"` // when it came, and how long it took
+		Steps  map[int]float64 `json:"steps"`
 	}{Start: start.UnixMicro(), Spawn: ms(time.Now())}
 	deadline := start.Add(stay)
 	_ = conn.SetReadDeadline(deadline)
@@ -76,7 +102,10 @@ func link(url string, stay time.Duration) error {
 			}
 		}
 	}
+	mu.Lock()
+	out.Steps = steps
 	b, err := json.Marshal(out)
+	mu.Unlock()
 	fmt.Println(string(b))
 	return err
 }

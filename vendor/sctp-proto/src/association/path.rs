@@ -41,8 +41,11 @@ const HEAVY_LOSS: f64 = 0.1;
 const QUANTUM: Duration = Duration::from_millis(4);
 /// of at most this many bytes and at least two packets.
 const MAX_QUANTUM: f64 = 64.0 * 1024.0;
-/// The window before anything is known (RFC 6928, and dcSCTP), and the least there is.
-const INITIAL_PACKETS: u32 = 10;
+/// The window before anything is known: what QUIC has in Chrome. (RFC 6928 and dcSCTP: 10. But what goes
+/// out here is paced, and who joins waits for 200 KB, of which 10 packets are a twentieth.)
+const INITIAL_PACKETS: u32 = 32;
+/// The window that a slow line keeps in any case, and the least there is.
+const SMALL_PACKETS: u32 = 10;
 const MIN_PACKETS: u32 = 4;
 
 /// How things stood when a chunk was last sent; kept with the chunk.
@@ -403,12 +406,15 @@ impl Path {
         let mut w = match self.line() {
             Some(line) if self.filled => {
                 let goal = WINDOW_GAIN * line + 3.0 * self.quantum(self.speed());
-                grown.min(goal.max(f64::from(INITIAL_PACKETS * self.mtu)))
+                grown.min(goal.max(f64::from(SMALL_PACKETS * self.mtu)))
             }
             // Twice as much every round trip, while there is that much to send. What is
             // more than the speed seen so far needs only fills a queue.
             line if self.window_full >= self.round || self.regain > 0 => {
+                // (The first windowful doubles in any case: when its first packets are heard of,
+                // the speed is still that of the few words before it.)
                 let goal = line.map_or(f64::INFINITY, |l| STARTUP_WINDOW_GAIN * l);
+                let goal = goal.max(f64::from(2 * INITIAL_PACKETS * self.mtu));
                 grown.min(goal.max(f64::from(window)))
             }
             _ => f64::from(window),
