@@ -111,11 +111,15 @@ SOFTWARE.
 
 ## What runs scripts
 
-Servers contain what runs plugins that are one file of JavaScript (`src/plugin/scripts.rs`), which is made from these. None
+Servers contain what runs plugins that are one file of JavaScript or TypeScript (`src/plugin/scripts.rs`), which is made from these. None
 of their files are in this repository.
 
 - QuickJS-ng, the engine, https://github.com/quickjs-ng/quickjs, with rquickjs around it, https://github.com/DelSkayn/rquickjs
 - acorn, which reads scripts, https://github.com/acornjs/acorn
+- sucrase, which takes the types out of TypeScript, https://github.com/alangpierce/sucrase, and what it needs: lines-and-columns,
+  https://github.com/eventualbuddha/lines-and-columns, gen-mapping, trace-mapping, sourcemap-codec and resolve-uri,
+  https://github.com/jridgewell/sourcemaps, and ts-interface-checker, https://github.com/gristlabs/ts-interface-checker, the
+  last one under the Apache License, version 2.0 ([its text](plugin-sdk/LICENSE-APACHE))
 - componentize-qjs, which makes a WebAssembly component of all that, https://github.com/andreiltd/componentize-qjs, under
   the Apache License, version 2.0 ([its text](plugin-sdk/LICENSE-APACHE))
 
@@ -134,6 +138,15 @@ Copyright (c) 2025 Rquickjs Contributors
 
 Copyright (C) 2012-2022 by various contributors (see AUTHORS)
 (acorn)
+
+Copyright (c) 2012-2018 various contributors (see AUTHORS)
+(sucrase)
+
+Copyright (c) 2015 Brian Donovan
+(lines-and-columns)
+
+Copyright 2019-2024 Justin Ridgewell
+(gen-mapping, trace-mapping, sourcemap-codec, resolve-uri)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

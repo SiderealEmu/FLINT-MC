@@ -218,6 +218,25 @@ fn the_last_piston_of_a_fill_goes_first() {
     assert!(out(9) && (0..8).all(|x| registry().block_of(s.bs([x, -50, 7])).name == "piston" && !out(x)));
 }
 
+/// What a block that `/fill … destroy` broke tells those around it when it goes, it tells them again
+/// once everything stands (a lever: the blocks around its floor), `/setblock … destroy` does not.
+/// (Looked at on vanilla.)
+#[test]
+fn a_broken_lever_is_heard_again_after_a_fill() {
+    let mut s = sim("many-lever");
+    let mut opened = |command: &str| {
+        for c in ["setblock 2 -50 2 lever[face=floor,facing=north,powered=true] strict", "setblock 3 -51 2 redstone_block", command] {
+            s.console_command(c, false);
+        }
+        let door = s.bs([2, -50, 2]);
+        assert_eq!(registry().block_of(door).name, "oak_door");
+        s.console_command("fill 2 -51 2 3 -50 2 air", false);
+        kind::get_bool(door, "open")
+    };
+    assert!(opened("fill 2 -50 2 2 -50 2 oak_door[half=upper] destroy"));
+    assert!(!opened("setblock 2 -50 2 oak_door[half=upper] destroy"));
+}
+
 /// Vanilla's `/clone` takes the block ticks of the whole box along, also with `strict` and where the
 /// filter leaves blocks out, and those of the tick that is running.
 #[test]

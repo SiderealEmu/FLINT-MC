@@ -4,8 +4,9 @@
     python3 tools/guide_code/check.py [rust] [js] [python] [java] [go] [csharp]
 
 Without a language it takes all of them. It reads plugin-sdk/README.md, plugin-sdk/guide/*.md, the README of each language,
-and what the Rust SDK says about its own types. It needs what the SDKs' own tests need: the packages of plugin-sdk/js, mypy
-and componentize-py for Python, and plugin-sdk/java and plugin-sdk/csharp built once. Nothing is run.
+what the Rust SDK says about its own types, and the examples that are scripts in TypeScript. It needs
+what the SDKs' own tests need: the packages of plugin-sdk/js, mypy and componentize-py for Python, and plugin-sdk/java and
+plugin-sdk/csharp built once. Nothing is run.
 
 Each block of code becomes a file of its own under plugin-sdk/target/guide-code, and its lines keep their numbers: an error
 at `guide/blocks.md.115.rs:120` is about line 120 of guide/blocks.md.
@@ -255,7 +256,16 @@ def javascript():
     options = {"noEmit": True, "strict": False, "target": "es2023", "lib": ["es2023"], "module": "esnext", "moduleResolution": "bundler", "types": []}
     options["paths"] = {"flint-plugin": [str(sdk / "flint-plugin.d.ts")]}
     (out / "tsconfig.json").write_text(json.dumps({"compilerOptions": options, "include": ["*.ts", str(sdk / "files.d.ts")]}))
-    run(["node", str(sdk / "node_modules/typescript/bin/tsc"), "-p", "."], out)
+    tsc = ["node", str(sdk / "node_modules/typescript/bin/tsc"), "-p"]
+    run([*tsc, "."], out)
+    # The scripts in TypeScript among the examples, as an editor sees them in a plugins folder, and more strictly.
+    plugins = fresh("scripts")
+    (plugins / "flint-plugin.d.ts").write_text(run(["node", "-e", "import('./scripts/types.mjs').then(m => process.stdout.write(m.scriptTypes()))"], sdk))
+    (plugins / "jsconfig.json").write_text((sdk / "scripts/jsconfig.json").read_text().replace('"strict": false', '"strict": true'))
+    for script in (sdk / "examples").glob("*.ts"):
+        shutil.copy(script, plugins)
+        shutil.copytree(script.with_suffix(""), plugins / script.stem)
+    run([*tsc, "jsconfig.json"], plugins)
     return count
 
 
@@ -402,6 +412,7 @@ def run(command, folder, **more):
     done = subprocess.run(command, cwd=folder, capture_output=True, text=True, **more)
     if done.returncode:
         raise Wrong(done.stdout + done.stderr)
+    return done.stdout
 
 
 LANGUAGES = {"rust": rust, "js": javascript, "python": python, "java": java, "go": go, "csharp": csharp}

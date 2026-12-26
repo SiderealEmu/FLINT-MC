@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { lowered } from '../scripts/lower.js'
+import { typeless } from '../scripts/typeless.js'
 
 /** What a module exports, with `given` for what it imports. */
 function run(source, given = {}) {
@@ -113,4 +114,35 @@ test('what scripts cannot have is told with its place', () => {
   for (const [source, line, column, why] of wrong) {
     assert.throws(() => lowered(source), error => error instanceof SyntaxError && error.loc.line === line && error.loc.column === column && why.test(error.message))
   }
+})
+
+test('TypeScript without its types', async () => {
+  const source = `import { type Player, Pos, there } from 'x'
+import type { Shop } from 'y'
+enum Kind { Small = 1, Big }
+interface Offer<T extends object = {}> {
+  what: T
+}
+abstract class Counter {
+  declare name: string
+  constructor(protected readonly n: number, public step = 2) {}
+  abstract next(): number
+}
+class Up extends Counter {
+  next(): number { return this.n! + this.step }
+}
+function first<T>(all: T[]): T | undefined
+function first(all: any[]) { return <any>all[0] satisfies unknown }
+export const later = async <T,>(what: Promise<T>, to?: Pos): Promise<T> => (await what) as T
+export default { up: new Up(3).next(), big: Kind.Big, first: first<number>([4]), there } as const
+export type { Shop, Offer }
+export { type Player }`
+  const made = typeless(source)
+  assert.equal(made.split('\n').length, source.split('\n').length)
+  const { needs, exports } = run(made, { x: { there: true } })
+  // (What only names types is not needed.)
+  assert.deepEqual([needs, Object.keys(exports).sort()], [['x'], ['default', 'later']])
+  assert.deepEqual(exports.default, { up: 5, big: 2, first: 4, there: true })
+  assert.equal(await exports.later(Promise.resolve(6)), 6)
+  assert.throws(() => typeless('let a = 1\nlet b: = 2'), e => e.loc.line === 2 && e.loc.column === 7 && /Unexpected token/.test(e.message))
 })
