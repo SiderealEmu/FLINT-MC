@@ -502,6 +502,7 @@ stairs and slabs.
 - **Crawling:** they go about as in a gap one block high, slowly, and fit through one. Steps of half a
   block are no obstacle for a Java player. A Bedrock player crouches on slabs and the like, for
   there it takes a whole block over the head.
+- Whoever plays with Java 1.20.4 or older sees a small yellow box over themselves from outside.
 - They get up by sneaking, and when they take off, glide, sit down on something or go to bed:
   `on_get_up` tells of it. Set the pose again there to keep somebody down. Dying ends it, and so
   does the plugin that asked for it when it stops.

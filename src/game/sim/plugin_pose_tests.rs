@@ -5,6 +5,7 @@ use super::redstone_tests::{sim, st};
 use super::*;
 use crate::game::attribute as at;
 use crate::game::mirage::LID;
+use crate::game::player::PlayedOn;
 use crate::game::stance::pose;
 use crate::plugin::{self as pl, BodyPose, Host};
 
@@ -45,7 +46,7 @@ fn a_java_player_crawls_under_a_lid() {
     lids(&mut rx);
     s.set_pose(id, Some(BodyPose::Crawling)).unwrap();
     assert_eq!((step(&mut s, id), s.pose(id)), (pose::SWIMMING, Some(BodyPose::Crawling)));
-    assert_eq!(lids(&mut rx), ["401 shove nobody", "2 come"]);
+    assert_eq!(lids(&mut rx), ["404 shove nobody", "2 come"]);
     let look = s.players[&id].look();
     assert!(look.stance.crawling() && look.stance.flat);
     // It goes along with them, once they are away from under its middle.
@@ -57,6 +58,24 @@ fn a_java_player_crawls_under_a_lid() {
     s.set_pose(id, None).unwrap();
     assert_eq!((step(&mut s, id), s.pose(id)), (pose::STANDING, None));
     assert_eq!(lids(&mut rx), ["2 go"]);
+}
+
+/// Versions that draw the heads of shulkers nobody is to see get four that are too small for it.
+#[test]
+fn an_older_java_player_crawls_under_four_tiny_ones() {
+    let mut s = sim("pose_older");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&id).unwrap().played_on = Arc::new(PlayedOn { version: "1.21.1".into(), ..Default::default() });
+    s.set_pose(id, Some(BodyPose::Crawling)).unwrap();
+    lids(&mut rx);
+    step(&mut s, id);
+    assert_eq!(lids(&mut rx), ["404 shove nobody", "8 come"]);
+    s.players.get_mut(&id).unwrap().snap.pos.x = 0.7;
+    step(&mut s, id);
+    assert_eq!(lids(&mut rx), ["4 move"]);
+    s.set_pose(id, None).unwrap();
+    step(&mut s, id);
+    assert_eq!(lids(&mut rx), ["8 go"]);
 }
 
 #[test]
@@ -91,7 +110,7 @@ fn who_lies_stays_where_they_are() {
     lids(&mut rx);
     s.set_pose(id, Some(BodyPose::Lying)).unwrap();
     assert_eq!((step(&mut s, id), speed(&s)), (pose::SLEEPING, 0.0));
-    assert_eq!(lids(&mut rx), ["still: true", "401 shove nobody", "2 come"]);
+    assert_eq!(lids(&mut rx), ["still: true", "404 shove nobody", "2 come"]);
     // Others see them asleep; their own game is not to think that they are in a bed.
     let stance = s.players[&id].stance_shown;
     assert_eq!((stance.for_themselves().pose, s.players[&id].sleep.bed), (pose::SWIMMING, None));
