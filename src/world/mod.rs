@@ -3098,7 +3098,7 @@ impl World {
                     l.java_uses.store(MANY_USES, Ordering::Relaxed);
                     l.bedrock_uses.store(MANY_USES, Ordering::Relaxed);
                 }
-                if quiet >= ENCODED_SECS && hard < HARDENED && self.far_out(pos) && l.chunk.harden() {
+                if quiet >= ENCODED_SECS && hard < HARDENED && l.chunk.harden(self.far_out(pos)) {
                     hard += 1;
                 }
             }
