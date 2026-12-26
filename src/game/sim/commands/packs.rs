@@ -34,6 +34,8 @@ pub(in crate::game::sim) struct Pack {
     overlays: Vec<String>,
     /// What it takes away of the packs below it.
     filter: Option<Filter>,
+    /// It has pictures, sounds or words for players' games as well (`assets/`), which it gives nobody.
+    pub assets: bool,
 }
 
 /// The files of the selected packs that count (`FallbackResourceManager`).
@@ -293,6 +295,7 @@ pub(in crate::game::sim) fn discover(world: &Path, tell: bool) -> Vec<Pack> {
         src: Src::BuiltIn,
         overlays: Vec::new(),
         filter: None,
+        assets: false,
     }];
     packs.extend(plugin_packs::get().iter().enumerate().map(|(i, p)| Pack {
         id: p.id.clone(),
@@ -303,7 +306,14 @@ pub(in crate::game::sim) fn discover(world: &Path, tell: bool) -> Vec<Pack> {
         feature_pack: false,
         src: Src::Plugin(i),
         overlays: Vec::new(),
-        filter: None,
+        filter: p.filter.as_ref().and_then(|meta| {
+            let filter = Filter::read(meta);
+            filter.unwrap_or_else(|e| {
+                say(Level::Error, format!("Failed to get filter section from pack {}: {e}", p.id));
+                None
+            })
+        }),
+        assets: false,
     }));
     let mut found: Vec<Pack> = Flag::ALL
         .into_iter()
@@ -317,6 +327,7 @@ pub(in crate::game::sim) fn discover(world: &Path, tell: bool) -> Vec<Pack> {
             src: Src::Experiment(f),
             overlays: Vec::new(),
             filter: None,
+            assets: false,
         })
         .collect();
     if let Ok(rd) = std::fs::read_dir(world.join("datapacks")) {
@@ -324,6 +335,7 @@ pub(in crate::game::sim) fn discover(world: &Path, tell: bool) -> Vec<Pack> {
             let p = e.path();
             let name = e.file_name().to_string_lossy().to_string();
             let id = format!("file/{name}");
+            let mut assets = p.join("assets").is_dir();
             let meta = if p.is_dir() {
                 std::fs::read(p.join("pack.mcmeta")).ok().map(|b| (b, Src::Folder(p.clone())))
             } else if name.ends_with(".zip") {
@@ -332,6 +344,7 @@ pub(in crate::game::sim) fn discover(world: &Path, tell: bool) -> Vec<Pack> {
                     say(Level::Error, format!("Failed to open pack {}: {e}", p.display()));
                 }
                 let meta = zip.as_ref().ok().and_then(|z| z.read(z.named("pack.mcmeta")?));
+                assets = zip.as_ref().is_ok_and(|z| z.files().any(|(name, _)| name.starts_with("assets/") && !name.ends_with('/')));
                 if meta.is_none() {
                     say(Level::Warn, format!("Missing metadata in pack {id}{}", zip.map_or_else(|_| String::new(), |z| hidden_meta(&z))));
                     continue;
@@ -378,7 +391,7 @@ pub(in crate::game::sim) fn discover(world: &Path, tell: bool) -> Vec<Pack> {
                 say(Level::Error, format!("Failed to get filter section from pack {id}: {e}"));
                 None
             });
-            found.push(Pack { id, title: Text::plain(name), description, built_in: false, features, feature_pack: false, src, overlays, filter });
+            found.push(Pack { id, title: Text::plain(name), description, built_in: false, features, feature_pack: false, src, overlays, filter, assets });
         }
     }
     found.sort_by(|a, b| a.id.cmp(&b.id));
@@ -825,7 +838,7 @@ mod tests {
 
     #[test]
     fn new_packs_are_enabled_unless_disabled() {
-        let mk = |id: &str| Pack { id: id.into(), title: Text::empty(), description: Text::empty(), built_in: false, features: Features::VANILLA, feature_pack: false, src: Src::BuiltIn, overlays: Vec::new(), filter: None };
+        let mk = |id: &str| Pack { id: id.into(), title: Text::empty(), description: Text::empty(), built_in: false, features: Features::VANILLA, feature_pack: false, src: Src::BuiltIn, overlays: Vec::new(), filter: None, assets: false };
         let packs = vec![mk("vanilla"), mk("file/a"), mk("file/b"), mk("file/c")];
         let sel = select(&packs, &["vanilla".into(), "file/gone".into(), "file/b".into()], &["file/c".into()], Features::VANILLA, true);
         assert_eq!(sel, vec!["vanilla", "file/b", "file/a"]);

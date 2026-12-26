@@ -162,7 +162,8 @@ Content::new()
   at the edges: Bedrock players with a wide field of view see them go on, and those with a narrow
   one do not see them.
 
-  A smithing table puts trims on it as on vanilla's armour, over the look it has.
+  A smithing table puts trims on it as on vanilla's armour, over the look it has, and its icon shows the trim's
+  material, too.
 - **Shields** (`ShieldSpec::new(picture)`): raised as vanilla's is (Java players hold the use
   button, Bedrock players sneak), from either hand, with vanilla's numbers. Change them with
   `durability(hits)`, `delay(ticks)` from raising it until it stops anything, `arc(degrees)` it

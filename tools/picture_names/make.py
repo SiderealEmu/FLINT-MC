@@ -10,7 +10,7 @@ the file but names. Needs numpy and Pillow.
 A line is `<Java's name> [<Bedrock's name>] [how]`: names have no ending but `.tga`, where Bedrock's picture is one of
 those, and of the second name only the ending is there where the rest follows from the first (`block/stone` is
 `blocks/stone`). With `-` for the other's name stands a picture that only one of them has. How a picture of Bedrock's
-becomes Java's stands in `HOW` below, and `~` is behind what then is not the same pixel for pixel, but has the same
+becomes Java's stands in `HOW` below (`at:x,y,w,h`: it lies there on a sheet, in blocks of 16 pixels), and `~` is behind what then is not the same pixel for pixel, but has the same
 things at the same places.
 """
 
@@ -23,7 +23,9 @@ import numpy as np
 from PIL import Image
 
 FOLDERS = {"block": "blocks", "item": "items"}
-KINDS = ("block", "item", "entity", "environment", "misc", "colormap")
+KINDS = ("block", "item", "entity", "environment", "misc", "colormap", "painting")
+# Those of a kind that Bedrock has on one sheet of 16 by 16 blocks, some of them.
+SHEETS = {"painting": "painting/kz"}
 
 # What only an eye can tell, as Java's name, Bedrock's and, where the pictures say nothing about it, how (`=`: as it is).
 BY_HAND = """
@@ -200,6 +202,16 @@ HOW = {
 }
 
 
+def on_sheet(p, sheet):
+    """Where the picture lies on the sheet."""
+    h, w = p.shape[0] // 16, p.shape[1] // 16
+    for y in range(17 - h):
+        for x in range(17 - w):
+            if (sheet[16 * y : 16 * (y + h), 16 * x : 16 * (x + w)] == p).all():
+                return f"at:{x},{y},{w},{h}"
+    return None
+
+
 def pictures(folder, kinds):
     """All of them by their names, and which of them are TGA files."""
     found, targa = {}, set()
@@ -260,6 +272,12 @@ def main():
     table = {}
     for name, pixels in java.items():
         if name in UNLIKE or not pixels.any():
+            continue
+        sheet = SHEETS.get(name.split("/")[0])
+        if sheet:
+            at = on_sheet(pixels, as_seen[sheet])
+            if at:
+                table[name] = (sheet, at, 0)
             continue
         # (Of several that are the same, the one that is called most like it.)
         alike = sorted(same[pixels.shape, pixels.tobytes()], key=lambda b: (b != usual(name), -len(words(b) & words(name)), len(words(b) - words(name)), b))

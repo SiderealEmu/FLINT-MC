@@ -406,7 +406,7 @@ pub enum EPart {
     Slots(Vec<(Vec<i32>, ItemPred)>),
     Components(Compound),
     PartialComponents(Vec<CompPred>),
-    Tags { any: Option<Vec<String>>, all: Option<Vec<String>>, none: Option<Vec<String>> },
+    Tags { any: Option<Vec<Arc<str>>>, all: Option<Vec<Arc<str>>>, none: Option<Vec<Arc<str>>> },
     Player(Box<PlayerPred>),
     Sheep(Option<bool>),
     CubeMob(Bounds),
@@ -1392,7 +1392,7 @@ fn sub_predicate(ty: &str, v: &Tag) -> DR<EPart> {
         "predicates" => EPart::PartialComponents(comp_preds(v)?),
         "entity_tags" => {
             let c = map(v)?;
-            let l = |k: &str| -> DR<Option<Vec<String>>> { opt(c, k).map(|x| list(x)?.iter().map(|s| string(s).map(str::to_string)).collect()).transpose() };
+            let l = |k: &str| -> DR<Option<Vec<Arc<str>>>> { opt(c, k).map(|x| list(x)?.iter().map(|s| string(s).map(Arc::from)).collect()).transpose() };
             EPart::Tags { any: l("any_of")?, all: l("all_of")?, none: l("none_of")? }
         }
         "type_specific/player" => EPart::Player(Box::new(player_pred(v)?)),

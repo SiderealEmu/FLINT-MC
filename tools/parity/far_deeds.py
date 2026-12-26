@@ -4,12 +4,13 @@
 An arrow, a wolf, an ender pearl or lit TNT belongs to a player who has long gone on: to the other end of the land or to
 another dimension, or lies dead. What happens then to Near, beside it, and to Far, whose it is, is the same on both servers: every packet, all
 scores and statistics, advancements, what is left of the things. Each scene is played with Far beside it, far off in the same dimension,
-in the Nether, before the death screen, and when Far has left the server. In two more places the game is frozen while the scene is
-set: then Far goes to the Nether (`moved`), or leaves and joins again (`back`), and it goes on.
+in the Nether, before the death screen, and when Far has left the server. In three more places the game is frozen while the scene is
+set: then Far goes to the Nether (`moved`), or leaves and joins again (`back`), or both go so far away that the land with all that is
+on it is put away and read again when they come back (`stored`), and it goes on.
 
     python3 tools/parity/far_deeds.py VANILLA_PORT:RCON FLINT_PORT:RCON PASSWORD REPORTS [part of a scene's name ...]
 
-Both servers: fresh superflat worlds of one seed, offline mode, spawn protection off. AT=beside,off,nether,dead,left,moved,back: only there. SHOW=1: the answers, too. ALL=1: also what is chance. WIDE=n: more of each packet.
+Both servers: fresh superflat worlds of one seed, offline mode, spawn protection off. AT=beside,off,nether,dead,left,moved,back,stored: only there. SHOW=1: the answers, too. ALL=1: also what is chance. WIDE=n: more of each packet.
 About three minutes for each place.
 """
 import hashlib
@@ -31,7 +32,7 @@ FAR = struct.unpack('>4i', (lambda h: h[:6] + bytes([h[6] & 15 | 48, h[7], h[8] 
 U = '[I;%d,%d,%d,%d]' % FAR
 PLACES = {'beside': 'execute in overworld run tp Far 6.5 -60 6.5 0 0', 'off': 'execute in overworld run tp Far 3000.5 -60 0.5 0 0',
           'nether': 'execute in the_nether run tp Far 0.5 100 0.5 0 0'}
-PLACES |= {p: PLACES['beside'] for p in ('dead', 'left', 'moved', 'back')}
+PLACES |= {p: PLACES['beside'] for p in ('dead', 'left', 'moved', 'back', 'stored')}
 PIG = 'summon pig 3.5 -60 3.5 {Health:1f,NoAI:1b,Tags:[t]}'
 HARMING = 'potion_contents:{potion:"strong_harming"}'
 # name: commands, seconds, questions
@@ -157,7 +158,7 @@ def play(s, wanted, places):
                 if place == 'left':
                     s.b = Nobody(s.b)
                     s.wait(.3)
-                frozen = place in ('moved', 'back')
+                frozen = place in ('moved', 'back', 'stored')
                 if frozen: s.cmd('tick freeze')
                 s.cmd('scoreboard players reset *')
                 for c in (s.a, s.b): c.step = f'{name}, {place}'
@@ -172,8 +173,22 @@ def play(s, wanted, places):
                         s.b = Nobody(s.b)
                         s.wait(.5)
                         back(s)
+                    elif place == 'stored':
+                        s.cmd('forceload remove 0 0', 'tp @a 5000.5 -60 5000.5')
+                        for _ in range(40):
+                            s.wait(.5)
+                            if 'passed' not in s.rc.cmd('execute if loaded 0 -60 0'): break
+                        else: s.said.setdefault(f'{name}, {place}', []).append(('is the land put away', 'no'))
+                        s.wait(1)
+                        s.cmd('tp Near 0.5 -60 0.5 0 0', PLACES[place], 'forceload add 0 0')
+                        s.wait(1)
                     else: s.cmd(PLACES['nether'])
                     s.wait(1)
+                    if place != 'moved':
+                        # (Vanilla shows who comes to a place what is read there only once they have moved to another section.)
+                        for z in 20, -20:
+                            s.cmd(f'execute as @a at @s run tp @s ~ ~ ~{z}')
+                            s.wait(.3)
                     for c in (s.a, s.b): c.step = f'{name}, {place}'
                     s.cmd('tick unfreeze')
                 s.wait(secs)
@@ -187,7 +202,7 @@ WIDE = int(os.environ.get('WIDE', 260))
 CHANCE = re.compile(r'''set_experience|update_advancements|take_item_entity|explode|remove_entities|level_particles|block_update|set_health|set_chunk_cache_radius|set_simulation_distance
 \S+ experience_orb|add_entity item|sound|waypoint|ping|player_combat_end|entity_event \S+ 60
 set_entity_data (me|player) (18|9|10|11)=|set_entity_data \S+ (0|1)=|set_entity_data (item|pig|zombie|wolf|cow|bee|cat|parrot|horse|allay|villager) 
-set_entity_data (tnt|area_effect_cloud) 8=|set_entity_data creeper 16=|update_attributes \S+ minecraft:movement_speed='''.replace('\n', '|'))
+(add_entity|set_entity_data) endermite |set_entity_data (tnt|area_effect_cloud) 8=|set_entity_data creeper 16=|update_attributes \S+ minecraft:movement_speed='''.replace('\n', '|'))
 
 
 # The same of single scenes: packets, and questions (where mobs that stroll about went, how much a mob dropped).
@@ -202,13 +217,11 @@ for n in SCENES:
     if re.search('fireball|skull', n): CHANCES.setdefault(n, ['-', set()])[0] = 'projectile_power'
 CHANCES['calves'][0] = 'add_entity cow'
 CHANCES['burning arrow at TNT'] = ['set_entity_data arrow 10', set()]
-# (On vanilla who joins sometimes sees those beside them only once somebody has moved.)
-CHANCES['pearl'] = ['add_entity player|set_entity_data player 16=', set()]
 CHANCES['bee'][1] |= {'data get entity @e[tag=t,limit=1] Motion'}
 # What Flint does its own way: a mob there does not walk to where its enemy in another dimension would be, and a blow by
 # `/damage .. by` somebody in another dimension is nobody's fight. A lead that snaps as it is put on is not shown first.
-# (An angry piglin whose enemy comes back finds them or forgives them: chance on both servers.)
-OWN = {'lead, off', 'angry piglin, nether', 'angry piglin, moved', 'angry piglin, back', 'a wolf sees its owner struck, nether'}
+# (An angry piglin out of a frozen game finds its enemy sooner or later, or forgives them: chance on both servers.)
+OWN = {'lead, off', 'angry piglin, nether', 'angry piglin, moved', 'angry piglin, back', 'angry piglin, stored', 'a wolf sees its owner struck, nether'}
 
 
 def alike(text):
@@ -227,7 +240,7 @@ def told(name, x):
 
 def main():
     vanilla, flint, password, reports, *wanted = sys.argv[1:]
-    places = os.environ.get('AT', 'beside,off,nether,dead,left,moved,back').split(',')
+    places = os.environ.get('AT', 'beside,off,nether,dead,left,moved,back,stored').split(',')
     packets = json.load(open(f'{reports}/packets.json'))
     Bot.names = {v['protocol_id']: k.removeprefix('minecraft:') for k, v in packets['play']['clientbound'].items()}
     for r, v in json.load(open(f'{reports}/registries.json')).items():

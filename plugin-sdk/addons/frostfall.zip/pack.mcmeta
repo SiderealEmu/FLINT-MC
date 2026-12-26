@@ -1,17 +1,17 @@
 {
   "pack": {
     "description": {
-      "text": "Frost on the planks, snow on the grass. An example of a ",
+      "text": "Frost on the planks, snow on the grass, and a wand to craft. An example of a ",
       "extra": [
         {
-          "text": "resource pack for Java",
+          "text": "resource pack and a data pack for Java",
           "color": "aqua"
         },
-        " that Bedrock players see too"
+        " in one, which Bedrock players see too"
       ]
     },
     "min_format": [
-      75,
+      88,
       0
     ],
     "max_format": [
@@ -35,11 +35,11 @@
       {
         "directory": "older",
         "min_format": [
-          1,
+          83,
           0
         ],
         "max_format": [
-          60,
+          89,
           0
         ]
       }

@@ -1203,7 +1203,7 @@ fn component_key(r: &mut Reader) -> CResult<String> {
     })
 }
 
-fn item_input(r: &mut Reader) -> CResult<ItemInput> {
+pub fn item_input(r: &mut Reader) -> CResult<ItemInput> {
     let start = r.pos;
     let id = r.read_id()?;
     // An item a plugin added (`gems:ruby`) is the item that carries it with the

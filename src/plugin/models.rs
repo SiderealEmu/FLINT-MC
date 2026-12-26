@@ -99,11 +99,14 @@ const FACES: [(&str, Face); 6] =
     [("down", Face::Down), ("up", Face::Up), ("north", Face::North), ("south", Face::South), ("west", Face::West), ("east", Face::East)];
 
 impl Face {
+    pub fn named(name: &str) -> Option<Face> {
+        FACES.iter().find(|(n, _)| *n == name).map(|(_, f)| *f)
+    }
     pub fn java(self) -> &'static str {
         FACES.iter().find(|(_, f)| *f == self).map_or("north", |(n, _)| n)
     }
     /// The face's name in Bedrock geometry (whose frame is mirrored north to south).
-    fn bedrock(self) -> &'static str {
+    pub fn bedrock(self) -> &'static str {
         match self {
             Face::Down => "down",
             Face::Up => "up",
@@ -981,9 +984,9 @@ impl Told {
     }
 }
 
-/// The body of AvailableActorIdentifiers: Mojang's list with Flint's own type, if the client has
-/// it, and the models, the shapes of mobs and the paintings added.
-pub fn actor_identifiers<'a>(own: Option<(&str, i32)>, models: &[Model], shapes: impl Iterator<Item = &'a super::shapes::Shape>, paintings: &[super::arts::Painting]) -> Compound {
+/// The body of AvailableActorIdentifiers: Mojang's list with Flint's own types that the client
+/// has, and the models, the shapes of mobs and the paintings added.
+pub fn actor_identifiers<'a>(own: &[(&str, i32)], models: &[Model], shapes: impl Iterator<Item = &'a super::shapes::Shape>, paintings: &[super::arts::Painting]) -> Compound {
     let entry = |id: &str, rid: i32, bid: &str, egg: u8, summonable: u8| {
         let mut c = Compound::new();
         c.insert("bid", Tag::String(bid.into()));
@@ -1001,7 +1004,7 @@ pub fn actor_identifiers<'a>(own: Option<(&str, i32)>, models: &[Model], shapes:
             list.push(entry(id, rid.parse().unwrap_or(0), bid, egg.parse().unwrap_or(0), summonable.parse().unwrap_or(0)));
         }
     }
-    if let Some((id, rid)) = own {
+    for (id, rid) in own.iter().copied() {
         list.push(entry(id, rid, "", 0, 0));
     }
     for m in models.iter().filter(|m| m.leads()) {

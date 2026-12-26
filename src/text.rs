@@ -303,6 +303,14 @@ impl Text {
         self.for_reader(Codes::None, &mut s, &mut Vec::new());
         s
     }
+    /// What a test of plugins shows (`game::sim::playtest`): the words of plugins and packs in the reader's language, the
+    /// game's own in English, since nobody can say when its others are there.
+    pub fn to_tested(&self) -> String {
+        let reader = READER.with_borrow(|r| r.clone());
+        let mut s = String::new();
+        render(&self.0, &mut s, Way { codes: Codes::None, language: reader.as_deref().unwrap_or("en_us"), words: None }, &mut Vec::new());
+        s
+    }
     /// The same for text that stands alone where the client draws in a style of its own
     /// (`Style::ITEM_NAME`).
     pub fn to_bedrock_on(&self, base: Style) -> String {
@@ -420,10 +428,13 @@ impl From<Codes> for Way<'static> {
 
 impl Way<'_> {
     /// The text behind a key. (Names of what plugins add are under keys too, `item.gems.ruby`,
-    /// when a plugin has them in several languages.)
+    /// when a plugin has them in several languages. A pack's words go before the game's, as on Java.)
     fn word(&self, key: &str) -> Option<&str> {
-        let own = || crate::plugin::content::get().and_then(|c| c.names.get(key, self.language));
-        self.words.and_then(|w| w.get(key)).or_else(|| lang().get(key)).or_else(|| client_only(key)).or_else(own)
+        let names = crate::plugin::content::get().map(|c| &c.names);
+        let own = || names.and_then(|n| n.get(key, self.language));
+        let pack = |language: &str| names.and_then(|n| n.of_packs(key, language));
+        let theirs = pack(self.language).or_else(|| self.words.and_then(|w| w.get(key)));
+        theirs.or_else(|| pack("en_us")).or_else(|| lang().get(key)).or_else(|| client_only(key)).or_else(own)
     }
 }
 
