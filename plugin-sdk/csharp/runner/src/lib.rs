@@ -70,9 +70,10 @@ const LINES: c_int = 1;
 /// gives back.
 static mut NUMBERS: [i64; 20] = [0; 20];
 
-/// Called once, before all else. (Whoever calls the constructors keeps the linker from doing that at every call.)
+/// Called once, before all else. (Whoever calls the constructors keeps the linker from doing that at every call.) The plugin's
+/// file has it as `_initialize`, unless the Rust that made this brought such a function itself, as newer ones do.
 #[unsafe(no_mangle)]
-pub extern "C" fn _initialize() {
+pub extern "C" fn flint_initialize() {
     unsafe extern "C" {
         fn __wasm_call_ctors();
     }

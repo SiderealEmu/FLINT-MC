@@ -182,6 +182,13 @@ sealed class Module
         replaced.Add(i);
     }
 
+    /// <summary>Gives an export of the module another name, unless there is one called that.</summary>
+    public void Rename(string name, string to)
+    {
+        int at = exports.FindIndex(e => e.Name == name);
+        if (at >= 0 && !exports.Exists(e => e.Name == to)) exports[at] = (to, exports[at].Kind, exports[at].Index);
+    }
+
     /// <summary>Which of the module's own exports others see. (This is asked for before others are added.)</summary>
     public void Keep(params string[] names) => exports.RemoveAll(e => e.Index < imported + own && e.Kind == 0 && !names.Contains(e.Name) || e.Kind != 0 && !names.Contains(e.Name));
 

@@ -46,6 +46,7 @@ static class Fit
             module.Export(name, Kinds(takes), Kinds(gives), Told(which++, takes, gives, module.Function(numbers), module.Function(called)));
         }
         module.Replace("flint_files", new Code().Op(0x41).Signed(module.Data(Packed(files))).End());
+        module.Rename("flint_initialize", "_initialize");
         module.Keep("memory", "cabi_realloc", "cabi_realloc_adapter", "_initialize");
 
         module.Section("flint-wit", Encoding.UTF8.GetBytes(Bare(wit)));

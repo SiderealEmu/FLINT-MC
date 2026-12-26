@@ -139,7 +139,8 @@ fn written(all: &BTreeMap<String, String>, kinds: &BTreeSet<String>) -> String {
         let to = back.map_or(String::new(), |r| format!(" -> {r}"));
         let call = format!("std::mem::transmute::<*const (), unsafe extern \"C\" fn({types}){to}>(f)({given})");
         let does = back.map_or(call.clone(), |r| format!("*mono_wasm_interp_method_args_get_retval(with).cast::<{r}>() = {call}"));
-        writeln!(out, "        b\"{kind}\" => {{\n            unsafe extern \"C\" fn call(f: *const (), with: *mut Given) {{\n                unsafe {{ {does} }}\n            }}\n            call\n        }}").unwrap();
+        let with = if does.contains("(with") { "with" } else { "_with" };
+        writeln!(out, "        b\"{kind}\" => {{\n            unsafe extern \"C\" fn call(f: *const (), {with}: *mut Given) {{\n                unsafe {{ {does} }}\n            }}\n            call\n        }}").unwrap();
     }
     out + "        _ => return None,\n    })\n}\n"
 }
