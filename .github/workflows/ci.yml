@@ -330,6 +330,11 @@ jobs:
               grep -hE "WARN|ERROR" out_look/*/server-output.txt; exit 1
             }
           fi
+          # All that the published plugins bring, before the same strict client.
+          if [ ${{ matrix.part }} = 4 ]; then
+            ../../.github/scripts/fetch_published_plugins.sh published/plugins
+            python3 ../plugin_fuzz/show.py "$FLINT" published/plugins --reads ./bedrock_diff
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -423,7 +428,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: thin-release-and-ci, settings: &mac-settings "--config profile.release.lto='thin' --config profile.release.codegen-units=16" }
+          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: thin-release-and-ci, settings: &mac-settings "--config 'profile.release.lto=\"thin\"' --config profile.release.codegen-units=16" }
     outputs: &macos-outputs
       found: ${{ steps.machine.outputs.found }}
       passed: ${{ steps.checks.outputs.passed }}

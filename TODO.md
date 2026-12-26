@@ -677,6 +677,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   `/plugins menu` say of it, also for plugins in JavaScript, Python, Java and Kotlin. Tested with scripted clients.
 - [x] Plugins and their newer versions from inside the game: `/plugins get`, `updates`, `update` and
   `back`, from releases on GitHub or any web site, only when somebody asks (API 0.86)
+- [x] What `flint --new-plugin` makes lets GitHub build the plugin, play its tests on both editions and publish a
+  version when its tag is pushed; its steps are tried for every language with scripts, not yet on GitHub itself
 - [x] New plugins are found from inside the game: `/plugins find <words>` lists the projects on GitHub that say they have
   some, and which plugins are in one; the same on buttons in `/plugins menu`. Tested with scripted clients.
 - [x] Looking after plugins with buttons, for operators on phones and consoles: `/plugins menu` on both
@@ -711,6 +713,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] The owner sees what each plugin may do beyond the game itself (type commands, ban, make operators,
   change settings) and forbids what it should not: `/plugins forbid` and `allow`; also of plugins in JavaScript
   and Python and of scripts
+- [x] Plugins list what there is (`registry`, `tags`, `commands`, API 0.137): the names of all blocks, items, mobs,
+  sounds and the rest, those of other plugins among them, and every command with its other names and how it is
+  written. The script `museum` puts up a hall for each plugin with all it brings
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes

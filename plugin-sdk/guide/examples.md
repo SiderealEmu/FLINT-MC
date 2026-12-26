@@ -168,6 +168,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   form to write fortunes on, and a database that keeps them.
 - [`visits`](../js/examples/visits.js) is a [script](../js/README.md#scripts), a plugin that nobody has to build: it greets
   players, counts their visits, and has a golden ticket for whoever comes often.
+- [`museum`](../js/examples/museum.js) is a script too, one for your own server: put the file into the plugins folder, and `/museum`
+  leads into halls with all blocks, items and mobs that the other plugins bring. Point at a piece to read its name and id.
 - [`quiz`](../python/examples/quiz/plugin.py) is written in Python: questions in the chat, a trophy for whoever
   knows the answer first, and how high the land is as a riddle.
 - [`contest`](../java/examples/contest/src/main/java/contest/ContestPlugin.java) is written in Java: digging contests with
