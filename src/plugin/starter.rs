@@ -8,6 +8,7 @@ mod go;
 mod java;
 mod js;
 mod python;
+mod script;
 
 use super::runtime::{API, API_VERSION};
 use std::path::Path;
@@ -290,6 +291,9 @@ impl Language {
 /// Make the folder, or renew the SDK in one that was made before. Says what was done and what
 /// comes next.
 pub fn make(folder: &Path, language: Option<&str>) -> Result<String, String> {
+    if language.is_none() && folder.extension().is_some_and(|e| e == "js") {
+        return script::make(folder);
+    }
     let language = match language {
         None => None,
         Some(name) => Some(Language::named(name).ok_or_else(|| format!("no plugins are made in \"{name}\" this way: rust, java, kotlin, js, ts, python or go"))?),
@@ -444,8 +448,8 @@ mod tests {
                 }
             }
         }
-        // (What is made there by building, and what is for the SDKs' own tests.)
-        const NOT: [&str; 10] = ["build", ".gradle", ".kotlin", "examples", ".idea", "node_modules", "test", "tests", "__pycache__", ".venv"];
+        // (What is made there by building, what is for the SDKs' own tests, and what Flint itself has to run scripts.)
+        const NOT: [&str; 11] = ["build", "scripts", ".gradle", ".kotlin", "examples", ".idea", "node_modules", "test", "tests", "__pycache__", ".venv"];
         const FILES: [&str; 4] = ["flint-plugin.d.ts", "package-lock.json", ".gitignore", "flint/layout.txt"];
         for (language, folder) in [(Language::Java, "java"), (Language::TypeScript, "js"), (Language::Python, "python"), (Language::Go, "go")] {
             let mut have = Vec::new();

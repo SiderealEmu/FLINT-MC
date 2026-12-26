@@ -1259,6 +1259,9 @@ fn owners_get_plugins_and_newer_versions_from_inside_the_game() {
     let list = serde_json::json!({"version": "0.2.0", "file": "files/bank.wasm", "sha256": sum, "news": "Interest"}).to_string();
     let wrong = serde_json::json!({"version": "0.3.0", "file": "files/bank.wasm", "sha256": "00"}).to_string();
     let site = pl::updates::tests::site(vec![("/bank.json", list.into()), ("/wrong.json", wrong.into()), ("/files/bank.wasm", newer), ("/bakery.wasm", bakery)]);
+    let script = |version: &str| format!("export default {{ version: '{version}', commands: {{ hi: ({{ reply }}) => reply('Hi') }} }}").into_bytes();
+    let hat = b"import hat from './hat/hat.txt'\nexport default { commands: { hat: ({ reply }) => reply(hat) } }".to_vec();
+    let scripts = pl::updates::tests::site(vec![("/hi-1.0.js", script("1.0")), ("/hi.js", script("1.1")), ("/hat.js", hat)]);
     s.start_plugins(&settings);
     let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
     let rx = &mut rx;
@@ -1311,6 +1314,24 @@ fn owners_get_plugins_and_newer_versions_from_inside_the_game() {
     assert_eq!(told[1..], ["bakery 0.1.0 is installed", "Started bakery. 1 other went on"]);
     assert_eq!(version(&s, "bakery").as_deref(), Some("0.1.0"));
     assert!(std::fs::read_to_string(folder.join("sources.txt")).unwrap().contains(&format!("\nbakery {site}/bakery.wasm\n")));
+
+    // Scripts too, and what one has beside it comes from its folder.
+    if pl::scripts_run_here() {
+        let told = asked(&mut s, rx, id, &format!("plugins get {scripts}/hi-1.0.js"));
+        assert_eq!(told[1], "hi 1.0 is installed", "{told:?}");
+        assert_eq!(asked(&mut s, rx, id, "hi"), ["Hi"]);
+        let told = asked(&mut s, rx, id, &format!("plugins get {scripts}/hi.js"));
+        assert_eq!(told[1], "hi goes from 1.0 to 1.1 (/plugins back hi undoes that)");
+        assert_eq!(asked(&mut s, rx, id, "plugins back hi"), ["Restarted hi. 2 others went on"]);
+        assert_eq!(version(&s, "hi").as_deref(), Some("1.0"));
+        let get = format!("plugins get {scripts}/hat.js");
+        let told = asked(&mut s, rx, id, &get);
+        assert!(told[1].ends_with("there is no hat/hat.txt. Only the script itself comes from there: put its folder, hat, into the plugins folder first"), "{told:?}");
+        std::fs::create_dir_all(folder.join("hat")).unwrap();
+        std::fs::write(folder.join("hat/hat.txt"), "A hat").unwrap();
+        asked(&mut s, rx, id, &get);
+        assert_eq!(asked(&mut s, rx, id, "hat"), ["A hat"]);
+    }
     // (Windows does not delete what is in use.)
     s.stop_plugins(&[]);
     s.plugins.replace(None);

@@ -1,0 +1,23 @@
+// What editors know of scripts: the types of flint-plugin, which need no `import` there.
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { writeTypes } from '../lib/build.mjs'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const read = path => readFileSync(path, 'utf8')
+
+/** One file for a plugins folder, `flint-plugin.d.ts` beside the scripts. */
+export function scriptTypes() {
+  const types = read(writeTypes()).replace(/^\/\/.*\n/, '').replace('\ndeclare global {', '\nglobal {')
+  const names = [...read(join(root, 'sdk/index.js')).matchAll(/^export (?:const (\w+)|\{ (.*) \})/gm)].flatMap(([, one, some]) => (one ? [one] : some.split(', ')))
+  const there = names.map(name => `declare const ${name}: typeof import('flint-plugin').${name}`)
+  return `// For editors: what scripts can use. \`flint --new-plugin <script>.js\` renews it.
+declare module 'flint-plugin' {
+${types}}
+
+// All of it is there without an \`import\`.
+${there.join('\n')}
+
+${read(join(root, 'files.d.ts'))}`
+}

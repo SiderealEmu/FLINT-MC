@@ -1616,6 +1616,21 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    /// Plugins that are a file of JavaScript: an example, and one with what is hard on them.
+    #[test]
+    fn scripts_pass_their_tests() {
+        let Some(_) = own_process(module_path!(), "scripts_pass_their_tests") else { return };
+        if !crate::plugin::scripts_run_here() {
+            return;
+        }
+        for script in ["examples/visits.js", "test/scripts/every.js"] {
+            let mut said = Vec::new();
+            let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/js").join(script);
+            let good = crate::playtest::test(vec![file.to_string_lossy().into_owned()], |line| said.push(line)).unwrap_or_else(|e| panic!("{script}: {e}"));
+            assert!(good, "{script}:\n{}", said.join("\n"));
+        }
+    }
+
     /// A test that fails says on which line, and what there was instead.
     #[test]
     fn what_went_wrong_is_told() {

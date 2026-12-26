@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { writeTypes } from '../lib/build.mjs'
 import { strayDefaults } from '../lib/generate.mjs'
+import { scriptTypes } from '../scripts/types.mjs'
 import { api, root } from './run.mjs'
 
 test('flint.wit is read whole', () => {
@@ -80,9 +81,16 @@ export default plugin({
 `,
     )
     const options = { strict: true, noEmit: true, target: 'es2023', lib: ['es2023'], module: 'esnext', moduleResolution: 'bundler', types: [], paths: { 'flint-plugin': ['../../flint-plugin.d.ts'] } }
+    // What scripts go by has everything without an `import`.
+    const scripts = join(folder, 'plugins')
+    cpSync(join(root, 'examples/visits'), join(scripts, 'visits'), { recursive: true })
+    cpSync(join(root, 'examples/visits.js'), join(scripts, 'visits.js'))
+    cpSync(join(root, 'scripts/starter.js'), join(scripts, 'starter.js'))
+    cpSync(join(root, 'scripts/jsconfig.json'), join(scripts, 'jsconfig.json'))
+    writeFileSync(join(scripts, 'flint-plugin.d.ts'), scriptTypes())
     writeFileSync(join(folder, 'tsconfig.json'), JSON.stringify({ compilerOptions: options, files: ['plugin.ts', '../../files.d.ts'] }))
     const tsc = join(root, 'node_modules', 'typescript', 'bin', 'tsc')
-    for (const project of [folder, ...['examples/fortune', 'test/ground-js'].map(name => join(root, name, 'jsconfig.json'))]) {
+    for (const project of [folder, join(scripts, 'jsconfig.json'), ...['examples/fortune', 'test/ground-js'].map(name => join(root, name, 'jsconfig.json'))]) {
       try {
         execFileSync(process.execPath, [tsc, '-p', project], { encoding: 'utf8' })
       } catch (error) {
