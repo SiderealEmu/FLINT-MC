@@ -147,16 +147,20 @@ impl Sim {
         let mut collisions = true;
         let mut min_dist = f32::MAX as f64;
         let mut iteration = 0;
+        // Whose square of the distance is above this is far enough away, however that is rounded.
+        let far = spread * spread * (1.0 + 1e-9);
         while iteration < 10_000 && collisions {
             collisions = false;
             min_dist = f32::MAX as f64;
             for i in 0..pos.len() {
                 let mut n = 0;
                 let mut avg = [0.0f64; 2];
-                for j in 0..pos.len() {
+                // (All of them at once: most are far away, and roots take long.)
+                let nearest = nearest_sqr(&pos[..i], pos[i]).min(nearest_sqr(&pos[i + 1..], pos[i]));
+                min_dist = min_dist.min(nearest.sqrt());
+                for j in 0..if nearest <= far { pos.len() } else { 0 } {
                     if i != j {
                         let d = dist(pos[i], pos[j]);
-                        min_dist = min_dist.min(d);
                         if d < spread {
                             n += 1;
                             avg[0] += pos[j][0] - pos[i][0];
@@ -238,7 +242,7 @@ impl Sim {
             let rot = self.ent_anywhere(id).map(|e| e.rot);
             self.teleport_to(id, &Trip::to(src.dim, [p[0].floor() + 0.5, y as f64, p[1].floor() + 0.5], rot));
             self.enter(src.dim);
-            let closest = pos.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, &q)| dist(p, q)).fold(f64::MAX, f64::min);
+            let closest = nearest_sqr(&pos[..i], p).min(nearest_sqr(&pos[i + 1..], p)).sqrt().min(f64::MAX);
             avg += closest;
         }
         let avg = if targets.len() < 2 { 0.0 } else { avg / targets.len() as f64 };
@@ -324,6 +328,23 @@ impl Sim {
     }
 }
 
+/// The square of the distance to the nearest of `all`.
+fn nearest_sqr(all: &[[f64; 2]], p: [f64; 2]) -> f64 {
+    let sqr = |q: &[f64; 2]| {
+        let (x, z) = (p[0] - q[0], p[1] - q[1]);
+        x * x + z * z
+    };
+    let mut least = [f64::INFINITY; 4];
+    let (fours, rest) = all.as_chunks::<4>();
+    for four in fours {
+        for k in 0..4 {
+            let d = sqr(&four[k]);
+            least[k] = if d < least[k] { d } else { least[k] };
+        }
+    }
+    rest.iter().map(sqr).chain(least).fold(f64::INFINITY, |a, b| if b < a { b } else { a })
+}
+
 impl Sim {
     /// `/swing` (vanilla `SwingCommand`): living targets swing an arm, seen by everyone
     /// tracking them and by themselves.
@@ -369,5 +390,22 @@ impl Sim {
             |name, _| Text::tr("commands.swing.success.single", vec![name]),
             |n, _| Text::tr("commands.swing.success.multiple", vec![t(n.to_string())]),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_nearest_of_many_is_the_same_as_one_by_one() {
+        let mut rng = fastrand::Rng::with_seed(42);
+        for n in 0..40 {
+            let all: Vec<[f64; 2]> = (0..n).map(|_| [rng.f64() * 9.0 - 3.0e7, rng.f64() * 9.0 + 0.1]).collect();
+            for (i, &p) in all.iter().enumerate() {
+                let one_by_one = all.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, q)| ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt());
+                assert_eq!(nearest_sqr(&all[..i], p).min(nearest_sqr(&all[i + 1..], p)).sqrt(), one_by_one.fold(f64::INFINITY, f64::min));
+            }
+        }
     }
 }
