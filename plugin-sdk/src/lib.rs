@@ -67,7 +67,7 @@ pub use bindings::flint::plugin::types::{
     ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WeatherArea, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
-pub use bindings::flint::plugin::types::{ClockTime, Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
+pub use bindings::flint::plugin::types::{BodyPose, ClockTime, Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
 pub use bindings::flint::plugin::types::{HeardAs, HeardSound, Hearer, PlayedSound, SoundsOutcome};
 pub use bindings::flint::plugin::types::{BlockNews, FollowedBlock, Grant, GroupMember, PlayerGroup, WordSpec};
 pub use bindings::flint::plugin::types::{ChoiceSetting, NumberSetting, Setting, SettingTakes, SettingValue, WholeSetting};
@@ -81,7 +81,7 @@ pub use bindings::flint::plugin::types::{
     LanguageTexts, LayeredOre, LeadEnd, LeafSway, LeavesInWind, Leftover, LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark,
     MarkPlace, MenuKeeping, MessagePart, MobState, MobTask, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, Operator, OreBed,
     Origin, OwnLand, PackEdition, PackFile, PatrolTask, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, PortalWay, Product, Raid,
-    RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, ShownLight, ShownSea, CoveredSea, SkinParts, SkyStrength, SlotChange,
+    DragonState, FoundWay, SpawnGroup, Spawning, RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, ShownLight, ShownSea, CoveredSea, SkinParts, SkyStrength, SlotChange,
     SlotUse, SocketEnd, SocketEvent, SocketMessage, StayTask, StructureClick, StructureClicks, StructureHit, StructurePos, Suspicion, SuspicionOutcome, TagKind, TcpCaller, TcpEvent, Team,
     TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
 };
@@ -309,13 +309,13 @@ pub mod prelude {
         EnchantOutcome, EnchantmentFound, ExperienceOutcome, FightWay, Fighter, FireCause, FishOutcome, FishWaitOutcome, FollowTask, FoundPlace, HealCause,
         HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnockbackCause, KnockbackOutcome, KnownTrade, LeadEnd, Leftover, LootCondition, LootLine,
         MachineOutcome, Made, MadeOutcome, Mark, MarkPlace, MenuItem, MessagePart, MobTask, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective,
-        Onlookers, OreBed, Origin, PatrolTask, Picked, PlainMove, PlayerDrops, PlayerDropsOutcome, PortalWay, PressedBy, Product, Raid, RaidState, RaidStep, Rarity,
+        Onlookers, OreBed, Origin, PatrolTask, Picked, PlainMove, PlayerDrops, PlayerDropsOutcome, PortalWay, PressedBy, Product, DragonState, FoundWay, SpawnGroup, Spawning, Raid, RaidState, RaidStep, Rarity,
         RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StayTask, StructureClick, StructureClicks,
         StructureHit, StructurePos, Suspicion, SuspicionOutcome, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, Ban, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
-        BlockLook, BlockMaterial, BlockPos, BlockShape, BlockSounds, BlockTurn, BlockValue, Book, BossBar, ChangeRule, ChatOutcome, ChunkBlocks, ChunkPos, Command,
+        BlockLook, BlockMaterial, BlockPos, BlockShape, BlockSounds, BlockTurn, BlockValue, BodyPose, Book, BossBar, ChangeRule, ChatOutcome, ChunkBlocks, ChunkPos, Command,
         CommandGiven, CommandPart, CommandSender, CommandTakes, CommandValue, Content, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem,
         CustomMob, CustomModel, CustomPainting, CustomParticle, CustomRecipe, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction,
         Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, FullPicture, GameMode, Given, Hand,
@@ -500,6 +500,11 @@ pub trait Plugin: std::any::Any {
     }
     /// A player who may fly takes off, or stops flying (cancellable: they go on as they were).
     fn on_toggle_flight(&mut self, player: Player, flying: bool) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player whom a plugin had lie down or crawl ([`Player::set_pose`]) got up by themselves: they
+    /// sneaked, took off, got on or into something.
+    fn on_get_up(&mut self, player: Player, pose: BodyPose) -> Outcome {
         Outcome::Unhandled
     }
     /// A player starts to glide with an elytra (cancellable), or has stopped.
@@ -2022,6 +2027,23 @@ impl Player {
     pub fn hold_still(&self, still: bool) {
         server::hold_still(self.id, still)
     }
+    /// Have them lie down or crawl where they are, or (`None`) get up again. They get up by
+    /// sneaking, too, which [`Plugin::on_get_up`] tells of. See [`server::set_pose`].
+    ///
+    /// ```ignore
+    /// player.set_pose(BodyPose::Lying)?;
+    /// ```
+    pub fn set_pose(&self, pose: impl Into<Option<BodyPose>>) -> Result<(), String> {
+        server::set_pose(self.id, pose.into())
+    }
+    /// How a plugin has them hold their body, if one does.
+    pub fn pose(&self) -> Option<BodyPose> {
+        server::get_pose(self.id)
+    }
+    /// Sit them down on this point, looking the way it does: see [`server::sit_at`].
+    pub fn sit_at(&self, at: Location) -> Result<(), String> {
+        server::sit_at(self.id, at)
+    }
     /// Have them break a block as if they had just dug it with what they hold: see
     /// [`server::break_block_as`].
     pub fn break_block(&self, pos: BlockPos) -> Result<(), String> {
@@ -2636,6 +2658,10 @@ impl Entity {
     /// a way there, false when they only get closer.
     pub fn walk_to(&self, to: impl Into<Vec3>, speed: f64) -> Result<bool, String> {
         server::walk_to(self.id, to.into(), speed)
+    }
+    /// The way they would take there, up to 96 blocks of it, without going it.
+    pub fn find_way(&self, to: impl Into<Vec3>) -> Result<FoundWay, String> {
+        server::find_way(self.id, to.into())
     }
     pub fn is_walking(&self) -> bool {
         server::is_walking(self.id)
@@ -6937,6 +6963,9 @@ pub mod rt {
         }
         fn on_toggle_flight(player: Player, flying: bool) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_toggle_flight(player, flying))
+        }
+        fn on_get_up(player: Player, pose: BodyPose) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_get_up(player, pose))
         }
         fn on_toggle_glide(player: Player, gliding: bool) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_toggle_glide(player, gliding))

@@ -49,7 +49,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.137.0";
+pub const API_VERSION: &str = "0.138.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -2196,6 +2196,10 @@ impl Runtime {
 
     pub fn on_toggle_flight(&mut self, host: &mut (dyn Host + 'static), player: &Player, flying: bool) -> bool {
         self.ask(host, Ev::ToggleFlight, |b, s| b.flint_plugin_events().call_on_toggle_flight(s, player, flying))
+    }
+
+    pub fn on_get_up(&mut self, host: &mut (dyn Host + 'static), player: &Player, pose: BodyPose) {
+        self.tell(host, Ev::GetUp, |b, s| b.flint_plugin_events().call_on_get_up(s, player, pose));
     }
 
     pub fn on_toggle_glide(&mut self, host: &mut (dyn Host + 'static), player: &Player, gliding: bool) -> bool {
@@ -4575,6 +4579,31 @@ impl server::Host for State {
         self.host().stop_raid(dimension, id)
     }
 
+    fn dragon_fight(&mut self, dimension: Dimension) -> Option<DragonState> {
+        self.host().dragon_fight(dimension)
+    }
+
+    fn respawn_dragon(&mut self, dimension: Dimension) -> Result<(), String> {
+        self.host().respawn_dragon(dimension)
+    }
+
+    fn get_spawning(&mut self, dimension: Dimension, group: SpawnGroup) -> Spawning {
+        self.lightly().spawning(dimension, group)
+    }
+
+    fn set_spawning(&mut self, dimension: Dimension, group: SpawnGroup, to: Option<Spawning>) -> Result<(), String> {
+        let deed = self.host().set_spawning(dimension, group, to)?;
+        self.did(deed, to.is_some());
+        Ok(())
+    }
+
+    fn find_way(&mut self, id: i32, to: Vec3) -> Result<FoundWay, String> {
+        if ![to.x, to.y, to.z].iter().all(|c| c.is_finite()) {
+            return Err("that is no place".into());
+        }
+        self.touching(id).find_way(id, to)
+    }
+
     fn select(&mut self, selector: String, at: Location, by: Option<i32>) -> Result<Vec<Entity>, String> {
         if !sane(at) {
             return Err("that is no place in a world".into());
@@ -4848,6 +4877,25 @@ impl server::Host for State {
 
     fn sitters(&mut self, pos: BlockPos) -> Vec<Option<i32>> {
         self.host().sitters(pos)
+    }
+
+    fn sit_at(&mut self, entity: i32, at: Location) -> Result<(), String> {
+        if ![at.x, at.y, at.z].iter().all(|v| v.is_finite()) {
+            return Err("not a position".into());
+        }
+        let turn = |v: f32| if v.is_finite() { v } else { 0.0 };
+        let at = Location { yaw: turn(at.yaw), pitch: turn(at.pitch), ..at };
+        self.host().sit_at(entity, at)
+    }
+
+    fn set_pose(&mut self, player: i32, pose: Option<BodyPose>) -> Result<(), String> {
+        self.host().set_pose(player, pose)?;
+        self.did(Deed::Flat(player), pose.is_some());
+        Ok(())
+    }
+
+    fn get_pose(&mut self, player: i32) -> Option<BodyPose> {
+        self.meeting(player).pose(player)
     }
 
     fn spawn_structure(&mut self, blocks: Vec<StructureBlock>, at: Location) -> Result<i32, String> {

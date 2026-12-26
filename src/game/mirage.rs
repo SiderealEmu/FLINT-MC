@@ -124,6 +124,10 @@ impl Sea {
 /// Where a client is shown light, and how much (1 to 15).
 pub type Lights = BTreeMap<[i32; 3], u8>;
 
+/// Among the lights: an unseen block that is solid, in air only. It is over the head of a Bedrock
+/// player whom a plugin has lie or crawl (`sim/plugin_poses.rs`).
+pub const LID: u8 = 16;
+
 /// The light block of a level that stands in air, or in water.
 fn light_block(level: u8, wet: bool) -> u16 {
     static STATES: OnceLock<[[u16; 16]; 2]> = OnceLock::new();
@@ -400,7 +404,12 @@ impl Mirages {
     /// The light that is shown at `pos`, where the client has this block otherwise, or the same one
     /// level `darker`.
     pub fn light_in(&self, pos: [i32; 3], state: u16, darker: bool) -> Option<u16> {
-        let level = self.lights.get(&pos)? - darker as u8;
+        let level = *self.lights.get(&pos)?;
+        if level == LID {
+            static BARRIER: OnceLock<u16> = OnceLock::new();
+            return behavior::air(state).then(|| *BARRIER.get_or_init(|| registry().state("barrier", |_| Some("false")).unwrap_or(ids::AIR)));
+        }
+        let level = level - darker as u8;
         if behavior::air(state) {
             Some(light_block(level, false))
         } else if registry().block_index(state) == registry().block_index(crate::data::generated::WATER) && fluid::of(state).is_source() {

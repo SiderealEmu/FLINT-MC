@@ -1,0 +1,42 @@
+test The dragon comes back an hour after it was beaten
+  Alex joins in creative
+  Alex runs /dragon
+  Alex sees "Nobody has been in the End yet."
+  console runs /execute in the_end run tp Alex 0 90 0
+  wait 10 seconds
+  Alex runs /dragon
+  Alex sees "It lives, and 10 crystals heal it."
+  console runs /kill @e[type=ender_dragon]
+  wait 6 seconds
+  Alex runs /dragon
+  Alex sees "It is dead, and comes back in 60 minutes."
+  it is 30 minutes later
+  Alex runs /dragon
+  Alex sees "It is dead, and comes back in 30 minutes."
+  # A restart does not begin anew.
+  the server restarts
+  Alex joins in creative
+  Alex runs /dragon
+  Alex sees "comes back in 30 minutes."
+  it is 31 minutes later
+  wait 6 seconds
+  Alex sees "The dragon is on its way back to the End."
+  Alex runs /dragon
+  Alex sees "It is on its way back."
+  wait 40 seconds
+  Alex runs /dragon
+  Alex sees "It lives"
+
+test It waits for somebody to be there
+  Alex joins in creative
+  console runs /execute in the_end run tp Alex 0 90 0
+  wait 10 seconds
+  console runs /kill @e[type=ender_dragon]
+  wait 6 seconds
+  console runs /execute in overworld run tp Alex 0 -60 0
+  it is 2 hours later
+  wait 6 seconds
+  Alex does not see "on its way back"
+  console runs /execute in the_end run tp Alex 0 90 0
+  wait 10 seconds
+  Alex sees "The dragon is on its way back to the End."

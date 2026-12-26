@@ -1582,6 +1582,10 @@ impl Conn {
     /// Another player's effects: invisibility and the particles around them.
     pub(super) fn look_event(&mut self, id: i32, look: std::sync::Arc<crate::game::effect::Look>) {
         if id == self.id {
+            let mut look = look;
+            if look.stance.flat {
+                std::sync::Arc::make_mut(&mut look).stance = look.stance.for_themselves();
+            }
             // The client moves its own body: a change of pose alone (it started sneaking or
             // sprinting) is the client's own doing and needs no answer.
             // (Nor do the health, which Bedrock shows with attributes, and what only Java
@@ -1594,7 +1598,8 @@ impl Conn {
             // (Lying down is the server's doing.)
             // (A crawl told along with something else is taken back, else it would stay.)
             let up = self.own_crawl && !look.stance.crawling();
-            let changed = up || rest != *self.look || lies(&look) != lies(&self.look);
+            let flat = look.stance.flat != self.look.stance.flat;
+            let changed = up || flat || rest != *self.look || lies(&look) != lies(&self.look);
             self.look = look;
             if changed {
                 self.send_own_data();
@@ -1604,11 +1609,15 @@ impl Conn {
         let Some(o) = self.others.get_mut(&id) else { return };
         // (Nobody sees how much air others have.)
         let lay = lies(&o.look);
+        let unbedded = (o.look.stance.flat || look.stance.flat) && lies(&look) != lay;
         let breath = look.breathless != o.look.breathless && *o.look == crate::game::effect::Look { breathless: o.look.breathless, ..(*look).clone() };
         o.look = look;
         let (moved, pos) = (lies(&o.look) != lay, o.pos);
         if !breath {
             self.other_data(id);
+        }
+        if unbedded {
+            self.lie_down(id);
         }
         // The same place has another height for one who lies.
         if moved && self.stage == Stage::Playing {
@@ -2442,6 +2451,13 @@ impl Conn {
 
     /// A player lay down in a bed (`Some`) or got up: the sleeping player flag and the bed
     /// position, and the wake-up animation.
+    /// Another player lies without a bed, or got up from there: the block they are in is their bed.
+    pub(super) fn lie_down(&mut self, id: i32) {
+        let Some(o) = self.others.get(&id) else { return };
+        let at = [o.pos.x, o.pos.y, o.pos.z].map(|v| v.floor() as i32);
+        self.sleeping(id, lies(&o.look).then_some(at));
+    }
+
     pub(super) fn sleeping(&mut self, id: i32, bed: Option<[i32; 3]>) {
         if self.stage != Stage::Playing || (id != self.id && !self.others.contains_key(&id)) {
             return;

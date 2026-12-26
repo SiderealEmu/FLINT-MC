@@ -1404,6 +1404,15 @@ impl Sim {
         Some(r)
     }
 
+    /// See the active level as its mobs do, and change nothing of it.
+    pub(super) fn looking_on<R>(&mut self, f: impl FnOnce(&Cx) -> R) -> R {
+        let env = self.mob_env();
+        let scene = self.scene_now();
+        let world = self.world.clone();
+        let region = Region::new(&world);
+        f(&env.cx(&region, &scene, &mut Vec::new()))
+    }
+
     /// The part of `entities_come_and_go` for a level that has stopped ticking: mobs away from every
     /// player and ticket are saved with their chunks and leave the world.
     pub(super) fn put_mobs_away(&mut self) {
@@ -2860,6 +2869,7 @@ impl Sim {
         }
         self.track_grips();
         self.track_solids();
+        self.keep_flat();
         self.shade_structures(&players);
         self.tell_minds();
         self.track_boss_bars();

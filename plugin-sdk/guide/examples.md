@@ -97,6 +97,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   or with `/server <name>`.
 - [`afk`](../examples/afk/src/lib.rs) shows who is away from the keyboard and lets the others sleep without them,
   with an entry in [the server's menu](screens.md#the-servers-menu).
+- [`lounge`](../examples/lounge/src/lib.rs) has players sit down on stairs, slabs and the ground, lie down and crawl:
+  `/sit`, `/lay`, `/crawl`, or a right click.
 - [`scout`](../examples/scout/src/lib.rs) is for explorers: the way to the nearest village, with a flag
   on the locator bar and a compass that points there, which structures a place belongs to, marks that go along with friends, a record of what one has done, a camp to come back to, and a border that closes in on one player only.
 - [`duel`](../examples/duel/src/lib.rs) has a greatsword that lies larger in the hand than the game's
@@ -170,6 +172,7 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   form to write fortunes on, and a database that keeps them.
 - [`visits`](../js/examples/visits.js) is a [script](../js/README.md#scripts), a plugin that nobody has to build: it greets
   players, counts their visits, and has a golden ticket for whoever comes often.
+- [`dragon`](../js/examples/dragon.js), another script, brings the dragon of the End back an hour after it was beaten.
 - [`museum`](../js/examples/museum.js) is a script too, one for your own server: put the file into the plugins folder, and `/museum`
   leads into halls with all blocks, items and mobs that the other plugins bring. Point at a piece to read its name and id.
 - [`quiz`](../python/examples/quiz/plugin.py) is written in Python: questions in the chat, a trophy for whoever

@@ -4056,6 +4056,9 @@ impl Conn {
                 if self.stage == Stage::Playing {
                     self.add_player(p);
                 }
+                if p.look.stance.flat && survival::lies(&p.look) {
+                    self.lie_down(p.id);
+                }
                 self.seat_player(p.id);
             }
             Event::PlayersHidden(list) => {

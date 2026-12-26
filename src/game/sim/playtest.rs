@@ -462,8 +462,10 @@ impl Play<'_> {
                     let Some(p) = s.sim.players.get(&g.id) else { return true };
                     let Some(w) = s.sim.worlds.opened(p.snap.dim) else { return true };
                     let c = crate::world::ChunkPos::of_block(p.snap.pos.x.floor() as i32, p.snap.pos.z.floor() as i32);
-                    let near = (-AROUND..=AROUND).flat_map(|x| (-AROUND..=AROUND).map(move |z| crate::world::ChunkPos { x: c.x + x, z: c.z + z }));
-                    w.ready(near)
+                    let square = |c: crate::world::ChunkPos, r: i32| (-r..=r).flat_map(move |x| (-r..=r).map(move |z| crate::world::ChunkPos { x: c.x + x, z: c.z + z }));
+                    // (The fight for the End needs all of its island.)
+                    let fight = p.snap.dim.has_dragon_fight() && c.x.abs().max(c.z.abs()) <= 12;
+                    w.ready(square(c, AROUND)) && (!fight || w.ready(square(crate::world::ChunkPos { x: 0, z: 0 }, super::dragon_fight::ARENA_RADIUS)))
                 })
         });
     }
@@ -925,18 +927,30 @@ impl Play<'_> {
             Ok(match s.guests.iter().find(|g| g.name == name) {
                 None => return Err(format!("{name} has not joined (\"{name} joins\")")),
                 Some(g) if !g.online => State::Offline,
-                Some(g) if s.sim.players.get(&g.id).is_some_and(|p| p.dead) => State::Dead,
-                Some(_) => State::Alive,
+                Some(g) => match s.sim.players.get(&g.id) {
+                    Some(p) if p.dead => State::Dead,
+                    Some(p) if p.vehicle.is_some() => State::Sitting,
+                    Some(p) if p.stance_shown.pose == crate::game::stance::pose::SLEEPING => State::Lying,
+                    Some(p) if p.stance_shown.crawling() => State::Crawling,
+                    _ => State::Standing,
+                },
             })
         };
-        let fits = |n: State| n == state || state == State::Online && n != State::Offline;
+        let fits = |n: State| match state {
+            State::Online => n != State::Offline,
+            State::Alive => !matches!(n, State::Offline | State::Dead),
+            _ => n == state,
+        };
         if self.until(|s| Ok(fits(now(s)?).then_some(())))?.is_some() {
             return Ok(());
         }
         Err(match now(self)? {
             State::Offline => self.guest(name).err().unwrap_or_default(),
             State::Dead => format!("{name} is dead"),
-            _ => format!("{name} is online and alive"),
+            State::Sitting => format!("{name} is alive, and sits on something"),
+            State::Lying => format!("{name} is alive, and lies down"),
+            State::Crawling => format!("{name} is alive, and crawls"),
+            _ => format!("{name} is online, alive and standing"),
         })
     }
 
@@ -1546,7 +1560,7 @@ mod tests {
     /// Example plugins that do nothing without others, or that have more to show with them.
     const BESIDE: [(&str, &[&str]); 2] = [
         ("bakery", &["bank"]),
-        ("tour", &["afk", "claims", "duel", "gallery", "gems", "market", "masks", "menus", "parlour", "rigging", "runes", "vats", "wagon", "wardrobe"]),
+        ("tour", &["afk", "claims", "duel", "gallery", "gems", "lounge", "market", "masks", "menus", "parlour", "rigging", "runes", "vats", "wagon", "wardrobe"]),
     ];
 
     /// Test a plugin as its author does: whether all went well, and what was said.
@@ -1627,7 +1641,7 @@ mod tests {
         if !crate::plugin::scripts_run_here() {
             return;
         }
-        for script in ["examples/visits.js", "examples/museum.js", "test/scripts/every.js"] {
+        for script in ["examples/visits.js", "examples/museum.js", "examples/dragon.js", "test/scripts/every.js"] {
             let mut said = Vec::new();
             let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/js").join(script);
             let good = crate::playtest::test(vec![file.to_string_lossy().into_owned()], |line| said.push(line)).unwrap_or_else(|e| panic!("{script}: {e}"));

@@ -421,10 +421,12 @@ impl Sim {
         self.plugin_chunks_clear();
         self.plugin_entities_clear();
         self.time.skies.clear();
+        self.rules.plain_spawning();
         let ids: Vec<i32> = self.players.all_ids().copied().collect();
         for id in ids {
             self.end_own_flight(id);
             self.plug_hold_still(id, false);
+            self.stand_up(id);
             self.plug_show_real(id);
             self.plug_calm_leaves(id);
             self.end_opened_screen(id);
