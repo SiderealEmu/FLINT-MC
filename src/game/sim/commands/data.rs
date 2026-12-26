@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 pub(in crate::game::sim) enum DataTarget {
     Block([i32; 3]),
     Entity(i32),
-    Storage(String),
+    Storage(Arc<str>),
 }
 
 // ---------------------------------------------------------------- paths
@@ -1042,7 +1042,7 @@ impl Sim {
                 Ok(DataTarget::Block(pos))
             }
             "entity" => Ok(DataTarget::Entity(self.arg_entity(a, name, src)?)),
-            _ => Ok(DataTarget::Storage(a.str(name).unwrap_or("minecraft:").to_string())),
+            _ => Ok(DataTarget::Storage(if let Some(Arg::Id(id)) = a.get(name) { id.clone() } else { "minecraft:".into() })),
         }
     }
 
@@ -1401,7 +1401,7 @@ impl Sim {
             "from" | "string" => {
                 let skind = p.get(src_at + 1).copied().unwrap_or("storage");
                 let st = self.data_target(a, skind, "source", src)?;
-                let path = if let Some(Arg::Path(sp)) = a.get("sourcePath") { Some(sp) } else { None };
+                let path = if let Some(Arg::Path(sp)) = a.get("sourcePath") { Some(&**sp) } else { None };
                 let tags: Vec<Tag> = self.with_data(&st, path, |root| {
                     Ok(match path {
                         Some(sp) => path_get_checked(sp, root)?.into_iter().map(Cow::into_owned).collect(),

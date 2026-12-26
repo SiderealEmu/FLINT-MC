@@ -219,13 +219,7 @@ impl Sim {
     /// Add those a selector means from where it is asked now, in vanilla's order.
     fn pick_kept(&self, look: &Look, them: &[Member], found: &mut Vec<Hit>) {
         let sel = look.sel;
-        let near = |m: &Member| {
-            look.area.as_ref().is_none_or(|a| m.bb.intersects(a))
-                && sel.distance.is_none_or(|(lo, hi)| {
-                    let d = dist_sqr(m.pos, look.pos);
-                    lo.is_none_or(|l| d >= l * l) && hi.is_none_or(|h| d <= h * h)
-                })
-        };
+        let near = |m: &Member| look.area.as_ref().is_none_or(|a| m.bb.intersects(a)) && sel.reaches(m.pos, look.pos);
         let hit = |m: &Member| Hit { id: m.id, dist: dist_sqr(m.pos, look.pos) };
         let land = sel.include_entities;
         let more = look.tag.is_some() || sel.filters.iter().any(|f| !of_itself(f));
