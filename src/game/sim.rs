@@ -416,6 +416,8 @@ mod structure_click_tests;
 mod structure_shot_tests;
 #[cfg(test)]
 mod structure_solid_tests;
+#[cfg(test)]
+mod structure_way_tests;
 mod structure_contents;
 mod plugin_origins;
 mod plugin_raids;

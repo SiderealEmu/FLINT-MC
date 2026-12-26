@@ -4,8 +4,10 @@
 
 use super::blocks::PathType;
 use super::path::{self, Eval, Finder, Path, PathMob};
+use super::decor::solid::Ship;
 use super::types_gen::attr;
 use super::view::{self, BlockView};
+use super::ways::Aboard;
 use super::{Cx, Mob, rotlerp, wrap_degrees};
 use crate::data::blocks::registry;
 use crate::data::generated as ids;
@@ -153,6 +155,20 @@ impl Navigation {
         }
     }
 
+    /// The moving structure whose own blocks the mob's ways lead over: the one it stands on.
+    fn deck<'a>(&self, m: &Mob, cx: &'a Cx) -> Option<&'a Ship> {
+        if cx.scene.ships.is_empty() || !m.on_ground || !matches!(self.kind, NavKind::Ground | NavKind::WallClimber) {
+            return None;
+        }
+        cx.scene.ships.iter().find(|s| s.is_level() && s.is_under(&m.bb()))
+    }
+
+    /// The one its way leads over, if it does over any.
+    fn ship<'a>(&self, cx: &'a Cx) -> Option<&'a Ship> {
+        let id = self.path.as_ref()?.deck.as_ref()?.ship;
+        cx.scene.ships.iter().find(|s| s.id == id)
+    }
+
     /// `createPath(Set<BlockPos>, radiusOffset, above, reachRange)`.
     fn create(&mut self, m: &Mob, cx: &Cx, targets: &[[i32; 3]], reach: i32, max_len: Option<f32>) -> Option<Path> {
         if targets.is_empty() || m.pos[1] < cx.dim.min_y as f64 || !(self.sent || self.can_update_path(m)) {
@@ -163,11 +179,26 @@ impl Navigation {
                 return Some(p.clone());
             }
         }
+        let Some(ship) = self.deck(m, cx) else { return self.search(m, cx, None, targets, reach, max_len) };
+        let cells: Vec<_> = targets.iter().map(|t| ship.cell(t.map(|v| v as f64 + 0.5))).collect();
+        self.search(m, cx, Some(ship), &cells, reach, max_len)
+    }
+
+    /// Look for a way: over the world's blocks, or over a structure's own, whose places `targets` are then.
+    fn search(&mut self, m: &Mob, cx: &Cx, ship: Option<&Ship>, targets: &[[i32; 3]], reach: i32, max_len: Option<f32>) -> Option<Path> {
         let max_len = max_len.unwrap_or_else(|| self.max_path_len(m));
-        let pm = self.path_mob(m, cx);
+        let mut pm = self.path_mob(m, cx);
         let visited = ((self.max_path_len(m) * 16.0).floor() * self.visited_multiplier) as i32;
         self.waded |= self.kind == NavKind::Amphibious;
-        let p = Finder::new(cx.view, &pm, self.eval(m)).of(m).telling(cx.tell_paths).find(targets, max_len, reach, visited);
+        let ways = cx.ways();
+        let p = match ship {
+            None => Finder::new(ways.view(), &pm, self.eval(m)).of(m).telling(cx.tell_paths).sent(self.sent).find(targets, max_len, reach, visited),
+            Some(ship) => {
+                let aboard = Aboard::new(ship, &ways);
+                aboard.takes(&mut pm);
+                Finder::new(&aboard, &pm, self.eval(m)).of(m).sent(self.sent).find(targets, max_len, reach, visited).map(|p| p.over(ship, pm.width))
+            }
+        };
         if let Some(p) = &p {
             self.target = Some(p.target);
             self.reach = reach;
@@ -177,13 +208,34 @@ impl Navigation {
     }
 
     /// A path to a block (ground navigations aim for the surface there).
-    pub fn create_path(&mut self, m: &Mob, cx: &Cx, mut pos: [i32; 3], reach: i32) -> Option<Path> {
+    pub fn create_path(&mut self, m: &Mob, cx: &Cx, pos: [i32; 3], reach: i32) -> Option<Path> {
+        self.path_to(m, cx, pos, pos.map(|v| v as f64 + 0.5), reach)
+    }
+
+    /// The same. `exact`: where in that block, as on a moving structure that makes a difference.
+    fn path_to(&mut self, m: &Mob, cx: &Cx, mut pos: [i32; 3], exact: [f64; 3], reach: i32) -> Option<Path> {
         if matches!(self.kind, NavKind::Ground | NavKind::WallClimber) {
             if !cx.view.loaded(pos[0], pos[2]) {
                 return None;
             }
+            let (low, high) = (cx.dim.min_y, cx.dim.min_y + cx.dim.height - 1);
+            let ways = cx.ways();
+            if let Some(ship) = self.deck(m, cx) {
+                if self.kind == NavKind::WallClimber {
+                    self.climb_to = Some(pos);
+                }
+                if let Some(p) = self.path.as_ref().filter(|p| !p.done() && p.target == pos) {
+                    return Some(p.clone());
+                }
+                let aboard = Aboard::new(ship, &ways);
+                let mut at = ship.cell(exact);
+                if !self.below_surface {
+                    at = surface(&aboard, at, aboard.level(low), aboard.level(high));
+                }
+                return self.search(m, cx, Some(ship), &[at], reach, None);
+            }
             if !self.below_surface {
-                pos = surface(cx.view, pos, cx.dim.min_y, cx.dim.min_y + cx.dim.height - 1);
+                pos = surface(ways.view(), pos, low, high);
             }
             if self.kind == NavKind::WallClimber {
                 self.climb_to = Some(pos);
@@ -192,16 +244,16 @@ impl Navigation {
         self.create(m, cx, &[pos], reach, None)
     }
 
-    /// The way to a block a plugin sends the mob to: looked for as `create_path` does, but
-    /// also while the mob is still falling, and as far as the block is (at most
-    /// `FAR` blocks), not only as far as the mob would look by itself.
-    pub fn way_to(&mut self, m: &Mob, cx: &Cx, pos: [i32; 3]) -> Option<Path> {
+    /// The way to where a plugin sends the mob: looked for as `create_path` does, but
+    /// also while the mob is still falling, and as far as that is, with a long way round a wall
+    /// (at most `FAR` blocks), not only as far as the mob would look by itself.
+    pub fn way_to(&mut self, m: &Mob, cx: &Cx, to: [f64; 3]) -> Option<Path> {
         const FAR: f64 = 96.0;
-        let away = (0..3).map(|i| (pos[i] as f64 + 0.5 - m.pos[i]).powi(2)).sum::<f64>().sqrt();
+        let away = (0..3).map(|i| (to[i].floor() + 0.5 - m.pos[i]).powi(2)).sum::<f64>().sqrt();
         let usual = self.required_len;
-        self.required_len = usual.max((away * 1.5 + 16.0).min(FAR) as f32);
+        self.required_len = usual.max((away * 2.0 + 32.0).min(FAR) as f32);
         self.sent = true;
-        let way = self.create_path(m, cx, pos, 0);
+        let way = self.create_path_to_entity(m, cx, to, 0);
         (self.required_len, self.sent) = (usual, false);
         way
     }
@@ -237,7 +289,7 @@ impl Navigation {
                 return false;
             }
             if !self.below_surface {
-                pos = surface(cx.view, pos, cx.dim.min_y, cx.dim.min_y + cx.dim.height - 1);
+                pos = surface(cx.ways().view(), pos, cx.dim.min_y, cx.dim.min_y + cx.dim.height - 1);
             }
         }
         let mut pm = self.path_mob(m, cx);
@@ -246,17 +298,16 @@ impl Navigation {
         pm.in_water = liquid;
         pm.in_floatable = liquid;
         let visited = ((self.max_path_len(m) * 16.0).floor() * self.visited_multiplier) as i32;
-        Finder::new(cx.view, &pm, self.eval(m)).of(m).find(&[pos], self.max_path_len(m), reach, visited).is_some_and(|p| p.reached)
+        Finder::new(cx.ways().view(), &pm, self.eval(m)).of(m).find(&[pos], self.max_path_len(m), reach, visited).is_some_and(|p| p.reached)
     }
 
     pub fn create_path_to_entity(&mut self, m: &Mob, cx: &Cx, pos: [f64; 3], reach: i32) -> Option<Path> {
-        let bp = [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32];
-        self.create_path(m, cx, bp, reach)
+        // (Who stands on a structure stands on its floor to a hair.)
+        self.path_to(m, cx, pos.map(|v| v.floor() as i32), [pos[0], pos[1] + 0.1, pos[2]], reach)
     }
 
     pub fn move_to_pos(&mut self, m: &Mob, cx: &Cx, pos: [f64; 3], reach: i32, speed: f64) -> bool {
-        let bp = [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32];
-        let p = self.create_path(m, cx, bp, reach);
+        let p = self.create_path_to_entity(m, cx, pos, reach);
         self.move_along(m, cx, p, speed)
     }
 
@@ -304,7 +355,8 @@ impl Navigation {
     fn trim(&mut self, m: &Mob, cx: &Cx) {
         let Some(p) = &mut self.path else { return };
         static CAULDRONS: BlockTag = BlockTag::new("cauldrons");
-        for i in 0..p.nodes.len() {
+        // (Not those of a moving structure, where the nodes are as places in the world.)
+        for i in 0..if p.deck.is_some() { 0 } else { p.nodes.len() } {
             let n = p.nodes[i].clone();
             let s = cx.view.block(n.x, n.y, n.z);
             if CAULDRONS.has(registry().block_index(s)) {
@@ -355,7 +407,12 @@ impl Navigation {
         d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < r * r
     }
 
-    fn temp_mob_pos(&self, m: &Mob, cx: &Cx) -> [f64; 3] {
+    /// `ship`: the structure the way leads over. Then it is where on that one.
+    fn temp_mob_pos(&self, m: &Mob, cx: &Cx, ship: Option<&Ship>) -> [f64; 3] {
+        if let Some(ship) = ship {
+            let at = ship.inside(m.pos);
+            return [at[0], (at[1] + 0.5).floor(), at[2]];
+        }
         match self.kind {
             NavKind::Ground | NavKind::WallClimber => [m.pos[0], self.surface_y(m, cx) as f64, m.pos[2]],
             NavKind::Water | NavKind::Amphibious => [m.pos[0], m.pos[1] + m.height() * 0.5, m.pos[2]],
@@ -381,13 +438,49 @@ impl Navigation {
         }
     }
 
-    fn ground_y(&self, cx: &Cx, t: [f64; 3]) -> f64 {
+    /// Where in the world a place on the way is, at the height of the ground there.
+    fn on_ground(&self, cx: &Cx, ship: Option<&Ship>, t: [f64; 3]) -> [f64; 3] {
+        let ways = cx.ways();
+        match ship {
+            Some(ship) => ship.outside([t[0], self.ground_y(&Aboard::new(ship, &ways), t), t[2]]),
+            None => [t[0], self.ground_y(ways.view(), t), t[2]],
+        }
+    }
+
+    fn ground_y(&self, v: &dyn BlockView, t: [f64; 3]) -> f64 {
         match self.kind {
             NavKind::Water | NavKind::Amphibious | NavKind::Fly => t[1],
             _ => {
                 let b = [t[0].floor() as i32, t[1].floor() as i32, t[2].floor() as i32];
-                if cx.view.block(b[0], b[1] - 1, b[2]) == ids::AIR { t[1] } else { path::floor_level(cx.view, b[0], b[1], b[2]) }
+                if v.block(b[0], b[1] - 1, b[2]) == ids::AIR { t[1] } else { path::floor_level(v, b[0], b[1], b[2]) }
             }
+        }
+    }
+
+    /// The way over a moving structure goes along with it. A new one is needed once the mob stands
+    /// on another one than it leads over, or on land, or has less room as the structure turns.
+    fn sail(&mut self, m: &Mob, cx: &Cx) {
+        let of = self.path.as_ref().and_then(|p| p.deck.as_ref()).map(|d| d.ship);
+        if self.done() || of.is_none() && cx.scene.ships.is_empty() {
+            return;
+        }
+        if of.is_some() {
+            let ship = self.ship(cx);
+            let Some((ship, p)) = ship.zip(self.path.as_mut()) else {
+                self.path = None;
+                return;
+            };
+            p.sail(ship);
+            self.target = Some(p.target);
+        }
+        if !m.on_ground {
+            return;
+        }
+        let on = self.deck(m, cx);
+        let places = |width: f32| (width + 1.0) as i32;
+        let was = self.path.as_ref().and_then(|p| p.deck.as_ref()).map(|d| places(d.width));
+        if on.map(|s| s.id) != of || on.map(|s| places(s.girth(m.width() as f32))) != was {
+            self.recompute(m, cx);
         }
     }
 
@@ -397,6 +490,7 @@ impl Navigation {
             return;
         }
         self.tick += 1;
+        self.sail(m, cx);
         if self.delayed_recompute {
             self.recompute(m, cx);
         }
@@ -427,7 +521,9 @@ impl Navigation {
         if self.can_update_path(m) {
             self.follow(m, cx);
         } else if self.path.is_some() {
-            let surface = self.surface_y(m, cx) as f64;
+            let ship = self.ship(cx);
+            let at = ship.map_or(m.pos, |s| s.inside(m.pos));
+            let surface = ship.map_or_else(|| self.surface_y(m, cx) as f64, |_| (at[1] + 0.5).floor());
             let p = self.path.as_mut().unwrap();
             if !p.done() {
                 let pos = p.entity_pos_at(m.width(), p.next);
@@ -436,7 +532,7 @@ impl Navigation {
                         p.next += 1;
                     }
                 } else {
-                    let mp = [m.pos[0], surface, m.pos[2]];
+                    let mp = [at[0], surface, at[2]];
                     if mp[1] > pos[1] && !m.on_ground && mp[0].floor() == pos[0].floor() && mp[2].floor() == pos[2].floor() {
                         p.next += 1;
                     }
@@ -445,23 +541,24 @@ impl Navigation {
         }
         if let Some(p) = &self.path {
             if !p.done() {
-                let t = p.entity_pos_at(m.width(), p.next);
-                let y = self.ground_y(cx, t);
-                m.ai.mover.set_wanted([t[0], y, t[2]], self.speed);
+                let to = self.on_ground(cx, self.ship(cx), p.entity_pos_at(m.width(), p.next));
+                m.ai.mover.set_wanted(to, self.speed);
             }
         }
     }
 
     fn follow(&mut self, m: &mut Mob, cx: &mut Cx) {
-        let mp = self.temp_mob_pos(m, cx);
-        let w = m.width() as f32;
+        let ship = self.ship(cx);
+        let at = ship.map_or(m.pos, |s| s.inside(m.pos));
+        let mp = self.temp_mob_pos(m, cx, ship);
+        let w = ship.map_or(m.width() as f32, |s| s.girth(m.width() as f32));
         self.max_dist_to_waypoint = if w > 0.75 { w / 2.0 } else { 0.75 - w / 2.0 };
         let max_vertical = if self.kind == NavKind::Water { 0.5 } else { 1.0 };
         let Some(p) = &self.path else { return };
-        let n = p.next_pos();
-        let close = (m.pos[0] - (n[0] as f64 + 0.5)).abs() < self.max_dist_to_waypoint as f64
-            && (m.pos[2] - (n[2] as f64 + 0.5)).abs() < self.max_dist_to_waypoint as f64
-            && (m.pos[1] - n[1] as f64).abs() < max_vertical;
+        let n = p.cell(p.next);
+        let close = (at[0] - (n[0] as f64 + 0.5)).abs() < self.max_dist_to_waypoint as f64
+            && (at[2] - (n[2] as f64 + 0.5)).abs() < self.max_dist_to_waypoint as f64
+            && (at[1] - n[1] as f64).abs() < max_vertical;
         if close || (can_cut_corner(m, p.next_node().ty) && self.target_next_in_direction(m, cx, mp)) {
             self.advance(m, cx);
         }
@@ -473,7 +570,7 @@ impl Navigation {
         if p.next + 1 >= p.nodes.len() {
             return false;
         }
-        let n = p.next_pos();
+        let n = p.cell(p.next);
         let cur = [n[0] as f64 + 0.5, n[1] as f64, n[2] as f64 + 0.5];
         let d2 = |a: [f64; 3], b: [f64; 3]| (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2);
         if d2(mp, cur) >= 4.0 {
@@ -482,7 +579,7 @@ impl Navigation {
         if self.can_move_directly(m, cx, mp, p.entity_pos_at(m.width(), p.next)) {
             return true;
         }
-        let nn = p.nodes[p.next + 1].pos();
+        let nn = p.cell(p.next + 1);
         let next = [nn[0] as f64 + 0.5, nn[1] as f64, nn[2] as f64 + 0.5];
         let to_cur = [cur[0] - mp[0], cur[1] - mp[1], cur[2] - mp[2]];
         let to_next = [next[0] - mp[0], next[1] - mp[1], next[2] - mp[2]];
@@ -515,7 +612,7 @@ impl Navigation {
 
     fn reset_stuck(&mut self, m: &Mob, cx: &Cx) {
         self.last_stuck_check = self.tick;
-        self.last_stuck_pos = self.temp_mob_pos(m, cx);
+        self.last_stuck_pos = self.temp_mob_pos(m, cx, self.ship(cx));
     }
 
     /// `getStuckCountdown`: ticks until it looks again whether it got anywhere.
@@ -547,7 +644,7 @@ impl Navigation {
         }
         if let Some(p) = &self.path {
             if !p.done() {
-                let pos = p.next_pos();
+                let pos = p.cell(p.next);
                 let time = cx.tick;
                 if pos == self.timeout_node {
                     self.timeout_timer += time - self.last_timeout_check;
@@ -590,7 +687,7 @@ impl Navigation {
     /// The path type at a position for this mob (`NodeEvaluator.getPathType`).
     pub fn path_type(&self, m: &Mob, cx: &Cx, p: [i32; 3]) -> PathType {
         let pm = self.path_mob(m, cx);
-        Finder::new(cx.view, &pm, self.eval(m)).of(m).type_at(p[0], p[1], p[2])
+        Finder::new(cx.ways().view(), &pm, self.eval(m)).of(m).type_at(p[0], p[1], p[2])
     }
 }
 

@@ -290,7 +290,13 @@ if aboard {
   torches and plants are not solid. While it turns, its blocks are upright cubes round where they
   are, so walls are a bit rough then, and it has to turn round an upright line for anyone to stay
   on it.
-- A player's view does not turn with it. Mobs stay on it but find no way on it.
+- A player's view does not turn with it.
+- Mobs find their way on it: round its walls and through its doorways while it goes and turns, aboard from a
+  quay that is level with its deck (or half a block apart) and ashore again, and pets appear next to
+  their owner on it. A place on it that you [send a mob to](mobs.md#guards-and-companions) goes along with
+  it, also those of a task. For all else they see the world's blocks only: nobody opens a door of it
+  or eats its grass. While it lies askew, zombies and villagers pass a doorway one block wide, but cows need two
+  blocks. One that leans over by more than 30 degrees has no floor of its own to them.
 - What is shot or thrown [hits it](#shots-and-hoppers).
 - It is saved with the structure, and costs little: each player near one gets an unseen box for
   each block close to them, up to 160, and nobody else gets any.
