@@ -6,6 +6,7 @@ use crate::bedrock::hand::Thing;
 use crate::game::mob::decor::display::ITEM_CONTEXTS;
 use crate::plugin::in_hand::{Mat, apply, turn};
 use crate::plugin::models::{Face, FaceTex};
+use crate::plugin::trims::MATERIALS;
 use crate::plugin::whole::{Seen, drawn, lies};
 use crate::skin::image::Image;
 use serde_json::{Map, Value as Json, json};
@@ -42,6 +43,16 @@ pub fn full(id: &str) -> String {
 impl<'a> Files<'a> {
     pub fn of(packs: &'a BTreeMap<String, Vec<u8>>, games: &'a (dyn Fn(&str) -> Option<Vec<u8>> + Sync)) -> Files<'a> {
         let mut recoloured = BTreeMap::new();
+        // The game's own list has the trims on the icons of armour; some pieces have a darker one of the colour they are of.
+        for piece in ["helmet", "chestplate", "leggings", "boots"] {
+            let of = format!("minecraft:trims/items/{piece}_trim");
+            for material in MATERIALS.iter().flat_map(|m| [m.to_string(), format!("{m}_darker")]) {
+                let name = format!("{of}_{material}");
+                if !Self::path("textures", &name, ".png").is_some_and(|path| packs.contains_key(&path)) {
+                    recoloured.insert(name, [of.clone(), "minecraft:trim_base".into(), format!("minecraft:trim/{material}")]);
+                }
+            }
+        }
         let atlases = packs.iter().filter(|(path, _)| path.split('/').nth(2) == Some("atlases") && path.ends_with(".json"));
         let read: Vec<Json> = atlases.filter_map(|(_, bytes)| serde_json::from_slice(bytes).ok()).collect();
         for source in read.iter().filter_map(|a| a["sources"].as_array()).flatten() {
@@ -298,8 +309,11 @@ fn whole(id: &str, files: &Files) -> Result<Whole, String> {
         let (_, name) = id.split_once(':').unwrap_or_default();
         out.flat |= matches!(name, "builtin/generated" | "item/generated") && out.elements.is_none();
         out.handheld |= name.starts_with("item/handheld");
-        if name == "builtin/entity" {
-            // What the game draws by itself: chests, banners, heads. Bedrock's does as well.
+        let of_the_game = |kind: &str, end: &str| id.starts_with(kind) && id.ends_with(end) && !files.has_model(&id);
+        let games = of_the_game("minecraft:block/", "_inventory") || of_the_game("minecraft:item/", "_trim");
+        if name == "builtin/entity" || games {
+            // What the game draws by itself: chests, banners, heads, the fences, walls, buttons and mushrooms that lie
+            // in a slot, and trims on its own armour. Bedrock's does as well.
             return Err(String::new());
         }
         let model = files.json("models", &id).or_else(|| known(&id, files)).ok_or_else(|| format!("there is no model \"{id}\""))?;

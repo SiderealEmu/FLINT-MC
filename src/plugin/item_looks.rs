@@ -938,6 +938,19 @@ pub fn is_told_of(path: &str) -> bool {
     (matches!(path.split('/').nth(1), Some("items" | "equipment")) || path.starts_with("minecraft/models/item/")) && path.ends_with(".json")
 }
 
+/// The game's own pictures by their name (`item/stick`), each asked for once.
+pub fn games() -> impl Fn(&str) -> Option<Vec<u8>> + Sync {
+    let known: Mutex<HashMap<String, Option<Vec<u8>>>> = Mutex::default();
+    move |id| {
+        if let Some(have) = known.lock().get(id) {
+            return have.clone();
+        }
+        let found = crate::vanilla::client::find(id, true).ok().flatten();
+        known.lock().insert(id.to_string(), found.clone());
+        found
+    }
+}
+
 /// The looks that the plugins' resource packs have, if any; their items get the ids from `first_id` on. `sent`: players on
 /// Bedrock get a pack anyway.
 pub fn make(packs: &mut Extra, skins: &[OwnSkin], first_id: i32, sent: bool) -> Option<Looks> {
@@ -960,15 +973,7 @@ pub fn make(packs: &mut Extra, skins: &[OwnSkin], first_id: i32, sent: bool) -> 
     if !has_looks && heads.pictures.is_empty() && own.pictures.is_empty() && !(sent && stacks.iter().any(|s| bottles::colour(s).is_some())) {
         return None;
     }
-    let known: Mutex<HashMap<String, Option<Vec<u8>>>> = Mutex::default();
-    let games = |id: &str| {
-        if let Some(have) = known.lock().get(id) {
-            return have.clone();
-        }
-        let found = crate::vanilla::client::find(id, true).ok().flatten();
-        known.lock().insert(id.to_string(), found.clone());
-        found
-    };
+    let games = games();
     let found = Found::read(&packs.java, &games);
     let looks = found.items(&stacks, [heads, &own], first_id, &mut packs.bedrock);
     (!looks.is_empty()).then_some(looks)

@@ -165,6 +165,8 @@ pub(in crate::game::sim) struct Functions {
     /// `items::overlay_load` after they were read; and what was told of them.
     data: Option<(u64, u64)>,
     told: Vec<String>,
+    /// Packs of plugins with files that cannot be read: they do not count until the next start.
+    left_out: Vec<String>,
     /// Since which `generation` those are the same.
     pub data_since: u64,
     /// What tells the packs' structure templates from any others.
@@ -172,6 +174,58 @@ pub(in crate::game::sim) struct Functions {
 }
 
 /// A function that could not be read.
+/// The beginning of what is wrong: some of it repeats a whole file.
+pub(super) fn shortly(why: &str) -> String {
+    match why.char_indices().nth(300) {
+        Some((at, _)) => format!("{}...", &why[..at]),
+        None => why.into(),
+    }
+}
+
+/// What cannot be read of the files that `/reload` reads, in the packs that the world in `dir` starts with: how many
+/// packs there are besides the game's own, a line for each thing, and whether all of them count. Nothing is written.
+pub(super) fn look_over(dir: &Path) -> (usize, Vec<String>, bool) {
+    let features = crate::game::features::saved(dir);
+    let found = packs::discover(dir, false);
+    let (enabled, disabled) = packs::read_selection(dir);
+    let mut counts = packs::select(&found, &enabled, &disabled, features, true);
+    let many = counts.iter().filter(|id| found.iter().any(|p| &p.id == *id && !p.feature_pack) && *id != "vanilla").count();
+    let mut f = Functions::blank(dir, 2, features);
+    let mut out = Vec::new();
+    while let Err(errors) = f.load_packs(&found, &counts) {
+        let broken: Vec<&Pack> = found.iter().filter(|p| counts.contains(&p.id) && p.id != "vanilla" && errors.iter().any(|e| names(e, &p.id))).collect();
+        for p in &broken {
+            let first = errors.iter().find(|e| names(e, &p.id)).map_or("", |e| e.strip_prefix("minecraft:").unwrap_or(e));
+            let first = shortly(&first.replacen(&format!(" (data pack {})", p.id), "", 1));
+            let what = if p.of_plugin() { "would be left out" } else { "would switch off all data packs" };
+            out.push(format!("Data pack {}: {what}: {first}", p.id));
+        }
+        if broken.is_empty() {
+            out.push(format!("Data packs: {}", errors.first().map_or("cannot be read".into(), |e| shortly(e))));
+            return (many, out, false);
+        }
+        let broken: Vec<String> = broken.iter().map(|p| p.id.clone()).collect();
+        counts.retain(|id| !broken.contains(id));
+    }
+    let good = out.is_empty();
+    if let Some(Unread { id, why, .. }) = f.unread.first() {
+        let more = if f.unread.len() > 1 { format!(", and {} more", f.unread.len() - 1) } else { String::new() };
+        out.push(format!("Data packs: a function cannot be read (unless a plugin has the command): {id}: {}{more}", shortly(why)));
+    }
+    (many, out, good)
+}
+
+/// Whether an error of the registries says that the pack brought what is wrong.
+fn names(error: &str, pack: &str) -> bool {
+    error.split_once(" (data pack ").is_some_and(|(_, rest)| rest.strip_prefix(pack).is_some_and(|rest| rest.starts_with("):")))
+}
+
+/// What the owner is told of a plugin's pack that is left out.
+fn left_out(pack: &str) -> String {
+    let plugin = pack.strip_prefix(plugin_packs::PREFIX).unwrap_or(pack);
+    format!("{plugin} has data pack files that this version of the game cannot read, so none of its functions, recipes, loot, tags and advancements count")
+}
+
 struct Unread {
     id: String,
     mark: u64,
@@ -186,6 +240,16 @@ impl Functions {
         self.adv_files.insert(id.to_string(), file);
         self.generation += 1;
         self.data_since = self.generation;
+    }
+
+    #[cfg(test)]
+    pub fn has(&self, id: &str) -> bool {
+        self.fns.contains_key(id)
+    }
+
+    /// The plugins whose data packs do not count, a line for each.
+    pub fn plugins_left_out(&self) -> Vec<String> {
+        self.left_out.iter().map(|id| left_out(id)).collect()
     }
 
     /// Whether a scheduled call comes by then.
@@ -224,6 +288,7 @@ impl Functions {
             read_by: None,
             data: None,
             told: Vec::new(),
+            left_out: Vec::new(),
             data_since: 0,
             templates: None,
         }
@@ -233,7 +298,8 @@ impl Functions {
     /// level.dat plus any new pack nobody disabled), and load their functions and tags.
     /// False: a pack file could not be read, and (like vanilla) nothing changed, not even
     /// which packs are enabled. At startup Flint then goes on with the vanilla pack alone
-    /// (vanilla refuses to start; its `--safeMode` does the same).
+    /// (vanilla refuses to start; its `--safeMode` does the same). If it is a plugin's pack, only that
+    /// one is left out, until the next start.
     pub fn reload(&mut self, selection: Option<Vec<String>>) -> bool {
         // (At the start `start_packs` has told of them.)
         let found = packs::discover(&self.dir, self.generation != 0);
@@ -243,7 +309,22 @@ impl Functions {
             None => packs::select(&found, &enabled, &disabled, self.features, self.generation == 0),
         };
         let first = self.generation == 0;
-        let loaded = self.load_packs(&found, &sel);
+        let mut counts: Vec<String> = sel.iter().filter(|id| !self.left_out.contains(id)).cloned().collect();
+        let mut loaded = self.load_packs(&found, &counts);
+        while first && let Err(errors) = &loaded {
+            // One broken pack among the plugins does not take all the others with it.
+            let broken: Vec<String> = found.iter().filter(|p| p.of_plugin() && counts.contains(&p.id) && errors.iter().any(|e| names(e, &p.id))).map(|p| p.id.clone()).collect();
+            if broken.is_empty() {
+                break;
+            }
+            log::error!("Registry loading errors:\n{}", errors.join("\n"));
+            for id in &broken {
+                log::error!("{}: the files are named above", left_out(id));
+            }
+            counts.retain(|id| !broken.contains(id));
+            self.left_out.extend(broken);
+            loaded = self.load_packs(&found, &counts);
+        }
         if let Err(errors) = loaded {
             log::error!("Registry loading errors:\n{}", errors.join("\n"));
             if !first {
@@ -264,7 +345,7 @@ impl Functions {
             packs::write_selection(&self.dir, &sel, &off);
         }
         self.packs = found;
-        self.selected = sel;
+        self.selected = counts;
         true
     }
 
@@ -1050,6 +1131,9 @@ impl Sim {
                     return Err(CmdError::tr(key, vec![t(&id)]));
                 }
                 let world = self.cmd.fns.features;
+                if op == "enable" && self.cmd.fns.left_out.contains(&id) {
+                    return Err(CmdError::new(Text::plain(format!("The pack '{id}' has files that cannot be read (/plugins says more): it counts again when the server starts with one that is in order"))));
+                }
                 if op == "disable" && of_plugin {
                     let plugin = &id[plugin_packs::PREFIX.len()..];
                     return Err(CmdError::new(Text::plain(format!("The pack '{id}' belongs to a plugin: /plugins off {plugin} leaves it out from the next start on"))));
