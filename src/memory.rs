@@ -42,12 +42,13 @@ pub use mapped::let_go;
 pub use stretch::Stretch;
 
 #[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
-pub use lasting::{aside, begin, hardly_needed, settle};
+pub use lasting::{aside, begin, enough, hardly_needed, settle};
 
 /// (Elsewhere what the start makes is memory as any other.)
 #[cfg(not(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64")))]
 mod everywhere {
     pub fn begin() {}
+    pub fn enough() {}
     pub fn settle() {}
     pub fn aside<T>(work: impl FnOnce() -> T) -> T {
         work()
@@ -57,7 +58,7 @@ mod everywhere {
     }
 }
 #[cfg(not(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64")))]
-pub use everywhere::{aside, begin, hardly_needed, settle};
+pub use everywhere::{aside, begin, enough, hardly_needed, settle};
 
 #[cfg(feature = "mimalloc")]
 use std::alloc::{GlobalAlloc, Layout};

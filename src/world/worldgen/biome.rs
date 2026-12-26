@@ -809,6 +809,21 @@ fn fiddle(r: i64) -> f64 {
     (uniform - 0.5) * 0.9
 }
 
+/// How far a cell's biome is moved along x, y and z.
+#[inline]
+pub fn cell_moved(zseed: i64, qx: i32, qy: i32, qz: i32) -> [f64; 3] {
+    let mut f = zseed;
+    for s in [qx, qy, qz, qx, qy, qz] {
+        f = lcg(f, s as i64);
+    }
+    let mut by = [0.0; 3];
+    for by in &mut by {
+        *by = fiddle(f);
+        f = lcg(f, zseed);
+    }
+    by
+}
+
 /// `BiomeManager.getBiome`: the biome at one block, picked among the 8 nearest noise
 /// biomes (`noise(qx, qy, qz)`) by fiddled distance. `zseed` is `zoom_seed(seed)`.
 pub fn block_biome(zseed: i64, x: i32, y: i32, z: i32, noise: &mut dyn FnMut(i32, i32, i32) -> BiomeId) -> BiomeId {
@@ -881,16 +896,7 @@ pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, n
     let mut moved = |x: i32, y: i32, z: i32| {
         let to = &mut fiddles[index(x, y, z)];
         if to[0].is_nan() {
-            let mut f = zseed;
-            for _ in 0..2 {
-                for s in [min_qx + x, min_qy + y, min_qz + z] {
-                    f = lcg(f, s as i64);
-                }
-            }
-            for by in to.iter_mut() {
-                *by = fiddle(f);
-                f = lcg(f, zseed);
-            }
+            *to = cell_moved(zseed, min_qx + x, min_qy + y, min_qz + z);
         }
         *to
     };

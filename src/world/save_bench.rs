@@ -25,7 +25,7 @@ fn chunk_save_bench() {
             let chunks = view(name, seed, radius);
             let n = chunks.len();
             // (Laid out as they are around players.)
-            let chunks: Vec<_> = chunks.into_iter().map(|(p, mut c)| (p, { c.settle(); c })).collect();
+            let chunks: Vec<_> = chunks.into_iter().map(|(p, mut c)| (p, { c.settle(None); c })).collect();
             let mut best = [Duration::MAX; 8];
             let (mut raw, mut stored) = (0, 0);
             for round in 0..5 {

@@ -5,6 +5,7 @@
 //! terrain section is ~2 KiB instead of 8 KiB) and Java encoding is mostly a copy.
 //! Block ids are Java block-state ids; Bedrock ids are derived when encoding.
 
+use super::zoomed::{self, Spot, Zoomed};
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
 use crate::data::reloaded::{BlockTag, Reloaded};
@@ -116,6 +117,8 @@ pub struct Indices<'a> {
 enum Form<'a> {
     Longs(&'a [u64]),
     Bricks(&'a Bricks),
+    /// Biomes, as the cells they come from.
+    Cells(Zoomed<'a>),
 }
 
 impl Packed {
@@ -252,6 +255,7 @@ impl<'a> Indices<'a> {
         match self.form {
             Form::Longs(d) => Packed::value(self.bits, d, i),
             Form::Bricks(b) => b.get(i) as u32,
+            Form::Cells(z) => z.get(i) as u32,
         }
     }
     /// A section's values as rows of sixteen, four bits each, where one, two or four bits are
@@ -264,6 +268,12 @@ impl<'a> Indices<'a> {
             Form::Bricks(b) => Some(Cow::Owned(b.nibbles())),
             Form::Longs(d) if self.bits == 4 => <&[u64; 256]>::try_from(d).ok().map(Cow::Borrowed),
             Form::Longs(d) => Some(Cow::Owned(lanes::rows(self.bits, d))),
+            Form::Cells(z) => {
+                let mut all = [0; 4096];
+                z.unpack(&mut all);
+                let rows = all.as_chunks::<16>().0;
+                Some(Cow::Owned(std::array::from_fn(|r| rows[r].iter().rev().fold(0, |row, &v| row << 4 | v as u64))))
+            }
         }
     }
     /// The longs of vanilla's layout.
@@ -275,9 +285,9 @@ impl<'a> Indices<'a> {
                 Packed::narrow(self.bits, &b.nibbles(), |w| longs.push(w));
                 Cow::Owned(longs)
             }
-            Form::Bricks(b) => {
+            Form::Bricks(_) | Form::Cells(_) => {
                 let mut all = [0; 4096];
-                b.unpack(&mut all);
+                self.unpack(&mut all);
                 Cow::Owned(Packed::words_of(self.bits, &all))
             }
         }
@@ -288,6 +298,7 @@ impl<'a> Indices<'a> {
         match self.form {
             Form::Longs(d) => d.len() * 8,
             Form::Bricks(b) => b.size(),
+            Form::Cells(z) => z.raw().len() * 2,
         }
     }
     /// Lays them out in cubes (`Bricks::lay`).
@@ -311,9 +322,9 @@ impl<'a> Indices<'a> {
         }
         Some(match self.form {
             Form::Longs(d) => lanes::bytes(self.bits, d),
-            Form::Bricks(b) => {
+            Form::Bricks(_) | Form::Cells(_) => {
                 let mut all = [0; 4096];
-                b.unpack(&mut all);
+                self.unpack(&mut all);
                 all.map(|v| v as u8)
             }
         })
@@ -322,6 +333,7 @@ impl<'a> Indices<'a> {
         match self.form {
             Form::Longs(d) => Packed::values(self.bits, d, out),
             Form::Bricks(b) => b.unpack(out),
+            Form::Cells(z) => z.unpack(out),
         }
     }
     /// The 256 values of layer `y`, which are put somewhere in `room`.
@@ -335,6 +347,10 @@ impl<'a> Indices<'a> {
             }
             Form::Bricks(b) => {
                 room[..256].iter_mut().enumerate().for_each(|(i, o)| *o = b.get(y << 8 | i));
+                0
+            }
+            Form::Cells(z) => {
+                room[..256].iter_mut().enumerate().for_each(|(i, o)| *o = z.get(y << 8 | i));
                 0
             }
         };
@@ -384,6 +400,10 @@ impl Blocks {
     pub fn cubes(b: Bricks) -> Self {
         Self(Slim::cubes(b))
     }
+    /// Biomes as the cells they come from (`zoomed::lay`).
+    pub fn cells(b: Bricks) -> Self {
+        Self(Slim::cells(b))
+    }
     #[inline]
     pub fn look(&self) -> Inside<'_> {
         match self.0.see() {
@@ -393,12 +413,24 @@ impl Blocks {
                 let (palette, bits) = b.palette();
                 Inside::Many(palette, Indices::cubes(bits, b))
             }
+            Seen::Cells(raw) => {
+                let z = Zoomed::new(raw);
+                let (palette, bits) = z.palette();
+                Inside::Many(palette, Indices { bits, form: Form::Cells(z) })
+            }
         }
     }
     /// The cubes, if it is laid out so.
     pub fn bricks(&self) -> Option<&Bricks> {
         match self.0.see() {
             Seen::Cubes(b) => Some(b),
+            _ => None,
+        }
+    }
+    /// The cells they come from, if that is what is kept.
+    pub fn zoomed(&self) -> Option<Zoomed<'_>> {
+        match self.0.see() {
+            Seen::Cells(raw) => Some(Zoomed::new(raw)),
             _ => None,
         }
     }
@@ -415,6 +447,10 @@ impl Blocks {
             Seen::Number(v) => v,
             Seen::Plain(p) => p.palette[p.idx.get(i) as usize],
             Seen::Cubes(b) => b.palette().0[b.get(i) as usize],
+            Seen::Cells(raw) => {
+                let z = Zoomed::new(raw);
+                z.palette().0[z.get(i) as usize]
+            }
         }
     }
     /// The 4 x 4 x 4 blocks that block `i` is among.
@@ -432,6 +468,7 @@ impl Blocks {
                     Err(all) => all.map(|v| palette[v as usize]),
                 }
             }
+            Seen::Cells(_) => std::array::from_fn(|n| self.get(i & !0x333 | (n & 0x30) << 4 | (n & 0xc) << 2 | n & 3)),
         }
     }
     /// Layer `y` of a section: a number for each block, and what the numbers stand for (that in
@@ -519,7 +556,7 @@ impl Blocks {
             Inside::One(v) => return Some(is(v)),
             Inside::Many(palette, idx) => (palette, idx),
         };
-        if palette.len() > lanes::KINDS {
+        if palette.len() > lanes::KINDS || matches!(idx.form, Form::Cells(_)) {
             let such: Vec<bool> = palette.iter().map(|&v| is(v)).collect();
             for (r, row) in rows.iter_mut().enumerate().filter(|(r, _)| of >> (r >> 6 << 4) & 0xffff != 0) {
                 *row = (0..16).rev().fold(0, |all, x| all << 1 | such[idx.get(r << 4 | x) as usize] as u16);
@@ -534,6 +571,7 @@ impl Blocks {
             (Form::Bricks(b), _) => b.which(such, of, rows),
             (Form::Longs(longs), None) => lanes::which(idx.bits, longs, such, palette.len(), rows),
             (Form::Longs(longs), Some(first)) => lanes::which_two(idx.bits, longs, such, palette.len(), first, rows),
+            (Form::Cells(_), _) => unreachable!("these were looked at one by one"),
         }
         None
     }
@@ -591,7 +629,7 @@ impl Blocks {
         }
         match self.look() {
             Inside::One(_) => *self = Self::many(vec![old], Packed::new(min_bits.max(1), 4096)),
-            Inside::Many(palette, idx) if self.bricks().is_some() => *self = Self::many(palette.to_vec(), Packed::from_words(idx.bits, idx.longs().into())),
+            Inside::Many(palette, idx) if !matches!(idx.form, Form::Longs(_)) => *self = Self::many(palette.to_vec(), Packed::from_words(idx.bits, idx.longs().into())),
             Inside::Many(..) => {}
         }
         let Plain { palette, idx } = self.0.plain_mut().expect("laid out to be written to");
@@ -704,6 +742,7 @@ impl Light {
             Seen::Number(v) => Lit::One(v as u8),
             Seen::Plain(a) => Lit::Array(&a.0),
             Seen::Cubes(b) => Lit::Bricks(b),
+            Seen::Cells(_) => unreachable!("light has no cells"),
         }
     }
     #[inline]
@@ -987,45 +1026,64 @@ pub fn be_key(x: i32, y: i32, z: i32) -> u32 {
 /// Some of a chunk's values (`Chunk::settle`).
 enum Laid<'a> {
     Blocks(&'a mut Blocks),
+    /// (And of which section, the lowest there is being 0.)
+    Biomes(&'a mut Blocks, i32),
     Light(&'a mut Light),
     Heights(&'a mut Heights),
 }
 
 impl Laid<'_> {
-    fn bricks(&self) -> Option<&Bricks> {
-        match self {
+    /// What it is in the yard, if it lies there, and whether that is the cells of biomes.
+    fn raw(&self) -> Option<(&[u16], bool)> {
+        let bricks = match self {
             Laid::Blocks(b) => b.bricks(),
+            Laid::Biomes(b, _) => match b.zoomed() {
+                Some(z) => return Some((z.raw(), true)),
+                None => b.bricks(),
+            },
             Laid::Light(l) => match l.look() {
                 Lit::Bricks(b) => Some(b),
                 _ => None,
             },
             Laid::Heights(h) => h.small(),
-        }
+        };
+        bricks.map(|b| (b.raw(), false))
     }
     /// Writes them behind `out` as they will lie in the yard (`Yard::put`), unless they are
-    /// smaller as they are.
-    fn lay(&self, out: &mut Vec<u16>) {
-        if let Some(b) = self.bricks() {
-            return out.extend_from_slice(b.raw());
+    /// smaller as they are. `at`: where the chunk is, if that is known. Whether what is there now is
+    /// the cells of biomes.
+    fn lay(&self, at: Option<Spot>, out: &mut Vec<u16>) -> bool {
+        if let Some((raw, cells)) = self.raw() {
+            out.extend_from_slice(raw);
+            return cells;
         }
         match self {
-            Laid::Blocks(b) => {
-                let Inside::Many(palette, idx) = b.look() else { return };
+            Laid::Blocks(b) | Laid::Biomes(b, _) => {
+                let Inside::Many(palette, idx) = b.look() else { return false };
+                if let (Laid::Biomes(_, section), Some(at)) = (self, at) {
+                    let mut all = [0; 4096];
+                    idx.unpack(&mut all);
+                    if zoomed::lay(&all, palette, idx.bits, at, min_section() + section, out) {
+                        return true;
+                    }
+                }
                 if idx.lay(Packed::words(idx.bits, 4096) * 8 - 1, out) {
                     Bricks::with_palette(palette, idx.bits, out);
                 }
             }
             Laid::Light(l) => {
-                let Lit::Array(a) = l.look() else { return };
+                let Lit::Array(a) = l.look() else { return false };
                 let eight = a.as_chunks::<8>().0;
                 Bricks::lay_rows(&std::array::from_fn(|r| u64::from_le_bytes(eight[r])), 2047, out);
             }
             Laid::Heights(h) => h.lay(out),
         }
+        false
     }
-    fn set(self, new: Bricks) {
+    fn set(self, new: Bricks, cells: bool) {
         match self {
-            Laid::Blocks(b) => *b = Blocks::cubes(new),
+            Laid::Biomes(b, _) if cells => *b = Blocks::cells(new),
+            Laid::Blocks(b) | Laid::Biomes(b, _) => *b = Blocks::cubes(new),
             Laid::Light(l) => *l = Light::cubes(new),
             Laid::Heights(h) => *h = Heights::Small(new),
         }
@@ -1035,32 +1093,33 @@ impl Laid<'_> {
 impl Chunk {
     /// Lay everything out in cubes (`Bricks`) that has not been, since it was made or written
     /// to last, and the height maps in bytes: one block of memory for all of them. Nothing about
-    /// the chunk is another for it.
-    pub fn settle(&mut self) {
+    /// the chunk is another for it. Whoever knows where the chunk is says so: then biomes are kept
+    /// as the cells they come from.
+    pub fn settle(&mut self, at: Option<Spot>) {
         self.extra.settle();
-        if !self.values().any(|v| v.bricks().is_none()) {
+        if !self.values().any(|v| v.raw().is_none()) {
             return;
         }
         // All of them move together, as they lie in one block.
-        thread_local!(static ROOM: RefCell<(Vec<u16>, Vec<Range<usize>>)> = const { RefCell::new((Vec::new(), Vec::new())) });
+        thread_local!(static ROOM: RefCell<(Vec<u16>, Vec<(Range<usize>, bool)>)> = const { RefCell::new((Vec::new(), Vec::new())) });
         ROOM.with_borrow_mut(|(out, places)| {
             out.clear();
             places.clear();
             let mut room = 0;
             for v in self.values() {
                 let from = out.len();
-                v.lay(out);
+                let cells = v.lay(at, out);
                 // (Nothing of it: it is smaller as it is.) The light of the sections of a hill, and
                 // their biomes, are often the same.
                 let new = &out[from..];
-                let place = match places.iter().find(|p| p.len() == new.len() && out[p.start..p.end] == *new).cloned() {
+                let place = match places.iter().find(|(p, c)| *c == cells && p.len() == new.len() && out[p.start..p.end] == *new).cloned() {
                     Some(same) => {
                         out.truncate(from);
                         same
                     }
                     None => {
                         room += if new.is_empty() { 0 } else { Yard::room(new.len()) };
-                        from..out.len()
+                        (from..out.len(), cells)
                     }
                 };
                 places.push(place);
@@ -1070,7 +1129,7 @@ impl Chunk {
             }
             let mut yard = Yard::new(room);
             let mut done: Vec<(usize, Bricks)> = Vec::with_capacity(places.len());
-            for (v, place) in self.values().zip(places.iter()).filter(|(_, p)| !p.is_empty()) {
+            for (v, (place, cells)) in self.values().zip(places.iter()).filter(|(_, (p, _))| !p.is_empty()) {
                 let bricks = match done.iter().find(|(at, _)| *at == place.start) {
                     Some((_, b)) => b.clone(),
                     None => {
@@ -1079,17 +1138,15 @@ impl Chunk {
                         b
                     }
                 };
-                v.set(bricks);
+                v.set(bricks, *cells);
             }
         });
     }
 
     /// All there is of a chunk that can be laid out in cubes, or is.
     fn values(&mut self) -> impl Iterator<Item = Laid<'_>> {
-        fn blocks(b: &mut Blocks) -> Option<Laid<'_>> {
-            matches!(b.look(), Inside::Many(..)).then_some(Laid::Blocks(b))
-        }
-        let blocks_and_biomes = self.sections.iter_mut().flat_map(|s| [blocks(&mut s.blocks), blocks(&mut s.biomes)]).flatten();
+        let many = |v: &Laid| !matches!(v, Laid::Blocks(b) | Laid::Biomes(b, _) if matches!(b.look(), Inside::One(_)));
+        let blocks_and_biomes = self.sections.iter_mut().zip(0..).flat_map(|(s, i)| [Laid::Blocks(&mut s.blocks), Laid::Biomes(&mut s.biomes, i)]).filter(many);
         let light = self.sky.iter_mut().chain(self.block_light.iter_mut()).filter(|l| l.uniform().is_none());
         blocks_and_biomes.chain(light.map(Laid::Light)).chain([Laid::Heights(&mut self.heightmaps)])
     }
