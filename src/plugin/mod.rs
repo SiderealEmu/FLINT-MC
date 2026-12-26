@@ -254,7 +254,10 @@ pub fn collect(s: &Settings) -> Collected {
     runtime::tidy_code(s);
     let rt = Runtime::load(s);
     strangers::look(&s.folder, &ids_of(rt.as_ref()));
-    let Some(mut rt) = rt else { return Collected(None) };
+    let Some(mut rt) = rt else {
+        plugin_packs::install(Vec::new());
+        return Collected(None);
+    };
     let mut declared = rt.content();
     for n in std::mem::take(&mut declared.notes) {
         rt.add_note(n);
@@ -265,15 +268,13 @@ pub fn collect(s: &Settings) -> Collected {
     }
     item_looks::given::want();
     let packs = std::mem::take(&mut declared.world_files);
-    if !packs.is_empty() {
-        for p in &packs {
-            log::info!("The plugin {} brings {} data pack file(s)", p.name, p.files.len() + p.merges.len());
-        }
-        for n in plugin_packs::clashes(&packs, |a, b| rt.goes_with(a, b)) {
-            rt.add_note(n);
-        }
-        plugin_packs::install(packs);
+    for p in &packs {
+        log::info!("The plugin {} brings {} data pack file(s)", p.name, p.files.len() + p.merges.len());
     }
+    for n in plugin_packs::clashes(&packs, |a, b| rt.goes_with(a, b)) {
+        rt.add_note(n);
+    }
+    plugin_packs::install(packs);
     Collected(Some((rt, declared)))
 }
 
@@ -405,11 +406,34 @@ pub fn let_go_of_code(data: bool) {
     }
 }
 
-/// Whether freshly loaded plugins (a reload) declare other content than the server
-/// started with, which stays as it is until a restart.
-pub fn content_differs(rt: &mut Runtime) -> bool {
+/// What freshly loaded plugins (a reload) declare that is not as it was.
+#[derive(Default)]
+pub struct Differs {
+    /// Content the server did not start with, and what it started with stays until a restart.
+    pub restart: bool,
+    /// All their data pack files, if there are others among them than there were.
+    pub packs: Option<Vec<plugin_packs::PluginPack>>,
+}
+
+pub fn content_differs(rt: &mut Runtime) -> Differs {
     let mut declared = rt.content();
-    if declared.world_files != plugin_packs::get() || !enchants::same(&declared.enchantments) {
+    let packs = std::mem::take(&mut declared.world_files);
+    let restart = !plugin_packs::waits(&packs).is_empty() || differs(declared);
+    let have = plugin_packs::get();
+    let same = !plugin_packs::settled() || (have.len() == packs.len() && have.iter().zip(&packs).all(|(a, b)| **a == *b));
+    if !same {
+        let clashes = |packs: &[Arc<plugin_packs::PluginPack>]| plugin_packs::clashes(packs, |a, b| rt.goes_with(a, b));
+        let before = clashes(&have);
+        for n in plugin_packs::clashes(&packs, |a, b| rt.goes_with(a, b)).into_iter().filter(|n| !before.contains(n)) {
+            log::warn!("plugins: {n}");
+        }
+    }
+    Differs { restart, packs: (!same).then_some(packs) }
+}
+
+/// Whether it takes a restart to have this content.
+fn differs(mut declared: content::Declared) -> bool {
+    if !enchants::same(&declared.enchantments) {
         return true;
     }
     let declared_recipes = std::mem::take(&mut declared.recipes);

@@ -75,7 +75,7 @@ fn world_files_are_collected() {
     assert_eq!(packs.len(), 1, "hello brings none");
     assert_eq!((packs[0].id.as_str(), packs[0].name.as_str(), packs[0].files.len()), ("plugin/flood", "flood", 0));
     assert_eq!(packs[0].merges, [("minecraft/worldgen/noise_settings/overworld.json".to_string(), br#"{"sea_level": 100}"#.to_vec())]);
-    assert!(content_differs(&mut rt), "a reload cannot bring them in");
+    assert!(content_differs(&mut rt).restart, "how high the sea is only counts at the start");
     // One that is switched off shapes no land.
     std::fs::write(dir.join("off.txt"), "flood\n").unwrap();
     let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");

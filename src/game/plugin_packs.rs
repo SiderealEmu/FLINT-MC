@@ -3,15 +3,21 @@
 //! whatever reads data packs reads them too: world generation and dimensions at the start,
 //! loot tables, tags, recipes and functions with every `/reload`.
 //!
-//! They are settled once, before anything reads the packs. Besides whole files a plugin can
+//! They are settled before anything reads the packs. Besides whole files a plugin can
 //! give merge patches for the files read at the start (`start_files::REGISTRIES`): several
-//! plugins then change different parts of the same one.
+//! plugins then change different parts of the same one. What those files say counts from one
+//! start to the next (`waits`); of the others new ones can take their place (`put`).
 
+use crate::data::start_files::REGISTRIES;
 use crate::memory::Cold;
-use crate::plugin::{WorldFile, WorldFileMode};
+use crate::plugin::{WorldFile, WorldFileMode, addons};
+use parking_lot::RwLock;
 use serde_json::Value;
-use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::borrow::Borrow;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
+use std::time::SystemTime;
 
 /// What the ids of plugins' packs begin with.
 pub const PREFIX: &str = "plugin/";
@@ -28,11 +34,38 @@ pub struct PluginPack {
     pub merges: Vec<(String, Vec<u8>)>,
     /// What it takes away of the packs below it, as a `pack.mcmeta` says it (only for a data pack that is a plugin).
     pub filter: Option<Value>,
+    /// The data pack in the plugins folder that it is, and nothing else.
+    pub from: Option<Source>,
+}
+
+/// The files of a data pack: where each is, its length, when it was written.
+pub type Look = Vec<(PathBuf, u64, Option<SystemTime>)>;
+
+/// Where a data pack lies that is a plugin, and how its files looked when it was read.
+#[derive(Clone, Debug)]
+pub struct Source {
+    pub file: PathBuf,
+    pub look: Look,
+}
+
+/// (A pack is the same with the same things in it.)
+impl PartialEq for Source {
+    fn eq(&self, _: &Source) -> bool {
+        true
+    }
+}
+
+/// Whether a file only counts when the server starts.
+fn at_start(path: &str) -> Option<&'static str> {
+    let rest = path.split_once('/')?.1;
+    let rest = rest.strip_prefix("tags/").unwrap_or(rest);
+    REGISTRIES.into_iter().find(|reg| rest.strip_prefix(reg).is_some_and(|r| r.starts_with('/')))
 }
 
 impl PluginPack {
     pub fn new(plugin: &str, name: &str, files: Vec<WorldFile>) -> Self {
-        let mut p = PluginPack { id: format!("{PREFIX}{plugin}"), name: name.to_string(), files: BTreeMap::new(), merges: Vec::new(), filter: None };
+        let mut p =
+            PluginPack { id: format!("{PREFIX}{plugin}"), name: name.to_string(), files: BTreeMap::new(), merges: Vec::new(), filter: None, from: None };
         for f in files {
             match f.mode {
                 WorldFileMode::Replace => {
@@ -56,6 +89,12 @@ impl PluginPack {
             _ => json,
         };
         self.files.insert(path, whole.to_string().into_bytes().into());
+        self.from = None;
+    }
+
+    /// What of it only counts when the server starts.
+    fn start(&self) -> (BTreeMap<&str, &Cold>, &[(String, Vec<u8>)], Option<&Value>) {
+        (self.files.iter().filter(|(p, _)| at_start(p).is_some()).map(|(p, b)| (p.as_str(), b)).collect(), &self.merges, self.filter.as_ref())
     }
 
     /// Whether newly made land depends on its files.
@@ -73,7 +112,8 @@ impl PluginPack {
 /// Where plugins' files get in each other's way, for the owner: one line for each two
 /// plugins and file. The packs stand in the order they are applied. `goes_with(a, b)`: b
 /// says itself that it goes with a, so what it puts in the place of a's is meant.
-pub fn clashes(packs: &[PluginPack], goes_with: impl Fn(&str, &str) -> bool) -> Vec<String> {
+pub fn clashes<P: Borrow<PluginPack>>(packs: &[P], goes_with: impl Fn(&str, &str) -> bool) -> Vec<String> {
+    let packs: Vec<&PluginPack> = packs.iter().map(P::borrow).collect();
     let mut out = Vec::new();
     for (i, b) in packs.iter().enumerate() {
         for a in packs[..i].iter().filter(|a| !goes_with(a.plugin(), b.plugin())) {
@@ -128,24 +168,109 @@ fn differing(a: &Value, b: &Value, at: &mut String, out: &mut Vec<String>) {
 
 /// The plugins that bring or change a file: an entry of a registry ("worldgen/biome",
 /// "gems:cave").
-pub fn who_has(reg: &str, id: &str) -> Vec<&'static str> {
+pub fn who_has(reg: &str, id: &str) -> Vec<String> {
     let (ns, name) = id.split_once(':').unwrap_or(("minecraft", id));
     let path = format!("{ns}/{reg}/{name}.json");
-    get().iter().filter(|p| p.files.contains_key(&path) || p.merges.iter().any(|(m, _)| *m == path)).map(PluginPack::plugin).collect()
+    get().iter().filter(|p| p.files.contains_key(&path) || p.merges.iter().any(|(m, _)| *m == path)).map(|p| p.plugin().to_string()).collect()
 }
 
-static PACKS: OnceLock<Vec<PluginPack>> = OnceLock::new();
+type Packs = Vec<Arc<PluginPack>>;
+
+/// As they are now.
+static PACKS: RwLock<Packs> = RwLock::new(Vec::new());
+/// As they were when the server started.
+static STARTED: OnceLock<Packs> = OnceLock::new();
 
 /// Settle the plugins' packs, once, before the data packs are read.
 pub fn install(packs: Vec<PluginPack>) {
-    if PACKS.set(packs).is_err() {
+    let packs: Packs = packs.into_iter().map(Arc::new).collect();
+    if STARTED.set(packs.clone()).is_err() {
         log::error!("the plugins' data pack files were already in place");
+        return;
     }
+    *PACKS.write() = packs;
+}
+
+/// Whether they have been settled. (Not where a test asks plugins for their files and no server has started.)
+pub fn settled() -> bool {
+    STARTED.get().is_some()
 }
 
 /// The plugins' packs, in the order of the plugins.
-pub fn get() -> &'static [PluginPack] {
-    PACKS.get().map_or(&[], |p| p.as_slice())
+pub fn get() -> Vec<Arc<PluginPack>> {
+    PACKS.read().clone()
+}
+
+/// Let others take their place, for whoever reads the data packs next (`Functions::reload`). Those there were come
+/// back, for if these cannot be read.
+pub fn put(packs: Vec<Arc<PluginPack>>) -> Vec<Arc<PluginPack>> {
+    std::mem::replace(&mut *PACKS.write(), packs)
+}
+
+/// Read those again that are data packs in the plugins folder and whose files are others now, for `/reload`: all packs
+/// with these among them, and the ids of those that say something else than before. None: nobody touched the files.
+pub fn look_again() -> Option<(Vec<Arc<PluginPack>>, Vec<String>)> {
+    let mut packs = get();
+    let (mut some, mut changed) = (false, Vec::new());
+    for p in &mut packs {
+        let Some(Source { file, look }) = &p.from else { continue };
+        let now = addons::look(file);
+        if now == *look {
+            continue;
+        }
+        let rest = match addons::data_pack(file) {
+            Ok(rest) => rest,
+            Err(why) => {
+                log::error!("{} has changed but {why}: what it said before still counts", file.display());
+                continue;
+            }
+        };
+        let from = Some(Source { file: file.clone(), look: now });
+        let new = PluginPack { filter: rest.filter, from, ..PluginPack::new(p.plugin(), &p.name, rest.world) };
+        if **p != new {
+            changed.push(p.id.clone());
+        }
+        (*p, some) = (Arc::new(new), true);
+    }
+    some.then_some((packs, changed))
+}
+
+/// The kinds of files (`dimension`, `worldgen/biome`) that only count when the server starts and that these packs have
+/// others of than it started with.
+pub fn waits<P: Borrow<PluginPack>>(packs: &[P]) -> BTreeSet<&'static str> {
+    waits_since(STARTED.get().map_or(&[][..], |s| s.as_slice()), packs)
+}
+
+fn waits_since<P: Borrow<PluginPack>>(had: &[Arc<PluginPack>], packs: &[P]) -> BTreeSet<&'static str> {
+    let mut out = BTreeSet::new();
+    let of = |p: &PluginPack| -> Vec<&'static str> {
+        let (files, merges, _) = p.start();
+        files.into_keys().chain(merges.iter().map(|(p, _)| p.as_str())).filter_map(at_start).collect()
+    };
+    for new in packs.iter().map(P::borrow) {
+        let old = had.iter().find(|p| p.id == new.id);
+        let Some(old) = old else {
+            out.extend(of(new));
+            continue;
+        };
+        let ((a, merges_a, filter_a), (b, merges_b, filter_b)) = (old.start(), new.start());
+        out.extend(b.iter().filter(|(p, c)| a.get(*p) != Some(c)).chain(a.iter().filter(|(p, _)| !b.contains_key(*p))).filter_map(|(p, _)| at_start(p)));
+        if merges_a != merges_b {
+            out.extend(merges_a.iter().chain(merges_b).filter(|m| !(merges_a.contains(m) && merges_b.contains(m))).filter_map(|(p, _)| at_start(p)));
+        }
+        if filter_a != filter_b {
+            out.insert("the filter in pack.mcmeta");
+        }
+    }
+    for old in had.iter().filter(|old| !packs.iter().any(|p| p.borrow().id == old.id)) {
+        out.extend(of(old));
+    }
+    // (The one that comes last counts.)
+    let order = |all: &mut dyn Iterator<Item = &PluginPack>| all.filter(|p| !of(p).is_empty()).map(|p| p.id.clone()).collect::<Vec<_>>();
+    if out.is_empty() && order(&mut had.iter().map(|p| &**p)) != order(&mut packs.iter().map(P::borrow)) {
+        out.insert("the order of the packs");
+    }
+    out
 }
 
 /// Apply a JSON merge patch (RFC 7396).
@@ -212,6 +337,33 @@ mod tests {
         );
         // The other way round, one changes a part of what the other brings.
         assert_eq!(clashes(&[own, hills], |_, _| false), Vec::<String>::new());
+    }
+
+    /// What only counts from the next start on, and whose doing it is that something does.
+    #[test]
+    fn what_waits_for_the_next_start() {
+        const LAND: &str = "minecraft/worldgen/noise_settings/overworld.json";
+        const WOODS: &str = "minecraft/tags/worldgen/biome/is_forest.json";
+        const LOOT: &str = "hills/loot_table/x.json";
+        let had = |packs: &[PluginPack]| packs.iter().cloned().map(Arc::new).collect::<Vec<_>>();
+        let waits = |old: &[PluginPack], new: &[PluginPack]| waits_since(&had(old), new).into_iter().collect::<Vec<_>>();
+        let hills = pack("hills", &[(LOOT, json!(1)), (WOODS, json!({"values": ["hills:wood"]}))], &[(LAND, json!({"sea_level": 40}))]);
+        let looted = pack("hills", &[(LOOT, json!(2)), (WOODS, json!({"values": ["hills:wood"]}))], &[(LAND, json!({"sea_level": 40}))]);
+        assert_eq!(waits(&[hills.clone()], &[looted.clone()]), Vec::<&str>::new());
+        let shop = pack("shop", &[("shop/recipe/x.json", json!(1)), ("shop/tags/item/x.json", json!({"values": []}))], &[]);
+        assert_eq!(waits(&[hills.clone()], &[shop.clone(), hills.clone()]), Vec::<&str>::new());
+        assert_eq!(waits(&[shop.clone(), hills.clone()], &[hills.clone()]), Vec::<&str>::new());
+        assert_eq!(waits(&[], &[hills.clone()]), ["worldgen/biome", "worldgen/noise_settings"]);
+        assert_eq!(waits(&[hills.clone()], &[shop]), ["worldgen/biome", "worldgen/noise_settings"]);
+        let higher = pack("hills", &[(WOODS, json!({"values": ["hills:wood"]}))], &[(LAND, json!({"sea_level": 41}))]);
+        assert_eq!(waits(&[hills.clone()], &[higher]), ["worldgen/noise_settings"]);
+        let bare = pack("hills", &[], &[(LAND, json!({"sea_level": 40}))]);
+        assert_eq!(waits(&[hills.clone()], &[bare.clone()]), ["worldgen/biome"]);
+        assert_eq!(waits(&[bare], &[hills.clone()]), ["worldgen/biome"]);
+        let picky = PluginPack { filter: Some(json!({"filter": {"block": []}})), ..looted };
+        assert_eq!(waits(&[hills.clone()], &[picky]), ["the filter in pack.mcmeta"]);
+        let moors = pack("moors", &[], &[(LAND, json!({"sea_level": 50}))]);
+        assert_eq!(waits(&[hills.clone(), moors.clone()], &[moors, hills]), ["the order of the packs"]);
     }
 
     /// The examples of RFC 7396 that say something about objects.

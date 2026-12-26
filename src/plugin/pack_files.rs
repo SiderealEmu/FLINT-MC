@@ -41,6 +41,15 @@ impl Extra {
         self
     }
 
+    /// Whether there are files that say how the forms of Bedrock's game look, or their buttons.
+    pub fn restyles_forms(&self) -> bool {
+        let of_forms = |path: &str| match path.strip_prefix("textures/ui/").and_then(|p| p.split_once('.')) {
+            Some((picture, _)) => matches!(picture, "button_borderless_light" | "dialog_background_hollow_3"),
+            None => matches!(path, "ui/server_form.json" | "ui/ui_common.json" | "ui/ui_template_buttons.json" | "ui/ui_template_dialogs.json"),
+        };
+        self.bedrock.keys().any(|p| of_forms(p))
+    }
+
     /// The body of the configuration custom payload with the look settings: the version, how
     /// many there are, and each one's name and value. None when no plugin sets any.
     pub fn look_payload(&self) -> Option<Vec<u8>> {
@@ -282,7 +291,10 @@ mod tests {
         // Two plugins with the same library: one copy.
         let shared = [file(Bedrock, "ui/panel.json", b"{}"), file(Java, "panels/font/a.json", b"{}")];
         let e = check([shared.clone(), shared].concat(), vec![]);
-        assert_eq!((e.java.len(), e.bedrock.len()), (1, 1));
+        assert_eq!((e.java.len(), e.bedrock.len(), e.restyles_forms()), (1, 1, false));
+        for own in ["ui/server_form.json", "textures/ui/button_borderless_light.png"] {
+            assert!(Extra { bedrock: BTreeMap::from([(own.to_string(), Vec::new())]), ..Default::default() }.restyles_forms());
+        }
         assert!(Extra::default().look_payload().is_none() && Extra::default().is_empty());
     }
 

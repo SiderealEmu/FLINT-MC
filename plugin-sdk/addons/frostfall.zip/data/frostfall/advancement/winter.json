@@ -1,0 +1,55 @@
+{
+  "parent": "frostfall:wand",
+  "display": {
+    "icon": {
+      "id": "minecraft:snow_block"
+    },
+    "title": {
+      "translate": "frostfall.advancement.winter",
+      "fallback": "Let It Snow"
+    },
+    "description": {
+      "translate": "frostfall.advancement.winter.about",
+      "fallback": "Have a Frost Wand, a snow block and sixteen snowballs"
+    },
+    "frame": "challenge"
+  },
+  "criteria": {
+    "wand": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "minecraft:stick",
+            "components": {
+              "minecraft:item_model": "frostfall:frost_wand"
+            }
+          }
+        ]
+      }
+    },
+    "snow": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "minecraft:snow_block"
+          }
+        ]
+      }
+    },
+    "snowballs": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "minecraft:snowball",
+            "count": {
+              "min": 16
+            }
+          }
+        ]
+      }
+    }
+  }
+}

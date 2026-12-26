@@ -13,5 +13,11 @@
   "frostfall.help.about": "-- Frostfall --",
   "frostfall.help.journal": "[Open the journal]",
   "frostfall.order.count": "How many",
-  "frostfall.order.send": "Send"
+  "frostfall.order.send": "Send",
+  "frostfall.advancement.root": "Frostfall",
+  "frostfall.advancement.root.about": "Winter has come",
+  "frostfall.advancement.wand": "Cold Hands",
+  "frostfall.advancement.wand.about": "Hold a Frost Wand",
+  "frostfall.advancement.winter": "Let It Snow",
+  "frostfall.advancement.winter.about": "Have a Frost Wand, a snow block and sixteen snowballs"
 }

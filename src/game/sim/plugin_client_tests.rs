@@ -215,7 +215,7 @@ fn a_page_in_the_games_settings() {
     let (number, json) = page.unwrap();
     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(json["type"], "custom_form");
-    assert_eq!(json["content"][1]["options"], serde_json::json!(["-", "Take a break"]));
+    assert_eq!(json["content"][1]["options"], serde_json::json!(["-", "Take a break", "Advancements", "Statistics"]));
     let mut answer = |s: &mut TestSim, data: &str| {
         s.handle(ToGame::FormAnswer { id, form: number, answer: Raw::Bedrock(Some(data.into())) });
         said(&mut rx)

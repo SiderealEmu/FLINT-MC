@@ -7,8 +7,10 @@
 use super::java_pack;
 use super::moving;
 use super::powers::{Power, Powers};
+use super::watch;
 use crate::data::bedrock_states;
 use crate::data::blocks::registry;
+use crate::game::plugin_packs::Look;
 use crate::game::sim::{ZipFile, state_string};
 use crate::nbt::{Compound, Tag};
 use crate::skin::image::Image;
@@ -300,6 +302,18 @@ pub fn files_of(folder: &Path) -> Vec<PathBuf> {
     let mut pack = Pack::nothing();
     let _ = pack.add_folder(folder, "", DEEPEST);
     pack.files.into_values().filter_map(|place| if let Place::Disk(path) = place { Some(path) } else { None }).collect()
+}
+
+/// How its files look now: the one it is, or all that are in its folder.
+pub fn look(file: &Path) -> Look {
+    watch::looks(if file.is_dir() { files_of(file) } else { vec![file.into()] })
+}
+
+/// The data pack that is in a pack for Java's game, read for nothing but itself.
+pub fn data_pack(file: &Path) -> Result<java_pack::Rest, String> {
+    let pack = Pack::whole(file)?;
+    java_pack::for_server(&pack.names(), &|name| pack.read(name))
+        .ok_or_else(|| format!("there is no data pack in it ({} and data/) that can be read", java_pack::META))
 }
 
 /// The first `"identifier": "..."` in a file. (Comments are allowed in these, and all else that is no JSON.)

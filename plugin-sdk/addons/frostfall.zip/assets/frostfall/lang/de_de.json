@@ -13,5 +13,11 @@
   "frostfall.help.about": "-- Frostfall --",
   "frostfall.help.journal": "[Tagebuch aufschlagen]",
   "frostfall.order.count": "Wie viele",
-  "frostfall.order.send": "Abschicken"
+  "frostfall.order.send": "Abschicken",
+  "frostfall.advancement.root": "Frostfall",
+  "frostfall.advancement.root.about": "Der Winter ist da",
+  "frostfall.advancement.wand": "Kalte Hände",
+  "frostfall.advancement.wand.about": "Halte einen Froststab in der Hand",
+  "frostfall.advancement.winter": "Lass es schneien",
+  "frostfall.advancement.winter.about": "Habe einen Froststab, einen Schneeblock und sechzehn Schneebälle"
 }

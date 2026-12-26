@@ -2,6 +2,7 @@
 //! have changed and those that need them, while the others go on as if nothing happened.
 
 use super::*;
+use crate::game::plugin_packs::{self, PluginPack};
 use crate::plugin::{Again, AskedBy, Fresh, PluginEnd, Renewal};
 use std::collections::BTreeSet;
 
@@ -12,7 +13,7 @@ impl Sim {
     /// Put plugins that were made ready in the place of the ones there are (the end of
     /// `/plugins reload`), and tell the player who asked for it and the log. Nobody asked
     /// when a file changed by itself: the owners who are here hear of it then.
-    pub(super) fn reload_plugins(&mut self, made: Option<Fresh>, by: AskedBy, again: &Again) {
+    pub(super) fn reload_plugins(&mut self, mut made: Option<Fresh>, by: AskedBy, again: &Again) {
         let ask: Vec<i32> = match by {
             AskedBy::Player(id) => vec![id],
             AskedBy::Console => Vec::new(),
@@ -20,6 +21,12 @@ impl Sim {
         };
         let tell = |s: &mut Sim, what: String| ask.iter().for_each(|id| s.tell_who_asked(AskedBy::Player(*id), what.clone()));
         let restart = made.as_ref().is_some_and(|m| m.restart);
+        // (They are there when the first of the new plugins runs.)
+        let packs = match &mut made {
+            Some(made) => made.packs.take(),
+            None => (!plugin_packs::get().is_empty()).then(Vec::new),
+        };
+        let read = packs.map(|packs| self.put_plugin_packs(packs));
         let some = match (&made, self.plugins.runtime()) {
             (Some(made), Some(rt)) if *again != Again::All => Some(rt.renewal(&made.rt, again)),
             _ => None,
@@ -37,11 +44,17 @@ impl Sim {
         };
         if restart {
             // What plugins add to the game is fixed when the server starts.
-            let note = "What plugins add to the game (items, blocks, sounds, recipes, loot, ores, data pack files) has changed: restart the server to apply that. Until then it keeps what it started with";
+            let note = "What plugins add to the game (items, blocks, sounds, recipes, loot, ores, land) has changed: restart the server to apply that. Until then it keeps what it started with";
             log::warn!("{note}");
             tell(self, format!("§e{note}"));
         }
-        if std::mem::take(&mut self.plugins.commands_changed) {
+        if read == Some(false) {
+            tell(self, "§cThe data packs cannot be read (the log says why): what they said before still counts".into());
+        }
+        if read.is_some() {
+            self.plugin_packs_left_out();
+        }
+        if std::mem::take(&mut self.plugins.commands_changed) || read.is_some() {
             self.plugin_commands_changed();
         }
         // To a plugin that just started, every chunk in play is new. (Those that went on may hear
@@ -59,6 +72,42 @@ impl Sim {
             tell(self, format!("§c{t}"));
         }
         self.menu_done(by);
+    }
+
+    /// The plugins bring these data pack files now: they are read as `/reload` does it. False: something cannot be
+    /// read, and what there was still counts.
+    fn put_plugin_packs(&mut self, packs: Vec<PluginPack>) -> bool {
+        let before = plugin_packs::put(packs.into_iter().map(Arc::new).collect());
+        let new: Vec<String> = plugin_packs::get().iter().filter(|p| !before.contains(p)).map(|p| p.id.clone()).collect();
+        let recipes = crate::game::recipe::recipes();
+        self.cmd.fns.commands_come();
+        let read = self.cmd.fns.reload_new(None, &new);
+        if read {
+            self.packs_reloaded(recipes);
+        } else {
+            plugin_packs::put(before);
+        }
+        read
+    }
+
+    /// `/reload` has read these packs of plugins again.
+    pub(super) fn plugin_packs_told(&mut self, changed: &[String]) {
+        if changed.is_empty() {
+            return;
+        }
+        let names: Vec<&str> = changed.iter().map(|id| &id[plugin_packs::PREFIX.len()..]).collect();
+        log::info!("Read again in the plugins folder: the data pack(s) of {}", names.join(", "));
+        let waits: Vec<_> = plugin_packs::waits(&plugin_packs::get()).into_iter().collect();
+        if !waits.is_empty() {
+            log::warn!("plugins: some of what data packs say only counts from the next start of the server on: {}", waits.join(", "));
+        }
+        self.plugin_packs_left_out();
+    }
+
+    /// The owner hears whose data packs do not count.
+    fn plugin_packs_left_out(&mut self) {
+        let told = self.cmd.fns.plugins_left_out();
+        self.with_plugins(|rt, _| rt.packs_left_out(told));
     }
 
     fn renew_all(&mut self, made: Option<Fresh>) {

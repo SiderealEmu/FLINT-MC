@@ -422,16 +422,20 @@ impl Form {
 
     /// The form as the JSON a Bedrock client lays out.
     pub fn bedrock(&self) -> String {
+        let own = crate::plugin::content::get().is_some_and(|r| r.restyles_forms());
+        let light = |s: &str| if own { s.to_owned() } else { on_light(s) };
         match self {
             Form::Buttons { title, body, buttons, pictures } => {
                 let picture = |i: usize| pictures.get(i)?.as_ref()?.bedrock();
                 let button = |(i, b): (usize, &String)| match picture(i) {
-                    Some(path) => json!({ "text": b, "image": { "type": "path", "data": path } }),
-                    None => json!({ "text": b }),
+                    Some(path) => json!({ "text": light(b), "image": { "type": "path", "data": path } }),
+                    None => json!({ "text": light(b) }),
                 };
-                json!({ "type": "form", "title": title, "content": body, "buttons": buttons.iter().enumerate().map(button).collect::<Vec<_>>() })
+                json!({ "type": "form", "title": light(title), "content": body, "buttons": buttons.iter().enumerate().map(button).collect::<Vec<_>>() })
             }
-            Form::Confirm { title, body, yes, no } => json!({ "type": "modal", "title": title, "content": body, "button1": yes, "button2": no }),
+            Form::Confirm { title, body, yes, no } => {
+                json!({ "type": "modal", "title": light(title), "content": body, "button1": light(yes), "button2": light(no) })
+            }
             Form::Input { title, fields, submit } => {
                 let rows: Vec<Json> = fields
                     .iter()
@@ -449,7 +453,7 @@ impl Form {
                         }
                     })
                     .collect();
-                json!({ "type": "custom_form", "title": title, "content": rows, "submit": submit })
+                json!({ "type": "custom_form", "title": light(title), "content": rows, "submit": light(submit) })
             }
         }
         .to_string()
@@ -555,6 +559,44 @@ fn number(v: f64, min: f32, max: f32) -> Option<f32> {
     v.is_finite().then(|| (v as f32).clamp(min, max))
 }
 
+/// Words for a button or a title of a form. Those are light grey in Bedrock's game, with dark words, and dark
+/// with white words in Java's: white and grey become the game's own colour here, and a bright colour the dark
+/// one of its kind. (What is under the title is dark in both.)
+fn on_light(words: &str) -> String {
+    let mut out = String::with_capacity(words.len());
+    // What `§r` would end along with the colour.
+    let mut ways = String::new();
+    let mut rest = words.chars();
+    while let Some(c) = rest.next() {
+        let code = if c == '§' { rest.next() } else { None };
+        let Some(code) = code else {
+            out.push(c);
+            continue;
+        };
+        out.push('§');
+        match code {
+            'f' | '7' | 'h' | 'i' => {
+                out.push('r');
+                out += &ways;
+                continue;
+            }
+            'r' => ways.clear(),
+            'k' | 'l' | 'o' => ways.extend(['§', code]),
+            _ => {}
+        }
+        out.push(match code {
+            'a' => '2',
+            'b' | 's' => '3',
+            'c' => '4',
+            'd' => '5',
+            // (Copper: Java has no dark yellow.)
+            'e' | '6' | 'g' | 'p' => 'n',
+            other => other,
+        });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -646,9 +688,19 @@ mod tests {
     }
 
     #[test]
+    fn bright_words_are_darker_on_light_buttons() {
+        assert_eq!(on_light("Buy §aone§r or §etwo"), "Buy §2one§r or §ntwo");
+        assert_eq!(on_light("§l§fBold §7still§r not"), "§l§r§lBold §r§lstill§r not");
+        assert_eq!(on_light("§8dark §1stays§"), "§8dark §1stays§");
+        let ask = Form::Confirm { title: "§fSure?".into(), body: "§fReally".into(), yes: "§aYes".into(), no: "§cNo".into() };
+        let j: Json = serde_json::from_str(&ask.bedrock()).unwrap();
+        assert_eq!(j, json!({"type": "modal", "title": "§rSure?", "content": "§fReally", "button1": "§2Yes", "button2": "§4No"}));
+    }
+
+    #[test]
     fn a_bedrock_form_is_the_json_the_game_lays_out() {
         let j: Json = serde_json::from_str(&menu().bedrock()).unwrap();
-        assert_eq!(j, json!({"type": "form", "title": "Kits", "content": "Pick one", "buttons": [{"text": "Miner"}, {"text": "Farmer"}, {"text": "§cNone"}]}));
+        assert_eq!(j, json!({"type": "form", "title": "Kits", "content": "Pick one", "buttons": [{"text": "Miner"}, {"text": "Farmer"}, {"text": "§4None"}]}));
         let ask = Form::Confirm { title: "Sure?".into(), body: "Really".into(), yes: "Yes".into(), no: "No".into() };
         let j: Json = serde_json::from_str(&ask.bedrock()).unwrap();
         assert_eq!(j, json!({"type": "modal", "title": "Sure?", "content": "Really", "button1": "Yes", "button2": "No"}));

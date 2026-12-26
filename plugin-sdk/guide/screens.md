@@ -54,6 +54,9 @@ fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse
   Java versions before 1.21.9 see the words alone.
 - A second line in a button's words says what it is for (`.button("Miner\nA pickaxe and torches")`): Java
   shows it when the button is pointed at, Bedrock below the first.
+- Words on buttons and titles may have colours (`§aBuy`). Java's buttons are dark and Bedrock's light grey, so there white
+  and grey become the game's own dark grey, and `§a`, `§b`, `§c`, `§d`, `§e` and `§6` the dark colour of their kind. They stay
+  as you say them if a plugin [brings](sounds.md#any-other-file) a `ui/server_form.json` or a picture of its own for those buttons.
 - A player has one form at a time. A new one closes the one before, whose plugin hears
   `Closed`. Closing a question counts as "no", and closing a menu with a single button
   counts as that button. A player who leaves the server answers nothing.
@@ -336,8 +339,9 @@ fn on_menu_entry(&mut self, player: Player, entry: String) -> Outcome {
   from. `/menu` opens it for everybody, and `player.show_server_menu()` from wherever you like: a compass in the
   hand, a person at the spawn.
 - The [dialogs of data packs](addons.md#dialogs-of-data-packs) that Java has on its pause screen are in it as well,
-  and for Bedrock players [what can be clicked in the chat](addons.md#menus-in-the-chat).
-- Without anything in it none of this is there. A plugin with a command `/menu` of its own keeps it.
+  and for Bedrock players [what can be clicked in the chat](addons.md#menus-in-the-chat) and Java's screens of
+  [advancements](addons.md#advancements-of-data-packs) and statistics.
+- Without anything in it none of this is there on Java. A plugin with a command `/menu` of its own keeps it.
 - **Title and line** can be keys of the plugin's texts ([Several languages](texts.md#several-languages)); each
   player reads them in their language. Java shows the line when the button is pointed at, Bedrock below the title.
 - **With a permission** only those who have it find the entry, from the moment they have it.

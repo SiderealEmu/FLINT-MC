@@ -1347,7 +1347,9 @@ what it sends.
   in `scheduled_events.dat`), `/datapack` and `/reload`, within `max_command_sequence_length`.
   Recipes, loot tables, item modifiers, predicates, advancements, tags and structure
   templates come from the packs too, and `/reload` puts all of it in place or, when a file
-  is broken, none of it.
+  is broken, none of it. That goes for data packs in the plugins folder as well (`game/plugin_packs.rs`), whose
+  files also change with `/plugins reload`: what is left for the next start is then found by comparing the
+  files of `start_files::REGISTRIES` with those the server started with.
 - What vanilla reads from data packs once, before the world opens, Flint reads then too
   (`game/sim/commands/start_packs.rs`, `data/start_files.rs`): world generation (noise
   settings, density functions, material rules, biomes, features, carvers, structures and
@@ -1614,7 +1616,8 @@ what it sends.
   settings are opened. The dialogs of data packs become forms for Bedrock players
   (`game/dialog.rs`: what a dialog says, its forms, what comes of an answer; `game/sim/dialogs.rs`: who has which
   open, and doing it), and those of Java's pause screen entries in that menu. Lines of the chat with words to click on
-  become such forms too (`game/dialog/lines.rs`, `game/sim/chat_buttons.rs`). Boss
+  become such forms too (`game/dialog/lines.rs`, `game/sim/chat_buttons.rs`), and so do Java's screens of advancements
+  and statistics (`game/dialog/progress.rs`, `game/sim/progress_screens.rs`), which are in that menu as well. Boss
   bars, a sidebar (an objective of its own that takes the scoreboard's place for that
   player and gives it back) and the text around the player list are per player, and a
   change sends only the parts that changed. An item menu is a chest screen whose slots

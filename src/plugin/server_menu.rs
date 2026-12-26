@@ -125,14 +125,11 @@ impl ServerMenu {
     }
 }
 
-/// The menu as a form with buttons. `close`: the words of one more button, for a menu of one entry
-/// (a form with a single button counts as answered with it when it is closed).
+/// The menu as a form with buttons. `close`: the words of the last one, which only closes it. (A form with a single
+/// button counts as answered with it when it is closed.)
 pub fn form(menu: &[Shown], close: String) -> Form {
     let words = |s: &Shown| if s.about.is_empty() { s.title.clone() } else { format!("{}\n{}", s.title, s.about) };
-    let mut buttons: Vec<String> = menu.iter().map(words).collect();
-    if buttons.len() == 1 {
-        buttons.push(close);
-    }
+    let buttons = menu.iter().map(words).chain([close]).collect();
     Form::Buttons { title: TITLE.into(), body: String::new(), buttons, pictures: menu.iter().map(|s| s.picture.clone()).collect() }
 }
 
@@ -154,6 +151,7 @@ pub fn print(menu: &[Shown]) -> u64 {
             None => ["", ""],
             Some(Picture::Item(id)) => ["item", id],
             Some(Picture::Icon(id)) => ["icon", id],
+            Some(Picture::Look(path)) => ["look", path],
         };
         for t in [&*s.key, &s.title, &s.about, picture[0], picture[1]] {
             h.write(t.as_bytes());

@@ -111,3 +111,23 @@ test Words to click on in the chat are buttons on Bedrock
   Kim presses "Chat Screen"
   Kim presses "[Open the journal]"
   Kim sees "What would you like to do?" in form
+
+test What there is to achieve is on a screen for players of both editions
+  Alex joins on java in survival
+  Kim joins on bedrock in survival
+  console runs execute as @a run function frostfall:wand
+  Alex sees "Cold Hands" in toast
+  Kim sees "Cold Hands" in toast
+  Kim runs /advancements
+  Kim sees "Frostfall" in form
+  Kim presses "✔ Cold Hands"
+  Kim sees "Hold a Frost Wand" in form
+  Kim presses "Back"
+  Kim presses "Let It Snow (1/3)"
+  Kim closes
+  console runs give @a snow_block
+  console runs give @a snowball 16
+  Kim sees "Challenge Complete!" in toast
+  Kim runs /statistics
+  Kim presses "General"
+  Kim sees "Deaths: 0" in form

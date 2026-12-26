@@ -380,6 +380,18 @@ impl Advancements {
         self.players.get(&player).is_some_and(|p| p.progress.is_done(i))
     }
 
+    /// Whether advancement `i` is on `player`'s screen of advancements.
+    pub fn is_seen(&self, player: i32, i: usize) -> bool {
+        self.players.get(&player).is_some_and(|p| p.visible.get(i))
+    }
+
+    /// How many of the requirements of advancement `i` a player has met.
+    pub fn met(&self, player: i32, i: usize) -> usize {
+        let a = &self.tree.list[i];
+        let Some(p) = self.players.get(&player) else { return 0 };
+        a.requirements.iter().filter(|r| r.iter().any(|&c| p.progress.has(a, c as usize))).count()
+    }
+
     /// Whether `player` has criterion `name` of advancement `i` (None: no such criterion).
     pub fn crit_state(&self, player: i32, i: usize, name: &str) -> Option<bool> {
         let a = &self.tree.list[i];
@@ -549,6 +561,10 @@ impl Sim {
         }
         let reset = pa.first;
         pa.first = false;
+        if show && !reset {
+            let done: Vec<usize> = progress.iter().map(|p| p.0).filter(|i| pa.progress.is_done(*i)).collect();
+            self.adv_toasts(id, &tree, &done);
+        }
         if progress.is_empty() && added.is_empty() && removed.is_empty() {
             return;
         }

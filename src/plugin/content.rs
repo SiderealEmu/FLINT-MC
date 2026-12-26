@@ -2103,6 +2103,11 @@ impl Registry {
         (!(self.items.is_empty() && self.icons.is_empty() && self.menu_pictures.is_empty() && self.models.is_empty() && self.sounds.is_empty() && self.extra.bedrock.is_empty() && self.moves.is_empty() && mobs::shapes_of(&self.mobs).next().is_none() && self.paintings.is_empty() && self.particles.is_empty() && !self.own_body_on_bedrock) || super::biome_looks::any()).then_some(&self.bedrock)
     }
 
+    /// Whether a pack brings files that say how the forms of Bedrock's game look, or their buttons.
+    pub fn restyles_forms(&self) -> bool {
+        self.extra.restyles_forms()
+    }
+
     /// What the companion mod is told of how the world looks (`plugin::pack_files`).
     pub fn look_payload(&self) -> Option<Vec<u8>> {
         self.extra.look_payload()

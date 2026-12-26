@@ -350,6 +350,7 @@ mod plugin_config;
 mod plugin_menu;
 mod plugin_server_menu;
 mod chat_buttons;
+mod progress_screens;
 mod dialogs;
 #[cfg(test)]
 mod dialog_tests;

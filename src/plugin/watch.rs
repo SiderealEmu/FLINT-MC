@@ -3,15 +3,13 @@
 //! changes there counts at once.
 
 use super::config::{OnDisk, on_disk};
+use crate::game::plugin_packs::Look;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 /// How long a file has to stay as it is before it counts as written.
 const REST: Duration = Duration::from_millis(500);
-
-/// The plugins' files: where it is, length, when it was written.
-type Look = Vec<(PathBuf, u64, Option<SystemTime>)>;
 
 fn look(folder: &Path) -> Look {
     let files = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|f| f.path());
@@ -23,9 +21,13 @@ fn look(folder: &Path) -> Look {
     // (An add-on that is not packed is all that is in its folder.)
     let open: Vec<PathBuf> = plugins.iter().filter(|f| super::addons::is_one(f) && f.is_dir()).cloned().collect();
     open.iter().for_each(|folder| plugins.extend(super::addons::files_of(folder)));
+    looks(plugins)
+}
+
+/// What there is to see of these files from outside.
+pub fn looks(files: Vec<PathBuf>) -> Look {
     // (Through links: the file may be the one in a plugin's build folder.)
-    let mut all: Look =
-        plugins.into_iter().filter_map(|f| std::fs::metadata(&f).ok().filter(|m| m.is_file()).map(|m| (f, m.len(), m.modified().ok()))).collect();
+    let mut all: Look = files.into_iter().filter_map(|f| std::fs::metadata(&f).ok().filter(|m| m.is_file()).map(|m| (f, m.len(), m.modified().ok()))).collect();
     all.sort();
     all
 }

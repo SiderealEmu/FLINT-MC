@@ -1,0 +1,34 @@
+{
+  "parent": "frostfall:root",
+  "display": {
+    "icon": {
+      "id": "minecraft:stick",
+      "components": {
+        "minecraft:item_model": "frostfall:frost_wand"
+      }
+    },
+    "title": {
+      "translate": "frostfall.advancement.wand",
+      "fallback": "Cold Hands"
+    },
+    "description": {
+      "translate": "frostfall.advancement.wand.about",
+      "fallback": "Hold a Frost Wand"
+    }
+  },
+  "criteria": {
+    "wand": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "minecraft:stick",
+            "components": {
+              "minecraft:item_model": "frostfall:frost_wand"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

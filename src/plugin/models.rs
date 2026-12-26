@@ -613,10 +613,28 @@ fn steps(m: &Model) -> Option<Steps> {
 
 /// Where a face's picture starts on Bedrock, and how far it goes. On a block (`flipped`) up
 /// and down faces lie the other way round than in Java, on an entity they lie the same way; a
-/// picture turned by half a turn is drawn from its other corner. Quarter turns are not drawn on
-/// Bedrock.
+/// picture turned by half a turn is drawn from its other corner.
 fn lay(at: [f32; 2], size: [f32; 2], flipped: bool, rotation: u16) -> ([f32; 2], [f32; 2]) {
     if flipped != (rotation == 180) { ([at[0] + size[0], at[1] + size[1]], [-size[0], -size[1]]) } else { (at, size) }
+}
+
+/// A face's place in its picture as Bedrock has it, and with a quarter turn as Java says it (which takes a newer format of the
+/// file: `format_of`).
+fn face_of((at, size): ([f32; 2], [f32; 2]), rotation: u16) -> Json {
+    let mut out = json!({ "uv": at, "uv_size": size });
+    if quarter(rotation) {
+        out["uv_rotation"] = json!(rotation);
+    }
+    out
+}
+
+fn quarter(rotation: u16) -> bool {
+    matches!(rotation, 90 | 270)
+}
+
+/// The format of a file with the shape of these boxes.
+fn format_of<'a>(mut elements: impl Iterator<Item = &'a Element>) -> &'static str {
+    if elements.any(|e| e.faces.iter().any(|(_, tex)| quarter(tex.rotation))) { "1.21.0" } else { "1.12.0" }
 }
 
 /// One box as a Bedrock cube of an entity.
@@ -637,8 +655,8 @@ fn cube(e: &Element, side: u32) -> Json {
     for (face, tex) in &e.faces {
         let [u1, v1, u2, v2] = tex.uv;
         let top = (tex.key as u32 * side) as f32;
-        let (at, size) = lay([u1 * s, top + v1 * s], [(u2 - u1) * s, (v2 - v1) * s], false, tex.rotation);
-        uv.insert(face.bedrock().into(), json!({ "uv": at, "uv_size": size }));
+        let place = lay([u1 * s, top + v1 * s], [(u2 - u1) * s, (v2 - v1) * s], false, tex.rotation);
+        uv.insert(face.bedrock().into(), face_of(place, tex.rotation));
     }
     c["uv"] = Json::Object(uv);
     c
@@ -668,8 +686,8 @@ pub fn bones_geometry(identifier: &str, bones: &[(&str, &[Element])], material: 
         let mut uv = serde_json::Map::new();
         for (face, tex) in &e.faces {
             let flipped = matches!(face, Face::Up | Face::Down);
-            let (at, size) = lay([tex.uv[0], tex.uv[1]], [tex.uv[2] - tex.uv[0], tex.uv[3] - tex.uv[1]], flipped, tex.rotation);
-            let mut out = json!({ "uv": at, "uv_size": size });
+            let place = lay([tex.uv[0], tex.uv[1]], [tex.uv[2] - tex.uv[0], tex.uv[3] - tex.uv[1]], flipped, tex.rotation);
+            let mut out = face_of(place, tex.rotation);
             if let Some(m) = material(tex.key) {
                 out["material_instance"] = json!(m);
             }
@@ -680,7 +698,7 @@ pub fn bones_geometry(identifier: &str, bones: &[(&str, &[Element])], material: 
     };
     let bone = |(name, elements): &(&str, &[Element])| json!({ "name": name, "pivot": [0, 0, 0], "cubes": elements.iter().map(cube).collect::<Vec<Json>>() });
     json!({
-        "format_version": "1.12.0",
+        "format_version": format_of(bones.iter().flat_map(|(_, elements)| elements.iter())),
         "minecraft:geometry": [{
             "description": {
                 "identifier": identifier,
@@ -870,7 +888,7 @@ pub fn bedrock_files(models: &[Model], files: &mut Vec<(String, Vec<u8>)>) {
         for (n, png) in sheets.into_iter().enumerate() {
             files.push((format!("textures/entity/flint/{name}{}.png", suffix(n)), png));
         }
-        let geo = json!({ "format_version": "1.12.0", "minecraft:geometry": geos });
+        let geo = json!({ "format_version": format_of(family.iter().flat_map(|m| m.elements.iter())), "minecraft:geometry": geos });
         files.push((format!("models/entity/flint_{name}.geo.json"), to_bytes(&geo)));
         files.push((format!("entity/flint_{name}.entity.json"), to_bytes(&entity)));
     }
@@ -1146,6 +1164,13 @@ mod tests {
         assert_eq!((c["pivot"].clone(), c["rotation"].clone()), (json!([0.0, 8.0, 0.0]), json!([0.0, -22.5, 0.0])));
         // A Java east face turned half round is a Bedrock west face drawn half round.
         assert_eq!(c["uv"]["west"], json!({ "uv": [4.0, 64.0], "uv_size": [-4.0, -32.0] }));
+        // A quarter turn is said in the file, which is of a newer format then.
+        assert_eq!(block_geometry("geometry.a", &e, |_| None)["format_version"], "1.12.0");
+        let e = parse(&COG.replace("180", "90"), &keys()).unwrap();
+        assert_eq!(cube(&e[1], 32)["uv"]["west"], json!({ "uv": [0.0, 32.0], "uv_size": [4.0, 32.0], "uv_rotation": 90 }));
+        let g = block_geometry("geometry.a", &e, |_| None);
+        assert_eq!(g["format_version"], "1.21.0");
+        assert_eq!(g["minecraft:geometry"][0]["bones"][0]["cubes"][1]["uv"]["east"], json!({ "uv": [0.0, 0.0], "uv_size": [2.0, 16.0], "uv_rotation": 90 }));
     }
 
     #[test]

@@ -1,0 +1,23 @@
+{
+  "display": {
+    "icon": {
+      "id": "minecraft:snowball"
+    },
+    "title": {
+      "translate": "frostfall.advancement.root",
+      "fallback": "Frostfall"
+    },
+    "description": {
+      "translate": "frostfall.advancement.root.about",
+      "fallback": "Winter has come"
+    },
+    "background": "minecraft:block/snow",
+    "show_toast": false,
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "here": {
+      "trigger": "minecraft:tick"
+    }
+  }
+}

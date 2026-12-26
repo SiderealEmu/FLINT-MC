@@ -1,6 +1,7 @@
 //! One plugin starts anew, or only those that changed: the others go on with what they have in
 //! their memory, and with what they did to players.
 
+use super::commands::start_packs::{self, own_process};
 use super::environment_tests::join;
 use super::plugin_host_tests::asked;
 use super::redstone_tests::{TestSim, sim};
@@ -87,6 +88,102 @@ fn one_starts_anew_and_the_others_keep_what_they_know() {
     assert_eq!(asked(&mut s, rx, id, "plugins reload showcase"), ["showcase is switched off. /plugins on showcase starts it"]);
     let words = s.plugins_words(id, &["reload".into(), "".into()]);
     assert!(["bakery", "bank", "changed"].iter().all(|w| words.iter().any(|x| x == w)) && !words.iter().any(|w| w == "showcase"), "{words:?}");
+    done(s, settings);
+}
+
+/// Data packs in the plugins folder: what of them can be another thing while the server runs is, after `/reload` (as
+/// with those in the world's folder) and when plugins come, go and start anew.
+#[test]
+fn data_packs_among_the_plugins_change_without_a_restart() {
+    if !pl::scripts_run_here() {
+        return;
+    }
+    let Some(dir) = own_process(module_path!(), "data_packs_among_the_plugins_change_without_a_restart") else { return };
+    let Some(settings) = pl::runtime_tests::settings_with("reload-packs", &["bank"]) else { return };
+    let write = |path: &str, text: &str| {
+        let file = settings.folder.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    let meta = r#"{"pack": {"min_format": 129, "max_format": 129, "description": "test"}}"#;
+    let snow = r#"{"type": "minecraft:crafting_shapeless", "ingredients": ["minecraft:snow_block"], "result": {"id": "minecraft:ice"}}"#;
+    write("cold.zip/pack.mcmeta", meta);
+    write("cold.zip/data/cold/function/hail.mcfunction", "tellraw @a \"hail one\"");
+    write("cold.zip/data/cold/recipe/ice.json", snow);
+    let collected = pl::collect(&settings);
+    let notes = start_packs::read(&dir, None);
+    collected.install(&settings, notes);
+    start_packs::check().unwrap();
+    let mut s = sim("reload-packs");
+    s.start_plugins(&settings);
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let rx = &mut rx;
+    let (uuid, name) = (s.players[&id].snap.uuid, s.players[&id].snap.name.clone());
+    s.cmd.admin.ops.push(commands::admin::OpEntry { uuid, name: name.to_string(), level: 4, bypasses_limit: false });
+    let recipe = || crate::game::recipe::recipes().by_key.contains_key("cold:ice");
+    let mut says = |s: &mut Sim, line: &str| asked(s, rx, id, line).join("; ");
+    macro_rules! is_told {
+        ($function:literal, $words:literal, $there:literal) => {
+            let told = says(&mut s, concat!("function ", $function));
+            assert_eq!(told.contains($words), $there, "{} in {told}", $words);
+        };
+    }
+
+    is_told!("cold:hail", "hail one", true);
+    assert!(recipe());
+    write("cold.zip/data/cold/function/hail.mcfunction", "tellraw @a \"hail and two\"");
+    is_told!("cold:hail", "hail one", true);
+    says(&mut s, "reload");
+    is_told!("cold:hail", "hail and two", true);
+    // Something cannot be read: all of it stays as it was, until that is mended.
+    write("cold.zip/data/cold/function/hail.mcfunction", "tellraw @a \"three of them\"");
+    write("cold.zip/data/cold/recipe/ice.json", r#"{"type": "minecraft:crafting_shapeless", "ingredients": 5}"#);
+    assert!(says(&mut s, "reload").contains("Reload failed"));
+    is_told!("cold:hail", "hail and two", true);
+    assert!(recipe());
+    write("cold.zip/data/cold/recipe/ice.json", snow);
+    says(&mut s, "reload");
+    is_told!("cold:hail", "three of them", true);
+    assert!(recipe());
+
+    // The plugin starts anew with what its files say now, and nobody is told to restart the server.
+    write("cold.zip/data/cold/function/hail.mcfunction", "tellraw @a \"the fourth hail\"");
+    assert_eq!(says(&mut s, "plugins check").matches("change at once").count(), 1);
+    assert_eq!(says(&mut s, "plugins reload changed"), "Restarted cold. 1 other went on");
+    is_told!("cold:hail", "the fourth hail", true);
+    // A new one counts at once too; one that cannot be read is left out by itself, until it can.
+    write("wind.zip/pack.mcmeta", meta);
+    write("wind.zip/data/wind/function/blow.mcfunction", "tellraw @a \"a breeze\"");
+    write("mist.zip/pack.mcmeta", meta);
+    write("mist.zip/data/mist/function/rise.mcfunction", "tellraw @a \"a fog\"");
+    write("mist.zip/data/mist/predicate/p.json", "[7]");
+    let told = says(&mut s, "plugins reload changed");
+    assert!(told.starts_with("Started mist and wind. 2 others went on; mist has data pack files that"), "{told}");
+    is_told!("wind:blow", "a breeze", true);
+    is_told!("mist:rise", "a fog", false);
+    says(&mut s, "reload");
+    is_told!("mist:rise", "a fog", false);
+    assert_eq!(s.plugins.troubles().len(), 1);
+    write("mist.zip/data/mist/predicate/p.json", r#"{"type": "minecraft:weather_check", "raining": true}"#);
+    says(&mut s, "reload");
+    is_told!("mist:rise", "a fog", true);
+    assert_eq!(s.plugins.troubles(), Vec::<String>::new());
+    // One that is switched off or gone takes its files with it.
+    says(&mut s, "plugins off cold");
+    is_told!("cold:hail", "the fourth", false);
+    assert!(!recipe());
+    says(&mut s, "plugins on cold");
+    is_told!("cold:hail", "the fourth hail", true);
+    assert!(recipe());
+    std::fs::remove_dir_all(settings.folder.join("wind.zip")).unwrap();
+    assert_eq!(says(&mut s, "plugins reload changed"), "Stopped wind. 3 others went on");
+    is_told!("wind:blow", "a breeze", false);
+
+    // What only counts at the start waits for that, and the owner is told.
+    write("cold.zip/data/cold/dimension_type/ice.json", "{}");
+    let told = says(&mut s, "plugins reload changed");
+    assert!(told.contains("restart the server to apply that") && told.contains("Restarted cold"), "{told}");
+    is_told!("cold:hail", "the fourth hail", true);
     done(s, settings);
 }
 

@@ -694,6 +694,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Data packs and resource packs from Modrinth: `/plugins find <words>` lists them, `/plugins get modrinth:<name>` installs one with
   what it needs, and `/plugins updates` and `update` look after it. One this Flint cannot read is not installed.
   `/plugins remove` takes a pack or plugin out of the folder again, and `/plugins back` undoes that.
+- [x] Functions, recipes, loot and advancements of data packs in the plugins folder change without a restart: `/reload` reads changed
+  files again, `/plugins reload` finds new packs too
 - [x] Looking after plugins with buttons, for operators on phones and consoles: `/plugins menu` on both
   editions. Tested with scripted clients.
 - [x] Plugins' commands with parts (numbers, players, places, items, lists of names of their own): shown,
@@ -1129,6 +1131,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
     ([guide](plugin-sdk/guide/addons.md#dialogs-of-data-packs)). Checked with scripted clients only
   - [x] Words to click on in the chat as buttons for Bedrock players
     ([guide](plugin-sdk/guide/addons.md#menus-in-the-chat)). Checked with scripted clients only
+  - [x] Java's screens of advancements and statistics as forms for Bedrock players, and the pop-ups
+    ([guide](plugin-sdk/guide/addons.md#advancements-of-data-packs)). Checked with scripted clients only
   - [ ] Blocks with a look of their own (`blockstates/note_block.json` and the like)
 - [x] Potions with effects of their own and changed attributes are written on the item for Bedrock players, as Java's tooltip has them
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or

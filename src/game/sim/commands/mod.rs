@@ -614,6 +614,9 @@ impl Sim {
         if self.try_plugin_command(Some(id), line) || self.try_cross_save(Origin::Player(id), line) || self.try_backup(Origin::Player(id), line) || self.try_history(Origin::Player(id), line) || self.try_source(Origin::Player(id), line) || self.try_replays(Origin::Player(id), line) || self.try_own_of_bedrock(Origin::Player(id), line) {
             return;
         }
+        if self.try_progress_screen(id, line) {
+            return;
+        }
         self.settle_tickets();
         (self.cmd.signed, self.cmd.typist) = (signed, Some(id));
         self.own_chain(|s| s.run_command(src, line));

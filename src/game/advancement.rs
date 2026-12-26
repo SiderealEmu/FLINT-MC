@@ -95,6 +95,11 @@ impl Advancement {
     pub fn name(&self) -> Text {
         self.display.as_ref().map_or_else(|| Text::plain(&*self.id), |d| d.decorated())
     }
+    /// Whether somebody has it who met these criteria at these times.
+    pub fn is_done(&self, times: &[Option<i64>]) -> bool {
+        let met = |c: &u16| times.get(*c as usize).is_some_and(Option::is_some);
+        !self.requirements.is_empty() && self.requirements.iter().all(|r| r.iter().any(met))
+    }
     /// The place of criterion `name` in `criteria`.
     pub fn criterion(&self, name: &str) -> Option<usize> {
         self.criteria.iter().position(|c| c == name)
