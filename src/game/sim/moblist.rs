@@ -480,10 +480,10 @@ impl MobList {
     /// `set_tag` for many, and what it says of each.
     pub fn set_tags(&mut self, ids: &[i32], tag: &str, on: bool) -> Vec<Option<bool>> {
         let name = self.tagged.name(tag);
-        let (mut got, mut others) = (Vec::new(), Vec::new());
+        let (mut got, mut others) = (Vec::with_capacity(ids.len()), Vec::new());
         let map = back(&mut self.map, &self.loans);
-        let mut one = |id: i32| {
-            let e = map.get_mut(&id).filter(|e| !e.gone())?;
+        let mut one = |id: i32, e: Option<&mut Box<Mob>>| {
+            let e = e.filter(|e| !e.gone())?;
             let tags = e.tags_mut()?;
             if tags.has(&name) == on || on && tags.len() >= MOST {
                 return Some(false);
@@ -499,7 +499,18 @@ impl MobList {
             e.listed_mut().lent = self.sections.moment();
             Some(true)
         };
-        let said = ids.iter().map(|&id| one(id)).collect();
+        // (If it is about most of them, they are gone through in a row and not looked up one by one.)
+        let said = if ids.len() * 4 >= map.len() && ids.windows(2).all(|w| w[0] < w[1]) {
+            let mut row = map.range_mut(ids.first().copied().unwrap_or(0)..).peekable();
+            ids.iter()
+                .map(|&id| {
+                    while row.next_if(|e| *e.0 < id).is_some() {}
+                    one(id, row.next_if(|e| *e.0 == id).map(|e| e.1))
+                })
+                .collect()
+        } else {
+            ids.iter().map(|&id| one(id, map.get_mut(&id))).collect()
+        };
         let mut tagged = std::mem::take(&mut self.tagged);
         got.into_iter().for_each(|id| tagged.add(id, &name, &|id, tag| self.keeps_tag(id, tag)));
         self.tagged = tagged;
