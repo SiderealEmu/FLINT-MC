@@ -1080,6 +1080,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   - [x] Particles and sounds that animations of their mobs give off
   - [x] What their rules put into new land: trees, plants, structures, with Bedrock's own formulas
     ([what is taken](plugin-sdk/guide/addons.md#what-grows-and-stands-in-new-land))
+  - [x] Their own biomes, on a part of the game's land ([guide](plugin-sdk/guide/addons.md#biomes-of-an-add-on)); any plugin and data
+    pack can bring one in the same way ([guide](plugin-sdk/guide/land.md#a-biome-among-the-games-own))
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or
   Python, with the SDK and the guide in it, and `[plugins] watch` starts a plugin anew when its file changes
 - [x] One plugin is updated, switched on or off or started anew while all others go on, and what it did

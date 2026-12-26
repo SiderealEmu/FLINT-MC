@@ -37,6 +37,11 @@ impl Zip {
     /// Add a file, with its folders. Text shrinks under deflate; data that does not
     /// (PNG is compressed already) is stored as it is.
     pub fn file(&mut self, name: &str, data: &[u8]) {
+        // (Which of two of one name counts is up to who reads the pack.)
+        if !self.files.insert(name.to_string()) {
+            debug_assert!(false, "a pack has two files {name}");
+            return;
+        }
         let mut at = 0;
         while let Some(i) = name[at..].find('/') {
             at += i + 1;
@@ -46,7 +51,6 @@ impl Zip {
                 self.entry(dir, &[], &[], 0, 0x10);
             }
         }
-        self.files.insert(name.to_string());
         let mut enc = DeflateEncoder::new(Vec::new(), Compression::new(9));
         let packed = enc.write_all(data).ok().and_then(|_| enc.finish().ok()).filter(|p| p.len() < data.len());
         match packed {

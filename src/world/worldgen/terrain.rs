@@ -260,6 +260,7 @@ impl Generator {
         settings.world_height = height;
         let rs = RandomState::new(&settings, seed);
         let rule_json = settings.json.get("material_rule").cloned().ok_or("noise settings without material_rule")?;
+        let rule_json = super::own_biomes::with_grounds(rule_json, || source.possible_biomes());
         let rules = Rules::new(&rs, loader, &rule_json, settings.sea_level, settings.anchors())?;
         let default_fluid = super::feature::predicate::parse_state(settings.json.get("default_fluid").ok_or("No key default_fluid")?)?;
         let picker = FluidPicker { sea_level: settings.sea_level, default_fluid };

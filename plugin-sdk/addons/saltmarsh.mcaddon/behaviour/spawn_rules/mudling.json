@@ -8,7 +8,7 @@
         "minecraft:brightness_filter": { "min": 0, "max": 7, "adjust_for_weather": true },
         "minecraft:weight": { "default": 60 },
         "minecraft:herd": { "min_size": 1, "max_size": 2 },
-        "minecraft:biome_filter": { "any_of": [{"test": "has_biome_tag", "value": "swamp"}, {"test": "has_biome_tag", "value": "mangrove_swamp"}] }
+        "minecraft:biome_filter": { "any_of": [{"test": "has_biome_tag", "value": "swamp"}, {"test": "has_biome_tag", "value": "salt_marsh"}, {"test": "has_biome_tag", "value": "mangrove_swamp"}] }
       }
     ]
   }

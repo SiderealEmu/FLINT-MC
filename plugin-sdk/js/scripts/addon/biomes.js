@@ -75,10 +75,49 @@ const all = new Map(Object.entries(theirs).map(([java, words]) => [`minecraft:${
 const dimensions = { 'minecraft:overworld': 'overworld', 'minecraft:the_nether': 'nether', 'minecraft:the_end': 'the_end' }
 const whole = { 'minecraft:overworld': '#minecraft:is_overworld', 'minecraft:the_nether': '#minecraft:is_nether', 'minecraft:the_end': '#minecraft:is_end' }
 const is = (words, tag) => words.has(tag) || (tag === 'overworld' && words.has('overworld_generation'))
-/** Java's biomes of each dimension. */
-const inDimension = Object.fromEntries(Object.entries(dimensions).map(([id, tag]) => [id, [...all.keys()].filter(biome => is(all.get(biome), tag))]))
+/** The biomes of each dimension. */
+const sorted = () => Object.fromEntries(Object.entries(dimensions).map(([id, tag]) => [id, [...all.keys()].filter(biome => is(all.get(biome), tag))]))
+let inDimension = sorted()
 
 const plain = name => String(name).toLowerCase().replace(/^minecraft:/, '')
+
+/** One of the add-on's own is there from now on: Flint's id of it, its name on Bedrock and its tags. */
+export function joins(id, name, tags) {
+  all.set(id, new Set([plain(name), ...tags]))
+  inDimension = sorted()
+}
+
+/** Flint's id for a biome by its name on Bedrock; undefined: there is none. */
+export const biomeNamed = name => [...all].find(([, words]) => words.values().next().value === plain(name))?.[0]
+/** The same, of the game's own only. */
+export const javaNamed = name => (biomeNamed(name)?.startsWith('minecraft:') ? biomeNamed(name) : undefined)
+/** Java's name for a dimension. */
+export const dimensionOf = name => ({ nether: 'minecraft:the_nether' })[plain(name)] ?? `minecraft:${plain(name)}`
+/** The tags that a biome has on Bedrock, by its id here. */
+export const tagsOf = java => [...(all.get(java) ?? [])].slice(1)
+
+// Tags that say nothing about what a place is like.
+const beside = /^(overworld|overworld_generation|nether|the_end|animal|monster|mutated|rare|hills|edge|plateau|cold|warm|no_legacy_worldgen|bee_habitat|slime|surface_mineshaft|fast_fishing|high_seas|temperate_ocean|spawns?_.*|has_structure_.*)$/
+
+/**
+ * The biome of the game that one with these tags is like: what grows there, and who lives there, goes by the tags on Bedrock. `bare`:
+ * it is only like it in what all land has, and these features are none of that. `from`: whose land it takes, which counts between
+ * two that are just as like it.
+ */
+export function likeOf(tags, from, nether) {
+  const kind = words => new Set([...words].filter(word => nether || !beside.test(word)))
+  const known = new Set([...all].filter(([java]) => java.startsWith('minecraft:')).flatMap(([, words]) => [...kind([...words].slice(1))]))
+  const theirs = [...new Set(tags)].filter(tag => known.has(tag) && (nether || !beside.test(tag)))
+  if (!theirs.length && !nether) return { biome: 'minecraft:stony_peaks', bare: ['minecraft:ore_emerald', 'minecraft:ore_infested'] }
+  let [best, most] = [undefined, -1]
+  for (const java of inDimension[nether ? 'minecraft:the_nether' : 'minecraft:overworld'].filter(java => java.startsWith('minecraft:'))) {
+    const words = kind(tagsOf(java))
+    const both = theirs.filter(tag => words.has(tag)).length
+    const near = both / (words.size + theirs.length - both || 1) + (from.includes(java) ? 0.001 : 0)
+    if (near > most) [best, most] = [java, near]
+  }
+  return { biome: best }
+}
 
 /** Whether a biome with these words gets through a filter. What else a filter asks for (the light, the height) is no biome's fault. */
 function passes(filter, words) {

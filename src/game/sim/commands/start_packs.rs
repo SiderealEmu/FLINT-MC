@@ -7,6 +7,7 @@
 use super::packs::{self, Pack};
 use super::packtags;
 use crate::data::start_files::{self, Files, Unread};
+use crate::world::worldgen::own_biomes;
 use crate::world::worldgen::structure::template;
 use crate::game::plugin_packs;
 use crate::game::features::Features;
@@ -183,6 +184,7 @@ fn gather(found: &[Pack], selected: &[String]) -> Gathered {
             None => wrong(reg, format!("{ns}:{name}"), "there is no such file to merge into"),
         }
     }
+    own_biomes::like_others(&mut files);
     for path in gone.iter().filter(|p| registry_of(p).is_some()) {
         files.entry(path.to_string()).or_insert(None);
     }

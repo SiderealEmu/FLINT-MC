@@ -19,6 +19,7 @@ pub mod mth;
 mod nearest;
 pub mod noise;
 pub mod own;
+pub mod own_biomes;
 mod own_ground;
 pub mod providers;
 pub mod rand;

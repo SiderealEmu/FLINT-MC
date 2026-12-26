@@ -336,12 +336,12 @@ impl Generator {
         };
         let vol = Volume::stepped(side, layers, side, min_x, from, min_z, apart, 16, apart);
         let mut ctx = Ctx::cached();
-        let many = matches!(self.source, biome::Source::MultiNoise(_));
+        let many = self.source.by_climate();
         let climate = self.source.volume_climates(&self.rs, &mut ctx, &vol);
         let mut known = std::collections::HashMap::new();
         let mut at = |x: i32, layer: i32, z: i32| {
             if many {
-                return self.source.biome_of(&climate, vol.index(x, layer, z));
+                return self.source.biome_of(&climate, vol.index(x, layer, z), (vol.block_x(x) >> 2, vol.block_z(z) >> 2));
             }
             // Of the other kinds none changes within a chunk, or with the height.
             let (qx, qz) = (vol.block_x(x) >> 2, vol.block_z(z) >> 2);
@@ -397,6 +397,7 @@ impl Generator {
 mod tests {
     use super::*;
     use crate::world::worldgen::biome::Source;
+    use std::sync::Arc;
 
     /// The band search finds the same column tops as a scan of the whole chunk's density.
     #[test]
@@ -460,7 +461,17 @@ mod tests {
     /// from below its lowest ground to above its highest.
     #[test]
     fn biomes_around_the_surface_are_the_real_ones() {
-        let src = || Source::MultiNoise(biome::preset("overworld").unwrap());
+        biomes_are_the_real_ones(|| Source::MultiNoise(biome::preset("overworld").unwrap()));
+    }
+
+    /// So are they where packs have biomes of their own among the game's.
+    #[test]
+    fn biomes_that_took_land_are_the_real_ones() {
+        let takers = crate::world::worldgen::own_biomes::Takers::some(12345);
+        biomes_are_the_real_ones(|| Source::Shared(Arc::new((Source::MultiNoise(biome::preset("overworld").unwrap()), takers.clone()))));
+    }
+
+    fn biomes_are_the_real_ones(src: impl Fn() -> Source) {
         let g = Generator::new("overworld", src(), 12345, -64, 384).unwrap();
         let far = Generator::new("overworld", src(), 12345, -64, 384).unwrap();
         for (cx, cz) in [(6, -2), (0, 0), (211, 350), (-140, 30), (37, 112), (-640, 95), (1000, -2000), (300, 300)] {

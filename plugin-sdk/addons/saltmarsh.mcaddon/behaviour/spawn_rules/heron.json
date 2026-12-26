@@ -9,7 +9,7 @@
         "minecraft:weight": { "default": 12 },
         "minecraft:herd": { "min_size": 1, "max_size": 3 },
         "minecraft:biome_filter": {
-          "any_of": [{"test": "has_biome_tag", "value": "swamp"}, {"test": "has_biome_tag", "value": "river"}, {"test": "has_biome_tag", "value": "beach"}]
+          "any_of": [{"test": "has_biome_tag", "value": "swamp"}, {"test": "has_biome_tag", "value": "salt_marsh"}, {"test": "has_biome_tag", "value": "river"}, {"test": "has_biome_tag", "value": "beach"}]
         }
       }
     ]

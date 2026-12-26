@@ -370,6 +370,11 @@ check('dimensions', () => {
   same(['overworld', 'nether', 'the_end'].map(id => world.getDimension(id).id), ['minecraft:overworld', 'minecraft:nether', 'minecraft:the_end'], 'all')
   same(mc.DimensionTypes.getAll().length >= 3, true, 'that there are three')
   same(over().getBiome(at(0, -60, 0)).id, 'minecraft:plains', 'the biome')
+  // (The add-on's own has all of the Nether.)
+  const { x, z } = world.getDimension('nether').calculateClosestBiomeFromSeed(at(40, 64, 40), 'ground:warren')
+  same(Math.abs(x - 40) < 65 && Math.abs(z - 40) < 65, true, 'where its own biome is')
+  same(over().calculateClosestBiomeFromSeed(at(0, 64, 0), 'minecraft:desert'), undefined, 'a biome that is nowhere')
+  fails(() => over().calculateClosestBiomeFromSeed(at(0, 64, 0), 'ground:nothing'), 'no biome')
 })
 check('what there is', () => {
   same(mc.BlockTypes.get('minecraft:stone').id, 'minecraft:stone', 'a block')

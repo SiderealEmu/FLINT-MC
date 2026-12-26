@@ -12,6 +12,7 @@ import { landOf } from './land.js'
 import { Loot } from './loot.js'
 import { Mobs } from './mobs.js'
 import { Names } from './names.js'
+import { ownBiomes } from './own-biomes.js'
 import { withOwn } from './nbt.js'
 import { Particles } from './particles.js'
 import { recipesOf } from './recipes.js'
@@ -100,6 +101,8 @@ function contentOf(addon, names, uses, scripts) {
       return one
     })
   }
+  // (Where mobs turn up and things grow is said by the tags of biomes, these among them.)
+  const biomes = ownBiomes(addon, names, makeBlocks.states, sounds)
   for (const [id, [, entity]] of mobs) {
     // (What only flies is thrown: see uses.js.)
     if (uses.projectiles.has(id)) continue
@@ -117,6 +120,8 @@ function contentOf(addon, names, uses, scripts) {
     taken.add(name)
     add('recipes', path, () => recipesOf(names, file, name))
   }
+  made.worldFiles.push(...biomes.files.map(file => convert('WorldFile', file, file.path)))
+  made.tags.push(...biomes.tags)
   // (A script can give anything out of its loot tables, and so can the chests of its structures.)
   for (const path of loot.tables.keys()) addon.try(path, () => void loot.named(path))
   const structure = file => withOwn(addon.bytes(file), names, makeBlocks.states, path => loot.named(path))
@@ -137,6 +142,7 @@ function contentOf(addon, names, uses, scripts) {
     api.about({
       addon, names, scripts, structure, loot: loot.made, states: makeBlocks.states, projectiles: uses.projectiles,
       sounds: { id: sound => heard.get(sound) },
+      biomes: biomes.ids,
       features,
       particles: new Map([...particles.all].map(([id, { name }]) => [id, `${names.id}:${name}`])),
       icons: new Map(pictures.map(([path, icon]) => [path, `${names.id}:${icon.name}`])),

@@ -209,13 +209,15 @@ impl Pack {
 
 /// What an add-on's scripts may do beyond the game itself, by the names that Bedrock's calls have. Without scripts: nothing.
 pub fn powers(pack: &Pack) -> Powers {
-    const CALLS: [(&str, Power); 8] = [
+    const CALLS: [(&str, Power); 10] = [
         ("runCommand", Power::Commands),
         ("runCommandAsync", Power::Commands),
         ("queue_command", Power::Commands),
         ("addTag", Power::Commands),
         ("removeTag", Power::Commands),
         ("setDifficulty", Power::Commands),
+        ("calculateClosestBiomeFromSeed", Power::Commands),
+        ("findClosestBiome", Power::Commands),
         ("gameRules", Power::Settings),
         ("transferPlayer", Power::Transfers),
     ];

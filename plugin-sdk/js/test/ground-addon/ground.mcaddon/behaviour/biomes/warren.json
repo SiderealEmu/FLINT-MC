@@ -1,0 +1,24 @@
+{
+  "format_version": "1.21.110",
+  "minecraft:biome": {
+    "description": { "identifier": "ground:warren" },
+    "components": {
+      "minecraft:climate": { "temperature": 2, "downfall": 0 },
+      "minecraft:tags": { "tags": ["nether", "monster", "warren"] },
+      "minecraft:replace_biomes": {
+        "replacements": [
+          { "dimension": "minecraft:nether", "targets": ["minecraft:hell", "minecraft:crimson_forest", "minecraft:warped_forest", "minecraft:soulsand_valley", "minecraft:basalt_deltas"], "amount": 1 }
+        ]
+      },
+      "minecraft:surface_builder": {
+        "builder": {
+          "type": "minecraft:capped",
+          "floor_materials": ["ground:lamp"],
+          "ceiling_materials": ["minecraft:glowstone"],
+          "sea_material": "minecraft:lava",
+          "foundation_material": "minecraft:netherrack"
+        }
+      }
+    }
+  }
+}

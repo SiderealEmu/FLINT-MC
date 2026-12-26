@@ -2,7 +2,7 @@
 // generator reads them as they are (src/world/worldgen/feature/addon.rs), once every name in them is one that Flint has:
 // here they become files of a data pack. Ores that a rule places without formulas are ores as any plugin's.
 import { ownBlock } from './api/ids.js'
-import { biomesByDimension, biomesWith } from './biomes.js'
+import { biomeNamed, biomesByDimension, biomesWith } from './biomes.js'
 import { molang } from './molang.js'
 
 const list = value => (value === undefined ? [] : Array.isArray(value) ? value : [value])
@@ -144,9 +144,10 @@ class Features {
   }
 }
 
-/** Formulas ask for Bedrock's tags of biomes; the generator knows which biomes there are. */
-const formula = text => text.replace(/\bq(?:uery)?\.has_biome_tag\s*\(([^)]*)\)/gi, (_, tags) => {
-  const biomes = biomesWith([...tags.matchAll(/['"]([^'"]*)['"]/g)].map(([, tag]) => tag))
+/** Formulas ask for Bedrock's biomes and their tags; the generator knows which biomes there are. */
+const formula = text => text.replace(/\bq(?:uery)?\.(has_biome_tag|is_biome)\s*\(([^)]*)\)/gi, (_, asks, given) => {
+  const named = [...given.matchAll(/['"]([^'"]*)['"]/g)].map(([, one]) => one)
+  const biomes = asks.toLowerCase() === 'is_biome' ? named.map(name => biomeNamed(name)).filter(Boolean) : biomesWith(named)
   return `query.is_biome(${biomes.map(biome => `'${biome}'`).join(', ')})`
 })
 

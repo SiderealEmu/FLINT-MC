@@ -762,6 +762,7 @@ pub fn bedrock_files(models: &[Model], files: &mut Vec<(String, Vec<u8>)>) {
     if models.is_empty() {
         return;
     }
+    let names: std::collections::HashSet<String> = models.iter().filter(|m| m.leads()).map(bedrock_name).collect();
     for (k, m) in models.iter().enumerate().filter(|(_, m)| m.leads()) {
         let name = bedrock_name(m);
         // Pictures, geometries and materials that several of a family have are there once.
@@ -769,7 +770,14 @@ pub fn bedrock_files(models: &[Model], files: &mut Vec<(String, Vec<u8>)>) {
         let mut skins: [Vec<String>; 3] = Default::default();
         let mut all: [serde_json::Map<String, Json>; 3] = Default::default();
         let place = |n: usize| if n == 0 { "default".to_string() } else { format!("skin{n}") };
-        let suffix = |n: usize| if n == 0 { String::new() } else { format!("_{n}") };
+        // (Not what another model's files are called: beside `lamp` there may be a `lamp_2`.)
+        let suffix = |n: usize| {
+            let mut after = if n == 0 { String::new() } else { format!("_{n}") };
+            while n > 0 && names.contains(&format!("{name}{after}")) {
+                after.insert(0, '_');
+            }
+            after
+        };
         let family: Vec<&Model> = models[k..].iter().filter(|o| o.actor == m.id).collect();
         for m in &family {
             let (sheet, side) = atlas(m);
@@ -1190,6 +1198,13 @@ mod tests {
         let controller = &read("render_controllers/flint_sea_wave0.json")["render_controllers"]["controller.render.flint.sea_wave0"];
         assert_eq!(controller["arrays"]["textures"]["Array.pictures"], json!(["Texture.default", "Texture.skin1", "Texture.default"]));
         assert_eq!(controller["arrays"]["geometries"]["Array.shapes"], json!(["Geometry.default", "Geometry.default", "Geometry.skin1"]));
+        // One beside them that has the name their second picture would have.
+        let mut all = vec![one("sea:wave", 1, 255, 1), one("sea:wave1", 2, 255, 2), one("sea:wave_1", 3, 255, 1)];
+        (all[1].actor, all[1].skin) = (all[0].id.clone(), 1);
+        let mut files = Vec::new();
+        bedrock_files(&all, &mut files);
+        let pictures: Vec<&str> = files.iter().filter_map(|f| f.0.strip_prefix("textures/entity/flint/")).collect();
+        assert_eq!(pictures, ["sea_wave.png", "sea_wave__1.png", "sea_wave_1.png"]);
         assert_eq!(controller["arrays"]["materials"]["Array.looks"], json!(["Material.default", "Material.blended", "Material.default"]));
         assert_eq!(read("entity/flint_sea_rock.entity.json")["minecraft:client_entity"]["description"]["render_controllers"], json!(["controller.render.default"]));
     }

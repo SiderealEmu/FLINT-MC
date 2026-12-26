@@ -736,18 +736,16 @@ impl<'a> Gc<'a> {
     pub fn could_exist_in_column(&mut self, x: i32, z: i32, min_y: i32, max_y: i32) -> bool {
         let (qx, qz, qmin, qmax) = (x >> 2, z >> 2, min_y >> 2, max_y >> 2);
         let g = self.g;
-        match &g.source {
-            Source::MultiNoise(_) => {
-                let n = qmax - qmin + 1;
-                let vol = Volume::stepped(1, n, 1, qx << 2, qmin << 2, qz << 2, 4, 4, 4);
-                let biomes = g.source.volume_biomes(&g.rs, &mut self.climate, &vol);
-                biomes.iter().any(|&b| self.allows(b))
-            }
-            _ => (qmin..=qmax).any(|qy| {
-                let b = g.biome_at(&mut self.climate, qx, qy, qz);
-                self.allows(b)
-            }),
+        if g.source.by_climate() {
+            let n = qmax - qmin + 1;
+            let vol = Volume::stepped(1, n, 1, qx << 2, qmin << 2, qz << 2, 4, 4, 4);
+            let biomes = g.source.volume_biomes(&g.rs, &mut self.climate, &vol);
+            return biomes.iter().any(|&b| self.allows(b));
         }
+        (qmin..=qmax).any(|qy| {
+            let b = g.biome_at(&mut self.climate, qx, qy, qz);
+            self.allows(b)
+        })
     }
 
     pub fn could_exist_in_terrain_column(&mut self, x: i32, z: i32) -> bool {
