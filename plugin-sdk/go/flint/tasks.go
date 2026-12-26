@@ -14,7 +14,7 @@ type task struct {
 
 var running *task
 
-// Go begins a task. In it [Sleep], [AskForm], [Fetch], [RunJob] and [FindNearest] can be used, which wait
+// Go begins a task. In it [Sleep], [AskForm], [Fetch], [RunJob], [FindNearest] and [ShownMenu.Click] can be used, which wait
 // while the game goes on. What a command runs is in a task already.
 //
 //	flint.Go(func() {
@@ -59,6 +59,7 @@ const (
 	ofWeb
 	ofPlaces
 	ofJobs
+	ofMenus
 )
 
 type question struct {

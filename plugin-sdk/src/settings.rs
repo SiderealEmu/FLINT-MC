@@ -19,7 +19,7 @@
 //!
 //! ```ignore
 //! if settings::toggle("welcome") {
-//!     player.send(&settings::text("message"));
+//!     player.send_message(&settings::text("message"));
 //! }
 //! ```
 //!

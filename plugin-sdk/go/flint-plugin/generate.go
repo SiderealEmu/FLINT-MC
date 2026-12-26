@@ -40,8 +40,11 @@ func functionName(name string) string {
 // Events that the SDK answers itself, or before the plugin hears of them (package flint, inner.go).
 var first = map[string]bool{
 	"on-command": true, "on-complete": true, "on-timer": true, "on-form-response": true, "on-place-found": true, "on-http-response": true, "on-job-done": true,
-	"on-quit": true, "on-word": true, "run-job": true, "make-chunk": true,
+	"on-quit": true, "on-word": true, "on-menu-click": true, "on-menu-close": true, "run-job": true, "make-chunk": true,
 }
+
+// Those of them that a plugin can hear of too.
+var second = map[string]bool{"on-quit": true, "on-complete": true, "on-menu-click": true, "on-menu-close": true}
 
 // Records that are made in a way of their own (package flint).
 var byHand = map[string]bool{"block-area": true}
@@ -681,7 +684,7 @@ func (g *maker) events() string {
 		if !strings.HasPrefix(e.name, "on-") {
 			name = "On" + name
 		}
-		if !first[e.name] || e.name == "on-quit" || e.name == "on-complete" {
+		if !first[e.name] || second[e.name] {
 			fmt.Fprintf(&out, "%sfunc %s(do %s) { %s = append(%s, do) }\n\n", doc(e.doc, "", name+" has a function hear of this event."), g.own(name, "the event "+e.name), does, list, list)
 		}
 

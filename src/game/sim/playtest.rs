@@ -1601,6 +1601,8 @@ mod tests {
         names.retain(|n| !["misbehave", "flood"].contains(&n.as_str()));
         names.sort();
         assert!(names.iter().all(|n| example(n).join("tests").is_dir()), "an example has no tests: {names:?}");
+        // What `tasks` of the Rust SDK can do.
+        names.push("../tests/errands".into());
         // One in JavaScript, one in Python, and those in Java, Kotlin, Go and C#.
         names.extend(["../js/examples/fortune", "../python/examples/quiz"].map(String::from));
         names.extend(["examples/contest", "examples/homes", "examples/hello-java", "examples/hello-kotlin", "tests/ground"].map(|n| format!("../java/{n}")));

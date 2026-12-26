@@ -33,10 +33,11 @@ impl From<BlockArea> for Building {
 /// Buildings out of the files of other programs, and into them:
 ///
 /// ```ignore
-/// let file = std::fs::read(flint_plugin::data_dir().join("house.schem"))?;
+/// let file = std::fs::read(flint_plugin::data_dir().join("house.schem")).map_err(|e| e.to_string())?;
 /// let house = Building::read(&file)?;
 /// house.place(corner)?;
-/// std::fs::write(flint_plugin::data_dir().join("house.mcstructure"), house.write(BuildingFormat::Bedrock)?)?;
+/// let bedrocks = house.write(BuildingFormat::Bedrock)?;
+/// std::fs::write(flint_plugin::data_dir().join("house.mcstructure"), bedrocks).map_err(|e| e.to_string())?;
 /// ```
 impl Building {
     /// Read one: `.schem`, `.litematic`, `.schematic`, `.nbt` or `.mcstructure`; Flint sees by itself

@@ -44,3 +44,21 @@ test what a plugin answers
   Alex sees "the second one hears it, too"
   Alex says hush
   Alex does not see "hush"
+
+test menus whose clicks are waited for
+  Bea joins
+  console runs /give Alex minecraft:emerald 3
+  Alex runs /look
+  Alex clicks minecraft:emerald in the inventory with shift
+  Alex clicks slot 0
+  Alex clicks slot 0
+  Alex clicks slot 1
+  Alex sees "first: 1"
+  Alex sees "the first is gone, with 3 emeralds"
+  Alex runs /look
+  Alex clicks slot 2
+  Alex sees "the first is gone: true, the second is not"
+  Alex clicks slot 0
+  Alex sees "second: 0 primary"
+  Alex leaves
+  Bea sees "the second is gone"

@@ -12,6 +12,7 @@
 
 use flint_plugin::prelude::*;
 use flint_plugin::storage;
+use flint_plugin::tasks::Task;
 use std::collections::BTreeMap;
 
 /// The list of names the commands complete.
@@ -22,21 +23,11 @@ const DARK: u32 = 12;
 /// A game has only the land round its player: further away there is nothing to see.
 const FURTHEST: f64 = 160.0;
 
-/// Where somebody is in a scene.
-#[derive(Clone, Copy, PartialEq)]
-enum Part {
-    /// Their screen goes dark, and the scene begins.
-    Before,
-    During,
-    /// It goes dark again, and they get their eyes back.
-    After,
-}
-
 struct Watcher {
-    shots: Vec<CameraShot>,
-    name: String,
-    part: Part,
-    timer: u32,
+    /// What shows them the scene.
+    task: Task,
+    /// They see it now, and may leave.
+    sees: bool,
 }
 
 struct Cinema {
@@ -88,7 +79,37 @@ fn add(p: &Player, name: &str, given: &Given) -> Result<String, String> {
     Ok(format!("Place {} of the scene {name}", lines.len()))
 }
 
+/// Show somebody a scene, from the dark before it to the dark after it.
+async fn show(p: Player, name: String, shots: Vec<CameraShot>) {
+    p.fade_screen(BLACK, DARK, 100, DARK);
+    tasks::sleep(DARK).await;
+    // (Unless they died on the way into it.)
+    if p.move_camera(&shots).is_ok() {
+        p.fade_screen(BLACK, 0, 2, DARK);
+        p.send_title("", &name);
+        p.send_action_bar("Sneak to leave");
+        tasks::with(|me: &mut Cinema| me.sees(&p, true));
+        tasks::sleep(shots.iter().map(|s| s.ticks + s.stay).sum::<u32>().max(40)).await;
+    }
+    leave(p).await;
+}
+
+/// It goes dark again, and they get their eyes back.
+async fn leave(p: Player) {
+    tasks::with(|me: &mut Cinema| me.sees(&p, false));
+    p.fade_screen(BLACK, DARK, 4, DARK);
+    tasks::sleep(DARK).await;
+    p.release_camera();
+    tasks::with(|me: &mut Cinema| me.watchers.remove(&p.id));
+}
+
 impl Cinema {
+    fn sees(&mut self, p: &Player, sees: bool) {
+        if let Some(w) = self.watchers.get_mut(&p.id) {
+            w.sees = sees;
+        }
+    }
+
     fn play(&mut self, p: &Player, name: &str, shots: &[CameraShot]) -> Result<(), String> {
         let first = shots.first().ok_or("There is nothing in this scene")?;
         if p.location.distance(&first.at) > FURTHEST {
@@ -100,40 +121,29 @@ impl Cinema {
         // The first place is where it begins: nothing flies there.
         let mut shots = shots.to_vec();
         shots[0].ticks = 0;
-        p.fade_screen(BLACK, DARK, 100, DARK);
-        let timer = server::schedule(DARK, 0);
-        self.watchers.insert(p.id, Watcher { shots, name: name.to_string(), part: Part::Before, timer });
+        let task = tasks::start(show(p.clone(), name.to_string(), shots));
+        self.watchers.insert(p.id, Watcher { task, sees: false });
         Ok(())
     }
 
-    /// The next part of a scene, and when the one after it comes.
-    fn go_on(&mut self, id: i32) {
-        let Some(w) = self.watchers.get_mut(&id) else { return };
-        let Some(p) = server::get_player(id) else {
-            self.watchers.remove(&id);
-            return;
-        };
-        let wait = match w.part {
-            Part::Before if p.move_camera(&w.shots).is_ok() => {
-                p.fade_screen(BLACK, 0, 2, DARK);
-                p.send_title("", &w.name);
-                p.send_action_bar("Sneak to leave");
-                w.part = Part::During;
-                w.shots.iter().map(|s| s.ticks + s.stay).sum::<u32>().max(40)
-            }
-            Part::During => {
-                p.fade_screen(BLACK, DARK, 4, DARK);
-                w.part = Part::After;
-                DARK
-            }
-            // (Or they died on the way into it.)
-            Part::Before | Part::After => {
-                p.release_camera();
-                self.watchers.remove(&id);
-                return;
-            }
-        };
-        w.timer = server::schedule(wait, 0);
+    /// What `/scene` answers.
+    fn scene(&mut self, call: &Call) -> Result<String, String> {
+        let name = call.text("scene").unwrap_or_default();
+        if call.has("add") {
+            add(call.me()?, name, call)
+        } else if call.has("remove") {
+            storage::get(&key(name)).ok_or_else(|| format!("There is no scene called {name}"))?;
+            storage::delete(&key(name));
+            tell_names()?;
+            Ok(format!("The scene {name} is gone"))
+        } else if call.has("list") {
+            Ok(format!("Scenes: {}", names().join(", ")))
+        } else {
+            let who = if call.has("who") { call.players("who") } else { vec![call.me()?.clone()] };
+            let shots = scene(name).ok_or_else(|| format!("There is no scene called {name}"))?;
+            who.iter().try_for_each(|p| self.play(p, name, &shots))?;
+            Ok(format!("{} see {name}", who.len()))
+        }
     }
 }
 
@@ -156,58 +166,22 @@ impl Plugin for Cinema {
             .form(named("play").into_iter().chain([part::players("who")]))
             .form(named("remove"))
             .form([part::word("list")])
-            .register()?;
+            .run(|me: &mut Cinema, call| me.scene(call).map(|said| server::reply(&said)))?;
         tell_names()?;
         Ok(Cinema { watchers: BTreeMap::new() })
     }
 
-    fn on_command(&mut self, sender: CommandSender, _command: String, _args: Vec<String>) -> Outcome {
-        let given = Command::given();
-        let name = given.text("scene").unwrap_or_default();
-        let said = if given.has("add") {
-            sender.player().ok_or("Stand where the camera is to be".to_string()).and_then(|p| add(p, name, &given))
-        } else if given.has("remove") {
-            if storage::get(&key(name)).is_none() {
-                Err(format!("There is no scene called {name}"))
-            } else {
-                storage::delete(&key(name));
-                tell_names().map(|()| format!("The scene {name} is gone"))
-            }
-        } else if given.has("list") {
-            Ok(format!("Scenes: {}", names().join(", ")))
-        } else {
-            let who = if given.has("who") { given.players("who") } else { sender.player().cloned().into_iter().collect() };
-            match scene(name) {
-                None => Err(format!("There is no scene called {name}")),
-                Some(_) if who.is_empty() => Err("Say who is to see it".into()),
-                Some(shots) => who.iter().try_for_each(|p| self.play(p, name, &shots)).map(|()| format!("{} see {name}", who.len())),
-            }
-        };
-        match said {
-            Ok(s) => server::reply(&s),
-            Err(s) => server::refuse(&s),
-        }
-        Outcome::Allow
-    }
-
-    fn on_timer(&mut self, task: u32) -> Outcome {
-        if let Some(id) = self.watchers.iter().find(|(_, w)| w.timer == task).map(|(id, _)| *id) {
-            self.go_on(id);
-        }
-        Outcome::Allow
-    }
-
     fn on_toggle_sneak(&mut self, player: Player, sneaking: bool) -> Outcome {
-        if sneaking && self.watchers.get(&player.id).is_some_and(|w| w.part == Part::During) {
-            server::cancel_task(self.watchers[&player.id].timer);
-            self.go_on(player.id);
+        if let Some(w) = self.watchers.get_mut(&player.id).filter(|w| sneaking && w.sees) {
+            w.task.cancel();
+            *w = Watcher { task: tasks::start(leave(player)), sees: false };
         }
         Outcome::Allow
     }
 
     fn on_quit(&mut self, player: Player) -> Outcome {
         if let Some(w) = self.watchers.remove(&player.id) {
-            server::cancel_task(w.timer);
+            w.task.cancel();
         }
         Outcome::Allow
     }

@@ -422,6 +422,7 @@ impl Generator {
     /// To be called every few seconds: noise biomes nobody has asked for in half a minute or more
     /// are forgotten.
     pub fn forget_idle(&self) {
+        self.rs.forget_idle();
         let mut m = self.noise_biomes.lock().unwrap();
         m.rounds += 1;
         if m.rounds >= 6 {

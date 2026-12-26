@@ -25,7 +25,8 @@ public final class Generate {
         Set.of("attacker", "entity", "id", "ignore", "only", "owner", "player", "shooter", "target", "vehicle", "viewer", "who");
     /** What the SDK does with an event itself, before the plugin is told (in {@code Inner}). */
     private static final Set<String> FIRST = Set.of(
-        "on-command", "on-complete", "on-timer", "on-form-response", "on-place-found", "on-http-response", "on-job-done", "on-quit", "on-word");
+        "on-command", "on-complete", "on-timer", "on-form-response", "on-place-found", "on-http-response", "on-job-done", "on-quit", "on-word",
+        "on-menu-click", "on-menu-close");
     /** More numbers than these are handed over in memory. */
     private static final int MOST = 16;
     private static final Object MISSING = new Object();

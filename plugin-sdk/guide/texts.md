@@ -7,29 +7,52 @@
 A command that says how it is written is shown, completed and checked by the game, on both
 editions, before the plugin hears of it:
 
+<!-- code: struct Warps; impl Plugin for Warps { fn enable() -> Result<Self, String> { any() } }
+impl Warps { fn place(&self, name: &str) -> Option<Location> { any() } } -->
 ```rust
 Command::new("warp")
     .description("Go to a place by its name")
     .form([part::name("name", "places")])
     .form([part::name("name", "places"), part::players("who")])
-    .register()?;
-
-fn on_command(&mut self, sender: CommandSender, _command: String, _args: Vec<String>) -> Outcome {
-    let given = Command::given();
-    let Some(place) = self.place(given.text("name").unwrap_or_default()) else {
-        server::refuse("There is no such warp");
-        return Outcome::Allow;
-    };
-    for p in given.players("who") { p.teleport(place); }
-    Outcome::Allow
-}
+    .run(|me: &mut Warps, call| {
+        let place = me.place(call.text("name").unwrap_or_default()).ok_or("There is no such warp")?;
+        let who = if call.has("who") { call.players("who") } else { vec![call.me()?.clone()] };
+        for p in &who { p.teleport(place); }
+        server::reply(&format!("{} on the way", who.len()));
+        Ok(())
+    })?;
 ```
+
+An error is told in red to whoever typed it, and the command counts as failed. `call.me()` is the player
+who typed it, or such an error for the console and command blocks. `call.sender`, `call.command` (the name
+that was typed, which may be an alias) and `call.args` (the words) are there too.
+
+What asks something back or takes its time is a [task](events.md#later-and-waiting-for-an-answer). It has the call for itself, and
+borrows the plugin when it needs it:
+
+<!-- code: struct Homes; impl Plugin for Homes { fn enable() -> Result<Self, String> { any() } }
+impl Homes { fn forget(&mut self, uuid: &str) {} } -->
+```rust
+async fn forget_home(call: Call) -> Result<(), String> {
+    let player = call.me()?;
+    if tasks::ask(player, &Form::confirm("Your home", "Forget where it is?", "Yes", "No")).await? == FormResponse::Confirmed(true) {
+        tasks::with(|me: &mut Homes| me.forget(&player.uuid));
+        call.reply("It is forgotten");
+    }
+    Ok(())
+}
+
+Command::new("forget-home").description("Forget where your home is").task(forget_home)?;
+```
+
+`call.reply` and `call.refuse`, and the error at the end, reach whoever typed the command also after a wait. A command that is added
+with `register()` comes to the plugin's `on_command`, where `Command::given()` has the parts.
 
 Each `form` is one way to write it, made of parts that each have a name of their own, words included.
 `form([])` is the command alone. A line that fits no form is refused with the game's own words ("Expected
 whole number") and never reaches the plugin.
 
-| Part | Typed | `given.` |
+| Part | Typed | `call.` |
 | --- | --- | --- |
 | `word("give")` | this very word | `has("give")` |
 | `choice("colour", &["red", "blue"])` | one of these words | `text` |
@@ -51,7 +74,7 @@ whole number") and never reaches the plugin.
   completed with. Set it again whenever it changes: Bedrock players' lists follow within two seconds.
   It is only an offer: the plugin says whether there is such a name.
 - **`text` and `rest`** are completed by the plugin itself, in `on_complete` (Java only).
-- **Refusing:** `server::refuse("why")` tells the player so in red, and the command counts as failed for
+- **Refusing:** the error, or `server::refuse("why")`, tells the player so in red, and the command counts as failed for
   command blocks, functions and `/execute store success`. `server::reply` is the answer of one that
   worked.
 - **The place:** `server::command_place()` is where the command is used: at the player's feet, on a
@@ -118,10 +141,13 @@ let line = words::fill_in(self, &settings::text("greeting"), Some(&player));
 A plugin that knows something others may want to show has words, too. Their names begin with its id
 and a dot:
 
+<!-- code: impl Shown { fn coins(&self, who: &Player) -> i64 { any() } fn richest(&self, place: usize) -> Option<String>
+  { any() } } -->
 ```rust
 fn enable() -> Result<Self, String> {
     words::register("bank.balance", "how many coins the player has")?;
-    // …
+    words::register("bank.richest", "the names of the richest, `{bank.richest:3}` the third")?;
+    Ok(Self::default())
 }
 
 fn on_word(&mut self, word: String, detail: String, about: Option<Player>) -> Option<String> {

@@ -34,6 +34,7 @@ pub mod optimize;
 pub mod far;
 pub mod follow;
 mod hollow;
+mod lanes;
 pub mod reveal;
 mod heights;
 pub mod odds;

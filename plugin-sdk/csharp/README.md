@@ -181,6 +181,7 @@ new Command("start").Run(async call =>
 | --- | --- |
 | `await Timers.Wait(20)` | waits a second (20 ticks) |
 | `await Forms.Ask(player, form)`, `Forms.Choose(...)`, `Forms.Confirm(...)`, `Forms.Fill(...)` | shows a [form](../guide/screens.md#menus-and-the-screen) and waits for what they say: which button, yes or no, or what each field holds |
+| `while (await shop.Click() is { } click)` | the clicks in an [item menu](../guide/screens.md#menus-and-the-screen), which `var shop = Menus.Open(player, menu)` shows, until it is closed |
 | `await Http.Get(url)`, `Http.Send(request)` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows |
 | `await Jobs.Run(Count, input)` | long work [on another core](../guide/events.md#work-on-other-cores): a static method that makes bytes of bytes |
 | `await Places.Find(near, PlaceKind.Biome, "desert")` | the nearest [biome or structure](../guide/players.md#records-borders-and-finding-places) |
@@ -257,6 +258,7 @@ says what else is to be known.
 
 `Server.ReadBlocks` takes up to a million blocks at once into a `BlockArea`, which can be changed and put down again, turned or not:
 
+<!-- code: let plot: BlockPos -->
 ```csharp
 var house = Server.ReadBlocks(corner, otherCorner);
 house.Replace("oak_planks", "birch_planks");

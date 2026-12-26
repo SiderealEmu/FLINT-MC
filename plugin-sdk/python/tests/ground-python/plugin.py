@@ -2,8 +2,8 @@
 
 import math
 
-from flint_plugin import AreaPlacing, BlockPos, Building, BuildingEntity, JobError, NewWorld, OwnLand, ServerError, WorldGround
-from flint_plugin import Area, Dice, Noise, building_parts, command, job, land, server, sleep
+from flint_plugin import AreaPlacing, BlockPos, Building, BuildingEntity, ItemMenu, ItemStack, JobError, MenuItem, MenuKeeping, NewWorld, OpenSlot, OwnLand
+from flint_plugin import Area, Dice, Noise, Refuse, ServerError, WorldGround, building_parts, command, job, land, open_menu, server, sleep
 
 
 def same(got, want):
@@ -46,6 +46,37 @@ async def jobs(call):
         await total("many")
     except JobError as error:
         call.reply(f"job: {str(error).splitlines()[0]}")
+
+
+def stone(*slots):
+    return [MenuItem(slot, ItemStack("minecraft:stone")) for slot in slots]
+
+
+@command
+async def look(call):
+    if not call.player:
+        raise Refuse("Only a player can do that")
+    first = open_menu(call.player, ItemMenu("First", 1, stone(0, 1, 2), [OpenSlot(8)], MenuKeeping.HAND_OVER))
+    async for click in first:
+        if click.slot == 2:
+            break
+        call.reply(f"first: {click.slot}")
+        # (What is clicked meanwhile waits.)
+        if click.slot == 0:
+            await sleep(20)
+        else:
+            first.close()
+    else:
+        call.reply(f"the first is gone, with {first.items[0].item.count} emeralds")
+        return
+    # Another takes its place, which ends the first.
+    second = open_menu(call.player, ItemMenu("Second", 1, stone(0)))
+    end = await first.click()
+    first.close()
+    call.reply(f"the first is gone: {str(end is None).lower()}, the second is not")
+    while click := await second.click():
+        call.reply(f"second: {click.slot} {click.click.name.lower()}")
+    server.broadcast("the second is gone")
 
 
 @command("land")
