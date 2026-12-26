@@ -223,6 +223,12 @@ const causes = {
   soul_campfire: 'campfire', stalactite: 'falling_stalactite', stalagmite: 'stalagmite', starve: 'starve', suffocation: 'in_wall', suicide: 'generic_kill', thorns: 'thorns', void: 'out_of_world', wither: 'wither',
 }
 
+/** Flint's name of a loot table, one of the add-on's or the game's: `loot_tables/chests/simple_dungeon.json`, `chests/simple_dungeon`. */
+export function tableOf(path) {
+  const name = path.replace(/^loot_tables\//, '').replace(/\.json$/, '').toLowerCase()
+  return own.loot.get(`loot_tables/${name}.json`) ?? `minecraft:${name}`
+}
+
 /** Something that is done here: `run(who, where)` for each that the command is run by. */
 class Deed {
   constructor(run) {
@@ -379,6 +385,23 @@ const commands = {
     const by = r.if(/^(entity|damager)$/) && selector(r.take('who does it'))
     return `damage ${who} ${amount} minecraft:${causes[cause] ?? 'generic'}${by ? ` by ${by}` : ''}`
   },
+  loot(r) {
+    const way = r.take('where it goes')
+    const slot = () => `${r.take('a slot').replace(/^slot\./, '')}${r.if(/^\d+$/)?.replace(/^/, '.') ?? ''}`
+    const to = {
+      give: () => selector(r.take('who')),
+      insert: () => r.coordinates(),
+      spawn: () => r.coordinates(),
+      replace: () => (r.take('block or entity') === 'block' ? `block ${r.coordinates()} ${slot()}` : `entity ${selector(r.take('who'))} ${slot()}`),
+    }[way]?.()
+    if (!to) throw new SyntaxError(`loot ${way} is not known`)
+    const many = way === 'replace' ? r.if(/^\d+$/) : undefined
+    const from = r.take('where it comes from')
+    const what = { loot: () => tableOf(plain(r.take('a table'))), kill: () => selector(r.take('who')), mine: () => r.coordinates() }[from]?.()
+    if (!what) throw new SyntaxError(`loot ... ${from} is not known`)
+    const tool = r.if(/^(mainhand|offhand)$/)
+    return `loot ${way} ${to}${many ? ` ${many}` : ''} ${from} ${what}${tool && from !== 'kill' ? ` ${tool}` : ''}`
+  },
   replaceitem(r) {
     const where = r.take('block or entity') === 'block' ? `block ${r.coordinates()}` : `entity ${selector(r.take('who'))}`
     const [name, number] = [r.take('a slot').replace(/^slot\./, ''), r.take('the number of the slot')]
@@ -453,6 +476,12 @@ const commands = {
     const [way, who, what, state] = [r.take('set or query'), r.take('who'), r.take('what'), r.if(/^(enabled|disabled)$/)]
     const category = { camera: 1, movement: 2, lateral_movement: 4, sneak: 5, jump: 6 }[what] ?? 0
     return deed((self, where) => each(self, where, who, one => way === 'set' && one.inputPermissions?.setPermissionCategory(category, state === 'enabled')))
+  },
+  place(r) {
+    const [kind, name] = [r.take('what'), plain(r.take('a name'))]
+    if (!/^feature(rule)?$/.test(kind)) return `place ${kind} ${name} ${r.rest()}`
+    const found = own.features[kind](name)
+    return found ? `place feature ${found}${r.done ? '' : ` ${r.coordinates()}`}` : deed(() => lacks(`the ${kind} ${name}`))
   },
   structure(r) {
     const [way, name] = [r.take('load, save or delete'), plain(r.take('a name'))]

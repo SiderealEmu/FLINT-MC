@@ -1,6 +1,7 @@
 // The mobs of an add-on. Each is made like one of the game's, the one that behaves most as its files ask for, and has
 // the add-on's look, movements, strengths, drops, sounds and places.
 import * as host from 'flint:script/source'
+import { biomesOf } from './biomes.js'
 import { molang } from './molang.js'
 import { title } from './files.js'
 import { Look, controllersOf } from './looks.js'
@@ -19,18 +20,6 @@ const roles = [
   ['idle', /idle|stand|breath|default|general|base|main/],
 ]
 
-// What Bedrock's biome tags are in Java's words.
-const biomes = {
-  overworld: '#minecraft:is_overworld', overworld_generation: '#minecraft:is_overworld', animal: '#minecraft:is_overworld', monster: '#minecraft:is_overworld',
-  nether: '#minecraft:is_nether', the_nether: '#minecraft:is_nether', the_end: '#minecraft:is_end', forest: '#minecraft:is_forest', taiga: '#minecraft:is_taiga', jungle: '#minecraft:is_jungle',
-  savanna: '#minecraft:is_savanna', mesa: '#minecraft:is_badlands', beach: '#minecraft:is_beach', ocean: '#minecraft:is_ocean', deep: '#minecraft:is_deep_ocean', river: '#minecraft:is_river',
-  extreme_hills: '#minecraft:is_mountain', mountain: '#minecraft:is_mountain', mountains: '#minecraft:is_mountain', hills: '#minecraft:is_hill', plains: 'minecraft:plains', desert: 'minecraft:desert',
-  swamp: 'minecraft:swamp', mangrove_swamp: 'minecraft:mangrove_swamp', birch: 'minecraft:birch_forest', roofed: 'minecraft:dark_forest', flower_forest: 'minecraft:flower_forest', mooshroom_island: 'minecraft:mushroom_fields',
-  frozen: 'minecraft:snowy_plains', ice: 'minecraft:snowy_plains', ice_plains: 'minecraft:snowy_plains', cold: 'minecraft:snowy_taiga', meadow: 'minecraft:meadow', cherry_grove: 'minecraft:cherry_grove',
-  bamboo: 'minecraft:bamboo_jungle', caves: 'minecraft:dripstone_caves', lush_caves: 'minecraft:lush_caves', dripstone_caves: 'minecraft:dripstone_caves', deep_dark: 'minecraft:deep_dark', sunflower_plains: 'minecraft:sunflower_plains',
-  soulsand_valley: 'minecraft:soul_sand_valley', crimson_forest: 'minecraft:crimson_forest', warped_forest: 'minecraft:warped_forest', basalt_deltas: 'minecraft:basalt_deltas', nether_wastes: 'minecraft:nether_wastes', pale_garden: 'minecraft:pale_garden',
-}
-
 /** The movements of some bones, and of others those that have no times of their own and that the first do not have. */
 function together(first, others) {
   const all = Object.fromEntries(Object.entries(first).map(([bone, channels]) => [bone, { ...channels }]))
@@ -42,27 +31,6 @@ function together(first, others) {
 
 /** What two animations give off that play together, by the moment. */
 const both = (first = {}, others = {}) => Object.fromEntries([...new Set([...Object.keys(first), ...Object.keys(others)])].map(time => [time, [...(first[time] ?? []), ...(others[time] ?? [])]]))
-
-/** The biomes that a filter of Bedrock's allows, as far as it names any: none is everywhere in the overworld. */
-export function biomesOf(filter) {
-  const found = new Set()
-  const look = (one, not = false) => {
-    if (Array.isArray(one)) return one.forEach(part => look(part, not))
-    if (!one || typeof one !== 'object') return
-    if (one.any_of) look(one.any_of, not)
-    if (one.all_of) look(one.all_of, not)
-    if (one.none_of) look(one.none_of, !not)
-    if (one.test === 'has_biome_tag' || one.test === 'is_biome') {
-      const away = ['!=', 'not', '<>'].includes(one.operator)
-      if (away === not && biomes[one.value]) found.add(biomes[one.value])
-    }
-  }
-  look(filter)
-  // (`all_of` a dimension and a biome is the biome.)
-  const wide = ['#minecraft:is_overworld', '#minecraft:is_nether']
-  const narrow = [...found].filter(biome => !wide.includes(biome))
-  return narrow.length ? narrow : found.size ? [...found] : ['#minecraft:is_overworld']
-}
 
 /**
  * How the see-through pixels of a mob's picture are meant, by the material it is drawn with. In many, how much of a pixel is there
@@ -300,8 +268,13 @@ export class Mobs {
       const { min_size: min = 1, max_size: max = min } = list(component(rule, 'herd'))[0] ?? {}
       const weight = Math.round(component(rule, 'weight')?.default ?? 0)
       if (weight <= 0) return []
+      const biomes = biomesOf(component(rule, 'biome_filter'))
+      if (!biomes.length) {
+        this.addon.note(`${id} does not turn up by itself: none of the biomes it asks for is there`)
+        return []
+      }
       const [least, most] = [min, Math.max(min, max)].map(size => Math.min(64, Math.max(1, Math.round(size))))
-      return [{ biomes: biomesOf(component(rule, 'biome_filter')), weight: Math.min(weight, 65535), min: least, max: most }]
+      return [{ biomes, weight: Math.min(weight, 65535), min: least, max: most }]
     })
   }
 
