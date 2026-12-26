@@ -588,8 +588,10 @@ def taken(made, work, vdir):
     os.makedirs(classes, exist_ok=True)
     os.makedirs(run, exist_ok=True)
     subprocess.run([os.path.join(java, 'javac') if java else 'javac', '-cp', path, '-d', classes, f'{HERE}/LoadPacks.java'], check=True)
+    # (How far off a feature may lie is only asked of those a biome has.)
+    empty = {'temperature': 0.5, 'downfall': 0.5, 'has_precipitation': False, 'effects': {'water_color': 1}, 'spawners': {}, 'spawn_costs': {}, 'carvers': []}
     for _ in range(8):
-        write(pack, entries(made))
+        write(pack, {**entries(made), **{f'worldgen/biome/{k}_try': {**empty, 'features': [[f't:{k}_']]} for k, m in made.items() if hasattr(m, 'step')}})
         log = subprocess.run([W.JAVA, '-Xmx1500M', '-cp', f'{path}:{classes}', 'LoadPacks', run, pack], cwd=run, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode('utf8', 'replace')
         open(f'{work}/tried{_}.txt', 'w').write(log)
         bad = {m for m in re.findall(r'\bt:([a-z]\d+)_', '\n'.join(l for l in log.split('\n') if l.startswith('>') or 'Unbound' in l))}

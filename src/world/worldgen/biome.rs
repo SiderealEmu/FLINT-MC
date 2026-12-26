@@ -1069,6 +1069,55 @@ pub fn check(id: &str, v: &serde_json::Value) -> Result<(), String> {
     Ok(())
 }
 
+/// `Biome.validateRegistry`: biomes with features that may lie further off than vanilla lets them (more than one
+/// chunk out), what it says of each, and whether that is a plugin's doing. Vanilla's own are all in order, so only
+/// what packs bring is looked at.
+pub fn placed_too_far() -> Vec<(String, String, bool)> {
+    use crate::data::start_files::{by_plugin, entries, gone, ids};
+    const PLACED: &str = "worldgen/placed_feature";
+    const BIOMES: &str = "worldgen/biome";
+    const LET: (i32, i32) = (-16, 31);
+    let short = |id: &str| id.strip_prefix("minecraft:").unwrap_or(id).to_string();
+    let written_out = entries(BIOMES).flat_map(|(id, v)| steps(&v, by_plugin(BIOMES, id))).flatten().filter(|f| f.starts_with('{'));
+    let mut far = HashMap::new();
+    for f in ids(PLACED).map(short).chain(written_out) {
+        if let Ok(placed) = super::feature::placed_ref(&f) {
+            let reach = placed.reach();
+            if !reach.is_some_and(|(lo, hi)| LET.0 <= lo && hi <= LET.1) {
+                far.insert(f, reach);
+            }
+        }
+    }
+    if far.is_empty() {
+        return Vec::new();
+    }
+    // (In the order of their registry: the first one that has a feature is told of.)
+    let vanilla = crate::vanilla::datapack().names().filter(|n| !gone(n)).filter_map(|n| n.strip_prefix(BIOMES)?.strip_prefix('/'));
+    let all: std::collections::BTreeSet<(&str, &str)> = vanilla.chain(ids(BIOMES)).map(|id| id.split_once(':').map_or((id, "minecraft"), |(ns, path)| (path, ns))).collect();
+    let mut out = Vec::new();
+    for (path, ns) in all {
+        let id = crate::data::start_files::key(ns, path);
+        let Some(biome) = crate::data::items::datapack_json(&format!("{BIOMES}/{id}")) else { continue };
+        let (mut told, mut plugin) = (Vec::new(), by_plugin(BIOMES, &id));
+        for (i, step) in steps(&biome, plugin).iter().enumerate() {
+            for (j, f) in step.iter().enumerate() {
+                let f = short(f);
+                let Some(reach) = far.remove(&f) else { continue };
+                plugin |= by_plugin(PLACED, &f);
+                let name = if f.starts_with('{') { "[unregistered]".to_string() } else { crate::data::start_files::full(&f) };
+                told.push(match reach {
+                    Some((lo, hi)) => format!("{name} (features[{i}][{j}]) has [{lo}, {hi}]"),
+                    None => format!("{name} (features[{i}][{j}]): min_inclusive must be less than or equal to max_inclusive"),
+                });
+            }
+        }
+        if !told.is_empty() {
+            out.push((id, format!("Placement(s) cover too large domain in XZ plane, must be at most [{}, {}]: {}", LET.0, LET.1, told.join(", ")), plugin));
+        }
+    }
+    out
+}
+
 struct ClimateNoises {
     temperature: Simplex,
     frozen: [(Simplex, f64, f32); 3],
