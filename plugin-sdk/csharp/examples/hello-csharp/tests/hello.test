@@ -1,0 +1,32 @@
+# What the plugin is to do. `flint --test-plugin` plays it, for Java and for Bedrock.
+
+test Whoever joins is greeted
+  Alex joins
+  Alex sees "Welcome, Alex!" in chat
+
+test The greeting tells the edition
+  Alex joins on java
+  Alex sees "You joined from Java Edition."
+  Steve joins on bedrock
+  Steve sees "You joined from Bedrock Edition."
+
+test Nobody is greeted again because Flint is updated
+  Alex joins on java
+  Steve joins on bedrock
+  the server is updated
+  Alex does not see "Welcome"
+  Steve does not see "Welcome"
+  Alex runs /hello
+  Alex sees "Hello, Alex!"
+  Alex leaves
+  Alex joins
+  Alex sees "Welcome, Alex!"
+
+test /hello says hello
+  Alex joins
+  Alex runs /hello
+  Alex sees "Hello, Alex!"
+  Alex runs /hello world
+  Alex sees "Hello, world!"
+  console runs /hello
+  console sees "Hello,"

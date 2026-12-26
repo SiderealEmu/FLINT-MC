@@ -1,0 +1,23 @@
+name: What plugins in C# run on
+description: >
+  Makes plugin-sdk/csharp/build/runner.wasm, .NET's runtime for WebAssembly with what is between it and a server. It goes into
+  the server, too (build.rs). It takes the Rust that is there already.
+runs:
+  using: composite
+  steps:
+    # (The same file for every system. Whichever is the first makes it.)
+    - id: made
+      uses: actions/cache@v4
+      with:
+        path: |
+          plugin-sdk/csharp/build/runner.wasm
+          plugin-sdk/csharp/build/runner.wasm.gz
+        key: csharp-runner-${{ hashFiles('plugin-sdk/csharp/dotnet.txt', 'plugin-sdk/csharp/runner/**') }}
+        enableCrossOsArchive: true
+    - if: steps.made.outputs.cache-hit != 'true'
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '10.0.x'
+    - if: steps.made.outputs.cache-hit != 'true'
+      run: rustup target add wasm32-wasip1 && bash plugin-sdk/csharp/runner/build.sh
+      shell: bash

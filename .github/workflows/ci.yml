@@ -141,6 +141,20 @@ jobs:
           go test ./flint
         shell: bash
         working-directory: plugin-sdk/go
+      # Plugins in C#: their examples (auction, hello-csharp), strain-csharp for what is hard, and what they run on, which
+      # goes into Flint as well (build.rs).
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: ./.github/actions/csharp-runner
+      - name: C# plugin SDK
+        run: |
+          for plugin in examples/auction examples/hello-csharp tests/strain-csharp; do
+            dotnet build --nologo "$plugin"
+            cp "$plugin/bin/${plugin#*/}.wasm" ../target/wasm32-wasip2/release/
+          done
+        shell: bash
+        working-directory: plugin-sdk/csharp
       # (On one system also with the checks that only debug builds have.)
       - name: Build tests
         run: cargo test --profile ci --locked --no-run ${{ matrix.name == 'linux-x86_64' && '--config .github/tests-with-checks.toml' || '' }}
@@ -152,6 +166,7 @@ jobs:
           FLINT_REQUIRE_PYTHON_PLUGIN: 1
           FLINT_REQUIRE_JAVA_PLUGIN: 1
           FLINT_REQUIRE_GO_PLUGIN: 1
+          FLINT_REQUIRE_CSHARP_PLUGIN: 1
       # The SCTP library has Flint's own way of sending (vendor/sctp-proto/FLINT.md).
       - name: Test the SCTP library
         if: matrix.name == 'linux-x86_64'
@@ -192,6 +207,9 @@ jobs:
         run: npm ci --no-audit --no-fund && npm run scripts
         shell: bash
         working-directory: plugin-sdk/js
+      # And what `flint --new-plugin <folder> csharp` puts there.
+      - &csharp-runner
+        uses: ./.github/actions/csharp-runner
       - name: Build
         run: cargo build --profile "$PROFILE" --locked
       - uses: actions/upload-artifact@v4
@@ -356,6 +374,7 @@ jobs:
         run: cargo build --release --locked --target wasm32-wasip2 ${{ matrix.tests && '--workspace' || '-p hello' }}
         working-directory: plugin-sdk
       - *scripts
+      - *csharp-runner
       - name: Test
         if: matrix.tests
         run: cargo test --profile ci --locked

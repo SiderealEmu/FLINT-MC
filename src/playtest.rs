@@ -45,8 +45,8 @@ const LONGEST: Duration = Duration::from_secs(300);
 /// The land of a test: the flat world of vanilla's own server, layer by layer.
 const LAND: &str = r#"{"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}]}"#;
 
-/// Where builds put plugins: Rust's, then those of the kits for JavaScript and Python.
-const BUILT: [&str; 5] = ["target/wasm32-wasip2/release", "target/wasm32-wasip2/debug", "dist", "build", "."];
+/// Where builds put plugins: Rust's, then those of the kits for other languages.
+const BUILT: [&str; 6] = ["target/wasm32-wasip2/release", "target/wasm32-wasip2/debug", "dist", "build", "bin", "."];
 
 // ---------- a test in its own server ----------
 

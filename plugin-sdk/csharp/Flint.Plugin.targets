@@ -1,0 +1,107 @@
+<Project>
+  <!--
+    What makes a plugin for Flint of a project: `dotnet build` compiles it, takes what it uses of .NET's libraries, and puts
+    both together with .NET's runtime into `bin/<id>.wasm`. A project imports this file and says nothing else that it need not:
+
+      <Project Sdk="Microsoft.NET.Sdk">
+        <Import Project="flint-plugin/Flint.Plugin.targets" />
+        <PropertyGroup>
+          <Version>0.1.0</Version>
+        </PropertyGroup>
+      </Project>
+  -->
+  <PropertyGroup>
+    <FlintSdk>$(MSBuildThisFileDirectory)</FlintSdk>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- The version of .NET's runtime that is in the plugin's file, whichever one builds it. -->
+    <FlintDotnet>$([System.IO.File]::ReadAllText('$(FlintSdk)dotnet.txt').Trim())</FlintDotnet>
+    <FlintRunner Condition="'$(FlintRunner)' == ''">$(FlintSdk)runner.wasm</FlintRunner>
+    <FlintRunner Condition="!Exists('$(FlintRunner)')">$(FlintSdk)build/runner.wasm</FlintRunner>
+    <FlintWit>$(FlintSdk)wit/flint.wit</FlintWit>
+    <FlintWit Condition="!Exists('$(FlintWit)')">$(FlintSdk)../wit/flint.wit</FlintWit>
+
+    <Nullable Condition="'$(Nullable)' == ''">enable</Nullable>
+    <ImplicitUsings Condition="'$(ImplicitUsings)' == ''">enable</ImplicitUsings>
+    <Optimize>true</Optimize>
+    <DebugType>portable</DebugType>
+    <!-- (The log names the files of the project as they are named in it.) -->
+    <PathMap>$(MSBuildProjectDirectory)/=./</PathMap>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- (So that packages lie where the plugin's own code does.) -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <DefaultItemExcludes>$(DefaultItemExcludes);flint-plugin/**</DefaultItemExcludes>
+
+    <!-- The plugin's id is the name of the project's file. -->
+    <Title Condition="'$(Title)' == ''">$(AssemblyName)</Title>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(FlintSdk)sdk/Flint.Plugin.csproj" />
+    <Using Include="Flint" />
+    <!-- What the machine it runs on does not have is told while one writes. -->
+    <SupportedPlatform Include="wasi" />
+    <PackageDownload Include="Microsoft.NETCore.App.Runtime.Mono.wasi-wasm" Version="[$(FlintDotnet)]" />
+    <PackageDownload Include="Microsoft.NET.ILLink.Tasks" Version="[$(FlintDotnet)]" />
+    <!-- The files in `resources` are inside the plugin. -->
+    <EmbeddedResource Include="resources/**/*">
+      <LogicalName>$([System.String]::Copy('%(RecursiveDir)').Replace('\', '/'))%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <!-- What the server is told of the plugin. (In a target, so that it does not matter where in the project this is imported.) -->
+  <Target Name="FlintAbout" BeforeTargets="GetAssemblyAttributes;CreateGeneratedAssemblyInfoInputsCacheFile;CoreGenerateAssemblyInfo">
+    <ItemGroup>
+      <AssemblyAttribute Include="Flint.AboutAttribute">
+        <_Parameter1>$(AssemblyName)</_Parameter1>
+        <_Parameter2>$(Title)</_Parameter2>
+        <_Parameter3>$(Version)</_Parameter3>
+        <_Parameter4 Condition="'$(Description)' != 'Package Description'">$(Description)</_Parameter4>
+        <_Parameter4 Condition="'$(Description)' == 'Package Description'"></_Parameter4>
+        <_Parameter5 Condition="'$(Authors)' != '$(AssemblyName)'">$(Authors)</_Parameter5>
+        <_Parameter5 Condition="'$(Authors)' == '$(AssemblyName)'"></_Parameter5>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
+
+  <Target Name="FlintFiles" AfterTargets="Build" DependsOnTargets="ResolveAssemblyReferences">
+    <PropertyGroup>
+      <FlintPlugin>$(MSBuildProjectDirectory)/bin/$(AssemblyName).wasm</FlintPlugin>
+      <FlintLinked>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)linked/</FlintLinked>
+      <FlintPack>$(NuGetPackageRoot)microsoft.netcore.app.runtime.mono.wasi-wasm/$(FlintDotnet)/runtimes/wasi-wasm/</FlintPack>
+      <FlintLinker>$(NuGetPackageRoot)microsoft.net.illink.tasks/$(FlintDotnet)/tools/net/illink.dll</FlintLinker>
+      <FlintTool>$(FlintSdk)tool/bin/flint-plugin.dll</FlintTool>
+    </PropertyGroup>
+    <ItemGroup>
+      <FlintPart Include="@(ReferenceCopyLocalPaths)" Condition="'%(Extension)' == '.dll' and '%(ReferenceCopyLocalPaths.DestinationSubDirectory)' == ''" />
+    </ItemGroup>
+    <Error Condition="!Exists('$(FlintRunner)')" Code="FLINT" Text="$(FlintSdk)build/runner.wasm is not there: `bash plugin-sdk/csharp/runner/build.sh` makes it" />
+  </Target>
+
+  <Target Name="FlintPlugin" AfterTargets="FlintFiles" DependsOnTargets="FlintFiles"
+          Inputs="$(MSBuildAllProjects);@(IntermediateAssembly);@(FlintPart);$(FlintTool);$(FlintRunner);$(FlintWit)" Outputs="$(FlintPlugin)">
+    <RemoveDir Directories="$(FlintLinked)" />
+    <!--
+      The plugin's own code stays as it is, and so do packages that do not say that they can be cut. What of .NET and the SDK
+      nobody uses goes.
+    -->
+    <ItemGroup>
+      <FlintOption Include="-a &quot;%(IntermediateAssembly.FullPath)&quot; all" />
+      <FlintOption Include="-x &quot;$(FlintSdk)sdk/ILLink.Descriptors.xml&quot;" />
+      <FlintOption Include="-d &quot;$(FlintPack)lib/net10.0&quot; -d &quot;$(FlintPack)native&quot;" />
+      <FlintOption Include="-reference &quot;%(FlintPart.FullPath)&quot;" />
+      <FlintOption Include="--trim-mode link --action copy -b true --notrimwarn -out &quot;$(FlintLinked)&quot;" />
+      <FlintOption Include="--feature System.Globalization.Invariant true" />
+      <FlintOption Include="--feature System.StartupHookProvider.IsSupported false" />
+      <FlintOption Include="--feature System.Diagnostics.Tracing.EventSource.IsSupported false" />
+      <FlintOption Include="--feature System.Diagnostics.Debugger.IsSupported false" />
+      <FlintOption Include="--feature System.Reflection.Metadata.MetadataUpdater.IsSupported false" />
+      <FlintOption Include="--feature System.Resources.ResourceManager.AllowCustomResourceTypes false" />
+      <FlintOption Include="--feature System.Text.Encoding.EnableUnsafeUTF7Encoding false" />
+      <FlintOption Include="@(FlintLinkerOption)" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)linker.rsp" Lines="@(FlintOption)" Overwrite="true" />
+    <Exec Command="dotnet &quot;$(FlintLinker)&quot; @&quot;$(IntermediateOutputPath)linker.rsp&quot;" StandardOutputImportance="low" StandardErrorImportance="high" />
+    <Exec Command="dotnet &quot;$(FlintTool)&quot; fit &quot;$(FlintRunner)&quot; &quot;$(FlintWit)&quot; &quot;$(FlintLinked.TrimEnd('/'))&quot; $(AssemblyName) &quot;$(FlintImpact)&quot; &quot;$(FlintPlugin)&quot;" StandardOutputImportance="high" />
+  </Target>
+</Project>

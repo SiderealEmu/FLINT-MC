@@ -23,6 +23,7 @@ import java.util.function.Function;
  */
 public final class Command {
     private static final Map<String, Command> ALL = new HashMap<>();
+    private static final Map<String, Command> ALIASES = new HashMap<>();
     private CommandSpec spec;
     private Consumer<CommandCall> run;
     private Function<CommandCall, List<String>> complete;
@@ -79,11 +80,18 @@ public final class Command {
     public void run(Consumer<CommandCall> run) {
         this.run = run;
         Server.registerCommand(spec);
-        ALL.put(spec.name(), this);
+        ALL.put(spec.name().toLowerCase(), this);
+        for (String alias : spec.aliases()) ALIASES.put(alias.toLowerCase(), this);
+    }
+
+    /** The command somebody typed: a command's own name comes before another's alias. */
+    private static Command of(String name) {
+        Command command = ALL.get(name);
+        return command != null ? command : ALIASES.get(name);
     }
 
     static Outcome typed(CommandSender sender, String name, List<String> args) {
-        Command command = ALL.get(name);
+        Command command = of(name);
         if (command == null) return null;
         CommandCall call = new CommandCall(sender, name, args, !command.spec.forms().isEmpty());
         try {
@@ -101,7 +109,7 @@ public final class Command {
     }
 
     static List<String> completed(CommandSender sender, String name, List<String> args) {
-        Command command = ALL.get(name);
+        Command command = of(name);
         if (command == null || command.complete == null) return null;
         String typed = args.isEmpty() ? "" : args.get(args.size() - 1).toLowerCase();
         List<String> out = new ArrayList<>();

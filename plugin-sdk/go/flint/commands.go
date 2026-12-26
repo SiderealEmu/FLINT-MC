@@ -28,7 +28,15 @@ type Command struct {
 	Complete func(call *Call) []string
 }
 
-var commands = map[string]*Command{}
+// By their names. An alias has its place in the other map, as a command's own name comes first.
+var commands, aliases = map[string]*Command{}, map[string]*Command{}
+
+func commandOf(name string) *Command {
+	if c := commands[name]; c != nil {
+		return c
+	}
+	return aliases[name]
+}
 
 // AddCommand adds a command to the game. This can be done from Enable on.
 func AddCommand(c Command) {
@@ -41,11 +49,14 @@ func AddCommand(c Command) {
 			spec.Permission = &c.Permission
 		}
 	}))
-	commands[c.Name] = &c
+	commands[strings.ToLower(c.Name)] = &c
+	for _, alias := range c.Aliases {
+		aliases[strings.ToLower(alias)] = &c
+	}
 }
 
 func innerOnCommand(sender CommandSender, name string, args []string) Outcome {
-	c := commands[name]
+	c := commandOf(name)
 	if c == nil {
 		return OutcomeUnhandled
 	}
@@ -72,7 +83,7 @@ func innerOnCommand(sender CommandSender, name string, args []string) Outcome {
 }
 
 func innerOnComplete(sender CommandSender, name string, args []string) []string {
-	c := commands[name]
+	c := commandOf(name)
 	if c == nil || c.Complete == nil {
 		return hearOpen("OnComplete", doOnComplete, func(do func(CommandSender, string, []string) []string) []string { return do(sender, name, args) })
 	}

@@ -1,0 +1,72 @@
+before every test
+  Alex joins
+  Bea joins
+
+test One sells, another buys
+  console runs /give Alex minecraft:diamond 3
+  Alex selects minecraft:diamond
+  Alex runs /auction sell 5
+  Alex sees "3 diamond is on offer for 5"
+  Alex has 0 minecraft:diamond
+  console runs /give Bea minecraft:emerald 7
+  Bea runs /auction
+  Bea sees "Auction" in the menu
+  Bea clicks minecraft:diamond
+  Bea sees "Buy 3 diamond for 5 emerald?"
+  Bea presses "Buy"
+  Bea sees "You bought 3 diamond"
+  Bea has 3 minecraft:diamond
+  Bea has 2 minecraft:emerald
+  Alex sees "Bea bought your 3 diamond: here is 5 emerald"
+  Alex has 5 minecraft:emerald
+  Bea runs /auction
+  Bea clicks "Nothing is on offer"
+
+test Who cannot pay keeps what they have
+  console runs /give Alex minecraft:diamond 1
+  Alex selects minecraft:diamond
+  Alex runs /auction sell 5
+  console runs /give Bea minecraft:emerald 4
+  Bea runs /ah
+  Bea clicks minecraft:diamond
+  Bea presses "Buy"
+  Bea sees "That takes 5 emerald"
+  Bea has 4 minecraft:emerald
+  Bea has 0 minecraft:diamond
+
+test What was sold is paid to who is away
+  console runs /give Alex minecraft:diamond 1
+  Alex selects minecraft:diamond
+  Alex runs /auction sell 5
+  Alex leaves
+  console runs /give Bea minecraft:emerald 5
+  Bea runs /auction
+  Bea clicks minecraft:diamond
+  Bea presses "Buy"
+  Bea has 1 minecraft:diamond
+  Alex joins
+  Alex sees "From the auction: 5 emerald"
+  Alex has 5 minecraft:emerald
+
+test One takes back what one offered
+  console runs /give Alex minecraft:diamond 1
+  Alex selects minecraft:diamond
+  Alex runs /auction sell 5
+  Alex runs /auction mine
+  Alex sees "Your offers" in the menu
+  Alex clicks minecraft:diamond
+  Alex sees "Here is your diamond"
+  Alex has 1 minecraft:diamond
+
+test There is an end to what one can offer
+  console runs /plugins settings auction offers.most 1
+  Alex runs /auction sell 5
+  Alex sees "Hold what you want to sell"
+  console runs /give Alex minecraft:diamond 2
+  Alex selects minecraft:diamond
+  Alex runs /auction sell 5
+  console runs /give Alex minecraft:bread 2
+  Alex selects minecraft:bread
+  Alex runs /auction sell 5
+  Alex sees "You have 1 things on offer already"
+  Alex has 2 minecraft:bread

@@ -4,7 +4,7 @@ before every test
   Alex joins as an operator
 
 test memory is tidied up while the server hands things over
-  Alex runs /small
+  Alex runs /very-small
   Alex sees "small: minecraft:grass_block"
   Alex runs /large
   Alex sees "large: 10"
