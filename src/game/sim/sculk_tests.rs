@@ -548,3 +548,27 @@ fn veins_and_lichen_are_placed_face_by_face() {
     assert_eq!(name_at(&s, [3, -60, 3]), "glow_lichen");
     assert_eq!((s.prop([3, -60, 3], "down"), s.prop([3, -60, 3], "waterlogged")), ("true", "true"));
 }
+
+/// Sensors have their turns in the order they were put down, as all block entities have. Here the one that
+/// goes quiet last decides whether a dispenser hears that its power is gone: the upper one reaches it only
+/// through the block between them.
+#[test]
+fn sensors_go_in_the_order_they_were_put_down() {
+    let (dispenser, side, top) = ([0, -60, 0], [0, -59, 1], [0, -57, 0]);
+    for (order, stays) in [([top, side], "false"), ([side, top], "true")] {
+        let mut s = sim(&format!("sensors-{stays}"));
+        let (_id, _rx) = join(&mut s, [5.5, -60.0, 5.5]);
+        s.command_setblock(dispenser, "dispenser[facing=up]");
+        s.command_setblock([0, -58, 0], "dispenser[facing=up]");
+        for p in order {
+            s.command_setblock(p, "sculk_sensor");
+        }
+        step(&mut s, 1);
+        s.game_event(GameEvent::Explode, [3.5, -57.5, 1.0], GameCtx::NONE);
+        step(&mut s, 3);
+        assert_eq!((phase(&s, side), phase(&s, top), s.prop(dispenser, "triggered")), ("active", "active", "true"));
+        step(&mut s, 30);
+        assert_eq!((phase(&s, side), phase(&s, top)), ("cooldown", "cooldown"));
+        assert_eq!(s.prop(dispenser, "triggered"), stays, "put down {order:?}");
+    }
+}

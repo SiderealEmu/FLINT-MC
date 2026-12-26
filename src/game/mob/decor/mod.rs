@@ -468,6 +468,11 @@ pub fn set_direction(m: &mut Mob, d: u8) {
     snap(m);
 }
 
+/// The way a saved painting or frame faces.
+pub fn saved_direction(c: &Compound, painting: bool) -> u8 {
+    if painting { from_2d(c.whole("facing").unwrap_or(0) as i8 as i32) } else { from_3d(c.whole("Facing").unwrap_or(0) as i8 as i32) }
+}
+
 /// Hang a new frame or painting in a block, facing `d` (the items' constructors).
 pub fn place(m: &mut Mob, pos: [i32; 3], d: u8) {
     if let Some(h) = hang_mut(m) {
@@ -870,7 +875,7 @@ impl Behavior for Hanging {
             h.pos = pos;
         }
         if m.ty == id::PAINTING {
-            set_direction(m, from_2d(c.whole("facing").unwrap_or(0) as i8 as i32));
+            set_direction(m, saved_direction(c, true));
             if let Some(v) = c.str("variant").and_then(variant_id) {
                 set_variant(m, v);
             }
@@ -885,7 +890,7 @@ impl Behavior for Hanging {
             h.drop_chance = chance;
             h.fixed = fixed;
         }
-        set_direction(m, from_3d(c.whole("Facing").unwrap_or(0) as i8 as i32));
+        set_direction(m, saved_direction(c, false));
         m.set_shared_flag(super::data::flag::INVISIBLE, c.flag("Invisible"));
         m.old_pos = m.pos;
     }
