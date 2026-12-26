@@ -176,8 +176,8 @@ what it sends.
   end of the login, the registries, the end of the configuration, and as soon as the client's settings are here (or known from
   an earlier visit since the start) the world. The answers are heard as they come, and checked as ever. What has to wait
   still does: encryption, resource packs, the code of conduct, the companion mod, a pause menu in the player's language, and what the
-  game answers from its network thread before it can speak in the world. Who comes back over a line with a quarter of
-  a second there and back sees the first land after 1.1 seconds instead of 1.9, all near land after 1.8 instead of 2.8 and the
+  game answers from its network thread before it can speak in the world. Who joins over a line with a quarter of
+  a second there and back, for the first time or again, sees the first land after 1.1 seconds instead of 1.9, all near land after 1.8 instead of 2.8 and the
   whole view of 16 chunks after 5.2 instead of 6.0; at home (30 ms) it is a tenth of a second, over 4 Mbit a third. The same
   bytes are sent, and other news comes as quickly meanwhile
   ([`tools/link_bench.py`](../tools/link_bench.py)). A program in between that cannot take this is noticed when
