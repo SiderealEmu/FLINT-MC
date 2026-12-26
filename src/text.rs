@@ -4,6 +4,7 @@
 
 use crate::data::frozen::Texts;
 use crate::nbt::{Compound, Tag};
+use crate::plugin::fonts::{self, Fonts};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
@@ -300,7 +301,7 @@ impl Text {
     pub fn to_legacy_in(&self, language: &str) -> String {
         let words = crate::vanilla::languages::words(language);
         let mut s = String::new();
-        render(&self.0, &mut s, Way { codes: Codes::Java, language, words: words.as_deref() }, &mut Vec::new());
+        render(&self.0, &mut s, Way { codes: Codes::Java, language, words: words.as_deref(), signs: None }, &mut Vec::new());
         s
     }
     /// The text with the `§` codes of Bedrock clients, in the language of who reads it
@@ -321,7 +322,7 @@ impl Text {
     pub fn to_tested(&self) -> String {
         let reader = READER.with_borrow(|r| r.clone());
         let mut s = String::new();
-        render(&self.0, &mut s, Way { codes: Codes::None, language: reader.as_deref().unwrap_or("en_us"), words: None }, &mut Vec::new());
+        render(&self.0, &mut s, Way { codes: Codes::None, language: reader.as_deref().unwrap_or("en_us"), words: None, signs: None }, &mut Vec::new());
         s
     }
     /// The same for text that stands alone where the client draws in a style of its own
@@ -339,9 +340,17 @@ impl Text {
     fn for_reader(&self, codes: Codes, out: &mut String, stack: &mut Vec<Style>) {
         // (Most texts are a name or a number: the same in every language.)
         let reader = READER.with_borrow(|r| r.clone()).filter(|_| !matches!(self.0, Tag::String(_)));
-        let Some(language) = reader else { return render(&self.0, out, codes.into(), stack) };
-        let words = crate::vanilla::languages::words(&language);
-        render(&self.0, out, Way { codes, language: &language, words: words.as_deref() }, stack);
+        let signs = crate::plugin::content::get().and_then(|c| c.fonts.as_ref());
+        match reader {
+            None => render(&self.0, out, Way { signs, ..codes.into() }, stack),
+            Some(language) => {
+                let words = crate::vanilla::languages::words(&language);
+                render(&self.0, out, Way { codes, language: &language, words: words.as_deref(), signs }, stack);
+            }
+        }
+        if signs.is_some() {
+            fonts::settle(out);
+        }
     }
 }
 
@@ -431,15 +440,24 @@ struct Way<'a> {
     language: &'a str,
     /// The game's words in that language. English takes the place of those that are missing.
     words: Option<&'a crate::vanilla::languages::Words>,
+    /// For Bedrock's players: what they see of packs' fonts.
+    signs: Option<&'a Fonts>,
 }
 
 impl From<Codes> for Way<'static> {
     fn from(codes: Codes) -> Self {
-        Way { codes, language: "en_us", words: None }
+        Way { codes, language: "en_us", words: None, signs: None }
     }
 }
 
 impl Way<'_> {
+    fn put(&self, text: &str, stack: &[Style], out: &mut String) {
+        match self.signs {
+            Some(signs) => signs.write(text, stack.last().and_then(|s| s.font.as_deref()), out),
+            None => out.push_str(text),
+        }
+    }
+
     /// The text behind a key. (Names of what plugins add are under keys too, `item.gems.ruby`,
     /// when a plugin has them in several languages. A pack's words go before the game's, as on Java.)
     fn word(&self, key: &str) -> Option<&str> {
@@ -515,10 +533,12 @@ pub struct Style {
     underlined: bool,
     strike: bool,
     obfuscated: bool,
+    /// Only where that says anything (`Way::signs`).
+    font: Option<Arc<str>>,
 }
 
 impl Style {
-    const PLAIN: Style = Style { color: None, bold: false, italic: false, underlined: false, strike: false, obfuscated: false };
+    const PLAIN: Style = Style { color: None, bold: false, italic: false, underlined: false, strike: false, obfuscated: false, font: None };
     /// How both editions draw the name given to an item, and the lines under it.
     pub const ITEM_NAME: Style = Style { italic: true, ..Style::PLAIN };
     pub const ITEM_LORE: Style = Style { color: Some('5'), italic: true, ..Style::PLAIN };
@@ -555,13 +575,18 @@ fn render(t: &Tag, out: &mut String, way: Way, stack: &mut Vec<Style>) {
             st.underlined = flag("underlined", st.underlined);
             st.strike = flag("strikethrough", st.strike);
             st.obfuscated = flag("obfuscated", st.obfuscated);
+            if way.signs.is_some()
+                && let Some(font) = c.str("font")
+            {
+                st.font = Some(font.into());
+            }
             let changed = codes != Codes::None && st.codes(codes) != parent.codes(codes);
             if changed {
                 out.push_str(&st.codes(codes));
             }
             stack.push(st);
             if let Some(s) = c.str("text") {
-                out.push_str(s);
+                way.put(s, stack, out);
             } else if let Some(key) = c.str("translate") {
                 let args: Vec<&Tag> = c.list("with").map(|l| l.iter().collect()).unwrap_or_default();
                 let fmt = way.word(key).or(c.str("fallback")).unwrap_or(key);
@@ -573,6 +598,8 @@ fn render(t: &Tag, out: &mut String, way: Way, stack: &mut Vec<Style>) {
                 out.push_str(sc.str("value").unwrap_or(""));
             } else if let Some(sel) = c.str("selector") {
                 out.push_str(sel);
+            } else if let Some(sign) = c.str("sprite").and_then(|name| way.signs?.picture(c.str("atlas"), name)) {
+                out.push(sign);
             } else if let Some(sprite) = c.str("sprite") {
                 // A picture from an atlas: its fallback, or its name in brackets.
                 match c.get("fallback") {
@@ -608,6 +635,7 @@ fn render(t: &Tag, out: &mut String, way: Way, stack: &mut Vec<Style>) {
                 render(i, out, way, stack);
             }
         }
+        Tag::String(s) => way.put(s, stack, out),
         other => out.push_str(&tag_plain(other)),
     }
 }
@@ -624,7 +652,7 @@ fn format_into(fmt: &str, args: &[&Tag], out: &mut String, way: Way, stack: &mut
             i += 1;
             continue;
         }
-        out.push_str(&fmt[lit..i]);
+        way.put(&fmt[lit..i], stack, out);
         if i + 1 < b.len() && b[i + 1] == b'%' {
             out.push('%');
             i += 2;
@@ -656,7 +684,7 @@ fn format_into(fmt: &str, args: &[&Tag], out: &mut String, way: Way, stack: &mut
         i = j;
         lit = i;
     }
-    out.push_str(&fmt[lit..]);
+    way.put(&fmt[lit..], stack, out);
 }
 
 #[cfg(test)]

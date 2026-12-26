@@ -45,6 +45,7 @@ mod evs;
 pub mod fences;
 pub mod flats;
 pub mod follow;
+pub mod fonts;
 pub mod fixed;
 pub mod formula;
 pub mod hung;

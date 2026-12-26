@@ -9,11 +9,14 @@ use crate::data::items;
 use crate::game::ItemStack;
 use crate::nbt::{Compound, Tag};
 use serde_json::Value as Json;
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The kinds of files that hand out items.
 const FOLDERS: [&str; 5] = ["function/", "recipe/", "loot_table/", "item_modifier/", "villager_trade/"];
+/// Those that have texts for players besides.
+const TOLD: [&str; 6] = ["advancement/", "chat_type/", "dialog/", "enchantment/", "jukebox_song/", "painting_variant/"];
 /// Together no more than this is kept.
 const MOST: usize = 32 << 20;
 
@@ -21,6 +24,9 @@ const MOST: usize = 32 << 20;
 const FILLS: [&str; 2] = ["custom_color", "custom_effects"];
 /// Heads with a skin of their own look as nobody's game knows them.
 const HEADS: [&str; 1] = ["player_head"];
+/// Texts that name pictures, and so many of those there are at most.
+const PICTURES: [&str; 1] = ["sprite"];
+const MOST_PICTURES: usize = 1024;
 
 static WANTED: AtomicBool = AtomicBool::new(false);
 /// A plugin fills bottles of its own.
@@ -34,7 +40,7 @@ pub fn want() {
 
 /// Whether a file of a data pack is to be shown to [`seen`], by its path after the namespace.
 pub fn wants(path: &str) -> bool {
-    WANTED.load(Ordering::Relaxed) && FOLDERS.iter().any(|f| path.starts_with(f))
+    WANTED.load(Ordering::Relaxed) && FOLDERS.iter().chain(&TOLD).any(|f| path.starts_with(f))
 }
 
 /// The code of a plugin is about to run. (What it hands out is not known, but whether it knows these words is.)
@@ -57,7 +63,7 @@ fn names(text: &[u8], words: &[&str]) -> bool {
 
 /// Keep a file if it has anything to say of looks.
 pub fn seen(path: &str, bytes: &[u8]) {
-    if ![&SAYS[..], &FILLS, &HEADS].iter().any(|words| names(bytes, words)) {
+    if ![&SAYS[..], &FILLS, &HEADS, &PICTURES].iter().any(|words| names(bytes, words)) {
         return;
     }
     let mut texts = TEXTS.lock();
@@ -69,6 +75,37 @@ pub fn seen(path: &str, bytes: &[u8]) {
 /// Whether a file that was kept may hand out heads with a skin of their own.
 pub fn has_heads() -> bool {
     TEXTS.lock().iter().any(|(_, text)| names(text, &HEADS) && names(text, &["profile"]))
+}
+
+/// The pictures that texts in all files that were kept name (`{atlas: "minecraft:items", sprite: "item/apple"}`), each with the
+/// atlas it is in if that is said.
+pub fn pictures() -> BTreeSet<(Option<String>, String)> {
+    let mut out = BTreeSet::new();
+    for (_, bytes) in TEXTS.lock().iter().filter(|(_, text)| names(text, &PICTURES)) {
+        in_text(&String::from_utf8_lossy(bytes), &mut out);
+    }
+    out
+}
+
+fn in_text(text: &str, out: &mut BTreeSet<(Option<String>, String)>) {
+    for (at, _) in text.match_indices("sprite") {
+        // The object that it is in, as far as nothing else stands in between.
+        let from = text[..at].rfind(['{', '}']).map_or(0, |i| i + 1);
+        let to = text[at..].find(['{', '}']).map_or(text.len(), |i| at + i);
+        let Some(sprite) = value(&text[at..to], "sprite") else { continue };
+        if !sprite.is_empty() && sprite.chars().all(|c| is_id_char(c)) && out.len() < MOST_PICTURES {
+            out.insert((value(&text[from..to], "atlas").map(str::to_string), sprite.to_string()));
+        }
+    }
+}
+
+/// What stands behind a name, as JSON or a command has it, or JSON in quotes in a command.
+fn value<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    text.match_indices(name).find_map(|(at, _)| {
+        let rest = text[at + name.len()..].trim_start_matches(['\\', '"', '\'']).trim_start().strip_prefix(':')?.trim_start().trim_start_matches('\\');
+        let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        rest[1..].split([quote, '\\']).next()
+    })
 }
 
 /// The items in all files that were kept. (What an item may say is only known once all blocks are.)
@@ -185,4 +222,26 @@ fn numbers(f: &Json) -> Option<Tag> {
         }
     }
     (!c.is_empty()).then(|| crate::game::predicate::json_tag(&Json::Object(c)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_in_texts_are_found() {
+        let mut out = BTreeSet::new();
+        in_text(r#"{"label": [" ", {"sprite": "minecraft:item/saddle", "atlas": "minecraft:items"}, {"sprite": "block/dirt"}]}"#, &mut out);
+        in_text(r#"tellraw @a {object:"atlas",atlas:'minecraft:gui',sprite:'hud/heart/full',extra:[{sprite : "cool:item/a"}]}"#, &mut out);
+        in_text(r#"give @s stick[custom_name='{"sprite":\"item/b\"}'] # a sprite: none, "sprite":"$(name)", sprite:"#, &mut out);
+        let found: Vec<(Option<&str>, &str)> = out.iter().map(|(atlas, sprite)| (atlas.as_deref(), sprite.as_str())).collect();
+        let all = [
+            (None, "block/dirt"),
+            (None, "cool:item/a"),
+            (None, "item/b"),
+            (Some("minecraft:gui"), "hud/heart/full"),
+            (Some("minecraft:items"), "minecraft:item/saddle"),
+        ];
+        assert_eq!(found, all);
+    }
 }
