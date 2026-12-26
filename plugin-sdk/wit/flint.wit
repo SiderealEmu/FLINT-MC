@@ -2357,7 +2357,11 @@ interface types {
         /// Block/Item"): its `elements`, boxes `from` and `to` in sixteenths of a block
         /// (0 to 16 is one block; a little outside is allowed), each with its `faces` and
         /// an optional `rotation` (one axis, -45 to 45 degrees). A face names its picture
-        /// `#key` and may give its `uv`. Anything else in the JSON is left out.
+        /// `#key` and may give its `uv`. `"flint:reach"` beside `elements` is
+        /// for a model a display's translation draws elsewhere, or a very large one: how many
+        /// blocks round the display's place it can be seen (2 without it, at most 4096).
+        /// Bedrock leaves a model out while none of that is in view. Anything else in the
+        /// JSON is left out.
         model: string,
         /// The pictures the faces name: (`key`, PNG bytes). Square, 16x16 to 64x64.
         textures: list<tuple<string, list<u8>>>,

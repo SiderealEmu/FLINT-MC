@@ -157,7 +157,7 @@ pub fn made_of(id: String, foot: &[u8], head: &[u8], k: usize) -> Model {
     let elements =
         vec![bed(0.0, 0, (Face::South, 2, side(4))), bed(-16.0, 1, (Face::North, 2, end)), leg(0.0, 13.0), leg(13.0, 13.0), leg(0.0, -16.0), leg(13.0, -16.0)];
     let textures = vec![foot.to_vec(), head.to_vec(), rest(foot, head).encode_png()];
-    Model { actor: id.clone(), skin: 0, id, elements, keys: KEYS.map(String::from).to_vec(), textures, rid: super::models::FIRST_RID + k as i32 }
+    Model { actor: id.clone(), skin: 0, id, elements, keys: KEYS.map(String::from).to_vec(), textures, rid: super::models::FIRST_RID + k as i32, reach: 2 }
 }
 
 /// What a bed that Flint makes has on its sides, twice as wide as the pictures it is made for. On the
