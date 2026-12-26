@@ -9,6 +9,7 @@ Linux and root only (network namespaces and /dev/net/tun). Needs, once:
 
     cd tools/bench && cargo build --release --features badlink
     cd tools/nethernet_bot && go build -o nethernet_bot .
+    (LINK_PACKS=0: a Bedrock player who has the server's resource packs from an earlier visit)
 
 Every binary gets a server with the same world (normal terrain, made beforehand), one at a time
 and in turns. Its console says the time 20 times a second; the player notes how old each of those

@@ -52,6 +52,8 @@ pub struct Record {
     /// The client finished loading in (SetLocalPlayerAsInitialised); else it is spawning.
     playing: bool,
     spawn_sent: bool,
+    #[serde(default)]
+    recipes_due: bool,
     /// The client asked for chunks (it has a view radius).
     chunks_asked: bool,
     radius: i32,
@@ -434,6 +436,7 @@ impl Conn {
             entity_id: self.id,
             playing,
             spawn_sent: self.spawn_sent,
+            recipes_due: self.recipes_due.is_some(),
             chunks_asked: self.center.is_some(),
             radius: self.radius,
             dim: self.dim.key().to_string(),
@@ -588,6 +591,7 @@ impl Conn {
             // Still loading in: the client's own requests bring the rest, as on a join.
             self.stage = Stage::Spawning;
             self.spawn_sent = rec.spawn_sent;
+            self.recipes_due = rec.recipes_due.then(Instant::now);
         }
         true
     }

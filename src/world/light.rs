@@ -170,7 +170,14 @@ fn sky_sources(c: &Chunk) -> [i32; 256] {
     let mut above = [ids::AIR; 256];
     let mut room = [0; 320];
     let mut ly = top;
-    while ly > lys.start && !open.is_empty() {
+    while !open.is_empty() {
+        // What the light falls into at the bottom of the world lets it out below, whatever its
+        // lower side is like (`findLowestSourceY` looks at pairs of blocks). Only what is
+        // placed there later is looked at with the void below it (`sky_source`).
+        if ly <= lys.start + 16 {
+            open.iter().for_each(|&i| src[i as usize] = lys.start);
+            break;
+        }
         ly -= 1;
         let blocks = usize::try_from(ly - 16 >> 4).ok().and_then(|si| c.sections.get(si)).map_or(&NONE, |s| &s.blocks);
         let mut one = 0;
@@ -524,6 +531,18 @@ mod tests {
             let all = sky_sources(&c);
             (0..256).for_each(|i| assert_eq!(all[i as usize], sky_source(&c, i & 15, i >> 4), "round {round}, column {i}"));
         }
+        // At the bottom of the world: vanilla 26.4.1 lights the void under a slab in land that is
+        // made so, and not under a slab somebody puts there.
+        let slab = r.state("stone_slab", |p| (p == "type").then_some("bottom")).unwrap();
+        let bottom = Chunk::empty(0).lys().start + 16;
+        let mut c = Chunk::empty(0);
+        c.set(4, bottom - 16, 4, slab);
+        relight_chunk_standalone(&mut c);
+        assert_eq!((sky(&c, 4, bottom, 4), sky(&c, 4, bottom - 1, 4), sky(&c, 4, bottom - 16, 4)), (15, 15, 15));
+        let mut c = Chunk::empty(0);
+        relight_chunk_standalone(&mut c);
+        edit(&mut c, 4, bottom, 4, slab);
+        assert_eq!((sky(&c, 4, bottom, 4), sky(&c, 4, bottom - 1, 4), sky(&c, 4, bottom - 16, 4)), (15, 14, 14));
     }
 
     #[test]

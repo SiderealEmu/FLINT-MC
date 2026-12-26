@@ -337,6 +337,15 @@ impl Element {
         }
     }
 
+    /// Whether a feature is in it, whose box is the one block it is put at.
+    fn has_feature(&self) -> bool {
+        match self {
+            Element::Feature { .. } => true,
+            Element::List { elements, .. } => elements.iter().any(|e| e.has_feature()),
+            Element::Empty | Element::Single { .. } => false,
+        }
+    }
+
     /// `getBoundingBox`.
     pub fn bounding_box(&self, pos: P, rot: Rotation) -> BoundingBox {
         match self {
@@ -654,6 +663,9 @@ impl Piece for JigsawPiece {
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+    fn spills(&self) -> bool {
+        self.element.has_feature()
     }
     fn save(&self, t: &mut Compound) {
         t.insert("PosX", Tag::Int(self.pos.x));
