@@ -16,7 +16,7 @@ use crate::plugin as pl;
 /// What is over the head of a player who is to stay flat.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Lid {
-    Crate(Crate),
+    Crates(Vec<Crate>),
     Blocks(Vec<[i32; 3]>),
 }
 
@@ -24,6 +24,12 @@ pub enum Lid {
 const OVER: f64 = 1.2;
 /// How far off it may be before it goes along.
 const LAX: f64 = 0.1;
+/// Java draws the head of a shulker that nobody is to see up to 1.21.1. So there are four over a player who
+/// uses one of these versions, each too small to be seen from where they look at themselves, and so
+/// far to every side. (Before 1.20.5 all shulkers are of one size: there the head is seen from outside.)
+const DRAWS_HEADS: [&str; 2] = ["1.20.6", "1.21.1"];
+const TINY: f64 = 0.0625;
+const ASIDE: f64 = 0.28;
 /// How high somebody is who crawls.
 const FLAT: f64 = 0.6;
 
@@ -107,28 +113,34 @@ impl Sim {
             p.send(Event::Lights(Arc::new(Self::lights_in(p, p.snap.dim))));
             return;
         }
-        let to = [feet[0], feet[1] + OVER * scale, feet[2]];
+        // Where each of them belongs, as seen from the player.
+        let tiny = DRAWS_HEADS.contains(&p.played_on.version.as_str());
+        let (size, places) = match tiny {
+            false => (scale, vec![[0.0; 2]]),
+            true => (TINY, [[-1.0, -1.0], [-1.0, 1.0], [1.0, -1.0], [1.0, 1.0]].map(|at| at.map(|v| v * ASIDE * scale)).to_vec()),
+        };
+        let to = |[x, z]: [f64; 2]| [feet[0] + x, feet[1] + OVER * scale, feet[2] + z];
         match (p.lid.clone(), flat) {
-            (Some(Lid::Crate(mut lid)), true) => {
-                if !lid.is_near(to, LAX) {
+            (Some(Lid::Crates(mut lids)), true) => {
+                if lids.iter().zip(&places).any(|(lid, at)| !lid.is_near(to(*at), LAX)) {
                     let mut updates = Vec::new();
-                    lid.go(to, &mut updates);
+                    lids.iter_mut().zip(&places).for_each(|(lid, at)| lid.go(to(*at), &mut updates));
                     p.send(Event::MobUpdates(updates.into()));
-                    self.lid_is(id, Some(Lid::Crate(lid)));
+                    self.lid_is(id, Some(Lid::Crates(lids)));
                 }
             }
-            (Some(Lid::Crate(lid)), false) => {
-                p.send(Event::MobsHidden(lid.both().to_vec()));
+            (Some(Lid::Crates(lids)), false) => {
+                p.send(Event::MobsHidden(lids.iter().flat_map(Crate::both).collect()));
                 self.lid_is(id, None);
             }
             (_, true) => {
-                let lid = Crate::lid([self.alloc_id(), self.alloc_id()], to);
+                let lids: Vec<Crate> = (0..).zip(&places).map(|(n, at)| Crate::lid([self.alloc_id(), self.alloc_id()], n, to(*at))).collect();
                 let mut shown = Vec::new();
-                lid.show(scale, false, &mut shown);
+                lids.iter().for_each(|lid| lid.show(size, false, &mut shown));
                 let p = &self.players[&id];
                 p.send(structure_solids::nobody_shoved());
                 p.send(Event::MobsShown(shown));
-                self.lid_is(id, Some(Lid::Crate(lid)));
+                self.lid_is(id, Some(Lid::Crates(lids)));
             }
             _ => {}
         }
