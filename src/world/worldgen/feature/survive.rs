@@ -140,10 +140,7 @@ impl View for crate::world::World {
         self.with_loaded_chunk(crate::world::ChunkPos::of_block(x, z), |c| c.top(kind, x, z)).unwrap_or(self.dim().min_y())
     }
     fn anchors(&self) -> Anchors {
-        match self.generator() {
-            Some(g) => g.settings.anchors(),
-            None => Anchors { min_y: 0, height: 384, sea_level: -63 },
-        }
+        crate::world::World::anchors(self)
     }
     fn outside_height(&self, y: i32) -> bool {
         !self.dim().contains_y(y)

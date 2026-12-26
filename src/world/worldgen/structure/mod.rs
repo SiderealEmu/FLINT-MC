@@ -430,6 +430,7 @@ pub struct State {
     pub possible: Vec<usize>,
     possible_biomes: Vec<BiomeId>,
     rings: Vec<OnceLock<Option<Rings>>>,
+    /// `getDimensionOrigin`: the chunk that a new world's spawn is looked for around.
     pub origin: (i32, i32),
 }
 
@@ -462,6 +463,11 @@ impl State {
         let all: Vec<usize> = (0..reg.sets.len()).collect();
         let possible = sets.unwrap_or(&all).iter().copied().filter(|&i| reg.sets[i].entries.iter().any(|&(s, _)| reg.defs[s].biomes.any_of(&possible_biomes))).collect();
         State { seed, ring_seed, possible, possible_biomes, rings: (0..reg.sets.len()).map(|_| OnceLock::new()).collect(), origin: (0, 0) }
+    }
+
+    /// Whether a structure stands at the dimension's origin.
+    pub fn asks_for_origin(&self) -> bool {
+        self.possible.iter().any(|&i| matches!(registry().sets[i].placement, Placement::Origin))
     }
 
     /// `StructurePlacement.isStructureChunk`.

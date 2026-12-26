@@ -273,7 +273,7 @@ impl Place for HugeFungus {
         if r.next_int_bound(12) == 0 {
             h *= 2;
         }
-        if !self.planted && o.y + h + 1 >= l.anchors.height {
+        if !self.planted && o.y + h + 1 >= l.gen_depth {
             return false;
         }
         let huge = !self.planted && r.next_float() < 0.06;

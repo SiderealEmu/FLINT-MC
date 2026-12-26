@@ -214,7 +214,7 @@ class Grower:
     """Makes up density functions and surface rules."""
 
     def __init__(self, rng, van, low, high):
-        self.rng, self.low, self.high = rng, low, high
+        self.rng, self.low, self.high = rng, low, max(high, low + 40)
         self.functions = van.names('density_function')
         self.noises = van.names('noise')
         self.costly = 0
@@ -593,7 +593,9 @@ def dimensions(rng, made, van, n, per):
 
 def kept(e):
     """A block entity without what is only there once it was loaded."""
-    new = {'countdown': -1, 'last_vibration_frequency': 0, 'listener': {'event_delay': 0, 'selector': {'tick': -1}}}
+    text = {'color': 'black', 'has_glowing_text': 0, 'messages': [''] * 4}
+    new = {'countdown': -1, 'last_vibration_frequency': 0, 'listener': {'event_delay': 0, 'selector': {'tick': -1}},
+           'CookingTimes': [0] * 4, 'CookingTotalTimes': [0] * 4, 'back_text': text, 'front_text': text, 'is_waxed': 0}
     return json.dumps({k: v for k, v in e.items() if k not in ('components', 'keepPacked') and v != [] and new.get(k) != v}, sort_keys=True, default=str)
 
 
