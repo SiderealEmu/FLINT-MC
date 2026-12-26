@@ -22,6 +22,11 @@ const MARGIN: f32 = 1e-3;
 
 /// What stands for a density of 0 or less that nobody has asked for yet.
 const THIN: f32 = f32::NAN;
+/// What stands for a density of the ground that is no number at all, such as the root of -1 (a pack's function may come to
+/// that): it is not above 0 either, whatever is added to it.
+const NO_GROUND: f32 = f32::NEG_INFINITY;
+/// The same of an ore vein: vanilla asks whether it is 0 or less, or less than a chance. It is neither.
+const ALL_VEIN: f32 = f32::INFINITY;
 /// What stands for any density above 0.
 const SOLID: f32 = 1.0;
 /// What stands for any density of 0 or less, where only those above 0 count.
@@ -34,13 +39,15 @@ pub struct Density<'s> {
     /// None if every value is there.
     cell: Option<[i32; 3]>,
     values: Vec<f32>,
+    /// What stands for no number.
+    no_number: f32,
 }
 
 impl<'s> Density<'s> {
     /// Of a chunk's blocks up to a height of `layers` or a little more. Those above 0 may be any
     /// other number above 0.
     pub fn new(of: &'s Sampler, ctx: &mut Ctx, all: &Volume, layers: i32) -> Self {
-        let mut d = Self::nothing_yet(of, ctx, &Volume { size_y: layers, ..*all });
+        let mut d = Self::with(of, ctx, &Volume { size_y: layers, ..*all }, NO_GROUND);
         if let Some(cell) = d.cell {
             let bounds = d.bounds(ctx, cell);
             d.sample_cells(ctx, cell, &bounds, |i| {
@@ -56,10 +63,10 @@ impl<'s> Density<'s> {
         d
     }
 
-    /// Of the blocks of `vol` (and a few above it), where those of 0 or less may be any other
-    /// number of 0 or less. None if there are no others.
+    /// Of an ore vein: of the blocks of `vol` (and a few above it), where those of 0 or less may be any
+    /// other number of 0 or less. None if there are no others.
     pub fn above_zero(of: &'s Sampler, ctx: &mut Ctx, vol: &Volume) -> Option<Self> {
-        let mut d = Self::nothing_yet(of, ctx, vol);
+        let mut d = Self::with(of, ctx, vol, ALL_VEIN);
         if let Some(cell) = d.cell {
             let bounds = d.bounds(ctx, cell);
             let none = |i: &Interval| (i.max < -MARGIN).then_some(NONE);
@@ -79,6 +86,10 @@ impl<'s> Density<'s> {
     /// Of the blocks of `vol` (and a few above it), each worked out when it is asked for, if it
     /// can be alone.
     pub fn nothing_yet(of: &'s Sampler, ctx: &mut Ctx, vol: &Volume) -> Self {
+        Self::with(of, ctx, vol, f32::NAN)
+    }
+
+    fn with(of: &'s Sampler, ctx: &mut Ctx, vol: &Volume, no_number: f32) -> Self {
         let cell = cell_of(of).filter(|c| {
             [(vol.min_x, vol.size_x, vol.step_x), (vol.min_y, c[1], vol.step_y), (vol.min_z, vol.size_z, vol.step_z)]
                 .iter()
@@ -89,10 +100,13 @@ impl<'s> Density<'s> {
         let vol = Volume { size_y: layers, ..*vol };
         let mut values = ctx.acquire(vol.size());
         match cell {
-            None => of.sample_in_parts(ctx, &mut values, &vol),
+            None => {
+                of.sample_in_parts(ctx, &mut values, &vol);
+                values.iter_mut().for_each(|v| *v = if v.is_nan() { no_number } else { *v });
+            }
             Some(_) => values.fill(THIN),
         }
-        Self { of, vol, cell, values }
+        Self { of, vol, cell, values, no_number }
     }
 
     pub fn layers(&self) -> i32 {
@@ -145,7 +159,7 @@ impl<'s> Density<'s> {
         for px in 0..cell[0] {
             for pz in 0..cell[2] {
                 let to = self.vol.index(x + px, y, z + pz);
-                self.values[to..to + part.size_y as usize].copy_from_slice(columns.next().unwrap());
+                self.values[to..to + part.size_y as usize].iter_mut().zip(columns.next().unwrap()).for_each(|(v, new)| *v = if new.is_nan() { self.no_number } else { *new });
             }
         }
         ctx.release(b);

@@ -2,7 +2,7 @@
 //! what its numbers may be. The generator's own code (`world::worldgen`) builds on that: it
 //! reads what was let through here.
 
-use super::codec::{C, C::*, F, F::*, Read, either, elements, field, in_turn, list_of, not, read, read_fields};
+use super::codec::{self, C, C::*, F, F::*, Read, also, either, elements, field, in_turn, list_of, not, read, read_fields};
 use super::component_format::{FLOATS, POS, STATE};
 use super::entry_format::ANY;
 use super::env_format::{self, COUNT, doubles_within, some_weight, within};
@@ -21,13 +21,7 @@ pub fn of(registry: &str) -> Option<&'static C> {
         "worldgen/flat_level_generator_preset" => &Rec(&[Must("display", Named("item")), Must("settings", FLAT)]),
         "worldgen/material_condition" => &A_CONDITION,
         "worldgen/material_rule" => &A_RULE,
-        "worldgen/multi_noise_biome_source_parameter_list" => &Rec(&[Must(
-            "preset",
-            Then(&Id, |t| match t.as_str().unwrap_or_default() {
-                "minecraft:nether" | "minecraft:overworld" => Read::ok(t),
-                name => Read::fail(format!("Unknown preset: {name}")),
-            }),
-        )]),
+        "worldgen/multi_noise_biome_source_parameter_list" => &PRESET,
         "worldgen/noise" => &NOISE,
         "worldgen/noise_settings" => &SETTINGS,
         "worldgen/placed_feature" => &A_PLACED,
@@ -192,15 +186,26 @@ fn interval(of: &C, min: &'static str, max: &'static str, t: &Tag) -> Read {
         let list = match elements(t) {
             None => not("a list", t),
             Some(l) => {
-                let all: Vec<Read> = l.iter().map(|e| read(of, e)).collect();
-                match <[Read; 2]>::try_from(all) {
-                    Ok([a, b]) => a.then(|a| b.then(|b| two(a, b))),
-                    Err(all) => Read::fail(format!("Input is not a list of 2 elements: {} given", all.len())),
+                let (mut all, mut err) = (Vec::new(), None);
+                for r in l.iter().map(|e| read(of, e)) {
+                    also(&mut err, r.err);
+                    all.extend(r.val);
                 }
+                // (`Util.fixedSize`: of more than two the first two are taken.)
+                Read { val: Some(all), err }.then(|mut all| {
+                    let err = (all.len() != 2).then(|| "Input is not a list of 2 elements".to_string());
+                    all.truncate(2);
+                    Read { val: Some(all).filter(|l| l.len() == 2).map(list_of), err }
+                })
             }
         };
         either(list, || match t {
-            Tag::Compound(c) => field(min, of, c).then(|a| field(max, of, c).then(|b| two(a, b))),
+            Tag::Compound(c) => {
+                let (low, high) = (field(min, of, c), field(max, of, c));
+                let mut err = low.err;
+                also(&mut err, high.err);
+                Read { val: low.val.zip(high.val).map(|(a, b)| list_of(vec![a, b])), err }
+            }
             _ => not("a map", t),
         })
     })
@@ -1271,24 +1276,47 @@ const FLAT: C = Then(
         May("features", Bool),
     ]),
     |t| {
+        if t.as_compound().is_some_and(|c| c.get("biome").is_none()) {
+            codec::remark(crate::world::flat::PLAINS);
+        }
         let layers = t.as_compound().and_then(|c| c.get("layers")).and_then(elements).unwrap_or_default().to_vec();
         let high: i64 = layers.iter().filter_map(|l| l.as_compound()?.int("height")).sum();
         if high > 4064 { Read::fail("Sum of layer heights is > 4064") } else { Read::ok(t) }
     },
 );
 
+/// `MultiNoiseBiomeSourceParameterList.DIRECT_CODEC`.
+const PRESET: C = Rec(&[Must(
+    "preset",
+    Then(&Id, |t| match t.as_str().unwrap_or_default() {
+        "minecraft:nether" | "minecraft:overworld" => Read::ok(t),
+        name => Read::fail(format!("Unknown preset: {name}")),
+    }),
+)]);
+
+/// `Biome.CODEC`. (One that is written out has no name to go by in a chunk: vanilla breaks as soon as land is made, Flint does not
+/// start.)
+const BIOME: C = C::Own(|t| read(&Holder("worldgen/biome", super::entry_format::of("worldgen/biome").unwrap_or(&Unit)), t));
+
 /// `LevelStem.CODEC`.
 fn level_stem(t: &Tag) -> Read {
     const BIOMES: C = By("type", &Named("worldgen/biome_source"), |kind| match kind {
-        "checkerboard" => &[Must("biomes", Set("worldgen/biome")), May("scale", IntOf(0, 62))],
-        "fixed" => &[Must("biome", Reg("worldgen/biome"))],
+        "checkerboard" => &[Must("biomes", SetOf("worldgen/biome", &BIOME)), May("scale", IntOf(0, 62))],
+        "fixed" => &[Must("biome", BIOME)],
         "multi_noise" => &[F::Own(|c| {
-            const LIST: &[F] = &[Must("biomes", NonEmpty(&List(&C::Own(|t| in_turn(&[Must("parameters", POINT)], &[Must("parameters", POINT), Must("biome", Reg("worldgen/biome"))], t)))))];
-            const PRESET: &[F] = &[Must("preset", Reg("worldgen/multi_noise_biome_source_parameter_list"))];
-            either(read_fields(LIST, c).map(Tag::Compound), || read_fields(PRESET, c).map(Tag::Compound)).map(|t| match t {
-                Tag::Compound(c) => c,
-                _ => Compound::new(),
-            })
+            const LIST: &[F] = &[Must("biomes", NonEmpty(&List(&C::Own(|t| in_turn(&[Must("parameters", POINT)], &[Must("parameters", POINT), Must("biome", BIOME)], t)))))];
+            const OR: &[F] = &[Must("preset", Holder("worldgen/multi_noise_biome_source_parameter_list", &PRESET))];
+            // `Codec.mapEither`: if neither fits, what is wrong with the second is told first.
+            let mut list = read_fields(LIST, c);
+            if list.err.is_none() {
+                return list;
+            }
+            let preset = read_fields(OR, c);
+            if preset.err.is_none() {
+                return preset;
+            }
+            also(&mut list.err, preset.err);
+            Read { val: list.val.and(preset.val), err: list.err }
         })],
         // the_end
         _ => &[],
