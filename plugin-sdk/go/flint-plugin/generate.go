@@ -40,8 +40,11 @@ func functionName(name string) string {
 // Events that the SDK answers itself, or before the plugin hears of them (package flint, inner.go).
 var first = map[string]bool{
 	"on-command": true, "on-complete": true, "on-timer": true, "on-form-response": true, "on-place-found": true, "on-http-response": true, "on-job-done": true,
-	"on-quit": true, "on-word": true, "run-job": true,
+	"on-quit": true, "on-word": true, "run-job": true, "make-chunk": true,
 }
+
+// Records that are made in a way of their own (package flint).
+var byHand = map[string]bool{"block-area": true}
 
 // generate makes the files of the API: their names and what is in them.
 func generate(a *api, defaults string) (files map[string][]byte, layout string, err error) {
@@ -404,7 +407,7 @@ func (g *maker) record(n *named, name string, out *strings.Builder) {
 	}
 	fmt.Fprintf(out, "}\n\n")
 	// (What has nothing that can be left out is written as it is.)
-	if g.given[n.name] && len(needed) < len(n.members) {
+	if g.given[n.name] && len(needed) < len(n.members) && !byHand[n.name] {
 		var taken, called []string
 		for _, m := range needed {
 			taken = append(taken, camel(m.name)+" "+g.fieldType(m))

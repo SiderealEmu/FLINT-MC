@@ -48,10 +48,29 @@ func init() {
 	})
 }
 
+func init() {
+	flint.OnMakeChunk(func(chunk *flint.LandChunk) error {
+		if chunk.Land != "gentle" {
+			return errors.New("nobody knows " + chunk.Land)
+		}
+		hills := flint.NewNoise(chunk.Seed, 4)
+		for x, z := range chunk.Columns() {
+			chunk.Fill(x, z, chunk.MinY, 70+int32(hills.At(float64(x)/50, float64(z)/50)*20), "stone")
+		}
+		chunk.Dress()
+		// A floor over four chunks, of which each makes its own part.
+		chunk.FillBox([3]int32{-20, 100, -20}, [3]int32{20, 100, 20}, "oak_planks")
+		chunk.Set(3, 101, -2, "chest[facing=east]")
+		chunk.SetContents(3, 101, -2, `{Items:[{Slot:0b,id:"minecraft:bread",count:3}]}`)
+		return nil
+	})
+}
+
 func enable() error {
 	fmt.Println("what a plugin prints is in the log")
 	for name, do := range map[string]func(*flint.Call) error{
 		"small": small, "large": large, "garbage": garbage, "files": files, "goroutines": goroutines, "jobs": jobs,
+		"land": land,
 		"nothing": func(call *flint.Call) error {
 			var nobody *flint.Player
 			call.Reply(nobody.Name)
@@ -175,4 +194,62 @@ func jobs(call *flint.Call) error {
 	_, none := flint.RunJob("sum", []byte("many"))
 	call.Replyf("jobs: %s, %v", sum, none)
 	return nil
+}
+
+// land makes a world of its own land, and takes a piece of it along in every way there is.
+func land(call *flint.Call) error {
+	world, err := flint.CreateWorld(flint.NewNewWorld("hills", flint.NewOwnLand("gentle", func(l *flint.OwnLand) { l.Biomes = []string{"meadow"} })))
+	if err != nil {
+		return err
+	}
+	at := func(x, y, z int32) flint.BlockPos { return flint.BlockPos{Dimension: world, X: x, Y: y, Z: z} }
+	var chunks []flint.ChunkPos
+	for i := range int32(36) {
+		chunks = append(chunks, flint.ChunkPos{Dimension: world, X: i%6 - 3, Z: i/6 - 3})
+	}
+	if err := flint.HoldChunks(chunks); err != nil {
+		return err
+	}
+	var floor flint.BlockArea
+	for range 200 {
+		flint.Sleep(1)
+		if floor, err = flint.ReadBlocks(at(-20, 100, -20), at(20, 101, 20)); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return err
+	}
+	call.Replyf("made: %v, %s on %s", floor.Count(), floor.Get(23, 1, 18), at(23, 69, 18).Block())
+	if floor.Contents(23, 1, 18) == "" {
+		return errors.New("nothing in the chest")
+	}
+
+	floor.Replace("oak_planks", "glass")
+	changed, err := floor.PlaceAs(at(-20, 110, -20), flint.AreaPlacing{Turn: flint.TemplateTurnRight})
+	if err != nil {
+		return err
+	}
+	// (Turned right, the back is on the right.)
+	call.Replyf("placed: %d, %s", changed, at(20-18, 111, -20+23).Block())
+
+	house := flint.NewBuilding(floor)
+	file, err := house.Write(flint.BuildingFormatSchematic)
+	if err != nil {
+		return err
+	}
+	if house, err = flint.ReadBuilding(file); err != nil {
+		return err
+	}
+	parts, sum := house.Parts(at(-20, 120, -20), flint.AreaPlacing{}), uint32(0)
+	for _, part := range parts {
+		changed, err := part.What.Place(part.At)
+		if err != nil {
+			return err
+		}
+		sum += changed
+		flint.Sleep(1)
+	}
+	call.Replyf("built: %d in %d parts, %s", sum, len(parts), at(3, 121, -2).Block())
+	return flint.RemoveWorld(world)
 }

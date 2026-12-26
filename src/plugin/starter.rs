@@ -450,7 +450,7 @@ mod tests {
         for (language, folder) in [(Language::Java, "java"), (Language::TypeScript, "js"), (Language::Python, "python"), (Language::Go, "go")] {
             let mut have = Vec::new();
             walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk").join(folder), "", &mut have);
-            have.retain(|f| !FILES.contains(&f.as_str()) && !f.ends_with(".pyi") && !f.starts_with("flint/api_"));
+            have.retain(|f| !FILES.contains(&f.as_str()) && !f.ends_with(".pyi") && !f.starts_with("flint/api_") && !f.ends_with("_test.go"));
             have.extend(["GUIDE.md", "LICENSE-APACHE", "LICENSE-MIT", "defaults.json", "wit/flint.wit", ".gitignore"].map(String::from));
             have.extend(CHAPTERS.iter().map(|(name, _)| format!("guide/{name}")));
             have.sort();

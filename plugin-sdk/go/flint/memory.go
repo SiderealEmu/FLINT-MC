@@ -13,9 +13,10 @@ import (
 // out there. Go's collector moves nothing, so an address stays what it is as long as something in Go
 // points there; that is what the lists called `held` are for.
 
-// shared is memory that `flint-plugin/module.go` knows the parts of; it finds it by its first words.
+// shared is memory that `flint-plugin/module.go` knows the parts of. It finds it by the numbers at both
+// ends. (Not by texts: of those Go keeps a copy elsewhere.)
 var shared = struct {
-	mark [32]byte
+	begins [4]uint64
 	// How much of `came` is taken.
 	used uint32
 	// Not 0 while Go gets memory for the server, and what the clock said last (for the tool's functions).
@@ -26,7 +27,11 @@ var shared = struct {
 	// What the functions of WASI that Go's library calls (the clock, files) need for themselves, before
 	// Go has begun.
 	adapter [2<<16 + 64]byte
-}{mark: [32]byte([]byte("flint: here is the shared room.."))}
+	ends    [4]uint64
+}{
+	begins: [4]uint64{0x68203a746e696c66, 0x7420736920657265, 0x6572616873206568, 0x2e2e6d6f6f722064},
+	ends:   [4]uint64{0x74203a746e696c66, 0x6572616873206568, 0x65206d6f6f722064, 0x657265682073646e},
+}
 
 func pointer(at uint32) unsafe.Pointer {
 	address := uintptr(at)

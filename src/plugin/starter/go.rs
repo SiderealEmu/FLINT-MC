@@ -9,8 +9,11 @@ macro_rules! files {
 
 const FILES: &[(&str, &str)] = files! {
     ".gitignore"
+    "flint/area.go"
+    "flint/building.go"
     "flint/commands.go"
     "flint/data.go"
+    "flint/land.go"
     "flint/memory.go"
     "flint/places.go"
     "flint/plugin.go"
