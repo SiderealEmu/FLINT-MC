@@ -130,7 +130,8 @@ numbers and settings.
 |---|---|---|---|
 | Statistics | A screen in the pause menu | No screen. Everything is still counted | **Can't fix**: Bedrock has no such screen |
 | Advancements | A screen, and pop-ups | You earn them, get their rewards and see them in chat, but there is no screen | **Can't fix**, as above |
-| Clicking on words in chat | Works | Doesn't. For some server messages, what a click would do is written behind the words | **Can't fix**: Bedrock's chat can't be clicked |
+| Clicking on words in chat | Works | As buttons: what a data pack or plugin answers to a command opens as a form, the rest is in `/menu`. For some server messages, what a click would do is written behind the words | **Limit**: Bedrock's chat can't be clicked |
+| Windows of data packs with texts, buttons and fields (`/dialog`) | Java's own dialogs | Forms with the same buttons and fields. Where one has both, the buttons come after the fields. The ones on Java's pause screen are in `/menu` | **Limit**: Bedrock's forms have either buttons or fields |
 | Boss bars | Several at once, with notches | One at a time, the newest, without notches | **Can't fix** |
 | Text above and below the player list | Shown | Not shown | **Can't fix**: Bedrock has no place for it |
 | Coordinates | On the F3 screen | In the corner of the screen | Each game's own |

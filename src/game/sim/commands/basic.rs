@@ -114,7 +114,9 @@ impl Sim {
         for id in targets {
             let text = self.resolve_text(&msg, src, Some(id), 0)?;
             if let Some(p) = self.players.get(&id) {
-                p.send(Event::Message { text: Arc::new(text), overlay: false });
+                let text = Arc::new(text);
+                p.send(Event::Message { text: text.clone(), overlay: false });
+                self.chat_line(id, &text, false);
                 n += 1;
             }
         }

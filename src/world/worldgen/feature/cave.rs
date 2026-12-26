@@ -260,8 +260,9 @@ impl Multiface {
     }
 
     /// The rest of `stateCanBeReplaced` where it makes room, and `isValidStateForPlacement`.
-    fn grows_into(&self, l: &Region, source: P, at: P, face: Dir, existing: u16) -> bool {
-        let on = l.get(at.rel(face));
+    /// `on`: the block the face is to hold on to. `behind`: if it goes round a corner, the one that is on the other
+    /// side of the face, beside where it comes from.
+    fn grows_into(&self, on: u16, behind: impl FnOnce() -> Option<u16>, face: Dir, existing: u16) -> bool {
         if block_of(existing) == self.block && has_face(existing, face) || !holds_face(on, face) {
             return false;
         }
@@ -274,11 +275,8 @@ impl Multiface {
         if against == b[0] || against == b[1] || against == b[2] {
             return false;
         }
-        if source.manhattan(at) == 2 {
-            let n = source.rel(face.opposite());
-            if facts().sturdy(l.get(n), face) {
-                return false;
-            }
+        if behind().is_some_and(|b| facts().sturdy(b, face)) {
+            return false;
         }
         if is_air(existing) {
             return true;
@@ -292,7 +290,8 @@ impl Multiface {
 
     pub fn can_spread_into(&self, l: &Region, source: P, at: P, face: Dir) -> bool {
         let e = l.get(at);
-        self.makes_room(e) && self.grows_into(l, source, at, face, e)
+        let behind = || (source.manhattan(at) == 2).then(|| l.get(source.rel(face.opposite())));
+        self.makes_room(e) && self.grows_into(l.get(at.rel(face)), behind, face, e)
     }
 
     pub fn other_valid_source(&self, s: u16) -> bool {
@@ -316,32 +315,47 @@ impl Multiface {
     /// sculk vein's same-space spreader).
     pub fn spread_all(&self, l: &mut Region, s: u16, p: P, post: bool, same_only: bool) -> u32 {
         let mut n = 0;
-        // What is in the places around that make room, looked up when first asked for. What grows here
-        // never changes which do: it takes a place that makes room, and makes room itself.
-        const ROCK: u16 = u16::MAX;
-        let mut around = [None; 27];
-        let place = |q: P| ((q.x - p.x + 1) * 9 + (q.y - p.y + 1) * 3 + (q.z - p.z + 1)) as usize;
-        let fits = |l: &Region, around: &mut [Option<u16>; 27], q: P, face: Dir| {
-            let there = *around[place(q)].get_or_insert_with(|| Some(l.get(q)).filter(|&b| self.makes_room(b)).unwrap_or(ROCK));
-            there != ROCK && self.grows_into(l, p, q, face, there)
-        };
+        // Everything it looks at lies in the 27 blocks around, and most of it is looked at several times: what is there,
+        // and whether it makes room, is found out when first asked for.
+        const HERE: usize = 13;
+        const fn step(d: Dir) -> isize {
+            [-3, 3, -1, 1, -9, 9][d as usize]
+        }
+        let place = |i: usize| p.offset(i as i32 / 9 - 1, i as i32 / 3 % 3 - 1, i as i32 % 3 - 1);
+        let (mut around, mut known, mut room) = ([0u16; 27], 0u32, 0u32);
+        let faces = Dir::ALL.map(|d| has_face(s, d));
+        let from_all = self.other_valid_source(s);
         for from in Dir::ALL {
-            if !(self.other_valid_source(s) || has_face(s, from)) {
+            if !(from_all || faces[from as usize]) {
                 continue;
             }
             for toward in Dir::ALL {
-                if toward.axis() == from.axis() || !(self.other_valid_source(s) || has_face(s, from) && !has_face(s, toward)) {
+                if toward.axis() == from.axis() || !from_all && faces[toward as usize] {
                     continue;
                 }
-                let target = if same_only {
-                    Some((p, toward)).filter(|&(q, face)| fits(l, &mut around, q, face))
-                } else {
-                    let candidates = [(p, toward), (p.rel(toward), from), (p.rel(toward).rel(from), toward.opposite())];
-                    candidates.into_iter().find(|&(q, face)| fits(l, &mut around, q, face))
+                let beside = HERE.wrapping_add_signed(step(toward));
+                let below = HERE.wrapping_add_signed(step(from));
+                let corner = beside.wrapping_add_signed(step(from));
+                // Where to, on which side there, what it holds on to there, and what is behind it.
+                let ways = [(HERE, toward, beside, None), (beside, from, corner, None), (corner, toward.opposite(), below, Some(beside))];
+                let mut look = |i: usize| {
+                    if known >> i & 1 == 0 {
+                        around[i] = l.get(place(i));
+                        known |= 1 << i;
+                        room = room & !(1 << i) | (self.makes_room(around[i]) as u32) << i;
+                    }
+                    (around[i], room >> i & 1 != 0)
                 };
-                if let Some((q, face)) = target {
-                    around[place(q)] = None;
-                    let old = l.get(q);
+                let target = ways[..if same_only { 1 } else { 3 }].iter().find(|&&(to, face, on, behind)| {
+                    let (there, makes_room) = look(to);
+                    makes_room && {
+                        let on = look(on).0;
+                        self.grows_into(on, || behind.map(|b| look(b).0), face, there)
+                    }
+                });
+                if let Some(&(to, face, ..)) = target {
+                    let (old, q) = (around[to], place(to));
+                    known &= !(1 << to);
                     if let Some(ns) = self.state_for_placement(l, old, q, face) {
                         if post {
                             l.mark_post(q);

@@ -1611,7 +1611,10 @@ what it sends.
   its registry, which it is told once, before it plays; the tags of dialogs, which can be told
   again, say whether the pause screen shows that one or a second one that asks the server for the
   menu as it is now (`java/conn/server_menu.rs`). A Bedrock client asks for the server's page when its
-  settings are opened. Boss
+  settings are opened. The dialogs of data packs become forms for Bedrock players
+  (`game/dialog.rs`: what a dialog says, its forms, what comes of an answer; `game/sim/dialogs.rs`: who has which
+  open, and doing it), and those of Java's pause screen entries in that menu. Lines of the chat with words to click on
+  become such forms too (`game/dialog/lines.rs`, `game/sim/chat_buttons.rs`). Boss
   bars, a sidebar (an objective of its own that takes the scoreboard's place for that
   player and gives it back) and the text around the player list are per player, and a
   change sends only the parts that changed. An item menu is a chest screen whose slots

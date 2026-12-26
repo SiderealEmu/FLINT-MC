@@ -349,6 +349,10 @@ mod plugin_reload;
 mod plugin_config;
 mod plugin_menu;
 mod plugin_server_menu;
+mod chat_buttons;
+mod dialogs;
+#[cfg(test)]
+mod dialog_tests;
 #[cfg(test)]
 mod plugin_client_tests;
 #[cfg(test)]
@@ -2412,7 +2416,10 @@ impl Sim {
         match msg {
             ToGame::Join { uuid, name, edition, properties, bedrock, skin, ip, saved, resume, tx, reply } => self.join(uuid, name, edition, properties, bedrock, skin, ip, saved, resume, tx, reply),
             ToGame::SetSkin { id, bedrock, java } => self.skin_ready(id, bedrock, java),
-            ToGame::Command { id, line, signed } => self.take_job(Job::Typed { id, line, signed }),
+            ToGame::Command { id, line, signed } => {
+                self.chat_asked(id, &line);
+                self.take_job(Job::Typed { id, line, signed })
+            }
             ToGame::ServerCommand { line, rcon, reply } => self.take_job(Job::Server { line, rcon, reply }),
             ToGame::Management { method, param, conn, reply } => self.take_job(Job::Management { method, param, conn, reply }),
             ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, text),

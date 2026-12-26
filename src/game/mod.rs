@@ -18,6 +18,7 @@ pub mod blockfx;
 pub mod chat;
 pub mod codec;
 pub mod component_format;
+pub mod dialog;
 pub mod dialog_format;
 pub mod component_tests;
 pub mod collide;

@@ -184,7 +184,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   a loaf, a lantern that flickers, a pig that grunts, two signs for texts, and golden mist in the woods.
 - [`frostfall`](../addons/frostfall.zip) is the other way round, a [resource pack for Java](addons.md#resource-packs-for-java) that Bedrock players
   see too: pale planks, snow on the grass, curly sheep that bleat, a chest of blue wood, names in two languages. A
-  [data pack is in it as well](addons.md#data-packs-and-packs-that-are-both), with a wand to craft.
+  [data pack is in it as well](addons.md#data-packs-and-packs-that-are-both), with a wand to craft and a journal with buttons
+  and fields.
 - [`saltmarsh`](../addons/saltmarsh.mcaddon) is a [Bedrock add-on](addons.md) that Java players have too: amber with its ore, tools
   and armour, tea, a chair, a lamp, cattails, a heron, a mudling, and a salt marsh with villages on stilts, where a pedlar lives.
 - [`quiz`](../python/examples/quiz/plugin.py) is written in Python: questions in the chat, a trophy for whoever

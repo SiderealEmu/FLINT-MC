@@ -235,6 +235,50 @@ plugins/
 - Put a pack that shapes the land there before the world is made, or new land will not fit the old.
 - The log says at the start if a pack in `datapacks` has something for players that they do not get there.
 
+### Dialogs of data packs
+
+A data pack can open a window with texts, buttons and fields (`/dialog show @s cool:settings`, or a button that leads to one). Java's
+game draws it. Bedrock's game knows none, so there Flint makes a form of it, and does what Java's game would do with the answer. This
+works for the dialogs of packs in the world's `datapacks` as well.
+
+- **Buttons** run commands as the player who presses them, with that player's own rights, and lead to other dialogs. What a button says
+  when it is pointed at stands below its words, its first 60 characters. Before a command that takes an operator the player is asked
+  if they want it, as Java's game does.
+- **Fields**: a line of text, a switch, a list to choose from and a slider hold what they hold on Java, and reach commands the same
+  way (`$(count)` in a `dynamic/run_command`).
+- **Fields and several buttons** are two forms, since Bedrock's have either: first the fields, then the buttons. With one button only, that
+  is the one at the bottom of the fields. Closing the form is then the way out (`exit_action`, or `no`), and sends nothing.
+- **Texts** have the words of the player's language and the [signs of the pack's fonts](#signs-in-texts). An item is what is written beside it, or its
+  name. What can be clicked in a text is a button of its own: a picture has its name below it, and an empty place over a picture is
+  called what Java says when it is pointed at.
+- **Addresses and texts to copy** come in a field, from where the player can copy them. No server can open or copy them for a Bedrock player.
+- **A dialog that stays** (`"after_action": "none"`) is there again after three ticks, with what was typed, unless something else has come in
+  its place. One that may not be closed comes back too. Who closes it three times is asked whether they want to leave the server.
+- **On Java's pause screen** a pack has its dialogs by the tag `pause_screen_additions`, and under the key `G` by `quick_actions`. Bedrock players
+  find them in [the server's menu](screens.md#the-servers-menu): `/menu`, or the page in the game's settings.
+
+`frostfall` has a journal of three dialogs in [`data/frostfall/dialog`](../addons/frostfall.zip/data/frostfall/dialog), and
+[its tests](../addons/frostfall/tests/frostfall.test) press their buttons for players of both editions
+([Testing a plugin](../README.md#testing-a-plugin)).
+
+### Menus in the chat
+
+Many data packs have their settings in the chat: `/function cool:settings` writes ten lines with `[ON]` and `[OFF]` to click on.
+Bedrock's chat cannot be clicked on. So there the lines come as a form with a button for each of those words, as soon as the pack answers
+a player's `/trigger` or `/function`, a command of a plugin, or a button of such a form:
+
+- **A button says what stands before it in the line** ("Recoil \[ON]"), or behind it if the line begins with it, and below that what
+  Java shows when it is pointed at. Lines with nothing to click on stand above the buttons.
+- **It does what a click does**: it runs a command as the player, opens a dialog, or has a text ready to finish and send
+  (`suggest_command`). Addresses and texts to copy come in a field.
+- **Lines that nobody asked for** open nothing, so that no form comes up in the middle of a fight. The buttons of the last three menus
+  are in [the server's menu](screens.md#the-servers-menu): `/menu`. A line in the chat says so once.
+- **Words to click on in a written book** are in `/menu` after a player has opened it.
+- The lines are in the chat as well, as on Java. Lines that come within three ticks of one another are one menu.
+
+`frostfall` has such lines behind `/trigger frostfall.help`
+([`help.mcfunction`](../addons/frostfall.zip/data/frostfall/function/help.mcfunction)).
+
 ### Items with a look of their own
 
 A data pack makes a wand of a stick, and a resource pack draws it: `assets/cool/items/wand.json` says which model it is, or
@@ -283,6 +327,7 @@ for the same picture: in the chat, in titles, on signs and in the names of items
 - **Letters in another hand** (a picture with a whole alphabet or all digits) are the game's own letters.
 - **Pictures that a text names** (`{"sprite":"item/apple","atlas":"items"}`) are seen if a function, a dialog, an advancement or another
   file of a data pack in `plugins/` has them when the server starts. Any other one is its name in brackets.
+- **Keys** (`{"keybind":"key.sneak"}`) are what the key does, in the player's language ("Sneak"). Which key or button that is only their own game knows.
 - There is room for about 3,800 signs, and a font with more than 1,024 pictures is left out. Fonts from files (`"type": "ttf"`) are the game's own letters.
 
 ## What is different, and what is left out

@@ -3,5 +3,15 @@
   "item.frostfall.traveller": "Snow Traveller",
   "item.minecraft.potion.effect.frost_brew": "Frost Brew",
   "painting.frostfall.north_lights.title": "North Lights",
-  "frostfall.wand.given": "It is cold in the hand."
+  "frostfall.wand.given": "It is cold in the hand.",
+  "frostfall.journal": "Frost Journal",
+  "frostfall.journal.about": "What would you like to do?",
+  "frostfall.journal.wand": "Read about the wand",
+  "frostfall.journal.order": "Order snowballs",
+  "frostfall.journal.order.about": "They come at once",
+  "frostfall.wand.about": "Three packed ice above an iron ingot and a stick.",
+  "frostfall.help.about": "-- Frostfall --",
+  "frostfall.help.journal": "[Open the journal]",
+  "frostfall.order.count": "How many",
+  "frostfall.order.send": "Send"
 }

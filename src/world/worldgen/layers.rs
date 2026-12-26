@@ -244,7 +244,10 @@ impl<T: Copy + PartialEq> Layers<T> {
             // The first makes a plain array of the section, unless all of it is `v`.
             self.set(i, v);
             if let Part::Each(at) = self.parts[i / PART] {
-                self.each[at][i % PART..].iter_mut().step_by(256).take(here).for_each(|to| *to = v);
+                let section = &mut self.each[at];
+                for k in 1..here {
+                    section[(i + k * 256) % PART] = v;
+                }
             }
             done += here;
         }
@@ -299,7 +302,35 @@ impl<T: Copy + PartialEq> Layers<T> {
 
     /// All of one layer.
     pub fn fill_layer(&mut self, layer: usize, v: T) {
-        (layer * 256..(layer + 1) * 256).for_each(|i| self.set(i, v));
+        // (The first makes a plain array of the section, unless all of it is `v`.)
+        self.set(layer * 256, v);
+        if let Part::Each(at) = self.parts[layer / 16] {
+            self.each[at].as_chunks_mut::<256>().0[layer % 16].fill(v);
+        }
+    }
+
+    /// One layer, to be written to.
+    pub fn layer(&mut self, layer: usize) -> &mut [T; 256] {
+        let at = match self.parts[layer / 16] {
+            Part::Each(at) => at,
+            Part::All(v) => self.array(self.parts.len(), v),
+            Part::Few(few) => {
+                let plain = self.few[few].plain(&self.words);
+                let at = self.array(self.parts.len(), plain[0]);
+                self.each[at] = plain;
+                at
+            }
+        };
+        self.parts[layer / 16] = Part::Each(at);
+        &mut self.each[at].as_chunks_mut::<256>().0[layer % 16]
+    }
+
+    /// All of the section with that number.
+    pub fn fill_section(&mut self, i: usize, v: T) {
+        match self.parts[i] {
+            Part::Each(at) => self.each[at].fill(v),
+            _ => self.parts[i] = Part::All(v),
+        }
     }
 
     /// The sections, lowest first.
@@ -436,6 +467,10 @@ mod tests {
         }
         a.fill_layer(70, 9);
         plain[70 * 256..71 * 256].fill(9);
+        (0..256).for_each(|k| a.layer(71)[k] = k as u16 % 5);
+        (0..256).for_each(|k| plain[71 * 256 + k] = k as u16 % 5);
+        a.fill_section(5, 3);
+        plain[5 * PART..6 * PART].fill(3);
         for (from, n, v) in [(5, 1, 7), (256 * 3 + 255, 40, 8), (256 * 15 + 17, 2, 6), (256 * 16, 16, 5), (256 * 330, 54, 0), (77, 0, 9)] {
             a.set_up(from, n, v);
             (0..n).for_each(|k| plain[from + k * 256] = v);

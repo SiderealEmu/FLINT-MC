@@ -221,10 +221,16 @@ impl Sim {
             // `ServerPlayer.openItemGui`: selectors and scores are filled in as the reader.
             let mut book = stack;
             let src = self.player_source(id);
-            if self.book_resolve(&mut book, src.as_ref()) {
-                if let Some(p) = self.players.get_mut(&id) {
-                    p.inv.set(slot, book);
+            let changed = self.book_resolve(&mut book, src.as_ref());
+            // (Bedrock's books cannot be clicked on.)
+            for page in book.component("written_book_content").map(|c| book_pages(c).to_vec()).unwrap_or_default() {
+                let page = Arc::new(Text(filterable(&page).0.clone()));
+                if crate::game::dialog::can_be_clicked(&page) {
+                    self.chat_line(id, &page, false);
                 }
+            }
+            if changed && let Some(p) = self.players.get_mut(&id) {
+                p.inv.set(slot, book);
             }
             if let Some(p) = self.players.get(&id) {
                 p.send(Event::Fx(Fx::OpenBook { offhand: hand != 0 }));

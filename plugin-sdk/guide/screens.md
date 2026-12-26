@@ -335,6 +335,8 @@ fn on_menu_entry(&mut self, player: Player, entry: String) -> Outcome {
   another) opens it, from 1.21.6 on. **On Bedrock** the game's settings have a page for it, with a list to pick
   from. `/menu` opens it for everybody, and `player.show_server_menu()` from wherever you like: a compass in the
   hand, a person at the spawn.
+- The [dialogs of data packs](addons.md#dialogs-of-data-packs) that Java has on its pause screen are in it as well,
+  and for Bedrock players [what can be clicked in the chat](addons.md#menus-in-the-chat).
 - Without anything in it none of this is there. A plugin with a command `/menu` of its own keeps it.
 - **Title and line** can be keys of the plugin's texts ([Several languages](texts.md#several-languages)); each
   player reads them in their language. Java shows the line when the button is pointed at, Bedrock below the title.

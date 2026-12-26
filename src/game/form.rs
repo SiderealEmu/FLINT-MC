@@ -77,6 +77,16 @@ pub enum Raw {
     Bedrock(Option<String>),
 }
 
+impl Raw {
+    /// Whether the player closed the form without an answer.
+    pub fn is_closed(&self) -> bool {
+        match self {
+            Raw::Java(payload) => matches!(payload, Some(Tag::Compound(p)) if p.get("closed").is_some()),
+            Raw::Bedrock(data) => data.as_deref().is_none_or(|d| d.trim() == "null"),
+        }
+    }
+}
+
 /// The id of the custom click a Java dialog's buttons send.
 pub const JAVA_CLICK: &str = "flint:form";
 
@@ -433,7 +443,9 @@ impl Form {
                         Field::Toggle { label, initial } => json!({ "type": "toggle", "text": label, "default": initial }),
                         Field::Dropdown { label, options, initial } => json!({ "type": "dropdown", "text": label, "options": options, "default": initial }),
                         Field::Slider { label, min, max, step, initial } => {
-                            json!({ "type": "slider", "text": label, "min": min, "max": max, "step": step, "default": initial })
+                            // (0.1 and not the 0.10000000149011612 that the same number is with more digits.)
+                            let short = |v: &f32| v.to_string().parse::<f64>().unwrap_or(f64::from(*v));
+                            json!({ "type": "slider", "text": label, "min": short(min), "max": short(max), "step": short(step), "default": short(initial) })
                         }
                     })
                     .collect();
@@ -647,6 +659,9 @@ mod tests {
         assert_eq!(j["content"][1], json!({"type": "input", "text": "Name", "placeholder": "home", "default": "base"}));
         assert_eq!(j["content"][2], json!({"type": "toggle", "text": "Public", "default": false}));
         assert_eq!(j["content"][3], json!({"type": "dropdown", "text": "Colour", "options": ["Red", "Green", "Blue"], "default": 1}));
+        let fine = Field::Slider { label: "l".into(), min: 0.0, max: 0.7, step: 0.1, initial: 0.3 };
+        let fine: Json = serde_json::from_str(&Form::Input { title: "t".into(), fields: vec![fine], submit: "Go".into() }.bedrock()).unwrap();
+        assert_eq!(fine["content"][0], json!({"type": "slider", "text": "l", "min": 0.0, "max": 0.7, "step": 0.1, "default": 0.3}));
         assert_eq!(j["content"][4], json!({"type": "slider", "text": "Size", "min": 1.0, "max": 10.0, "step": 1.0, "default": 3.0}));
     }
 

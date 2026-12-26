@@ -116,6 +116,7 @@ struct Play<'a> {
 pub(super) fn play(sim: &mut Sim, part: &Part) {
     // (The same dice every time.)
     fastrand::seed(1);
+    sim.plugins.dialogs.as_forms = true;
     let mut play =
         Play { sim, edition: part.edition, guests: Vec::new(), step: 0, since: 0, done: None, console: Vec::new(), warned: Vec::new(), ticks: 0, requests: 0, flat: part.flat };
     if part.first {

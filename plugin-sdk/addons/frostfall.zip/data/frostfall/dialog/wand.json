@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:notice",
+  "title": { "translate": "item.frostfall.frost_wand", "fallback": "Frost Wand" },
+  "body": [
+    {
+      "type": "minecraft:item",
+      "item": {
+        "id": "minecraft:stick",
+        "components": { "minecraft:item_model": "frostfall:frost_wand" }
+      },
+      "description": { "translate": "frostfall.wand.about", "fallback": "Three packed ice above an iron ingot and a stick." }
+    }
+  ],
+  "action": {
+    "label": { "translate": "gui.back" },
+    "action": { "type": "minecraft:show_dialog", "dialog": "frostfall:journal" }
+  }
+}
