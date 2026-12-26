@@ -579,18 +579,24 @@ impl Sim {
                 }
             }
         }
-        let entities = if include_entities { self.things_in(pos, size) } else { Vec::new() };
+        let entities = if include_entities { self.things_in(pos, size, true) } else { Vec::new() };
         Template::from_world(GP::new(size[0], size[1], size[2]), blocks, entities, author.to_string())
     }
 
-    /// What lives in a box, as a template keeps it.
-    pub(in crate::game::sim) fn things_in(&self, pos: P, size: P) -> Vec<EntityInfo> {
+    /// What lives in a box, as a template keeps it. `saved`: vanilla's own, which have only an empty entry for
+    /// who rides another or is of a type that is never saved (`Entity.save`).
+    pub(in crate::game::sim) fn things_in(&self, pos: P, size: P, saved: bool) -> Vec<EntityInfo> {
         let mut entities = Vec::new();
         let lo = [pos[0] as f64, pos[1] as f64, pos[2] as f64];
         // `getEntitiesOfClass` over the box of full blocks: whatever touches it.
         let area = Aabb { min: lo, max: std::array::from_fn(|i| lo[i] + size[i] as f64) };
         for e in self.ents_near(&area, false).into_iter().filter_map(|id| self.ent(id)).filter(|e| e.alive) {
-            let Some(nbt) = self.ent_nbt(e.id) else { continue };
+            let nbt = if saved && (self.vehicle_of(e.id).is_some() || self.mob(e.id).is_some_and(|m| !m.t.has(mob::MobType::SAVE))) {
+                Compound::new()
+            } else {
+                let Some(nbt) = self.ent_nbt(e.id) else { continue };
+                nbt
+            };
             let rel = [e.pos[0] - lo[0], e.pos[1] - lo[1], e.pos[2] - lo[2]];
             // A painting counts for the block it hangs in, not for its middle.
             let hung = self.mob(e.id).filter(|m| m.ty == mob::types_gen::id::PAINTING).and_then(mob::decor::hang).map(|h| h.pos);
