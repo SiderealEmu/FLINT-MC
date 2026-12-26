@@ -7,9 +7,9 @@
 //! skin (`game::mob::track`), or a shape of its own (`shapes`). The skin of a Java client comes out of the pack, a Bedrock
 //! client is sent it as it is sent any player's.
 
-use super::content::{Drops, JavaFiles, display_problem, name_problem, some_of, split, texture_problem};
+use super::content::{Drops, Item, JavaFiles, display_problem, name_problem, some_of, split, texture_problem};
 use super::shapes::{self, Shape};
-use super::{CustomItem, CustomMob, ItemBehaviour, MobLook};
+use super::{CustomItem, CustomMob, ItemBehaviour, MobLook, worn};
 use crate::bedrock::skin::SkinData;
 use crate::command::reader::Reader;
 use crate::command::snbt;
@@ -302,14 +302,24 @@ pub fn check_drops(mobs: &mut [OwnMob], wrong: impl Fn(&Drops) -> Option<String>
     }
 }
 
-/// The mobs' part of the Java pack: the skins of those that look like people, and shapes.
-pub fn java_files(mobs: &[OwnMob], out: &mut impl JavaFiles) {
+/// Whether armour is drawn on the shape of any of them.
+pub fn wear_armour(mobs: &[OwnMob]) -> bool {
+    shapes_of(mobs).any(|s| !s.limbs.is_empty())
+}
+
+/// The mobs' part of the Java pack: the skins of those that look like people, and shapes. `items`: the
+/// plugins' own, with the picture of those that have a look of their own when worn.
+pub fn java_files<'a>(mobs: &[OwnMob], items: impl Iterator<Item = (&'a Item, &'a [u8])>, out: &mut impl JavaFiles) {
     for skin in mobs.iter().filter_map(|m| m.skin.as_ref()) {
         let (ns, path) = split(&skin.texture);
         out.file(&format!("assets/{ns}/textures/{path}.png"), &skin.png);
     }
+    let mut looks = worn::Looks::of_the_game();
+    if wear_armour(mobs) {
+        items.for_each(|(it, png)| looks.add(it, png, out));
+    }
     for shape in shapes_of(mobs) {
-        shape.java_files(out);
+        shape.java_files(&looks, out);
     }
 }
 
