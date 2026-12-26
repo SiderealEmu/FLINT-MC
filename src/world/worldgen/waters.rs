@@ -51,9 +51,13 @@ impl Cell {
     }
 }
 
-/// The cells asked for last, each in the one place it can have.
+/// The cells asked for last, each in the one place it can have, with the round it was asked for in.
 #[derive(Default)]
-pub struct Waters(OnceLock<Box<[Mutex<Option<Arc<Cell>>>]>>);
+pub struct Waters {
+    places: OnceLock<Box<[Mutex<Option<(Arc<Cell>, u32)>>]>>,
+    /// Calls of `forget_idle` so far.
+    round: AtomicU32,
+}
 
 impl Waters {
     /// Places along each axis: with fewer, land made on two sides of a player far apart would
@@ -62,16 +66,26 @@ impl Waters {
 
     #[cfg(test)]
     pub fn forget(&self) {
-        self.0.get().iter().flat_map(|p| p.iter()).for_each(|p| *p.lock() = None);
+        self.places.get().iter().flat_map(|p| p.iter()).for_each(|p| *p.lock() = None);
+    }
+
+    /// To be called every few seconds: what nobody asked for in the last `rounds` calls goes.
+    pub fn forget_idle(&self, rounds: u32) {
+        let now = self.round.fetch_add(1, Relaxed).wrapping_add(1);
+        for p in self.places.get().iter().flat_map(|p| p.iter()) {
+            let _old = p.lock().take_if(|(_, asked)| now.wrapping_sub(*asked) >= rounds);
+        }
     }
 
     pub fn cell(&self, at: [i32; 2], centres: usize) -> Arc<Cell> {
-        let places = self.0.get_or_init(|| (0..Self::SIDE * Self::SIDE).map(|_| Default::default()).collect());
+        let round = self.round.load(Relaxed);
+        let places = self.places.get_or_init(|| (0..Self::SIDE * Self::SIDE).map(|_| Default::default()).collect());
         let mut place = places[(at[0].rem_euclid(Self::SIDE) * Self::SIDE + at[1].rem_euclid(Self::SIDE)) as usize].lock();
-        match &*place {
-            Some(c) if c.at == at => c.clone(),
-            _ => place.insert(Arc::new(Cell::new(at, centres))).clone(),
+        if let Some((c, asked)) = place.as_mut().filter(|(c, _)| c.at == at) {
+            *asked = round;
+            return c.clone();
         }
+        place.insert((Arc::new(Cell::new(at, centres)), round)).0.clone()
     }
 }
 
@@ -116,6 +130,14 @@ mod tests {
         assert!(levels[4..].iter().all(Option::is_none));
         // Another in the same place drives it out.
         assert_eq!(w.cell([61, 6], 5).surface(7), None);
+        assert_eq!(w.cell([-3, 70], 5).surface(7), None);
+        // It stays as long as somebody asks for it now and then.
+        w.cell([-3, 70], 5).keep_surface(7, 3);
+        for _ in 0..4 {
+            w.forget_idle(2);
+            assert_eq!(w.cell([-3, 70], 5).surface(7), Some(3));
+        }
+        (0..2).for_each(|_| w.forget_idle(2));
         assert_eq!(w.cell([-3, 70], 5).surface(7), None);
     }
 }
