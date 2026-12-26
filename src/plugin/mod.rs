@@ -30,6 +30,7 @@ mod ground;
 pub mod content;
 pub mod config;
 pub mod counts;
+pub mod cracks;
 pub mod cuts;
 pub mod db;
 mod db_log;

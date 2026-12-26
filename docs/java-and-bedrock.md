@@ -196,7 +196,7 @@ such plugins, these things can still differ:
 
 | What you notice | On Java | On Bedrock | Why, and can it be fixed? |
 |---|---|---|---|
-| New blocks | Look right, but some show no cracks while you dig them | Real blocks of their own | **Can't fix** without a mod: Java can't learn new blocks from a server, so Flint disguises others |
+| New blocks | Look right, but the F3 screen names the block each is disguised as | Real blocks of their own | **Can't fix** without a mod: Java can't learn new blocks from a server, so Flint disguises others |
 | Menus that look like a chest | As many rows as the menu needs | 3 or 6 rows, so some may be empty | **Can't fix**: Bedrock's chests have only these sizes |
 | A spyglass whose strength you can set | Works, from Java 1.21.5 on | Always the game's own strength | **To do**: find out on a real device whether it is possible |
 | Binoculars and other ways to look closer | Up to 10 times. The mouse is not slowed down, so aiming is harder | Up to about 2 times | **Can't fix**: Bedrock doesn't go closer |
