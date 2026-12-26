@@ -1,20 +1,11 @@
 #!/usr/bin/env bash
 # The server starts with all of the published plugins (github.com/SiderealEmu/FLINT-MC-PLUGINS)
 # in one folder, as many people run it: every one of them is let in, nothing is refused, and
-# three bots join. The plugins of one release are used, so that a later one of theirs cannot stop
-# a run here: name a newer release below now and then.
+# three bots join.
 #   .github/scripts/published_plugins.sh <name of the server binary in target/release>
 set -eo pipefail
-RELEASE=v0.1.0-beta.3
-FROM="https://github.com/SiderealEmu/FLINT-MC-PLUGINS/releases/download/$RELEASE"
-
-mkdir -p published/plugins
+.github/scripts/fetch_published_plugins.sh published/plugins
 cd published
-curl -fsSL --retry 5 --retry-all-errors -o plugins.json "$FROM/plugins.json"
-jq -r --arg from "$FROM" '.[] | "url = \"\($from)/\(.file)\"\noutput = \"plugins/\(.file)\""' plugins.json |
-  curl -fsSL --retry 5 --retry-all-errors --parallel --config -
-jq -r '.[] | "\(.sha256)  plugins/\(.file)"' plugins.json | sha256sum --check --quiet
-echo "$(jq length plugins.json) plugins of $RELEASE"
 
 if ls -d ../cache/vanilla-* > /dev/null 2>&1; then export FLINT_VANILLA_DIR="$(ls -d ../cache/vanilla-* | head -1)"; fi
 # (Ports of its own: the servers of the other checks may still run.)

@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.136.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.137.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), one for
 [Go](go/README.md), one for [C#](csharp/README.md), and example plugins.
@@ -60,7 +60,8 @@ permissions included. `/give`, `/setblock` and the like complete plugins' items 
 
 `flint --check-plugins`, with the server's program and in its folder, says whether that Flint
 runs the plugins that are there, without starting the server: ask a new version before you
-update to it.
+update to it. `flint --check-plugins shop.wasm` says the same of a file anywhere, with the plugin's name, version and
+what it may do.
 
 ### Looking after plugins in the game
 
@@ -297,9 +298,10 @@ cargo build --release
 That is a whole plugin already: `target/wasm32-wasip2/release/my_plugin.wasm` greets players
 and has a command. The folder holds the plugin's code (`src/lib.rs`) and its first tests (`tests/`,
 see [Testing a plugin](#testing-a-plugin)), a copy of the SDK as this Flint has it, with this guide
-(`flint-plugin/`), and the settings that make `cargo` build WebAssembly. With a newer Flint, `flint --new-plugin my-plugin` renews the SDK in the folder and
-touches nothing else. The folder's name is the plugin's id: lowercase letters, digits, `-` and
-`_`.
+(`flint-plugin/`), the settings that make `cargo` build WebAssembly, and what
+[lets GitHub build and publish it](#let-github-build-test-and-publish-it). With a newer Flint,
+`flint --new-plugin my-plugin` renews the SDK in the folder and touches nothing else. The folder's name is the plugin's
+id: lowercase letters, digits, `-` and `_`.
 
 While you write, let the server take in every change by itself: set `watch = true` under
 `[plugins]` in `flint.toml` and link the built file into its `plugins` folder
@@ -603,6 +605,27 @@ fn info(info: PluginInfo) -> PluginInfo {
 
 Versions are compared like those of Cargo: 1.10.0 is newer than 1.9.0. The version inside the
 file is the one that counts, so raise it in `Cargo.toml` before you publish.
+
+### Let GitHub build, test and publish it
+
+What `flint --new-plugin` makes, in any language, has a file for GitHub, `.github/workflows/plugin.yml`. Put the
+folder on GitHub as a project of its own, and there is nothing to set up:
+
+- After every push, and for every pull request, GitHub builds the plugin and plays its tests with the newest Flint,
+  for Java and for Bedrock. The built file is on the page of that run, under Artifacts.
+- To publish a version, raise it in the plugin, push, and push a tag of the same number:
+
+  ```sh
+  git tag v1.4.0
+  git push origin v1.4.0
+  ```
+
+  If the tests pass and the plugin says that it is 1.4.0, too, it is under Releases a few minutes later, and
+  `/plugins get` and `/plugins update` find it. A tag such as `v1.4.0-beta.1` makes a pre-release, which they leave
+  out.
+
+A script (one `.js` file) needs no build and has no such file. A plugin whose folder was made before
+there was one gets it from a new folder in the same language: only the plugin's id in it has to be changed.
 
 ### Let others find your plugin
 

@@ -5,6 +5,7 @@
 //! Run once more on the same folder, the command renews that copy and nothing else.
 
 mod csharp;
+mod github;
 mod go;
 mod java;
 mod js;
@@ -340,7 +341,8 @@ pub fn make(folder: &Path, language: Option<&str>) -> Result<String, String> {
         return Err(format!("\"{id}\" cannot be a plugin's name, which the folder's is: a small letter first, then a to z, 0 to 9, _ and -"));
     }
     let language = language.unwrap_or(Language::Rust);
-    let files = language.plugin(&id);
+    let mut files = language.plugin(&id);
+    files.push(github::workflow(language, &id));
     let code = files.iter().find(|f| f.0.starts_with("src/")).or(files.first()).map_or("", |f| &f.0).to_string();
     let bytes = language.bytes()?;
     write(files)?;
@@ -349,7 +351,8 @@ pub fn make(folder: &Path, language: Option<&str>) -> Result<String, String> {
     let (build, file, tools) = language.build(&id);
     Ok(format!(
         "{shown} is a plugin now, for plugin API {API_VERSION}. It says hello; the code is in {shown}/{code}, the guide in {shown}/{SDK}/README.md. Next:\n  \
-         cd {shown}\n  {build}\n  flint --test-plugin\nand put {file} into the server's plugins folder. ({tools})"
+         cd {shown}\n  {build}\n  flint --test-plugin\nand put {file} into the server's plugins folder. ({tools})\nOn GitHub, .github/workflows/plugin.yml builds and tests it after \
+         every push, and publishes it."
     ))
 }
 

@@ -49,6 +49,7 @@ pub mod in_hand;
 pub mod item_uses;
 mod java;
 pub mod jobs;
+pub mod known;
 pub mod land;
 pub mod languages;
 pub mod liquids;
@@ -663,6 +664,9 @@ pub trait Host {
     fn has_looked(&mut self) {}
     fn server_info(&self) -> ServerInfo;
     fn dimensions(&self) -> Vec<DimensionInfo> {
+        Vec::new()
+    }
+    fn known_commands(&mut self, player: Option<i32>) -> Vec<KnownCommand> {
         Vec::new()
     }
     fn create_world(&mut self, plugin: &str, world: &NewWorld) -> Result<Dimension, String> {
@@ -2031,6 +2035,9 @@ impl Screens {
 pub struct CommandInfo {
     pub name: String,
     pub plugin: usize,
+    /// The plugin's id, and what the plugin calls the command where `name` is an alias.
+    pub id: String,
+    pub main: String,
     pub usage: String,
     pub description: String,
     pub op_level: u8,
