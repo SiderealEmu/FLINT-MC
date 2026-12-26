@@ -1221,14 +1221,14 @@ mod tests {
         cmd("team join t3 p1000");
         cmd("team join t3 #name");
         cmd("team remove t1");
-        for (who, teams) in [("tag=m1", 0b1000), ("tag=m2", 0b0010), ("tag=m3", 0b0100), ("type=player", 0b0100)] {
-            for (i, team) in ["", "t2", "t3", "t1"].iter().enumerate() {
-                let there = teams & (if i == 0 { 8 } else { 1 << i }) != 0;
+        for (who, on) in [("tag=m1", ""), ("tag=m2", "t2"), ("tag=m3", "t3"), ("type=player", "t3")] {
+            for team in ["", "t1", "t2", "t3"] {
+                let there = team == on;
                 assert_eq!(cmd(&format!("execute if entity @e[{who},team={team}]")).contains("passed"), there, "{who} {team}");
                 assert_eq!(cmd(&format!("execute if entity @e[{who},team=!{team}]")).contains("passed"), !there, "{who} not {team}");
             }
         }
-        assert!(cmd("team list t3").contains("3 members"), "{}", cmd("team list t3"));
+        assert!(cmd("team list t3").contains("has 3 member(s)"), "{}", cmd("team list t3"));
         cmd("team leave p1000");
         assert!(!cmd("execute if entity @a[team=t3]").contains("passed"));
         // The first objective goes while the result of its removal is on its way to the last.
