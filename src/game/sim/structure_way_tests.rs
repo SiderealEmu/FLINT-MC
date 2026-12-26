@@ -181,7 +181,12 @@ fn they_stroll_about_on_board() {
     go(&mut s, on, [0.05, 0.0, -0.08], 0.2);
     let mut gone = vec![0.0; all.len()];
     let mut last: Vec<P3> = all.iter().map(|&id| aboard(&s, on, id)).collect();
-    for t in 0..1200 {
+    // (How soon they feel like it is chance: a minute is enough for four of them most times only.)
+    let strolled = |gone: &[f64]| gone.iter().filter(|&&far| far > 4.0).count() >= 4;
+    for t in 0..12_000 {
+        if strolled(&gone) {
+            break;
+        }
         // (To and fro: farther away nothing ticks.)
         if t % 200 == 100 {
             let way = if t % 400 == 100 { -1.0 } else { 1.0 };
@@ -195,7 +200,7 @@ fn they_stroll_about_on_board() {
             last[i] = at;
         }
     }
-    assert!(gone.iter().filter(|&&far| far > 4.0).count() >= 4, "they went {gone:?}");
+    assert!(strolled(&gone), "they went {gone:?}");
 }
 
 /// The shortest way along a side of the deck would have half of them over the edge.

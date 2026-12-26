@@ -649,6 +649,8 @@ pub struct JavaConfig {
     pub lan_visibility: bool,
     /// The oldest Java version whose players may join.
     pub oldest_version: String,
+    /// Tell players of the world without waiting for answers that are known (java/conn/ahead.rs).
+    pub quick_join: bool,
     /// Mojang session server (only changed for testing).
     pub session_server: String,
     /// Where Mojang's keys for signed chat come from (only changed for testing).
@@ -785,7 +787,7 @@ impl Default for Config {
 
 impl Default for JavaConfig {
     fn default() -> Self {
-        Self { enabled: true, bind: "0.0.0.0:25565".into(), compression_threshold: 256, lan_visibility: true, oldest_version: "1.20".into(), session_server: "https://sessionserver.mojang.com".into(), services_server: "https://api.minecraftservices.com".into() }
+        Self { enabled: true, bind: "0.0.0.0:25565".into(), compression_threshold: 256, lan_visibility: true, oldest_version: "1.20".into(), quick_join: true, session_server: "https://sessionserver.mojang.com".into(), services_server: "https://api.minecraftservices.com".into() }
     }
 }
 
@@ -1012,6 +1014,10 @@ lan_visibility = true
 # Flint does not speak yet stay out: this Flint speaks 1.20 and later. "26.4.1" lets only the
 # newest version in.
 oldest_version = "1.20"
+# Players of the newest version are told of the world at once when they join, not after three more
+# trips there and back, so who is far away is in sooner. A proxy or bot that cannot take that
+# is noticed when it fails to join, and is asked step by step from then on.
+quick_join = true
 
 [bedrock]
 enabled = true
