@@ -7,6 +7,7 @@ use super::enchant_format::AT_PLACES;
 use super::env_format::{self, COUNT};
 use super::land_format::{A_CARVER, A_PLACED, PROVIDER};
 use super::loot_format::{A_CONDITION, A_FLOAT, A_MODIFIER, AN_INT};
+use super::trade;
 use crate::command::snbt::to_snbt;
 use crate::nbt::{Compound, Tag};
 
@@ -97,7 +98,14 @@ pub fn of(registry: &str) -> Option<&'static C> {
         "test_environment" => &TEST_ENVIRONMENT,
         "test_instance" => &By("type", &Named("test_instance_type"), |kind| if kind == "function" { &[Must("function", Id), All(TEST)] } else { TEST }),
         "timeline" => &C::Own(env_format::timeline),
-        "trade_set" => &Rec(&[Must("trades", Set("villager_trade")), Must("amount", AN_INT), May("allow_duplicates", Bool), May("random_sequence", Id)]),
+        "trade_set" => &Rec(&[
+            Must("trades", Set("villager_trade")),
+            Must("amount", AN_INT),
+            May("allow_duplicates", Bool),
+            May("random_sequence", Id),
+            May(trade::GROUPS, List(&Rec(&[Must("trades", Set("villager_trade")), Must("amount", AN_INT), May("allow_duplicates", Bool)]))),
+            May(trade::RESTOCKS, Bool),
+        ]),
         "trial_spawner" => &Rec(&[
             May("spawn_range", IntOf(1, 128)),
             May("total_mobs", NOT_NEGATIVE),
@@ -121,6 +129,8 @@ pub fn of(registry: &str) -> Option<&'static C> {
             May("merchant_predicate", A_CONDITION),
             May("given_item_modifier", A_MODIFIER),
             May("double_trade_price_enchantments", Set("enchantment")),
+            May(trade::REWARD, Bool),
+            May(trade::ONE_OF, List(&C::Own(|t| read(of("villager_trade").unwrap(), t)))),
         ]),
         "wolf_sound_variant" => &Rec(&[Must("adult_sounds", WOLF_SOUNDS), Must("baby_sounds", WOLF_SOUNDS)]),
         "wolf_variant" => &Rec(&[Must("assets", WOLF_LOOKS), Must("baby_assets", WOLF_LOOKS), SPAWN]),

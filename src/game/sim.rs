@@ -53,6 +53,8 @@ pub(in crate::game) mod watch;
 #[cfg(test)]
 mod cross_save_tests;
 #[cfg(test)]
+mod afar_tests;
+#[cfg(test)]
 mod away_tests;
 mod beacon;
 mod hives;
@@ -791,6 +793,7 @@ use commands::whois::Job;
 use areas::{Deal, Levels};
 pub(in crate::game) use commands::{copy_data, item_key, item_name, loot_float, loot_int, macro_template, nbt_matches};
 pub(crate) use commands::packs::Zip as ZipFile;
+pub(crate) use commands::packmeta;
 pub use commands::start_packs;
 pub use commands::gametest::TibRequest;
 pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedrock_structure_actor};
@@ -1154,6 +1157,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             clock.restart(tokio::time::Instant::now());
             alarm.as_mut().reset(clock.next);
         } else if !stood && !awake {
+            sim.cmd.control.load.store(0, std::sync::atomic::Ordering::Relaxed);
             sim.plugins.all_away();
         }
         let turn = match &mut due {
@@ -1427,7 +1431,7 @@ fn in_earshot(p: &Player, ev: &Event) -> bool {
     }
     // (`ChunkMap.getPlayers`: nobody watches the chunks around a body that is gone. All of them
     // come anew with the next one.)
-    if p.body_gone() && matches!(ev, Event::BlockChanged { .. } | Event::BlocksChanged { .. } | Event::BlockLight { .. } | Event::BlockEntityData { .. }) {
+    if p.body_gone() && matches!(ev, Event::BlockChanged { .. } | Event::BlocksChanged { .. } | Event::ManyBlocks(..) | Event::BlockLight { .. } | Event::BlockEntityData { .. }) {
         return false;
     }
     let (pos, range) = match *ev {
@@ -6241,7 +6245,9 @@ impl Sim {
     }
 
     fn die(&mut self, id: i32, blow: &mob::Damage, heard: bool) {
-        self.reach_doer(self.players.get(&id).and_then(|p| p.hurt_by_player).and_then(|p| self.online_by_uuid(p.0)));
+        if let Some((by, mob)) = self.players.get(&id).map(|p| (p.hurt_by_player.map(|b| b.0), p.hurt_by.map(|b| b.uuid))) {
+            by.into_iter().chain(mob).for_each(|u| self.reach_player(u));
+        }
         let kind = blow.kind;
         if self.player_is_saved(id, blow, heard) {
             return;
@@ -6265,7 +6271,7 @@ impl Sim {
         self.death_scores(id);
         self.death_stats(id, killer_type);
         if let Some(a) = credit.filter(|a| *a != id) {
-            self.kill_stats(a, items::entity_type("player"));
+            self.kill_stats(a, true);
             self.kill_scores(a, id);
         }
         self.adv_player_died(id, credit, blow);

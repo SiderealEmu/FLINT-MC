@@ -188,6 +188,7 @@ impl Sim {
         if m.removed {
             return;
         }
+        self.reach_doer(owner.map(|o| o.id));
         self.show_at_once(m);
         self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: BURST_EVENT }].into()));
         // Bedrock clients play the blasts themselves (Mojang's server sends only the event).

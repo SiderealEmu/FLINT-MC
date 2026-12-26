@@ -91,6 +91,7 @@ fn kept_files(folder: &Path) -> Vec<(PathBuf, String)> {
 pub fn component(engine: &Engine, file: &Path, folder: &Path, making: impl FnOnce()) -> Result<Component, String> {
     let wasm = std::fs::read(file).map_err(|e| format!("cannot be read: {e}"))?;
     let from = made_from(engine, &wasm);
+    super::item_looks::given::plugin(&wasm);
     code(engine, &plugin_of(file), &from, folder, making, || Ok(wasm))
 }
 

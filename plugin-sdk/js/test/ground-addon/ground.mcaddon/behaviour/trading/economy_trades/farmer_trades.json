@@ -1,0 +1,21 @@
+{
+  "tiers": [
+    {
+      "total_exp_required": 0,
+      "groups": [
+        { "num_to_select": 1, "trades": [{ "wants": [{ "item": "minecraft:wheat", "quantity": 3 }], "gives": [{ "item": "ground:wand" }], "max_uses": 5 }] },
+        {
+          "trades": [
+            {
+              "wants": [{ "item": "minecraft:emerald" }],
+              "gives": [{ "choice": [
+                { "item": "minecraft:apple", "filters": { "test": "is_mark_variant", "subject": "self", "value": 0 } },
+                { "item": "minecraft:cactus", "filters": { "none_of": [{ "test": "is_mark_variant", "subject": "self", "value": 0 }] } }
+              ] }]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

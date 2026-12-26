@@ -329,6 +329,9 @@ pub enum Action {
         event_only: bool,
         on_hit: OnHit,
     },
+    /// Evoker fangs (`fangs`, at `pos`) close on it for an owner who is not to be seen here: a player in
+    /// another dimension or area, or nobody by now.
+    Bite { fangs: i32, pos: [f64; 3], target: i32, owner: Uuid },
     /// It has no health left, of harm that counted in full (`full`) or not: plugins have a say
     /// before it dies (sim/plugin_fights.rs).
     LastBreath { id: i32, damage: Damage, full: bool },
@@ -1193,12 +1196,20 @@ pub struct Cx<'a> {
     /// What data packs' enchantments make of the damage being dealt; without it `combat::hurt`
     /// hands damage to a mob that wears any to the simulation (`Sim::fx_guard`).
     pub guard: Option<crate::game::enchant_fx::Guard>,
+    /// Whoever strikes this blow from another dimension (the owner of an arrow, say), whom `scene`
+    /// does not have: `Cx::doer`.
+    pub by: Option<Box<scene::Ent>>,
 }
 
 impl Cx<'_> {
     /// The blocks as who looks for a way sees them, with those of moving structures.
     pub fn ways(&self) -> ways::Ways<'_> {
         ways::Ways::new(self.view, &self.scene.ships)
+    }
+    /// Whose doing some harm is (`DamageSource.getEntity`), in whatever dimension they are.
+    pub fn doer(&self, d: &Damage) -> Option<&scene::Ent> {
+        let id = d.attacker?;
+        self.scene.get(id).or_else(|| self.by.as_deref().filter(|e| e.id == id))
     }
     #[inline]
     pub fn push(&mut self, a: Action) {
@@ -2153,7 +2164,8 @@ impl Mob {
         }
         let (w, h, e) = self.b.dimensions(self);
         let s = self.scale();
-        [w, h, e].map(|v| (v as f64 * s) as f32 as f64).into()
+        let scaled = |v: f32| (v as f64 * s) as f32 as f64;
+        (scaled(w), scaled(h), scaled(e))
     }
     /// `Entity.refreshDimensions`: one that has grown moves to where it has room, if there is any.
     pub fn refit(&mut self, v: &dyn BlockView) {

@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.142.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.143.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), one for
 [Go](go/README.md), one for [C#](csharp/README.md), and example plugins.
@@ -26,7 +26,8 @@ Flint's official plugins are in their own repository,
 (A plugin can also be a single file of JavaScript, which the server runs as it is, with nothing to
 install or build: see [Scripts](js/README.md#scripts). And a Bedrock add-on is one, as it was downloaded: put the `.mcaddon`
 file into `plugins/`, and Java players have its items, blocks and mobs too, and its scripts run: see [Bedrock add-ons](guide/addons.md).
-So is a texture pack of either game, `.mcpack` or `.zip`, and [players of both see it](guide/addons.md#resource-packs-for-java).)
+So is a texture pack of either game, `.mcpack` or `.zip`, and [players of both see it](guide/addons.md#resource-packs-for-java). A `.zip`
+can hold a [data pack as well](guide/addons.md#data-packs-and-packs-that-are-both).)
 
 Put the files into `plugins/` and restart the server, or type `/plugins reload changed`
 (operator level 4, or the console). There is no load order to work out: every plugin says which others
@@ -488,6 +489,7 @@ server does. The [example plugins](examples) have tests to look at.
 | `Alex sends` | a form with fields |
 | `Alex clicks "Free bread"` | an item of the open menu by the name it shows, `Alex clicks minecraft:bread` by what it is, `Alex clicks slot 11` by its place |
 | | after it: `with shift`, `with the right button`, and `in the inventory` for what the player has |
+| `Alex buys "Bread"` | what a merchant sells, once: the price is taken from the inventory. Also `Alex buys minecraft:bread 3 times` |
 | `Alex closes` | the form or the menu |
 
 **What is to be so**
@@ -519,6 +521,8 @@ What to know:
 - The world is flat, and the grass is at `y = -61`. Players join in the middle, at `0 -60 0`; what is
   32 blocks around it is there before anybody joins. It is noon, the weather is fine, and no animals or
   monsters come by themselves.
+- Who joins `speaking de_de` sees the words of plugins and packs in German. The game's own (`Diamond`) stay
+  English in tests, whatever is spoken.
 - Time does not take its time: a test goes as fast as it can, and a minute of the game takes a
   fraction of a second. Only while the plugin waits for the web, a job or a line does it go at the
   game's own speed.
@@ -679,7 +683,7 @@ names (`minecraft:oak_stairs[facing=east]`, `minecraft:zombie`,
 | [The server and its owner](guide/server.md) | [Settings for the server's owner](guide/server.md#settings-for-the-servers-owner), [Permissions](guide/server.md#permissions), [Running the server](guide/server.md#running-the-server) |
 | [Data, other plugins and the network](guide/data.md) | [A database](guide/data.md#a-database), [Asking another plugin](guide/data.md#asking-another-plugin), [Web requests](guide/data.md#web-requests), [A web site](guide/data.md#a-web-site), [Web sockets](guide/data.md#web-sockets), [TCP lines](guide/data.md#tcp-lines) |
 | [Ready to read and to copy](guide/examples.md) | [Examples](guide/examples.md), and what each of them shows; [a tour of your own plugin](guide/examples.md#a-tour-of-your-own-plugin) for people with real devices |
-| [Bedrock add-ons as plugins](guide/addons.md) | [What Flint takes from an add-on](guide/addons.md#what-flint-takes-from-an-add-on), [Resource packs for Java](guide/addons.md#resource-packs-for-java), [What is different, and what is left out](guide/addons.md#what-is-different-and-what-is-left-out), [Scripts and functions](guide/addons.md#scripts-and-functions), [Names, and two add-ons at once](guide/addons.md#names-and-two-add-ons-at-once), [Making an add-on for Flint](guide/addons.md#making-an-add-on-for-flint) |
+| [Bedrock add-ons as plugins](guide/addons.md) | [What Flint takes from an add-on](guide/addons.md#what-flint-takes-from-an-add-on), [Resource packs for Java](guide/addons.md#resource-packs-for-java), [data packs](guide/addons.md#data-packs-and-packs-that-are-both) and [items with a look of their own](guide/addons.md#items-with-a-look-of-their-own), [What is different, and what is left out](guide/addons.md#what-is-different-and-what-is-left-out), [Scripts and functions](guide/addons.md#scripts-and-functions), [Names, and two add-ons at once](guide/addons.md#names-and-two-add-ons-at-once), [Making an add-on for Flint](guide/addons.md#making-an-add-on-for-flint) |
 | [Coming from Paper](guide/paper.md) | for who knows Bukkit's plugins: [What is different](guide/paper.md#what-is-different), [Where the well-known plugins' work is](guide/paper.md#where-the-well-known-plugins-work-is), [Events by their names there](guide/paper.md#events-by-their-names-there), [Calls by their names there](guide/paper.md#calls-by-their-names-there) |
 
 ## Not in the API yet
@@ -718,8 +722,8 @@ downloads = "console"  # see "Getting plugins and newer versions"
   other plugins carry on. What it did to players' screens and the like is put right.
   `/plugins reload <plugin>` starts it again.
   What the server does for it in between (a command, a structure to build, another plugin's
-  answer) is not held against it, up to 20 times `timeout_ms`, nor is what its database waits
-  for a slow disk (on Windows only while the database is opened).
+  answer) is not held against it, up to 20 times `timeout_ms`, nor is what it waits for a slow
+  disk or a machine that has others to serve first.
 - Plugins cannot set each other off without an end, nor themselves. When commands of plugins
   run commands of plugins, such a chain may be 32 long: one more is not run, `run_command` says why, and
   the log names the command and its plugin. Of events that come of what plugins do when they hear of

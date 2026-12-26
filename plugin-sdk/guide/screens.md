@@ -239,7 +239,8 @@ fn on_offer_taken(&mut self, player: Player, menu: u32, offer: u32) -> Outcome {
   `entity.set_trades(&trades)` changes it: add an offer, take one away, set `uses` to 0. They keep
   them until they take up another profession, and with each new level a villager learns the offers
   of that level too. `.villager(experience, price_multiplier)` says what they learn from a trade
-  and how much its price moves. What players buy from them comes as `on_trade`.
+  and how much its price moves. What players buy from them comes as `on_trade`. A mob of your own
+  can be [a merchant too](mobs.md#mobs-that-trade).
 - Bedrock's trade screen needs somebody to trade with, so a Bedrock player is sent a villager too
   small to see, three blocks below them, while a plugin's trade screen is open. That is what the
   Geyser proxy does too; Flint's tests check what is sent, not yet a real Bedrock client.

@@ -30,8 +30,6 @@ pub(super) struct More {
     pub seen_by: Option<Arc<[Uuid]>>,
     /// It is not kept with its chunk (`Mob::unsaved`).
     pub unsaved: bool,
-    /// `PrimedTnt.owner` as saved, until that entity is in the world.
-    pub lit_by: Option<Uuid>,
     /// `FallingBlockEntity.blockData`: what the block entity gets where it lands.
     pub tile: Option<Compound>,
     /// `FallHurtAmount` and `FallHurtMax` of a falling block that hurts nobody.
@@ -108,8 +106,7 @@ impl Entity {
     }
 
     /// `Entity.saveWithoutId` and the type's `addAdditionalSaveData`, with the `id`.
-    /// `lit_by`: the UUID of who lit the TNT.
-    fn save(&self, lit_by: Option<Uuid>, want: Want) -> Compound {
+    fn save(&self, want: Want) -> Compound {
         let mut c = Picked::new(want);
         c.put("id", || Tag::String(self.type_id().into()));
         c.put("Pos", || Tag::List(6, self.pos.iter().map(|&v| Tag::Double(v)).collect()));
@@ -156,7 +153,7 @@ impl Entity {
                 c.put("fuse", || Tag::Short(t.fuse as i16));
                 c.put("block_state", || crate::world::chunk::state_tag(t.state));
                 c.put_some("explosion_power", || (t.power != 4.0).then_some(Tag::Float(t.power)));
-                c.put_some("owner", || lit_by.map(uuid_tag));
+                c.put_some("owner", || t.owner.map(uuid_tag));
             }
             Body::Falling(f) => {
                 c.put("BlockState", || crate::world::chunk::state_tag(f.state));
@@ -229,8 +226,7 @@ impl Entity {
                 t.fuse = short("fuse", 80) as i32;
                 t.state = c.get("block_state").and_then(crate::world::chunk::state_of).unwrap_or_else(|| default_state("tnt"));
                 t.power = c.float("explosion_power").map_or(4.0, |p| (p as f32).clamp(0.0, 128.0));
-                t.owner = None;
-                more.lit_by = uuid_in(c, "owner");
+                t.owner = uuid_in(c, "owner");
             }
             Body::Falling(f) => {
                 f.state = c.get("BlockState").and_then(crate::world::chunk::state_of).unwrap_or_else(|| default_state("sand"));
@@ -260,7 +256,6 @@ impl More {
             && self.data.is_none()
             && self.owner.is_none()
             && self.thrower.is_none()
-            && self.lit_by.is_none()
             && self.tile.is_none()
             && self.harmless.is_none()
     }
@@ -285,12 +280,7 @@ impl Sim {
 
     /// The same without its riders.
     pub(super) fn light_nbt(&self, id: i32, want: Want) -> Option<Compound> {
-        let e = self.light_ent(id)?;
-        let lit_by = match &e.body {
-            Body::Tnt(t) => t.owner.and_then(|o| self.uuid_and_name(o).map(|p| p.0).or_else(|| self.ent(o).map(|o| o.uuid))).or_else(|| e.more.as_ref().and_then(|m| m.lit_by)),
-            _ => None,
-        };
-        Some(e.save(lit_by, want))
+        Some(self.light_ent(id)?.save(want))
     }
 
     /// `Entity.load` on an item, orb, falling block or lit TNT already here (`/data merge`,
@@ -414,7 +404,8 @@ impl Sim {
     pub(super) fn tnt_owner(&self, id: i32) -> Option<i32> {
         let e = self.entities.get(&id)?;
         let Body::Tnt(t) = &e.body else { return None };
-        t.owner.or_else(|| e.more.as_ref().and_then(|m| m.lit_by).and_then(|u| self.ent_by_uuid(u)))
+        let u = t.owner?;
+        self.body_by_uuid(u).or_else(|| self.mobs.list.by_uuid(u).filter(|&id| self.is_living(id, false)))
     }
 
     /// The items, orbs, falling blocks and lit TNT that tick now, in id order: those in

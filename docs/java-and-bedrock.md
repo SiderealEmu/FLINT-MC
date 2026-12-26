@@ -121,6 +121,8 @@ numbers and settings.
 | Reading a lectern | Opens its own screen, with a button to take the book | You read the book on the lectern. Punch it to take the book | **Can't fix**: Bedrock has no such screen |
 | Writing on signs | No colors while typing | Color codes with `§` work | **On purpose**: Bedrock players know it that way |
 | Enchantments from data packs | Shown like any other | A line of text on the item | **Can't fix**: Bedrock can't learn new ones |
+| Potions with effects of their own (from commands, data packs or plugins) | Named and described like any other, in their color | The same words on the item. The bottle has its color if the server sends you a pack for plugins or data packs, or else looks like water | **Can't fix** without a pack: Bedrock can't learn new potions |
+| Attributes that a single item changes | Listed below its name | The same lines, in your language | Same for both |
 
 ### Menus, chat and commands
 
@@ -154,7 +156,8 @@ numbers and settings.
 | Item frames | Things hanging on the wall | Blocks | **Can't fix**: that's how Bedrock makes them. They work the same |
 | Carts in worlds with the "minecart improvements" experiment | Smooth | Less smooth | **Limit**: Bedrock can't be told the way a cart took, only where it is |
 | Dimensions from data packs | Any height, and their own sky | Only from −512 to 512, with the sky of the Overworld, the Nether or the End | **Can't fix** |
-| Songs and paintings from data packs | Their own | One of the game's own instead | **Limit** |
+| Songs, paintings and kinds of animals from data packs | Their own | Their own, if the pack with the recordings and pictures [lies in `plugins/`](../plugin-sdk/guide/addons.md#data-packs-and-packs-that-are-both). Otherwise silence, and one of the game's own paintings and animals | **Can't fix** without the pack: a player's game has to have the files |
+| Armour trims from data packs | Seen on the armour, as the pack has them | Not on the armour. Below its name stands what it is trimmed with | **Limit**: Bedrock's game lays only its own patterns over armour |
 | Burning mobs with Vibrant Visuals | Not there | The fire can be black | **Can't fix**: a mistake in Bedrock itself, also reported by players of [Mojang's game](https://feedback.minecraft.net/hc/en-us/community/posts/45809982812429) |
 
 ### What you hear
@@ -209,7 +212,7 @@ such plugins, these things can still differ:
 | Armour on a mob whose shape a plugin made | The armour itself, from Java 1.21.4 on. No trims and no shimmer of enchantments | Your own game draws it, as on any mob. **Not seen on a real device yet** | **Limit**: on Java Flint builds such a mob out of items, armour included |
 | Mobs of a [Bedrock add-on](../plugin-sdk/guide/addons.md) that the server's owner put into the plugins folder | Look as the add-on has them, and behave like the mob of the game that is most like them | The same | Its mobs' own mixtures of behaviour come from the closest mob of the game. An add-on's scripts run for players of both editions, but [a few of their calls do nothing](../plugin-sdk/guide/addons.md#scripts-and-functions) |
 | The game's own things, where a [texture pack or add-on](../plugin-sdk/guide/addons.md#texture-packs-and-what-an-add-on-changes-of-the-games-looks) shows them otherwise | Other pictures, sounds and names, colours and fog of biomes, yes. Another shape for one of the game's mobs, other screens and light, no | All of it | **Limit**: Java's game has nothing that takes such files |
-| The same where a [resource pack for Java](../plugin-sdk/guide/addons.md#resource-packs-for-java) does | All of it | Most pictures, sounds, names and signs in texts, yes. Other shapes of blocks and items, screens, particles and shaders, no | **Limit**: Bedrock's game takes them in another way or not at all |
+| The same where a [resource pack for Java](../plugin-sdk/guide/addons.md#resource-packs-for-java) does | All of it | Most pictures, sounds, names, signs in texts and [items with a look of their own](../plugin-sdk/guide/addons.md#items-with-a-look-of-their-own), yes. Other shapes of blocks, screens, particles and shaders, no | **Limit**: Bedrock's game takes them in another way or not at all |
 | Particle effects that plugins and add-ons have from a file | The server moves each particle. They fly through blocks, and one effect shows at most 96 at a time | Your own game plays the file: particles bounce off blocks if it says so | **Limit**: Java's game knows no such files, and nobody has to install anything |
 | Plugins' enchantments | Shown like any other | A line of text on the item. Those that change gravity or step height do nothing | **Can't fix**: Bedrock can't learn new ones |
 

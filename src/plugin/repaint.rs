@@ -44,6 +44,8 @@ enum How {
     /// The same of a double one's left or right half.
     ChestLeft,
     ChestRight,
+    /// One of many on a sheet of 16 by 16 blocks: where it lies there, and how large it is.
+    At([u8; 4]),
 }
 
 /// A picture that both editions have, by its name in each (without `textures/` and an ending).
@@ -110,6 +112,10 @@ fn twins() -> impl Iterator<Item = Twin> {
                 "chest-left" => How::ChestLeft,
                 "chest-right" => How::ChestRight,
                 "~" => continue,
+                at if at.starts_with("at:") => {
+                    let mut numbers = at[3..].split(',').filter_map(|n| n.parse().ok());
+                    How::At(std::array::from_fn(|_| numbers.next().unwrap_or(1)))
+                }
                 name => {
                     let plain = name.strip_suffix(".tga");
                     twin.targa = plain.is_some();
@@ -242,6 +248,13 @@ impl How {
             How::Chest => chest(&of, None),
             How::ChestLeft => chest(&of, Some(0)),
             How::ChestRight => chest(&of, Some(1)),
+            How::At(at) => {
+                let of = if of.w == of.h && of.w.is_multiple_of(16) { of } else { of.scaled(256, 256) };
+                let [x, y, w, h] = at.map(|n| n as u32 * (of.w / 16));
+                let mut out = Image::new(w, h);
+                out.blit(&of, [x, y, w, h], [0, 0, w, h], false);
+                out
+            }
         }
     }
 
@@ -263,7 +276,7 @@ impl How {
 
     /// Bedrock's has more in it than this one of Java's.
     fn is_part(self) -> bool {
-        matches!(self, How::Opaque | How::Dyed | How::Undyed | How::Upper | How::Lower | How::ChestLeft | How::ChestRight)
+        matches!(self, How::Opaque | How::Dyed | How::Undyed | How::Upper | How::Lower | How::ChestLeft | How::ChestRight | How::At(_))
     }
 }
 
@@ -345,7 +358,15 @@ pub fn java_files(name: &str, file: &[u8], moves: &PictureMoves) -> Result<Vec<(
 /// The files of the packs for both editions that show another picture in place of one of the game's own. And what is to
 /// be said about it.
 pub fn files(change: &PictureChange) -> Result<(Vec<PackFile>, Option<String>), String> {
-    let name = change.picture.strip_prefix("minecraft:").unwrap_or(&change.picture);
+    files_among(change, &[])
+}
+
+/// The same, where these are changed too: Bedrock's may be one picture of several of them.
+fn files_among(change: &PictureChange, all: &[(String, PictureChange)]) -> Result<(Vec<PackFile>, Option<String>), String> {
+    fn called(c: &PictureChange) -> &str {
+        c.picture.strip_prefix("minecraft:").unwrap_or(&c.picture)
+    }
+    let name = called(change);
     let fine = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "_/".contains(c);
     if !name.contains('/') || !name.chars().all(fine) || name.split('/').any(str::is_empty) {
         return Err("that is not how the game's pictures are called (`block/stone`, `item/apple`)".into());
@@ -378,7 +399,13 @@ pub fn files(change: &PictureChange) -> Result<(Vec<PackFile>, Option<String>), 
     if twin.is_none() {
         return Ok((out, only("Bedrock's game has no picture like it")));
     }
-    let picture = |java: &str| (java == name).then(|| (change.texture.clone(), moves.cloned()));
+    let picture = |java: &str| {
+        if java == name {
+            return Some((change.texture.clone(), moves.cloned()));
+        }
+        let (_, other) = all.iter().find(|(_, c)| called(c) == java)?;
+        Image::decode_png_within(&other.texture, MAX_HEIGHT).is_ok().then(|| (other.texture.clone(), None))
+    };
     let Bedrocks { files, books, notes } = bedrock_files(&[name], &picture);
     if !books.is_empty() {
         out.push(file(PackEdition::Bedrock, FLIPBOOKS.into(), Value::Array(books).to_string().into_bytes()));
@@ -511,11 +538,33 @@ fn lit(mut of: Image, own: Option<&Image>, usual: u8) -> Image {
     of
 }
 
+/// A sheet of Bedrock's with these of Java's on it, and the game's own for the rest.
+fn sheet(parts: &[(How, Option<Image>)], own: Option<Image>) -> Result<Image, String> {
+    let given: Vec<([u32; 4], &Image)> = parts
+        .iter()
+        .filter_map(|(how, part)| match how {
+            How::At(at) => Some((at.map(u32::from), part.as_ref()?)),
+            _ => None,
+        })
+        .collect();
+    // (As fine as the finest of them.)
+    let block = given.iter().map(|([_, _, w, h], p)| p.w.div_ceil((*w).max(1)).max(p.h.div_ceil((*h).max(1)))).max().ok_or("it is not in the pack")?;
+    let block = block.next_power_of_two().clamp(16, LARGEST / 16);
+    let mut out = own.ok_or("a part of it is not in the pack, and Mojang could not be asked for the game's own")?.scaled(16 * block, 16 * block);
+    for (at, picture) in given {
+        out.blit(picture, [0, 0, picture.w, picture.h], at.map(|n| n * block), false);
+    }
+    Ok(out)
+}
+
 /// What Bedrock's pictures say of a pixel that is there and is not dyed.
 const UNDYED: u8 = 3;
 
 /// Bedrock's picture that is made of several of Java's. Those that a pack does not have are as in the game's own.
 fn together(mut parts: Vec<(How, Option<Image>)>, own: impl Fn() -> Option<Image>) -> Result<Image, String> {
+    if parts.iter().any(|(how, _)| matches!(how, How::At(_))) {
+        return sheet(&parts, own());
+    }
     let has = |parts: &[(How, Option<Image>)], how: How| parts.iter().any(|(h, _)| *h == how);
     if has(&parts, How::Dyed) && !has(&parts, How::Undyed) && !has(&parts, How::Solid) {
         // (The rest of it has no picture in Java's game.)
@@ -560,10 +609,19 @@ fn together(mut parts: Vec<(How, Option<Image>)>, own: impl Fn() -> Option<Image
     Ok(out)
 }
 
+/// A picture with one over it that is dyed, as Bedrock tells them apart: a tame animal and its collar.
+pub fn with_dyed(under: Image, dyed: Option<Image>) -> Image {
+    let whole = |of: Image| with_alpha(of, |a| if a > 0 { UNDYED } else { 0 });
+    match dyed {
+        Some(dyed) => together(vec![(How::Solid, Some(under.clone())), (How::Dyed, Some(dyed))], || None).unwrap_or_else(|_| whole(under)),
+        None => whole(under),
+    }
+}
+
 /// The files that plugins bring for the packs, with those of the pictures they change.
 pub fn and_files(changes: Vec<(String, PictureChange)>, mut files: Vec<(String, PackFile)>) -> Vec<(String, PackFile)> {
-    for (plugin, change) in changes {
-        match self::files(&change) {
+    for (plugin, change) in &changes {
+        match files_among(change, &changes) {
             Ok((made, said)) => {
                 if let Some(said) = said {
                     log::info!("plugin {plugin}: another picture for {}: {said}", change.picture);
@@ -656,6 +714,8 @@ mod tests {
         assert_eq!(of("block/oak_leaves").map(|t| t.0), Some("blocks/leaves_oak".into()));
         assert_eq!(of("block/grass_block_side"), Some(("blocks/grass_side".into(), true, How::Opaque)));
         assert_eq!(of("entity/chest/normal_left"), Some(("entity/chest/double_normal".into(), false, How::ChestLeft)));
+        assert_eq!(of("painting/skeleton"), Some(("painting/kz".into(), false, How::At([12, 4, 4, 3]))));
+        assert!(only_java("painting/orb") && all.iter().all(|t| !matches!(t.how, How::At([x, y, w, h]) if w * h == 0 || x + w > 16 || y + h > 16)));
         assert!(bedrock_has("blocks/planks_oak") && !bedrock_has("blocks/oak_planks"));
         assert!(!only_java("block/stone") && !only_java("block/nothing"));
         assert_eq!([of("entity/sheep/sheep_baby"), of("entity/zombie/drowned")].map(|t| t.unwrap().2), [How::Wide, How::Over]);
@@ -713,6 +773,13 @@ mod tests {
         let double = double_chest(&chest(&spotted(128, 64), Some(0)), &both[1]).unwrap();
         assert!(chest(&double, Some(1)) == both[1]);
         assert!(double_chest(&both[0], &spotted(32, 32)).is_none());
+        // One painting on the sheet of all of them, and back: as fine as it is.
+        let own = || Some(Image { w: 256, h: 256, rgba: [7, 7, 7, 255].repeat(256 * 256) });
+        let at = [How::At([0, 0, 1, 1]), How::At([4, 2, 2, 1])];
+        let all = together(vec![(at[0], None), (at[1], Some(spotted(64, 32)))], own).unwrap();
+        assert_eq!((all.w, all.h, all.get(0, 0)), (512, 512, [7, 7, 7, 255]));
+        assert!(at[1].java(all.clone()) == spotted(64, 32) && at[0].java(all).rgba == [7, 7, 7, 255].repeat(32 * 32));
+        assert!(together(vec![(at[0], None), (at[1], Some(spotted(64, 32)))], || None).is_err());
         // Half as wide, and back.
         let wide = How::Wide.java(spotted(16, 16));
         assert!((wide.w, wide.h, wide.get(16, 0)) == (32, 16, [0; 4]) && How::Wide.bedrock(wide) == spotted(16, 16));

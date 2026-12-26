@@ -58,10 +58,7 @@ impl Sim {
         let mut scene = Some(self.scene_now());
         // Out of the list while it ticks, so it can reach the other carts.
         let Some(mut m) = self.mobs.list.remove(&id) else { return };
-        // setOldPosAndRot, tickCount++
-        m.old_pos = m.pos;
-        m.old_yaw = m.yaw;
-        m.age = m.age.wrapping_add(1);
+        mc::turn_begins(&mut m);
         let intent = self.rider_intent(&m);
         let start = t.out.len();
         let alive = {
@@ -88,6 +85,30 @@ impl Sim {
             mc::tick_end(&mut m, &mut cx);
         }
         self.mobs.list.insert(id, m);
+        self.cart_done(id, t, start);
+    }
+
+    /// The rest of the turn of a cart that has rolled among the mobs (`mob_turns`) and touches
+    /// somebody now.
+    pub(super) fn cart_met(&mut self, id: i32, t: &mut Turns, start: usize) {
+        self.plugins.behind = crate::plugin::Behind::who(id);
+        self.settle_shoves();
+        let scene = self.scene_now();
+        let Some(m) = self.mobs.list.remove(&id) else { return };
+        let mut m = self.cart_push_and_pickup(m, scene);
+        if !m.removed {
+            let scene = self.scene_now();
+            mc::tick_end(&mut m, &mut t.env.cx(&t.region, &scene, &mut t.out));
+        }
+        self.mobs.list.insert(id, m);
+        self.cart_done(id, t, start);
+    }
+
+    /// The end of a cart's turn: its blast, its command, its spawner, and what it did to others
+    /// (in `t.out` from `start` on).
+    pub(super) fn cart_done(&mut self, id: i32, t: &mut Turns, start: usize) {
+        // (A blast or a command changes blocks: nobody holds on to the old ones.)
+        t.region.forget();
         self.cart_blasts(id);
         self.cart_command(id);
         self.cart_spawner(id);
@@ -99,6 +120,7 @@ impl Sim {
         if self.mobs.list.get(&id).is_some_and(|m| !m.removed && mc::hopper_enabled(m)) {
             self.hopper_cart_suck(id);
         }
+        t.region.forget();
     }
 
     /// `LivingEntity.pushEntities` -> `AbstractMinecart.push(entity)`: a mob whose box overlaps

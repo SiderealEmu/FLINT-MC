@@ -208,6 +208,25 @@ pub fn name_own_items(table: &mut Value) {
     }
 }
 
+/// The same in a file of what merchants sell (`villager_trade`): what they give and want.
+pub fn name_own_goods(trade: &mut Value) {
+    let Some(reg) = super::content::get() else { return };
+    for part in ["gives", "wants", "additional_wants"] {
+        let Some(stack) = trade.get_mut(part).and_then(Value::as_object_mut) else { continue };
+        let Some(id) = stack.get("id").and_then(Value::as_str).filter(|id| reg.item(id).is_some()) else { continue };
+        let base = reg.loot_entry(id);
+        let mut components = base["functions"][0]["components"].clone();
+        if let (Some(all), Some(more)) = (components.as_object_mut(), stack.get("components").and_then(Value::as_object)) {
+            all.extend(more.clone());
+        }
+        stack.insert("id".into(), base["name"].clone());
+        stack.insert("components".into(), components);
+    }
+    for other in trade.get_mut(crate::game::trade::ONE_OF).and_then(Value::as_array_mut).into_iter().flatten() {
+        name_own_goods(other);
+    }
+}
+
 /// A vanilla item by its full id (`minecraft:stick`), not air.
 fn vanilla_item(name: &str) -> Option<u16> {
     let n = name.strip_prefix("minecraft:")?;

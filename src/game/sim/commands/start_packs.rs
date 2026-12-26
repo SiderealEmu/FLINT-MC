@@ -12,6 +12,7 @@ use crate::world::worldgen::structure::template;
 use crate::game::plugin_packs;
 use crate::game::features::Features;
 use crate::memory::Cold;
+use crate::plugin::item_looks::given;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -54,6 +55,12 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Vec<String> 
         }
     };
     log::debug!("starting with the data packs {} ({} experiments)", selected.join(", "), features.names().len() - 1);
+    for pack in found.iter().filter(|p| p.assets && selected.contains(&p.id)) {
+        log::info!(
+            "The data pack {} has pictures, sounds or words for players' games as well (assets/), which nobody is sent. In the folder plugins, instead of the world's datapacks, all of it works, on Java and on Bedrock",
+            pack.id
+        );
+    }
     if old && packs::safe_mode() && !plugin_packs::get().is_empty() {
         log::warn!("Safe mode leaves out what plugins add to the world too: new land will not have it");
     }
@@ -134,6 +141,11 @@ fn gather(found: &[Pack], selected: &[String]) -> Gathered {
             continue;
         }
         let Some((at, raw)) = stack.into_iter().next() else { continue };
+        if given::wants(rest)
+            && let Ok(bytes) = raw.read()
+        {
+            given::seen(rest, &bytes);
+        }
         if let Some(name) = rest.strip_prefix("structure/").and_then(|r| r.strip_suffix(".nbt")) {
             structures.extend(raw.keep().map(|file| (format!("{ns}:{name}"), file)));
             continue;
@@ -1509,6 +1521,30 @@ mod tests {
         read(&dir, None);
         let e = check().unwrap_err();
         assert!(e.contains("minecraft:worldgen/biome]: [minecraft:desert]") && e.contains("minecraft:dimension_type]: [minecraft:the_end]"), "{e}");
+    }
+
+    /// A pack's trades may lie under a name of its own.
+    #[test]
+    fn trades_under_a_packs_own_name() {
+        use crate::game::{loot, trade};
+        let Some(dir) = own_process("trades_under_a_packs_own_name") else { return };
+        pack(
+            &dir,
+            &[
+                ("shop/villager_trade/fruit/apples.json", json!({"wants": {"id": "minecraft:emerald"}, "gives": {"id": "minecraft:apple"}})),
+                ("shop/tags/villager_trade/fruit.json", json!({"values": ["shop:fruit/apples"]})),
+                ("minecraft/trade_set/farmer/level_1.json", json!({"trades": ["shop:fruit/apples"], "amount": 1})),
+                ("shop/trade_set/stall/level_1.json", json!({"trades": "#shop:fruit", "amount": 1})),
+            ],
+        );
+        read(&dir, None);
+        check().unwrap();
+        for (trader, set) in [("minecraft:farmer", "farmer/level_1"), ("shop:stall", "shop:stall/level_1")] {
+            let mut offers = Vec::new();
+            trade::roll_set(set, &loot::Ctx { random: loot::Rand::seeded(1), ..Default::default() }, &mut offers);
+            assert_eq!(offers.iter().map(|o| o.sell.info().name).collect::<Vec<_>>(), ["apple"], "{set}");
+            assert!(trade::known(Some(trader)).iter().any(|t| t.level == 1 && t.id == "shop:fruit/apples"), "{trader}");
+        }
     }
 
     /// `trade_rebalance` brings its own trades, and only to worlds made with it.

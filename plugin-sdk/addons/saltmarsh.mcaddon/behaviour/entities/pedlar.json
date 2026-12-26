@@ -1,0 +1,28 @@
+{
+  "format_version": "1.21.60",
+  "minecraft:entity": {
+    "description": { "identifier": "marsh:pedlar", "is_spawnable": true, "is_summonable": true },
+    "components": {
+      "minecraft:type_family": { "family": ["pedlar", "mob"] },
+      "minecraft:health": { "value": 24, "max": 24 },
+      "minecraft:movement": { "value": 0.5 },
+      "minecraft:collision_box": { "width": 0.6, "height": 1.9 },
+      "minecraft:navigation.walk": { "can_pass_doors": true, "can_open_doors": true, "avoid_water": true },
+      "minecraft:movement.basic": {},
+      "minecraft:jump.static": {},
+      "minecraft:physics": {},
+      "minecraft:persistent": {},
+      "minecraft:behavior.trade_with_player": { "priority": 1 },
+      "minecraft:behavior.look_at_trading_player": { "priority": 2 },
+      "minecraft:behavior.random_stroll": { "priority": 6 },
+      "minecraft:behavior.look_at_player": { "priority": 7 }
+    },
+    "component_groups": {
+      "marsh:open": {
+        "minecraft:economy_trade_table": { "display_name": "entity.marsh:pedlar.name", "table": "trading/pedlar.json", "new_screen": true, "persist_trades": true },
+        "minecraft:trade_resupply": {}
+      }
+    },
+    "events": { "minecraft:entity_spawned": {"add": {"component_groups": ["marsh:open"]}} }
+  }
+}

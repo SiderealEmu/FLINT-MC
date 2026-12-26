@@ -10,6 +10,7 @@ use crate::game::sim::commands::Origin;
 use crate::plugin::menu::Do;
 use crate::plugin::powers::{self, EVERY, EVERYTHING, Power, Powers, Rules};
 use crate::plugin::room;
+use crate::plugin::strangers;
 use crate::plugin::updates::{self, Answer, Found, Have, Wish};
 use crate::plugin::{self as pl, API_VERSION, Again, Asked, AskedBy, Downloads, Standing};
 use crate::text::Text;
@@ -173,7 +174,18 @@ impl Sim {
     }
 
     pub(super) fn list_plugins(&self, owner: bool) -> Vec<String> {
-        let Some(rt) = self.plugins.runtime() else { return vec!["§7No plugins".into()] };
+        // What is made for other servers, and where to go on from there.
+        let strangers = |out: &mut Vec<String>| {
+            if owner && !strangers::lines().is_empty() {
+                out.push(format!("§7{}", strangers::more()));
+            }
+        };
+        let Some(rt) = self.plugins.runtime() else {
+            let mut out = vec!["§7No plugins".to_string()];
+            out.extend(self.plugins.troubles().into_iter().filter(|_| owner).map(|t| format!("§c{t}")));
+            strangers(&mut out);
+            return out;
+        };
         let color = |p: &Standing| match (p.runs, p.off) {
             (true, _) => "§a",
             (_, true) => "§7",
@@ -187,6 +199,7 @@ impl Sim {
         let mut out = vec![if names.is_empty() { "§7No plugins".to_string() } else { format!("Plugins ({}): {}", names.len(), names.join("§r, ")) }];
         if owner {
             out.extend(self.plugins.troubles().into_iter().map(|t| format!("§c{t}")));
+            strangers(&mut out);
             out.extend(self.heavy_plugins().into_iter().chain(rt.notes()).map(|n| format!("§e{n}")));
             if room::rooms().iter().any(|r| r.is_tight()) {
                 out.push("§eThere is little room left for what plugins add: /plugins room".into());

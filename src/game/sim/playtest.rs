@@ -12,7 +12,7 @@ use crate::command::reader::Reader;
 use crate::game::command_out::{BossOp, CmdEvent, TitleKind};
 use crate::game::form::{Answer, Field, Form, Value};
 use crate::game::inventory::{ReqSlot, StackAction, mode};
-use crate::game::menu::MenuKind;
+use crate::game::menu::{MenuKind, WorkReq};
 use crate::game::player::PlayedOn;
 use crate::nbt::{Compound, Tag};
 use crate::playtest::script::{Act, Button, Join, Pick, Spot, State, Step, Target, What, Words};
@@ -45,6 +45,8 @@ struct Seen {
 struct Guest {
     name: String,
     edition: Edition,
+    /// The language of the player's game (`de_de`), if the test names one.
+    language: Option<Arc<str>>,
     id: i32,
     online: bool,
     events: Option<super::super::EventRx>,
@@ -146,8 +148,9 @@ fn plain(s: &str) -> String {
     strip_codes(s).chars().filter(|c| !('\u{e000}'..='\u{f8ff}').contains(c)).collect()
 }
 
+/// The same of a text that whoever reads it (`text::read_by`) has in a language of their own.
 fn told(t: &Text) -> String {
-    plain(&t.to_plain())
+    plain(&t.to_tested())
 }
 
 /// Whether a line that looks at one part of the screen, or at all of it, sees what is there. (The
@@ -184,6 +187,7 @@ impl Guest {
         Guest {
             name: name.to_string(),
             edition: Edition::Java,
+            language: None,
             id: 0,
             online: false,
             events: None,
@@ -208,6 +212,7 @@ impl Guest {
 
     /// What the connection would send, as a player's client shows it. True: it is over.
     fn take(&mut self, event: &Event, step: usize) -> bool {
+        let _read = crate::text::read_by(self.language.as_ref());
         if event.places().is_some() {
             self.placed += 1;
             (self.speed, self.on_ground) = ([0.0; 3], false);
@@ -776,6 +781,7 @@ impl Play<'_> {
                 self.send(ToGame::CloseScreen { id })
             }
             Act::Click(pick, button, own) => self.click(i, pick, *button, *own)?,
+            Act::Buy(goods, times) => (0..*times).try_for_each(|_| self.buy(i, goods))?,
             Act::Respawn => {
                 if !self.player(i)?.dead {
                     return Err(format!("{name} is not dead"));
@@ -824,6 +830,7 @@ impl Play<'_> {
             self.sim.admin_op(uuid, name, None, None);
         }
         let language = crate::vanilla::languages::named(j.language.as_deref().unwrap_or("en_us"));
+        self.guests[i].language = j.language.is_some().then(|| language.as_str().into());
         self.sim.handle(ToGame::Speaks { uuid, language });
         let game = match self.guests[i].edition {
             Edition::Java => PlayedOn { version: crate::java::VERSION_NAME.into(), brand: "vanilla".into(), ..Default::default() },
@@ -962,6 +969,7 @@ impl Play<'_> {
 
     /// What is on a player's screen right now.
     fn screen(&self, g: &Guest) -> Vec<(Spot, String)> {
+        let _read = crate::text::read_by(g.language.as_ref());
         let mut out: Vec<(Spot, String)> = Vec::new();
         out.extend(g.bars.values().map(|b| (Spot::BossBar, b.clone())));
         out.extend(g.sidebar_lines().into_iter().map(|l| (Spot::Sidebar, l)));
@@ -983,10 +991,7 @@ impl Play<'_> {
                 out.extend(more.iter().map(|l| (Spot::Menu, plain(l))));
             }
             // (`20 Wheat for 1 Emerald`)
-            let some = |items: &[ItemStack]| {
-                items.iter().filter(|s| !s.is_empty()).map(|s| format!("{} {}", s.count, self.called(s))).collect::<Vec<_>>().join(" and ")
-            };
-            out.extend(g.offers.iter().map(|o| (Spot::Menu, format!("{} for {}", some(&[o.cost_a(), o.cost_b()]), some(std::slice::from_ref(&o.sell))))));
+            out.extend(g.offers.iter().map(|o| (Spot::Menu, format!("{} for {}", self.counted(&[o.cost_a(), o.cost_b()]), self.counted(std::slice::from_ref(&o.sell))))));
         }
         out.retain(|(_, t)| !t.trim().is_empty());
         out
@@ -1001,6 +1006,11 @@ impl Play<'_> {
         name.strip_prefix('[').and_then(|n| n.strip_suffix(']')).unwrap_or(&name).to_string()
     }
 
+    /// `20 Wheat and 1 Stick`
+    fn counted(&self, items: &[ItemStack]) -> String {
+        items.iter().filter(|s| !s.is_empty()).map(|s| format!("{} {}", s.count, self.called(s))).collect::<Vec<_>>().join(" and ")
+    }
+
     /// The names of some items, for a message.
     fn names(&self, items: &[ItemStack]) -> String {
         let names = list(items.iter().filter(|s| !s.is_empty()).map(|s| self.called(s)));
@@ -1011,7 +1021,15 @@ impl Play<'_> {
     fn is_meant(&self, pick: &Pick, item: &ItemStack) -> Result<bool, String> {
         Ok(match pick {
             Pick::Slot(_) => false,
-            Pick::Named(name) => !item.is_empty() && self.called(item) == *name,
+            Pick::Named(name) => {
+                // (In the language of anybody who plays.)
+                let languages = std::iter::once(None).chain(self.guests.iter().filter_map(|g| g.language.as_ref()).map(Some));
+                let mut names = languages.map(|language| {
+                    let _read = crate::text::read_by(language);
+                    self.called(item)
+                });
+                !item.is_empty() && names.any(|n| n == *name)
+            }
             Pick::Item(what) => commands::item_matches(&crate::command::args::item_filter(what).map_err(|e| told(&e.msg()))?, item),
         })
     }
@@ -1516,8 +1534,77 @@ impl Play<'_> {
             Button::Left => StackAction::Move { count: stack.count, from, to: ReqSlot::Cursor },
             Button::Right => StackAction::Move { count: stack.count.div_ceil(2), from, to: ReqSlot::Cursor },
         };
+        self.request(id, vec![action]);
+        Ok(())
+    }
+
+    /// What a Bedrock game says that a player did with items.
+    fn request(&mut self, id: i32, actions: Vec<StackAction>) {
         self.requests += 1;
-        self.send(ToGame::StackRequest { id, req: -(self.requests * 2 + 1), actions: vec![action] });
+        self.send(ToGame::StackRequest { id, req: -(self.requests * 2 + 1), actions });
+    }
+
+    /// One tap on what a merchant sells, and one on what lies there for it.
+    fn buy(&mut self, i: usize, goods: &Pick) -> Done {
+        let (id, name) = (self.guests[i].id, self.guests[i].name.clone());
+        let found = self.until(|s| {
+            if s.player(i)?.menu.kind != MenuKind::Merchant {
+                return Ok(None);
+            }
+            let offers = s.guests[i].offers.clone();
+            // (Of several the first that is not sold out.)
+            let fitting = |all: bool| s.find(goods, offers.iter().map(|o| if all || !o.out_of_stock() { &o.sell } else { &ItemStack::EMPTY }));
+            Ok(fitting(false)?.or(fitting(true)?).map(|n| (n, offers[n].clone())))
+        })?;
+        let Some((n, offer)) = found else {
+            return Err(match self.player(i)?.menu.kind {
+                MenuKind::Merchant => format!("there is only {}", self.names(&self.guests[i].offers.iter().map(|o| o.sell.clone()).collect::<Vec<_>>())),
+                _ => format!("{name} does not see what a merchant sells"),
+            });
+        };
+        if offer.out_of_stock() {
+            return Err(format!("{} is sold out", self.called(&offer.sell)));
+        }
+        let price = [offer.cost_a(), offer.cost_b()];
+        let poor = |s: &Self| format!("{name} cannot pay for it: it costs {}", s.counted(&price));
+        // (One of the player's own slots: its number in the window, and theirs.)
+        let own = |s: &Self, fits: &dyn Fn(&ItemStack) -> bool| {
+            let slots = s.window(id);
+            slots.iter().enumerate().find_map(|(at, (item, own))| own.filter(|own| *own < 36 && fits(item)).map(|own| (at, own)))
+        };
+        let room = |s: &Self| {
+            let more = |item: &ItemStack| item.stacks_with(&offer.sell) && item.count as i32 + offer.sell.count as i32 <= item.max_stack() as i32;
+            own(s, &more).or_else(|| own(s, &ItemStack::is_empty)).ok_or(format!("{name} has no room for it"))
+        };
+        if self.guests[i].edition == Edition::Java {
+            // (The server moves the payment, and all there is of it.)
+            self.send(ToGame::SelectTrade { id, item: n as i32 });
+            if self.window(id)[2].0.is_empty() {
+                return Err(poor(self));
+            }
+            let to = room(self)?.0;
+            for (slot, mode) in [(2, mode::PICKUP), (to, mode::PICKUP), (0, mode::QUICK_MOVE), (1, mode::QUICK_MOVE)] {
+                let p = self.player(i)?;
+                let click = ToGame::Click { id, window: p.menu.window, state_id: p.inv.state_id, slot: slot as i16, button: 0, mode };
+                self.send(click);
+            }
+            return Ok(());
+        }
+        let mut actions = vec![StackAction::Work(WorkReq::Trade(n as u16, 1))];
+        for (slot, price) in price.iter().enumerate().filter(|(_, p)| !p.is_empty()) {
+            let there = self.window(id)[slot].0.clone();
+            let mut lacking = price.count.saturating_sub(if there.is_empty() { 0 } else { there.count });
+            while lacking > 0 {
+                let (at, from) = own(self, &|item: &ItemStack| item.stacks_with(price)).ok_or_else(|| poor(self))?;
+                let count = lacking.min(self.window(id)[at].0.count);
+                self.request(id, vec![StackAction::Move { count, from: ReqSlot::Slot(from as u8), to: ReqSlot::Menu(slot as u8) }]);
+                lacking -= count;
+            }
+            actions.push(StackAction::Consume { count: price.count, from: ReqSlot::Menu(slot as u8) });
+        }
+        let to = room(self)?.1;
+        actions.push(StackAction::Move { count: offer.sell.count, from: ReqSlot::Created, to: ReqSlot::Slot(to as u8) });
+        self.request(id, actions);
         Ok(())
     }
 }
@@ -1560,7 +1647,7 @@ mod tests {
     /// Example plugins that do nothing without others, or that have more to show with them.
     const BESIDE: [(&str, &[&str]); 2] = [
         ("bakery", &["bank"]),
-        ("tour", &["afk", "claims", "duel", "gallery", "gems", "lounge", "market", "masks", "menus", "parlour", "party", "rigging", "runes", "vats", "wagon", "wardrobe", "js/examples/lamps.js", "addons/saltmarsh.mcaddon"]),
+        ("tour", &["afk", "claims", "duel", "gallery", "gems", "lounge", "market", "masks", "menus", "parlour", "party", "rigging", "runes", "vats", "wagon", "wardrobe", "js/examples/lamps.js", "addons/saltmarsh.mcaddon", "addons/frostfall.zip"]),
     ];
 
     /// Test a plugin as its author does: whether all went well, and what was said.

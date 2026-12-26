@@ -4,7 +4,7 @@ const list = value => (value === undefined ? [] : Array.isArray(value) ? value :
 const stations = { furnace: 'furnace', blast_furnace: 'blast-furnace', smoker: 'smoker', campfire: 'campfire', soul_campfire: 'campfire' }
 
 /** Java's name of a potion of Bedrock's. */
-const potionOf = name => name.replace('nightvision', 'night_vision').replace(/^long_mundane$/, 'mundane')
+export const potionOf = name => name.replace('nightvision', 'night_vision').replace(/^long_mundane$/, 'mundane')
 
 /** All of a recipe file, as `content.recipes` takes them. */
 export function recipesOf(names, file, name) {

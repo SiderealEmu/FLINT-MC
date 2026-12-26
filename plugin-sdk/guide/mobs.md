@@ -181,6 +181,38 @@ server::set_attack_target(id, Some(intruder.id))?;
 - `attribute` and `set_attribute` read and change strengths of players and mobs
   (`"minecraft:scale"`, `"minecraft:attack_damage"`). The world keeps them.
 
+### Mobs that trade
+
+A mob made like a villager or a wandering trader trades as soon as there is a file for what it sells: `trade_set/<its name>/level_1.json`,
+under the plugin's id. The files are those of Java's own data packs for its villagers, so what you know of them holds here, and a
+[world file](land.md#world-generation-and-other-data-pack-files) brings them.
+
+```rust
+Content::new()
+    .mob(CustomMob::new("pedlar", "Pedlar", "minecraft:villager").attribute("minecraft:max_health", 24.0))
+    .world_file("gems/trade_set/pedlar/level_1.json", r#"{ "amount": 1, "trades": ["gems:lamp", "gems:ruby"] }"#)
+    .world_file(
+        "gems/villager_trade/lamp.json",
+        r#"{ "wants": { "id": "minecraft:emerald", "count": 2 }, "gives": { "id": "gems:lamp" }, "max_uses": 8, "xp": 5 }"#,
+    )
+    .world_file(
+        "gems/villager_trade/ruby.json",
+        r#"{ "wants": { "id": "gems:ruby" }, "gives": { "id": "minecraft:emerald", "count": 3 }, "max_uses": 4, "xp": 10 }"#,
+    )
+```
+
+- **Items of plugins** stand in `wants`, `additional_wants` and `gives` by their ids. That goes for every data pack on the server.
+- **Levels**: with a file for `level_2` the mob gets a bar of experience and learns that too, after 10 points, then up to `level_5` after
+  70, 150 and 250. Those numbers are the game's, on both editions.
+- **New goods** come when something has sold, twice a day at most, and what is asked for a lot costs more, as at any villager. It
+  needs no workplace for that and never takes up a job. With `"flint:restocks": false` in `level_1.json` nothing comes after it has sold out.
+- **Flint's own words** in these files: a set with `"flint:groups": [{ "amount": 1, "trades": [...] }, ...]` is drawn from several lists, one after the
+  other. A trade with `"flint:one_of": [{...}, {...}]` is one of these trades, for each mob another. With `"flint:reward_experience": false` the
+  player gets no experience.
+- The offers of one mob are there to be read and changed as [a villager's](screens.md#trade-screens) are, `on_trade` and `on_offers`
+  tell of it, and `known_trades(Some("gems:pedlar"))` lists what it may sell.
+- The game's own villagers sell other things with a file in their place: `minecraft/trade_set/farmer/level_1.json`.
+
 ### Changing the game's own mobs
 
 ```rust
@@ -188,15 +220,20 @@ fn content() -> Content {
     Content::new()
         .mob_change(MobChange::new("minecraft:zombie").health(30.0).damage(5.0).burns_in_daylight(false))
         .mob_change(MobChange::new("minecraft:creeper").speed(0.3).experience(15).sounds("", "gems:growl", "gems:growl"))
+        .mob_change(MobChange::new("minecraft:enderman").never_spawns(&["*"]).spawns(&["#minecraft:is_end"], 10, 2, 4))
 }
 ```
 
-Every zombie there is has 30 half hearts now, on both editions, wherever it comes from. Whatever you leave out stays as the
-game has it.
+Every zombie there is has 30 half hearts now, on both editions, wherever it comes from. Endermen turn up in the End only. Whatever
+you leave out stays as the game has it.
 
 - **Its strengths** are the same attributes as for a mob of your own. `experience`, `fireproof`, `burns_in_daylight` and `sounds`
   (now and then, when hurt, when dying; `""` is silence) can be changed too. What it drops is changed by a
   [`LootChange`](game.md#loot).
+- **Where it turns up by itself**: `spawns` says how often and how many at once in some biomes, instead of what the game or a data
+  pack has there, and `never_spawns` that it does not. Biomes you do not name stay as they are, and where you name one twice, the last
+  counts (`"*"` is all of them). It still needs the light and the ground it needs in the game. Spawners stay, and so does what comes with
+  a structure: blazes in fortresses, guardians, patrols. Animals mostly come with new land, so land that is there already keeps those it has.
 - **It is never saved in the world.** Zombies that were there before have it as well, and when the plugin goes they are as they
   were. A zombie that a command or a plugin gave other strengths keeps those.
 - **What the game deals by chance or by size**: a horse has just the health and speed that you say, and so have all horses. Slimes,

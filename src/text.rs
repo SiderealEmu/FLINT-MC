@@ -26,6 +26,19 @@ fn client_only(key: &str) -> Option<&'static str> {
         "advMode.setCommand.disabled" => "Command set: %s, but command blocks are still disabled",
         "advMode.notEnabled.spawner" => "Spawner blocks are not enabled",
         "entity.not_summonable" => "Can't summon entity of type %s",
+        "attribute.name.nameplate_distance" => "Name Tag Distance",
+        "effect.duration.infinite" => "∞",
+        "effect.none" => "No Effects",
+        "item.modifiers.any" | "item.modifiers.body" => "When equipped:",
+        "item.modifiers.armor" => "When worn:",
+        "item.modifiers.chest" => "When on Chest:",
+        "item.modifiers.feet" => "When on Feet:",
+        "item.modifiers.hand" => "When held:",
+        "item.modifiers.head" => "When on Head:",
+        "item.modifiers.legs" => "When on Legs:",
+        "item.modifiers.mainhand" => "When in Main Hand:",
+        "item.modifiers.offhand" => "When in Off Hand:",
+        "item.modifiers.saddle" => "When saddled:",
         "sign.click_actions_disabled" => "Click actions are disabled for this sign",
         "demo.day.1" => "This demo will last five game days. Do your best!",
         "demo.day.2" => "Day Two",
@@ -303,6 +316,14 @@ impl Text {
         self.for_reader(Codes::None, &mut s, &mut Vec::new());
         s
     }
+    /// What a test of plugins shows (`game::sim::playtest`): the words of plugins and packs in the reader's language, the
+    /// game's own in English, since nobody can say when its others are there.
+    pub fn to_tested(&self) -> String {
+        let reader = READER.with_borrow(|r| r.clone());
+        let mut s = String::new();
+        render(&self.0, &mut s, Way { codes: Codes::None, language: reader.as_deref().unwrap_or("en_us"), words: None }, &mut Vec::new());
+        s
+    }
     /// The same for text that stands alone where the client draws in a style of its own
     /// (`Style::ITEM_NAME`).
     pub fn to_bedrock_on(&self, base: Style) -> String {
@@ -420,10 +441,13 @@ impl From<Codes> for Way<'static> {
 
 impl Way<'_> {
     /// The text behind a key. (Names of what plugins add are under keys too, `item.gems.ruby`,
-    /// when a plugin has them in several languages.)
+    /// when a plugin has them in several languages. A pack's words go before the game's, as on Java.)
     fn word(&self, key: &str) -> Option<&str> {
-        let own = || crate::plugin::content::get().and_then(|c| c.names.get(key, self.language));
-        self.words.and_then(|w| w.get(key)).or_else(|| lang().get(key)).or_else(|| client_only(key)).or_else(own)
+        let names = crate::plugin::content::get().map(|c| &c.names);
+        let own = || names.and_then(|n| n.get(key, self.language));
+        let pack = |language: &str| names.and_then(|n| n.of_packs(key, language));
+        let theirs = pack(self.language).or_else(|| self.words.and_then(|w| w.get(key)));
+        theirs.or_else(|| pack("en_us")).or_else(|| lang().get(key)).or_else(|| client_only(key)).or_else(own)
     }
 }
 
@@ -462,6 +486,11 @@ const BEDROCK_RGB: [(char, u32); 12] = [
     ('u', 0x9a5cc6),
     ('v', 0xeb7114),
 ];
+
+/// Of the codes that both editions know, the one nearest to a `#rrggbb` colour.
+pub fn nearest_code(hex: &str) -> Option<char> {
+    nearest(hex, Codes::Java)
+}
 
 /// The code that comes nearest to a `#rrggbb` colour.
 fn nearest(hex: &str, codes: Codes) -> Option<char> {

@@ -183,9 +183,10 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`autumn`](../addons/autumn.mcpack) is a [texture pack for Bedrock](addons.md#texture-packs-and-what-an-add-on-changes-of-the-games-looks) that Java players see too: red leaves, straw,
   a loaf, a lantern that flickers, a pig that grunts, two signs for texts, and golden mist in the woods.
 - [`frostfall`](../addons/frostfall.zip) is the other way round, a [resource pack for Java](addons.md#resource-packs-for-java) that Bedrock players
-  see too: pale planks, snow on the grass, curly sheep that bleat, a chest of blue wood, names in two languages.
+  see too: pale planks, snow on the grass, curly sheep that bleat, a chest of blue wood, names in two languages. A
+  [data pack is in it as well](addons.md#data-packs-and-packs-that-are-both), with a wand to craft.
 - [`saltmarsh`](../addons/saltmarsh.mcaddon) is a [Bedrock add-on](addons.md) that Java players have too: amber with its ore, tools
-  and armour, tea, a chair, a lamp, cattails, a heron and a mudling, and a salt marsh with villages on stilts.
+  and armour, tea, a chair, a lamp, cattails, a heron, a mudling, and a salt marsh with villages on stilts, where a pedlar lives.
 - [`quiz`](../python/examples/quiz/plugin.py) is written in Python: questions in the chat, a trophy for whoever
   knows the answer first, and how high the land is as a riddle.
 - [`contest`](../java/examples/contest/src/main/java/contest/ContestPlugin.java) is written in Java: digging contests with

@@ -6,6 +6,7 @@
 //! new terrain costs almost no RAM, and the template's network encoding is built once.
 //! Saves use vanilla's 26.x format so the same world opens in vanilla and in Flint.
 
+pub mod ahead;
 pub mod areas;
 pub mod border;
 pub mod bricks;
@@ -20,6 +21,7 @@ mod due;
 pub mod disk;
 pub mod encode;
 mod flood;
+mod frays;
 pub mod light;
 mod recent;
 mod relit;
@@ -193,6 +195,8 @@ pub struct LiveChunk {
     settled: AtomicU64,
     /// It was only looked into to finish what its generation left to do.
     in_passing: AtomicBool,
+    /// It was made ahead and nobody has come to it yet (`ahead`).
+    unseen: AtomicBool,
     /// What its dice can come to (`odds`).
     odds: odds::Odds,
     /// The last round of each listener (`World::listen`) in which it changed.
@@ -260,6 +264,7 @@ impl LiveChunk {
             edit: AtomicU64::new(0),
             lit: AtomicU64::new(0),
             settled: AtomicU64::new(FRESH),
+            unseen: AtomicBool::new(false),
             in_passing: AtomicBool::new(false),
             odds: Default::default(),
             touched: Default::default(),
@@ -1603,6 +1608,7 @@ impl World {
         }
         let came = self.next_edit();
         let live = Arc::new(LiveChunk {
+            unseen: AtomicBool::new(chunk.extra.see().get(ahead::UNSEEN).is_some()),
             inhabited: AtomicU64::new(inhabited),
             generated: AtomicBool::new(generated),
             dirty: AtomicBool::new(dirty),
@@ -1706,9 +1712,11 @@ impl World {
     /// even if no player is near.
     fn ask_live(&self, pos: ChunkPos, game: bool) -> Option<Arc<LiveChunk>> {
         let shard = &self.shards[pos.shard()];
-        if let Some(l) = shard.read().get(&pos) {
+        let there = shard.read().get(&pos).cloned();
+        if let Some(l) = there {
             l.last_used.store(self.now(), Ordering::Relaxed);
-            return Some(l.clone());
+            self.come_to(pos, &l);
+            return Some(l);
         }
         if ready::past_the_edge(pos) {
             return Some(self.insert(&mut shard.write(), pos, Arc::new(Chunk::empty_in(0, self.dim)), false, false));
@@ -1731,7 +1739,9 @@ impl World {
             return None;
         }
         if let Some(c) = self.load(pos) {
-            return Some(self.insert(&mut shard.write(), pos, Arc::new(c), false, false));
+            let l = self.insert(&mut shard.write(), pos, Arc::new(c), false, false);
+            self.come_to(pos, &l);
+            return Some(l);
         }
         let w = shard.read();
         if let Some(l) = w.get(&pos) {
@@ -1858,9 +1868,10 @@ impl World {
     }
 
     /// A chunk to read, from memory or else from the world's files. It is not kept in
-    /// memory, so reading a whole world does not fill it; nothing is ever generated.
+    /// memory, so reading a whole world does not fill it; nothing is ever generated. None too for
+    /// one that was made ahead and that nobody has come to yet (`ahead`).
     pub fn peek_chunk(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
-        self.chunk_if_loaded(pos).or_else(|| self.load(pos).map(Arc::new))
+        self.chunk_if_loaded(pos).or_else(|| self.load(pos).map(Arc::new)).filter(|c| c.extra.see().get(ahead::UNSEEN).is_none())
     }
 
     /// The regions (squares of 32 by 32 chunks) that have a file, sorted.
@@ -3273,6 +3284,10 @@ impl pipeline::Host for World {
         for f in self.fars() {
             f.forget(pos);
         }
+    }
+
+    fn put_by(&self, pos: ChunkPos, chunk: &Chunk) {
+        World::put_by(self, pos, chunk);
     }
 
     fn interest(&self) -> Option<pipeline::Interest> {

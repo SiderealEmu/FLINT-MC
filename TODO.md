@@ -531,6 +531,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   and `/debug function` traces, 5,000 chains without a difference in order or result
 - [x] Arithmetic of scores at random (`tools/parity/score_fuzz.py`): 1,000 functions of up to 40 lines
   with extreme numbers, stores, forks, small limits and objectives that cannot be written
+- [x] Deeds of players who are elsewhere (`tools/parity/far_deeds.py`): nearly sixty scenes with
+  their shots, blasts, pets and angry mobs while they are in another dimension, far off or dead
 - [x] Commands of functions timed against vanilla (`tools/parity/command_speed.py`): most
   kinds are faster than there
 - [x] Loot tables compared with vanilla by random ones with chance in every part, 2,600 of them
@@ -679,6 +681,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   `/plugins menu` say of it, also for plugins in JavaScript, Python, Java and Kotlin. Tested with scripted clients.
 - [x] Plugins and their newer versions from inside the game: `/plugins get`, `updates`, `update` and
   `back`, from releases on GitHub or any web site, only when somebody asks (API 0.86)
+- [x] Who moves here from Paper or a server with mods hears of each file in the plugins folder that Flint cannot run, and
+  what does the same here; `/perm import` takes over groups, ranks and players from LuckPerms
 - [x] What `flint --new-plugin` makes lets GitHub build the plugin, play its tests on both editions and publish a
   version when its tag is pushed; its steps are tried for every language with scripts, not yet on GitHub itself
 - [x] New plugins are found from inside the game: `/plugins find <words>` lists the projects on GitHub that say they have
@@ -856,7 +860,7 @@ side ([guide](plugin-sdk/README.md), in chapters).
   anvil with a material the plugin names, and used on blocks as vanilla's are (an axe strips
   logs, a hoe tills), and enchantments for any item, on both editions (API 0.53). Tested with
   scripted clients.
-- [x] Shields of a plugin's own, trims on a plugin's armour, and players who are held still
+- [x] Shields of a plugin's own, trims on a plugin's armour (in the slot, too), and players who are held still
   while they work a control, on both editions (API 0.56)
 - [x] An optional Java mod (Fabric, `companion/`) that gives modded Java players plugin
   blocks that dig at their real speed in their own game, with their own sounds and
@@ -1090,14 +1094,28 @@ side ([guide](plugin-sdk/README.md), in chapters).
     ([guide](plugin-sdk/guide/addons.md#changes-to-the-games-own-mobs-and-loot))
   - [x] What they change of the game's own pictures, sounds and texts, and Bedrock texture packs (`.mcpack`) for players of both
     editions ([guide](plugin-sdk/guide/addons.md#texture-packs-and-what-an-add-on-changes-of-the-games-looks))
+  - [x] Mobs that trade, and what they change of what the game's own villagers and wandering traders sell
+    ([guide](plugin-sdk/guide/addons.md#traders-and-what-villagers-sell)). Tested with scripted clients
   - [x] What they change of the game's own biomes: climate, colours, fog, sounds and music, for Java players too
   - [ ] What they change of the game's own items and blocks
+- [x] Mobs of plugins that trade, with Java's own files for trades, in which plugins' items stand by their ids
+  ([guide](plugin-sdk/guide/mobs.md#mobs-that-trade))
 - [x] The game's own mobs with other health, speed, strength, size and sounds, for players of both editions (API 0.141,
   [guide](plugin-sdk/guide/mobs.md#changing-the-games-own-mobs))
+- [x] The game's own mobs turn up in other biomes, more often, more at once or not at all, by a plugin or by an add-on's
+  `spawn_rules` (API 0.143, [guide](plugin-sdk/guide/mobs.md#changing-the-games-own-mobs))
 - [x] Another picture for one of the game's own blocks, items or mobs: one PNG for players of both editions (API 0.142,
   [guide](plugin-sdk/guide/sounds.md#other-pictures-for-the-games-own-things))
 - [x] Resource packs for Java (`.zip`) in the plugins folder, for players of both editions
   ([guide](plugin-sdk/guide/addons.md#resource-packs-for-java))
+  - [x] Items with a look of their own (`item_model`, `custom_model_data`, models of boxes, armour), which Bedrock players
+    are told of as items ([guide](plugin-sdk/guide/addons.md#items-with-a-look-of-their-own))
+  - [x] A data pack in the same file, or alone ([guide](plugin-sdk/guide/addons.md#data-packs-and-packs-that-are-both)), and the pack's
+    own words in every player's language
+  - [x] Bottles in the colour of what is in them, for potions the game does not have
+  - [x] Paintings, songs and kinds of cats, wolves, frogs, pigs, cows and chickens that a data pack brings
+  - [ ] Blocks with a look of their own (`blockstates/note_block.json` and the like)
+- [x] Potions with effects of their own and changed attributes are written on the item for Bedrock players, as Java's tooltip has them
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or
   Python, with the SDK and the guide in it, and `[plugins] watch` starts a plugin anew when its file changes
 - [x] One plugin is updated, switched on or off or started anew while all others go on, and what it did
@@ -1158,6 +1176,8 @@ What has been built since the list began, and the ideas that are left (see
 - [x] A game loop that never waits on chunk generation (only commands to new land still do)
 - [x] Java players get the same chunks as from vanilla for a view distance: one further than it,
   with the corners rounded off
+- [x] Land made ahead around the spawn while the server has little to do (`[idle_terrain]`, off by default); maps
+  show it once a player comes there
 - [x] Up to 96 chunks of view for Bedrock (`[far_terrain]`), with plugins' and packs' structures in
   the distant land and moving structures shown as blocks from afar. Tested with scripted clients;
   how it looks on real devices still needs checking.

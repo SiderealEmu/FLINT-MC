@@ -57,7 +57,7 @@ mod mobcmd;
 mod mobslots;
 mod packcheck;
 mod packdata;
-mod packmeta;
+pub(crate) mod packmeta;
 pub(crate) mod packs;
 mod packtags;
 pub mod start_packs;

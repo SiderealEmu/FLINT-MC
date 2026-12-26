@@ -724,6 +724,17 @@ impl Scene {
         found
     }
 
+    /// Whether `bumped` finds one that `want` lets pass.
+    pub fn bumps(&self, area: &Aabb, but: i32, want: impl Fn(&Ent) -> bool) -> bool {
+        notes::area(area);
+        let ([x0, z0], [x1, z1]) = cells_of(area);
+        let meets = |&i: &u32| {
+            let e = &self.ents[i as usize];
+            e.id != but && e.bb.intersects(area) && (e.alive() || always_pushable(e.ty)) && want(e)
+        };
+        (x0..=x1).any(|x| (z0..=z1).any(|z| self.grid.get(&(x, z)).is_some_and(|l| l.iter().any(meets))))
+    }
+
     /// An entity as it is now: changed, new or back. The scene is then as if it had been made
     /// anew, down to the order in which it tells of entities.
     pub fn put(&mut self, e: Ent) {

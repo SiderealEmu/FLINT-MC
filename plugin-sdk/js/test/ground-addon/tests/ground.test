@@ -152,3 +152,32 @@ test A chest of the game's, with what this add-on puts into it
   console runs /setblock 3 -60 3 minecraft:chest{LootTable:"minecraft:chests/simple_dungeon"}
   Alex uses 3 -60 3
   check items block 3 -60 3 container.* ground:wand
+
+test A hermit has one of each to sell, and no more
+  console runs /summon ground:hermit 2 -60 2 {NoAI:1b}
+  console runs /give Alex ground:lamp 4
+  console runs /give Alex minecraft:stick 2
+  Alex uses @e[type=ground:hermit,limit=1]
+  Alex sees "2 Lamp and 1 Stick for 1 Wand"
+  Alex sees "1 Water Bottle for 3 Arrow of Night Vision"
+  Alex buys ground:wand
+  Alex has 1 ground:wand
+  wait 7 seconds
+  check entity @e[type=ground:hermit,nbt={Offers:{Recipes:[{uses:1,maxUses:1,rewardExp:0b}]},RestocksToday:0,VillagerData:{level:1}}]
+
+test What the game's own villagers sell, as this add-on has it
+  console runs /summon minecraft:villager 2 -60 2 {NoAI:1b,VillagerData:{profession:"minecraft:farmer",level:1,type:"minecraft:plains"}}
+  console runs /give Alex minecraft:wheat 3
+  Alex uses @e[type=villager,limit=1]
+  Alex sees "1 Emerald for 1 Apple"
+  Alex buys ground:wand
+  Alex has 1 ground:wand
+
+test Goods for villagers of the desert only, and a trader's
+  console runs /summon minecraft:villager 2 -60 2 {NoAI:1b,VillagerData:{profession:"minecraft:farmer",level:1,type:"minecraft:desert"}}
+  Alex uses @e[type=villager,limit=1]
+  Alex sees "1 Emerald for 1 Cactus"
+  Alex closes
+  console runs /summon minecraft:wandering_trader 2 -60 -2 {NoAI:1b}
+  Alex uses @e[type=wandering_trader,limit=1]
+  Alex sees "2 Emerald for 4 Lamp"

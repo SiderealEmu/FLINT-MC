@@ -7,3 +7,49 @@ test The pack comes with the server, for players of both editions
   Kim has 2 apple
   check block 0 -60 3 oak_planks
   console runs playsound frostfall:chime master @a
+
+test A stick with the look of a wand is a stick to the server
+  Kim joins on bedrock
+  console runs give Kim stick[item_model="frostfall:frost_wand",item_name="Frost Wand"]
+  Kim has 1 stick
+  console runs clear Kim stick 1
+  Kim has 0 stick
+
+test The data pack in it brings a recipe, a function, and words for both editions
+  Alex joins on java speaking de_de
+  Kim joins on bedrock speaking de_de
+  console runs recipe give Kim frostfall:frost_wand
+  console runs execute as @a run function frostfall:wand
+  Kim has 1 stick
+  Kim sees "Er liegt kalt in der Hand."
+  Alex sees "Er liegt kalt in der Hand."
+
+test A brew that the game does not have is made and drunk
+  Alex joins on java in survival
+  Kim joins on bedrock in survival
+  console runs recipe give @a frostfall:frost_brew
+  console runs execute as @a run function frostfall:brew
+  Alex uses
+  Kim uses
+  wait 2 seconds
+  check entity @a[limit=1,name=Alex,nbt={active_effects:[{id:"minecraft:slow_falling"}]}]
+  check entity @a[limit=1,name=Kim,nbt={active_effects:[{id:"minecraft:slowness"}]}]
+  Kim has 0 potion
+  Kim has 1 glass_bottle
+
+test A painting of its own hangs on the wall
+  Alex joins on java
+  Kim joins on bedrock
+  console runs fill -1 -60 5 3 -57 5 minecraft:oak_planks
+  console runs summon minecraft:painting 1 -59 4 {facing:2b,variant:"frostfall:north_lights"}
+  check entity @e[type=painting,limit=1,nbt={variant:"frostfall:north_lights"}]
+  console runs give Kim painting[painting/variant="frostfall:north_lights"]
+  Kim has 1 painting
+
+test A cat with a coat of its own
+  Alex joins on java
+  Kim joins on bedrock
+  console runs summon minecraft:cat 1 -60 3 {variant:"frostfall:frost",NoAI:1b}
+  check entity @e[type=cat,limit=1,nbt={variant:"frostfall:frost"}]
+  console runs data merge entity @e[type=cat,limit=1] {Age:-6000}
+  check entity @e[type=cat,limit=1,nbt={variant:"frostfall:frost"}]

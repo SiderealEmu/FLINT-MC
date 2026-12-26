@@ -11,14 +11,22 @@ const range = (value, otherwise = 1) => {
   return [min, max]
 }
 
-const pathOf = path => path.replace(/^\.?\//, '').toLowerCase()
+export const pathOf = path => path.replace(/^\.?\//, '').toLowerCase()
 /** A number of a data pack. */
-const told = (value, otherwise, of = Math.round) => {
+export const told = (value, otherwise, of = Math.round) => {
   const [min, max] = range(value, otherwise).map(one => of(Number(one) || 0))
   return max > min ? { type: 'minecraft:uniform', min, max } : min
 }
 
-const plain = (name = '') => name.replace(/^minecraft:/, '')
+export const plain = (name = '') => name.replace(/^minecraft:/, '')
+
+/** `["sharpness", { id: "mending", level: 1 }]` as Java has it. */
+const enchantmentsOf = (some = []) =>
+  Object.fromEntries([some].flat().map(one => {
+    const { id, level } = typeof one === 'string' ? { id: one } : one
+    const name = plain(id)
+    return [`minecraft:${{ binding: 'binding_curse', vanishing: 'vanishing_curse' }[name] ?? name}`, told(level)]
+  }))
 
 const about = predicate => ({ type: 'minecraft:entity_properties', entity: 'this', predicate })
 const colours = 'white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black'.split(' ')
@@ -146,7 +154,7 @@ export class Loot {
   }
 
   /** What is done with an item. (What asks for who killed a mob does nothing in a chest.) */
-  step({ function: name, count, damage, levels, treasure, name: called, lore, conditions = [] }, killed) {
+  step({ function: name, count, damage, levels, treasure, name: called, lore, enchants, conditions = [] }, killed) {
     const kind = plain(name)
     const when = this.when(conditions, killed)
     const as = more => (when ? [{ type: `minecraft:${kind}`, ...more, ...when }] : [])
@@ -154,6 +162,7 @@ export class Loot {
     if (kind === 'set_damage') return as({ damage: told(damage, 1, Number) })
     if (kind === 'enchant_randomly') return as({ options: '#minecraft:on_random_loot' })
     if (kind === 'enchant_with_levels') return as({ levels: told(levels, 30), options: treasure ? '#minecraft:on_random_loot' : '#minecraft:in_enchanting_table' })
+    if (kind === 'specific_enchants') return as({ type: 'minecraft:set_enchantments', enchantments: enchantmentsOf(enchants) })
     if (kind === 'set_name' && called) return as({ name: String(called) })
     if (kind === 'set_lore' && Array.isArray(lore)) return as({ lore: lore.map(String), mode: 'append' })
     if (kind === 'furnace_smelt') return as({})

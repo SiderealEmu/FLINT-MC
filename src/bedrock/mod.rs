@@ -40,6 +40,7 @@ pub(crate) use item::creative as creative_inventory;
 pub(crate) use item::{carried_block, disk_nbt as item_disk_nbt};
 pub(crate) use item::from_disk as item_from_disk;
 pub(crate) use item::le;
+pub(crate) use item::potion_of;
 #[cfg(test)]
 pub(crate) use item::registry_body as item_registry_body;
 #[cfg(test)]
@@ -60,7 +61,47 @@ pub(crate) fn java_item(name: &str, data: u16) -> Option<&'static str> {
     let now = recipes::bedrock_id(&format!("minecraft:{name}")).and_then(|id| items::item_from_bedrock(id, data)).filter(|id| *id != 0);
     let was = || old_block_of_bedrock(name).or_else(|| old_item(name, 0)).and_then(items::item_id);
     let of_data = old_item(name, data).filter(|_| data > 0).and_then(items::item_id);
-    of_data.or(now).or_else(|| items::item_id(name)).or_else(was).map(known)
+    of_data.or(now).or_else(|| items::item_id(name)).or_else(was).or_else(|| items::item_id(&older_name(name, data)?)).map(known)
+}
+
+/// Names that only Bedrock had for items, and that its files still have here and there, in Java's words.
+fn older_name(name: &str, data: u16) -> Option<String> {
+    const PATTERNS: [&str; 8] = ["creeper", "skull", "flower", "mojang", "field_masoned", "bordure_indented", "piglin", "globe"];
+    const BOATS: [&str; 9] = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "bamboo", "cherry"];
+    let now = match name {
+        "appleenchanted" => "enchanted_golden_apple",
+        "banner_pattern" => return Some(format!("{}_banner_pattern", PATTERNS.get(data as usize)?)),
+        "carrotonastick" => "carrot_on_a_stick",
+        "chest_boat" => {
+            let wood = *BOATS.get(data as usize)?;
+            return Some(format!("{wood}_chest_{}", if wood == "bamboo" { "raft" } else { "boat" }));
+        }
+        "clownfish" => "tropical_fish",
+        "concretepowder" => return crate::world::building::old_item("concrete_powder", data).map(str::to_string),
+        "darkoak_sign" => "dark_oak_sign",
+        "emptymap" => "map",
+        "evocation_illager_spawn_egg" => "evoker_spawn_egg",
+        "fireball" => "fire_charge",
+        "fireworkscharge" => "firework_star",
+        "horsearmorleather" => "leather_horse_armor",
+        "horsearmoriron" => "iron_horse_armor",
+        "horsearmorgold" => "golden_horse_armor",
+        "horsearmordiamond" => "diamond_horse_armor",
+        "lodestone_compass" | "lodestonecompass" => "compass",
+        "muttonraw" => "mutton",
+        "muttoncooked" => "cooked_mutton",
+        "netherstar" => "nether_star",
+        "sealantern" => "sea_lantern",
+        "totem" => "totem_of_undying",
+        "turtle_shell_piece" => "turtle_scute",
+        _ => return Some(format!("music_disc_{}", name.strip_prefix("record_")?)),
+    };
+    Some(now.to_string())
+}
+
+/// Java's name of the potion in a Bedrock bottle with this data value (Java has none of decay).
+pub(crate) fn potion_name(data: u32) -> Option<&'static str> {
+    item::POTIONS.get(data as usize).copied().filter(|&name| name != "decay")
 }
 
 /// The first Bedrock item network id no vanilla item uses: plugin items are numbered

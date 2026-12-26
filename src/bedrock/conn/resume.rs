@@ -78,6 +78,9 @@ pub struct Record {
     screen: Option<(u8, u8)>,
     /// The player does not want to see their own body (`own_body.rs`).
     own_body_off: bool,
+    /// How many expressions its client got for that body and for its helmets.
+    #[serde(default)]
+    told_of_itself: [u32; 2],
     day_cycle: bool,
     rain: f32,
     thunder: f32,
@@ -348,6 +351,7 @@ impl Conn {
         self.loading_screen = rec.loading_screen;
         self.next_stack_id = rec.next_stack_id;
         self.own_body.shown = !rec.own_body_off;
+        [self.own_body.told.nth, self.helmet_view.told.nth] = rec.told_of_itself;
         self.records = rec.records.clone();
         self.record_handle = self.records.iter().map(|r| r.2).max().unwrap_or(0);
         (self.day_cycle, self.rain, self.thunder) = (rec.day_cycle, rec.rain, rec.thunder);
@@ -452,6 +456,7 @@ impl Conn {
             boss,
             screen: self.screen.map(|(w, kind)| (w, survival::container_type(kind))),
             own_body_off: !self.own_body.shown,
+            told_of_itself: [self.own_body.told.nth, self.helmet_view.told.nth],
             records: self.records.clone(),
             day_cycle: self.day_cycle,
             rain: self.rain,

@@ -45,7 +45,9 @@ impl Sim {
         if m.removed {
             return;
         }
-        let Some(o) = owner.filter(|o| o.player) else {
+        // (Vanilla's stays while they are in another dimension, less than 32 blocks from here as numbers
+        // go, but nobody can reel it in there.)
+        let Some(o) = owner.filter(|o| o.player && self.players.get(&o.id).is_none_or(|p| p.snap.dim == self.players.dim)) else {
             m.removed = true;
             return;
         };

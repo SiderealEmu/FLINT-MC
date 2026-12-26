@@ -594,10 +594,10 @@ impl Shown {
     /// from the display's place.
     fn hold(&mut self, d: &Synced) {
         (self.held, self.hand) = (None, None);
-        if self.form != Form::Held {
+        if !matches!(self.form, Form::Held | Form::Thing) {
             return;
         }
-        if self.own_hand {
+        if self.own_hand || self.form == Form::Thing {
             self.hand = hand::Told::new(d, self.yaw, self.pitch, self.shift).map(Box::new);
         } else if let Some(drawn) = super::held::drawn(d) {
             self.held = Some(Box::new(Told::new(&drawn, drawn.pose(d, self.yaw, self.pitch, self.shift, None))));
@@ -608,7 +608,7 @@ impl Shown {
     /// entity's): what shows a display stands somewhere else, and may be turned another way.
     pub fn seat(&self, off: [f32; 3]) -> [f32; 3] {
         let Some(d) = self.display.as_deref().filter(|d| crate::game::mob::far::goes_alone(d.ty)) else { return off };
-        let turn = if self.form == Form::Held { 0.0 } else { self.yaw - super::display::model_yaw(d, self.yaw) };
+        let turn = if matches!(self.form, Form::Held | Form::Thing) { 0.0 } else { self.yaw - super::display::model_yaw(d, self.yaw) };
         if turn == self.yaw && self.shift == [0.0; 3] {
             return off;
         }
@@ -1614,7 +1614,18 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         // Its coat (`minecraft:variant` in Mojang's Bedrock wolf).
         let coats = ["pale", "ashen", "black", "chestnut", "rusty", "snowy", "spotted", "striped", "woods"];
         let coat = crate::game::mob::kinds::animal::variant_name("wolf_variant", d.get(m::WOLF_VARIANT).as_int());
-        variant = Some(coats.iter().position(|c| Some(*c) == coat).unwrap_or(0) as i32);
+        let own = coat.and_then(|name| crate::plugin::coats::of("wolf_variant", name));
+        variant = Some(own.map_or_else(|| coats.iter().position(|c| Some(*c) == coat).unwrap_or(0) as i32, |own| own.number));
+    }
+    // Those that go by the climate have a property for it, and a number only if a data pack brings more of them.
+    let by_climate = match d.ty {
+        ty::PIG => Some(("pig_variant", m::PIG_VARIANT)),
+        ty::COW => Some(("cow_variant", m::COW_VARIANT)),
+        ty::CHICKEN => Some(("chicken_variant", m::CHICKEN_VARIANT)),
+        _ => None,
+    };
+    if let Some((registry, i)) = by_climate {
+        variant = crate::plugin::coats::number(registry, crate::game::mob::kinds::animal::variant_name(registry, d.get(i).as_int()));
     }
     if d.ty == ty::HORSE {
         variant = Some(d.get(m::HORSE_ID_TYPE_VARIANT).as_int() & 255);
@@ -1739,7 +1750,8 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         if d.ty == ty::VILLAGER {
             // BDS: the top tier, the experience the trading screen's bar shows, and the
             // player it trades with (0 for nobody).
-            out.put(key::MAX_TRADE_TIER, META_T_I32, |b| b.zz32(4));
+            let levels = d.shape.and_then(|x| crate::game::trade::own_levels(&x.own.id)).unwrap_or(5);
+            out.put(key::MAX_TRADE_TIER, META_T_I32, |b| b.zz32(levels - 1));
             out.put(key::TRADE_EXPERIENCE, META_T_I32, |b| b.zz32(d.trade_xp));
             out.put(key::TRADE_TARGET, META_T_I64, |b| b.zz64(d.trade_target as i64));
         }
@@ -1771,9 +1783,11 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
     if d.ty == ty::FROG {
         use crate::game::mob::data::pose;
         // BDS numbers them temperate, cold, warm.
-        variant = Some(match crate::game::mob::kinds::animal::variant_name("frog_variant", d.get(m::FROG_VARIANT).as_int()) {
-            Some("cold") => 1,
-            Some("warm") => 2,
+        let name = crate::game::mob::kinds::animal::variant_name("frog_variant", d.get(m::FROG_VARIANT).as_int()).unwrap_or("temperate");
+        variant = Some(match (crate::plugin::coats::of("frog_variant", name), name) {
+            (Some(own), _) => own.number,
+            (_, "cold") => 1,
+            (_, "warm") => 2,
             _ => 0,
         });
         let now = d.get(m::ENTITY_POSE).as_int();
@@ -1905,6 +1919,7 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
             "jellie" => 10,
             _ => 1,
         });
+        variant = crate::plugin::coats::of("cat_variant", name).map(|own| own.number).or(variant);
         if d.get(m::TAMABLE_ANIMAL_FLAGS).as_byte() & 4 != 0 {
             color = Some(d.get(m::CAT_COLLAR_COLOR).as_int() as u8 & 15);
         }
@@ -2246,8 +2261,8 @@ pub fn add_actor(s: &MobSpawn, hand: Option<&hand::Told>) -> Vec<(u32, Vec<u8>)>
     let blue = s.ty == ty::WITHER_SKULL && s.data.get(m::WITHER_SKULL_DANGEROUS).as_bool();
     let kind = if blue { "minecraft:wither_skull_dangerous" } else { t.bedrock };
     let shape = s.data.shape.and_then(|x| x.own.shape.as_ref());
-    let held = super::display::form(&s.data, s.yaw, s.pitch) == Form::Held;
-    let holder = if hand.is_some() { hand::ACTOR } else { "minecraft:fox" };
+    let held = matches!(super::display::form(&s.data, s.yaw, s.pitch), Form::Held | Form::Thing);
+    let holder = hand.map_or("minecraft:fox", |h| h.actor());
     let display = if held { Some(holder) } else { super::display::bedrock_type(s.ty) };
     b.str(model.as_ref().map(|(m, _)| m.actor.as_str()).or(shape.map(|x| x.actor.as_str())).or(display).unwrap_or(kind));
     let turn = yaw_offset(s.ty);
@@ -2900,8 +2915,8 @@ pub fn dress(id: i32, data: &Synced, shown: &Shown) -> Vec<(u32, Vec<u8>)> {
         out.push(hold(id, &told.item));
         out.extend(told.play(id));
     }
-    if let Some(told) = &shown.hand {
-        out.push(hold(id, &told.item));
+    if let Some(item) = shown.hand.as_ref().and_then(|h| h.holds()) {
+        out.push(hold(id, item));
     }
     if let Some(stand) = shown.stand.as_ref().filter(|_| shown.any_pose) {
         out.push(stand.play(id));
@@ -3007,7 +3022,7 @@ fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)
             out.extend(changed_data(actor(id, shown), &data, dirty, shown));
         }
         match form {
-            Form::Held if shown.own_hand => {
+            Form::Held | Form::Thing if shown.hand.is_some() => {
                 jumps = pose_in_hand(id, &data, dirty, data_came, shown, out);
                 moved |= jumps;
             }
@@ -3070,7 +3085,7 @@ fn pose_in_hand(id: i32, data: &Synced, dirty: u64, data_came: bool, shown: &mut
 /// Tell a hand what it holds now, and how, if that is not what it was told.
 fn tell_hand(id: i32, new: hand::Told, told: &mut hand::Told, out: &mut Vec<(u32, Vec<u8>)>) {
     if new.item != told.item {
-        out.push(hold(id, &new.item));
+        out.extend(new.holds().map(|item| hold(id, item)));
     }
     if new.moved(told) {
         let mut b = Vec::with_capacity(64);

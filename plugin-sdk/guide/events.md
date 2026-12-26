@@ -319,6 +319,9 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
       .components("{\"minecraft:custom_data\":{quest:3}}");
   player.give_stack(&sword)?;
   ```
+
+  What Java's game tells of an item by itself, Flint writes on it for Bedrock's: enchantments of plugins and data packs, a potion's
+  own effects (`{"minecraft:potion_contents":{custom_effects:[{id:"minecraft:haste",duration:600}]}}`) and changed attributes.
 - **Entities:** `entities(dimension)`, `entities_near(center, radius)`, `select` (whom a selector finds,
   as in a command: `player.select("@e[type=zombie,distance=..8]")`), `get_entity`,
   `entity_by_uuid`, `spawn_entity(kind, at, data)` (any vanilla entity or a mob of a plugin's own, with optional NBT such as
@@ -617,6 +620,9 @@ self.seen = news.upto;
 - `changed_chunks` lists the chunks that were made or had a block changed since the last
   call, whatever changed them. The count begins again when the server starts: do not store
   it, begin with 0 in `enable`.
+- Land the server made ahead of its players (`[idle_terrain]` in `flint.toml`) is no news yet:
+  until a player comes there, `read_chunk` gives `None` for it and `changed_chunks` leaves it out.
+  `saved_chunks` does name it.
 
 **Land nobody has seen yet** can be looked at too, for a map of it or for a mod that draws it:
 `server::look_from_afar(&chunks)`, in a [job](#work-on-other-cores), gives up to 64 chunks as they look
