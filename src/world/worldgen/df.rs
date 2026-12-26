@@ -1012,9 +1012,9 @@ impl Compiler {
                 let from_c = from.resolve(&self.ctx.anchors);
                 let mut to_c = to.resolve(&self.ctx.anchors);
                 if from_c == to_c {
-                    to_c = from_c + 1;
+                    to_c = from_c.wrapping_add(1);
                 }
-                let range = to_c - from_c;
+                let range = to_c.wrapping_sub(from_c);
                 let factor = (tv - fv) / range as f32;
                 let g = match tiling {
                     Tiling::Clamp => super::sampler::Gradient::Clamped { from: from_c, min: from_c.min(to_c), max: from_c.max(to_c) },
@@ -1108,6 +1108,23 @@ mod tests {
     use super::super::sampler::Ctx;
     use super::super::volume::Volume;
     use super::*;
+
+    /// `gradient` that goes down from its first coordinate to the second, over and over.
+    #[test]
+    fn a_gradient_goes_down() {
+        let anchors = Anchors { min_y: 0, height: 256, sea_level: 63 };
+        let at = |from: i32, to: i32, tiling: &str| {
+            let json = serde_json::json!({"type": "gradient", "axis": "x", "tiling": tiling, "from_coordinate": from, "to_coordinate": to, "from_value": 0, "to_value": 4});
+            let s = Compiler::new(CompileCtx::new(1, false, anchors)).sampler(&Loader::default().parse(&json).unwrap());
+            (-3..=9).map(|x| s.sample_value(&mut Ctx::uncached(), x, 0, 0) as i32).collect::<Vec<_>>()
+        };
+        assert_eq!(at(1, 5, "repeat"), [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0]);
+        assert_eq!(at(5, 1, "repeat"), [0, 3, 2, 1, 0, 3, 2, 1, 0, 3, 2, 1, 0]);
+        assert_eq!(at(1, 5, "mirrored_repeat"), [4, 3, 2, 1, 0, 1, 2, 3, 4, 3, 2, 1, 0]);
+        assert_eq!(at(5, 1, "mirrored_repeat"), [0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4]);
+        assert_eq!(at(5, 1, "clamp_to_edge"), [4, 4, 4, 4, 4, 3, 2, 1, 0, 0, 0, 0, 0]);
+        at(i32::MIN, i32::MAX, "repeat");
+    }
 
     /// `domain_warp` gives what its input has at the place it moves to, asked for one block or for
     /// a chunk, whether the places lie close together or far apart.
