@@ -9,6 +9,7 @@ mod bound;
 pub mod carver;
 mod cells;
 pub mod df;
+pub mod edges;
 pub mod far;
 pub mod feature;
 pub mod interval;
@@ -28,6 +29,7 @@ pub mod structure;
 pub mod terrain;
 pub mod upscale;
 pub mod volume;
+pub mod waters;
 
 /// Whether Flint can use every world generation file the data packs brought: (registry, id,
 /// what is wrong) for each it cannot. Reads each file the way the generator does. The format of data
