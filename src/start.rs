@@ -31,13 +31,14 @@ const VANILLA: [(&str, bool); 15] = [
 pub const HELP: &str = "\
 flint [flint.toml]                     runs the server (the file is made if there is none)
 flint [flint.toml] --check-plugins     says whether this Flint runs the server's plugins, and ends
+flint --check-plugins <file> ...       the same of these plugins, wherever they are
 flint [flint.toml] --measure           measures this machine again, to choose settings that fit it, and ends
 flint [flint.toml] --backups           lists the world's backups, and ends
 flint [flint.toml] --backup [name]     takes a backup of a world no server has open, and ends
 flint [flint.toml] --restore <number>  takes the world back to a backup, and ends; with --to <folder>
                                        it makes a new world of it there and leaves this one alone
 flint --new-plugin <folder> [language] makes a folder to write a plugin in, in rust (if no language is named), java,
-                                       kotlin, js, ts, python or go; once more: renews the SDK in it
+                                       kotlin, js, ts, python, go or csharp; once more: renews the SDK in it
 flint --new-plugin <name>.js           makes a script, a plugin that is one file and runs without being built
 flint --test-plugin                    plays the tests of the plugin in this folder, on both editions
 flint --test-plugin <what> ...         the same with these plugins and tests (files, folders), or tests with this name
@@ -63,6 +64,8 @@ pub struct Start {
     pub config: Option<PathBuf>,
     pub help: bool,
     pub check_plugins: bool,
+    /// These, and not the server's.
+    pub plugins: Vec<PathBuf>,
     pub measure: bool,
     pub safe_mode: bool,
     pub init_settings: bool,
@@ -88,6 +91,7 @@ pub fn read(args: &[String]) -> Result<Start, String> {
         let Some(name) = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')).filter(|n| !n.is_empty()) else {
             match arg.as_str() {
                 "nogui" => {}
+                _ if arg.ends_with(".wasm") || arg.ends_with(".js") => out.plugins.push(arg.into()),
                 _ if out.config.is_some() => return Err(format!("One file with settings is enough: what is {arg:?}?")),
                 // (Or a slip of the pen would make a file of that name, and a new world.)
                 _ if !arg.ends_with(".toml") && !std::path::Path::new(arg).is_file() => {
@@ -116,7 +120,10 @@ pub fn read(args: &[String]) -> Result<Start, String> {
             }
         }
     }
-    Ok(out)
+    match out.plugins.first() {
+        Some(p) if !out.check_plugins => Err(format!("{} is a plugin: it goes into the server's plugins folder", p.display())),
+        _ => Ok(out),
+    }
 }
 
 /// The option of this name, or the only one that begins like it. If there is none: those it might be.
@@ -227,6 +234,7 @@ mod tests {
             ("--port 70000", "--port: \"70000\" is no port (0 to 65535)"),
             ("--demo=yes", "--demo takes no value"),
             ("nogiu", "There is no file \"nogiu\" with settings (one that is to be made has to end in .toml)"),
+            ("shop.wasm", "shop.wasm is a plugin: it goes into the server's plugins folder"),
             ("a.toml b.toml", "One file with settings is enough: what is \"b.toml\"?"),
         ] {
             assert_eq!(of(line).unwrap_err(), why, "{line}");

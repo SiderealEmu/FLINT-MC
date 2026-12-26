@@ -165,6 +165,9 @@ fn main() {
     if start.help {
         return println!("{}", start::HELP);
     }
+    if !start.plugins.is_empty() {
+        std::process::exit(playtest::check(&start.plugins));
+    }
     let path = start.config.clone().unwrap_or_else(|| "flint.toml".into());
     let mut cfg = match config::Config::load(&path) {
         Ok(c) => c,
