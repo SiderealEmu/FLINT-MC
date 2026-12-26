@@ -19,7 +19,7 @@ use super::item_uses::{self, Kind};
 use super::pack_files::{Extra, joined};
 use super::pictured::{Picture, flat_picture};
 use super::skins::OwnSkin;
-use super::{ArmourLook, ArmourPiece};
+use super::{ArmourLook, ArmourPiece, HeldPose};
 use crate::bedrock::hand::{self, Thing};
 use crate::bedrock::mannequin;
 use crate::data::items::{self, slot};
@@ -417,6 +417,18 @@ pub(super) struct Meal {
     pub always: bool,
     pub ticks: u16,
     pub drink: bool,
+    /// Neither, but held all the while (`consumable`, its `animation`), as wands are: how, of [`HELD`].
+    held: Option<u8>,
+}
+
+/// How things may be held.
+const HELD: [HeldPose; 6] = [HeldPose::Still, HeldPose::Bow, HeldPose::Block, HeldPose::Spear, HeldPose::Crossbow, HeldPose::Brush];
+
+impl Meal {
+    /// How it is held, if it is neither eaten nor drunk.
+    pub fn held(&self) -> Option<HeldPose> {
+        HELD.get(usize::from(self.held?)).copied()
+    }
 }
 
 impl Ways {
@@ -426,12 +438,57 @@ impl Ways {
             Err(true) => (s.info().equip_slot, None),
             Err(false) => (slot::NONE, None),
         };
-        let food = s.consume_ticks().map(|ticks| {
+        // (What takes no time at all is gone with the click, of which Bedrock's game tells the server anyway.)
+        let food = s.consume_ticks().filter(|ticks| *ticks > 0).map(|ticks| {
             let (nutrition, saturation, always) = s.food().map_or((0, 0, true), |f| (f.nutrition, f.saturation.to_bits(), f.always));
-            Meal { nutrition, saturation, always, ticks: ticks.min(u16::MAX as u32) as u16, drink: s.is_drunk() }
+            Meal { nutrition, saturation, always, ticks: ticks.min(u16::MAX as u32) as u16, drink: s.is_drunk(), held: held_as(s) }
         });
         Ways { base: s.id, most: s.max_stack(), wear: s.max_damage(), worn, asset: asset.filter(|a| assets.contains_key(a)), food }
     }
+}
+
+/// How something is held that is used up without being eaten or drunk, if the stack says so.
+fn held_as(s: &ItemStack) -> Option<u8> {
+    let pose = match s.component("consumable")?.as_compound()?.str("animation")? {
+        "eat" | "drink" => return None,
+        "bow" => HeldPose::Bow,
+        "block" => HeldPose::Block,
+        "trident" | "spear" => HeldPose::Spear,
+        "crossbow" => HeldPose::Crossbow,
+        "brush" => HeldPose::Brush,
+        _ => HeldPose::Still,
+    };
+    HELD.iter().position(|p| *p == pose).map(|i| i as u8)
+}
+
+/// Whether Bedrock's players have to be told of a plain thing for what is done with it: it is eaten or held or worn, and
+/// others of its kind are not.
+fn is_unusual(s: &ItemStack, ways: &Ways) -> bool {
+    let told = ways.food.is_some() || ways.worn != slot::NONE;
+    told && item_uses::does_nothing(s.info().name) && {
+        let usual = Ways::of(&ItemStack::new(s.id, 1), &BTreeMap::new());
+        ways.food.is_some() && usual.food.is_none() || ways.worn != slot::NONE && usual.worn == slot::NONE
+    }
+}
+
+/// Which of the game's own items a stack has the look of, though it is none, if that is what it says.
+fn looks_like(s: &ItemStack) -> Option<&str> {
+    let model = plain(s.component("item_model")?.as_str()?);
+    (!model.contains(':') && model != s.info().name).then_some(model)
+}
+
+/// The look of the game's own that has to be drawn so that Bedrock's players see a stack as it is, by the name of its definition.
+fn needs(s: &ItemStack) -> Option<&str> {
+    let name = s.info().name;
+    if item_uses::is_the_games_alone(name) {
+        return None;
+    }
+    if let Some(other) = looks_like(s) {
+        return instead(s).is_none().then_some(other);
+    }
+    // (A flat one has its picture on Bedrock too. It is only on heads that it has to be told how it lies there.)
+    let ways = Ways::of(s, &BTreeMap::new());
+    (is_unusual(s, &ways) && (ways.worn == slot::HEAD || flat_picture(name).is_none())).then_some(name)
 }
 
 fn slot_named(name: &str) -> u8 {
@@ -452,6 +509,8 @@ const ICON: &str = "flint_look_icon_";
 pub struct Looks {
     /// The definitions by their names (`minecraft:stick`): which look a stack has.
     definitions: HashMap<String, Node<Option<u16>>>,
+    /// Those of the game's own (`diamond_block`) that data packs give to other things, or whose items they have used otherwise.
+    of_the_games: HashMap<String, Node<Option<u16>>>,
     /// What armour looks like when it is worn (`assets/<pack>/equipment/*.json`), and whether there is a picture for the upper
     /// and the lower half.
     assets: BTreeMap<String, [bool; 2]>,
@@ -509,12 +568,21 @@ impl Looks {
 
     /// The look of a stack, if it has one of its own.
     fn look(&self, s: &ItemStack) -> Option<u16> {
-        self.look_of_packs(s).or_else(|| self.bottle(s)).or_else(|| self.head(s))
+        let other = looks_like(s);
+        let own = || {
+            let node = self.of_the_games.get(s.info().name)?;
+            is_unusual(s, &Ways::of(s, &self.assets)).then(|| *node.of(s))?
+        };
+        self.look_of_packs(s)
+            .or_else(|| *self.of_the_games.get(other?)?.of(s))
+            .or_else(|| self.bottle(s))
+            .or_else(|| self.head(s).filter(|_| other.unwrap_or(s.info().name) == "player_head"))
+            .or_else(|| own().filter(|_| other.is_none()))
     }
 
     /// The one of a player's head with a skin that the server knew as it started.
     fn head(&self, s: &ItemStack) -> Option<u16> {
-        if self.heads.is_empty() || s.info().name != "player_head" {
+        if self.heads.is_empty() {
             return None;
         }
         let find = || self.heads.get(&mannequin::whose(&heads::profile(s)?)?).copied();
@@ -559,7 +627,7 @@ impl Looks {
         }
         let look = self.look(s).filter(|l| self.usual.get(&s.id) != Some(l));
         let ways = Ways::of(s, &self.assets);
-        if look.is_none() && ways.asset.is_none() {
+        if look.is_none() && ways.asset.is_none() && !is_unusual(s, &ways) {
             return None;
         }
         let key = (look, ways);
@@ -598,13 +666,15 @@ pub struct Found<'a> {
 }
 
 impl<'a> Found<'a> {
-    /// Read what the resource packs of all plugins have. `files`: by their path in the pack.
-    pub fn read(packs: &'a BTreeMap<String, Vec<u8>>, games: &'a (dyn Fn(&str) -> Option<Vec<u8>> + Sync)) -> Found<'a> {
+    /// Read what the resource packs of all plugins have, by their path in the pack. `stacks`: what the data packs are known to
+    /// give out, for some of which that takes looks of the game's own.
+    pub fn read(packs: &'a BTreeMap<String, Vec<u8>>, games: &'a (dyn Fn(&str) -> Option<Vec<u8>> + Sync), stacks: &[ItemStack]) -> Found<'a> {
         let files = Files::of(packs, games);
         let mut looks = Looks::default();
         let mut models: Vec<[Models; 2]> = Vec::new();
         let mut known: HashMap<[Models; 2], Option<u16>> = HashMap::new();
         let mut read_all: Vec<(String, Node<Option<u16>>)> = Vec::new();
+        let mut read_own: Vec<(String, Node<Option<u16>>)> = Vec::new();
         // (An item without a word on it is drawn with the model of its name.)
         let unsaid = packs.keys().filter_map(|path| {
             let name = path.strip_prefix("assets/minecraft/models/item/")?.strip_suffix(".json")?;
@@ -617,7 +687,13 @@ impl<'a> Found<'a> {
             })
         });
         let unsaid: Vec<(String, Vec<u8>)> = unsaid.collect();
-        for (path, bytes) in packs.iter().chain(unsaid.iter().map(|(path, bytes)| (path, bytes))) {
+        let needed: BTreeSet<&str> =
+            stacks.iter().filter_map(needs).filter(|name| !packs.contains_key(&format!("assets/minecraft/items/{name}.json"))).collect();
+        let needed: Vec<(String, Vec<u8>)> =
+            needed.into_iter().filter_map(|name| Some((format!("{GAMES}{name}.json"), games(&format!("items/{name}.json"))?))).collect();
+        for (path, bytes) in packs.iter().chain(unsaid.iter().chain(&needed).map(|(path, bytes)| (path, bytes))) {
+            let (path, of_the_games) = path.strip_prefix(GAMES).map_or((path.as_str(), false), |name| (name, true));
+            let path = if of_the_games { &format!("assets/minecraft/items/{path}") } else { path };
             let Some((ns, rest)) = path.strip_prefix("assets/").and_then(|p| p.split_once('/')) else { continue };
             let Some((kind, name)) = rest.strip_suffix(".json").and_then(|r| r.split_once('/')) else { continue };
             let id = format!("{ns}:{name}");
@@ -627,7 +703,7 @@ impl<'a> Found<'a> {
                 continue;
             }
             // (What the game draws by itself stays as it is on Bedrock.)
-            if kind != "items" || ns == "minecraft" && item_uses::is_the_games_alone(name) {
+            if kind != "items" || !of_the_games && ns == "minecraft" && item_uses::is_the_games_alone(name) {
                 continue;
             }
             let v = json();
@@ -644,7 +720,7 @@ impl<'a> Found<'a> {
                         let its_own = rest.is_empty() || rest == "_inventory" || rest.starts_with('_') && rest.ends_with("_trim");
                         ns == "minecraft" && its_own && !files.has_model(id)
                     };
-                    m.iter().all(|(id, _)| same(id))
+                    !of_the_games && m.iter().all(|(id, _)| same(id))
                 };
                 if own(slot) {
                     return None;
@@ -658,7 +734,10 @@ impl<'a> Found<'a> {
                 known.insert(key, n);
                 n
             });
-            read_all.push((id, node));
+            match of_the_games {
+                true => read_own.push((name.to_string(), node)),
+                false => read_all.push((id, node)),
+            }
         }
         if models.len() > MOST_LOOKS {
             log::warn!("plugins: the resource packs have {} looks of items; Bedrock players are told of the first {MOST_LOOKS}", models.len());
@@ -694,9 +773,10 @@ impl<'a> Found<'a> {
         if notes.len() > 5 {
             log::warn!("plugins: and {} more like these", notes.len() - 5);
         }
-        looks.definitions = read_all.into_iter().map(|(id, node)| (id, node.map(&mut |n| now[(*n)? as usize]))).collect();
+        let mut drawn = |all: Vec<(String, Node<Option<u16>>)>| all.into_iter().map(|(id, node)| (id, node.map(&mut |n| now[(*n)? as usize]))).collect();
+        (looks.definitions, looks.of_the_games) = (drawn(read_all), drawn(read_own));
         looks.about = SAYS.map(str::to_string).into();
-        looks.definitions.values().for_each(|node| node.about(&mut looks.about));
+        looks.definitions.values().chain(looks.of_the_games.values()).for_each(|node| node.about(&mut looks.about));
         Found { files, looks, shapes }
     }
 
@@ -747,7 +827,11 @@ impl<'a> Found<'a> {
         let mut based: BTreeSet<u16> = BTreeSet::new();
         for s in stacks {
             let key = (looks.look(s).filter(|l| looks.usual.get(&s.id) != Some(l)), Ways::of(s, &looks.assets));
-            if key.0.is_some() || key.1.asset.is_some() {
+            let unusual = is_unusual(s, &key.1);
+            if unusual {
+                looks.about.insert("consumable".into());
+            }
+            if key.0.is_some() || key.1.asset.is_some() || unusual {
                 based.extend(key.0);
                 want(key);
             }
@@ -946,18 +1030,27 @@ pub fn is_told_of(path: &str) -> bool {
     (matches!(path.split('/').nth(1), Some("items" | "equipment")) || path.starts_with("minecraft/models/item/")) && path.ends_with(".json")
 }
 
-/// The game's own pictures by their name (`item/stick`), each asked for once, and its models (`block/anvil.json`).
+/// What the names of definitions of the game's own begin with, among the files of the packs.
+const GAMES: &str = "game:";
+
+/// The game's own pictures by their name (`item/stick`), each asked for once, its models (`block/anvil.json`) and the definitions
+/// of its items (`items/anvil.json`).
 pub fn games() -> impl Fn(&str) -> Option<Vec<u8>> + Sync {
     let known: Mutex<HashMap<String, Option<Vec<u8>>>> = Mutex::default();
-    let models: OnceLock<HashMap<String, String>> = OnceLock::new();
+    let (models, definitions) = (OnceLock::<HashMap<String, String>>::new(), OnceLock::<HashMap<String, String>>::new());
     move |id| {
         if let Some(name) = id.strip_suffix(".json") {
-            let read = || {
-                let all = crate::vanilla::client::models();
-                all.map_err(|e| log::warn!("plugins: what resource packs make from the game's own models may look wrong to Bedrock players: {e}"))
+            let read = |all: Result<Vec<(String, String)>, String>| {
+                all.map_err(|e| log::warn!("plugins: what packs make from the game's own models and items may look wrong to Bedrock players: {e}"))
                     .unwrap_or_default()
+                    .into_iter()
+                    .collect()
             };
-            return Some(models.get_or_init(|| read().into_iter().collect()).get(name)?.clone().into_bytes());
+            let all = match name.strip_prefix("items/") {
+                Some(name) => (definitions.get_or_init(|| read(crate::vanilla::client::items())), name),
+                None => (models.get_or_init(|| read(crate::vanilla::client::models())), name),
+            };
+            return Some(all.0.get(all.1)?.clone().into_bytes());
         }
         if let Some(have) = known.lock().get(id) {
             return have.clone();
@@ -975,7 +1068,8 @@ pub fn make(packs: &mut Extra, skins: &[OwnSkin], first_id: i32, sent: bool) -> 
     if given::plugins_fill() {
         stacks.extend(bottles::usual());
     }
-    let has_looks = packs.java.keys().filter_map(|path| path.strip_prefix("assets/")).any(is_told_of);
+    let has_looks = packs.java.keys().filter_map(|path| path.strip_prefix("assets/")).any(is_told_of)
+        || stacks.iter().any(|s| needs(s).is_some() || is_unusual(s, &Ways::of(s, &BTreeMap::new())));
     // (Heads that data packs give out are worth a pack; those of players come along with one.)
     let given: Vec<mannequin::Lookup> = stacks.iter().filter_map(heads::profile).collect();
     let none = heads::Known::default();
@@ -991,7 +1085,7 @@ pub fn make(packs: &mut Extra, skins: &[OwnSkin], first_id: i32, sent: bool) -> 
         return None;
     }
     let games = games();
-    let found = Found::read(&packs.java, &games);
+    let found = Found::read(&packs.java, &games, &stacks);
     let looks = found.items(&stacks, [heads, &own], first_id, &mut packs.bedrock);
     (!looks.is_empty()).then_some(looks)
 }

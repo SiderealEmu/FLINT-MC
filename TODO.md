@@ -1119,6 +1119,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   ([guide](plugin-sdk/guide/addons.md#resource-packs-for-java))
   - [x] Items with a look of their own (`item_model`, `custom_model_data`, models of boxes, armour), which Bedrock players
     are told of as items ([guide](plugin-sdk/guide/addons.md#items-with-a-look-of-their-own))
+  - [x] Things that data packs make of the game's own items alone: one that looks like another, that is eaten, worn or used like a wand.
+    Checked with scripted clients only
   - [x] A data pack in the same file, or alone ([guide](plugin-sdk/guide/addons.md#data-packs-and-packs-that-are-both)), and the pack's
     own words in every player's language
   - [x] Bottles in the colour of what is in them, for potions the game does not have

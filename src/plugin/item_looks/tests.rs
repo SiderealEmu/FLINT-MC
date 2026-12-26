@@ -125,7 +125,7 @@ fn an_item_keeps_its_ways() {
     ];
     let stacks = stacks.map(|s| item_stack(s).unwrap());
     let mut files = BTreeMap::new();
-    let looks = Found::read(&packs, &|_| None).items(&stacks, [&heads::Known::default(); 2], 900, &mut files);
+    let looks = Found::read(&packs, &|_| None, &[]).items(&stacks, [&heads::Known::default(); 2], 900, &mut files);
     let kind = |i: usize| looks.of(&stacks[i]).map(|it| (it.display.as_str(), it.uses.as_ref().unwrap().kind));
     let held = item_uses::Held { pose: super::super::HeldPose::Bow, lasts: None, speed: 0.2 };
     assert_eq!(kind(0), Some(("Bow", Kind::Held(held))));
@@ -286,7 +286,7 @@ fn a_pack_may_have_more_looks_than_bedrock_is_told_of() {
     let mut packs: BTreeMap<String, Vec<u8>> =
         (0..MOST_LOOKS + 3).map(|n| (format!("assets/cool/items/{n:05}.json"), definition(n.min(MOST_LOOKS + 1)))).collect();
     packs.insert("assets/cool/models/m0.json".into(), br#"{"parent":"block/block"}"#.to_vec());
-    let found = Found::read(&packs, &|_| None);
+    let found = Found::read(&packs, &|_| None, &[]);
     assert_eq!((found.shapes.len(), found.looks.definitions.len()), (1, MOST_LOOKS + 3));
 }
 
@@ -397,7 +397,7 @@ fn bottles_have_the_colour_of_what_is_in_them() {
         _ => None,
     };
     let (packs, mut files) = (BTreeMap::new(), BTreeMap::new());
-    let looks = Found::read(&packs, &game).items(&stacks, [&heads::Known::default(); 2], 900, &mut files);
+    let looks = Found::read(&packs, &game, &[]).items(&stacks, [&heads::Known::default(); 2], 900, &mut files);
     assert_eq!(looks.items.len(), 2);
     let own = |s: &str| looks.of(&item_stack(s).unwrap()).map(|it| (it.display.as_str(), it.uses.as_ref().unwrap().kind));
     assert_eq!(own("potion[potion_contents={custom_color:7561558}]"), Some(("Potion", Kind::Food { drink: true })));
@@ -469,4 +469,71 @@ fn a_head_with_the_skin_of_a_plugin() {
     let head = seen_as("player_head[profile={texture:\"market:skin/keeper\"}]").expect("it is known");
     assert_ne!(seen_as("stick[item_model=\"wands:wand\"]"), Some(head));
     assert_eq!(seen_as("player_head[profile={texture:\"market:skin/nobody\"}]"), None);
+}
+
+/// What data packs make of the game's own items without a resource pack: a thing that looks like another one, a wand, a hat.
+#[test]
+fn things_of_data_packs_look_and_work_as_they_say() {
+    // The game's own files, as far as they are asked for.
+    let game = |id: &str| -> Option<Vec<u8>> {
+        let is = |model: &str| Some(format!(r#"{{"model":{{"type":"minecraft:model","model":"minecraft:{model}"}}}}"#).into_bytes());
+        match id {
+            "items/diamond_block.json" => is("block/diamond_block"),
+            "items/air.json" => is("item/air"),
+            "items/ominous_trial_key.json" => is("item/trial_key"),
+            "items/shield.json" => Some(br#"{"model":{"type":"minecraft:special","model":{"type":"minecraft:shield"}}}"#.to_vec()),
+            "block/diamond_block.json" => Some(
+                br##"{"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"up":{"texture":"#all"},"north":{"texture":"#all"},"east":{"texture":"#all"}}}],
+                    "display":{"gui":{"rotation":[30,225,0],"scale":[0.625,0.625,0.625]}},"textures":{"all":"minecraft:block/diamond_block"}}"##
+                    .to_vec(),
+            ),
+            "item/trial_key.json" => Some(br#"{"parent":"minecraft:item/generated","textures":{"layer0":"minecraft:item/trial_key"}}"#.to_vec()),
+            "block/diamond_block" => Some(crate::plugin::content::tests::png(16, [90, 230, 220, 255])),
+            "item/trial_key" => Some(picture([90, 90, 200, 255])),
+            _ => None,
+        }
+    };
+    let block = "poisonous_potato[item_model=\"minecraft:diamond_block\"]";
+    let gone = "stick[item_model=\"air\"]";
+    let wand = "blaze_rod[consumable={consume_seconds:99999f,animation:\"bow\"}]";
+    let snack = "trial_key[food={nutrition:4,saturation:2f},consumable={consume_seconds:1f}]";
+    let hat = "ominous_trial_key[equippable={slot:\"head\"}]";
+    let head = "poisonous_potato[item_model=\"minecraft:player_head\",profile=Friend]";
+    let given = [block, gone, wand, snack, hat, head, "stick[item_model=\"shield\"]", "potato[item_model=\"minecraft:diamond\"]"];
+    let stacks = given.map(|s| item_stack(s).unwrap());
+    let friend = heads::Known { pictures: vec![Image::new(64, 64)], whose: [("@friend".to_string(), 0)].into() };
+    let (packs, mut files) = (BTreeMap::new(), BTreeMap::new());
+    let looks = Found::read(&packs, &game, &stacks).items(&stacks, [&friend, &heads::Known::default()], 900, &mut files);
+    let own = |s: &str| looks.of(&item_stack(s).unwrap()).map(|it| (it.id.as_str(), it.icon.as_str(), it.uses.as_ref().unwrap().kind));
+
+    let icon = |s: &str| Image::decode_png_within(&files[&format!("textures/items/{}.png", own(s).expect(s).1)], 1024).unwrap();
+    let seen = |i: &Image| i.rgba.chunks_exact(4).filter(|p| p[3] > 0).count();
+    assert!(seen(&icon(block)) > 100 && icon(block).rgba.chunks_exact(4).all(|p| p[3] == 0 || p[1] > p[0]));
+    assert_eq!(seen(&icon(gone)), 0);
+    // It is held like a bow for as long as one likes, and what looks as it always does has the picture that Bedrock has of it.
+    let held = item_uses::Held { pose: super::super::HeldPose::Bow, lasts: Some(65535), speed: 0.2 };
+    assert_eq!(own(wand).map(|(_, icon, kind)| (icon, kind)), Some(("flint_own_icon_blaze_rod", Kind::Held(held))));
+    assert_eq!(own(snack).map(|(_, icon, kind)| (icon, kind)), Some(("flint_own_icon_trial_key", Kind::Food { drink: false })));
+    // On a head it has to be told how it lies there.
+    let attachable = String::from_utf8(files[&format!("attachables/{}.json", own(hat).unwrap().0.replace(':', "_"))].clone()).unwrap();
+    assert!(attachable.contains("geometry.flint_look_"), "{attachable}");
+    assert_eq!(looks.of(&stacks[4]).unwrap().uses.as_ref().unwrap().info.equip_slot, slot::HEAD);
+    let icon_of_one = own("player_head[profile=Friend]").map(|(_, icon, _)| icon);
+    assert!(icon_of_one.is_some() && own(head).map(|(_, icon, _)| icon) == icon_of_one);
+
+    // Everything else is what it is to them.
+    let others = [
+        "blaze_rod",
+        "blaze_rod[custom_name=\"Rod\"]",
+        "blaze_rod[consumable={consume_seconds:0f}]",
+        "diamond_block[item_model=\"diamond_block\"]",
+        "apple[consumable={consume_seconds:3f}]",
+        "stick[item_model=\"shield\"]",
+        "stick[item_model=\"minecraft:nothing\"]",
+        "poisonous_potato[item_model=\"minecraft:player_head\"]",
+        "shield[item_model=\"minecraft:diamond_block\"]",
+    ];
+    for s in others {
+        assert_eq!(own(s), None, "{s}");
+    }
 }

@@ -7,6 +7,7 @@ use crate::command::reader::{Reader, is_id_char};
 use crate::command::{args, snbt};
 use crate::data::items;
 use crate::game::ItemStack;
+use crate::memory::Cold;
 use crate::nbt::{Compound, Tag};
 use serde_json::Value as Json;
 use std::collections::BTreeSet;
@@ -22,6 +23,8 @@ const MOST: usize = 32 << 20;
 
 /// What is in a bottle that is none of the game's potions.
 const FILLS: [&str; 2] = ["custom_color", "custom_effects"];
+/// What makes a thing one that is eaten, drunk or held, though it may look as always.
+const DOES: [&str; 1] = ["consumable"];
 /// Heads with a skin of their own look as nobody's game knows them.
 const HEADS: [&str; 1] = ["player_head"];
 /// Texts that name pictures, and so many of those there are at most.
@@ -31,7 +34,8 @@ const MOST_PICTURES: usize = 1024;
 static WANTED: AtomicBool = AtomicBool::new(false);
 /// A plugin fills bottles of its own.
 static FILLED: AtomicBool = AtomicBool::new(false);
-static TEXTS: parking_lot::Mutex<Vec<(bool, Vec<u8>)>> = parking_lot::Mutex::new(Vec::new());
+/// Whether each is a function, and what is in it. (They are read again when the plugins are, to see whether anything is another.)
+static TEXTS: parking_lot::Mutex<Vec<(bool, Cold)>> = parking_lot::Mutex::new(Vec::new());
 
 /// From now on data packs are looked through: there are plugins, and may be looks to be had.
 pub fn want() {
@@ -63,27 +67,40 @@ fn names(text: &[u8], words: &[&str]) -> bool {
 
 /// Keep a file if it has anything to say of looks.
 pub fn seen(path: &str, bytes: &[u8]) {
-    if ![&SAYS[..], &FILLS, &HEADS, &PICTURES].iter().any(|words| names(bytes, words)) {
+    if ![&SAYS[..], &FILLS, &DOES, &HEADS, &PICTURES].iter().any(|words| names(bytes, words)) {
         return;
     }
     let mut texts = TEXTS.lock();
     if texts.iter().map(|t| t.1.len()).sum::<usize>() + bytes.len() <= MOST {
-        texts.push((path.ends_with(".mcfunction"), bytes.to_vec()));
+        texts.push((path.ends_with(".mcfunction"), Cold::new(bytes.to_vec())));
+    }
+}
+
+/// Do this with each of the files that were kept.
+fn each(mut f: impl FnMut(bool, &[u8])) {
+    for (function, text) in &*TEXTS.lock() {
+        if let Ok(text) = text.read() {
+            f(*function, &text);
+        }
     }
 }
 
 /// Whether a file that was kept may hand out heads with a skin of their own.
 pub fn has_heads() -> bool {
-    TEXTS.lock().iter().any(|(_, text)| names(text, &HEADS) && names(text, &["profile"]))
+    let mut found = false;
+    each(|_, text| found |= names(text, &HEADS) && names(text, &["profile"]));
+    found
 }
 
 /// The pictures that texts in all files that were kept name (`{atlas: "minecraft:items", sprite: "item/apple"}`), each with the
 /// atlas it is in if that is said.
 pub fn pictures() -> BTreeSet<(Option<String>, String)> {
     let mut out = BTreeSet::new();
-    for (_, bytes) in TEXTS.lock().iter().filter(|(_, text)| names(text, &PICTURES)) {
-        in_text(&String::from_utf8_lossy(bytes), &mut out);
-    }
+    each(|_, bytes| {
+        if names(bytes, &PICTURES) {
+            in_text(&String::from_utf8_lossy(bytes), &mut out);
+        }
+    });
     out
 }
 
@@ -111,13 +128,13 @@ fn value<'a>(text: &'a str, name: &str) -> Option<&'a str> {
 /// The items in all files that were kept. (What an item may say is only known once all blocks are.)
 pub fn stacks() -> Vec<ItemStack> {
     let mut out = Vec::new();
-    for (function, bytes) in &*TEXTS.lock() {
-        if *function {
+    each(|function, bytes| {
+        if function {
             in_function(&String::from_utf8_lossy(bytes), &mut out);
         } else if let Ok(v) = crate::data::packjson::read(bytes) {
             in_json(&v, &mut out, 0);
         }
-    }
+    });
     out
 }
 
@@ -132,7 +149,8 @@ fn stack(name: &str, components: impl IntoIterator<Item = (String, Tag)>) -> Opt
 
 /// Items in commands: `stick[item_model="pack:wand"]`, and `{id: "minecraft:stick", components: {…}}` in what is summoned.
 pub fn in_function(text: &str, out: &mut Vec<ItemStack>) {
-    for line in text.lines().map(str::trim).filter(|l| !l.starts_with('#') && SAYS.iter().chain(&FILLS).chain(&HEADS).any(|word| l.contains(word))) {
+    for line in text.lines().map(str::trim).filter(|l| !l.starts_with('#') && SAYS.iter().chain(&FILLS).chain(&DOES).chain(&HEADS).any(|word| l.contains(word)))
+    {
         let mut r = Reader::new(line);
         let mut at = 0;
         while let Some(i) = r.s[at..].iter().position(|c| matches!(c, '[' | '{')).map(|i| at + i) {

@@ -319,6 +319,10 @@ belongs to an item, so Flint tells Bedrock players of one more item for each loo
 - **What it does stays the same.** It is still a stick to the server, to commands and to data packs. So that a Bedrock player can also
   draw a bow, eat a cake or wear a hat with such a look, Flint looks through the data packs for what they give out: functions, recipes, loot tables
   and trades. A look that is found in none of them is taken for that of a plain thing.
+- **What a data pack makes of the game's own items alone** works too, also without a resource pack and for packs in the world's
+  `datapacks`: a potato that looks like a block of diamond (`item_model="minecraft:diamond_block"`) or like nothing at all (`"minecraft:air"`), a
+  blaze rod that is used like a wand (`consumable`, held as its `animation` says for as long as it takes), a key that can be eaten, a stone
+  that is worn as a hat (`equippable`). Bedrock players get a small pack for it, with those the packs were found to give out.
 - **Bottles in a colour of their own** (`custom_color`, or `custom_effects` the game has no potion of) have a look of their own as well.
   Bedrock's game would draw a bottle of water. A plugin can fill any colour while it runs: then the nearest there is stands for it. A pack for
   Bedrock players is not made for bottles alone. (What the effects are is written below the name, with or without a pack.)
