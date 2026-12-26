@@ -10,6 +10,8 @@
   "frostfall.journal.order": "Schneebälle bestellen",
   "frostfall.journal.order.about": "Sie kommen sofort",
   "frostfall.wand.about": "Drei Packeis über einem Eisenbarren und einem Stock.",
+  "frostfall.help.about": "-- Frostfall --",
+  "frostfall.help.journal": "[Tagebuch aufschlagen]",
   "frostfall.order.count": "Wie viele",
   "frostfall.order.send": "Abschicken"
 }

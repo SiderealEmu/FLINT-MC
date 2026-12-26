@@ -110,8 +110,10 @@ check in the command whether they may. Other clicks put text into the chat line
 (`suggests`), offer to open a web page (`opens`) or copy something (`copies`).
 
 Bedrock's chat cannot be clicked on. Its players read what a click would do behind the words
-(`[Accept] (/trade accept)`), unless the words say it already; `hover` is for Java alone. For
-a question that has to be answered on both, use a form ("Menus and the screen").
+(`[Accept] (/trade accept)`), unless the words say it already; `hover` is for Java alone. The words are
+buttons in [the server's menu](screens.md#the-servers-menu) (`/menu`), and a form with them opens by itself when
+they are the answer to a command of the player's. For a question that has to be answered on both, use a
+form ("Menus and the screen").
 
 A piece starts without a colour, whatever the one before it had. Nothing is sent when a piece
 is wrong, and the error says why: web addresses in particular have to be written the way Java

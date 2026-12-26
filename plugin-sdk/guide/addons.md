@@ -261,6 +261,24 @@ works for the dialogs of packs in the world's `datapacks` as well.
 [its tests](../addons/frostfall/tests/frostfall.test) press their buttons for players of both editions
 ([Testing a plugin](../README.md#testing-a-plugin)).
 
+### Menus in the chat
+
+Many data packs have their settings in the chat: `/function cool:settings` writes ten lines with `[ON]` and `[OFF]` to click on.
+Bedrock's chat cannot be clicked on. So there the lines come as a form with a button for each of those words, as soon as the pack answers
+a player's `/trigger` or `/function`, a command of a plugin, or a button of such a form:
+
+- **A button says what stands before it in the line** ("Recoil \[ON]"), or behind it if the line begins with it, and below that what
+  Java shows when it is pointed at. Lines with nothing to click on stand above the buttons.
+- **It does what a click does**: it runs a command as the player, opens a dialog, or has a text ready to finish and send
+  (`suggest_command`). Addresses and texts to copy come in a field.
+- **Lines that nobody asked for** open nothing, so that no form comes up in the middle of a fight. The buttons of the last three menus
+  are in [the server's menu](screens.md#the-servers-menu): `/menu`. A line in the chat says so once.
+- **Words to click on in a written book** are in `/menu` after a player has opened it.
+- The lines are in the chat as well, as on Java. Lines that come within three ticks of one another are one menu.
+
+`frostfall` has such lines behind `/trigger frostfall.help`
+([`help.mcfunction`](../addons/frostfall.zip/data/frostfall/function/help.mcfunction)).
+
 ### Items with a look of their own
 
 A data pack makes a wand of a stick, and a resource pack draws it: `assets/cool/items/wand.json` says which model it is, or

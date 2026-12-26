@@ -59,6 +59,7 @@ fn client_only(key: &str) -> Option<&'static str> {
         "key.swapOffhand" => "Swap Item With Off Hand",
         "key.togglePerspective" => "Toggle Perspective",
         "key.use" => "Use Item/Place Block",
+        "chat_screen.title" => "Chat Screen",
         "book.byAuthor" => "by %1$s",
         "book.generation.0" => "Original",
         "book.generation.1" => "Copy of original",

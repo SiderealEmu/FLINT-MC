@@ -10,6 +10,8 @@
   "frostfall.journal.order": "Order snowballs",
   "frostfall.journal.order.about": "They come at once",
   "frostfall.wand.about": "Three packed ice above an iron ingot and a stick.",
+  "frostfall.help.about": "-- Frostfall --",
+  "frostfall.help.journal": "[Open the journal]",
   "frostfall.order.count": "How many",
   "frostfall.order.send": "Send"
 }

@@ -40,7 +40,9 @@ impl Sim {
 
     pub(super) fn plug_send_parts(&mut self, id: i32, parts: &[MessagePart]) -> Result<(), String> {
         let p = self.players.get(&id).ok_or("that player is not online")?;
-        p.send(Self::parts_for(p, &Arc::new(words::java(parts)), &Arc::new(Text::plain(words::plain(parts)))));
+        let java = Arc::new(words::java(parts));
+        p.send(Self::parts_for(p, &java, &Arc::new(Text::plain(words::plain(parts)))));
+        self.chat_line(id, &java, true);
         Ok(())
     }
 
@@ -50,6 +52,9 @@ impl Sim {
         let (java, plain) = (Arc::new(words::java(parts)), Arc::new(Text::plain(plain)));
         for p in self.players.all() {
             p.send(Self::parts_for(p, &java, &plain));
+        }
+        for id in self.players.all_ids().copied().collect::<Vec<_>>() {
+            self.chat_line(id, &java, true);
         }
     }
 

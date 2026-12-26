@@ -88,11 +88,26 @@ test The journal opens windows with buttons and fields on both editions
   Alex presses "Send"
   Alex has 4 snowball
   console runs dialog show @a frostfall:journal
-  Kim presses "Fertig"
+  Kim closes
   Kim does not see "Was möchtest du tun?" in form
 
 test Bedrock's players find the journal in the server's menu, as Java's do on their pause screen
   Kim joins on bedrock
   Kim runs /menu
   Kim presses "Frost Journal"
+  Kim sees "What would you like to do?" in form
+
+test Words to click on in the chat are buttons on Bedrock
+  Alex joins on java in survival
+  Kim joins on bedrock in survival
+  Alex runs /trigger frostfall.help
+  Alex sees "Order snowballs [4] [16]" in chat
+  Alex does not see "[16]" in form
+  Kim runs /trigger frostfall.help
+  Kim sees "-- Frostfall --" in form
+  Kim presses "Order snowballs [16]"
+  Kim has 16 snowball
+  Kim runs /menu
+  Kim presses "Chat Screen"
+  Kim presses "[Open the journal]"
   Kim sees "What would you like to do?" in form

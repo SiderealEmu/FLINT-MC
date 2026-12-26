@@ -13,11 +13,18 @@ use crate::command::snbt::java_float;
 use crate::data;
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
+
+mod lines;
+pub use lines::can_be_clicked;
 
 /// How long what a button says when it is pointed at may be: the button has it in a second line.
 const LONGEST_HINT: usize = 60;
+/// How long what one types may be, as in Java's chat.
+const LONGEST_LINE: u32 = 256;
+/// How many empty lines in a row a text keeps.
+const MOST_EMPTY: usize = 2;
 /// How long an address or a text to copy may be.
 const LONGEST_COPY: u32 = 4096;
 
@@ -34,6 +41,8 @@ pub enum Action {
     Link(String),
     /// A text for the clipboard.
     Copy(String),
+    /// A text for the line one types in. (In the chat alone.)
+    Type(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -108,6 +117,8 @@ pub enum Page {
     Buttons,
     /// An address or a text to copy.
     Copy(Action),
+    /// Something to say or to run, to finish first.
+    Type(String),
     /// Whether they really want to run this command, which takes an operator.
     Sure(String),
     /// Whether they want to leave the server, for a dialog that cannot be closed.
@@ -132,10 +143,51 @@ pub struct Open {
 pub struct Dialogs {
     /// By the players' ids.
     pub open: BTreeMap<i32, Open>,
+    /// What can be clicked in the chats of players on Bedrock, by their ids too.
+    pub chats: BTreeMap<i32, Chat>,
+    /// There was something to click on in one of them since the server started.
+    pub chat_clicks: bool,
     /// Those that are in the server's menu.
     pub offered: Vec<String>,
     /// Java's players get them as forms too: nobody draws a dialog for the players of a test.
     pub as_forms: bool,
+}
+
+impl Dialogs {
+    /// Whether the server's menu has something of theirs for somebody.
+    pub fn any(&self) -> bool {
+        self.chat_clicks || !self.offered.is_empty()
+    }
+
+    /// Whether there may be something to do for them in a tick.
+    pub fn waiting(&self) -> bool {
+        !self.open.is_empty() || !self.chats.is_empty()
+    }
+}
+
+/// Lines of the chat that came one right after the other.
+#[derive(Debug, Default)]
+pub struct Burst {
+    pub lines: VecDeque<Arc<Text>>,
+    /// The ticks of the first and the last of them.
+    pub began: u64,
+    pub ended: u64,
+    /// Something in them can be clicked.
+    pub clicks: bool,
+    /// What a click would do stands in them for those who cannot click (`plugin::words::plain`).
+    pub said: bool,
+}
+
+/// What came lately in the chat of a player whose chat cannot be clicked on.
+#[derive(Debug, Default)]
+pub struct Chat {
+    pub bursts: VecDeque<Burst>,
+    /// The tick they last ran a command that may answer with buttons.
+    pub asked: Option<u64>,
+    /// The tick at which the last burst is looked at.
+    pub due: Option<u64>,
+    /// They know where the buttons are.
+    pub told: bool,
 }
 
 impl Open {
@@ -150,6 +202,11 @@ impl Open {
             Page::First => self.dialog.form(&self.held),
             Page::Buttons => self.dialog.choice(false),
             Page::Copy(action) => self.dialog.to_copy(action),
+            Page::Type(line) => Form::Input {
+                title: self.dialog.title.to_bedrock(),
+                fields: vec![Field::Text { label: String::new(), placeholder: String::new(), initial: line.clone(), max_len: LONGEST_LINE }],
+                submit: said("gui.continue"),
+            },
             Page::Sure(line) => Form::Confirm {
                 title: said("multiplayer.confirm_command.title"),
                 body: Text::tr("multiplayer.confirm_command.permissions_required", vec![Text::plain(line)]).to_bedrock(),
@@ -193,6 +250,14 @@ fn float(c: &Compound, key: &str) -> Option<f32> {
 }
 
 impl Action {
+    /// What a click in the chat does.
+    fn of_chat(c: &Compound) -> Option<Action> {
+        match c.str("action")? {
+            "suggest_command" => c.str("command").map(|line| Action::Type(line.into())),
+            _ => Action::read(c),
+        }
+    }
+
     /// What a click event or a button's own action does. (`suggest_command` does nothing in
     /// dialogs, and nobody hears a `custom` one.)
     pub fn read(c: &Compound) -> Option<Action> {
@@ -495,7 +560,21 @@ impl Dialog {
 
     fn told(&self) -> String {
         let parts: Vec<String> = self.body.iter().map(Text::to_bedrock).collect();
-        parts.join("\n\n")
+        // (Books of packs leave whole pages of empty lines for their pictures.)
+        let mut said = String::new();
+        let mut empty = 0;
+        for line in parts.join("\n\n").split('\n').map(str::trim_end) {
+            empty = if blank(line) { empty + 1 } else { 0 };
+            if empty <= MOST_EMPTY {
+                said.push_str(line);
+                said.push('\n');
+            } else {
+                // (What it says of colours counts on.)
+                said.pop();
+                said.extend(line.chars().filter(|c| !c.is_whitespace()).chain(['\n']));
+            }
+        }
+        said.trim_end().to_string()
     }
 
     /// Whether its fields and its buttons need a form each.
@@ -653,6 +732,10 @@ mod tests {
         assert_eq!((&*body.replace("§r", ""), buttons.len()), ("See snow and snow", 2));
         assert!(matches!(d.next(Some(&Answer::Button(0)), false), Next::Do(Some(Action::Show(_)), false)));
         assert_eq!(d.next(None, false), Next::Do(None, false));
+        // Not the whole page of empty lines that a picture has on Java.
+        let d = read("{type:notice,title:Book,body:{type:plain_message,contents:'a\n\n  \n\n \n§4  \nb\n\nc\n \n'}}");
+        let Form::Buttons { body, .. } = d.form(&[]) else { panic!() };
+        assert_eq!(body, "a\n\n§4\nb\n\nc");
         // An empty place over a picture is what it says when it is pointed at, once for each thing it does. One
         // that says nothing cannot be found. Parts of a text look as the whole does.
         let run = |command: &str| format!("click_event:{{action:run_command,command:'{command}'}}");

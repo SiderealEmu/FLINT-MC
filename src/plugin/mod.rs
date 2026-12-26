@@ -2741,7 +2741,7 @@ impl Plugins {
 
     /// Whether there may be something in the server's menu for somebody: of a plugin or a pack.
     pub fn menu_any(&self) -> bool {
-        self.server_menu.any() || !self.dialogs.offered.is_empty()
+        self.server_menu.any() || self.dialogs.any()
     }
 
     /// Have `/menu` among the commands if there is anything in the server's menu, and not if there

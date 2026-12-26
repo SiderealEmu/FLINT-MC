@@ -1273,6 +1273,7 @@ impl Sim {
     fn plugins_hear_of_quit(&mut self, id: i32) {
         self.plugins.skins.forget(id);
         self.plugins.dialogs.open.remove(&id);
+        self.plugins.dialogs.chats.remove(&id);
         // What plugins had on this player's screen went with the connection.
         let sc = &mut self.plugins.screens;
         sc.scenes.remove(&id);
@@ -2082,7 +2083,7 @@ impl Sim {
     /// Run plugin timers that are due (every tick, also while nobody is online).
     pub(super) fn plugin_tick(&mut self) {
         self.plugins.count_tick();
-        if !self.plugins.dialogs.open.is_empty() {
+        if self.plugins.dialogs.waiting() {
             self.dialogs_tick();
         }
         let pl = &self.plugins;

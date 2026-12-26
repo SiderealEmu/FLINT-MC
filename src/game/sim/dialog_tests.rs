@@ -5,7 +5,7 @@ use super::environment_tests::join;
 use super::redstone_tests::{TestSim, sim};
 use super::*;
 use crate::game::command_out::CmdEvent;
-use crate::game::form::{Answer, Form, Raw};
+use crate::game::form::{Answer, Form, Raw, Value};
 
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
 
@@ -16,6 +16,8 @@ struct One {
     /// The form on the screen and its number.
     form: Option<(u32, Arc<Form>)>,
     java: usize,
+    /// What came into the chat.
+    said: Vec<String>,
 }
 
 impl One {
@@ -23,7 +25,7 @@ impl One {
         let mut s = sim(name);
         let (id, rx) = join(&mut s, [0.5, -60.0, 0.5]);
         s.players.get_mut(&id).unwrap().snap.edition = edition;
-        let mut one = One { s, id, rx, form: None, java: 0 };
+        let mut one = One { s, id, rx, form: None, java: 0, said: Vec::new() };
         one.see();
         one
     }
@@ -33,6 +35,7 @@ impl One {
             match &*e {
                 Event::Form { id, form } => self.form = Some((*id, form.clone())),
                 Event::CloseForm => self.form = None,
+                Event::Message { text, .. } => self.said.push(text.to_plain()),
                 Event::Cmd(c) => self.java += matches!(**c, CmdEvent::ShowDialog(_) | CmdEvent::ClearDialog) as usize,
                 _ => {}
             }
@@ -188,4 +191,79 @@ fn signs_show_dialogs() {
         let shown = if edition == Edition::Java { one.java == 1 } else { one.seen() == "Sign: Ok" };
         assert!(shown, "{edition:?} {} {}", one.java, one.seen());
     }
+}
+
+/// Bedrock's chat cannot be clicked on. A menu that a data pack writes there comes as a form for who
+/// asked for it, and waits in the server's menu for everybody else.
+#[test]
+fn menus_in_the_chat_are_forms_on_bedrock() {
+    let line = |name: &str| {
+        let click = |n: i32| format!("click_event:{{action:run_command,command:'/trigger n set {n}'}}");
+        format!("tellraw @a [{{text:' {name} ',color:gray}},{{text:'[ON]',{}}},' / ',{{text:'[OFF]',{}}}]", click(1), click(2))
+    };
+    let menu = |one: &mut One| {
+        one.run("tellraw @a {text:'\\n-- Guns --',bold:true}");
+        one.run(&line("Recoil"));
+        one.ticks(8);
+    };
+    let mut one = One::new("menus_in_the_chat_are_forms_on_bedrock", Edition::Bedrock);
+    let id = one.id;
+    one.run("scoreboard objectives add n trigger");
+    one.run(&format!("scoreboard players enable p{id} n"));
+    // Nobody asked: a word about it, once.
+    for _ in 0..2 {
+        menu(&mut one);
+        assert_eq!(one.seen(), "nothing");
+    }
+    assert_eq!(one.said.iter().filter(|s| s.contains("/menu")).count(), 1, "{:?}", one.said);
+    let typed = |one: &mut One, line: &str| one.s.handle(ToGame::Command { id, line: line.into(), signed: None });
+    typed(&mut one, "menu");
+    one.see();
+    assert_eq!(one.seen(), "Server menu: Chat Screen\n§r§7Recoil §r[ON]§r, §r§7Recoil §r[OFF], Done");
+    one.answer(Answer::Button(0));
+    assert_eq!(one.seen(), "Chat Screen: §r§7Recoil §r[ON], §r§7Recoil §r[OFF]");
+    // It does what a click on it does, and what comes of it is on the screen at once.
+    one.answer(Answer::Button(1));
+    assert_eq!(one.score(), format!("p{id} has 2 [n]"));
+    menu(&mut one);
+    assert_eq!(one.seen(), "Chat Screen: §r§7Recoil §r[ON], §r§7Recoil §r[OFF]");
+    let Some((_, form)) = &one.form else { panic!() };
+    assert!(matches!(&**form, Form::Buttons { body, .. } if body.contains("-- Guns --")), "{form:?}");
+    one.answer(Answer::Closed);
+    // (Packs clear the chat first.)
+    for _ in 0..110 {
+        one.run("tellraw @a ''");
+    }
+    one.run(&line("Trim"));
+    typed(&mut one, "menu");
+    one.see();
+    assert!(one.seen().contains("Trim §r[ON]"), "{}", one.seen());
+    one.answer(Answer::Closed);
+    one.ticks(8);
+    // Some words are for the line one types in.
+    typed(&mut one, "trigger n set 7");
+    one.run("tellraw @a {text:'Say it',click_event:{action:suggest_command,command:'/me '}}");
+    one.ticks(8);
+    assert_eq!(one.seen(), "Chat Screen: Say it");
+    one.answer(Answer::Button(0));
+    assert_eq!(one.seen(), "Chat Screen: 1 fields, Continue");
+    one.run(&format!("scoreboard players enable p{id} n"));
+    one.answer(Answer::Values(vec![Value::Text("/trigger n set 3".into())]));
+    assert_eq!((one.seen().as_str(), one.score()), ("nothing", format!("p{id} has 3 [n]")));
+
+    // Books have such words too.
+    one.run(&format!(
+        "item replace entity p{id} weapon with written_book[written_book_content={{title:A,author:B,pages:['Plain',[{{text:'Read '}},{{text:more,click_event:{{action:run_command,command:'/trigger n'}}}}]]}}]"
+    ));
+    one.s.book_use(id, 0);
+    one.ticks(8);
+    typed(&mut one, "menu");
+    one.see();
+    assert_eq!(one.seen(), "Server menu: Chat Screen\nRead §rmore§r, Say it§r, §r§7Trim §r[ON], Done");
+
+    // Java's players click on it.
+    let mut one = One::new("menus_in_the_chat_are_forms_on_bedrock_java", Edition::Java);
+    one.s.handle(ToGame::Command { id: one.id, line: "function a:b".into(), signed: None });
+    menu(&mut one);
+    assert_eq!((one.seen().as_str(), one.said.iter().any(|s| s.contains("/menu"))), ("nothing", false));
 }

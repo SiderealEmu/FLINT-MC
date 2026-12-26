@@ -93,7 +93,10 @@ impl Sim {
             return self.cmd_server_menu(Some(id), commands::Origin::Player(id));
         };
         if let Some(dialog) = key.and_then(|k| k.strip_prefix(dialogs::DIALOG)?.strip_prefix(':')) {
-            return self.show_dialog(id, &crate::nbt::Tag::String(dialog.into()));
+            return match dialog {
+                chat_buttons::CHAT => self.open_chat(id),
+                _ => self.show_dialog(id, &crate::nbt::Tag::String(dialog.into())),
+            };
         }
         if let Some(p) = self.api_player(id) {
             self.with_plugins(|rt, h| rt.on_menu_entry(h, plugin, &p, entry));

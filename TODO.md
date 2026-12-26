@@ -1127,6 +1127,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
     Java, and plugins' icons too. Checked with scripted clients; no real Bedrock game has been looked at yet
   - [x] Dialogs of data packs (texts, buttons and fields) as Bedrock forms, those of Java's pause screen in `/menu`
     ([guide](plugin-sdk/guide/addons.md#dialogs-of-data-packs)). Checked with scripted clients only
+  - [x] Words to click on in the chat as buttons for Bedrock players
+    ([guide](plugin-sdk/guide/addons.md#menus-in-the-chat)). Checked with scripted clients only
   - [ ] Blocks with a look of their own (`blockstates/note_block.json` and the like)
 - [x] Potions with effects of their own and changed attributes are written on the item for Bedrock players, as Java's tooltip has them
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or

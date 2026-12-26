@@ -5,7 +5,7 @@
 use super::*;
 use crate::game::command_out::{self, CmdEvent};
 use crate::game::dialog::{self, Action, Dialog, Next, Open, Page};
-use crate::game::form::Answer;
+use crate::game::form::{Answer, Value};
 use crate::nbt::Tag;
 use crate::plugin::server_menu::Shown;
 
@@ -71,7 +71,7 @@ impl Sim {
     }
 
     /// Put on the screen where a player is in a dialog.
-    fn dialog_page(&mut self, id: i32, mut open: Open) {
+    pub(super) fn dialog_page(&mut self, id: i32, mut open: Open) {
         let Some(p) = self.players.get(&id) else { return };
         let form = {
             let _read = crate::text::read_by(Some(&Arc::from(p.language.as_str())));
@@ -91,6 +91,14 @@ impl Sim {
             Page::First | Page::Buttons => {}
             Page::Copy(_) if !open.dialog.stays() => return,
             Page::Copy(_) => return self.dialog_page(id, open),
+            Page::Type(_) => {
+                let Some(Answer::Values(typed)) = answer else { return };
+                let Some(Value::Text(line)) = typed.into_iter().next().filter(|v| *v != Value::Text(String::new())) else { return };
+                return match line.strip_prefix('/') {
+                    Some(line) => self.dialog_command(id, line.to_string()),
+                    None => self.handle(ToGame::Chat { id, msg: line, signed: None }),
+                };
+            }
             Page::WayOut if yes => return self.kick(id, Text::key("menu.custom_screen_info.disconnect")),
             Page::WayOut => return self.dialog_page(id, open),
             Page::Sure(line) => {
@@ -124,6 +132,10 @@ impl Sim {
                 open.closed = 0;
                 let line = match action {
                     Some(Action::Show(other)) => return self.show_dialog(id, other),
+                    Some(Action::Type(line)) => {
+                        open.page = Page::Type(line.clone());
+                        return self.dialog_page(id, open);
+                    }
                     Some(a @ (Action::Link(_) | Action::Copy(_))) => {
                         open.page = Page::Copy(a.clone());
                         return self.dialog_page(id, open);
@@ -157,6 +169,7 @@ impl Sim {
 
     /// Dialogs that come back to the screen now.
     pub(super) fn dialogs_tick(&mut self) {
+        self.chat_tick();
         let now = self.tick;
         let due = |o: &Open| o.back.is_some_and(|at| at <= now);
         if !self.plugins.dialogs.open.values().any(due) {
@@ -223,7 +236,7 @@ impl Sim {
 
     /// Those dialogs as entries of the server's menu, for one player.
     pub(super) fn dialog_entries(&self, id: i32) -> Vec<Shown> {
-        let Some(p) = self.players.get(&id).filter(|_| !self.plugins.dialogs.offered.is_empty()) else { return Vec::new() };
+        let Some(p) = self.players.get(&id).filter(|_| self.plugins.dialogs.any()) else { return Vec::new() };
         let java = p.snap.edition == crate::game::Edition::Java;
         let _read = crate::text::read_by(Some(&Arc::from(p.language.as_str())));
         let offered = self.plugins.dialogs.offered.iter();
@@ -232,6 +245,6 @@ impl Sim {
             let title = if java { title.to_legacy_in(&p.language) } else { title.to_bedrock() };
             Some(Shown { key: format!("{DIALOG}:{name}"), title: title.replace('\n', " "), about: String::new(), picture: None })
         };
-        offered.filter_map(entry).collect()
+        offered.filter_map(entry).chain(self.chat_entry(id)).collect()
     }
 }
