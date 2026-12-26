@@ -49,7 +49,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.136.0";
+pub const API_VERSION: &str = "0.137.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -1517,6 +1517,8 @@ impl Runtime {
                 name,
                 shown,
                 plugin: i,
+                id: id.clone(),
+                main: c.name.clone(),
                 usage: if c.usage.is_empty() { super::typed::usage(&c.name, &c.forms) } else { c.usage.clone() },
                 forms: super::typed::forms(id, &c.forms),
                 description: c.description.clone(),
@@ -5347,6 +5349,27 @@ impl server::Host for State {
             return None;
         }
         crate::game::predicate::tag_members(tag_folder(kind), &recipes::full_id(tag.strip_prefix('#').unwrap_or(&tag)))
+    }
+
+    fn tags(&mut self, kind: TagKind) -> Vec<String> {
+        if !self.host.there() {
+            return Vec::new();
+        }
+        crate::command::suggest::registry_tags(tag_folder(kind))
+    }
+
+    fn registry(&mut self, name: String) -> Result<Vec<String>, String> {
+        if !self.host.there() {
+            return Err("there is no server yet: ask in enable or later".into());
+        }
+        if name.strip_prefix("minecraft:").unwrap_or(&name) == "dimension" {
+            return Ok(self.dimensions().into_iter().map(|d| d.id).collect());
+        }
+        super::known::registry(&name)
+    }
+
+    fn commands(&mut self, player: Option<i32>) -> Vec<KnownCommand> {
+        self.lightly().known_commands(player)
     }
 
     fn has_tag(&mut self, kind: TagKind, id: String, tag: String) -> bool {

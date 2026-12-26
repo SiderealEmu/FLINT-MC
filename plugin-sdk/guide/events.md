@@ -393,9 +393,14 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   `read_blocks` and `set_blocks` (see [below](#many-blocks-at-once)); files of WorldEdit, Litematica and
   others: `read_building`, `write_building` (see [Buildings from other programs](land.md#buildings-from-other-programs)); `read_chunk`,
   `changed_chunks`, `saved_chunks` (see [whole chunks](#whole-chunks)).
-- **Tags:** `has_tag(TagKind::Block, &block, "minecraft:logs")` and `tag_members`, for
+- **Tags:** `has_tag(TagKind::Block, &block, "minecraft:logs")`, `tag_members` and `tags` (which there are), for
   blocks, items, entity types, fluids, biomes and damage types, with what the server's data
   packs changed.
+- **What there is:** `registry("block")` gives the names of all blocks, the game's first, then those of plugins and data packs:
+  for a list to choose from, or to see whether a name is one. The same goes for `item`, `entity_type`, `enchantment`,
+  `mob_effect`, `biome`, `sound_event`, `particle_type`, `recipe` and the game's other registries; the error for a
+  wrong name lists them all. `items` says more about each item, `commands` about each command (its other names, how it is
+  written, which plugin it is from), all of them or those one player may use.
 - **Water and lava:** `get_fluid` (what is at a position, how high it stands and which way
   it pushes), `take_fluid` and `place_fluid` (as a bucket does): see [machines](machines.md#machines).
 - **Structures that move:** `lift_structure`, `spawn_structure`, `drive_structure`,
@@ -665,7 +670,7 @@ fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) 
   the job needs to know. Input and result are bytes, up to 64 MiB each; text, JSON or numbers,
   as the plugin likes.
 - **What a job can do:** read whole chunks (`read_chunk`, `look_from_afar`, `look_from_farther`, `saved_regions`,
-  `saved_chunks`, `changed_chunks`), ask what there is (`items`, `recipes_for`, `would_make`, `loot_of`, `tag_members`,
+  `saved_chunks`, `changed_chunks`), ask what there is (`items`, `registry`, `recipes_for`, `would_make`, `loot_of`, `tag_members`,
   `name_of`, `dimensions`...), use the plugin's folder and its database, change pages of its web
   site, write to the log. A long query is no trouble there. A job that writes a lot into the database
   does so in short transactions, since the plugin has to wait for them.
