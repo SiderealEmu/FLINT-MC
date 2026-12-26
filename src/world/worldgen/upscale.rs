@@ -228,6 +228,13 @@ impl Upscaler {
     /// each value goes through are the same.
     #[allow(clippy::too_many_arguments)]
     pub fn upscale(&self, x: &AxisPlan, y: &AxisPlan, z: &AxisPlan, out: &mut [f32], ov: &Volume, cells: &[f32], cv: &Volume) {
+        if !self.whole_cells(x, y, z, out, ov, cells, cv) {
+            self.any_cells(x, y, z, out, ov, cells, cv);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn any_cells(&self, x: &AxisPlan, y: &AxisPlan, z: &AxisPlan, out: &mut [f32], ov: &Volume, cells: &[f32], cv: &Volume) {
         let rows = cv.size_y as usize;
         let mut plane = vec![0f32; cv.stride_x()];
         let mut column = vec![0f32; rows];
@@ -252,6 +259,63 @@ impl Upscaler {
                 }
             }
         }
+    }
+
+    /// `upscale` for whole cells that are as high as vanilla's and mixed evenly between their
+    /// corners, which is what terrain asks for. False if it is something else.
+    ///
+    /// Goes through one stack of cells after the other, with all that is on the way in reach.
+    #[allow(clippy::too_many_arguments)]
+    fn whole_cells(&self, x: &AxisPlan, y: &AxisPlan, z: &AxisPlan, out: &mut [f32], ov: &Volume, cells: &[f32], cv: &Volume) -> bool {
+        const HIGH: usize = 8;
+        const MOST: usize = 64;
+        let whole = |a: &AxisPlan, cell: i32, out: i32, samples: i32| a.min_cell_output == 0 && a.cell_count * cell == out && a.cell_count < samples;
+        let rows = y.cell_count as usize + 1;
+        if self.mode != [Mode::Linear; 3]
+            || self.cell[1] != HIGH as i32
+            || rows > MOST
+            || !whole(x, self.cell[0], ov.size_x, cv.size_x)
+            || !whole(y, self.cell[1], ov.size_y, cv.size_y)
+            || !whole(z, self.cell[2], ov.size_z, cv.size_z)
+        {
+            return false;
+        }
+        let line = |c: &Coef| match *c {
+            Coef::Linear(a, b) => (a, b),
+            _ => unreachable!("an even mix"),
+        };
+        // The samples of two of the four corners' stacks mixed along x, and those along z.
+        let (mut near, mut far, mut column) = ([0f32; MOST], [0f32; MOST], [0f32; MOST]);
+        let (near, far, column) = (&mut near[..rows], &mut far[..rows], &mut column[..rows]);
+        for cx in 0..x.cell_count {
+            for cz in 0..z.cell_count {
+                let corner = |dx: i32, dz: i32| &cells[cv.index(cx + dx, 0, cz + dz)..][..rows];
+                let (c00, c01, c10, c11) = (corner(0, 0), corner(0, 1), corner(1, 0), corner(1, 1));
+                for (ix, c) in self.coef[0].iter().enumerate() {
+                    let (a, b) = line(c);
+                    for r in 0..rows {
+                        near[r] = a * c00[r] + b * c10[r];
+                        far[r] = a * c01[r] + b * c11[r];
+                    }
+                    for (iz, c) in self.coef[2].iter().enumerate() {
+                        let (a, b) = line(c);
+                        for r in 0..rows {
+                            column[r] = a * near[r] + b * far[r];
+                        }
+                        let at = ov.index(cx * self.cell[0] + ix as i32, 0, cz * self.cell[2] + iz as i32);
+                        let out = &mut out[at..][..(rows - 1) * HIGH];
+                        for (out, r) in out.as_chunks_mut::<HIGH>().0.iter_mut().zip(0..rows - 1) {
+                            let v0 = column[r];
+                            let step = (column[r + 1] - v0) * self.inv_y;
+                            for i in 0..HIGH {
+                                out[i] = v0 + step * i as f32;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// The outputs of an axis that lie in one of its cells: their place in the cell, and in
@@ -319,4 +383,28 @@ pub fn get(mode: [Mode; 3], cell: [i32; 3]) -> std::sync::Arc<Upscaler> {
     use std::sync::{Arc, Mutex, OnceLock};
     static CACHE: OnceLock<Mutex<HashMap<([Mode; 3], [i32; 3]), Arc<Upscaler>>>> = OnceLock::new();
     CACHE.get_or_init(Default::default).lock().unwrap().entry((mode, cell)).or_insert_with(|| Arc::new(Upscaler::new(mode, cell))).clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whole cells come out the same, bit by bit, as the general way has them.
+    #[test]
+    fn whole_cells_are_the_same() {
+        let mut r = fastrand::Rng::with_seed(5);
+        for (cell, n) in [([4, 8, 4], [1, 1, 1]), ([4, 8, 4], [1, 11, 1]), ([4, 8, 4], [4, 48, 4]), ([8, 8, 2], [2, 3, 5])] {
+            let up = Upscaler::new([Mode::Linear; 3], cell);
+            let min = [-32, 64, 16];
+            let size = [0, 1, 2].map(|i| cell[i] * n[i]);
+            let [x, y, z] = [0, 1, 2].map(|i| plan(Mode::Linear, cell[i], min[i], size[i], 1).unwrap());
+            let ov = Volume::blocks(size[0], size[1], size[2], min[0], min[1], min[2]);
+            let cv = Volume::stepped(x.sample_count, y.sample_count, z.sample_count, x.sample_min, y.sample_min, z.sample_min, cell[0], cell[1], cell[2]);
+            let cells: Vec<f32> = (0..cv.size()).map(|_| if r.u8(..9) == 0 { 0.0 } else { r.f32() * 3.0 - 1.5 }).collect();
+            let (mut a, mut b) = (vec![7f32; ov.size()], vec![8f32; ov.size()]);
+            assert!(up.whole_cells(&x, &y, &z, &mut a, &ov, &cells, &cv), "{cell:?}");
+            up.any_cells(&x, &y, &z, &mut b, &ov, &cells, &cv);
+            assert!(a.iter().zip(&b).all(|(a, b)| a.to_bits() == b.to_bits()), "{cell:?} {n:?}");
+        }
+    }
 }

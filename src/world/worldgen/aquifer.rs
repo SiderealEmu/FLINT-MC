@@ -5,8 +5,8 @@ use super::rand::Positional;
 use super::router::RandomState;
 use super::sampler::{Ctx, Sampler};
 use super::volume::Volume;
+use super::waters::{Cell, Waters};
 use crate::data::generated as ids;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// `NoiseColumn.SOLID`: the noise says stone (the material rules pick the block later).
@@ -138,7 +138,16 @@ pub struct NoiseAquifer {
     min_gz: i32,
     size_gx: i32,
     size_gz: i32,
-    surface_cache: HashMap<i64, i32>,
+    /// What is known of the chunks from (min_gx - 3, min_gz - 1) on, and what other chunks know of
+    /// them (None: this land is not like any other).
+    cells: Vec<Option<Arc<Cell>>>,
+    waters: Option<Arc<Waters>>,
+    /// Surfaces are not the same whether they are asked for one by one or together (`Warp`): then it
+    /// is done as vanilla does it.
+    at_once: bool,
+    /// The lowest centres of a cell, and how many there are above each other.
+    cell_gy: i32,
+    cell_centres: usize,
     column: Column,
     pub schedule_fluid_update: bool,
 }
@@ -148,10 +157,6 @@ fn grid_y(b: i32) -> i32 {
     b.div_euclid(12)
 }
 
-#[inline]
-fn chunk_pack(x: i32, z: i32) -> i64 {
-    (x as i64 & 0xFFFF_FFFF) | ((z as i64 & 0xFFFF_FFFF) << 32)
-}
 
 #[inline]
 fn pos_x(l: i64) -> i32 {
@@ -206,11 +211,15 @@ impl Aquifer {
             min_gz,
             size_gx,
             size_gz,
-            surface_cache: HashMap::new(),
+            cells: vec![None; ((size_gx + 4) * (size_gz + 2)) as usize],
+            waters: rs.waters.clone().filter(|_| ctx.blender.is_none() && ctx.land.is_none()),
+            at_once: rs.waters.is_none(),
+            cell_gy: grid_y(rs.heights.0 + 1) - 1,
+            cell_centres: (grid_y(rs.heights.0 + rs.heights.1) - grid_y(rs.heights.0 + 1) + 3).max(0) as usize,
             column: Column { of: (usize::MAX, 0, 0), flat: [0; 12], y: [0; 12], centre: [0; 12] },
             schedule_fluid_update: false,
         };
-        aq.max_surface = aq.max_surface_level(ctx, min_gx << 4, min_gz << 4, (max_gx << 4) + 9, (max_gz << 4) + 9);
+        aq.max_surface = aq.max_surface_level(ctx);
         let max_surface = aq.max_surface + 8;
         let skip_gy = grid_y(max_surface + 12) + 1;
         aq.skip_above = skip_gy * 12 + 11 - 1;
@@ -258,31 +267,56 @@ impl Aquifer {
 }
 
 impl NoiseAquifer {
+    /// The chunk (gx, gz), which is one of those `cells` is for.
+    fn cell(&mut self, gx: i32, gz: i32) -> &Arc<Cell> {
+        let i = (gx - self.min_gx + 3) * (self.size_gz + 2) + gz - self.min_gz + 1;
+        let centres = self.cell_centres;
+        self.cells[i as usize].get_or_insert_with(|| match &self.waters {
+            Some(w) => w.cell([gx, gz], centres),
+            None => Arc::new(Cell::new([gx, gz], centres)),
+        })
+    }
+
     fn surface_level(&mut self, ctx: &mut Ctx, bx: i32, bz: i32) -> i32 {
-        let (qx, qz) = ((bx >> 2) << 2, (bz >> 2) << 2);
-        let key = chunk_pack(qx, qz);
-        if let Some(v) = self.surface_cache.get(&key) {
-            return *v;
+        let at = ((bx >> 2 & 3) * 4 + (bz >> 2 & 3)) as usize;
+        if let Some(v) = self.cell(bx >> 4, bz >> 4).surface(at) {
+            return v;
         }
-        let v = (self.surface.sample_value(ctx, qx, 0, qz) as f64).floor() as i32;
-        self.surface_cache.insert(key, v);
+        let v = (self.surface.sample_value(ctx, bx >> 2 << 2, 0, bz >> 2 << 2) as f64).floor() as i32;
+        self.cell(bx >> 4, bz >> 4).keep_surface(at, v);
         v
     }
 
-    fn max_surface_level(&mut self, ctx: &mut Ctx, min_x: i32, min_z: i32, max_x: i32, max_z: i32) -> i32 {
-        let (mqx, xqx, mqz, xqz) = (min_x >> 2, max_x >> 2, min_z >> 2, max_z >> 2);
-        let vol = Volume::stepped(xqx - mqx + 1, 1, xqz - mqz + 1, mqx << 2, 0, mqz << 2, 4, 1, 4);
-        let mut buf = ctx.acquire(vol.size());
-        self.surface.sample_volume(ctx, &mut buf, &vol);
+    /// The highest surface wherever a centre can be.
+    fn max_surface_level(&mut self, ctx: &mut Ctx) -> i32 {
         let mut max = i32::MIN;
-        for x in 0..vol.size_x {
-            for z in 0..vol.size_z {
-                let s = (buf[vol.index(x, 0, z)] as f64).floor() as i32;
-                self.surface_cache.insert(chunk_pack(vol.block_x(x), vol.block_z(z)), s);
-                max = max.max(s);
+        // (In the last chunks no centre is further than 9 blocks in.)
+        let (nx, nz) = (self.size_gx * 4 - 1, self.size_gz * 4 - 1);
+        if self.at_once {
+            let vol = Volume::stepped(nx, 1, nz, self.min_gx << 4, 0, self.min_gz << 4, 4, 1, 4);
+            let mut levels = ctx.acquire(vol.size());
+            self.surface.sample_volume(ctx, &mut levels, &vol);
+            for (i, level) in levels.iter().enumerate() {
+                let (x, z) = (i as i32 / nz, i as i32 % nz);
+                self.cell(self.min_gx + x / 4, self.min_gz + z / 4).keep_surface((x % 4 * 4 + z % 4) as usize, (*level as f64).floor() as i32);
+            }
+            ctx.release(levels);
+        }
+        for x in (0..nx).step_by(4) {
+            for z in (0..nz).step_by(4) {
+                let (gx, gz) = (self.min_gx + x / 4, self.min_gz + z / 4);
+                let cell = self.cell(gx, gz).clone();
+                let wanted = || (0..16).filter(|i| x + i / 4 < nx && z + i % 4 < nz).map(|i| cell.surface(i as usize));
+                if wanted().any(|s| s.is_none()) {
+                    let mut levels = [0f32; 16];
+                    self.surface.sample_volume(ctx, &mut levels, &Volume::stepped(4, 1, 4, gx << 4, 0, gz << 4, 4, 1, 4));
+                    for (i, level) in levels.into_iter().enumerate() {
+                        cell.keep_surface(i, (level as f64).floor() as i32);
+                    }
+                }
+                max = wanted().flatten().fold(max, i32::max);
             }
         }
-        ctx.release(buf);
         max
     }
 
@@ -459,7 +493,15 @@ impl NoiseAquifer {
             return s;
         }
         let loc = self.locations[index];
-        let s = self.compute_fluid(ctx, pos_x(loc), pos_y(loc), pos_z(loc));
+        // Vanilla works it out for each chunk again.
+        let (i, across) = (index as i32, self.size_gx * self.size_gz);
+        let at = (self.min_gy + i / across - self.cell_gy) as usize;
+        let cell = self.cell(self.min_gx + i % self.size_gx, self.min_gz + i % across / self.size_gx).clone();
+        let s = cell.fluid(at).unwrap_or_else(|| {
+            let s = self.compute_fluid(ctx, pos_x(loc), pos_y(loc), pos_z(loc));
+            cell.keep_fluid(at, s);
+            s
+        });
         self.cache[index] = Some(s);
         s
     }
@@ -497,31 +539,21 @@ impl NoiseAquifer {
     }
 
     fn compute_surface_level(&mut self, ctx: &mut Ctx, x: i32, y: i32, z: i32, global: Fluid, lowest: i32, center_under: bool) -> i32 {
-        let (partial, full);
-        if self.exclusion.sample_value(ctx, x, y, z) as f64 > 0.0 {
-            partial = -1.0;
-            full = -1.0;
+        let below = lowest + 8 - y;
+        let factor = if center_under {
+            let t = (below as f64 - 0.0) / (64.0 - 0.0);
+            if t < 0.0 { 1.0 } else if t > 1.0 { 0.0 } else { 1.0 + t * (0.0 - 1.0) }
         } else {
-            let below = lowest + 8 - y;
-            let factor = if center_under {
-                let t = (below as f64 - 0.0) / (64.0 - 0.0);
-                if t < 0.0 { 1.0 } else if t > 1.0 { 0.0 } else { 1.0 + t * (0.0 - 1.0) }
-            } else {
-                0.0
-            };
-            let noise = (self.floodedness.sample_value(ctx, x, y, z) as f64).clamp(-1.0, 1.0);
-            let full_t = mth_map(factor, 1.0, 0.0, -0.3, 0.8);
-            let partial_t = mth_map(factor, 1.0, 0.0, -0.8, 0.4);
-            partial = noise - partial_t;
-            full = noise - full_t;
+            0.0
+        };
+        let noise = (self.floodedness.sample_value(ctx, x, y, z) as f64).clamp(-1.0, 1.0);
+        let partial = noise - mth_map(factor, 1.0, 0.0, -0.8, 0.4);
+        let full = noise - mth_map(factor, 1.0, 0.0, -0.3, 0.8);
+        // Dry whatever the exclusion says, which vanilla asks first and which is dear.
+        if !(partial > 0.0 || full > 0.0) || self.exclusion.sample_value(ctx, x, y, z) as f64 > 0.0 {
+            return WAY_BELOW_MIN_Y;
         }
-        if full > 0.0 {
-            global.level
-        } else if partial > 0.0 {
-            self.randomized_level(ctx, x, y, z, lowest)
-        } else {
-            WAY_BELOW_MIN_Y
-        }
+        if full > 0.0 { global.level } else { self.randomized_level(ctx, x, y, z, lowest) }
     }
 
     fn randomized_level(&mut self, ctx: &mut Ctx, x: i32, y: i32, z: i32, lowest: i32) -> i32 {
