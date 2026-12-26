@@ -1334,7 +1334,7 @@ impl Pipeline {
         };
         let mut n = 0;
         for s in all {
-            n += (n < limit && s.rest()) as usize;
+            n += (n < limit && s.rested() && s.harden(true)) as usize;
         }
         n
     }

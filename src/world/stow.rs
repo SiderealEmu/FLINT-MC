@@ -169,6 +169,15 @@ impl Keep {
         }
     }
 
+    /// To be called every five seconds. Whether the chunk is stowed away and nobody has looked into
+    /// it for a minute.
+    pub fn rested(&self) -> bool {
+        match &*self.what.read() {
+            What::Stowed(s) => s.body.rested(),
+            What::Open(_) => false,
+        }
+    }
+
     /// Bring a chunk back that `harden` put out of memory: somebody will read it soon, who may not
     /// wait for a disk. Whether it was done now.
     pub fn fetch(&self) -> bool {
@@ -257,8 +266,8 @@ impl Made {
 /// another twentieth.
 const HARD: u32 = 3;
 
-/// For how many rounds of `Small::rest` (five seconds each) nobody may have unpacked something
-/// that is to be hardened.
+/// For how many rounds of five seconds nobody may have unpacked what is to lie on the disk. (What
+/// is read every now and then would be written there each time.)
 const RESTED: u8 = 12;
 
 /// Bytes in a compressed piece. A copy is the same piece.
@@ -269,7 +278,7 @@ struct Piece {
     body: RwLock<Body>,
     /// How many bytes they are unpacked.
     len: u32,
-    /// How often it was asked to `rest` since somebody unpacked it.
+    /// For how many rounds nobody has unpacked it.
     rests: AtomicU8,
 }
 
@@ -321,19 +330,18 @@ impl Small {
         let Body::Away(c) = &*g else { return false };
         let body = Body::Hard(c.surely().into());
         *RwLockUpgradableReadGuard::upgrade(g) = body;
+        self.0.rests.store(0, Ordering::Relaxed);
         true
     }
 
-    /// To be called every five seconds: put it on the disk once nobody has unpacked it for a
-    /// minute.
-    /// Whether it was done now.
-    pub fn rest(&self) -> bool {
+    /// To be called every five seconds. Whether nobody has unpacked it for a minute.
+    pub fn rested(&self) -> bool {
         // (Two calls at once may count as one.)
         let n = self.0.rests.load(Ordering::Relaxed);
         if n < RESTED {
             self.0.rests.store(n + 1, Ordering::Relaxed);
         }
-        n == RESTED && self.harden(true)
+        n == RESTED
     }
 
     pub fn unpack(&self) -> Vec<u8> {
@@ -748,17 +756,20 @@ mod tests {
 
     /// What nobody unpacks for a minute leaves the memory, and what is unpacked now and then stays.
     #[test]
-    fn what_rests_is_hardened() {
+    fn what_rests_leaves_the_memory() {
         let raw: Vec<u8> = (0..20_000u32).flat_map(|i| (i * i % 97).to_le_bytes()).collect();
         let (a, b) = (Small::new(&raw), Small::new(&raw));
         for i in 0..RESTED {
-            assert!(!a.rest() && !b.rest());
+            assert!(!a.rested() && !b.rested());
             if i == 5 {
                 assert!(b.unpack() == raw);
             }
         }
-        assert!(a.rest() && !a.rest() && !b.rest());
+        assert!(a.rested() && a.harden(true) && !b.rested());
         assert!(a.is_away() && !b.is_away() && a.unpack() == raw && b.unpack() == raw);
+        // What was needed again stays for another minute.
+        assert!((0..RESTED).all(|_| !b.rested()) && b.rested());
+        assert!((0..RESTED).all(|_| !a.rested()) && a.rested() && a.fetch() && !a.rested());
     }
 
     /// It can be unpacked by many while it is hardened.
