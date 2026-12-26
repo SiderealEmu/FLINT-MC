@@ -8,7 +8,7 @@ use super::carver::{Carver, Mask};
 use super::cells::Density;
 use super::df::Loader;
 use super::layers::Layers;
-use super::material::{Found, Rules, State, Stretch};
+use super::material::{Found, Inside, Rules, State, Stretch};
 use super::rand::Random;
 use super::router::{self, NoiseSettings, RandomState};
 use super::sampler::{self, Ctx};
@@ -224,6 +224,19 @@ pub struct FlatSpec<'a> {
     pub structure_overrides: Option<&'a [String]>,
     pub lakes: bool,
     pub features: bool,
+}
+
+/// Where a chunk has got its rock from `State::lay` before its columns are filled.
+#[derive(Clone, Copy)]
+pub(super) struct Laid {
+    /// Below this height.
+    pub below: i32,
+    /// What was there: air, or the stone of a plugin's land.
+    pub over: u16,
+}
+
+impl Laid {
+    pub const NOTHING: Laid = Laid { below: i32::MIN, over: AIR };
 }
 
 impl Generator {
@@ -688,12 +701,13 @@ impl Generator {
         let column_of = |x: i32, z: i32| &columns[(x + z * 16) as usize * used..][..used];
         let tops: [i32; 256] = std::array::from_fn(|i| column_of(i as i32 & 15, i as i32 >> 4).iter().rposition(|&b| b != AIR).map_or(-1, |y| y as i32));
         let top_of = |x: i32, z: i32| tops[(x + z * 16) as usize];
+        let laid = Laid { below: st.lay(&mut ctx, &mut p.blocks, p.min_y, s.min_y + used as i32, stone), over: stone };
         let still = vec![false; used];
         for z in 0..16 {
             for x in 0..16 {
                 let grad_x = top_of((x + 1).min(15), z) - top_of((x - 1).max(0), z);
                 let grad_z = top_of(x, (z + 1).min(15)) - top_of(x, (z - 1).max(0));
-                self.fill_column(p, &mut st, &mut ctx, &mut aquifer, column_of(x, z), &still, top_of(x, z), x, z, grad_x, grad_z, None, None, 0);
+                self.fill_column(p, &mut st, &mut ctx, &mut aquifer, column_of(x, z), &still, top_of(x, z), x, z, grad_x, grad_z, None, None, 0, laid);
             }
         }
         st.release(&mut ctx);
@@ -980,6 +994,9 @@ impl Generator {
             rs.rim.leave(*edges);
         }
         st.see_biomes(&p.biomes);
+        // Most of the ground is laid down for all columns at once.
+        let to = s.min_y + max_ys.iter().min().unwrap() + 1;
+        let laid = Laid { below: if step == 1 { st.lay(&mut ctx, &mut p.blocks, p.min_y, to, AIR) } else { i32::MIN }, over: AIR };
         let eroded = registry().biome("eroded_badlands");
         let frozen = registry().biome("frozen_ocean");
         let deep_frozen = registry().biome("deep_frozen_ocean");
@@ -1038,7 +1055,7 @@ impl Generator {
                 if Some(surface_biome) == eroded {
                     self.rules.ext.eroded_badlands(&mut column, &mut top_index, s.min_y, bx, bz);
                 }
-                self.fill_column(p, &mut st, &mut ctx, &mut aquifer, &column, &fluid_updates, top_index, x, z, grad_x, grad_z, mask, uncarvable, 0);
+                self.fill_column(p, &mut st, &mut ctx, &mut aquifer, &column, &fluid_updates, top_index, x, z, grad_x, grad_z, mask, uncarvable, 0, laid);
                 if Some(surface_biome) == frozen || Some(surface_biome) == deep_frozen {
                     let min_surface = st.min_surface_level(&mut ctx);
                     let carved = |y: i32| mask.is_some_and(|m| m.is_carved(x, y, z));
@@ -1116,7 +1133,8 @@ impl Generator {
         if mask.is_empty() { None } else { Some(mask) }
     }
 
-    /// `bottom`: the lowest column index the material rules run for (0 = the whole column).
+    /// `bottom`: the lowest column index the material rules run for (0 = the whole column). `laid`: where the
+    /// chunk has the rock of `State::lay` already.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn fill_column(
         &self,
@@ -1134,6 +1152,7 @@ impl Generator {
         mask: Option<&Mask>,
         uncarvable: Option<&crate::data::items::Bits>,
         bottom: i32,
+        laid: Laid,
     ) {
         let min_y = self.settings.min_y;
         let (bx, bz) = (p.block_x(x), p.block_z(z));
@@ -1159,7 +1178,14 @@ impl Generator {
             if noise == AIR {
                 solid_above = 0;
                 fluid_height = i32::MIN;
-                carved_top &= carved;
+                // All of it that is above each other.
+                let low = column[bottom as usize..y as usize].iter().rposition(|&b| b != AIR).map_or(bottom, |i| bottom + i as i32 + 1);
+                carved_top = carved_top && mask.is_some_and(|m| (low..=y).all(|y| m.is_carved(x, min_y + y, z)));
+                let top = by.min(laid.below.saturating_sub(1));
+                if laid.over == AIR && top >= min_y + low {
+                    blocks.set_up(idx(x, min_y + low, z), (top - min_y - low + 1) as usize, AIR);
+                }
+                y = low;
             } else if noise != SOLID {
                 if fluid_height == i32::MIN {
                     fluid_height = by + 1;
@@ -1189,32 +1215,59 @@ impl Generator {
                 }
                 solid_above += 1;
                 let solid_below = y - next_ceiling + 1;
+                // (What the rules say nothing of stays as it was, unless rock was laid down there.)
+                let none = |low: i32| (low < laid.below).then_some(laid.over);
+                let fluid = |b: u16| registry().info(b).has(crate::data::blocks::flag::HAS_FLUID);
+                // Down to where the ground ends, or what a cave takes of it.
+                let mut low = by;
+                if !carved {
+                    low = min_y + next_ceiling.max(bottom);
+                    if let Some(c) = mask.and_then(|m| m.highest_carved(x, low, by, z)) {
+                        low = c + 1;
+                    }
+                }
+                let mut stretch = Stretch { low, high: by, stone_above: solid_above, stone_below: solid_below, water_height: fluid_height, biome: 0 };
+                let inside = st.inside(ctx, &stretch, all_biomes, pmin).map(|found| match found {
+                    Inside::Laid(low) => (low, Some(blocks[idx(x, by, z)]), true),
+                    Inside::Is(low, block) => (low, block, false),
+                });
+                if let Some((low, block, there)) = inside
+                    && !carved
+                    && !(carved_top && block == Some(dirt))
+                {
+                    if let Some(b) = block.or(none(low)).filter(|_| !there) {
+                        if fluid(b) {
+                            post.extend((low..=by).rev().map(|y| idx(x, y, z) as u32));
+                        }
+                        blocks.set_up(idx(x, low, z), (by - low + 1) as usize, b);
+                    }
+                    carved_top = false;
+                    solid_above += by - low;
+                    y -= by - low + 1;
+                    continue;
+                }
                 if solid_above == 1 {
                     // (The surface's own blocks come first.)
                     try_from = y - 3;
                 } else if y <= try_from && !carved && !carved_top {
-                    let mut low = min_y + next_ceiling.max(bottom);
-                    if let Some(c) = mask.and_then(|m| m.highest_carved(x, low, by, z)) {
-                        low = c + 1;
-                    }
                     let (biome, low) = st.biome_run(by, low, all_biomes, pmin);
                     if low < by {
-                        let mut stretch = Stretch { low, high: by, stone_above: solid_above, stone_below: solid_below, water_height: fluid_height, biome };
+                        (stretch.low, stretch.biome) = (low, biome);
                         if let Ok(found) = st.over(ctx, &mut stretch) {
                             let low = stretch.low;
-                            let fluid = |b: u16| registry().info(b).has(crate::data::blocks::flag::HAS_FLUID);
                             // (From the top down, as one by one.)
                             let places = (0..=by - low).map(|d| idx(x, by - d, z));
                             match found {
-                                Found::One(None) => {}
-                                Found::One(Some(b)) => {
-                                    if fluid(b) {
-                                        post.extend(places.clone().map(|i| i as u32));
+                                Found::One(b) => {
+                                    if let Some(b) = b.or(none(low)) {
+                                        if fluid(b) {
+                                            post.extend(places.clone().map(|i| i as u32));
+                                        }
+                                        blocks.set_up(idx(x, low, z), (by - low + 1) as usize, b);
                                     }
-                                    blocks.set_up(idx(x, low, z), (by - low + 1) as usize, b);
                                 }
                                 Found::Each(all) => {
-                                    for (i, b) in places.zip(all.iter().rev()).filter_map(|(i, b)| Some((i, (*b)?))) {
+                                    for (i, b) in places.zip(all.iter().rev()).filter_map(|(i, b)| Some((i, b.or(none(low))?))) {
                                         blocks.set(i, b);
                                         if fluid(b) {
                                             post.push(i as u32);
@@ -1229,11 +1282,19 @@ impl Generator {
                         try_from = y - 6;
                     }
                 }
-                st.update_y(solid_above, solid_below, fluid_height, by);
-                let mut block = st.apply(ctx, &biomes);
+                let mut block = match inside {
+                    Some((_, block, _)) => block,
+                    None => {
+                        st.update_y(solid_above, solid_below, fluid_height, by);
+                        st.apply(ctx, &biomes)
+                    }
+                };
                 if carved && !block.is_some_and(|b| uncarvable.is_some_and(|t| t.contains(registry().block_index(b)))) {
                     let a = aquifer.compute(ctx, bx, by, bz, 0.0);
                     if a == AIR {
+                        if by < laid.below {
+                            blocks.set(idx(x, by, z), AIR);
+                        }
                         carved_top |= solid_above == 1;
                         y -= 1;
                         continue;
@@ -1256,7 +1317,7 @@ impl Generator {
                     }
                     carved_top = false;
                 }
-                if let Some(b) = block {
+                if let Some(b) = block.or(none(by)) {
                     let i = idx(x, by, z);
                     blocks.set(i, b);
                     if registry().info(b).has(crate::data::blocks::flag::HAS_FLUID) {
@@ -1310,10 +1371,46 @@ mod tests {
             when(json!({"type": "hole"}), block("glass")),
             when(not(json!({"type": "biome", "biome_is": "minecraft:plains"})), json!({"type": "bandlands"})),
         ]);
-        for (dimension, rules) in [("overworld", None), ("nether", None), ("overworld", Some(&made_up)), ("nether", Some(&made_up))] {
+        let mut worlds = vec![("overworld", None), ("nether", None), ("overworld", Some(made_up.clone())), ("nether", Some(made_up))];
+        // Rules put together by chance, mostly about the inside of the rock: how high, below the surface or
+        // not, one biome or another, with the game's ore veins now and then.
+        let mut r = fastrand::Rng::with_seed(9);
+        for i in 0..16 {
+            let mut some = Vec::new();
+            for _ in 0..r.usize(2..9) {
+                let mut rule = match r.u32(..8) {
+                    0 => json!(["minecraft:overworld/copper_ore_vein", "minecraft:overworld/iron_ore_vein"][r.usize(..2)]),
+                    1 => block(["water", "lava", "dirt", "air"][r.usize(..4)]),
+                    _ => block(["stone", "deepslate", "tuff", "sand", "bedrock"][r.usize(..5)]),
+                };
+                for _ in 0..r.u32(1..4) {
+                    let y = r.i32(-64..90);
+                    let mut c = match r.u32(..9) {
+                        0 | 1 => gradient(y, y + r.i32(1..20)),
+                        2 => json!({"type": "y_above", "anchor": {"absolute": y}, "surface_depth_multiplier": 0, "add_stone_depth": false}),
+                        3 | 4 => json!({"type": "above_preliminary_surface"}),
+                        5 => json!({"type": "biome", "biome_is": ["minecraft:forest", "minecraft:ocean", "minecraft:nether_wastes", "minecraft:lush_caves"]}),
+                        6 => depth(r.bool(), r.i32(-2..8), r.i32(0..2) * 9),
+                        7 => water(r.i32(-3..3), r.bool()),
+                        _ => noise("patch", r.bool(), -0.1, 0.3),
+                    };
+                    if r.bool() {
+                        c = not(c);
+                    }
+                    rule = when(c, rule);
+                }
+                some.push(rule);
+            }
+            // (Now and then nothing at all is said of some rock.)
+            if r.u32(..4) > 0 {
+                some.push(block("stone"));
+            }
+            worlds.push((["overworld", "overworld", "nether"][i % 3], Some(all(some))));
+        }
+        for (dimension, rules) in worlds {
             let mut settings = crate::data::items::datapack_json(&format!("worldgen/noise_settings/{dimension}")).unwrap();
             if let Some(rules) = rules {
-                settings["material_rule"] = rules.clone();
+                settings["material_rule"] = rules;
             }
             let (min_y, height) = if dimension == "nether" { (0, 256) } else { (-64, 384) };
             let g = Generator::with_settings(&settings, Source::MultiNoise(biome::preset(dimension).unwrap()), 77, min_y, height).unwrap();

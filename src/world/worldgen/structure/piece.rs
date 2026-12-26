@@ -330,11 +330,31 @@ impl PieceBase {
         chunk_bb.is_inside(p) && p.y < w.height_at(Hm::OceanFloorWg, p.x, p.z)
     }
 
+    /// The part of a box that lies in the chunk's box, for loops which do nothing outside of it: the first
+    /// and last x, y and z in the piece's coordinates. (A chunk mostly touches a corner of a large piece.)
+    #[allow(clippy::too_many_arguments)]
+    pub fn part_in(&self, chunk_bb: &BoundingBox, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32) -> [(i32, i32); 3] {
+        /// `at` goes up or down by one with each step.
+        fn cut(from: i32, to: i32, min: i32, max: i32, at: impl Fn(i32) -> i32) -> (i32, i32) {
+            let start = at(0);
+            let (low, high) = if at(1) > start { (min.saturating_sub(start), max.saturating_sub(start)) } else { (start.saturating_sub(max), start.saturating_sub(min)) };
+            (from.max(low), to.min(high))
+        }
+        let b = chunk_bb;
+        let ys = cut(y0, y1, b.min_y, b.max_y, |y| self.world_y(y));
+        if matches!(self.orientation, Some(Dir::West | Dir::East)) {
+            [cut(x0, x1, b.min_z, b.max_z, |x| self.world_z(x, 0)), ys, cut(z0, z1, b.min_x, b.max_x, |z| self.world_x(0, z))]
+        } else {
+            [cut(x0, x1, b.min_x, b.max_x, |x| self.world_x(x, 0)), ys, cut(z0, z1, b.min_z, b.max_z, |z| self.world_z(0, z))]
+        }
+    }
+
     pub fn air_box(&self, w: &mut Region, chunk_bb: &BoundingBox, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32) {
         let air = blocks().s_air;
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                for z in z0..=z1 {
+        let [(xa, xb), (ya, yb), (za, zb)] = self.part_in(chunk_bb, x0, y0, z0, x1, y1, z1);
+        for y in ya..=yb {
+            for x in xa..=xb {
+                for z in za..=zb {
                     self.place(w, air, x, y, z, chunk_bb);
                 }
             }
@@ -344,9 +364,10 @@ impl PieceBase {
     /// `generateBox` with an edge and a fill block.
     #[allow(clippy::too_many_arguments)]
     pub fn fill(&self, w: &mut Region, chunk_bb: &BoundingBox, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32, edge: u16, fill: u16, skip_air: bool) {
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                for z in z0..=z1 {
+        let [(xa, xb), (ya, yb), (za, zb)] = self.part_in(chunk_bb, x0, y0, z0, x1, y1, z1);
+        for y in ya..=yb {
+            for x in xa..=xb {
+                for z in za..=zb {
                     if !skip_air || !is_air(self.get(w, x, y, z, chunk_bb)) {
                         let inner = y != y0 && y != y1 && x != x0 && x != x1 && z != z0 && z != z1;
                         self.place(w, if inner { fill } else { edge }, x, y, z, chunk_bb);
@@ -519,4 +540,30 @@ pub fn create_chest(w: &mut Region, chunk_bb: &BoundingBox, r: &mut Random, p: P
         set_loot(w, p, "minecraft:chest", loot, r.next_long());
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What of a box lies in a chunk is what a walk over all of it finds, in the same order, whichever way the piece faces.
+    #[test]
+    fn part_of_a_box_in_a_chunk() {
+        let mut r = fastrand::Rng::with_seed(3);
+        let mut found = 0;
+        for i in 0..2000 {
+            let mut piece = PieceBase::new("test", 0, BoundingBox::new(r.i32(-30..30), r.i32(-9..9), r.i32(-30..30), r.i32(30..60), 20, r.i32(30..60)));
+            piece.set_orientation([None, Some(Dir::North), Some(Dir::South), Some(Dir::West), Some(Dir::East)][i % 5]);
+            let (x, z) = (r.i32(-3..4) * 16, r.i32(-3..4) * 16);
+            let chunk = BoundingBox::new(x, r.i32(-20..0), z, x + 15, r.i32(0..30), z + 15);
+            let [x0, y0, z0] = [(); 3].map(|_| r.i32(-12..20));
+            let [x1, y1, z1] = [x0, y0, z0].map(|v| v + r.i32(-1..20));
+            let walk = |[(xa, xb), (ya, yb), (za, zb)]: [(i32, i32); 3]| (ya..=yb).flat_map(move |y| (xa..=xb).flat_map(move |x| (za..=zb).map(move |z| [x, y, z]))).collect::<Vec<_>>();
+            let mut all = walk([(x0, x1), (y0, y1), (z0, z1)]);
+            all.retain(|&[x, y, z]| chunk.is_inside(piece.world_pos(x, y, z)));
+            assert_eq!(walk(piece.part_in(&chunk, x0, y0, z0, x1, y1, z1)), all);
+            found += all.len();
+        }
+        assert!(found > 10_000);
+    }
 }
