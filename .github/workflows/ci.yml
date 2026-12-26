@@ -106,7 +106,7 @@ jobs:
           flint-plugin build examples/quiz --out ../target/wasm32-wasip2/release/quiz.wasm
         shell: bash
         working-directory: plugin-sdk/python
-      # Plugins in Java and Kotlin: their examples (contest, homes, hello-java, hello-kotlin) for the tests below.
+      # Plugins in Java and Kotlin: their examples (contest, homes, hello-java, hello-kotlin), and ground, for the tests below.
       # (Not Temurin: its servers were shut on December 24, 2026, and Arm machines come without it.)
       - uses: actions/setup-java@v4
         with:
@@ -117,9 +117,9 @@ jobs:
           gradle-version: '9.9.4'
       - name: Java plugin SDK
         run: |
-          for example in contest homes hello-java hello-kotlin; do
-            gradle --console=plain -p "examples/$example" build
-            cp "examples/$example/build/$example.wasm" ../target/wasm32-wasip2/release/
+          for plugin in examples/contest examples/homes examples/hello-java examples/hello-kotlin tests/ground; do
+            gradle --console=plain -p "$plugin" build
+            cp "$plugin/build/${plugin#*/}.wasm" ../target/wasm32-wasip2/release/
           done
         shell: bash
         working-directory: plugin-sdk/java
@@ -136,6 +136,7 @@ jobs:
           done
           go run ./flint-plugin layout > flint/layout.txt
           go vet ./examples/... ./tests/...
+          go test ./flint
         shell: bash
         working-directory: plugin-sdk/go
       # (On one system also with the checks that only debug builds have.)

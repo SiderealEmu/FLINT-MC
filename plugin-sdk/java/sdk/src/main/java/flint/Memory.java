@@ -16,11 +16,15 @@ final class Memory {
     private static final int FIRST = 1 << 16;
     /** Pieces that are larger than this do not stay. */
     private static final int MUCH = 1 << 22;
-    private static int[] pieces = new int[32];
-    private static int[] sizes = new int[32];
     private static int count, piece, used;
     /** How long what {@link #place} put last is. */
     static int length;
+
+    /**
+     * Where the pieces are, and how large. ({@link #more} makes these lists: the server may ask for room before anything
+     * else has run, for the name of a job in a new copy of the plugin, and then no initializer has.)
+     */
+    private static int[] pieces, sizes;
 
     private Memory() {}
 
@@ -45,6 +49,10 @@ final class Memory {
     }
 
     private static void more(int size) {
+        if (pieces == null) {
+            pieces = new int[32];
+            sizes = new int[32];
+        }
         int wanted = Math.max(size, count == 0 ? FIRST : Math.min(sizes[count - 1] * 2, MUCH));
         Address made = size < 0 || count == pieces.length ? null : Heap.alloc(wanted);
         if (made == null) throw new OutOfMemoryError("what the server is told or asked for is too large");
