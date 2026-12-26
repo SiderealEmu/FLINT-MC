@@ -431,6 +431,9 @@ mod tests {
             .template(Dim::Overworld);
         assert_eq!(t.sections[0].blocks.compact().0.len(), 4);
         assert_eq!(registry().biomes[t.biome(0, 36, 0) as usize].0, "desert");
+        // Structures stand on the topmost layer, also where the world has no room for it.
+        let g = parse(r#"{"layers":[{"block":"minecraft:stone","height":500},{"block":"minecraft:water","height":2}],"biome":"minecraft:plains"}"#).settings.unwrap().generator(1, Dim::Overworld).unwrap();
+        assert_eq!((g.first_free_height(0, 0, true), g.first_free_height(0, 0, false)), (438, 436));
         let col = base_column(&t);
         assert_eq!(col[5], ids::AIR, "a torch layer is air to structures");
         assert_eq!(col[4], registry().block("sand").unwrap().default);
