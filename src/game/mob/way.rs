@@ -99,6 +99,10 @@ pub trait Walker {
     /// How far it has fallen: powder snow gives way only so far.
     fn fallen(&self) -> f64;
     fn meet(&mut self, met: &Met);
+    /// Whether a block may do anything to it, or it to the block. (Then nothing comes of `meet`.)
+    fn minds(&self, state: u16) -> bool {
+        !is_air(state)
+    }
     /// Whether an operator's client shows the blocks it goes through (sim/debug_views.rs)...
     fn shown(&self) -> bool {
         false
@@ -146,11 +150,14 @@ impl Places {
 
 /// `checkInsideBlocks(movements)` for something `size` wide and high.
 pub fn walk<V: BlockView + ?Sized>(v: &V, moves: &[Move], size: [f64; 2], who: &mut impl Walker) {
-    let mut seen = Places::default();
     let shown = who.shown();
+    // Most of the time there is nothing on the way but air, grass or rails.
+    if !shown && moves.iter().all(|m| none_there(v, m, size, |s| who.minds(s))) {
+        return;
+    }
+    let mut seen = Places::default();
     for m in moves {
-        // Most of the time there is nothing but air on the way.
-        if !shown && only_air(v, m, size) {
+        if !shown && none_there(v, m, size, |s| !is_air(s)) {
             continue;
         }
         let mut left = MAX_STEPS;
@@ -175,14 +182,18 @@ pub fn walk<V: BlockView + ?Sized>(v: &V, moves: &[Move], size: [f64; 2], who: &
     }
 }
 
-/// Whether there is nothing at all around the way. (Not looked at for the big and the fast, who
-/// go past more than they meet.)
-fn only_air<V: BlockView + ?Sized>(v: &V, m: &Move, size: [f64; 2]) -> bool {
+fn is_air(state: u16) -> bool {
+    registry().info(state).has(flag::AIR)
+}
+
+/// Whether there is no block around the way that `counts`. (Not looked at for the big and the fast,
+/// who go past more than they meet.)
+fn none_there<V: BlockView + ?Sized>(v: &V, m: &Move, size: [f64; 2], counts: impl Fn(u16) -> bool) -> bool {
     let (a, b) = (Aabb::at(m.from, size[0], size[1]), Aabb::at(m.to, size[0], size[1]));
     let lo: P = std::array::from_fn(|i| a.min[i].min(b.min[i]).below());
     let hi: P = std::array::from_fn(|i| a.max[i].max(b.max[i]).below());
     let n: i64 = (0..3).map(|i| (hi[i] - lo[i] + 1) as i64).product();
-    n <= 24 && (lo[1]..=hi[1]).all(|y| (lo[2]..=hi[2]).all(|z| (lo[0]..=hi[0]).all(|x| registry().info(v.block(x, y, z)).has(flag::AIR))))
+    n <= 24 && (lo[1]..=hi[1]).all(|y| (lo[2]..=hi[2]).all(|z| (lo[0]..=hi[0]).all(|x| !counts(v.block(x, y, z)))))
 }
 
 /// `Direction.axisStepOrder`.
@@ -273,7 +284,7 @@ pub struct Caught {
 /// `portal`: the ones that end a fall.
 pub fn caught<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], size: [f64; 2], portal: impl Fn(Special) -> bool) -> Caught {
     let mut met = Caught::default();
-    if only_air(v, &Move::straight(from, to), size) {
+    if none_there(v, &Move::straight(from, to), size, |s| !is_air(s)) {
         return met;
     }
     let (at_from, d) = (Aabb::at(from, size[0], size[1]), sub(to, from));

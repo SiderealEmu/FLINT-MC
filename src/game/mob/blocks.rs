@@ -349,6 +349,34 @@ pub fn breaks_fall(state: u16) -> bool {
     TAG.has(crate::data::blocks::registry().block_index(state))
 }
 
+/// Whether a block may do something to a mob or a vehicle inside it, or feel it
+/// (`motion::entity_inside`, `way::Effects`). Most don't: air, grass, flowers, rails, whatever is
+/// solid.
+#[inline]
+pub fn minds_mobs(state: u16) -> bool {
+    use std::sync::OnceLock;
+    static T: OnceLock<Vec<bool>> = OnceLock::new();
+    let t = T.get_or_init(|| {
+        use crate::game::mob::vehicle::minecart::{RailKind, rail};
+        let reg = crate::data::blocks::registry();
+        let nothing = |s: u16| {
+            use Special::*;
+            let still = matches!(
+                special(s),
+                None | Magma | Slime | Bed | Hay | PointedDripstone | Farmland | TurtleEgg | BrittleIce | Ladder | Scaffolding | Fence | Wall | FenceGate | Sculk | Hopper
+            );
+            still
+                && !breaks_fall(s)
+                && !touch_sensitive(s)
+                && super::fluid::of(s).is_empty()
+                && !rail(s).is_some_and(|r| r.kind == RailKind::Detector)
+                && reg.blocks[reg.block_index(s) as usize].name != "lily_pad"
+        };
+        (0..reg.info.len() as u32).map(|s| !nothing(s as u16)).collect()
+    });
+    t[state as usize]
+}
+
 /// Blocks that react to an entity inside them in ways the sim applies to the world
 /// (pressure plates, tripwires, big dripleaves).
 pub fn touch_sensitive(state: u16) -> bool {
