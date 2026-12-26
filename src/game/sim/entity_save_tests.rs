@@ -43,7 +43,7 @@ fn saved(s: &Sim) -> Vec<(String, Compound)> {
         .keys()
         .map(|&id| {
             let c = s.simple_nbt(id).unwrap();
-            (s.ent_tags(id).first().cloned().unwrap_or_default(), c)
+            (s.ent_tags(id).first().map_or_else(String::new, |t| t.to_string()), c)
         })
         .collect();
     v.sort_by(|a, b| a.0.cmp(&b.0));
@@ -418,7 +418,7 @@ fn a_slow_disk_loses_nothing() {
     cmd(&mut s, r#"summon item 4000.5 -60 0.5 {Item:{id:"minecraft:stick"}}"#);
     cmd(&mut s, "summon cow 4004.5 -60 0.5 {NoAI:1b,Tags:[\"mine\"]}");
     // Other animals may come with the fresh chunk.
-    let cows = |s: &Sim| s.mobs.list.values().filter(|m| m.tags.iter().any(|t| t == "mine")).count();
+    let cows = |s: &Sim| s.mobs.list.values().filter(|m| m.tags.has("mine")).count();
     cmd(&mut s, "forceload remove 4000 0");
     run(&mut s, 6);
     assert!(s.entities.is_empty() && cows(&s) == 0, "put away");

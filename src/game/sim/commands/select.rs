@@ -284,13 +284,13 @@ impl Sim {
     }
 
     /// Scoreboard tags (`/tag`, `Tags` in saves).
-    pub(in crate::game::sim) fn ent_tags(&self, id: i32) -> Cow<'_, [String]> {
+    pub(in crate::game::sim) fn ent_tags(&self, id: i32) -> Cow<'_, [Arc<str>]> {
         // (One that is gone keeps its tags: a snowball that hit is still asked about.)
         if let Some(m) = self.mobs.list.get(&id) {
             return Cow::Borrowed(&m.tags);
         }
         match self.players.get(&id) {
-            Some(p) => player_tags(p).map(str::to_string).collect::<Vec<_>>().into(),
+            Some(p) => player_tags(p).map(Arc::from).collect::<Vec<_>>().into(),
             None => Cow::Borrowed(self.light_ent(id).and_then(|e| e.more.as_ref()).map_or(&[], |m| &m.tags)),
         }
     }
@@ -303,27 +303,27 @@ impl Sim {
         }
         self.in_ent_level(id, |s| {
             let mut tags = s.ent_tags(id).into_owned();
-            if tags.iter().any(|t| t == tag) == on || on && tags.len() >= MOST {
+            if tags.iter().any(|t| **t == *tag) == on || on && tags.len() >= MOST {
                 return false;
             }
             if on {
-                tags.push(tag.to_string());
+                tags.push(tag.into());
             } else {
-                tags.retain(|t| t != tag);
+                tags.retain(|t| **t != *tag);
             }
             s.set_ent_tags(id, tags);
             true
         })
     }
 
-    fn set_ent_tags(&mut self, id: i32, tags: Vec<String>) {
+    fn set_ent_tags(&mut self, id: i32, tags: Vec<Arc<str>>) {
         if let Some(m) = self.mobs.list.get_mut(&id) {
             m.tags = tags.into();
         } else if let Some(p) = self.players.get_mut(&id) {
             if tags.is_empty() {
                 p.extra.remove("Tags");
             } else {
-                let mut tags = tags;
+                let mut tags: Vec<String> = tags.iter().map(|t| t.to_string()).collect();
                 crate::nbt::java_set_order(&mut tags);
                 p.extra.insert("Tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
             }
@@ -943,7 +943,7 @@ impl Sim {
         #[cfg(test)]
         if all {
             let mut long = self.select(sel, src)?;
-            long.retain(|&id| self.in_ent_level(id, |s| s.ent_tags(id).iter().any(|t| t == tag)));
+            long.retain(|&id| self.in_ent_level(id, |s| s.ent_tags(id).iter().any(|t| **t == *tag)));
             assert_eq!(list, long, "only those with the tag {tag}");
         }
         if list.is_empty() {
@@ -1096,12 +1096,12 @@ impl Seen<'_> {
             Seen::Light(e) => e.more.as_ref().map_or(&[][..], |m| &m.tags),
             Seen::Mob(m) => &m.tags,
         };
-        if tag.is_empty() { tags.is_empty() } else { tags.iter().any(|t| t == tag) }
+        if tag.is_empty() { tags.is_empty() } else { tags.iter().any(|t| **t == *tag) }
     }
     /// Whether its field has all of `wanted`, if that can be seen without writing the field down.
     fn shows(&self, name: &str, wanted: &Tag) -> Option<bool> {
-        let tagged = |tags: &[String]| match wanted {
-            Tag::List(_, w) => !tags.is_empty() && !w.is_empty() && w.iter().all(|w| w.as_str().is_some_and(|w| tags.iter().any(|t| t == w))),
+        let tagged = |tags: &[Arc<str>]| match wanted {
+            Tag::List(_, w) => !tags.is_empty() && !w.is_empty() && w.iter().all(|w| w.as_str().is_some_and(|w| tags.iter().any(|t| **t == *w))),
             _ => false,
         };
         let has = |data: Option<&Compound>| matches!((data, wanted), (Some(d), Tag::Compound(w)) if d.holds(w));

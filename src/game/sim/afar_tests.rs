@@ -221,7 +221,7 @@ fn a_burning_arrow_that_is_nobodys_blows_a_cart_up_itself() {
     cmd(&mut s, "summon arrow 3.5 -58 5.5 {Motion:[0d,-1d,0d],Fire:100s}");
     let hurt = (0..20).find_map(|_| {
         s.run_tick();
-        s.mobs.list.values().find(|m| m.tags.iter().any(|t| t == "t"))?.last_damage
+        s.mobs.list.values().find(|m| m.tags.has("t"))?.last_damage
     });
     let hurt = hurt.expect("the cart blew up");
     assert_eq!(hurt.kind, DamageKind::PlayerExplosion);

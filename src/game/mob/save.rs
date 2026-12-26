@@ -34,10 +34,10 @@ pub fn read_motion(c: &Compound) -> [f64; 3] {
 }
 
 /// `Entity.TAG_LIST_CODEC`, put into a set.
-pub fn read_tags(c: &Compound) -> Vec<String> {
-    let mut tags: Vec<String> = Vec::new();
+pub fn read_tags(c: &Compound) -> Vec<Arc<str>> {
+    let mut tags: Vec<Arc<str>> = Vec::new();
     for t in c.list("Tags").unwrap_or_default().iter().filter_map(Tag::as_str).take(1024) {
-        if !tags.iter().any(|x| x == t) {
+        if !tags.iter().any(|x| **x == *t) {
             tags.push(t.into());
         }
     }
@@ -154,8 +154,8 @@ pub fn save_some(m: &Mob, plugins: bool, want: Want) -> Compound {
 }
 
 /// Scoreboard tags: vanilla keeps them in a HashSet and saves them in its order.
-pub fn tag_list(tags: &[String]) -> Option<Tag> {
-    let mut tags = Some(tags).filter(|t| !t.is_empty())?.to_vec();
+pub fn tag_list(tags: &[Arc<str>]) -> Option<Tag> {
+    let mut tags: Vec<String> = Some(tags).filter(|t| !t.is_empty())?.iter().map(|t| t.to_string()).collect();
     crate::nbt::java_set_order(&mut tags);
     Some(Tag::List(8, tags.into_iter().map(Tag::String).collect()))
 }
@@ -590,7 +590,7 @@ mod tests {
         m.persistent = true;
         m.set_baby_age(-1200);
         m.set_custom_name(Some(Arc::new(Tag::String("Wilbur".into()))));
-        m.tags = vec!["farm".to_string()].into();
+        m.tags = ["farm"].into_iter().collect();
         let c = save(&m);
         assert_eq!(c.str("id"), Some("minecraft:pig"));
         let mut buf = Vec::new();
@@ -603,7 +603,7 @@ mod tests {
         assert_eq!(n.yaw, 33.0);
         assert_eq!(n.health, 6.5);
         assert!(n.persistent && n.is_baby() && n.baby_age == -1200);
-        assert_eq!(n.tags[..], ["farm".to_string()]);
+        assert_eq!(n.tags[..], ["farm".into()]);
         assert!(n.custom_name.is_some());
     }
 
