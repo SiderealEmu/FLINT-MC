@@ -147,7 +147,9 @@ what it sends.
 - **What is only kept in case goes sooner.** A chunk's finished packet stays for the next player who
   comes near. Where nobody else is, it goes as soon as the one player around has it, not some seconds
   later. A connection had kept room for the largest packet it ever sent, up to 150 KB for each
-  player. And the scheduled ticks of a chunk where none was ever due take the room of two pointers
+  player. And the scheduled ticks of a chunk where none was ever due take the room of two pointers.
+  With the finer steps of the blocks above: 30 players far apart 262 MB of data in place of 280, at
+  the peak 496 MB in place of 518, with the same CPU time
   (`World::have_gone`, `FrameWriter::after_flush`, [`src/world/ticks.rs`](../src/world/ticks.rs)).
 - **New land's to-do list is numbers.** Water that will run and leaves that will look for their
   tree are hundreds of scheduled ticks in each new chunk, and out of players' reach they wait for
