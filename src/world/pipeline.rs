@@ -14,7 +14,7 @@
 //! order of distance to the nearest player (`Pipeline::tidy`).
 
 use super::ChunkPos;
-use super::chunk::{BIOME_MIN_BITS, BLOCK_MIN_BITS, Blocks, Chunk, Inside, Packed};
+use super::chunk::{BLOCK_MIN_BITS, Blocks, Chunk, Inside, Packed};
 use super::light::{self, LightView};
 use super::region::Raw;
 use super::stow::{self, Made, Small};
@@ -26,6 +26,7 @@ use super::worldgen::sampler::{FieldSampler, keep_buffers};
 use super::worldgen::far::References;
 use super::worldgen::structure::beard::Beardifier;
 use super::worldgen::terrain::{Generator, Proto};
+use super::worldgen::zoom::Biomes;
 use super::zoomed::Spot;
 use crate::data::behavior;
 use crate::data::blocks::{flag, registry};
@@ -136,12 +137,18 @@ impl Held {
             Held::Filed(_) => unreachable!("it was read"),
             Held::Packed(k) => {
                 let k = *k;
-                let mut p = Box::new(Proto { cx: k.cx, cz: k.cz, step: k.step, min_y: k.min_y, height: k.height, blocks: Layers::new(0, 0), biomes: Layers::new(0, 0), post: k.post, extra: k.extra });
+                let mut p = Box::new(Proto { cx: k.cx, cz: k.cz, step: k.step, min_y: k.min_y, height: k.height, blocks: Layers::new(0, 0), biomes: Biomes::new(0, 0), post: k.post, extra: k.extra });
                 let raw = k.body.unpack();
                 let mut r = stow::Reader::new(&raw);
                 let sections = k.height as usize / 16;
                 p.blocks = Layers::from_packed(k.height, (0..sections).map(|_| r.blocks()), |v| v);
-                p.biomes = Layers::from_packed(k.height, (0..sections).map(|_| r.blocks()), |v| v as BiomeId);
+                p.biomes = match r.u32() as usize {
+                    0 => Layers::from_packed(k.height, (0..sections).map(|_| r.blocks()), |v| v as BiomeId).into(),
+                    n => {
+                        let seed = r.u32() as i64 | (r.u32() as i64) << 32;
+                        Biomes::of_cells(k.cx, k.cz, k.min_y, seed, r.take(n).to_vec())
+                    }
+                };
                 p.extra.heights = (0..r.u32()).map(|_| std::array::from_fn(|_| r.u32() as i32)).collect();
                 p
             }
@@ -152,7 +159,17 @@ impl Held {
         let mut p = *p;
         let mut out = take_buffer();
         p.blocks.sections().for_each(|s| stow::put_blocks(&pack_section(s, |v| v, BLOCK_MIN_BITS), &mut out));
-        p.biomes.sections().for_each(|s| stow::put_blocks(&pack_section(s, |b| b as u16, BIOME_MIN_BITS), &mut out));
+        match p.biomes.cells() {
+            Some((seed, cells)) => {
+                out.extend((cells.len() as u32).to_le_bytes());
+                out.extend(seed.to_le_bytes());
+                out.extend_from_slice(cells);
+            }
+            None => {
+                out.extend(0u32.to_le_bytes());
+                (0..p.biomes.sections()).for_each(|s| stow::put_blocks(&p.biomes.section(s), &mut out));
+            }
+        }
         let heights = std::mem::take(&mut p.extra.heights);
         out.extend((heights.len() as u32).to_le_bytes());
         heights.iter().flatten().for_each(|h| out.extend(h.to_le_bytes()));
@@ -1557,10 +1574,10 @@ pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
     assert_eq!((p.min_y, p.height), (dim.min_y(), dim.height()), "proto range of {}", dim.key());
     let mut c = Chunk::empty_in(0, dim);
     let first = dim.first_section();
-    for (s, (blocks, biomes)) in p.blocks.sections().zip(p.biomes.sections()).enumerate() {
+    for (s, blocks) in p.blocks.sections().enumerate() {
         let sec = &mut c.sections[first + s];
         sec.blocks = pack_section(blocks, |v| v, BLOCK_MIN_BITS);
-        sec.biomes = pack_section(biomes, |b| b as u16, BIOME_MIN_BITS);
+        sec.biomes = p.biomes.section(s);
         sec.recount();
     }
     // (The storage has room below some dimensions.)
@@ -1706,7 +1723,7 @@ pub fn from_chunk_between(c: &Chunk, cx: i32, cz: i32, ys: std::ops::RangeInclus
     let mut palette = [0u64; 4];
     let first = dim.first_section();
     p.blocks = Layers::from_packed(p.height, c.sections.range(dim.section_range()).enumerate().map(|(i, s)| if wanted(i) { &s.blocks } else { &AIR }), |v| v);
-    p.biomes = Layers::from_packed(p.height, c.sections.range(dim.section_range()).map(|s| &s.biomes), |v| v as BiomeId);
+    p.biomes = Layers::from_packed(p.height, c.sections.range(dim.section_range()).map(|s| &s.biomes), |v| v as BiomeId).into();
     for sec in c.sections.range(dim.section_range()) {
         match sec.biomes.look() {
             Inside::One(b) => palette[b as usize / 64] |= 1 << (b % 64),

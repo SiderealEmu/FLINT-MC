@@ -140,7 +140,7 @@ impl<'a, T: Copy + PartialEq> Few<'a, T> {
 pub struct Layers<T> {
     parts: Vec<Part<T>>,
     /// The arrays, in one block with room for all sections. Room nothing was written to takes
-    /// no memory, and one large block goes back to the system whole when the chunk is done
+    /// no memory (`memory::untouched`), and one large block goes back to the system whole when the chunk is done
     /// (`memory::Alloc`); an array each left the allocator with many pages used in part.
     each: Vec<[T; PART]>,
     few: Vec<Head<T>>,
@@ -205,7 +205,7 @@ impl<T: Copy + PartialEq> Layers<T> {
     /// One more array, full of `v`, in a chunk of `sections` sections.
     fn array(&mut self, sections: usize, v: T) -> usize {
         if self.each.capacity() == 0 {
-            self.each.reserve_exact(sections);
+            crate::memory::untouched(|| self.each.reserve_exact(sections));
         }
         self.each.push([v; PART]);
         self.each.len() - 1
@@ -304,11 +304,16 @@ impl<T: Copy + PartialEq> Layers<T> {
 
     /// The sections, lowest first.
     pub fn sections(&self) -> impl DoubleEndedIterator<Item = Values<'_, T>> + ExactSizeIterator {
-        self.parts.iter().map(|p| match p {
-            Part::All(v) => Values::All(*v),
-            Part::Each(at) => Values::Each(&self.each[*at]),
-            Part::Few(at) => Values::Few(Few { head: &self.few[*at], words: &self.words }),
-        })
+        (0..self.parts.len()).map(|i| self.section(i))
+    }
+
+    /// The section with that number, the lowest being 0.
+    pub fn section(&self, i: usize) -> Values<'_, T> {
+        match self.parts[i] {
+            Part::All(v) => Values::All(v),
+            Part::Each(at) => Values::Each(&self.each[at]),
+            Part::Few(at) => Values::Few(Few { head: &self.few[at], words: &self.words }),
+        }
     }
 
     /// How many of the `n` values below a place, a layer apart, are the same as the one there, up to the
