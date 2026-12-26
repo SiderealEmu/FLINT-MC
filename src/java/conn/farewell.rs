@@ -123,7 +123,7 @@ impl Conn {
 
     /// The connection ends with this error: the client hears why, if there are words for it.
     pub(super) async fn ended(&mut self, e: &io::Error) {
-        if let Some(words) = words(e, self.stage, self.last) {
+        if let Some(words) = words(e, self.heard(), self.last) {
             let _ = tokio::time::timeout(std::time::Duration::from_secs(5), self.goodbye(&words)).await;
         }
     }

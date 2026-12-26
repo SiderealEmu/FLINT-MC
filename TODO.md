@@ -798,7 +798,7 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Moving structures one can stand on, ride and bump into: lifts, ships, trains (API 0.55).
   Tried in the official Java game; on Bedrock with scripted clients only.
 - [x] Formulas (Molang) in such mobs' animations, and what they hold in their hands
-- [ ] What such mobs wear, and their shadow on Java
+- [x] What such mobs wear, and their shadow on Java (API 0.136)
 - [x] Shots hit solid moving structures, and arrows stick in them and go along; hoppers, droppers and
   crafters fill and empty the chests on a structure that lets them (API 0.84; tried with scripted
   clients only)

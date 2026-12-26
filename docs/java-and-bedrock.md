@@ -196,7 +196,7 @@ such plugins, these things can still differ:
 
 | What you notice | On Java | On Bedrock | Why, and can it be fixed? |
 |---|---|---|---|
-| New blocks | Look right, but some show no cracks while you dig them | Real blocks of their own | **Can't fix** without a mod: Java can't learn new blocks from a server, so Flint disguises others |
+| New blocks | Look right, but the F3 screen names the block each is disguised as | Real blocks of their own | **Can't fix** without a mod: Java can't learn new blocks from a server, so Flint disguises others |
 | Menus that look like a chest | As many rows as the menu needs | 3 or 6 rows, so some may be empty | **Can't fix**: Bedrock's chests have only these sizes |
 | A spyglass whose strength you can set | Works, from Java 1.21.5 on | Always the game's own strength | **To do**: find out on a real device whether it is possible |
 | Binoculars and other ways to look closer | Up to 10 times. The mouse is not slowed down, so aiming is harder | Up to about 2 times | **Can't fix**: Bedrock doesn't go closer |
@@ -204,6 +204,7 @@ such plugins, these things can still differ:
 | Earthquakes that shake your view | Jerks, as when something hits you | The view really shakes | **Can't fix**: Java has nothing better |
 | Standing on moving ships and lifts | Flint carries you along with invisible blocks that push and lift you | You stand on the moving blocks themselves | Each game needs its own way. Falling onto one was repaired for Java on December 25 |
 | Beds that a plugin brings, while somebody sleeps in them | Look as always | Look like the game's own bed of the nearest colour until they get up | **Can't fix**: Bedrock lays nobody down in a block it doesn't know as a bed |
+| Armour on a mob whose shape a plugin made | The armour itself, from Java 1.21.4 on. No trims and no shimmer of enchantments | Your own game draws it, as on any mob. **Not seen on a real device yet** | **Limit**: on Java Flint builds such a mob out of items, armour included |
 | Plugins' enchantments | Shown like any other | A line of text on the item. Those that change gravity or step height do nothing | **Can't fix**: Bedrock can't learn new ones |
 
 Most of what plugins add has been seen in the real Java game, but not yet in a real Bedrock game.
