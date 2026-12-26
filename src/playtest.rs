@@ -11,6 +11,7 @@ pub mod script;
 
 use crate::config::Config;
 use crate::game::Edition;
+use crate::plugin::is_addon;
 use script::{Script, Step, What};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -201,7 +202,9 @@ fn asked(args: Vec<String>, here: &Path) -> Result<Asked, String> {
     let mut a = Asked::default();
     for arg in args {
         let p = here.join(&arg);
-        if p.is_dir() {
+        if is_addon(&p) && p.exists() {
+            a.plugins.push(p);
+        } else if p.is_dir() {
             let (plugins, tests) = (files_in(&p, "wasm", false), files_in(&p, "test", true));
             if plugins.is_empty() && tests.is_empty() {
                 return Err(format!("{arg} has no plugins (.wasm) and no tests (.test) in it"));
@@ -212,9 +215,9 @@ fn asked(args: Vec<String>, here: &Path) -> Result<Asked, String> {
             match () {
                 _ if ends_in(&p, "wasm") || ends_in(&p, "js") => a.plugins.push(p),
                 _ if ends_in(&p, "test") => a.tests.push(p),
-                _ => return Err(format!("{arg} is neither a plugin (.wasm, or .js for a script) nor a file of tests (.test)")),
+                _ => return Err(format!("{arg} is neither a plugin (.wasm, .js for a script, .mcaddon for a Bedrock add-on) nor a file of tests (.test)")),
             }
-        } else if ["wasm", "js", "test"].iter().any(|end| ends_in(&p, end)) || arg.contains(['/', '\\']) {
+        } else if is_addon(&p) || ["wasm", "js", "test"].iter().any(|end| ends_in(&p, end)) || arg.contains(['/', '\\']) {
             return Err(format!("there is no {arg}"));
         } else {
             a.names.push(arg);
@@ -227,8 +230,8 @@ fn asked(args: Vec<String>, here: &Path) -> Result<Asked, String> {
         a.plugins = builds.into_iter().filter(|b| !b.is_empty()).max_by_key(|b| b.iter().filter_map(made).max()).unwrap_or_default();
     }
     if a.tests.is_empty() {
-        // Those of a script may be in its own folder.
-        let own = a.plugins.iter().filter(|p| ends_in(p, "js")).flat_map(|p| files_in(&p.with_extension("").join("tests"), "test", true));
+        // Those of a script or an add-on may be in its own folder.
+        let own = a.plugins.iter().filter(|p| ends_in(p, "js") || is_addon(p)).flat_map(|p| files_in(&p.with_extension("").join("tests"), "test", true));
         a.tests = own.collect();
     }
     if a.tests.is_empty() {
@@ -328,7 +331,11 @@ pub fn check(plugins: &[PathBuf]) -> i32 {
 
 /// Copies a plugin into a folder for plugins.
 fn put(plugin: &Path, folder: &Path) -> std::io::Result<()> {
-    fs::copy(plugin, folder.join(plugin.file_name().unwrap_or_default()))?;
+    let there = folder.join(plugin.file_name().unwrap_or_default());
+    if plugin.is_dir() {
+        return copy_all(plugin, &there);
+    }
+    fs::copy(plugin, there)?;
     // What a script imports, but not what it keeps, nor its settings: each test starts afresh.
     let own = plugin.with_extension("");
     if let Some(name) = own.file_name().filter(|_| ends_in(plugin, "js") && own.is_dir()) {

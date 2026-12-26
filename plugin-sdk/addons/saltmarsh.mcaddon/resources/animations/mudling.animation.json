@@ -1,0 +1,33 @@
+{
+  "format_version": "1.8.0",
+  "animations": {
+    "animation.mudling.wobble": {
+      "loop": true,
+      "animation_length": 2,
+      "bones": {
+        "body": {
+          "scale": ["1 + math.sin(query.anim_time * 180) * 0.03", "1 - math.sin(query.anim_time * 180) * 0.04", "1 + math.sin(query.anim_time * 180) * 0.03"]
+        },
+        "left_arm": { "rotation": [0, 0, "-4 + math.sin(query.anim_time * 180) * 3"] },
+        "right_arm": { "rotation": [0, 0, "4 - math.sin(query.anim_time * 180) * 3"] }
+      }
+    },
+    "animation.mudling.walk": {
+      "loop": true,
+      "animation_length": 0.6,
+      "bones": {
+        "body": { "rotation": [0, 0, "math.cos(query.anim_time * 600) * 6"], "position": [0, "math.abs(math.sin(query.anim_time * 600)) * 0.8", 0] },
+        "left_leg": { "rotation": ["math.cos(query.anim_time * 600) * 38", 0, 0] },
+        "right_leg": { "rotation": ["-math.cos(query.anim_time * 600) * 38", 0, 0] }
+      }
+    },
+    "animation.mudling.attack": {
+      "loop": false,
+      "animation_length": 0.4,
+      "bones": {
+        "left_arm": { "rotation": {"0.0": [0, 0, 0], "0.15": [-110, 0, 0], "0.4": [0, 0, 0]} },
+        "right_arm": { "rotation": {"0.0": [0, 0, 0], "0.2": [-110, 0, 0], "0.4": [0, 0, 0]} }
+      }
+    }
+  }
+}

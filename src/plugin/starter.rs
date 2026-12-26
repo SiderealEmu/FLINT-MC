@@ -33,6 +33,7 @@ const CHAPTERS: &[(&str, &str)] = &[
     ("screens.md", include_str!("../../plugin-sdk/guide/screens.md")),
     ("players.md", include_str!("../../plugin-sdk/guide/players.md")),
     ("items.md", include_str!("../../plugin-sdk/guide/items.md")),
+    ("addons.md", include_str!("../../plugin-sdk/guide/addons.md")),
     ("blocks.md", include_str!("../../plugin-sdk/guide/blocks.md")),
     ("machines.md", include_str!("../../plugin-sdk/guide/machines.md")),
     ("mobs.md", include_str!("../../plugin-sdk/guide/mobs.md")),
@@ -69,7 +70,7 @@ fn guide() -> String {
 }
 
 /// What of the SDK is not in a plugin's folder.
-const ELSEWHERE: [&str; 7] = ["examples", "csharp/", "go/", "js/", "python/", "java/", "defaults.json"];
+const ELSEWHERE: [&str; 8] = ["addons/", "examples", "csharp/", "go/", "js/", "python/", "java/", "defaults.json"];
 
 /// The chapters, by their names in the copy, with links as in [`guide`].
 fn chapters() -> impl Iterator<Item = (String, String)> {

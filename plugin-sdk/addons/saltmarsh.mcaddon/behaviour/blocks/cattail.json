@@ -1,0 +1,16 @@
+{
+  "format_version": "1.21.60",
+  "minecraft:block": {
+    "description": { "identifier": "marsh:cattail", "menu_category": {"category": "construction"} },
+    "components": {
+      "minecraft:geometry": "minecraft:geometry.cross",
+      "minecraft:material_instances": { "*": {"texture": "marsh_cattail", "render_method": "alpha_test", "ambient_occlusion": false, "face_dimming": false} },
+      "minecraft:collision_box": false,
+      "minecraft:destructible_by_mining": { "seconds_to_destroy": 0 },
+      "minecraft:light_dampening": 0,
+      "minecraft:placement_filter": {
+        "conditions": [{"allowed_faces": ["up"], "block_filter": ["minecraft:grass_block", "minecraft:dirt", "minecraft:mud", "minecraft:sand", "minecraft:clay"]}]
+      }
+    }
+  }
+}

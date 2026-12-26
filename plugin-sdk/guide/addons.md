@@ -1,0 +1,106 @@
+# Bedrock add-ons as plugins
+
+Thousands of add-ons have been made for Bedrock. Put one into the server's `plugins/` folder as it was
+downloaded, a `.mcaddon` or `.mcpack` file, and what it adds to the game is there for everyone: its
+items, blocks and mobs work for **Java players too**, with nothing to install and no resource pack to
+convert.
+
+```text
+plugins/
+  saltmarsh.mcaddon
+```
+
+Restart the server, or type `/plugins reload changed`. From then on it is a plugin like any other: it is in
+`/plugins`, its things are in both editions' lists of items, `/give Alex marsh:amber` and
+`/summon marsh:heron` know them, and `/plugins check` says beforehand whether it runs. Flint reads the
+add-on's files itself and makes of them what [a plugin's content](items.md#items-of-your-own) is made of, once
+at each start. Nothing is sent to anybody that the add-on did not have in it.
+
+An add-on belongs to who made it, and many may not be passed on or used on a server without asking:
+look at its licence first.
+
+## What Flint takes from an add-on
+
+| Of the add-on | What players of both editions have |
+| --- | --- |
+| Items | pictures, names, how many go into a stack, glint, rarity, fuel, compost, what mends them |
+| Food and drinks | how filling they are, how long it takes, what is left of them, effects |
+| Swords and tools | damage, speed by the best block they dig, how long they last, enchantments |
+| Armour | how much it guards and how long it lasts; its look when worn, if it is drawn on the game's own shape of armour |
+| Things one throws or shoots | they fly like a snowball or an arrow, look like the item, and do the add-on's damage |
+| Items that place a block or a mob | as the add-on says |
+| Blocks | pictures for each side, light, how hard they are and which tool they need, sounds, drops |
+| Blocks with a shape of their own | the shape, turned as the block stands; on Java its boxes can lean round one line at a time |
+| States and `permutations` | each way the block can look is there (`marsh:lamp[lit=false]`), and blocks turn to who places them, or lie as logs do |
+| Plants (`minecraft:geometry.cross`) | they stand on what the add-on lets them stand on, and drop when that goes |
+| Mobs | shape, picture, size, health, speed, damage, sounds, drops, experience, a spawn egg, and the biomes where they turn up |
+| Animations of mobs | standing, walking, attacking, being hurt and dying, chosen by their names, with their formulas |
+| Recipes | crafting, furnaces, campfires, stonecutters, smithing tables, brewing |
+| Ores | `minecraft:ore_feature` and where its rule puts it |
+| Sounds | those that its mobs make, from `.ogg` files |
+| Texts | names in every language the add-on has, for Java players too |
+
+What is wrong with one thing leaves out that thing alone. The log says which and why, and so does the start
+of the plugin:
+
+```text
+[marsh] an add-on for Bedrock, for players of both editions: 11 items, 6 blocks, 2 mobs, 15 recipes
+[marsh] marsh:heron looks like the mob it is made like: geometry.heron is not in the add-on
+```
+
+## What is different, and what is left out
+
+- **A mob is made like one of the game's.** An add-on's mob is a list of parts (`minecraft:behavior.melee_attack`,
+  `minecraft:navigation.fly`). Flint looks for the mob of the game that does most of the same: one that hunts
+  players behaves like a zombie, one that shoots like a skeleton (or a llama, if it leaves players alone), one that blows up like a creeper, one that one
+  rides like a horse, a peaceful one like a pig, a cow or a rabbit, by its size. The numbers, the look and the drops are the
+  add-on's. One can only be hit where the game's mob is, at the add-on's `minecraft:scale`.
+- **A mob keeps the look it comes with.** Which shape and picture that is, and which parts of it are seen, the add-on's
+  render controllers say, asked for a grown mob that stands still: a saddle bag that shows once a mob has a chest stays
+  hidden. Of several variants every one of these mobs has the first.
+- **Formulas know what every player sees.** An animation may ask how fast a mob walks, where it looks and how long it
+  has lived, and the variables of the add-on's `pre_animation` are worked in. Whatever else it asks counts as 0. An item
+  whose picture is not in the add-on gets a pink and black one.
+- **Scripts and functions do not run**, so what an add-on does with them is missing. The log says when it has some.
+- **The game's own things stay as they are.** Changes to `minecraft:zombie`, new pictures for vanilla blocks and
+  screens (`ui/`) are not taken.
+- **What one walks against** is one of [the shapes blocks can have](blocks.md#models-and-shapes): a full block, a slab, a
+  thin rod, a sheet on the ground, or nothing at all.
+- **Pictures in a block's model** are at most 64 pixels wide, and of a picture that moves the first one is shown.
+- **Trees, plants and structures** of an add-on's `feature_rules` do not get into the land: only ores do.
+
+## Names, and two add-ons at once
+
+The plugin is called what the add-on puts before its names: one with `marsh:amber` is the plugin
+`marsh`. Two add-ons that both say `custom:` cannot run side by side like that, and `/plugins` tells you so. Give one of
+them another name in front of its file's, and all its things have it:
+
+```text
+plugins/
+  swords=Epic Swords v2.mcaddon        its items are swords:...
+  lamps=Lamp Pack.mcaddon              its blocks are lamps:...
+```
+
+When a behaviour pack and a resource pack came as two `.mcpack` files, put both into the folder: Flint sees that
+one needs the other and makes one plugin of them.
+
+Keep the name once players have things of an add-on: it is what a chest and the world know them by.
+
+## Making an add-on for Flint
+
+An unpacked add-on works as well: a **folder** whose name ends in `.mcaddon`. With `watch = true` under
+`[plugins]` in `flint.toml` the server takes in every file you save. [Tests](../README.md#testing-a-plugin) play
+it with players of both editions:
+
+```sh
+flint --test-plugin saltmarsh.mcaddon tests
+```
+
+They may also be in a folder `saltmarsh/tests` beside it. Programs such as Blockbench save exactly the files that
+belong in there.
+
+The example [`saltmarsh.mcaddon`](../addons/saltmarsh.mcaddon) has one of everything: amber with its ore, tools and
+armour, tea and salted fish, a chair, a lamp and a bundle of reeds, cattails, pebbles to throw, a heron and a mudling. Its
+[tests](../addons/saltmarsh/tests/saltmarsh.test) show what may be asked. Whoever wants more than an add-on can do without
+scripts writes [a plugin](../README.md#writing-a-plugin-in-rust) or [a script](../js/README.md#scripts), and
+both can use the add-on's things by their names.

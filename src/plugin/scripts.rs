@@ -3,8 +3,10 @@
 //!
 //! What runs them is a plugin itself, one for all of them, that Flint holds: the JavaScript engine with
 //! the JavaScript SDK in it (`npm run scripts` in plugin-sdk/js makes it, before Flint is built). Each instance of it asks which script it is and becomes that one, so everything else in here
-//! that has to do with plugins knows nothing of scripts.
+//! that has to do with plugins knows nothing of scripts. Bedrock add-ons are run by it too (`addons`): it makes
+//! a plugin of their files.
 
+use super::addons::{self, Pack};
 use super::compiled;
 use super::powers::Powers;
 use parking_lot::Mutex;
@@ -51,8 +53,12 @@ pub fn weight() -> u64 {
     RUNNER.last_chunk().map_or(0, |n| u32::from_le_bytes(*n) as u64)
 }
 
-/// Whether a file in the plugins folder is a script, by its name.
+/// Whether a file in the plugins folder is a script or an add-on, by its name.
 pub fn is_one(file: &Path) -> bool {
+    addons::is_one(file) || is_script(file)
+}
+
+fn is_script(file: &Path) -> bool {
     let name = file.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     name.ends_with(".js") || (name.ends_with(".ts") && !name.ends_with(".d.ts"))
 }
@@ -139,6 +145,9 @@ fn camel(name: &str) -> String {
 
 /// The id of the plugin that this script is, if it can be one.
 pub fn id_of(file: &Path) -> Result<String, String> {
+    if addons::is_one(file) {
+        return Pack::whole(file)?.id(file);
+    }
     if !file.extension().is_some_and(|e| e.eq_ignore_ascii_case("js")) {
         return Err("a script is JavaScript, in a file that ends in .js. TypeScript has to be built (flint --new-plugin <name> ts)".into());
     }
@@ -154,6 +163,8 @@ pub struct Script {
     /// The plugin's id: the name of the file, without its `.js`.
     pub id: String,
     file: PathBuf,
+    /// It is an add-on. Its file is open from when something is read of it until `close`.
+    addon: Option<Mutex<Option<Arc<Pack>>>>,
     /// Where its other files are, which is the plugin's own folder.
     own: PathBuf,
     /// Where what was made of it is kept.
@@ -170,10 +181,15 @@ pub struct Script {
 impl Script {
     /// The script in this file. Its folder is in `plugins`, and the plugins' machine code in `code`.
     pub fn new(file: &Path, plugins: &Path, code: &Path) -> Result<Arc<Script>, String> {
-        let id = id_of(file)?;
+        let pack = addons::is_one(file).then(|| Pack::whole(file)).transpose()?;
+        let id = pack.as_ref().map_or_else(|| id_of(file), |pack| pack.id(file))?;
         let (own, kept) = (plugins.join(&id), code.join(&id).with_extension(KEPT));
+        let addon = pack.map(|pack| Mutex::new(Some(Arc::new(pack))));
         let script =
-            Script { id, file: file.into(), own, kept, made: OnceLock::new(), asks: OnceLock::new(), failed: Mutex::default(), files: Mutex::default() };
+            Script { id, file: file.into(), addon, own, kept, made: OnceLock::new(), asks: OnceLock::new(), failed: Mutex::default(), files: Mutex::default() };
+        if script.is_addon() {
+            return Ok(Arc::new(script));
+        }
         // As it was made before, if none of its files has changed since.
         let before: Option<Kept> = std::fs::read(&script.kept).ok().and_then(|k| serde_json::from_slice(&k).ok());
         if let Some(k) = before.filter(|k| k.runner == runner() && k.files.iter().all(|(f, s)| script.read(f).is_ok_and(|now| sum(&now) == *s))) {
@@ -182,6 +198,26 @@ impl Script {
             script.files.lock().clear();
         }
         Ok(Arc::new(script))
+    }
+
+    pub fn is_addon(&self) -> bool {
+        self.addon.is_some()
+    }
+
+    /// The files of the add-on.
+    fn pack(&self) -> Result<Arc<Pack>, String> {
+        let mut open = self.addon.as_ref().ok_or("this is a script")?.lock();
+        if open.is_none() {
+            *open = Some(Arc::new(Pack::whole(&self.file)?));
+        }
+        open.clone().ok_or_else(|| "it cannot be read".into())
+    }
+
+    /// Nothing more is read of the add-on for now.
+    pub fn close(&self) {
+        if let Some(open) = &self.addon {
+            open.lock().take();
+        }
     }
 
     /// The first instance has made this of it.
@@ -210,6 +246,9 @@ impl Script {
     }
 
     fn read(&self, asked: &str) -> Result<Vec<u8>, String> {
+        if self.is_addon() {
+            return self.pack()?.read(asked);
+        }
         let path = self.path(asked).ok_or_else(|| format!("{asked} is no file of this script"))?;
         let about = std::fs::metadata(&path).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => format!("there is no {asked}"),
@@ -232,6 +271,10 @@ impl Script {
     /// plugins that are built.)
     pub fn asks(&self) -> &Asks {
         self.asks.get_or_init(|| {
+            if self.is_addon() {
+                // (What is made of one asks for nothing beyond the game.)
+                return Asks { wants: Some(Powers::of_those(|_| false)), db: false };
+            }
             let made = self.made.get().and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok());
             // (The first line has all names that scripts are given.)
             asks_in(made.as_ref().and_then(|m| m["code"].as_str()?.split_once('\n')).map_or("", |(_, code)| code))
@@ -240,6 +283,11 @@ impl Script {
 
     /// When the newest of its files was written, of those it has read.
     pub fn modified(&self) -> Option<SystemTime> {
+        if self.is_addon() {
+            let from = self.pack().map(|p| p.from.clone()).unwrap_or_default();
+            let files = from.into_iter().flat_map(|f| if f.is_dir() { addons::files_of(&f) } else { vec![f] });
+            return files.filter_map(|f| f.metadata().ok()?.modified().ok()).max();
+        }
         self.files.lock().keys().filter_map(|f| self.path(f)?.metadata().ok()?.modified().ok()).max()
     }
 }
@@ -259,7 +307,21 @@ pub fn add_to_linker<T: 'static>(linker: &mut Linker<T>, script: fn(&T) -> Optio
     source.func_wrap("failed", move |s: Of<T>, (why,): (String,)| {
         *of(s.data())?.failed.lock() = Some(why);
         Ok(())
-    })
+    })?;
+    source.func_wrap("files", move |s: Of<T>, ()| {
+        let script = of(s.data())?;
+        Ok((script.is_addon().then(|| script.pack().map(|p| p.names()).unwrap_or_default()),))
+    })?;
+    source.func_wrap("picture", move |s: Of<T>, (path, how, most): (String, String, u32)| {
+        let made = of(s.data())?.read(&path).and_then(|found| addons::picture(&found, &how, most));
+        Ok((made.map_err(|e| if e.contains(&path) { e } else { format!("{path}: {e}") }),))
+    })?;
+    source.func_wrap("png", |_: Of<T>, (width, height, pixels): (u32, u32, Vec<u8>)| {
+        Ok((crate::skin::image::Image::from_rgba(width, height, &pixels).map(|i| i.encode_png()),))
+    })?;
+    source.func_wrap("java-item", |_: Of<T>, (name, data): (String, u32)| Ok((addons::java_item(&name, data),)))?;
+    source.func_wrap("mob-has", |_: Of<T>, (mob, what): (String, String)| Ok((super::mobs::has(&mob, &what),)))?;
+    source.func_wrap("java-sound", |_: Of<T>, (name,): (String,)| Ok((addons::java_sound(&name),)))
 }
 
 #[cfg(test)]

@@ -1,0 +1,11 @@
+{
+  "format_version": "1.21.60",
+  "minecraft:recipe_shaped": {
+    "description": { "identifier": "marsh:amber_leggings" },
+    "tags": ["crafting_table"],
+    "pattern": ["AAA", "A A", "A A"],
+    "key": { "A": {"item": "marsh:amber"} },
+    "unlock": [{"item": "marsh:amber"}],
+    "result": { "item": "marsh:amber_leggings", "count": 1 }
+  }
+}

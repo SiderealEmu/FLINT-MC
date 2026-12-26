@@ -548,7 +548,7 @@ pub(in crate::game::sim) fn select(packs: &[Pack], enabled: &[String], disabled:
 /// deflated entries. What Java's `ZipFile` reads is read, for there are packs made so that hardly anything
 /// else can: what the record at the end says of disks and of how many entries there are does not matter (if
 /// there is room for so many), and the directory lies right before it, whatever it says of that.
-pub(in crate::game::sim) struct Zip {
+pub(crate) struct Zip {
     data: Vec<u8>,
     /// Name, method, where it begins, its size there, and unpacked.
     entries: Vec<(String, u16, usize, usize, usize)>,
@@ -633,9 +633,17 @@ fn extras(d: &[u8], entry: usize, begin: usize, end: usize, sizes: &mut [usize; 
 
 impl Zip {
     fn open(path: &Path) -> std::io::Result<Zip> {
-        let data = std::fs::read(path)?;
-        let entries = Zip::entries(&data).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        Zip::new(std::fs::read(path)?).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    }
+
+    pub(crate) fn new(data: Vec<u8>) -> Result<Zip, String> {
+        let entries = Zip::entries(&data)?;
         Ok(Zip { data, entries })
+    }
+
+    /// The names of all files in it, in the order they are in, and how large they say they are.
+    pub(crate) fn files(&self) -> impl Iterator<Item = (&str, usize)> {
+        self.entries.iter().map(|(name, .., size)| (name.as_str(), *size))
     }
 
     /// The directory of a zip file. Java does without the whole file if anything in it is odd, also where it
@@ -703,13 +711,18 @@ impl Zip {
     }
 
     fn read(&self, at: usize) -> Option<Vec<u8>> {
-        let (raw, &(_, method, .., size)) = (self.packed(at)?, self.entries.get(at)?);
+        self.read_up_to(at, usize::MAX)
+    }
+
+    /// A file's bytes, if there are no more than so many.
+    pub(crate) fn read_up_to(&self, at: usize, most: usize) -> Option<Vec<u8>> {
+        let (raw, &(_, method, .., size)) = (self.packed(at).filter(|raw| raw.len() <= most)?, self.entries.get(at)?);
         match method {
             0 => Some(raw.to_vec()),
             8 => {
                 // (Nothing gets more than 1,032 times as long, whatever the zip file says.)
-                let mut out = Vec::with_capacity(size.min(raw.len() * 1032));
-                crate::net::deflate::inflate(false, raw, &mut out, usize::MAX).then_some(out)
+                let mut out = Vec::with_capacity(size.min(raw.len() * 1032).min(most));
+                crate::net::deflate::inflate(false, raw, &mut out, most).then_some(out)
             }
             _ => None,
         }

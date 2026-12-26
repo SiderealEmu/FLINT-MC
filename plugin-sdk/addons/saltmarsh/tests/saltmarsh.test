@@ -1,0 +1,92 @@
+# What a Bedrock add-on brings is there for players of both editions.
+
+before every test
+  Alex joins as an operator in survival
+
+test A pickaxe of amber, and what it digs
+  console runs /setblock 2 -60 0 marsh:amber_ore
+  console runs /give Alex marsh:amber_pickaxe
+  Alex breaks 2 -60 0
+  Alex walks to 2 -60 0
+  Alex has marsh:amber
+  check block 2 -60 0 minecraft:air
+
+test By hand an ore gives nothing
+  console runs /setblock 1 -60 0 marsh:amber_ore
+  Alex breaks 1 -60 0
+  Alex walks to 1 -60 0
+  Alex has 0 marsh:amber
+
+test A sword from a crafter
+  console runs /setblock 3 -60 -1 minecraft:chest
+  console runs /setblock 3 -60 0 minecraft:crafter{Items:[{Slot:1b,id:"marsh:amber",count:1},{Slot:4b,id:"marsh:amber",count:1},{Slot:7b,id:"minecraft:stick",count:1}]}
+  console runs /setblock 3 -59 0 minecraft:redstone_block
+  check items block 3 -60 -1 container.* marsh:amber_sword
+
+test An ore from the furnace
+  console runs /setblock 3 -60 0 minecraft:furnace{Items:[{Slot:0b,id:"marsh:amber_ore",count:1},{Slot:1b,id:"minecraft:coal",count:1}]}
+  wait 11 seconds
+  Alex uses 3 -60 0
+  Alex clicks marsh:amber with shift
+  Alex has 1 marsh:amber
+
+test Tea leaves its bottle behind
+  console runs /give Alex marsh:reed_tea
+  Alex uses
+  wait 2 seconds
+  Alex has 0 marsh:reed_tea
+  Alex has 1 minecraft:glass_bottle
+
+test Armour is put on
+  console runs /give Alex marsh:amber_chestplate
+  Alex uses
+  check items entity Alex armor.chest marsh:amber_chestplate
+
+test A chair looks at who puts it down
+  console runs /give Alex marsh:reed_chair
+  Alex looks at 2 -61 0
+  Alex uses 2 -61 0
+  check block 2 -60 0 marsh:reed_chair[facing=west]
+
+test A bundle of reeds lies as a log does
+  console runs /setblock 3 -60 0 minecraft:stone
+  console runs /give Alex marsh:reed_bundle
+  Alex uses 3 -60 0 on the west
+  check block 2 -60 0 marsh:reed_bundle[axis=x]
+
+test Cattails grow on earth, and not on stone
+  console runs /give Alex marsh:cattail 2
+  Alex uses 2 -61 0
+  check block 2 -60 0 marsh:cattail
+  console runs /setblock 2 -61 1 minecraft:stone
+  Alex uses 2 -61 1
+  check block 2 -60 1 minecraft:air
+  console runs /setblock 2 -61 0 minecraft:air
+  check block 2 -60 0 minecraft:air
+
+test A lamp goes out
+  console runs /setblock 2 -60 0 marsh:lamp
+  check block 2 -60 0 marsh:lamp[lit=true]
+  console runs /setblock 2 -60 0 marsh:lamp[lit=false]
+  check block 2 -60 0 marsh:lamp[lit=false]
+
+test A pebble hurts whom it hits
+  console runs /summon minecraft:pig 4 -60 0 {NoAI:1b}
+  console runs /give Alex marsh:pebble 2
+  Alex looks at 4 -59.5 0
+  Alex uses
+  Alex has 1 marsh:pebble
+  check entity @e[type=pig,nbt={Health:7.0f}]
+
+test A heron calls and leaves feathers
+  console runs /summon marsh:heron 3 -60 0
+  check entity @e[type=marsh:heron,name=Heron,nbt={Health:8.0f}]
+  console runs /damage @e[type=marsh:heron,limit=1] 20
+  Alex hears marsh:mob_marsh_heron_call
+  check entity @e[type=item,nbt={Item:{id:"minecraft:feather"}}]
+
+test A mudling goes for players
+  console runs /time set midnight
+  console runs /summon marsh:mudling 4 -60 0
+  wait 4 seconds
+  check not entity @a[name=Alex,nbt={Health:20.0f}]

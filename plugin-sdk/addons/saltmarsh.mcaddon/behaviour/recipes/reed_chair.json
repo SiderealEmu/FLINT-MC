@@ -1,0 +1,11 @@
+{
+  "format_version": "1.21.60",
+  "minecraft:recipe_shaped": {
+    "description": { "identifier": "marsh:reed_chair" },
+    "tags": ["crafting_table"],
+    "pattern": ["P  ", "PRP", "P P"],
+    "key": { "P": {"tag": "minecraft:planks"}, "R": {"item": "marsh:reed_bundle"} },
+    "unlock": [{"item": "marsh:amber"}],
+    "result": { "item": "marsh:reed_chair", "count": 1 }
+  }
+}
