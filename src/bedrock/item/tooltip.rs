@@ -108,7 +108,7 @@ fn upgrade(trim: &Compound, file: impl Fn(&str) -> Option<serde_json::Value>, ou
     let (Some(material), Some(pattern)) = (described("material"), described("pattern")) else { return };
     let colour = material.as_compound().and_then(|m| m.str("color")).unwrap_or("gray").to_string();
     out.push(line('7', Text::key("item.minecraft.smithing_template.upgrade")));
-    out.extend([Text(pattern).color(&colour), Text(material)].map(|text| format!("§r {}", text.to_bedrock())));
+    out.extend([Text(pattern).color(&colour), Text(material)].map(|text| format!(" {}", text.to_bedrock())));
 }
 
 /// `Levitation II (00:30)`
@@ -246,8 +246,8 @@ mod tests {
             upgrade(&Compound::of(trim.into()), file, &mut lines);
             lines
         };
-        assert_eq!(told("cool:moon", "cool:waves"), ["§r§7Upgrade: ", "§r §6Waves", "§r §6Moonstone"]);
-        assert!(told("minecraft:emerald", "cool:waves")[2].ends_with("Emerald Material"));
+        assert_eq!(told("cool:moon", "cool:waves"), ["§r§7Upgrade: ", " §r§6Waves§r", " §r§6Moonstone§r"]);
+        assert!(told("minecraft:emerald", "cool:waves")[2].contains("Emerald Material"));
         assert_eq!(told("cool:gone", "minecraft:coast"), [""; 0]);
         // Those of the game need no words.
         assert_eq!(read("iron_boots[trim={material:gold,pattern:coast}]").1, [""; 0]);

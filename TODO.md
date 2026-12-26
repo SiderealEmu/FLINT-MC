@@ -681,6 +681,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   `/plugins menu` say of it, also for plugins in JavaScript, Python, Java and Kotlin. Tested with scripted clients.
 - [x] Plugins and their newer versions from inside the game: `/plugins get`, `updates`, `update` and
   `back`, from releases on GitHub or any web site, only when somebody asks (API 0.86)
+- [x] Who moves here from Paper or a server with mods hears of each file in the plugins folder that Flint cannot run, and
+  what does the same here; `/perm import` takes over groups, ranks and players from LuckPerms
 - [x] What `flint --new-plugin` makes lets GitHub build the plugin, play its tests on both editions and publish a
   version when its tag is pushed; its steps are tried for every language with scripts, not yet on GitHub itself
 - [x] New plugins are found from inside the game: `/plugins find <words>` lists the projects on GitHub that say they have

@@ -487,6 +487,11 @@ const BEDROCK_RGB: [(char, u32); 12] = [
     ('v', 0xeb7114),
 ];
 
+/// Of the codes that both editions know, the one nearest to a `#rrggbb` colour.
+pub fn nearest_code(hex: &str) -> Option<char> {
+    nearest(hex, Codes::Java)
+}
+
 /// The code that comes nearest to a `#rrggbb` colour.
 fn nearest(hex: &str, codes: Codes) -> Option<char> {
     let want = u32::from_str_radix(hex.strip_prefix('#')?, 16).ok()?;

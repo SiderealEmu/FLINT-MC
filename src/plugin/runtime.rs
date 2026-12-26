@@ -999,6 +999,11 @@ impl Ready {
         })
     }
 
+    /// The plugins' ids, also of those that will not run.
+    pub fn ids(&self) -> Vec<String> {
+        self.found.iter().map(|f| f.info.id.clone()).collect()
+    }
+
     /// What becomes of each plugin file, a line for each, and whether every one that is to run does.
     pub fn report(&self) -> (Vec<String>, bool) {
         let mut out = Vec::new();

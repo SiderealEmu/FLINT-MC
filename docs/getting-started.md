@@ -203,7 +203,9 @@ start writes the settings of `server.properties` into a new `flint.toml` and say
 with options such as `--nogui`, `--port` or `--world`, Flint takes the same ones (`./flint --help` lists them).
 
 Plugins for Paper and Spigot, what they saved, worlds they added, and the settings in `bukkit.yml`, `spigot.yml` and `config` don't come
-along. If your players came through a proxy such as Velocity or BungeeCord, don't move yet: Flint can't check whom a
+along. Flint names the ones it finds in the `plugins` folder, and [this list](../plugin-sdk/guide/paper.md#where-the-well-known-plugins-work-is)
+says where their work is done here. Groups and ranks from LuckPerms do come along, with
+[`/perm import`](../plugin-sdk/guide/server.md#permissions). If your players came through a proxy such as Velocity or BungeeCord, don't move yet: Flint can't check whom a
 proxy sends.
 
 ## 6. Turn on backups
@@ -291,7 +293,8 @@ More: [History and rollbacks](rollbacks.md).
 
 Plugins add things to your server, and they work for Java and Bedrock players alike. Nobody has to install
 anything in their game. Flint has its own kind of plugins, files that end in `.wasm`. Plugins for Paper, Spigot or
-Bukkit (`.jar` files) don't work.
+Bukkit (`.jar` files) don't work. If there are some in the folder, `plugins` in the console says what they are, and what does the
+same in Flint where that is built in.
 
 1. Put the `.wasm` file into the `plugins` folder.
 2. Type `plugins reload changed` in the console. The plugins you have already go on meanwhile. A plugin with new blocks or items may need a restart; Flint tells you so.
