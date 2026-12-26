@@ -7,6 +7,10 @@
 //! between the same eight cells (a room) keep which of the eight is the nearest, four bits for each: that is
 //! all there is to work out, once, and whoever asks for a block, a stretch of a column or what a
 //! section has in it reads it from there. The finished chunk gets the cells too (`zoomed`).
+//!
+//! That takes some 30 KB where borders run through a chunk, and hundreds of chunks wait for their neighbours.
+//! Once the ground lies there, only a block here and there is asked for: a chunk that waits keeps the
+//! cells and what each section has in it ([`Zoom::rest`]), and works such a block out by itself.
 
 use super::biome::{BiomeId, NoiseBiomes, cell_moved, zoom_seed};
 use super::layers::{Layers, Values};
@@ -41,6 +45,10 @@ pub struct Zoom {
     /// For each room of these layers (z * 5 + x) where in `mixed` it is.
     rooms: Vec<[u16; ROOMS * ROOMS]>,
     mixed: Vec<Nearest>,
+    /// At rest there are no `layers`, `rooms` and `mixed`, but the `kinds` of each section, one behind
+    /// the other, and where they end.
+    kinds: Vec<BiomeId>,
+    ends: Vec<u16>,
 }
 
 /// One of the eight cells around a room.
@@ -157,7 +165,7 @@ impl Zoom {
             return Err(cells[0]);
         }
         let high = cells.len() / LAYER - 1;
-        let mut all = Zoom { seed, first, cells, layers: vec![EVEN; high], rooms: Vec::new(), mixed: Vec::new() };
+        let mut all = Zoom { seed, first, cells, layers: vec![EVEN; high], rooms: Vec::new(), mixed: Vec::new(), kinds: Vec::new(), ends: Vec::new() };
         // What is known of the cells of two layers, and of which.
         let mut known = [[[[[0.0; 4]; 2]; 3]; LAYER]; 2];
         let mut have = [(usize::MAX, 0u64); 2];
@@ -200,7 +208,49 @@ impl Zoom {
 
     /// Its layers of blocks.
     fn height(&self) -> usize {
-        (self.layers.len() - 1) * 4
+        (self.cells.len() / LAYER - 2) * 4
+    }
+
+    /// Lets go of what tells the nearest cell of each block.
+    fn rest(&mut self) {
+        if self.layers.is_empty() {
+            return;
+        }
+        for section in 0..self.height() / 16 {
+            let kinds = self.kinds(section);
+            self.kinds.extend(kinds);
+            self.ends.push(self.kinds.len() as u16);
+        }
+        self.kinds.shrink_to_fit();
+        (self.layers, self.rooms, self.mixed) = Default::default();
+    }
+
+    /// The biome of block `i`, at rest.
+    #[cold]
+    fn ask(&self, i: usize) -> &BiomeId {
+        let place = [(i & 15) + 2, (i >> 8) + 2, (i >> 4 & 15) + 2];
+        let [x, y, z] = place.map(|p| p >> 2);
+        let first = at(x, y, z);
+        let cell = |i: usize| &self.cells[corner(first, i)];
+        if (1..8).all(|i| cell(i) == cell(0)) {
+            return cell(0);
+        }
+        let (mut least, mut nearest) = (f64::INFINITY, 0);
+        for i in 0..8 {
+            let far = [i >> 2, i >> 1 & 1, i & 1];
+            let of = |axis: usize, p: usize| self.first[axis] + (p + far[axis]) as i32;
+            let by = cell_moved(self.seed, of(0, x), of(1, y), of(2, z));
+            let [dx, dy, dz] = std::array::from_fn(|a| {
+                let d = (place[a] & 3) as f64 / 4.0 - far[a] as f64 + by[a];
+                d * d
+            });
+            // (Added up as in `nearest`.)
+            let d = dz + dy + dx;
+            if d < least {
+                (least, nearest) = (d, i);
+            }
+        }
+        cell(nearest)
     }
 
     /// The room block `i` ((layer * 16 + z) * 16 + x) is in: its first cell, which is the nearest to each place in it if
@@ -215,6 +265,9 @@ impl Zoom {
 
     #[inline]
     fn get(&self, i: usize) -> &BiomeId {
+        if self.layers.is_empty() {
+            return self.ask(i);
+        }
         match self.room(i) {
             (first, None, _) => &self.cells[first],
             (first, Some(near), (y, up)) => &self.cells[corner(first, (near[y] >> up & 7) as usize)],
@@ -224,6 +277,9 @@ impl Zoom {
     /// `Layers::same_below`.
     fn same_below(&self, i: usize, n: usize) -> usize {
         let v = *self.get(i);
+        if self.layers.is_empty() {
+            return (1..=n).take_while(|k| *self.ask(i - k * 256) == v).count();
+        }
         let mut same = 0;
         while same < n {
             let (first, near, (y, up)) = self.room(i - (same + 1) * 256);
@@ -242,6 +298,10 @@ impl Zoom {
 
     /// The biomes that blocks of a section have.
     fn kinds(&self, section: usize) -> Vec<BiomeId> {
+        if self.layers.is_empty() {
+            let from = section.checked_sub(1).map_or(0, |s| self.ends[s]);
+            return self.kinds[from as usize..self.ends[section] as usize].to_vec();
+        }
         let mut kinds = Vec::with_capacity(4);
         let mut add = |b: BiomeId| {
             if !kinds.contains(&b) {
@@ -307,6 +367,9 @@ impl Zoom {
     /// The biome of each block.
     pub fn lay(&self, out: &mut [BiomeId]) {
         debug_assert_eq!(out.len(), self.height() * 256);
+        if self.layers.is_empty() {
+            return out.iter_mut().enumerate().for_each(|(i, to)| *to = *self.ask(i));
+        }
         for (y, &layer) in self.layers.iter().enumerate() {
             let ys = (y * 4).max(2) - 2..(y * 4 + 2).min(self.height());
             if layer == EVEN {
@@ -394,11 +457,17 @@ impl Biomes {
         }
     }
 
-    /// `Layers::slim`. (Cells are small.)
+    /// `Layers::slim`.
     pub fn slim(&mut self) {
-        match self {
-            Biomes::Laid(l) => l.slim(),
-            Biomes::Cells(_) => {}
+        if let Biomes::Laid(l) = self {
+            l.slim();
+        }
+    }
+
+    /// For a chunk whose ground is done and that waits for others: less memory, and slower to ask for every block.
+    pub fn rest(&mut self) {
+        if let Biomes::Cells(z) = self {
+            z.rest();
         }
     }
 
@@ -498,29 +567,33 @@ mod tests {
                 })
                 .collect();
             let made = Biomes::of_noise(cx, cz, min_y, height, seed, &near);
+            let mut rest = made.clone();
+            (0..2).for_each(|_| rest.rest());
             let again = made.cells().map_or(made.clone(), |(seed, cells)| Biomes::of_cells(cx, cz, min_y, seed, cells.to_vec()));
-            for b in [&made, &again] {
+            for b in [&made, &again, &rest] {
                 assert_eq!(b.len(), want.len());
                 assert!(b.iter().eq(want.iter()), "round {round}");
             }
-            if let Biomes::Cells(z) = &made {
+            for z in [&made, &rest].into_iter().filter_map(|b| if let Biomes::Cells(z) = b { Some(z) } else { None }) {
                 let mut all = vec![255; want.len()];
                 z.lay(&mut all);
                 assert!(all == want, "round {round}: laid out");
             }
-            for _ in 0..2000 {
-                let i = r.usize(..want.len());
-                let n = r.usize(..=i / 256);
-                let same = (1..=n).take_while(|k| want[i - k * 256] == want[i]).count();
-                assert_eq!(made.same_below(i, n), same, "round {round}: below {i}");
-            }
-            for (s, want) in want.as_chunks::<4096>().0.iter().enumerate() {
-                let mut kinds = BTreeSet::new();
-                made.each_of(s, |b| drop(kinds.insert(b)));
-                assert_eq!(kinds, want.iter().copied().collect(), "round {round}: section {s}");
-                let done = made.section(s);
-                assert!((0..4096).all(|i| done.get(i) == want[i] as u16), "round {round}: section {s} when it is done");
-                assert!(kinds.len() > 1 || matches!(done.look(), crate::world::chunk::Inside::One(_)));
+            for b in [&made, &rest] {
+                for _ in 0..2000 {
+                    let i = r.usize(..want.len());
+                    let n = r.usize(..=i / 256);
+                    let same = (1..=n).take_while(|k| want[i - k * 256] == want[i]).count();
+                    assert_eq!(b.same_below(i, n), same, "round {round}: below {i}");
+                }
+                for (s, want) in want.as_chunks::<4096>().0.iter().enumerate() {
+                    let mut kinds = BTreeSet::new();
+                    b.each_of(s, |b| drop(kinds.insert(b)));
+                    assert_eq!(kinds, want.iter().copied().collect(), "round {round}: section {s}");
+                    let done = b.section(s);
+                    assert!((0..4096).all(|i| done.get(i) == want[i] as u16), "round {round}: section {s} when it is done");
+                    assert!(kinds.len() > 1 || matches!(done.look(), crate::world::chunk::Inside::One(_)));
+                }
             }
         }
     }

@@ -110,16 +110,26 @@ fn spares(all: bool) {
     spare::tidy(all, |p| unsafe { libmimalloc_sys::mi_free(p.cast()) });
 }
 
-/// Large blocks that are taken in there come new from the system, and none that somebody else had
-/// before: for one that stays for longer and will be written to in part. What nobody writes to takes no memory then.
+/// Large blocks that this thread takes in there may be ones it, or another one in here, had before ([`spare`]).
+/// For work that needs some again and again and is done with them at once: used ones take all of their memory.
+pub fn again<T>(work: impl FnOnce() -> T) -> T {
+    with(true, work)
+}
+
+/// Within [`again`]: what is taken in there comes new from the system all the same. For what stays for
+/// longer and may not be written to in full: the rest of it takes no memory then.
 pub fn untouched<T>(work: impl FnOnce() -> T) -> T {
-    UNTOUCHED.set(true);
+    with(false, work)
+}
+
+fn with<T>(again: bool, work: impl FnOnce() -> T) -> T {
+    let before = AGAIN.replace(again);
     let made = work();
-    UNTOUCHED.set(false);
+    AGAIN.set(before);
     made
 }
 
-thread_local!(static UNTOUCHED: Cell<bool> = const { Cell::new(false) });
+thread_local!(static AGAIN: Cell<bool> = const { Cell::new(false) });
 
 /// A table that holds little of what it once held gives up the room, all but some to grow in.
 /// To be called when something was taken out of one that gets large at times.
@@ -229,11 +239,11 @@ impl Alloc {
     /// Where blocks that are alone in their pages begin.
     const APART: usize = 128 * 1024;
 
-    /// Whether it may be one of those that lie ready.
+    /// Whether it may be one of those that lie ready, or become one.
     #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
     #[inline]
     fn is_spare(l: Layout) -> bool {
-        Self::is_large(l.size()) && l.align() <= Self::APART && shelf::is_there()
+        Self::is_large(l.size()) && l.align() <= Self::APART && AGAIN.get() && shelf::is_there()
     }
 }
 
@@ -258,7 +268,6 @@ unsafe impl GlobalAlloc for Alloc {
         }
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
         if Self::is_spare(l)
-            && !UNTOUCHED.get()
             && let Some(p) = spare::take(l.size())
         {
             return p;
@@ -288,7 +297,6 @@ unsafe impl GlobalAlloc for Alloc {
         }
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
         if Self::is_spare(l)
-            && !UNTOUCHED.get()
             && let Some(p) = spare::take(l.size())
         {
             // SAFETY: the block is this long.

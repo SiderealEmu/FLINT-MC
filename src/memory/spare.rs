@@ -6,9 +6,9 @@
 //! of it. Threads that make land take four or five such blocks for each chunk, and spent a sixth of
 //! their time on that.
 //!
-//! So a few of each size stay for a moment. They go in and out from the front of a short row, so
-//! that no more than are in use lie there, and what nobody took from one [`tidy`] to the next, a second or two,
-//! goes back to the system.
+//! So a few of each size stay for a moment, for threads that are at such work ([`super::again`]). They go
+//! in and out from the front of a short row, so that no more than are in use lie there, and what nobody took
+//! from one [`tidy`] to the next, a second or two, goes back to the system.
 
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 const STEP: usize = 64 * 1024;
 const SIZES: usize = 7;
 /// As many of a size as there may be.
-const EACH: usize = 4;
+const EACH: usize = 2;
 
 struct Place {
     block: AtomicPtr<u8>,
@@ -80,7 +80,7 @@ mod tests {
     fn blocks_have_one_owner() {
         std::thread::scope(|s| {
             for me in 1..=6u8 {
-                s.spawn(move || {
+                s.spawn(move || super::super::again(|| {
                     let mut rng = fastrand::Rng::with_seed(me as u64);
                     let mut kept: Vec<(*mut u8, usize, u8)> = Vec::new();
                     let of = |n: usize| Layout::from_size_align(n, 8).unwrap();
@@ -116,7 +116,7 @@ mod tests {
                         }
                     }
                     kept.into_iter().for_each(|(p, n, _)| unsafe { Alloc.dealloc(p, of(n)) });
-                });
+                }));
             }
         });
     }

@@ -492,6 +492,7 @@ impl Pipeline {
 
     /// A chunk that others will need: small if there are many of them (`SLIM_FROM`).
     fn to_wait(&self, mut p: Box<Proto>) -> Box<Proto> {
+        p.biomes.rest();
         if self.inner.lock().waiting >= SLIM_FROM {
             p.blocks.slim();
             p.biomes.slim();
@@ -1001,7 +1002,7 @@ impl Pipeline {
                 }
             };
             worked = true;
-            self.run(job);
+            crate::memory::again(|| self.run(job));
         }
     }
 
