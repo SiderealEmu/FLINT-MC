@@ -650,96 +650,16 @@ impl Template {
         if (list.is_empty() && (s.ignore_entities || self.entities.is_empty())) || self.size.x < 1 || self.size.y < 1 || self.size.z < 1 {
             return false;
         }
-        let barrier = default_state("barrier");
-        let mut to_fill: Vec<P> = Vec::new();
-        let mut locked: HashSet<P> = HashSet::new();
-        let mut placed: Vec<P> = Vec::with_capacity(list.len());
-        let (mut min, mut max) = (P::new(i32::MAX, i32::MAX, i32::MAX), P::new(i32::MIN, i32::MIN, i32::MIN));
         let processed = process_block_infos(l, pos, reference, s, list, r);
-        for info in processed {
-            let p = info.pos;
-            if !s.bb.is_none_or(|bb| bb.is_inside(p)) {
-                continue;
-            }
-            let prev = s.waterlogging.then(|| l.fluid(p));
-            let state = rotate_state(mirror_state(info.state, s.mirror), s.rotation);
-            if info.nbt.is_some() {
-                l.set(p, barrier, 820);
-            }
-            if !l.set(p, state, flags) {
-                continue;
-            }
-            min = P::new(min.x.min(p.x), min.y.min(p.y), min.z.min(p.z));
-            max = P::new(max.x.max(p.x), max.y.max(p.y), max.z.max(p.z));
-            placed.push(p);
-            if let Some(nbt) = &info.nbt {
-                if l.has_block_entity_at(p) {
-                    if let Some(ty) = crate::data::block_entities::of_block(block_name(state)) {
-                        let mut data = (**nbt).clone();
-                        if randomizable(ty) {
-                            data.insert("LootTableSeed", Tag::Long(r.next_long()));
-                        }
-                        data.insert("id", Tag::String(format!("minecraft:{ty}")));
-                        l.set_block_entity(p, data);
-                    }
-                }
-            }
-            if let Some(prev) = prev {
-                let f = facts().fluid(state);
-                if f.source && !f.is_empty() {
-                    locked.insert(p);
-                } else if crate::data::behavior::liquid_container(block_of(state)) {
-                    place_liquid(l, p, state, prev);
-                    if !prev.source {
-                        to_fill.push(p);
-                    }
-                }
-            }
-        }
-        let mut filled = true;
-        while filled && !to_fill.is_empty() {
-            filled = false;
-            let mut i = 0;
-            while i < to_fill.len() {
-                let p = to_fill[i];
-                let mut to_place = l.fluid(p);
-                for d in [Dir::Up, Dir::North, Dir::East, Dir::South, Dir::West] {
-                    if to_place.source {
-                        break;
-                    }
-                    let np = p.rel(d);
-                    let nf = l.fluid(np);
-                    if nf.source && !locked.contains(&np) {
-                        to_place = nf;
-                    }
-                }
-                if to_place.source {
-                    let st = l.get(p);
-                    if crate::data::behavior::liquid_container(block_of(st)) {
-                        place_liquid(l, p, st, to_place);
-                        filled = true;
-                        to_fill.remove(i);
-                        continue;
-                    }
-                }
-                i += 1;
-            }
-        }
-        if min.x <= max.x {
-            if !s.known_shape {
-                let mut vox = Voxels::new(min, max);
-                for p in &placed {
-                    vox.fill_at(*p);
-                }
-                update_shape_at_edge(l, &vox, flags);
-                for p in &placed {
-                    let st = l.get(*p);
-                    let ns = update_from_neighbour_shapes(l, st, *p);
-                    if ns != st {
-                        l.set(*p, ns, (flags & !1) | 16);
-                    }
-                }
-            }
+        let blocks = processed.into_iter().filter(|info| s.bb.is_none_or(|bb| bb.is_inside(info.pos))).map(|mut info| {
+            info.state = rotate_state(mirror_state(info.state, s.mirror), s.rotation);
+            info
+        });
+        let how = Laying { waterlogging: s.waterlogging, known_shape: s.known_shape, flags };
+        let mut told = l.log.is_some().then(Vec::new);
+        l.quietly(|l| lay(l, blocks, how, Some(r), told.as_mut()));
+        if let Some(blocks) = told {
+            l.note(|| Deed::Lay(blocks, how));
         }
         if !s.ignore_entities {
             self.place_entities(l, pos, s);
@@ -750,7 +670,7 @@ impl Template {
     fn place_entities(&self, l: &mut Region, pos: P, s: &Settings) {
         for e in &self.entities {
             let bp = transform(e.block_pos, s.mirror, s.rotation, s.pivot).add(pos);
-            if !s.bb.is_none_or(|bb| bb.is_inside(bp)) {
+            if !s.bb.is_none_or(|bb| bb.is_inside(bp)) || e.nbt.get("id").is_none() {
                 continue;
             }
             let mut tag = e.nbt.clone();
@@ -758,12 +678,16 @@ impl Template {
             let v = [rel[0] + pos.x as f64, rel[1] + pos.y as f64, rel[2] + pos.z as f64];
             tag.insert("Pos", Tag::List(6, v.iter().map(|d| Tag::Double(*d)).collect()));
             tag.remove("UUID");
+            // (`EntityType.create` reads the entity alone; who rode it stays behind.)
+            tag.remove("Passengers");
             if tag.get("block_pos").is_some() {
                 tag.insert("block_pos", Tag::IntArray(vec![bp.x, bp.y, bp.z]));
             }
-            let rot: Vec<f32> = tag.list("Rotation").unwrap_or(&[]).iter().map(|t| t.as_f64().unwrap_or(0.0) as f32).collect();
-            let (y, pitch) = (turned(rot.first().copied().unwrap_or(0.0), s), rot.get(1).copied().unwrap_or(0.0));
-            tag.insert("Rotation", Tag::List(5, vec![Tag::Float(y), Tag::Float(pitch)]));
+            if !hang(&mut tag, v, s) {
+                let rot: Vec<f32> = tag.list("Rotation").unwrap_or(&[]).iter().map(|t| t.as_f64().unwrap_or(0.0) as f32).collect();
+                let (y, pitch) = (turned(rot.first().copied().unwrap_or(0.0), s), rot.get(1).copied().unwrap_or(0.0));
+                tag.insert("Rotation", Tag::List(5, vec![Tag::Float(y), Tag::Float(pitch)]));
+            }
             if s.finalize_entities {
                 tag.insert(super::FINALIZE, Tag::Byte(1));
             }
@@ -785,6 +709,39 @@ fn turned(yaw: f32, s: &Settings) -> f32 {
         Mirror::None => a,
     };
     rotated + (mirrored - yaw)
+}
+
+/// An item frame or a painting of a template whose middle came to `middle` once it was laid. It looks the new
+/// way (`HangingEntity.rotate` and `mirror`) from the block that holds the spot (`snapTo`), so a painting of
+/// an even size may hang a block beside where its template has it. False: it is something else.
+fn hang(tag: &mut Compound, middle: [f64; 3], s: &Settings) -> bool {
+    use crate::game::mob::decor;
+    let painting = match tag.str("id").map(|id| id.strip_prefix("minecraft:").unwrap_or(id)) {
+        Some("painting") => true,
+        Some("item_frame" | "glow_item_frame") => false,
+        _ => return false,
+    };
+    let d = Dir::ALL[decor::saved_direction(tag, painting) as usize];
+    let yaw = |d: Dir| if d.is_horizontal() { (decor::dir_2d(d as u8) * 90) as f32 } else { 0.0 };
+    // (What `rotate` answers has the turn in it twice, and the other way round.)
+    let rotate = |d: Dir, r: Rotation| {
+        let d = r.rotate(d);
+        (d, wrap_degrees(yaw(d)) + [0.0, 270.0, 180.0, 90.0][r as usize])
+    };
+    let (d, rotated) = rotate(d, s.rotation);
+    let (d, mirrored) = rotate(d, if s.mirror.mirror(d) == d { Rotation::None } else { Rotation::Cw180 });
+    let block = middle.map(|v| v.floor() as i32);
+    let shape = if painting { decor::painting_box(block, d as u8, tag.str("variant").and_then(decor::variant_id).unwrap_or(0)) } else { decor::frame_box(block, d as u8, false) };
+    tag.insert("Pos", Tag::List(6, (0..3).map(|i| Tag::Double(shape.min[i] + 0.5 * (shape.max[i] - shape.min[i]))).collect()));
+    tag.insert("block_pos", Tag::IntArray(block.to_vec()));
+    if painting {
+        tag.insert("facing", Tag::Byte(decor::dir_2d(d as u8) as i8));
+        return true;
+    }
+    tag.insert("Facing", Tag::Byte(d as i8));
+    let pitch = [90.0, -90.0].get(d as usize).copied().unwrap_or(0.0);
+    tag.insert("Rotation", Tag::List(5, vec![Tag::Float(rotated + (mirrored - yaw(d))), Tag::Float(pitch)]));
+    true
 }
 
 fn wrap_degrees(a: f32) -> f32 {
@@ -823,22 +780,178 @@ fn load_palette(palette: &[Tag], list: &[Saved]) -> Palette {
     full.into()
 }
 
+/// How the blocks of a template are laid.
+#[derive(Clone, Copy)]
+pub struct Laying {
+    pub waterlogging: bool,
+    pub known_shape: bool,
+    pub flags: u32,
+}
+
+/// What a template is laid on: land that is being made, or a live world.
+pub trait Ground {
+    fn block(&self, p: P) -> u16;
+    fn fluid_at(&self, p: P) -> Fluid;
+    /// `setBlock`.
+    fn put(&mut self, p: P, state: u16, flags: u32) -> bool;
+    fn keeps_data(&self, p: P) -> bool;
+    fn put_data(&mut self, p: P, data: Compound);
+    /// `LiquidBlockContainer.placeLiquid` with a source of water. Campfires and candles go out.
+    fn flood(&mut self, p: P, state: u16);
+    /// `StructureTemplate.updateShapeAtEdge`.
+    fn edge(&mut self, shape: &Voxels, flags: u32);
+    /// A block takes the shape its neighbours give it, and they hear of it.
+    fn settle(&mut self, p: P, flags: u32);
+    /// `BlockEntity.setChanged`.
+    fn data_changed(&mut self, p: P);
+}
+
+/// The blocks of `StructureTemplate.placeInWorld`, turned and processed. Containers draw the seeds of their loot
+/// from `r`; without one they have theirs. `told` gets the blocks as they were laid.
+pub fn lay<G: Ground>(g: &mut G, blocks: impl Iterator<Item = BlockInfo>, how: Laying, mut r: Option<&mut Random>, mut told: Option<&mut Vec<BlockInfo>>) {
+    let barrier = default_state("barrier");
+    let mut to_fill: Vec<P> = Vec::new();
+    let mut locked: HashSet<P> = HashSet::new();
+    let mut placed: Vec<(P, bool)> = Vec::with_capacity(blocks.size_hint().0);
+    let (mut min, mut max) = (P::new(i32::MAX, i32::MAX, i32::MAX), P::new(i32::MIN, i32::MIN, i32::MIN));
+    for mut info in blocks {
+        let (p, state) = (info.pos, info.state);
+        let prev = how.waterlogging.then(|| g.fluid_at(p));
+        if info.nbt.is_some() {
+            g.put(p, barrier, 820);
+        }
+        let there = g.put(p, state, how.flags);
+        if there && let Some(nbt) = &mut info.nbt && g.keeps_data(p) && let Some(ty) = crate::data::block_entities::of_block(block_name(state)) {
+            let mut data = (**nbt).clone();
+            if let Some(r) = &mut r {
+                if randomizable(ty) {
+                    data.insert("LootTableSeed", Tag::Long(r.next_long()));
+                }
+                data.insert("id", Tag::String(format!("minecraft:{ty}")));
+                if told.is_some() {
+                    *nbt = Arc::new(data.clone());
+                }
+            }
+            g.put_data(p, data);
+        }
+        let with_data = info.nbt.is_some();
+        if let Some(told) = &mut told {
+            told.push(info);
+        }
+        if !there {
+            continue;
+        }
+        min = P::new(min.x.min(p.x), min.y.min(p.y), min.z.min(p.z));
+        max = P::new(max.x.max(p.x), max.y.max(p.y), max.z.max(p.z));
+        placed.push((p, with_data));
+        if let Some(prev) = prev {
+            let f = facts().fluid(state);
+            if f.source && !f.is_empty() {
+                locked.insert(p);
+            } else if crate::data::behavior::liquid_container(block_of(state)) {
+                if prev.is_water() && prev.source {
+                    g.flood(p, state);
+                }
+                if !prev.source {
+                    to_fill.push(p);
+                }
+            }
+        }
+    }
+    let mut filled = true;
+    while filled && !to_fill.is_empty() {
+        filled = false;
+        to_fill.retain(|&p| {
+            let mut to_place = g.fluid_at(p);
+            for d in [Dir::Up, Dir::North, Dir::East, Dir::South, Dir::West] {
+                if to_place.source {
+                    break;
+                }
+                let np = p.rel(d);
+                let nf = g.fluid_at(np);
+                if nf.source && !locked.contains(&np) {
+                    to_place = nf;
+                }
+            }
+            let st = g.block(p);
+            if !to_place.source || !crate::data::behavior::liquid_container(block_of(st)) {
+                return true;
+            }
+            if to_place.is_water() {
+                g.flood(p, st);
+            }
+            filled = true;
+            false
+        });
+    }
+    if placed.is_empty() {
+        return;
+    }
+    if !how.known_shape {
+        let mut vox = Voxels::new(min, max);
+        for (p, _) in &placed {
+            vox.fill_at(*p);
+        }
+        g.edge(&vox, how.flags);
+    }
+    for (p, with_data) in placed {
+        if !how.known_shape {
+            g.settle(p, how.flags);
+        }
+        if with_data && g.keeps_data(p) {
+            g.data_changed(p);
+        }
+    }
+}
+
+impl Ground for Region<'_> {
+    fn block(&self, p: P) -> u16 {
+        self.get(p)
+    }
+    fn fluid_at(&self, p: P) -> Fluid {
+        self.fluid(p)
+    }
+    fn put(&mut self, p: P, state: u16, flags: u32) -> bool {
+        self.set(p, state, flags)
+    }
+    fn keeps_data(&self, p: P) -> bool {
+        self.has_block_entity_at(p)
+    }
+    fn put_data(&mut self, p: P, data: Compound) {
+        self.set_block_entity(p, data);
+    }
+    fn flood(&mut self, p: P, state: u16) {
+        if !takes_water(state) {
+            return;
+        }
+        let mut wet = with_prop(state, "waterlogged", "true");
+        if prop_bool(state, "lit") && !crate::data::blocks::registry().is_custom(state) {
+            wet = with_prop(wet, "lit", "false");
+        }
+        self.set(p, wet, 3);
+        self.schedule_fluid_tick(p, blocks().s_water, 5);
+    }
+    fn edge(&mut self, shape: &Voxels, flags: u32) {
+        update_shape_at_edge(self, shape, flags);
+    }
+    fn settle(&mut self, p: P, flags: u32) {
+        let st = self.get(p);
+        let ns = update_from_neighbour_shapes(self, st, p);
+        if ns != st {
+            self.set(p, ns, (flags & !1) | 16);
+        }
+    }
+    fn data_changed(&mut self, _: P) {}
+}
+
+/// `SimpleWaterloggedBlock.canPlaceLiquid` (the other liquid containers take nothing, nor do double slabs).
+fn takes_water(state: u16) -> bool {
+    prop_value(state, "type") != Some("double") && has_prop(state, "waterlogged") && !prop_bool(state, "waterlogged")
+}
+
 /// Block entity types that are `RandomizableContainer`s (they get a loot seed when placed).
 fn randomizable(ty: &str) -> bool {
     matches!(ty, "chest" | "trapped_chest" | "barrel" | "dispenser" | "dropper" | "hopper" | "shulker_box" | "decorated_pot" | "crafter")
-}
-
-/// `SimpleWaterloggedBlock.placeLiquid` (the other liquid containers take nothing, nor do double slabs).
-fn place_liquid(l: &mut Region, p: P, state: u16, f: Fluid) -> bool {
-    if prop_value(state, "type") == Some("double") {
-        return false;
-    }
-    if has_prop(state, "waterlogged") && !prop_bool(state, "waterlogged") && f.is_water() && f.source {
-        l.set(p, with_prop(state, "waterlogged", "true"), 3);
-        l.schedule_fluid_tick(p, blocks().s_water, 5);
-        return true;
-    }
-    false
 }
 
 /// `Block.updateFromNeighbourShapes`.

@@ -4,8 +4,8 @@
 usage: land_fuzz.py <work dir> <vanilla server dir> <flint binary> <seed> [dimensions (60)]
   KIND: features (these are placed on normal land with one biome), terrain (noise settings with their density functions, surface
   rules, noises, carvers and heights; no features), functions (the same, but the density functions and surface rules are made up
-  from all kinds there are), structures (with their pools and processors, close together), flat (layers of any blocks) or animals
-  (what new land begins with). PER: features in a dimension (3). CHANGES: at most this many changes to each thing (4).
+  from all kinds there are), structures (with their pools and processors, close together), flat (layers of any blocks), animals
+  (what new land begins with) or placed (what `/place` puts into land that is there already). PER: features in a dimension (3). CHANGES: at most this many changes to each thing (4).
   FLINT_SERVER_JAR, JAVA: as for world_packs.py. XMX: vanilla's memory. KEEP=1 compares again what the last run left, KEEP=v lets
   Flint make its land again before. ONLY=d3,d7: just these dimensions (of the same pack), VV=1: with a second vanilla server in
   Flint's place. AMONG=mansion: just structures with this in their name.
@@ -16,7 +16,7 @@ the villagers and animals that come with them, and `/locate` is asked for struct
 dimension that differs a third run, of vanilla again, tells how much of it comes from the order in which chunks are decorated, which
 is another each time.
 """
-import collections, copy, glob, json, os, random, re, subprocess, sys, threading, time, zipfile
+import collections, copy, glob, gzip, io, json, os, random, re, subprocess, sys, threading, time, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -24,6 +24,8 @@ import world_packs as W
 
 NETHER = 'nether_wastes soul_sand_valley crimson_forest warped_forest basalt_deltas'.split()
 END = 'the_end end_highlands end_midlands small_end_islands end_barrens'.split()
+# (What `/place` draws comes from the level's own random, which nothing seeds: loot, and what mobs are like.)
+LIVE = os.environ.get('KIND') == 'placed'
 short = lambda s: s.split(':', 1)[-1]
 
 
@@ -515,7 +517,50 @@ def animals(rng, van, n, most):
 COMMON = 'short_grass snow stone dirt grass_block sand gravel water lava air snow_block deepslate netherrack end_stone oak_leaves ice glass bedrock'.split()
 
 
-MAKERS = {'animals': animals, 'flat': flat, 'features': features, 'terrain': terrain, 'functions': functions, 'structures': structures}
+def jigsaws(van, pool):
+    """The names of the jigsaw blocks in the parts of a pool."""
+    out = set()
+    for place in re.findall(r'"location": "([a-z0-9_:/]+)"', json.dumps(pool)):
+        path = f'data/minecraft/structure/{short(place)}.nbt'
+        if path in van.jar.namelist():
+            f = io.BytesIO(gzip.decompress(van.jar.read(path)))
+            f.read(3)
+            out |= {b['nbt']['name'] for b in W.tag(f, 10)['blocks'] if 'jigsaw' in str(b.get('nbt', {}).get('id'))}
+    return sorted(out)
+
+
+def placed(rng, van, n, most):
+    """What `/place` puts into land that is there already: structures, parts of jigsaws, templates and features."""
+    whole, some = structures(rng, van, 10 * n, most), features(rng, van, 10 * n, most)
+    templates, pools = sorted(p[len('data/minecraft/structure/'):-4] for p in van.jar.namelist() if re.fullmatch(r'data/minecraft/structure/.*\.nbt', p)), van.files('template_pool')
+    for _ in range(n):
+        kind = rng.choice(['structure', 'structure', 'jigsaw', 'template', 'feature'])
+        where, files, told = rng.choice(['overworld', 'overworld', 'nether', 'end']), {}, []
+        at = lambda: f'{rng.randint(40, 88)} {rng.randint(40, 100)} {rng.randint(40, 88)}'
+        if kind == 'structure':
+            m = next(whole)
+            where, told = m.where, m.told
+            files = {k: v for k, v in m.files.items() if 'structure_set' not in k}
+            put = [f'run place structure t:X {at()}']
+        elif kind == 'feature':
+            m = next(some)
+            where, told = 'nether' if m.biome in NETHER else 'end' if m.biome in END else 'overworld', m.told
+            files = {'worldgen/feature/X': m.files['worldgen/feature/X']}
+            put = [f'positioned {x} {rng.randint(30, 90)} {z} ' + ('' if where == 'nether' else 'positioned over world_surface ') + 'run place feature t:X' for x in (24, 64, 104) for z in (24, 64, 104)]
+        elif kind == 'jigsaw':
+            pool = rng.choice(sorted(pools))
+            name = rng.choice(jigsaws(van, pools[pool]) or ['minecraft:empty'])
+            told = [pool]
+            put = [f'run place jigsaw {pool} {name} {rng.randint(1, 7)} {at()}']
+        else:
+            put = [f"run place template {rng.choice(templates)} {x + rng.randint(0, 9)} {rng.randint(40, 100)} {z + rng.randint(0, 9)} {rng.choice(['none', '180', 'clockwise_90', 'counterclockwise_90'])} {rng.choice(['none', 'front_back', 'left_right'])} "
+                   f"{rng.choice([1, 1, round(rng.random(), 2)])} {rng.randint(0, 99)}{rng.choice(['', '', ' strict'])}" for x in (16, 72) for z in (16, 72)]
+        if 'worldgen/biome/X' not in files:
+            files['worldgen/biome/X'] = {**van.read('biome/' + {'nether': 'nether_wastes', 'end': 'end_highlands'}.get(where, 'plains')), 'features': []}
+        yield Made(files, [kind, *told, *('> ' + c for c in put)], where=where)
+
+
+MAKERS = {'animals': animals, 'flat': flat, 'features': features, 'terrain': terrain, 'functions': functions, 'structures': structures, 'placed': placed}
 
 
 def write(path, files):
@@ -601,7 +646,7 @@ def dimensions(rng, made, van, n, per):
         return files, told
     for name, m in list(made.items())[:n]:
         d = f'd{len(told)}'
-        told[d] = [' | '.join(m.told)]
+        told[d] = [' | '.join(m.told).replace('t:X', f't:{name}_')]
         files.update(m.files)
         if hasattr(m, 'flat'):
             ty = f't:{name}_' if f'dimension_type/{name}_' in m.files else generator(m.where)['type']
@@ -625,9 +670,9 @@ def dimensions(rng, made, van, n, per):
 def kept(e):
     """A block entity without what is only there once it was loaded."""
     text = {'color': 'black', 'has_glowing_text': 0, 'messages': [''] * 4}
-    new = {'countdown': -1, 'last_vibration_frequency': 0, 'warning_level': 0, 'listener': {'event_delay': 0, 'selector': {'tick': -1}},
+    new = {'Age': 0, 'countdown': -1, 'last_vibration_frequency': 0, 'warning_level': 0, 'listener': {'event_delay': 0, 'selector': {'tick': -1}},
            'CookingTimes': [0] * 4, 'CookingTotalTimes': [0] * 4, 'back_text': text, 'front_text': text, 'is_waxed': 0}
-    return json.dumps({k: v for k, v in e.items() if k not in ('components', 'keepPacked') and v != [] and new.get(k) != v}, sort_keys=True, default=str)
+    return json.dumps({k: v for k, v in e.items() if k not in ('components', 'keepPacked', *(['LootTableSeed'] if LIVE else [])) and v != [] and new.get(k) != v}, sort_keys=True, default=str)
 
 
 def lights(x, y, kind):
@@ -651,7 +696,7 @@ def beings(c):
     for e in (c or {}).get('Entities', []):
         # (Two attributes of zombies come from the zombie's own random, which nothing seeds.)
         e = dict(e, attributes=sorted(({'id': a['id']} if short(a['id']) in ('knockback_resistance', 'spawn_reinforcements') else a for a in e.get('attributes', [])), key=str))
-        what = {k: json.dumps(v, sort_keys=True, default=str) for k, v in e.items() if k != 'UUID'}
+        what = {k: json.dumps(v, sort_keys=True, default=str) for k, v in e.items() if k != 'UUID' and not LIVE}
         out[short(e['id']), *(round(float(v), 3) for v in e['Pos'])].append(what)
     return out
 
@@ -737,7 +782,7 @@ def main():
     os.makedirs(work, exist_ok=True)
     work = os.path.abspath(work)
     kind = os.environ.get('KIND', 'features')
-    W.SIZE = 6 if kind == 'features' else 4
+    W.SIZE = {'features': 6, 'placed': 8}.get(kind, 4)
     pack = f'{work}/s{seed}.zip'
     if not os.path.exists(pack) or not os.path.exists(pack + '.json'):
         rng, jar = random.Random(int(seed)), zipfile.ZipFile(W.inner_jar(vdir))
@@ -759,7 +804,7 @@ def main():
     within = {d: [z.read(f'data/t/{k}/{d}.json').decode() for k in ('worldgen/biome', 'dimension') if f'data/t/{k}/{d}.json' in z.namelist()] for d in dims}
 
     texts = {n: z.read(n).decode() for n in z.namelist()}
-    asks = {f't:{d}': questions(texts, d) for d in dims}
+    asks = {f't:{d}': [c[2:] for c in told[d][0].split(' | ') if c[:2] == '> '] if kind == 'placed' else questions(texts, d) for d in dims}
     touch = {}
     for d in dims if kind == 'flat' else []:
         ty = json.loads(z.read(f'data/t/dimension/{d}.json'))['type']

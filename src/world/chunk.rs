@@ -1140,10 +1140,11 @@ impl Chunk {
         if (0..super::height()).contains(&y) { self.get(x, y, z) } else { ids::AIR }
     }
 
-    /// The height of the first free block above the column's top match of heightmap `kind`.
+    /// The height of the first free block above the column's top match of heightmap `kind`, the
+    /// bottom of the dimension if there is none.
     #[inline]
     pub fn top(&self, kind: usize, x: i32, z: i32) -> i32 {
-        self.heightmaps.get(kind, (((z & 15) << 4) | (x & 15)) as usize) as i32 + super::min_y()
+        (self.heightmaps.get(kind, (((z & 15) << 4) | (x & 15)) as usize) as i32 + super::min_y()).max(self.dim.min_y())
     }
 
     /// Set a block (y as for `get`); keeps counts and heightmaps current.

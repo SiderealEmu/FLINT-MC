@@ -954,7 +954,7 @@ impl Sim {
         let r = (cx - min.0).max(max.0 - cx).max(cz - min.1).max(max.1 - cz) + 1;
         let mut rand = crate::world::worldgen::rand::Random::legacy(fastrand::i64(..));
         let at = gp(corner);
-        self.with_gen_area(cx, cz, r, true, None, |l| tpl.place_in_world(l, at, at, &settings, &mut rand, 818));
+        self.with_gen_area(cx, cz, r, None, |l| tpl.place_in_world(l, at, at, &settings, &mut rand, 818));
         true
     }
 

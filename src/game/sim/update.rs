@@ -921,6 +921,21 @@ impl Sim {
         }
     }
 
+    /// A step of `StructureTemplate.updateShapeAtEdge`: a block and the one on a side of it take the shape
+    /// they give each other.
+    pub(super) fn shape_face(&mut self, p: P, dir: u8, flags: u32) {
+        let np = rel(p, dir);
+        let (s, ns) = (self.bs(p), self.bs(np));
+        let new = self.update_shape(s, p, dir, np, ns);
+        if new != s {
+            self.set_block_flags(p, new, flags);
+        }
+        let there = self.update_shape(ns, np, opposite(dir), p, new);
+        if there != ns {
+            self.set_block_flags(np, there, flags);
+        }
+    }
+
     /// `Block.updateFromNeighbourShapes`.
     pub(super) fn update_from_neighbour_shapes(&mut self, state: u16, p: P) -> u16 {
         if stays_as_it_is(state) {
@@ -933,6 +948,16 @@ impl Sim {
             s = self.update_shape(s, p, d, np, ns);
         }
         s
+    }
+
+    /// Whether there is a comparator that `update_neighbour_for_output_signal` would tell.
+    pub(super) fn comparator_beside(&self, p: P) -> bool {
+        HORIZONTAL.into_iter().any(|d| {
+            let np = rel(p, d);
+            self.world.loaded_block_near(&self.near, np[0], np[1], np[2]).is_some_and(|s| {
+                kind::of(s) == Kind::Comparator || conductor(self.carrier(np)) && kind::of(self.bs(rel(np, d))) == Kind::Comparator
+            })
+        })
     }
 
     /// `Level.updateNeighbourForOutputSignal`: comparators next to (or behind a conductor
