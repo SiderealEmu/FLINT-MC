@@ -4,11 +4,11 @@
 //! can not be compressed away (`stow`), and there are a few hundred of them for each player.
 //! Vanilla gives every block of a section as many bits as its rarest block needs. But land is
 //! made of lumps: most cubes of four blocks are of one kind, and most of the others of two. So
-//! each cube has a layout of its own here: a cube of one kind takes two bytes, one of two
-//! kinds twelve. Cubes that are the same are kept once. Any single value is still read
-//! directly, with two look-ups. Nothing is ever written in this form: what changes is
-//! laid out plainly first (`chunk::Packed::set`, `chunk::Light::set`).
-
+//! each cube has a layout of its own here: a cube of one kind takes two bytes or none, one of two
+//! kinds twelve. Where most of a cube is of one kind, only the others are told apart. Cubes that are
+//! the same are kept once. Any single value is still read directly, with two or three look-ups.
+//! Nothing is ever written in this form: what changes is laid out plainly first
+//! (`chunk::Packed::set`, `chunk::Light::set`).
 //!
 //! All sections of a chunk lie in one block of memory (`Yard`), and each `Bricks` is a place in it:
 //! some thirty blocks of all sizes for each chunk left a fifth of the memory between them unused,
@@ -19,7 +19,9 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU32, Ordering, fence};
 
 /// The cubes' heads and, behind them, what they hold. A head is a value (the cube is
-/// nothing else), or a layout and where the cube starts.
+/// nothing else), or a layout and where the cube starts. If nearly all are the same (air, rock, no
+/// light) that is there only once: `ONCE`, this head, a bit for each cube that has another (64 of
+/// them, in four numbers), then the others in order.
 ///
 /// It points to the first head. In front of that are how many numbers there are and how many lie
 /// between the start of the block and here, four bytes each (`LABEL`).
@@ -131,7 +133,7 @@ impl Yard {
         // SAFETY: only this looks at the part from `used` on, which is inside the block.
         unsafe {
             let head = self.start.as_ref();
-            assert!(len >= CUBES && self.used + Self::room(len) <= head.size as usize, "there is room for all of them");
+            assert!(self.used + Self::room(len) <= head.size as usize, "there is room for all of them");
             let at = self.used + LABEL;
             let to = self.start.cast::<u16>().add(at);
             to.cast::<u32>().sub(2).write(len as u32);
@@ -167,6 +169,12 @@ const VALUES: u16 = 1 << AT;
 /// Bits of a head for a value or a place.
 const AT: u32 = 13;
 const CUBES: usize = 64;
+/// In place of the first head. (No cube of several values starts among the heads.)
+const ONCE: u16 = 1 << AT;
+/// Where the others begin then.
+const FRONT: usize = 6;
+/// The most there may be of them: it takes longer to find one, and is not worth it for a few bytes.
+const OTHERS: usize = 24;
 
 /// The layouts: 0 is a cube of one value.
 /// Two values (a byte each), a bit for each block.
@@ -181,10 +189,27 @@ const SIXTEEN: u16 = 4;
 const BYTES: u16 = 5;
 /// The values themselves.
 const WORDS: u16 = 6;
+/// Mostly one value: that (a byte), and how many others there are (a byte). Then a bit for each
+/// block, whether it is of another; the others, a byte each; and which one it is for each block
+/// with a bit, in one bit, two or four.
+const PICKED: u16 = 7;
 /// For each layout: how many bits a block takes (a power of two) and how many values, a byte
 /// each, come before them.
 const LAYOUTS: [(u8, u8); 8] = [(0, 0), (0, 2), (1, 4), (2, 0), (2, 16), (3, 0), (4, 0), (0, 0)];
 const MASKS: [u16; 5] = [1, 3, 15, 0xff, 0xffff];
+
+/// Four numbers as one, the first lowest.
+#[inline(always)]
+fn four(d: &[u16]) -> u64 {
+    let d = d.first_chunk::<4>().expect("they are there");
+    d[0] as u64 | (d[1] as u64) << 16 | (d[2] as u64) << 32 | (d[3] as u64) << 48
+}
+
+/// In how many bits, as a power of two, `PICKED` says which of so many values.
+#[inline(always)]
+fn width(values: usize) -> usize {
+    (values > 2) as usize + (values > 4) as usize
+}
 
 /// The cube a block (y << 8 | z << 4 | x) is in, and its place there.
 #[inline(always)]
@@ -210,7 +235,7 @@ impl Bricks {
     /// that would take more than `most` bytes, or a value is too large.
     pub fn lay(values: &[u16; 4096], most: usize, out: &mut Vec<u16>) -> bool {
         let from = out.len();
-        let done = most >= CUBES * 2 && Self::lay_behind(values, most, from, out).is_some();
+        let done = Self::lay_behind(values, most, from, out).is_some();
         if !done {
             out.truncate(from);
         }
@@ -219,7 +244,7 @@ impl Bricks {
 
     fn lay_behind(values: &[u16; 4096], most: usize, from: usize, out: &mut Vec<u16>) -> Option<()> {
         out.resize(from + CUBES, 0);
-        let mut cube = [0u16; 64];
+        let (mut cube, mut heads) = ([0u16; 64], [0u16; CUBES]);
         for n in 0..CUBES {
             let at = first(n);
             for (row, to) in cube.as_chunks_mut::<4>().0.iter_mut().enumerate() {
@@ -231,32 +256,81 @@ impl Bricks {
                 return None;
             }
             if cube.as_chunks::<4>().0.iter().all(|row| *row == [v; 4]) {
-                out[from + n] = v;
+                heads[n] = v;
                 continue;
             }
             let start = out.len();
             let kind = lay_out(&cube, out)?;
             // The same cube may be there already: light and layers of rock repeat.
             let len = out.len() - start;
-            let same = out[from..from + n].iter().find_map(|&h| {
+            let same = heads[..n].iter().find_map(|&h| {
                 let at = (h & (VALUES - 1)) as usize;
-                (h >> AT == kind && out[from + at..from + at + len] == out[start..]).then_some(at)
+                (h >> AT == kind && out[from + at..].get(..len).is_some_and(|o| *o == out[start..]) && from + at < start).then_some(at)
             });
             if same.is_some() {
                 out.truncate(start);
             }
-            out[from + n] = kind << AT | same.unwrap_or(start - from) as u16;
-            if (out.len() - from) * 2 > most {
+            heads[n] = kind << AT | same.unwrap_or(start - from) as u16;
+            if (out.len() - from - CUBES) * 2 > most {
                 return None;
             }
         }
-        Some(())
+        // The most frequent head.
+        let mut sorted = heads;
+        sorted.sort_unstable();
+        let often = sorted.chunk_by(|a, b| a == b).max_by_key(|same| same.len()).expect("there are 64")[0];
+        let others = heads.iter().enumerate().fold(0u64, |bits, (n, &h)| bits | ((h != often) as u64) << n);
+        let n = others.count_ones() as usize;
+        if n > OTHERS {
+            out[from..from + CUBES].copy_from_slice(&heads);
+        } else {
+            // What the cubes hold moves up to the last of them.
+            let unused = CUBES - FRONT - n;
+            let placed = |h: u16| if h < VALUES { h } else { h - unused as u16 };
+            out[from] = ONCE;
+            out[from + 1] = placed(often);
+            (0..4).for_each(|k| out[from + 2 + k] = (others >> (k * 16)) as u16);
+            let others = heads.iter().enumerate().filter(|(n, _)| others >> n & 1 != 0);
+            out[from + FRONT..].iter_mut().zip(others).for_each(|(to, (_, &h))| *to = placed(h));
+            out.copy_within(from + CUBES.., from + FRONT + n);
+            out.truncate(out.len() - unused);
+        }
+        ((out.len() - from) * 2 <= most).then_some(())
+    }
+
+    #[inline(always)]
+    fn head_of(&self, cube: usize) -> u16 {
+        let all = self.all();
+        if all[0] != ONCE {
+            return all[cube];
+        }
+        let others = four(&all[2..]);
+        if others >> cube & 1 == 0 {
+            return all[1];
+        }
+        all[FRONT + (others & ((1 << cube) - 1)).count_ones() as usize]
+    }
+
+    /// The heads of all cubes.
+    fn heads(&self) -> [u16; CUBES] {
+        let all = self.all();
+        if all[0] != ONCE {
+            return *all.first_chunk().expect("they are there");
+        }
+        let (mut heads, mut others) = ([all[1]; CUBES], four(&all[2..]));
+        let mut at = FRONT;
+        while others != 0 {
+            heads[others.trailing_zeros() as usize] = all[at];
+            at += 1;
+            others &= others - 1;
+        }
+        heads
     }
 
     #[inline]
     pub fn get(&self, i: usize) -> u16 {
         let (cube, i) = place(i);
-        let head = self.all()[cube];
+        let head = self.head_of(cube);
         let v = head & (VALUES - 1);
         if head < VALUES { v } else { self.within(head >> AT, v as usize, i) }
     }
@@ -264,7 +338,10 @@ impl Bricks {
     /// Value `i` of the cube of this layout that starts at `at`.
     #[inline]
     fn within(&self, kind: u16, at: usize, i: usize) -> u16 {
-        // (All layouts are read the same way: a guess which it is would often be wrong.)
+        if kind == PICKED {
+            return self.picked(at, i);
+        }
+        // (All others are read the same way: a guess which it is would often be wrong.)
         let (bits, values) = LAYOUTS[(kind & 7) as usize];
         let (bits, at) = (bits as usize, at + values as usize / 2);
         let n = self.all()[at + (i << bits >> 4)] >> ((i << bits) & 15) & MASKS[bits];
@@ -274,6 +351,36 @@ impl Bricks {
         self.all()[at - values as usize / 2 + (n >> 1) as usize] >> ((n & 1) * 8) & 0xff
     }
 
+    /// `within` for a cube that is `PICKED`.
+    #[inline]
+    fn picked(&self, at: usize, i: usize) -> u16 {
+        let d = &self.all()[at..];
+        let others = four(&d[1..]);
+        if others >> i & 1 == 0 {
+            return d[0] & 0xff;
+        }
+        let values = (d[0] >> 8) as usize;
+        let bits = width(values);
+        let n = ((others & ((1 << i) - 1)).count_ones() as usize) << bits;
+        let which = d[5 + values.div_ceil(2) + (n >> 4)] >> (n & 15) & MASKS[bits];
+        d[5 + (which >> 1) as usize] >> ((which & 1) * 8) & 0xff
+    }
+
+    /// All others of a cube that is `PICKED`, each with its place.
+    #[inline]
+    fn picks(&self, at: usize, mut f: impl FnMut(usize, u16)) {
+        let d = &self.all()[at..];
+        let values = (d[0] >> 8) as usize;
+        let (bits, which) = (width(values), &d[5 + values.div_ceil(2)..]);
+        let (mut others, mut n) = (four(&d[1..]), 0);
+        while others != 0 {
+            let which = which[n >> 4] >> (n & 15) & MASKS[bits];
+            f(others.trailing_zeros() as usize, d[5 + (which >> 1) as usize] >> ((which & 1) * 8) & 0xff);
+            others &= others - 1;
+            n += 1 << bits;
+        }
+    }
+
     /// Sixteen of them in a line from block `at` on, four bits each: from west to east, or from
     /// north to south.
     pub fn line(&self, at: usize, east: bool) -> u64 {
@@ -281,7 +388,7 @@ impl Bricks {
         let mut line = 0;
         for four in 0..4 {
             let (cube, first) = place(at + four * 4 * step);
-            let head = self.all()[cube];
+            let head = self.head_of(cube);
             let v = head & (VALUES - 1);
             let part = if head < VALUES {
                 v as u64 * 0x1111
@@ -297,7 +404,7 @@ impl Bricks {
     /// 4 x 64, x fastest. Only the four layers around each of `layers` are looked at.
     pub fn which(&self, such: u64, layers: std::ops::Range<usize>, out: &mut [[u64; 4]; 16]) {
         for n in (layers.start >> 2) << 4..layers.end.div_ceil(4) << 4 {
-            let head = self.all()[n];
+            let head = self.head_of(n);
             let v = head & (VALUES - 1);
             let is = |v: u16| if v < 64 { such >> v & 1 } else { 0 };
             let bits = if head < VALUES {
@@ -306,6 +413,13 @@ impl Bricks {
                 let d: &[u16; 5] = self.all()[v as usize..].first_chunk().expect("a cube of two kinds");
                 let second = d[1] as u64 | (d[2] as u64) << 16 | (d[3] as u64) << 32 | (d[4] as u64) << 48;
                 is(d[0] >> 8).wrapping_neg() & second | is(d[0] & 0xff).wrapping_neg() & !second
+            } else if head >> AT == PICKED {
+                let (mut others, mut bits) = (0, 0);
+                self.picks(v as usize, |i, v| {
+                    others |= 1 << i;
+                    bits |= is(v) << i;
+                });
+                bits | is(self.all()[v as usize] & 0xff).wrapping_neg() & !others
             } else {
                 (0..64).fold(0, |all, i| all | is(self.within(head >> AT, v as usize, i)) << i)
             };
@@ -321,12 +435,12 @@ impl Bricks {
     /// The cube that value `i` is in: x fastest, then z, then y. `Ok`: all of it is this.
     #[inline]
     pub fn cube(&self, i: usize) -> Result<u16, [u16; 64]> {
-        self.nth_cube(place(i).0)
+        self.cube_of(self.head_of(place(i).0))
     }
 
+    /// The cube with this head.
     #[inline]
-    fn nth_cube(&self, n: usize) -> Result<u16, [u16; 64]> {
-        let head = self.all()[n];
+    fn cube_of(&self, head: u16) -> Result<u16, [u16; 64]> {
         let v = head & (VALUES - 1);
         if head < VALUES {
             return Ok(v);
@@ -345,15 +459,19 @@ impl Bricks {
             }
             NIBBLES => cube.iter_mut().enumerate().for_each(|(i, c)| *c = d[i >> 2] >> ((i & 3) * 4) & 15),
             BYTES => cube.iter_mut().enumerate().for_each(|(i, c)| *c = byte(i)),
+            PICKED => {
+                cube = [d[0] & 0xff; 64];
+                self.picks(v as usize, |i, v| cube[i] = v);
+            }
             kind => cube.iter_mut().enumerate().for_each(|(i, c)| *c = self.within(kind, v as usize, i)),
         }
         Err(cube)
     }
 
     pub fn unpack(&self, out: &mut [u16; 4096]) {
-        for n in 0..CUBES {
+        for (n, head) in self.heads().into_iter().enumerate() {
             let at = first(n);
-            let cube = self.nth_cube(n).map_or_else(|all| all, |one| [one; 64]);
+            let cube = self.cube_of(head).map_or_else(|all| all, |one| [one; 64]);
             for (row, from) in cube.as_chunks::<4>().0.iter().enumerate() {
                 let to = at + (row >> 2 << 8 | (row & 3) << 4);
                 out[to..to + 4].copy_from_slice(from);
@@ -383,9 +501,16 @@ impl Bricks {
             (v | v << 2) & 0x3333_3333
         }
         let mut out = [0; 256];
-        for (n, &head) in self.all()[..CUBES].iter().enumerate() {
+        for (n, head) in self.heads().into_iter().enumerate() {
             let (z, x) = ((n & 0x30) << 2 | (n & 0xc), (n & 3) * 16);
             let at = (head & (VALUES - 1)) as usize;
+            let mut picked = [0; 4];
+            if head >> AT == PICKED {
+                // (Each differs from the rest by some of its four bits.)
+                let rest = self.all()[at] & 15;
+                self.picks(at, |i, v| picked[i >> 4] |= ((v ^ rest) as u64) << ((i & 15) * 4));
+                picked.iter_mut().for_each(|layer| *layer ^= rest as u64 * ONES);
+            }
             for y in 0..4 {
                 // A layer of the cube, all sixteen.
                 let layer = if head < VALUES {
@@ -405,6 +530,7 @@ impl Bricks {
                             let high = times(d[1] & 0xff) & !b | times(d[1] >> 8) & b;
                             low & !c | high & c
                         }
+                        PICKED => picked[y],
                         NIBBLES => d[y * 4..y * 4 + 4].iter().rev().fold(0, |all, &row| all << 16 | row as u64),
                         kind => (0..16).rev().fold(0, |all, i| all << 4 | self.within(kind, at, y << 4 | i) as u64),
                     }
@@ -446,6 +572,21 @@ impl Bricks {
     }
 }
 
+/// `PICKED`: all is `rest` but these places, and there it is the `which`-th of these values.
+fn pick(rest: u16, values: &[u16], mut places: u64, which: impl Fn(usize) -> u16, out: &mut Vec<u16>) {
+    out.push(rest | (values.len() as u16) << 8);
+    out.extend((0..4).map(|k| (places >> (k * 16)) as u16));
+    out.extend(values.chunks(2).map(|v| v[0] | v.get(1).map_or(0, |v| v << 8)));
+    let (bits, from) = (width(values.len()), out.len());
+    out.resize(from + ((places.count_ones() as usize) << bits).div_ceil(16), 0);
+    let mut n = 0;
+    while places != 0 {
+        out[from + (n >> 4)] |= which(places.trailing_zeros() as usize) << (n & 15);
+        n += 1 << bits;
+        places &= places - 1;
+    }
+}
+
 /// Write a cube of several values in its smallest layout; returns which that is.
 fn lay_out(cube: &[u16; 64], out: &mut Vec<u16>) -> Option<u16> {
     // Most are of two values.
@@ -480,6 +621,23 @@ fn lay_out(cube: &[u16; 64], out: &mut Vec<u16>) -> Option<u16> {
     }
     let bytes = |out: &mut Vec<u16>, v: &[u16]| out.extend(v.as_chunks::<2>().0.iter().map(|b| b[0] | b[1] << 8));
     let nibbles = |out: &mut Vec<u16>, v: &[u16; 64]| out.extend(v.as_chunks::<4>().0.iter().map(|b| b[0] | b[1] << 4 | b[2] << 8 | b[3] << 12));
+    if n <= 16 && most <= 0xff {
+        // Is it mostly one of them?
+        let mut count = [0u8; 16];
+        which.iter().for_each(|&w| count[w as usize] += 1);
+        let main = (0..n).max_by_key(|&k| count[k]).expect("there are some");
+        let (left, values) = (64 - count[main] as u32, n - 1);
+        let plain = if n <= 4 { 20 } else if most < 16 { 32 } else { 48 };
+        let picked = 10 + values.next_multiple_of(2) + ((left as usize) << width(values)).div_ceil(16) * 2;
+        if picked + 4 <= plain {
+            let rest = kinds[main];
+            kinds.copy_within(main + 1..n, main);
+            let places = which.iter().enumerate().fold(0u64, |bits, (i, &w)| bits | ((w as usize != main) as u64) << i);
+            let which = |i: usize| which[i] - (which[i] as usize > main) as u16;
+            pick(rest, &kinds[..values], places, which, out);
+            return Some(PICKED);
+        }
+    }
     Some(if most >= VALUES {
         return None;
     } else if most > 0xff {
@@ -512,7 +670,7 @@ mod tests {
     fn a_block_stays_as_long_as_anything_in_it() {
         let mut rng = fastrand::Rng::with_seed(5);
         for _ in 0..200 {
-            let raws: Vec<Vec<u16>> = (0..rng.usize(1..40)).map(|_| (0..rng.usize(CUBES..900)).map(|_| rng.u16(..)).collect()).collect();
+            let raws: Vec<Vec<u16>> = (0..rng.usize(1..40)).map(|_| (0..rng.usize(FRONT..900)).map(|_| rng.u16(..)).collect()).collect();
             let mut yard = Yard::new(raws.iter().map(|r| Yard::room(r.len())).sum());
             let all: Vec<Bricks> = raws.iter().map(|r| yard.put(r.iter().copied())).collect();
             assert!(all.iter().zip(&all[1..]).all(|(a, b)| !a.is(b)) && all[0].is(&all[0].clone()));
@@ -541,17 +699,20 @@ mod tests {
     #[test]
     fn holds_what_it_was_made_of() {
         let mut rng = fastrand::Rng::with_seed(3);
-        let mut seen = [0; 7];
+        let mut seen = [0; 8];
         for round in 0..600 {
             let kinds = [1, 2, 3, 5, 12, 16, 40, 200, 700, 4096][round % 10];
             let lump = [1, 2, 4, 16][rng.usize(..4)];
             let some: Vec<u16> = (0..64).map(|_| rng.u16(..kinds)).collect();
             let v: [u16; 4096] = std::array::from_fn(|i| {
                 let (x, y, z) = (i & 15, i >> 8, i >> 4 & 15);
-                if rng.u8(..60) == 0 { rng.u16(..kinds) } else { some[(x / lump * 7 + y / lump * 13 + z / lump * 29) % 64] }
+                if rng.u8(..60) == 0 || rng.u8(..6) == 0 && x / 4 == round % 4 { rng.u16(..kinds) } else { some[(x / lump * 7 + y / lump * 13 + z / lump * 29) % 64] }
             });
             let b = Bricks::new(&v, usize::MAX).unwrap();
-            (0..CUBES).for_each(|c| seen[(b.raw()[c] >> AT) as usize] += 1);
+            for head in b.heads() {
+                seen[(head >> AT) as usize] += 1;
+            }
+            assert!((0..CUBES).all(|c| b.head_of(c) == b.heads()[c]), "round {round}");
             assert!((0..4096).all(|i| b.get(i) == v[i]), "round {round}");
             let mut out = [0; 4096];
             b.unpack(&mut out);
@@ -581,6 +742,6 @@ mod tests {
         assert_eq!(Bricks::new(&v, usize::MAX).unwrap().size(), 128 + 8192);
         // One layer of something in a whole section is a few cubes, and the same ones.
         let v: [u16; 4096] = std::array::from_fn(|i| (i >> 8 == 6) as u16);
-        assert_eq!(Bricks::new(&v, usize::MAX).unwrap().size(), 128 + 10);
+        assert_eq!(Bricks::new(&v, usize::MAX).unwrap().size(), 12 + 32 + 10);
     }
 }
