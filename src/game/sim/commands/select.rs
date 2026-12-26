@@ -619,14 +619,22 @@ impl Sim {
             self.find_by(look, every_dim, &mut long, false);
             self.find_by(look, every_dim, found, true);
             let ids = |l: &[Hit]| l.iter().map(|h| h.id).collect::<Vec<_>>();
-            assert_eq!(ids(found), ids(&long), "a search by scores: {:?}", look.sel);
+            if look.any {
+                assert!(found.is_empty() == long.is_empty() && found.iter().all(|h| long.is_empty() || self.seen(h.id).is_some()), "{:?}", look.sel);
+            } else if look.sel.order == Order::Nearest {
+                assert_eq!(look.pick(found.clone()), look.pick(long), "the nearest: {:?}", look.sel);
+            } else {
+                assert_eq!(ids(found), ids(&long), "a search by scores: {:?}", look.sel);
+            }
         }
         #[cfg(not(test))]
         self.find_by(look, every_dim, found, true);
     }
 
-    /// `by_scores`: where few have a score that is asked for, only those may be looked at.
-    fn find_by(&self, look: &Look, every_dim: bool, found: &mut Vec<Hit>, by_scores: bool) {
+    /// `short`: without a look at everybody it is not needed for. Where few have a score that is
+    /// asked for, only those are looked at; whether there is anybody, the first one tells; and who
+    /// is further away than the nearest so far is not looked at any more.
+    fn find_by(&self, look: &Look, every_dim: bool, found: &mut Vec<Hit>, short: bool) {
         if let Target::Uuid(u) = look.sel.target {
             let there = |p: &&Player| p.snap.uuid == u && !look.hidden.contains(&p.snap.id);
             let player = if every_dim { self.players.all().find(there) } else { self.players.values().find(|p| there(p) && !p.body_gone()) };
@@ -653,6 +661,23 @@ impl Sim {
         let list = &self.mobs.list;
         let tag = look.tags_asked().min_by_key(|t| list.tag_count(t));
         if let Some(area) = &look.area {
+            if short && look.any {
+                let tys = if let Kinds::Some(tys) = &look.mobs { Some(&tys[..]) } else { None };
+                let may = |at: [f64; 3]| look.sel.reaches(at, look.pos);
+                let mut one = players.into_iter().next();
+                if one.is_none() && !matches!(look.mobs, Kinds::None) {
+                    one = list.one_near(area, tag, tys, |m| may(m.pos), |m| self.matches(look, Seen::Mob(m))).map(|m| Seen::Mob(m));
+                }
+                if one.is_none() && look.lights {
+                    one = self.entities.one_near(area, tag, None, |e| may(e.pos), |e| self.matches(look, Seen::Light(e))).map(Seen::Light);
+                }
+                return found.extend(one.map(hit));
+            }
+            if short
+                && let Some(near) = self.nearest(look, area, &players, tag)
+            {
+                return found.extend(near.into_iter().map(hit));
+            }
             let near = self.seen_near(area, players, look.lights, &look.mobs, tag, |at| look.sel.reaches(at, look.pos));
             let room = look.limit - found.len();
             return found.extend(near.into_iter().filter(|e| self.matches(look, *e)).take(room).map(hit));
@@ -662,7 +687,7 @@ impl Sim {
         let tagged = tag.map_or(usize::MAX, |t| list.tag_count(t));
         let of_kinds = self.of_kinds(look);
         let lights = if look.lights { tag.map_or(usize::MAX, |t| self.entities.tag_count(t)).min(self.entities.len()) } else { 0 };
-        let scored = if by_scores { self.few_scored(look.sel, of_kinds.min(tagged) + lights) } else { None };
+        let scored = if short { self.few_scored(look.sel, of_kinds.min(tagged) + lights) } else { None };
         if let Some(them) = &scored {
             few.extend(them.iter().filter_map(|&u| self.entities.get(&self.entities.by_uuid(u)?)).map(Seen::Light).filter(|e| self.matches(look, *e)));
             few.sort_unstable_by_key(|e| e.place());
@@ -695,6 +720,56 @@ impl Sim {
         };
         let room = look.limit - found.len();
         found.extend(few.take(room).map(hit));
+    }
+
+    /// Those of an area that a selector for the nearest few can mean, in the order a search finds
+    /// them, with some that are further away. None if that is not what is asked for, or another
+    /// way is as quick.
+    fn nearest<'a>(&'a self, look: &Look, area: &Aabb, players: &[Seen<'a>], tag: Option<&str>) -> Option<Vec<Seen<'a>>> {
+        const FEW: usize = 8;
+        let max = look.sel.max;
+        // (A predicate may roll dice.)
+        if look.sel.order != Order::Nearest || max > FEW || !look.predicates.is_empty() {
+            return None;
+        }
+        let mut near: Vec<Seen> = Vec::new();
+        let mut best: SmallVec<[f64; FEW + 1]> = SmallVec::new();
+        let far = std::cell::Cell::new(f64::INFINITY);
+        let mut add = |e: Seen<'a>| {
+            let d = dist_sqr(e.pos(), look.pos);
+            if d > far.get() {
+                return;
+            }
+            near.push(e);
+            best.insert(best.partition_point(|&b| b <= d), d);
+            if best.len() >= max {
+                best.truncate(max);
+                far.set(best[max - 1]);
+            }
+        };
+        for &p in players {
+            add(p);
+        }
+        let tys = if let Kinds::Some(tys) = &look.mobs { Some(&tys[..]) } else { None };
+        let mut mob = |m: &'a Box<Mob>| {
+            if self.matches(look, Seen::Mob(m)) {
+                add(Seen::Mob(m));
+            }
+        };
+        if !matches!(look.mobs, Kinds::None) && !self.mobs.list.each_nearer(area, tag, tys, look.pos, &far, &mut mob) {
+            return None;
+        }
+        if look.lights {
+            for e in self.entities.near_that(area, tag, |e| look.sel.reaches(e.pos, look.pos)) {
+                if self.matches(look, Seen::Light(e)) {
+                    add(Seen::Light(e));
+                }
+            }
+        }
+        if near.len() > 1 {
+            near.sort_by_cached_key(|e| e.turn());
+        }
+        Some(near)
     }
 
     /// How many mobs there are of the types it can be.
