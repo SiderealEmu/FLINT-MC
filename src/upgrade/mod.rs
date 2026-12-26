@@ -101,6 +101,9 @@ struct Global {
     /// Sockets inherited from the previous process, until a listener claims them.
     inherited: Mutex<HashMap<String, sockets::Raw>>,
     busy: AtomicBool,
+    /// The file that the last update took: the one this process was started from by an older one,
+    /// then the one it hands over to.
+    taken: Mutex<Option<OnDisk>>,
     ctx: Mutex<Option<Ctx>>,
     /// The older process this one took over from: it relays the sessions it still holds.
     upstream: Mutex<Option<Arc<Mux>>>,
@@ -138,6 +141,7 @@ fn g() -> &'static Global {
         kept: Default::default(),
         inherited: Default::default(),
         busy: AtomicBool::new(false),
+        taken: Default::default(),
         ctx: Default::default(),
         upstream: Default::default(),
         legacy: Default::default(),
@@ -427,6 +431,36 @@ struct Env {
     /// Somebody can type at the bottom of the terminal, which the new process's lines have to
     /// respect until it gets the terminal.
     edits: bool,
+    /// What the new process is started from. By the time it looks itself there may be another.
+    file: Option<OnDisk>,
+}
+
+/// A file as it was at some moment. One that was put in its place has another size or date.
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
+struct OnDisk {
+    path: String,
+    len: u64,
+    /// Since 1970.
+    changed: Option<Duration>,
+}
+
+impl OnDisk {
+    fn look(path: &std::path::Path) -> Option<OnDisk> {
+        let m = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+        let changed = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+        Some(OnDisk { path: OnDisk::name(path), len: m.len(), changed })
+    }
+
+    fn name(path: &std::path::Path) -> String {
+        std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().into_owned()
+    }
+}
+
+/// The file this process was started from. (An older process that started it says so: the system calls
+/// a file that was replaced since then "flint (deleted)".)
+pub fn own_file() -> PathBuf {
+    let told = g().taken.lock().as_ref().map(|f| PathBuf::from(&f.path));
+    told.unwrap_or_else(|| std::env::current_exe().unwrap_or_else(|_| PathBuf::from("flint")))
 }
 
 /// What is said where one of the two does not know about `Told`: the players that stay
@@ -537,6 +571,7 @@ async fn takeover_from(env: &str, edits: bool) -> Result<Takeover, String> {
     }
     set_gate(Gate::Waiting);
     g().adopted.store(env.adopts, Ordering::Release);
+    *g().taken.lock() = env.file;
     *g().inherited.lock() = env.sockets;
     let mut stream = TcpStream::connect(&env.relay).await.map_err(|e| format!("cannot reach the running server at {}: {e}", env.relay))?;
     let _ = stream.set_nodelay(true);
@@ -713,12 +748,18 @@ async fn tell_in_order(mut list: mpsc::UnboundedReceiver<Answer>, patience: Dura
     }
 }
 
+const ALREADY: &str = "an update is already running";
+
 /// Hand the server to a new binary (`exe`, or the path this process was started from).
 /// What came of it goes to the log, and to a file that stays (`journal`).
 pub async fn run(exe: Option<PathBuf>) -> Result<String, String> {
+    let file = exe.clone().or_else(|| g().ctx.lock().as_ref().map(|c| c.exe.clone()));
     let r = run_with(exe, None).await;
-    if let Err(e) = &r {
-        log::error!("{}", failed(e));
+    match &r {
+        // (An updater and `watch`, say, both asked for it.)
+        Err(e) if e == ALREADY && file.is_some_and(|f| is_taken(&f)) => log::info!("The update that is already running takes this file"),
+        Err(e) => log::error!("{}", failed(e)),
+        Ok(_) => {}
     }
     r
 }
@@ -731,7 +772,7 @@ pub async fn run_with(exe: Option<PathBuf>, rewind: Option<Rewind>) -> Result<St
         return Err("this process already handed the server over".into());
     }
     if g.busy.swap(true, Ordering::AcqRel) {
-        return Err("an update is already running".into());
+        return Err(ALREADY.into());
     }
     // (Looked at after `busy` is set, which `call_off` looks at after setting this.)
     if let Some(why) = stopping() {
@@ -740,7 +781,9 @@ pub async fn run_with(exe: Option<PathBuf>, rewind: Option<Rewind>) -> Result<St
     }
     // (A backup that is being made is given up, and there is no other until this is over.)
     let none = if rewind.is_none() { Some(crate::backup::hold_off().await) } else { None };
-    let r = run_inner(&ctx, exe.unwrap_or_else(|| ctx.exe.clone()), rewind).await;
+    let exe = exe.unwrap_or_else(|| ctx.exe.clone());
+    *g.taken.lock() = OnDisk::look(&exe);
+    let r = run_inner(&ctx, exe, rewind).await;
     if r.is_err() {
         crate::terminal::shared(false);
         crate::terminal::take_back();
@@ -756,6 +799,12 @@ pub async fn run_with(exe: Option<PathBuf>, rewind: Option<Rewind>) -> Result<St
     }
     g.busy.store(false, Ordering::Release);
     r
+}
+
+/// Whether the last update took just this file, as it is now.
+fn is_taken(file: &std::path::Path) -> bool {
+    let now = OnDisk::look(file);
+    now.is_some() && now == *g().taken.lock()
 }
 
 /// Why no update goes on, if the server was told to stop.
@@ -1138,7 +1187,7 @@ fn start_child(ctx: &Ctx, exe: &std::path::Path) -> Result<Starting, Failed> {
 
     // The child inherits the listening sockets (only for the moment it is started).
     let adopts = sockets::adopts() || g.adopted.load(Ordering::Acquire);
-    let mut env = Env { handoff: HANDOFF, relay: addr.to_string(), token: token.clone(), sockets: HashMap::new(), adopts, packs: crate::data::start_files::fingerprint(), judges: true, edits: crate::terminal::editing() };
+    let mut env = Env { handoff: HANDOFF, relay: addr.to_string(), token: token.clone(), sockets: HashMap::new(), adopts, packs: crate::data::start_files::fingerprint(), judges: true, edits: crate::terminal::editing(), file: g.taken.lock().clone() };
     crate::terminal::shared(env.edits);
     let child = {
         let kept = g.kept.lock();
@@ -1232,16 +1281,16 @@ async fn hand_over(stream: &mut TcpStream, mut child: std::process::Child, hando
 /// `[upgrade] watch`: update by itself when the binary on disk changes.
 pub async fn watch_binary() {
     let Some(exe) = g().ctx.lock().as_ref().map(|c| c.exe.clone()) else { return };
-    let look = |p: &std::path::Path| std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| (m.len(), m.modified().ok()));
     // What this process runs (or last tried), and what the file looked like a moment ago.
-    let mut current = look(&exe);
-    let mut seen = current;
+    let from = g().taken.lock().clone().filter(|f| f.path == OnDisk::name(&exe));
+    let mut current = from.or_else(|| OnDisk::look(&exe));
+    let mut seen = current.clone();
     loop {
         tokio::time::sleep(Duration::from_secs(2)).await;
         if is_handed_over() {
             return;
         }
-        let now = look(&exe);
+        let now = OnDisk::look(&exe);
         if now.is_none() || now == current {
             seen = now;
             continue;
@@ -1251,10 +1300,18 @@ pub async fn watch_binary() {
             seen = now;
             continue;
         }
-        if g().busy.load(Ordering::Acquire) {
+        let busy = g().busy.load(Ordering::Acquire);
+        if now == *g().taken.lock() {
             // Whoever put it there (an updater, say) has started the update as well.
-            log::info!("{} changed on disk: an update is already running", exe.display());
+            if busy {
+                log::info!("{} changed on disk: an update to it is already running", exe.display());
+            }
             current = now;
+            continue;
+        }
+        if busy {
+            // Yet another one: its turn comes when the update is over. Here if that fails, and otherwise
+            // in the new process, which is told what it was started from.
             continue;
         }
         log::info!("{} changed on disk: updating", exe.display());
@@ -1367,6 +1424,38 @@ pub async fn relay_until_done(mut stop: mpsc::UnboundedReceiver<&str>) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_that_changes_again_is_another_one() {
+        let dir = std::env::temp_dir().join(format!("flint-taken-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("flint");
+        assert_eq!(OnDisk::look(&file), None);
+        assert_eq!(OnDisk::look(&dir), None);
+        std::fs::write(&file, "one").unwrap();
+        let first = OnDisk::look(&file).unwrap();
+        assert_eq!(OnDisk::look(&file).as_ref(), Some(&first));
+        // (The new process is told of it in words.)
+        let env = Env { file: Some(first.clone()), ..Default::default() };
+        let told: Env = serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
+        assert_eq!(told.file.as_ref(), Some(&first));
+        // An older server does not say.
+        assert_eq!(serde_json::from_str::<Env>("{\"handoff\":1}").unwrap().file, None);
+        // Another of the same size, a moment later.
+        let later = std::time::SystemTime::now() + Duration::from_secs(5);
+        std::fs::write(&file, "two").unwrap();
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(later).unwrap();
+        let second = OnDisk::look(&file).unwrap();
+        assert_ne!(second, first);
+        *g().taken.lock() = Some(first);
+        assert!(!is_taken(&file));
+        *g().taken.lock() = Some(second);
+        assert!(is_taken(&file));
+        std::fs::remove_file(&file).unwrap();
+        assert!(!is_taken(&file));
+        *g().taken.lock() = None;
+        std::fs::remove_dir(&dir).unwrap();
+    }
 
     #[test]
     fn upgrade_is_a_console_command_of_its_own() {
