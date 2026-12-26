@@ -14,6 +14,7 @@ use super::blocks::PathType;
 use super::decor::solid::Ship;
 use super::path::{self, PathMob};
 use super::view::BlockView;
+use crate::data::generated as ids;
 use crate::game::physics::Aabb;
 use crate::world::border::Edges;
 
@@ -39,6 +40,13 @@ impl<'a> Ways<'a> {
         self.ships.iter().any(|s| s.reaches(at, 1.5))
     }
 
+    /// The block there, by the structures that are not said to be left out.
+    fn block_of(&self, but: Option<i32>, [x, y, z]: [i32; 3]) -> u16 {
+        let at = [x, y, z].map(|v| v as f64 + 0.5);
+        let mut near = self.ships.iter().filter(|s| Some(s.id) != but && s.reaches(at, 0.0));
+        near.find_map(|s| s.shape.state(s.cell(at))).unwrap_or_else(|| self.world.block(x, y, z))
+    }
+
     /// How far the floor of a structure is above the block's floor, for who is put there: at most
     /// half a block, or `Ways` had it a block higher.
     pub fn lift(&self, p: [i32; 3], width: f64) -> f64 {
@@ -52,8 +60,7 @@ impl<'a> Ways<'a> {
 
 impl BlockView for Ways<'_> {
     fn block(&self, x: i32, y: i32, z: i32) -> u16 {
-        let at = [x, y, z].map(|v| v as f64 + 0.5);
-        self.ships.iter().filter(|s| s.reaches(at, 0.0)).find_map(|s| s.shape.state(s.cell(at))).unwrap_or_else(|| self.world.block(x, y, z))
+        self.block_of(None, [x, y, z])
     }
     fn loaded(&self, x: i32, z: i32) -> bool {
         self.world.loaded(x, z)
@@ -111,9 +118,23 @@ impl<'a> Aboard<'a> {
     /// The mob as it stands on the structure.
     pub fn takes(&self, m: &mut PathMob) {
         m.pos = self.ship.inside(m.pos);
-        m.width = self.ship.girth(m.width);
+        let girth = self.ship.girth(m.width);
+        (m.askew, m.width) = (m.width < 1.0 && girth >= 1.0, girth);
         m.home = m.home.map(|h| self.ship.cell(h.map(|v| v as f64 + 0.5)));
         (m.min_y, m.sea_level) = (self.level(m.min_y), self.level(m.sea_level));
+    }
+
+    /// Which place of the structure somewhere in the world is. What is over the edge of the deck on the world's
+    /// grid can be beside it here, over nothing: then it is the nearest one on it.
+    pub fn place(&self, p: [f64; 3]) -> [i32; 3] {
+        let (at, exact) = (self.ship.cell(p), self.ship.inside(p));
+        if self.block(at[0], at[1] - 1, at[2]) != ids::AIR {
+            return at;
+        }
+        let far = |c: &[i32; 3]| (c[0] as f64 + 0.5 - exact[0]).powi(2) + (c[2] as f64 + 0.5 - exact[2]).powi(2);
+        let beside = (-1..=1).flat_map(|x| (-1..=1).map(move |z| [at[0] + x, at[1], at[2] + z]));
+        let near = beside.filter(|c| self.ship.shape.state([c[0], c[1] - 1, c[2]]).is_some());
+        near.min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(at)
     }
 
     fn out(&self, x: i32, y: i32, z: i32) -> [i32; 3] {
@@ -123,10 +144,8 @@ impl<'a> Aboard<'a> {
 
 impl BlockView for Aboard<'_> {
     fn block(&self, x: i32, y: i32, z: i32) -> u16 {
-        self.ship.shape.state([x, y, z]).unwrap_or_else(|| {
-            let [x, y, z] = self.out(x, y, z);
-            self.ways.block(x, y, z)
-        })
+        // (Without its own once more: where those are on the world's grid there would be floor beside the deck.)
+        self.ship.shape.state([x, y, z]).unwrap_or_else(|| self.ways.block_of(Some(self.ship.id), self.out(x, y, z)))
     }
     fn loaded(&self, x: i32, z: i32) -> bool {
         let [x, _, z] = self.out(x, 0, z);
