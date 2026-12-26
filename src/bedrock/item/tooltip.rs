@@ -1,9 +1,10 @@
 //! What Java's game writes about an item by itself and Bedrock's does not (`ItemStack.addDetailsToTooltip`): what a potion with
-//! effects of its own does and how it is called, and the attributes a stack changes. Data packs and plugins make such things.
+//! effects of its own does and how it is called, trims, and the attributes a stack changes. Data packs and plugins make such things.
 
 use super::{potion_of, strip};
 use crate::game::ItemStack;
 use crate::game::effect::{self, Effect};
+use crate::game::mob::decor::mannequin::read_profile;
 use crate::nbt::{Compound, Tag};
 use crate::plugin::item_looks;
 use crate::text::Text;
@@ -30,8 +31,14 @@ fn is_known(s: &ItemStack) -> bool {
     potion_of(s).is_some() && item_looks::of(s).is_none()
 }
 
-/// The name of a potion or an arrow that Bedrock would call something else. (`PotionItem.getName`)
+/// The name of a potion or an arrow that Bedrock would call something else (`PotionItem.getName`), and of a head that is known
+/// to be somebody's (`PlayerHeadItem.getName`).
 pub fn name(s: &ItemStack) -> Option<Text> {
+    if s.info().name == "player_head" {
+        let owner = read_profile(s.component("profile")?)?;
+        let owner = owner.as_compound().and_then(|c| c.str("name"))?;
+        return Some(Text::tr("block.minecraft.player_head.named", vec![Text(Tag::String(owner.into()))]));
+    }
     let item = FILLED.into_iter().find(|n| *n == s.info().name)?;
     let contents = s.component("potion_contents");
     let own = contents.and_then(Tag::as_compound).and_then(|c| c.str("custom_name"));
@@ -47,6 +54,9 @@ pub fn before(s: &ItemStack) -> Vec<String> {
     let mut out = Vec::new();
     if FILLED.contains(&s.info().name) && shows(s, "potion_contents") {
         effects(s, &mut out);
+    }
+    if let Some(Tag::Compound(trim)) = s.component("trim").filter(|_| shows(s, "trim") && super::games_trim(s).is_none()) {
+        upgrade(trim, crate::data::items::datapack_json, &mut out);
     }
     out
 }
@@ -93,6 +103,19 @@ fn effects(s: &ItemStack, out: &mut Vec<String>) {
         let shown = if operation == 0 { amount } else { amount * 100.0 };
         out.extend(change(shown, operation, attribute).map(|text| line(if amount > 0.0 { '9' } else { 'c' }, text)));
     }
+}
+
+/// What armour is trimmed with, in the words of the data pack that brings it: its look Bedrock's game does not have.
+/// (`ArmorTrim.addToTooltip`)
+fn upgrade(trim: &Compound, file: impl Fn(&str) -> Option<serde_json::Value>, out: &mut Vec<String>) {
+    let described = |what: &str| {
+        let of = trim.str(what).map(strip)?;
+        file(&format!("trim_{what}/{of}"))?.get("description").map(crate::game::predicate::json_tag)
+    };
+    let (Some(material), Some(pattern)) = (described("material"), described("pattern")) else { return };
+    let colour = material.as_compound().and_then(|m| m.str("color")).unwrap_or("gray").to_string();
+    out.push(line('7', Text::key("item.minecraft.smithing_template.upgrade")));
+    out.extend([Text(pattern).color(&colour), Text(material)].map(|text| format!(" {}", text.to_bedrock())));
 }
 
 /// `Levitation II (00:30)`
@@ -180,7 +203,9 @@ fn told(m: &Compound) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::bedrock::item::user_nbt;
+    use serde_json::json;
 
     /// The name and the lines a Bedrock player reads of `/give @s <item>`, without the codes for grey, not leaning and so on.
     fn read(item: &str) -> (String, Vec<String>) {
@@ -213,6 +238,26 @@ mod tests {
         assert_eq!(read("lingering_potion[potion_contents={custom_effects:[{id:weakness,duration:400000}]}]").1[0], "§cWeakness (01:23:20)");
         assert_eq!(read("potion[potion_contents={custom_effects:[{id:luck,duration:9,amplifier:9}]}]").1[0], "§9Luck 10");
         assert_eq!(read("potion[potion_contents={custom_effects:[{id:luck,duration:9}]},tooltip_display={hide_tooltip:true}]").1, [""; 0]);
+    }
+
+    #[test]
+    fn trims_of_data_packs_are_told() {
+        let file = |path: &str| match path {
+            "trim_material/cool:moon" => Some(json!({ "asset_name": "moon", "description": { "text": "Moonstone", "color": "gold" } })),
+            "trim_pattern/cool:waves" => Some(json!({ "asset_id": "cool:waves", "description": "Waves" })),
+            _ => crate::data::items::datapack_json(path),
+        };
+        let told = |material: &str, pattern: &str| {
+            let mut lines = Vec::new();
+            let trim = [("material", material), ("pattern", pattern)].map(|(k, id)| (k.to_string(), Tag::String(id.into())));
+            upgrade(&Compound::of(trim.into()), file, &mut lines);
+            lines
+        };
+        assert_eq!(told("cool:moon", "cool:waves"), ["§r§7Upgrade: ", " §r§6Waves§r", " §r§6Moonstone§r"]);
+        assert!(told("minecraft:emerald", "cool:waves")[2].contains("Emerald Material"));
+        assert_eq!(told("cool:gone", "minecraft:coast"), [""; 0]);
+        // Those of the game need no words.
+        assert_eq!(read("iron_boots[trim={material:gold,pattern:coast}]").1, [""; 0]);
     }
 
     #[test]

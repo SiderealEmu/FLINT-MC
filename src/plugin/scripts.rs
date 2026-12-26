@@ -248,6 +248,15 @@ impl Script {
         std::mem::take(&mut *self.rest.lock())
     }
 
+    /// The data pack in a pack for Java, read for nothing but itself.
+    pub fn data_pack(&self) -> Option<java_pack::Rest> {
+        let pack = self.pack().ok().filter(|p| p.is_java())?;
+        let rest = java_pack::for_server(&pack.names(), &|name| pack.read(name));
+        drop(pack);
+        self.close();
+        rest
+    }
+
     /// Nothing more is read of the add-on for now.
     pub fn close(&self) {
         if let Some(open) = &self.addon {

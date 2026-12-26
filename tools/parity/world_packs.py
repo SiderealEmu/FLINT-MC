@@ -267,7 +267,7 @@ def from_file(case):
 
 
 def serve(side, d, case, vdir, flint, port, backwards=False, few=False, touch={}, asks={}):
-    """Makes the land and stops again. `backwards`: one chunk after the other from the far corner on, so in another order.
+    """Makes the land and stops again. `backwards`: one chunk after the other from the far corner on, so in another order (-1: from the near one).
     `few`: an area is let go before the next, for many of them. `touch`: the lowest layer of flat dimensions, where each chunk gets
     another block: Flint does not save flat land that nobody changed. `asks`: commands for each dimension; the answers go into answers.json."""
     level, pack, areas = CASES[case]
@@ -317,8 +317,11 @@ def serve(side, d, case, vdir, flint, port, backwards=False, few=False, touch={}
         for c in ('gamerule random_tick_speed 0', f'gamerule spawn_mobs {str(few).lower()}', 'tick freeze'):
             say(c)
         def ask(dim, x, z):
-            for cx, cz in [(cx, cz) for cx in range(x + SIZE - 1, x - 1, -1) for cz in range(z + SIZE - 1, z - 1, -1)] if backwards else []:
+            line = [(cx, cz) for cx in range(x - 1, x + SIZE + 1) for cz in range(z - 1, z + SIZE + 1)] if backwards else []
+            for k, (cx, cz) in enumerate(line if backwards == -1 else line[::-1]):
                 say('execute in %s run forceload add %d %d' % (dim, cx * 16, cz * 16))
+                # (Each waits for the one before: water begins to flow chunk by chunk, and whose turn is first decides where to.)
+                until(lambda t: 'alone-%s-%d-' % (dim, k) in t or say('execute in %s if loaded %d 64 %d run say alone-%s-%d-' % (dim, cx * 16, cz * 16, dim, k)), 60)
             say('execute in %s run forceload add %d %d %d %d' % (dim, x * 16, z * 16, (x + SIZE - 1) * 16, (z + SIZE - 1) * 16))
         for a in [] if few else areas:
             ask(*a)

@@ -202,7 +202,7 @@ fn main() {
         playtest::settle(&mut cfg, part);
     }
     if start.check_plugins {
-        let (lines, good) = if cfg.plugins.enabled { plugin::check_folder(&plugin_settings(&cfg)) } else { (Vec::new(), true) };
+        let (lines, good) = if cfg.plugins.enabled { plugin::check_folder_and_packs(&plugin_settings(&cfg), cfg.world.as_ref()) } else { (Vec::new(), true) };
         lines.iter().for_each(|l| println!("{l}"));
         std::process::exit(!good as i32);
     }
@@ -229,6 +229,8 @@ fn main() {
     }
     plugin::web::configure(&cfg.plugins.web);
     bedrock::hand::configure(cfg.bedrock.display_entity);
+    // (Before the plugins: the skins of heads go into the pack that Bedrock's players get.)
+    skin::init(&cfg);
     let collected = plugin::collect(&plugins);
     // The data packs' files (the plugins' among them) that are read once, before anything
     // else looks at the game's data: world generation, dimensions, enchantments...
@@ -551,7 +553,6 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
             }
         });
     }
-    skin::init(&cfg);
     let cfg = Arc::new(cfg);
 
     // The editions whose players can join, and those that were meant to and why not.

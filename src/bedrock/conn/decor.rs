@@ -183,11 +183,12 @@ fn overlay(variant: i32) -> Option<&'static crate::plugin::arts::Painting> {
 /// does not know, the largest of the game's own that fits in its place.
 fn stand_in(variant: i32) -> &'static str {
     let name = decor::variant_name(variant);
-    if !name.contains(':') {
+    let games = |name: &str| !name.contains(':') && crate::vanilla::datapack().get(&format!("painting_variant/{name}")).is_some();
+    if games(name) {
         return name;
     }
     let (w, h) = decor::painting_size(variant);
-    let own = crate::data::java_registry("painting_variant").iter().enumerate().filter(|(_, n)| !n.contains(':'));
+    let own = crate::data::java_registry("painting_variant").iter().enumerate().filter(|(_, n)| games(n));
     let fits = own.filter_map(|(i, n)| {
         let (a, b) = decor::painting_size(i as i32);
         (a <= w && b <= h).then_some((a * b, *n))

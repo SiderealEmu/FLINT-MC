@@ -554,7 +554,7 @@ impl<'a> Reader<'a> {
     pub fn new(raw: &'a [u8]) -> Self {
         Reader { left: raw, yard: None, cubes: Vec::new() }
     }
-    fn take(&mut self, n: usize) -> &'a [u8] {
+    pub fn take(&mut self, n: usize) -> &'a [u8] {
         let (a, b) = self.left.split_at(n);
         self.left = b;
         a

@@ -45,3 +45,28 @@ test A painting of its own hangs on the wall
   check entity @e[type=painting,limit=1,nbt={variant:"frostfall:north_lights"}]
   console runs give Kim painting[painting/variant="frostfall:north_lights"]
   Kim has 1 painting
+
+test A cat with a coat of its own
+  Alex joins on java
+  Kim joins on bedrock
+  console runs summon minecraft:cat 1 -60 3 {variant:"frostfall:frost",NoAI:1b}
+  check entity @e[type=cat,limit=1,nbt={variant:"frostfall:frost"}]
+  console runs data merge entity @e[type=cat,limit=1] {Age:-6000}
+  check entity @e[type=cat,limit=1,nbt={variant:"frostfall:frost"}]
+
+test Somebody's head is given, carried and set down
+  Alex joins on java in creative
+  Kim joins on bedrock in creative
+  console runs execute as @a run function frostfall:traveller
+  Alex has 1 player_head
+  Kim has 1 player_head
+  Kim uses 2 -61 3
+  check block 2 -60 3 player_head
+  check block 2 -60 3 player_head{profile:{texture:"minecraft:entity/player/slim/noor"}}
+
+test Signs in a line of the chat
+  Alex joins on java
+  Kim joins on bedrock
+  console runs execute as @a run function frostfall:signs
+  Alex sees "Snow a star b tree c wand" in chat
+  Kim sees "Snow a star b tree c wand" in chat

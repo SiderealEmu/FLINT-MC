@@ -127,6 +127,10 @@ pub fn ids(s: &ItemStack) -> (i16, u16, u32) {
         // block with such a one.)
         return (it.bedrock_id, 0, it.block.filter(|_| it.is_of_block()).map_or(0, block));
     }
+    let info = s.info();
+    if info.name == "player_head" && s.components.is_some() && content::get().is_some() {
+        crate::skin::heads::met(s);
+    }
     // One that looks otherwise by a pack is an item of its own too.
     if let Some(it) = item_looks::of(s) {
         return (it.bedrock_id, 0, 0);
@@ -134,7 +138,6 @@ pub fn ids(s: &ItemStack) -> (i16, u16, u32) {
     if let Some(other) = item_looks::instead(s) {
         return ids(&ItemStack::new(other, 1));
     }
-    let info = s.info();
     if info.name == "compass" && s.component("lodestone_tracker").is_some() {
         return (lodestone_compass_id(), 0, 0);
     }
@@ -406,15 +409,12 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
     if s.component("unbreakable").is_some() {
         c.insert("Unbreakable", Tag::Byte(1));
     }
-    if let Some(Tag::Compound(t)) = s.component("trim") {
-        let (material, pattern) = (strip(t.str("material").unwrap_or("")), strip(t.str("pattern").unwrap_or("")));
-        // Bedrock knows none of a data pack's trims.
-        if !material.contains(':') && !pattern.contains(':') {
-            let mut tr = Compound::new();
-            tr.insert("Material", Tag::String(material.to_string()));
-            tr.insert("Pattern", Tag::String(pattern.to_string()));
-            c.insert("Trim", Tag::Compound(tr));
-        }
+    // (Bedrock knows none of a data pack's trims.)
+    if let Some((material, pattern)) = games_trim(s) {
+        let mut tr = Compound::new();
+        tr.insert("Material", Tag::String(material.to_string()));
+        tr.insert("Pattern", Tag::String(pattern.to_string()));
+        c.insert("Trim", Tag::Compound(tr));
     }
     // Banners and shields: pattern layers (and a shield's base colour, which a banner gets
     // from its item meta instead).
@@ -1100,24 +1100,33 @@ pub mod le {
     }
 }
 
-/// The body of TrimData: every armour trim pattern and material, as Mojang's Bedrock server
-/// 1.26.71 lists them (a material with its text colour).
+/// What a stack is trimmed with, if Bedrock's game has it: material and pattern.
+fn games_trim(s: &ItemStack) -> Option<(&'static str, &'static str)> {
+    let trim = s.component("trim")?.as_compound()?;
+    let of = |what: &str| trim.str(what).map(strip);
+    let (material, pattern) = (of("material")?, of("pattern")?);
+    Some((MATERIALS.iter().find(|(id, ..)| *id == material)?.0, PATTERNS.iter().find(|id| **id == pattern)?))
+}
+
+/// Every armour trim pattern and material, as Mojang's Bedrock server 1.26.71 lists them (a material with its text colour).
+const PATTERNS: [&str; 18] =
+    ["bolt", "flow", "host", "shaper", "raiser", "wayfinder", "tide", "rib", "eye", "coast", "wild", "snout", "spire", "vex", "sentry", "dune", "silence", "ward"];
+const MATERIALS: [(&str, &str, &str); 11] = [
+    ("quartz", "h", "quartz"),
+    ("iron", "i", "iron_ingot"),
+    ("netherite", "j", "netherite_ingot"),
+    ("redstone", "m", "redstone"),
+    ("copper", "n", "copper_ingot"),
+    ("gold", "p", "gold_ingot"),
+    ("emerald", "q", "emerald"),
+    ("diamond", "s", "diamond"),
+    ("lapis", "t", "lapis_lazuli"),
+    ("amethyst", "u", "amethyst_shard"),
+    ("resin", "v", "resin_brick"),
+];
+
+/// The body of TrimData.
 pub fn trim_data(b: &mut Vec<u8>) {
-    const PATTERNS: [&str; 18] =
-        ["bolt", "flow", "host", "shaper", "raiser", "wayfinder", "tide", "rib", "eye", "coast", "wild", "snout", "spire", "vex", "sentry", "dune", "silence", "ward"];
-    const MATERIALS: [(&str, &str, &str); 11] = [
-        ("quartz", "h", "quartz"),
-        ("iron", "i", "iron_ingot"),
-        ("netherite", "j", "netherite_ingot"),
-        ("redstone", "m", "redstone"),
-        ("copper", "n", "copper_ingot"),
-        ("gold", "p", "gold_ingot"),
-        ("emerald", "q", "emerald"),
-        ("diamond", "s", "diamond"),
-        ("lapis", "t", "lapis_lazuli"),
-        ("amethyst", "u", "amethyst_shard"),
-        ("resin", "v", "resin_brick"),
-    ];
     b.uvar(PATTERNS.len() as u32);
     for p in PATTERNS {
         b.str(&format!("minecraft:{p}_armor_trim_smithing_template"));

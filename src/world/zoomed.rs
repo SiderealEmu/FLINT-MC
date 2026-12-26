@@ -11,6 +11,8 @@
 //! The cells are worked out from the blocks ([`lay`]), and only where every single block then comes out
 //! as it is: what a command or a plugin has set otherwise stays as it was.
 
+use super::bricks::{Bricks, Yard};
+use super::chunk::Blocks;
 use super::worldgen::biome::cell_moved;
 
 /// Where a chunk is, and the seed of its world's borders (`biome::zoom_seed`).
@@ -23,7 +25,7 @@ pub struct Spot {
 
 /// Cells along each side that have a say in a section: its four, and one beyond on each side.
 const SIDE: usize = 6;
-const CELLS: usize = SIDE * SIDE * SIDE;
+pub const CELLS: usize = SIDE * SIDE * SIDE;
 /// Rooms between them: the blocks in one lie between the same eight cells. (Two blocks wide at the edge
 /// of the section, else four.)
 const ROOMS: usize = 5;
@@ -240,13 +242,28 @@ pub fn lay(values: &[u16; 4096], palette: &[u16], bits: u8, at: Spot, section: i
         return false;
     }
     let first = [at.cx * 4 - 1, section * 4 - 1, at.cz * 4 - 1];
-    let Ok(y) = i16::try_from(first[1]) else { return false };
+    if i16::try_from(first[1]).is_err() {
+        return false;
+    }
     let Some(cells) = cells_of(values, &mut Moves::new(at.seed, first)) else { return false };
+    write(&cells, palette, bits, at.seed, first, out);
+    true
+}
+
+/// A section whose cells are known, as places in `palette`: for land that is made. `first`: which cell of the
+/// world the first one is, one outside the section on each side.
+pub fn of_cells(cells: &[u16; CELLS], palette: &[u16], bits: u8, seed: i64, first: [i32; 3]) -> Blocks {
+    let mut out = Vec::with_capacity(FRONT + CELLS);
+    write(cells, palette, bits, seed, first, &mut out);
+    Blocks::cells(Yard::new(Yard::room(out.len())).put(out.into_iter()))
+}
+
+fn write(cells: &[u16; CELLS], palette: &[u16], bits: u8, seed: i64, first: [i32; 3], out: &mut Vec<u16>) {
     let shift = [2, 4, 16].iter().filter(|most| palette.len() > **most).count();
     let from = out.len();
-    out.extend((0..4).map(|k| (at.seed >> (k * 16)) as u16));
+    out.extend((0..4).map(|k| (seed >> (k * 16)) as u16));
     out.extend([first[0], first[2]].iter().flat_map(|v| [*v as u16, (*v >> 16) as u16]));
-    out.extend([y as u16, shift as u16, 0, 0]);
+    out.extend([first[1] as u16, shift as u16, 0, 0]);
     let len = pattern(shift);
     for (y, layer) in cells.as_chunks::<{ SIDE * SIDE }>().0.iter().enumerate() {
         let start = out.len();
@@ -262,8 +279,7 @@ pub fn lay(values: &[u16; 4096], palette: &[u16], bits: u8, at: Spot, section: i
         }
         out[from + 10 + y / 4] |= (which.unwrap_or((start - from - FRONT) / len) as u16) << (y % 4 * 4);
     }
-    super::bricks::Bricks::with_palette(palette, bits, out);
-    true
+    Bricks::with_palette(palette, bits, out);
 }
 
 impl<'a> Zoomed<'a> {

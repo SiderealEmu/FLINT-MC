@@ -13,12 +13,13 @@
 
 use super::link::Listed;
 use super::packets::*;
-use super::skin::SkinData;
+use super::skin::{Skin, SkinData};
 use crate::game::mob::data::{Synced, Value};
 use crate::game::mob::types_gen::meta;
 use crate::java::auth::Property;
 use crate::nbt::Tag;
-use crate::net::buf::Put;
+use crate::net::buf::{Put, Reader};
+use crate::skin::Look;
 use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
@@ -72,11 +73,11 @@ pub fn lookup(profile: &Tag, parts: u8) -> Lookup {
     let mut l = Lookup { source: Source::Default, id: Uuid::nil(), texture: None, cape: None, slim: None, parts };
     let Tag::Compound(c) = profile else { return l };
     // Java clients take this one from the pack.
-    if let Some(skin) = c.str("texture").and_then(own_skin) {
+    l.texture = c.str("texture").map(str::to_string);
+    if let Some(skin) = l.texture.as_deref().and_then(own_skin) {
         l.source = Source::Own(skin);
         return l;
     }
-    l.texture = c.str("texture").map(str::to_string);
     l.cape = c.str("cape").map(str::to_string);
     l.slim = c.str("model").map(|m| m == "slim");
     let props: Vec<Property> = match c.get("properties") {
@@ -132,15 +133,56 @@ pub fn needs_service(l: &Lookup) -> bool {
 /// The Bedrock skin for a profile, or `None` for Flint's own plain one. Blocks on the network
 /// the first time a skin is seen.
 pub fn resolve(l: &Lookup) -> Option<SkinData> {
+    if let Source::Own(skin) = &l.source {
+        return Some(skin.clone());
+    }
+    crate::skin::service()?.bedrock_skin(&look(l)?)
+}
+
+/// The same for who is only a head (`bedrock::heads`).
+pub fn resolve_head(l: &Lookup) -> Option<SkinData> {
+    if let Source::Own(skin) = &l.source {
+        let whole = Skin::read(&mut Reader::new(&skin.encoded())).ok()?;
+        return super::heads::skin(&whole.image, &format!("{}-head", whole.full_id)).encoded();
+    }
+    crate::skin::service()?.bedrock_head(&look(l)?)
+}
+
+/// What a Java client draws for a profile. Blocks on the network if somebody has to be asked who it is.
+pub fn look(l: &Lookup) -> Option<Look> {
     let s = crate::skin::service().filter(|s| s.java_to_bedrock())?;
-    let props: Arc<[Property]> = match &l.source {
-        Source::Own(skin) => return Some(skin.clone()),
-        Source::Default => Vec::new().into(),
-        Source::Properties(p) => p.clone().into(),
-        Source::Name(n) => s.offline_properties(n),
-        Source::Id(id) => s.properties_by_id(*id),
-    };
-    s.bedrock_skin(&crate::skin::Look::new(&props, l.id, l.parts).patched(l.texture.as_deref(), l.cape.as_deref(), l.slim))
+    match &l.source {
+        Source::Own(_) => None,
+        Source::Default => Some(l.wearing(&[])),
+        Source::Properties(p) => Some(l.wearing(p)),
+        Source::Name(n) => Some(l.wearing(&s.offline_properties(n))),
+        Source::Id(id) => Some(l.wearing(&s.properties_by_id(*id))),
+    }
+}
+
+/// Whose skin it is, in a word that says enough to find it again: the skin's address if the profile has it, and otherwise who
+/// has to be asked for (`is_asked_for`). One that a plugin brought is called after its picture in the Java pack.
+pub fn whose(l: &Lookup) -> Option<String> {
+    match &l.source {
+        Source::Own(_) => l.texture.clone(),
+        // (The profile's own picture goes before what it is told of its owner.)
+        Source::Name(n) if l.texture.is_none() => Some(format!("@{}", n.to_lowercase())),
+        Source::Id(id) if l.texture.is_none() => Some(format!("#{id}")),
+        Source::Properties(p) => Some(l.wearing(p).skin),
+        _ => Some(l.wearing(&[]).skin),
+    }
+    .filter(|w| !w.contains(char::is_whitespace))
+}
+
+/// Whether `whose` names somebody, not a skin.
+pub fn is_asked_for(whose: &str) -> bool {
+    whose.starts_with(['@', '#'])
+}
+
+impl Lookup {
+    fn wearing(&self, props: &[Property]) -> Look {
+        Look::new(props, self.id, self.parts).patched(self.texture.as_deref(), self.cape.as_deref(), self.slim)
+    }
 }
 
 /// The figure's entry in the player list with its skin, and the PlayerList packet that takes it

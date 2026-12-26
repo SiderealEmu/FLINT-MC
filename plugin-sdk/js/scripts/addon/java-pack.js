@@ -23,7 +23,7 @@ export function javaPackOf({ name, description, version }) {
       if (made.data) server.log('info', `a data pack: ${plural(made.data, 'file')} for the world and its rules`)
       const theirs = [[made.pictures, 'picture'], [made.sounds, 'sound'], [made.texts || made.words, 'text'], [made.items, 'item look']]
         .flatMap(([n, one]) => (n ? [plural(n, one)] : []))
-      if (made.java) server.log('info', `a resource pack for Java, for players of both editions: ${plural(made.java, 'file')}${theirs.length ? `, and for Bedrock players ${theirs.join(', ')}` : ', of which nothing is for Bedrock players'}`)
+      if (made.java) server.log('info', `a resource pack for Java, for players of both editions: ${plural(made.java, 'file')}${theirs.length ? `, and for Bedrock players ${theirs.join(', ')}` : ''}`)
       for (const note of made.notes.slice(0, 40)) server.log('warn', note)
       if (made.notes.length > 40) server.log('warn', `and ${made.notes.length - 40} more like these`)
     },

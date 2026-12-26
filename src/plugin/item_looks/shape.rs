@@ -6,6 +6,7 @@ use crate::bedrock::hand::Thing;
 use crate::game::mob::decor::display::ITEM_CONTEXTS;
 use crate::plugin::in_hand::{Mat, apply, turn};
 use crate::plugin::models::{Face, FaceTex};
+use crate::plugin::trims::MATERIALS;
 use crate::plugin::whole::{Seen, drawn, lies};
 use crate::skin::image::Image;
 use serde_json::{Map, Value as Json, json};
@@ -42,6 +43,16 @@ pub fn full(id: &str) -> String {
 impl<'a> Files<'a> {
     pub fn of(packs: &'a BTreeMap<String, Vec<u8>>, games: &'a (dyn Fn(&str) -> Option<Vec<u8>> + Sync)) -> Files<'a> {
         let mut recoloured = BTreeMap::new();
+        // The game's own list has the trims on the icons of armour; some pieces have a darker one of the colour they are of.
+        for piece in ["helmet", "chestplate", "leggings", "boots"] {
+            let of = format!("minecraft:trims/items/{piece}_trim");
+            for material in MATERIALS.iter().flat_map(|m| [m.to_string(), format!("{m}_darker")]) {
+                let name = format!("{of}_{material}");
+                if !Self::path("textures", &name, ".png").is_some_and(|path| packs.contains_key(&path)) {
+                    recoloured.insert(name, [of.clone(), "minecraft:trim_base".into(), format!("minecraft:trim/{material}")]);
+                }
+            }
+        }
         let atlases = packs.iter().filter(|(path, _)| path.split('/').nth(2) == Some("atlases") && path.ends_with(".json"));
         let read: Vec<Json> = atlases.filter_map(|(_, bytes)| serde_json::from_slice(bytes).ok()).collect();
         for source in read.iter().filter_map(|a| a["sources"].as_array()).flatten() {
@@ -198,6 +209,8 @@ pub struct Shape {
     pub handheld: bool,
     /// Lit from the front in slots, as flat things are.
     front: bool,
+    /// The files that say how it is drawn on Bedrock are called so: they are the same for all of its kind.
+    like: Option<&'static str>,
 }
 
 /// What a model says, with what the ones it is made from say.
@@ -296,8 +309,11 @@ fn whole(id: &str, files: &Files) -> Result<Whole, String> {
         let (_, name) = id.split_once(':').unwrap_or_default();
         out.flat |= matches!(name, "builtin/generated" | "item/generated") && out.elements.is_none();
         out.handheld |= name.starts_with("item/handheld");
-        if name == "builtin/entity" {
-            // What the game draws by itself: chests, banners, heads. Bedrock's does as well.
+        let of_the_game = |kind: &str, end: &str| id.starts_with(kind) && id.ends_with(end) && !files.has_model(&id);
+        let games = of_the_game("minecraft:block/", "_inventory") || of_the_game("minecraft:item/", "_trim");
+        if name == "builtin/entity" || games {
+            // What the game draws by itself: chests, banners, heads, the fences, walls, buttons and mushrooms that lie
+            // in a slot, and trims on its own armour. Bedrock's does as well.
             return Err(String::new());
         }
         let model = files.json("models", &id).or_else(|| known(&id, files)).ok_or_else(|| format!("there is no model \"{id}\""))?;
@@ -369,7 +385,7 @@ impl Shape {
                 });
             }
             let flat = one_over_the_other(&layers).ok_or_else(|| format!("its model \"{id}\" names no picture"))?;
-            return Ok(Shape { body: Body::Flat(flat), pictures: Vec::new(), display, handheld: w.handheld, front });
+            return Ok(Shape { body: Body::Flat(flat), pictures: Vec::new(), display, handheld: w.handheld, front, like: None });
         };
         if elements.len() > MOST_BOXES {
             return Err(format!("its model \"{id}\" has more than {MOST_BOXES} boxes"));
@@ -405,7 +421,46 @@ impl Shape {
             }
             parts.push(Part { from, to, turned: None, faces }.turned(&e["rotation"]));
         }
-        Ok(Shape { body: Body::Boxes(parts), pictures, display, handheld: w.handheld, front })
+        Ok(Shape { body: Body::Boxes(parts), pictures, display, handheld: w.handheld, front, like: None })
+    }
+
+    /// A player's head with this skin (64x64), as the game draws one that is an item: it looks south (`item/template_skull`).
+    pub fn head(skin: &Image) -> Shape {
+        // What is worn over the head stands a quarter of a pixel off it, and has its picture further right.
+        let part = |off: f32, u: f32| {
+            let uv = [
+                (Face::West, [0.0, 2.0, 2.0, 4.0]),
+                (Face::South, [2.0, 2.0, 4.0, 4.0]),
+                (Face::East, [4.0, 2.0, 6.0, 4.0]),
+                (Face::North, [6.0, 2.0, 8.0, 4.0]),
+            ];
+            // (The one below has its upper edge at the back.)
+            let ends = [(Face::Up, [2.0, 0.0, 4.0, 2.0]), (Face::Down, [4.0, 2.0, 6.0, 0.0])];
+            let faces = uv.into_iter().chain(ends).map(|(face, [a, b, c, d])| (face, FaceTex { key: 0, uv: [a + u, b, c + u, d], rotation: 0 }));
+            Part { from: [4.0 - off, -off, 4.0 - off], to: [12.0 + off, 8.0 + off, 12.0 + off], turned: None, faces: faces.collect() }
+        };
+        // (Of the skin only this much is needed.)
+        let mut picture = Image::new(64, 64);
+        picture.blit(skin, [0, 0, 64, 16], [0, 0, 64, 16], false);
+        let lies = |rotation: [f32; 3], up: f32, scale: f32| Lies { rotation, translation: [0.0, up, 0.0], scale: [scale; 3] };
+        let display = [
+            ("gui", lies([30.0, 45.0, 0.0], 3.0, 1.0)),
+            ("fixed", lies([0.0, 180.0, 0.0], 4.0, 1.0)),
+            ("on_shelf", lies([0.0; 3], 8.0, 2.0)),
+            ("ground", lies([0.0; 3], 3.0, 0.5)),
+            ("thirdperson_righthand", lies([45.0, 45.0, 0.0], 3.0, 0.5)),
+            // (Java draws one that is worn round the player's own, 19/16 as large: `CustomHeadLayer`.)
+            ("head", lies([0.0, 180.0, 0.0], 8.8, 1.9)),
+        ];
+        let display = display.map(|(place, lies)| (place.to_string(), lies)).into();
+        Shape {
+            body: Body::Boxes(vec![part(0.0, 0.0), part(0.25, 8.0)]),
+            pictures: vec![picture],
+            display,
+            handheld: false,
+            front: false,
+            like: Some("flint_head"),
+        }
     }
 
     /// Several as one (`composite`).
@@ -494,20 +549,21 @@ impl Shape {
     /// The files of Bedrock's pack that draw it in hands and on heads: `name` is what they are called, `item` the item that is
     /// drawn so, `picture` the file of its pictures (`sheet`).
     pub fn bedrock_files(&self, name: &str, item: &str, picture: &str, files: &mut Vec<(String, Vec<u8>)>) {
-        let (geometry, clear) = self.with_sheet(|parts, sheet| (sheet.geometry(name, parts), sheet.clear()));
+        let drawn = self.like.unwrap_or(name);
+        let (geometry, clear) = self.with_sheet(|parts, sheet| (sheet.geometry(drawn, parts), sheet.clear()));
         let mut push = |path: String, bytes: Vec<u8>| files.push((path, bytes));
-        push(format!("models/entity/{name}.geo.json"), geometry.to_string().into_bytes());
-        push(format!("animations/{name}.json"), self.animations(name).to_string().into_bytes());
+        push(format!("models/entity/{drawn}.geo.json"), geometry.to_string().into_bytes());
+        push(format!("animations/{drawn}.json"), self.animations(drawn).to_string().into_bytes());
         let material = if clear { "entity_alphablend" } else { "entity_alphatest" };
         let when: Vec<Json> = POSES.iter().map(|p| json!({ p.name: p.when })).collect();
-        let animations: Map<String, Json> = POSES.iter().map(|p| (p.name.to_string(), json!(format!("animation.{name}.{}", p.name)))).collect();
+        let animations: Map<String, Json> = POSES.iter().map(|p| (p.name.to_string(), json!(format!("animation.{drawn}.{}", p.name)))).collect();
         let attachable = json!({
             "format_version": "1.10.0",
             "minecraft:attachable": { "description": {
                 "identifier": item,
                 "materials": { "default": material, "enchanted": "entity_alphatest_glint" },
                 "textures": { "default": picture, "enchanted": "textures/misc/enchanted_item_glint" },
-                "geometry": { "default": format!("geometry.{name}") },
+                "geometry": { "default": format!("geometry.{drawn}") },
                 "animations": animations,
                 "scripts": { "animate": when },
                 "render_controllers": ["controller.render.item_default"],

@@ -13,6 +13,7 @@ use super::rand::Random;
 use super::router::{self, NoiseSettings, RandomState};
 use super::sampler::{self, Ctx};
 use super::volume::Volume;
+use super::zoom::Biomes;
 use crate::data::blocks::registry;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,7 +31,7 @@ pub struct Proto {
     /// Block states, index ((y - min_y) * 16 + z) * 16 + x.
     pub blocks: Layers<u16>,
     /// Biome per block, same indexing.
-    pub biomes: Layers<BiomeId>,
+    pub biomes: Biomes,
     /// Blocks whose fluid needs a tick once the chunk is live (`markPosForPostProcessing`).
     pub post: Vec<u32>,
     /// Heightmaps, block entities and ticks, once the terrain step is done.
@@ -39,7 +40,7 @@ pub struct Proto {
 
 impl Proto {
     pub fn new(cx: i32, cz: i32, min_y: i32, height: i32) -> Self {
-        Proto { cx, cz, step: 1, min_y, height, blocks: Layers::new(height, AIR), biomes: Layers::new(height, 0), post: Vec::new(), extra: Default::default() }
+        Proto { cx, cz, step: 1, min_y, height, blocks: Layers::new(height, AIR), biomes: Biomes::new(height, 0), post: Vec::new(), extra: Default::default() }
     }
 
     /// Where one of its columns is in the world.
@@ -706,11 +707,8 @@ impl Generator {
     }
 
     /// The biome of every block of a chunk.
-    pub(super) fn block_biomes(&self, cx: i32, cz: i32) -> Layers<BiomeId> {
-        biome::with_block_buffer(self.height, |all| {
-            biome::fill_block_biomes(cx, cz, self.min_y, self.height, self.seed, &|dx, dz| self.noise_biomes(cx + dx, cz + dz), all);
-            Layers::from_slice(all)
-        })
+    pub(super) fn block_biomes(&self, cx: i32, cz: i32) -> Biomes {
+        Biomes::of_noise(cx, cz, self.min_y, self.height, self.seed, &|dx, dz| self.noise_biomes(cx + dx, cz + dz))
     }
 
     /// Which chunks start structures (computed on first use).
@@ -1148,7 +1146,7 @@ impl Generator {
         let (pmin, ph) = (p.min_y, p.height);
         // The column's biomes are read straight from the proto while its blocks are written.
         let Proto { blocks, biomes: all_biomes, post, .. } = p;
-        let all_biomes: &Layers<BiomeId> = all_biomes;
+        let all_biomes: &Biomes = all_biomes;
         let idx = |x: i32, y: i32, z: i32| (((y - pmin) * 16 + z) * 16 + x) as usize;
         let biomes = |_bx: i32, by: i32, _bz: i32| all_biomes[idx(x, by.clamp(pmin, pmin + ph - 1), z)];
         let mut y = top_index;

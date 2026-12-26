@@ -4,6 +4,7 @@
 use super::Sim;
 use super::commands::Origin;
 use super::{date_text, now_secs};
+use crate::plugin::luckperms;
 use crate::plugin::perms::{self, DEFAULT_GROUP, Given, Member, valid_group, valid_node};
 use crate::text::Text;
 use uuid::Uuid;
@@ -19,6 +20,7 @@ const USAGE: &[&str] = &[
     "/perm group <group> set <name> <text> | unset <name>",
     "/perm group <group> delete",
     "/perm groups | nodes | reload",
+    "/perm import [<file>] (what LuckPerms wrote with /lp export)",
 ];
 
 impl Sim {
@@ -64,11 +66,44 @@ impl Sim {
                 self.perms_changed(false);
                 Ok(vec![format!("§aRead {} again", perms::FILE)])
             }
+            ["import"] => self.perm_import(None),
+            ["import", file @ ..] => self.perm_import(Some(&file.join(" "))),
             _ => Err(USAGE.iter().map(|u| format!("§cUsage: {u}")).collect()),
         };
         for line in out.unwrap_or_else(|e| e) {
             self.send_to(origin, Text::plain(line));
         }
+    }
+
+    /// Takes over groups, ranks and players from a server that had LuckPerms.
+    fn perm_import(&mut self, file: Option<&str>) -> Result<Vec<String>, Vec<String>> {
+        let Some(path) = luckperms::find(self.cmd.admin.dir(), &self.plugin_settings.folder, file) else {
+            return Err(vec![
+                file.map_or_else(|| "§cThere is no export of LuckPerms here".to_string(), |file| format!("§cThere is no file {file} here")),
+                "§7On the old server, type /lp export old. Then copy its file plugins/LuckPerms/old.json.gz to the same place here, and type /perm import"
+                    .into(),
+            ]);
+        };
+        let from = path.display();
+        let moved = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|bytes| luckperms::read(&bytes, now_secs()));
+        let moved = moved.map_err(|why| vec![format!("§c{from} cannot be taken over: {why}")])?;
+        let mut out =
+            vec![format!("§aTook over {} group(s) and {} player(s) from {from}. What was here before stays", moved.groups.len(), moved.players.len())];
+        let left = [
+            (moved.elsewhere, "for one world or server only"),
+            (moved.for_a_while, "that a whole group had for a while"),
+            (moved.unknown, "that mean nothing here (patterns, for one)"),
+        ];
+        let left: Vec<String> = left.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
+        if !left.is_empty() {
+            out.push(format!("§eLeft out are entries: {}", left.join(", ")));
+        }
+        if moved.tracks > 0 {
+            out.push("§7Flint has no tracks: a rank is changed with /perm player <player> group add|remove <group>".into());
+        }
+        self.plugins.perms.add(moved);
+        self.perms_changed(true);
+        Ok(out)
     }
 
     /// A player by name: online, or known from an earlier visit.

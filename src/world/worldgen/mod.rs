@@ -31,6 +31,7 @@ pub mod terrain;
 pub mod upscale;
 pub mod volume;
 pub mod waters;
+pub mod zoom;
 
 /// Whether Flint can use every world generation file the data packs brought: (registry, id,
 /// what is wrong) for each it cannot. Reads each file the way the generator does. The format of data

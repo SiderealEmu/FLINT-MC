@@ -1614,7 +1614,18 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         // Its coat (`minecraft:variant` in Mojang's Bedrock wolf).
         let coats = ["pale", "ashen", "black", "chestnut", "rusty", "snowy", "spotted", "striped", "woods"];
         let coat = crate::game::mob::kinds::animal::variant_name("wolf_variant", d.get(m::WOLF_VARIANT).as_int());
-        variant = Some(coats.iter().position(|c| Some(*c) == coat).unwrap_or(0) as i32);
+        let own = coat.and_then(|name| crate::plugin::coats::of("wolf_variant", name));
+        variant = Some(own.map_or_else(|| coats.iter().position(|c| Some(*c) == coat).unwrap_or(0) as i32, |own| own.number));
+    }
+    // Those that go by the climate have a property for it, and a number only if a data pack brings more of them.
+    let by_climate = match d.ty {
+        ty::PIG => Some(("pig_variant", m::PIG_VARIANT)),
+        ty::COW => Some(("cow_variant", m::COW_VARIANT)),
+        ty::CHICKEN => Some(("chicken_variant", m::CHICKEN_VARIANT)),
+        _ => None,
+    };
+    if let Some((registry, i)) = by_climate {
+        variant = crate::plugin::coats::number(registry, crate::game::mob::kinds::animal::variant_name(registry, d.get(i).as_int()));
     }
     if d.ty == ty::HORSE {
         variant = Some(d.get(m::HORSE_ID_TYPE_VARIANT).as_int() & 255);
@@ -1772,9 +1783,11 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
     if d.ty == ty::FROG {
         use crate::game::mob::data::pose;
         // BDS numbers them temperate, cold, warm.
-        variant = Some(match crate::game::mob::kinds::animal::variant_name("frog_variant", d.get(m::FROG_VARIANT).as_int()) {
-            Some("cold") => 1,
-            Some("warm") => 2,
+        let name = crate::game::mob::kinds::animal::variant_name("frog_variant", d.get(m::FROG_VARIANT).as_int()).unwrap_or("temperate");
+        variant = Some(match (crate::plugin::coats::of("frog_variant", name), name) {
+            (Some(own), _) => own.number,
+            (_, "cold") => 1,
+            (_, "warm") => 2,
             _ => 0,
         });
         let now = d.get(m::ENTITY_POSE).as_int();
@@ -1906,6 +1919,7 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
             "jellie" => 10,
             _ => 1,
         });
+        variant = crate::plugin::coats::of("cat_variant", name).map(|own| own.number).or(variant);
         if d.get(m::TAMABLE_ANIMAL_FLAGS).as_byte() & 4 != 0 {
             color = Some(d.get(m::CAT_COLLAR_COLOR).as_int() as u8 & 15);
         }
@@ -2336,10 +2350,20 @@ pub fn add_mannequin(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     let mut meta = metadata(&s.data, s.id, [s.yaw, s.pitch]);
     lie_down(&mut meta, &s.data, s.pos);
     meta.write(&mut b);
+    end_player(&mut b, s.id);
+    let mut out = vec![(ADD_PLAYER, b), health_attr(s.id, s.health, s.max_health)];
+    if s.equipment.iter().any(|i| !i.is_empty()) {
+        out.extend(equipment(s.id, &s.equipment, 0, left));
+    }
+    out
+}
+
+/// What an AddPlayer packet ends with, for a figure that nobody plays.
+fn end_player(b: &mut Vec<u8>, id: i32) {
     b.uvar(0); // int properties
     b.uvar(0); // float properties
     // Ability data, as for a player (Geyser: only for viewing permissions).
-    b.i64_le(s.id as i64);
+    b.i64_le(id as i64);
     b.u8(1); // player permissions: member
     b.u8(0); // command permissions: normal
     b.uvar(1);
@@ -2353,11 +2377,50 @@ pub fn add_mannequin(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     b.bool(false); // not riding a block
     b.str(""); // device id
     b.i32_le(-1); // platform
-    let mut out = vec![(ADD_PLAYER, b), health_attr(s.id, s.health, s.max_health)];
-    if s.equipment.iter().any(|i| !i.is_empty()) {
-        out.extend(equipment(s.id, &s.equipment, 0, left));
-    }
-    out
+}
+
+/// Who stands in for a head (`bedrock::heads`), not to be seen before the skin is there (`show_head`).
+pub fn add_head(uuid: &uuid::Uuid, id: i32, pos: [f32; 3], yaw: f32) -> (u32, Vec<u8>) {
+    let mut b = Vec::with_capacity(160);
+    b.b_uuid(uuid);
+    b.str(""); // no name
+    b.uvar64(id as u64);
+    b.str(""); // platform chat id
+    b.vec3(pos[0], pos[1], pos[2]);
+    b.vec3(0.0, 0.0, 0.0);
+    b.f32_le(0.0); // pitch
+    b.f32_le(yaw);
+    b.f32_le(yaw); // head yaw
+    item::write_instance(&mut b, &ItemStack::EMPTY, 0);
+    b.zz32(0); // survival
+    let mut meta = Meta::default();
+    head_flags(&mut meta, true);
+    meta.put(key::NAME, META_T_STRING, |b| b.str(""));
+    // A little larger than the head below it; and a click or a stroke goes past it, to the block.
+    meta.put(key::SCALE, META_T_F32, |b| b.f32_le(super::heads::SCALE));
+    meta.put(key::WIDTH, META_T_F32, |b| b.f32_le(0.001));
+    meta.put(key::HEIGHT, META_T_F32, |b| b.f32_le(0.001));
+    meta.write(&mut b);
+    end_player(&mut b, id);
+    (ADD_PLAYER, b)
+}
+
+fn head_flags(meta: &mut Meta, hidden: bool) {
+    let flags: u64 = u64::from(hidden) << bf::INVISIBLE | 1 << bf::SILENT | 1 << bf::FIRE_IMMUNE;
+    meta.put(key::FLAGS, META_T_I64, |b| b.zz64(flags as i64));
+}
+
+/// The skin of who stands in for a head is there: now they can be seen.
+pub fn show_head(id: i32) -> (u32, Vec<u8>) {
+    let mut b = Vec::with_capacity(16);
+    b.uvar64(id as u64);
+    let mut meta = Meta::default();
+    head_flags(&mut meta, false);
+    meta.write(&mut b);
+    b.uvar(0); // int properties
+    b.uvar(0); // float properties
+    b.uvar64(0);
+    (SET_ACTOR_DATA, b)
 }
 
 /// A parrot on a player's shoulder as Mojang's server shows it: a parrot actor sitting left or

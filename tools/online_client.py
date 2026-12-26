@@ -52,6 +52,7 @@ class EncSock:
         d = self.sock.recv(n)
         return self.dec.update(d) if d else d
     def settimeout(self, t): self.sock.settimeout(t)
+    def gettimeout(self): return self.sock.gettimeout()
     def close(self): self.sock.close()
 
 class Online(javabot.Client):

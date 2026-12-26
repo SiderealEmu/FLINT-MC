@@ -74,6 +74,39 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Vec<String> 
     notes
 }
 
+/// So many files are named that would stop the start.
+const MOST_TOLD: usize = 8;
+
+/// Whether this version can read the data packs that a world starts with, `plugins` among them: a line for each thing
+/// that is wrong, and whether all is well enough. Nothing is written. `others`: there are plugins whose files nobody
+/// looked at.
+pub fn look_over(world: &Path, plugins: Vec<plugin_packs::PluginPack>, others: bool) -> (Vec<String>, bool) {
+    let usual = log::max_level();
+    log::set_max_level(log::LevelFilter::Off);
+    plugin_packs::install(plugins);
+    read(world, None);
+    let (mut out, mut good) = (Vec::new(), true);
+    if let Err(e) = check() {
+        good = false;
+        let but = if others { " (unless another plugin brings what is missing)" } else { "" };
+        out.push(format!("Data packs: the server would not start with these files{but}:"));
+        let mut wrong: Vec<&str> = e.lines().filter(|l| l.starts_with(">>")).map(|l| l.trim_start_matches(['>', ' ']).trim_start_matches("Errors in element ")).collect();
+        // (That something is missing comes of a file that cannot be read, for the most part.)
+        wrong.sort_by_key(|l| l.contains("Unbound values"));
+        out.extend(wrong.iter().take(MOST_TOLD).map(|l| format!("  {}", super::functions::shortly(l))));
+        if wrong.len() > MOST_TOLD {
+            out.push(format!("  and {} more like these", wrong.len() - MOST_TOLD));
+        }
+    }
+    let (count, more, fine) = super::functions::look_over(world);
+    out.extend(more);
+    if out.is_empty() {
+        out.push(format!("Data packs: {count} looked at, nothing is wrong"));
+    }
+    log::set_max_level(usual);
+    (out, good && fine)
+}
+
 /// What the selected packs hold for the start.
 struct Gathered {
     files: Files,
@@ -284,11 +317,17 @@ pub fn check() -> Result<(), String> {
         return Ok(());
     }
     let mut errors: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    let crate::data::entry_check::Found { mut wrong, passed } = crate::data::entry_check::check_packs();
+    let crate::data::entry_check::Found { mut wrong, mut passed } = crate::data::entry_check::check_packs();
     // (The generator and what makes the enchantments only read files that are in order.)
     if wrong.is_empty() {
         wrong = crate::world::worldgen::check_packs();
         wrong.extend(crate::game::enchant_fx::check_packs().into_iter().map(|(id, e)| ("enchantment", id, e)));
+    }
+    if wrong.is_empty() {
+        wrong = crate::data::entry_check::left_empty();
+        for (biome, why, by_plugin) in crate::world::worldgen::biome::placed_too_far() {
+            if by_plugin { &mut passed } else { &mut wrong }.push(("worldgen/biome", biome, why));
+        }
     }
     for (reg, id, e) in wrong {
         let who: Vec<String> = match start_files::unread().iter().find(|u| u.registry == reg && u.id == id) {
@@ -1440,6 +1479,39 @@ mod tests {
         assert!(e.contains("Feature order cycle found, involved sources") && e.contains("fl:one") && e.contains("fl:two"), "{e}");
     }
 
+    /// Features that may lie more than a chunk out of their own (`Biome.validateRegistry`).
+    #[test]
+    fn far_features_stop_the_start() {
+        let Some(dir) = own_process("far_features_stop_the_start") else { return };
+        let square = json!({"type": "minecraft:in_square"});
+        let offset = |x: Value, z: Value| json!({"type": "minecraft:offset", "x": x, "y": 0, "z": z});
+        let placed = |mods: Vec<Value>| json!({"feature": {"type": "minecraft:no_op"}, "placement": mods});
+        let some = json!({"type": "minecraft:trapezoid", "min": -7, "max": 7, "plateau": 0});
+        let boxes = json!({"type": "minecraft:cuboid", "xz_size": {"type": "minecraft:uniform", "min_inclusive": 1, "max_inclusive": 9}, "y_size": 1});
+        let one_of = json!({"type": "minecraft:randomly_selected", "placements": [offset(json!(-9), json!(1)), {"type": "minecraft:fixed_placement", "positions": [[3, 0, -1]]}]});
+        let mut steps = vec![json!([]); 11];
+        steps[9] = json!(["fl:just", "fl:twice", "fl:boxes", placed(vec![offset(json!(-16), json!(0)), offset(json!(0), json!(-1))])]);
+        let moor = changed("worldgen/biome/plains", json!({ "features": steps }));
+        pack(
+            &dir,
+            &[
+                // (No biome has this one.)
+                ("fl/worldgen/placed_feature/alone.json", placed(vec![square.clone(), square.clone(), square.clone()])),
+                ("fl/worldgen/placed_feature/just.json", placed(vec![square.clone(), offset(json!(16), json!(-16)), one_of.clone()])),
+                ("fl/worldgen/placed_feature/twice.json", placed(vec![square.clone(), square.clone(), offset(some.clone(), some)])),
+                ("fl/worldgen/placed_feature/boxes.json", placed(vec![one_of, square.clone(), boxes, square])),
+                ("fl/worldgen/biome/moor.json", moor.clone()),
+                ("fl/worldgen/biome/moor_too.json", moor),
+            ],
+        );
+        read(&dir, None);
+        let e = check().unwrap_err();
+        let far = "fl:just (features[9][0]) has [-25, 32], fl:twice (features[9][1]) has [-7, 37], fl:boxes (features[9][2]) has [-9, 53], [unregistered] (features[9][3]) has [-17, 0]";
+        assert!(e.contains(&format!("Errors in element fl:moor: Placement(s) cover too large domain in XZ plane, must be at most [-16, 31]: {far}")), "{e}");
+        // Each is told of once.
+        assert!(!e.contains("moor_too") && !e.contains("alone"), "{e}");
+    }
+
     #[test]
     fn broken_entries_stop_the_start() {
         let Some(dir) = own_process("broken_entries_stop_the_start") else { return };
@@ -1472,6 +1544,22 @@ mod tests {
         assert!(!e.contains("fl:x") && !e.contains("jukebox_song"), "{e}");
     }
 
+    /// Something has to be left of the kinds of animals, their sounds and the paintings.
+    #[test]
+    fn no_start_without_any_wolf() {
+        let Some(dir) = own_process("no_start_without_any_wolf") else { return };
+        let mut one = changed("pig_variant/cold", json!({}));
+        one["spawn_conditions"] = json!([{"priority": 0}]);
+        pack(&dir, &[("fl/pig_variant/one.json", one)]);
+        let filter = json!({"block": [{"path": "(wolf_sound|pig|cow)_variant/.*"}, {"path": "cat_variant/[a-r].*"}]});
+        std::fs::write(dir.join("datapacks/p/pack.mcmeta"), json!({"pack": {"min_format": 129, "max_format": 129, "description": "test"}, "filter": filter}).to_string()).unwrap();
+        read(&dir, None);
+        let e = check().unwrap_err();
+        let none = |reg: &str| format!("\n>> Errors in element minecraft:{reg}: Registry must be non-empty: minecraft:{reg}");
+        assert!(e.contains("Errors in registry minecraft:root") && e.contains(&(none("cow_variant") + &none("wolf_sound_variant"))), "{e}");
+        assert_eq!(e.matches("non-empty").count(), 2, "{e}");
+    }
+
     /// Tags of blocks and kinds of mobs that vanilla's own land, dimensions and enchantments cannot do
     /// without: one that a pack broke (what it names is not there), and one that it takes away.
     #[test]
@@ -1501,6 +1589,57 @@ mod tests {
         check().unwrap();
         let mud = crate::game::predicate::read_tag("block", "minecraft:mud").unwrap();
         assert!(mud.iter().any(|b| b.ends_with("gold_block")) && mud.iter().any(|b| b.ends_with("muddy_mangrove_roots")) && !mud.iter().any(|b| b.starts_with("other:")), "{mud:?}");
+    }
+
+    /// One broken pack in the plugins folder is left out alone: what the others bring counts.
+    #[test]
+    fn a_plugins_broken_recipe_costs_only_that_plugin() {
+        use crate::game::plugin_packs::{self, PluginPack};
+        use crate::game::sim::commands::functions::Functions;
+        use crate::plugin::{WorldFile, WorldFileMode};
+        let Some(dir) = own_process("a_plugins_broken_recipe_costs_only_that_plugin") else { return };
+        let file = |path: &str, text: &str| WorldFile { path: path.into(), contents: text.into(), mode: WorldFileMode::Replace };
+        plugin_packs::install(vec![
+            PluginPack::new("old", "Old", vec![file("old/recipe/map.json", r#"{"type": "minecraft:crafting_shapeless", "ingredients": 5}"#), file("old/function/a.mcfunction", "say old")]),
+            PluginPack::new("older", "Older", vec![file("older/predicate/p.json", "[7]"), file("older/function/a.mcfunction", "say older")]),
+            PluginPack::new("good", "Good", vec![file("good/function/a.mcfunction", "say good"), file("good/loot_table/x.json", r#"{"type": "minecraft:chest"}"#)]),
+        ]);
+        read(&dir, None);
+        check().unwrap();
+        let mut fns = Functions::load(&dir, 2, Default::default());
+        let there = |fns: &Functions| ["old:a", "older:a", "good:a"].map(|id| fns.has(id));
+        assert_eq!(there(&fns), [false, false, true]);
+        let told = fns.plugins_left_out();
+        assert!(told.len() == 2 && told[0].starts_with("old has data pack files") && told[1].starts_with("older has"), "{told:?}");
+        // They stay out, or `/reload` would keep what it has for good.
+        assert!(fns.reload(None));
+        assert_eq!(there(&fns), [false, false, true]);
+        // A pack of the world's own is another matter: as in vanilla, nothing is read then.
+        pack(&dir, &[("own/recipe/map.json", json!({"type": "minecraft:crafting_shapeless", "ingredients": 5}))]);
+        assert!(!fns.reload(None));
+        assert_eq!(there(&fns), [false, false, true]);
+        assert_eq!(there(&Functions::load(&dir, 2, Default::default())), [false; 3]);
+    }
+
+    /// What `--check-plugins` says of data packs before somebody updates.
+    #[test]
+    fn packs_are_looked_over_without_a_server() {
+        use crate::game::plugin_packs::PluginPack;
+        use crate::plugin::{WorldFile, WorldFileMode};
+        let Some(dir) = own_process("packs_are_looked_over_without_a_server") else { return };
+        let file = |path: &str, text: &str| WorldFile { path: path.into(), contents: text.into(), mode: WorldFileMode::Replace };
+        pack(&dir, &[("own/predicate/p.json", json!([7])), ("own/worldgen/biome/x.json", json!({}))]);
+        let plugins = vec![
+            PluginPack::new("old", "Old", vec![file("old/recipe/map.json", r#"{"type": "minecraft:crafting_shapeless", "ingredients": 5}"#)]),
+            PluginPack::new("good", "Good", vec![file("good/function/a.mcfunction", "say good"), file("good/function/b.mcfunction", "sey good")]),
+        ];
+        let (lines, good) = look_over(&dir, plugins, false);
+        let told = lines.join("\n");
+        assert!(!good, "{told}");
+        for want in ["the server would not start with these files:\n  own:x: No key ", "Data pack plugin/old: would be left out: recipe old:map", "Data pack file/p: would switch off all data packs: predicate own:p", "good:b: "] {
+            assert!(told.contains(want), "{want} is not in {told}");
+        }
+        assert!(!told.contains("plugin/good") && !dir.join("level.dat").exists(), "{told}");
     }
 
     #[test]

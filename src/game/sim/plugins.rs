@@ -548,7 +548,11 @@ impl Sim {
         let declared = std::mem::take(&mut self.plugins.perms.declared);
         self.plugins.perms = pl::perms::Permissions::load(self.cmd.admin.dir());
         self.plugins.perms.set_declared(declared);
-        self.with_plugins(|rt, h| rt.enable_all(h));
+        let left_out: Vec<String> = self.cmd.fns.plugins_left_out();
+        self.with_plugins(|rt, h| {
+            rt.packs_left_out(left_out);
+            rt.enable_all(h)
+        });
         self.cmd.fns.plugin_commands(self.plugins.quiet_tree());
     }
 

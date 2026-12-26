@@ -109,6 +109,7 @@ them in `permissions.json` in the server's folder:
 /perm check Steve gems.give               see whether a player has it
 /perm group builders delete               a group is gone, and nobody is in it
 /perm player Steve | group builders | groups | nodes | reload
+/perm import                              take over what LuckPerms had on another server
 ```
 
 A player's own entries count first, then their groups in order (each with the groups it
@@ -119,6 +120,11 @@ before `*`), and a refusal (`-gems.give`) beats a grant at the same place.
 What is given for a while goes by the clock on the wall, also while the player is away or the server
 is off, and then it is taken from them and their commands go with it. Given again without a time, it
 is theirs for good. `/perm player Steve` says how long they have it still.
+
+**Coming from LuckPerms:** type `/lp export old` on the old server, copy its file `plugins/LuckPerms/old.json.gz` to
+the same place here, and type `/perm import`. Groups, what they inherit, prefixes, suffixes, other values, players and
+ranks that end come along. Tracks don't, nor what holds in one world only, and Flint says how much that was. What you had
+set here already stays.
 
 Vanilla's commands have permissions too, without any plugin: `minecraft.command.<name>`,
 whose default is the operator level vanilla asks for. An alias shares its command's

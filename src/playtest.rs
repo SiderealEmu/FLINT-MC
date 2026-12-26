@@ -324,7 +324,8 @@ pub fn check(plugins: &[PathBuf]) -> i32 {
         eprintln!("{e}");
         return 1;
     }
-    let (lines, good) = crate::plugin::check_folder(&crate::plugin::Settings { folder, code_folder: cache().join("plugins"), ..Default::default() });
+    let settings = crate::plugin::Settings { folder, code_folder: cache().join("plugins"), ..Default::default() };
+    let (lines, good) = crate::plugin::check_folder_and_packs(&settings, &scratch.0.join("world"));
     lines.iter().for_each(|l| println!("{l}"));
     !good as i32
 }
