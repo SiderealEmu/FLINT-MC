@@ -3,9 +3,11 @@
 
 use super::codec::{self, C, C::*, F, F::*, Read, not, partly, read};
 use super::component_format::{self, DOUBLE_BOUNDS, FLOATS, ITEM, OPERATIONS, SLOTS, SOUND, TEMPLATE, TEXT};
+use super::enchant_format::AT_PLACES;
 use super::env_format::{self, COUNT};
 use super::land_format::{A_CARVER, A_PLACED, PROVIDER};
 use super::loot_format::{A_CONDITION, A_FLOAT, A_MODIFIER, AN_INT};
+use crate::command::snbt::to_snbt;
 use crate::nbt::{Compound, Tag};
 
 /// The format of a registry's entries (`DIRECT_CODEC`).
@@ -90,7 +92,7 @@ pub fn of(registry: &str) -> Option<&'static C> {
                 "sound_settings",
                 Rec(&[May("hit_sound", SOUND), May("push_sound", SOUND), Must("push_sound_impulse_threshold", Float), Must("push_sound_cooldown", Float)]),
             ),
-            May("location_based_effects", C::Own(places)),
+            May("location_based_effects", AT_PLACES),
         ]),
         "test_environment" => &TEST_ENVIRONMENT,
         "test_instance" => &By("type", &Named("test_instance_type"), |kind| if kind == "function" { &[Must("function", Id), All(TEST)] } else { TEST }),
@@ -208,10 +210,20 @@ const CAT_SOUNDS: C = Rec(&[
 
 /// `SpawnData`.
 const SPAWNED: C = Rec(&[
-    Must("entity", Unit),
+    Must("entity", C::Own(spawned)),
     May("custom_spawn_rules", Rec(&[F::Own(light_limits)])),
     May("equipment", Rec(&[Must("loot_table", Id), May("slot_drop_chances", Either(&Float, &Map(&Enum(&["mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"]), &Float)))])),
 ]);
+
+/// The entity: its id is read once more by itself, and one that is none is left out.
+fn spawned(t: &Tag) -> Read {
+    component_format::compound(t).then(|t| {
+        if let Some(id) = t.as_compound().and_then(|c| c.get("id")) {
+            partly(&format!("Failed to read field (id={}): ", to_snbt(id)), codec::of_nbt(|| read(&Id, id)));
+        }
+        Read::ok(t)
+    })
+}
 
 fn light_limits(c: &Compound) -> Read<Compound> {
     let wrong = |k: &str| super::spawner::light_range(c.get(k)).is_none();
@@ -231,12 +243,6 @@ const TEST_ENVIRONMENT: C = By("type", &Named("test_environment_definition_type"
     "timeline_attributes" => &[Must("timelines", List(&Reg("timeline")))],
     _ => &[Must("weather", Enum(&["clear", "rain", "thunder"]))],
 });
-
-/// `ConditionalEffect.codec(EnchantmentLocationBasedEffect.CODEC)`, a list of them.
-fn places(t: &Tag) -> Read {
-    let v = crate::world::dimgen::to_json(t);
-    super::enchant_fx::of_places(&v).map_or_else(Read::fail, |_| Read::ok(t.clone()))
-}
 
 /// `GameRuleMap`.
 fn game_rules(t: &Tag) -> Read {
