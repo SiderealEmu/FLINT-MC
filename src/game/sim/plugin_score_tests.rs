@@ -36,7 +36,7 @@ fn scores_are_the_games_own() {
     assert_eq!(s.cmd.scores.objectives.len(), 1);
     assert!(s.show_objective(ScorePlace::Sidebar, Some("nothing")).is_err());
     s.show_objective(ScorePlace::Sidebar, Some("points")).unwrap();
-    assert_eq!(s.cmd.scores.slots[1].as_deref(), Some("points"));
+    assert_eq!(s.cmd.scores.slots()[1].as_deref(), Some("points"));
 
     assert_eq!(Host::score(&*s, &name, "points"), None);
     assert_eq!(Host::set_score(&mut *s, &name, "points", 5, true), Ok(5));
@@ -61,7 +61,7 @@ fn scores_are_the_games_own() {
     assert_eq!(s.cmd.scores.objectives[0].display, before);
 
     assert!(Host::remove_objective(&mut *s, "points") && !Host::remove_objective(&mut *s, "points"));
-    assert!(s.cmd.scores.slots[1].is_none() && Host::scores(&*s, "points").is_empty());
+    assert!(s.cmd.scores.slots()[1].is_none() && Host::scores(&*s, "points").is_empty());
 }
 
 #[test]

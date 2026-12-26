@@ -118,6 +118,7 @@ type Client struct {
 	startUse    bool
 	teleported  bool
 	spawned     bool
+	counted     bool // was told how many sleep, which comes with a server's first words
 
 	// What the player rides (its runtime id, 0 for nothing).
 	Riding uint64
@@ -434,6 +435,8 @@ func (c *Client) handle(p packet.Packet) {
 			}
 			c.Vel = [3]float64{}
 		}
+	case *packet.LevelEventGeneric:
+		c.counted = c.counted || pk.EventID == packet.LevelEventSleepingPlayers
 	case *packet.UpdateAttributes:
 		if pk.EntityRuntimeID == c.RuntimeID {
 			for _, a := range pk.Attributes {

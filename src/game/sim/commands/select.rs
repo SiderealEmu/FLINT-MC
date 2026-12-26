@@ -653,7 +653,7 @@ impl Sim {
         let list = &self.mobs.list;
         let tag = look.tags_asked().min_by_key(|t| list.tag_count(t));
         if let Some(area) = &look.area {
-            let near = self.seen_near(area, players, look.lights, &look.mobs, tag);
+            let near = self.seen_near(area, players, look.lights, &look.mobs, tag, |at| look.sel.reaches(at, look.pos));
             let room = look.limit - found.len();
             return found.extend(near.into_iter().filter(|e| self.matches(look, *e)).take(room).map(hit));
         }
@@ -737,17 +737,26 @@ impl Sim {
 
     /// These players and the active level's light entities and mobs whose box touches `area`,
     /// in the order vanilla finds them (`Level.getEntities`).
-    /// With a `tag` those without it may be missing.
-    fn seen_near<'a>(&'a self, area: &Aabb, players: Vec<Seen<'a>>, lights: bool, mobs: &Kinds, tag: Option<&str>) -> Vec<Seen<'a>> {
+    /// With a `tag` those without it may be missing, and so may those who stand where `may`
+    /// says no (that is asked before their box).
+    fn seen_near<'a>(
+        &'a self,
+        area: &Aabb,
+        players: Vec<Seen<'a>>,
+        lights: bool,
+        mobs: &Kinds,
+        tag: Option<&str>,
+        may: impl Fn([f64; 3]) -> bool,
+    ) -> Vec<Seen<'a>> {
         let mut near = players;
         if lights {
-            near.extend(self.entities.near_that(area, tag, |_| true).into_iter().map(Seen::Light));
+            near.extend(self.entities.near_that(area, tag, |e| may(e.pos)).into_iter().map(Seen::Light));
         }
         let several = !near.is_empty();
         let mobs = match mobs {
             Kinds::None => Vec::new(),
-            Kinds::All => self.mobs.list.near_that(area, tag, |_| true),
-            Kinds::Some(tys) => self.mobs.list.near_of(area, tag, tys),
+            Kinds::All => self.mobs.list.near_that(area, tag, |m| may(m.pos)),
+            Kinds::Some(tys) => self.mobs.list.near_of(area, tag, tys, |m| may(m.pos)),
         };
         near.extend(mobs.into_iter().map(|m| Seen::Mob(m)));
         if several {
@@ -761,7 +770,7 @@ impl Sim {
     pub(in crate::game::sim) fn ents_near(&self, area: &Aabb, players: bool) -> Vec<i32> {
         let mut here: Vec<Seen> = if players { self.players.values().filter(|p| p.bb().intersects(area)).map(Seen::Player).collect() } else { Vec::new() };
         here.sort_unstable_by_key(|e| e.place());
-        self.seen_near(area, here, true, &Kinds::All, None).iter().map(|e| e.id()).collect()
+        self.seen_near(area, here, true, &Kinds::All, None, |_| true).iter().map(|e| e.id()).collect()
     }
 
     /// Whether an entity is one a selector means.
@@ -774,11 +783,8 @@ impl Sim {
         if (sel.current || matches!(e, Seen::Player(_))) && look.area.as_ref().is_some_and(|a| !e.bb().intersects(a)) {
             return false;
         }
-        if let Some((lo, hi)) = &sel.distance {
-            let d = dist_sqr(e.pos(), look.pos);
-            if lo.is_some_and(|l| d < l * l) || hi.is_some_and(|h| d > h * h) {
-                return false;
-            }
+        if !sel.reaches(e.pos(), look.pos) {
+            return false;
         }
         // The quick questions first: one no is enough.
         self.is_kind_asked(look, e) && (sel.current || self.in_sight(look, e)) && sel.filters.iter().all(|f| self.asks(look, e, f))
@@ -823,7 +829,9 @@ impl Sim {
             return true;
         }
         let pos = e.pos();
-        let c = ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
+        // (Rounded down here and now: this is asked of everybody.)
+        let chunk = |v: f64| (v as i32).saturating_sub((f64::from(v as i32) > v) as i32) >> 4;
+        let c = (chunk(pos[0]), chunk(pos[2]));
         match look.land.get() {
             Some((last, there)) if last == c => there,
             _ => {
@@ -839,7 +847,16 @@ impl Sim {
         let id = e.id();
         match f {
             Filter::Name(n, inv) => self.is_named(look, e, n) != *inv,
-            Filter::Team(team, inv) => (self.entity_team(id).map_or("", |t| t.name.as_str()) == team) != *inv,
+            Filter::Team(team, inv) => {
+                let sides = self.teams();
+                let on = match e {
+                    _ if !sides.any() => None,
+                    Seen::Player(p) => sides.team_with(&Holder::Name(p.snap.name.clone())),
+                    Seen::Mob(m) => self.mobs_team(m),
+                    Seen::Light(e) => sides.team_with(&Holder::Entity(e.uuid)),
+                };
+                (on.map_or("", |t| t.name.as_str()) == team) != *inv
+            }
             Filter::Nbt(c, inv) => self.has_nbt(e, c) != *inv,
             Filter::Scores(list) => {
                 let holder = match e {
@@ -1164,6 +1181,17 @@ fn player_tags(p: &Player) -> impl Iterator<Item = &str> {
 
 pub(super) fn dist_sqr(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum()
+}
+
+impl Selector {
+    /// Whether who stands at `at` is as far from `from` as its `distance` asks.
+    #[inline]
+    pub(super) fn reaches(&self, at: [f64; 3], from: [f64; 3]) -> bool {
+        self.distance.is_none_or(|(lo, hi)| {
+            let d = dist_sqr(at, from);
+            !(lo.is_some_and(|l| d < l * l) || hi.is_some_and(|h| d > h * h))
+        })
+    }
 }
 
 /// One that was found, and how far off it is (squared).

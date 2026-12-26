@@ -6,13 +6,15 @@ use crate::command::args::ScoreHolder;
 use crate::command::selector::in_range;
 use crate::nbt::Tag;
 use smallvec::smallvec;
+use std::borrow::Cow;
 
 /// Where `execute store` puts a result.
 #[derive(Clone, Debug)]
 pub(in crate::game::sim) enum StoreTarget {
-    Score { holders: Holders, objective: String },
+    /// (The objective by its place and its number, `Scoreboard::still_at`.)
+    Score { holders: Holders, at: usize, born: u32 },
     Bossbar { id: String, max: bool },
-    Nbt { target: super::data::DataTarget, path: crate::command::args::NbtPath, ty: &'static str, scale: f64 },
+    Nbt { target: super::data::DataTarget, path: Arc<crate::command::args::NbtPath>, ty: &'static str, scale: f64 },
     /// The running command block counts its successes (`BaseCommandBlock.performCommand`).
     CommandBlock,
     /// A plugin wants to know whether it worked (`run_quietly`).
@@ -155,6 +157,9 @@ impl Sim {
     pub(super) fn passes(&mut self, st: &Stage, src: &Source) -> CResult<bool> {
         // Conditions look at the source's dimension.
         self.enter(src.dim);
+        if let Some(holds) = self.score_holds(st, src) {
+            return Ok(holds);
+        }
         let a = Args { st };
         let p = exec_path(&a);
         let is = match p[1] {
@@ -449,14 +454,21 @@ impl Sim {
     }
 
     /// The one an argument means by name or as `@s`.
-    #[inline]
     fn sure_holder(&self, a: &Args, name: &str, src: &Source) -> Option<Holder> {
-        match a.get(name)? {
+        let Arg::ScoreHolder(who) = a.get(name)? else { return None };
+        self.sure(who, src).map(Cow::into_owned)
+    }
+
+    /// The same without a copy where that can be.
+    #[inline]
+    pub(super) fn sure<'a>(&self, who: &'a ScoreHolder, src: &Source) -> Option<Cow<'a, Holder>> {
+        match who {
             // (A player's name in whatever case.)
-            Arg::ScoreHolder(ScoreHolder::Name(n)) => {
-                Some(Holder::Name(self.players.named(n).map_or(n, |p| &p.snap.name).clone()))
-            }
-            Arg::ScoreHolder(ScoreHolder::Selector(s)) if s.is_source() => src.entity.and_then(|id| self.holder_here(id)),
+            ScoreHolder::Name(h @ Holder::Name(n)) => Some(match self.players.named(n) {
+                Some(p) if p.snap.name != *n => Cow::Owned(Holder::Name(p.snap.name.clone())),
+                _ => Cow::Borrowed(h),
+            }),
+            ScoreHolder::Selector(s) if s.is_source() => src.entity.and_then(|id| self.holder_here(id)).map(Cow::Owned),
             _ => None,
         }
     }
@@ -491,7 +503,7 @@ impl Sim {
             "score" => {
                 let holders = self.score_holders(a, "targets", src)?;
                 let at = self.objective_at(a, "objective")?;
-                StoreTarget::Score { holders, objective: self.cmd.scores.objectives[at].name.clone() }
+                StoreTarget::Score { holders, at, born: self.cmd.scores.objectives[at].born }
             }
             "bossbar" => {
                 self.bar_arg(a)?;
@@ -512,14 +524,11 @@ impl Sim {
     pub(super) fn store_result(&mut self, s: &Store, ok: bool, value: i32) {
         let v = if s.success { ok as i32 } else if ok { value } else { 0 };
         match &s.target {
-            StoreTarget::Score { objective, .. } if self.cmd.scores.objective(objective).is_some_and(|o| o.read_only) => {
-                self.break_chain("Cannot modify read-only score");
-            }
-            StoreTarget::Score { holders, objective } => {
-                for h in holders {
-                    self.set_score(h, objective, v);
-                }
-            }
+            StoreTarget::Score { holders, at, born } => match self.cmd.scores.still_at(*at, *born) {
+                Some(at) if self.cmd.scores.objectives[at].read_only => self.break_chain("Cannot modify read-only score"),
+                Some(at) => holders.iter().for_each(|h| drop(self.change_score(at, h, |_| v))),
+                None => {}
+            },
             StoreTarget::Bossbar { id, max } => self.store_bossbar(id, *max, v),
             StoreTarget::CommandBlock => {
                 if ok {

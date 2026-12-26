@@ -1207,7 +1207,7 @@ impl Sim {
     fn sidebar_gone(&self, id: i32) {
         let Some(p) = self.players.get(&id) else { return };
         p.send(Event::Cmd(Arc::new(CmdEvent::Objective { name: SIDEBAR.into(), method: 1, display: Text::plain(""), hearts: false, format: None })));
-        if let Some(real) = &self.cmd.scores.slots[1] {
+        if let Some(real) = &self.cmd.scores.slots()[1] {
             p.send(Event::Cmd(Arc::new(CmdEvent::DisplayObjective { slot: 1, name: real.clone() })));
         }
     }
