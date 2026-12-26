@@ -658,8 +658,12 @@ impl Sim {
             self.mirages_there(p, to);
         }
         self.plugins.skins.has_new_body(id);
-        // The client starts the new dimension with nothing.
+        // The client starts the new dimension with nothing (Java's keeps the attributes of a player on a journey).
+        let kept = self.players.get_mut(&id).filter(|p| why == Crossing::Journey && p.snap.edition == Edition::Java).map(|p| std::mem::take(&mut p.attrs_sent));
         self.tell_all_about_them(id);
+        if let Some((p, kept)) = self.players.get_mut(&id).zip(kept) {
+            p.attrs_sent = kept;
+        }
         self.tick_rate_sync(id);
         self.track_players();
         self.send_post_effects(id);

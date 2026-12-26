@@ -203,6 +203,27 @@ fn they_stroll_about_on_board() {
     assert!(strolled(&gone), "they went {gone:?}");
 }
 
+/// The shortest way along a side of the deck would have half of them over the edge.
+#[test]
+fn they_keep_off_the_edge() {
+    let (mut s, _rx) = world("ways-edge");
+    let on = deck(&mut s, [0.5, -50.3, 0.5], 5, 25.0);
+    for z in [-3.6, 4.6] {
+        let from = ship(&s, on).outside([-3.5, 1.0, z]);
+        let id = put(&mut s, "minecraft:pig", from);
+        tick(&mut s);
+        let to = ship(&s, on).outside([0.5, 1.0, z]);
+        assert!(Host::walk_to(&mut *s, id, vec3(to), 1.0).unwrap(), "a way ({z})");
+        while Host::is_walking(&mut *s, id) {
+            tick(&mut s);
+            let at = aboard(&s, on, id);
+            assert!((-4.3..=5.3).contains(&at[2]), "at {at:?} ({z})");
+        }
+        let at = aboard(&s, on, id);
+        assert!(apart(at, [0.5, 1.0, z]) < 1.5, "at {at:?} ({z})");
+    }
+}
+
 /// From land onto a deck that is less than half a block higher, round the wall on it, and back.
 #[test]
 fn they_come_aboard_and_go_ashore() {

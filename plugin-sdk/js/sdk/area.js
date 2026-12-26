@@ -22,11 +22,31 @@ export class Area {
     return Object.assign(new Area(0, 0, 0), server.readBlocks(from, to))
   }
 
+  /** The blocks of a building (`server.readBuilding(file).area`), to look at and to change. */
+  static of({ width, height, depth, palette, blocks, data = [] }) {
+    const as = { width, height, depth, palette: [...palette], blocks: Uint16Array.from(blocks), data: [...data] }
+    return Object.assign(new Area(0, 0, 0), as)
+  }
+
+  /** A piece of it, by its corner with the smallest x, y and z and its size: `area.part([0, 0, 0], [16, 4, 16])`. */
+  part([x, y, z], [width, height, depth]) {
+    const part = Object.assign(new Area(width, height, depth), { palette: [...this.palette] })
+    let to = 0
+    for (let up = y; up < y + height; up++)
+      for (let row = z; row < z + depth; row++, to += width) {
+        const from = x + (row + up * this.depth) * this.width
+        part.blocks.set(this.blocks.subarray(from, from + width), to)
+      }
+    for (const [at, snbt] of this.data) {
+      const i = placeIn(part, (at % this.width) - x, Math.floor(at / (this.width * this.depth)) - y, (Math.floor(at / this.width) % this.depth) - z)
+      if (i >= 0) part.data.push([i, snbt])
+    }
+    return part
+  }
+
   /** The same once more, to change it and keep the first. */
   copy() {
-    const { width, height, depth, palette, blocks, data } = this
-    const as = { width, height, depth, palette: [...palette], blocks: blocks.slice(), data: [...data] }
-    return Object.assign(new Area(0, 0, 0), as)
+    return Area.of(this)
   }
 
   /** The number a block has in it, for `fillWith`: looking up a name takes longer than putting down a number. */

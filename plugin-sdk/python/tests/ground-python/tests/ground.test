@@ -1,0 +1,19 @@
+# `flint --test-plugin` plays this, for Java and for Bedrock.
+
+before every test
+  Alex joins as an operator
+
+test the sums are those of the other SDKs
+  Alex runs /sums
+  Alex sees "sums: right"
+
+test long work on another core
+  Alex runs /job
+  Alex sees "job: sum 500500"
+  Alex sees "job: total: TypeError: no number: many"
+
+test land of its own, areas and buildings
+  Alex runs /land
+  Alex sees "made: "
+  Alex sees "placed: 1682, "
+  Alex sees "built: 1682 in 4 parts, "

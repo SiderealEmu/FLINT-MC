@@ -56,6 +56,9 @@ pub struct PathMob {
     pub home: Option<[i32; 3]>,
     /// Wardens: up and down costs nothing (`distanceToXZ` between two nodes).
     pub flat: bool,
+    /// It needs two places side by side only because it is on a structure that stands askew: the middle
+    /// between the two is where it walks.
+    pub askew: bool,
 }
 
 impl PathMob {
@@ -70,6 +73,10 @@ impl PathMob {
         Aabb::at(self.pos, self.width as f64, self.height as f64)
     }
 }
+
+/// What it costs to walk along the very edge of a moving structure, half over it: a push is enough and
+/// the mob is overboard.
+const OVER_EDGE: f32 = 8.0;
 
 #[derive(Clone, Debug)]
 pub struct Node {
@@ -710,6 +717,12 @@ impl<'a> Finder<'a> {
         true
     }
 
+    /// Whether it goes down deeper than a step in some of the places it takes there.
+    fn over_edge(&self, x: i32, y: i32, z: i32) -> bool {
+        let deep = |x, z| self.path_type(x, y, z) == PathType::Open && self.path_type(x, y - 1, z) != PathType::Walkable;
+        (x..x + self.ew).any(|x| (z..z + self.ed).any(|z| deep(x, z)))
+    }
+
     fn jump_height(&self) -> f64 {
         1.125f64.max(self.m.step as f64)
     }
@@ -722,7 +735,10 @@ impl<'a> Finder<'a> {
             return None;
         }
         let t = self.cached_type(x, y, z);
-        let cost = self.m.malus(t);
+        let mut cost = self.m.malus(t);
+        if cost >= 0.0 && self.m.askew && t != PathType::Open && self.over_edge(x, y, z) {
+            cost = cost.max(OVER_EDGE);
+        }
         let mut best = None;
         if cost >= 0.0 {
             best = Some(self.update_cost_to_max(x, y, z, t, cost));
@@ -1246,6 +1262,7 @@ mod tests {
             sea_level: 63,
             home: None,
             flat: false,
+            askew: false,
         }
     }
 
