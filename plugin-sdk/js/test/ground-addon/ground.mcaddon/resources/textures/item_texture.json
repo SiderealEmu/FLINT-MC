@@ -1,0 +1,1 @@
+{ "resource_pack_name": "ground", "texture_name": "atlas.items", "texture_data": { "wand": { "textures": "textures/items/wand" } } }

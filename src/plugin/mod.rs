@@ -17,7 +17,7 @@
 //! allowed it ([`net`]) and show a web site where the owner lets it ([`web`]); none of
 //! these goes through the simulation.
 
-mod addons;
+pub(crate) mod addons;
 mod alarms;
 pub mod arts;
 pub mod beds;
@@ -1567,6 +1567,11 @@ pub trait Host {
         0
     }
     fn set_time_of_day(&mut self, ticks: u32) {}
+    /// The clock of the overworld with all its days, which add-ons for Bedrock count.
+    fn clock(&self) -> i64 {
+        0
+    }
+    fn set_clock(&mut self, ticks: i64) {}
     fn game_time(&self) -> u64 {
         0
     }

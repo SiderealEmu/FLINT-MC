@@ -1,0 +1,18 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Ground",
+    "description": "What Flint's tests ask of @minecraft/server, for players of both editions",
+    "uuid": "3f0a2f5c-7a44-4c59-9b0e-0c5a4c0d9a01",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 21, 100]
+  },
+  "modules": [
+    { "type": "data", "uuid": "3f0a2f5c-7a44-4c59-9b0e-0c5a4c0d9a02", "version": [1, 0, 0] },
+    { "type": "script", "language": "javascript", "uuid": "3f0a2f5c-7a44-4c59-9b0e-0c5a4c0d9a03", "version": [1, 0, 0], "entry": "scripts/main.js" }
+  ],
+  "dependencies": [
+    { "module_name": "@minecraft/server", "version": "2.1.0" },
+    { "module_name": "@minecraft/server-ui", "version": "2.0.0" }
+  ]
+}

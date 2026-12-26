@@ -18,6 +18,7 @@ const more = `
 world script {
   include plugin;
   import flint:script/source;
+  import flint:script/clock;
 }
 
 package flint:script {
@@ -44,7 +45,19 @@ package flint:script {
     /// What Java calls an item, a block or a sound of Bedrock's.
     java-item: func(name: string, data: u32) -> option<string>;
     java-sound: func(name: string) -> option<string>;
+    /// A file of the game's own resource pack, as Mojang publishes it for people who make packs, and a picture of it.
+    game: func(path: string) -> option<list<u8>>;
+    game-picture: func(path: string, how: string, most: u32) -> option<tuple<list<u8>, u32, u32>>;
+    bedrock-item: func(name: string) -> option<string>;
+    /// Java's block for one of Bedrock's and its states (JSON), and the other way.
+    java-block: func(name: string, states: string) -> option<string>;
+    bedrock-block: func(block: string) -> option<tuple<string, string>>;
     mob-has: func(mob: string, what: string) -> bool;
+  }
+  /// The time in the overworld with all its days, in ticks: add-ons count those.
+  interface clock {
+    now: func() -> s64;
+    set: func(ticks: s64);
   }
 }
 `
