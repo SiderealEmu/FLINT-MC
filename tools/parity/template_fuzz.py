@@ -10,7 +10,8 @@ after the command, while time stands still, and again some ticks later. KIND=com
 Both worlds are flat with the same seed. The templates and the blocks around come in a data pack that this
 writes into both worlds. ONLY=3,17 plays only these cases, STEPS=0 leaves out the second look, WIDE=300 shows
 more of each difference, FURTHER=8 lays them that many chunks further (nothing is cleared away),
-ALL=reports/blocks.json takes the blocks from all states there are (vanilla's `--reports` writes that file).
+ALL=reports/blocks.json takes the blocks from all states there are (vanilla's `--reports` writes that file; nothing is
+dropped then, too much of it goes by chance).
 """
 import collections
 import gzip
@@ -47,6 +48,7 @@ if os.environ.get('ALL'):
     BLOCKS = [name.removeprefix('minecraft:') + ('[' + ','.join(f'{k}={v}' for k, v in s['properties'].items()) + ']' if 'properties' in s else '')
               for name, b in json.load(open(os.environ['ALL'])).items() if not ODD.search(name)
               for s in random.Random(name).sample(b['states'], min(4, len(b['states'])))]
+DROPS = 'gamerule block_drops ' + ('false' if os.environ.get('ALL') else 'true')
 # Contents that a comparator beside the block reads.
 FILLED = {b: {'Items': [{'Slot': b'\0', 'id': 'minecraft:stone', 'count': 64}]} for b in ('chest', 'hopper', 'dispenser')}
 # What vanilla saves of a new block entity although it says nothing.
@@ -229,8 +231,13 @@ def main():
     made = pack(cases, seed)
     for d in dirs:
         open(f'{d}/world/datapacks/template_fuzz.zip', 'wb').write(made)
-    for c in ('tick freeze', 'gamerule random_tick_speed 0', 'gamerule spawn_mobs false', 'gamerule block_drops true', 'reload', 'datapack enable "file/template_fuzz.zip"', 'forceload remove all'):
+    for c in ('tick freeze', 'gamerule random_tick_speed 0', 'gamerule spawn_mobs false', DROPS, 'reload', 'datapack enable "file/template_fuzz.zip"', 'forceload remove all'):
         both(c, True)
+    # (What happens each second, such as the wait of a sulfur spring, goes by the age of the world.)
+    ages = [int(re.search(r'\d+', k.cmd('time query gametime'))[0]) for k in con]
+    if late := (ages[1] - ages[0]) % 40:
+        con[0].cmd(f'tick step {late}')
+        time.sleep(late / 20 + .5)
     for z in sorted({at[1] for at, _, _, _ in cases.values()}):
         both(f'forceload add 0 {z * 16} {8 * SPACE * 16 - 1} {z * 16 + SPACE * 16 - 1}')
     wait_for(con, [at for at, _, _, _ in cases.values()])
