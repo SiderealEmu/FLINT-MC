@@ -24,6 +24,8 @@ export default plugin({
     },
   },
   async onJoin(player) {
+    // (They were here all along when the server has only been updated.)
+    if (server.carriedOver(player)) return
     const now = visitsOf(player.uuid).visits + 1
     storage.set(player.uuid, { name: player.name, visits: now })
     server.sendMessage(player, now === 1 ? `§eWelcome, ${player.name}!` : `§eWelcome back, ${player.name}: your ${ordinal(now)} visit.`)

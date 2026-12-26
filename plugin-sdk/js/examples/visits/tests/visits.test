@@ -4,6 +4,8 @@ test Whoever comes is greeted, and counted
   Alex leaves
   Alex joins
   Alex sees "Welcome back, Alex: your 2nd visit."
+  the server is updated
+  Alex does not see "Welcome"
   Alex runs /visits
   Alex sees "1. Alex: 2"
   Alex runs /regulars
