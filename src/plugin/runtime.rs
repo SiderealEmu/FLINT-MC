@@ -3445,11 +3445,15 @@ impl Maker {
     /// The sandbox of an instance: the plugin's own folder, and its database.
     fn state(&self) -> Result<State, String> {
         let data = self.folder.join(&self.info.id);
-        std::fs::create_dir_all(&data).map_err(|e| format!("cannot make its folder {}: {e}", data.display()))?;
+        // (A pack for Java's game keeps nothing, so it needs no folder.)
+        let folder = !self.code.script.as_ref().is_some_and(|s| s.is_java_pack());
         let mut wasi = WasiCtx::builder();
         let errors = Prints::errors(&self.info.id);
         wasi.stdout(Prints::output(&self.info.id)).stderr(errors.clone()).allow_blocking_current_thread(true).wall_clock(OnTheWall);
-        wasi.preopened_dir(&data, "/", FsPerms::ReadWrite).map_err(|e| format!("cannot open its folder {}: {e}", data.display()))?;
+        if folder {
+            std::fs::create_dir_all(&data).map_err(|e| format!("cannot make its folder {}: {e}", data.display()))?;
+            wasi.preopened_dir(&data, "/", FsPerms::ReadWrite).map_err(|e| format!("cannot open its folder {}: {e}", data.display()))?;
+        }
         let mut state = State::new(&self.info.id, wasi.build(), self.max_memory);
         state.script = self.code.script.clone();
         state.errors = Some(errors);

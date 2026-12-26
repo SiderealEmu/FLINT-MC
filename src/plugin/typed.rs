@@ -145,7 +145,7 @@ pub fn plugins_forms() -> Arc<[Vec<Part>]> {
         vec![plugin()],
     ];
     owners.extend(["check", "menu", "reload", "room", "settings", "stopped", "updates", "words"].map(|w| vec![word(w)]));
-    owners.extend(["on", "off", "reload", "update", "back"].map(|w| vec![word(w), plugin()]));
+    owners.extend(["on", "off", "reload", "remove", "update", "back"].map(|w| vec![word(w), plugin()]));
     owners.extend(["forbid", "allow"].map(|w| vec![word(w), plugin(), one_of("what", POWERS)]));
     let value = Part { name: "value", kind: Kind::Argument(Parser::Greedy), suggest: None, level: 0 };
     let set = [word("settings"), plugin(), one_of("setting", SETTINGS), value];

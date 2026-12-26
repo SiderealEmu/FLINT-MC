@@ -263,6 +263,22 @@ fn a_picture_may_be_another_one_in_other_colours() {
     assert!(files.picture("minecraft:trims/items/boots_trim_gold_darker").is_none());
 }
 
+#[test]
+fn a_picture_may_go_by_another_name_than_its_file() {
+    let atlas = r#"{"sources":[{"type":"directory","source":"cool_entity","prefix":"entity/"},{"type":"minecraft:directory","source":"item","prefix":"item/"},
+        {"type":"single","resource":"cool:a/b","sprite":"cool:c"}]}"#;
+    let one = |v: u8| Image { w: 1, h: 1, rgba: vec![v, v, v, 255] }.encode_png();
+    let packs = BTreeMap::from([
+        ("assets/minecraft/atlases/blocks.json".to_string(), atlas.as_bytes().to_vec()),
+        ("assets/cool/textures/cool_entity/ghost/eye.png".to_string(), one(1)),
+        ("assets/cool/textures/a/b.png".to_string(), one(2)),
+        ("assets/cool/textures/item/c.png".to_string(), one(3)),
+    ]);
+    let files = Files::of(&packs, &|_| None);
+    let first = |id: &str| files.picture(id).map(|p| p.rgba[0]);
+    assert_eq!(["cool:entity/ghost/eye", "cool:c", "cool:item/c", "cool:entity/ghost", "other:c"].map(first), [Some(1), Some(2), Some(3), None, None]);
+}
+
 /// The wand of the example pack, with boxes that lie askew.
 #[test]
 fn the_examples_wand_is_an_item_on_bedrock() {

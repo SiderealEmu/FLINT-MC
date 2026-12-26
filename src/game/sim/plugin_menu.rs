@@ -6,6 +6,7 @@ use super::*;
 use crate::game::form::{Field, Form};
 use crate::plugin::menu::{Do, Page};
 use crate::plugin::powers::{Power, Powers};
+use crate::plugin::updates::modrinth::START as MODRINTH;
 use crate::plugin::updates::{self, Found, Wish};
 use crate::plugin::{Again, AskedBy, Downloads, FormResponse, FormValue, Standing};
 
@@ -95,6 +96,23 @@ impl Sim {
                 let begun = self.switched(&plugin, on).and_then(|()| self.reload_begun(by, false, Again::Changed));
                 self.menu_wait(id, begun.map(|()| format!("Switching {plugin} {}", if on { "on" } else { "off" })), Do::Show(plugin));
             }
+            Do::Remove { plugin, sure: false } => {
+                let others = self.needed_by(&plugin);
+                let stop = if others.is_empty() { String::new() } else { format!(" {} cannot do without it and will stop.", others.join(", ")) };
+                let ask = Form::Confirm {
+                    title: format!("Remove {plugin}?"),
+                    body: format!(
+                        "Its file goes out of the plugins folder, and what it added goes out of the game. It is kept: \"/plugins back {plugin}\" undoes that.{stop}"
+                    ),
+                    yes: "Remove it".into(),
+                    no: "Keep it".into(),
+                };
+                self.menu_page(id, ask, Page::Sure(Do::Remove { plugin: plugin.clone(), sure: true }, Do::Show(plugin)));
+            }
+            Do::Remove { plugin, .. } => {
+                let begun = self.removed(&plugin).and_then(|_| self.reload_begun(by, false, Again::Changed));
+                self.menu_wait(id, begun.map(|()| format!("Removing {plugin}")), Do::List(0));
+            }
             Do::Back(plugin) => {
                 let begun = self.version_back(&plugin).and_then(|()| self.reload_begun(by, false, Again::Changed));
                 self.menu_wait(id, begun.map(|()| format!("Putting the {plugin} from before back")), Do::Show(plugin));
@@ -113,7 +131,8 @@ impl Sim {
                 self.menu_wait(id, begun, Do::List(0));
             }
             Do::Update(plugin) => {
-                let begun = self.fetch_begun(by, Wish::Update(self.plugins_here(|p| plugin.as_ref().is_none_or(|id| *id == p.info.id))));
+                let which = plugin.as_ref().map_or_else(|| self.plugins_here(|_| true), |id| self.plugins_of(id));
+                let begun = self.fetch_begun(by, Wish::Update(which));
                 self.menu_wait(id, begun, plugin.map_or(Do::List(0), Do::Show));
             }
             Do::Address => self.menu_address(id, "", None),
@@ -259,6 +278,7 @@ impl Sim {
         }
         let switch = if p.off { "Switch it on" } else { "Switch it off" };
         buttons.push((switch.into(), Do::Switch { plugin: plugin.into(), on: p.off, sure: false }));
+        buttons.push(("Remove it".into(), Do::Remove { plugin: plugin.into(), sure: false }));
         buttons.push(("Back".into(), Do::List(0)));
         self.menu_buttons(id, p.info.name.clone(), &lines, buttons);
     }
@@ -278,7 +298,7 @@ impl Sim {
 
     /// Ask where to get a new plugin. `wrong`: what was wrong with what they typed before.
     fn menu_address(&mut self, id: i32, typed: &str, wrong: Option<String>) {
-        let about = "The address of a plugin: github:owner/name, or one that starts with https://";
+        let about = "The address of a plugin: github:owner/name, modrinth:name for a data pack, or one that starts with https://";
         let text = wrong.map_or_else(|| about.to_string(), |why| format!("§c{why}§r\n{about}"));
         let address = Field::Text { label: "Address".into(), placeholder: "github:owner/name".into(), initial: typed.into(), max_len: 256 };
         let form = Form::Input { title: "Get a new plugin".into(), fields: vec![Field::Label(text), address], submit: "Get it".into() };
@@ -287,7 +307,7 @@ impl Sim {
 
     /// Ask what a new plugin is to be for. `said`: what came of the words they typed before.
     fn menu_find(&mut self, id: i32, typed: &str, said: &[String]) {
-        let about = "What is it to be for? Projects on GitHub that have plugins for Flint are looked through.".to_string();
+        let about = "What is it to be for? Projects on GitHub that have plugins for Flint are looked through, and the data packs on Modrinth.".to_string();
         let text = said.iter().cloned().chain([about]).collect::<Vec<_>>();
         let words = Field::Text { label: "A few words, or none for all".into(), placeholder: "shop".into(), initial: typed.into(), max_len: 100 };
         let form = Form::Input { title: "Find new plugins".into(), fields: vec![Field::Label(body(&text)), words], submit: "Find".into() };
@@ -304,7 +324,7 @@ impl Sim {
             lines.push(format!("and {} more", found.len() - PLUGINS));
         }
         let button = |f: &Found| match f {
-            Found::Project { address, .. } => (address.trim_start_matches("github:").to_string(), Do::There(address.clone())),
+            Found::Project { address, .. } => (address.trim_start_matches("github:").trim_start_matches(MODRINTH).to_string(), Do::There(address.clone())),
             Found::Plugin { get, id, version, .. } => {
                 (format!("{id} {}", version.as_deref().unwrap_or_default()).trim().to_string(), Do::Get { what: get.clone(), sure: false })
             }

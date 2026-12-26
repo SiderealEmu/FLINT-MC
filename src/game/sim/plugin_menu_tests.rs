@@ -101,7 +101,7 @@ fn plugins_are_looked_after_with_buttons() {
     let (title, body, buttons) = press(&mut s, id, "bakery 0.1.0");
     assert_eq!(title, "bakery");
     assert!(body.contains("\nIt runs\nNeeds: economy (bank 0.1.0 is here)\n"), "{body}");
-    assert_eq!(buttons, ["Restart it", "Switch it off", "Back"], "it can do nothing beyond the game, and has no settings");
+    assert_eq!(buttons, ["Restart it", "Switch it off", "Remove it", "Back"], "it can do nothing beyond the game, and has no settings");
     press(&mut s, id, "Back");
 
     let (title, body, _) = press(&mut s, id, "What they stopped and add");
@@ -112,7 +112,7 @@ fn plugins_are_looked_after_with_buttons() {
     // Another one needs it: they are asked first.
     let (title, body, buttons) = press(&mut s, id, "bank 0.1.0");
     assert!(title == "bank" && !body.contains("/plugins"), "{body}");
-    assert_eq!(buttons, ["Settings", "What it may do", "Restart it", "Switch it off", "Back"]);
+    assert_eq!(buttons, ["Settings", "What it may do", "Restart it", "Switch it off", "Remove it", "Back"]);
     let asked = press(&mut s, id, "Switch it off");
     assert_eq!(asked, ("Switch bank off?".into(), "bakery needs bank: it stops too.".into(), vec!["Switch it off".into(), "Leave it on".into()]));
     assert_eq!(press(&mut s, id, "Leave it on").0, "bank");
@@ -140,6 +140,17 @@ fn plugins_are_looked_after_with_buttons() {
     answer(&mut s, id, Answer::Button(0));
     wait(&mut s);
     assert_eq!((told(&mut rx), seen(&s, id).0), (vec!["Reloaded 3 plugin(s)".to_string()], String::new()));
+
+    // Out of the folder, once they are sure.
+    s.player_command(id, "plugins menu bank");
+    let (title, body, _) = press(&mut s, id, "Remove it");
+    assert!(title == "Remove bank?" && body.ends_with(" bakery cannot do without it and will stop."), "{title} {body}");
+    press(&mut s, id, "Remove it");
+    wait(&mut s);
+    assert!(!runs(&s, "bank") && !settings.folder.join("bank.wasm").exists() && seen(&s, id).0.starts_with("Plugins"), "{:?}", seen(&s, id));
+    s.console_command("plugins back bank", false);
+    wait(&mut s);
+    assert!(runs(&s, "bank") && runs(&s, "bakery"));
 
     // Their level is taken while they look at it.
     s.player_command(id, "plugins menu showcase");

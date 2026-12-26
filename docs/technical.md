@@ -1800,7 +1800,9 @@ what it sends.
   its own outside the API (`src/plugin/impact.rs`).
   `/plugins find`, `get`, `updates` and `update` (`src/plugin/updates.rs`) ask GitHub or a web
   site on a thread of their own, and load, check and compile the file there; the game only moves
-  files and keeps the version before. `find` asks GitHub for projects with the topic `flint-mc-plugin`. Addresses a plugin or a list names lead out into the internet
+  files and keeps the version before. `find` asks GitHub for projects with the topic `flint-mc-plugin`, and
+  Modrinth for data packs (`src/plugin/updates/modrinth.rs`). Packs are read by a second Flint before they are
+  installed (`updates/packs.rs`), since land that cannot be read stops the next start. Addresses a plugin or a list names lead out into the internet
   by https and nowhere else.
   What a plugin may ask for beyond the game itself (commands, bans, operators, settings) is read from
   the calls its file imports, and `/plugins forbid` refuses it at the call (`src/plugin/powers.rs`). The builders

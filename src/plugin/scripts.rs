@@ -229,6 +229,11 @@ impl Script {
         self.addon.is_some()
     }
 
+    /// Whether it is a data pack or a resource pack for Java's game.
+    pub fn is_java_pack(&self) -> bool {
+        self.is_addon() && self.pack().is_ok_and(|p| p.is_java())
+    }
+
     /// The files of the add-on.
     fn pack(&self) -> Result<Arc<Pack>, String> {
         let mut open = self.addon.as_ref().ok_or("this is a script")?.lock();

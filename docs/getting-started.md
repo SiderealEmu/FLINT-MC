@@ -309,7 +309,14 @@ plugins get github:someone/shop
 
 `plugins find shop` looks for plugins on GitHub, and `plugins find github:someone/shop` tells which ones are there.
 
-To switch a plugin off, type `plugins off shop`. To remove it, delete its file and type `plugins reload changed`.
+It finds data packs on [Modrinth](https://modrinth.com) too, and gets them with what they need. Java and Bedrock players both have them,
+from the next start of the server on:
+
+```
+plugins get modrinth:terralith
+```
+
+To switch a plugin off, type `plugins off shop`. To remove it, type `plugins remove shop`.
 
 Plugins can't reach the files on your computer, but in the game they can do a lot. Only use plugins from people you trust.
 Flint's official ones are at [FLINT-MC-PLUGINS](https://github.com/SiderealEmu/FLINT-MC-PLUGINS), and
