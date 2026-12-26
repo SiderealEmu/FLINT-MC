@@ -52,6 +52,14 @@ fn of_the_game(name: &str) -> (String, Option<&'static str>, String) {
     (format!("minecraft:{}", called(sprite, "item", "block")), shown.and_then(|s| s.colour), format!("textures/{}", called(path, "items", "blocks")))
 }
 
+/// Where Bedrock's pack has the picture of an item that is drawn flat and in no colour but its own (`textures/items/bow_standby`).
+pub fn flat_picture(name: &str) -> Option<String> {
+    // (Drawn in the colour of what is in them.)
+    const COLOURED: [&str; 7] = ["potion", "splash_potion", "lingering_potion", "tipped_arrow", "firework_star", "filled_map", "wolf_armor"];
+    let (_, colour, path) = of_the_game(name);
+    (colour.is_none() && !COLOURED.contains(&name) && path.starts_with("textures/items/")).then_some(path)
+}
+
 /// The game's items (by number) that a sprite of Java's stands for, `block/stone`.
 pub fn shown_by(sprite: &str) -> &'static [u16] {
     static ITEMS: OnceLock<HashMap<String, Vec<u16>>> = OnceLock::new();

@@ -10,10 +10,12 @@ use crate::data::{self, items};
 use crate::game::ItemStack;
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
-use crate::plugin::content;
+use crate::plugin::{content, item_looks};
 use crate::text::{Style, Text};
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
+
+mod tooltip;
 
 /// Bedrock potion ids (`PotionType`) as Java potion names. Java has no potion of decay: it is
 /// a potion with an effect of its own (`decay`).
@@ -124,6 +126,13 @@ pub fn ids(s: &ItemStack) -> (i16, u16, u32) {
         // (A plant's item is one of its own that places the plant: Mojang's server names no
         // block with such a one.)
         return (it.bedrock_id, 0, it.block.filter(|_| it.is_of_block()).map_or(0, block));
+    }
+    // One that looks otherwise by a pack is an item of its own too.
+    if let Some(it) = item_looks::of(s) {
+        return (it.bedrock_id, 0, 0);
+    }
+    if let Some(other) = item_looks::instead(s) {
+        return ids(&ItemStack::new(other, 1));
     }
     let info = s.info();
     if info.name == "compass" && s.component("lodestone_tracker").is_some() {
@@ -287,9 +296,16 @@ fn plain_nbt(s: &ItemStack) -> Option<Compound> {
     Some(c)
 }
 
+/// What one of the game's own items or blocks is called.
+fn games_name(name: &str) -> Option<String> {
+    let lang = crate::text::lang();
+    let key = ["block", "item"].map(|k| format!("{k}.minecraft.{name}")).into_iter().find(|k| lang.contains_key(k))?;
+    Some(Text::tr(&key, Vec::new()).to_bedrock())
+}
+
 /// The Bedrock item NBT for what Bedrock can show of a Java stack.
 fn user_nbt(s: &ItemStack) -> Option<Compound> {
-    if s.components.is_none() {
+    if s.components.is_none() && tooltip::name(s).is_none() {
         return plain_nbt(s);
     }
     let mut c = Compound::new();
@@ -335,15 +351,22 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
     let mut display = Compound::new();
     if let Some(name) = s.component("custom_name") {
         display.insert("Name", Tag::String(Text(name.clone()).to_bedrock_on(Style::ITEM_NAME)));
+    } else if let Some(name) = tooltip::name(s) {
+        display.insert("Name", Tag::String(format!("§r{}", name.to_bedrock())));
     } else if let Some(name) = s.component("item_name").filter(|n| !own_name(s, n)) {
         // The item's name as it is, not one that was given to it: not leaning.
         display.insert("Name", Tag::String(format!("§r{}", Text(name.clone()).to_bedrock())));
+    } else if item_looks::of(s).is_some_and(|it| it.display != s.info().display) || item_looks::instead(s).is_some() {
+        // (It is sent as another item, and is still called what it is.)
+        display.insert("Name", Tag::String(format!("§r{}", games_name(s.info().name).unwrap_or_else(|| s.info().display.into()))));
     }
     // What a plugin says of its item, then what the stack itself says.
     lines.extend(crate::plugin::arts::bedrock_lines(s).into_iter().chain(crate::plugin::traits::bedrock_lines(s)).map(Tag::String));
-    if let Some(Tag::List(_, lore)) = s.component("lore") {
+    lines.extend(tooltip::before(s).into_iter().map(Tag::String));
+    if let Some(Tag::List(_, lore)) = s.component("lore").filter(|_| tooltip::shows(s, "lore")) {
         lines.extend(lore.iter().map(|l| Tag::String(Text(l.clone()).to_bedrock_on(Style::ITEM_LORE))));
     }
+    lines.extend(tooltip::after(s).into_iter().map(Tag::String));
     if !lines.is_empty() {
         display.insert("Lore", Tag::List(8, lines));
     }
@@ -366,9 +389,8 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
     if let Some(t) = s.component("sulfur_cube_content") {
         // The block in the cube in a bucket: the client puts this text under the name.
         let name = strip(t.as_compound().map_or_else(|| t.as_str(), |c| c.str("id")).unwrap_or(""));
-        let lang = crate::text::lang();
-        if let Some(key) = ["block", "item"].map(|k| format!("{k}.minecraft.{name}")).into_iter().find(|k| lang.contains_key(k)) {
-            c.insert("ColorID", Tag::String(Text::tr(&key, Vec::new()).to_bedrock()));
+        if let Some(name) = games_name(name) {
+            c.insert("ColorID", Tag::String(name));
         }
     }
     if let Some(cost) = s.component("repair_cost").and_then(Tag::as_i64) {
@@ -529,7 +551,7 @@ pub fn disk_nbt(s: &ItemStack) -> Option<Compound> {
         return None;
     }
     let (net, meta, _) = ids(s);
-    let name = match content::get().and_then(|c| c.of(s)) {
+    let name = match content::get().and_then(|c| c.of(s)).or_else(|| item_looks::of(s)) {
         Some(own) => own.id.as_str(),
         None => super::recipes::bedrock_name(net)?,
     };
@@ -677,11 +699,13 @@ pub fn registry_body(language: &str) -> Vec<u8> {
     let Some(c) = content::get() else { return vanilla.to_vec() };
     let mut r = Reader::new(vanilla);
     let count = r.uvar().unwrap_or(0);
-    let mut b = Vec::with_capacity(vanilla.len() + c.items.len() * 512);
-    b.uvar(count + c.items.len() as u32);
+    let looks = c.item_looks.iter().flat_map(|l| l.items(language));
+    let own = c.items.iter().map(|it| (it, c.item_name(it, language))).chain(looks).collect::<Vec<_>>();
+    let mut b = Vec::with_capacity(vanilla.len() + own.len() * 512);
+    b.uvar(count + own.len() as u32);
     b.bytes(r.rest());
-    for it in &c.items {
-        registry_entry(&mut b, it, &c.item_name(it, language));
+    for (it, name) in own {
+        registry_entry(&mut b, it, &name);
     }
     b
 }

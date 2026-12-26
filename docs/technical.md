@@ -1216,9 +1216,17 @@ what it sends.
   does with it what Java's does: place, left rotation, size and right rotation by themselves,
   the turns by the same way between quaternions, the turn of the entity on a clock of its own,
   turning to the viewer, and the pose of its context. So glides of any length and three
-  different sizes come out as on Java. Bedrock draws what a hand holds small and askew, by the
+  different sizes come out as on Java. What a resource pack for Java draws of boxes (`plugin/item_looks`)
+  is always shown by the same bones: an entity type (`flint:look`) whose last bone has the boxes themselves,
+  one of its properties saying which of all looks it is (not seen on a real client yet either). Bedrock draws what a hand holds small and askew, by the
   steps of the old Java client; the last bone undoes that. Unit tests run the pack's own files
   as a client would and compare every kind of display with Java's maths, at rest and gliding.
+- What Java's game writes about an item by itself, Flint writes for Bedrock's, which only knows its own potions and
+  attributes (`bedrock/item/tooltip.rs`): the name of a potion by what is in it, its effects with their times, "When Applied", and
+  the attributes a stack changes, with the game's own words in the reader's language and in the order and colours of Java 26.4.1.
+  Bottles in a colour that Bedrock has no potion of are items with a look of their own (`plugin/item_looks/bottles.rs`) where a pack
+  goes to Bedrock players anyway: those that data packs give out, and if a plugin's code knows the words `custom_color` or
+  `custom_effects`, one for each colour the game's effects have. The nearest stands for any other.
 - Cushions (both editions), the seats new in 26.x, ported from vanilla 26.4.1: the cushion
   items set a cushion down on top of the clicked block, at the height of the click (inside
   cauldrons, hoppers and composters, where the click meets their insides), facing the way
@@ -1857,7 +1865,8 @@ what it sends.
   the SDK. What an add-on names and does not bring is the game's own (`addon/game.js`): those files come from Mojang's samples, one by
   one, and stay in the cache (`vanilla::bedrock::file`). A resource pack for Java's game (`.zip`) goes the same way in, but its files
   never pass through the component: `src/plugin/java_pack.rs` makes those for Bedrock of them, with the table of names in
-  `src/plugin/repaint.rs`. Commands in Bedrock's words become Java's, or, where there is no such command, a call of the add-on's own that does it.
+  `src/plugin/repaint.rs`. A data pack in the same file (`data/`) goes to the files that plugins bring (`src/game/plugin_packs.rs`), and the
+  words of such a pack to `plugin::languages`, where `Text` finds them for whoever's game does not know them. Commands in Bedrock's words become Java's, or, where there is no such command, a call of the add-on's own that does it.
   Where a plugin names one of the game's own pictures, it is put in as soon as the plugin's content is there
   (`src/plugin/game_pictures.rs`), so nothing after that has to know. A picture that moves is cut to its first one at the same
   place, and that PNG carries the whole column along in a chunk of its own, which only what writes the packs looks for
@@ -2822,7 +2831,7 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Owners who are elsewhere.** [`tools/parity/far_deeds.py`](../tools/parity/far_deeds.py) plays nearly sixty
   scenes with somebody's arrows, TNT, potions, wolves and pearls on both servers while that player stands beside
   them, is far off, in the Nether, dead or gone from the server, or leaves while the shot is in the air, and
-  compares who gets the kills, scores and advancements.
+  once more with the land saved and read back in the middle, and compares who gets the kills, scores and advancements.
 - **The Nether and the End.** [`tools/parity/odd_dims.py`](../tools/parity/odd_dims.py) gives a world two
   flat dimensions with their rules. With `DIM=fuzz:nether` or `DIM=fuzz:end` most of these random
   tests play there.

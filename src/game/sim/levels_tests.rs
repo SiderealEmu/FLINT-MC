@@ -217,7 +217,7 @@ fn selectors_reach_entities_in_every_level() {
     run(&mut t, "execute in minecraft:the_nether run summon item 9.5 70 8.5 {NoGravity:1b,Item:{id:\"minecraft:stick\"},Tags:[\"ni\"]}");
     run(&mut t, "summon pig 0.5 -60 0.5 {NoAI:1b,Tags:[\"op\"]}");
     t.enter(Dim::Nether);
-    let zombie = t.mobs.list.iter().find(|(_, m)| m.tags.iter().any(|x| x == "nz")).map(|(id, _)| *id).expect("the zombie is in the Nether");
+    let zombie = t.mobs.list.iter().find(|(_, m)| m.tags.has("nz")).map(|(id, _)| *id).expect("the zombie is in the Nether");
     let item = t.entities.keys().copied().next().expect("the item is in the Nether");
     t.enter(Dim::Overworld);
     assert_eq!(t.ent_level(zombie), Some(Dim::Nether));
@@ -236,7 +236,7 @@ fn selectors_reach_entities_in_every_level() {
     assert!(!run(&mut t, "execute positioned 8.5 70 8.5 if entity @e[tag=ni,distance=..2]").contains("passed"));
     t.enter(Dim::Nether);
     let tags = t.mobs.list[&zombie].tags.clone();
-    assert!(tags.contains(&"found".to_string()) && tags.contains(&"via_as".to_string()), "{tags:?}");
+    assert!(tags.contains(&"found".into()) && tags.contains(&"via_as".into()), "{tags:?}");
     assert!(t.mobs.list[&zombie].effects.iter().any(|e| e.id == crate::game::effect::by_name("speed").unwrap()));
     t.enter(Dim::Overworld);
     // Everything, overworld first.

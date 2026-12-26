@@ -185,6 +185,8 @@ pub struct Script {
     files: Mutex<BTreeMap<String, String>>,
     /// Files of the add-on for the resource packs. (They are many, and need not go through the script.)
     packed: Mutex<Vec<PackFile>>,
+    /// What of a pack for Java is for the server.
+    rest: Mutex<java_pack::Rest>,
 }
 
 impl Script {
@@ -208,6 +210,7 @@ impl Script {
             failed: Mutex::default(),
             files,
             packed: Mutex::default(),
+            rest: Mutex::default(),
         };
         if script.is_addon() {
             return Ok(Arc::new(script));
@@ -238,6 +241,11 @@ impl Script {
     /// What it has put into the resource packs beside its `pack-files`, once.
     pub fn packed(&self) -> Vec<PackFile> {
         std::mem::take(&mut *self.packed.lock())
+    }
+
+    /// The data pack and the words in a pack for Java, once.
+    pub fn rest(&self) -> java_pack::Rest {
+        std::mem::take(&mut *self.rest.lock())
     }
 
     /// Nothing more is read of the add-on for now.
@@ -291,6 +299,7 @@ impl Script {
         }
         let found = std::fs::read(&path).map_err(|e| format!("{asked} cannot be read: {e}"))?;
         self.files.lock().insert(asked.into(), sum(&found));
+        super::item_looks::given::plugin(&found);
         Ok(found)
     }
 
@@ -355,6 +364,7 @@ pub fn add_to_linker<T: 'static>(linker: &mut Linker<T>, script: fn(&T) -> Optio
         Ok((made.map(|mut made| {
             let told = made.told().to_string();
             script.packed.lock().append(&mut made.files);
+            *script.rest.lock() = made.rest;
             told
         }),))
     })?;

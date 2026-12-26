@@ -66,9 +66,9 @@ pub fn file(path: &str, ask: bool) -> Result<Option<Vec<u8>>, String> {
         return Ok(None);
     }
     let url = format!("{SAMPLES_URL}{path}");
-    let bytes = match once(&url).or_else(|e| if missing(&e) { Err(e) } else { once(&url) }) {
+    let bytes = match tried(&url) {
         Ok(b) => b,
-        Err(e) if missing(&e) => Vec::new(),
+        Err(ureq::Error::StatusCode(404)) => Vec::new(),
         Err(e) => return Err(format!("cannot fetch {url}: {e}")),
     };
     keep(&kept, &bytes)?;
@@ -102,25 +102,26 @@ fn once(url: &str) -> Result<Vec<u8>, ureq::Error> {
     resp.body_mut().with_config().limit(MAX).read_to_vec()
 }
 
-fn missing(e: &ureq::Error) -> bool {
-    matches!(e, ureq::Error::StatusCode(404))
-}
-
 /// One request in a few hundred goes wrong by chance, and what is not there now is missing
 /// until the next start: so a failed one is made again, but not for each of the files when
 /// there is no network at all.
-fn fetch(url: &str) -> Result<Vec<u8>, String> {
+fn tried(url: &str) -> Result<Vec<u8>, ureq::Error> {
     static MORE_TRIES: AtomicU32 = AtomicU32::new(6);
     let mut got = once(url);
     for wait in [1, 3] {
-        // A refusal stays one: the file is not there.
-        if got.is_ok() || matches!(got, Err(ureq::Error::StatusCode(400..=428))) || MORE_TRIES.fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1)).is_err() {
+        // (A refusal stays one: the file is not there. And without a network there is nothing to wait for.)
+        let stays = matches!(got, Ok(_) | Err(ureq::Error::StatusCode(400..=428) | ureq::Error::HostNotFound));
+        if stays || MORE_TRIES.fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1)).is_err() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_secs(wait));
         got = once(url);
     }
-    got.map_err(|e| format!("cannot fetch {url}: {e}"))
+    got
+}
+
+fn fetch(url: &str) -> Result<Vec<u8>, String> {
+    tried(url).map_err(|e| format!("cannot fetch {url}: {e}"))
 }
 
 /// JSON without its `//` and `/* */` comments.

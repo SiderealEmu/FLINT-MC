@@ -12,6 +12,7 @@ use crate::world::worldgen::structure::template;
 use crate::game::plugin_packs;
 use crate::game::features::Features;
 use crate::memory::Cold;
+use crate::plugin::item_looks::given;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -54,6 +55,12 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Vec<String> 
         }
     };
     log::debug!("starting with the data packs {} ({} experiments)", selected.join(", "), features.names().len() - 1);
+    for pack in found.iter().filter(|p| p.assets && selected.contains(&p.id)) {
+        log::info!(
+            "The data pack {} has pictures, sounds or words for players' games as well (assets/), which nobody is sent. In the folder plugins, instead of the world's datapacks, all of it works, on Java and on Bedrock",
+            pack.id
+        );
+    }
     if old && packs::safe_mode() && !plugin_packs::get().is_empty() {
         log::warn!("Safe mode leaves out what plugins add to the world too: new land will not have it");
     }
@@ -134,6 +141,11 @@ fn gather(found: &[Pack], selected: &[String]) -> Gathered {
             continue;
         }
         let Some((at, raw)) = stack.into_iter().next() else { continue };
+        if given::wants(rest)
+            && let Ok(bytes) = raw.read()
+        {
+            given::seen(rest, &bytes);
+        }
         if let Some(name) = rest.strip_prefix("structure/").and_then(|r| r.strip_suffix(".nbt")) {
             structures.extend(raw.keep().map(|file| (format!("{ns}:{name}"), file)));
             continue;

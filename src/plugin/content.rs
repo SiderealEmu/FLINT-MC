@@ -48,6 +48,7 @@ use super::models::{self, Model};
 use super::pieces;
 use super::languages::{Line, Names};
 use super::leaves::Leaves;
+use super::item_looks;
 use super::pack_files::{self, Extra};
 use super::player_moves::{self, Move};
 use super::arts::{self, Painting};
@@ -584,6 +585,8 @@ pub struct Registry {
     pub names: Names,
     /// What turns up in each biome with the plugins' mobs among it, once it was asked for.
     own_spawns: OnceLock<Option<Vec<spawn::Told>>>,
+    /// The items of resource packs of Java's that look like none of the game's.
+    pub item_looks: Option<item_looks::Looks>,
     mob_settings: crate::world::dimtype::PerType<Biomes>,
     by_id: HashMap<String, usize>,
     block_by_id: HashMap<String, usize>,
@@ -1180,6 +1183,8 @@ pub struct Declared {
     pub look: Vec<(String, super::LookSetting)>,
     /// What each plugin says in several languages (`plugin::languages`).
     pub languages: Vec<(String, Arc<super::languages::Texts>)>,
+    /// The words of packs for Java's game.
+    pub words: super::languages::Texts,
 }
 
 /// What the plugins declared with everything wrong left out, in the order the server
@@ -1507,7 +1512,10 @@ pub fn check(mut declared: Declared) -> Checked {
     }
     let skins = skins::check(declared.skins, &mut left_out);
     let actors: std::collections::HashSet<&str> = models.iter().map(|m| m.id.as_str()).chain(mobs::shapes_of(&mobs).map(|s| s.actor.as_str())).collect();
-    let paintings = arts::settle(declared.paintings, |name| actors.contains(name));
+    let mut paintings = arts::of_packs(&extra.java);
+    paintings.retain(|p| declared.paintings.iter().all(|own| own.id != p.id));
+    paintings.extend(declared.paintings);
+    let paintings = arts::settle(paintings, |name| actors.contains(name));
     let particles = sparks::check(declared.particles, &mut left_out);
     let there = |id: &str, sound: bool| if sound { sounds.iter().any(|s| s.id == id) } else { particles.iter().any(|p| p.id == id) };
     for shape in mobs::shapes_of(&mobs) {
@@ -1517,7 +1525,7 @@ pub fn check(mut declared: Declared) -> Checked {
         m.wrong_cues(there).iter().for_each(|why| log::warn!("plugin {}: for players: {why}", split(&m.id).0));
     }
     let menu_pictures = menu_pictures::check(declared.menu_pictures, &mut left_out);
-    Checked { names: declared.names, order, items, blocks, icons, menu_pictures, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, leaves, looks_of_players, sounds, mobs, mob_changes, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages), left_out }
+    Checked { names: declared.names, order, items, blocks, icons, menu_pictures, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, leaves, looks_of_players, sounds, mobs, mob_changes, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages).with(declared.words), left_out }
 }
 
 /// The plugins' categories in Bedrock's creative inventory: one for each plugin in each tab it
@@ -1741,6 +1749,7 @@ impl Registry {
         }
         let only_biomes = checked.adds_nothing();
         let Checked { names, order, items: plain, blocks: declared, icons: pictures, mut menu_pictures, mut models, pictures: on_screen, own_body, toasts, leaves, looks_of_players, mut sounds, mut mobs, mob_changes, extra, moves, mut skins, mut paintings, mut particles, translated, .. } = checked;
+        let mut extra = extra;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -1990,6 +1999,8 @@ impl Registry {
             .collect();
         let looks = looks_apart(&blocks);
         let crack_tints = crack_tints(&blocks, &block_textures, &models);
+        let sent = !(items.is_empty() && icons.is_empty() && models.is_empty() && extra.bedrock.is_empty());
+        let item_looks = item_looks::make(&mut extra, first_bedrock_id as i32 + items.len() as i32, sent);
         let java = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, &menu_pictures, on_screen, toasts, leaves.as_deref(), &translated, &extra.java);
         let views_on_bedrock = looks_of_players.is_some() && super::helmet_view::any(&items);
         let bedrock = bedrock_pack(own_body, leaves.as_deref(), &items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &menu_pictures, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock);
@@ -2028,6 +2039,7 @@ impl Registry {
             particles,
             names: translated,
             own_spawns: OnceLock::new(),
+            item_looks,
             mob_settings: crate::world::dimtype::PerType::new(),
             by_id,
             block_by_id,
@@ -2923,8 +2935,11 @@ fn java_pack(
             _ if it.handheld => "minecraft:item/handheld",
             _ => "minecraft:item/generated",
         };
-        let flat =
+        let mut flat =
             serde_json::json!({ "type": "minecraft:model", "model": format!("{ns}:item/{name}") });
+        if let Some(super::item_uses::Kind::Armour(piece, _)) = it.uses.as_ref().map(|u| u.kind) {
+            flat = super::trims::java_item(piece, &it.id, flat, |at, trimmed| zip.file(&format!("assets/{ns}/models/{at}.json"), &json(trimmed)));
+        }
         // The model shown in a hand is another one where the item says how it lies there.
         let display = art
             .in_hand
@@ -4427,6 +4442,15 @@ pub mod tests {
         assert_eq!(file(&java, "assets/gems/textures/entity/equipment/humanoid/mask.png"), header(64, 32));
         assert_eq!(file(&java, "assets/gems/textures/entity/equipment/humanoid_baby/mask.png"), header(64, 64));
         assert_eq!(file(&java, "assets/gems/textures/entity/equipment/humanoid_leggings/jeans.png"), header(128, 64));
+        // Its icon shows a trim in the material's colour, with the picture the game has for its own.
+        let mask = &parsed(&java, "assets/gems/items/mask.json")["model"];
+        let gold = mask["cases"].as_array().unwrap().iter().find(|c| c["when"] == "minecraft:gold").unwrap();
+        assert_eq!((&mask["property"], &gold["model"]["model"]), (&"minecraft:trim_material".into(), &"gems:item/trim/mask_gold".into()));
+        assert_eq!(mask["fallback"], serde_json::json!({ "type": "minecraft:model", "model": "gems:item/mask" }));
+        assert_eq!(
+            parsed(&java, "assets/gems/models/item/trim/mask_gold.json"),
+            serde_json::json!({ "parent": "minecraft:item/generated", "textures": { "layer0": "gems:item/mask", "layer1": "minecraft:trims/items/helmet_trim_gold" } })
+        );
 
         let bedrock = super::super::zip::read(&reg.bedrock.zip);
         let mask = &parsed(&bedrock, "attachables/flint_gems_mask.json")["minecraft:attachable"]["description"];

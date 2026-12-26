@@ -1,0 +1,7 @@
+{
+  "asset_id": "frostfall:north_lights",
+  "width": 3,
+  "height": 2,
+  "title": { "translate": "painting.frostfall.north_lights.title", "fallback": "North Lights", "color": "yellow" },
+  "author": { "text": "Flint", "color": "gray" }
+}

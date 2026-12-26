@@ -49,6 +49,7 @@ pub mod formula;
 pub mod hung;
 pub mod impact;
 pub mod in_hand;
+pub mod item_looks;
 pub mod item_uses;
 mod java;
 mod java_pack;
@@ -104,6 +105,7 @@ pub mod typed;
 pub mod stash;
 pub mod times;
 pub mod traits;
+mod trims;
 pub mod updates;
 mod watch;
 pub mod web;
@@ -252,6 +254,7 @@ pub fn collect(s: &Settings) -> Collected {
         log::info!("Plugins add {} enchantment(s)", declared.enchantments.len());
         enchants::install(std::mem::take(&mut declared.enchantments));
     }
+    item_looks::given::want();
     let packs = std::mem::take(&mut declared.world_files);
     if !packs.is_empty() {
         for p in &packs {

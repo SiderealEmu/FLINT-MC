@@ -319,6 +319,9 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
       .components("{\"minecraft:custom_data\":{quest:3}}");
   player.give_stack(&sword)?;
   ```
+
+  What Java's game tells of an item by itself, Flint writes on it for Bedrock's: enchantments of plugins and data packs, a potion's
+  own effects (`{"minecraft:potion_contents":{custom_effects:[{id:"minecraft:haste",duration:600}]}}`) and changed attributes.
 - **Entities:** `entities(dimension)`, `entities_near(center, radius)`, `select` (whom a selector finds,
   as in a command: `player.select("@e[type=zombie,distance=..8]")`), `get_entity`,
   `entity_by_uuid`, `spawn_entity(kind, at, data)` (any vanilla entity or a mob of a plugin's own, with optional NBT such as

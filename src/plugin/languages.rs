@@ -14,7 +14,7 @@ use super::content::{JavaFiles, Registry};
 use crate::game::item::ItemStack;
 use crate::nbt::Tag;
 use crate::text::Text;
-use crate::vanilla::languages::named;
+use crate::vanilla::languages::{Words, named};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -112,6 +112,8 @@ pub struct Names {
     texts: BTreeMap<String, Texts>,
     /// The keys of names there is a text for, as Java clients know them (`item.gems.ruby`).
     keys: BTreeSet<String>,
+    /// What packs for Java's game say (`plugin::java_pack`), by language and by any key.
+    packs: BTreeMap<String, Words>,
 }
 
 /// The key a Java client knows a name by.
@@ -141,7 +143,18 @@ impl Names {
         names
     }
 
-    /// Whether there is nothing to translate.
+    /// With the words of packs for Java's game.
+    pub fn with(mut self, packs: Texts) -> Names {
+        self.packs = packs.into_iter().map(|(language, words)| (language, Words::of(words))).collect();
+        self
+    }
+
+    /// The word of a pack in just this language. It goes before the game's own, which it may change.
+    pub fn of_packs(&self, key: &str, language: &str) -> Option<&str> {
+        self.packs.get(language)?.get(key)
+    }
+
+    /// Whether plugins have no names to translate.
     pub fn is_empty(&self) -> bool {
         self.texts.is_empty()
     }
