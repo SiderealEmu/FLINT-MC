@@ -4,7 +4,7 @@
 //! Where a plugin's newer versions are is written in `sources.txt` in the plugins folder (it is
 //! where the owner got it from), or else the plugin says it itself (`info`: `updates`). It is a
 //! place on GitHub whose releases have the plugin's file, a small file that names the newest
-//! version, or the plugin's file alone: a `.wasm`, a script (`.js`) that needs no files beside it, or an
+//! version, or the plugin's file alone: a `.wasm`, a script (`.js`, `.ts`) that needs no files beside it, or an
 //! add-on for Bedrock (`.mcaddon`, `.mcpack`).
 //!
 //! All that takes time is done on a thread of its own: asking, loading the file down, making it
@@ -42,13 +42,20 @@ const FILE_TIME: Duration = Duration::from_secs(600);
 const ANSWER_TIME: Duration = Duration::from_secs(20);
 
 /// What the names of plugins' files end in: what is built, scripts, and add-ons for Bedrock.
-const KINDS: [&str; 4] = [WASM, JS, ".mcaddon", ".mcpack"];
+const KINDS: [&str; 5] = [WASM, JS, TS, ".mcaddon", ".mcpack"];
 const WASM: &str = ".wasm";
 const JS: &str = ".js";
+const TS: &str = ".ts";
 
 /// Which of them this name ends in.
 fn kind(file: &str) -> Option<&'static str> {
-    KINDS.into_iter().find(|k| file.len().checked_sub(k.len()).and_then(|at| file.get(at..)).is_some_and(|end| end.eq_ignore_ascii_case(k)))
+    // (`.d.ts` only tells editors of types.)
+    let kind = KINDS.into_iter().find(|k| file.len().checked_sub(k.len()).and_then(|at| file.get(at..)).is_some_and(|end| end.eq_ignore_ascii_case(k)));
+    kind.filter(|k| *k != TS || !file.to_ascii_lowercase().ends_with(".d.ts"))
+}
+
+fn is_script(ending: &str) -> bool {
+    [JS, TS].contains(&ending)
 }
 
 /// The name of a plugin's file without its ending.
@@ -291,7 +298,7 @@ fn released(release: &serde_json::Value, repo: &str, id: Option<&str>) -> Result
     let named = id.and_then(|id| files.iter().find(|(name, _)| is_named(name, id)));
     let (name, asset) = match (named, files.as_slice(), id) {
         (Some(f), ..) | (None, [f], _) => *f,
-        (_, [], _) => return Err(format!("the newest release of github.com/{repo} has no plugin's file (.wasm, .js or .mcaddon)")),
+        (_, [], _) => return Err(format!("the newest release of github.com/{repo} has no plugin's file (.wasm, .js, .ts or .mcaddon)")),
         (.., Some(id)) => return Err(format!("the newest release of github.com/{repo} has no {id}, but {}", names())),
         (.., None) => return Err(format!("there are several plugins in that release, so write which one after the address: {}", names())),
     };
@@ -596,7 +603,7 @@ fn load(s: &Settings, asker: &Asker, offer: &Offer, id: Option<&str>) -> Result<
     let there = offer.file.parse::<Uri>().map_or_else(|_| offer.file.clone(), |u| u.path().to_string());
     let there = there.rsplit('/').next().unwrap_or_default();
     let ending = kind(there).unwrap_or(WASM);
-    let named = if ending == JS { without_version(stem(there)) } else { there.split('.').next().unwrap_or_default() };
+    let named = if is_script(ending) { without_version(stem(there)) } else { there.split('.').next().unwrap_or_default() };
     let name = id.map(String::from).or_else(|| Some(named.to_ascii_lowercase())).filter(|n| valid_name(n));
     // (An add-on may have its id from the owner, in its file's name. The new one gets the same.)
     let from_owner = id.is_some_and(|id| from_owner(&s.folder, id)) && addons::is_one(Path::new(ending));
@@ -612,7 +619,7 @@ fn load(s: &Settings, asker: &Asker, offer: &Offer, id: Option<&str>) -> Result<
         Err(why) => {
             let _ = std::fs::remove_file(&at);
             let id = name.unwrap_or_default();
-            let alone = ending == JS && why.contains(&format!("there is no {id}/"));
+            let alone = is_script(ending) && why.contains(&format!("there is no {id}/"));
             Err(if alone { format!("{why}. Only the script itself comes from there: put its folder, {id}, into the plugins folder first") } else { why })
         }
     }
@@ -665,7 +672,7 @@ pub fn put(s: &Settings, got: &Got, now: Option<&str>) -> Result<(), String> {
     let own = format!("{}{ending}", got.id);
     let there = s.folder.join(&own).exists();
     // (A script has no other name than its own, so what has that name is the one there is, even if it does not run.)
-    let now = now.or(Some(own.as_str()).filter(|_| there && ending == JS));
+    let now = now.or(Some(own.as_str()).filter(|_| there && is_script(ending)));
     if let Some(now) = now.filter(|now| s.folder.join(now).is_dir()) {
         return Err(format!("{now} is a folder: put the new one in its place yourself"));
     }
@@ -871,6 +878,7 @@ pub mod tests {
         put(&s, &got("3", WASM), Some("shop.js")).unwrap();
         assert_eq!(there(), "shop.wasm=3 previous.versions/shop.js=2");
         assert_eq!(kept(&s), ["shop"]);
+        assert_eq!([kind("shop.ts"), kind("flint-plugin.d.ts")], [Some(TS), None]);
         back(&s, "shop", Some("shop.wasm")).unwrap();
         assert_eq!(there(), "previous.versions/shop.wasm=3 shop.js=2");
         back(&s, "shop", Some("shop.js")).unwrap();

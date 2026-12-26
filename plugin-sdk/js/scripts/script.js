@@ -1,14 +1,34 @@
-// A script: a plugin that is one file in the server's plugins folder (`plugins/welcome.js`), which the
+// A script: a plugin that is one file in the server's plugins folder (`plugins/welcome.js` or `.ts`), which the
 // server hands over as it is. What `flint-plugin build` does for other plugins is done here, as the
 // plugin starts. (`flint:user` and `flint:project` of sdk/run.js are this file, see build.mjs.)
 import * as host from 'flint:script/source'
 import * as sdk from '../sdk/index.js'
-import { made, used } from './link.js'
+import { endingOf, made, used } from './link.js'
 import { addonOf } from './addon/index.js'
 
-// (The file's name without its `.js`, which is the plugin's id.)
+// (The file's name without its ending, which is the plugin's id.)
 const name = host.name()
-const main = `${name}.js`
+const main = host.main()
+
+// What the script's files are called that others name another way. The first copy of the plugin finds that out.
+let found
+const isThere = path => {
+  try {
+    return !!host.read(path)
+  } catch {
+    return false
+  }
+}
+/** The file that is meant: `./prices` and `./prices.js` may be `prices.ts`, as in TypeScript. */
+function fileFor(path, from) {
+  if (Object.hasOwn(found, path)) return found[path]
+  const ending = endingOf(path)
+  if (ending && ending !== 'js') return path
+  const bare = ending ? path.slice(0, -3) : path
+  const all = [`${bare}.js`, `${bare}.ts`]
+  if (endingOf(from) === 'ts') all.reverse()
+  return (found[path] = all.find(isThere) ?? path)
+}
 
 /** The file that `./cookie.png` is in another one, from the plugins folder. */
 function pathOf(from, needed) {
@@ -21,16 +41,18 @@ function pathOf(from, needed) {
   }
   const path = parts.join('/')
   if (path !== main && !path.startsWith(`${name}/`)) throw new TypeError(`the files of a script are in the folder ${name} beside it: import './${name}/${parts.at(-1)}'`)
-  return path
+  return fileFor(path, from)
 }
 
 /** The exports of the script. */
 function loaded() {
   const given = Object.keys(sdk)
-  let text = host.kept()
-  if (text === undefined) host.keep((text = JSON.stringify(made([main], pathOf, given))))
+  const before = host.kept()
+  const script = before === undefined ? { found: (found = {}), ...made([main], pathOf, given) } : JSON.parse(before)
+  if (before === undefined) host.keep(JSON.stringify(script))
+  found = script.found
   const modules = path => (path === 'flint-plugin' ? sdk : undefined)
-  return used(JSON.parse(text), pathOf, modules, Object.values(sdk))(main)
+  return used(script, pathOf, modules, Object.values(sdk))(main)
 }
 
 // (Or it is no script but an add-on for Bedrock: `plugins/gems.mcaddon`.)
