@@ -5,7 +5,7 @@
 use super::df::OfLand;
 use super::edges::{self, Edges, Of};
 use super::interval::{jclamp, jmax, jmin, jsignum};
-use super::noise::{NoiseStack, Simplex, lerp};
+use super::noise::{Blended, NoiseStack, Simplex, lerp};
 use super::spline::{SampSpline, sample_spline};
 use super::upscale::{self, AxisPlan, Mode, Upscaler};
 use super::volume::Volume;
@@ -338,6 +338,10 @@ pub enum Sampler {
     NoiseXz { sx: Box<Sampler>, sz: Box<Sampler>, n: Arc<NoiseStack>, xz: f64, y: f64 },
     NoiseXyz { sx: Box<Sampler>, sy: Box<Sampler>, sz: Box<Sampler>, n: Arc<NoiseStack>, xz: f64, y: f64 },
     ShiftB(Arc<NoiseStack>),
+    Blended(Arc<Blended>),
+    /// A `Blended` added to something. Whoever asks for it does not care by how much it is above `enough`
+    /// (`Df::enough_of`), and what is above that however the noise turns out does without it.
+    AddBlended { to: Box<Sampler>, n: Arc<Blended>, enough: f32 },
     Abs(Box<Sampler>),
     Square(Box<Sampler>),
     Cube(Box<Sampler>),
@@ -476,12 +480,13 @@ impl Sampler {
         match self {
             Land(_) => land,
             Beardifier | Warp { .. } | Undivided(_) => false,
-            Const(_) | BlendAlpha | BlendOffset | Noise { .. } | ShiftB(_) | Gradient { .. } | Distance { .. } | EndIslands(_) => true,
+            Const(_) | BlendAlpha | BlendOffset | Noise { .. } | ShiftB(_) | Blended(_) | Gradient { .. } | Distance { .. } | EndIslands(_) => true,
             Abs(i) | Square(i) | Cube(i) | Sqrt(i) | LeakyRelu(i, _) | Reciprocal(i) | Negate(i) | Squeeze(i) | Log(i) | Sign(i) => i.of_place(land),
             ConstAdd(i, _) | ConstSub(_, i) | ConstMul(i, _) | ConstDiv(_, i) | ConstMin(i, _) | ConstMax(i, _) | Clamp(i, ..) => i.of_place(land),
             Blend(i) | SliceX(i, _) | SliceY(i, _) | SliceZ(i, _) | SliceXz(i, ..) | Moved(i, _) | Round(_, i) | PowConstBase(_, i) | PowConstExp(i, _) => i.of_place(land),
             RangeChoiceConst { input, .. } | UpscaleNearest { input, .. } | Upscale { input, .. } => input.of_place(land),
             Cache(_, i) => i.of_place(land),
+            AddBlended { to, .. } => to.of_place(land),
             NoiseXz { sx: a, sz: b, .. } | FindTopSurface { density: a, upper: b, .. } => a.of_place(land) && b.of_place(land),
             Add(a, b) | Sub(a, b) | Mul(a, b) | Div(a, b) | Min(a, b, _) | Max(a, b, _) | Pow(a, b) | RoundMultiple(_, a, b) => a.of_place(land) && b.of_place(land),
             LerpConstFirst(a, _, b) | LerpConstSecond(a, b, _) => a.of_place(land) && b.of_place(land),
@@ -530,6 +535,14 @@ impl Sampler {
             Noise { n, xz, y } => {
                 out.fill(0.0);
                 n.add_to_volume(out, vol, *xz, *y, 1.0);
+            }
+            Blended(n) => {
+                out.fill(0.0);
+                n.add_to_volume(out, vol, None);
+            }
+            AddBlended { to, n, enough } => {
+                to.sample_volume(ctx, out, vol);
+                n.add_to_volume(out, vol, Some(*enough));
             }
             NoiseXz { sx, sz, n, xz, y } => {
                 sx.sample_volume(ctx, out, vol);
@@ -944,6 +957,8 @@ impl Sampler {
             BlendAlpha => ctx.blender.map_or(1.0, |b| b.offset(x, z).0),
             BlendOffset => ctx.blender.map_or(0.0, |b| b.offset(x, z).1),
             Noise { n, xz, y: ys } => n.get(x as f64 * xz, y as f64 * ys, z as f64 * xz),
+            Blended(n) => n.get(x, y, z),
+            AddBlended { to, n, .. } => to.sample_value(ctx, x, y, z) + n.get(x, y, z),
             NoiseXz { sx, sz, n, xz, y: ys } => {
                 let nx = x as f64 * xz + sx.sample_value(ctx, x, y, z) as f64;
                 let ny = y as f64 * ys;
