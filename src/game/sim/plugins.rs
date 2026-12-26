@@ -2482,6 +2482,17 @@ impl pl::Host for Sim {
         }
     }
 
+    fn known_commands(&mut self, player: Option<i32>) -> Vec<pl::KnownCommand> {
+        let theirs = match player {
+            Some(id) => {
+                let Some(level) = self.players.get(&id).map(|p| self.cmd.admin.level(p.snap.uuid, &p.snap.name)) else { return Vec::new() };
+                Some((self.command_tree_for(id), level))
+            }
+            None => None,
+        };
+        self.plugins.known_commands(theirs)
+    }
+
     fn dimensions(&self) -> Vec<pl::DimensionInfo> {
         let info = |d: Dim| pl::DimensionInfo {
             dimension: api_dim(d),
