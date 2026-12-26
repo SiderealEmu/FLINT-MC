@@ -3,8 +3,9 @@
 //! `codec::read`.
 
 use super::codec::{C, C::*, D, F::*, Read, also, at, field_with, read};
-use super::component_format::{BOUNDS, DOUBLE_BOUNDS, STATE, TEMPLATE, TEXT, item_like, test};
-use super::loot_format::{A_CONDITION, A_TABLE};
+use super::component_format::{BOUNDS, DOUBLE_BOUNDS, STATE, item_like, kept, test};
+use super::loot_format::{A_CONDITION, A_TABLE, ITEM_TEST, KEPT_TEXT};
+use super::recipe_format::ITEM_MADE;
 use super::predicate::show;
 use super::predicate_format as tests;
 use crate::nbt::{Compound, Tag};
@@ -99,12 +100,12 @@ impl K {
     }
 
     fn format(self) -> &'static C {
-        const ITEM: C = C::Own(item_like);
+        // (What is said of an item's data keeps its kinds of numbers: see `kept`.)
         match self {
             K::Cond => &A_CONDITION,
             K::Conds => &List(&A_CONDITION),
-            K::Item => &ITEM,
-            K::Items => &List(&ITEM),
+            K::Item => &ITEM_TEST,
+            K::Items => &List(&ITEM_TEST),
             K::Bounds => &BOUNDS,
             K::Numbers => &DOUBLE_BOUNDS,
             K::Count => &Positive,
@@ -115,10 +116,10 @@ impl K {
             K::Tables => &TABLES,
             K::Potion => &C::Own(|t| test("potion_contents", t)),
             K::Effects => &C::Own(tests::effects),
-            K::Damage => &C::Own(tests::damage),
-            K::Source => &C::Own(tests::damage_source),
+            K::Damage => &C::Own(|t| kept(tests::damage(t))),
+            K::Source => &C::Own(|t| kept(tests::damage_source(t))),
             K::Distance => &C::Own(tests::distance),
-            K::Location => &C::Own(tests::location),
+            K::Location => &C::Own(|t| kept(tests::location(t))),
             K::Slots => &Rec(&[Or("occupied", BOUNDS, D::Empty), Or("full", BOUNDS, D::Empty), Or("empty", BOUNDS, D::Empty)]),
         }
     }
@@ -128,9 +129,9 @@ const TABLES: C = SetOf("loot_table", &A_TABLE);
 const RECIPES: C = SetOf("recipe", &Holder("recipe", &super::recipe_format::RECIPE));
 
 const DISPLAY: C = Rec(&[
-    Must("icon", TEMPLATE),
-    Must("title", TEXT),
-    Must("description", TEXT),
+    Must("icon", ITEM_MADE),
+    Must("title", KEPT_TEXT),
+    Must("description", KEPT_TEXT),
     May("background", Id),
     Or("frame", Enum(&["task", "challenge", "goal"]), D::Str("task")),
     Or("show_toast", Bool, D::Bool(true)),

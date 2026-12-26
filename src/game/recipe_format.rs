@@ -28,7 +28,7 @@ const COMMON: F = Or("show_notification", Bool, D::Bool(true));
 const GROUP: F = Or("group", Str, D::Str(""));
 const CRAFTING: F = All(&[COMMON, Or("category", Enum(&["building", "redstone", "equipment", "misc"]), D::Str("misc")), GROUP]);
 /// An item with its data, which goes on as JSON.
-const ITEM_MADE: C = Then(&TEMPLATE, |mut t| {
+pub(super) const ITEM_MADE: C = Then(&TEMPLATE, |mut t| {
     if let Tag::Compound(c) = &mut t {
         if let Some(own) = c.get("components").map(predicate::typed) {
             c.insert("components", own);

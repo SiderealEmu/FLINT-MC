@@ -53,7 +53,10 @@ to install.
   there is little else to do, so that players find it ready ([how](docs/technical.md#land-made-ahead)).
 - **Uses your whole processor.** Mobs, redstone, water and lava work on every core, and so do the
   three dimensions and parts of one world that are far apart, with exactly the same results as on one
-  core ([how](docs/multicore-ticking.md)).
+  core. On a desktop with 6 cores and 12 threads, a game tick with 100 scripted players spread out over
+  one world (much more work than the benchmark below) took 84 ms on one thread, 44 ms on four and 33 ms
+  on twelve. It has to stay under 50 ms for the game to run at full speed
+  ([how it works](docs/multicore-ticking.md), [all numbers](docs/multicore-ticking.md#how-far-it-goes-with-more-cores)).
 - **Your worlds just work.** Bring a vanilla world (1.18 or later) and take it back to vanilla
   26.4.1 any time. Older worlds are upgraded the way vanilla does it. In the folder of a vanilla, Paper or
   Spigot server, Flint also [takes over its settings](docs/getting-started.md#move-here-from-another-server).
