@@ -36,3 +36,12 @@ test A brew that the game does not have is made and drunk
   check entity @a[limit=1,name=Kim,nbt={active_effects:[{id:"minecraft:slowness"}]}]
   Kim has 0 potion
   Kim has 1 glass_bottle
+
+test A painting of its own hangs on the wall
+  Alex joins on java
+  Kim joins on bedrock
+  console runs fill -1 -60 5 3 -57 5 minecraft:oak_planks
+  console runs summon minecraft:painting 1 -59 4 {facing:2b,variant:"frostfall:north_lights"}
+  check entity @e[type=painting,limit=1,nbt={variant:"frostfall:north_lights"}]
+  console runs give Kim painting[painting/variant="frostfall:north_lights"]
+  Kim has 1 painting

@@ -217,6 +217,8 @@ plugins/
 
 - **What is in `data/`** is read as if it lay in `datapacks`: recipes, loot, functions, advancements, biomes, structures, dimensions. It goes
   [below the world's own packs](land.md#world-generation-and-other-data-pack-files), like the files that other plugins bring, and `/datapack list` names it `plugin/<id>`.
+- **Paintings and songs** that it brings (`painting_variant`, `jukebox_song`) hang and play for Bedrock players too, with the pictures and
+  recordings from its `assets/`.
 - **A data pack alone** works there as well. It is only a matter of where you like it better.
 - It is read once, when the server starts. After a change of it start the server anew: `/reload` does not look at it again.
 - Put a pack that shapes the land there before the world is made, or new land will not fit the old.

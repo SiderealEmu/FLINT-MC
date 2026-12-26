@@ -10,7 +10,7 @@
 
 mod bottles;
 pub mod given;
-mod shape;
+pub mod shape;
 #[cfg(test)]
 mod tests;
 

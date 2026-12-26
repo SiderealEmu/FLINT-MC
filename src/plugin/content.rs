@@ -1512,7 +1512,10 @@ pub fn check(mut declared: Declared) -> Checked {
     }
     let skins = skins::check(declared.skins, &mut left_out);
     let actors: std::collections::HashSet<&str> = models.iter().map(|m| m.id.as_str()).chain(mobs::shapes_of(&mobs).map(|s| s.actor.as_str())).collect();
-    let paintings = arts::settle(declared.paintings, |name| actors.contains(name));
+    let mut paintings = arts::of_packs(&extra.java);
+    paintings.retain(|p| declared.paintings.iter().all(|own| own.id != p.id));
+    paintings.extend(declared.paintings);
+    let paintings = arts::settle(paintings, |name| actors.contains(name));
     let particles = sparks::check(declared.particles, &mut left_out);
     let there = |id: &str, sound: bool| if sound { sounds.iter().any(|s| s.id == id) } else { particles.iter().any(|p| p.id == id) };
     for shape in mobs::shapes_of(&mobs) {

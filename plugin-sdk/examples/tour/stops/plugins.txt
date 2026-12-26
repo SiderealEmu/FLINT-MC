@@ -355,6 +355,14 @@ see It is called Frost Brew. Below that it says "Slow Falling (01:00)" in blue a
 see Below "When Applied:" it says in red "-15% Speed".
 see Drink it: you hold a glass bottle, and have both effects.
 
+stop A painting that a data pack brings
+needs frostfall
+/fill ~-4 ~ ~6 ~4 ~4 ~6 minecraft:white_concrete
+/summon minecraft:painting ~ ~2 ~5 {facing:2,variant:"frostfall:north_lights"}
+/give @s minecraft:painting[minecraft:painting/variant="frostfall:north_lights"]
+see On the wall hangs a painting, three blocks wide and two high: green lights in the sky at night above hills of snow, with a dark frame.
+see The painting in your hotbar says North Lights and 3x2 below its name. Hung up, it is the same picture.
+
 stop Things made of that wand
 needs frostfall
 /summon minecraft:item_display ~4 ~1 ~6 {item:{id:"minecraft:stick",count:1,components:{"minecraft:item_model":"frostfall:frost_wand"}}}
