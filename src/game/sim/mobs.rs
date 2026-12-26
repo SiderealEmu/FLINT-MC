@@ -1352,15 +1352,15 @@ impl Sim {
         }
         m.removed = old.removed;
         m.fitted = old.fitted;
-        if m.fitted != [0.0; 2] {
-            m.refit(&Region::new(&self.world));
-        }
         // Displays stay shown and hear only what changed (their changes are animated).
         let inert = mob::decor::display::is_inert(old.ty, old.t.base);
         if inert {
             mob::decor::display::carry_over(old, &mut m);
         } else if let Some(old) = self.mobs.list.remove(&id) {
             mob::save::carry_on(*old, &mut m);
+        }
+        if m.fitted != [0.0; 2] {
+            m.refit(&Region::new(&self.world));
         }
         if m.t.is_a(mob::types_gen::base::NEUTRALMOB) {
             m.target = None;

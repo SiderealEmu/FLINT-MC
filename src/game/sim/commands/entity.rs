@@ -258,8 +258,8 @@ impl Sim {
         there
     }
 
-    /// `TeleportCommand.performTeleport`: then look at something, and stand still on the
-    /// ground. (Of something that is not a player and left for another dimension, vanilla
+    /// `TeleportCommand.performTeleport` (`trip.pos` is where it ends): then look at something,
+    /// and stand still on the ground. (Of something that is not a player and left for another dimension, vanilla
     /// does that to the old entity: the new one falls on as it did, facing as before.)
     fn tp_one(&mut self, id: i32, trip: &Trip, look: Option<&Look>) {
         self.enter_ent(id);
@@ -267,6 +267,12 @@ impl Sim {
         if self.is_player(id) && !self.plugin_teleport(id, trip.dim, trip.pos, crate::plugin::TeleportCause::Command) {
             return;
         }
+        // The coordinates that go by steps from where it is go to it as those steps.
+        let mut trip = *trip;
+        if let Some(e) = self.ent(id) {
+            (0..3).filter(|&a| trip.near[a]).for_each(|a| trip.pos[a] -= e.pos[a]);
+        }
+        let trip = &trip;
         if self.teleport_to(id, trip).is_none() {
             return;
         }

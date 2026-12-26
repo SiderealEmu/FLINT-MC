@@ -1220,7 +1220,8 @@ mod tests {
             cmd("data merge entity @e[tag=m,limit=1] {CustomName:\"n\"}");
             assert!(cmd("execute if entity @e[tag=m,team=t]").contains("passed"), "{kind}");
             assert!(cmd("kill @e[tag=m]").contains("Killed n"), "{kind}");
-            s.track_mobs();
+            // (The dying are on it until they are gone.)
+            (0..22).for_each(|_| s.run_tick());
             assert!(s.console_command("team list t", false).concat().contains("no members"), "{kind}");
         }
     }

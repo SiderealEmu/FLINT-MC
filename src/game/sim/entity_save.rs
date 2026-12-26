@@ -254,6 +254,8 @@ impl More {
             && self.frozen == 0
             && self.airless == 0
             && self.data.is_none()
+            && self.seen_by.is_none()
+            && !self.unsaved
             && self.owner.is_none()
             && self.thrower.is_none()
             && self.tile.is_none()
