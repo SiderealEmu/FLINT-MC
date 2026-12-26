@@ -340,6 +340,9 @@ mod tests {
             let mut w = World::open_with(&dir, 1, 256, &opts).unwrap();
             let look = |w: &World, x: i32| w.read_chunk(ChunkPos { x, z: 100 }, |c| c.clone());
             look(&w, 100);
+            // `/locate poi` may look at them, but a chunk that is whole is none of them.
+            let begun = |x: i32| w.with_begun_chunk(ChunkPos { x, z: 100 }, |c| c.sections.iter().any(|s| s.blocks.get(0) != 0));
+            assert_eq!([100, 101, 102, 103, 104].map(begun), [None, Some(true), None, None, None]);
             if name == "left" {
                 let kept = || w.gen_pipeline().unwrap().stats().0;
                 assert!(kept() > 0);
