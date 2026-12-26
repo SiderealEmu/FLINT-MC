@@ -1067,7 +1067,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Bedrock add-ons as plugins: a `.mcaddon` file in the `plugins` folder gives players of both editions its items, food,
   tools, armour, blocks, plants, recipes, mobs, ores, sounds and texts ([guide](plugin-sdk/guide/addons.md)). Seen in the real
   Java game; on Bedrock tested with a scripted client that reads strictly.
-  - [ ] The scripts of add-ons (`@minecraft/server`), their functions, and pictures in block models of more than 64 pixels
+  - [x] Their scripts (`@minecraft/server` and `@minecraft/server-ui`, versions 1 and 2) and functions, for players of both
+    editions ([what does nothing here](plugin-sdk/guide/addons.md#scripts-and-functions)). Tested with scripted clients.
+  - [ ] Pictures in block models of more than 64 pixels, pictures that move, particles of their own
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or
   Python, with the SDK and the guide in it, and `[plugins] watch` starts a plugin anew when its file changes
 - [x] One plugin is updated, switched on or off or started anew while all others go on, and what it did

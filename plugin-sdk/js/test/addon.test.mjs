@@ -4,9 +4,15 @@ import { register } from 'node:module'
 import test from 'node:test'
 
 // (The server reads the files, and here nobody asks it to.)
-const nothing = 'export const name = () => "marsh"; export const [read, files, picture, png, javaItem, javaSound, mobHas] = Array(7).fill(() => undefined)'
+const nothing = [
+  'export const name = () => "marsh"; export const [read, files, picture, png, javaSound, mobHas, bedrockItem, bedrockBlock, kept, keep] = Array(10).fill(() => undefined)',
+  'export const javaItem = id => id.replace("minecraft:porkchop_raw", "minecraft:porkchop"); export const javaBlock = (id, states) => (id.includes("nothing") ? undefined : id + (states === "{}" ? "[usual=true]" : "[java=true]"))',
+  'export const [functions, unnamed, types, events] = [{}, [], {}, []]; export const version = ""; export const now = () => 0; export const set = () => {}',
+].join(';')
 const hook = `export const resolve = (what, about, next) => (what.startsWith('flint:') ? { url: 'data:text/javascript,${encodeURIComponent(nothing)}', shortCircuit: true } : next(what, about))`
 register(`data:text/javascript,${encodeURIComponent(hook)}`)
+const { lineOf, translated } = await import('../scripts/addon/api/commands.js')
+const { own } = await import('../scripts/addon/api/core.js')
 const { looseJson, title, versionOf } = await import('../scripts/addon/files.js')
 const { Look } = await import('../scripts/addon/looks.js')
 const { molang, holds } = await import('../scripts/addon/molang.js')
@@ -143,4 +149,31 @@ test('boxes that lie do not turn what hangs on their bone', () => {
   const [body, lies, head] = geometries({ resources: [], all: () => [['', file]] }).get('geometry.toad').bones
   assert.deepEqual([body.rotation, body.cubes, head.parent], [undefined, undefined, 'body'])
   assert.deepEqual([lies.parent, lies.rotation, lies.pivot, lies.cubes.length], ['body', [90, 0, 0], [0, 6, 0], 1])
+})
+
+test('commands of Bedrock as those of Java', () => {
+  own.addon = { names: { id: 'marsh', item: id => id.replace('chop_raw', 'chop'), own: new Map([['marsh:lamp', 'marsh:lamp']]), mobs: new Map() }, states: new Map(), note: () => {} }
+  own.running = true
+  for (const [theirs, ours] of [
+    ['/say hi', 'say hi'],
+    ['give @p porkchop_raw 3', 'give @p minecraft:porkchop 3'],
+    ['give @a[r=5,m=c] stone', 'give @a[gamemode=creative,distance=..5] minecraft:stone 1'],
+    ['effect @s speed 10 1 true', 'effect give @s minecraft:speed 10 1 true'],
+    ['effect @a clear', 'effect clear @a'],
+    ['xp 3L @s', 'experience add @s 3 levels'],
+    ['tp @s ~ ~5 ~', 'tp @s ~ ~5 ~'],
+    ['setblock ~ ~-1 ~ stone', 'setblock ~ ~-1 ~ minecraft:stone[usual=true]'],
+    ['setblock 1 2 3 oak_log ["pillar_axis"="x"] destroy', 'setblock 1 2 3 minecraft:oak_log[java=true] destroy'],
+    ['fill 0 0 0 1 1 1 air replace light_block', 'fill 0 0 0 1 1 1 minecraft:air[usual=true] replace minecraft:light_block'],
+    ['kill @e[type=!player,rm=2]', 'kill @e[type=!minecraft:player,distance=2..]'],
+    ['execute as @a at @s if block ~ ~-1 ~ gold_block run say gold', 'execute as @a at @s if block ~ ~-1 ~ minecraft:gold_block run say gold'],
+  ]) assert.equal(translated(theirs), ours, theirs)
+  assert.throws(() => translated('setblock ~ ~ ~ nothing_like_it'), /there is no block/)
+  // In a function the blocks are named when there are some, and what Java's commands cannot do goes back to the add-on.
+  own.running = false
+  assert.equal(lineOf('# a note'), '')
+  assert.equal(lineOf('setblock ~ ~ ~ oak_log ["pillar_axis"="x"]'), 'setblock ~ ~ ~ \x01minecraft:oak_log {"pillar_axis":"x"}\x02')
+  assert.equal(lineOf('fill 0 0 0 1 1 1 air replace light_block'), 'fill 0 0 0 1 1 1 \x01minecraft:air {}\x02 replace \x01minecraft:light_block\x02')
+  assert.match(lineOf('scriptevent marsh:x hi'), /^marsh:add-on-deed f\d+$/)
+  assert.match(lineOf('execute as @a run scriptevent marsh:x hi'), /^execute as @a run marsh:add-on-deed f\d+$/)
 })

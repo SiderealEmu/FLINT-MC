@@ -373,6 +373,7 @@ impl Functions {
             let bytes = raw.read().map_err(|e| (String::new(), e))?;
             // (To look for what is no UTF-8 takes longer than to see that nothing is.)
             let text = std::str::from_utf8(&bytes).map_or_else(|_| String::from_utf8_lossy(&bytes), Cow::Borrowed);
+            let text = crate::plugin::addons::blocks_named(text);
             let read = parse_function(id, &text, tree, &ctx, &pool);
             read.map(|f| Arc::new(Function { mark: *mark, ..f })).map_err(|why| (text.into_owned(), why))
         });

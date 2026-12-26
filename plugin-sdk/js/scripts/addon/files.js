@@ -127,10 +127,10 @@ export class Addon {
   pictures = new Map()
 
   /** Lets go of all that was read. */
-  forget() {
+  forget(texts = true) {
     this.pictures = new Map()
     this.languages = new Map()
-    this.read = undefined
+    if (texts) this.read = undefined
   }
 
   /** The texts of each language: `{ en_US: Map }`. */
@@ -149,6 +149,12 @@ export class Addon {
       }
     }
     return this.read
+  }
+
+  /** The texts for who reads `de_de`. */
+  textsIn(language) {
+    const exact = [...this.texts].find(([name]) => name.toLowerCase() === language)
+    return (exact ?? [...this.texts].find(([name]) => name.slice(0, 2).toLowerCase() === language.slice(0, 2)))?.[1]
   }
 
   /** What a key is in English, or in the first language there is. */

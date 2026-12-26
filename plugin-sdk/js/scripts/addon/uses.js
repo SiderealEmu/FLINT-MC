@@ -1,5 +1,6 @@
 // What the things of an add-on do in the game, beyond what Flint does for every item, block and mob of a plugin.
 import { server } from '../../sdk/server.js'
+import { own as scripts } from './api/core.js'
 
 const component = (all, name) => all[`minecraft:${name}`]
 const average = value => (Array.isArray(value) ? (value[0] + value[1]) / 2 : value)
@@ -101,6 +102,7 @@ export class Uses {
     const flies = server.shoot(player, { kind, speed: Math.min(10, about?.power !== undefined ? (speed / 1.5) * about.power : speed), spread: about?.uncertainty_base ?? 1, item, pickup: false, critical: false })
     const damage = average(about?.on_hit?.impact_damage?.damage)
     if (damage > 0) this.flying.set(flies, damage)
+    if (about) scripts.called.set(flies, entity)
   }
 
   /** The events that something of it needs, for the plugin. */
@@ -126,6 +128,7 @@ export class Uses {
       all.onProjectileHit = (projectile, shooter, hit) => {
         const damage = flying.get(projectile.id)
         flying.delete(projectile.id)
+        scripts.called.delete(projectile.id)
         if (damage && hit.tag === 'entity') server.damage(hit.val, damage, shooter === undefined ? undefined : { id: shooter })
       }
     }
