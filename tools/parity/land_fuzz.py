@@ -454,6 +454,9 @@ def structures(rng, van, n, most):
                 told.append(f"{p}: {' | '.join(more)}")
         place = {'type': 'minecraft:random_spread', 'salt': rng.randint(0, 2 ** 31 - 1), 'separation': 1, 'spacing': rng.randint(3, 6)} if rng.random() < 0.6 else placement(rng)
         told.append(json.dumps(place))
+        noise = van.read(f'noise_settings/{where}')
+        if own := heights(rng, van, where, noise, told):
+            files.update({'worldgen/noise_settings/X': noise, **own})
         if told:
             files.update({'worldgen/structure/X': some, 'worldgen/structure_set/X': {'structures': [{'structure': 't:X', 'weight': 1}], 'placement': place}})
             yield Made(files, [kind, *told], where=where)
@@ -564,11 +567,13 @@ def dimensions(rng, made, van, n, per):
             files.update({f'worldgen/biome/{d}': biome, **entries({f: made[f] for f in mine})})
             settings = van.read(f'noise_settings/{k}')
             settings['noise_router']['temperature'] = SPOTS
+            notes = []
+            files.update({p.replace('X', d): v for p, v in heights(rng, van, k, settings, notes).items()})
             files[f'worldgen/noise_settings/{d}'] = settings
             point = lambda *t: {'temperature': t, **{k: 0.0 for k in ('humidity', 'continentalness', 'erosion', 'depth', 'weirdness', 'offset')}}
-            files[f'dimension/{d}'] = {'type': generator(k)['type'], 'generator': {'type': 'minecraft:noise', 'settings': f't:{d}', 'biome_source': {
+            files[f'dimension/{d}'] = {'type': f't:{d}' if notes else generator(k)['type'], 'generator': {'type': 'minecraft:noise', 'settings': f't:{d}', 'biome_source': {
                 'type': 'minecraft:multi_noise', 'biomes': [{'biome': f't:{d}', 'parameters': point(0.0, 0.6)}, {'biome': f't:{d}_none', 'parameters': point(0.75, 2.0)}]}}}
-            told[d] = [' | '.join(made[f].told) for f in mine]
+            told[d] = [' | '.join(made[f].told) for f in mine] + notes
         return files, told
     for name, m in list(made.items())[:n]:
         d = f'd{len(told)}'
@@ -587,7 +592,9 @@ def dimensions(rng, made, van, n, per):
             files[f'dimension/{d}'] = generator(f't:{name}_', type='minecraft:fixed', biome=f't:{d}')
             files[f'dimension/{d}']['type'] = f't:{name}_' if f'dimension_type/{name}_' in m.files else generator(m.settings)['type']
         else:
-            files[f'dimension/{d}'] = generator(f'minecraft:{m.where}', type='minecraft:fixed', biome=f't:{name}_')
+            own = f'dimension_type/{name}_' in m.files
+            files[f'dimension/{d}'] = generator(f't:{name}_' if own else f'minecraft:{m.where}', type='minecraft:fixed', biome=f't:{name}_')
+            files[f'dimension/{d}']['type'] = f't:{name}_' if own else generator(m.where)['type']
     return files, told
 
 
