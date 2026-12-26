@@ -3,8 +3,8 @@
 
 usage: land_fuzz.py <work dir> <vanilla server dir> <flint binary> <seed> [dimensions (60)]
   KIND: features (these are placed on normal land with one biome), terrain (noise settings with their density functions, surface
-  rules, noises and carvers; no features), functions (the same, but the density functions and surface rules are made up from all
-  kinds there are) or structures (with their pools and processors, close together). PER: features in a dimension (3). CHANGES: at
+  rules, noises, carvers and heights; no features), functions (the same, but the density functions and surface rules are made up from all
+  kinds there are) structures (with their pools and processors, close together) or flat (layers of any blocks). PER: features in a dimension (3). CHANGES: at
   most this many changes to each thing (4).
   FLINT_SERVER_JAR, JAVA: as for world_packs.py. XMX: vanilla's memory. KEEP=1 compares again what the last run left, KEEP=v lets
   Flint make its land again before. ONLY=d3,d7: just these dimensions (of the same
@@ -97,7 +97,7 @@ class Vanilla:
         self.all = [m.groups() for m in (re.fullmatch(r'data/minecraft/worldgen/([a-z_]+)/(.+)\.json', x) for x in jar.namelist()) if m]
 
     def read(self, name):
-        return json.loads(self.jar.read(f'data/minecraft/worldgen/{name}.json'))
+        return json.loads(self.jar.read(f"data/minecraft/{'' if name.startswith('dimension_type') else 'worldgen/'}{name}.json"))
 
     def names(self, reg):
         return sorted(n for r, n in self.all if r == reg)
@@ -160,6 +160,23 @@ def opened(rng, v, van, named, share):
     return v
 
 
+TYPES = {'nether': 'the_nether', 'end': 'the_end', 'caves': 'overworld_caves'}
+
+
+def heights(rng, van, kind, s, told):
+    """Now and then the dimension has a height of its own, and its noise another one: file of the dimension type."""
+    if rng.random() < 0.65:
+        return {}
+    ty = van.read(f"dimension_type/{TYPES.get(kind, 'overworld')}")
+    ty['min_y'], ty['height'] = 16 * rng.randint(-10, 4), 16 * rng.choice([1, 2, 5, 8, 12, 16, 20, 24, 33])
+    ty['logical_height'] = rng.randint(0, ty['height'])
+    ty['has_skylight'] = rng.random() < 0.7
+    if rng.random() < 0.7:
+        s['noise'].update(min_y=16 * rng.randint(-10, 6), height=16 * rng.choice([0, 1, 3, 8, 10, 16, 21, 24, 32]))
+    told.append(f"{ty['min_y']}+{ty['height']} high, noise {s['noise']}")
+    return {'dimension_type/X': ty}
+
+
 def terrain(rng, van, n, most):
     """Noise settings: their functions, surface rules and carvers."""
     all_ = {reg: van.files(reg) for reg in ('density_function', 'material_rule', 'material_condition', 'noise_settings', 'carver')}
@@ -178,7 +195,7 @@ def terrain(rng, van, n, most):
         some = {k: s[k] for k in s if k not in ('noise', 'spawn_target')}
         told = changes(rng, some, pool, most)
         s.update(some)
-        files = {'worldgen/noise_settings/X': s}
+        files = {'worldgen/noise_settings/X': s, **heights(rng, van, kind, s, told)}
         for i in range(2):
             files[f'worldgen/noise/X{i}'] = {'base_octave': rng.randint(-10, 0), 'base_amplitude': rng.choice([0.5, 1.0, 1.7]), 'octave_count': rng.randint(1, 6)}
         carvers = []
@@ -356,8 +373,10 @@ def functions(rng, van, n, most):
         s = van.read(f'noise_settings/{kind}')
         s.pop('debug_functions', None)
         s['spawn_target'] = []
+        told = [kind]
+        own = heights(rng, van, kind, s, told)
         low, high = s['noise']['min_y'], s['noise']['min_y'] + s['noise']['height']
-        g, told, router = Grower(rng, van, low, high), [kind], s['noise_router']
+        g, router = Grower(rng, van, low, high), s['noise_router']
         if rng.random() < 0.85:
             # The function's value decides how high the land is: so more than its sign can be seen.
             f = {'type': 'mul', 'left': rng.choice([0.25, 0.5, 1.0]), 'right': g.function(rng.randint(1, 4))}
@@ -381,13 +400,30 @@ def functions(rng, van, n, most):
             told.append('legacy_random_source')
         count, source = biomes(rng, g, router)
         told.append(f'biomes: {json.dumps(source)}')
-        files = {'worldgen/noise_settings/X': s}
+        files = {'worldgen/noise_settings/X': s, **own}
         for i in range(2):
             files[f'worldgen/noise/X{i}'] = {'base_octave': rng.randint(-10, 0), 'base_amplitude': rng.choice([0.5, 1.0, 1.7]), 'octave_count': rng.randint(1, 6)}
         for i in range(max(count, 3)):
             biome = van.read('biome/' + rng.choice(['plains', 'desert', 'badlands', 'frozen_ocean', 'swamp', 'stony_peaks', 'mangrove_swamp', 'nether_wastes', 'the_end', 'snowy_plains', 'warm_ocean']))
             files[f'worldgen/biome/X{i}'] = {**biome, 'features': [], 'carvers': []}
         yield Made(files, told, settings=kind, source=source)
+
+
+def placement(rng):
+    """Where structures stand, close together."""
+    more = {'salt': rng.randint(0, 2 ** 31 - 1)}
+    if rng.random() < 0.3:
+        more['locate_offset'] = [rng.randint(-16, 16) for _ in range(3)]
+    if rng.random() < 0.3:
+        more.update(frequency=round(rng.uniform(0.3, 1), 2), frequency_reduction_method=rng.choice(['default', 'legacy_type_1', 'legacy_type_2', 'legacy_type_3']))
+    if rng.random() < 0.1:
+        more['exclusion_zone'] = {'chunk_count': rng.randint(1, 16), 'other_set': 'minecraft:' + rng.choice(['villages', 'mineshafts', 'strongholds'])}
+    if rng.random() < 0.05:
+        return {'type': 'minecraft:dimension_origin'}
+    if rng.random() < 0.15:
+        return {'type': 'minecraft:concentric_rings', 'distance': rng.randint(0, 2), 'spread': rng.randint(1, 5), 'count': rng.randint(1, 60), 'preferred_biomes': rng.choice(['#minecraft:stronghold_biased_to', 't:X']), **more}
+    separation = rng.choice([0, 1, 1, 2])
+    return {'type': 'minecraft:random_spread', 'separation': separation, 'spacing': separation + rng.randint(1, 5), 'spread_type': rng.choice(['linear', 'triangular']), **more}
 
 
 def structures(rng, van, n, most):
@@ -416,13 +452,41 @@ def structures(rng, van, n, most):
                 files[f'worldgen/template_pool/X{i}'] = mine
                 aliases.append({'type': 'minecraft:direct', 'alias': f'minecraft:{p}', 'target': f't:X{i}'})
                 told.append(f"{p}: {' | '.join(more)}")
-        place = {'type': 'minecraft:random_spread', 'salt': rng.randint(0, 2 ** 31 - 1), 'separation': 1, 'spacing': rng.randint(3, 6)}
+        place = {'type': 'minecraft:random_spread', 'salt': rng.randint(0, 2 ** 31 - 1), 'separation': 1, 'spacing': rng.randint(3, 6)} if rng.random() < 0.6 else placement(rng)
+        told.append(json.dumps(place))
         if told:
             files.update({'worldgen/structure/X': some, 'worldgen/structure_set/X': {'structures': [{'structure': 't:X', 'weight': 1}], 'placement': place}})
             yield Made(files, [kind, *told], where=where)
 
 
-MAKERS = {'features': features, 'terrain': terrain, 'functions': functions, 'structures': structures}
+def flat(rng, van, n, most):
+    """Superflat land of any blocks, with the features of a biome, lakes and structures."""
+    blocks = sorted(m[1] for m in (re.fullmatch(r'data/minecraft/loot_table/blocks/([a-z_]+)\.json', x) for x in van.jar.namelist()) if m)
+    kinds = van.files('structure')
+    for _ in range(n):
+        where = rng.choice(['overworld', 'overworld', 'overworld', 'nether', 'end'])
+        names = NETHER if where == 'nether' else END if where == 'end' else [b for b in van.names('biome') if b not in NETHER + END]
+        biome, told = rng.choice(names), [where]
+        layers = [{'block': f'minecraft:{rng.choice(COMMON if rng.random() < 0.6 else blocks)}', 'height': rng.choice([1, 1, 2, 3, 8, 20, 60])} for _ in range(rng.choice([0, 1, 2, 4, 7]))]
+        s = {'layers': layers, 'biome': 't:X', 'lakes': rng.random() < 0.3, 'features': rng.random() < 0.5}
+        files = {'worldgen/biome/X': van.read(f'biome/{biome}')}
+        told.append(f'{biome}: {json.dumps(s)}')
+        files.update(heights(rng, van, where, {'noise': {}}, told))
+        if rng.random() < 0.7:
+            some = rng.sample(sorted(k for k in kinds if k != 'end_city'), rng.choice([1, 1, 3]))
+            for i, k in enumerate(some):
+                files[f'worldgen/structure/X{i}'] = {**kinds[k], 'biomes': ['t:X']}
+            files['worldgen/structure_set/X'] = {'structures': [{'structure': f't:X{i}', 'weight': rng.randint(1, 5)} for i in range(len(some))], 'placement': placement(rng)}
+            told.append(f"{some}: {json.dumps(files['worldgen/structure_set/X'])}")
+        s['structure_overrides'] = ['t:X'] if 'worldgen/structure_set/X' in files else []
+        yield Made(files, told, flat=s, where=where)
+
+
+# What flat land is mostly made of here (else any block).
+COMMON = 'stone dirt grass_block sand gravel water lava air snow_block deepslate netherrack end_stone oak_leaves ice glass bedrock short_grass snow'.split()
+
+
+MAKERS = {'flat': flat, 'features': features, 'terrain': terrain, 'functions': functions, 'structures': structures}
 
 
 def write(path, files):
@@ -468,8 +532,7 @@ def taken(made, work, vdir):
 
 def generator(settings, **source):
     kind = settings.split(':')[-1]
-    ty = {'nether': 'minecraft:the_nether', 'end': 'minecraft:the_end', 'caves': 'minecraft:overworld_caves'}.get(kind, 'minecraft:overworld')
-    return {'type': ty, 'generator': {'type': 'minecraft:noise', 'settings': settings, 'biome_source': source}}
+    return {'type': f"minecraft:{TYPES.get(kind, 'overworld')}", 'generator': {'type': 'minecraft:noise', 'settings': settings, 'biome_source': source}}
 
 
 def away(axis):
@@ -509,15 +572,18 @@ def dimensions(rng, made, van, n, per):
         d = f'd{len(told)}'
         told[d] = [' | '.join(m.told)]
         files.update(m.files)
-        if hasattr(m, 'source'):
+        if hasattr(m, 'flat'):
+            ty = f't:{name}_' if f'dimension_type/{name}_' in m.files else generator(m.where)['type']
+            files[f'dimension/{d}'] = {'type': ty, 'generator': {'type': 'minecraft:flat', 'settings': named(m.flat, name)}}
+        elif hasattr(m, 'source'):
             files[f'dimension/{d}'] = named(generator('t:X', **m.source), name)
-            files[f'dimension/{d}']['type'] = generator(m.settings)['type']
+            files[f'dimension/{d}']['type'] = f't:{name}_' if f'dimension_type/{name}_' in m.files else generator(m.settings)['type']
         elif hasattr(m, 'settings'):
             biome = van.read('biome/' + {'nether': 'nether_wastes', 'end': 'the_end'}.get(m.settings, rng.choice(['plains', 'desert', 'badlands', 'frozen_ocean', 'swamp', 'stony_peaks', 'mangrove_swamp'])))
             biome.update(features=[], carvers=[c.replace('t:X', f't:{name}_') for c in m.carvers])
             files[f'worldgen/biome/{d}'] = biome
             files[f'dimension/{d}'] = generator(f't:{name}_', type='minecraft:fixed', biome=f't:{d}')
-            files[f'dimension/{d}']['type'] = generator(m.settings)['type']
+            files[f'dimension/{d}']['type'] = f't:{name}_' if f'dimension_type/{name}_' in m.files else generator(m.settings)['type']
         else:
             files[f'dimension/{d}'] = generator(f'minecraft:{m.where}', type='minecraft:fixed', biome=f't:{name}_')
     return files, told
