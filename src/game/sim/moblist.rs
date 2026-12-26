@@ -266,11 +266,6 @@ macro_rules! logged {
                 self.map.get(&id).map_or_else(|| self.sections.is_out(id), |e| !e.gone() && has_tag(e, tag))
             }
 
-            /// The one copy of a scoreboard tag's name in this list: `set_tag` is done sooner with it.
-            pub fn tag_name(&mut self, tag: &str) -> Arc<str> {
-                self.tagged.name(tag)
-            }
-
             /// Gives one a scoreboard tag, or takes it away, which moves nobody. Whether that
             /// changed anything; None if it is not here, or has nothing to keep tags in.
             pub fn set_tag(&mut self, id: i32, tag: &str, on: bool) -> Option<bool> {
@@ -480,6 +475,36 @@ impl MobList {
     /// To the helpers, who look at the mobs until one is to be changed.
     pub fn lend(&self) -> Arc<BTreeMap<i32, Box<Mob>>> {
         self.map.clone()
+    }
+
+    /// `set_tag` for many, and what it says of each.
+    pub fn set_tags(&mut self, ids: &[i32], tag: &str, on: bool) -> Vec<Option<bool>> {
+        let name = self.tagged.name(tag);
+        let (mut got, mut others) = (Vec::new(), Vec::new());
+        let map = back(&mut self.map, &self.loans);
+        let mut one = |id: i32| {
+            let e = map.get_mut(&id).filter(|e| !e.gone())?;
+            let tags = e.tags_mut()?;
+            if tags.has(&name) == on || on && tags.len() >= MOST {
+                return Some(false);
+            }
+            if !on {
+                tags.take_away(&name);
+            } else if tags.push(name.clone()) {
+                got.push(id);
+            } else {
+                others.push(id);
+            }
+            self.touched.one(id);
+            e.listed_mut().lent = self.sections.moment();
+            Some(true)
+        };
+        let said = ids.iter().map(|&id| one(id)).collect();
+        let mut tagged = std::mem::take(&mut self.tagged);
+        got.into_iter().for_each(|id| tagged.add(id, &name, &|id, tag| self.keeps_tag(id, tag)));
+        self.tagged = tagged;
+        others.into_iter().for_each(|id| self.note_tags(id));
+        said
     }
 
     /// Somebody shoves one: `f` may change how fast it goes and nothing else, so nobody has to

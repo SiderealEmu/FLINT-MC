@@ -748,9 +748,11 @@ impl Sim {
         let targets = if op == "remove" && self.unheard(src) { self.arg_tagged(a, "targets", src, name)? } else { self.arg_entities(a, "targets", src)? };
         let mut tr = Tracker::new();
         if matches!(op, "add" | "remove") {
-            let one = (targets.len() > 1).then(|| self.mobs.list.tag_name(name));
-            for &id in &targets {
-                tr.track(id, self.set_ent_tag(id, one.as_deref().unwrap_or(name), op == "add") as i32);
+            let on = op == "add";
+            let mobs = if targets.len() > 1 { self.mobs.list.set_tags(&targets, name, on) } else { Vec::new() };
+            for (i, &id) in targets.iter().enumerate() {
+                let changed = mobs.get(i).copied().flatten().unwrap_or_else(|| self.set_ent_tag(id, name, on));
+                tr.track(id, changed as i32);
             }
         }
         match op {
