@@ -654,35 +654,33 @@ impl Sim {
         }
     }
 
-    /// The owner if it is still around in this dimension (`Projectile.getOwner`).
+    /// The owner (`Projectile.getOwner`): a player in any dimension, as long as there is a body of
+    /// theirs, or a mob of this one. A player who is elsewhere is only within reach while the
+    /// projectile leaves them; whoever asks more about them calls `reach_doer` (all hits do).
     fn owner_of(&mut self, m: &mut Mob) -> Option<Owner> {
         let p = pj::proj(m)?;
         let uuid = p.owner?;
-        let cached = p.owner_id;
+        let (cached, leaves) = (p.owner_id, !p.left_owner || !p.has_been_shot);
         if cached != 0 {
-            if let Some(pl) = self.players.get_near(&cached) {
-                if pl.snap.uuid == uuid && pl.snap.dim == self.players.dim {
-                    return Some(Owner { id: cached, player: true });
-                }
-            } else if self.mobs.list.get(&cached).is_some_and(|o| o.uuid == uuid && !o.removed) {
+            if self.players.get_near(&cached).is_some_and(|pl| pl.snap.uuid == uuid && !pl.body_gone()) {
+                return Some(Owner { id: cached, player: true });
+            }
+            if self.mobs.list.get(&cached).is_some_and(|o| o.uuid == uuid && !o.removed) {
                 return Some(Owner { id: cached, player: false });
             }
         }
-        let found = self.owner_by_uuid(uuid).and_then(|id| match self.players.get(&id) {
-            Some(pl) => (pl.snap.dim == self.players.dim).then_some(Owner { id, player: true }),
-            None => self.mobs.list.get(&id).filter(|o| !o.removed).map(|_| Owner { id, player: false }),
-        });
+        let player = self.body_by_uuid(uuid);
+        if player.is_some() && leaves {
+            self.reach_player(uuid);
+        }
+        let mob = || self.mobs.list.by_uuid(uuid).filter(|id| self.mobs.list.get(id).is_some_and(|o| !o.removed));
+        let found = player.map(|id| Owner { id, player: true }).or_else(|| mob().map(|id| Owner { id, player: false }));
         let p = pj::proj_mut(m).unwrap();
         p.owner_id = found.map_or(0, |o| o.id);
         if let Some(o) = found {
             p.owner_player = o.player;
         }
         found
-    }
-
-    /// Who has this UUID, among the mobs here and all players online.
-    fn owner_by_uuid(&self, uuid: Uuid) -> Option<i32> {
-        self.players.within_reach().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id).or_else(|| self.mobs.list.by_uuid(uuid))
     }
 
     /// An entity's box, if it is one projectiles can hit (`canBeHitByProjectile`).
@@ -749,7 +747,7 @@ impl Sim {
     }
 
     /// Whether an entity is a living one (a player or a living mob).
-    fn is_living(&self, id: i32, player: bool) -> bool {
+    pub(super) fn is_living(&self, id: i32, player: bool) -> bool {
         player || self.mobs.list.get(&id).is_some_and(|o| o.t.has(MobType::LIVING))
     }
 
@@ -870,8 +868,8 @@ impl Sim {
     /// blasts): not without the `pvp` rule, nor on one team without friendly fire. True
     /// where one of the two is no player.
     pub(super) fn players_may_harm(&self, a: i32, b: i32) -> bool {
-        let (Some(a), Some(b)) = (self.players.get(&a), self.players.get(&b)) else { return true };
-        self.s.pvp && (a.team.is_none() || a.team != b.team || self.teams().team_of(&a.snap.name).is_none_or(|t| t.friendly_fire))
+        let (Some((name, team)), Some((_, other))) = (self.side_of(a), self.side_of(b)) else { return true };
+        self.s.pvp && (team.is_none() || team != other || self.teams().team_of(name).is_none_or(|t| t.friendly_fire))
     }
 
     /// `ProjectileUtil.computeMargin`: how much entity boxes grow for a projectile of this age.
@@ -1181,6 +1179,7 @@ impl Sim {
     /// `Projectile.hitTargetOrDeflectSelf`: hit, unless it is air. Returns whether the
     /// projectile was deflected.
     fn hit_target_or_deflect(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) -> bool {
+        self.reach_doer(owner.map(|o| o.id));
         if let Hit::Block(BlockHit { aboard: Some(on), .. }) = hit {
             // A block of a moving structure does nothing by itself; plugins say what comes of it.
             if let Some(state) = self.structure_stops(m, owner.map(|o| o.id), &on, hit.pos()) {
@@ -1390,7 +1389,7 @@ impl Sim {
             // are not living, so no knockback.
             let Some(amount) = self.plugin_entity_damage(dragon, amount, kind, attacker) else { return false };
             let guard = self.fx_guard(dragon, &own(d));
-            self.with_mob(dragon, |mm, cx| {
+            self.with_mob_by(dragon, attacker, |mm, cx| {
                 if let Some(dd) = mob::dragon::dragon_mut(mm) {
                     dd.hit_part = part;
                 }
@@ -1407,7 +1406,7 @@ impl Sim {
             }
             let guard = self.fx_guard(t.id, &own(d));
             let hurt = self
-                .with_mob(t.id, |mm, cx| {
+                .with_mob_by(t.id, attacker, |mm, cx| {
                     cx.guard = guard;
                     cx.ask_damage = false; // asked above
                     let hurt = combat::hurt(mm, cx, d, amount);
@@ -1962,6 +1961,9 @@ impl Sim {
             return true;
         }
         let Some(o) = owner else { return true };
+        // (In another dimension too: it flies to where they would be in this one.)
+        self.reach_doer(Some(o.id));
+        let p = pj::proj(m).unwrap();
         let alive = if o.player {
             self.players.get(&o.id).is_some_and(|pl| pl.alive() && pl.gamemode != 3)
         } else {
@@ -2457,7 +2459,7 @@ impl Sim {
             for t in wet {
                 if melts(self, &t) {
                     let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(m.id), pos: Some(m.pos), breach: 0 };
-                    self.with_mob(t.id, |mm, cx| combat::hurt_by_potion(mm, cx, d, 1.0, true));
+                    self.with_mob_by(t.id, d.attacker, |mm, cx| combat::hurt_by_potion(mm, cx, d, 1.0, true));
                 }
                 if puts_out && self.fire_ticks_of(t) > 0 {
                     self.set_fire_ticks_of(t, 0);
@@ -2642,26 +2644,12 @@ impl Sim {
         }
     }
 
-    /// A cloud's owner if it is around in this dimension (`getOwner`), as an entity id.
+    /// A cloud's owner (`getOwner`), as an entity id: a player in any dimension, or a mob of this
+    /// one.
     fn cloud_owner(&mut self, m: &mut Mob) -> Option<i32> {
-        let c = cl::cloud(m)?;
-        let uuid = c.owner?;
-        let cached = c.owner_id;
-        if cached != 0 {
-            // (Who has left since it was last looked for still counts.)
-            self.reach_player(uuid);
-        }
-        let here =
-            |s: &Self, id: i32| s.players.get(&id).is_some_and(|p| p.snap.uuid == uuid) || s.mobs.list.get(&id).is_some_and(|o| o.uuid == uuid && !o.removed);
-        if cached != 0 && here(self, cached) {
-            return Some(cached);
-        }
-        let found = self
-            .players
-            .values()
-            .find(|p| p.snap.uuid == uuid)
-            .map(|p| p.snap.id)
-            .or_else(|| self.mobs.list.by_uuid(uuid));
+        let uuid = cl::cloud(m)?.owner?;
+        let mob = || self.mobs.list.by_uuid(uuid).filter(|id| self.mobs.list.get(id).is_some_and(|o| !o.removed));
+        let found = self.body_by_uuid(uuid).or_else(mob);
         cl::cloud_mut(m).unwrap().owner_id = found.unwrap_or(0);
         found
     }
@@ -2692,7 +2680,7 @@ impl Sim {
                     let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(by.id), pos: Some(by.pos), breach: 0 };
                     let contents = pj::proj(by).and_then(|p| p.item.component("potion_contents"));
                     let like_water = crate::game::effect::potion_is(contents, "minecraft:hurts_water_sensitive_entities");
-                    self.with_mob(t.id, |mm, cx| combat::hurt_by_potion(mm, cx, d, harm, like_water));
+                    self.with_mob_by(t.id, attacker, |mm, cx| combat::hurt_by_potion(mm, cx, d, harm, like_water));
                 }
             }
             (SATURATION, _) if t.player => self.apply_now_or_add(t.id, crate::game::effect::Effect::new(SATURATION, 1, amp)),

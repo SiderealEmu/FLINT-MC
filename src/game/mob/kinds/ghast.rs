@@ -69,7 +69,7 @@ pub fn normalize(v: [f64; 3]) -> [f64; 3] {
 /// `isReflectedFireball`: a large fireball a player sent (back) at it.
 fn reflected_fireball(cx: &Cx, d: &Damage) -> bool {
     d.kind == DamageKind::Fireball
-        && d.attacker.and_then(|a| cx.scene.get(a)).is_some_and(|a| a.player)
+        && cx.doer(d).is_some_and(|a| a.player)
         && d.direct.and_then(|b| cx.scene.get(b)).is_none_or(|b| b.ty == ty::FIREBALL)
 }
 

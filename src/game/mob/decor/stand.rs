@@ -352,7 +352,7 @@ fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage) -> bool {
     if m.removed {
         return false;
     }
-    let attacker = d.attacker.and_then(|a| cx.scene.get(a));
+    let attacker = cx.doer(&d);
     if !cx.mob_griefing && attacker.is_some_and(|e| !e.player && e.living() && e.ty != id::ARMOR_STAND) {
         return false;
     }

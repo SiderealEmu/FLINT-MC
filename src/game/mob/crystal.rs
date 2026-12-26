@@ -82,7 +82,7 @@ impl Behavior for CrystalBehavior {
         if m.removed {
             return false;
         }
-        let attacker = d.attacker.and_then(|a| cx.scene.get(a));
+        let attacker = cx.doer(&d);
         let creative = attacker.is_some_and(|e| e.player && e.has(super::scene::Ent::CREATIVE));
         if m.is_invulnerable() && !d.kind.bypasses_invulnerability() && !creative {
             return false;

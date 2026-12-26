@@ -453,6 +453,8 @@ pub(super) struct Away {
     team: Option<Arc<str>>,
     /// Dead, and not on the way out of the End.
     dead: bool,
+    /// The body is out of the world (`Player::body_gone`).
+    gone: bool,
 }
 
 /// What nobody changes while the levels are apart, from what is only fetched when needed.
@@ -613,7 +615,7 @@ impl Sim {
             sides: self.cmd.scores.sides.clone(),
             now,
         };
-        let away = Arc::new(self.players.all().map(|p| Away { id: p.snap.id, got: self.cmd.adv.got(p.snap.id).cloned(), uuid: p.snap.uuid, name: p.snap.name.clone(), team: p.team.clone(), dead: p.dead && !p.portal.won_game }).collect::<Vec<_>>());
+        let away = Arc::new(self.players.all().map(|p| Away { id: p.snap.id, got: self.cmd.adv.got(p.snap.id).cloned(), uuid: p.snap.uuid, name: p.snap.name.clone(), team: p.team.clone(), dead: p.dead && !p.portal.won_game, gone: p.body_gone() }).collect::<Vec<_>>());
         let mut slow: Vec<f32> = Vec::new();
         let sims: Vec<Box<Sim>> = (0..parts.len())
             .map(|i| {
@@ -931,6 +933,12 @@ impl Sim {
         here.or_else(|| self.elsewhere(u).map(|p| (&p.name, p.team.as_ref())))
     }
 
+    /// The same by id.
+    pub(super) fn side_of(&self, id: i32) -> Option<(&Arc<str>, Option<&Arc<str>>)> {
+        let here = self.players.get_near(&id).map(|p| (&p.snap.name, p.team.as_ref()));
+        here.or_else(|| self.apart.as_ref()?.away.iter().find(|p| p.id == id).map(|p| (&p.name, p.team.as_ref())))
+    }
+
     /// Who a player is that is online, wherever they are.
     pub(super) fn uuid_and_name(&self, id: i32) -> Option<(Uuid, Arc<str>)> {
         let here = self.players.get_near(&id).map(|p| (p.snap.uuid, p.snap.name.clone()));
@@ -940,6 +948,16 @@ impl Sim {
     /// The id of a player, wherever they are.
     pub(super) fn online_by_uuid(&self, u: Uuid) -> Option<i32> {
         self.players.within_reach().find(|p| p.snap.uuid == u).map(|p| p.snap.id).or_else(|| self.elsewhere(u).map(|p| p.id))
+    }
+
+    /// The player an `EntityReference` of vanilla's finds, wherever they are: nobody who has left, whose
+    /// body is gone, or who reads the End's poem. (Of those in other levels it is known how the
+    /// tick began for them.)
+    pub(super) fn body_by_uuid(&self, u: Uuid) -> Option<i32> {
+        match self.players.within_reach().find(|p| p.snap.uuid == u) {
+            Some(p) => (!p.body_gone()).then_some(p.snap.id),
+            None => self.elsewhere(u).filter(|p| !p.gone).map(|p| p.id),
+        }
     }
 
     /// Whether this is a player who is online, wherever they are.

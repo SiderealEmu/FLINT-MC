@@ -26,7 +26,7 @@ pub(super) struct Tnt {
     pub fuse: i32,
     pub power: f32,
     /// Who lit it (its explosion is theirs).
-    pub owner: Option<i32>,
+    pub owner: Option<Uuid>,
     /// The block it shows.
     pub state: u16,
     /// It came through a portal: its blast leaves nether portals alone.
@@ -590,6 +590,7 @@ impl Sim {
     pub(super) fn spawn_primed_tnt(&mut self, pos: [f64; 3], by: Option<i32>, fuse: Option<i32>) -> i32 {
         let rot = fastrand::f64() * std::f64::consts::TAU;
         let vel = [-rot.sin() * 0.02, 0.2f32 as f64, -rot.cos() * 0.02];
+        let by = by.and_then(|id| self.uuid_and_name(id).map(|p| p.0).or_else(|| self.mob(id).map(|m| m.uuid)));
         let t = Tnt { fuse: fuse.unwrap_or(80), power: 4.0, owner: by, state: registry().block("tnt").map_or(0, |b| b.default), used_portal: false };
         self.spawn_entity(pos, vel, Body::Tnt(Box::new(t)))
     }

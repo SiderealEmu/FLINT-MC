@@ -337,7 +337,7 @@ pub fn bedrock_sound(java: &str) -> &'static str {
 
 /// `isBreakingDeniedFor`: a player who may not build (adventure mode) cannot break it.
 fn breaking_denied(cx: &Cx, d: &Damage) -> bool {
-    d.attacker.and_then(|a| cx.scene.get(a)).is_some_and(|e| e.player && e.has(Ent::NO_BUILD))
+    cx.doer(d).is_some_and(|e| e.player && e.has(Ent::NO_BUILD))
 }
 
 /// `hurtServer` with a damage of the cushion's own making (lava, fire).

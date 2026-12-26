@@ -251,8 +251,11 @@ fn living_base_tail(m: &mut Mob, cx: &mut Cx) {
         }
     }
     if let Some(id) = m.last_hurt_by_mob {
-        let alive = cx.scene.get(id).is_some_and(|e| e.alive());
-        if !alive || m.age.wrapping_sub(m.last_hurt_by_mob_time) > 100 {
+        let found = cx.scene.get(id).map(|e| e.alive());
+        if found.is_none() {
+            // (Somewhere else, or gone: the mob's data keeps who it was for a while.)
+            m.last_hurt_by_mob = None;
+        } else if found == Some(false) || m.age.wrapping_sub(m.last_hurt_by_mob_time) > 100 {
             m.last_hurt_by_mob = None;
             if let Some(r) = m.rare_mut() {
                 r.last_hurt_by_uuid = None;

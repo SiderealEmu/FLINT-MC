@@ -130,13 +130,13 @@ impl Sim {
 
     /// Who a player's death is put down to, also when something else struck the last blow
     /// (`getKillCredit`): a player who hurt them in the last 100 ticks, before any mob that did.
-    /// (Nobody who is in another level by now.)
+    /// (A player in any dimension, but nobody whose body is gone.)
     pub(in crate::game::sim) fn kill_credit(&self, id: i32) -> Option<i32> {
         let p = self.players.get(&id)?;
-        let here = |a: &i32| self.players.get_near(a).is_some_and(|k| k.snap.dim == p.snap.dim);
-        match p.hurt_by_player {
-            Some((by, _)) => self.online_by_uuid(by).filter(here),
-            None => p.hurt_by.map(|by| by.id).filter(|a| here(a) || self.mobs.list.get(a).is_some_and(|m| !m.removed)),
+        match (p.hurt_by_player, p.hurt_by) {
+            (Some((by, _)), _) => self.body_by_uuid(by),
+            (None, Some(by)) => self.body_by_uuid(by.uuid).or_else(|| self.mob(by.id).map(|m| m.id)),
+            (None, None) => None,
         }
     }
 
@@ -184,10 +184,13 @@ impl Sim {
         };
     }
 
-    /// The same of a mob: the player who hit it lately, else the mob that did.
+    /// The same of a mob: the player who hit it lately (whom it may have outlasted: then nobody),
+    /// else the mob that did.
     pub(in crate::game::sim) fn mob_kill_credit(&self, m: &mob::Mob) -> Option<i32> {
-        let credit = m.last_hurt_by_player.filter(|_| m.last_hurt_by_player_time > 0).map(|(p, _)| p).or(m.last_hurt_by_mob);
-        credit.filter(|&c| c != m.id && (self.players.contains_key(&c) || self.mob(c).is_some()))
+        match m.last_hurt_by_player {
+            Some((_, by)) => self.body_by_uuid(by),
+            None => m.last_hurt_by_mob.filter(|&c| c != m.id && (self.mob(c).is_some() || self.players.get(&c).is_some_and(|p| !p.body_gone()))),
+        }
     }
 
     /// Tell the server who died (`ServerPlayer.die`), as the team's death message
@@ -258,7 +261,7 @@ impl Sim {
             self.reach_player(u);
         }
         let Some(m) = self.mobs.list.get(&id) else { return };
-        let owner = owner.and_then(|u| self.players.within_reach().find(|p| p.snap.uuid == u).map(|p| p.snap.id));
+        let owner = owner.and_then(|u| self.body_by_uuid(u));
         if owner.is_none() && m.custom_name.is_none() {
             return;
         }

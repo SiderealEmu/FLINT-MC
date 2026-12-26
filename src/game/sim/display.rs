@@ -35,11 +35,11 @@ impl Sim {
 
     /// `/execute on attacker` and `on target` for an interaction entity
     /// (`Interaction.getLastAttacker`, `getTarget`): the player who last hit or clicked it,
-    /// if they are in its level.
+    /// if they are in its level and their body is.
     pub(super) fn interaction_player(&self, id: i32, attacker: bool) -> Option<i32> {
         let c = display::clicks(self.mobs.list.get(&id)?)?;
         let (uuid, _) = if attacker { c.attack? } else { c.interaction? };
-        self.players.values().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id)
+        self.players.values().find(|p| p.snap.uuid == uuid && !p.body_gone()).map(|p| p.snap.id)
     }
 
     /// `TextDisplay.readAdditionalSaveData` resolves the text once, as the entity itself

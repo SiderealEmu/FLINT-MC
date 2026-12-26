@@ -471,7 +471,7 @@ impl Behavior for Breeze {
     }
     /// `isInvulnerableTo`: breezes don't hurt each other.
     fn invulnerable_to(&self, _m: &Mob, cx: &Cx, d: &Damage) -> Option<bool> {
-        d.attacker.and_then(|a| cx.scene.get(a)).is_some_and(|a| a.ty == ty::BREEZE).then_some(true)
+        cx.doer(d).is_some_and(|a| a.ty == ty::BREEZE).then_some(true)
     }
     fn cause_fall_damage(&self, m: &mut Mob, cx: &mut Cx, fall_distance: f64, _modifier: f32, _kind: DamageKind) -> bool {
         if fall_distance > 3.0 {
