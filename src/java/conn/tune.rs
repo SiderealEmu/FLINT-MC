@@ -59,6 +59,9 @@ pub(super) struct Tune {
     busy: Instant,
     /// Chunks confirmed so far.
     confirmed: usize,
+    /// How many went out before the client could confirm any, and since when the line had them.
+    unasked: usize,
+    unasked_since: Instant,
     flying: usize,
     /// Ready chunks are waiting for the client to confirm earlier ones.
     pub blocked: bool,
@@ -107,8 +110,13 @@ impl Tune {
     pub fn new(cfg: &Config, peer: std::net::IpAddr, view: i32, particles: i32) -> Self {
         let mut tuner = Tuner::new(crate::net::tune::Limits::of(cfg), crate::net::tune::Device::java(), crate::net::tune::is_local(peer));
         tuner.request(view.min(MAX_VIEW), 0);
-        Self { tuner, throttle: Throttle::default(), particles, in_flight: VecDeque::new(), busy: Instant::now(), confirmed: 0, flying: 0, blocked: false, last_ack: None, acks_seen: false, no_acks: false, keepalive_sent: Instant::now(), batches: (0, 0), near: None }
+        Self { tuner, throttle: Throttle::default(), particles, in_flight: VecDeque::new(), busy: Instant::now(), confirmed: 0, unasked: 0, unasked_since: Instant::now(), flying: 0, blocked: false, last_ack: None, acks_seen: false, no_acks: false, keepalive_sent: Instant::now(), batches: (0, 0), near: None }
     }
+}
+
+/// Whether an answer that was due at `due` had to wait behind chunks.
+fn chunks_late(now: Instant, due: Instant) -> bool {
+    now.saturating_duration_since(due) > Duration::from_millis(50)
 }
 
 /// ClientInformation after the locale: the view distance, "Allow Server Listings", the
@@ -148,7 +156,7 @@ impl Play {
             }
             let from = self.tune.last_ack.map_or(self.tune.busy, |at| at.max(self.tune.busy));
             let from = self.speaks.then_some(from);
-            self.tune.in_flight.push_back(Batch { chunks: n, sent, from, before: self.tune.confirmed, all: !self.tune.blocked });
+            self.tune.in_flight.push_back(Batch { chunks: n, sent, from, before: self.tune.confirmed.max(self.tune.unasked), all: !self.tune.blocked });
             self.tune.flying += n;
         }
     }
@@ -160,7 +168,16 @@ impl Play {
 
     /// The ends of the batches that went out before the client could confirm any.
     pub(super) fn batches_end(&mut self) {
+        let now = Instant::now();
+        self.tune.in_flight.iter_mut().for_each(|b| b.sent = now);
         let sizes: Vec<usize> = self.tune.in_flight.iter().map(|b| b.chunks).collect();
+        if !sizes.is_empty() {
+            // Most of these may be with the client already, all confirmed at once when it hears of
+            // their ends: they say nothing about the speed of those that follow.
+            self.tune.unasked = sizes.iter().sum();
+            self.tune.unasked_since = self.tune.busy;
+            self.tune.busy = now + self.tune.tuner.trip();
+        }
         for n in sizes {
             self.batch_ends(n);
         }
@@ -227,6 +244,9 @@ impl Play {
                 if chunks >= MIN_SAMPLE && (!b.all || self.tune.tuner.best_speed().is_none_or(|best| speed > best)) {
                     self.tune.tuner.chunk_speed(chunks, took);
                 }
+            } else if self.tune.confirmed == self.tune.unasked && chunks_late(now, self.tune.busy) {
+                // The line was at work on them all the while.
+                self.tune.tuner.chunk_speed(self.tune.unasked, now.saturating_duration_since(self.tune.unasked_since));
             }
         }
         self.tune.last_ack = Some(now);
@@ -330,8 +350,9 @@ impl Play {
     /// Runs after every turn of the connection's loop.
     pub(super) fn tune_turn(&mut self) {
         let now = Instant::now();
-        // A client that never confirms batches must not wait for ever.
-        if !self.tune.acks_seen && !self.tune.no_acks && self.tune.in_flight.front().is_some_and(|b| now.duration_since(b.sent) >= ACK_TIMEOUT) {
+        // A client that never confirms batches must not wait for ever. (One that has yet to
+        // answer what it was told on the way in cannot.)
+        if self.arriving.is_none() && !self.tune.acks_seen && !self.tune.no_acks && self.tune.in_flight.front().is_some_and(|b| now.duration_since(b.sent) >= ACK_TIMEOUT) {
             self.tune.no_acks = true;
             self.tune.in_flight.clear();
             self.tune.flying = 0;
@@ -346,7 +367,7 @@ impl Play {
         self.bared_turn();
         self.relight_turn(now);
         self.full_picture_turn(now);
-        if !self.tune.tuner.epoch_due(now) {
+        if self.arriving.is_some() || !self.tune.tuner.epoch_due(now) {
             return;
         }
         let was = self.view;
@@ -378,7 +399,7 @@ impl Play {
     /// When the loop must wake up for tuning: held-back movement and blocks, or the check for a
     /// client that confirms no chunk batches.
     pub(super) fn tune_deadline(&self) -> Option<Instant> {
-        let ack = if !self.tune.acks_seen && !self.tune.no_acks { self.tune.in_flight.front().map(|b| b.sent + ACK_TIMEOUT) } else { None };
+        let ack = if self.arriving.is_none() && !self.tune.acks_seen && !self.tune.no_acks { self.tune.in_flight.front().map(|b| b.sent + ACK_TIMEOUT) } else { None };
         self.tune.throttle.next_due().into_iter().chain(ack).chain(self.mirages.late.next_due()).chain(self.relight.next_due()).chain(self.full.deadline()).min()
     }
 
