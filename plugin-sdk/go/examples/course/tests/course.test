@@ -1,0 +1,56 @@
+# `flint --test-plugin` plays this, for Java and for Bedrock.
+
+before every test
+  Alex joins as an operator in creative
+  Steve joins
+  console runs /tp Alex 4 -60 0
+  Alex runs /course start
+  Alex sees "The start is here now."
+  console runs /tp Alex 8 -60 0
+  Alex runs /course finish
+  Alex sees "The finish is here now."
+  console runs /tp Alex 8 -60 6
+
+test From one plate to the other
+  Steve walks to 4 -60 0
+  Steve sees "Go, Steve! Your best: none yet"
+  Steve sees "0:01" in the action bar
+  Steve walks to 8 -60 0
+  Steve sees "A new best time"
+  Alex sees "Steve ran the course in 0:"
+  Steve runs /course
+  Steve sees "1. Steve 0:"
+
+test A run can be ended
+  Steve walks to 4 -60 0
+  Steve sees "Go, Steve!"
+  Steve runs /course quit
+  Steve walks to 8 -60 0
+  Steve does not see "best time"
+  Steve runs /course quit
+  Steve sees "You are not running."
+
+test It takes no longer than the owner lets it
+  console runs /plugins settings course limit 3s
+  Steve walks to 4 -60 0
+  Steve sees "That took too long."
+
+test A time is forgotten when the operator means it
+  Steve walks to 4 -60 0
+  Steve sees "Go, Steve!"
+  Steve walks to 8 -60 0
+  Steve sees "A new best time"
+  Alex runs /course forget Steve
+  Alex sees "Forget the time of Steve?" in the form
+  Alex presses "Keep it"
+  Alex runs /course top 3
+  Alex sees "1. Steve"
+  Alex runs /course forget Steve
+  Alex presses "Forget it"
+  Alex sees "The time of Steve is forgotten."
+  Alex runs /course
+  Alex sees "Nobody has finished the course yet."
+
+test Only operators move the plates
+  Steve runs /course start
+  Steve sees "Only operators can do this."

@@ -20,12 +20,36 @@ cp LICENSE LICENSING.md "$files/"
 # With the licenses of the libraries inside the servers, which their authors ask to pass on.
 { cat THIRD_PARTY_NOTICES.md; echo; .github/scripts/library_licenses.py; } > "$files/THIRD_PARTY_NOTICES.md"
 
-# An old run that is started again must not replace a newer build.
+# How the second commit stands to the first: ahead, behind, identical or diverged; none when
+# GitHub does not know one of them or they have nothing in common. Any other error ends the job.
+standing() {
+  local said
+  if said="$(gh api "repos/$GITHUB_REPOSITORY/compare/$1...$2" --jq .status 2>&1)"; then
+    echo "$said"
+  elif [[ "$said" == *"HTTP 404"* ]]; then
+    echo none
+  else
+    echo "$said" >&2
+    return 1
+  fi
+}
+
+# Is the commit part of main as it is now? (After its history was rewritten, an old one is not.)
+main="$(standing "$GITHUB_SHA" main)"
+if [ "$main" != ahead ] && [ "$main" != identical ]; then
+  echo "::warning::$GITHUB_SHA is not a commit of main any more ($main): nothing is published."
+  exit 0
+fi
+# An old run that is started again must not replace a newer build. (A build of a commit that is
+# no longer on main always makes way.)
 if old="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null)"; then
-  order="$(gh api "repos/$GITHUB_REPOSITORY/compare/$old...$GITHUB_SHA" --jq .status)"
+  order="$(standing "$old" "$GITHUB_SHA")"
   if [ "$order" != ahead ] && [ "$order" != identical ]; then
-    echo "The published build ($old) is not older than $GITHUB_SHA ($order): nothing to do."
-    exit 0
+    main="$(standing "$old" main)"
+    if [ "$main" = ahead ] || [ "$main" = identical ]; then
+      echo "The published build ($old) is not older than $GITHUB_SHA ($order): nothing to do."
+      exit 0
+    fi
   fi
 fi
 

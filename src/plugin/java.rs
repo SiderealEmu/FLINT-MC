@@ -6,6 +6,7 @@
 //! interface of numbers (`RUNTIME`), and the plugin API it was built for is in the file as text (the
 //! section `flint-wit`, which the SDK's build adds).
 
+use super::modules::{self, section};
 use std::collections::HashMap;
 use wasm_encoder::reencode::Reencode;
 use wasm_encoder::{
@@ -15,10 +16,7 @@ use wasm_encoder::{
 use wasmparser::{Name, Parser, Payload, TypeRef};
 use wasmtime::component::Linker;
 use wasmtime::{Caller, Func, RootScope, StoreContextMut, StructRef, StructRefPre, StructType, TypedFunc, WasmBacktrace};
-use wit_parser::Resolve;
-
-/// The section of a module that has the text of the plugin API it was built for.
-const API_SECTION: &str = "flint-wit";
+use wit_parser::{PackageId, Resolve};
 
 /// The room for a plugin's objects to begin with, in bytes. The engine uses one half of it at a time.
 const HEAP: usize = 4 << 20;
@@ -117,21 +115,9 @@ const ASKED: [(&str, &str, &str); 13] = [
     ("teavmDate", "currentTimeMillis", "current-time-millis"),
 ];
 
-/// Whether a file is a WebAssembly module, and not a component.
-fn is_module(wasm: &[u8]) -> bool {
-    wasm.starts_with(b"\0asm\x01\0\0\0")
-}
-
-/// A plugin as a component: one in Java is made one, all others are already.
-pub fn component(wasm: Vec<u8>) -> Result<Vec<u8>, String> {
-    if !is_module(&wasm) {
-        return Ok(wasm);
-    }
-    let api = section(&wasm, API_SECTION)?.ok_or("not a WebAssembly component: it is a module, and none that the Java SDK made")?;
-    let api = std::str::from_utf8(api).map_err(|_| format!("its section {API_SECTION} is no text"))?;
-    let mut r = Resolve::default();
-    let package = r.push_str("flint.wit", api).map_err(|e| format!("the plugin API it was built for cannot be read: {e:#}"))?;
-    let version = r.packages[package].name.version.as_ref().ok_or("its plugin API has no version")?;
+/// A plugin in Java or Kotlin as a component. `api` has the plugin API it was built for, as `package`.
+pub fn component(wasm: &[u8], mut api: Resolve, package: PackageId) -> Result<Vec<u8>, String> {
+    let version = api.packages[package].name.version.as_ref().ok_or("its plugin API has no version")?;
     let world = format!(
         "{RUNTIME}
         world java {{
@@ -142,22 +128,10 @@ pub fn component(wasm: Vec<u8>) -> Result<Vec<u8>, String> {
         }}"
     );
     let wrong = |e| format!("the plugin API it was built for cannot be read: {e:#}");
-    r.push_str("wasi.wit", FILES).map_err(wrong)?;
-    let package = r.push_str("java.wit", &world).map_err(wrong)?;
-    let world = r.packages[package].worlds["java"];
-    super::older::component(settled(&wasm)?, &r, world)
-}
-
-/// What a custom section holds.
-fn section<'a>(wasm: &'a [u8], name: &str) -> Result<Option<&'a [u8]>, String> {
-    for part in Parser::new(0).parse_all(wasm) {
-        if let Payload::CustomSection(s) = part.map_err(|e| format!("not WebAssembly: {e}"))?
-            && s.name() == name
-        {
-            return Ok(Some(s.data()));
-        }
-    }
-    Ok(None)
+    api.push_str("wasi.wit", FILES).map_err(wrong)?;
+    let package = api.push_str("java.wit", &world).map_err(wrong)?;
+    let world = api.packages[package].worlds["java"];
+    modules::wrapped(settled(wasm)?, &api, world)
 }
 
 /// What is done about a function a module wants from JavaScript.
@@ -512,9 +486,7 @@ pub fn add_to_linker<T: 'static>(linker: &mut Linker<T>, heap: fn(&mut T) -> &mu
         Ok((free?,))
     })?;
     i.func_wrap("random", |_, (): ()| Ok((fastrand::f64(),)))?;
-    i.func_wrap("current-time-millis", |_, (): ()| {
-        Ok((crate::wall::now().as_millis() as f64,))
-    })
+    i.func_wrap("current-time-millis", |_, (): ()| Ok((crate::wall::now().as_millis() as f64,)))
 }
 
 /// A plugin needs more memory for its objects than it may have.
@@ -597,9 +569,8 @@ fn pow(x: f64, y: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use modules::API_SECTION;
     use wasmtime::{Config, Engine, Linker as ModuleLinker, Store};
-    use wit_parser::abi::{FlatTypes, WasmType};
-    use wit_parser::{SizeAlign, Type, TypeDefKind};
 
     /// A module like those the SDK makes, with this text inside it.
     fn module(text: &str) -> Vec<u8> {
@@ -608,60 +579,17 @@ mod tests {
         m
     }
 
-    /// The SDK works out by itself how the API's types lie in memory (`plugin-sdk/java/tools`, `Abi`). Its list says the
-    /// same as `wit-parser`. Skipped where the SDK is not built, unless FLINT_REQUIRE_JAVA_PLUGIN is set (CI).
+    /// What the SDK's build says about the API's types is so. Skipped where the SDK is not built, unless
+    /// FLINT_REQUIRE_JAVA_PLUGIN is set (CI).
     #[test]
     fn the_sdk_puts_everything_in_its_place() {
-        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/plugin-sdk/java/sdk/build/generated/sources/flint/layout.txt");
-        let Ok(list) = std::fs::read_to_string(file) else {
-            assert!(std::env::var_os("FLINT_REQUIRE_JAVA_PLUGIN").is_none(), "build an example in Java: cd plugin-sdk/java/examples/contest && gradle build");
-            return;
-        };
-        let mut r = Resolve::default();
-        r.push_str("flint.wit", super::super::runtime::API).unwrap();
-        let mut sizes = SizeAlign::default();
-        sizes.fill(&r).unwrap();
-        let mut wrong = Vec::new();
-        let mut seen = 0;
-        for line in list.lines() {
-            let name = line.split(' ').next().unwrap();
-            let (id, def) = r.types.iter().find(|(_, t)| t.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("no type {name}"));
-            let ty = Type::Id(id);
-            let places: Vec<usize> = match &def.kind {
-                TypeDefKind::Record(of) => sizes.field_offsets(of.fields.iter().map(|f| &f.ty)).iter().map(|p| p.0.size_wasm32()).collect(),
-                TypeDefKind::Variant(v) => vec![sizes.payload_offset(v.tag(), v.cases.iter().map(|c| c.ty.as_ref())).size_wasm32()],
-                _ => Vec::new(),
-            };
-            let mut flat = vec![WasmType::I32; 4096];
-            let mut flat = FlatTypes::new(&mut flat);
-            assert!(r.push_flat(&ty, &mut flat), "{name}");
-            let numbers: String = flat
-                .to_vec()
-                .iter()
-                .map(|t| match t {
-                    WasmType::I64 | WasmType::PointerOrI64 => 'l',
-                    WasmType::F32 => 'f',
-                    WasmType::F64 => 'd',
-                    _ => 'i',
-                })
-                .collect();
-            let places = format!("{places:?}").replace(' ', "");
-            let right = format!("{name} {} {} {places} {numbers}", sizes.size(&ty).size_wasm32(), sizes.align(&ty).align_wasm32());
-            if line != right {
-                wrong.push(format!("{line}\n  is {right}"));
-            }
-            seen += 1;
-        }
-        assert!(wrong.is_empty() && seen > 250, "{seen} types\n{}", wrong.join("\n"));
+        let list = concat!(env!("CARGO_MANIFEST_DIR"), "/plugin-sdk/java/sdk/build/generated/sources/flint/layout.txt");
+        modules::tests::in_its_place(list, "FLINT_REQUIRE_JAVA_PLUGIN", "cd plugin-sdk/java/examples/contest && gradle build");
     }
 
     #[test]
     fn what_needs_a_browser_says_so() {
-        // A plugin that is a component already stays as it is, and one of a module's own makes no sense without its API.
-        let plain = wat::parse_str("(component)").unwrap();
-        assert_eq!(component(plain.clone()).unwrap(), plain);
-        assert!(component(wat::parse_str("(module)").unwrap()).is_err());
-        let e = component(module(r#"(import "teavmJso" "get" (func (param i32) (result i32)))"#)).unwrap_err();
+        let e = modules::component(module(r#"(import "teavmJso" "get" (func (param i32) (result i32)))"#)).unwrap_err();
         assert!(e.contains("needs a browser (teavmJso.get)"), "{e}");
     }
 

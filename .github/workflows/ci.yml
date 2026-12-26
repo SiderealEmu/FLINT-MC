@@ -90,12 +90,12 @@ jobs:
       - name: Build example plugins
         run: cargo build --release --locked --target wasm32-wasip2 --workspace
         working-directory: plugin-sdk
-      # Plugins in JavaScript: the SDK's own tests, and its example (fortune) for the tests below.
+      # Plugins in JavaScript: the SDK's own tests, and its example (fortune) and ground-js for the tests below.
       - name: JavaScript plugin SDK
         run: npm ci --no-audit --no-fund && npm test && npm run examples
         shell: bash
         working-directory: plugin-sdk/js
-      # Plugins in Python: the same (quiz). mypy looks whether the example goes by the types.
+      # Plugins in Python: the same (quiz, ground-python). mypy looks whether the example goes by the types.
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -104,9 +104,10 @@ jobs:
           pip install --disable-pip-version-check --quiet . mypy==2.5.0
           python -m unittest discover -s tests
           flint-plugin build examples/quiz --out ../target/wasm32-wasip2/release/quiz.wasm
+          flint-plugin build tests/ground-python --out ../target/wasm32-wasip2/release/ground-python.wasm
         shell: bash
         working-directory: plugin-sdk/python
-      # Plugins in Java and Kotlin: their examples (contest, homes, hello-java, hello-kotlin) for the tests below.
+      # Plugins in Java and Kotlin: their examples (contest, homes, hello-java, hello-kotlin), and ground, for the tests below.
       # (Not Temurin: its servers were shut on December 24, 2026, and Arm machines come without it.)
       - uses: actions/setup-java@v4
         with:
@@ -117,12 +118,28 @@ jobs:
           gradle-version: '9.9.4'
       - name: Java plugin SDK
         run: |
-          for example in contest homes hello-java hello-kotlin; do
-            gradle --console=plain -p "examples/$example" build
-            cp "examples/$example/build/$example.wasm" ../target/wasm32-wasip2/release/
+          for plugin in examples/contest examples/homes examples/hello-java examples/hello-kotlin tests/ground; do
+            gradle --console=plain -p "$plugin" build
+            cp "$plugin/build/${plugin#*/}.wasm" ../target/wasm32-wasip2/release/
           done
         shell: bash
         working-directory: plugin-sdk/java
+      # Plugins in Go: the same (course, hello-go, and strain for what is hard), and where the compiler puts
+      # what Flint hands over.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: false
+      - name: Go plugin SDK
+        run: |
+          for plugin in examples/course examples/hello-go tests/strain; do
+            go run ./flint-plugin build "$plugin" --out "../target/wasm32-wasip2/release/${plugin#*/}.wasm"
+          done
+          go run ./flint-plugin layout > flint/layout.txt
+          go vet ./examples/... ./tests/...
+          go test ./flint
+        shell: bash
+        working-directory: plugin-sdk/go
       # (On one system also with the checks that only debug builds have.)
       - name: Build tests
         run: cargo test --profile ci --locked --no-run ${{ matrix.name == 'linux-x86_64' && '--config .github/tests-with-checks.toml' || '' }}
@@ -133,6 +150,7 @@ jobs:
           FLINT_REQUIRE_JS_PLUGIN: 1
           FLINT_REQUIRE_PYTHON_PLUGIN: 1
           FLINT_REQUIRE_JAVA_PLUGIN: 1
+          FLINT_REQUIRE_GO_PLUGIN: 1
       # The SCTP library has Flint's own way of sending (vendor/sctp-proto/FLINT.md).
       - name: Test the SCTP library
         if: matrix.name == 'linux-x86_64'
@@ -303,8 +321,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-arm64, os: ubuntu-22.04-arm, bin: flint, tests: false, cache: release-ubuntu-22.04 }
-          - { name: windows-x86_64, os: windows-latest, bin: flint.exe, tests: false, cache: release }
+          - { name: linux-arm64, os: ubuntu-22.04-arm, bin: flint, tests: false, cache: release-ubuntu-22.04, settings: '' }
+          - { name: windows-x86_64, os: windows-latest, bin: flint.exe, tests: false, cache: release, settings: '' }
     # (The macOS jobs below use the same steps; the first and the last are for them.)
     steps: &server-steps
       - id: machine
@@ -336,7 +354,7 @@ jobs:
         env:
           FLINT_REQUIRE_PLUGIN_TESTS: 1
       - name: Build
-        run: cargo build --release --locked
+        run: cargo build --release --locked ${{ matrix.settings }}
       - name: Build bench bot
         run: cargo build --release
         working-directory: tools/bench
@@ -362,7 +380,9 @@ jobs:
   # now and then twice in a row. So a job that found none is tried up to three times more, in
   # turns on the older macOS, whose queue may be shorter. `macos-result` says how macOS did:
   # only that job counts, since a dropped try is no failure.
-  # (The job took 60 to 86 minutes on December 25, 2026, and once the 90 it then had.)
+  # The server is built here in 16 parts with thin LTO, not as one: that takes 9 GB of memory, of
+  # which the ARM Macs have 7, and up to an hour of swapping (December 2026). This takes a third of
+  # the time, and on Linux the server was no slower with it (mobs, making land).
   macos:
     name: macos-arm64 server and tests
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
@@ -372,7 +392,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: release-and-ci }
+          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: thin-release-and-ci, settings: &mac-settings "--config profile.release.lto='thin' --config profile.release.codegen-units=16" }
     outputs: &macos-outputs
       found: ${{ steps.machine.outputs.found }}
       passed: ${{ steps.checks.outputs.passed }}
@@ -390,7 +410,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: macos-arm64, os: macos-15, bin: flint, tests: true, cache: release-and-ci }
+          - { name: macos-arm64, os: macos-15, bin: flint, tests: true, cache: thin-release-and-ci, settings: *mac-settings }
     outputs: *macos-outputs
     steps: *server-steps
 
@@ -406,7 +426,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: release-and-ci }
+          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: thin-release-and-ci, settings: *mac-settings }
     outputs: *macos-outputs
     steps: *server-steps
 
@@ -422,7 +442,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: macos-arm64, os: macos-15, bin: flint, tests: true, cache: release-and-ci }
+          - { name: macos-arm64, os: macos-15, bin: flint, tests: true, cache: thin-release-and-ci, settings: *mac-settings }
     outputs: *macos-outputs
     steps: *server-steps
 

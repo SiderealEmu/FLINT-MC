@@ -63,6 +63,7 @@ pub mod menu_pictures;
 pub mod mobs;
 pub mod mods;
 pub mod models;
+mod modules;
 pub mod net;
 pub mod sockets;
 pub mod tcp;

@@ -1463,40 +1463,39 @@ impl LightView for Area<'_> {
 /// `pack` for a section of a chunk that was made: one that is the same value throughout (the
 /// air above the ground, the stone below, most biomes) is found without building anything.
 pub(super) fn pack_section<T: Copy + PartialEq>(vals: Values<T>, to: impl Fn(T) -> u16, min_bits: u8) -> Blocks {
-    let vals = match vals {
-        Values::All(v) => return Blocks::one(to(v)),
-        Values::Each(vals) => vals,
-        Values::Few(few) => return pack(few.plain().into_iter().map(to), min_bits),
-    };
-    let first = vals[0];
-    if vals.iter().all(|&v| v == first) {
-        return Blocks::one(to(first));
+    match vals {
+        Values::All(v) => Blocks::one(to(v)),
+        Values::Each(vals) => pack(vals, to, min_bits),
+        Values::Few(few) => pack(&few.plain(), to, min_bits),
     }
-    pack(vals.iter().map(|&v| to(v)), min_bits)
 }
 
 /// Paletted values for one section, palette in first-seen order like vanilla.
-fn pack(vals: impl Iterator<Item = u16>, min_bits: u8) -> Blocks {
-    let mut pal: Vec<u16> = Vec::new();
-    let mut idx = Vec::with_capacity(4096);
-    let mut last = (u16::MAX, 0u16);
-    for v in vals {
-        let i = if v == last.0 {
-            last.1
-        } else {
-            let i = match pal.iter().position(|&p| p == v) {
-                Some(i) => i as u16,
-                None => {
-                    pal.push(v);
-                    (pal.len() - 1) as u16
-                }
-            };
-            last = (v, i);
-            i
-        };
-        idx.push(i);
+fn pack<T: Copy + PartialEq>(vals: &[T; 4096], to: impl Fn(T) -> u16, min_bits: u8) -> Blocks {
+    if vals[1..] == vals[..4095] {
+        return Blocks::one(to(vals[0]));
     }
-    if pal.len() == 1 { Blocks::one(pal[0]) } else { Blocks::from_compact(pal, Some(idx), min_bits) }
+    let mut pal = vec![vals[0]];
+    let mut idx = vec![0u16; 4096];
+    // The value before, and its place. Land is made of runs: most rows are one value.
+    let (mut last, mut place) = (vals[0], 0);
+    for (row, idx) in vals.as_chunks::<16>().0.iter().zip(idx.as_chunks_mut::<16>().0) {
+        if *row == [last; 16] {
+            *idx = [place; 16];
+            continue;
+        }
+        for (&v, i) in row.iter().zip(idx) {
+            if v != last {
+                let known = pal.iter().position(|&p| p == v).unwrap_or_else(|| {
+                    pal.push(v);
+                    pal.len() - 1
+                });
+                (last, place) = (v, known as u16);
+            }
+            *i = place;
+        }
+    }
+    Blocks::from_compact(pal.into_iter().map(to).collect(), Some(idx), min_bits)
 }
 
 /// A generated proto chunk (the dimension's range) as a world chunk (the storage window).
@@ -1510,7 +1509,13 @@ pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
         sec.biomes = pack_section(biomes, |b| b as u16, BIOME_MIN_BITS);
         sec.recount();
     }
-    c.recompute_heightmaps();
+    // (The storage has room below some dimensions.)
+    let below = first as u16 * 16;
+    for (to, tops) in c.heightmaps.plain().iter_mut().zip(p.blocks.tops()) {
+        for (to, top) in to.iter_mut().zip(tops) {
+            *to = if top == 0 { 0 } else { top + below };
+        }
+    }
     c.extra.open().insert("status", Tag::String("minecraft:full".into()));
     if p.extra.missing != 0 {
         c.extra.open().insert(MISSING, Tag::Int(p.extra.missing as i32));
