@@ -31,10 +31,16 @@ class Area:
     @classmethod
     def read(cls, start, end) -> "Area":
         """All the blocks from one corner to the other, with what is in the chests there."""
-        found = server.read_blocks(start, end)
+        return cls.of(server.read_blocks(start, end))
+
+    @classmethod
+    def of(cls, found) -> "Area":
+        """The blocks of a building (`server.read_building(file).area`), to look at and to change."""
+        if isinstance(found, Area):
+            return found.copy()
         area = cls(0, 0, 0)
         area.width, area.height, area.depth = found.width, found.height, found.depth
-        area.palette, area.blocks, area._data = found.palette, list(found.blocks), dict(found.data)
+        area.palette, area.blocks, area._data = list(found.palette), list(found.blocks), dict(found.data)
         return area
 
     def copy(self) -> "Area":
@@ -104,7 +110,25 @@ class Area:
         if (at := self._at(x, y, z)) >= 0:
             self._data[at] = data
 
+    def part(self, corner: tuple[int, int, int], size: tuple[int, int, int]) -> "Area":
+        """A piece of it, by its corner with the smallest x, y and z and its size: `area.part((0, 0, 0), (16, 4, 16))`."""
+        (x, y, z), (width, height, depth) = corner, size
+        part = Area(0, 0, 0)
+        part.width, part.height, part.depth, part.palette = width, height, depth, self.palette[:]
+        for up in range(y, y + height):
+            for row in range(z, z + depth):
+                start = x + (row + up * self.depth) * self.width
+                part.blocks += self.blocks[start:start + width]
+        for at, data in self._data.items():
+            up, rest = divmod(at, self.width * self.depth)
+            row, along = divmod(rest, self.width)
+            part.set_data(along - x, up - y, row - z, data)
+        return part
+
+    def _whole(self) -> BlockArea:
+        """As the server takes it, also in a building."""
+        return BlockArea(self.width, self.height, self.depth, self.palette, self.blocks, list(self._data.items()))
+
     def place(self, at, *, turn="none", mirror="none", updates: bool = False) -> int:
         """Puts it into the world, its corner with the smallest x, y and z at `at`; how many blocks changed."""
-        whole = BlockArea(self.width, self.height, self.depth, self.palette, self.blocks, list(self._data.items()))
-        return server.set_blocks(at, whole, {"turn": turn, "mirror": mirror, "updates": updates})
+        return server.set_blocks(at, self, {"turn": turn, "mirror": mirror, "updates": updates})

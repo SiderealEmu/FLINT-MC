@@ -59,13 +59,13 @@ class Builds(unittest.TestCase):
             with self.assertRaisesRegex(build.Problem, "cannot be a plugin's name"):
                 new_plugin(f"{folder}/My Plugin")
 
-    def test_the_example_goes_by_the_types(self):
+    def test_the_examples_go_by_the_types(self):
         try:
             import mypy  # noqa: F401
         except ImportError:
             self.skipTest("mypy is not here")
         build.write_types()
-        for example in sorted((ROOT / "examples").iterdir()):
+        for example in [*sorted((ROOT / "examples").iterdir()), ROOT / "tests/ground-python"]:
             run = subprocess.run(
                 [sys.executable, "-m", "mypy", "--check-untyped-defs", "--follow-imports=silent", "--no-incremental", "plugin.py"],
                 cwd=example, env={**os.environ, "MYPYPATH": str(ROOT)}, capture_output=True, text=True,

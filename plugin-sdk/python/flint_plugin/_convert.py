@@ -229,6 +229,8 @@ also_takes = {
     "Location": as_place("Location", 3),
     "Vec3": as_place("Vec3", 3),
     "ChunkPos": as_place("ChunkPos", 2),
+    # (An `Area` of the SDK.)
+    "BlockArea": lambda value: value._whole() if hasattr(value, "_whole") else None,
 }
 
 
