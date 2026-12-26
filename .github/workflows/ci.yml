@@ -304,6 +304,10 @@ jobs:
         with:
           path: tools/bedrock_diff/bds
           key: bds-1.26.71.1
+      # The land goes out before the game asks for it (`quick_join`): the packets stay the same.
+      - name: Bedrock players are told the same with and without quick_join
+        if: matrix.part == 1
+        run: chmod +x server/flint && .github/scripts/quick_join_bedrock.sh server/flint
       - name: Bedrock differential test, part ${{ matrix.part }} (Flint against Mojang's Bedrock server)
         shell: bash
         working-directory: tools/bedrock_diff

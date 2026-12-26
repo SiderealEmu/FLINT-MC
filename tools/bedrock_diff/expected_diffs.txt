@@ -49,6 +49,8 @@ join/join/PlayerList[*] (count)  # Mojang sends the list twice
 */PlayerList[*]:Entries.@*.Skin.* (value)  # Flint forwards the skin as the client sent it, with fresh ids; Mojang rewrites the geometry
 */AddPlayer[*]:DeviceID (value)  # random per client
 join/join/JigsawStructureData:* (value)  # the client only needs these lists for client-side generation, which is off
+join/join/ChunkRadiusUpdated* (*)  # Flint sends the land before the client asks for it, with 5 chunks at first (quick_join), and answers its question as well
+*/ChunkRadiusUpdated (only-flint)  # as above: the answer comes when the player is in already
 join/join/NetworkChunkPublisherUpdate:* (value)  # Flint publishes its whole view distance around the player's real height
 join/join/LevelChunk:* (value)  # Mojang sends empty columns and waits for SubChunkRequest; Flint sends whole columns at once
 join/join/SubChunk (never-sent)  # as above; Flint still answers SubChunkRequest packets it gets

@@ -4892,7 +4892,7 @@ fn test_initial_cwnd_small_mtu() {
         Instant::now(),
     );
 
-    assert_eq!(assoc.cwnd, 10 * mtu);
+    assert_eq!(assoc.cwnd, 32 * mtu); // (path::INITIAL_PACKETS)
 }
 
 fn first_transmit_common_header(a: &mut Association) -> CommonHeader {

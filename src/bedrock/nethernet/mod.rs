@@ -96,7 +96,11 @@ impl NetherNet {
             if let Some(v) = line.strip_prefix("a=max-message-size:") {
                 max_message = v.trim().parse::<usize>().ok().filter(|&n| n > 1).unwrap_or(usize::MAX);
             }
-            cleaned.push_str(line);
+            // Offered the choice of who begins DTLS, begin it: our first words then travel with the
+            // answer to the client's first ping, and there is no cookie to ask for (we heard from the
+            // address already). str0m would wait for the client: two trips more. Mojang's games answer
+            // each other so, too.
+            cleaned.push_str(if line == "a=setup:actpass" { "a=setup:passive" } else { line });
             cleaned.push_str("\r\n");
         }
         let key = match identity {
