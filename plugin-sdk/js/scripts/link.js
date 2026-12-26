@@ -2,11 +2,13 @@
 import * as host from 'flint:script/source'
 import { text as textOf } from '../sdk/text.js'
 import { lowered } from './lower.js'
+import { typeless } from './typeless.js'
 
 // What a script can import besides others: the same files as a plugin that is built.
 const asBytes = ['png', 'ogg', 'nbt', 'bin']
 const asText = ['txt', 'html', 'css', 'svg', 'sql', 'mcfunction']
 export const endingOf = path => /\.(\w+)$/.exec(path)?.[1].toLowerCase()
+const isCode = path => ['js', 'ts'].includes(endingOf(path))
 
 /**
  * Text that the engine can run, for a script and all that it imports, and where its lines are from. `pathOf(from, needed)`: which
@@ -20,7 +22,8 @@ export function made(mains, pathOf, given = []) {
   for (const file of known) {
     let module
     try {
-      module = lowered(textOf(host.read(file)))
+      const text = textOf(host.read(file))
+      module = lowered(endingOf(file) === 'ts' ? typeless(text) : text)
     } catch (error) {
       if (!error.loc) throw error
       const { line, column } = error.loc
@@ -29,7 +32,7 @@ export function made(mains, pathOf, given = []) {
     const { needs, body } = module
     for (const needed of needs) {
       const path = pathOf(file, needed)
-      if (endingOf(path) === 'js') known.add(path)
+      if (isCode(path)) known.add(path)
     }
     // (The first line of each says what it needs, and is nobody's.)
     parts.push(`${JSON.stringify(file)}: ($own, $import) => {${body}\n},`)
@@ -104,7 +107,7 @@ export function used({ code, lines }, pathOf, modules, given = []) {
       if (asBytes.includes(ending)) exports.default = bytes
       else if (asText.includes(ending)) exports.default = textOf(bytes)
       else if (ending === 'json') exports.default = JSON.parse(textOf(bytes))
-      else throw new TypeError(`${path}: a script can import files that end in js, json, ${[...asBytes, ...asText].join(', ')}`)
+      else throw new TypeError(`${path}: a script can import files that end in js, ts, json, ${[...asBytes, ...asText].join(', ')}`)
     }
     return exports
   }

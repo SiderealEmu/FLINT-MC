@@ -61,6 +61,13 @@ waits 1 second
 shows shake
 see For three seconds the view shook a little. (In Java's game it jerks, as when you are hit.)
 
+stop Everything nearer
+/setblock ~ ~ ~14 minecraft:target
+waits 2 seconds
+shows closer
+see After two seconds the target ahead of you came nearer, until it was twice as large.
+see You can walk and look around like that, and nothing jumps.
+
 stop A totem and a ghost
 waits 1 second
 shows totem
@@ -128,6 +135,15 @@ needs gems
 /setblock ~-4 ~ ~5 minecraft:iron_block
 see In the game's video settings there may be a graphics mode called Vibrant Visuals. If you have it, choose it for now. (If not, look at the blocks as they are.)
 see The four red blocks are lit as the iron block beside them is: none is black, and none shines like a lamp.
+
+stop Lamps that glow and one that flows
+needs lamps
+/setblock ~4 ~ ~5 lamps:lamp[level=0]
+/setblock ~1 ~ ~5 lamps:lamp[level=3]
+/setblock ~-2 ~ ~5 lamps:lava_lamp
+see Three lamps: a dark one on the left, one that glows in the middle, and on the right one with lava behind its glass that flows slowly up and down.
+see The lava moves smoothly, and nothing is purple and black.
+see Each time you use the dark lamp it gets a little brighter.
 
 stop Doors and fences
 needs gems
@@ -285,6 +301,35 @@ stop Buttons with pictures
 needs menus
 types /kits
 see A form is open whose buttons have pictures beside or above their words.
+
+stop A fountain of sparks
+needs party
+repeats
+types /party fountain 5
+waits 6 seconds
+see Ahead of you sparks fly up out of the ground, some five blocks high, and come down again. Each turns while it flies.
+see They are yellow at first, then orange, and fade away in red. Some look like stars, some like dots.
+
+stop A salt marsh, from an add-on for Bedrock
+needs marsh
+/summon marsh:heron ~5 ~ ~7 {Rotation:[180f,0f],NoAI:1b}
+/summon marsh:mudling ~2 ~ ~6 {Rotation:[180f,0f],NoAI:1b}
+/setblock ~0 ~ ~6 marsh:cattail
+/setblock ~-2 ~ ~6 marsh:lamp[lit=true]
+/setblock ~-4 ~ ~6 marsh:amber_block
+/setblock ~-6 ~ ~6 marsh:reed_chair
+/give @s marsh:amber_sword
+/give @s marsh:reed_tea
+see From the left: a grey bird on long legs, a small creature of mud, a cattail, a lamp whose light flickers, a block of amber, a chair made of reeds.
+see Nothing of them is black, missing, or purple and black.
+see The sword and the tea in your hotbar have pictures of their own.
+
+stop Amber that glitters
+needs marsh
+repeats
+/execute at @s run particle marsh:glitter{variables:{"color.r":1.0,"color.g":0.72,"color.b":0.2,many:30}} ^ ^1.5 ^3
+waits 3 seconds
+see Before your eyes small golden stars and dots fly apart, sink, and are gone. They are gold, not white and not black.
 
 stop A person who is none
 needs market

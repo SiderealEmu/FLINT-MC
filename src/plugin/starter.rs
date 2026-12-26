@@ -13,6 +13,7 @@ mod python;
 mod script;
 
 use super::runtime::{API, API_VERSION};
+use super::scripts;
 use std::path::Path;
 
 const SDK_CARGO: &str = include_str!("../../plugin-sdk/Cargo.toml");
@@ -309,7 +310,7 @@ impl Language {
 /// Make the folder, or renew the SDK in one that was made before. Says what was done and what
 /// comes next.
 pub fn make(folder: &Path, language: Option<&str>) -> Result<String, String> {
-    if language.is_none() && folder.extension().is_some_and(|e| e == "js") {
+    if language.is_none() && scripts::is_script(folder) {
         return script::make(folder);
     }
     let language = match language {

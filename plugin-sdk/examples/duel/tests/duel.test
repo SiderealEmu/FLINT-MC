@@ -9,6 +9,7 @@ test A greatsword fells somebody in three blows
   Alex hits Steve
   Alex hits Steve
   Steve is dead
+  Alex hears minecraft:item.trident.riptide_1
   Steve sees "Steve was slain by Alex"
   Steve respawns
   Steve is alive
