@@ -497,6 +497,7 @@ tasks::start(async move {
 | --- | --- |
 | `tasks::sleep(ticks)` | some time |
 | `tasks::ask(&player, &form)` | the answer to a [form](screens.md#menus-and-the-screen): `Closed` also when they leave |
+| `shop.click()`, of `let mut shop = tasks::open(&player, &menu)?` | the next click in an [item menu](screens.md#menus-and-the-screen): `None` when it is closed |
 | `tasks::fetch(request)` | a [web request](data.md#web-requests) |
 | `tasks::job(name, &input)` | [work on another core](#work-on-other-cores) |
 | `tasks::place(pos.find_structure("#village"))` | the nearest structure or biome |
@@ -513,7 +514,8 @@ tasks::start(async move {
 - What is asked this way does not come to `on_timer`, `on_form_response` and the others. What is asked with
   `server::schedule` or `show_form` does, so both can be in one plugin.
 
-The example [`wishes`](../examples/wishes/src/lib.rs) has most of it.
+A command can be a task from the start, and an error is then told to whoever typed it:
+[`Command::new("shop").task(shop)?`](texts.md#commands-with-parts). The example [`wishes`](../examples/wishes/src/lib.rs) has most of it.
 
 ## Times of the day
 

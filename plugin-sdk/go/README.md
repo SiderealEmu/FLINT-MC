@@ -206,6 +206,7 @@ flint.Go(func() {
 | --- | --- |
 | `flint.Sleep(20)` | waits a second (20 ticks) |
 | `flint.AskForm(player, form)`, `flint.Choose(player, title, text, "Yes", "No")` | shows a [form](../guide/screens.md#menus-and-the-screen) and waits for what they say: which button, yes or no, or what each field holds |
+| `for click := range shop.Clicks()` | the clicks in an [item menu](../guide/screens.md#menus-and-the-screen), which `shop, err := flint.OpenMenu(player, menu)` shows, until it is closed; `shop.Click()` is the next one |
 | `flint.Fetch(flint.NewHTTPRequest(url))` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows |
 | `flint.RunJob("count", input)` | long work [on another core](../guide/events.md#work-on-other-cores), which `flint.OnJob("count", func(input []byte) ([]byte, error) {...})` in an `init` says how to do |
 | `flint.FindNearest(near, flint.PlaceKindBiome, "minecraft:desert")` | the nearest [biome or structure](../guide/players.md#records-borders-and-finding-places) |

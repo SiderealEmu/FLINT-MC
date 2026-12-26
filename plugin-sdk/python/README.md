@@ -186,6 +186,7 @@ The other options are `description`, `usage` and `permission`; `@command("name")
 | --- | --- |
 | `await sleep(20)` | goes on a second later (20 ticks) |
 | `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `True` or `False`, or a list with what each field holds; `None` when they closed it or left |
+| `await shop.click()`, `async for click in shop:` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `shop = open_menu(player, menu)` shows: its `slot` and `click`; `None` when it is closed |
 | `await fetch(url, method="POST", headers={...}, body={...})` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows: `.ok`, `.status`, `.headers`, `.text`, `.json()`, `.body` |
 | `await websocket(url)`, `await tcp.connect(host, port)` | [lines that stay open](#lines-that-stay-open) |
 | `await find_place(near, "biome", "minecraft:desert")` | the nearest [biome or structure](../guide/players.md#records-borders-and-finding-places) |

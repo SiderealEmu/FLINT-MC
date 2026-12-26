@@ -6872,7 +6872,9 @@ pub mod rt {
         }
         fn on_command(sender: CommandSender, command: String, args: Vec<String>) -> Outcome {
             if command::runs(&command) {
-                return with(Outcome::Unhandled, |p| command::run(p, sender, command, args));
+                let answer = with(Outcome::Unhandled, |p| command::run(p, sender, command, args));
+                command::over();
+                return answer;
             }
             with(Outcome::Unhandled, |p| p.on_command(sender, command, args))
         }
@@ -7304,6 +7306,9 @@ pub mod rt {
             with(Outcome::Unhandled, |p| p.on_menu_entry(player, entry))
         }
         fn on_menu_click(player: Player, menu: u32, slot: u32, click: MenuClick) -> Outcome {
+            if tasks::menu(menu, Ok(tasks::SlotClick { slot, click })) {
+                return Outcome::Allow;
+            }
             with(Outcome::Unhandled, |p| p.on_menu_click(player, menu, slot, click))
         }
         fn on_menu_take(player: Player, menu: u32, slot: u32, item: ItemStack) -> Outcome {
@@ -7313,6 +7318,9 @@ pub mod rt {
             with(Outcome::Unhandled, |p| p.on_menu_change(player, menu, slots))
         }
         fn on_menu_close(player: Player, menu: u32, items: Vec<MenuItem>) -> Outcome {
+            if tasks::menu(menu, Err(items.clone())) {
+                return Outcome::Allow;
+            }
             with(Outcome::Unhandled, |p| p.on_menu_close(player, menu, items))
         }
         fn on_http_response(request: u32, response: Result<HttpResponse, String>) -> Outcome {

@@ -256,6 +256,26 @@ export function ask(player: HasId, form: { confirm: ConfirmForm }): Promise<bool
 /** Asks for texts, numbers and choices: one value for each field. `undefined`: they closed the form or left. */
 export function ask(player: HasId, form: { input: InputForm }): Promise<(string | number | boolean | undefined)[] | undefined>
 
+/** An item menu on a player's screen, whose clicks somebody waits for: see `openMenu`. */
+export interface OpenMenu {
+  /** What `onMenuTake` and `onMenuChange` know it by. */
+  readonly number: number
+  /** What is in its open slots, or was as it went from the screen. */
+  readonly items: MenuItem[]
+  /**
+   * The next click. `undefined`: the menu is gone from the screen, because they closed it or left, another
+   * took its place, or of `close()`. Clicks that nobody waits for yet are kept.
+   */
+  click(): Promise<{ slot: number; click: MenuClick } | undefined>
+  /** Takes it from the screen. */
+  close(): void
+}
+/**
+ * Shows an item menu, and waits for the clicks:
+ * `for (let click; (click = await shop.click()); ) if (click.slot === 26) shop.close()`.
+ */
+export function openMenu(player: HasId, menu: ItemMenu): OpenMenu
+
 /** A job that is being done. `stop()` ends it: whoever waits for it gets `undefined`. */
 export interface RunningJob<T> extends Promise<T> {
   stop(): void

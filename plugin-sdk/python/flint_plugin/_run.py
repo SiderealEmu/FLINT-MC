@@ -16,7 +16,7 @@ import flint_types as raw
 import wit
 from componentize_py_types import Err
 
-from . import _about, _commands, _convert, _jobs, _keep, _land, _lines, _loop, _settings, _words, on, server  # noqa: F401
+from . import _about, _commands, _convert, _jobs, _keep, _land, _lines, _loop, _menus, _settings, _words, on, server  # noqa: F401
 from ._loop import call, failed, loop, trace
 from .types import ChunkOutcome, CommandSender, JobEnd, Outcome
 
@@ -183,6 +183,8 @@ _first = {
     "command": _command,
     "timer": _timer,
     "form_response": lambda player, form, response: _loop.arrived("form", form, response),
+    "menu_click": lambda player, menu, slot, click: _menus.clicked(menu, slot, click),
+    "menu_close": lambda player, menu, items: _menus.closed(menu, items),
     "place_found": lambda request, found: _loop.arrived("place", request, found),
     "http_response": _lines.http_news,
     "socket": _lines.socket_news,
