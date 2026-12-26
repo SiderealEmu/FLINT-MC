@@ -225,21 +225,33 @@ impl Service {
 
     /// The Bedrock form of a Java skin, downloading the images if need be. Blocks.
     pub fn bedrock_skin(&self, look: &Look) -> Option<SkinData> {
+        self.kept(look, look.key(), |look, key| self.make_bedrock_skin(look, key))
+    }
+
+    /// Only the head of that skin (`bedrock::heads`). Blocks as well.
+    pub fn bedrock_head(&self, look: &Look) -> Option<SkinData> {
+        self.kept(look, format!("head|{}", look.skin), |look, key| {
+            let id = hex(&Sha256::digest(key.as_bytes())[..16]);
+            crate::bedrock::heads::skin(&self.whole_picture(&look.skin)?, &id).encoded().ok_or_else(|| "too large".to_string())
+        })
+    }
+
+    /// The skin that was made for this before, or it is made now.
+    fn kept(&self, look: &Look, key: String, make: impl Fn(&Look, &str) -> Result<SkinData, String>) -> Option<SkinData> {
         if !self.cfg.java_to_bedrock {
             return None;
         }
-        let key = look.key();
         if let Some(known) = self.bedrock.lock().get(&key) {
             return known.clone();
         }
-        let made = self.make_bedrock_skin(look, &key).or_else(|e| {
+        let made = make(look, &key).or_else(|e| {
             // A Java client falls back to the game's own skins too.
             if look.fallback == look.skin {
                 return Err(e);
             }
             log::warn!("a Java skin could not be shown to Bedrock players: {e}");
             let (skin, slim) = (look.fallback.clone(), look.fallback.contains("/slim/"));
-            self.make_bedrock_skin(&Look { skin, slim, ..look.clone() }, &key)
+            make(&Look { skin, slim, ..look.clone() }, &key)
         });
         if let Err(e) = &made {
             log::warn!("a skin of Minecraft's own could not be shown to Bedrock players: {e}");
@@ -253,14 +265,19 @@ impl Service {
         made
     }
 
-    fn make_bedrock_skin(&self, look: &Look, key: &str) -> Result<SkinData, String> {
-        let img = Image::decode_png(&self.texture(&look.skin)?)?;
-        let mut img = if look.skin.starts_with(BUILT_IN) {
+    /// The picture of a skin as Java's game has it on a player, 64x64.
+    fn whole_picture(&self, skin: &str) -> Result<Image, String> {
+        let img = Image::decode_png(&self.texture(skin)?)?;
+        if skin.starts_with(BUILT_IN) {
             // Drawn as it is, whatever its size: the model's places go by parts of the picture.
-            if (img.w, img.h) == (64, 64) { img } else { img.scaled(64, 64) }
+            Ok(if (img.w, img.h) == (64, 64) { img } else { img.scaled(64, 64) })
         } else {
-            image::java_skin(&img).ok_or_else(|| format!("a skin of {}x{}", img.w, img.h))?
-        };
+            image::java_skin(&img).ok_or_else(|| format!("a skin of {}x{}", img.w, img.h))
+        }
+    }
+
+    fn make_bedrock_skin(&self, look: &Look, key: &str) -> Result<SkinData, String> {
+        let mut img = self.whole_picture(&look.skin)?;
         image::hide_parts(&mut img, look.parts);
         // A cape that cannot be fetched or read costs the cape, not the skin.
         let cape = look.cape.as_deref().filter(|_| look.parts & image::CAPE != 0).and_then(|u| match self.texture(u).and_then(|b| Image::decode_png(&b)) {

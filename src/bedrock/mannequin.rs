@@ -13,12 +13,12 @@
 
 use super::link::Listed;
 use super::packets::*;
-use super::skin::SkinData;
+use super::skin::{Skin, SkinData};
 use crate::game::mob::data::{Synced, Value};
 use crate::game::mob::types_gen::meta;
 use crate::java::auth::Property;
 use crate::nbt::Tag;
-use crate::net::buf::Put;
+use crate::net::buf::{Put, Reader};
 use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
@@ -132,15 +132,32 @@ pub fn needs_service(l: &Lookup) -> bool {
 /// The Bedrock skin for a profile, or `None` for Flint's own plain one. Blocks on the network
 /// the first time a skin is seen.
 pub fn resolve(l: &Lookup) -> Option<SkinData> {
+    if let Source::Own(skin) = &l.source {
+        return Some(skin.clone());
+    }
+    crate::skin::service()?.bedrock_skin(&look(l)?)
+}
+
+/// The same for who is only a head (`bedrock::heads`).
+pub fn resolve_head(l: &Lookup) -> Option<SkinData> {
+    if let Source::Own(skin) = &l.source {
+        let whole = Skin::read(&mut Reader::new(&skin.encoded())).ok()?;
+        return super::heads::skin(&whole.image, &format!("{}-head", whole.full_id)).encoded();
+    }
+    crate::skin::service()?.bedrock_head(&look(l)?)
+}
+
+/// What a Java client draws for a profile.
+fn look(l: &Lookup) -> Option<crate::skin::Look> {
     let s = crate::skin::service().filter(|s| s.java_to_bedrock())?;
     let props: Arc<[Property]> = match &l.source {
-        Source::Own(skin) => return Some(skin.clone()),
+        Source::Own(_) => return None,
         Source::Default => Vec::new().into(),
         Source::Properties(p) => p.clone().into(),
         Source::Name(n) => s.offline_properties(n),
         Source::Id(id) => s.properties_by_id(*id),
     };
-    s.bedrock_skin(&crate::skin::Look::new(&props, l.id, l.parts).patched(l.texture.as_deref(), l.cape.as_deref(), l.slim))
+    Some(crate::skin::Look::new(&props, l.id, l.parts).patched(l.texture.as_deref(), l.cape.as_deref(), l.slim))
 }
 
 /// The figure's entry in the player list with its skin, and the PlayerList packet that takes it

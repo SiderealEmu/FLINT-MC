@@ -15,6 +15,7 @@ mod conn;
 pub(crate) mod custom_blocks;
 mod display;
 pub mod hand;
+pub mod heads;
 mod held;
 mod item;
 mod link;

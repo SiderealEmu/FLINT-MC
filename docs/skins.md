@@ -14,6 +14,7 @@ opposite ways, so each direction works differently.
 | Bedrock | Bedrock player | Their skin as it is, 3D model, animations and character-creator pieces included |
 | Bedrock | Themselves | The skin their own game has equipped, untouched by the server |
 | Java | Java player | Their skin, as on any server |
+| Bedrock | A player's head on the floor or on a wall | The skin it has, as on Java: the head of a friend, or one of the many small globes, lamps and sandwiches that people decorate with. The nearest 128 within 32 blocks |
 
 A Bedrock player who changes skin while playing is updated for everyone. Bedrock capes are
 not shown to Java players: the Java game only draws capes Mojang has issued to an account.
