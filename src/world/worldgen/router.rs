@@ -122,7 +122,7 @@ impl RandomState {
         let ctx = CompileCtx::new(seed, settings.legacy, settings.anchors());
         let random = ctx.random;
         let mut compiler = Compiler::new(ctx);
-        let router = std::array::from_fn(|i| compiler.sampler(&settings.router[i]));
+        let router = std::array::from_fn(|i| if i == FINAL_DENSITY { compiler.sparing_sampler(&settings.router[i]) } else { compiler.sampler(&settings.router[i]) });
         let aquifers = settings.aquifers.as_ref().map(|a| std::array::from_fn(|i| compiler.sampler(&a[i])));
         let waters = aquifers.as_ref().is_some_and(|a: &[Arc<Sampler>; 6]| a.iter().all(|s| s.of_place_alone())).then(Default::default);
         Self { seed, random, compiler: Mutex::new(compiler), router, aquifers, waters, rim: Default::default(), heights: (settings.min_y, settings.height), factories: Default::default(), named: Default::default() }
@@ -194,6 +194,30 @@ mod tests {
                 [x, y, z]
             })
             .collect()
+    }
+
+    /// The ground is told the same with the noise left out that it doesn't need, whoever asks and how.
+    #[test]
+    fn the_ground_needs_no_more_noise() {
+        for id in ["overworld", "large_biomes", "amplified", "nether", "end", "caves", "floating_islands"] {
+            let settings = NoiseSettings::load(&mut Loader::default(), id).unwrap();
+            let slow = Compiler::new(CompileCtx::new(9, settings.legacy, settings.anchors())).sampler(&settings.router[FINAL_DENSITY]);
+            let quick = RandomState::new(&settings, 9).router[FINAL_DENSITY].clone();
+            for [x, _, z] in points().into_iter().take(12) {
+                let vol = Volume::blocks(16, settings.height, 16, x & !15, settings.min_y, z & !15);
+                let of = |s: &Sampler| {
+                    let mut out = vec![0.0; vol.size()];
+                    s.sample_in_parts(&mut Ctx::cached(), &mut out, &vol);
+                    out
+                };
+                let (a, b) = (of(&slow), of(&quick));
+                assert!(a.iter().zip(&b).all(|(a, b)| a.to_bits() == b.to_bits()), "{id} at {x} {z}");
+            }
+            for [x, y, z] in points() {
+                let of = |s: &Sampler| s.sample_value(&mut Ctx::uncached(), x, y, z).to_bits();
+                assert_eq!(of(&slow), of(&quick), "{id} at {x} {y} {z}");
+            }
+        }
     }
 
     #[test]
