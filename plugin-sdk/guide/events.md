@@ -430,8 +430,8 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   your own again. `run_command("minecraft:pardon Alex")` is always the game's, also behind
   `execute ... run`. (The console and operators can type it so too, others cannot.)
 - **Time:** `schedule(delay, period)` in ticks (20 a second), `cancel_task`,
-  `current_tick`. Timers also run while nobody is online. For "every day at eight" see
-  [Times of the day](#times-of-the-day).
+  `current_tick`. Timers also run while nobody is online. It is less work with
+  [tasks](#later-and-waiting-for-an-answer). For "every day at eight" see [Times of the day](#times-of-the-day).
 - **Saved data:** `flint_plugin::storage` is a key-value store that survives restarts
   (`storage::set("home/<uuid>", "...")`, `get`, `get_as::<u32>`, `delete`, `keys(prefix)`).
   Flint keeps it in `plugins/<id>/storage.json`. For anything bigger, `std::fs` works
@@ -459,25 +459,73 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
 - **Logging:** `info!`, `warn!`, `error!` write to the server log, labelled with the
   plugin's id.
 
+## Later, and waiting for an answer
+
+`server::schedule` returns a number, and `on_timer` hears of it. The same goes for forms, web requests and jobs. With
+`tasks` a plugin says at once what is to be done then:
+
+<!-- code: struct Duel; impl Plugin for Duel { fn enable() -> Result<Self, String> { any() } }
+impl Duel { fn begin(&mut self) {} fn count(&mut self) {} } -->
+```rust
+tasks::after(100, |me: &mut Duel| me.begin());              // once, in five seconds
+let clock = tasks::every(20, |me: &mut Duel| me.count());   // each second, until it is called off
+clock.cancel();
+```
+
+`every` also ends when the function answers `Outcome::Cancel`. What consists of several steps is a task of its own, which
+reads from top to bottom:
+
+<!-- code: struct Duel; impl Plugin for Duel { fn enable() -> Result<Self, String> { any() } }
+impl Duel { fn begin(&mut self, who: &Player) {} } -->
+```rust
+tasks::start(async move {
+    let form = Form::confirm("A duel", "Are you ready?", "Yes", "No");
+    if tasks::ask(&player, &form).await? != FormResponse::Confirmed(true) {
+        return Ok(());
+    }
+    for left in [3, 2, 1] {
+        player.send_title(&left.to_string(), "");
+        tasks::sleep(20).await;
+    }
+    let player = server::get_player(player.id).ok_or("they left before it began")?;
+    tasks::with(|me: &mut Duel| me.begin(&player));
+    Ok(())
+});
+```
+
+| Wait for | |
+| --- | --- |
+| `tasks::sleep(ticks)` | some time |
+| `tasks::ask(&player, &form)` | the answer to a [form](screens.md#menus-and-the-screen): `Closed` also when they leave |
+| `tasks::fetch(request)` | a [web request](data.md#web-requests) |
+| `tasks::job(name, &input)` | [work on another core](#work-on-other-cores) |
+| `tasks::place(pos.find_structure("#village"))` | the nearest structure or biome |
+| `tasks::land(server::renew_land(low, high, true))` | [land made anew](land.md#land-as-it-was-the-first-time) |
+
+- **The plugin** is not there in a task, since the game goes on between two lines of it. `tasks::with(|me: &mut Duel| ..)`
+  lends it for a moment, and what the function returns is there afterwards. It is for tasks only: elsewhere the plugin is `self`.
+- **After an `await`** things have changed. A player is what they were when the task got them: calls such as
+  `send_message` still reach them, but for where they are now look them up again.
+- **An error** that `?` hands on ends the task and goes into the server's log. A task that needs no `?` returns nothing at all.
+- **Calling it off:** `tasks::start` returns a `Task`; after `cancel()` it does not go on from where it waits.
+- **When the plugin stops**, so does all of this, and it does not come back after a reload.
+- Many tasks can wait at once. None of them is another thread: a long calculation still holds up the game, and belongs in a job.
+- What is asked this way does not come to `on_timer`, `on_form_response` and the others. What is asked with
+  `server::schedule` or `show_form` does, so both can be in one plugin.
+
+The example [`wishes`](../examples/wishes/src/lib.rs) has most of it.
+
 ## Times of the day
 
 What is to happen at eight in the evening, or every Saturday, goes by the clock on the wall where the
 server stands:
 
-<!-- code: self.party: u32 -->
+<!-- code: struct Events; impl Plugin for Events { fn enable() -> Result<Self, String> { any() } } -->
 ```rust
-fn enable() -> Result<Self, String> {
-    let party = server::schedule_at(&["fri 20:00", "sat 20:00"])?;
-    Ok(Events { party })
-}
-
-fn on_timer(&mut self, task: u32) -> Outcome {
-    if task == self.party {
-        server::broadcast("The party begins!");
-    }
-    Outcome::Allow
-}
+tasks::at(&["fri 20:00", "sat 20:00"], |_: &mut Events| server::broadcast("The party begins!"))?;
 ```
+
+(`server::schedule_at` does the same with a number, for `on_timer`.)
 
 | Written so | it is |
 | --- | --- |

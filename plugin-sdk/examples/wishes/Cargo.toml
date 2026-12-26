@@ -1,0 +1,14 @@
+[package]
+name = "wishes"
+version = "0.1.0"
+edition = "2024"
+description = "A wishing well: a player makes a wish, and it takes its time to come true"
+authors = ["SiderealEmu"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flint-plugin = { path = "../.." }

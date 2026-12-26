@@ -1,6 +1,12 @@
 //! Commands: adding them, the ways they are written, and what their parts were given.
 
-use crate::{BlockPos, CommandGiven, CommandPart, CommandSpec, CommandValue, Dimension, Entity, ItemStack, Location, Player, server};
+use crate::tasks::{Ending, mine};
+use crate::{
+    BlockPos, CommandGiven, CommandPart, CommandSender, CommandSpec, CommandValue, Dimension, Entity, ItemStack, Location, Outcome, Player, Plugin, server,
+};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 /// Builds a [`CommandSpec`] and registers it.
 ///
@@ -66,8 +72,31 @@ impl Command {
         self.0.forms.push(parts.into_iter().collect());
         self
     }
+    /// Add it. Whoever types it is heard in [`Plugin::on_command`](crate::Plugin::on_command).
     pub fn register(self) -> Result<(), String> {
         server::register_command(&self.0)
+    }
+
+    /// Add it, and say what it does:
+    ///
+    /// <!-- code: struct Warps; impl Plugin for Warps { fn enable() -> Result<Self, String> { any() } }
+    /// impl Warps { fn place(&self, name: &str) -> Option<Location> { any() } } -->
+    /// ```ignore
+    /// Command::new("warp").form([part::name("name", "places")]).run(|me: &mut Warps, call| {
+    ///     let to = me.place(call.text("name").unwrap_or_default()).ok_or("There is no such warp")?;
+    ///     call.me()?.teleport(to);
+    ///     Ok(())
+    /// })?;
+    /// ```
+    ///
+    /// An error is told in red to whoever typed it, and the command has failed. [`Outcome::Cancel`] shows how it is used. It does
+    /// not come to [`Plugin::on_command`](crate::Plugin::on_command) then.
+    pub fn run<P: Plugin, E: Ending>(self, mut run: impl FnMut(&mut P, &Call) -> E + 'static) -> Result<(), String> {
+        server::register_command(&self.0)?;
+        let run: Run = Rc::new(RefCell::new(move |me: &mut dyn Plugin, call: &Call| run(mine(me), call).end()));
+        // (It comes by the name that was typed.)
+        COMMANDS.with_borrow_mut(|all| all.extend(self.0.aliases.iter().chain([&self.0.name]).map(|name| (name.clone(), run.clone()))));
+        Ok(())
     }
 
     /// In [`Plugin::on_command`](crate::Plugin::on_command): what the parts of the command were
@@ -163,6 +192,52 @@ pub mod part {
     /// All the rest of the line; only as the last part.
     pub fn rest(name: &str) -> CommandPart {
         made(name, CommandTakes::Rest)
+    }
+}
+
+type Run = Rc<RefCell<dyn FnMut(&mut dyn Plugin, &Call) -> Result<Outcome, String>>>;
+
+thread_local! {
+    static COMMANDS: RefCell<HashMap<String, Run>> = RefCell::default();
+}
+
+/// Whether the plugin said with [`Command::run`] what this one does.
+pub(crate) fn runs(command: &str) -> bool {
+    COMMANDS.with_borrow(|all| all.contains_key(command))
+}
+
+pub(crate) fn run(plugin: &mut dyn Plugin, sender: CommandSender, command: String, args: Vec<String>) -> Outcome {
+    let Some(run) = COMMANDS.with_borrow(|all| all.get(&command).cloned()) else { return Outcome::Unhandled };
+    let end = (run.borrow_mut())(plugin, &Call { sender, command, args, given: Command::given() });
+    end.unwrap_or_else(|why| {
+        server::refuse(&why);
+        Outcome::Allow
+    })
+}
+
+/// A command that somebody typed, for [`Command::run`]. What its parts were given is there as in [`Given`]:
+/// `call.text("name")`.
+#[derive(Clone, Debug)]
+pub struct Call {
+    pub sender: CommandSender,
+    /// The name that was typed: its own or one of its others.
+    pub command: String,
+    /// The words behind it, as they were typed.
+    pub args: Vec<String>,
+    given: Given,
+}
+
+impl Call {
+    /// The player who typed it, or an error that says so if it was the console, RCON or a command block.
+    pub fn me(&self) -> Result<&Player, String> {
+        self.sender.player().ok_or_else(|| "Only a player can do that".to_string())
+    }
+}
+
+impl std::ops::Deref for Call {
+    type Target = Given;
+    fn deref(&self) -> &Given {
+        &self.given
     }
 }
 

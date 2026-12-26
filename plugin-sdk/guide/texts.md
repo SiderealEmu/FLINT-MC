@@ -7,30 +7,32 @@
 A command that says how it is written is shown, completed and checked by the game, on both
 editions, before the plugin hears of it:
 
-<!-- code: impl Shown { fn place(&self, name: &str) -> Option<Location> { any() } } -->
+<!-- code: struct Warps; impl Plugin for Warps { fn enable() -> Result<Self, String> { any() } }
+impl Warps { fn place(&self, name: &str) -> Option<Location> { any() } } -->
 ```rust
 Command::new("warp")
     .description("Go to a place by its name")
     .form([part::name("name", "places")])
     .form([part::name("name", "places"), part::players("who")])
-    .register()?;
-
-fn on_command(&mut self, sender: CommandSender, _command: String, _args: Vec<String>) -> Outcome {
-    let given = Command::given();
-    let Some(place) = self.place(given.text("name").unwrap_or_default()) else {
-        server::refuse("There is no such warp");
-        return Outcome::Allow;
-    };
-    for p in given.players("who") { p.teleport(place); }
-    Outcome::Allow
-}
+    .run(|me: &mut Warps, call| {
+        let place = me.place(call.text("name").unwrap_or_default()).ok_or("There is no such warp")?;
+        let who = if call.has("who") { call.players("who") } else { vec![call.me()?.clone()] };
+        for p in &who { p.teleport(place); }
+        server::reply(&format!("{} on the way", who.len()));
+        Ok(())
+    })?;
 ```
+
+An error is told in red to whoever typed it, and the command counts as failed. `call.me()` is the player
+who typed it, or such an error for the console and command blocks. `call.sender`, `call.command` (the name
+that was typed, which may be an alias) and `call.args` (the words) are there too. A command that is added with `register()`
+instead of `run` comes to the plugin's `on_command`, where `Command::given()` has the parts.
 
 Each `form` is one way to write it, made of parts that each have a name of their own, words included.
 `form([])` is the command alone. A line that fits no form is refused with the game's own words ("Expected
 whole number") and never reaches the plugin.
 
-| Part | Typed | `given.` |
+| Part | Typed | `call.` |
 | --- | --- | --- |
 | `word("give")` | this very word | `has("give")` |
 | `choice("colour", &["red", "blue"])` | one of these words | `text` |
@@ -52,7 +54,7 @@ whole number") and never reaches the plugin.
   completed with. Set it again whenever it changes: Bedrock players' lists follow within two seconds.
   It is only an offer: the plugin says whether there is such a name.
 - **`text` and `rest`** are completed by the plugin itself, in `on_complete` (Java only).
-- **Refusing:** `server::refuse("why")` tells the player so in red, and the command counts as failed for
+- **Refusing:** the error, or `server::refuse("why")`, tells the player so in red, and the command counts as failed for
   command blocks, functions and `/execute store success`. `server::reply` is the answer of one that
   worked.
 - **The place:** `server::command_place()` is where the command is used: at the player's feet, on a

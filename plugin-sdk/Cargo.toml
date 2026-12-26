@@ -14,7 +14,7 @@ wit-bindgen = "0.64"
 # The SDK and the example plugins build together: `cargo build --release --target wasm32-wasip2`
 # here puts each example's plugin in target/wasm32-wasip2/release/<name>.wasm.
 [workspace]
-members = ["examples/*"]
+members = ["examples/*", "tests/*"]
 
 # Small, fast plugins. (The names of functions stay in, for `plugins times <plugin> 10`.)
 [profile.release]

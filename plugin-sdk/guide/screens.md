@@ -29,7 +29,8 @@ let form = Form::input("Your profile")
 player.show_form(&form)?;
 ```
 
-`show_form` returns a number, and the answer arrives with it:
+`show_form` returns a number, and the answer arrives with it. (In a [task](events.md#later-and-waiting-for-an-answer)
+`tasks::ask(&player, &form).await?` is the answer.)
 
 ```rust
 fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse) -> Outcome {

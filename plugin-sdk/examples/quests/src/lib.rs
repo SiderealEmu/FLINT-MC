@@ -112,8 +112,6 @@ impl Log {
 #[derive(Default)]
 struct Quests {
     logs: HashMap<i32, Log>,
-    /// The lists that are open, by the number of the form.
-    lists: HashMap<u32, i32>,
 }
 
 /// How many of an item somebody has with them.
@@ -128,16 +126,27 @@ impl Quests {
         self.look(p);
     }
 
-    fn list(&mut self, p: &Player) -> Result<(), String> {
+    /// The list, as it looks to somebody.
+    fn list(&mut self, p: &Player) -> Form {
         let log = self.logs.entry(p.id).or_default();
         let body = log.now.map_or("What will it be?".to_string(), |n| format!("You are at: {}", QUESTS[n].title));
         let form = QUESTS.iter().enumerate().fold(Form::menu("Quests", &body), |form, (i, q)| {
             let mark = if log.past.contains(&i) { " (done)" } else { "" };
             form.button(&format!("{}{mark}\n{}", q.title, q.about)).with_item(q.icon)
         });
-        let number = p.show_form(&form.button("Something else\nGive up what you are at"))?;
-        self.lists.insert(number, p.id);
-        Ok(())
+        form.button("Something else\nGive up what you are at")
+    }
+
+    /// Somebody picked a line of it.
+    fn pick(&mut self, p: &Player, n: usize) {
+        let Some(log) = self.logs.get_mut(&p.id) else { return };
+        if log.past.contains(&n) {
+            p.send_message(&format!("{}You are through with that", color::GRAY));
+        } else if log.now != Some(n) {
+            (log.now, log.done) = (Some(n).filter(|&n| n < QUESTS.len()), 0);
+            log.keep(&p.uuid);
+        }
+        self.look(p);
     }
 
     /// See how far somebody is, show it, and give them what they get once it is enough.
@@ -173,7 +182,16 @@ impl Quests {
 impl Plugin for Quests {
     fn enable() -> Result<Self, String> {
         server::hear_statistics(&STATISTICS)?;
-        Command::new("quests").description("Something to do, and something for it").register()?;
+        Command::new("quests").description("Something to do, and something for it").run(|me: &mut Quests, call| {
+            let (p, list) = (call.me()?.clone(), me.list(call.me()?));
+            tasks::start(async move {
+                if let FormResponse::Button(n) = tasks::ask(&p, &list).await? {
+                    tasks::with(|me: &mut Quests| me.pick(&p, n as usize));
+                }
+                Ok(())
+            });
+            Ok(())
+        })?;
         let mut quests = Quests::default();
         server::online_players().iter().for_each(|p| quests.begins(p));
         Ok(quests)
@@ -181,32 +199,6 @@ impl Plugin for Quests {
 
     fn on_join(&mut self, player: Player) -> Outcome {
         self.begins(&player);
-        Outcome::Allow
-    }
-
-    fn on_command(&mut self, sender: CommandSender, _command: String, _args: Vec<String>) -> Outcome {
-        match sender.player().map(|p| self.list(p)) {
-            Some(Ok(())) => {}
-            Some(Err(e)) => server::reply(&format!("{}{e}", color::RED)),
-            None => server::reply("Only players have quests"),
-        }
-        Outcome::Allow
-    }
-
-    fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse) -> Outcome {
-        if self.lists.remove(&form).is_none() {
-            return Outcome::Allow;
-        }
-        if let (FormResponse::Button(n), Some(log)) = (response, self.logs.get_mut(&player.id)) {
-            let n = n as usize;
-            if log.past.contains(&n) {
-                player.send_message(&format!("{}You are through with that", color::GRAY));
-            } else if log.now != Some(n) {
-                (log.now, log.done) = (Some(n).filter(|&n| n < QUESTS.len()), 0);
-                log.keep(&player.uuid);
-            }
-            self.look(&player);
-        }
         Outcome::Allow
     }
 
