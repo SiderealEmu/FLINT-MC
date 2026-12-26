@@ -72,6 +72,23 @@ fn chunk_wire_bench() {
                 };
                 let sent: BTreeMap<_, _> = chunks.iter().filter(|((x, z), _)| x.abs() < radius && z.abs() < radius).map(one).collect();
                 eprintln!("{dim} seed {seed}: hidden rock found in {:.0} us a chunk", t.elapsed().as_secs_f64() * 1e6 / sent.len() as f64);
+                // (What is sent is what looking at every block would give, laid out in cubes or not.)
+                for (&(x, z), out) in sent.iter().filter(|_| bury == "1") {
+                    let near = |dx, dz| chunks.get(&(x + dx, z + dz));
+                    let plainly = |c: &Chunk| {
+                        let mut c = c.clone();
+                        for s in c.sections.iter_mut() {
+                            let (palette, idx) = s.blocks.compact();
+                            s.blocks = super::chunk::Blocks::from_compact(palette, idx, super::chunk::BLOCK_MIN_BITS);
+                        }
+                        c
+                    };
+                    let c = &chunks[&(x, z)];
+                    let slowly = |c: &Chunk| super::buried::leave_out_slowly(c, near).map_or_else(|| java_tail(c), |(c, _)| java_tail(&c));
+                    let plain = plainly(c);
+                    assert!(java_tail(out) == slowly(c), "{x} {z}");
+                    assert!(super::buried::leave_out(&plain, |dx, dz| near(dx, dz)).map_or_else(|| java_tail(&plain), |(c, _)| java_tail(&c)) == slowly(&plain), "{x} {z}, not in cubes");
+                }
                 chunks = sent;
             }
             let n = chunks.len();
