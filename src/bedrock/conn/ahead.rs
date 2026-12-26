@@ -37,15 +37,23 @@ impl Conn {
         self.ahead = true;
         let (want, max) = self.shared.ahead.visit(self.own_id).unwrap_or((LEAST, 0));
         self.expect_radius(want, max);
-        self.spawn_words();
         self.recipes_due = Some(Instant::now());
     }
 
-    /// The recipes, 70 kB of them, let the land around the player go first: it is what the client
-    /// waits for, and nobody crafts before. (Geyser sends them whenever the Java server does.)
+    /// The word that the client may show itself comes after what the game says of the player
+    /// (attributes, commands, inventory), as from Mojang's server. The recipes, 70 kB of them, let
+    /// the land around the player go first: it is what the client waits for, and nobody crafts
+    /// before. (Geyser sends them whenever the Java server does.)
     pub(super) fn recipes_turn(&mut self) {
         let Some(since) = self.recipes_due else { return };
-        if self.stage == Stage::Playing || since.elapsed() >= RECIPES_WAIT || self.has_land() {
+        let late = since.elapsed() >= RECIPES_WAIT;
+        if !self.spawn_sent {
+            if !self.told && !late {
+                return;
+            }
+            self.spawn_words();
+        }
+        if self.stage == Stage::Playing || late || self.has_land() {
             self.recipe_words();
         }
     }

@@ -517,6 +517,8 @@ struct Conn {
     spawn_sent: bool,
     /// It was shown the world before it asked, and has not said yet that it is in.
     ahead: bool,
+    /// The game has said its first words about the player.
+    told: bool,
     /// The recipes wait for the land around the player (`ahead`), since when.
     recipes_due: Option<Instant>,
     /// The recipe table the client has (`recipes::table`), once it has one.
@@ -829,6 +831,7 @@ impl Conn {
             border: Default::default(),
             spawn_sent: false,
             ahead: false,
+            told: false,
             recipes_due: None,
             recipes_sent: 0,
             known_recipes: Vec::new(),
@@ -875,6 +878,7 @@ impl Conn {
                     while let Some(Ok(ev)) = self.events.as_mut().map(|r| r.try_recv()) {
                         self.event(&ev);
                     }
+                    self.told = true;
                 }
                 _ = async { match deadline { Some(d) => tokio::time::sleep_until(d.into()).await, None => std::future::pending().await } } => {}
                 got = async { match self.chunks_rx.as_mut() { Some(rx) => rx.recv().await, None => std::future::pending().await } } => self.chunks_ready(got),
