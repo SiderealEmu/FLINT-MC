@@ -25,8 +25,28 @@ Command::new("warp")
 
 An error is told in red to whoever typed it, and the command counts as failed. `call.me()` is the player
 who typed it, or such an error for the console and command blocks. `call.sender`, `call.command` (the name
-that was typed, which may be an alias) and `call.args` (the words) are there too. A command that is added with `register()`
-instead of `run` comes to the plugin's `on_command`, where `Command::given()` has the parts.
+that was typed, which may be an alias) and `call.args` (the words) are there too.
+
+What asks something back or takes its time is a [task](events.md#later-and-waiting-for-an-answer). It has the call for itself, and
+borrows the plugin when it needs it:
+
+<!-- code: struct Homes; impl Plugin for Homes { fn enable() -> Result<Self, String> { any() } }
+impl Homes { fn forget(&mut self, uuid: &str) {} } -->
+```rust
+async fn forget_home(call: Call) -> Result<(), String> {
+    let player = call.me()?;
+    if tasks::ask(player, &Form::confirm("Your home", "Forget where it is?", "Yes", "No")).await? == FormResponse::Confirmed(true) {
+        tasks::with(|me: &mut Homes| me.forget(&player.uuid));
+        call.reply("It is forgotten");
+    }
+    Ok(())
+}
+
+Command::new("forget-home").description("Forget where your home is").task(forget_home)?;
+```
+
+`call.reply` and `call.refuse`, and the error at the end, reach whoever typed the command also after a wait. A command that is added
+with `register()` comes to the plugin's `on_command`, where `Command::given()` has the parts.
 
 Each `form` is one way to write it, made of parts that each have a name of their own, words included.
 `form([])` is the command alone. A line that fits no form is refused with the game's own words ("Expected

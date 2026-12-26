@@ -1091,6 +1091,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   Bedrock. The example plugins' tests run with Flint's own.
 - [x] Things done later and answers waited for (`tasks::after`, `tasks::ask(..).await`), and commands with a function of their own,
   in Rust as in the other languages ([guide](plugin-sdk/guide/events.md#later-and-waiting-for-an-answer)).
+- [x] Chest menus whose clicks a plugin waits for (`tasks::open`, `openMenu`, `open_menu`, `flint.OpenMenu`, `Menus.Open`), in all six
+  languages.
 - [x] Plugins in Python: an SDK with a build tool, commands made of functions, types for editors, `async`/`await`,
   an example and a guide ([page](plugin-sdk/python/README.md)). Tested with scripted clients of both editions.
 - [x] Plugins in Java and Kotlin: an SDK for Gradle with the whole API as classes, `flint --new-plugin <folder> java`,

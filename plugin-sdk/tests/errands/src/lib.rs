@@ -21,6 +21,39 @@ fn yes_or_no(question: &str) -> Form {
     Form::confirm(question, "", "Yes", "No")
 }
 
+/// `/look`: menus whose clicks are waited for.
+async fn look(call: Call) -> Result<(), String> {
+    let p = call.me()?;
+    let stone = || ItemStack::new("minecraft:stone", 1);
+    let mut first = tasks::open(p, &ItemMenu::new("First", 1).item(0, stone()).item(1, stone()).item(2, stone()).open([8]).hand_over())?;
+    while let Some(click) = first.click().await {
+        call.reply(&format!("first: {}", click.slot));
+        match click.slot {
+            // (What is clicked meanwhile waits.)
+            0 => tasks::sleep(20).await,
+            1 => first.close(),
+            _ => break,
+        }
+    }
+    if first.click().await.is_none() {
+        call.reply(&format!("the first is gone, with {} items", first.items().len()));
+        return Err("that was all".into());
+    }
+    // Another takes its place, which ends the first.
+    let mut second = tasks::open(p, &ItemMenu::new("Second", 1).item(0, stone()))?;
+    let end = first.click().await;
+    first.close();
+    call.reply(&format!("the first is gone: {}, the second is not", end.is_none()));
+    // What nobody waits for is the plugin's.
+    drop(first);
+    let click = second.click().await;
+    let number = second.number();
+    drop(second);
+    tasks::with(|me: &mut Errands| me.form = number);
+    call.reply(&format!("second: {click:?}"));
+    Ok(())
+}
+
 impl Errands {
     fn errand(&mut self, call: &Call) -> Result<(), String> {
         match call.text("what").unwrap_or_default() {
@@ -121,6 +154,13 @@ impl Plugin for Errands {
         Command::new("errand").alias("run").form([part::choice("what", &all)]).run(Errands::errand)?;
         Command::new("shrug").run(|_: &mut Errands, _| Outcome::Cancel)?;
         Command::new("plain").register()?;
+        Command::new("look").task(look)?;
+        Command::new("slow").alias("snail").task(async |call: Call| {
+            call.reply("at once");
+            tasks::sleep(10).await;
+            call.reply("later");
+            if call.command == "snail" { Err("too slow") } else { Ok(()) }.map_err(String::from)
+        })?;
         tasks::start(async {
             tasks::sleep(1).await;
             flint_plugin::info!("the plugin is there: {}", tasks::with(|me: &mut Errands| me.rounds) == 0);
@@ -135,6 +175,11 @@ impl Plugin for Errands {
 
     fn on_timer(&mut self, task: u32) -> Outcome {
         say(&format!("on_timer: {}", task == self.timer));
+        Outcome::Allow
+    }
+
+    fn on_menu_click(&mut self, _player: Player, menu: u32, slot: u32, _click: MenuClick) -> Outcome {
+        say(&format!("on_menu_click: {} {slot}", menu == self.form));
         Outcome::Allow
     }
 

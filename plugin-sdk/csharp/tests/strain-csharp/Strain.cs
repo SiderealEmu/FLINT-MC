@@ -40,6 +40,7 @@ public sealed class Strain : Plugin
         new Command("kept").Run(Kept);
         new Command("settings").Run(ShowSettings);
         new Command("form").Run(Fill);
+        new Command("look").Run(Look);
         new Command("give").Form(Part.Players("who"), Part.Item("what"), Part.Whole("count", 1, 64)).Form(Part.Word("nothing")).Run(call =>
         {
             if (call.Has("nothing")) call.Reply("nothing is given");
@@ -256,5 +257,32 @@ public sealed class Strain : Plugin
         }
         call.Reply($"built: {sum} in {parts.Count} parts, {At(3, 121, -2).Block}");
         Server.RemoveWorld(world);
+    }
+
+    /// <summary>Menus whose clicks are waited for.</summary>
+    private static async Task Look(CommandCall call)
+    {
+        var player = call.Player!;
+        MenuItem[] Stone(params int[] slots) => [.. slots.Select(slot => new MenuItem(slot, new ItemStack("minecraft:stone", 1)))];
+        var first = Menus.Open(player, new ItemMenu("First", 1) { Items = Stone(0, 1, 2), Open = [new OpenSlot(8)], Keeping = MenuKeeping.HandOver });
+        while (await first.Click() is { } click)
+        {
+            if (click.Slot == 2)
+            {
+                // Another takes its place, which ends the first.
+                var second = Menus.Open(player, new ItemMenu("Second", 1) { Items = Stone(0) });
+                var end = await first.Click();
+                first.Close();
+                call.Reply($"the first is gone: {(end == null ? "true" : "false")}, the second is not");
+                while (await second.Click() is { } other) call.Reply($"second: {other.Slot} {other.Click.ToString().ToLowerInvariant()}");
+                Server.Broadcast("the second is gone");
+                return;
+            }
+            call.Reply($"first: {click.Slot}");
+            // (What is clicked meanwhile waits.)
+            if (click.Slot == 0) await Timers.Wait(20);
+            else first.Close();
+        }
+        call.Reply($"the first is gone, with {first.Items[0].Item.Count} emeralds");
     }
 }

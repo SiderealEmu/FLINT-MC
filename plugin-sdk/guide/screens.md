@@ -75,30 +75,33 @@ let menu = ItemMenu::new("§8Shop", 3)                       // title, rows (1 t
     .item(11, ItemStack::new("minecraft:bread", 1).named("§eBread").lore("§7Click to buy"))
     .item(26, ItemStack::new("minecraft:barrier", 1).named("§cClose"))
     .fill(ItemStack::new("minecraft:gray_stained_glass_pane", 1).named(" "));
-let number = player.show_menu(&menu)?;
 
-fn on_menu_click(&mut self, player: Player, menu: u32, slot: u32, click: MenuClick) -> Outcome {
-    match slot {
-        11 => { let _ = player.give("minecraft:bread", if click == MenuClick::Shift { 16 } else { 1 }); }
-        26 => player.close_menu(),
-        _ => {}
+tasks::start(async move {
+    let mut shop = tasks::open(&player, &menu)?;
+    while let Some(clicked) = shop.click().await {
+        match clicked.slot {
+            11 => player.give("minecraft:bread", if clicked.click == MenuClick::Shift { 16 } else { 1 })?,
+            26 => shop.close(),
+            _ => continue,
+        }
+        // The menu is the plugin's to change while it is open.
+        player.set_menu_item(13, Some(&ItemStack::new("minecraft:clock", 1).named("§bSold!")));
     }
-    // The menu is the plugin's to change while it is open.
-    player.set_menu_item(13, Some(&ItemStack::new("minecraft:clock", 1).named("§bSold!")));
-    Outcome::Allow
-}
-
-fn on_menu_close(&mut self, player: Player, menu: u32, items: Vec<MenuItem>) -> Outcome { Outcome::Allow }
+    player.send_message("Come again");
+    Ok(())
+});
 ```
 
+- In a [task](events.md#later-and-waiting-for-an-answer), as here, `click()` is the next click, and `None` once the menu is gone from
+  the screen. Without one, `player.show_menu(&menu)` returns a number, and the clicks come with it to `on_menu_click`, the end to
+  `on_menu_close`.
 - Slots count from 0 at the top left, nine to a row. Any item works, a plugin's own
   too, with a name, lore and enchantments as its label.
 - A click is `MenuClick::Primary` (a click or a tap), `Secondary` (a right click),
   `Shift` or `Other` (number keys, the middle button, the drop key). Nothing moves by
   itself, and the player's own items stay where they are while the menu is open.
-- A player has one screen at a time: a menu closes the chest or menu that was open,
-  and `on_menu_close` says when a menu is gone, whoever closed it (also when the
-  player leaves, before `on_quit`).
+- A player has one screen at a time: a menu closes the chest or menu that was open. A menu is gone
+  whoever closed it, also when the player leaves.
 - Java players get a chest screen of exactly the rows asked for. Bedrock chests have
   three or six rows, so a Bedrock player sees a menu of up to three rows as three and a
   bigger one as six, with the extra slots empty (unless it has [a picture](#menus-with-a-picture-of-your-own)). A Bedrock game opens a chest screen
@@ -153,7 +156,7 @@ fn on_menu_take(&mut self, player: Player, menu: u32, slot: u32, item: ItemStack
   tick), so look again there, as above.
 - What is in the open slots when the menu closes goes back to the player, and what has no
   room is dropped at their feet, as from a crafting table. With `.hand_over()` it is the
-  plugin's instead: `on_menu_close` brings the `items` (a sale, an offering, a mail). If
+  plugin's instead: `shop.items()` has them once the menu is gone, or `on_menu_close` brings them (a sale, an offering, a mail). If
   the plugin stops while the menu is open they go back to the player.
 - With `.stash(name)` the slots show a *stash*: 54 slots under a name that the server keeps
   for the plugin and saves with the world. The same slots can be on any number of screens

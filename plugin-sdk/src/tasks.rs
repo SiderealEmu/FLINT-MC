@@ -29,7 +29,7 @@
 //!
 //! The numbers of what is asked here do not come to the functions of [`Plugin`](crate::Plugin). Everything else does.
 
-use crate::{Form, FormResponse, FoundPlace, HttpRequest, HttpResponse, Outcome, Player, Plugin, server};
+use crate::{Form, FormResponse, FoundPlace, HttpRequest, HttpResponse, ItemMenu, MenuClick, MenuItem, Outcome, Player, Plugin, server};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -115,6 +115,16 @@ struct Kept {
     tasks: HashMap<u32, Option<Running>>,
     last: u32,
     waiting: HashMap<(Kind, u32), Waiting>,
+    menus: HashMap<u32, Shown>,
+}
+
+/// A menu that a task has open.
+#[derive(Default)]
+struct Shown {
+    clicks: VecDeque<SlotClick>,
+    /// What its open slots held as it went from the screen.
+    left: Option<Vec<MenuItem>>,
+    waker: Option<Waker>,
 }
 
 thread_local! {
@@ -254,6 +264,104 @@ pub fn place(looked_for: Result<u32, String>) -> Answer<Option<FoundPlace>> {
 /// blocks changed.
 pub fn land(renewed: Result<u32, String>) -> Answer<u32> {
     Answer::to(Kind::Land, renewed, None)
+}
+
+/// A click on a slot of an [item menu](open).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SlotClick {
+    /// Counted from 0 at the top left.
+    pub slot: u32,
+    pub click: MenuClick,
+}
+
+/// An item menu on a player's screen, whose clicks a task waits for ([`open`]).
+pub struct OpenMenu {
+    number: u32,
+    player: i32,
+}
+
+/// Show a player an [item menu](ItemMenu), and wait for the clicks:
+///
+/// <!-- code: let menu: ItemMenu; async fn sell(to: &Player, slot: u32) -> Result<(), String> { any() } -->
+/// ```ignore
+/// tasks::start(async move {
+///     let mut shop = tasks::open(&player, &menu)?;
+///     while let Some(click) = shop.click().await {
+///         match click.slot {
+///             26 => shop.close(),
+///             slot => sell(&player, slot).await?,
+///         }
+///     }
+///     Ok(())
+/// });
+/// ```
+///
+/// Clicks that come while the task is at something else wait for it. What is asked and has to be answered at once
+/// ([`Plugin::on_menu_take`](crate::Plugin::on_menu_take)) comes to the plugin as ever, with the menu's [`number`](OpenMenu::number).
+pub fn open(player: &Player, menu: &ItemMenu) -> Result<OpenMenu, String> {
+    let number = player.show_menu(menu)?;
+    KEPT.with_borrow_mut(|k| k.menus.insert(number, Shown::default()));
+    Ok(OpenMenu { number, player: player.id })
+}
+
+impl OpenMenu {
+    /// The next click. None once the menu is gone from the screen, whatever the reason: they closed it or left, another took its
+    /// place, or [`close`](OpenMenu::close).
+    pub async fn click(&mut self) -> Option<SlotClick> {
+        std::future::poll_fn(|cx| {
+            KEPT.with_borrow_mut(|k| {
+                let Some(shown) = k.menus.get_mut(&self.number) else { return Poll::Ready(None) };
+                let click = shown.clicks.pop_front();
+                if click.is_some() || shown.left.is_some() {
+                    return Poll::Ready(click);
+                }
+                shown.waker = Some(cx.waker().clone());
+                Poll::Pending
+            })
+        })
+        .await
+    }
+
+    /// The number the server knows it by.
+    pub fn number(&self) -> u32 {
+        self.number
+    }
+
+    /// What is in its open slots, or was as it went from the screen.
+    pub fn items(&self) -> Vec<MenuItem> {
+        let left = KEPT.with_borrow(|k| k.menus.get(&self.number).and_then(|shown| shown.left.clone()));
+        left.unwrap_or_else(|| server::menu_items(self.player))
+    }
+
+    /// Take it from the screen. (It stays there when this is dropped, and its clicks come to
+    /// [`Plugin::on_menu_click`](crate::Plugin::on_menu_click) then.)
+    pub fn close(&self) {
+        if KEPT.with_borrow(|k| k.menus.get(&self.number).is_some_and(|shown| shown.left.is_none())) {
+            server::close_menu(self.player);
+        }
+    }
+}
+
+impl Drop for OpenMenu {
+    fn drop(&mut self) {
+        let gone = KEPT.with_borrow_mut(|k| k.menus.remove(&self.number));
+        drop(gone);
+    }
+}
+
+/// Something happened to a menu: a click, or it is gone with these items. Whether it is a task's.
+pub(crate) fn menu(number: u32, news: Result<SlotClick, Vec<MenuItem>>) -> bool {
+    let waker = KEPT.with_borrow_mut(|k| {
+        let shown = k.menus.get_mut(&number)?;
+        match news {
+            Ok(click) => shown.clicks.push_back(click),
+            Err(items) => shown.left = Some(items),
+        }
+        Some(shown.waker.take())
+    });
+    waker.as_ref().and_then(|w| w.as_ref()).into_iter().for_each(Waker::wake_by_ref);
+    turn();
+    waker.is_some()
 }
 
 struct Awake(u32);

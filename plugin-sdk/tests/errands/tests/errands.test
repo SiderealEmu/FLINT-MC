@@ -75,6 +75,44 @@ test Commands with a function of their own, and without
   console runs /errand ask
   console sees "Only a player can do that"
 
+test Commands that take their time
+  Alex runs /slow
+  Alex sees "at once" in chat
+  Alex sees "later" in chat
+  Alex does not see "too slow" in chat
+  Alex runs /snail
+  Alex sees "too slow" in chat
+  console runs /snail
+  console sees "at once"
+  console sees "later"
+  console sees "/snail: too slow"
+  console runs /look
+  console sees "Only a player can do that"
+
+test Menus whose clicks are waited for
+  console runs /give Alex minecraft:emerald 3
+  Alex runs /look
+  Alex clicks minecraft:emerald in the inventory with shift
+  Alex clicks slot 0
+  Alex clicks slot 0
+  Alex clicks slot 1
+  Alex does not see "first: 1" in chat
+  Alex sees "first: 1" in chat
+  Alex sees "the first is gone, with 1 items" in chat
+  Alex sees "that was all" in chat
+  Alex has no minecraft:emerald
+  Alex runs /look
+  Alex clicks slot 2
+  Alex clicks slot 2
+  Alex sees "the first is gone: true, the second is not" in chat
+  Alex sees "Second" in the menu
+  Alex clicks slot 0
+  Alex sees "second: Some(SlotClick { slot: 0" in chat
+  Alex clicks slot 0
+  Alex sees "on_menu_click: true 0" in chat
+  Alex runs /look
+  Alex leaves
+
 test Nothing goes on after the plugin has started anew
   Alex runs /errand ask
   Alex runs /errand after

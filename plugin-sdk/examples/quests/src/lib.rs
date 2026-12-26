@@ -179,19 +179,20 @@ impl Quests {
     }
 }
 
+/// `/quests`: the list, and what somebody picks of it.
+async fn quests(call: Call) -> Result<(), String> {
+    let p = call.me()?;
+    let list = tasks::with(|me: &mut Quests| me.list(p));
+    if let FormResponse::Button(n) = tasks::ask(p, &list).await? {
+        tasks::with(|me: &mut Quests| me.pick(p, n as usize));
+    }
+    Ok(())
+}
+
 impl Plugin for Quests {
     fn enable() -> Result<Self, String> {
         server::hear_statistics(&STATISTICS)?;
-        Command::new("quests").description("Something to do, and something for it").run(|me: &mut Quests, call| {
-            let (p, list) = (call.me()?.clone(), me.list(call.me()?));
-            tasks::start(async move {
-                if let FormResponse::Button(n) = tasks::ask(&p, &list).await? {
-                    tasks::with(|me: &mut Quests| me.pick(&p, n as usize));
-                }
-                Ok(())
-            });
-            Ok(())
-        })?;
+        Command::new("quests").description("Something to do, and something for it").task(quests)?;
         let mut quests = Quests::default();
         server::online_players().iter().for_each(|p| quests.begins(p));
         Ok(quests)
