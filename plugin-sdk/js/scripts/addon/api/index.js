@@ -147,8 +147,8 @@ export function command(sender, name, args) {
 // ----- running them -----
 
 /** What the scripts know of the add-on. */
-export function about({ addon, names, scripts, structure, features, loot, sounds, particles, items, blocks, mobs, states, projectiles, icons }) {
-  Object.assign(own, { addon, scripts, items, blocks, mobs, projectiles, icons, loot, structure, features })
+export function about({ addon, names, scripts, structure, features, jigsaws, loot, sounds, particles, items, blocks, mobs, states, projectiles, icons }) {
+  Object.assign(own, { addon, scripts, items, blocks, mobs, projectiles, icons, loot, structure, features, jigsaws })
   // (`1.12.0-beta`: the names of many things changed from version 1 to 2.)
   const wanted = scripts.flatMap(({ manifest }) => manifest.dependencies ?? []).find(one => one.module_name === '@minecraft/server')?.version
   own.functions = new Map()

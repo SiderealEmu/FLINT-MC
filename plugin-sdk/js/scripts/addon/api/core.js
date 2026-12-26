@@ -80,6 +80,10 @@ export function towards(from, to) {
 const dimensions = { overworld: 'overworld', nether: 'nether', 'the-end': 'the_end' }
 /** `minecraft:the_end` for Flint's `the-end`. */
 export const dimensionId = of => (typeof of === 'string' ? `minecraft:${dimensions[of]}` : (server.dimensions().find(one => one.dimension.val === of.val)?.id ?? 'minecraft:overworld'))
+/** The same as Java's commands have it. */
+export const javaDimension = of => dimensionId(of).replace(':nether', ':the_nether')
+/** What Flint calls a structure or a pool of pieces (`template_pool`), of the add-on's or the game's. */
+export const flintsOf = (folder, id) => own.jigsaws.own(folder, id) ?? full(id).toLowerCase()
 export function dimensionOf(id) {
   const found = Object.entries(dimensions).find(([, name]) => name === short(id).replace('the_nether', 'nether'))?.[0]
   return found ?? server.dimensions().find(one => one.id === full(id))?.dimension

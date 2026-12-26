@@ -1,0 +1,26 @@
+{
+  "format_version": "1.21.20",
+  "minecraft:jigsaw": {
+    "description": {
+      "identifier": "marsh:stilts"
+    },
+    "biome_filters": [
+      {
+        "test": "has_biome_tag",
+        "operator": "==",
+        "value": "salt_marsh"
+      }
+    ],
+    "step": "surface_structures",
+    "start_pool": "marsh:stilts/squares",
+    "max_depth": 6,
+    "start_height": {
+      "type": "constant",
+      "value": {
+        "absolute": -2
+      }
+    },
+    "heightmap_projection": "world_surface",
+    "max_distance_from_center": 60
+  }
+}

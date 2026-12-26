@@ -138,3 +138,10 @@ test A hide stands where there is room for one
 test Cattails in a patch
   console runs /place feature marsh:cattails 4 -60 0
   console runs /fill 0 -60 -5 9 -60 5 minecraft:gold_block replace marsh:cattail
+
+test A village on stilts
+  # (Which pieces it is made of is another matter each time. The square with its fire is always there, and so are the walks from it.)
+  console runs /place structure marsh:stilts 8 0 8
+  console runs /fill -60 -58 -60 60 -58 60 minecraft:gold_block replace minecraft:campfire
+  console runs /fill -60 -59 -60 60 -59 60 minecraft:gold_block replace minecraft:spruce_planks
+  console runs /fill -60 -57 -60 60 -57 60 minecraft:gold_block replace marsh:lamp[lit=true]

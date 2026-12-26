@@ -34,6 +34,19 @@ pub fn parse_state(s: &str) -> u16 {
     st
 }
 
+/// The same for a text of somebody else's (`BlockStateParser`): None if there is no such block, or it has no such property or value.
+pub fn known_state(s: &str) -> Option<u16> {
+    let (name, props) = s.split_once('[').map_or((s, ""), |(name, props)| (name, props.trim_end_matches(']')));
+    let reg = crate::data::blocks::registry();
+    let mut st = reg.block(name.trim().strip_prefix("minecraft:").unwrap_or(name.trim()))?.default;
+    for kv in props.split(',').filter(|x| !x.trim().is_empty()) {
+        let (k, v) = kv.split_once('=').map(|(k, v)| (k.trim(), v.trim()))?;
+        reg.values(st, k).contains(&v).then_some(())?;
+        st = crate::world::worldgen::feature::level::with_prop(st, k, v);
+    }
+    Some(st)
+}
+
 /// `Rotation`, in vanilla order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Rotation {

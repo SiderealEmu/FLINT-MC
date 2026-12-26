@@ -1,0 +1,17 @@
+{
+  "format_version": "1.21.20",
+  "minecraft:template_pool": {
+    "description": {
+      "identifier": "ground:dens"
+    },
+    "elements": [
+      {
+        "element": {
+          "element_type": "minecraft:single_pool_element",
+          "location": "ground/den"
+        },
+        "weight": 1
+      }
+    ]
+  }
+}

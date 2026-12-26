@@ -1,8 +1,9 @@
 // Bedrock's commands: each becomes the one that Flint has for it, which is Java's, or something that is done here.
 import { server } from '../../../sdk/server.js'
-import { dimensionId, full, lacks, own, place, plus, short, textOf } from './core.js'
+import { dimensionId, flintsOf, full, lacks, own, place, plus, short, textOf } from './core.js'
 import { blockOf, effectOf, enchantmentOf, entityOf, itemOf, soundOf } from './ids.js'
 import { particleText } from './particles.js'
+import { biomeNamed } from '../biomes.js'
 
 // ----- reading a line -----
 
@@ -479,9 +480,20 @@ const commands = {
   },
   place(r) {
     const [kind, name] = [r.take('what'), plain(r.take('a name'))]
+    // (What Bedrock's commands say after the place, Java's do not know.)
+    const at = () => (r.isPlace ? ` ${r.coordinates()}` : '')
+    if (kind === 'structure') return `place structure ${flintsOf('structure', name)}${at()}`
+    if (kind === 'jigsaw') return `place jigsaw ${flintsOf('template_pool', name)} ${full(plain(r.take('the name of a jigsaw block')))} ${r.take('how deep')}${at()}`
     if (!/^feature(rule)?$/.test(kind)) return `place ${kind} ${name} ${r.rest()}`
     const found = own.features[kind](name)
     return found ? `place feature ${found}${r.done ? '' : ` ${r.coordinates()}`}` : deed(() => lacks(`the ${kind} ${name}`))
+  },
+  locate(r) {
+    const [kind, name] = [r.take('what'), plain(r.take('a name'))]
+    if (kind === 'biome') return `locate biome ${biomeNamed(name) ?? full(name)}`
+    const id = flintsOf('structure', name)
+    const java = { endcity: 'end_city', ruins: '#ocean_ruin', ...Object.fromEntries(['village', 'shipwreck', 'mineshaft', 'ruined_portal'].map(many => [many, `#${many}`])) }[short(id)]
+    return `locate structure ${java ? java.replace(/^#?/, sign => `${sign}minecraft:`) : id}`
   },
   structure(r) {
     const [way, name] = [r.take('load, save or delete'), plain(r.take('a name'))]

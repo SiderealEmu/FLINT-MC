@@ -2,7 +2,7 @@
 import * as clock from 'flint:script/clock'
 import { server } from '../../../sdk/server.js'
 import { Block, BlockPermutation, ListBlockVolume, blockAt, passes } from './blocks.js'
-import { capital, cell, dimensionId, dimensionOf, full, keeps, lacks, number, own, place, shelf, short, textOf } from './core.js'
+import { capital, cell, dimensionId, dimensionOf, full, javaDimension, keeps, lacks, number, own, place, shelf, short, textOf } from './core.js'
 import { biomeNamed, tagsOf } from '../biomes.js'
 import { runAs, tableOf } from './commands.js'
 import { blockInSight, entitiesIn, entitiesInSight, entityFrom, fits } from './entities.js'
@@ -156,7 +156,7 @@ export class Dimension {
     if (!java) throw new Error(`there is no biome ${what.id ?? what}`)
     let line
     try {
-      line = server.runQuietly(`execute in ${dimensionId(this.flint).replace(':nether', ':the_nether')} positioned ${at.x} ${at.y} ${at.z} run locate biome ${java}`).join(' ')
+      line = server.runQuietly(`execute in ${javaDimension(this.flint)} positioned ${at.x} ${at.y} ${at.z} run locate biome ${java}`).join(' ')
     } catch {
       return undefined
     }

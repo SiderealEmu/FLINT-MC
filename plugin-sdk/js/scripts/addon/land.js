@@ -1,6 +1,7 @@
 // What an add-on puts into new land: its features (`features`), and the rules that say which goes where (`feature_rules`). Flint's
 // generator reads them as they are (src/world/worldgen/feature/addon.rs), once every name in them is one that Flint has:
 // here they become files of a data pack. Ores that a rule places without formulas are ores as any plugin's.
+import * as host from 'flint:script/source'
 import { ownBlock } from './api/ids.js'
 import { biomeNamed, biomesByDimension, biomesWith } from './biomes.js'
 import { molang } from './molang.js'
@@ -27,6 +28,7 @@ const javas = {
   undecorated_jungle_tree: 'jungle_tree_no_vine', savanna_tree: 'acacia', roofed_tree: 'dark_oak', swamp_tree: 'swamp_oak', standing_oak_tree: 'oak', standing_spruce_tree: 'spruce', roofed_forest: 'dark_oak',
   tall_grass: 'grass', jungle_tall_grass: 'grass_jungle', taiga_tall_grass: 'taiga_grass', fern: 'taiga_grass', ferns: 'taiga_grass', grass_double_plant: 'tall_grass', grass_double_plant_patch: 'tall_grass',
   fern_double_plant: 'large_fern', fern_double_plant_patch: 'large_fern', sunflower_double_plant: 'sunflower', sunflower_double_plant_patch: 'sunflower', sweet_berry_bush: 'berry_bush', fossil: 'fossil_coal',
+  cherry_tree: 'cherry', cherry_tree_with_beehive: 'cherry_bees_005', pale_oak_tree: 'pale_oak', red_poplar_tree: 'red_poplar', orange_poplar_tree: 'orange_poplar', yellow_poplar_tree: 'yellow_poplar',
   andesite: 'ore_andesite', diorite: 'ore_diorite', granite: 'ore_granite', dirt: 'ore_dirt', gravel_ore: 'ore_gravel', coal_ore: 'ore_coal', copper_ore: 'ore_copper_small', diamond_ore: 'ore_diamond_small', gold_ore: 'ore_gold',
   iron_ore: 'ore_iron', lapis_ore: 'ore_lapis', redstone_ore: 'ore_redstone', silverfish: 'ore_infested', nether_soul_sand_underground: 'ore_soul_sand', bamboo_then_podzol: 'bamboo_some_podzol',
 }
@@ -209,6 +211,15 @@ export function landOf(addon, names, states, read) {
   for (const [id, [path]] of features.all) if (!features.made.has(id)) addon.try(path, () => void features.named(id))
   const full = id => (id.includes(':') ? id : `minecraft:${id}`).toLowerCase()
   // (Whoever names one by Java's name for it means that one.)
-  const of = id => features.made.get(full(id)) ?? likeOf(full(id)) ?? (full(id).startsWith('minecraft:') ? full(id) : undefined)
-  return { land, files: features.files, feature: of, featurerule: id => rules.get(full(id)) }
+  const games = id => (id.startsWith('minecraft:') && host.javaHas(`worldgen/feature/${id.slice('minecraft:'.length)}`) ? id : undefined)
+  const of = id => features.made.get(full(id)) ?? likeOf(full(id)) ?? games(full(id))
+  /** What a building is called by its place in the folder `structures`: one of the add-on's, or of the game's. */
+  const template = location => {
+    const [space, ...rest] = location.toLowerCase().replace(/^minecraft:/, '').split('/')
+    const id = rest.length ? `${space}:${rest.join('/')}` : `mystructure:${space}`
+    const own = features.structures.has(id)
+    if (!own && !host.javaHas(`structure/${[space, ...rest].join('/')}`)) throw new Error(`there is no structures/${location}.mcstructure`)
+    return own ? features.structure(id) : `minecraft:${[space, ...rest].join('/')}`
+  }
+  return { land, files: features.files, template, feature: of, featurerule: id => rules.get(full(id)) }
 }

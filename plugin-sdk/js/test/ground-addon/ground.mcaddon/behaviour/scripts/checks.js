@@ -29,6 +29,8 @@ check('block states', () => {
   block.setPermutation(block.permutation.withState('upside_down_bit', false))
   same(block.permutation.getAllStates().upside_down_bit, false, 'its state then')
   same(block.permutation.matches('minecraft:oak_stairs', { weirdo_direction: 2 }), true, 'that it matches')
+  same(block.permutation.getState('minecraft:corner'), 'none', 'what nobody said of it')
+  same(BlockPermutation.resolve('minecraft:chest').getState('minecraft:cardinal_direction'), 'north', 'which way a chest looks')
   same(BlockPermutation.resolve('minecraft:oak_log', { pillar_axis: 'x' }).type.id, 'minecraft:oak_log', 'a log')
   fails(() => BlockPermutation.resolve('minecraft:no_such_block'), 'a block that is not there')
   fails(() => BlockPermutation.resolve('minecraft:oak_log').withState('nothing', 1), 'a state that is not there')
@@ -330,6 +332,31 @@ check('features', () => {
   same(over().getBlock(at(52, -60, 14)).typeId, 'minecraft:oak_log', 'the tree')
   same(over().placeFeatureRule('ground:lamps', at(56, -60, 14)), true, 'a rule')
   same(over().getBlock(at(56, -40, 8)).typeId, 'minecraft:stone', 'what the rule put there')
+})
+/** How many blocks there are of each kind that is no air. */
+const kinds = (from, to) => {
+  const all = {}
+  for (const where of new BlockVolume(from, to).getBlockLocationIterator()) {
+    const { typeId, permutation } = over().getBlock(where)
+    const name = typeId === 'ground:lamp' ? `${typeId} ${permutation.getState('ground:charge')}` : typeId
+    if (typeId !== 'minecraft:air') all[name] = (all[name] ?? 0) + 1
+  }
+  return Object.fromEntries(Object.entries(all).sort())
+}
+check('structures of many pieces', () => {
+  // A den, two passages on either side of it, and what is at their ends.
+  const all = { 'ground:lamp 0': 1, 'ground:lamp 2': 4, 'minecraft:gold_block': 2, 'minecraft:mud_bricks': 8, 'minecraft:oak_stairs': 1, 'minecraft:stone': 3, 'minecraft:stone_bricks': 1 }
+  const { min } = world.structureManager.placeJigsaw('ground:dens', 'ground:middle', 2, over(), at(20, -30, -20))
+  same(min, at(20, -30, -20), 'where it begins')
+  same(kinds(at(8, -32, -32), at(32, -31, -8)), all, 'what is there')
+  // (On Bedrock and on Java alike, it is all one lower than that.)
+  same(over().getBlock(at(20, -31, -20)).permutation.getState('upside_down_bit'), true, 'how its stairs are')
+  fails(() => world.structureManager.placeJigsaw('ground:nothing', 'ground:middle', 2, over(), at(20, -30, -20)), 'a pool that is not there')
+  world.structureManager.placeJigsawStructure('ground:dens', over(), at(-20, 0, -20))
+  same(kinds(at(-44, 98, -44), at(-20, 99, -20)), all, 'one that says itself how high it is')
+  over().runCommand('fill -44 98 -44 -20 99 -20 air')
+  same(over().runCommand('place jigsaw ground:dens ground:middle 1 -20 -30 20').successCount, 1, 'that commands know it')
+  same(kinds(at(-29, -32, 11), at(-11, -31, 29)), { ...all, 'ground:lamp 2': 2, 'minecraft:mud_bricks': 4 }, 'one with a single passage on either side')
 })
 check('loot', () => {
   const [found] = world.getLootTableManager().generateLootFromTable(world.getLootTableManager().getLootTable('loot_tables/trove.json'))

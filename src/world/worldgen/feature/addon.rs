@@ -38,6 +38,16 @@ pub fn parse(t: &str, v: &Value) -> R<Option<Arc<Feature>>> {
 
 // ---------------------------------------------------------------- blocks
 
+/// How a file of a data pack names a block by what Bedrock calls it: `{ "flint:bedrock": "minecraft:planks", "states": {} }`. The
+/// files of an add-on do, where they are otherwise what Java has.
+pub(in crate::world::worldgen) const BEDROCKS: &str = "flint:bedrock";
+
+/// Such a block; None: it is named as Java does.
+pub(super) fn by_bedrock(v: &Value) -> Option<R<u16>> {
+    let name = v.get(BEDROCKS)?;
+    Some(block(&json!({ "name": name, "states": v.get("states") })))
+}
+
 /// A block as an add-on's file names it: `minecraft:oak_log`, `{ name, states }`, or one of its own as Flint has it
 /// (`cool:reeds[age=3]`).
 pub(in crate::world::worldgen) fn block(v: &Value) -> R<u16> {

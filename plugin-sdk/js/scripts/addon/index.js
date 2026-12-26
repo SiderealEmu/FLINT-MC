@@ -8,6 +8,7 @@ import * as api from './api/index.js'
 import { Addon, versionOf } from './files.js'
 import { Blocks } from './blocks.js'
 import { Items } from './items.js'
+import { Jigsaws } from './jigsaws.js'
 import { landOf } from './land.js'
 import { Loot } from './loot.js'
 import { Mobs } from './mobs.js'
@@ -124,9 +125,11 @@ function contentOf(addon, names, uses, scripts) {
   made.tags.push(...biomes.tags)
   // (A script can give anything out of its loot tables, and so can the chests of its structures.)
   for (const path of loot.tables.keys()) addon.try(path, () => void loot.named(path))
-  const structure = file => withOwn(addon.bytes(file), names, makeBlocks.states, path => loot.named(path))
+  const jigsaws = new Jigsaws(addon, names)
+  const structure = file => withOwn(addon.bytes(file), names, makeBlocks.states, path => loot.named(path), pool => jigsaws.own('template_pool', pool))
   const { land, ...features } = landOf(addon, names, makeBlocks.states, structure)
-  made.worldFiles.push(...[...loot.files, ...features.files].map(file => convert('WorldFile', file, file.path)))
+  jigsaws.build(features.template, features.feature, makeBlocks.states, path => loot.named(path))
+  made.worldFiles.push(...[...loot.files, ...features.files, ...jigsaws.files].map(file => convert('WorldFile', file, file.path)))
   if (runs) {
     const code = [...scripts.flatMap(pack => pack.below('scripts', '.js').map(file => addon.text(pack.folder + file))), ...functions.map(([, text]) => text)].join('\n')
     const parts = new Map(mobs.map(([id, [, entity]]) => {
@@ -144,6 +147,7 @@ function contentOf(addon, names, uses, scripts) {
       sounds: { id: sound => heard.get(sound) },
       biomes: biomes.ids,
       features,
+      jigsaws,
       particles: new Map([...particles.all].map(([id, { name }]) => [id, `${names.id}:${name}`])),
       icons: new Map(pictures.map(([path, icon]) => [path, `${names.id}:${icon.name}`])),
       items: new Map(items.map(([id, [, item]]) => [id.toLowerCase(), item.components ?? {}])),

@@ -3,9 +3,11 @@
   "minecraft:scatter_feature": {
     "description": { "identifier": "marsh:cattails" },
     "places_feature": "marsh:cattail_on_the_ground",
-    "iterations": 24,
-    "x": { "distribution": "gaussian", "extent": [-5, 5] },
-    "y": 0,
-    "z": { "distribution": "gaussian", "extent": [-5, 5] }
+    "distribution": {
+      "iterations": 24,
+      "x": { "distribution": "gaussian", "extent": [-5, 5] },
+      "y": 0,
+      "z": { "distribution": "gaussian", "extent": [-5, 5] }
+    }
   }
 }

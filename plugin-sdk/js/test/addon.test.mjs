@@ -14,6 +14,7 @@ const nothing = [
   'export const javaItem = id => id.replace("minecraft:porkchop_raw", "minecraft:porkchop"); export const javaBlock = (id, states) => (id.includes("nothing") ? undefined : id + (states === "{}" ? "[usual=true]" : "[java=true]"))',
   'export const [functions, unnamed, types, events] = [{}, [], {}, []]; export const version = ""; export const now = () => 0; export const set = () => {}',
   // (Three files of the game's.)
+  'export const javaHas = path => ["worldgen/template_pool/village/plains/houses", "structure/trail_ruins/tower/one_room_1", "loot_table/archaeology/trail_ruins_common"].includes(path)',
   `const game_ = ${JSON.stringify(files)}`,
   'export const game = path => (game_[path] ? new TextEncoder().encode(JSON.stringify(game_[path])) : undefined)',
 ].join(';')
@@ -25,6 +26,7 @@ const { lineOf, translated } = await import('../scripts/addon/api/commands.js')
 const { own } = await import('../scripts/addon/api/core.js')
 const { title, versionOf } = await import('../scripts/addon/files.js')
 const { filesFor, Game } = await import('../scripts/addon/game.js')
+const { Jigsaws } = await import('../scripts/addon/jigsaws.js')
 const { looseJson } = await import('../scripts/addon/json.js')
 const { landOf, likeOf } = await import('../scripts/addon/land.js')
 const { Loot } = await import('../scripts/addon/loot.js')
@@ -419,6 +421,84 @@ test('structures with the names that things have in Flint', () => {
   // One with nothing of the add-on's own stays as it is, and one that ends too early is told.
   assert.equal(withOwn(theirs, namesOf(), new Map(), () => undefined), theirs)
   assert.throws(() => withOwn(theirs.slice(0, 40), names, states, table), /ends too early/)
+  // Jigsaw blocks name pools, and the block that they become.
+  const jigsaw = (pool, block) => Uint8Array.from([10, 0, 0, ...tag(8, 'target_pool', text(pool)), ...tag(8, 'final_state', text(block)), 0])
+  const pools = id => (id === 'other:yard' ? 'cool:other_yard' : undefined)
+  assert.deepEqual([...withOwn(jigsaw('other:yard', 'other:gem["other:cut"=1]'), names, states, table, pools)], [...jigsaw('cool:other_yard', 'cool:other_gem')])
+  assert.equal(withOwn(theirs.with(4, theirs[4]), namesOf(), new Map(), () => undefined, pools).length, theirs.length)
+})
+
+test('structures of many pieces', () => {
+  const file = (kind, id, body) => ({ format_version: '1.21.20', [`minecraft:${kind}`]: { description: { identifier: id }, ...body } })
+  const one = (location, more) => ({ element_type: 'minecraft:single_pool_element', location, ...more })
+  const addon = addonOf({
+    'worldgen/a/camp.json': file('jigsaw', 'Cool:camp', {
+      biome_filters: [{ test: 'has_biome_tag', value: 'swamp' }], step: 'surface_structures', terrain_adaptation: 'beard_thin', start_pool: 'cool:tents', max_depth: 30,
+      start_height: { type: 'uniform', min: { from_sea: 3 }, max: { below_top: 10 } }, heightmap_projection: 'ocean_floor', max_distance_from_center: { horizontal: 128, vertical: 40 }, dimension_padding: { top: 4 },
+      pool_aliases: [{ type: 'random', alias: 'cool:any', targets: [{ data: 'cool:tents', weight: 2 }, { data: 'village/plains/houses' }] }],
+    }),
+    'worldgen/plain.json': file('jigsaw', 'cool:plain', { biome_filters: [{ test: 'has_biome_tag', value: 'no_such_tag' }], start_pool: 'minecraft:village/plains/houses', start_height: { type: 'constant', value: { above_bottom: 8 } } }),
+    'worldgen/lost.json': file('jigsaw', 'cool:lost', { start_pool: 'cool:gone', start_height: { absolute: 1 } }),
+    'worldgen/camps.json': file('structure_set', 'cool:camps', { placement: { type: 'minecraft:random_spread', spacing: 4, separation: 9, salt: 5 }, structures: [{ structure: 'cool:camp', weight: 3 }, { structure: 'cool:lost', weight: 1 }] }),
+    'worldgen/losts.json': file('structure_set', 'cool:losts', { structures: [{ structure: 'cool:lost', weight: 1 }] }),
+    'worldgen/tents.json': file('template_pool', 'cool:tents', {
+      fallback: 'other:yard',
+      elements: [
+        { weight: 500, element: one('cool/tent', { processors: 'cool:old', projection: 'terrain_matching' }) },
+        { element: one('trail_ruins/tower/one_room_1', { processors: [{ processor_type: 'block_ignore', blocks: ['stone', 'cool:lamp'] }] }) },
+        { element: one('cool/gone') },
+        { element: { element_type: 'minecraft:feature_pool_element', feature: 'cool:reeds' } },
+        { element: { element_type: 'minecraft:list_pool_element', elements: [one('cool/tent'), one('cool/gone')] } },
+        { element: { element_type: 'minecraft:empty_pool_element' } },
+      ],
+    }),
+    'worldgen/yard.json': file('template_pool', 'other:yard', { fallback: 'cool:tents', elements: [] }),
+    'worldgen/old.json': file('processor_list', 'cool:old', {
+      processors: [
+        { processor_type: 'minecraft:rule', rules: [
+          { input_predicate: { predicate_type: 'minecraft:random_block_match', block: 'minecraft:gravel', probability: 0.2 }, output_state: { name: 'cool:lamp', states: { 'cool:lit': true } } },
+          { input_predicate: { predicate_type: 'minecraft:blockstate_match', block_state: { name: 'dirt', states: { dirt_type: 'coarse' } } }, output_state: 'cool:nothing' },
+        ] },
+        { processor_type: 'minecraft:capped', limit: 6, delegate: { processor_type: 'minecraft:rule', rules: [
+          { input_predicate: { predicate_type: 'minecraft:tag_match', tag: 'minecraft:sand' }, output_state: { name: 'minecraft:suspicious_sand' }, block_entity_modifier: { type: 'minecraft:append_loot', loot_table: 'loot_tables/entities/trail_ruins_brushable_block_common.json' } },
+        ] } },
+        { processor_type: 'minecraft:odd' },
+        { processor_type: 'minecraft:protected_blocks', value: 'minecraft:features_cannot_replace' },
+      ],
+    }),
+    'worldgen/what.json': { 'minecraft:odd': {} },
+  })
+  const jigsaws = new Jigsaws(addon, namesOf({ 'cool:lamp': 'cool:lamp' }))
+  assert.deepEqual([jigsaws.own('template_pool', 'other:yard'), jigsaws.own('structure', 'cool:camp'), jigsaws.own('structure', 'cool:tents')], ['cool:other_yard', 'cool:camp', undefined])
+  const states = new Map([['cool:lamp', { turnsBy: 'fixed', offset: 0, shape: 'cube', properties: [{ state: 'cool:lit', property: 'lit', values: [false, true], names: ['false', 'true'] }], traits: [] }]])
+  const template = location => {
+    if (location.endsWith('gone')) throw new Error(`there is no structures/${location}.mcstructure`)
+    return location.startsWith('trail') ? `minecraft:${location}` : `cool:addon/${location}`
+  }
+  const files = jigsaws.build(template, id => (id === 'cool:reeds' ? id : undefined), states, () => undefined)
+  const made = Object.fromEntries(files.map(({ path, contents }) => [path.replace(/^cool\/worldgen\/|\.json$/g, ''), JSON.parse(contents)]))
+  assert.deepEqual(Object.keys(made).sort(), ['processor_list/old', 'structure/camp', 'structure/plain', 'structure_set/camps', 'template_pool/other_yard', 'template_pool/tents'])
+  const { biomes, size, start_height: height, max_distance_from_center: far, ...camp } = made['structure/camp']
+  assert.deepEqual([biomes, size, far, camp.project_start_to_heightmap, camp.dimension_padding], [['minecraft:swamp'], 20, { horizontal: 116, vertical: 40 }, 'OCEAN_FLOOR_WG', { bottom: 0, top: 4 }])
+  assert.deepEqual(height, { type: 'minecraft:uniform', min_inclusive: { absolute: 66 }, max_inclusive: { below_top: 10 } })
+  assert.deepEqual(camp.pool_aliases, [{ type: 'minecraft:random', alias: 'cool:any', targets: [{ data: 'cool:tents', weight: 2 }, { data: 'minecraft:village/plains/houses', weight: 1 }] }])
+  assert.deepEqual([made['structure/plain'].start_height, made['structure/plain'].biomes], [{ above_bottom: 8 }, []])
+  assert.deepEqual(made['structure_set/camps'], { structures: [{ structure: 'cool:camp', weight: 3 }], placement: { type: 'minecraft:random_spread', salt: 5, spacing: 4, separation: 3, spread_type: 'linear' } })
+  const { elements, fallback } = made['template_pool/tents']
+  assert.equal(fallback, 'cool:other_yard')
+  assert.equal(made['template_pool/other_yard'].fallback, 'cool:tents')
+  assert.deepEqual(elements.map(({ element, weight }) => [element.element_type.slice('minecraft:'.length), weight]), [['single_pool_element', 150], ['single_pool_element', 1], ['feature_pool_element', 1], ['list_pool_element', 1], ['empty_pool_element', 1]])
+  assert.deepEqual([elements[0].element.location, elements[0].element.processors, elements[0].element.projection], ['cool:addon/cool/tent', 'cool:old', 'terrain_matching'])
+  assert.deepEqual(elements[1].element.processors, { processors: [{ processor_type: 'minecraft:block_ignore', blocks: [{ 'flint:bedrock': 'minecraft:stone', states: {} }, { id: 'cool:lamp', properties: {} }] }] })
+  assert.deepEqual([elements[2].element.feature, elements[3].element.elements.length], [{ feature: 'cool:reeds', placement: [] }, 1])
+  const [rule, capped, keeps, ...more] = made['processor_list/old'].processors
+  const always = { predicate_type: 'minecraft:always_true' }
+  assert.deepEqual(rule.rules, [{ input_predicate: { predicate_type: 'minecraft:random_block_match', block: { 'flint:bedrock': 'minecraft:gravel', states: {} }, probability: 0.2 }, location_predicate: always, output_state: { id: 'cool:lamp', properties: { lit: 'true' } } }])
+  assert.deepEqual([capped.limit, capped.delegate.rules[0].block_entity_modifier.loot_table, capped.delegate.rules[0].input_predicate.tag], [6, 'minecraft:archaeology/trail_ruins_common', 'minecraft:sand'])
+  assert.deepEqual([keeps.value, more.length], ['#minecraft:features_cannot_replace', 0])
+  for (const word of [/what\.json is left out/, /lost\.json: there is no pool cool:gone/, /losts\.json: none of its structures/, /camps\.json: the structure cool:lost is left out/, /tents\.json: there is no structures\/cool\/gone/, /old\.json: there is no processor minecraft:odd/, /old\.json: there is no block cool:nothing/, /plain\.json: none of the biomes/]) {
+    assert.ok(addon.notes.some(note => word.test(note)), `${word}: ${addon.notes.join('\n')}`)
+  }
 })
 
 test('biomes of an add-on, with their ground, looks and mobs', () => {
