@@ -597,8 +597,8 @@ impl Behavior for BoatBehavior {
         // server counts the fall only when it moves the boat itself), then from where the
         // tick started to where it ends.
         motion::block_effects_with(m, cx, None, !driven);
-        let whole = vec![Move::straight(m.old_pos, m.pos)];
-        motion::block_effects_with(m, cx, Some(whole), false);
+        let whole = Move::straight(m.old_pos, m.pos);
+        motion::block_effects_with(m, cx, Some(&[whole]), false);
         if m.removed {
             return;
         }

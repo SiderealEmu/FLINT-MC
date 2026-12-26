@@ -724,7 +724,7 @@ pub fn piston_step(m: &mut Mob, cx: &mut Cx, d: [f64; 3]) {
 pub fn moved_by_piston(m: &mut Mob, cx: &mut Cx, from: [f64; 3]) {
     let to = m.pos;
     m.tracker.steps.shoved(std::array::from_fn(|k| to[k] - from[k]));
-    block_effects_with(m, cx, Some(vec![Move::straight(from, to)]), true);
+    block_effects_with(m, cx, Some(&[Move::straight(from, to)]), true);
     m.moves.pop();
 }
 
@@ -1302,6 +1302,18 @@ pub fn in_water_or_rain(m: &Mob, cx: &Cx) -> bool {
 // ----- block effects -----
 
 /// `applyAndClear`: what the blocks on the way do to who is still alive.
+/// Whether being inside a block does anything to a mob, or the mob to the block.
+#[cfg(test)]
+pub fn feels(m: &mut Mob, cx: &mut Cx, state: u16) -> bool {
+    let met = Met { pos: m.block_pos(), state, special: blocks::special(state), block: true, fluid: None, precise: true, breaks_fall: false, step: 0 };
+    let look = |m: &Mob, cx: &Cx| (m.vel, m.stuck, m.fall_distance.to_bits(), m.health.to_bits(), m.portal.inside.is_some(), [m.fire_ticks, m.frozen_ticks], m.has_effect(effect::POISON), cx.out.len());
+    let before = look(m, cx);
+    entity_inside(m, cx, &met);
+    let mut effects = Effects::default();
+    effects.meet_block(&met);
+    look(m, cx) != before || !effects.take().is_empty()
+}
+
 fn apply_effects(m: &mut Mob, cx: &mut Cx, effects: Effects) {
     for deed in effects.take() {
         if !m.alive() {
@@ -1436,16 +1448,17 @@ pub fn block_effects(m: &mut Mob, cx: &mut Cx) {
 
 /// `applyEffectsFromBlocks(movements, accumulateFallDistance)`: the block effects along
 /// `moves` (None: the moves recorded this tick), counting the way down as a fall or not.
-pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<Vec<Move>>, accumulate_fall: bool) {
+pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<&[Move]>, accumulate_fall: bool) {
     // `isAffectedByBlocks`: a vex, which flies through blocks, still feels them.
     if m.removed || (m.no_physics && m.ty != super::types_gen::id::VEX) {
         return;
     }
-    let recorded = given.is_none();
-    let mut moves = given.unwrap_or_else(|| std::mem::take(&mut m.moves));
-    if recorded {
-        way::complete(&mut moves, m.old_pos, m.pos);
+    let mut own = Vec::new();
+    if given.is_none() {
+        own = std::mem::take(&mut m.moves);
+        way::complete(&mut own, m.old_pos, m.pos);
     }
+    let moves = given.unwrap_or(&own);
     let ep = on_pos_legacy(m, cx.view);
     let es = state_at(cx.view, ep);
     if m.on_ground {
@@ -1456,7 +1469,7 @@ pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<Vec<Move>>, ac
     let prev_fire = m.fire_ticks;
     let (v, size) = (cx.view, [m.width(), m.height()]);
     let mut on_way = OnWay { m, cx, effects: Effects::default(), passed: Vec::new() };
-    way::walk(v, &moves, size, &mut on_way);
+    way::walk(v, moves, size, &mut on_way);
     let (effects, passed) = (on_way.effects, on_way.passed);
     if !passed.is_empty() {
         cx.push(super::Action::Passed { blocks: passed });
@@ -1482,9 +1495,9 @@ pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<Vec<Move>>, ac
     if !m.on_fire() && !ignited {
         m.fire_ticks = 0;
     }
-    if recorded {
-        moves.clear();
-        m.moves = moves;
+    if given.is_none() {
+        own.clear();
+        m.moves = own;
     }
 }
 
@@ -1503,6 +1516,9 @@ impl way::Walker for OnWay<'_, '_> {
     }
     fn fallen(&self) -> f64 {
         self.m.fall_distance
+    }
+    fn minds(&self, state: u16) -> bool {
+        blocks::minds_mobs(state)
     }
     fn shown(&self) -> bool {
         self.cx.tell_blocks
