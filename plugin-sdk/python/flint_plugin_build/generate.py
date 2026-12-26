@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 
 from .wit import Api, Member, Named, Type, capitals, pascal, snake
 
@@ -70,8 +71,9 @@ def compact(api: Api, type: Type | None):
     return (type.kind, *(compact(api, of) for of in type.of)) if type.of else type.kind
 
 
-def tables(api: Api, defaults: dict) -> str:
-    """The module `_flint_tables`, which the SDK imports inside a plugin."""
+def tables(api: Api, defaults: dict, unnamed: Iterable[str] = ()) -> str:
+    """The module `_flint_tables`, which the SDK imports inside a plugin. `unnamed`: the calls that
+    this plugin's file does not name."""
     types = {}
     for named in api.types.values():
         if named.kind == "alias":
@@ -88,7 +90,7 @@ def tables(api: Api, defaults: dict) -> str:
         types[pascal(named.name)] = (named.kind, of)
     functions = {snake(f.name): ([(snake(p.name), compact(api, p.type)) for p in f.params], f.result is not None and f.result.kind == "result") for f in api.functions}
     events = {snake(e.name.removeprefix("on-")): (snake(e.name), [snake(p.name) for p in e.params], compact(api, e.result)) for e in api.events}
-    parts = {"version": api.version, "types": types, "functions": functions, "events": events}
+    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "unnamed": frozenset(unnamed)}
     return "".join(f"{name} = {value!r}\n" for name, value in parts.items())
 
 

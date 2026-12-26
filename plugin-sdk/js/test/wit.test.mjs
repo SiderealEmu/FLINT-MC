@@ -3,8 +3,9 @@ import { execFileSync } from 'node:child_process'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { writeTypes } from '../lib/build.mjs'
-import { strayDefaults } from '../lib/generate.mjs'
+import { namedIn, writeTypes } from '../lib/build.mjs'
+import { strayDefaults, witPath } from '../lib/generate.mjs'
+import { camel, readWit, witOf } from '../lib/wit.mjs'
 import { scriptTypes } from '../scripts/types.mjs'
 import { api, root } from './run.mjs'
 
@@ -16,6 +17,30 @@ test('flint.wit is read whole', () => {
   const place = api.types.get('block-pos')
   assert.deepEqual(place.members.map(m => m.name), ['dimension', 'x', 'y', 'z'])
   assert.match(api.functions.find(f => f.name === 'set-block').doc.join(' '), /block/)
+})
+
+test('a plugin asks for what it names', () => {
+  const folder = mkdtempSync(join(root, 'test', 'names-'))
+  const sdk = ['server.js', 'web.js', 'lines.js', 'run.js'].map(file => join(root, 'sdk', file))
+  const asked = code => {
+    writeFileSync(join(folder, 'plugin.js'), code)
+    const named = namedIn([...sdk, join(folder, 'plugin.js')])
+    const read = readWit(witOf(readFileSync(witPath, 'utf8'), name => named(camel(name))))
+    assert.deepEqual([read.events, read.types], [api.events, api.types], 'nothing else goes')
+    return read.functions.map(f => f.name)
+  }
+  try {
+    const little = asked("server.addBan('Eve')")
+    assert.ok(little.includes('add-ban') && little.includes('log') && !little.includes('http-send') && !little.includes('kick') && little.length < 80, String(little))
+    assert.ok(asked('const { kick: out } = server').includes('kick'))
+    assert.ok(asked("fetch('https://a.org')").includes('http-send'))
+    assert.ok(asked("new WebSocket('wss://a.org')").includes('socket-open'))
+    assert.ok(asked("import { tcp } from 'flint-plugin'").includes('tcp-listen'))
+    for (const code of ['server[name]()', 'server?.[name]()', 'for (const name in server) name', 'Object.entries(server)', 'const mine = { ...server }'])
+      assert.deepEqual(asked(code), api.functions.map(f => f.name), code)
+  } finally {
+    rmSync(folder, { recursive: true })
+  }
 })
 
 test('the defaults are of fields the API has', () => {

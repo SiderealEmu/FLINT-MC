@@ -61,6 +61,9 @@ def _make(name, params, fallible):
 def __getattr__(name):
     from difflib import get_close_matches
 
+    # (What the file names is what the server's owner is told that the plugin may do.)
+    if name in _tables.unnamed:
+        raise AttributeError(f"server.{name} was found nowhere in the plugin's code when it was built, so its file does not ask for it. Write the name out: server.{name}(...)")
     close = get_close_matches(name, __all__, 3)
     raise AttributeError(f"the server has no `{name}`{f': did you mean {', '.join(close)}?' if close else ''}")
 

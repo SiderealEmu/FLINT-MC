@@ -942,10 +942,15 @@ impl Ready {
             let calls = code_of.as_ref().map(|c| calls_of(c, &engine)).unwrap_or_default();
             match code_of.and_then(|c| identify(&engine, &linker, &c, s, script)) {
                 Ok((pre, info, older)) => {
-                    let wants = Powers::of_calls(&calls);
-                    // (What runs scripts can do everything.)
-                    let uses_it = pre.script.as_ref().is_none_or(|s| s.names("db"));
-                    keeps.push(uses_it && wants.is_some() && calls.iter().any(|c| c.starts_with("db-")));
+                    // (What runs scripts can call everything.)
+                    let (wants, keeps_data) = match pre.script.as_ref().map(|s| s.asks()) {
+                        Some(asks) => (asks.wants, asks.db),
+                        None => {
+                            let wants = Powers::of_calls(&calls);
+                            (wants, wants.is_some() && calls.iter().any(|c| c.starts_with("db-")))
+                        }
+                    };
+                    keeps.push(keeps_data);
                     let modified = match &pre.script {
                         Some(script) => script.modified(),
                         None => f.metadata().and_then(|m| m.modified()).ok(),
@@ -977,7 +982,10 @@ impl Ready {
             Some(_) => scripts::component(&engine, &s.code_folder, || ())?,
             None => compiled::component(&engine, file, &s.code_folder, || ())?,
         };
-        identify(&engine, &linker, &code, s, script).map(|(_, info, _)| (info, wanted_powers(&code, &engine)))
+        identify(&engine, &linker, &code, s, script).map(|(made, info, _)| {
+            let wants = made.script.as_ref().map(|s| s.asks().wants);
+            (info, wants.unwrap_or_else(|| wanted_powers(&code, &engine)))
+        })
     }
 
     /// What becomes of each plugin file, a line for each, and whether every one that is to run does.
@@ -3591,6 +3599,13 @@ impl State {
 
     /// Whether the plugin may do this: an error when the owner forbids it.
     fn may(&mut self, power: Power) -> Result<(), String> {
+        // (The owner is told of what a script names, so that is all that it may.)
+        if self.script.as_ref().is_some_and(|s| s.asks().wants.is_some_and(|w| !w.has(power))) {
+            if self.refused.add(power) {
+                log::warn!("plugin {} wants to {}, but nowhere names a call for that: write it out, as in server.kick(...)", self.id, power.said());
+            }
+            return Err("a script has to name what it calls, as in server.kick(...)".into());
+        }
         if !self.forbidden.has(power) {
             self.done.add(power);
             return Ok(());

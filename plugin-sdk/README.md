@@ -182,8 +182,9 @@ plugins allow helper commands
 - What `/plugins get`, `update` and `check` say of a plugin includes what is new in this list, so an
   update that suddenly wants to make operators does not go unnoticed.
 - `commands` is the big one. Who can type `/op` and `/ban` needs neither `operators` nor `bans`.
-- What a plugin is able to ask for is read from its file. The files of plugins in JavaScript and Python do
-  not tell; for those, `/plugins <plugin>` says what they have done of it since they started.
+- What a plugin is able to ask for is read from its file, by the calls it names. One in JavaScript or Python that
+  puts such names together as it runs (`server[name]`, `getattr(server, name)`) asks for everything, and its file
+  does not tell. For those, `/plugins <plugin>` says what they have done of it since they started.
 - A plugin that decides who may log in (`on_login`) sees the addresses too, until you forbid it. It can
   still turn somebody away then.
 - This keeps a plugin to what you got it for. It does not make a plugin harmless that means harm: any
