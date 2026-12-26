@@ -74,6 +74,28 @@ thread_local! {
     static NAMED: std::cell::RefCell<Option<(&'static [&'static str], Named)>> = const { std::cell::RefCell::new(None) };
     /// What `partly` left out.
     static LEFT_OUT: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The first exception (`throw`).
+    static THROWN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// An exception in vanilla, as few of its constructors have one: it costs the whole file (`caught`), also where what
+/// cannot be read is passed over or something else is tried.
+pub fn throw<T>(what: impl Into<String>) -> Read<T> {
+    let what = what.into();
+    THROWN.with_borrow_mut(|t| {
+        t.get_or_insert_with(|| what.clone());
+    });
+    Read::fail(what)
+}
+
+/// Read a file: nothing comes of it after an exception, which is all that is told then.
+pub fn caught<T>(f: impl FnOnce() -> Read<T>) -> Read<T> {
+    let before = THROWN.take();
+    let r = f();
+    match THROWN.replace(before) {
+        Some(e) => Read::fail(e),
+        None => r,
+    }
 }
 
 /// Read files that are loaded together: one can name another that is not there yet, so those

@@ -1741,7 +1741,7 @@ mod tests {
             assert_eq!(rule(serde_json::json!({"predicate_type": kind, "max_chance": 0.05, "max_dist": 100})), Ok(true));
             assert_eq!(rule(serde_json::json!({"predicate_type": kind, "max_dist": null})), Err("Invalid range: [0,0]".into()));
             assert_eq!(rule(serde_json::json!({"predicate_type": kind, "min_dist": 7, "max_dist": 4294967299i64})), Err("Invalid range: [7,3]".into()));
-            assert_eq!(rule(serde_json::json!({"predicate_type": kind, "min_chance": "no", "max_dist": 0})), Ok(false));
+            assert_eq!(rule(serde_json::json!({"predicate_type": kind, "min_chance": "no", "max_dist": 5})), Ok(false));
         }
         assert_eq!(rule(serde_json::json!({"predicate_type": "axis_aligned_linear_pos", "axis": "w"})), Ok(false));
         assert_eq!(rule(serde_json::json!({"max_dist": 0})), Ok(false));

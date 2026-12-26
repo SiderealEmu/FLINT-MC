@@ -50,6 +50,7 @@ pub(super) fn kinds(registry: &str) -> &'static [&'static str] {
             "volume_match", "would_survive",
         ],
         "height_provider_type" => &["biased_to_bottom", "constant", "trapezoid", "uniform", "very_biased_to_bottom", "weighted_list"],
+        "pos_rule_test" => &["always_true", "axis_aligned_linear_pos", "linear_pos"],
         "rule_test_type" => &[
             "all_of", "always_true", "any_of", "block_match", "blockstate_match", "height_match", "not", "random_block_match",
             "random_blockstate_match", "tag_match",
@@ -1186,7 +1187,12 @@ const ELEMENT: C = C::Own(|t| {
     let kinds = By("element_type", &Named("worldgen/structure_pool_element"), |kind| match kind {
         "empty_pool_element" => &[],
         "feature_pool_element" => &[Must("feature", PLACED), All(ELEMENT_PARTS)],
-        "list_pool_element" => &[Must("elements", List(&ELEMENT)), All(ELEMENT_PARTS)],
+        "list_pool_element" => &[F::Own(|c| {
+            read_fields(&[Must("elements", List(&ELEMENT)), All(ELEMENT_PARTS)], c).then(|c| match c.get("elements").and_then(elements) {
+                Some(l) if l.is_empty() => codec::throw("Elements are empty"),
+                _ => Read::ok(c),
+            })
+        })],
         _ => &[Must("location", Id), Must("processors", PROCESSORS), All(ELEMENT_PARTS), May("override_liquid_settings", Enum(&["ignore_waterlogging", "apply_waterlogging"]))],
     });
     read(&kinds, t)
@@ -1227,9 +1233,24 @@ const PROCESSOR: C = C::Own(|t| {
         "gravity" => &[May("heightmap", HEIGHTMAP), May("offset", Int)],
         "protected_blocks" => &[Must("value", BLOCKS)],
         // (Where a rule holds and what it does to the block's data are passed over if they cannot be read.)
-        "rule" => &[Must("rules", List(&Rec(&[Must("input_predicate", RULE_TEST), Must("location_predicate", RULE_TEST), Must("output_state", BLOCK_STATE)])))],
+        "rule" => &[Must("rules", List(&Rec(&[Must("input_predicate", RULE_TEST), Must("location_predicate", RULE_TEST), Must("output_state", BLOCK_STATE), Lenient("position_predicate", POS_TEST)])))],
         // blackstone_replace, jigsaw_replacement, lava_submerged_block, nop
         _ => &[],
+    });
+    read(&kinds, t)
+});
+
+/// `PosRuleTest.CODEC`.
+const POS_TEST: C = C::Own(|t| {
+    let kinds = By("predicate_type", &Named("pos_rule_test"), |kind| match kind {
+        "always_true" => &[],
+        _ => &[F::Own(|c| {
+            const FIELDS: &[F] = &[May("min_chance", Float), May("max_chance", Float), May("min_dist", Int), May("max_dist", Int), May("axis", AXIS)];
+            read_fields(FIELDS, c).then(|c| match (c.int("min_dist").unwrap_or(0), c.int("max_dist").unwrap_or(0)) {
+                (min, max) if min >= max => codec::throw(format!("Invalid range: [{min},{max}]")),
+                _ => Read::ok(c),
+            })
+        })],
     });
     read(&kinds, t)
 });

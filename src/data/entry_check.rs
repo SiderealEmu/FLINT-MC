@@ -109,7 +109,7 @@ fn check(reg: &str, v: &Value, names: &mut Named) -> Result<(), String> {
     let Some(format) = entry_format::of(reg) else { return Ok(()) };
     // (Dimensions are read once the others are there for good.)
     let regs: &[&str] = if reg == "dimension" { &[] } else { &REGISTRIES };
-    codec::loading_of(regs, names, || codec::of_json(|| codec::read(format, &predicate::json_tag(v)))).result().map(|_| ())
+    codec::loading_of(regs, names, || codec::of_json(|| codec::caught(|| codec::read(format, &predicate::json_tag(v))))).result().map(|_| ())
 }
 
 /// Registries that must have something in them (`RegistryValidator.nonEmpty`), if packs take all of it away.
@@ -243,6 +243,17 @@ mod tests {
             told("structure_set", json!({"structures": [], "placement": zone}))
         };
         assert_eq!((beside(json!("a:b")), beside(json!(7)), beside(json!("A b"))), (String::new(), "Inline definitions not allowed here".into(), "Inline definitions not allowed here".into()));
+        // An exception costs the file, wherever it comes from, and it is all that is told.
+        let rule = |position: Value| {
+            let always = json!({"predicate_type": "always_true"});
+            told("processor_list", json!([{"processor_type": "rule", "rules": [{"input_predicate": always, "location_predicate": always, "output_state": "stone", "position_predicate": position}]}]))
+        };
+        assert_eq!(rule(json!({"predicate_type": "linear_pos", "max_dist": 1.5, "axis": "w"})), "");
+        assert_eq!(rule(json!({"predicate_type": "axis_aligned_linear_pos", "max_dist": 1, "axis": "w"})), "");
+        assert_eq!(rule(json!({"predicate_type": "axis_aligned_linear_pos", "max_dist": "far", "axis": "w"})), "Invalid range: [0,0]");
+        assert_eq!((rule(json!({"predicate_type": "nearby", "max_dist": -1})), rule(json!({"max_dist": -1}))), (String::new(), String::new()));
+        assert_eq!(pool(0, json!({"element_type": "list_pool_element", "elements": []})), "Elements are empty");
+        assert_eq!(pool(1, json!({"element_type": "list_pool_element", "elements": [7]})), "Elements are empty");
         let ends = erosion(json!({}));
         assert!(ends.contains("Second: No key max in MapLike[{}]; No key min in MapLike[{}]"), "{ends}");
         // A preset can be written out in its place, a biome's name cannot be a tag.
