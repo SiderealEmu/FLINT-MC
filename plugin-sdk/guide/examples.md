@@ -152,7 +152,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`parlour`](../examples/parlour/src/lib.rs) is furniture larger than a block and seats: a table, a sofa,
   a wardrobe, a statue, a quilted bed, and `/invite` has the nearest creature sit down beside you.
 - [`party`](../examples/party/src/lib.rs) has [particles of its own](sounds.md#particles-of-your-own): party poppers that
-  shoot confetti, and `/party lights` for lights that dance around you.
+  shoot confetti, `/party lights` for lights that dance around you, and `/party fountain`, [an effect made with
+  Snowstorm](sounds.md#whole-effects-from-a-file).
 - [`sprinkler`](../examples/sprinkler/src/lib.rs) is a machine that keeps the field around it wet, and
   knows of every sprinkler however it got there (see [where your machines are](machines.md#where-your-machines-are)).
 - [`survey`](../examples/survey/src/lib.rs) counts what the ground around you is made of, thousands of

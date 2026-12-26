@@ -688,7 +688,8 @@ fn a_rider_is_first_shown_where_it_came_into_the_world() {
     assert!(t.start_riding(stand, zombie, false));
     t.run_tick();
     let seat = mpos(&t, stand);
-    assert!(seat[1] > -59.0, "{seat:?}");
+    // (A young zombie is only half as high.)
+    assert!(seat[1] > -59.5, "{seat:?}");
     assert_eq!(shown(&mut ra, stand).unwrap()[1], -60.0);
     // Whoever comes later sees it on the seat.
     t.run_tick();

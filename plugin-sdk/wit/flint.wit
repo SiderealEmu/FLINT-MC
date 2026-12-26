@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.139.0;
+package flint:plugin@0.140.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2364,6 +2364,14 @@ interface types {
         glows: bool,
         /// It fades away, evenly during its life.
         fades: bool,
+        /// A whole effect instead, as Bedrock's resource packs have them (`.particle.json`) and
+        /// Snowstorm makes them, a free editor: what appears when, how it flies, turns, grows
+        /// and changes its colour. Players of both editions see it. `texture` is then the
+        /// picture that the file cuts its own out of, at most 512x512, and what else is said
+        /// here does not count. One effect starts each time it is spawned, whatever `count`,
+        /// `delta` and `speed` are; `test:magic{variables:{"color.r":0.5}}` tells it the
+        /// variables that its formulas ask for.
+        file: option<list<u8>>,
     }
 
     /// A model of the plugin's own. A block can be drawn with it (`custom-block.model`),
@@ -6571,7 +6579,8 @@ interface server {
     /// Some take options after their name, written like in `/particle`: a plugin's own take
     /// a colour that theirs is multiplied with, and how much larger they are:
     /// `gems:spark{color:[1.0,0.3,0.3],scale:2.0}`. A player is shown at most 64 of a
-    /// plugin's own at once from one call.
+    /// plugin's own at once from one call. One that comes from a file (`custom-particle.file`)
+    /// starts there and goes on as the file says: use a count of 1.
     spawn-particle: func(particle: string, at: location, count: u32, spread: vec3, speed: f32, only: option<s32>) -> result<_, string>;
     /// The same for players up to 512 blocks away, where `spawn-particle` ends at 32: the smoke of
     /// a volcano, a signal. Those who play with fewer particles see all of them, too, as with

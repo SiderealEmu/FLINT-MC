@@ -60,6 +60,7 @@ pub mod deeds;
 mod lists;
 pub mod loot;
 pub mod marks;
+pub mod particle_files;
 mod memories;
 pub mod menu;
 pub mod menu_pictures;

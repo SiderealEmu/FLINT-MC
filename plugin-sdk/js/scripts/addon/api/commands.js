@@ -1,7 +1,8 @@
 // Bedrock's commands: each becomes the one that Flint has for it, which is Java's, or something that is done here.
 import { server } from '../../../sdk/server.js'
 import { dimensionId, full, lacks, own, place, plus, short, textOf } from './core.js'
-import { blockOf, effectOf, enchantmentOf, entityOf, itemOf, particleOf, soundOf } from './ids.js'
+import { blockOf, effectOf, enchantmentOf, entityOf, itemOf, soundOf } from './ids.js'
+import { particleText } from './particles.js'
 
 // ----- reading a line -----
 
@@ -340,10 +341,10 @@ const commands = {
   },
   particle(r) {
     const name = plain(r.take('a particle'))
-    const particle = particleOf(name)
+    const particle = particleText(name)
     const at = r.isPlace ? r.coordinates() : '~ ~ ~'
     if (!particle) return deed(() => lacks(`the particle ${name}`))
-    return `particle ${particle === 'minecraft:dust' ? 'minecraft:dust{color:[1.0,0.0,0.0],scale:1.0}' : particle} ${at}`
+    return `particle ${particle} ${at}`
   },
   tellraw: r => `tellraw ${selector(r.take('a player'))} ${raw(r)}`,
   title(r, isRaw = false) {
@@ -552,7 +553,8 @@ function known(line) {
 // Deeds behind an `execute`: the server says who does them, and where.
 const waiting = new Map()
 let next = 0
-export const DEEDS = 'add-on-deed'
+// (Each add-on's has a name of its own, so that no two are in each other's way.)
+export const deeds = () => `${own.addon.names.id}-deed`
 // (Those in functions are there for good: `f0`, `f1`...)
 const always = []
 export function doDeed(number) {
@@ -566,7 +568,7 @@ export function lineOf(line) {
   if (!line.trim() || line.trim().startsWith('#')) return ''
   const made = translated(line)
   if (!(made instanceof Deed)) return made
-  const does = `${own.addon.names.id}:${DEEDS} f${always.push(made.run) - 1}`
+  const does = `${own.addon.names.id}:${deeds()} f${always.push(made.run) - 1}`
   return made.chain === undefined ? does : `execute ${made.chain} run ${does}`
 }
 
@@ -587,7 +589,7 @@ export function runAs(self, line) {
       const number = next++
       waiting.set(number, made.run)
       if (next > 256) waiting.delete(number - 256)
-      server.runQuietly(`${by}execute ${made.chain} run ${own.addon.names.id}:${DEEDS} ${number}`)
+      server.runQuietly(`${by}execute ${made.chain} run ${own.addon.names.id}:${deeds()} ${number}`)
     }
     return { successCount: 1 }
   } catch (error) {

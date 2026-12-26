@@ -3345,7 +3345,14 @@ impl CustomParticle {
             spin: 0.0,
             glows: false,
             fades: false,
+            file: None,
         }
+    }
+    /// A whole effect from a file, `include_bytes!("magic.particle.json")`, as Bedrock's resource packs have them and the
+    /// free editor Snowstorm makes them, and the picture that goes with it (at most 512x512). Players of both editions see
+    /// it. The file says how many particles come and how they fly: spawn it with a count of 1.
+    pub fn from_file(name: &str, texture: &[u8], file: &[u8]) -> CustomParticle {
+        CustomParticle { file: Some(file.to_vec()), ..CustomParticle::new(name, texture) }
     }
     /// How wide and high it is, in blocks.
     pub fn size(mut self, blocks: f32) -> CustomParticle {

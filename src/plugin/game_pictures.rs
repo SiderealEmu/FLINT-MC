@@ -158,6 +158,7 @@ mod tests {
             "block-holds.gives",
             "block-holds.takes",
             "covered-sea.cover",
+            "custom-particle.file",
             "custom-sound.files",
             "made-chunk.biomes",
             "pack-file.contents",

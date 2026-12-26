@@ -2,9 +2,10 @@
 import { server } from '../../../sdk/server.js'
 import { capital, full, lacks, list, number, own, place, plus, textOf, times, towards, valid, validates } from './core.js'
 import { Entity, adds, kinds } from './entities.js'
-import { itemOf, particleOf, soundOf } from './ids.js'
+import { itemOf, soundOf } from './ids.js'
 import { Container, slotsOf } from './items.js'
 import { colourOf } from './looks.js'
+import { particleAt } from './particles.js'
 import { dimensionAt } from './world.js'
 
 /** Points from one level to the next, and to a level from none. */
@@ -170,8 +171,8 @@ export class Player extends Entity {
   stopSound(sound) {
     server.stopSound(this.flint, sound && soundOf(sound))
   }
-  spawnParticle(name, at) {
-    particleAt(name, this.now.location.dimension, at, this.flint)
+  spawnParticle(name, at, variables) {
+    particleAt(name, this.now.location.dimension, at, variables, this.flint)
   }
 
   // ----- their device and what they press -----
@@ -232,16 +233,6 @@ kinds.Player = Player
 /** The items that rest together: the add-on's own by their files, the game's by what Bedrock calls it. */
 const resting = { ender_pearl: ['minecraft:ender_pearl'], chorusfruit: ['minecraft:chorus_fruit'], goat_horn: ['minecraft:goat_horn'], shield: ['minecraft:shield'], wind_charge: ['minecraft:wind_charge'] }
 const inCategory = category => [...(resting[category] ?? []), ...[...own.items].filter(([, all]) => all['minecraft:cooldown']?.category === category).map(([id]) => itemOf(id))]
-
-export function particleAt(name, dimension, at, only) {
-  const particle = particleOf(name)
-  if (!particle) return lacks(`the particle ${name}`)
-  try {
-    server.spawnParticle(particle === 'minecraft:dust' ? 'minecraft:dust{color:[1.0,0.0,0.0],scale:1.0}' : particle, place(dimension, at), 1, { x: 0, y: 0, z: 0 }, 0, only)
-  } catch {
-    lacks(`the particle ${name}`)
-  }
-}
 
 class InputPermissions {
   constructor(player) {
