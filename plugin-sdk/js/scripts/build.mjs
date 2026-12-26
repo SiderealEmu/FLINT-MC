@@ -36,6 +36,10 @@ package flint:script {
 
     /// It is a Bedrock add-on: the paths of all files in it, for \`read\`.
     files: func() -> option<list<string>>;
+    /// It is a resource pack for Java's game: what it is called, as JSON. And then what is made of it for players of
+    /// both editions, with what there is to say of that. Its files stay with the server.
+    java-pack: func() -> option<string>;
+    java-pack-content: func() -> result<string, string>;
     /// A picture of the add-on (PNG or TGA) as a PNG, and how wide and high it was. \`how\`: \`whole\`, \`first\` of
     /// those below one another in it, \`square\` that one drawn out to a square, \`middle\` with nothing around it;
     /// or whole with pixels that are there or not: \`cut\` those that are there by half, \`any\` those that are there at
@@ -52,6 +56,8 @@ package flint:script {
     java-has: func(path: string) -> bool;
     /// A file of the game's own resource pack, as Mojang publishes it for people who make packs, and a picture of it.
     game: func(path: string) -> option<list<u8>>;
+    /// These will be asked for: Mojang is asked at once for all that are not there yet.
+    game-ready: func(paths: list<string>);
     game-picture: func(path: string, how: string, most: u32) -> option<tuple<list<u8>, u32, u32>>;
     /// The add-on's file at \`path\` is in the resource pack for Bedrock's players, or Java's, called so.
     pack-file: func(bedrock: bool, name: string, path: string) -> result<_, string>;

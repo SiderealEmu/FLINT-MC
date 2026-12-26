@@ -15,7 +15,8 @@
 //! whose own pattern is lowest there. `ground`: a material rule for the blocks of its ground, asked
 //! before the dimension's own.
 //!
-//! `"flint:like": "minecraft:forest"` beside it: whatever the file does not say is as in that biome.
+//! `"flint:like": "minecraft:forest"` beside it: whatever the file does not say is as in that biome. A file for one of vanilla's own
+//! can name itself there, and says only what is different.
 //! `{"biome": "minecraft:forest", "without": ["minecraft:trees_birch_and_oak"]}` leaves out some of the
 //! features that grow there.
 
@@ -334,7 +335,9 @@ pub fn like_others(files: &mut Files) {
             return Err("it is like a biome that is like it".into());
         }
         let id = like.as_str().or_else(|| like.get("biome")?.as_str()).ok_or("flint:like names a biome")?;
-        let mut v = whole(files, &format!("{DIR}{}", strip(id)), deep + 1)?;
+        let id = format!("{DIR}{}", strip(id));
+        // (One that is like itself says what is different from vanilla's.)
+        let mut v = if id == key { whole(&Files::default(), key, deep + 1)? } else { whole(files, &id, deep + 1)? };
         // (Where another one stands is its own affair.)
         v.as_object_mut().ok_or("it is like something that is no biome")?.remove(LAND);
         let without: Vec<&str> = like.get("without").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(strip).collect();
@@ -426,7 +429,11 @@ mod tests {
         let mut files = Files::from([
             ("worldgen/biome/a:mire".to_string(), file(json!({LIKE: {"biome": "forest", "without": ["forest_flowers"]}, "temperature": 0.9, LAND: {}}))),
             ("worldgen/biome/a:moor".to_string(), file(json!({LIKE: "a:mire", "effects": {"water_color": "#112233"}}))),
-            ("worldgen/biome/a:loop".to_string(), file(json!({LIKE: "a:loop"}))),
+            ("worldgen/biome/a:loop".to_string(), file(json!({LIKE: "a:ring"}))),
+            ("worldgen/biome/a:ring".to_string(), file(json!({LIKE: "a:loop"}))),
+            // One of vanilla's, with something of its own, and one that is like it.
+            ("worldgen/biome/plains".to_string(), file(json!({LIKE: "minecraft:plains", "downfall": 0.1}))),
+            ("worldgen/biome/a:field".to_string(), file(json!({LIKE: "plains"}))),
         ]);
         like_others(&mut files);
         let forest = crate::data::items::datapack_json("worldgen/biome/forest").unwrap();
@@ -441,6 +448,11 @@ mod tests {
         assert_eq!(left.len() + 1, all(&forest).len());
         let moor = files["worldgen/biome/a:moor"].as_ref().unwrap();
         assert_eq!((&moor["temperature"], &moor["effects"]["water_color"], moor.get(LAND)), (&json!(0.9), &json!("#112233"), None));
+        let plains = crate::data::items::datapack_json("worldgen/biome/plains").unwrap();
+        for id in ["plains", "a:field"] {
+            let file = files[&format!("worldgen/biome/{id}")].as_ref().unwrap();
+            assert_eq!((&file["downfall"], &file["features"], file.get(LIKE)), (&json!(0.1), &plains["features"], None), "{id}");
+        }
         // (That one stays as it was, and is told of as every broken file is.)
         assert!(files["worldgen/biome/a:loop"].as_ref().unwrap().get("features").is_none());
     }

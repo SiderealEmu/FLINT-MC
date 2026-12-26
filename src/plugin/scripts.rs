@@ -8,6 +8,7 @@
 
 use super::addons::{self, Pack};
 use super::compiled;
+use super::java_pack;
 use super::powers::Powers;
 use super::repaint;
 use super::{PackEdition, PackFile};
@@ -343,6 +344,20 @@ pub fn add_to_linker<T: 'static>(linker: &mut Linker<T>, script: fn(&T) -> Optio
         let script = of(s.data())?;
         Ok((script.is_addon().then(|| script.pack().map(|p| p.names()).unwrap_or_default()),))
     })?;
+    source.func_wrap("java-pack", move |s: Of<T>, ()| {
+        let script = of(s.data())?;
+        let pack = if script.is_addon() { script.pack().ok().filter(|p| p.is_java()) } else { None };
+        Ok((pack.map(|pack| java_pack::about(&script.file, &pack.names(), &|name| pack.read(name)).to_string()),))
+    })?;
+    source.func_wrap("java-pack-content", move |s: Of<T>, ()| {
+        let script = of(s.data())?;
+        let made = script.pack().and_then(|pack| java_pack::read(&pack.names(), &|name| pack.read(name)));
+        Ok((made.map(|mut made| {
+            let told = made.told().to_string();
+            script.packed.lock().append(&mut made.files);
+            told
+        }),))
+    })?;
     source.func_wrap("picture", move |s: Of<T>, (path, how, most): (String, String, u32)| {
         let made = of(s.data())?.read(&path).and_then(|found| addons::picture(&found, &how, most));
         Ok((made.map_err(|e| if e.contains(&path) { e } else { format!("{path}: {e}") }),))
@@ -351,6 +366,10 @@ pub fn add_to_linker<T: 'static>(linker: &mut Linker<T>, script: fn(&T) -> Optio
         Ok((crate::skin::image::Image::from_rgba(width, height, &pixels).map(|i| i.encode_png()),))
     })?;
     source.func_wrap("game", |_: Of<T>, (path,): (String,)| Ok((addons::game_file(&path),)))?;
+    source.func_wrap("game-ready", |_: Of<T>, (paths,): (Vec<String>,)| {
+        addons::fetch(&paths);
+        Ok(())
+    })?;
     source.func_wrap("game-picture", |_: Of<T>, (path, how, most): (String, String, u32)| {
         let found = ["png", "tga"].iter().find_map(|ending| addons::game_file(&format!("{path}.{ending}")));
         Ok((found.and_then(|found| addons::picture(&found, &how, most).ok()),))

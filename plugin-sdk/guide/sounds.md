@@ -282,11 +282,12 @@ Content::new()
   (`blocks/log_oak`, `entity/pig/pig_v3`), and puts right what lies otherwise there, such as chests.
 - Things lie in it where they lie in the game's own. It may be larger, by two, four or eight times. Those of blocks and items are
   squares.
-- About 600 of Java's 2,900 have none like them on Bedrock, or share one there (a sheep and its wool). Then only Java players see the new
-  one, and the server says so as it starts.
+- About 600 of Java's 2,900 have none like them on Bedrock. Then only Java players see the new one, and the server says so as it starts.
+  Where several of Java's are one picture there (a sheep and its wool), the others stay in it as the game has them.
 - Players of Bedrock see items stand still.
 - The [`gallery`](../examples/gallery/src/lib.rs) example lets the disc on top of the game's jukeboxes turn.
-- A whole texture pack of Bedrock's needs no plugin around it: [put it into `plugins/`](addons.md#texture-packs-and-what-an-add-on-changes-of-the-games-looks).
+- A whole texture pack needs no plugin around it, whether it is [Bedrock's](addons.md#texture-packs-and-what-an-add-on-changes-of-the-games-looks)
+  or [Java's](addons.md#resource-packs-for-java): put it into `plugins/`.
 
 ### Any other file
 

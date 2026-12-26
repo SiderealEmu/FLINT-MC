@@ -161,10 +161,14 @@ pub fn joined(path: &str, first: &[u8], second: &[u8]) -> Option<Vec<u8>> {
 /// bring the same files.
 pub fn check(files: Vec<(String, PackFile)>, look: Vec<(String, LookSetting)>) -> Extra {
     let mut out = Extra::default();
-    let mut bytes = 0;
+    // (Each edition's players download only theirs.)
+    let mut bytes = [0; 2];
     let mut whose = BTreeMap::new();
+    // What is left out, by why.
+    let mut not: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     for (plugin, f) in files {
         let edition = if f.edition == PackEdition::Java { "Java" } else { "Bedrock" };
+        let java = usize::from(f.edition == PackEdition::Java);
         let (into, path) = match f.edition {
             PackEdition::Java => (&mut out.java, format!("assets/{}", f.path)),
             PackEdition::Bedrock => (&mut out.bedrock, f.path.clone()),
@@ -178,18 +182,26 @@ pub fn check(files: Vec<(String, PackFile)>, look: Vec<(String, LookSetting)>) -
                 Some(format!("{first} brings another one for that path, and the first one counts"))
             }
             _ if into.len() >= MAX_FILES => Some(format!("a pack holds at most {MAX_FILES} files of plugins")),
-            _ if bytes + f.contents.len() > MAX_ALL_BYTES => Some(format!("all plugins' pack files together are at most {} MiB", MAX_ALL_BYTES >> 20)),
+            _ if bytes[java] + f.contents.len() > MAX_ALL_BYTES => {
+                Some(format!("all plugins' files for one edition are together at most {} MiB", MAX_ALL_BYTES >> 20))
+            }
             _ => None,
         });
         match why {
-            Some(why) => log::error!("plugin {plugin}: the {edition} pack file \"{}\" is left out: {why}", f.path),
+            Some(why) => not.entry((plugin, why)).or_default().push(format!("the {edition} pack file \"{}\"", f.path)),
             None => {
-                bytes += f.contents.len();
+                bytes[java] += f.contents.len();
                 let both = into.get(&path).and_then(|first| joined(&path, first, &f.contents));
                 into.insert(path.clone(), both.unwrap_or(f.contents));
                 whose.insert((edition, path), plugin);
             }
         }
+    }
+    for ((plugin, why), files) in not {
+        // (Whole packs that change the same things would fill the log.)
+        let more = files.len().saturating_sub(4);
+        let named = files[..files.len() - more].join(", ") + &if more > 0 { format!(" and {more} more") } else { String::new() };
+        log::error!("plugin {plugin}: {named} {} left out: {why}", if files.len() > 1 { "are" } else { "is" });
     }
     for (plugin, s) in look {
         let why = if s.name.is_empty()

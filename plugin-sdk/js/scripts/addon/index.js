@@ -14,7 +14,7 @@ import { landOf } from './land.js'
 import { Loot } from './loot.js'
 import { Mobs } from './mobs.js'
 import { Names } from './names.js'
-import { ownBiomes } from './own-biomes.js'
+import { gameBiomes, ownBiomes } from './own-biomes.js'
 import { withOwn } from './nbt.js'
 import { Particles } from './particles.js'
 import { recipesOf } from './recipes.js'
@@ -118,6 +118,7 @@ function contentOf(addon, names, uses, scripts) {
       return mob
     })
   }
+  makeMobs.compare(changed)
   for (const mob of changed) add('mobChanges', mob.description.identifier, () => makeMobs.change(mob) ?? [])
   const taken = new Set()
   for (const [path, file] of addon.all(addon.behaviours, 'recipes')) {
@@ -127,7 +128,8 @@ function contentOf(addon, names, uses, scripts) {
     taken.add(name)
     add('recipes', path, () => recipesOf(names, file, name))
   }
-  made.worldFiles.push(...biomes.files.map(file => convert('WorldFile', file, file.path)))
+  const others = addon.try("what it changes in the game's own biomes", () => gameBiomes(addon, sounds)) ?? []
+  made.worldFiles.push(...[...biomes.files, ...others].map(file => convert('WorldFile', file, file.path)))
   made.tags.push(...biomes.tags)
   // (A script can give anything out of its loot tables, and so can the chests of its structures.)
   for (const path of loot.tables.keys()) addon.try(path, () => void loot.named(path))

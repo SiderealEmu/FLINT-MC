@@ -181,6 +181,7 @@ mod tests {
             "menu-picture.texture",
             "mob-look.person slim-person",
             "mob-shape.texture",
+            "picture-change.texture",
             "shield-spec.texture",
             "worn-look.texture baby",
         ];

@@ -17,7 +17,37 @@ pub fn body() -> Vec<u8> {
     if start_files::ids("worldgen/biome").next().is_none() && biome_looks::files().is_empty() {
         return VANILLA.to_vec();
     }
-    with_own(&own().collect::<Vec<_>>()).expect("the recorded biome list is whole")
+    let changed: Vec<_> = crate::plugin::biome_looks::changed().filter_map(|(id, v)| Some((format!("minecraft:{}", named(id)?), v))).collect();
+    with_own(&own().collect::<Vec<_>>(), &changed).expect("the recorded biome list is whole")
+}
+
+/// Bedrock's name for one of vanilla's biomes (without `minecraft:`), if it has one that is just this: there the End is a single one.
+pub fn named(java: &'static str) -> Option<&'static str> {
+    Some(match java {
+        "badlands" => "mesa",
+        "dark_forest" => "roofed_forest",
+        "end_barrens" | "end_highlands" | "end_midlands" | "small_end_islands" | "the_void" => return None,
+        "eroded_badlands" => "mesa_bryce",
+        "ice_spikes" => "ice_plains_spikes",
+        "mushroom_fields" => "mushroom_island",
+        "nether_wastes" => "hell",
+        "old_growth_birch_forest" => "birch_forest_mutated",
+        "old_growth_pine_taiga" => "mega_taiga",
+        "old_growth_spruce_taiga" => "redwood_taiga_mutated",
+        "snowy_beach" => "cold_beach",
+        "snowy_plains" => "ice_plains",
+        "snowy_taiga" => "cold_taiga",
+        "soul_sand_valley" => "soulsand_valley",
+        "sparse_jungle" => "jungle_edge",
+        "stony_shore" => "stone_beach",
+        "swamp" => "swampland",
+        "windswept_forest" => "extreme_hills_plus_trees",
+        "windswept_gravelly_hills" => "extreme_hills_mutated",
+        "windswept_hills" => "extreme_hills",
+        "windswept_savanna" => "savanna_mutated",
+        "wooded_badlands" => "mesa_plateau_stone",
+        same => same,
+    })
 }
 
 struct Own {
@@ -28,8 +58,7 @@ struct Own {
     json: Value,
 }
 
-/// The packs' new biomes, and the looks biomes can take on. (What a pack changes in a vanilla biome is up to the game's own
-/// definition of it, which goes by the biome's id.)
+/// The packs' new biomes, and the looks biomes can take on.
 fn own() -> impl Iterator<Item = Own> {
     blocks::registry().biomes.iter().filter(|b| b.1 >= blocks::FIRST_BEDROCK_PACK_BIOME).filter_map(|&(name, id)| {
         let json = start_files::get(&format!("worldgen/biome/{name}"))??;
@@ -37,12 +66,15 @@ fn own() -> impl Iterator<Item = Own> {
     }).chain(biome_looks::files().iter().enumerate().map(|(i, l)| Own { name: l.id.clone(), of: start_files::full(&l.of), id: biome_looks::bedrock_id(i), json: l.json.clone() }))
 }
 
-fn with_own(own: &[Own]) -> Option<Vec<u8>> {
+/// The list with these besides, and with what packs change of vanilla's climates and waters (`changed`, by Bedrock's names).
+fn with_own(own: &[Own], changed: &[(String, Value)]) -> Option<Vec<u8>> {
     let mut r = Reader::new(VANILLA);
     let count = r.uvar().ok()?;
     let defs = r.take(r.remaining()).ok()?;
     let mut r = Reader::new(defs);
+    let mut starts = Vec::new();
     for _ in 0..count {
+        starts.push(defs.len() - r.remaining());
         r.take(FIXED).ok()?;
         if r.bool().ok()? {
             let n = r.uvar().ok()? as usize;
@@ -52,10 +84,32 @@ fn with_own(own: &[Own]) -> Option<Vec<u8>> {
             return None; // chunk generation: vanilla sends none
         }
     }
-    let vanilla = &defs[..defs.len() - r.remaining()];
+    let mut vanilla = defs[..defs.len() - r.remaining()].to_vec();
     let mut strings: Vec<String> = Vec::new();
     for _ in 0..r.uvar().ok()? {
         strings.push(r.str(1 << 15).ok()?.to_string());
+    }
+    for at in starts {
+        let name = strings.get(u16::from_le_bytes([vanilla[at], vanilla[at + 1]]) as usize)?;
+        let Some((_, new)) = changed.iter().find(|(id, _)| id == name) else { continue };
+        let mut float = |i: usize, v: Option<f64>| {
+            let bytes = &mut vanilla[at + 4 + i * 4..][..4];
+            if let Some(v) = v {
+                bytes.copy_from_slice(&(v as f32).to_le_bytes());
+            }
+            f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+        };
+        let temperature = float(0, new.get("temperature").and_then(Value::as_f64));
+        float(1, new.get("downfall").and_then(Value::as_f64));
+        let rain = new.get("has_precipitation").and_then(Value::as_bool);
+        if rain.is_some() || new.get("temperature").is_some() {
+            let falls = rain.unwrap_or(vanilla[at + FIXED - 1] != 0);
+            vanilla[at + FIXED - 1] = falls as u8;
+            vanilla[at + 12..][..4].copy_from_slice(&snow(falls, temperature).to_le_bytes());
+        }
+        if new.pointer("/effects/water_color").is_some() {
+            vanilla[at + 24..][..4].copy_from_slice(&water_colour(new).to_le_bytes());
+        }
     }
     let mut index = |s: &str| -> u16 {
         let at = strings.iter().position(|x| x == s).unwrap_or_else(|| {
@@ -66,7 +120,7 @@ fn with_own(own: &[Own]) -> Option<Vec<u8>> {
     };
     let mut out = Vec::with_capacity(VANILLA.len() + own.len() * 64);
     out.uvar(count + own.len() as u32);
-    out.extend_from_slice(vanilla);
+    out.extend_from_slice(&vanilla);
     for b in own {
         let num = |k: &str, d: f64| b.json.get(k).and_then(Value::as_f64).unwrap_or(d) as f32;
         let temperature = num("temperature", 0.5);
@@ -75,7 +129,7 @@ fn with_own(own: &[Own]) -> Option<Vec<u8>> {
         out.u16_le(b.id as u16);
         out.f32_le(temperature);
         out.f32_le(num("downfall", 0.5));
-        out.f32_le(if rain && temperature < 0.15 { 1.0 } else { 0.0 }); // snow on leaves
+        out.f32_le(snow(rain, temperature));
         out.f32_le(0.1); // depth and scale, as most of vanilla's have
         out.f32_le(0.2);
         out.i32_le(water_colour(&b.json));
@@ -93,6 +147,11 @@ fn with_own(own: &[Own]) -> Option<Vec<u8>> {
         out.str(s);
     }
     Some(out)
+}
+
+/// How much snow lies on leaves.
+fn snow(rain: bool, temperature: f32) -> f32 {
+    if rain && temperature < 0.15 { 1.0 } else { 0.0 }
 }
 
 /// The biome's water colour as ARGB, as see-through as vanilla's (0xA5).
@@ -165,10 +224,30 @@ mod tests {
     fn a_packs_biome_joins_the_list() {
         let json: &'static Value =
             Box::leak(Box::new(serde_json::json!({"temperature": 0.05, "downfall": 0.4, "has_precipitation": true, "effects": {"water_color": "#102030"}})));
-        let list = read(&with_own(&[Own { name: "pack:ice".into(), of: "pack:ice".into(), id: 30000, json: json.clone() }]).unwrap());
+        let list = read(&with_own(&[Own { name: "pack:ice".into(), of: "pack:ice".into(), id: 30000, json: json.clone() }], &[]).unwrap());
         assert_eq!(list.len(), 91);
         assert_eq!(list[..90], read(VANILLA)[..]);
         let tags = ["overworld", "animal", "monster"].map(String::from).to_vec();
         assert_eq!(list[90], ("pack:ice".into(), 30000, 0.05, 0xa5102030, true, tags));
+    }
+
+    #[test]
+    fn a_pack_changes_vanillas_climate() {
+        let was = read(VANILLA);
+        let new = |v| (format!("minecraft:{}", named("swamp").unwrap()), v);
+        let list = read(&with_own(&[], &[new(serde_json::json!({"temperature": 0.0, "effects": {"water_color": "#102030"}}))]).unwrap());
+        let at = was.iter().position(|b| b.0 == "minecraft:swampland").unwrap();
+        assert_eq!((list[at].2, list[at].3, list[at].4, &list[at].5), (0.0, 0xa5102030, true, &was[at].5));
+        let dry = read(&with_own(&[], &[new(serde_json::json!({"has_precipitation": false}))]).unwrap());
+        assert_eq!((dry[at].2, dry[at].3, dry[at].4), (was[at].2, was[at].3, false));
+        for (i, b) in was.iter().enumerate().filter(|(i, _)| *i != at) {
+            assert!(list[i] == *b && dry[i] == *b, "{}", b.0);
+        }
+        // Each of Java's biomes is one there, but for the void and the four that are one End.
+        let none: Vec<&str> = blocks::registry().biomes.iter().map(|b| b.0).filter(|java| named(java).is_none()).collect();
+        assert_eq!(none.len(), 5, "{none:?}");
+        for theirs in blocks::registry().biomes.iter().filter_map(|b| named(b.0)) {
+            assert!(was.iter().any(|b| b.0.strip_prefix("minecraft:") == Some(theirs)), "{theirs}");
+        }
     }
 }

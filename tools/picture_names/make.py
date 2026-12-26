@@ -64,6 +64,7 @@ entity/cow/cow_temperate entity/cow/cow_v2
 entity/cow/mooshroom_brown entity/cow/brown_mooshroom_v2
 entity/cow/mooshroom_red entity/cow/mooshroom_v2
 entity/enderdragon/dragon entity/dragon/dragon
+entity/enderman/enderman entity/enderman/enderman solid
 entity/equipment/horse_body/leather entity/horse2/armor/horse_armor_leather
 entity/equipment/humanoid/leather models/armor/leather_1
 entity/equipment/humanoid/leather_overlay models/armor/leather_1
@@ -93,18 +94,19 @@ entity/player/wide/steve entity/steve
 entity/projectiles/arrow entity/arrows
 entity/rabbit/rabbit_caerbannog entity/rabbit/rabbit_white
 entity/sheep/sheep entity/sheep/sheep
+entity/sheep/sheep_baby entity/sheep/sheep_baby wide
 entity/sheep/sheep_wool entity/sheep/sheep
 entity/skeleton/parched entity/parched/parched
 entity/slime/magmacube entity/slime/magmacube_v2
-entity/spider/cave_spider entity/spider/cave_spider =
-entity/spider/spider entity/spider/spider =
+entity/spider/cave_spider entity/spider/cave_spider solid
+entity/spider/spider entity/spider/spider solid
 entity/strider/strider_cold entity/strider/strider_suffocated
 entity/trident/trident entity/trident
 entity/turtle/turtle entity/sea_turtle
 entity/wolf/wolf_collar entity/wolf/wolf_tame
 entity/wolf/wolf_collar_baby entity/wolf/wolf_tame_baby
-entity/zombie/drowned entity/zombie/drowned solid
-entity/zombie/drowned_baby entity/zombie/drowned_baby =
+entity/zombie/drowned entity/zombie/drowned over
+entity/zombie/drowned_baby entity/zombie/drowned_baby over
 entity/zombie/husk entity/zombie/husk
 entity/zombie/zombie entity/zombie/zombie
 item/abandoned_camp_map items/map_abandoned_campsite
@@ -188,6 +190,10 @@ HOW = {
     "upper": lambda p: p[: p.shape[0] // 2],
     "lower": lambda p: p[p.shape[0] // 2 :],
     "turn": turned,
+    # Twice as wide, with nothing on the right.
+    "wide": lambda p: alpha(np.concatenate([p, np.zeros_like(p)], axis=1), np.concatenate([p, np.zeros_like(p)], axis=1)[..., 3] > 0),
+    # It has more on it than Java's, at places where that has nothing.
+    "over": lambda p: alpha(p, p[..., 3] > 0),
     "chest": chest,
     "chest-left": lambda p: chest(p, 0),
     "chest-right": lambda p: chest(p, 1),

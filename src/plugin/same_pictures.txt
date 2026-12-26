@@ -1269,7 +1269,7 @@ entity/end_crystal/end_crystal entity/endercrystal/endercrystal
 entity/end_crystal/end_crystal_beam entity/endercrystal/endercrystal_beam
 entity/end_portal/end_portal entity/end_portal
 entity/enderdragon/dragon entity/dragon/dragon.tga ~
-entity/enderman/enderman .tga ~
+entity/enderman/enderman .tga solid ~
 entity/endermite/endermite entity/endermite
 entity/equipment/horse_body/copper entity/horse2/armor/horse_armor_copper ~
 entity/equipment/horse_body/diamond entity/horse2/armor/horse_armor_diamond ~
@@ -1464,7 +1464,7 @@ entity/rabbit/rabbit_white_baby
 entity/rabbit/rabbit_white_splotched
 entity/rabbit/rabbit_white_splotched_baby
 entity/sheep/sheep .tga upper ~
-entity/sheep/sheep_baby .tga ~
+entity/sheep/sheep_baby .tga wide
 entity/sheep/sheep_wool entity/sheep/sheep.tga lower ~
 entity/shulker/shulker entity/shulker/shulker_undyed
 entity/shulker/shulker_black
@@ -1497,8 +1497,8 @@ entity/slime/slime
 entity/sniffer/sniffer
 entity/sniffer/snifflet ~
 entity/snow_golem/snow_golem entity/snow_golem
-entity/spider/cave_spider .tga ~
-entity/spider/spider .tga ~
+entity/spider/cave_spider .tga solid ~
+entity/spider/spider .tga solid ~
 entity/squid/squid entity/squid
 entity/squid/squid_baby
 entity/strider/strider
@@ -1613,8 +1613,8 @@ entity/wolf/wolf_woods_angry_baby
 entity/wolf/wolf_woods_baby
 entity/wolf/wolf_woods_tame .tga solid ~
 entity/wolf/wolf_woods_tame_baby .tga solid ~
-entity/zombie/drowned .tga solid ~
-entity/zombie/drowned_baby .tga ~
+entity/zombie/drowned .tga over ~
+entity/zombie/drowned_baby .tga over ~
 entity/zombie/frostbite_baby entity/frostbite/frostbite_baby
 entity/zombie/husk pad
 entity/zombie/husk_baby

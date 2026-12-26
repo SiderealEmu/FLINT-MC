@@ -3306,24 +3306,69 @@ fn what_sets_itself_off_ends() {
     }
 }
 
+/// One of the packs in plugin-sdk/addons in a plugins folder of its own, and what players get of it.
+fn pack_of(name: &str) -> (PathBuf, PathBuf, crate::plugin::pack_files::Extra, Vec<crate::game::plugin_packs::PluginPack>) {
+    let dir = std::env::temp_dir().join(format!("flint-plugins-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/addons").join(name);
+    for file in crate::plugin::addons::files_of(&pack) {
+        let to = dir.join(name).join(file.strip_prefix(&pack).unwrap());
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(file, to).unwrap();
+    }
+    let mut rt = Runtime::load(&Settings { max_memory_mb: 64, ..settings(&dir) }).expect("it loads");
+    let content = rt.content();
+    (dir, pack, crate::plugin::pack_files::check(content.pack_files, Vec::new()), content.world_files)
+}
+
+/// And the other way round: a resource pack for Java, of which Bedrock players see what their game has too.
+#[test]
+fn a_resource_pack_for_java_is_for_players_of_both_editions() {
+    if !crate::plugin::scripts_run_here() {
+        return;
+    }
+    let (dir, pack, extra, _) = pack_of("frostfall.zip");
+    for name in ["minecraft/textures/block/oak_planks.png", "minecraft/textures/block/glowstone.png.mcmeta", "frostfall/textures/font/signs.png", "frostfall/sounds/chime.ogg"] {
+        assert_eq!(extra.java.get(&format!("assets/{name}")), Some(&std::fs::read(pack.join("assets").join(name)).unwrap()), "{name}: {:?}", extra.java.keys());
+    }
+    // (Of its overlays the one that is for this version of the game.)
+    let lang: serde_json::Value = serde_json::from_slice(&extra.java["assets/minecraft/lang/en_us.json"]).unwrap();
+    assert_eq!(lang["item.minecraft.apple"], "Frost Apple");
+    let there = |name: &str| extra.bedrock.get(name).unwrap_or_else(|| panic!("{name}: {:?}", extra.bedrock.keys()));
+    assert_eq!(there("textures/blocks/planks_oak.png"), &std::fs::read(pack.join("assets/minecraft/textures/block/oak_planks.png")).unwrap());
+    for name in ["textures/blocks/grass_side.tga", "textures/items/leather_helmet.tga", "textures/entity/chest/double_normal.png", "textures/entity/chest/normal.png"] {
+        there(name);
+    }
+    let signs = crate::skin::image::Image::decode_png(there("font/glyph_E2.png")).unwrap();
+    let drawn = |c: u32| (0..256).any(|i| signs.get(c * 16 + i % 16, i / 16)[3] > 0);
+    assert_eq!((signs.w, signs.h, drawn(0), drawn(1), drawn(2)), (256, 256, true, true, false));
+    let sounds: serde_json::Value = serde_json::from_slice(there("sounds/sound_definitions.json")).unwrap();
+    assert_eq!(sounds["sound_definitions"]["frostfall:chime"]["sounds"], serde_json::json!([{ "name": "sounds/frostfall/chime" }]));
+    assert_eq!(there("sounds/frostfall/chime.ogg"), &extra.java["assets/frostfall/sounds/chime.ogg"]);
+    // What needs Mojang's own files is not there without a network.
+    if crate::plugin::addons::game_file("textures/entity/sheep/sheep.tga").is_some() {
+        there("textures/entity/sheep/sheep.tga");
+        let texts = String::from_utf8(there("texts/en_US.lang").clone()).unwrap();
+        assert!(texts.contains("item.apple.name=Frost Apple\n") && texts.contains("entity.sheep.name=Curly Sheep\n"), "{texts}");
+        assert!(String::from_utf8(there("texts/de_DE.lang").clone()).unwrap().contains("=Bereifte Bretter\n"));
+        assert_eq!(sounds["sound_definitions"]["mob.sheep.say"]["sounds"][1], serde_json::json!({ "name": "sounds/frostfall/bleat2", "volume": 0.8 }));
+        let books: serde_json::Value = serde_json::from_slice(there("textures/flipbook_textures.json")).unwrap();
+        assert_eq!(books[0]["frames"], serde_json::json!([0, 1, 2, 3, 3]), "{books}");
+        // The lamp's own light moves, so that there are as many of the new ones as of its own.
+        let lamp = crate::skin::image::Image::decode_png(there("textures/blocks/sea_lantern.png")).unwrap();
+        assert!(lamp.w == 16 && lamp.h > 16 && (0..256).all(|i| lamp.get(i % 16, i / 16) == lamp.get(i % 16, i / 16 + 16)));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A texture pack for Bedrock is a plugin too: what it shows in place of the game's own, Java players see as well.
 #[test]
 fn a_texture_pack_is_for_players_of_both_editions() {
     if !crate::plugin::scripts_run_here() {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("flint-plugins-autumn-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/addons/autumn.mcpack");
-    let files: Vec<PathBuf> = crate::plugin::addons::files_of(&pack);
-    for file in &files {
-        let to = dir.join("autumn.mcpack").join(file.strip_prefix(&pack).unwrap());
-        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-        std::fs::copy(file, to).unwrap();
-    }
-    let mut rt = Runtime::load(&Settings { max_memory_mb: 64, ..settings(&dir) }).expect("it loads");
-    let extra = crate::plugin::pack_files::check(rt.content().pack_files, Vec::new());
+    let (dir, pack, extra, world) = pack_of("autumn.mcpack");
     for name in ["textures/blocks/planks_oak.png", "textures/blocks/leaves_oak.tga", "textures/entity/pig/pig_v3.png", "texts/de_DE.lang", "font/glyph_E1.png"] {
         assert!(extra.bedrock.contains_key(name), "{name}: {:?}", extra.bedrock.keys());
         // (As it is in the pack.)
@@ -3344,6 +3389,12 @@ fn a_texture_pack_is_for_players_of_both_editions() {
         java("textures/block/hay_block_side.png");
         assert_eq!(json("sounds.json")["entity.pig.ambient"]["sounds"][0]["name"], "minecraft:autumn/autumn/grunt1");
         java("sounds/autumn/autumn/grunt2.ogg");
+        // The light in the woods: Bedrock's game reads the pack, Java's is told by the server.
+        assert!(["fogs/forest_fog_setting.json", "biomes/forest.client_biome.json"].iter().all(|f| extra.bedrock.contains_key(*f)));
+        let file = &world[0].files["minecraft/worldgen/biome/forest.json"];
+        let forest: serde_json::Value = serde_json::from_slice(&file.read().unwrap()).unwrap();
+        assert_eq!(forest["effects"], serde_json::json!({ "water_color": "#6b7f5a", "grass_color": "#b9a64b" }));
+        assert_eq!(forest["attributes"]["minecraft:visual/fog_color"], "#e8c590");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

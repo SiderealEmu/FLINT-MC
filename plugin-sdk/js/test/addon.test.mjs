@@ -29,6 +29,13 @@ const files = {
       events: { 'minecraft:entity_spawned': { add: { component_groups: ['grown'] } } },
     },
   },
+  'biomes_client.json': { biomes: { default: { water_surface_color: '#44AFF5' }, 'minecraft:plains': { water_surface_color: '#44AFF5', fog_identifier: 'minecraft:fog_plains' }, 'minecraft:forest': { water_surface_color: '#1E97F2', fog_identifier: 'minecraft:fog_forest' }, 'minecraft:the_end': { fog_identifier: 'minecraft:fog_the_end' }, 'minecraft:desert': { water_surface_color: '#32A598', fog_identifier: 'minecraft:fog_plains' } } },
+  'biomes/plains.client_biome.json': { 'minecraft:client_biome': { components: { 'minecraft:water_appearance': { surface_color: '#44AFF5' }, 'minecraft:fog_appearance': { fog_identifier: 'minecraft:fog_plains' } } } },
+  'biomes/forest.client_biome.json': { 'minecraft:client_biome': { components: { 'minecraft:water_appearance': { surface_color: '#1E97F2' }, 'minecraft:fog_appearance': { fog_identifier: 'minecraft:fog_forest' }, 'minecraft:biome_music': { music_definition: 'forest' } } } },
+  'biomes/the_end.client_biome.json': { 'minecraft:client_biome': { components: { 'minecraft:fog_appearance': { fog_identifier: 'minecraft:fog_the_end' } } } },
+  'fogs/plains_fog_setting.json': { 'minecraft:fog_settings': { distance: { water: { fog_end: 60, fog_color: '#44AFF5', render_distance_type: 'fixed' } } } },
+  'fogs/the_end_fog_setting.json': { 'minecraft:fog_settings': { distance: { air: { fog_start: 0.92, fog_end: 1, fog_color: '#0B080C', render_distance_type: 'render' } } } },
+  'behavior_pack/biomes/forest.biome.json': { 'minecraft:biome': { components: { 'minecraft:climate': { temperature: 0.7, downfall: 0.8 }, 'minecraft:village_type': { type: 'default' }, 'minecraft:tags': { tags: ['forest'] } } } },
   'behavior_pack/loot_tables/entities/fish.json': { pools: [{ rolls: 1, entries: [{ type: 'item', name: 'minecraft:fish' }] }] },
 }
 const nothing = [
@@ -39,6 +46,7 @@ const nothing = [
   'export const javaHas = path => ["worldgen/template_pool/village/plains/houses", "structure/trail_ruins/tower/one_room_1", "loot_table/archaeology/trail_ruins_common", "loot_table/chests/shipwreck_supply", "loot_table/entities/cod", "loot_table/entities/slime", "loot_table/entities/zombified_piglin"].includes(path)',
   'export const mobUsual = (mob, attribute) => ({ "minecraft:cow": { "minecraft:max_health": 10, "minecraft:movement_speed": 0.2, "minecraft:scale": 1 } })[mob]?.[attribute]',
   // (The add-on's files, and what of the game's pictures they stand for.)
+  'export const gameReady = paths => { globalThis.asked = paths }',
   'export const read = path => new TextEncoder().encode(globalThis.packed?.[path] ?? "")',
   'export const bedrockHasPicture = name => ["blocks/planks_oak", "items/bread", "items/apple", "blocks/stone", "entity/pig/pig_v3"].includes(name)',
   'export const javaPictures = (...given) => { globalThis.swaps?.push(given.map(one => (one.buffer ? [...one] : one))); return given[0].startsWith("ui/") ? [] : [`minecraft/${given[0]}.png`] }',
@@ -67,7 +75,7 @@ const { movement, variablesOf } = await import('../scripts/addon/moves.js')
 const { Mobs } = await import('../scripts/addon/mobs.js')
 const { Names } = await import('../scripts/addon/names.js')
 const { withOwn } = await import('../scripts/addon/nbt.js')
-const { ownBiomes } = await import('../scripts/addon/own-biomes.js')
+const { gameBiomes, ownBiomes } = await import('../scripts/addon/own-biomes.js')
 const { Particles } = await import('../scripts/addon/particles.js')
 const { MolangVariableMap, particleText } = await import('../scripts/addon/api/particles.js')
 const { coversGround, cross, elementsOf, geometries, sideAfter, tooLarge, turns } = await import('../scripts/addon/shapes.js')
@@ -654,7 +662,6 @@ test('biomes of an add-on, with their ground, looks and mobs', () => {
   assert.deepEqual(biomesOf({ test: 'is_biome', value: 'cool:bog' }), ['cool:bog'])
   assert.deepEqual(addon.notes, [
     'biomes/nowhere.json: it is nowhere: it takes no land from any biome that there is (minecraft:replace_biomes)',
-    'biomes/plains.json: what an add-on changes in the biomes of the game is not taken',
     'biomes/odd.json: there is no block gone:grass',
   ])
 })
@@ -670,6 +677,47 @@ function looksOf(pack, own = []) {
   return { bedrock: files('bedrock'), java: files('java'), swaps: globalThis.swaps, notes: [...addon.notes], found: looks.found }
 }
 const png = 'a picture'
+
+test("what packs change of the game's own biomes", () => {
+  const client = (id, components) => ({ 'minecraft:client_biome': { description: { identifier: `minecraft:${id}` }, components: Object.fromEntries(Object.entries(components).map(([name, about]) => [`minecraft:${name}`, about])) } })
+  const fog = (id, distance) => ({ 'minecraft:fog_settings': { description: { identifier: `minecraft:fog_${id}` }, distance } })
+  const air = (fog_color, fog_end = 1) => ({ air: { fog_start: 0.92, fog_end, fog_color, render_distance_type: fog_end > 1 ? 'fixed' : 'render' } })
+  const made = files => {
+    const all = { 'manifest.json': { header: {}, modules: [{ type: 'resources' }, { type: 'data' }] }, ...files }
+    globalThis.packed = Object.fromEntries(Object.entries(all).map(([path, file]) => [`marsh/${path}`, JSON.stringify(file)]))
+    const addon = new Addon(Object.keys(globalThis.packed))
+    const [found, notes] = [gameBiomes(addon, { id: name => (name.startsWith('music.') ? `minecraft:${name}` : undefined) }), [...addon.notes]]
+    return { notes, ...Object.fromEntries(found.map(({ path, contents }) => [path.replace('minecraft/worldgen/biome/', ''), JSON.parse(contents)])) }
+  }
+  // Nothing about biomes: nothing of the game's is asked for. And what is a copy of the game's changes nothing.
+  assert.deepEqual(made({}), { notes: [] })
+  assert.deepEqual(made({
+    'biomes_client.json': { biomes: { default: { water_surface_color: '#000000' }, plains: { water_surface_color: '#44AFF5', fog_identifier: 'minecraft:fog_plains' } } },
+    'biomes/forest.client_biome.json': client('forest', { water_appearance: { surface_color: '#1E97F2' }, fog_appearance: { fog_identifier: 'minecraft:fog_forest' }, biome_music: { music_definition: 'forest' } }),
+    'fogs/the_end_fog_setting.json': fog('the_end', { air: { fog_start: 0.92, fog_end: 1, fog_color: '#0B080C', render_distance_type: 'render' } }),
+  }), { notes: [] })
+
+  // The list of older packs, and a fog that several have.
+  const { notes, ...older } = made({
+    'biomes_client.json': { biomes: { plains: { water_surface_color: '#102030', fog_identifier: 'minecraft:fog_plains' } } },
+    'fogs/plains_fog_setting.json': fog('plains', { ...air('#ABCDEF', 80), water: { fog_end: 60, fog_color: '#44AFF5', render_distance_type: 'fixed' } }),
+  })
+  assert.deepEqual(notes, [])
+  const mist = { 'minecraft:visual/fog_color': '#abcdef', 'minecraft:visual/fog_start_distance': 0.92, 'minecraft:visual/fog_end_distance': 80 }
+  assert.deepEqual(older['plains.json'], { 'flint:like': 'minecraft:plains', 'flint:bedrock': {}, effects: { water_color: '#102030' }, attributes: mist })
+
+  // Files of their own; the climate; and one of Bedrock's that is several of Java's.
+  const newer = made({
+    'biomes/forest.client_biome.json': client('forest', { sky_color: { sky_color: '#ff8800' }, grass_appearance: { color: '#112233' } }),
+    'fogs/end.json': fog('the_end', air('#445566')),
+    'forest.biome.json': {},
+    'biomes/forest.biome.json': { 'minecraft:biome': { description: { identifier: 'minecraft:forest' }, components: { 'minecraft:climate': { temperature: 0.1, downfall: 0.8 }, 'minecraft:village_type': { type: 'desert' }, 'minecraft:tags': { tags: ['forest', 'odd'] } } } },
+  })
+  assert.deepEqual(newer['forest.json'], { 'flint:like': 'minecraft:forest', 'flint:bedrock': {}, temperature: 0.1, effects: { grass_color: '#112233' }, attributes: { 'minecraft:visual/sky_color': '#ff8800' } })
+  assert.deepEqual(Object.keys(newer).filter(name => name.includes('end')).sort(), ['end_barrens.json', 'end_highlands.json', 'end_midlands.json', 'small_end_islands.json', 'the_end.json'])
+  assert.deepEqual(newer['end_barrens.json'], { 'flint:like': 'minecraft:end_barrens', 'flint:bedrock': {}, attributes: { 'minecraft:visual/fog_color': '#445566' } })
+  assert.match(newer.notes.join(), /^forest keeps the ground .*\(not minecraft:village_type\)$/)
+})
 
 test("pictures in place of the game's own", () => {
   const { bedrock, swaps, java, found } = looksOf({

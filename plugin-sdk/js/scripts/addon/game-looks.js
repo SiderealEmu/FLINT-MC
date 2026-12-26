@@ -296,7 +296,6 @@ export class GameLooks {
         const id = addon.json(pack.folder + path)?.['minecraft:client_biome']?.description?.identifier
         if (!/^(minecraft:)?\w+$/.test(id ?? '')) continue
         this.keep(path, path.toLowerCase())
-        addon.note(`Java players see the colours of ${plain(id)} as they were`)
       }
     }
     // Pages of letters: signs that texts show in between (`\uE100`).

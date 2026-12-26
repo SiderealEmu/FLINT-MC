@@ -80,6 +80,7 @@ export class Loot {
    */
   overGames() {
     const others = []
+    this.addon.game.ready([...this.tables.keys()].filter(path => this.game(path)).map(path => `behavior_pack/${path}`))
     const standIn = (path, java) => this.addon.try(path, () => this.standIn(java, this.named(path)))
     for (const [path, table] of this.tables) {
       if (!this.game(path) || alike(table, this.addon.game.behaviour(path))) continue

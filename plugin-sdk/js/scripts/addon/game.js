@@ -31,6 +31,12 @@ export class Game {
   files = new Map()
   models = []
 
+  /** All of these will be asked for: at once is faster than one after another, the first time. */
+  ready(paths) {
+    const others = paths.filter(path => !this.files.has(path))
+    if (others.length > 1) host.gameReady(others)
+  }
+
   /** One of its files as JSON; undefined: there is none, or Mojang cannot be asked. */
   json(path) {
     if (!this.files.has(path)) {

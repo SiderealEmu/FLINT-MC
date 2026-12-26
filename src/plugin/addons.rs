@@ -4,6 +4,7 @@
 //! What runs scripts makes a plugin of it (plugin-sdk/js/scripts/addon). Here is what it cannot do itself:
 //! read the file, its pictures, and Flint's lists of what Bedrock calls the things that Java has as well.
 
+use super::java_pack;
 use super::moving;
 use super::powers::{Power, Powers};
 use crate::data::bedrock_states;
@@ -33,9 +34,9 @@ fn ends_in(name: &str, endings: &[&str]) -> bool {
     endings.iter().any(|e| name.ends_with(e))
 }
 
-/// Whether something in the plugins folder is an add-on, by its name.
+/// Whether something in the plugins folder is an add-on, or a resource pack for Java's game, by its name.
 pub fn is_one(file: &Path) -> bool {
-    file.file_name().is_some_and(|n| ends_in(&n.to_string_lossy(), &[".mcaddon", ".mcpack"]))
+    file.file_name().is_some_and(|n| ends_in(&n.to_string_lossy(), &[".mcaddon", ".mcpack", ".zip"]))
 }
 
 /// The files of an add-on, by their paths in it.
@@ -63,10 +64,24 @@ impl Pack {
             pack.add_zip(zip, "", &mut 0)?;
         }
         pack.from.push(file.into());
-        if !pack.files.keys().any(|f| f.rsplit('/').next() == Some("manifest.json")) {
-            return Err("this is no add-on: there is no manifest.json in it".into());
+        if pack.top("manifest.json").is_none() && !pack.is_java() {
+            let either = "neither a manifest.json, as add-ons for Bedrock have, nor a pack.mcmeta, as resource packs for Java have";
+            return Err(match ends_in(&file.to_string_lossy(), &[".zip"]) {
+                true => format!("this is no plugin: there is {either}, in it"),
+                false => "this is no add-on: there is no manifest.json in it".into(),
+            });
         }
         Ok(pack)
+    }
+
+    /// How many folders deep the first file of that name lies.
+    fn top(&self, name: &str) -> Option<usize> {
+        self.files.keys().filter(|f| f.rsplit('/').next() == Some(name)).map(|f| f.matches('/').count()).min()
+    }
+
+    /// It is no add-on but a resource pack for Java's game.
+    pub fn is_java(&self) -> bool {
+        self.top(java_pack::META).is_some_and(|java| self.top("manifest.json").is_none_or(|bedrock| java < bedrock))
     }
 
     fn nothing() -> Pack {
@@ -191,7 +206,8 @@ impl Pack {
                 .ok_or_else(|| format!("\"{id}\" before the = in its name can be no plugin's id: lowercase letters, digits, - and _"));
         }
         let mut names: BTreeMap<String, usize> = BTreeMap::new();
-        let of_things = |f: &str| ["items/", "blocks/", "entities/", "entity/"].iter().any(|of| f.starts_with(of) || f.contains(&format!("/{of}")));
+        let java = self.is_java();
+        let of_things = |f: &str| !java && ["items/", "blocks/", "entities/", "entity/"].iter().any(|of| f.starts_with(of) || f.contains(&format!("/{of}")));
         for file in self.files.keys().filter(|f| f.ends_with(".json") && of_things(f)) {
             let text = self.read(file).unwrap_or_default();
             if let Some((space, _)) = identifier(&String::from_utf8_lossy(&text)).and_then(|id| id.split_once(':')).filter(|(space, _)| *space != "minecraft") {
@@ -397,12 +413,17 @@ pub fn java_has(path: &str) -> bool {
     path.strip_prefix("structure/").map_or_else(|| crate::vanilla::datapack().contains(path), |building| crate::vanilla::structures().contains(building))
 }
 
+/// Mojang could not be asked for a file.
+static AWAY: AtomicBool = AtomicBool::new(false);
+
 /// A file of Bedrock's own resource pack, or of its behaviour pack with that before its name
 /// (`behavior_pack/entities/zombie.json`), which an add-on may name without bringing it. When Mojang cannot be reached,
 /// nobody is made to wait for it again and again: what is missing then comes with the next start.
 pub fn game_file(path: &str) -> Option<Vec<u8>> {
-    static AWAY: AtomicBool = AtomicBool::new(false);
-    const FOLDERS: [&str; 10] = [
+    const FOLDERS: [&str; 13] = [
+        "biomes/",
+        "fogs/",
+        "behavior_pack/biomes/",
         "textures/",
         "models/",
         "animations/",
@@ -418,7 +439,7 @@ pub fn game_file(path: &str) -> Option<Vec<u8>> {
     let named = path.len() <= 200
         && path.bytes().all(fine)
         && !path.contains("..")
-        && (FOLDERS.iter().any(|f| path.starts_with(f)) || ["blocks.json", "sounds.json"].contains(&path));
+        && (FOLDERS.iter().any(|f| path.starts_with(f)) || ["blocks.json", "sounds.json", "biomes_client.json"].contains(&path));
     if !named {
         return None;
     }
@@ -430,6 +451,16 @@ pub fn game_file(path: &str) -> Option<Vec<u8>> {
         }
         None
     })
+}
+
+/// Asks Mojang for these files of the game's, those that are not there yet, several at a time.
+pub fn fetch(paths: &[String]) {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..paths.len().min(8) {
+            s.spawn(|| while paths.get(next.fetch_add(1, Relaxed)).is_some_and(|p| game_file(p).is_some() || !AWAY.load(Relaxed)) {});
+        }
+    });
 }
 
 /// What is in a PNG or TGA file.
