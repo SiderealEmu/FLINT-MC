@@ -386,7 +386,7 @@ fn names_outside(v: &Value, seen: &mut Vec<String>) -> bool {
 /// Every id of a kind ("loot_table", "item_modifier"): vanilla's and the data packs', sorted.
 pub fn ids(kind: &str) -> Vec<String> {
     let prefix = format!("{kind}/");
-    let mut out: Vec<String> = items::datapack_list(&prefix).filter_map(|p| p.strip_prefix(&prefix)).map(|n| format!("minecraft:{}", n.strip_suffix(".json").unwrap_or(n))).collect();
+    let mut out: Vec<String> = items::datapack_list(&prefix).filter_map(|p| p.strip_prefix(&prefix)).map(|n| crate::data::start_files::full(n.strip_suffix(".json").unwrap_or(n))).collect();
     out.extend(packs().read().iter().filter(|(_, v)| v.is_some()).filter_map(|(k, _)| k.strip_prefix(&prefix).map(str::to_string)));
     out.sort();
     out.dedup();
@@ -452,15 +452,25 @@ fn load_file(kind: &str, name: &str) -> Option<Arc<Value>> {
     }
     let name = name.strip_prefix("minecraft:").unwrap_or(name);
     if name.contains(':') {
-        // Not vanilla's: a plugin's (the loot table of its block), which its content keeps.
-        return crate::plugin::content::datapack_json(kind, name);
+        // Not vanilla's: a plugin's (the loot table of its block), which its content keeps, or a
+        // file that packs bring for the start.
+        if let Some(v) = crate::plugin::content::datapack_json(kind, name) {
+            return Some(v);
+        }
     }
     let key = format!("{kind}/{name}");
     if items::hidden(&key) {
         return None;
     }
     let mut c = cache().lock();
-    c.entry(key.clone()).or_insert_with(|| items::datapack_json(&key).map(Arc::new)).clone()
+    let read = || {
+        let mut v = items::datapack_json(&key)?;
+        if kind == "villager_trade" {
+            crate::plugin::loot::name_own_goods(&mut v);
+        }
+        Some(Arc::new(v))
+    };
+    c.entry(key.clone()).or_insert_with(read).clone()
 }
 
 /// Roll a loot table ("blocks/stone", "entities/zombie"...). Unknown tables drop nothing.

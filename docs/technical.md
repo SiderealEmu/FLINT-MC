@@ -1837,6 +1837,8 @@ what it sends.
   (`plugin-sdk/js/scripts/addon`): its JSON becomes what a plugin's `content` is made of, with geometry as the boxes of a Java
   block model. `src/plugin/addons.rs` unpacks it, turns its pictures into what both editions take, and knows Java's names of
   Bedrock's items, blocks of all versions and sounds. All of it is read once, as the server starts, and let go of then.
+  Its trade tables become the `trade_set` and `villager_trade` files of a data pack (`addon/trades.js`), with a few words of Flint's
+  own where Java's format has none (`src/game/trade.rs`).
   The add-on's scripts run in the same instance: `addon/api` is Mojang's `@minecraft/server` and `@minecraft/server-ui`, written with
   the SDK. What an add-on names and does not bring is the game's own (`addon/game.js`): those files come from Mojang's samples, one by
   one, and stay in the cache (`vanilla::bedrock::file`). A resource pack for Java's game (`.zip`) goes the same way in, but its files

@@ -48,8 +48,8 @@ function solidity(material) {
 const gamesFile = id => `entities/${id === 'minecraft:cod' ? 'fish' : id.slice('minecraft:'.length)}.json`
 
 export class Mobs {
-  constructor(addon, names, shapes, loot, sounds, items, particles) {
-    Object.assign(this, { addon, names, shapes, loot, sounds, items, particles })
+  constructor(addon, names, shapes, loot, sounds, items, particles, trades) {
+    Object.assign(this, { addon, names, shapes, loot, sounds, items, particles, trades })
     const of = (folder, key) => new Map(addon.all(addon.resources, folder).flatMap(([, file]) => Object.entries(file[key] ?? {})))
     this.looks = new Map(addon.all(addon.resources, 'entity').flatMap(([, file]) => {
       const about = file['minecraft:client_entity']?.description
@@ -113,7 +113,9 @@ export class Mobs {
     const { height = 1 } = component(all, 'collision_box') ?? {}
     const seat = component(all, 'rideable')
 
-    if (has('economy_trade_table') || has('trade_table') || has('npc')) return { mob: 'minecraft:villager', friendly: true }
+    if (has('economy_trade_table') || has('trade_table')) return { mob: 'minecraft:villager', friendly: true }
+    // (Somebody to talk to, who looks for no work.)
+    if (has('npc')) return { mob: 'minecraft:villager', data: '{VillagerData:{type:"minecraft:plains",profession:"minecraft:nitwit",level:1}}', friendly: true }
     if (!moves) return { mob: 'minecraft:pig', data: '{NoAI:1b,Silent:1b,PersistenceRequired:1b}', still: true, seat, friendly: true }
     if (does('swell') || does('explode')) return { mob: 'minecraft:creeper' }
     if (does('ranged_attack') || has('shooter')) {
@@ -174,6 +176,8 @@ export class Mobs {
       if (value) this.loot.standIn(`entities/${name}`, value, this.names.id)
       else this.addon.note(`${id} drops nothing: there is no ${table}`)
     }
+    const goods = (component(all, 'economy_trade_table') ?? component(all, 'trade_table'))?.table
+    if (goods) this.trades.own(id, name, goods, JSON.stringify(file).includes('"minecraft:trade_resupply"'))
     return { mob, id, seat: like.seat, like: like.mob }
   }
 
@@ -244,11 +248,12 @@ export class Mobs {
       return void this.addon.note(`${id} looks like the mob it is made like: ${shape} is not in the add-on`)
     }
     const { like, ...plain } = found
+    const width = plain.description?.texture_width ?? picture.width
     const bones = look.seen(found.bones ?? []).map(({ poly_mesh: mesh, texture_meshes: flat, ...bone }) => bone)
     const own = this.movements(name, id, about, bones)
     return {
       shape: {
-        geometry: JSON.stringify({ format_version: '1.12.0', 'minecraft:geometry': [{ ...plain, description: { identifier: `geometry.${name}`, texture_width: picture.width, texture_height: picture.height, ...plain.description }, bones }] }),
+        geometry: JSON.stringify({ format_version: '1.12.0', 'minecraft:geometry': [{ ...plain, description: { identifier: `geometry.${name}`, texture_width: width, texture_height: Math.round((width * picture.height) / picture.width), ...plain.description }, bones }] }),
         texture: picture.png,
         animations: own && JSON.stringify({ format_version: '1.8.0', animations: own }),
         head: bones.find(bone => bone.name.toLowerCase() === 'head')?.name,

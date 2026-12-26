@@ -52,6 +52,8 @@ package flint:script {
     java-keys: func(english: list<string>) -> list<list<string>>;
     java-item: func(name: string, data: u32) -> option<string>;
     java-sound: func(name: string) -> option<string>;
+    /// Java's name of the potion in a bottle with this number: \`night_vision\`.
+    java-potion: func(number: u32) -> option<string>;
     /// Whether the game's own data pack has a file: \`worldgen/template_pool/village/plains/houses\`.
     java-has: func(path: string) -> bool;
     /// A file of the game's own resource pack, as Mojang publishes it for people who make packs, and a picture of it.

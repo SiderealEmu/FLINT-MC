@@ -14,6 +14,7 @@
     "marsh_amber_boots": { "textures": "textures/items/amber_boots" },
     "marsh_pebble": { "textures": "textures/items/pebble" },
     "marsh_heron_egg": { "textures": "textures/items/heron_egg" },
-    "marsh_mudling_egg": { "textures": "textures/items/mudling_egg" }
+    "marsh_mudling_egg": { "textures": "textures/items/mudling_egg" },
+    "marsh_pedlar_egg": { "textures": "textures/items/pedlar_egg" }
   }
 }

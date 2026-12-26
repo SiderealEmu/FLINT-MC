@@ -1,0 +1,84 @@
+{
+  "tiers": [
+    {
+      "total_exp_required": 0,
+      "groups": [
+        {
+          "num_to_select": 1,
+          "trades": [
+            {
+              "wants": [{"item": "marsh:salt", "quantity": 12, "price_multiplier": 0.05}],
+              "gives": [{"item": "minecraft:emerald"}],
+              "trader_exp": 5,
+              "max_uses": 4
+            }
+          ]
+        },
+        {
+          "num_to_select": 1,
+          "trades": [
+            {
+              "wants": [{"item": "minecraft:emerald", "quantity": 2, "price_multiplier": 0.05}],
+              "gives": [{"item": "marsh:lamp"}],
+              "trader_exp": 2,
+              "max_uses": 8
+            },
+            {
+              "wants": [{"item": "minecraft:emerald", "quantity": 1, "price_multiplier": 0.05}],
+              "gives": [{"item": "marsh:reed_chair"}],
+              "trader_exp": 2,
+              "max_uses": 8
+            }
+          ]
+        },
+        {
+          "trades": [
+            {
+              "wants": [{"item": "minecraft:emerald", "quantity": 1, "price_multiplier": 0.05}],
+              "gives": [{"choice": [{"item": "marsh:reed_tea", "quantity": 2}, {"item": "marsh:salted_cod", "quantity": 3}]}],
+              "trader_exp": 1,
+              "max_uses": 8
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "total_exp_required": 10,
+      "groups": [
+        {
+          "num_to_select": 1,
+          "trades": [
+            {
+              "wants": [{"item": "marsh:amber", "quantity": 1, "price_multiplier": 0.2}],
+              "gives": [{"item": "minecraft:emerald", "quantity": 3}],
+              "trader_exp": 10,
+              "max_uses": 4
+            }
+          ]
+        },
+        {
+          "num_to_select": 1,
+          "trades": [
+            {
+              "wants": [{"item": "minecraft:emerald", "quantity": 6, "price_multiplier": 0.2}],
+              "gives": [{"item": "marsh:amber_pickaxe", "functions": [{"function": "enchant_with_levels", "levels": {"min": 5, "max": 15}}]}],
+              "trader_exp": 10,
+              "max_uses": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "total_exp_required": 70,
+      "trades": [
+        {
+          "wants": [{"item": "minecraft:emerald", "quantity": 7, "price_multiplier": 0.2}, {"item": "minecraft:compass", "quantity": 1}],
+          "gives": [{"item": "minecraft:map", "functions": [{"function": "exploration_map", "destination": "swamp_hut"}]}],
+          "max_uses": 1
+        }
+      ]
+    }
+  ]
+}

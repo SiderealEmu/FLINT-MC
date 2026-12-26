@@ -622,7 +622,7 @@ pub fn notify_trade(m: &mut Mob, cx: &mut Cx, index: usize, who: uuid::Uuid) -> 
     s.xp += offer_xp;
     s.last_traded = Some(who);
     let d = get(m);
-    let level_up = can_level_up(d.level) && xp(m) >= max_xp(d.level);
+    let level_up = can_level_up(d.level) && xp(m) >= max_xp(d.level) && (!trade::has_own(m) || trade::own_set(m, d.level + 1).is_some());
     if level_up {
         set(m, Data { level: d.level + 1, ..d });
         super::super::combat::add_effect(m, crate::game::effect::Effect::new(crate::game::effect::REGENERATION, 200, 0));
@@ -728,6 +728,14 @@ pub fn should_restock(m: &mut Mob, cx: &mut Cx) -> bool {
     let s = st(m);
     let allowed = s.restocks_today == 0 || (s.restocks_today < 2 && now > s.last_restock + 2400);
     allowed && s.offers.iter().flatten().any(Offer::needs_restock)
+}
+
+/// A merchant of a plugin's own, with goods of its own, has no workplace: every few seconds it looks
+/// whether it is time for new ones.
+pub fn resupply_own(m: &mut Mob, cx: &mut Cx) {
+    if m.own.is_some() && (cx.tick as i64 + m.id as i64) % 100 == 0 && trade::own_restocks(m) && should_restock(m, cx) {
+        restock(m, cx);
+    }
 }
 
 /// What the others see of a villager this tick (`now`: the game time).
@@ -1017,13 +1025,14 @@ impl Behavior for Villager {
         }
     }
     /// `Villager.tick` after `super.tick()`: the head shaking runs down.
-    fn tick(&self, m: &mut Mob, _cx: &mut Cx) {
+    fn tick(&self, m: &mut Mob, cx: &mut Cx) {
         let n = m.data.int(meta::ABSTRACT_VILLAGER_UNHAPPY_COUNTER);
         if n > 0 {
             m.data.set(meta::ABSTRACT_VILLAGER_UNHAPPY_COUNTER, Value::Int(n - 1));
         }
         sync_trade(m);
-        maybe_decay_gossip(m, _cx.tick as i64);
+        maybe_decay_gossip(m, cx.tick as i64);
+        resupply_own(m, cx);
     }
     /// `mobInteract`: trade, or shake its head (babies, or nothing to sell).
     fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &super::super::scene::Ent, hand: u8, _item: &ItemStack) -> super::Interact {

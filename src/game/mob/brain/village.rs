@@ -305,7 +305,8 @@ pub fn acquire_poi(
         }
         next_start = now + 20 + m.rng.int(20) as i64;
         cache.retain(|_, r| r.still_valid(now));
-        let prof = profession(m);
+        // (One of a plugin's own that sells its own goods wants no workplace, as if it were a nitwit.)
+        let prof = if mem == Mem::PotentialJobSite && crate::game::trade::has_own(m) { villager::NITWIT } else { profession(m) };
         let center = m.block_pos();
         // Vanilla sorts the whole stream, so the retry test meets every place in range.
         let mut found: Vec<(Kind, [i32; 3])> = Vec::new();

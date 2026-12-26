@@ -395,6 +395,7 @@ pub fn add_to_linker<T: 'static>(linker: &mut Linker<T>, script: fn(&T) -> Optio
     source.func_wrap("bedrock-has-picture", |_: Of<T>, (name,): (String,)| Ok((repaint::bedrock_has(&name),)))?;
     source.func_wrap("java-keys", |_: Of<T>, (english,): (Vec<String>,)| Ok((addons::java_keys(&english),)))?;
     source.func_wrap("java-item", |_: Of<T>, (name, data): (String, u32)| Ok((addons::java_item(&name, data),)))?;
+    source.func_wrap("java-potion", |_: Of<T>, (number,): (u32,)| Ok((addons::java_potion(number),)))?;
     source.func_wrap("bedrock-item", |_: Of<T>, (name,): (String,)| Ok((addons::bedrock_item(&name),)))?;
     source.func_wrap("java-block", |_: Of<T>, (name, states): (String, String)| Ok((addons::java_block(&name, &states),)))?;
     source.func_wrap("bedrock-block", |_: Of<T>, (block,): (String,)| Ok((addons::bedrock_block(&block),)))?;

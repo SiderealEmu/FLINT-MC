@@ -1511,6 +1511,30 @@ mod tests {
         assert!(e.contains("minecraft:worldgen/biome]: [minecraft:desert]") && e.contains("minecraft:dimension_type]: [minecraft:the_end]"), "{e}");
     }
 
+    /// A pack's trades may lie under a name of its own.
+    #[test]
+    fn trades_under_a_packs_own_name() {
+        use crate::game::{loot, trade};
+        let Some(dir) = own_process("trades_under_a_packs_own_name") else { return };
+        pack(
+            &dir,
+            &[
+                ("shop/villager_trade/fruit/apples.json", json!({"wants": {"id": "minecraft:emerald"}, "gives": {"id": "minecraft:apple"}})),
+                ("shop/tags/villager_trade/fruit.json", json!({"values": ["shop:fruit/apples"]})),
+                ("minecraft/trade_set/farmer/level_1.json", json!({"trades": ["shop:fruit/apples"], "amount": 1})),
+                ("shop/trade_set/stall/level_1.json", json!({"trades": "#shop:fruit", "amount": 1})),
+            ],
+        );
+        read(&dir, None);
+        check().unwrap();
+        for (trader, set) in [("minecraft:farmer", "farmer/level_1"), ("shop:stall", "shop:stall/level_1")] {
+            let mut offers = Vec::new();
+            trade::roll_set(set, &loot::Ctx { random: loot::Rand::seeded(1), ..Default::default() }, &mut offers);
+            assert_eq!(offers.iter().map(|o| o.sell.info().name).collect::<Vec<_>>(), ["apple"], "{set}");
+            assert!(trade::known(Some(trader)).iter().any(|t| t.level == 1 && t.id == "shop:fruit/apples"), "{trader}");
+        }
+    }
+
     /// `trade_rebalance` brings its own trades, and only to worlds made with it.
     #[test]
     fn the_trade_experiment_changes_the_trades() {

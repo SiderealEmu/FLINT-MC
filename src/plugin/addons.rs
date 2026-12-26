@@ -319,6 +319,11 @@ pub fn java_item(name: &str, data: u32) -> Option<String> {
     crate::bedrock::java_item(&plain, data as u16).map(|n| format!("minecraft:{n}"))
 }
 
+/// What Java calls the potion in one of Bedrock's bottles, by its number.
+pub fn java_potion(number: u32) -> Option<String> {
+    crate::bedrock::potion_name(number).map(str::to_string)
+}
+
 /// What Bedrock calls one of Java's items (`minecraft:beef`).
 pub fn bedrock_item(name: &str) -> Option<String> {
     let id = crate::data::items::item_id(name.strip_prefix("minecraft:").unwrap_or(name))?;
@@ -420,7 +425,7 @@ static AWAY: AtomicBool = AtomicBool::new(false);
 /// (`behavior_pack/entities/zombie.json`), which an add-on may name without bringing it. When Mojang cannot be reached,
 /// nobody is made to wait for it again and again: what is missing then comes with the next start.
 pub fn game_file(path: &str) -> Option<Vec<u8>> {
-    const FOLDERS: [&str; 13] = [
+    const FOLDERS: [&str; 14] = [
         "biomes/",
         "fogs/",
         "behavior_pack/biomes/",
@@ -434,6 +439,7 @@ pub fn game_file(path: &str) -> Option<Vec<u8>> {
         "texts/",
         "behavior_pack/entities/",
         "behavior_pack/loot_tables/",
+        "behavior_pack/trading/",
     ];
     let fine = |b: u8| b.is_ascii_alphanumeric() || b"/_-.".contains(&b);
     let named = path.len() <= 200
@@ -673,6 +679,14 @@ mod tests {
             ("minecraft:stone", 0, "stone"),
             ("minecraft:beef", 0, "beef"),
             ("minecraft:cooked_porkchop", 0, "cooked_porkchop"),
+            ("minecraft:horsearmorgold", 0, "golden_horse_armor"),
+            ("minecraft:banner_pattern", 3, "mojang_banner_pattern"),
+            ("minecraft:chest_boat", 7, "bamboo_chest_raft"),
+            ("minecraft:chest_boat", 8, "cherry_chest_boat"),
+            ("minecraft:muttonRaw", 0, "mutton"),
+            ("minecraft:concretePowder", 1, "orange_concrete_powder"),
+            ("minecraft:emptyMap", 0, "map"),
+            ("minecraft:record_pigstep", 0, "music_disc_pigstep"),
         ] {
             assert_eq!(java_item(name, data).as_deref(), Some(format!("minecraft:{java}").as_str()), "{name} {data}");
         }

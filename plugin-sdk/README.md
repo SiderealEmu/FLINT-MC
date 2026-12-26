@@ -488,6 +488,7 @@ server does. The [example plugins](examples) have tests to look at.
 | `Alex sends` | a form with fields |
 | `Alex clicks "Free bread"` | an item of the open menu by the name it shows, `Alex clicks minecraft:bread` by what it is, `Alex clicks slot 11` by its place |
 | | after it: `with shift`, `with the right button`, and `in the inventory` for what the player has |
+| `Alex buys "Bread"` | what a merchant sells, once: the price is taken from the inventory. Also `Alex buys minecraft:bread 3 times` |
 | `Alex closes` | the form or the menu |
 
 **What is to be so**
