@@ -1648,8 +1648,8 @@ mod tests {
             "examples/dragon.js",
             "test/scripts/every.js",
             "../addons/saltmarsh.mcaddon",
-            "../tests/ground-addon/ground.mcaddon ../tests/ground-addon/tests",
-            "../tests/ground-addon/old.mcaddon ../tests/ground-addon/old-tests",
+            "test/ground-addon/ground.mcaddon test/ground-addon/tests",
+            "test/ground-addon/old.mcaddon test/ground-addon/old-tests",
         ] {
             let mut said = Vec::new();
             // (With the folder of its tests, if that is not beside it.)
