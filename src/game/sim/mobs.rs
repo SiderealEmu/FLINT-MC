@@ -894,10 +894,15 @@ impl Sim {
     /// shown. Those out there stand still, but they are seen, and they count when new ones want
     /// to come. Past the furthest that animals and monsters are seen Flint leaves them on the disk).
     fn update_entity_chunks(&mut self, env: &Env) {
+        self.take_in_entities(env);
+        self.ask_for_entities();
+    }
+
+    /// The entities that were read since the last time come into the world.
+    fn take_in_entities(&mut self, env: &Env) {
         let loaded = self.mobs.store.as_ref().map_or_else(Vec::new, |s| s.take_loaded(|c| self.world.is_ours(ChunkPos { x: c.0, z: c.1 })));
         // For plugins (`on-chunk-load`, `on-chunk-unload`).
         let mut came: Vec<(i32, i32, bool)> = Vec::new();
-        let mut gone: Vec<(i32, i32)> = Vec::new();
         for l in loaded {
             if self.mobs.chunks.get(&(l.cx, l.cz)) != Some(&Saved::Loading) {
                 continue; // let go of while it was being read
@@ -935,9 +940,14 @@ impl Sim {
         if !came.is_empty() {
             self.plugin_chunks(came, Vec::new());
         }
+    }
+
+    /// Have those of chunks near players read, and put away those far from everyone.
+    fn ask_for_entities(&mut self) {
         if self.tick % 5 != 0 {
             return;
         }
+        let mut gone: Vec<(i32, i32)> = Vec::new();
         const SEEN: i32 = 10;
         let reach = self.s.simulation_distance.max(self.s.view_distance.min(SEEN)) + 2;
         let centers: Vec<(i32, i32)> = self.players.values().map(|p| p.chunk()).collect();
@@ -1126,7 +1136,21 @@ impl Sim {
     /// still being read, adding them to what the file holds, and takes them out of the world
     /// so a second shutdown save does not write them twice.
     pub(super) fn save_mobs(&mut self, shutdown: bool) {
-        let _ = self.write_mobs(shutdown);
+        let left = self.write_mobs(shutdown);
+        if !left.is_empty() && !shutdown {
+            // They stand in land that has only just come: its own are read first (vanilla's `saveAll` waits for
+            // them as well).
+            for (c, _) in left {
+                if !self.mobs.chunks.contains_key(&c) {
+                    self.mobs.chunks.insert(c, Saved::Loading);
+                    self.mob_store().read(c.0, c.1);
+                }
+            }
+            self.mob_store().wait_read();
+            let env = self.mob_env();
+            self.take_in_entities(&env);
+            let _ = self.write_mobs(false);
+        }
         if let Some(s) = &self.mobs.store {
             s.flush();
         }

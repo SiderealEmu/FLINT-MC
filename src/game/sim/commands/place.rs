@@ -630,6 +630,22 @@ mod tests {
             let heard = run(&mut s, "data get block 8 -50 10 listener.selector.event.game_event");
             assert_eq!(heard.ends_with("\"minecraft:block_destroy\""), hears, "{block}: {heard}");
         }
+        // A new crafter goes by its block, and a vault that thinks has a comparator without a floor fall.
+        run(&mut s, "setblock 3 -45 1 crafter[triggered=true] strict");
+        assert!(run(&mut s, "data get block 3 -45 1 triggered").ends_with(": 1"));
+        run(&mut s, "setblock 5 -45 1 vault[vault_state=unlocking] strict");
+        run(&mut s, "setblock 6 -45 1 stone strict");
+        run(&mut s, "setblock 7 -45 1 comparator strict");
+        s.run_tick();
+        assert_eq!(run(&mut s, "execute if block 7 -45 1 comparator"), "Test failed");
+        // A copy has heard what the first one has.
+        run(&mut s, "fill 8 -50 10 8 -49 10 air strict");
+        run(&mut s, "setblock 8 -50 10 stone");
+        run(&mut s, "setblock 8 -49 10 torch");
+        run(&mut s, "setblock 8 -50 10 sculk_sensor");
+        run(&mut s, "clone 8 -50 10 8 -50 10 8 -50 14 strict");
+        let heard = run(&mut s, "data get block 8 -50 14 listener.selector.event.game_event");
+        assert!(heard.ends_with("\"minecraft:block_destroy\""), "{heard}");
         template::forget("flint:shelf");
     }
 
