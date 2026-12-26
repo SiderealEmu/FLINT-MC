@@ -146,7 +146,7 @@ impl Sim {
             for c in came.iter().filter_map(Tag::as_compound) {
                 let at = c.list("Pos").and_then(|p| Some([p.first()?.as_f64()?, p.get(1)?.as_f64()?, p.get(2)?.as_f64()?]));
                 if at.is_some_and(|p| inside(p.map(|v| v.floor() as i32), lo, hi)) {
-                    self.add_generated(c, &mut dice);
+                    self.add_with_land(c, &mut dice);
                 }
             }
         }

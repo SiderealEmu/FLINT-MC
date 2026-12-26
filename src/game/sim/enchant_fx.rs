@@ -198,6 +198,9 @@ impl View for Live<'_> {
     fn outside_height(&self, y: i32) -> bool {
         View::outside_height(&*self.0.world, y)
     }
+    fn raw_brightness(&self, p: At) -> i32 {
+        View::raw_brightness(&*self.0.world, p)
+    }
     /// `UnobstructedPredicate` tries a whole block.
     fn unobstructed(&self, p: At) -> bool {
         !self.0.obstructed([p.x, p.y, p.z], kind::default_state("stone"))

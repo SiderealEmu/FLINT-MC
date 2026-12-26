@@ -80,6 +80,7 @@ export class Mobs {
       return about ? [[about.identifier, about]] : []
     }))
     this.animations = of('animations', 'animations')
+    this.movement = full => this.animations.get(full) ?? addon.game.animation(full)
     this.controllers = of('animation_controllers', 'animation_controllers')
     this.drawn = controllersOf(addon)
     this.heard = addon.merged('sounds.json', file => file.entity_sounds?.entities ?? {})
@@ -89,8 +90,8 @@ export class Mobs {
     }))
   }
 
-  /** The components a new one has: its own, and those of the groups that its first event adds. */
-  components(entity) {
+  /** The components a new one has: its own, and those of the groups that its first event adds. `begins`: gets the names of those. */
+  components(entity, begins = []) {
     const groups = entity.component_groups ?? {}
     const events = entity.events ?? {}
     const all = { ...entity.components }
@@ -106,7 +107,10 @@ export class Mobs {
     const comes = step => !step.filters || holds(step.filters)
     const run = (event, depth = 0) => {
       if (!event || depth > 8) return
-      for (const name of list(event.add?.component_groups)) Object.assign(all, groups[name])
+      for (const name of list(event.add?.component_groups)) {
+        Object.assign(all, groups[name])
+        begins.push(name)
+      }
       for (const step of event.sequence ?? []) if (comes(step)) run(step, depth + 1)
       const chances = (event.randomize ?? []).filter(comes)
       if (chances.length) run(chances.reduce((most, one) => ((one.weight ?? 1) > (most.weight ?? 1) ? one : most)), depth + 1)
@@ -198,7 +202,7 @@ export class Mobs {
     const path = look.pictures.find(one => one && this.addon.fileOf(one, ['.png', '.tga'])) ?? look.pictures[0]
     const picture = this.addon.sized(path, solidity(String(look.material)), 512)
     if (!picture) return undefined
-    const found = this.shapes.get(shape)
+    const found = this.shapes.get(shape) ?? this.addon.game.shape(shape)
     if (!found) {
       // One of the game's own shapes: that of a person at least is known here.
       if (/humanoid|player|zombie|skeleton/.test(shape) && picture.width === 64 && picture.height === 64) return { [/slim/i.test(shape) ? 'slim-person' : 'person']: picture.png }
@@ -221,14 +225,14 @@ export class Mobs {
   /** Its animations by what they are for, which their names say: `walk`, `idle`, `attack`, `hurt`, `death`. */
   movements(name, id, given, scripts, bones) {
     const variables = variablesOf(scripts)
-    const all = Object.entries(given).filter(([short, full]) => typeof full === 'string' && this.animations.has(full) && !/baby|look_at/.test(short + full))
+    const all = Object.entries(given).filter(([short, full]) => typeof full === 'string' && !/baby|look_at/.test(short + full) && this.movement(full))
     const note = why => this.addon.note(`${id} moves a little less than on Bedrock: ${why}`)
     const own = {}
     const taken = new Set()
     const put = (role, moves) => {
       if (moves) own[role] = role === 'walk' || role === 'idle' ? { ...moves, loop: true } : moves
     }
-    const made = (full, role) => movement(this.animations.get(full), bones, variables, { length: usualLength[role], note })
+    const made = (full, role) => movement(this.movement(full), bones, variables, { length: usualLength[role], note })
     for (const [role, called] of roles) {
       if (own[role]) continue
       const found = all.find(([short, full]) => !taken.has(full) && called.test(`${short} ${full.split('.').slice(2).join('.')}`.toLowerCase()))
@@ -284,7 +288,7 @@ export class Mobs {
   /** The picture of its spawn egg. */
   egg(about) {
     if (about?.texture) {
-      const of = this.items.textures[about.texture]?.textures
+      const of = this.items.textures[about.texture]?.textures ?? this.addon.game.item(about.texture)
       const path = Array.isArray(of) ? of[about.texture_index ?? 0] : of
       return this.addon.picture(typeof path === 'string' ? path : (path?.path ?? about.texture), 'square', 64)
     }

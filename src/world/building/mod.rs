@@ -36,6 +36,11 @@ pub fn old_block_of_bedrock(name: &str) -> Option<&'static str> {
     old::bedrock(name, &[]).map(|state| old::split(state).0)
 }
 
+/// The state that is most like a block of Bedrock's (`{name, states}`), of today or of an older version.
+pub fn state_of_bedrock(block: &Compound) -> Option<u16> {
+    bedrock::state(block).ok()
+}
+
 /// No block: what is there stays (a structure void).
 pub const NONE: u16 = u16::MAX;
 /// How many blocks a building may have, a file unpacked may be long.

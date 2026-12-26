@@ -494,3 +494,34 @@ fn plugins_hear_of_emotes() {
     s.players.get_mut(&id).unwrap().dead = true;
     assert_eq!(does(&mut s).1, 0, "the dead do not dance");
 }
+
+/// What a plugin asks and does at once: the item on the pointer, a push for who glides, how ready a weapon is.
+#[test]
+fn plugins_have_the_pointer_and_push_gliders() {
+    use crate::plugin::Host;
+    let mut s = sim("news-pointer");
+    calm(&mut s);
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.flush();
+    while rx.try_recv().is_ok() {}
+    let item = |id: &str, count| pl::ItemStack { id: format!("minecraft:{id}"), count, name: None, lore: Vec::new(), enchantments: Vec::new(), damage: 0, components: None };
+    assert!(s.cursor_item(id).is_none());
+    s.set_cursor_item(id, Some(&item("diamond", 3))).unwrap();
+    assert_eq!(s.cursor_item(id).map(|i| (i.id, i.count)), Some(("minecraft:diamond".into(), 3)));
+    s.flush();
+    let shown = std::iter::from_fn(|| rx.try_recv().ok()).filter(|e| matches!(&**e, Event::Inventory { cursor: Some(c), .. } if c.count == 3)).count();
+    assert_eq!(shown, 1, "their client is told");
+    s.set_cursor_item(id, None).unwrap();
+    assert!(s.cursor_item(id).is_none() && s.set_cursor_item(id, Some(&item("no_such_thing", 1))).is_err() && s.set_cursor_item(-5, None).is_err());
+
+    assert!(s.boost_glide(id, None).unwrap_err().contains("does not glide"));
+    s.players.get_mut(&id).unwrap().fall_flying = true;
+    assert!(s.boost_glide(id, Some(&item("stick", 1))).unwrap_err().contains("no firework rocket"));
+    let rocket = s.boost_glide(id, None).unwrap();
+    assert_eq!(crate::game::mob::projectile::proj(&s.mobs.list[&rocket]).unwrap().attached, Some(id));
+
+    s.players.get_mut(&id).unwrap().attack_ticker = 0;
+    assert!(s.attack_strength(id) < 0.3);
+    s.players.get_mut(&id).unwrap().attack_ticker = 100;
+    assert_eq!((s.attack_strength(id), s.attack_strength(-5)), (1.0, 0.0));
+}

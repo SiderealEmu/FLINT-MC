@@ -42,7 +42,7 @@ fn plain() -> &'static HashMap<u32, u16> {
     })
 }
 
-fn state(c: &Compound) -> Result<u16, String> {
+pub(super) fn state(c: &Compound) -> Result<u16, String> {
     let full = c.str("name").unwrap_or("?");
     let name = full.strip_prefix("minecraft:").unwrap_or(full);
     let mut props: Vec<(String, String)> = Vec::new();
