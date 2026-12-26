@@ -100,7 +100,6 @@ pub fn color(id: u8) -> u32 {
     INFO.get(id as usize).map_or(0, |i| i.0)
 }
 
-#[allow(dead_code)] // tooltips and mob AI (later)
 pub fn category(id: u8) -> i8 {
     INFO.get(id as usize).map_or(0, |i| i.1)
 }

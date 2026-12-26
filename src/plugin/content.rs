@@ -1512,7 +1512,10 @@ pub fn check(mut declared: Declared) -> Checked {
     }
     let skins = skins::check(declared.skins, &mut left_out);
     let actors: std::collections::HashSet<&str> = models.iter().map(|m| m.id.as_str()).chain(mobs::shapes_of(&mobs).map(|s| s.actor.as_str())).collect();
-    let paintings = arts::settle(declared.paintings, |name| actors.contains(name));
+    let mut paintings = arts::of_packs(&extra.java);
+    paintings.retain(|p| declared.paintings.iter().all(|own| own.id != p.id));
+    paintings.extend(declared.paintings);
+    let paintings = arts::settle(paintings, |name| actors.contains(name));
     let particles = sparks::check(declared.particles, &mut left_out);
     let there = |id: &str, sound: bool| if sound { sounds.iter().any(|s| s.id == id) } else { particles.iter().any(|p| p.id == id) };
     for shape in mobs::shapes_of(&mobs) {
@@ -1996,7 +1999,8 @@ impl Registry {
             .collect();
         let looks = looks_apart(&blocks);
         let crack_tints = crack_tints(&blocks, &block_textures, &models);
-        let item_looks = item_looks::make(&mut extra, first_bedrock_id as i32 + items.len() as i32);
+        let sent = !(items.is_empty() && icons.is_empty() && models.is_empty() && extra.bedrock.is_empty());
+        let item_looks = item_looks::make(&mut extra, first_bedrock_id as i32 + items.len() as i32, sent);
         let java = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, &menu_pictures, on_screen, toasts, leaves.as_deref(), &translated, &extra.java);
         let views_on_bedrock = looks_of_players.is_some() && super::helmet_view::any(&items);
         let bedrock = bedrock_pack(own_body, leaves.as_deref(), &items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &menu_pictures, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock);

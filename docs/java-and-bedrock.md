@@ -121,6 +121,8 @@ numbers and settings.
 | Reading a lectern | Opens its own screen, with a button to take the book | You read the book on the lectern. Punch it to take the book | **Can't fix**: Bedrock has no such screen |
 | Writing on signs | No colors while typing | Color codes with `§` work | **On purpose**: Bedrock players know it that way |
 | Enchantments from data packs | Shown like any other | A line of text on the item | **Can't fix**: Bedrock can't learn new ones |
+| Potions with effects of their own (from commands, data packs or plugins) | Named and described like any other, in their color | The same words on the item. The bottle has its color if the server sends you a pack for plugins or data packs, or else looks like water | **Can't fix** without a pack: Bedrock can't learn new potions |
+| Attributes that a single item changes | Listed below its name | The same lines, in your language | Same for both |
 
 ### Menus, chat and commands
 
@@ -154,7 +156,7 @@ numbers and settings.
 | Item frames | Things hanging on the wall | Blocks | **Can't fix**: that's how Bedrock makes them. They work the same |
 | Carts in worlds with the "minecart improvements" experiment | Smooth | Less smooth | **Limit**: Bedrock can't be told the way a cart took, only where it is |
 | Dimensions from data packs | Any height, and their own sky | Only from −512 to 512, with the sky of the Overworld, the Nether or the End | **Can't fix** |
-| Songs and paintings from data packs | Their own | One of the game's own instead | **Limit** |
+| Songs and paintings from data packs | Their own | Their own, if the pack with the recordings and pictures [lies in `plugins/`](../plugin-sdk/guide/addons.md#data-packs-and-packs-that-are-both). Otherwise silence, and one of the game's own paintings | **Can't fix** without the pack: a player's game has to have the files |
 | Burning mobs with Vibrant Visuals | Not there | The fire can be black | **Can't fix**: a mistake in Bedrock itself, also reported by players of [Mojang's game](https://feedback.minecraft.net/hc/en-us/community/posts/45809982812429) |
 
 ### What you hear

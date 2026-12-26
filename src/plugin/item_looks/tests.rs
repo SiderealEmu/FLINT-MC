@@ -87,6 +87,13 @@ fn what_data_packs_give_out_is_known_beforehand() {
         "result": { "id": "stick", "components": { "item_model": "wands:wand" } } });
     given::in_json(&table, &mut out, 0);
     assert_eq!(named(&out), [("apple", model("cake")), ("stick", model("wand"))]);
+    // (As 26.x writes them: one, or a list, or some in a row.)
+    let given_model = |of: &str| json!({ "type": "set_components", "components": { "item_model": format!("wands:{of}") } });
+    let mut newer = Vec::new();
+    for how in [given_model("cake"), json!([given_model("cake")]), json!({ "type": "minecraft:sequence", "functions": [given_model("cake")] })] {
+        given::in_json(&json!({ "type": "item", "name": "minecraft:apple", "modifier": how }), &mut newer, 0);
+    }
+    assert_eq!(named(&newer), vec![("apple", model("cake")); 3]);
     assert_eq!(told(&out[0], "floats", 0).and_then(|t| t.as_f64()), Some(4.0));
 }
 
@@ -276,4 +283,40 @@ fn a_box_is_drawn_as_it_lies_in_a_slot() {
     let part = |side: [u8; 4]| (side[2] as f32 / top[2] as f32 * 100.0).round();
     assert_eq!((part(left), part(right)), (65.0, 40.0), "{top:?} {left:?} {right:?}");
     assert_eq!((at(0.02, 0.02)[3], at(0.98, 0.98)[3]), (0, 0));
+}
+
+#[test]
+fn bottles_have_the_colour_of_what_is_in_them() {
+    let stacks = [
+        "potion[potion_contents={custom_color:7561558}]",
+        "lingering_potion[potion_contents={custom_effects:[{id:\"minecraft:blindness\",duration:200}]}]",
+        "potion[potion_contents={potion:\"minecraft:swiftness\"}]",
+        "potion[potion_contents={custom_effects:[{id:\"minecraft:blindness\",duration:200,show_particles:false}]}]",
+        "arrow",
+    ];
+    let stacks = stacks.map(|s| item_stack(s).unwrap());
+    assert_eq!(bottles::colour(&stacks[0]), Some([0x73, 0x61, 0x56]));
+    assert_eq!(bottles::colour(&stacks[1]), Some([0x1f, 0x1f, 0x23]));
+    assert!(stacks[2..].iter().all(|s| bottles::colour(s).is_none()));
+
+    // The game's own files, as far as they are asked for.
+    let game = |id: &str| match id {
+        "item/potion_overlay" => Some(picture([255; 4])),
+        "item/potion" | "item/lingering_potion" => Some(Image::new(16, 16).encode_png()),
+        _ => None,
+    };
+    let (packs, mut files) = (BTreeMap::new(), BTreeMap::new());
+    let looks = Found::read(&packs, &game).items(&stacks, 900, &mut files);
+    assert_eq!(looks.items.len(), 2);
+    let own = |s: &str| looks.of(&item_stack(s).unwrap()).map(|it| (it.display.as_str(), it.uses.as_ref().unwrap().kind));
+    assert_eq!(own("potion[potion_contents={custom_color:7561558}]"), Some(("Potion", Kind::Food { drink: true })));
+    // Another brown is near enough, a red is not, and water's blue is what the game has.
+    assert_eq!(own("potion[potion_contents={custom_color:7560000}]"), Some(("Potion", Kind::Food { drink: true })));
+    for none in ["{custom_color:16711680}", "{custom_color:3694022}", "{potion:\"minecraft:healing\"}", "{}"] {
+        assert_eq!(own(&format!("potion[potion_contents={none}]")), None, "{none}");
+    }
+    let icon = Image::decode_png_within(&files["textures/items/flint_look_icon_0.png"], 1024).unwrap();
+    assert_eq!(icon.get(icon.w / 2, icon.h / 2), [0x73, 0x61, 0x56, 255]);
+    assert!(matches!(own("lingering_potion[potion_contents={custom_color:2039587}]"), Some(("Lingering Potion", _))));
+    assert_eq!(own("splash_potion[potion_contents={custom_color:7561558}]"), None);
 }

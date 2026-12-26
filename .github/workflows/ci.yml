@@ -75,7 +75,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: cache
-          key: vanilla-26.4.1-v2
+          key: vanilla-26.4.1-v3
       # Plugins that were built for a version of the plugin API go on running, so what such a
       # version was does not change once it is on main: a change takes the next number.
       - name: Versions of the plugin API on main are unchanged
@@ -243,7 +243,7 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: cache
-          key: vanilla-26.4.1-v2
+          key: vanilla-26.4.1-v3
       - uses: actions/download-artifact@v4
         with:
           name: ${{ env.LINUX_SERVER }}
@@ -295,7 +295,7 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: cache
-          key: vanilla-26.4.1-v2
+          key: vanilla-26.4.1-v3
       - uses: actions/setup-go@v5
         with:
           go-version-file: tools/bedrock_diff/go.mod
@@ -385,7 +385,7 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: cache
-          key: vanilla-26.4.1-v2
+          key: vanilla-26.4.1-v3
       - name: Build example plugins (only hello without the tests)
         run: cargo build --release --locked --target wasm32-wasip2 ${{ matrix.tests && '--workspace' || '-p hello' }}
         working-directory: plugin-sdk

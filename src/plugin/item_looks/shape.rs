@@ -217,6 +217,19 @@ pub fn is_held(item: &str) -> bool {
     ENDS.iter().any(|end| item.ends_with(end)) || matches!(item, "bone" | "mace" | "debug_stick")
 }
 
+/// The two pictures of those of the game's own items that have a part in a colour of its own.
+fn layers(item: &str) -> Option<[String; 2]> {
+    let of = |under: &str, over: &str| Some([format!("item/{under}"), format!("item/{over}")]);
+    match item {
+        "potion" | "splash_potion" | "lingering_potion" => of("potion_overlay", item),
+        "tipped_arrow" => of("tipped_arrow_head", "tipped_arrow_base"),
+        "firework_star" => of(item, "firework_star_overlay"),
+        "wolf_armor_dyed" => of("wolf_armor", "wolf_armor_overlay"),
+        _ if item.starts_with("leather_") => of(item, &format!("{item}_overlay")),
+        _ => None,
+    }
+}
+
 /// Models of the game's own that others are made from, and those of its own items and blocks.
 fn known(id: &str, files: &Files) -> Option<Json> {
     let name = id.strip_prefix("minecraft:")?;
@@ -264,6 +277,10 @@ fn known(id: &str, files: &Files) -> Option<Json> {
         "block/orientable_with_bottom" => sides("#bottom", "#top", "#front", "#side", "#side", "#side"),
         "block/orientable_vertical" => sides("#side", "#front", "#side", "#side", "#side", "#side"),
         _ => match name.split_once('/')? {
+            ("item", item) if layers(item).is_some_and(|of| of.iter().all(|p| has(p))) => {
+                let [under, over] = layers(item)?;
+                json!({ "parent": "item/generated", "textures": { "layer0": under, "layer1": over } })
+            }
             ("item", item) if has(name) => json!({ "parent": if is_held(item) { "item/handheld" } else { "item/generated" }, "textures": { "layer0": name } }),
             ("block", _) if has(name) => json!({ "parent": "block/cube_all", "textures": { "all": name } }),
             _ => return None,

@@ -9,6 +9,7 @@ use crate::data::items;
 use crate::game::ItemStack;
 use crate::nbt::{Compound, Tag};
 use serde_json::Value as Json;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The kinds of files that hand out items.
@@ -16,10 +17,15 @@ const FOLDERS: [&str; 5] = ["function/", "recipe/", "loot_table/", "item_modifie
 /// Together no more than this is kept.
 const MOST: usize = 32 << 20;
 
+/// What is in a bottle that is none of the game's potions.
+const FILLS: [&str; 2] = ["custom_color", "custom_effects"];
+
 static WANTED: AtomicBool = AtomicBool::new(false);
+/// A plugin fills bottles of its own.
+static FILLED: AtomicBool = AtomicBool::new(false);
 static TEXTS: parking_lot::Mutex<Vec<(bool, Vec<u8>)>> = parking_lot::Mutex::new(Vec::new());
 
-/// From now on data packs are looked through: there are looks to be had.
+/// From now on data packs are looked through: there are plugins, and may be looks to be had.
 pub fn want() {
     WANTED.store(true, Ordering::Relaxed);
 }
@@ -29,9 +35,27 @@ pub fn wants(path: &str) -> bool {
     WANTED.load(Ordering::Relaxed) && FOLDERS.iter().any(|f| path.starts_with(f))
 }
 
+/// The code of a plugin is about to run. (What it hands out is not known, but whether it knows these words is.)
+pub fn plugin(code: &[u8]) {
+    if !FILLED.load(Ordering::Relaxed) && names(code, &FILLS) {
+        FILLED.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Whether plugins filled bottles of their own as the server started. (What players were told of then stays as it is.)
+pub fn plugins_fill() -> bool {
+    static THEN: OnceLock<bool> = OnceLock::new();
+    // (Flint's tests run plugins side by side, and what one of them knows is nothing to another.)
+    *THEN.get_or_init(|| !cfg!(test) && FILLED.load(Ordering::Relaxed))
+}
+
+fn names(text: &[u8], words: &[&str]) -> bool {
+    words.iter().any(|word| memchr::memmem::find(text, word.as_bytes()).is_some())
+}
+
 /// Keep a file if it has anything to say of looks.
 pub fn seen(path: &str, bytes: &[u8]) {
-    if !SAYS.iter().any(|word| bytes.windows(word.len()).any(|w| w == word.as_bytes())) {
+    if !names(bytes, &SAYS) && !names(bytes, &FILLS) {
         return;
     }
     let mut texts = TEXTS.lock();
@@ -64,7 +88,7 @@ fn stack(name: &str, components: impl IntoIterator<Item = (String, Tag)>) -> Opt
 
 /// Items in commands: `stick[item_model="pack:wand"]`, and `{id: "minecraft:stick", components: {…}}` in what is summoned.
 pub fn in_function(text: &str, out: &mut Vec<ItemStack>) {
-    for line in text.lines().map(str::trim).filter(|l| !l.starts_with('#') && SAYS.iter().any(|word| l.contains(word))) {
+    for line in text.lines().map(str::trim).filter(|l| !l.starts_with('#') && SAYS.iter().chain(&FILLS).any(|word| l.contains(word))) {
         let mut r = Reader::new(line);
         let mut at = 0;
         while let Some(i) = r.s[at..].iter().position(|c| matches!(c, '[' | '{')).map(|i| at + i) {
@@ -122,14 +146,15 @@ pub fn in_json(v: &Json, out: &mut Vec<ItemStack>, deep: usize) {
             if let (Some(id), Some(has)) = (v["id"].as_str(), v.get("components")) {
                 out.extend(stack(id, components(has)));
             }
-            if let (Some(name), Some(functions)) = (v["name"].as_str(), v["functions"].as_array()) {
+            if let Some(name) = v["name"].as_str() {
                 let mut all = Vec::new();
-                for f in functions {
-                    let what = f["function"].as_str().or(f["type"].as_str()).map(plain);
-                    match what {
+                let mut left = vec![&v["modifier"], &v["functions"]];
+                while let Some(f) = left.pop() {
+                    match f["function"].as_str().or(f["type"].as_str()).map(plain) {
                         Some("set_components") => all.extend(components(&f["components"])),
                         Some("set_custom_model_data") => all.extend(numbers(f).map(|data| ("custom_model_data".to_string(), data))),
-                        _ => {}
+                        Some("sequence") => left.push(&f["functions"]),
+                        _ => left.extend(f.as_array().into_iter().flatten().rev()),
                     }
                 }
                 if !all.is_empty() {

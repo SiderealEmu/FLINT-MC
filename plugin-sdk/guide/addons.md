@@ -217,6 +217,8 @@ plugins/
 
 - **What is in `data/`** is read as if it lay in `datapacks`: recipes, loot, functions, advancements, biomes, structures, dimensions. It goes
   [below the world's own packs](land.md#world-generation-and-other-data-pack-files), like the files that other plugins bring, and `/datapack list` names it `plugin/<id>`.
+- **Paintings and songs** that it brings (`painting_variant`, `jukebox_song`) hang and play for Bedrock players too, with the pictures and
+  recordings from its `assets/`.
 - **A data pack alone** works there as well. It is only a matter of where you like it better.
 - It is read once, when the server starts. After a change of it start the server anew: `/reload` does not look at it again.
 - Put a pack that shapes the land there before the world is made, or new land will not fit the old.
@@ -243,6 +245,9 @@ belongs to an item, so Flint tells Bedrock players of one more item for each loo
 - **What it does stays the same.** It is still a stick to the server, to commands and to data packs. So that a Bedrock player can also
   draw a bow, eat a cake or wear a hat with such a look, Flint looks through the data packs for what they give out: functions, recipes, loot tables
   and trades. A look that is found in none of them is taken for that of a plain thing.
+- **Bottles in a colour of their own** (`custom_color`, or `custom_effects` the game has no potion of) have a look of their own as well.
+  Bedrock's game would draw a bottle of water. A plugin can fill any colour while it runs: then the nearest there is stands for it. A pack for
+  Bedrock players is not made for bottles alone. (What the effects are is written below the name, with or without a pack.)
 - **A Bedrock player's crafting grid** does not take it for what it was made of.
 - **Some keep the look the game gives them:** shields, crossbows, tridents, spears, spyglasses, elytra, brushes, bundles, maps and books, since
   Bedrock's game does what they do by their name.

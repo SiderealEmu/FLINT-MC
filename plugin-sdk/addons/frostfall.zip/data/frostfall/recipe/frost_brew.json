@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": ["minecraft:glass_bottle", "minecraft:packed_ice", "minecraft:sweet_berries"],
+  "result": {
+    "id": "minecraft:potion",
+    "components": {
+      "minecraft:potion_contents": {
+        "custom_name": "frost_brew",
+        "custom_color": 10213375,
+        "custom_effects": [
+          { "id": "minecraft:slow_falling", "duration": 1200 },
+          { "id": "minecraft:slowness", "duration": 200 }
+        ]
+      }
+    }
+  }
+}

@@ -254,9 +254,7 @@ pub fn collect(s: &Settings) -> Collected {
         log::info!("Plugins add {} enchantment(s)", declared.enchantments.len());
         enchants::install(std::mem::take(&mut declared.enchantments));
     }
-    if declared.pack_files.iter().any(|(_, f)| f.edition == PackEdition::Java && item_looks::is_told_of(&f.path)) {
-        item_looks::given::want();
-    }
+    item_looks::given::want();
     let packs = std::mem::take(&mut declared.world_files);
     if !packs.is_empty() {
         for p in &packs {

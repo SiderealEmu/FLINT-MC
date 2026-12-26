@@ -1221,6 +1221,12 @@ what it sends.
   one of its properties saying which of all looks it is (not seen on a real client yet either). Bedrock draws what a hand holds small and askew, by the
   steps of the old Java client; the last bone undoes that. Unit tests run the pack's own files
   as a client would and compare every kind of display with Java's maths, at rest and gliding.
+- What Java's game writes about an item by itself, Flint writes for Bedrock's, which only knows its own potions and
+  attributes (`bedrock/item/tooltip.rs`): the name of a potion by what is in it, its effects with their times, "When Applied", and
+  the attributes a stack changes, with the game's own words in the reader's language and in the order and colours of Java 26.4.1.
+  Bottles in a colour that Bedrock has no potion of are items with a look of their own (`plugin/item_looks/bottles.rs`) where a pack
+  goes to Bedrock players anyway: those that data packs give out, and if a plugin's code knows the words `custom_color` or
+  `custom_effects`, one for each colour the game's effects have. The nearest stands for any other.
 - Cushions (both editions), the seats new in 26.x, ported from vanilla 26.4.1: the cushion
   items set a cushion down on top of the clicked block, at the height of the click (inside
   cauldrons, hoppers and composters, where the click meets their insides), facing the way

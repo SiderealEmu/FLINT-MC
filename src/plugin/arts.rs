@@ -11,6 +11,7 @@
 //! the clicks and blows, the picture is what players see.
 
 use super::content::{self, JavaFiles, name_problem, split};
+use super::item_looks::shape::{self, Files};
 use super::languages::Names;
 use super::{CustomHorn, CustomPainting, CustomSong, CustomSound};
 use crate::game::blockfx::tables;
@@ -42,6 +43,8 @@ pub struct Painting {
     pub size: (u8, u8),
     /// The game's own painting items turn into it too.
     pub common: bool,
+    /// A data pack hangs it up, and Java's game has the picture from a pack that goes with it.
+    of_pack: bool,
     picture: Vec<u8>,
 }
 
@@ -178,7 +181,7 @@ pub fn make(plugin: &str, arts: Arts, lengths: &BTreeMap<String, f32>, names: &N
         }
         made.files.push((path, file));
         let actor = format!("{plugin}:painting_{}", p.name);
-        made.paintings.push(Painting { id, actor, rid: 0, size: (p.width, p.height), common: p.common, picture: p.picture });
+        made.paintings.push(Painting { id, actor, rid: 0, size: (p.width, p.height), common: p.common, of_pack: false, picture: p.picture });
     }
     if !common.is_empty() {
         made.files.push(("minecraft/tags/painting_variant/placeable.json".into(), json!({"values": common})));
@@ -228,6 +231,30 @@ fn carries(far: &mut BTreeMap<String, u32>, sound: String, blocks: u32) {
     *most = blocks.max(*most);
 }
 
+/// Paintings that data packs bring, if a resource pack among the plugins has their pictures. To Java's game that is all it takes;
+/// for Bedrock's they are made here like plugins' own. `java`: the files of Java's pack.
+pub fn of_packs(java: &BTreeMap<String, Vec<u8>>) -> Vec<Painting> {
+    if !java.keys().any(|path| path.split('/').nth(3) == Some("painting")) {
+        return Vec::new();
+    }
+    let files = Files::of(java, &|_| None);
+    let found = crate::data::java_registry("painting_variant").iter().filter(|id| id.contains(':'));
+    found.filter_map(|id| of_pack(id, &crate::data::items::datapack_json(&format!("painting_variant/{id}"))?, &files)).collect()
+}
+
+/// One of them, by its data pack's file.
+fn of_pack(id: &str, about: &Value, files: &Files) -> Option<Painting> {
+    let asset = shape::full(about["asset_id"].as_str()?);
+    let (space, path) = asset.split_once(':')?;
+    let blocks = |side: &str| about[side].as_u64().and_then(|n| u8::try_from(n).ok()).filter(|n| (1..=MAX_BLOCKS).contains(n));
+    let size = (blocks("width")?, blocks("height")?);
+    let picture = files.picture(&format!("{space}:painting/{path}"))?.encode_png();
+    let (ns, name) = split(id);
+    let actor = format!("{ns}:painting_{}", name.replace('/', "__"));
+    // (Taken off the wall it is an item like any other painting, as in Java.)
+    Some(Painting { id: id.to_string(), actor, rid: 0, size, common: true, of_pack: true, picture })
+}
+
 /// All plugins' paintings, by id, with a kind of actor for each. `taken`: whether something else
 /// goes by a name.
 pub fn settle(mut paintings: Vec<Painting>, taken: impl Fn(&str) -> bool) -> Vec<Painting> {
@@ -252,7 +279,7 @@ impl Painting {
 
 /// The paintings' part of the Java pack.
 pub fn java_files(paintings: &[Painting], out: &mut impl JavaFiles) {
-    for p in paintings {
+    for p in paintings.iter().filter(|p| !p.of_pack) {
         let (ns, name) = split(&p.id);
         out.file(&format!("assets/{ns}/textures/painting/{name}.png"), &p.picture);
     }
@@ -264,6 +291,7 @@ pub fn java_files(paintings: &[Painting], out: &mut impl JavaFiles) {
 pub fn bedrock_files(paintings: &[Painting], files: &mut Vec<(String, Vec<u8>)>) {
     for p in paintings {
         let (ns, name) = split(&p.id);
+        let name = name.replace('/', "__");
         let (file, geometry) = (format!("{ns}_{name}"), format!("geometry.flint.painting.{ns}.{name}"));
         let (w, h) = (p.size.0 as f32 * 16.0, p.size.1 as f32 * 16.0);
         let edge = |uv: [f32; 2], size: [f32; 2]| json!({"uv": uv, "uv_size": size});
@@ -320,7 +348,8 @@ pub fn bedrock_files(paintings: &[Painting], files: &mut Vec<(String, Vec<u8>)>)
 pub fn bedrock_lines(s: &ItemStack) -> Vec<String> {
     let grey = |text: &Text| format!("§r§7{}", text.to_bedrock());
     let mut lines = Vec::new();
-    if let Some(song) = content::get().and_then(|c| c.of(s)).and_then(|_| tables::song(tables::song_of(s)?)) {
+    let of_its_own = s.component("jukebox_playable").is_some() || content::get().and_then(|c| c.of(s)).is_some();
+    if let Some(song) = of_its_own.then(|| tables::song(tables::song_of(s)?)).flatten() {
         lines.push(match &song.title {
             Some(title) => grey(title),
             None => format!("§r§7{}", song.bedrock_name()),
@@ -429,5 +458,37 @@ mod tests {
         let geo: Value = serde_json::from_slice(&files.iter().find(|(p, _)| p == "models/entity/flint_painting_fl_dawn.geo.json").unwrap().1).unwrap();
         let cube = &geo["minecraft:geometry"][0]["bones"][0]["cubes"][0];
         assert_eq!((&cube["origin"], &cube["size"]), (&json!([-32.0, 0, -0.5]), &json!([64.0, 32.0, 1])));
+    }
+
+    #[test]
+    fn a_data_packs_painting_has_its_picture_from_the_pack_beside_it() {
+        // (Java lays a picture of any shape over the whole of it.)
+        let java = BTreeMap::from([("assets/fl/textures/painting/sea/calm.png".to_string(), png(64, 64))]);
+        let files = Files::of(&java, &|_| None);
+        let about = json!({"asset_id": "fl:sea/calm", "width": 4, "height": 2});
+        let calm = of_pack("fl:sea/calm", &about, &files).unwrap();
+        assert_eq!((calm.actor.as_str(), calm.size, calm.common), ("fl:painting_sea__calm", (4, 2), true));
+        for wrong in [json!({"asset_id": "fl:calm", "width": 4, "height": 2}), json!({"asset_id": "fl:sea/calm", "width": 0, "height": 2}), json!({})] {
+            assert!(of_pack("fl:calm", &wrong, &files).is_none(), "{wrong}");
+        }
+        // Bedrock's pack gets all of it, Java's has the picture already.
+        struct NoFile;
+        impl JavaFiles for NoFile {
+            fn file(&mut self, name: &str, _: &[u8]) {
+                panic!("{name}");
+            }
+        }
+        let (settled, mut files) = (settle(vec![calm], |_| false), Vec::new());
+        bedrock_files(&settled, &mut files);
+        java_files(&settled, &mut NoFile);
+        let names: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "textures/painting/flint/fl_sea__calm.png",
+                "models/entity/flint_painting_fl_sea__calm.geo.json",
+                "entity/flint_painting_fl_sea__calm.entity.json"
+            ]
+        );
     }
 }

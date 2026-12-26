@@ -299,6 +299,7 @@ impl Script {
         }
         let found = std::fs::read(&path).map_err(|e| format!("{asked} cannot be read: {e}"))?;
         self.files.lock().insert(asked.into(), sum(&found));
+        super::item_looks::given::plugin(&found);
         Ok(found)
     }
 

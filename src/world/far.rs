@@ -548,7 +548,9 @@ mod tests {
         }
         let dir = std::env::temp_dir().join(format!("flint-far-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 2, far: Some(FarOptions { real_distance: 3, view_distance: 6 }), generator_settings: None };
+        // (One worker: what grows over from the chunks beside one goes by which of them was made first, as in
+        // vanilla, and two workers do not always make them in the same order.)
+        let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 1, far: Some(FarOptions { real_distance: 3, view_distance: 6 }), generator_settings: None };
         let w = World::open_with(&dir, 1, 256, &opts).unwrap();
         assert_eq!(w.far_options(), Some(FarOptions { real_distance: 3, view_distance: 6 }));
         let center = ChunkPos { x: 40, z: -30 };
@@ -587,15 +589,14 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
             w.unload_idle(1000);
         }
-        // And comes back: it is all made again, the same. (But for what grows over from the chunks beside it:
-        // as in vanilla that goes by which of them was made first, and there are two workers.)
+        // And comes back: it is all made again, the same.
         player.look_far(&w, center, 3, 6);
         wait_far(&w, center, 6);
         let again = w.far.as_ref().unwrap().state.chunks.lock().get(&center).unwrap().clone();
         let again = again.chunk.glance();
         let both = seen.sections.iter().zip(again.sections.iter());
         let other: usize = both.map(|(a, b)| (0..4096).filter(|&i| a.blocks.get(i) != b.blocks.get(i)).count()).sum();
-        assert!(other < 60, "{other} blocks are others");
+        assert_eq!(other, 0, "blocks are others");
         // Part of it is dropped while the rest stays; the dropped part is made again.
         w.far.as_ref().unwrap().viewers.lock().clear();
         player.look_far(&w, ChunkPos { x: center.x + 10, z: center.z }, 3, 6);
