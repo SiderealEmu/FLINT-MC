@@ -25,7 +25,7 @@ const DEEPEST: usize = 32;
 pub struct Files<'a> {
     /// The files of all resource packs, by their path (`assets/minecraft/models/item/stick.json`).
     pub packs: &'a BTreeMap<String, Vec<u8>>,
-    /// The game's own pictures by their name (`item/stick`), if there is one.
+    /// The game's own pictures by their name (`item/stick`), if there is one, and its models (`block/anvil.json`).
     pub games: &'a (dyn Fn(&str) -> Option<Vec<u8>> + Sync),
     /// Pictures that are others in other colours (`atlases/*.json`), as with the trims of armour: which one, and the lists of
     /// the colours it has and of those it gets.
@@ -269,12 +269,14 @@ fn layers(item: &str) -> Option<[String; 2]> {
     }
 }
 
-/// Models of the game's own that others are made from, and those of its own items and blocks.
+/// Models of the game's own: those that most others are made from are told here, so that nothing needs to be fetched for them.
+/// Without the game's files the others are what they mostly are.
 fn known(id: &str, files: &Files) -> Option<Json> {
     let name = id.strip_prefix("minecraft:")?;
     let has = |picture: &str| files.picture(&full(picture)).is_some();
     let one = |v: f32| [v, v, v];
     let sides = |down: &str, up: &str, north: &str, south: &str, west: &str, east: &str| json!({ "parent": "block/cube", "textures": { "down": down, "up": up, "north": north, "south": south, "west": west, "east": east } });
+    let read = |name: &str| serde_json::from_slice::<Json>(&(files.games)(&format!("{name}.json"))?).ok();
     let made = match name {
         "item/generated" | "builtin/generated" => json!({ "gui_light": "front", "display": {
             "ground": { "translation": [0, 2, 0], "scale": one(0.5) },
@@ -320,6 +322,7 @@ fn known(id: &str, files: &Files) -> Option<Json> {
                 let [under, over] = layers(item)?;
                 json!({ "parent": "item/generated", "textures": { "layer0": under, "layer1": over } })
             }
+            _ if let Some(model) = read(name) => model,
             ("item", item) if has(name) => json!({ "parent": if is_held(item) { "item/handheld" } else { "item/generated" }, "textures": { "layer0": name } }),
             ("block", _) if has(name) => json!({ "parent": "block/cube_all", "textures": { "all": name } }),
             _ => return None,
@@ -335,14 +338,16 @@ fn whole(id: &str, files: &Files) -> Result<Whole, String> {
         let (_, name) = id.split_once(':').unwrap_or_default();
         out.flat |= matches!(name, "builtin/generated" | "item/generated") && out.elements.is_none();
         out.handheld |= name.starts_with("item/handheld");
-        let of_the_game = |kind: &str, end: &str| id.starts_with(kind) && id.ends_with(end) && !files.has_model(&id);
-        let games = of_the_game("minecraft:block/", "_inventory") || of_the_game("minecraft:item/", "_trim");
-        if name == "builtin/entity" || games {
-            // What the game draws by itself: chests, banners, heads, the fences, walls, buttons and mushrooms that lie
-            // in a slot, and trims on its own armour. Bedrock's does as well.
+        if name == "builtin/entity" {
+            // What the game draws by itself: chests, banners, heads. Bedrock's does as well.
             return Err(String::new());
         }
-        let model = files.json("models", &id).or_else(|| known(&id, files)).ok_or_else(|| format!("there is no model \"{id}\""))?;
+        let model = match files.json("models", &id).or_else(|| known(&id, files)) {
+            Some(model) => model,
+            // (Java's game takes its cube for what is missing in place of the one it would be made from: only the boxes of that.)
+            None if out.elements.is_some() => return Ok(out),
+            None => return Err(format!("there is no model \"{id}\"")),
+        };
         for (key, texture) in model["textures"].as_object().into_iter().flatten() {
             // (Newer ones may say more of a picture than its name.)
             if let Some(name) = texture.as_str().or(texture["sprite"].as_str()) {
@@ -396,7 +401,9 @@ impl Shape {
         let front = w.light.as_deref() == Some("front");
         let Some(elements) = w.elements.as_ref().and_then(Json::as_array).filter(|e| !e.is_empty()) else {
             if !w.flat {
-                return Err(format!("its model \"{id}\" shows nothing"));
+                // Packs hide things with models without anything; one of the game's own is drawn by the game itself.
+                let nothing = || Shape { body: Body::Flat(Image::new(16, 16)), pictures: Vec::new(), display, handheld: false, front, like: None };
+                return files.has_model(&full(id)).then(nothing).ok_or_else(String::new);
             }
             let mut layers = Vec::new();
             for i in 0.. {

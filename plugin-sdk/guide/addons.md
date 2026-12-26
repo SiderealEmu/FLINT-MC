@@ -246,7 +246,8 @@ belongs to an item, so Flint tells Bedrock players of one more item for each loo
 ```
 
 - **In a slot** it is a picture. A model of boxes is drawn as Java shows it there, once, when the server starts. **In a hand and on a
-  head** it is the model itself, held as its `display` says. Lying on the ground or in an item frame it is its picture.
+  head** it is the model itself, held as its `display` says. Lying on the ground or in an item frame it is its picture. A model may be made
+  from any of the game's own (`"parent": "minecraft:block/anvil"`), and one without anything in it hides the item, as in Java's game.
 - **On an item display** it is the model itself too, turned, stretched and moved step by step as Java's game does it: the chairs and the
   moving creatures that data packs build of item displays are there for Bedrock players as well.
 - **What a definition asks of the item** (numbers, words and flags in `custom_model_data`, how worn it is, the trim of a piece of armour,

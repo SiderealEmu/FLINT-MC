@@ -279,6 +279,50 @@ fn a_picture_may_go_by_another_name_than_its_file() {
     assert_eq!(["cool:entity/ghost/eye", "cool:c", "cool:item/c", "cool:entity/ghost", "other:c"].map(first), [Some(1), Some(2), Some(3), None, None]);
 }
 
+#[test]
+fn a_pack_may_have_more_looks_than_bedrock_is_told_of() {
+    let definition = |model: usize| format!(r#"{{"model":{{"type":"model","model":"cool:m{model}"}}}}"#).into_bytes();
+    // (The last ones look the same.)
+    let mut packs: BTreeMap<String, Vec<u8>> =
+        (0..MOST_LOOKS + 3).map(|n| (format!("assets/cool/items/{n:05}.json"), definition(n.min(MOST_LOOKS + 1)))).collect();
+    packs.insert("assets/cool/models/m0.json".into(), br#"{"parent":"block/block"}"#.to_vec());
+    let found = Found::read(&packs, &|_| None);
+    assert_eq!((found.shapes.len(), found.looks.definitions.len()), (1, MOST_LOOKS + 3));
+}
+
+#[test]
+fn a_pack_may_make_its_models_from_any_of_the_games() {
+    let one = |v: u8| Image { w: 1, h: 1, rgba: vec![v, v, v, 255] }.encode_png();
+    let boxes = r##"[{"from":[2,0,2],"to":[14,16,14],"faces":{"up":{"texture":"#top"},"north":{"texture":"#side"}}}]"##;
+    let games = BTreeMap::from([
+        ("block/stand.json", format!(r#"{{"parent":"block/block","elements":{boxes},"textures":{{"side":"block/stand"}}}}"#).into_bytes()),
+        ("block/stand", one(9)),
+        ("block/coral", one(8)),
+    ]);
+    let games = |id: &str| games.get(id).cloned();
+    let path = |name: &str| format!("assets/cool/models/item/{name}.json");
+    let packs = BTreeMap::from([
+        ("assets/cool/textures/top.png".to_string(), one(1)),
+        (path("tall"), br#"{"parent":"minecraft:block/stand","textures":{"top":"cool:top"}}"#.to_vec()),
+        // Without the game's files a block is a cube of its picture.
+        (path("cube"), br#"{"parent":"block/coral"}"#.to_vec()),
+        // What a model has itself is drawn even if there is not what it is made from.
+        (path("lost"), format!(r#"{{"parent":"gone","elements":{boxes},"textures":{{"side":"cool:top","top":"cool:top"}}}}"#).into_bytes()),
+        (path("bare"), br#"{"parent":"gone"}"#.to_vec()),
+        (path("hidden"), br#"{"parent":"block/block","elements":[]}"#.to_vec()),
+    ]);
+    let files = Files::of(&packs, &games);
+    let shades = |name: &str| {
+        let shape = Shape::read(&format!("cool:item/{name}"), &Vec::new(), &files)?;
+        let icon = Image::decode_png_within(&shape.icon(), 1024).unwrap();
+        Ok::<_, String>(icon.rgba.chunks_exact(4).filter(|p| p[3] > 0).count() * 100 / (icon.w * icon.h) as usize)
+    };
+    let covers = ["tall", "cube", "lost"].map(|name| shades(name).unwrap());
+    assert!(covers[1] > covers[0] && covers[0] > 10, "{covers:?}");
+    assert_eq!(shades("hidden"), Ok(0));
+    assert_eq!(shades("bare"), Err("there is no model \"minecraft:gone\"".into()));
+}
+
 /// The wand of the example pack, with boxes that lie askew.
 #[test]
 fn the_examples_wand_is_an_item_on_bedrock() {

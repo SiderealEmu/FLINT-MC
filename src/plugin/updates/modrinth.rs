@@ -81,8 +81,8 @@ impl Project {
     /// The id it gets as a plugin.
     fn id(&self) -> String {
         let end = if self.resources { "_resources" } else { "" };
-        let id = crate::plugin::addons::as_id(&self.name.replace('-', "_"));
-        format!("{}{end}", id.chars().take(32 - end.len()).collect::<String>().trim_end_matches('_'))
+        let id = crate::plugin::addons::pack_id(&self.name.replace('-', "_"));
+        format!("{}{end}", id.chars().take(64 - end.len()).collect::<String>().trim_end_matches('_'))
     }
 
     /// The resource pack beside its data pack.
@@ -308,8 +308,8 @@ mod tests {
         assert_eq!(read("github:a/b"), None);
         let id = |name: &str, resources| Project { name: name.into(), resources }.id();
         assert_eq!(
-            [id("blaze-and-caves", false), id("Wwoo!", false), id("a-name-that-is-far-longer-than-most-are", true)],
-            ["blaze_and_caves", "wwoo", "a_name_that_is_far_lon_resources"]
+            [id("blaze-and-caves", false), id("Wwoo!", false), id("a-name-that-is-far-longer-than-most-are-and-longer-than-an-id-may-be", true)],
+            ["blaze_and_caves", "wwoo", "a_name_that_is_far_longer_than_most_are_and_longer_tha_resources"]
         );
     }
 

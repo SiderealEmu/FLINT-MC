@@ -1906,6 +1906,8 @@ already have, set `FLINT_SERVER_JAR=/path/to/server.jar`; `FLINT_VANILLA_DIR` mo
 The skins Java clients have built in are not in the server jar: the first time a Bedrock
 player is to see one, Flint reads that picture (about 1 KB) out of the client jar at Mojang,
 after its table of contents (3.5 MB, once). `FLINT_CLIENT_JAR` names a jar to take them from.
+Resource packs that make their items from the game's own models need those as well, to be drawn for
+Bedrock players: all of them come in one go (0.9 MB, once, `client-models.jsonl` in the cache).
 Tests read the same cache, so the first `cargo test` downloads the jar too.
 
 Players then join the server in one of two ways:

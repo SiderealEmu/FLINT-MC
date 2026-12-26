@@ -72,7 +72,7 @@ fn stem(file: &str) -> &str {
 fn id_of(file: &str) -> String {
     match stem(file).split_once('=') {
         Some((id, _)) => id.trim().into(),
-        None if kind(file) == Some(ZIP) => addons::as_id(&pack_name(stem(file))),
+        None if kind(file) == Some(ZIP) => addons::pack_id(&pack_name(stem(file))),
         None => named_for(file),
     }
 }
@@ -311,6 +311,12 @@ fn short(text: &str) -> String {
     if whole { line } else { format!("{}...", line.rsplit_once(' ').map_or(line.as_str(), |(words, _)| words).trim_end_matches([',', '.', ';', ':'])) }
 }
 
+/// Whether a word behind a version belongs to it: `1.2-beta`.
+fn early(word: &str) -> bool {
+    let word = word.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    ["alpha", "beta", "rc", "pre", "snapshot", "release"].iter().any(|e| word.eq_ignore_ascii_case(e))
+}
+
 /// The version at the end of a name: `1.2.0` of `shop-1.2.0`, and of the tag `shop/v1.2.0`.
 pub fn version_in(stem: &str) -> Option<&str> {
     let at = stem
@@ -318,7 +324,10 @@ pub fn version_in(stem: &str) -> Option<&str> {
         .rev()
         .find(|&(i, c)| matches!(c, '-' | '_' | ' ' | '/' | '@') && stem[i + 1..].trim_start_matches('v').starts_with(|c: char| c.is_ascii_digit()))?
         .0;
-    fit::version(&stem[at + 1..]).map(|_| &stem[at + 1..])
+    let said = &stem[at + 1..];
+    // (A number in the midst of a name is none: `a-1999-christmas`.)
+    let of_the_name = said.split_once('-').is_some_and(|(n, more)| n.bytes().all(|b| b.is_ascii_digit()) && !more.split('-').next().is_some_and(early));
+    fit::version(said).filter(|_| !of_the_name).map(|_| said)
 }
 
 /// Those of a list of releases that are meant for everybody.
@@ -338,7 +347,6 @@ pub fn without_version(stem: &str) -> &str {
 /// What a pack is called whose file has this name, whichever version of it that is: `Cool-Data` of `Cool-1.2-Data`, which
 /// lies beside `Cool-1.2-Looks`, and `Cool` of `Cool-v1.2-beta.3`.
 pub fn pack_name(stem: &str) -> String {
-    let early = |word: &str| ["alpha", "beta", "rc", "pre", "snapshot", "release"].iter().any(|e| word.eq_ignore_ascii_case(e));
     let behind = version_in(stem).into_iter().flat_map(|v| v.split('-').skip(1)).filter(|w| !early(w) && !w.contains(|c: char| c.is_ascii_digit()));
     std::iter::once(without_version(stem)).chain(behind).collect::<Vec<_>>().join("-")
 }
@@ -942,6 +950,8 @@ pub mod tests {
             ("apple-enchant-1.3.4+mc26.4-datapack", "apple-enchant-datapack"),
             ("Cool Pack-2.0-beta.3", "Cool Pack"),
             ("cool-2-beta", "cool"),
+            ("cool-2-beta3", "cool"),
+            ("songs-1999-christmas-discs", "songs-1999-christmas-discs"),
             ("Dungeons and Taverns v6.2.0", "Dungeons and Taverns"),
             ("frostfall", "frostfall"),
         ] {
@@ -951,6 +961,9 @@ pub mod tests {
         assert_eq!(file(Some("some_lib"), "Some: Lib.", Some("7")), "Some Lib-7.zip");
         assert_eq!(file(Some("wwoo"), "Overhauled \u{1f333} World", Some("v2/3")), "wwoo=Overhauled  World-v23.zip");
         assert_eq!([file(Some("a"), "???", None), file(None, "", None)], ["a.zip", "pack.zip"]);
+        // A long name still tells a data pack from the resource pack beside it.
+        let long = ["", "-rp"].map(|end| id_of(&format!("a-pack-with-quite-a-long-name-for-it{end}.zip")));
+        assert_eq!(long, ["a-pack-with-quite-a-long-name-for-it", "a-pack-with-quite-a-long-name-for-it-rp"]);
         assert_eq!(["Some Lib-7.zip", "wwoo=Overhauled World-1.zip", "shop-1.2.wasm"].map(id_of), ["some_lib", "wwoo", "shop"]);
         assert_eq!([kept_as("some-lib", "Some Lib-7.zip"), kept_as("b", "a=Cool.zip"), kept_as("b", "Cool.js")], ["Some Lib-7.zip", "b=Cool.zip", "b.js"]);
     }

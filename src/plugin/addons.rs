@@ -217,7 +217,8 @@ impl Pack {
         // (Of those that are named as often, the first.)
         let most = names.into_iter().rev().max_by_key(|(_, n)| *n).map(|(space, _)| space);
         // (Nor does an id by the file's name say which version it is.)
-        let id = most.unwrap_or_else(|| as_id(&super::updates::pack_name(&stem)));
+        let named = super::updates::pack_name(&stem);
+        let id = most.unwrap_or_else(|| if java { pack_id(&named) } else { as_id(&named) });
         super::valid_name(&id)
             .then_some(id)
             .ok_or_else(|| "nothing in it says what it is called: put an id and a = before its name, as in gems=pack.mcaddon".into())
@@ -309,9 +310,18 @@ fn identifier(text: &str) -> Option<&str> {
 
 /// A name as a plugin's id can be.
 pub fn as_id(name: &str) -> String {
+    id_within(name, 32)
+}
+
+/// The same for a pack for Java, whose name is all there is to tell it from the pack beside it (`...-resources`).
+pub fn pack_id(name: &str) -> String {
+    id_within(name, 64)
+}
+
+fn id_within(name: &str, most: usize) -> String {
     let plain: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
     let words: Vec<&str> = plain.split('_').filter(|w| !w.is_empty()).collect();
-    words.join("_").chars().take(32).collect()
+    words.join("_").chars().take(most).collect()
 }
 
 /// What Java calls an item (or a block, as an item) of Bedrock's, by its name of today or of older versions.
