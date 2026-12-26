@@ -1,0 +1,3 @@
+[
+  {"flipbook_texture": "textures/blocks/pumpkin_face_on", "atlas_tile": "pumpkin_face", "atlas_index": 1, "ticks_per_frame": 5, "frames": [0, 1, 2, 1, 3], "blend_frames": true}
+]

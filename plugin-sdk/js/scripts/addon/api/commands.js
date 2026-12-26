@@ -4,6 +4,7 @@ import { dimensionId, flintsOf, full, lacks, own, place, plus, short, textOf } f
 import { blockOf, effectOf, enchantmentOf, entityOf, itemOf, soundOf } from './ids.js'
 import { particleText } from './particles.js'
 import { biomeNamed } from '../biomes.js'
+import { javas, nameOf } from '../tables.js'
 
 // ----- reading a line -----
 
@@ -226,8 +227,7 @@ const causes = {
 
 /** Flint's name of a loot table, one of the add-on's or the game's: `loot_tables/chests/simple_dungeon.json`, `chests/simple_dungeon`. */
 export function tableOf(path) {
-  const name = path.replace(/^loot_tables\//, '').replace(/\.json$/, '').toLowerCase()
-  return own.loot.get(`loot_tables/${name}.json`) ?? `minecraft:${name}`
+  return own.loot.get(`loot_tables/${nameOf(path)}.json`) ?? `minecraft:${javas(path)}`
 }
 
 /** Something that is done here: `run(who, where)` for each that the command is run by. */

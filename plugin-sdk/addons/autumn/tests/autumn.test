@@ -1,0 +1,8 @@
+# A pack of pictures changes nothing that happens: the world is the game's own, whoever looks at it.
+test The pack comes with the server, for players of both editions
+  Alex joins on java
+  Kim joins on bedrock
+  console runs setblock 0 -60 3 hay_block
+  console runs give Alex apple 2
+  Alex has 2 apple
+  check block 0 -60 3 hay_block

@@ -4,6 +4,7 @@
 use super::types::{self, MobType};
 use super::types_gen::attr::{self, COUNT, INFO};
 use super::types_gen;
+use crate::plugin::mobs::Change;
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
@@ -66,28 +67,52 @@ pub struct Modifier {
     pub from_equipment: bool,
 }
 
+/// Next to a saved base value: whether it is what all of its kind had, by a plugin's word.
+const AS_USUAL: &str = "flint:usual";
+
 /// What every mob of a kind has of each attribute (vanilla `AttributeSupplier`).
-struct Usual {
+#[derive(PartialEq)]
+pub struct Usual {
     /// The base value, which is also what it comes to without modifiers.
     base: [f64; COUNT],
     /// Attributes the kind has at all.
     present: u64,
+    /// What plugins say of this kind of the game's mobs: the values above have it already.
+    pub change: Option<Change>,
 }
 
 impl Usual {
     /// The one table of a kind: all its mobs share it.
     fn of(ty: u16) -> &'static Usual {
         static TABLES: [OnceLock<Box<Usual>>; types_gen::COUNT] = [const { OnceLock::new() }; types_gen::COUNT];
-        TABLES[ty as usize].get_or_init(|| {
-            let t = types::get(ty);
-            let mut base = std::array::from_fn(|i| INFO[i].1);
-            let mut present = 0u64;
-            for &(id, v) in t.attrs {
-                base[id as usize] = v;
-                present |= 1 << id;
-            }
-            Box::new(Usual { base, present })
-        })
+        if let Some(changed) = crate::plugin::content::get().and_then(|c| c.changed_mob(ty)) {
+            return changed;
+        }
+        TABLES[ty as usize].get_or_init(|| Box::new(Usual::made(ty)))
+    }
+
+    /// As the game has it.
+    fn made(ty: u16) -> Usual {
+        let mut base = std::array::from_fn(|i| INFO[i].1);
+        let mut present = 0u64;
+        for &(id, v) in types::get(ty).attrs {
+            base[id as usize] = v;
+            present |= 1 << id;
+        }
+        Usual { base, present, change: None }
+    }
+
+    /// The table of a kind that plugins change.
+    pub fn changed(change: Change) -> Usual {
+        let mut usual = Usual::made(change.ty);
+        for &(a, v) in &change.attrs {
+            usual.base[a as usize] = v;
+        }
+        Usual { change: Some(change), ..usual }
+    }
+
+    fn attr(&self, a: u8) -> Option<f64> {
+        (self.present >> a & 1 != 0).then(|| self.base[a as usize])
     }
 }
 
@@ -146,6 +171,16 @@ impl Attrs {
     pub fn new(ty: u16) -> Attrs {
         let usual = Usual::of(ty);
         Attrs { usual, owned: 0, own: Vec::new(), mods: Vec::new(), changed: 0, present: usual.present, touched: 0 }
+    }
+
+    /// What plugins say of all of its kind.
+    #[inline]
+    pub fn change(&self) -> Option<&'static Change> {
+        self.usual.change.as_ref()
+    }
+    /// The base value it has in all of its kind that nobody did anything to.
+    pub fn usual(&self, a: u8) -> Option<f64> {
+        self.usual.attr(a)
     }
 
     /// Where `own` has an attribute, or would have it.
@@ -323,8 +358,8 @@ impl Attrs {
 
     /// Saved form (vanilla `attributes` list): the attributes this mob has touched (a missing
     /// entry loads as the default).
-    /// `usual`: the base values a new one of its kind has. What a plugin says of its own kind
-    /// is not saved with each of them.
+    /// `usual`: the base values a new one of its kind has. What a plugin says of a kind is not
+    /// saved with each of them, or stands there with a mark (`AS_USUAL`).
     /// `lived`: it had a tick (its speed is looked at in the first one).
     pub fn to_nbt(&self, t: &MobType, lived: bool, usual: impl Fn(u8) -> Option<f64>) -> crate::nbt::Tag {
         use crate::nbt::{Compound, Tag};
@@ -334,7 +369,8 @@ impl Attrs {
                 continue;
             }
             let has_mods = self.mods.iter().any(|m| m.attr == a && !m.transient);
-            let kinds_own = usual(a) != t.attr(a) && usual(a) == Some(self.base(a));
+            let usual = usual(a).filter(|u| Some(*u) != t.attr(a));
+            let kinds_own = usual == Some(self.base(a));
             let touched = self.touched & (1 << a) != 0 && !kinds_own;
             if !has_mods && !touched && !(Attrs::always_saved(a, t) && (lived || a != attr::MOVEMENT_SPEED)) {
                 continue;
@@ -342,6 +378,11 @@ impl Attrs {
             let mut c = Compound::new();
             c.insert("id", Tag::String(format!("minecraft:{}", INFO[a as usize].0)));
             c.insert("base", Tag::Double(self.base(a)));
+            // (That it is what the game would give it is said only where it would be taken for
+            // that otherwise.)
+            if kinds_own || usual.is_some() && t.attr(a) == Some(self.base(a)) {
+                c.insert(AS_USUAL, Tag::Byte(kinds_own as i8));
+            }
             let mods: Vec<Tag> = self
                 .mods
                 .iter()
@@ -362,7 +403,9 @@ impl Attrs {
         Tag::List(10, list)
     }
 
-    pub fn load_nbt(&mut self, list: &[crate::nbt::Tag]) {
+    /// `usual`: the base values a new one of its kind (`of`) has. One that was saved as all of its
+    /// kind were has what they have today: a plugin may have come, gone or changed its mind.
+    pub fn load_nbt(&mut self, list: &[crate::nbt::Tag], of: &MobType, usual: impl Fn(u8) -> Option<f64>) {
         for t in list {
             let crate::nbt::Tag::Compound(c) = t else {
                 continue;
@@ -373,7 +416,9 @@ impl Attrs {
                 continue;
             };
             let a = a as u8;
-            self.set_base(a, c.float("base").unwrap_or(0.0));
+            let base = c.float("base").unwrap_or(0.0);
+            let as_usual = if c.get(AS_USUAL).is_some() { c.flag(AS_USUAL) } else { of.attr(a) == Some(base) };
+            self.set_base(a, usual(a).filter(|_| as_usual).unwrap_or(base));
             if let Some(mods) = c.list("modifiers") {
                 for m in mods.iter().filter_map(crate::game::attribute::read_modifier) {
                     self.set_modifier(a, m.id, m.amount, m.op);

@@ -8,7 +8,7 @@ use super::update::*;
 use super::*;
 use crate::game::mob::types_gen::{attr, id as ty};
 use crate::game::mob::{self, own, save, spawn, track};
-use crate::nbt::Tag;
+use crate::nbt::{Compound, Tag};
 use crate::plugin::content::{self, tests::png};
 use crate::plugin::{self as pl, Host};
 
@@ -387,4 +387,116 @@ fn plugins_read_and_set_attributes() {
     assert!(Host::set_attribute(&mut *s, id, "minecraft:charm", 1.0).is_err());
     assert_eq!(Host::attribute(&mut *s, id, "minecraft:charm"), None);
     assert!(s.players[&p].extra.list("attributes").is_some_and(|l| l.iter().any(|t| matches!(t, Tag::Compound(_)))));
+}
+
+fn change(mob: &str) -> pl::MobChange {
+    let sounds = pl::MobSounds { ambient: None, hurt: None, death: None };
+    pl::MobChange { mob: mob.into(), attributes: Vec::new(), experience: None, fireproof: None, burns_in_daylight: None, sounds }
+}
+
+/// Stronger zombies, blazes that burn, slimes and wolves with another health, all of them by two plugins.
+fn changed() -> Vec<(String, pl::MobChange)> {
+    let health = |v: f64| vec![("minecraft:max_health".to_string(), v)];
+    let by = |plugin: &str, c: pl::MobChange| (plugin.to_string(), c);
+    vec![
+        by(
+            "hard",
+            pl::MobChange {
+                attributes: vec![("max_health".into(), 30.0), ("minecraft:movement_speed".into(), 0.3)],
+                experience: Some(9),
+                fireproof: Some(true),
+                ..change("minecraft:zombie")
+            },
+        ),
+        by("harder", pl::MobChange { attributes: health(44.0), ..change("zombie") }),
+        by("hard", pl::MobChange { fireproof: Some(false), ..change("minecraft:blaze") }),
+        by("hard", pl::MobChange { attributes: health(50.0), ..change("minecraft:slime") }),
+        by("hard", pl::MobChange { attributes: health(50.0), ..change("minecraft:horse") }),
+        by("hard", pl::MobChange { attributes: health(12.0), ..change("minecraft:wolf") }),
+        by("hard", pl::MobChange { attributes: vec![("minecraft:attack_damage".into(), 9.0)], ..change("minecraft:hoglin") }),
+        // Neither of these is anything.
+        by("hard", pl::MobChange { attributes: health(1.0), ..change("minecraft:minecart") }),
+        by("hard", pl::MobChange { attributes: vec![("minecraft:attack_damage".into(), 9.0)], ..change("minecraft:cow") }),
+    ]
+}
+
+fn hard(name: &str) -> (TestSim, impl Drop) {
+    let mut s = sim(name);
+    calm(&mut s);
+    let declared = content::Declared { mobs: declared(), mob_changes: changed(), ..Default::default() };
+    (s, content::tests::with_content(content::Registry::build(content::check(declared), 900).unwrap()))
+}
+
+/// All mobs of a kind are as plugins say, in what they are, give and suffer.
+#[test]
+fn plugins_change_the_games_own_mobs() {
+    let (mut s, _content) = hard("changed_mobs");
+    let zombie = new(&mut s, "minecraft:zombie", 0.5, 0.5, Some("{IsBaby:0b}"));
+    let m = &s.mobs.list[&zombie];
+    assert_eq!((m.health, m.max_health(), m.attrs.base(attr::MOVEMENT_SPEED)), (44.0, 44.0, 0.3), "the later plugin's word on its health");
+    assert!(m.fire_immune() && m.told_burning() == Some(false));
+    // Clients are told what is not as their game has it.
+    let told = track::spawn(m);
+    assert_eq!((told.health, told.max_health), (44.0, 44.0));
+    assert!(told.attrs.iter().any(|(a, v, _)| (*a, *v) == (attr::MOVEMENT_SPEED, 0.3)));
+    let blaze = new(&mut s, "minecraft:blaze", 4.5, 0.5, None);
+    assert!(!s.mobs.list[&blaze].fire_immune());
+    // A horse has just this, a slime what its size gives it, a tame wolf at least what it has in the game.
+    let horse = new(&mut s, "minecraft:horse", 8.5, 0.5, None);
+    assert_eq!(s.mobs.list[&horse].max_health(), 50.0);
+    let slime = new(&mut s, "minecraft:slime", 12.5, 0.5, Some("{Size:1}"));
+    assert_eq!(s.mobs.list[&slime].max_health(), 4.0);
+    let wolf = new(&mut s, "minecraft:wolf", 0.5, 8.5, None);
+    assert_eq!(s.mobs.list[&wolf].max_health(), 12.0);
+    // (Where nobody is, no time goes by.)
+    let (p, _rx) = join(&mut s, [0.5, -60.0, 3.5]);
+    s.players.get_mut(&p).unwrap().gamemode = 1;
+    let hoglin = new(&mut s, "minecraft:hoglin", 6.5, 8.5, Some("{Age:-3}"));
+    assert_eq!(s.mobs.list[&hoglin].attrs.base(attr::ATTACK_DAMAGE), 0.5, "a young one");
+    run(&mut s, 5);
+    assert_eq!(s.mobs.list[&hoglin].attrs.base(attr::ATTACK_DAMAGE), 9.0, "grown up");
+    // One that a plugin made like it has it too, but for what is said of itself.
+    let guard = new(&mut s, "town:guard", 12.5, 8.5, None);
+    let m = &s.mobs.list[&guard];
+    assert_eq!((m.max_health(), m.attrs.base(attr::MOVEMENT_SPEED), m.told_experience()), (40.0, 0.3, Some(12)));
+
+    assert!(s.hurt_mob(zombie, 1000.0, DamageKind::PlayerAttack, Some(p)));
+    run(&mut s, 25);
+    let points: i32 = s.entities.values().filter_map(|e| if let Body::Xp { value, count } = e.body { Some(value as i32 * count as i32) } else { None }).sum();
+    assert_eq!(points, 9);
+}
+
+/// Nothing of it stays with the mobs of a world: without the plugin they are as before, and those
+/// that were there before it are as it says. What somebody gave one of them is its own.
+#[test]
+fn changes_to_mobs_come_and_go_with_the_plugin() {
+    let mut s = sim("changed_mobs_saved");
+    calm(&mut s);
+    let set = |s: &mut Sim, id: i32, v: f64| s.mobs.list.get_mut(&id).unwrap().attrs.set_base(attr::MAX_HEALTH, v);
+    let strength = |m: &mob::Mob| (m.max_health(), m.attrs.base(attr::MOVEMENT_SPEED));
+    let before = [new(&mut s, "zombie", 0.5, 0.5, None), new(&mut s, "zombie", 3.5, 0.5, None)];
+    set(&mut s, before[1], 25.0);
+    run(&mut s, 2);
+    let saved = before.map(|id| save::save(&s.mobs.list[&id]));
+    let vanilla = strength(&s.mobs.list[&before[0]]);
+    assert_eq!(vanilla.0, 20.0);
+
+    let (mut s, content) = hard("changed_mobs_saved_too");
+    let read = |c: &Compound| strength(&save::read(c, 9).unwrap());
+    assert_eq!((read(&saved[0]), read(&saved[1])), ((44.0, 0.3), (25.0, 0.3)));
+    let now = [(); 3].map(|_| new(&mut s, "zombie", 0.5, 0.5, None));
+    set(&mut s, now[1], 25.0);
+    // (Just what it is in the game, but by somebody's word.)
+    set(&mut s, now[2], 20.0);
+    run(&mut s, 2);
+    let saved = now.map(|id| save::save(&s.mobs.list[&id]));
+    assert_eq!(saved.each_ref().map(read), [(44.0, 0.3), (25.0, 0.3), (20.0, 0.3)]);
+    // `/data merge` and the like read a mob anew.
+    Host::run_command(&mut *s, "execute as @e[type=zombie] run data merge entity @s {CustomName:\"x\"}");
+    assert!(now.iter().all(|id| s.mobs.list[id].custom_name.is_some()));
+    let mut all: Vec<_> = now.iter().map(|id| strength(&s.mobs.list[id]).0).collect();
+    all.sort_by(f32::total_cmp);
+    assert_eq!(all, [20.0, 25.0, 44.0]);
+    drop(content);
+    assert_eq!(saved.each_ref().map(read), [vanilla, (25.0, vanilla.1), (20.0, vanilla.1)]);
 }

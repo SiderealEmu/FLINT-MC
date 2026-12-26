@@ -61,6 +61,7 @@ fn each(c: &mut Content, see: &mut dyn FnMut(&mut Vec<u8>, Kind)) {
         }
     }
     c.icons.iter_mut().for_each(|i| see(&mut i.texture, Square));
+    c.picture_changes.iter_mut().for_each(|p| see(&mut p.texture, if p.moves.is_some() { Strip } else { Square }));
     c.menu_pictures.iter_mut().for_each(|m| see(&mut m.texture, Laid(16, 16)));
     for m in &mut c.models {
         let kind = if m.moves.is_some() { Strip } else { Square };
@@ -180,6 +181,7 @@ mod tests {
             "menu-picture.texture",
             "mob-look.person slim-person",
             "mob-shape.texture",
+            "picture-change.texture",
             "shield-spec.texture",
             "worn-look.texture baby",
         ];

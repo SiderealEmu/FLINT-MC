@@ -91,6 +91,8 @@ export function joins(id, name, tags) {
 export const biomeNamed = name => [...all].find(([, words]) => words.values().next().value === plain(name))?.[0]
 /** The same, of the game's own only. */
 export const javaNamed = name => (biomeNamed(name)?.startsWith('minecraft:') ? biomeNamed(name) : undefined)
+/** All of Java's that are this one of Bedrock's: there the End is a single one. */
+export const allNamed = name => [...all].filter(([id, words]) => id.startsWith('minecraft:') && words.values().next().value === plain(name)).map(([id]) => id)
 /** Java's name for a dimension. */
 export const dimensionOf = name => ({ nether: 'minecraft:the_nether' })[plain(name)] ?? `minecraft:${plain(name)}`
 /** The tags that a biome has on Bedrock, by its id here. */

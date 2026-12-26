@@ -41,11 +41,13 @@ const ANSWER_MAX: u64 = 4 << 20;
 const FILE_TIME: Duration = Duration::from_secs(600);
 const ANSWER_TIME: Duration = Duration::from_secs(20);
 
-/// What the names of plugins' files end in: what is built, scripts, and add-ons for Bedrock.
-const KINDS: [&str; 5] = [WASM, JS, TS, ".mcaddon", ".mcpack"];
+/// What the names of plugins' files end in: what is built, scripts, add-ons for Bedrock and resource packs for Java.
+const KINDS: [&str; 6] = [WASM, JS, TS, ".mcaddon", ".mcpack", ZIP];
 const WASM: &str = ".wasm";
 const JS: &str = ".js";
 const TS: &str = ".ts";
+/// A resource pack for Java's game, or an add-on.
+const ZIP: &str = ".zip";
 
 /// Which of them this name ends in.
 fn kind(file: &str) -> Option<&'static str> {
@@ -252,7 +254,7 @@ fn plain(text: &str) -> String {
 }
 
 /// The version at the end of a name: `1.2.0` of `shop-1.2.0`, and of the tag `shop/v1.2.0`.
-fn version_in(stem: &str) -> Option<&str> {
+pub fn version_in(stem: &str) -> Option<&str> {
     let at = stem
         .char_indices()
         .rev()
@@ -288,7 +290,9 @@ fn is_named(file: &str, id: &str) -> bool {
 /// The plugins' files of a release on GitHub, by their names.
 fn files_of(release: &serde_json::Value) -> Vec<(&str, &serde_json::Value)> {
     let all = release["assets"].as_array().into_iter().flatten().filter_map(|a| Some((a["name"].as_str()?, a)));
-    all.filter(|(name, _)| kind(name).is_some()).collect()
+    let (zips, others): (Vec<_>, Vec<_>) = all.filter(|(name, _)| kind(name).is_some()).partition(|(name, _)| kind(name) == Some(ZIP));
+    // (What a zip is its name does not say, so it counts only where there is nothing else.)
+    if others.is_empty() { zips } else { others }
 }
 
 /// What a release on GitHub has of a plugin.
@@ -790,7 +794,10 @@ pub mod tests {
         assert_eq!(offer("v9", &both, Some("bank")), is("bank_v2.0.1.wasm", Some("2.0.1")));
         assert_eq!(offer("v9", &both, Some("bank-notes")), is("bank-notes.wasm", None));
         assert_eq!(offer("v3", &["Salt.Marsh-1.2.mcaddon", "readme.md"], None), is("Salt.Marsh-1.2.mcaddon", Some("1.2")));
-        for none in [offer("v9", &both, None), offer("v9", &both, Some("market")), offer("v9", &["a.zip"], None)] {
+        // A zip may be a resource pack, or anything: it is one if there is nothing else.
+        assert_eq!(offer("v3", &["Frost-1.2.zip", "readme.md"], None), is("Frost-1.2.zip", Some("1.2")));
+        assert_eq!(offer("v3", &["source.zip", "shop.wasm"], None), is("shop.wasm", Some("3")));
+        for none in [offer("v9", &both, None), offer("v9", &both, Some("market")), offer("v9", &["a.tar"], None)] {
             assert!(none.is_err(), "{none:?}");
         }
         // Each plugin with releases of its own.

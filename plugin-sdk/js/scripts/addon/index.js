@@ -7,13 +7,14 @@ import { events as known } from 'flint:tables'
 import * as api from './api/index.js'
 import { Addon, versionOf } from './files.js'
 import { Blocks } from './blocks.js'
+import { GameLooks } from './game-looks.js'
 import { Items } from './items.js'
 import { Jigsaws } from './jigsaws.js'
 import { landOf } from './land.js'
 import { Loot } from './loot.js'
 import { Mobs } from './mobs.js'
 import { Names } from './names.js'
-import { ownBiomes } from './own-biomes.js'
+import { gameBiomes, ownBiomes } from './own-biomes.js'
 import { withOwn } from './nbt.js'
 import { Particles } from './particles.js'
 import { recipesOf } from './recipes.js'
@@ -46,14 +47,16 @@ function picturesIn(addon, names, code) {
 const functionsIn = addon => addon.behaviours.flatMap(pack => pack.below('functions', '.mcfunction').map(file => [file.slice('functions/'.length, -'.mcfunction'.length), pack.folder + file]))
 
 function contentOf(addon, names, uses, scripts) {
+  const changed = []
   const [items, blocks, mobs] = [
     ['items', 'minecraft:item'],
     ['blocks', 'minecraft:block'],
     ['entities', 'minecraft:entity'],
-  ].map(([folder, key]) => things(addon, folder, key).filter(([id]) => {
-    // (What it would change of the game's own things stays as it is.)
+  ].map(([folder, key]) => things(addon, folder, key).filter(([id, [, thing]]) => {
     if (!/^minecraft:/.test(id)) return true
-    addon.note(`${id} stays as it is: an add-on's changes to the game's own things are not taken`)
+    // (Of the game's own mobs much can be changed, of its items and blocks nothing.)
+    if (folder === 'entities') changed.push(thing)
+    else addon.note(`${id} stays as it is: an add-on's changes to the game's own ${folder} are not taken`)
     return false
   }))
   for (const [id] of [...items, ...blocks]) names.add(id)
@@ -65,15 +68,17 @@ function contentOf(addon, names, uses, scripts) {
 
   const functions = [...new Map(functionsIn(addon).map(([name, path]) => [name.toLowerCase(), [name, addon.text(path)]])).values()]
   const runs = scripts.length + functions.length > 0
-  const loot = new Loot(addon, names)
+  const tablesOf = ({ components = {}, component_groups: groups = {} }) => [components, ...Object.values(groups)].map(one => one['minecraft:loot']?.table)
+  const loot = new Loot(addon, names, [...mobs.map(([, [, mob]]) => mob), ...changed].flatMap(mob => tablesOf(mob).filter(Boolean)))
+  loot.overGames()
   const shapes = geometries(addon)
   const sounds = new Sounds(addon, names)
   const makeItems = new Items(addon, names)
   const makeBlocks = new Blocks(addon, names, shapes, loot, runs)
   const particles = new Particles(addon, names)
   const makeMobs = new Mobs(addon, names, shapes, loot, sounds, makeItems, particles)
-  const made = { items: [], blocks: [], mobs: [], recipes: [], particles: [], tags: [], icons: [], worldFiles: [] }
-  const type = { items: 'CustomItem', blocks: 'CustomBlock', mobs: 'CustomMob', recipes: 'CustomRecipe', particles: 'CustomParticle' }
+  const made = { items: [], blocks: [], mobs: [], mobChanges: [], recipes: [], particles: [], tags: [], icons: [], worldFiles: [] }
+  const type = { items: 'CustomItem', blocks: 'CustomBlock', mobs: 'CustomMob', mobChanges: 'MobChange', recipes: 'CustomRecipe', particles: 'CustomParticle' }
   // (What is wrong with one is told, and the others are there all the same.)
   const add = (kind, what, make) => addon.try(what, () => void made[kind].push(...[make()].flat().map(one => convert(type[kind], one, what))))
 
@@ -113,6 +118,8 @@ function contentOf(addon, names, uses, scripts) {
       return mob
     })
   }
+  makeMobs.compare(changed)
+  for (const mob of changed) add('mobChanges', mob.description.identifier, () => makeMobs.change(mob) ?? [])
   const taken = new Set()
   for (const [path, file] of addon.all(addon.behaviours, 'recipes')) {
     const id = Object.values(file).find(one => one?.description)?.description.identifier ?? path
@@ -121,7 +128,8 @@ function contentOf(addon, names, uses, scripts) {
     taken.add(name)
     add('recipes', path, () => recipesOf(names, file, name))
   }
-  made.worldFiles.push(...biomes.files.map(file => convert('WorldFile', file, file.path)))
+  const others = addon.try("what it changes in the game's own biomes", () => gameBiomes(addon, sounds)) ?? []
+  made.worldFiles.push(...[...biomes.files, ...others].map(file => convert('WorldFile', file, file.path)))
   made.tags.push(...biomes.tags)
   // (A script can give anything out of its loot tables, and so can the chests of its structures.)
   for (const path of loot.tables.keys()) addon.try(path, () => void loot.named(path))
@@ -162,7 +170,21 @@ function contentOf(addon, names, uses, scripts) {
   // (What scripts and functions may ask for by its name, or else what mobs give off.)
   for (const one of runs ? particles.all.values() : particles.used) add('particles', one.name, () => one)
   const languages = [...addon.languages].map(([language, texts]) => ({ language, texts: JSON.stringify(texts) }))
-  return { ...made, models: makeBlocks.models, land, sounds: sounds.made, languages }
+  const looks = new GameLooks(addon)
+  addon.try("what its resource packs change of the game's own", () => looks.read(namedBy(addon, blocks)))
+  return { ...made, models: makeBlocks.models, land, sounds: sounds.made, languages, packFiles: looks.packFiles, found: looks.found }
+}
+
+/** Whether a thing of the add-on's own names this: its shape, a movement. */
+function namedBy(addon, blocks) {
+  let all
+  return name => {
+    all ??= JSON.stringify([
+      blocks.map(([, [, block]]) => block),
+      ...['entity', 'attachables'].map(folder => addon.all(addon.resources, folder).map(([, file]) => file['minecraft:client_entity'] ?? file['minecraft:attachable']).filter(one => !/^minecraft:/.test(one?.description?.identifier ?? 'minecraft:'))),
+    ])
+    return all.includes(`"${name}"`)
+  }
 }
 
 // What the SDK answers itself, or nobody asks scripts.
@@ -183,8 +205,10 @@ export function addonOf(files) {
   let found
   let broken
   const content = () => {
-    const made = contentOf(addon, names, uses, scripts)
-    found = [plural(made.items.length, 'item'), plural(made.blocks.length, 'block'), plural(made.mobs.length, 'mob'), plural(made.recipes.length, 'recipe')]
+    const { found: looks, ...made } = contentOf(addon, names, uses, scripts)
+    const things = [plural(made.items.length, 'item'), plural(made.blocks.length, 'block'), plural(made.mobs.length, 'mob'), plural(made.recipes.length, 'recipe')]
+    // (A pack of pictures has none of these.)
+    found = [...(addon.behaviours.length || !looks.length ? things : []), ...looks]
     // (To read what scripts are takes longer than a plugin has to start.)
     if (scripts.length) {
       try {

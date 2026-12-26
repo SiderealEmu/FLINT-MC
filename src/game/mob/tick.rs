@@ -166,7 +166,7 @@ pub fn lives(m: &mut Mob, cx: &mut Cx) {
             motion::ai_step(m, cx, |_, _| {});
         }
         // Mob.aiStep
-        if m.own.and_then(|o| if o.fireproof { Some(false) } else { o.burns }).unwrap_or_else(|| m.b.burns_in_daylight(m)) {
+        if m.told_burning().unwrap_or_else(|| m.b.burns_in_daylight(m)) {
             motion::burn_in_daylight(m, cx);
         }
         if is_mob {
@@ -268,7 +268,7 @@ pub fn play_ambient_sound(m: &mut Mob, cx: &mut Cx) {
     if b.play_ambient(m, cx) {
         return;
     }
-    if let Some(sound) = m.own.and_then(|o| o.ambient.as_deref()) {
+    if let Some(sound) = m.told_ambient() {
         return combat::own_sound(m, cx, sound);
     }
     let (j, mut b) = b.ambient_sound(m);

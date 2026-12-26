@@ -4,6 +4,7 @@
 import * as host from 'flint:script/source'
 import { ownBlock, parts } from './api/ids.js'
 import { biomesOf } from './biomes.js'
+import { javas } from './tables.js'
 
 // What each kind of file is by its first key, and its folder in a data pack.
 const folders = { 'minecraft:jigsaw': 'structure', 'minecraft:structure_set': 'structure_set', 'minecraft:template_pool': 'template_pool', 'minecraft:processor_list': 'processor_list' }
@@ -231,7 +232,7 @@ export class Jigsaws {
     const own = this.table(path)
     if (own) return own
     // (Java has what lies in the ground of its ruins elsewhere.)
-    const name = path.replace(/^loot_tables\//, '').replace(/\.json$/, '').replace(/^entities\/(.*)_brushable_block/, 'archaeology/$1')
+    const name = javas(path)
     return host.javaHas(`loot_table/${name}`) ? `minecraft:${name}` : missing(`there is no loot table ${path}`)
   }
 

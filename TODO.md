@@ -335,7 +335,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Villagers do not make straw beds their homes, zombie villagers summoned while being cured are
   strong, names and pot patterns typed in commands are kept as vanilla writes them
 - [x] Maps at random (`tools/parity/map_fuzz.py`): every block's colour, all five scales, water depths,
-  two carriers, banners, item frames, markers, and maps of the Nether and the End
+  two carriers near and far from each other, banners, item frames, markers, and maps of the Nether and the End
 - [x] Worlds saved by older versions of the game, from 1.18 on, are upgraded as vanilla does it
   (`src/world/datafix`): checked with vanilla's own code on over 20,000 records and with whole worlds made
   by nine old servers (`tools/parity/old_worlds.py`); structure files of data packs from 1.14 on
@@ -529,6 +529,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Functions compared with vanilla by random data packs (`tools/parity/function_fuzz.py`):
   `return`, `return run`, `execute if function`, macros, tags, stores, forks, schedules, limits
   and `/debug function` traces, 5,000 chains without a difference in order or result
+- [x] Arithmetic of scores at random (`tools/parity/score_fuzz.py`): 1,000 functions of up to 40 lines
+  with extreme numbers, stores, forks, small limits and objectives that cannot be written
 - [x] Commands of functions timed against vanilla (`tools/parity/command_speed.py`): most
   kinds are faster than there
 - [x] Loot tables compared with vanilla by random ones with chance in every part, 2,600 of them
@@ -1084,6 +1086,18 @@ side ([guide](plugin-sdk/README.md), in chapters).
     server ([guide](plugin-sdk/guide/addons.md#structures-out-of-many-pieces))
   - [x] Their own biomes, on a part of the game's land ([guide](plugin-sdk/guide/addons.md#biomes-of-an-add-on)); any plugin and data
     pack can bring one in the same way ([guide](plugin-sdk/guide/land.md#a-biome-among-the-games-own))
+  - [x] What they change of the game's own mobs, of what those drop and of what its chests hold
+    ([guide](plugin-sdk/guide/addons.md#changes-to-the-games-own-mobs-and-loot))
+  - [x] What they change of the game's own pictures, sounds and texts, and Bedrock texture packs (`.mcpack`) for players of both
+    editions ([guide](plugin-sdk/guide/addons.md#texture-packs-and-what-an-add-on-changes-of-the-games-looks))
+  - [x] What they change of the game's own biomes: climate, colours, fog, sounds and music, for Java players too
+  - [ ] What they change of the game's own items and blocks
+- [x] The game's own mobs with other health, speed, strength, size and sounds, for players of both editions (API 0.141,
+  [guide](plugin-sdk/guide/mobs.md#changing-the-games-own-mobs))
+- [x] Another picture for one of the game's own blocks, items or mobs: one PNG for players of both editions (API 0.142,
+  [guide](plugin-sdk/guide/sounds.md#other-pictures-for-the-games-own-things))
+- [x] Resource packs for Java (`.zip`) in the plugins folder, for players of both editions
+  ([guide](plugin-sdk/guide/addons.md#resource-packs-for-java))
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or
   Python, with the SDK and the guide in it, and `[plugins] watch` starts a plugin anew when its file changes
 - [x] One plugin is updated, switched on or off or started anew while all others go on, and what it did

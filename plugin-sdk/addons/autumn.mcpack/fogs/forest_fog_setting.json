@@ -1,0 +1,10 @@
+{
+  "format_version": "1.16.100",
+  "minecraft:fog_settings": {
+    "description": { "identifier": "minecraft:fog_forest" },
+    "distance": {
+      "air": { "fog_start": 0.55, "fog_end": 1.0, "fog_color": "#E8C590", "render_distance_type": "render" },
+      "water": { "fog_start": 0, "fog_end": 24, "fog_color": "#4A5B3C", "render_distance_type": "fixed" }
+    }
+  }
+}

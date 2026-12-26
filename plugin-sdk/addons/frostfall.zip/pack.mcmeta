@@ -1,0 +1,48 @@
+{
+  "pack": {
+    "description": {
+      "text": "Frost on the planks, snow on the grass. An example of a ",
+      "extra": [
+        {
+          "text": "resource pack for Java",
+          "color": "aqua"
+        },
+        " that Bedrock players see too"
+      ]
+    },
+    "min_format": [
+      75,
+      0
+    ],
+    "max_format": [
+      999,
+      0
+    ]
+  },
+  "overlays": {
+    "entries": [
+      {
+        "directory": "newer",
+        "min_format": [
+          90,
+          0
+        ],
+        "max_format": [
+          999,
+          0
+        ]
+      },
+      {
+        "directory": "older",
+        "min_format": [
+          1,
+          0
+        ],
+        "max_format": [
+          60,
+          0
+        ]
+      }
+    ]
+  }
+}

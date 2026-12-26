@@ -65,8 +65,9 @@ fn problem(f: &PackFile) -> Option<String> {
     if f.path.split('/').any(|part| part.is_empty() || part == "." || part == "..") {
         return Some("that is not a path inside the pack".into());
     }
-    // (Bedrock's texts are named after languages: `texts/en_US.lang`.)
-    if !f.path.chars().all(plain) && !(f.edition == PackEdition::Bedrock && f.path.starts_with("texts/") && f.path.is_ascii()) {
+    // (Some of Bedrock's own have large ones: `texts/en_US.lang`, `textures/ui/White.png`. No folder at the top has.)
+    let may_be_large = if f.edition == PackEdition::Bedrock { f.path.find('/').unwrap_or(f.path.len()) } else { f.path.len() };
+    if !f.path.char_indices().all(|(i, c)| plain(c) || (i > may_be_large && c.is_ascii_uppercase())) {
         return Some("a path has only small letters, digits and _ - . / in it".into());
     }
     if f.edition == PackEdition::Java && !f.path.contains('/') {
@@ -90,15 +91,84 @@ fn problem(f: &PackFile) -> Option<String> {
     None
 }
 
+/// Bedrock's files that list things by their names, of which each pack need only have what it changes.
+const LISTS: [&str; 10] = [
+    "biomes_client.json",
+    "blocks.json",
+    "sounds.json",
+    "sounds/music_definitions.json",
+    "sounds/sound_definitions.json",
+    "textures/flipbook_textures.json",
+    "textures/item_texture.json",
+    "textures/terrain_texture.json",
+    "ui/_global_variables.json",
+    "ui/_ui_defs.json",
+];
+
+/// Whether what several say in a file of this name (its whole path in the pack) goes together.
+pub fn is_list(path: &str) -> bool {
+    let java = |rest: &str| match rest.split('/').collect::<Vec<_>>()[..] {
+        [_, "sounds.json"] => true,
+        [_, "lang" | "font" | "atlases", .., file] => file.ends_with(".json"),
+        _ => false,
+    };
+    LISTS.contains(&path) || is_text(path) || path.strip_prefix("assets/").is_some_and(java)
+}
+
+/// Bedrock's texts: a line for each, `key=what it says`.
+fn is_text(path: &str) -> bool {
+    path.starts_with("texts/") && path.ends_with(".lang")
+}
+
+/// One list with all that is in two: of what both name, what the first says.
+pub fn joined(path: &str, first: &[u8], second: &[u8]) -> Option<Vec<u8>> {
+    use serde_json::{Map, Value};
+    fn add(to: &mut Map<String, Value>, more: Map<String, Value>) {
+        for (key, value) in more {
+            match (to.get_mut(&key), value) {
+                (Some(Value::Object(to)), Value::Object(more)) => add(to, more),
+                (Some(Value::Array(to)), Value::Array(more)) if ["providers", "sources", "ui_defs"].contains(&key.as_str()) => {
+                    to.extend(more.into_iter().filter(|m| !to.contains(m)).collect::<Vec<_>>());
+                }
+                (Some(_), _) => {}
+                (None, value) => {
+                    to.insert(key, value);
+                }
+            }
+        }
+    }
+    let read = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).ok();
+    is_list(path).then_some(())?;
+    if is_text(path) {
+        let key = |line: &str| line.split_once('=').map(|(key, _)| key.to_string());
+        let (first, second) = (String::from_utf8_lossy(first), String::from_utf8_lossy(second));
+        let have: BTreeSet<String> = first.lines().filter_map(key).collect();
+        let more = second.lines().filter(|line| key(line).is_none_or(|key| !have.contains(&key)));
+        return Some(first.lines().chain(more).flat_map(|line| [line, "\n"]).collect::<String>().into_bytes());
+    }
+    let mut both = read(first)?;
+    match (&mut both, read(second)?) {
+        (Value::Object(to), Value::Object(more)) => add(to, more),
+        // (The game takes the last that is said of one.)
+        (Value::Array(to), Value::Array(more)) => drop(to.splice(0..0, more)),
+        _ => {}
+    }
+    Some(both.to_string().into_bytes())
+}
+
 /// The files and settings with nothing wrong. Where two plugins bring the same one, the first
 /// plugin's counts, which is worth a word only when they differ: plugins that share a library
 /// bring the same files.
 pub fn check(files: Vec<(String, PackFile)>, look: Vec<(String, LookSetting)>) -> Extra {
     let mut out = Extra::default();
-    let mut bytes = 0;
+    // (Each edition's players download only theirs.)
+    let mut bytes = [0; 2];
     let mut whose = BTreeMap::new();
+    // What is left out, by why.
+    let mut not: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     for (plugin, f) in files {
         let edition = if f.edition == PackEdition::Java { "Java" } else { "Bedrock" };
+        let java = usize::from(f.edition == PackEdition::Java);
         let (into, path) = match f.edition {
             PackEdition::Java => (&mut out.java, format!("assets/{}", f.path)),
             PackEdition::Bedrock => (&mut out.bedrock, f.path.clone()),
@@ -107,22 +177,31 @@ pub fn check(files: Vec<(String, PackFile)>, look: Vec<(String, LookSetting)>) -
             continue;
         }
         let why = problem(&f).or_else(|| match () {
-            _ if into.contains_key(&path) => {
+            _ if into.contains_key(&path) && !is_list(&path) => {
                 let first = whose.get(&(edition, path.clone())).map_or("another plugin", String::as_str);
                 Some(format!("{first} brings another one for that path, and the first one counts"))
             }
             _ if into.len() >= MAX_FILES => Some(format!("a pack holds at most {MAX_FILES} files of plugins")),
-            _ if bytes + f.contents.len() > MAX_ALL_BYTES => Some(format!("all plugins' pack files together are at most {} MiB", MAX_ALL_BYTES >> 20)),
+            _ if bytes[java] + f.contents.len() > MAX_ALL_BYTES => {
+                Some(format!("all plugins' files for one edition are together at most {} MiB", MAX_ALL_BYTES >> 20))
+            }
             _ => None,
         });
         match why {
-            Some(why) => log::error!("plugin {plugin}: the {edition} pack file \"{}\" is left out: {why}", f.path),
+            Some(why) => not.entry((plugin, why)).or_default().push(format!("the {edition} pack file \"{}\"", f.path)),
             None => {
-                bytes += f.contents.len();
-                into.insert(path.clone(), f.contents);
+                bytes[java] += f.contents.len();
+                let both = into.get(&path).and_then(|first| joined(&path, first, &f.contents));
+                into.insert(path.clone(), both.unwrap_or(f.contents));
                 whose.insert((edition, path), plugin);
             }
         }
+    }
+    for ((plugin, why), files) in not {
+        // (Whole packs that change the same things would fill the log.)
+        let more = files.len().saturating_sub(4);
+        let named = files[..files.len() - more].join(", ") + &if more > 0 { format!(" and {more} more") } else { String::new() };
+        log::error!("plugin {plugin}: {named} {} left out: {why}", if files.len() > 1 { "are" } else { "is" });
     }
     for (plugin, s) in look {
         let why = if s.name.is_empty()
@@ -204,5 +283,31 @@ mod tests {
         let e = check([shared.clone(), shared].concat(), vec![]);
         assert_eq!((e.java.len(), e.bedrock.len()), (1, 1));
         assert!(Extra::default().look_payload().is_none() && Extra::default().is_empty());
+    }
+
+    #[test]
+    fn lists_of_several_plugins_hold_what_each_says() {
+        use PackEdition::Bedrock;
+        let path = "textures/terrain_texture.json";
+        let one = br#"{ "texture_data": { "stone": { "textures": "textures/one" }, "dirt": { "textures": "textures/one" } } }"#;
+        let two = br#"{ "texture_data": { "stone": { "textures": "textures/two" }, "sand": { "textures": "textures/two" } }, "padding": 8 }"#;
+        let both: serde_json::Value = serde_json::from_slice(&joined(path, one, two).unwrap()).unwrap();
+        assert_eq!(both["texture_data"]["stone"]["textures"], "textures/one");
+        assert_eq!(both["texture_data"]["sand"]["textures"], "textures/two");
+        assert_eq!((both["texture_data"].as_object().unwrap().len(), both["padding"].as_i64()), (3, Some(8)));
+        // Of what moves the game takes what stands last.
+        let moving = "textures/flipbook_textures.json";
+        assert_eq!(joined(moving, b"[1]", b"[2, 3]").unwrap(), b"[2,3,1]");
+        assert!(joined("ui/hud_screen.json", b"{}", b"{}").is_none());
+        let (first, second) = (b"a=1\n##\nb=2".as_slice(), b"b=3\nc=4=5\n".as_slice());
+        assert_eq!(String::from_utf8(joined("texts/en_US.lang", first, second).unwrap()).unwrap(), "a=1\n##\nb=2\nc=4=5\n");
+        let font = "assets/minecraft/font/default.json";
+        assert_eq!(joined(font, br#"{"providers":[1]}"#, br#"{"providers":[2,1]}"#).unwrap(), br#"{"providers":[1,2]}"#);
+        assert!(is_list("assets/minecraft/lang/en_us.json") && is_list("assets/minecraft/sounds.json"));
+        assert!(!is_list("assets/minecraft/models/lang.json") && !is_list("lang/en_us.json"));
+        let files = vec![file(Bedrock, path, one), file(Bedrock, path, two), file(Bedrock, "textures/ui/White.png", b"\x89PNG\r\n\x1a\n")];
+        let kept = check(files, Vec::new());
+        assert_eq!(kept.bedrock.len(), 2);
+        assert!(String::from_utf8_lossy(&kept.bedrock[path]).contains("sand"));
     }
 }
