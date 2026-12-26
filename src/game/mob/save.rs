@@ -573,7 +573,7 @@ fn load_living(m: &mut Mob, c: &Compound) {
         // `NeutralMob.readPersistentAngerSaveData`, also as it was before 26.
         m.anger_end = c.long("anger_end_time").or_else(|| Some(ANGER_TIME + c.int("AngerTime")?)).unwrap_or(-1);
         m.angry_at = c.get("angry_at").and_then(uuid_of);
-        // The target is set from angry_at once the mob is in the world.
+        // (Whom it goes for: `Sim::anger_is_back`.)
     }
 }
 

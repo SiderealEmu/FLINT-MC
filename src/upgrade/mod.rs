@@ -1251,6 +1251,12 @@ pub async fn watch_binary() {
             seen = now;
             continue;
         }
+        if g().busy.load(Ordering::Acquire) {
+            // Whoever put it there (an updater, say) has started the update as well.
+            log::info!("{} changed on disk: an update is already running", exe.display());
+            current = now;
+            continue;
+        }
         log::info!("{} changed on disk: updating", exe.display());
         match run(None).await {
             Ok(_) => return,

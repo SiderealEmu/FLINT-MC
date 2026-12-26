@@ -39,7 +39,7 @@ impl Sim {
     pub(super) fn mob_scene(&self) -> Scene {
         let mut ents: Vec<Ent> = Vec::with_capacity(self.players.len() + self.mobs.list.len());
         let now = self.world.game_time();
-        ents.extend(self.players.values().map(|p| player_ent(p, now)));
+        ents.extend(self.players.values().filter(|p| !p.body_gone()).map(|p| player_ent(p, now)));
         // The list is by id, so these come sorted.
         ents.extend(self.mobs.list.values().filter(|m| !m.removed).map(|m| self.ent_of(m)));
         let mut s = Scene::new(ents);
@@ -216,7 +216,7 @@ impl Sim {
         let mobs = self.mobs.list.touched.since(k.read[0])?;
         let players = self.players.touched.since(k.read[1]).filter(|_| !new_tick);
         let lights = self.entities.touched.since(k.read[2]).filter(|_| !new_tick);
-        if mobs.len() > self.mobs.list.len() || new_tick && k.scene.worn() || players.is_none() && !k.scene.players().map(|p| p.id).eq(self.players.keys().copied()) {
+        if mobs.len() > self.mobs.list.len() || new_tick && k.scene.worn() || players.is_none() && !k.scene.players().map(|p| p.id).eq(self.players.values().filter(|p| !p.body_gone()).map(|p| p.snap.id)) {
             return None;
         }
         let now = self.world.game_time();
@@ -237,7 +237,7 @@ impl Sim {
         let players: Cow<[i32]> = players.map_or_else(|| self.players.keys().copied().collect(), Into::into);
         let mut moved = new_tick || !players.is_empty() || lights.is_none();
         for &id in &*players {
-            match self.players.get_here(&id) {
+            match self.players.get_here(&id).filter(|p| !p.body_gone()) {
                 // Players come before all mobs, in the list's own order.
                 Some(_) if !s.knows(id) => return None,
                 Some(p) => {

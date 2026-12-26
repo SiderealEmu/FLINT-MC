@@ -57,22 +57,17 @@ pub fn new(pos: [f64; 3], yaw: f32, warmup: i32, owner: Uuid) -> Mob {
 pub struct FangsBehavior;
 pub static FANGS: FangsBehavior = FangsBehavior;
 
-/// `dealDamageTo`: 6 magic damage, or indirect magic from the owner, who is spared with
-/// everything allied to it.
-fn bite(m: &Mob, cx: &mut Cx, t: &Ent, owner: Option<&Ent>) {
-    if !t.alive() || t.has(Ent::NOT_TARGETABLE) || owner.is_some_and(|o| o.id == t.id) {
-        return;
+/// `dealDamageTo` by fangs `id` at `pos`: 6 magic damage, or indirect magic from the owner, who is
+/// spared with everything allied to it.
+pub(crate) fn bite(id: i32, pos: [f64; 3], t: &Ent, owner: Option<&Ent>) -> Option<Action> {
+    if !t.alive() || t.has(Ent::NOT_TARGETABLE) || owner.is_some_and(|o| o.id == t.id || super::goals::ents_allied(o, t)) {
+        return None;
     }
     let damage = match owner {
         None => Damage::of(DamageKind::Magic),
-        Some(o) => {
-            if super::goals::ents_allied(o, t) {
-                return;
-            }
-            Damage { kind: DamageKind::IndirectMagic, attacker: Some(o.id), direct: Some(m.id), pos: Some(m.pos), breach: 0 }
-        }
+        Some(o) => Damage { kind: DamageKind::IndirectMagic, attacker: Some(o.id), direct: Some(id), pos: Some(pos), breach: 0 },
     };
-    cx.push(Action::Hurt { target: t.id, amount: 6.0, damage, knockback: None, event_only: false, on_hit: OnHit::default() });
+    Some(Action::Hurt { target: t.id, amount: 6.0, damage, knockback: None, event_only: false, on_hit: OnHit::default() })
 }
 
 impl Behavior for FangsBehavior {
@@ -93,13 +88,16 @@ impl Behavior for FangsBehavior {
         }
         if f.warmup == -8 {
             let owner_uuid = f.owner;
-            // `getOwner` finds only a living owner in this level.
+            // `getOwner` finds players in other levels too: the simulation looks for them.
             let owner = owner_uuid.and_then(|u| cx.scene.by_uuid(u)).filter(|e| e.living()).cloned();
             let area = m.bb().inflate(0.2, 0.0, 0.2);
             let mut hit: Vec<Ent> = cx.scene.near(&area).filter(|e| e.living() && e.bb.intersects(&area)).cloned().collect();
             hit.sort_by_key(|e| e.id);
             for t in &hit {
-                bite(m, cx, t, owner.as_ref());
+                match owner_uuid.filter(|_| owner.is_none()) {
+                    Some(owner) => cx.push(Action::Bite { fangs: m.id, pos: m.pos, target: t.id, owner }),
+                    None => bite(m.id, m.pos, t, owner.as_ref()).into_iter().for_each(|a| cx.push(a)),
+                }
             }
         }
         let f = fangs_mut(m);

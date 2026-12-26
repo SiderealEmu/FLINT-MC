@@ -130,10 +130,7 @@ impl Sim {
                 // that is still there (position and rotation stay).
                 let Some(me) = src.entity else { return Ok(()) };
                 // In the source entity's own level (the relation and its entities are there).
-                let ids = self.in_ent_level(me, |s| {
-                    let ids = s.relation(me, p.get(1).copied().unwrap_or(""));
-                    ids.into_iter().filter(|&id| s.present(id)).collect::<Vec<i32>>()
-                });
+                let ids = self.in_ent_level(me, |s| s.relation(me, p.get(1).copied().unwrap_or("")));
                 out.extend(ids.into_iter().map(|id| Source { entity: Some(id), ..src.clone() }));
             }
             // `spawnEntityAndRedirect`: position and rotation stay the source's.
@@ -183,42 +180,58 @@ impl Sim {
         self.players.get(&id).is_some() || self.mobs.list.get(&id).is_some_and(|m| !m.removed) || self.entities.contains_key(&id)
     }
 
-    /// An entity's relation for `execute on`.
-    fn relation(&self, me: i32, rel: &str) -> Vec<i32> {
+    /// Whom an `EntityReference` finds, in whichever level: no player whose body is gone.
+    fn referred(&mut self, u: Uuid) -> Option<i32> {
+        if self.online_by_uuid(u).is_some() {
+            return self.body_by_uuid(u);
+        }
+        self.ent_by_uuid_anywhere(u).filter(|&id| self.mob_anywhere(id).is_none_or(|m| !m.removed))
+    }
+
+    /// An entity's relation for `execute on`: those of them that are still there.
+    fn relation(&mut self, me: i32, rel: &str) -> Vec<i32> {
         use crate::game::mob::{Leash, kinds::Kind};
         let mob = self.mobs.list.get(&me);
         let one = |v: Option<i32>| v.into_iter().collect::<Vec<i32>>();
-        match rel {
+        // Some relations are kept as a UUID, by which players and mobs in other levels are found, too.
+        let by_uuid = match rel {
+            // `OwnableEntity.getOwner` (tamed animals, horses).
+            "owner" => Some(mob.and_then(|m| m.owner)),
+            // `Attackable.getLastAttacker` = `getLastHurtByMob` (kept 100 ticks).
+            "attacker" => match self.players.get(&me) {
+                Some(p) => Some(p.hurt_by.map(|by| by.uuid)),
+                None => mob.and_then(|m| m.last_hurt_by_uuid).map(Some),
+            },
+            // `TraceableEntity.getOwner`: projectiles, area effect clouds, lit TNT.
+            "origin" => match mob.map(|m| &m.kind) {
+                Some(Kind::Projectile(pr)) => Some(pr.owner),
+                Some(Kind::Cloud(c)) => Some(c.owner),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(u) = by_uuid {
+            return one(u.and_then(|u| self.referred(u)));
+        }
+        let mut ids = match rel {
             "vehicle" => one(self.vehicle_of(me)),
             "passengers" => self.passengers_of(me),
             // `getControllingPassenger`.
             "controller" => one(mob.and_then(|m| m.controller)),
             // `Targeting.getTarget` (mobs).
             "target" => one(mob.and_then(|m| m.target).or_else(|| self.interaction_player(me, false))),
-            // `OwnableEntity.getOwner` (tamed animals, horses).
-            "owner" => one(mob.and_then(|m| m.owner).and_then(|u| self.ent_by_uuid(u))),
             // `Leashable.getLeashHolder`: a player, a mob or the knot on a fence.
             "leasher" => one(match mob.and_then(|m| m.leash.as_ref()) {
                 Some(Leash::Entity(id, _) | Leash::Tied(id, _)) => Some(*id),
                 Some(Leash::Uuid(u)) => self.ent_by_uuid(*u),
                 _ => None,
             }),
-            // `Attackable.getLastAttacker` = `getLastHurtByMob` (kept 100 ticks).
-            "attacker" => {
-                if let Some(p) = self.players.get(&me) {
-                    one(p.hurt_by.and_then(|by| if by.id == 0 { self.ent_by_uuid(by.uuid) } else { Some(by.id) }))
-                } else {
-                    one(mob.and_then(|m| m.last_hurt_by_mob).or_else(|| self.interaction_player(me, true)))
-                }
-            }
-            // `TraceableEntity.getOwner`: projectiles, area effect clouds, lit TNT.
-            "origin" => one(match mob.map(|m| &m.kind) {
-                Some(Kind::Projectile(pr)) => pr.owner.and_then(|u| self.ent_by_uuid(u)),
-                Some(Kind::Cloud(c)) => c.owner.and_then(|u| self.ent_by_uuid(u)),
-                _ => self.tnt_owner(me),
-            }),
+            "attacker" => one(mob.and_then(|m| m.last_hurt_by_mob).or_else(|| self.interaction_player(me, true))),
+            "origin" => one(self.tnt_owner(me)),
             _ => Vec::new(),
-        }
+        };
+        ids.retain(|&id| self.present(id));
+        ids
     }
 
     /// The final stage when it is `execute` itself: a condition at the end of the chain.

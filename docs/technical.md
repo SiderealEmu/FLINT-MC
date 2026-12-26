@@ -2812,6 +2812,10 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Scores.** [`tools/parity/score_fuzz.py`](../tools/parity/score_fuzz.py) plays functions full of random
   score arithmetic on both servers, compares all scores, stores and answers, and names the first line
   that makes a difference.
+- **Owners who are elsewhere.** [`tools/parity/far_deeds.py`](../tools/parity/far_deeds.py) plays nearly sixty
+  scenes with somebody's arrows, TNT, potions, wolves and pearls on both servers while that player stands beside
+  them, is far off, in the Nether, dead or gone from the server, or leaves while the shot is in the air, and
+  compares who gets the kills, scores and advancements.
 - **The Nether and the End.** [`tools/parity/odd_dims.py`](../tools/parity/odd_dims.py) gives a world two
   flat dimensions with their rules. With `DIM=fuzz:nether` or `DIM=fuzz:end` most of these random
   tests play there.

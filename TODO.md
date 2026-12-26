@@ -531,6 +531,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   and `/debug function` traces, 5,000 chains without a difference in order or result
 - [x] Arithmetic of scores at random (`tools/parity/score_fuzz.py`): 1,000 functions of up to 40 lines
   with extreme numbers, stores, forks, small limits and objectives that cannot be written
+- [x] Deeds of players who are elsewhere (`tools/parity/far_deeds.py`): nearly sixty scenes with
+  their shots, blasts, pets and angry mobs while they are in another dimension, far off or dead
 - [x] Commands of functions timed against vanilla (`tools/parity/command_speed.py`): most
   kinds are faster than there
 - [x] Loot tables compared with vanilla by random ones with chance in every part, 2,600 of them

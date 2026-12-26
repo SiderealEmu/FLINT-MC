@@ -286,7 +286,7 @@ impl Behavior for Creaking {
             return Some(false);
         }
         combat::blame(m, cx, &d);
-        let by_player = m.last_hurt_by_player.is_some_and(|(id, _)| cx.scene.get(id).is_some());
+        let by_player = m.last_hurt_by_player.is_some_and(|(_, u)| cx.scene.player_by_uuid(u).is_some() || cx.doer(&d).is_some_and(|e| e.uuid == u));
         // (A projectile may be gone already.)
         let blow = d.direct.is_some_and(|e| match cx.scene.get(e) {
             Some(e) => e.living() || super::super::projectile::class(e.ty).is_some(),

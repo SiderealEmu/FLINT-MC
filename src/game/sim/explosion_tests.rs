@@ -26,7 +26,7 @@ fn primed(s: &Sim) -> Vec<(i32, i32, Option<i32>)> {
         .entities
         .iter()
         .filter_map(|(&id, e)| match &e.body {
-            Body::Tnt(t) => Some((id, t.fuse, t.owner)),
+            Body::Tnt(t) => Some((id, t.fuse, s.tnt_owner(id))),
             _ => None,
         })
         .collect();
