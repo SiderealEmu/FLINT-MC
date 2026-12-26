@@ -169,6 +169,19 @@ what it sends.
   places, in the air and in the rock, on a server with it and one without, while holes are made around them, and
   compare every block; random tunnels, blasts, pistons and slow lines are in `game/sim/buried_tests.rs`. Whoever compares
   what a client was sent with the world itself (`chunk_compare.py`) turns it off first.
+- **Biome borders high above the land are sent straight** (`plain_high_air = true` under `[java]`; [`src/world/high_air.rs`](../src/world/high_air.rs)).
+  Chunks tell Java's game the biome of each block, and where two meet the border is frayed block by block up to the top of the
+  world. That does not pack: it is a quarter of what a chunk weighs, half of it in the air above the land. The game
+  looks at biomes only around its player's eyes (sky, fog, rain, music, sparks in the air, at most 32 blocks away) and at
+  blocks that take their colour from them (up to 7 blocks beside grass, leaves or water). So the sections more than four above
+  the highest one with blocks go out with one biome each, and the client is told what is really there before
+  that can be noticed: when its player gets up there, when blocks are placed there or beside it, and when a chunk with blocks
+  that high comes to lie beside it. Chunks get 2 to 11% smaller, depending on how many borders there are (3% in the
+  Nether). With what is told afterwards, players flying low over natural land are sent 5% fewer bytes for it, and 2.5% fewer at the
+  very top of the world, for the same processor time. [`tools/parity/air_watch.py`](../tools/parity/air_watch.py) has a
+  spectator go to the same places on a server with it and one without, while blocks are placed in the air, and compares the
+  biomes everywhere the game looks; pictures of the real game (26.4.1, 1.21.4 and 1.20.1) are the same.
+  Whoever sends blocks to a client in a new way calls `biomes_beside` first. Bedrock's chunks are not touched.
 - **Java players join in fewer trips** (`quick_join = true` under `[java]`; [`src/java/conn/ahead.rs`](../src/java/conn/ahead.rs)).
   Vanilla's server says a few words, waits for "understood" and goes on, five times before the first land (seven with
   accounts checked by Mojang), and each time a player far away waits for a trip there and back. A client reads one packet after the other,
@@ -1992,6 +2005,7 @@ compression_threshold = 256   # -1 disables compression (good on a LAN)
 lan_visibility = true         # announce the server to LAN games lists (multicast, UDP 4445)
 oldest_version = "1.20"       # the oldest Java version that may join, see docs/older-java.md
 quick_join = true             # do not wait for answers that are known while a player joins
+plain_high_air = true         # biomes that meet high above the land are only told to players who get up there; nobody sees a difference
 
 [bedrock]
 enabled = true

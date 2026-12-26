@@ -37,6 +37,7 @@ mod hollow;
 mod lanes;
 pub mod reveal;
 mod heights;
+pub mod high_air;
 pub mod odds;
 pub mod extra;
 pub mod held;
@@ -504,6 +505,8 @@ pub struct Land {
     changes: Changes,
     /// Rock that nobody sees is left out of what players are sent (`buried`).
     burying: AtomicBool,
+    /// Java players are sent one biome in place of several high in the air (`high_air`).
+    plain_air: AtomicBool,
     /// What becomes of the blocks that plugins follow.
     pub follow: follow::Follow,
     /// How it is split into areas.
@@ -1134,6 +1137,7 @@ impl World {
             structures,
             changes: Changes::default(),
             burying: AtomicBool::new(false),
+            plain_air: AtomicBool::new(false),
             follow: Default::default(),
             division: Default::default(),
             _lock: Some(lock),
@@ -1245,6 +1249,7 @@ impl World {
             // A plugin that keeps up with the world hears of the first chunks here too.
             changes: Changes { on: AtomicBool::new(overworld.changes.on.load(Ordering::Relaxed)), ..Changes::default() },
             burying: AtomicBool::new(overworld.buries()),
+            plain_air: AtomicBool::new(overworld.has_plain_air()),
             follow: overworld.follow.beside(),
             division: Default::default(),
             _lock: None,
@@ -1937,7 +1942,8 @@ impl World {
             self.light_up_around(pos);
         };
         let (out, hiding) = self.buried(pos, &chunk);
-        let e = Arc::new(JavaChunk { hiding, ..JavaChunk::build(out.as_ref().unwrap_or(&chunk), self.compression_level, worth_it(&live.java_uses), self.java_raw_below) });
+        let (out, plain_from) = if self.has_plain_air() { high_air::leave_out(&chunk, out) } else { (out, high_air::NOWHERE) };
+        let e = Arc::new(JavaChunk { hiding, plain_from, ..JavaChunk::build(out.as_ref().unwrap_or(&chunk), self.compression_level, worth_it(&live.java_uses), self.java_raw_below) });
         live.keep_encoded(&live.java, &e, edits);
         e
     }
@@ -2087,6 +2093,11 @@ impl World {
         let l = self.loaded(pos)?;
         let c = l.chunk.read();
         Some(encode::java_biomes(&c))
+    }
+
+    /// The same for what a Java player is shown of a chunk near or far.
+    pub fn shown_biomes(&self, pos: ChunkPos) -> Option<Vec<u8>> {
+        self.glance(pos).map(|c| encode::java_biomes(&c))
     }
 
     /// Biomes look different from now on: no chunk is sent any more as it was put down for the

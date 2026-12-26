@@ -375,6 +375,7 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
         }
     };
     world.bury(cfg.plain_buried_rock);
+    world.plain_high_air(cfg.java.plain_high_air);
     // A new world's spawn is looked for while the rest starts; the game waits for it.
     {
         let world = world.clone();
