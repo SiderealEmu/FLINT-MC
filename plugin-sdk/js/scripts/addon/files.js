@@ -66,6 +66,10 @@ export class Addon {
     return this.try(path, () => looseJson(textOf(host.read(path))))
   }
 
+  bytes(path) {
+    return host.read(path)
+  }
+
   text(path) {
     return textOf(host.read(path)).replace(/^\uFEFF/, '')
   }

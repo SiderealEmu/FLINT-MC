@@ -176,7 +176,12 @@ pub(super) fn load_data(files: Vec<File>, packs: &[String], vanilla_at: Option<u
         let Some((pack, v)) = read.into_iter().next() else { continue };
         let mut file = Json { dir, id: f.id, pack, v: None };
         match v {
-            Ok(v) => file.v = Some(Arc::new(v)),
+            Ok(mut v) => {
+                if dir == "loot_table" {
+                    crate::plugin::loot::name_own_items(&mut v);
+                }
+                file.v = Some(Arc::new(v));
+            }
             Err((e, _)) => errors.push(file.error(packs, &e)),
         }
         list.push(file);

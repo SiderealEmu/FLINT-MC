@@ -15,7 +15,8 @@ export class Names {
 
   /** The name in the plugin of something the add-on calls `cool:ruby`: `ruby`. What another prefix has keeps it. */
   nameOf(id) {
-    const [space, name] = id.includes(':') ? id.split(':') : ['', id]
+    const [space, ...rest] = id.includes(':') ? id.split(':') : ['', id]
+    const name = rest.join('_')
     return !space || space.toLowerCase().replace(/[^a-z0-9-]+/g, '_') === this.id || space === 'minecraft' ? plain(name) : `${plain(space)}_${plain(name)}`
   }
 

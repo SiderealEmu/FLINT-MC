@@ -1,0 +1,7 @@
+{
+  "format_version": "1.21.40",
+  "minecraft:sequence_feature": {
+    "description": { "identifier": "ground:lamp_on_stone" },
+    "features": ["ground:one_stone", "ground:lamp_over_it"]
+  }
+}
