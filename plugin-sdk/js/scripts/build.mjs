@@ -44,6 +44,8 @@ package flint:script {
     /// A PNG with these pixels, four bytes each.
     png: func(width: u32, height: u32, pixels: list<u8>) -> option<list<u8>>;
     /// What Java calls an item, a block or a sound of Bedrock's.
+    /// Java's keys of the texts that say just this in English (\`block.minecraft.stone\` for \`Stone\`), for each.
+    java-keys: func(english: list<string>) -> list<list<string>>;
     java-item: func(name: string, data: u32) -> option<string>;
     java-sound: func(name: string) -> option<string>;
     /// Whether the game's own data pack has a file: \`worldgen/template_pool/village/plains/houses\`.
@@ -51,6 +53,12 @@ package flint:script {
     /// A file of the game's own resource pack, as Mojang publishes it for people who make packs, and a picture of it.
     game: func(path: string) -> option<list<u8>>;
     game-picture: func(path: string, how: string, most: u32) -> option<tuple<list<u8>, u32, u32>>;
+    /// The add-on's file at \`path\` is in the resource pack for Bedrock's players, or Java's, called so.
+    pack-file: func(bedrock: bool, name: string, path: string) -> result<_, string>;
+    /// The add-on's picture at \`path\` stands in Java's resource pack in place of the one of the game's own that Bedrock calls
+    /// \`name\` (\`blocks/stone\`), and this is how it moves. Which files that makes: none, if Java has nothing like it.
+    java-pictures: func(name: string, path: string, ticks: u16, blend: bool, order: list<u16>) -> result<list<string>, string>;
+    bedrock-has-picture: func(name: string) -> bool;
     bedrock-item: func(name: string) -> option<string>;
     /// Java's block for one of Bedrock's and its states (JSON), and the other way.
     java-block: func(name: string, states: string) -> option<string>;

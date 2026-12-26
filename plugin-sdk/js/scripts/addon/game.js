@@ -40,6 +40,12 @@ export class Game {
     return this.files.get(path)
   }
 
+  /** One that is no JSON. */
+  text(path) {
+    const found = host.game(path)
+    return found && textOf(found).replace(/^\uFEFF/, '')
+  }
+
   /** One of the files of its behaviour pack: `loot_tables/entities/zombie.json`, `entities/zombie.json`. */
   behaviour(path) {
     return this.json(`behavior_pack/${path}`)

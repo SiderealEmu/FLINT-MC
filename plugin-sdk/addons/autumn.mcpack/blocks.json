@@ -1,0 +1,7 @@
+{
+  "format_version": "1.1.0",
+  "hay_block": {
+    "sound": "grass",
+    "textures": {"up": "autumn_bale_top", "down": "autumn_bale_top", "side": "autumn_bale_side"}
+  }
+}

@@ -377,6 +377,20 @@ pub fn java_sound(name: &str) -> Option<String> {
     crate::bedrock::sounds::java(name).map(|n| format!("minecraft:{n}"))
 }
 
+/// The keys of Java's texts that say just this in English, for each.
+pub fn java_keys(english: &[String]) -> Vec<Vec<String>> {
+    // (Both games write numbers otherwise: `%d`, `%1$d`.)
+    let plain = |text: &str| text.replace("%d", "%s").replace("$d", "$s").trim().to_string();
+    let mut found: BTreeMap<String, Vec<String>> = english.iter().filter(|t| !t.is_empty()).map(|t| (plain(t), Vec::new())).collect();
+    for (key, text) in crate::text::lang().iter() {
+        if let Some(keys) = found.get_mut(&plain(text)) {
+            keys.push(key.to_string());
+        }
+    }
+    found.values_mut().for_each(|keys| keys.sort_unstable());
+    english.iter().map(|t| found.get(&plain(t)).cloned().unwrap_or_default()).collect()
+}
+
 /// Whether there is such a file in the game's own data pack, without its ending: `worldgen/template_pool/trail_ruins/tower`,
 /// `structure/trail_ruins/tower/one_room_1`.
 pub fn java_has(path: &str) -> bool {
@@ -388,9 +402,23 @@ pub fn java_has(path: &str) -> bool {
 /// nobody is made to wait for it again and again: what is missing then comes with the next start.
 pub fn game_file(path: &str) -> Option<Vec<u8>> {
     static AWAY: AtomicBool = AtomicBool::new(false);
-    const FOLDERS: [&str; 6] = ["textures/", "models/", "animations/", "render_controllers/", "behavior_pack/entities/", "behavior_pack/loot_tables/"];
+    const FOLDERS: [&str; 10] = [
+        "textures/",
+        "models/",
+        "animations/",
+        "render_controllers/",
+        "entity/",
+        "attachables/",
+        "sounds/",
+        "texts/",
+        "behavior_pack/entities/",
+        "behavior_pack/loot_tables/",
+    ];
     let fine = |b: u8| b.is_ascii_alphanumeric() || b"/_-.".contains(&b);
-    let named = path.len() <= 200 && path.bytes().all(fine) && !path.contains("..") && FOLDERS.iter().any(|f| path.starts_with(f));
+    let named = path.len() <= 200
+        && path.bytes().all(fine)
+        && !path.contains("..")
+        && (FOLDERS.iter().any(|f| path.starts_with(f)) || ["blocks.json", "sounds.json"].contains(&path));
     if !named {
         return None;
     }
@@ -404,6 +432,15 @@ pub fn game_file(path: &str) -> Option<Vec<u8>> {
     })
 }
 
+/// What is in a PNG or TGA file.
+pub fn image(bytes: &[u8]) -> Result<Image, String> {
+    if bytes.starts_with(b"\x89PNG") {
+        Image::decode_png_within(bytes, moving::MAX_HEIGHT)
+    } else {
+        targa(bytes).ok_or_else(|| "it is no PNG or TGA file".into())
+    }
+}
+
 /// A picture of an add-on, as PNG or TGA, made what Flint can use: a PNG whose sides are at most `most` long. `how` it
 /// gets there: `whole` as it is, `first` of several that lie below one another in it (which the game shows in turn) the
 /// first, `square` that one drawn out to a square, `middle` the same but with nothing around it to make it one; whole
@@ -411,8 +448,7 @@ pub fn game_file(path: &str) -> Option<Vec<u8>> {
 /// `column` is all of those that lie below one another, each drawn out to a square (or `first`, where they are too many
 /// for Flint). And how large it was.
 pub fn picture(bytes: &[u8], how: &str, most: u32) -> Result<(Vec<u8>, u32, u32), String> {
-    let was =
-        if bytes.starts_with(b"\x89PNG") { Image::decode_png_within(bytes, moving::MAX_HEIGHT)? } else { targa(bytes).ok_or("it is no PNG or TGA file")? };
+    let was = image(bytes)?;
     let (w, h) = (was.w, was.h);
     let mut now = was;
     if how == "column" && h > w && h % w == 0 {
@@ -620,9 +656,7 @@ mod tests {
     /// Nobody asks Mojang for what is no file of a resource pack, wherever an add-on's words may lead.
     #[test]
     fn only_files_of_the_resource_pack_are_the_games() {
-        for path in
-            ["", "../x.json", "textures/../../x.png", "entity/cow.entity.json", "https://example.com/textures/a.png", "textures/a b.png", "textures/ä.png"]
-        {
+        for path in ["", "../x.json", "textures/../../x.png", "manifest.json", "https://example.com/textures/a.png", "textures/a b.png", "textures/ä.png"] {
             assert_eq!(game_file(path), None, "{path}");
         }
     }

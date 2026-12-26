@@ -49,7 +49,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.141.0";
+pub const API_VERSION: &str = "0.142.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -1207,9 +1207,10 @@ impl Runtime {
             }
             let told = call(p, &mut NoServer, deadline, For::Itself, None, |b, s| b.call_content(s));
             p.store.data_mut().timeout = usual;
-            if let Some(addon) = addon {
+            let packed = addon.map(|addon| {
                 addon.close();
-            }
+                addon.packed()
+            });
             if let Some(mut c) = told {
                 game_pictures::fill(&p.info.id, &mut c, &crate::vanilla::client::find, &mut away, &mut out.notes);
                 moving::cut(&p.info.id, &mut c, &mut out.notes);
@@ -1247,11 +1248,12 @@ impl Runtime {
                 out.sounds.extend(c.sounds.into_iter().map(|s| (p.info.id.clone(), s)));
                 out.mobs.extend(c.mobs.into_iter().map(|m| (p.info.id.clone(), m)));
                 out.mob_changes.extend(c.mob_changes.into_iter().map(|m| (p.info.id.clone(), m)));
+                out.picture_changes.extend(c.picture_changes.into_iter().map(|m| (p.info.id.clone(), m)));
                 out.pictures |= c.pictures;
                 out.own_body |= c.own_body;
                 let maker = p.store.data().pool.as_ref().map(|(_, maker)| maker);
                 out.toasts |= maker.is_some_and(|m| calls_of(m.code.pre.instance_pre().component(), &m.engine).iter().any(|c| c == super::toasts::CALL));
-                out.pack_files.extend(c.pack_files.into_iter().map(|f| (p.info.id.clone(), f)));
+                out.pack_files.extend(c.pack_files.into_iter().chain(packed.into_iter().flatten()).map(|f| (p.info.id.clone(), f)));
                 out.player_animations.extend(c.player_animations.into_iter().map(|a| (p.info.id.clone(), a)));
                 out.skins.extend(c.skins.into_iter().map(|s| (p.info.id.clone(), s)));
                 out.particles.extend(c.particles.into_iter().map(|k| (p.info.id.clone(), k)));

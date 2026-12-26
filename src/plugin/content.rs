@@ -1163,6 +1163,8 @@ pub struct Declared {
     pub mobs: Vec<(String, super::CustomMob)>,
     /// To the game's own mobs.
     pub mob_changes: Vec<(String, super::MobChange)>,
+    /// Other pictures for the game's own things.
+    pub picture_changes: Vec<(String, super::PictureChange)>,
     /// Files of their own for the packs, and what the companion mod is told (`plugin::pack_files`).
     pub pack_files: Vec<(String, super::PackFile)>,
     /// For players' bodies (`plugin::player_moves`).
@@ -1428,7 +1430,7 @@ pub fn check(mut declared: Declared) -> Checked {
     }
     let helmets = items.iter().any(|(_, it)| matches!(&it.behaviour, super::ItemBehaviour::Armour(a) if a.view.is_some()));
     let looks_of_players = (declared.own_body || helmets).then(super::own_body::looks_of_players).flatten();
-    let extra = pack_files::check(declared.pack_files, declared.look);
+    let extra = pack_files::check(super::repaint::and_files(declared.picture_changes, declared.pack_files), declared.look);
     let moves = player_moves::check(declared.player_animations);
     let order = blocks.iter().map(|(id, _)| id.clone()).chain(items.iter().map(|(id, _)| id.clone())).collect();
     // (Nobody is offered the blocks that stand in for leaves in a storm: they are not in `order`.)
@@ -3263,8 +3265,9 @@ fn java_pack(
         }
         let font = json(serde_json::json!({ "providers": providers }));
         // `uniform` is the font of players who turned "Force Unicode Font" on.
-        zip.file("assets/minecraft/font/default.json", &font);
-        zip.file("assets/minecraft/font/uniform.json", &font);
+        for path in FONTS {
+            zip.file(path, &own_files.get(path).and_then(|theirs| pack_files::joined(path, &font, theirs)).unwrap_or_else(|| font.clone()));
+        }
         for (path, data) in super::marks::java_files(icons, icon_textures) {
             zip.file(&path, &data);
         }
@@ -3275,12 +3278,16 @@ fn java_pack(
     if mobs::wear_armour(own_mobs) {
         joined.insert(worn::ATLAS.into(), worn::atlas(own_files.get(worn::ATLAS).map(Vec::as_slice)));
     }
-    for (path, data) in pack_files::beside("Java", own_files, zip.files(), |path| joined.contains_key(path)) {
+    let in_there = |path: &str| joined.contains_key(path) || (!icons.is_empty() && FONTS.contains(&path));
+    for (path, data) in pack_files::beside("Java", own_files, zip.files(), in_there) {
         zip.file(path, data);
     }
     joined.iter().for_each(|(path, data)| zip.file(path, data));
     JavaPack::of(zip)
 }
+
+/// Java's fonts for all that is not said to be in another one.
+const FONTS: [&str; 2] = ["assets/minecraft/font/default.json", "assets/minecraft/font/uniform.json"];
 
 /// The name in Bedrock's block atlas of the picture of nothing, which a block that is not
 /// drawn has on all sides. (No block's own picture can be called that.)
@@ -3604,8 +3611,14 @@ fn bedrock_pack(
         files.push((super::own_body::LOOKS_FILE.into(), json(looks)));
     }
     names.bedrock_files(&lang, &mut files);
+    // (What lists of the game's own hold is put together.)
+    for (path, data) in &mut files {
+        if let Some(both) = own_files.get(path).and_then(|theirs| pack_files::joined(path, data, theirs)) {
+            *data = both;
+        }
+    }
     let made: BTreeSet<String> = files.iter().map(|(path, _)| path.clone()).collect();
-    let theirs = pack_files::beside("Bedrock", own_files, &made, |path| path == menu_pictures::SCREENS && made.contains(path));
+    let theirs = pack_files::beside("Bedrock", own_files, &made, |path| (path == menu_pictures::SCREENS || pack_files::is_list(path)) && made.contains(path));
     files.extend(theirs.into_iter().map(|(path, data)| (path.clone(), data.clone())));
     BedrockPack::seal("Flint plugin content", "What this server's plugins add", &files)
 }

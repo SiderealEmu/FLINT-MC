@@ -4,6 +4,8 @@
 //! The disc also lies in the chests of dungeons, and the painting of a spark turns up by chance when
 //! somebody hangs one of the game's own painting items. The other one is only for who has its item.
 //!
+//! And the game's own jukeboxes look a little different: the disc on top of them turns.
+//!
 //! The tune, the call and the pictures were made for this example.
 
 use flint_plugin::prelude::*;
@@ -34,6 +36,7 @@ impl Plugin for Gallery {
             .horn(CustomHorn::new("muster", "muster", "Muster").seconds(3.0).range(128.0))
             .painting(CustomPainting::new("dawn", include_bytes!("../assets/dawn.png"), 4, 2).title("Dawn over the Hills").author("Flint"))
             .painting(CustomPainting::new("spark", include_bytes!("../assets/spark.png"), 1, 1).title("Spark").author("Flint").common())
+            .picture_change(PictureChange::new("block/jukebox_top", include_bytes!("../assets/jukebox_top.png")).moves(PictureMoves::every(3)))
             .language("de_de", include_str!("../lang/de_de.json"))
     }
 

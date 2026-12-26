@@ -7,6 +7,7 @@ import { events as known } from 'flint:tables'
 import * as api from './api/index.js'
 import { Addon, versionOf } from './files.js'
 import { Blocks } from './blocks.js'
+import { GameLooks } from './game-looks.js'
 import { Items } from './items.js'
 import { Jigsaws } from './jigsaws.js'
 import { landOf } from './land.js'
@@ -167,7 +168,21 @@ function contentOf(addon, names, uses, scripts) {
   // (What scripts and functions may ask for by its name, or else what mobs give off.)
   for (const one of runs ? particles.all.values() : particles.used) add('particles', one.name, () => one)
   const languages = [...addon.languages].map(([language, texts]) => ({ language, texts: JSON.stringify(texts) }))
-  return { ...made, models: makeBlocks.models, land, sounds: sounds.made, languages }
+  const looks = new GameLooks(addon)
+  addon.try("what its resource packs change of the game's own", () => looks.read(namedBy(addon, blocks)))
+  return { ...made, models: makeBlocks.models, land, sounds: sounds.made, languages, packFiles: looks.packFiles, found: looks.found }
+}
+
+/** Whether a thing of the add-on's own names this: its shape, a movement. */
+function namedBy(addon, blocks) {
+  let all
+  return name => {
+    all ??= JSON.stringify([
+      blocks.map(([, [, block]]) => block),
+      ...['entity', 'attachables'].map(folder => addon.all(addon.resources, folder).map(([, file]) => file['minecraft:client_entity'] ?? file['minecraft:attachable']).filter(one => !/^minecraft:/.test(one?.description?.identifier ?? 'minecraft:'))),
+    ])
+    return all.includes(`"${name}"`)
+  }
 }
 
 // What the SDK answers itself, or nobody asks scripts.
@@ -188,8 +203,10 @@ export function addonOf(files) {
   let found
   let broken
   const content = () => {
-    const made = contentOf(addon, names, uses, scripts)
-    found = [plural(made.items.length, 'item'), plural(made.blocks.length, 'block'), plural(made.mobs.length, 'mob'), plural(made.recipes.length, 'recipe')]
+    const { found: looks, ...made } = contentOf(addon, names, uses, scripts)
+    const things = [plural(made.items.length, 'item'), plural(made.blocks.length, 'block'), plural(made.mobs.length, 'mob'), plural(made.recipes.length, 'recipe')]
+    // (A pack of pictures has none of these.)
+    found = [...(addon.behaviours.length || !looks.length ? things : []), ...looks]
     // (To read what scripts are takes longer than a plugin has to start.)
     if (scripts.length) {
       try {

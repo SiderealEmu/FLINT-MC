@@ -1653,6 +1653,7 @@ mod tests {
             "examples/quests.ts",
             "test/scripts/every.js",
             "../addons/saltmarsh.mcaddon",
+            "../addons/autumn.mcpack",
             "test/ground-addon/ground.mcaddon test/ground-addon/tests",
             "test/ground-addon/old.mcaddon test/ground-addon/old-tests",
         ] {

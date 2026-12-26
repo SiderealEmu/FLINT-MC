@@ -266,16 +266,38 @@ bytes for each.
 
 ## Files of your own in the resource packs
 
-Anything a resource pack can change, a plugin can: other pictures for the game's own blocks, how
-they take light, the colours of the sky. The two editions have packs of different kinds, so each
-file is for one of them:
+### Other pictures for the game's own things
+
+One picture (PNG) is enough for players of both editions:
+
+```rust
+Content::new()
+    .picture_change(PictureChange::new("block/stone", include_bytes!("../assets/stone.png")))
+    .picture_change(PictureChange::new("entity/pig/pig_temperate", include_bytes!("../assets/pig.png")))
+    // Four pictures, one below the other.
+    .picture_change(PictureChange::new("block/lava_still", include_bytes!("../assets/lava.png")).moves(PictureMoves::every(4)))
+```
+
+- The name is that of Java's resource packs, without `textures/` and `.png`. Flint knows what Bedrock calls the same picture
+  (`blocks/log_oak`, `entity/pig/pig_v3`), and puts right what lies otherwise there, such as chests.
+- Things lie in it where they lie in the game's own. It may be larger, by two, four or eight times. Those of blocks and items are
+  squares.
+- About 600 of Java's 2,900 have none like them on Bedrock, or share one there (a sheep and its wool). Then only Java players see the new
+  one, and the server says so as it starts.
+- Players of Bedrock see items stand still.
+- The [`gallery`](../examples/gallery/src/lib.rs) example lets the disc on top of the game's jukeboxes turn.
+- A whole texture pack of Bedrock's needs no plugin around it: [put it into `plugins/`](addons.md#texture-packs-and-what-an-add-on-changes-of-the-games-looks).
+
+### Any other file
+
+Anything a resource pack can change, a plugin can: how blocks take light, the colours of the sky, the game's screens. The two
+editions have packs of different kinds, so each file is for one of them:
 
 ```rust
 Content::new()
     // Below the pack's `assets/`.
-    .java_file("minecraft/textures/block/stone.png", include_bytes!("../assets/stone.png"))
+    .java_file("minecraft/post_effect/creeper.json", include_str!("../assets/creeper.json"))
     // As it is in the pack.
-    .bedrock_file("textures/blocks/stone.png", include_bytes!("../assets/stone.png"))
     .bedrock_file("lighting/global.json", include_str!("../assets/lighting.json"))
     // For Java players with the companion mod.
     .look("sun.strength", 3.0)
@@ -285,9 +307,12 @@ Content::new()
   between the plugin and the game.
 - A file Flint makes itself (a plugin block's model, the list of its pictures) stays as it is, and
   of two plugins that bring the same file the first one counts. The log names what was left out.
-  A few are put together instead: Java's texts (`minecraft/lang/`) and its list of pictures
-  (`minecraft/atlases/blocks.json`), and Bedrock's `ui/chest_screen.json`, which Flint writes if a
-  plugin has [pictures behind menus](screens.md#menus-with-a-picture-of-your-own).
+  Lists are put together instead, so that each file need only have what the plugin changes: Java's texts
+  (`minecraft/lang/`), sounds (`minecraft/sounds.json`), fonts and atlases, and Bedrock's `blocks.json`, `sounds.json`,
+  `biomes_client.json`, `texts/*.lang`, `textures/terrain_texture.json`, `textures/item_texture.json`,
+  `textures/flipbook_textures.json`, `sounds/sound_definitions.json`, `ui/_ui_defs.json` and `ui/_global_variables.json`. And
+  `ui/chest_screen.json`, which Flint writes if a plugin has
+  [pictures behind menus](screens.md#menus-with-a-picture-of-your-own).
 - The pictures of a plugin block have fixed places: `gems:ruby_block` has its at
   `gems/textures/block/ruby_block.png` on Java and `textures/blocks/gems/ruby_block.png` on
   Bedrock, so files that belong next to them (`ruby_block_n.png`, `ruby_block.texture_set.json`)
@@ -296,7 +321,8 @@ Content::new()
   the video settings; a server cannot.
 - `look` settings are for shaders, which a plain Java game has none of. The
   [companion mod](../../companion/README.md#the-servers-look) hands them to its own and lists them.
-- Paths have small letters only. Consoles take at most 80 of them.
+- Paths have small letters only, but for the names of Bedrock's own that have large ones (`texts/en_US.lang`,
+  `textures/ui/White.png`). Consoles take at most 80 letters.
 
 ## Mods in players' games
 

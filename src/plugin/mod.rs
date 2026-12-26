@@ -80,6 +80,7 @@ pub mod own_body;
 mod holding;
 pub mod toasts;
 pub mod pack_files;
+pub mod repaint;
 pub mod perms;
 pub mod pictured;
 pub mod pictures;

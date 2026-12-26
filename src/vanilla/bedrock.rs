@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 /// The samples of Bedrock 1.26.70 (their tag v1.26.70.3).
 const SAMPLES_URL: &str = "https://raw.githubusercontent.com/Mojang/bedrock-samples/8f675ac1018d3c170a8cc1027421275c7867ad2b/";
 const SOUNDS_URL: &str = "https://resources.download.minecraft.net/";
-/// More than any file asked for here takes.
-const MAX: u64 = 1 << 20;
+/// More than any file asked for here takes. (The list of sounds is a little more than 1 MB.)
+const MAX: u64 = 4 << 20;
 
 /// A definition by its path in the samples (`resource_pack/entity/arrow.entity.json`),
 /// without the comments Mojang's files may have. Blocks: the first time it comes from the

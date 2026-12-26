@@ -39,6 +39,7 @@ look at its licence first.
 | Plants (`minecraft:geometry.cross`) | they stand on what the add-on lets them stand on, and drop when that goes |
 | Mobs | shape, picture, size, health, speed, damage, sounds, drops, experience, a spawn egg, and the biomes where they turn up |
 | The game's own mobs and loot | other strengths, other drops, other things in chests: [more on that](#changes-to-the-games-own-mobs-and-loot) |
+| The game's own pictures, sounds and texts | those of the pack in their place, also from a pack that has nothing else in it: [more on that](#texture-packs-and-what-an-add-on-changes-of-the-games-looks) |
 | Animations of mobs | standing, walking, attacking, being hurt and dying, chosen by their names, with their formulas, and the particles and sounds they give off |
 | Recipes | crafting, furnaces, campfires, stonecutters, smithing tables, brewing |
 | What grows and stands in new land | ores, plants, trees, structures (`features`, `feature_rules`): [more on that](#what-grows-and-stands-in-new-land) |
@@ -129,6 +130,30 @@ have these changes:
 
 [Other plugins do the same](mobs.md#changing-the-games-own-mobs).
 
+### Texture packs, and what an add-on changes of the game's looks
+
+A resource pack may show the game's own things otherwise, and it may come alone: put a texture pack (`.mcpack`) into `plugins/`,
+and everybody who joins sees it, on Java too. Players of Bedrock get its files as they are, as far as they are about the game's own things.
+For Java's game Flint knows what the same is called there and how it lies in the picture:
+
+| In the pack | On Bedrock | On Java |
+| --- | --- | --- |
+| Pictures by the names of the game's own (`textures/blocks/stone.png`, `textures/entity/pig/pig_v3.tga`) | as they are | nearly all of them: more than 2,000 have a counterpart. Chests, leather, sheep and the like lie otherwise in Java's, and are put right |
+| Other pictures by its lists (`terrain_texture.json`, `item_texture.json`, `blocks.json`), and how they move (`flipbook_textures.json`) | yes | yes; a block that shares its picture with others stays as it was |
+| Mobs and what is worn or held (`entity/`, `attachables/` with an identifier of the game's), with the shapes and movements they name | yes | another picture, yes. Another shape: no, the mob stays as it was |
+| Sounds, by the names of the game's files, by `sound_definitions.json` or by `sounds.json` | yes | those in `.ogg` files, for what makes a sound in both games |
+| Texts (`texts/*.lang`) | yes | what items, blocks and mobs are called |
+| Pages of signs for texts (`font/glyph_E1.png`, shown by `\uE100`) | yes | yes, as tall as a line. Flint's own signs begin at `E300` |
+| Screens (`ui/`), sky and light (`fogs/`, `lighting/`, `color_grading/`...), colours of biomes, texture sets | yes | no: its game has nothing that takes them |
+
+- The settings of a pack (`subpacks`) are not taken: it looks as it does without them.
+- Everyone downloads all of it when they join: at most 64 MB, and no file over 8 MB. A path of more than 80 letters is left out, since
+  consoles take none.
+- Two packs that change the same: the one that comes first counts.
+- [`plugin-sdk/addons/autumn.mcpack`](../addons/autumn.mcpack) is a small one to look at.
+
+[Other plugins do the same](sounds.md#other-pictures-for-the-games-own-things).
+
 ## What is different, and what is left out
 
 - **A mob is made like one of the game's.** An add-on's mob is a list of parts (`minecraft:behavior.melee_attack`,
@@ -146,8 +171,9 @@ have these changes:
 - **What is the game's own comes from Mojang.** Flint has none of the game's pictures in it. When an add-on names one, the server
   fetches it from [the files that Mojang publishes for makers of packs](https://github.com/Mojang/bedrock-samples), once, and
   keeps it in `cache/`: for that the first start needs the internet. An item whose picture is nowhere is pink and black.
-- **Of the game's own things some can be changed**: what [mobs are like and drop, and what chests hold](#changes-to-the-games-own-mobs-and-loot).
-  Its items, blocks, biomes, recipes, pictures and screens (`ui/`) stay as they are.
+- **Of the game's own things some can be changed**: what [mobs are like and drop, and what chests hold](#changes-to-the-games-own-mobs-and-loot),
+  and how all of it [looks and sounds](#texture-packs-and-what-an-add-on-changes-of-the-games-looks). What its items, blocks, biomes and recipes
+  do stays as it is.
 - **What one walks against** is one of [the shapes blocks can have](blocks.md#models-and-shapes): a full block, a slab, a
   thin rod, a sheet on the ground, or nothing at all.
 - **Pictures in a block's model** are at most 256 pixels wide. Pictures of blocks move as `flipbook_textures.json` says, but all of

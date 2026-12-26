@@ -3305,3 +3305,45 @@ fn what_sets_itself_off_ends() {
         queue.go_on();
     }
 }
+
+/// A texture pack for Bedrock is a plugin too: what it shows in place of the game's own, Java players see as well.
+#[test]
+fn a_texture_pack_is_for_players_of_both_editions() {
+    if !crate::plugin::scripts_run_here() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("flint-plugins-autumn-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/addons/autumn.mcpack");
+    let files: Vec<PathBuf> = crate::plugin::addons::files_of(&pack);
+    for file in &files {
+        let to = dir.join("autumn.mcpack").join(file.strip_prefix(&pack).unwrap());
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(file, to).unwrap();
+    }
+    let mut rt = Runtime::load(&Settings { max_memory_mb: 64, ..settings(&dir) }).expect("it loads");
+    let extra = crate::plugin::pack_files::check(rt.content().pack_files, Vec::new());
+    for name in ["textures/blocks/planks_oak.png", "textures/blocks/leaves_oak.tga", "textures/entity/pig/pig_v3.png", "texts/de_DE.lang", "font/glyph_E1.png"] {
+        assert!(extra.bedrock.contains_key(name), "{name}: {:?}", extra.bedrock.keys());
+        // (As it is in the pack.)
+        assert!(name.ends_with(".lang") || extra.bedrock[name] == std::fs::read(pack.join(name)).unwrap(), "{name}");
+    }
+    let java = |name: &str| extra.java.get(&format!("assets/minecraft/{name}")).unwrap_or_else(|| panic!("{name}: {:?}", extra.java.keys()));
+    for name in ["block/oak_planks", "block/oak_leaves", "entity/pig/pig_temperate", "colormap/foliage", "item/apple", "font/glyph_e1"] {
+        assert!(java(&format!("textures/{name}.png")).starts_with(b"\x89PNG"));
+    }
+    let json = |name: &str| serde_json::from_slice::<serde_json::Value>(java(name)).unwrap();
+    assert_eq!(json("lang/de_de.json")["item.minecraft.apple"], "Apfel vom Baum");
+    assert_eq!(json("textures/block/jack_o_lantern.png.mcmeta")["animation"], serde_json::json!({ "frametime": 5, "interpolate": true, "frames": [0, 1, 2, 1, 3] }));
+    assert_eq!(json("font/default.json")["providers"][0]["file"], "minecraft:font/glyph_e1.png");
+    // What its lists change is known by Mojang's, which are not there without a network.
+    if crate::plugin::addons::game_file("textures/terrain_texture.json").is_some() {
+        assert!(extra.bedrock.contains_key("textures/autumn/loaf.png") && extra.bedrock.contains_key("blocks.json"));
+        java("textures/item/bread.png");
+        java("textures/block/hay_block_side.png");
+        assert_eq!(json("sounds.json")["entity.pig.ambient"]["sounds"][0]["name"], "minecraft:autumn/autumn/grunt1");
+        java("sounds/autumn/autumn/grunt2.ogg");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

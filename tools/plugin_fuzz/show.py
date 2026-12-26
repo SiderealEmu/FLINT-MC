@@ -14,7 +14,7 @@ LEAVES = 'kick ban banip ban-ip tempban tempbanip suicide stop restart jail togg
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('flint')
-    p.add_argument('plugins', help="a folder with plugins (*.wasm, *.js, *.mcaddon)")
+    p.add_argument('plugins', help="a folder with plugins (*.wasm, *.js, *.mcaddon, *.mcpack)")
     p.add_argument('--reads', default=os.path.join(HERE, '../bedrock_diff/bedrock_diff'), help='the program that joins (tools/bedrock_diff)')
     p.add_argument('--dir', default='/tmp/flint_plugin_show')
     p.add_argument('--bedrock', type=int, default=19191)
@@ -25,7 +25,7 @@ def main():
     for old in ('world', 'plugins'):
         shutil.rmtree(f'{a.dir}/{old}', ignore_errors=True)
     os.makedirs(a.dir + '/plugins')
-    theirs = sorted(f for end in ('wasm', 'js', 'mcaddon') for f in glob.glob(f'{a.plugins}/*.{end}'))
+    theirs = sorted(f for end in ('wasm', 'js', 'mcaddon', 'mcpack') for f in glob.glob(f'{a.plugins}/*.{end}'))
     for f in [*theirs, HERE + '/show.js']:
         if os.path.isdir(f):
             shutil.copytree(f, f'{a.dir}/plugins/{os.path.basename(f)}')
