@@ -978,7 +978,7 @@ fn with_defaults(mut c: Compound, state: u16) -> Compound {
             ("total_fuel", || Tag::Int(0)),
             ("speed_multiplier", || Tag::Float(1.0)),
         ],
-        "crafter" => &[("crafting_ticks_remaining", || Tag::Int(0)), ("triggered", || Tag::Int(0)), ("disabled_slots", || Tag::IntArray(Vec::new()))],
+        "crafter" => &[("crafting_ticks_remaining", || Tag::Int(0)), ("disabled_slots", || Tag::IntArray(Vec::new()))],
         "chiseled_bookshelf" => &[("last_interacted_slot", || Tag::Int(-1))],
         // Flint stores a comparator's output once it first changes.
         "comparator" => &[("OutputSignal", || Tag::Int(0))],
@@ -999,6 +999,10 @@ fn with_defaults(mut c: Compound, state: u16) -> Compound {
     }
     if id == "test_block" && c.get("mode").is_none() {
         c.insert("mode", Tag::String(registry().prop(state, "mode").unwrap_or("start").into()));
+    }
+    // (`CrafterBlock.newBlockEntity`: a new one goes by its block.)
+    if id == "crafter" && c.get("triggered").is_none() {
+        c.insert("triggered", Tag::Int(crate::game::kind::get_bool(state, "triggered") as i32));
     }
     if id == "command_block" {
         super::cmdblock::data_defaults(&mut c);
@@ -1102,7 +1106,7 @@ impl Sim {
     }
 
     /// Writes back what a block at work keeps beside its data.
-    fn store_live_block(&mut self, pos: [i32; 3]) {
+    pub(in crate::game::sim) fn store_live_block(&mut self, pos: [i32; 3]) {
         if self.containers.contains_key(&pos) {
             self.store_container(pos, false);
         }
