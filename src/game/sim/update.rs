@@ -921,6 +921,21 @@ impl Sim {
         }
     }
 
+    /// A step of `StructureTemplate.updateShapeAtEdge`: a block and the one on a side of it take the shape
+    /// they give each other.
+    pub(super) fn shape_face(&mut self, p: P, dir: u8, flags: u32) {
+        let np = rel(p, dir);
+        let (s, ns) = (self.bs(p), self.bs(np));
+        let new = self.update_shape(s, p, dir, np, ns);
+        if new != s {
+            self.set_block_flags(p, new, flags);
+        }
+        let there = self.update_shape(ns, np, opposite(dir), p, new);
+        if there != ns {
+            self.set_block_flags(np, there, flags);
+        }
+    }
+
     /// `Block.updateFromNeighbourShapes`.
     pub(super) fn update_from_neighbour_shapes(&mut self, state: u16, p: P) -> u16 {
         if stays_as_it_is(state) {

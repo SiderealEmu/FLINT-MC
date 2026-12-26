@@ -632,14 +632,33 @@ pub struct Region<'a> {
     pub frozen_wg: Option<std::cell::RefCell<FrozenWg>>,
     /// The highest OCEAN_FLOOR_WG of each of the chunks, once asked for.
     pub floors: std::cell::OnceCell<Vec<i32>>,
-    /// Live worlds only: every write in order with its flags, for the caller to replay
-    /// through the world's own `setBlock` (vanilla's generator code writes straight into the
-    /// live level there, so each write updates its neighbours' shapes as it happens).
-    pub log: Option<Vec<(P, u16, u32)>>,
+    /// Live worlds only: all that is done, in order, for the caller to do it again in the world
+    /// itself (vanilla's generator code writes straight into the live level there, so each write
+    /// updates its neighbours' shapes as it happens).
+    pub log: Option<Log>,
     /// Not 0: the chunks are coarse ones (`Generator::generate_far_coarse`), whose columns are `1 << shift` blocks apart,
     /// while the centre and every position are the real ones. Only what is put into the blocks that
     /// have a column shows.
     pub shift: u32,
+}
+
+/// What generator code does to a live world.
+#[derive(Default)]
+pub struct Log {
+    pub deeds: Vec<Deed>,
+    /// What is going on now is all in the last of them (`Region::quietly`).
+    within: bool,
+}
+
+pub enum Deed {
+    /// `setBlock` with its flags.
+    Set(P, u16, u32),
+    /// A block reads its data.
+    Data(P, crate::nbt::Compound),
+    /// `StructureTemplate.updateShapeAtEdge`.
+    Edge(super::shape::Voxels, u32),
+    /// The blocks of a template (`structure::template::lay`).
+    Lay(Vec<crate::world::worldgen::structure::template::BlockInfo>, crate::world::worldgen::structure::template::Laying),
 }
 
 /// Per chunk: the frozen WORLD_SURFACE_WG and OCEAN_FLOOR_WG maps (first free y per column).
@@ -796,9 +815,7 @@ impl<'a> Region<'a> {
             return false;
         }
         let old = ch.set_block(lx, p.y, lz, s);
-        if let Some(log) = &mut self.log {
-            log.push((p, s, flags));
-        }
+        self.note(|| Deed::Set(p, s, flags));
         let ch = self.chunk_mut(p.x, p.z);
         if p.y >= ch.min_y && p.y < ch.min_y + ch.height {
             let i = ch.idx(lx, p.y, lz) as u32;
@@ -820,6 +837,30 @@ impl<'a> Region<'a> {
             }
         }
         true
+    }
+
+    /// Something a live world does in a way of its own: it is to do `deed` as a whole. (The region does it too,
+    /// `quietly`, so that what comes later finds the blocks it has to.)
+    pub fn note(&mut self, deed: impl FnOnce() -> Deed) {
+        if let Some(log) = &mut self.log
+            && !log.within
+        {
+            log.deeds.push(deed());
+        }
+    }
+
+    /// What `f` does is all in one deed.
+    pub fn quietly(&mut self, f: impl FnOnce(&mut Self)) {
+        let outer = self.log.as_mut().is_some_and(|l| std::mem::replace(&mut l.within, true));
+        f(self);
+        if let Some(log) = &mut self.log {
+            log.within = outer;
+        }
+    }
+
+    /// Whether the world itself sees to what follows from what is done now.
+    fn world_sees_to_it(&self) -> bool {
+        self.log.as_ref().is_some_and(|l| l.within)
     }
 
     /// `setBlock(pos, state, 3)`, as `Feature.setBlock` uses.
@@ -863,7 +904,7 @@ impl<'a> Region<'a> {
     }
 
     pub fn schedule_fluid_tick(&mut self, p: P, fluid_state: u16, delay: i32) {
-        if self.shift > 0 || !self.can_write(p) {
+        if self.shift > 0 || !self.can_write(p) || self.world_sees_to_it() {
             return;
         }
         let ch = self.chunk_mut(p.x, p.z);
@@ -873,7 +914,7 @@ impl<'a> Region<'a> {
         }
     }
     pub fn schedule_block_tick(&mut self, p: P, block_state: u16, delay: i32) {
-        if self.shift > 0 || !self.can_write(p) {
+        if self.shift > 0 || !self.can_write(p) || self.world_sees_to_it() {
             return;
         }
         let ch = self.chunk_mut(p.x, p.z);
@@ -916,7 +957,10 @@ impl<'a> Region<'a> {
         let ch = self.chunk_mut(p.x, p.z);
         if p.y >= ch.min_y && p.y < ch.min_y + ch.height {
             let i = ch.idx(p.x & 15, p.y, p.z & 15) as u32;
-            ch.extra.block_entities.insert(i, Some(data));
+            if self.log.is_some() {
+                self.note(|| Deed::Data(p, data.clone()));
+            }
+            self.chunk_mut(p.x, p.z).extra.block_entities.insert(i, Some(data));
         }
     }
     pub fn has_block_entity_at(&self, p: P) -> bool {

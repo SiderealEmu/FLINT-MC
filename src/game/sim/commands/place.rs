@@ -1,18 +1,18 @@
 //! `/place` (vanilla `PlaceCommand`): configured features, structures and templates placed
 //! into the live world with the world generator's own code. The generator writes into proto
-//! copies of the loaded chunks around a chunk (`Region`, a 3x3); what it changed then goes
-//! into the world as block changes, block entities, scheduled ticks and entities.
+//! copies of the loaded chunks around a chunk (`Region`, a 3x3), which keeps a list of all it
+//! does (`Deed`); then the same is done in the world.
 
+use super::super::update::fl;
 use super::*;
 use crate::command::args::IdOrInline;
 use crate::game::kind;
 use crate::nbt::Compound;
 use crate::world::pipeline::from_chunk_between;
 use crate::world::worldgen::df::Anchors;
-use crate::world::worldgen::feature::{self, level::{FrozenWg, P, Region}};
+use crate::world::worldgen::feature::{self, level::{Deed, Fluid, FrozenWg, Log, P, Region, facts, has_block_entity}, shape::Voxels};
 use crate::world::worldgen::rand::Random;
 use crate::world::worldgen::structure::{self, piece::{Mirror, Rotation}, template, BoundingBox};
-use crate::world::worldgen::layers::Layers;
 use crate::world::worldgen::terrain::Proto;
 
 /// Proto copies of the 3x3 chunks around a chunk. Chunks that are not loaded are empty
@@ -20,13 +20,15 @@ use crate::world::worldgen::terrain::Proto;
 struct Area {
     protos: Vec<Proto>,
     loaded: Vec<bool>,
-    /// Their blocks as they were, for `strict`.
-    before: Vec<Layers<u16>>,
 }
 
 /// How far from a template a block may be that its blocks look at as they are placed (next to
 /// it, and next to that).
 const LOOKS: i32 = 4;
+
+fn at(p: P) -> [i32; 3] {
+    [p.x, p.y, p.z]
+}
 
 fn strip(s: &str) -> &str {
     s.strip_prefix("minecraft:").unwrap_or(s)
@@ -97,7 +99,7 @@ impl Sim {
         let (cx, cz) = (pos[0] >> 4, pos[2] >> 4);
         self.check_loaded((cx - 1, cz - 1), (cx + 1, cz + 1))?;
         let mut random = Random::legacy(fastrand::i64(..));
-        let placed = self.with_gen_region(cx, cz, false, |l| feature.place(feature::Features::get(), l, &mut random, P::new(pos[0], pos[1], pos[2])));
+        let placed = self.with_gen_region(cx, cz, |l| feature.place(feature::Features::get(), l, &mut random, P::new(pos[0], pos[1], pos[2])));
         if placed == Some(true) { Ok(()) } else { Err("commands.place.feature.failed") }
     }
 
@@ -129,7 +131,7 @@ impl Sim {
         for cz in min.1..=max.1 {
             for cx in min.0..=max.0 {
                 let cbb = BoundingBox::new(cx * 16, self.dim().min_y(), cz * 16, cx * 16 + 15, self.dim().max_y(), cz * 16 + 15);
-                self.with_gen_region(cx, cz, false, |l| start.place_in_chunk(l, g, &mut random, &cbb));
+                self.with_gen_region(cx, cz, |l| start.place_in_chunk(l, g, &mut random, &cbb));
             }
         }
         Ok(())
@@ -194,7 +196,7 @@ impl Sim {
         let (cx, cz) = ((min.0 + max.0).div_euclid(2), (min.1 + max.1).div_euclid(2));
         let r = (cx - min.0).max(max.0 - cx).max(cz - min.1).max(max.1 - cz) + 1;
         let mut rand = Random::legacy(seed);
-        self.with_gen_area(cx, cz, r, strict, Some(near), |l| tpl.place_in_world(l, p, p, &settings, &mut rand, flags)) == Some(true)
+        self.with_gen_area(cx, cz, r, Some(near), |l| tpl.place_in_world(l, p, p, &settings, &mut rand, flags)) == Some(true)
     }
 
     fn place_jigsaw(&mut self, a: &Args, src: &Source) -> CResult<i32> {
@@ -243,7 +245,7 @@ impl Sim {
                 if !pieces.iter().any(|p| p.bb().intersects(&cbb)) {
                     continue;
                 }
-                self.with_gen_region(x, z, false, |l| {
+                self.with_gen_region(x, z, |l| {
                     for piece in pieces.iter_mut().filter(|p| p.bb().intersects(&cbb)) {
                         piece.place(l, g, &mut random, &cbb, p);
                     }
@@ -263,7 +265,7 @@ impl Sim {
         }
     }
 
-    fn gen_area(&self, cx: i32, cz: i32, r: i32, strict: bool, only: Option<BoundingBox>) -> Area {
+    fn gen_area(&self, cx: i32, cz: i32, r: i32, only: Option<BoundingBox>) -> Area {
         let w = 2 * r + 1;
         let mut protos = Vec::with_capacity((w * w) as usize);
         let mut loaded = Vec::with_capacity((w * w) as usize);
@@ -283,24 +285,22 @@ impl Sim {
                 }
             }
         }
-        let before = if strict { protos.iter().map(|p| p.blocks.clone()).collect() } else { Vec::new() };
-        Area { protos, loaded, before }
+        Area { protos, loaded }
     }
 
-    /// Run generator code on the 3x3 chunks around a chunk and put what it changed into the
-    /// world. `strict` keeps neighbours' shapes as they are.
-    pub(in crate::game::sim) fn with_gen_region<R>(&mut self, cx: i32, cz: i32, strict: bool, f: impl FnOnce(&mut Region) -> R) -> Option<R> {
-        self.with_gen_area(cx, cz, 1, strict, None, f)
+    /// Run generator code on the 3x3 chunks around a chunk and do what it did in the world.
+    pub(in crate::game::sim) fn with_gen_region<R>(&mut self, cx: i32, cz: i32, f: impl FnOnce(&mut Region) -> R) -> Option<R> {
+        self.with_gen_area(cx, cz, 1, None, f)
     }
 
     /// `with_gen_region` over the (2r + 1)² chunks around a chunk. With `only`, the generator
     /// needs nothing outside of that box: what is there may be air to it, and is left alone.
-    pub(super) fn with_gen_area<R>(&mut self, cx: i32, cz: i32, r: i32, strict: bool, only: Option<BoundingBox>, f: impl FnOnce(&mut Region) -> R) -> Option<R> {
+    pub(super) fn with_gen_area<R>(&mut self, cx: i32, cz: i32, r: i32, only: Option<BoundingBox>, f: impl FnOnce(&mut Region) -> R) -> Option<R> {
         let w = 2 * r + 1;
         if !self.world.is_loaded(ChunkPos { x: cx, z: cz }) && !(0..w * w).any(|i| self.world.is_loaded(ChunkPos { x: cx + i % w - r, z: cz + i / w - r })) {
             return None;
         }
-        let mut area = self.gen_area(cx, cz, r, strict, only);
+        let mut area = self.gen_area(cx, cz, r, only);
         let (seed, sea_level, anchors) = self.gen_params();
         // The worldgen heightmaps these chunks have been asked for since they loaded.
         let mut frozen = FrozenWg::new();
@@ -325,11 +325,11 @@ impl Sim {
                 random: Random::legacy(fastrand::i64(..)),
                 frozen_wg: Some(std::cell::RefCell::new(frozen)),
                 floors: Default::default(),
-                log: if strict { None } else { Some(Vec::new()) },
+                log: Some(Log::default()),
                 shift: 0,
             };
             let out = f(&mut region);
-            (out, region.frozen_wg.take().map(|f| f.into_inner()).unwrap_or_default(), region.log.take())
+            (out, region.frozen_wg.take().map(|f| f.into_inner()).unwrap_or_default(), region.log.take().map_or_else(Vec::new, |l| l.deeds))
         };
         for ((x, z), maps) in frozen {
             self.world.set_wg_heights(ChunkPos { x, z }, maps);
@@ -338,41 +338,32 @@ impl Sim {
         Some(out)
     }
 
-    /// The generator's changes into the world, then block entity data, ticks and entities.
-    /// With a log (not strict), every write goes through the world's `setBlock` in the order
-    /// the generator made it, with its own flags: vanilla's generator code writes straight
-    /// into the live level, so a fence or a pane connects to what stands next to it at that
-    /// moment and a wall torch with nothing behind it drops when a neighbour is set. Strict:
-    /// only the final states (flags 2 | 816), with no shape updates at all.
-    fn apply_gen(&mut self, area: Area, log: Option<Vec<(P, u16, u32)>>) {
-        use super::update::fl;
-        if let Some(log) = log {
-            for (p, s, flags) in log {
-                if self.world.is_loaded(ChunkPos { x: p.x >> 4, z: p.z >> 4 }) {
-                    self.set_block_flags([p.x, p.y, p.z], s, flags);
-                }
-            }
-        } else {
-            let flags = fl::CLIENTS | fl::KNOWN_SHAPE | 816;
-            for ((p, before), _) in area.protos.iter().zip(&area.before).zip(&area.loaded).filter(|(_, l)| **l) {
-                let (bx, bz) = (p.cx * 16, p.cz * 16);
-                for (i, (&now, &was)) in p.blocks.iter().zip(before.iter()).enumerate() {
-                    if now != was {
-                        let pos = [bx + (i & 15) as i32, p.min_y + (i >> 8) as i32, bz + ((i >> 4) & 15) as i32];
-                        self.set_block_flags(pos, now, flags);
+    /// What the generator did, done in the world, then its ticks and entities. Every write goes through
+    /// the world's `setBlock` in the order the generator made it, with its own flags: vanilla's
+    /// generator code writes straight into the live level, so a fence or a pane connects to what
+    /// stands next to it at that moment and a wall torch with nothing behind it drops when a
+    /// neighbour is set.
+    fn apply_gen(&mut self, area: Area, deeds: Vec<Deed>) {
+        for deed in deeds {
+            match deed {
+                Deed::Set(p, s, flags) => {
+                    if self.world.is_loaded(ChunkPos::of_block(p.x, p.z)) {
+                        self.set_block_flags(at(p), s, flags);
                     }
                 }
+                Deed::Data(p, data) => {
+                    if self.world.is_loaded(ChunkPos::of_block(p.x, p.z)) {
+                        self.placed_data(at(p), &data);
+                    }
+                }
+                Deed::Edge(shape, flags) => template::Ground::edge(self, &shape, flags),
+                Deed::Lay(blocks, how) => template::lay(self, blocks.into_iter(), how, None, None),
             }
         }
         for (p, _) in area.protos.iter().zip(&area.loaded).filter(|(_, l)| **l) {
             let (bx, bz) = (p.cx * 16, p.cz * 16);
             let min_y = p.min_y;
             let at = |i: u32| [bx + (i & 15) as i32, min_y + (i >> 8) as i32, bz + ((i >> 4) & 15) as i32];
-            for (&i, data) in &p.extra.block_entities {
-                if let Some(d) = data {
-                    self.placed_data(at(i), d);
-                }
-            }
             for &(i, s, d) in &p.extra.block_ticks {
                 self.schedule_block(at(i), kind::block(s), d.max(0) as u32, 0);
             }
@@ -420,6 +411,43 @@ impl Sim {
             _ => {}
         }
         self.mark_data(pos);
+    }
+}
+
+/// A live world: whatever stands beside a template hears of its blocks, and may go before the next one comes.
+impl template::Ground for Sim {
+    fn block(&self, p: P) -> u16 {
+        self.bs(at(p))
+    }
+    fn fluid_at(&self, p: P) -> Fluid {
+        facts().fluid(self.bs(at(p)))
+    }
+    fn put(&mut self, p: P, state: u16, flags: u32) -> bool {
+        self.world.is_loaded(ChunkPos::of_block(p.x, p.z)) && self.set_block_flags(at(p), state, flags)
+    }
+    fn keeps_data(&self, p: P) -> bool {
+        has_block_entity(self.bs(at(p)))
+    }
+    fn put_data(&mut self, p: P, data: Compound) {
+        self.placed_data(at(p), &data);
+    }
+    fn flood(&mut self, p: P, state: u16) {
+        self.place_liquid(at(p), state, crate::game::fluid::of(kind::default_state("water")));
+    }
+    fn edge(&mut self, shape: &Voxels, flags: u32) {
+        shape.faces(|p, d| self.shape_face(at(p), d as u8, flags & !fl::NEIGHBORS));
+    }
+    fn settle(&mut self, p: P, flags: u32) {
+        let p = at(p);
+        let s = self.bs(p);
+        let new = self.update_from_neighbour_shapes(s, p);
+        if new != s {
+            self.set_block_flags(p, new, flags & !fl::NEIGHBORS | fl::KNOWN_SHAPE);
+        }
+        self.update_neighbors_at(p, kind::block(new));
+    }
+    fn data_changed(&mut self, p: P) {
+        self.contents_changed(at(p));
     }
 }
 
@@ -476,6 +504,45 @@ mod tests {
         template::forget("flint:odd_data");
     }
 
+    /// What stands beside a new template hears of it, and its own blocks do too: a lamp of the
+    /// template beside a redstone block of the world lights up, and the other way round, dust gets its
+    /// power, but not if it is placed strictly. Campfires and candles that come into water go out.
+    #[test]
+    fn templates_are_heard_of() {
+        use crate::nbt::Tag;
+        use crate::world::worldgen::structure::template::{self, Template};
+        let mut s = sim("place-template-heard");
+        run(&mut s, "forceload add 0 0 15 15");
+        let text = r#"{size:[3,1,2],entities:[],palette:[{id:"minecraft:redstone_lamp"},{id:"minecraft:redstone_block"},{id:"minecraft:redstone_wire"},
+            {id:"minecraft:campfire",properties:{lit:"true"}},{id:"minecraft:candle",properties:{lit:"true"}},{id:"minecraft:stone"}],blocks:[
+            {pos:[0,0,0],state:0},{pos:[1,0,0],state:5},{pos:[2,0,0],state:1},{pos:[0,0,1],state:3},{pos:[1,0,1],state:4},{pos:[2,0,1],state:2}]}"#;
+        let Ok(Tag::Compound(c)) = crate::command::snbt::parse_str(text) else { panic!("{text}") };
+        template::store("flint:heard", Template::from_nbt(&c));
+        for (y, how) in [(-60, ""), (-50, " none none 1 1 strict")] {
+            run(&mut s, &format!("fill 3 {0} 3 9 {0} 6 stone", y - 1));
+            run(&mut s, &format!("setblock 3 {y} 4 redstone_block"));
+            run(&mut s, &format!("setblock 7 {y} 4 redstone_lamp"));
+            run(&mut s, &format!("fill 4 {y} 5 5 {y} 5 water"));
+            let out = run(&mut s, &format!("place template flint:heard 4 {y} 4{how}"));
+            assert!(out.contains("Loaded template"), "{out}");
+            let mut is = |x: i32, z: i32, b: &str| run(&mut s, &format!("execute if block {x} {y} {z} {b}")) == "Test passed";
+            // (A strict one hears of the water that comes to the campfire beside it.)
+            let heard = how.is_empty();
+            assert_eq!([is(4, 4, "redstone_lamp[lit=true]"), is(7, 4, "redstone_lamp[lit=true]"), is(6, 5, "redstone_wire[power=15]")], [true, heard, heard], "{how}");
+            assert!(is(4, 5, "campfire[lit=false,waterlogged=true]") && is(5, 5, "candle[lit=false,waterlogged=true]"), "{how}");
+        }
+        // A rail with nothing below it pops off as the pane on it fills with water, before any comes to the rail.
+        let text = r#"{size:[1,2,1],entities:[],palette:[{id:"minecraft:rail"},{id:"minecraft:glass_pane"}],blocks:[{pos:[0,0,0],state:0},{pos:[0,1,0],state:1}]}"#;
+        let Ok(Tag::Compound(c)) = crate::command::snbt::parse_str(text) else { panic!("{text}") };
+        template::store("flint:heard", Template::from_nbt(&c));
+        run(&mut s, "setblock 11 -49 10 water");
+        run(&mut s, "place template flint:heard 10 -50 10 none none 1 1 strict");
+        for b in ["10 -49 10 glass_pane[waterlogged=true]", "10 -50 10 air"] {
+            assert_eq!(run(&mut s, &format!("execute if block {b}")), "Test passed", "{b}");
+        }
+        template::forget("flint:heard");
+    }
+
     /// The generator is only shown what is near a template. With all of the land before it, it
     /// would do the same: here among odd blocks of all kinds.
     #[test]
@@ -516,7 +583,7 @@ mod tests {
             let mut rand = Random::legacy(seed);
             let flags = 2 | if strict { 816 } else { 0 };
             let settings = template::Settings { known_shape: strict, ..settings };
-            let all = s.with_gen_area((bb.min_x + bb.max_x + 320) >> 5, (bb.min_z + bb.max_z) >> 5, 3, strict, None, |l| t.place_in_world(l, far, far, &settings, &mut rand, flags));
+            let all = s.with_gen_area((bb.min_x + bb.max_x + 320) >> 5, (bb.min_z + bb.max_z) >> 5, 3, None, |l| t.place_in_world(l, far, far, &settings, &mut rand, flags));
             assert_eq!(Some(some), all, "{name}");
             placed += some as usize;
             for [x, y, z] in around() {
@@ -540,7 +607,7 @@ mod tests {
         run(&mut s, "forceload add 0 0 31 31");
         let stone = crate::data::blocks::registry().block("stone").unwrap().base;
         let first = s
-            .with_gen_region(0, 0, false, |l| {
+            .with_gen_region(0, 0, |l| {
                 let h = l.height_at(Hm::WorldSurfaceWg, 5, 5);
                 l.set(P::new(5, h, 5), stone, 3);
                 l.set(P::new(6, h, 5), stone, 3);
@@ -552,7 +619,7 @@ mod tests {
         assert_eq!(first, -60);
         assert_eq!(s.bs([5, -60, 5]), stone);
         let (read, beside, live, other) = s
-            .with_gen_region(0, 0, false, |l| (l.height_at(Hm::WorldSurfaceWg, 5, 5), l.height_at(Hm::WorldSurfaceWg, 6, 5), l.height_at(Hm::WorldSurface, 5, 5), l.height_at(Hm::OceanFloorWg, 5, 5)))
+            .with_gen_region(0, 0, |l| (l.height_at(Hm::WorldSurfaceWg, 5, 5), l.height_at(Hm::WorldSurfaceWg, 6, 5), l.height_at(Hm::WorldSurface, 5, 5), l.height_at(Hm::OceanFloorWg, 5, 5)))
             .unwrap();
         assert_eq!((read, beside), (-60, -60), "the whole chunk's map is from the first read");
         assert_eq!(live, -59, "the final heightmaps follow the blocks");
