@@ -315,7 +315,7 @@ fn delayed_original_data_is_not_abandoned_by_an_older_sack() {
 fn fragmented_zero_retransmits_abandons_pending_tails_and_releases_credit() {
     use std::collections::{HashMap, VecDeque};
     for unordered in [false, true] {
-        for size in [3000, 24000] {
+        for size in [3000, 60000] {
             let (mut a, mut b) = pairs(ReliabilityType::Rexmit);
             a.assoc
                 .stream(0)
@@ -389,7 +389,7 @@ fn fragmented_zero_retransmits_abandons_pending_tails_and_releases_credit() {
 fn fragment_retry_limits_and_lost_forward_recovery() {
     use std::collections::{HashMap, VecDeque};
     for unordered in [false, true] {
-        for size in [3000, 24000] {
+        for size in [3000, 60000] {
             for limit in [0, 1, 2] {
                 let (mut a, mut b) = pairs(ReliabilityType::Rexmit);
                 a.assoc
@@ -463,7 +463,7 @@ fn lost_prefix_sacks_do_not_strand_the_next_ordered_message() {
         .set_reliability_params(false, ReliabilityType::Rexmit, 0)
         .unwrap();
     let now = Instant::now();
-    a.assoc.stream(0).unwrap().write(&vec![7; 24000]).unwrap();
+    a.assoc.stream(0).unwrap().write(&vec![7; 60000]).unwrap();
     a.assoc
         .stream(0)
         .unwrap()
@@ -611,7 +611,7 @@ fn zero_lifetime_timed_writes_preserve_following_ordered_delivery() {
 fn fragmented_timed_messages_expire_through_loss_and_reordering() {
     use std::collections::{HashMap, VecDeque};
     for unordered in [false, true] {
-        for size in [3000, 24000] {
+        for size in [3000, 60000] {
             let (mut a, mut b) = pairs(ReliabilityType::Rexmit);
             a.assoc
                 .stream(0)
