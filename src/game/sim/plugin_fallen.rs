@@ -4,6 +4,7 @@
 //! answers. And a player it hid would be hidden for good. So the server puts all that right.
 
 use super::*;
+use crate::game::mob::types::Category;
 use crate::plugin::deeds::Deed;
 use crate::plugin::{Host, Onlookers, PluginEnd, Queued};
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,9 +45,10 @@ impl Sim {
         self.go_back(place);
     }
 
-    fn undo(&mut self, deed: Deed) {
+    pub(super) fn undo(&mut self, deed: Deed) {
         match deed {
             Deed::Flight(id) => self.end_own_flight(id),
+            Deed::Flat(id) => self.stand_up(id),
             Deed::Hidden(id) => self.plug_hide(id, None),
             Deed::Unnoticed(id) => self.plug_unnoticed(id, Onlookers::empty()),
             Deed::BiomeLook(_) => self.undo_look(deed),
@@ -71,6 +73,10 @@ impl Sim {
             Deed::Zoom(id) => self.plug_zoom(id, 1.0, 0),
             Deed::Spyglass(id) => self.plug_spyglass(id, None),
             Deed::ServerList => self.plug_server_list(None),
+            Deed::Spawning(d, c) => {
+                let c = Category::SPAWNING.into_iter().find(|k| k.index() == c as usize);
+                c.into_iter().for_each(|c| self.rules.set_spawning(d, c, None));
+            }
             // (Many at a time: `plugin_gone`.)
             Deed::Block(..) | Deed::Entity(_) => {}
         }

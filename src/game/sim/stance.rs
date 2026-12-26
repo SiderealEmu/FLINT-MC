@@ -19,7 +19,7 @@ impl Player {
         // `stopSleeping`), sent with the bed.
         let pose = if self.sleep.bed.is_some() {
             pose::SLEEPING
-        } else if self.stance.pose == pose::SLEEPING {
+        } else if self.stance.pose == pose::SLEEPING && !self.stance.flat {
             pose::STANDING
         } else {
             self.stance.pose
@@ -36,6 +36,10 @@ impl Player {
 impl Sim {
     /// One tick of a player's stance; a change goes out with the player's look in the next.
     pub(in crate::game::sim) fn stance_tick(&mut self, id: i32) {
+        let up = |p: &Player| p.is_flying() || p.vehicle.is_some() || p.sleep.bed.is_some() || p.fall_flying || p.gamemode == 3;
+        if self.players.get(&id).is_some_and(|p| p.flat.is_some() && up(p)) {
+            self.gets_up(id);
+        }
         let Some(p) = self.players.get(&id) else { return };
         // (`hasClientLoaded`: the keys of someone on the death screen are not heard; the body
         // stays as it was, but gets up where a blast made room.)
@@ -62,9 +66,13 @@ impl Sim {
                 let feet = [at[0].floor() as i32, (at[1] + slack).floor() as i32, at[2].floor() as i32];
                 SWIMMABLE.has(self.player_eye_in(p)) && SWIMMABLE.has(self.fluid_height_at(feet[0], feet[1], feet[2]).0.kind)
             };
+        // (Who is in water with a plugin wanting them on their belly swims or crawls all the same.)
+        let flat = p.flat.filter(|_| !p.dead);
         // `getDesiredPose`.
         let desired = if p.sleep.bed.is_some() {
             pose::SLEEPING
+        } else if let Some(flat) = flat {
+            flat.pose()
         } else if swimming {
             pose::SWIMMING
         } else if p.fall_flying {
@@ -99,7 +107,7 @@ impl Sim {
         // that it stands still, so silence from it is a slow connection, not a stop.
         let wait = if p.snap.edition == crate::game::Edition::Bedrock { 20 } else { 1 };
         let moving = p.move_tick != 0 && self.tick.saturating_sub(p.move_tick) <= wait;
-        let now = Stance { crouching: sneaking, sprinting, swimming, pose: new_pose, moving };
+        let now = Stance { crouching: sneaking, sprinting, swimming, pose: new_pose, moving, flat: flat.is_some() };
         if let Some(p) = self.players.get_mut(&id) {
             if p.stance.pose != now.pose {
                 p.scale_now = scale;

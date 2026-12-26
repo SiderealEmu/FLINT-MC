@@ -202,6 +202,31 @@ see A table, a sofa, a wardrobe, a clock and a statue three blocks high, all wit
 see You can sit on the sofa (use it), and get up again (sneak).
 see The wardrobe opens like a chest.
 
+stop Sitting down anywhere
+needs lounge
+/setblock ~-1 ~ ~3 minecraft:oak_stairs[facing=south]
+/setblock ~1 ~ ~3 minecraft:smooth_stone_slab
+see Click the stairs or the slab with an empty hand (on a phone hold your finger on it): you sit on it, and do not sink in or float.
+see From outside (F5, or the camera in the settings) you sit there with your legs bent.
+see When you sneak you stand beside it again.
+
+stop Lying down
+needs lounge
+types /lay
+see You look about from close to the ground, and cannot walk.
+see From outside you lie on the ground, and do not sink in or float.
+see When you sneak you stand up again.
+
+stop Crawling
+needs lounge
+/fill ~-3 ~1 ~4 ~3 ~3 ~4 minecraft:stone
+/fill ~-3 ~ ~4 ~-1 ~ ~4 minecraft:stone
+/fill ~1 ~ ~4 ~3 ~ ~4 minecraft:stone
+types /crawl
+see You crawl, and get through the hole in the wall and back.
+see Nothing jerks or throws you back on the way, and you see nothing over your head that is not there.
+see When you sneak where there is room, you stand up again.
+
 stop Beds
 needs parlour rigging
 /setblock ~3 ~ ~5 parlour:bed[facing=south,part=foot]

@@ -716,6 +716,10 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Plugins list what there is (`registry`, `tags`, `commands`, API 0.137): the names of all blocks, items, mobs,
   sounds and the rest, those of other plugins among them, and every command with its other names and how it is
   written. The script `museum` puts up a hall for each plugin with all it brings
+- [x] Plugins have players sit down anywhere, lie on the ground and crawl, on both editions (API 0.138). Not yet seen in a
+  real Bedrock game
+- [x] Plugins say how many mobs turn up by themselves in each dimension, find the way a mob or a player would take,
+  and call the dragon back (API 0.138)
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes

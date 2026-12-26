@@ -203,6 +203,8 @@ such plugins, these things can still differ:
 | The view from inside a helmet, such as a diving helmet | Around your screen, as with a carved pumpkin | The same, made in another way | **Not seen on a real device yet** |
 | Earthquakes that shake your view | Jerks, as when something hits you | The view really shakes | **Can't fix**: Java has nothing better |
 | Standing on moving ships and lifts | Flint carries you along with invisible blocks that push and lift you | You stand on the moving blocks themselves | Each game needs its own way. Falling onto one was repaired for Java on December 25 |
+| Crawling because a plugin wants you to | Steps of half a block are no obstacle | On slabs and the like you crouch until you are off them. **Not seen on a real device yet** | **Can't fix**: Bedrock crawls only under a whole block |
+| Lying down without a bed | From outside you see yourself on your belly, others see you on your back | The same | **Can't fix** without the screen of somebody who sleeps |
 | Beds that a plugin brings, while somebody sleeps in them | Look as always | Look like the game's own bed of the nearest colour until they get up | **Can't fix**: Bedrock lays nobody down in a block it doesn't know as a bed |
 | Armour on a mob whose shape a plugin made | The armour itself, from Java 1.21.4 on. No trims and no shimmer of enchantments | Your own game draws it, as on any mob. **Not seen on a real device yet** | **Limit**: on Java Flint builds such a mob out of items, armour included |
 | Plugins' enchantments | Shown like any other | A line of text on the item. Those that change gravity or step height do nothing | **Can't fix**: Bedrock can't learn new ones |

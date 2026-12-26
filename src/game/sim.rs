@@ -408,6 +408,14 @@ mod plugin_structures;
 mod structure_clicks;
 mod structure_shots;
 mod structure_solids;
+mod plugin_dragon;
+mod plugin_poses;
+mod plugin_spawning;
+#[cfg(test)]
+mod plugin_spawning_tests;
+#[cfg(test)]
+mod plugin_pose_tests;
+pub use plugin_poses::Lid;
 #[cfg(test)]
 mod plugin_apart_tests;
 #[cfg(test)]
@@ -2425,9 +2433,13 @@ impl Sim {
                 }
             }
             ToGame::Sneak { id, sneaking } => {
+                let flat = self.players.get(&id).is_some_and(|p| p.flat.is_some());
                 self.plugin_sneak(id, sneaking);
                 if let Some(p) = self.players.get_mut(&id) {
                     p.env.sneaking = sneaking;
+                }
+                if sneaking && flat {
+                    self.gets_up(id);
                 }
                 self.bedrock_shield_sneak(id, sneaking);
                 self.player_sneak(id, sneaking)
@@ -6258,6 +6270,7 @@ impl Sim {
         let message = if shown { self.death_message(id) } else { crate::text::Text::empty() };
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = true;
+        p.flat = None;
         // (The keys count as they are now, and no longer change.)
         (p.stance.crouching, p.stance.sprinting) = (p.env.sneaking, p.sprinting);
         p.death_ticks = 0;

@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.137.0;
+package flint:plugin@0.138.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2839,6 +2839,13 @@ interface types {
 
     /// How a person holds themself. (For one who sits, `mount` them on something.)
     enum npc-pose { standing, crouching, swimming, gliding, sleeping }
+    /// How a plugin has a player hold their body (`set-pose`).
+    enum body-pose {
+        /// On their back, as in a bed. They look about, but do not go anywhere.
+        lying,
+        /// On their belly, as in a gap too low to stand up in. They go about slowly.
+        crawling,
+    }
 
     flags skin-parts { cape, jacket, left-sleeve, right-sleeve, left-leg, right-leg, hat }
 
@@ -3785,6 +3792,57 @@ interface types {
         /// Called off: by a command or a plugin, by peaceful difficulty, because the village was gone
         /// before the first wave came, or because it took 40 minutes.
         stopped,
+    }
+
+    /// Which mobs share a limit when they turn up by themselves.
+    enum spawn-group {
+        monsters,
+        /// Cows, sheep, horses, wolves.
+        animals,
+        bats,
+        axolotls,
+        glow-squids,
+        /// Squids, dolphins, nautiluses.
+        squids,
+        /// Cod, salmon, pufferfish, tropical fish.
+        fish,
+    }
+
+    /// How many mobs of a group turn up by themselves (`set-spawning`).
+    record spawning {
+        /// While fewer of them than this are around, for each player: the game has 70 monsters, 10
+        /// animals, 15 bats, 5 axolotls, glow squids and squids, and 20 fish. Mobs with a name
+        /// and tame ones do not count. 0 to 10000.
+        most: u32,
+        /// Places for new ones are looked for every so many ticks: the game does it each tick (1),
+        /// and for animals every 400. 0: never.
+        every: u32,
+    }
+
+    /// A way that somebody who walks would take (`find-way`).
+    record found-way {
+        /// The blocks their feet pass, one after another, the first of them where they are.
+        steps: list<block-pos>,
+        /// It leads all the way there. If not, it ends where they get closest.
+        arrives: bool,
+    }
+
+    /// The fight for the End.
+    record dragon-state {
+        /// The dragon's entity, while there is one and it is where something is loaded.
+        dragon: option<s32>,
+        /// It is dead, and none has come back yet.
+        beaten: bool,
+        /// One has been beaten before: the next leaves no egg and little experience.
+        beaten-before: bool,
+        /// It is being called back by the crystals around the exit.
+        returning: bool,
+        /// Crystals on the pillars, where something is loaded.
+        crystals: u32,
+        /// Who sees its bar.
+        players: list<s32>,
+        /// The middle of the way out, at its foot. None before it was found.
+        exit: option<block-pos>,
     }
 
     /// What the server's anti-cheat finds wrong with a player (`on-suspicion`, `suspicions`).
@@ -4819,7 +4877,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress, known-command};
+    use types.{body-pose, spawn-group, spawning, found-way, dragon-state, biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress, known-command};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -5725,6 +5783,19 @@ interface server {
     start-raid: func(at: block-pos, omen: u32) -> result<raid, string>;
     /// Call a raid off. The raiders stay. False when there is no such raid.
     stop-raid: func(dimension: dimension, id: s32) -> bool;
+    /// The fight for the End. None where there is no such thing, and before anybody has been there since
+    /// the server started.
+    dragon-fight: func(dimension: dimension) -> option<dragon-state>;
+    /// Call the dragon back, as four crystals around the exit do: they are put there, and it takes
+    /// about half a minute. Fails while it lives or is on its way, and when nobody is near the middle of the
+    /// End, for then nothing happens there.
+    respawn-dragon: func(dimension: dimension) -> result<_, string>;
+    /// How many mobs of a group turn up by themselves in a dimension.
+    get-spawning: func(dimension: dimension, group: spawn-group) -> spawning;
+    /// Set that, or have it as the game does again (none). It holds until the plugin or the server stops. The
+    /// game rules `spawn_mobs` and `spawn_monsters` and the difficulty still have their say, and mobs of
+    /// spawners, patrols, raids and phantoms come as they do. `on-entity-spawn` says no to single ones.
+    set-spawning: func(dimension: dimension, group: spawn-group, to: option<spawning>) -> result<_, string>;
     /// What a mob holds and wears, in the order of `equipment-slot`: main hand, off hand,
     /// feet, legs, chest, head. An empty list for players (`inventory` has theirs) and for
     /// anything that is not alive.
@@ -5796,6 +5867,11 @@ interface server {
     /// a way there, false when it only gets closer. Fails for what is neither mob nor person
     /// (players, items), for a mob that does not think (`NoAI`) and an immovable person.
     walk-to: func(id: s32, to: vec3, speed: f64) -> result<bool, string>;
+    /// The way a mob or a person would take to a place, without sending it there; for a player, the
+    /// way of somebody who walks, opens doors and swims. Ways of up to 96 blocks are found: for farther
+    /// ones ask again from the last step. Fails for whom `walk-to` fails for, and where nothing is
+    /// loaded. A long way takes the server as long as a mob that looks for one, so do not ask each tick.
+    find-way: func(id: s32, to: vec3) -> result<found-way, string>;
     /// Whether it is still on the way `walk-to` sent it.
     is-walking: func(id: s32) -> bool;
     /// Let it do as it likes again.
@@ -5905,6 +5981,18 @@ interface server {
     sit-down: func(entity: s32, pos: block-pos, seat: u32) -> result<_, string>;
     /// Who sits on each of the seats of a block, the first seat first. Empty for a block without any.
     sitters: func(pos: block-pos) -> list<option<s32>>;
+    /// Sit a player or mob down anywhere: on the ground, on stairs, on a log. `at` is the point they
+    /// sit on (the middle of a stair's lower half, the top of a slab), and they look the way it does.
+    /// Otherwise it is as with `sit-down`: they get up by sneaking, and when the block they sit
+    /// on goes. Fails when there is no such player or mob, or they are in another dimension.
+    sit-at: func(entity: s32, at: location) -> result<_, string>;
+    /// Have a player lie down or crawl where they are, or (none) get up again. Everybody sees it, and
+    /// they see it by how low they look out. They get up by sneaking (`on-get-up` tells of it), and when
+    /// they take off, get on or into something, or die. It ends with the plugin that asked for it.
+    /// Fails when there is no such player, or they are dead, asleep, flying or riding.
+    set-pose: func(player: s32, pose: option<body-pose>) -> result<_, string>;
+    /// How a plugin has a player hold their body, if one does.
+    get-pose: func(player: s32) -> option<body-pose>;
     /// The movement keys a player holds right now, for steering a vehicle of the plugin's
     /// own, a machine, a game. They are followed on both editions, in any seat and on foot, for
     /// one who is held still (`hold-still`) too. Nothing for anyone who is not online.
@@ -6815,7 +6903,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{heard-sound, hearer, sounds-outcome, splash, splash-outcome, offers-outcome, trade-offer, counted, inventory-change, picked, loot-outcome, plugin-end, followed-block, knockback-cause, knockback-outcome, fire-cause, dying-outcome, lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, suspicion, suspicion-outcome, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
+    use types.{body-pose, heard-sound, hearer, sounds-outcome, splash, splash-outcome, offers-outcome, trade-offer, counted, inventory-change, picked, loot-outcome, plugin-end, followed-block, knockback-cause, knockback-outcome, fire-cause, dying-outcome, lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, suspicion, suspicion-outcome, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
 
     // ----- players coming and going -----
 
@@ -6895,6 +6983,10 @@ interface events {
     on-toggle-flight: func(player: player, flying: bool) -> outcome;
     /// A player starts to glide with an elytra, or has stopped. Starting can be cancelled.
     on-toggle-glide: func(player: player, gliding: bool) -> outcome;
+    /// A player whom a plugin had lie down or crawl (`set-pose`) got up again by themselves: they
+    /// sneaked, took off, got on or into something. Not told when a plugin has them get up, or when
+    /// they die or leave.
+    on-get-up: func(player: player, pose: body-pose) -> outcome;
     /// A player's armour or off hand is another item than before (`was`), whichever way it came
     /// to be; that an item only wore down does not count. Told once a tick. What they wear as
     /// they join is not told: `inventory` says it.

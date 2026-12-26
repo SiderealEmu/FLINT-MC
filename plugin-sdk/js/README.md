@@ -49,7 +49,8 @@ in the log, with its file and line, and until it is mended the plugin does not r
 
 To hand a script on, give away the file, and its folder if it has one. One without a folder can also be got from the web, as
 all plugins: `/plugins get https://example.org/welcome.js`. It runs on servers with this version of Flint or a newer one. [`examples/visits.js`](examples/visits.js) greets players, counts their visits and has an item, a setting and a form.
-[`examples/museum.js`](examples/museum.js) shows everything that the plugins of your server bring, in a world of its own.
+[`examples/museum.js`](examples/museum.js) shows everything that the plugins of your server bring, in a world of its own, and
+[`examples/dragon.js`](examples/dragon.js) brings the dragon of the End back an hour after it was beaten.
 
 ## A first plugin
 

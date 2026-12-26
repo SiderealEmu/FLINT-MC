@@ -166,6 +166,32 @@ fn on_prepare_result(&mut self, player: Player, _screen: String, _block: Option<
   once, with `BlockHolds`.
 - Checked with scripted clients of both editions; not yet in a real game.
 
+## How many mobs there are, and the dragon
+
+```rust
+// Half as many monsters in the overworld, looked for as often as ever.
+server::set_spawning(Dimension::Overworld, SpawnGroup::Monsters, Some(Spawning { most: 35, every: 1 }))?;
+// No bats, and all as it was.
+server::set_spawning(Dimension::Overworld, SpawnGroup::Bats, Some(Spawning { most: 0, every: 1 }))?;
+server::set_spawning(Dimension::Overworld, SpawnGroup::Bats, None)?;
+
+// The dragon comes back, as if players had put four crystals around the exit.
+if server::dragon_fight(Dimension::TheEnd).is_some_and(|f| f.beaten && !f.returning) {
+    server::respawn_dragon(Dimension::TheEnd)?;
+}
+```
+
+- `most` counts for each player and what is around them: the game has 70 monsters, 10 animals, 15 bats, 20
+  fish and 5 each of axolotls, squids and glow squids. More of them take more of the server.
+- `every` is in ticks: 1 for all but animals, which the game looks for every 400. Farther apart, a place
+  that was cleared stays empty for longer. 0 is never.
+- It holds until the plugin stops, so set it in `on_enable`. Spawners, raids, patrols and phantoms have
+  rules of their own; `on_entity_spawn` says no to single mobs.
+- The dragon only comes back while somebody is near the middle of the End: the fight stands still without
+  players. It takes about half a minute, and breaking one of the crystals calls it off.
+
+The script [`dragon`](../js/examples/dragon.js) brings it back some time after it was beaten.
+
 ## What the game does by itself
 
 Furnaces cook, enchanting tables offer, tools wear down, mobs turn into others. A plugin is asked

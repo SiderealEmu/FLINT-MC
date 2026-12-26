@@ -26,6 +26,26 @@ pub struct Stance {
     /// Moving (Bedrock's flag 34, which Mojang's server sets while a player's steps are
     /// more than a hundredth of a block; Java has no such flag).
     pub moving: bool,
+    /// A plugin has them lie or crawl (`Flat`).
+    #[serde(default)]
+    pub flat: bool,
+}
+
+/// How a plugin has a player hold their body (`set-pose`, sim/plugin_poses.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flat {
+    Lying,
+    Crawling,
+}
+
+impl Flat {
+    /// What others see of it.
+    pub fn pose(self) -> u8 {
+        match self {
+            Flat::Lying => pose::SLEEPING,
+            Flat::Crawling => pose::SWIMMING,
+        }
+    }
 }
 
 impl Stance {
@@ -37,6 +57,13 @@ impl Stance {
     /// In the swimming pose out of water: crawling (Bedrock has a flag of its own for it).
     pub fn crawling(&self) -> bool {
         self.pose == pose::SWIMMING && !self.swimming
+    }
+
+    /// As the player's own game is told of it: who lies without a bed would find themselves in
+    /// the screen of one who sleeps, and crawls on the spot there.
+    pub fn for_themselves(self) -> Stance {
+        let lies = self.flat && self.pose == pose::SLEEPING;
+        Stance { pose: if lies { pose::SWIMMING } else { self.pose }, ..self }
     }
 }
 

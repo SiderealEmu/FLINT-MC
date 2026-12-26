@@ -56,6 +56,7 @@ with something else in the hand, so don't use it there if you need those. An emp
 | `on_jump`, `on_toggle_sprint` | a player jumped; started or stopped sprinting | |
 | `on_toggle_flight` | a player who may fly takes off, or stops flying in the air. With `set_flight` anybody may, so a plugin that lets them and cancels the take-off hears of a second jump in the air | yes (they go on as they were) |
 | `on_toggle_glide` | a player starts to glide with an elytra, or has stopped | starting: yes |
+| `on_get_up` | a player whom a plugin had [lie down or crawl](players.md#sitting-lying-down-crawling) got up by themselves | |
 | `on_wear` | a player's armour or off hand is another item than before (`was`), whichever way it came to be | |
 | `on_item_break` | something a player held or wore is worn out and gone | |
 | `on_effect`, `on_effect_end` | a player is about to get an effect, or a stronger one than they have (`source` is the entity that gives it, if one does); one ran out or was taken away | getting one: yes |

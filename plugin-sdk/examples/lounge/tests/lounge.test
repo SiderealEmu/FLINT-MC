@@ -1,0 +1,58 @@
+before every test
+  Alex joins on java
+  Bea joins on bedrock
+
+test A right click on stairs sits down on them
+  console runs /setblock 2 -60 0 minecraft:oak_stairs[facing=east]
+  console runs /setblock 2 -60 2 minecraft:oak_slab
+  Alex uses 2 -60 0
+  Alex is sitting
+  Alex sees "Sneak to get up" in the action bar
+  Bea uses 2 -60 0
+  Bea sees "Somebody sits there"
+  Bea is standing
+  Bea uses 2 -60 2
+  Bea is sitting
+  Alex sneaks
+  Alex is standing
+  # What one sits on is gone.
+  console runs /setblock 2 -60 2 minecraft:air
+  Bea is standing
+
+test Nobody sits down with something in their hand
+  console runs /setblock 2 -60 0 minecraft:oak_stairs
+  console runs /give Alex minecraft:stick
+  Alex uses 2 -60 0
+  wait 5 ticks
+  Alex is standing
+
+test Sit, lie down and crawl by command
+  Alex runs /sit
+  Alex is sitting
+  Alex runs /sit
+  Alex is standing
+  Alex runs /lay
+  Bea runs /crawl
+  Alex is lying
+  Bea is crawling
+  Alex sneaks
+  Alex sees "Well rested" in the action bar
+  Alex is standing
+  Bea runs /crawl
+  Bea is standing
+  Bea does not see "On your feet again"
+
+test The plugin goes and everybody stands
+  Alex runs /lay
+  Bea runs /crawl
+  Alex is lying
+  console runs /plugins off lounge
+  Alex is standing
+  Bea is standing
+
+test The owner may leave the stairs alone
+  console runs /plugins settings lounge stairs false
+  console runs /setblock 2 -60 0 minecraft:oak_stairs
+  Alex uses 2 -60 0
+  wait 5 ticks
+  Alex is standing

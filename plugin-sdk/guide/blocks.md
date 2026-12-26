@@ -810,7 +810,8 @@ before the block or beside it. They look to the block's front as they sit down; 
 (`holds`) opens instead. What a plugin can do:
 
 - `server::sit_down(entity, pos, 0)` seats a player or a mob, `server::sitters(pos)` tells who sits
-  on each seat, and `server::dismount(entity)` has them get up.
+  on each seat, and `server::dismount(entity)` has them get up. On anything else, stairs or the ground, they sit with
+  [`sit_at`](players.md#sitting-lying-down-crawling).
 - Who sits rides something nobody sees, so `on_mount` is asked first and can say no, and
   `on_dismount` tells that they got up. It is gone when they do, and never saved: whoever leaves the
   game sitting comes back standing beside the block.

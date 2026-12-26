@@ -11,6 +11,8 @@ use std::sync::Arc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Deed {
     Flight(i32),
+    /// They lie or crawl (`set-pose`).
+    Flat(i32),
     Hidden(i32),
     Unnoticed(i32),
     Time(i32),
@@ -51,6 +53,8 @@ pub enum Deed {
     ServerList,
     /// The look a biome wears.
     BiomeLook(u8),
+    /// How many mobs of a category turn up in a dimension by themselves.
+    Spawning(Dim, u8),
     /// An entity that is there for the moment (`set-saved`), by its id.
     Entity(i32),
 }
@@ -59,11 +63,18 @@ impl Deed {
     /// The player it was done to.
     fn player(self) -> Option<i32> {
         match self {
-            Deed::Flight(id) | Deed::Hidden(id) | Deed::Unnoticed(id) | Deed::Time(id) | Deed::Weather(id) | Deed::Clock(id, _) | Deed::Border(id) => Some(id),
+            Deed::Flight(id)
+            | Deed::Flat(id)
+            | Deed::Hidden(id)
+            | Deed::Unnoticed(id)
+            | Deed::Time(id)
+            | Deed::Weather(id)
+            | Deed::Clock(id, _)
+            | Deed::Border(id) => Some(id),
             Deed::ListName(id) | Deed::ListOrder(id) | Deed::NameTag(id) | Deed::Disguise(id) | Deed::Skin(id) | Deed::Moves(id) => Some(id),
             Deed::OwnBody(id) | Deed::Fade(id) | Deed::Screen(id) | Deed::Block(id, ..) | Deed::Sea(id) | Deed::StormLeaves(id) => Some(id),
             Deed::Compass(id) | Deed::View(id) | Deed::Shaking(id) | Deed::Zoom(id) | Deed::Spyglass(id) => Some(id),
-            Deed::ServerList | Deed::BiomeLook(_) | Deed::Entity(_) => None,
+            Deed::ServerList | Deed::BiomeLook(_) | Deed::Spawning(..) | Deed::Entity(_) => None,
         }
     }
 }

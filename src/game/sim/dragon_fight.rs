@@ -513,7 +513,7 @@ impl Sim {
     /// `isArenaLoaded`: Flint waits for every chunk within 8 (vanilla looks at one row of
     /// them and generates the rest on the spot when it scans), and for the entities of the
     /// chunks around the centre.
-    fn arena_loaded(&self) -> bool {
+    pub(super) fn arena_loaded(&self) -> bool {
         for z in -8..=8 {
             for x in -8..=8 {
                 if !self.world.is_loaded(ChunkPos { x, z }) {
@@ -736,6 +736,14 @@ impl Sim {
 
     /// `updateCrystalCount`: crystals on (or above) the pillars.
     fn update_crystal_count(&mut self) {
+        let n = self.crystals_on_pillars();
+        let f = self.fight.as_mut().unwrap();
+        f.ticks_since_crystals = 0;
+        f.alive_crystals = n;
+        log::debug!("Found {n} end crystals still alive");
+    }
+
+    pub(super) fn crystals_on_pillars(&self) -> i32 {
         let spikes = spikes_for_seed(self.world.seed());
         let boxes: Vec<Aabb> = spikes.iter().map(spike_box).collect();
         let mut n = 0;
@@ -743,10 +751,7 @@ impl Sim {
             let b = m.bb();
             n += boxes.iter().filter(|s| s.intersects(&b)).count() as i32;
         }
-        let f = self.fight.as_mut().unwrap();
-        f.ticks_since_crystals = 0;
-        f.alive_crystals = n;
-        log::debug!("Found {n} end crystals still alive");
+        n
     }
 
     // ------------------------------------------------------------- respawning
@@ -787,6 +792,24 @@ impl Sim {
         }
         log::debug!("Found all crystals, respawning dragon.");
         self.respawn_dragon(crystals);
+    }
+
+    /// Four crystals around the exit, as players place them, and what comes of them. None when they
+    /// found no place there.
+    pub(super) fn call_dragon_back(&mut self) -> Option<()> {
+        if self.fight.as_ref()?.exit.is_none() && self.find_podium().is_none() {
+            self.spawn_podium(true);
+        }
+        let exit = self.fight.as_ref()?.exit?;
+        for (dx, dz) in [(0, -3), (3, 0), (0, 3), (-3, 0)] {
+            let p = [exit[0] + dx, exit[1] + 1, exit[2] + dz].map(f64::from);
+            let area = Aabb { min: p, max: p.map(|v| v + 1.0) };
+            if !self.mobs.list.near(&area).into_iter().any(|m| m.ty == mob_id::END_CRYSTAL) {
+                self.add_mob(crate::game::mob::crystal::placed([p[0] + 0.5, p[1], p[2] + 0.5]));
+            }
+        }
+        self.try_respawn();
+        self.fight.as_ref()?.stage.map(|_| ())
     }
 
     /// `respawnDragon`: the exit portal turns back into end stone and the summoning starts.

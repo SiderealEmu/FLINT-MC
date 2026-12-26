@@ -98,6 +98,12 @@ impl Conn {
         self.set_radius(radius, true);
     }
 
+    /// What it will ask for, as far as is known.
+    pub(super) fn expect_radius(&mut self, want: i32, max: i32) {
+        self.tune.tuner.request(want, max);
+        self.set_radius(self.tune.tuner.view(), true);
+    }
+
     /// Use a view distance and tell the client and the game. `answer`: the client asked,
     /// so it gets an answer even when nothing changed.
     fn set_radius(&mut self, radius: i32, answer: bool) {

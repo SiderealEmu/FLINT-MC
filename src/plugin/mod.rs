@@ -473,6 +473,7 @@ events! {
     ToggleSprint,
     ToggleFlight,
     ToggleGlide,
+    GetUp,
     Wear,
     ItemBreak,
     Effect,
@@ -1098,6 +1099,22 @@ pub trait Host {
     fn stop_raid(&mut self, dimension: Dimension, id: i32) -> bool {
         false
     }
+    fn dragon_fight(&mut self, dimension: Dimension) -> Option<DragonState> {
+        None
+    }
+    fn respawn_dragon(&mut self, dimension: Dimension) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn spawning(&mut self, dimension: Dimension, group: SpawnGroup) -> Spawning {
+        Spawning { most: 0, every: 0 }
+    }
+    /// How it is undone, if it was done.
+    fn set_spawning(&mut self, dimension: Dimension, group: SpawnGroup, to: Option<Spawning>) -> Result<deeds::Deed, String> {
+        Err("not supported".into())
+    }
+    fn find_way(&mut self, id: i32, to: Vec3) -> Result<FoundWay, String> {
+        Err("not supported".into())
+    }
     fn killer(&mut self, id: i32) -> Option<i32> {
         None
     }
@@ -1242,6 +1259,15 @@ pub trait Host {
     }
     fn sitters(&mut self, pos: BlockPos) -> Vec<Option<i32>> {
         Vec::new()
+    }
+    fn sit_at(&mut self, id: i32, at: Location) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn set_pose(&mut self, id: i32, pose: Option<BodyPose>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn pose(&self, id: i32) -> Option<BodyPose> {
+        None
     }
     fn spawn_structure(&mut self, blocks: &[StructureBlock], at: Location) -> Result<i32, String> {
         Err("not supported".into())
@@ -1769,6 +1795,8 @@ pub enum News {
     Dismount(Entity, Option<Entity>),
     Jump(Player),
     Sprint(Player, bool),
+    /// They got up from how a plugin had them lie or crawl.
+    GetUp(Player, BodyPose),
     /// They stopped gliding.
     Landed(Player),
     /// What they wear there now, and what they wore before.
@@ -1798,7 +1826,7 @@ impl News {
     pub fn player(&self) -> Option<i32> {
         match self {
             News::Wake(p, ..) | News::HoldSlot(p, ..) | News::Blow(p, ..) | News::Level(p, ..) | News::Craft(p, ..) | News::Enchant(p, ..) | News::Menu(p, ..) => Some(p.id),
-            News::Jump(p) | News::Landed(p) | News::Sprint(p, ..) | News::Wear(p, ..) | News::ItemBreak(p, ..) | News::EffectEnd(p, ..) => Some(p.id),
+            News::Jump(p) | News::Landed(p) | News::GetUp(p, ..) | News::Sprint(p, ..) | News::Wear(p, ..) | News::ItemBreak(p, ..) | News::EffectEnd(p, ..) => Some(p.id),
             News::Trade(p, ..) | News::Offer(p, ..) | News::Skin(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
             News::Breed { .. } | News::Dismount(..) | News::Make(..) | News::Redstone { .. } => None,
             News::Ban(..) | News::Allow(..) | News::Operator(..) | News::Raid(..) => None,
@@ -2846,6 +2874,7 @@ impl Ev {
             Ev::Announce => "an announcement",
             Ev::ToggleFlight => "taking off or landing",
             Ev::ToggleGlide => "gliding",
+            Ev::GetUp => "getting up",
             Ev::Effect => "an effect",
             Ev::Heal => "healing",
             Ev::Experience => "experience",
