@@ -7,7 +7,8 @@
 //! distance to the nearest log and decay at 7).
 //!
 //! Every ticking chunk picks `random_tick_speed` random blocks in each section that holds a
-//! randomly ticking block, with vanilla's linear congruential position generator.
+//! randomly ticking block. Nearly all of them do nothing; `world::odds` says which chunks have
+//! one that does.
 
 use super::update::*;
 use super::near::ChunkSet;
@@ -21,6 +22,7 @@ use crate::game::mob::Rng;
 use crate::game::mob::view::HM_MOTION_BLOCKING;
 use crate::game::place::DIR_NAMES;
 use crate::world::worldgen::biome;
+use crate::world::odds::{Draws, Hit};
 use crate::world::{Ear, LiveChunk};
 use parking_lot::Mutex;
 use std::collections::BTreeSet;
@@ -283,50 +285,6 @@ const PIECE: usize = 16;
 /// end of the tick in which somebody could take it back.)
 const MOST_RANDOM_TICKS: i32 = 1 << 16;
 
-/// The random draws of a chunk in one tick (`ServerLevel.tickChunk`): so many in each section
-/// that has blocks that tick.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Draws {
-    /// The next section, and how many draws the one before it has left.
-    section: usize,
-    left: i32,
-    speed: i32,
-    rand: i32,
-}
-
-impl Draws {
-    fn new(speed: i32, rand: i32) -> Draws {
-        Draws { section: 0, left: 0, speed, rand }
-    }
-
-    /// The next that meets a block that ticks: its state, and its place (x and z in the chunk).
-    fn next(&mut self, chunk: &LiveChunk) -> Option<(u16, P)> {
-        // Nearly every draw meets a layer without any, which is known without the chunk.
-        chunk.ticking_layers(|layers| {
-            loop {
-                if self.left == 0 {
-                    self.left = if *layers.get(self.section)? > 0 { self.speed } else { 0 };
-                    self.section += 1;
-                    continue;
-                }
-                self.left -= 1;
-                let s = self.section - 1;
-                // Level.getBlockRandomPos.
-                self.rand = self.rand.wrapping_mul(3).wrapping_add(1013904223);
-                let v = self.rand >> 2;
-                let (x, y, z) = (v & 15, v >> 16 & 15, v >> 8 & 15);
-                if layers[s] >> y & 1 == 0 {
-                    continue;
-                }
-                let state = chunk.read().sections[s].blocks.get((y << 8 | z << 4 | x) as usize);
-                if registry().info(state).has(flag::RANDOM_TICKS) || behavior::fluid(state).0 == LAVA {
-                    return Some((state, [x, crate::world::min_y() + s as i32 * 16 + y, z]));
-                }
-            }
-        })
-    }
-}
-
 /// What decides over a level's random ticks besides its blocks.
 #[derive(Clone, Copy, PartialEq)]
 struct Turn {
@@ -339,20 +297,16 @@ struct Turn {
 /// What the dice of a chunk come upon.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Meets {
-    /// A column where the weather may do something, and the how many-th it is.
-    Sky(usize, [i32; 2]),
+    /// A column where the weather may do something, and how the draws go on after it.
+    Sky(Draws, [i32; 2]),
     /// A block that ticks (its state and place), and how the draws go on after it.
     Block(Draws, u16, P),
 }
 
 impl Turn {
-    /// The columns of a chunk where snow and ice have a turn (one time in 48 of `speed`), and
-    /// where its draws begin (vanilla's go on from chunk to chunk).
-    fn of(&self, cp: ChunkPos) -> (impl Iterator<Item = (usize, [i32; 2])> + use<>, Draws) {
-        let mut rng = Rng::of(self.dice, [cp.x, cp.z, 0]);
-        let draws = Draws::new(self.speed, rng.int(i32::MAX));
-        let skies = (0..self.speed).filter(|_| rng.int(48) == 0).count();
-        ((0..skies).map(move |i| (i, [cp.x * 16 + rng.int(16), cp.z * 16 + rng.int(16)])), draws)
+    /// The draws of a chunk (vanilla's go on from chunk to chunk).
+    fn of(&self, cp: ChunkPos) -> Draws {
+        Draws::new(self.speed, Rng::of(self.dice, [cp.x, cp.z, 0]).u64())
     }
 
     /// Whether the weather can do anything to a column.
@@ -366,19 +320,31 @@ impl Turn {
 
     /// All that a chunk's dice come upon, in order.
     fn look(&self, world: &World, chunk: &LiveChunk, cp: ChunkPos, mut f: impl FnMut(Meets)) {
-        let (skies, mut draws) = self.of(cp);
-        skies.filter(|&(_, at)| self.sky_acts(world, chunk, at)).for_each(|(i, at)| f(Meets::Sky(i, at)));
-        while let Some((state, [x, y, z])) = draws.next(chunk) {
-            let p = [cp.x * 16 + x, y, cp.z * 16 + z];
-            if !self.rests(chunk, state, p, &draws) {
-                f(Meets::Block(draws, state, p));
+        let mut draws = self.of(cp);
+        if draws.all_in_vain(chunk) {
+            return;
+        }
+        while let Some(hit) = draws.next(chunk) {
+            match hit {
+                Hit::Sky([x, z]) => {
+                    let at = [cp.x * 16 + x, cp.z * 16 + z];
+                    if self.sky_acts(world, chunk, at) {
+                        f(Meets::Sky(draws, at));
+                    }
+                }
+                Hit::Block(state, [x, y, z]) => {
+                    let p = [cp.x * 16 + x, y, cp.z * 16 + z];
+                    if !self.rests(chunk, state, p, &draws) {
+                        f(Meets::Block(draws, state, p));
+                    }
+                }
             }
         }
     }
 
     /// The dice of the block that was drawn last.
     fn dice_of(&self, p: P, draws: &Draws) -> Rng {
-        Rng::of(self.dice, [p[0], draws.rand, p[2]])
+        Rng::of(self.dice, [p[0], draws.mark(), p[2]])
     }
 
     /// Whether a block of the chunk does nothing with its turn, as is easily seen from the chunk
@@ -678,26 +644,33 @@ impl Sim {
             }
         }
         // (A block that ticks may change the chunk: it is read anew each time.)
-        let (skies, begin) = turn.of(cp);
         let mut draws = match last {
-            Some(Meets::Block(draws, ..)) => draws,
-            _ => {
-                let from = if let Some(Meets::Sky(i, _)) = last { i + 1 } else { 0 };
-                for (i, at) in skies.skip(from) {
-                    if turn.sky_acts(&self.world, chunk, at) {
-                        self.meet(turn, Meets::Sky(i, at));
-                    }
+            Some(Meets::Block(draws, ..) | Meets::Sky(draws, _)) => draws,
+            None => {
+                let draws = turn.of(cp);
+                if draws.all_in_vain(chunk) {
+                    return;
                 }
-                begin
+                draws
             }
         };
-        while let Some((state, [x, y, z])) = draws.next(chunk) {
-            let p = [cp.x * 16 + x, y, cp.z * 16 + z];
-            let rests = turn.rests(chunk, state, p, &draws);
-            if !rests || cfg!(test) {
-                let before = (self.world.block_changes(), fastrand::get_seed());
-                self.meet(turn, Meets::Block(draws, state, p));
-                assert!(!rests || before == (self.world.block_changes(), fastrand::get_seed()), "{p:?} was to rest");
+        while let Some(hit) = draws.next(chunk) {
+            match hit {
+                Hit::Sky([x, z]) => {
+                    let at = [cp.x * 16 + x, cp.z * 16 + z];
+                    if turn.sky_acts(&self.world, chunk, at) {
+                        self.meet(turn, Meets::Sky(draws, at));
+                    }
+                }
+                Hit::Block(state, [x, y, z]) => {
+                    let p = [cp.x * 16 + x, y, cp.z * 16 + z];
+                    let rests = turn.rests(chunk, state, p, &draws);
+                    if !rests || cfg!(test) {
+                        let before = (self.world.block_changes(), fastrand::get_seed());
+                        self.meet(turn, Meets::Block(draws, state, p));
+                        assert!(!rests || before == (self.world.block_changes(), fastrand::get_seed()), "{p:?} was to rest");
+                    }
+                }
             }
         }
     }
