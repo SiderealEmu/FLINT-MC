@@ -696,12 +696,13 @@ def differ(a, b, dims):
 
 
 def questions(files, d):
-    """What `/locate` is asked in a dimension: its structures, its biomes and what villagers look for there."""
+    """What `/locate` is asked in a dimension: its structures, its biomes and what villagers look for there. (A jigsaw of no size
+    is nowhere: vanilla begins 40,000 chunks to find that out, and keeps them.)"""
     dim = files[f'data/t/dimension/{d}.json']
     out = []
     for at in ('0 64 0', '-1203 70 907'):
         names = sorted({n for n in re.findall(r'"t:(f\d+_)', dim)})
-        out += [f'positioned {at} run locate structure t:{short(k[:-5])}' for n in names for k in [p.rsplit('/', 1)[1] for p in files if p.startswith(f'data/t/worldgen/structure/{n}')]]
+        out += [f'positioned {at} run locate structure t:{short(k[:-5])}' for n in names for k in [p.rsplit('/', 1)[1] for p in files if p.startswith(f'data/t/worldgen/structure/{n}') and '"size": 0' not in files[p]]]
         out += [f'positioned {at} run locate biome {b}' for b in sorted(set(re.findall(r'"biome": "([a-z0-9_:]+)"', dim)))]
     return out + [f'positioned 8 64 8 run locate poi {p}' for p in ('#minecraft:acquirable_job_site', 'minecraft:home', 'minecraft:meeting', 'minecraft:nether_portal', '#minecraft:bee_home')]
 
