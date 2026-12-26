@@ -1045,6 +1045,15 @@ impl Sim {
         }
     }
 
+    /// The block at `p` has read data (a command's, a template's): one that listens goes by them, and what it
+    /// heard until then is forgotten.
+    pub(super) fn listener_loaded(&mut self, p: P) {
+        if self.eng.listeners.blocks.contains_key(&p) {
+            self.forget_listener(p);
+            self.listeners_arrived(vec![p]);
+        }
+    }
+
     /// Write a changed listener into its chunk, if its block is still there.
     pub(super) fn store_listener(&mut self, p: P) {
         let Some(l) = self.eng.listeners.blocks.get_mut(&p) else { return };

@@ -85,10 +85,17 @@ fn a_search_in_all_levels_misses_nobody() {
 #[test]
 fn over_the_void_is_the_bottom_of_the_dimension() {
     let mut s = sim("command-over-void");
+    s.run_tick();
+    // (Right after `/forceload` is soon enough.)
     cmd(&mut s, "execute in the_end run forceload add 300 300");
-    for map in ["world_surface", "motion_blocking", "motion_blocking_no_leaves", "ocean_floor"] {
+    let maps = ["world_surface", "motion_blocking", "motion_blocking_no_leaves", "ocean_floor"];
+    for map in maps {
         cmd(&mut s, &format!("execute in the_end positioned 300 50 300 positioned over {map} run summon marker ~ ~ ~ {{Tags:[\"{map}\"]}}"));
-        assert!(cmd(&mut s, &format!("data get entity @e[tag={map},limit=1] Pos[1]")).ends_with(" 0.0d"), "{map}");
+    }
+    s.run_tick();
+    for map in maps {
+        let at = cmd(&mut s, &format!("data get entity @e[tag={map},limit=1] Pos[1]"));
+        assert!(at.ends_with(" 0.0d"), "{map}: {at}");
     }
     cmd(&mut s, "execute in the_end run setblock 300 7 300 stone");
     assert_eq!(cmd(&mut s, "execute in the_end positioned 300 50 300 positioned over world_surface run setblock ~ ~ ~ stone"), "Changed the block at 300, 8, 300");
