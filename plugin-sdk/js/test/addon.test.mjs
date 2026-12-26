@@ -19,17 +19,21 @@ const nothing = [
 ].join(';')
 const hook = `export const resolve = (what, about, next) => (what.startsWith('flint:') ? { url: 'data:text/javascript,${encodeURIComponent(nothing)}', shortCircuit: true } : next(what, about))`
 register(`data:text/javascript,${encodeURIComponent(hook)}`)
+const { biomesByDimension, biomesOf, biomesWith } = await import('../scripts/addon/biomes.js')
 const { Blocks } = await import('../scripts/addon/blocks.js')
 const { lineOf, translated } = await import('../scripts/addon/api/commands.js')
 const { own } = await import('../scripts/addon/api/core.js')
 const { title, versionOf } = await import('../scripts/addon/files.js')
 const { filesFor, Game } = await import('../scripts/addon/game.js')
 const { looseJson } = await import('../scripts/addon/json.js')
+const { landOf, likeOf } = await import('../scripts/addon/land.js')
+const { Loot } = await import('../scripts/addon/loot.js')
 const { Look } = await import('../scripts/addon/looks.js')
 const { molang, holds } = await import('../scripts/addon/molang.js')
 const { movement, variablesOf } = await import('../scripts/addon/moves.js')
 const { Mobs } = await import('../scripts/addon/mobs.js')
 const { Names } = await import('../scripts/addon/names.js')
+const { withOwn } = await import('../scripts/addon/nbt.js')
 const { Particles } = await import('../scripts/addon/particles.js')
 const { MolangVariableMap, particleText } = await import('../scripts/addon/api/particles.js')
 const { coversGround, cross, elementsOf, geometries, sideAfter, tooLarge, turns } = await import('../scripts/addon/shapes.js')
@@ -293,4 +297,125 @@ test("what an add-on names and does not bring is the game's", () => {
   assert.equal(game.item('apple'), 'textures/items/apple')
   assert.equal(game.block('stone'), undefined)
   assert.equal(game.animation('animation.cow.walk'), undefined)
+})
+
+/** An add-on of these files, as far as the land asks for it. */
+const addonOf = files => {
+  const notes = []
+  const pack = { folder: 'pack/', below: (folder, ending = '.json') => Object.keys(files).filter(path => path.startsWith(`${folder}/`) && path.endsWith(ending)) }
+  return {
+    notes, behaviours: [pack],
+    note: text => notes.push(text),
+    all: (packs, folder) => pack.below(folder).map(path => [path, files[path]]),
+    try(what, make) {
+      try {
+        return make()
+      } catch (error) {
+        notes.push(`${what}: ${error.message}`)
+        return undefined
+      }
+    },
+  }
+}
+const namesOf = (own = {}) => Object.assign(new Names('cool'), { own: new Map(Object.entries(own)) })
+
+test("biomes by Bedrock's names and tags", () => {
+  const tag = value => ({ test: 'has_biome_tag', value })
+  assert.deepEqual(biomesOf(tag('swamp')), ['minecraft:swamp'])
+  assert.deepEqual(biomesOf({ test: 'is_biome', value: 'swampland' }), ['minecraft:swamp'])
+  assert.deepEqual(biomesOf({ any_of: [tag('swamp'), tag('mangrove_swamp')] }).sort(), ['minecraft:mangrove_swamp', 'minecraft:swamp'])
+  assert.ok(!biomesOf({ all_of: [tag('forest'), { test: 'has_biome_tag', operator: '!=', value: 'birch' }] }).includes('minecraft:birch_forest'))
+  assert.deepEqual(biomesOf(tag('no_such_tag')), [])
+  assert.deepEqual(biomesByDimension([{ any_of: [tag('the_end'), tag('desert')] }]).map(([dimension]) => dimension).sort(), ['minecraft:overworld', 'minecraft:the_end'])
+  assert.ok(biomesWith(['ocean']).includes('minecraft:deep_ocean'))
+})
+
+test("the game's features by Java's names", () => {
+  assert.equal(likeOf('minecraft:oak_tree_feature'), 'minecraft:oak')
+  assert.equal(likeOf('minecraft:random_oak_tree_with_vines_feature'), 'minecraft:oak')
+  assert.equal(likeOf('minecraft:mega_jungle_tree_feature'), 'minecraft:mega_jungle_tree')
+  assert.equal(likeOf('minecraft:nothing_feature'), undefined)
+})
+
+test('features and the rules that place them', () => {
+  const feature = (kind, id, rest) => ({ [`minecraft:${kind}`]: { description: { identifier: id }, ...rest } })
+  const rule = (id, places, distribution, value = 'swamp') => feature('feature_rules', id, { description: { identifier: id, places_feature: places }, conditions: { placement_pass: 'surface_pass', 'minecraft:biome_filter': { test: 'has_biome_tag', value } }, distribution })
+  const y = 'query.has_biome_tag(\'desert\') ? 0 : query.heightmap(variable.worldx, variable.worldz)'
+  const addon = addonOf({
+    'features/reeds.json': feature('single_block_feature', 'cool:reeds', { places_block: { name: 'cool:reed', states: { 'cool:age': 3 } } }),
+    'features/many.json': feature('weighted_random_feature', 'cool:many', { features: [['cool:reeds', 3], ['cool:gone', 1], ['minecraft:oak_tree_feature', 1]] }),
+    'features/round.json': feature('sequence_feature', 'cool:round', { features: ['cool:round'] }),
+    'features/hut.json': feature('structure_template_feature', 'cool:hut', { structure_name: 'cool:hut' }),
+    'features/cave.json': feature('cave_carver_feature', 'cool:cave', {}),
+    'features/ruby.json': feature('ore_feature', 'cool:ruby', { count: 4, places_block: 'cool:ruby_ore', may_replace: ['minecraft:stone'] }),
+    'feature_rules/many.json': rule('cool:many_rule', 'cool:many', { iterations: 2, x: 0, y, z: 0 }),
+    'feature_rules/cave.json': rule('cool:cave_rule', 'cool:cave', { iterations: 1 }),
+    'feature_rules/ruby.json': rule('cool:ruby_rule', 'cool:ruby', { iterations: 5, y: { distribution: 'uniform', extent: [0, 20] } }),
+    'feature_rules/far.json': rule('cool:far', 'cool:reeds', { iterations: 1 }, 'no_such_tag'),
+    'structures/cool/hut.mcstructure': true,
+  })
+  const states = new Map([['cool:reed', { turnsBy: 'fixed', offset: 0, shape: 'cube', properties: [{ state: 'cool:age', property: 'age', values: [0, 3], names: ['0', '3'] }], traits: [] }]])
+  const { land, files, feature: named, featurerule } = landOf(addon, namesOf({ 'cool:reed': 'cool:reed', 'cool:ruby_ore': 'cool:ruby_ore' }), states, path => `of ${path}`)
+  const made = Object.fromEntries(files.map(({ path, contents }) => [path.replace('cool/worldgen/feature/', ''), contents]))
+  assert.deepEqual(JSON.parse(made['reeds.json']), { type: 'flint:addon', 'minecraft:single_block_feature': { places_block: 'cool:reed[age=3]' } })
+  assert.deepEqual(JSON.parse(made['many.json'])['minecraft:weighted_random_feature'].features, [['cool:reeds', 3], ['minecraft:oak', 1]])
+  assert.equal(JSON.parse(made['hut.json'])['minecraft:structure_template_feature'].structure_name, 'cool:addon/cool/hut')
+  assert.equal(made['cool/structure/addon/cool/hut.nbt'], 'of pack/structures/cool/hut.mcstructure')
+  const { biomes, distribution } = JSON.parse(made['rule/many_rule.json'])['minecraft:feature_rules']
+  assert.deepEqual(biomes, ['minecraft:swamp'])
+  assert.match(distribution.y, /^query\.is_biome\('minecraft:desert'\) \?/)
+  // An ore that no formula places is one as any plugin's.
+  assert.deepEqual(land.map(({ name, part }) => [name, Object.keys(part)[0]]).sort(), [['g_many_rule', 'surface'], ['ruby_rule', 'ore']])
+  assert.deepEqual([named('cool:reeds'), named('minecraft:oak_tree_feature'), named('cool:cave'), featurerule('cool:many_rule')], ['cool:reeds', 'minecraft:oak', undefined, 'cool:rule/many_rule'])
+  const told = addon.notes.join('\n')
+  for (const word of [/cave\.json: Flint does not know features of the kind minecraft:cave_carver_feature/, /round\.json: .*none of the features/, /far\.json: none of the biomes/]) assert.match(told, word)
+})
+
+test('loot tables as files of a data pack', () => {
+  const item = (name, more) => ({ type: 'item', name, ...more })
+  const addon = addonOf({
+    'loot_tables/chests/hut.json': {
+      pools: [
+        { rolls: { min: 1, max: 3 }, entries: [item('cool:reed', { weight: 3, functions: [{ function: 'set_count', count: { min: 2, max: 4 } }, { function: 'looting_enchant' }] }), item('cool:gone'), { type: 'empty', weight: 2 }] },
+        { rolls: 1, conditions: [{ condition: 'random_chance', chance: 0.25 }], entries: [{ type: 'loot_table', name: 'loot_tables/more.json' }] },
+      ],
+    },
+    'loot_tables/more.json': { pools: [{ rolls: 1, entries: [{ type: 'loot_table', name: 'loot_tables/chests/hut.json' }, item('minecraft:stick', { functions: [{ function: 'enchant_with_levels', levels: 5 }] })] }] },
+  })
+  const loot = new Loot(addon, namesOf({ 'cool:reed': 'cool:reed' }))
+  assert.equal(loot.named('loot_tables/chests/hut.json'), 'cool:addon/chests/hut')
+  assert.equal(loot.named('loot_tables/chests/none.json'), undefined)
+  const [more, hut] = loot.files.map(({ contents }) => JSON.parse(contents).pools)
+  assert.deepEqual(hut[0], {
+    rolls: { type: 'minecraft:uniform', min: 1, max: 3 },
+    entries: [{ type: 'minecraft:item', name: 'cool:reed', weight: 3, modifier: [{ type: 'minecraft:set_count', count: { type: 'minecraft:uniform', min: 2, max: 4 } }] }, { type: 'minecraft:empty', weight: 2 }],
+  })
+  assert.deepEqual(hut[1], { rolls: 1, entries: [{ type: 'minecraft:loot_table', value: 'cool:addon/more', weight: 1 }], condition: { type: 'minecraft:random_chance', chance: 0.25 } })
+  // (A table that names the one it is in is left out of it.)
+  assert.deepEqual(more[0].entries.map(({ name }) => name), ['minecraft:stick'])
+})
+
+test('structures with the names that things have in Flint', () => {
+  const text = value => [value.length, 0, ...Buffer.from(value)]
+  const tag = (kind, name, body) => [kind, ...text(name), ...body]
+  const int = value => [value, 0, 0, 0]
+  const block = (name, states) => [...tag(8, 'name', text(name)), ...tag(10, 'states', [...states, 0]), ...tag(3, 'version', int(1)), 0]
+  const file = (lamp, chest, table) => Uint8Array.from([
+    10, 0, 0,
+    ...tag(9, 'size', [3, ...int(2), ...int(1), ...int(1)]),
+    ...tag(9, 'block_palette', [10, ...int(2), ...lamp, ...block('minecraft:stone', [])]),
+    ...tag(9, 'Items', [10, ...int(1), ...tag(8, 'Name', text(chest)), ...tag(1, 'Count', [3]), 0]),
+    ...tag(8, 'LootTable', text(table)),
+    ...tag(11, 'numbers', [...int(1), 1, 2, 3, 4]),
+    0,
+  ])
+  const states = new Map([['cool:lamp', { turnsBy: 'horizontal', offset: 0, shape: 'cube', properties: [{ state: 'cool:lit', property: 'lit', values: [false, true], names: ['false', 'true'] }], traits: ['cardinal_direction'] }]])
+  const names = namesOf({ 'cool:lamp': 'cool:lamp', 'other:gem': 'cool:other_gem' })
+  const table = path => (path === 'loot_tables/hut.json' ? 'cool:addon/hut' : undefined)
+  const theirs = file(block('cool:lamp', [...tag(1, 'cool:lit', [1]), ...tag(8, 'minecraft:cardinal_direction', text('north'))]), 'other:gem', 'loot_tables/hut.json')
+  const flints = file([...tag(8, 'name', text('cool:lamp')), ...tag(10, 'states', [...tag(8, 'flint:facing', text('south')), ...tag(8, 'flint:lit', text('true')), 0]), 0], 'cool:other_gem', 'cool:addon/hut')
+  assert.deepEqual([...withOwn(theirs, names, states, table)], [...flints])
+  // One with nothing of the add-on's own stays as it is, and one that ends too early is told.
+  assert.equal(withOwn(theirs, namesOf(), new Map(), () => undefined), theirs)
+  assert.throws(() => withOwn(theirs.slice(0, 40), names, states, table), /ends too early/)
 })

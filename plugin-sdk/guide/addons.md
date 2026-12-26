@@ -40,7 +40,8 @@ look at its licence first.
 | Mobs | shape, picture, size, health, speed, damage, sounds, drops, experience, a spawn egg, and the biomes where they turn up |
 | Animations of mobs | standing, walking, attacking, being hurt and dying, chosen by their names, with their formulas, and the particles and sounds they give off |
 | Recipes | crafting, furnaces, campfires, stonecutters, smithing tables, brewing |
-| Ores | `minecraft:ore_feature` and where its rule puts it |
+| What grows and stands in new land | ores, plants, trees, structures (`features`, `feature_rules`): [more on that](#what-grows-and-stands-in-new-land) |
+| Structures (`.mcstructure`) | with the add-on's own blocks, and what its loot tables put into their chests |
 | Sounds | those that its mobs and their movements make, from `.ogg` files |
 | Particles | the effects in `particles/`, which its scripts, functions, events and movements show |
 | Texts | names in every language the add-on has, for Java players too |
@@ -55,6 +56,21 @@ of the plugin:
 [marsh] an add-on for Bedrock, for players of both editions: 11 items, 6 blocks, 2 mobs, 15 recipes
 [marsh] marsh:heron looks like the mob it is made like: geometry.heron is not in the add-on
 ```
+
+### What grows and stands in new land
+
+An add-on's rules put its trees, flowers and huts into land that players of both editions walk through:
+
+- **Rules** (`feature_rules/`) go by Bedrock's names and tags of biomes (`has_biome_tag`, `swampland`), and by the formulas in
+  their `distribution`: chances, grids, `query.heightmap`, `query.noise`, variables that count on.
+- **Features** (`features/`) are all kinds that place something or choose between others: single blocks, trees with every
+  trunk and crown there is, fallen ones, columns, patches, ores, geodes, vines, structures, and those that scatter, search,
+  weigh and chain them. Where one names a feature of Bedrock's own (`minecraft:oak_tree_feature`), Java's tree of that kind grows.
+- **To try one** you need not look for new land: `/place feature marsh:willow` puts it where you stand, and
+  `/place template marsh:addon/marsh/hide` a structure. Scripts have `dimension.placeFeature`.
+- **Land that is there already** stays as it is, so put such an add-on in before you explore.
+- **Left out** are caves (`cave_carver_feature` and its like), fossils, biomes of an add-on's own and structures out of many
+  pieces (`worldgen/`). The log names each.
 
 ## What is different, and what is left out
 
@@ -79,7 +95,6 @@ of the plugin:
   thin rod, a sheet on the ground, or nothing at all.
 - **Pictures in a block's model** are at most 256 pixels wide. Pictures of blocks move as `flipbook_textures.json` says, but all of
   one block at the same pace. Those of items stand still.
-- **Trees, plants and structures** of an add-on's `feature_rules` do not get into the land: only ores do.
 
 ## Scripts and functions
 
@@ -169,7 +184,8 @@ They may also be in a folder `saltmarsh/tests` beside it. Programs such as Block
 belong in there.
 
 The example [`saltmarsh.mcaddon`](../addons/saltmarsh.mcaddon) has one of everything: amber with its ore, tools and
-armour, tea and salted fish, a chair, a lamp and a bundle of reeds, cattails, pebbles to throw, a heron, a mudling, a script and a function. Its
+armour, tea and salted fish, a chair, a lamp and a bundle of reeds, pebbles to throw, a heron, a mudling, a script and a function. In its swamps grow
+cattails and willows, and here and there stands a hide for whoever watches herons. Its
 [tests](../addons/saltmarsh/tests/saltmarsh.test) show what may be asked. Whoever wants more than an add-on can do
 writes [a plugin](../README.md#writing-a-plugin-in-rust) or [a script of Flint's](../js/README.md#scripts), and
 both can use the add-on's things by their names.

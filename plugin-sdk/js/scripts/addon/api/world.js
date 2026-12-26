@@ -3,7 +3,7 @@ import * as clock from 'flint:script/clock'
 import { server } from '../../../sdk/server.js'
 import { Block, BlockPermutation, ListBlockVolume, blockAt, passes } from './blocks.js'
 import { capital, cell, dimensionId, dimensionOf, full, keeps, lacks, number, own, place, shelf, short, textOf } from './core.js'
-import { runAs } from './commands.js'
+import { runAs, tableOf } from './commands.js'
 import { blockInSight, entitiesIn, entitiesInSight, entityFrom, fits } from './entities.js'
 import { blockOf, entityOf, soundOf } from './ids.js'
 import { flintsItem, stackOf } from './items.js'
@@ -155,16 +155,23 @@ export class Dimension {
   calculateClosestBiomeFromSeed() {
     lacks('looking for a biome')
   }
-  placeFeature(name, at) {
+  /** `kind`: `feature`, or `featurerule`, which looks for places in all of the chunk. */
+  puts(kind, name, at, shouldThrow) {
     try {
-      server.placeFeature(full(name), cell(this.flint, at))
+      const found = own.features[kind](name)
+      if (!found) throw new Error(`there is no ${kind} ${name}`)
+      server.placeFeature(found, cell(this.flint, at))
       return true
-    } catch {
+    } catch (error) {
+      if (shouldThrow) throw error
       return false
     }
   }
-  placeFeatureRule(name, at) {
-    return this.placeFeature(name, at)
+  placeFeature(name, at, shouldThrow = false) {
+    return this.puts('feature', name, at, shouldThrow)
+  }
+  placeFeatureRule(name, at, shouldThrow = false) {
+    return this.puts('featurerule', name, at, shouldThrow)
   }
 
   // ----- who and what is there -----
@@ -377,10 +384,7 @@ export const world = new World()
 const loot = {
   getLootTable: path => ({ path }),
   generateLootFromTable({ path }) {
-    const name = path.replace(/^loot_tables\//, '').replace(/\.json$/, '')
-    const drops = own.loot.get(path)
-    if (drops) return drops.filter(({ chance = 1 }) => Math.random() < chance).map(({ item, min, max }) => stackOf({ id: item, count: min + Math.floor(Math.random() * (max - min + 1)), lore: [], enchantments: [], damage: 0 }))
-    const table = `minecraft:${name}`
+    const table = tableOf(path)
     return server.lootTables().includes(table) ? server.rollLoot(table, server.spawnLocation(), undefined, 0).map(stackOf) : undefined
   },
   generateLootFromBlock: block => loot.generateLootFromBlockPermutation(block.permutation),

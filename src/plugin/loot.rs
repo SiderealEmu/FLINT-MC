@@ -181,6 +181,33 @@ fn plugin_stacks(entries: &mut [Value]) {
     }
 }
 
+/// The same for a table in a data pack's file, before it is checked: a file may name plugins' items as it does the game's.
+pub fn name_own_items(table: &mut Value) {
+    fn named(reg: &super::content::Registry, all: &mut [Value]) {
+        for e in all {
+            if let Some(children) = e.get_mut("children").and_then(Value::as_array_mut) {
+                named(reg, children);
+            }
+            let Some(id) = entry_item(e).filter(|id| reg.item(id).is_some()) else { continue };
+            let base = reg.loot_entry(&id);
+            let mut steps = vec![json!({ "type": "minecraft:set_components", "components": base["functions"][0]["components"] })];
+            match e.get_mut("modifier").map(Value::take) {
+                Some(Value::Array(more)) => steps.extend(more),
+                Some(one) => steps.push(one),
+                None => {}
+            }
+            e["name"] = base["name"].clone();
+            e["modifier"] = steps.into();
+        }
+    }
+    let Some(reg) = super::content::get() else { return };
+    for pool in table.get_mut("pools").and_then(Value::as_array_mut).into_iter().flatten() {
+        if let Some(entries) = pool.get_mut("entries").and_then(Value::as_array_mut) {
+            named(reg, entries);
+        }
+    }
+}
+
 /// A vanilla item by its full id (`minecraft:stick`), not air.
 fn vanilla_item(name: &str) -> Option<u16> {
     let n = name.strip_prefix("minecraft:")?;

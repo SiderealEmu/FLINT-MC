@@ -523,8 +523,10 @@ struct Conn {
     recipes_due: Option<Instant>,
     /// The recipe table the client has (`recipes::table`), once it has one.
     recipes_sent: usize,
-    /// The recipes its player learned that the client is not told of yet.
+    /// The recipes its player knew when it joined, until the client is told of them (`recipe_words`),
     known_recipes: Vec<u16>,
+    /// and those learned since that it is not told of yet.
+    learned: Vec<u16>,
     /// Live updates: held until the player is in the game (an update waits for logins).
     login: Option<crate::upgrade::LoginGuard>,
     began: Instant,
@@ -551,7 +553,6 @@ fn new_conn(sock: Option<Arc<UdpSocket>>, link: Link, cfg: Arc<Config>, game: Ga
 }
 
 pub async fn run(sock: Arc<UdpSocket>, rx: mpsc::Receiver<Datagram>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, login: crate::upgrade::LoginGuard, cleanup: Cleanup) -> io::Result<()> {
-    crate::looks::settled().await;
     let mut c = Conn::new(Some(sock), link, cfg, game, shared, cleanup);
     c.login = Some(login);
     drive(c, rx).await
@@ -582,6 +583,9 @@ async fn drive(mut c: Conn, mut rx: mpsc::Receiver<Datagram>) -> io::Result<()> 
     }
     r
 }
+
+/// How many batches are kept of a client whose login has to wait.
+const WHILE_HELD: usize = 16;
 
 /// How much of the client's allowance (`Pace`) a packet takes.
 fn work(id: u32) -> f32 {
@@ -835,6 +839,7 @@ impl Conn {
             recipes_due: None,
             recipes_sent: 0,
             known_recipes: Vec::new(),
+            learned: Vec::new(),
             login: None,
             began: Instant::now(),
             pace: Pace::default(),
@@ -856,7 +861,11 @@ impl Conn {
         loop {
             // A client that said more than anybody has to say is listened to more slowly.
             let rest = self.pace.wait();
-            let (hear, more) = (rest.is_none() && self.inbox.is_empty(), rest.is_none() && !self.inbox.is_empty());
+            // Who logs in while the packs are still being made waits for them. The line stays alive meanwhile:
+            // a game whose first words nobody answers gives up within two seconds.
+            let held = self.pending_login.is_some();
+            let hear = rest.is_none() && (self.inbox.is_empty() || held && self.inbox.len() < WHILE_HELD);
+            let more = rest.is_none() && !self.inbox.is_empty() && !held;
             let deadline = [rest.map(|d| Instant::now() + d), self.link.next_deadline(), self.tune_deadline(), self.unveil_deadline(), self.keep_deadline(), self.screens_deadline(), self.steps_deadline(), self.recipes_deadline()];
             let deadline = deadline.into_iter().chain(self.split.subs.iter().flatten().flat_map(|s| [s.screens_deadline(), s.unveil_deadline(), s.steps_deadline()])).flatten().min();
             let [sub1, sub2, sub3] = &mut self.split.subs;
@@ -872,6 +881,7 @@ impl Conn {
                     self.read_inbox().await?;
                 }
                 _ = std::future::ready(()), if more => self.read_inbox().await?,
+                _ = crate::looks::settled(), if held && rest.is_none() => self.read_inbox().await?,
                 ev = async { match self.events.as_mut() { Some(rx) => rx.recv().await, None => std::future::pending().await } } => {
                     let Some(ev) = ev else { return Ok(()) };
                     self.event(&ev);
@@ -941,8 +951,13 @@ impl Conn {
     /// Err or a kick: the connection is over.
     async fn read_inbox(&mut self) -> io::Result<()> {
         while self.pace.wait().is_none() && !self.link.closed() && !self.view.kicked {
-            let Some(m) = self.inbox.pop_front() else { return Ok(()) };
-            self.game_batch(m)?;
+            if self.pending_login.is_none() {
+                let Some(m) = self.inbox.pop_front() else { return Ok(()) };
+                self.game_batch(m)?;
+            }
+            if self.pending_login.is_some() && !crate::looks::are_settled() {
+                return Ok(());
+            }
             if let Some(req) = self.pending_login.take() {
                 if let Err(reason) = self.login(req).await {
                     log::info!("Bedrock login from {} refused: {reason}", self.link.peer());
@@ -1798,6 +1813,8 @@ impl Conn {
     /// The client may show itself in the world; and the list of items.
     fn spawn_words(&mut self) {
         self.spawn_sent = true;
+        // (What was learned meanwhile is told after `recipe_words`: they are all the player knows.)
+        self.recipes_due.get_or_insert_with(Instant::now);
         self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_PLAYER_SPAWN));
         self.flush_batch();
         let creative = self.shared.creative.clone();
@@ -1806,12 +1823,12 @@ impl Conn {
 
     /// All recipes, and which of them the player knows.
     fn recipe_words(&mut self) {
-        self.recipes_due = None;
         let table = super::recipes::table();
         self.recipes_sent = table as *const _ as usize;
         self.send_raw_batch(table.batch.clone());
         let known = std::mem::take(&mut self.known_recipes);
-        self.unlocked(Unlock::All, &known);
+        self.send(UNLOCKED_RECIPES, |b| super::recipes::put_unlocked(b, Unlock::All, &known));
+        self.recipes_due = None;
     }
 
     fn start_game(&mut self, join: Result<crate::game::JoinInfo, Text>, rx: crate::game::EventRx) -> Result<(), String> {
@@ -3695,25 +3712,31 @@ impl Conn {
     fn unlocked(&mut self, how: Unlock, list: &[u16]) {
         if !self.spawn_sent || self.recipes_due.is_some() {
             match how {
-                Unlock::All => self.known_recipes = list.to_vec(),
-                Unlock::New => self.known_recipes.extend(list),
-                Unlock::Gone => self.known_recipes.retain(|r| !list.contains(r)),
+                Unlock::All => {
+                    self.known_recipes = list.to_vec();
+                    self.learned.clear();
+                }
+                Unlock::New => self.learned.extend(list),
+                Unlock::Gone => {
+                    self.known_recipes.retain(|r| !list.contains(r));
+                    self.learned.retain(|r| !list.contains(r));
+                }
             }
             return;
         }
         // What it learned at once is one note on the screen.
         if how == Unlock::New {
-            return self.known_recipes.extend(list);
+            return self.learned.extend(list);
         }
         self.tell_learned();
         self.send(UNLOCKED_RECIPES, |b| super::recipes::put_unlocked(b, how, list));
     }
 
     fn tell_learned(&mut self) {
-        if self.known_recipes.is_empty() || !self.spawn_sent || self.recipes_due.is_some() {
+        if self.learned.is_empty() || !self.spawn_sent || self.recipes_due.is_some() {
             return;
         }
-        let list = std::mem::take(&mut self.known_recipes);
+        let list = std::mem::take(&mut self.learned);
         // (Some are no secret on Bedrock.)
         if super::recipes::any_locked(&list) {
             self.send(UNLOCKED_RECIPES, |b| super::recipes::put_unlocked(b, Unlock::New, &list));
