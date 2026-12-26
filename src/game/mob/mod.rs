@@ -65,6 +65,7 @@ pub mod types;
 pub mod types_gen;
 pub mod vehicle;
 pub mod view;
+pub mod ways;
 pub mod way;
 
 use crate::game::ItemStack;
@@ -1195,6 +1196,10 @@ pub struct Cx<'a> {
 }
 
 impl Cx<'_> {
+    /// The blocks as who looks for a way sees them, with those of moving structures.
+    pub fn ways(&self) -> ways::Ways<'_> {
+        ways::Ways::new(self.view, &self.scene.ships)
+    }
     #[inline]
     pub fn push(&mut self, a: Action) {
         self.out.push(a);
