@@ -290,8 +290,7 @@ pub fn bring_camel_husk(m: &mut Mob, cx: &mut Cx) {
     }
     let mut new = |kind: u16| {
         let mut n = Mob::new(kind, 0, m.pos, SpawnReason::Natural);
-        let b = n.b;
-        b.finalize_spawn(&mut n, cx, &mut Group::default());
+        m.finalize_other(&mut n, cx, &mut Group::default());
         n
     };
     let camel = new(ty::CAMEL_HUSK);
