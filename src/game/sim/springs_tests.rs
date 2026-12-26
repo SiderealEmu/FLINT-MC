@@ -142,11 +142,12 @@ fn springs_over_magma_erupt_now_and_then() {
 #[test]
 fn eruptions_without_water_end_at_once() {
     let mut s = sim("spring_no_water");
+    // (Apart: one that changes has those beside it look, and find no water.)
     for x in 0..8 {
-        s.console_command(&format!("setblock {x} -58 0 potent_sulfur[potent_sulfur_state=erupting] strict"), false);
+        s.console_command(&format!("setblock {} -58 0 potent_sulfur[potent_sulfur_state=erupting] strict", x * 2), false);
     }
     go(&mut s, 21);
-    let states: Vec<_> = (0..8).map(|x| registry().prop(s.world.get_block(x, -58, 0), "potent_sulfur_state").unwrap()).collect();
+    let states: Vec<_> = (0..8).map(|x| registry().prop(s.world.get_block(x * 2, -58, 0), "potent_sulfur_state").unwrap()).collect();
     assert_eq!(states, ["dormant"; 8]);
 }
 

@@ -3,7 +3,7 @@
 things that hear of their neighbours (redstone, water, doors, rails, sand...) among random blocks of the
 same kinds. The blocks, block entities, scheduled ticks and dropped things of both have to be the same right
 after the command, while time stands still, and again some ticks later. KIND=commands: a few of /setblock,
-/fill, /clone, /item and /data at random in place of a template.
+/fill, /clone, /item, /data and /fillbiome at random in place of a template.
 
   python3 tools/parity/template_fuzz.py VANILLA:RCON FLINT:RCON PASSWORD VANILLA_DIR FLINT_DIR [cases] [seed]
 
@@ -97,6 +97,7 @@ def template(rng, version):
     return {'DataVersion': version, 'size': list(size), 'entities': [], 'palette': [state(b) for b in palette], 'blocks': blocks}
 
 
+BIOMES = 'plains desert nether_wastes deep_dark ocean cherry_grove'.split()
 FILTERS = '#minecraft:rails #minecraft:walls #minecraft:doors #minecraft:leaves #minecraft:replaceable #minecraft:signs *'.split()
 FULL = ['chest[facing=north]{Items:[{Slot:0b,id:"stone",count:64}]}', 'hopper{Items:[{Slot:0b,id:"stone",count:9}]}', 'oak_sign{front_text:{messages:["a","","",""]}}',
         'lectern[has_book=true]{Book:{id:"writable_book",count:1}}', 'oak_shelf{Items:[{Slot:1b,id:"stick",count:1}]}', 'command_block{Command:"say hi",auto:1b}',
@@ -122,7 +123,7 @@ def commands(rng, x, z, some):
         return rng.choice(FILTERS + [b.partition('[')[0] for b in some])
     out = []
     for _ in range(rng.randint(1, 5)):
-        k = rng.choice(['setblock', 'setblock', 'fill', 'fill', 'fill', 'clone', 'clone', 'item', 'data'])
+        k = rng.choice(['setblock', 'setblock', 'fill', 'fill', 'fill', 'clone', 'clone', 'item', 'data', 'fillbiome'])
         if k == 'setblock':
             out.append(f'setblock {words(at())} {what()} {rng.choice(["", "destroy", "keep", "replace", "strict"])}')
         elif k == 'fill':
@@ -133,6 +134,9 @@ def commands(rng, x, z, some):
             if how.strip() not in ('', 'strict'):
                 how += rng.choice(['', ' force', ' force', ' move', ' normal'])
             out.append(f'clone {words(*box(4))} {words(at(5, 3))} {how}')
+        elif k == 'fillbiome':
+            only = rng.choice(['', '', f'replace {rng.choice(BIOMES[:2] + ["#minecraft:is_overworld", "#minecraft:is_nether"])}'])
+            out.append(f'fillbiome {words(*box(7, 5))} {rng.choice(BIOMES)} {only}')
         elif k == 'item':
             out.append(f'item replace block {words(at())} container.0 with {rng.choice(["stone 64", "air", "diamond_sword"])}')
         else:
@@ -190,6 +194,11 @@ def look(d, at, cache, things_too):
             ids = W.paletted(s['block_states'], 4096, 4)
             for j in (ids != W.gid('air')).nonzero()[0].tolist():
                 out['block', at[0] * 16 + j % 16, s['Y'] * 16 + j // 256, at[1] * 16 + j // 16 % 16] = W.LIST[ids[j]]
+        if 'biomes' in s:
+            ids = W.paletted(s['biomes'], 64, 1)
+            for j in (ids != ids[0]).nonzero()[0].tolist():
+                out['biome', at[0] * 16 + j % 4 * 4, s['Y'] * 16 + j // 16 * 4, at[1] * 16 + j // 4 % 4 * 4] = W.LIST[ids[j]]
+            out['biome', at[0] * 16, s['Y'] * 16, at[1] * 16] = W.LIST[ids[0]]
     for k in ('block_ticks', 'fluid_ticks'):
         for t in c.get(k, []):
             out[k, t['x'], t['y'], t['z'], t['i']] = t['t'], t['p']
@@ -231,7 +240,7 @@ def main():
     made = pack(cases, seed)
     for d in dirs:
         open(f'{d}/world/datapacks/template_fuzz.zip', 'wb').write(made)
-    for c in ('tick freeze', 'gamerule random_tick_speed 0', 'gamerule spawn_mobs false', DROPS, 'reload', 'datapack enable "file/template_fuzz.zip"', 'forceload remove all'):
+    for c in ('tick freeze', 'gamerule random_tick_speed 0', 'gamerule spawn_mobs false', DROPS, DROPS.replace('block', 'entity'), 'reload', 'datapack enable "file/template_fuzz.zip"', 'forceload remove all'):
         both(c, True)
     # (What happens each second, such as the wait of a sulfur spring, goes by the age of the world.)
     ages = [int(re.search(r'\d+', k.cmd('time query gametime'))[0]) for k in con]
@@ -248,7 +257,7 @@ def main():
     bad, seen = set(), 0
     for what in ['at once'] + [f'{steps} ticks later'] * (steps > 0):
         if what != 'at once':
-            for c in ('execute as @e[type=item] at @s run tp ~ ~500 ~', 'kill @e[type=experience_orb]', 'gamerule block_drops false'):  # (Things fly at random onto wires and leaves.)
+            for c in ('execute as @e[type=item] at @s run tp ~ ~500 ~', 'kill @e[type=experience_orb]', 'gamerule block_drops false', 'gamerule entity_drops false'):  # (Things fly at random onto wires and leaves.)
                 both(c, True)
             both(f'tick step {steps}', True)
             time.sleep(steps / 20 + 1.5)
