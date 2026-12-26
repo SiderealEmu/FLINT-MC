@@ -362,7 +362,7 @@ impl Sim {
             }
         }
         let p = crate::world::worldgen::feature::level::P::new(at[0], at[1], at[2]);
-        self.with_gen_region(cx, cz, false, |l| f.place(feature::Features::get(), l, &mut random, p)) == Some(true)
+        self.with_gen_region(cx, cz, |l| f.place(feature::Features::get(), l, &mut random, p)) == Some(true)
     }
 
     /// Put a gateway's state into its chunk's block entity.

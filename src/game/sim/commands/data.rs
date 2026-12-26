@@ -1042,6 +1042,34 @@ impl Sim {
         }
     }
 
+    /// `BlockEntity.setChanged`, once a command or a template has given a block its data: comparators look
+    /// again. A fire beside a hive drives the bees out before, a shelf is heard after.
+    pub(in crate::game::sim) fn data_put(&mut self, pos: [i32; 3]) {
+        let state = self.bs(pos);
+        if super::super::hives::is_hive(state) && self.fire_beside(pos) {
+            self.empty_hive_of_bees(pos, state, None, super::super::hives::Release::Emergency);
+        }
+        if registry().is_custom(state) {
+            self.plugin_contents_changed(pos);
+        }
+        // (Also those that read nothing from such a block: a banner's data make a comparator on nothing pop off.)
+        self.update_neighbour_for_output_signal(pos, crate::game::kind::block(state));
+        if crate::data::block_entities::of_block(registry().block_of(state).name) == Some("shelf") {
+            self.shelf_heard(pos);
+        }
+    }
+
+    /// Whether `data_put` would do anything there.
+    pub(super) fn data_put_heard(&self, pos: [i32; 3], ty: &str) -> bool {
+        matches!(ty, "shelf" | "beehive") || registry().is_custom(self.bs(pos)) || self.comparator_beside(pos)
+    }
+
+    /// `BeehiveBlockEntity.isFireNearby`.
+    fn fire_beside(&self, pos: [i32; 3]) -> bool {
+        let fire = crate::game::kind::block(crate::game::kind::default_state("fire"));
+        (0..27).any(|i| crate::game::kind::block(self.bs([pos[0] + i % 3 - 1, pos[1] + i / 9 - 1, pos[2] + i / 3 % 3 - 1])) == fire)
+    }
+
     /// A block entity's full data (with id and position), flushing an open container first.
     /// A block entity's data as vanilla's `saveWithFullMetadata` gives it: with its
     /// (possibly empty) components, keys in Java `HashMap` order.
@@ -1173,9 +1201,8 @@ impl Sim {
                     "sign" | "hanging_sign" => self.sign_loaded(*pos, &mut c),
                     _ => {}
                 }
-                // A sculk block reads its data anew.
-                self.forget_listener(*pos);
                 self.world.set_block_entity(x, y, z, ty, c);
+                self.listener_loaded(*pos);
                 if ty == "command_block" {
                     self.command_block_loaded(*pos, was_auto);
                 }
@@ -1197,11 +1224,7 @@ impl Sim {
                     }
                     self.containers.insert(*pos, inv);
                 }
-                // Comparators read containers.
-                self.contents_changed(*pos);
-                if ty == "shelf" {
-                    self.shelf_heard(*pos);
-                }
+                self.data_put(*pos);
                 // Clients hear of it once a tick, however often a function writes to it.
                 self.mark_data(*pos);
                 Ok(())
