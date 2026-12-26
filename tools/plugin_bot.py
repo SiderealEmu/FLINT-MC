@@ -2160,14 +2160,16 @@ def gem_beetle(op, host, port):
     eid = next((int(m.group(1)) for m in (re.search(r'entity (\d+)', t) for t in r) if m), None)
     if eid is None: return expect(False, f'/gems beetle calls one ({r})')
     bones, hand = list(range(eid + 1, eid + 1 + BONES)), eid + 1 + BONES
+    # Its shadow: that of a display, which rides an interaction entity on the beetle.
+    seat, shadow = hand + 1, hand + 2
     added = {rvi(d, 0)[0]: rvi(d, rvi(d, 0)[1] + 16)[0] for d in op.got(1)}
     # (A spider's eyes glow even when it is not to be seen: the client is told of a silverfish.)
-    expect(added.get(eid) == SILVERFISH and all(added.get(b) == ITEM_DISPLAY for b in [*bones, hand]), f'the beetle is a mob with a display for each bone (and for what it holds: {r}, {added})')
-    def riders():
+    expect(added.get(eid) == SILVERFISH and all(added.get(b) == ITEM_DISPLAY for b in [*bones, hand, shadow]), f'the beetle is a mob with a display for each bone (and for what it holds: {r}, {added})')
+    def riders(of=eid):
         out = None
         for d in op.got(SET_PASSENGERS):
             v, j = rvi(d, 0)
-            if v == eid:
+            if v == of:
                 n, j = rvi(d, j); out = []
                 for _ in range(n): k, j = rvi(d, j); out.append(k)
         return out
@@ -2175,7 +2177,7 @@ def gem_beetle(op, host, port):
     first = data()
     unseen = [v.get(0, 0) & 0x20 for e, v, _ in first if e == eid]
     models = {e for e, _, d in first if b'gems:mob/ruby_beetle/%d' % (e - eid - 1) in d}
-    expect(riders() == [*bones, hand] and unseen[:1] == [0x20] and models == set(bones), f'they ride it, and it is not to be seen itself ({riders()}, {unseen}, {sorted(models)})')
+    expect(riders() == [*bones, hand, seat] and riders(seat) == [shadow] and unseen[:1] == [0x20] and models == set(bones), f'they ride it, and it is not to be seen itself ({riders()}, {unseen}, {sorted(models)})')
     # Every pose is glided to from the moment it comes. (It stays where it is for this.)
     op.run(f'data merge entity @e[type={BEETLE},limit=1] {{NoAI:1b}}', 0.4)
     op.pk.clear()

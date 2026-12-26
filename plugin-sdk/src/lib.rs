@@ -3524,7 +3524,7 @@ impl MobShape {
     /// (`include_str!("beetle.geo.json")`) and its picture (`include_bytes!("beetle.png")`,
     /// each side 16 to 512 pixels).
     pub fn new(geometry_json: &str, png: &[u8]) -> MobShape {
-        MobShape { geometry: geometry_json.to_string(), texture: png.to_vec(), animations: None, head: None }
+        MobShape { geometry: geometry_json.to_string(), texture: png.to_vec(), animations: None, head: None, armour: false }
     }
     /// Its movements (`include_str!("beetle.animation.json")`). `idle`, `walk`, `attack`,
     /// `hurt` and `death` play by themselves, others with [`Entity::play`].
@@ -3535,6 +3535,12 @@ impl MobShape {
     /// The bone that turns to where the mob looks.
     pub fn head(mut self, bone: &str) -> MobShape {
         self.head = Some(bone.to_string());
+        self
+    }
+    /// The armour it wears is drawn on it: on its bones `head`, `body`, `rightArm`, `leftArm`,
+    /// `rightLeg` and `leftLeg`, which are best about as large as a person's.
+    pub fn armour(mut self) -> MobShape {
+        self.armour = true;
         self
     }
 }

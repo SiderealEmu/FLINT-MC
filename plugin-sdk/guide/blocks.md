@@ -710,6 +710,8 @@ What follows from that on Java, for a game with nothing installed:
 - The server does the digging: while a player digs a plugin block the server counts the
   progress with the block's real hardness and tool, shows the cracks and breaks the
   block, because the player's game would dig it like a note block.
+- The bits that fly off a fence, wall or pane while it is dug are those of the game's block it is
+  shown as. When it breaks, they are its own.
 - Walking on a plugin block and hitting it sound like wood (the note block's sounds).
   Placing and breaking sound right, except to a creative player breaking one, who hears
   wood too.

@@ -3924,7 +3924,8 @@ impl Play {
             }
             Event::BreakProgress { by, x, y, z, stage, .. } => {
                 if *by != self.id {
-                    let [x, y, z] = self.cracks_at([*x, *y, *z]);
+                    let at @ [x, y, z] = self.cracks_at([*x, *y, *z]);
+                    self.apart_cracks(*by, at, *stage);
                     self.c.send(cb::BLOCK_DESTRUCTION, |b| {
                         b.var(*by);
                         b.block_pos(x, y, z);
