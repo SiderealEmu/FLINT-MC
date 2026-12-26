@@ -57,8 +57,8 @@ pub fn check_packs() -> Found {
     // (No plugin's kind of dimension can do without its clock.)
     names.extend(theirs.extract_if(.., |(reg, ..)| matches!(*reg, "world_clock" | "timeline")));
     theirs.retain(|n| !names.contains(n));
-    let broken: std::collections::HashSet<(&str, String)> = wrong.iter().map(|(reg, id, _)| (*reg, start_files::full(id))).collect();
-    names_of_vanilla(&broken, &mut names);
+    names_of_vanilla(&mut wrong, &mut names);
+    let broken = names_of(&wrong);
     let missing = |names: &Named| codec::unbound(names, |reg, id| broken.contains(&(reg, id.to_string()))).into_iter().map(|(reg, e)| ("root", reg.to_string(), e)).collect::<Vec<_>>();
     wrong.extend(missing(&names));
     passed.extend(missing(&theirs));
@@ -68,21 +68,39 @@ pub fn check_packs() -> Found {
     Found { wrong, passed }
 }
 
+/// Which entries are wrong: their registries and whole ids.
+fn names_of(wrong: &[Wrong]) -> std::collections::HashSet<(&'static str, String)> {
+    wrong.iter().map(|(reg, id, _)| (*reg, start_files::full(id))).collect()
+}
+
 /// What vanilla's own entries name, if packs took some of them away or put a broken one in the place
-/// of one: the others may not do without it.
-fn names_of_vanilla(broken: &std::collections::HashSet<(&str, String)>, names: &mut Named) {
+/// of one: the others may not do without it. The same goes for tags of blocks, items and so on: an
+/// entry of vanilla's that names one nobody has is wrong itself.
+fn names_of_vanilla(wrong: &mut Vec<Wrong>, names: &mut Named) {
+    let broken = names_of(wrong);
     let vanilla = crate::vanilla::datapack();
     let all = || REGISTRIES.into_iter().flat_map(|reg| vanilla.names().filter_map(move |path| Some((reg, path, path.strip_prefix(reg)?.strip_prefix('/')?))));
-    if !all().any(|(reg, path, id)| start_files::gone(path) || broken.contains(&(reg, start_files::full(id)))) {
+    if !start_files::tag_gone() && !all().any(|(reg, path, id)| start_files::gone(path) || broken.contains(&(reg, start_files::full(id)))) {
         return;
     }
     // (These are named by the game itself, all but one.)
     names.extend(all().filter(|(reg, _, id)| matches!(*reg, "dimension_type" | "worldgen/biome") && *id != "overworld_caves").map(|(reg, _, id)| (reg, false, start_files::full(id))));
     for (reg, path, id) in all().filter(|(_, path, _)| !start_files::gone(path) && !start_files::has(path)) {
         if let Some(v) = vanilla.get(path).filter(|_| !broken.contains(&(reg, start_files::full(id)))).and_then(|b| serde_json::from_slice(&b).ok()) {
-            // (Nothing of them is wrong.)
-            let _ = check(reg, &v, names);
+            let read = check(reg, &v, names);
+            codec::left_out().iter().for_each(|e| log::error!("{e}"));
+            wrong.extend(read.err().map(|e| (reg, id.to_string(), e)));
         }
+    }
+    // (And what the tags need of those.)
+    let new: std::collections::HashSet<_> = names_of(wrong).into_iter().filter(|w| !broken.contains(w)).collect();
+    if new.is_empty() {
+        return;
+    }
+    for path in vanilla.names().chain(start_files::added("tags/")) {
+        let reg = new.iter().map(|(reg, _)| *reg).find(|reg| path.strip_prefix("tags/").and_then(|p| p.strip_prefix(reg)).is_some_and(|p| p.starts_with('/')));
+        let Some((reg, file)) = reg.zip(crate::data::items::datapack_json(path)) else { continue };
+        names.extend(start_files::needs(&file).map(|id| (reg, id)).filter(|n| new.contains(n)).map(|(reg, id)| (reg, false, id)));
     }
 }
 

@@ -10,6 +10,8 @@ use crate::game::codec::{self, C, D, F, Read};
 use crate::game::predicate;
 use serde_json::Value;
 use super::packcheck;
+pub(super) use crate::data::start_files::needs;
+use crate::data::start_files::{full, tag_entry as entry};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -59,10 +61,6 @@ pub(super) fn vanilla_json(path: &str) -> Option<Value> {
     serde_json::from_slice(&crate::vanilla::datapack().get(path)?).ok()
 }
 
-fn full(id: &str) -> String {
-    if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") }
-}
-
 /// Merge the packs' tag files. `files`: (registry, "ns:path") -> the files in pack order,
 /// each with its pack's position in the selection; `vanilla_at`: the vanilla pack's position;
 /// `gone`: vanilla's files that a pack takes away; `packs`: the selection; `tell` hears of the
@@ -74,19 +72,11 @@ pub(super) fn merge(files: BTreeMap<(String, String), Vec<(usize, Value)>>, vani
 /// Tags with their values, each with its pack's position in the selection.
 type Merged = BTreeMap<(String, String), Vec<(usize, Value)>>;
 
-/// A value of a tag file: what it names, and whether the tag needs it.
-fn entry(v: &Value) -> (&str, bool) {
-    match v {
-        Value::String(s) => (s, true),
-        Value::Object(o) => (o.get("id").and_then(Value::as_str).unwrap_or(""), o.get("required").and_then(Value::as_bool).unwrap_or(true)),
-        _ => ("", true),
-    }
-}
-
-/// The elements a tag's file cannot do without, by their whole ids.
-pub(super) fn needs(file: &Value) -> impl Iterator<Item = String> + '_ {
+/// The same file, but the tag can do without all it names.
+pub(super) fn needing_nothing(file: &Value) -> Value {
     let values = file.get("values").and_then(Value::as_array).into_iter().flatten();
-    values.map(entry).filter(|(id, required)| *required && !id.starts_with('#')).map(|(id, _)| full(id))
+    let values: Vec<Value> = values.map(|v| serde_json::json!({ "id": entry(v).0, "required": false })).collect();
+    serde_json::json!({ "replace": file.get("replace").and_then(Value::as_bool) == Some(true), "values": values })
 }
 
 /// Whether a registry has an element, which the tag may need (None: not a registry that can be asked).
@@ -122,9 +112,11 @@ fn misread(v: &Value) -> Option<String> {
     codec::of_json(|| codec::read(&FILE, &predicate::json_tag(v))).err
 }
 
-/// `merge` for tags whose registries cannot be asked yet: what is wrong with them is told later.
-pub(super) fn merge_unasked(files: BTreeMap<(String, String), Vec<(usize, Value)>>, vanilla_at: Option<usize>, gone: &BTreeSet<&'static str>) -> Overlay {
-    merge_checked(files, vanilla_at, gone, &|reg| !crate::data::start_files::REGISTRIES.contains(&reg), &|_, _, _| None, None)
+/// `merge` for the tags of the game's own registries, which cannot be asked yet at first
+/// (without `asked`).
+pub(super) fn merge_own(files: BTreeMap<(String, String), Vec<(usize, Value)>>, vanilla_at: Option<usize>, gone: &BTreeSet<&'static str>, asked: Option<(&[String], &mut dyn FnMut(&str, String))>) -> Overlay {
+    let exists: Exists = if asked.is_some() { &checked_element } else { &|_, _, _| None };
+    merge_checked(files, vanilla_at, gone, &|reg| !crate::data::start_files::REGISTRIES.contains(&reg), exists, asked)
 }
 
 /// `merge` for the registries `asked` names, whose elements are known by `exists`. `tell`: who
@@ -159,63 +151,32 @@ pub(super) fn merge_checked(
         merged.insert((reg, id), values);
     }
 
-    // A tag loads when each required entry does: an element the registry has, or a tag that
-    // loads (vanilla's, or one merged here).
-    let mut ok: HashMap<(String, String), bool> = HashMap::new();
-    fn loads(reg: &str, id: &str, merged: &Merged, ok: &mut HashMap<(String, String), bool>, depth: u8, exists: Exists, vanilla: &dyn Fn(&str) -> bool) -> bool {
-        let k = (reg.to_string(), id.to_string());
-        if let Some(&b) = ok.get(&k) {
-            return b;
-        }
-        let Some(values) = merged.get(&k) else {
-            // Not touched by a pack: vanilla's tag, if it has one.
-            return id.strip_prefix("minecraft:").is_some_and(|p| vanilla(&format!("tags/{reg}/{p}")));
-        };
-        if depth > 32 {
-            return false;
-        }
-        ok.insert(k.clone(), true); // a cycle counts as loaded while it is being walked
-        let mut good = true;
-        for (_, v) in values {
-            let (s, required) = entry(v);
-            let found = match s.strip_prefix('#') {
-                Some(t) => loads(reg, &full(t), merged, ok, depth + 1, exists, vanilla),
-                None => exists(reg, &full(s), required) != Some(false),
-            };
-            good &= found || !required;
-        }
-        ok.insert(k, good);
-        good
-    }
-    let vanilla = |path: &str| vanilla_at.is_some() && vanilla_json(path).is_some();
+    // (A tag no pack touched is vanilla's, if it has one.)
+    let vanilla = |(reg, id): &(String, String)| vanilla_at.is_some() && id.strip_prefix("minecraft:").is_some_and(|p| vanilla_json(&format!("tags/{reg}/{p}")).is_some());
     // Tags of vanilla's that no pack has a file for go through the same when they name one that
     // is not there any more.
     if vanilla_at.is_some() {
         let mut bad: BTreeSet<(String, String)> = lost.iter().map(|(reg, path)| (reg.to_string(), full(path))).collect();
         loop {
-            ok.clear();
-            for (reg, id) in merged.keys() {
-                if !loads(reg, id, &merged, &mut ok, 0, exists, &vanilla) {
-                    bad.insert((reg.clone(), id.clone()));
-                }
-            }
+            let good = loading(&merged, exists, &vanilla);
+            bad.extend(merged.keys().filter(|k| !good.contains(*k)).cloned());
             let broken: Vec<_> = naming(&bad, |reg, path| !gone.contains(format!("tags/{reg}/{path}").as_str()) && !merged.contains_key(&(reg.to_string(), full(path))));
             if broken.is_empty() {
                 break;
             }
             merged.extend(broken.into_iter().map(|(k, values)| (k, values.into_iter().map(|v| (vanilla_at.unwrap_or(0), v)).collect())));
         }
-        ok.clear();
     }
+    let loaded = loading(&merged, exists, &vanilla);
     let mut out: Overlay = lost.into_iter().map(|(reg, path)| (key(reg, "minecraft", path), None)).collect();
     for (reg, id) in merged.keys() {
-        let good = loads(reg, id, &merged, &mut ok, 0, exists, &vanilla);
+        let good = loaded.contains(&(reg.clone(), id.clone()));
         let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
         // Optional entries that are not there leave no trace.
-        let mut there = |v: &Value| {
+        let there = |v: &Value| {
             let (s, required) = entry(v);
-            match s.strip_prefix('#') {
-                Some(t) => loads(reg, &full(t), &merged, &mut ok, 0, exists, &vanilla),
+            match s.strip_prefix('#').map(|t| (reg.clone(), full(t))) {
+                Some(t) => if merged.contains_key(&t) { loaded.contains(&t) } else { vanilla(&t) },
                 None => exists(reg, &full(s), required) != Some(false),
             }
         };
@@ -230,6 +191,48 @@ pub(super) fn merge_checked(
         out.insert(key(reg, ns, path), value);
     }
     out
+}
+
+/// The tags that load: all that one needs is there, elements the registry has and tags that load.
+/// (Tags that need each other do not: vanilla makes one after the other, and finds the first without
+/// the other.) `vanilla`: whether there is a tag that no pack touched.
+fn loading(merged: &Merged, exists: Exists, vanilla: &dyn Fn(&(String, String)) -> bool) -> HashSet<(String, String)> {
+    // How many tags each still waits for, and who waits for a tag.
+    let mut waits: HashMap<&(String, String), usize> = HashMap::new();
+    let mut users: HashMap<(String, String), Vec<&(String, String)>> = HashMap::new();
+    let mut good = Vec::new();
+    for (tag, values) in merged {
+        let (mut waiting, mut there) = (0, true);
+        for (_, v) in values {
+            let (s, required) = entry(v);
+            match s.strip_prefix('#').map(|t| (tag.0.clone(), full(t))) {
+                None => there &= exists(&tag.0, &full(s), required) != Some(false) || !required,
+                Some(_) if !required => {}
+                Some(t) if !merged.contains_key(&t) => there &= vanilla(&t),
+                Some(t) => {
+                    waiting += 1;
+                    users.entry(t).or_default().push(tag);
+                }
+            }
+        }
+        match waiting {
+            _ if !there => {}
+            0 => good.push(tag),
+            n => _ = waits.insert(tag, n),
+        }
+    }
+    let mut at = 0;
+    while let Some(&tag) = good.get(at) {
+        at += 1;
+        for user in users.remove(tag).unwrap_or_default() {
+            let Some(n) = waits.get_mut(user) else { continue };
+            *n -= 1;
+            if *n == 0 {
+                good.push(user);
+            }
+        }
+    }
+    good.into_iter().cloned().collect()
 }
 
 /// The files of vanilla's tags that name one of `tags` (registry, "ns:path"), of those that
@@ -309,27 +312,39 @@ pub(super) fn missed(replaced: impl Fn(&str, &str) -> bool, gone: &BTreeSet<&'st
     let of_kind = |p: &'static str| KINDS.iter().find_map(|kind| p.strip_prefix(kind)?.strip_prefix('/').filter(|name| !replaced(kind, name)));
     let broken = broken.iter().filter_map(|b| b.split_once(" minecraft:")).map(|(_, name)| name);
     let at_start = crate::data::start_files::taken_away().map(|(_, name)| name);
-    let away: HashSet<&str> = gone.iter().copied().filter_map(of_kind).chain(at_start).chain(broken).collect();
+    let mut away: HashSet<&str> = gone.iter().copied().filter_map(of_kind).chain(at_start).chain(broken).collect();
     let mut errors = Vec::new();
     if lost.is_empty() && away.is_empty() {
         return errors;
     }
-    // (Whether a text has the id of a file that is gone, in quotes.)
-    let names_gone = |text: &str| !away.is_empty() && text.split('"').any(|s| away.contains(s.strip_prefix("minecraft:").unwrap_or(s)));
-    for kind in KINDS {
-        let mut files: Vec<&str> = items::datapack_list(kind).filter(|p| p[kind.len()..].starts_with('/')).collect();
-        files.sort_unstable();
-        for path in files {
-            let name = &path[kind.len() + 1..];
-            let Some(bytes) = crate::vanilla::datapack().get(path) else { continue };
-            let text = String::from_utf8_lossy(&bytes);
-            if replaced(kind, name) || !lost.iter().any(|(_, tag)| text.contains(tag)) && !names_gone(&text) {
-                continue;
-            }
-            if let Some(e) = serde_json::from_str(&text).ok().and_then(|v: Value| packcheck::file(kind, &v, names).err()) {
-                errors.push(format!("minecraft:{kind} minecraft:{name} (data pack vanilla): {e}"));
+    let mut seen = HashSet::new();
+    loop {
+        // (Whether a text has the id of a file that is gone, in quotes.)
+        let names_gone = |text: &str| !away.is_empty() && text.split('"').any(|s| away.contains(s.strip_prefix("minecraft:").unwrap_or(s)));
+        let (mut wrong, mut read) = (HashSet::new(), Vec::new());
+        for kind in KINDS {
+            let mut files: Vec<&'static str> = items::datapack_list(kind).filter(|p| p[kind.len()..].starts_with('/') && !seen.contains(p)).collect();
+            files.sort_unstable();
+            for path in files {
+                let name = &path[kind.len() + 1..];
+                let Some(bytes) = crate::vanilla::datapack().get(path) else { continue };
+                let text = String::from_utf8_lossy(&bytes);
+                if replaced(kind, name) || !(seen.is_empty() && lost.iter().any(|(_, tag)| text.contains(tag))) && !names_gone(&text) {
+                    continue;
+                }
+                read.push(path);
+                if let Some(e) = serde_json::from_str(&text).ok().and_then(|v: Value| packcheck::file(kind, &v, names).err()) {
+                    errors.push(format!("minecraft:{kind} minecraft:{name} (data pack vanilla): {e}"));
+                    wrong.insert(name);
+                }
             }
         }
+        seen.extend(read);
+        // Those that name what turned out to be wrong cannot do without it either.
+        if wrong.is_empty() {
+            break;
+        }
+        away = wrong;
     }
     if errors.is_empty() {
         let of = |component: &str| match component {
@@ -586,13 +601,20 @@ mod tests {
         files.insert(("block".to_string(), "t:mix".to_string()), vec![(1, json!({"values": ["minecraft:dirt", "#minecraft:wool", {"id": "minecraft:nope", "required": false}]}))]);
         files.insert(("block".to_string(), "t:bad".to_string()), vec![(1, json!({"values": ["minecraft:not_a_block"]}))]);
         files.insert(("block".to_string(), "t:uses_bad".to_string()), vec![(1, json!({"values": ["#t:bad"]}))]);
-        let o = merge(files, Some(0), &BTreeSet::new(), &[], &mut |_, _| ());
+        for (tag, needs) in [("a", "b"), ("b", "a"), ("self", "self"), ("uses_a", "a")] {
+            files.insert(("block".to_string(), format!("t:{tag}")), vec![(1, json!({"values": ["minecraft:dirt", format!("#t:{needs}")]}))]);
+        }
+        files.insert(("block".to_string(), "t:may_use_a".to_string()), vec![(1, json!({"values": ["minecraft:dirt", {"id": "#t:a", "required": false}]}))]);
+        let mut told = Vec::new();
+        let o = merge(files, Some(0), &BTreeSet::new(), &["vanilla".into(), "p".into()], &mut |_, e| told.push(e));
         let values = |k: &str| o[k].as_ref().map(|v| v["values"].as_array().unwrap().len());
         assert_eq!(values("tags/block/wool"), Some(17), "vanilla's sixteen wools and stone");
         assert_eq!(values("tags/block/flowers"), Some(1));
         assert_eq!(values("tags/block/t:mix"), Some(2), "an optional entry that is no block is left out");
         assert_eq!(values("tags/block/t:bad"), None);
         assert_eq!(values("tags/block/t:uses_bad"), None);
+        assert_eq!(["a", "b", "self", "uses_a", "may_use_a"].map(|t| values(&format!("tags/block/t:{t}"))), [None, None, None, None, Some(1)], "tags that need each other");
+        assert!(told.contains(&"Couldn't load tag t:self as it is missing following references: #t:self (from p)".to_string()), "{told:?}");
     }
 
     #[test]
