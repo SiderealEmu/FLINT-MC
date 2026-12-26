@@ -20,6 +20,7 @@ mod due;
 pub mod disk;
 pub mod encode;
 mod flood;
+mod frays;
 pub mod light;
 mod recent;
 mod relit;

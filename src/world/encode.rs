@@ -686,10 +686,12 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
         }
     }
     // A biome storage per sub-chunk, per block; repeated storages are sent as "same as previous".
+    // Above the highest sub-chunk with blocks in it Mojang's server says so of all. Here too, where the
+    // borders between biomes only fray another way up there (a quarter of what these chunks weigh).
     let mut prev: Option<(Vec<u16>, Option<Vec<u16>>)> = None;
-    for s in c.sections.range(range.clone()) {
+    for (i, s) in c.sections.range(range.clone()).enumerate() {
         let cur = s.biomes.compact();
-        if prev.as_ref() == Some(&cur) {
+        if prev.as_ref().is_some_and(|p| *p == cur || i >= count as usize && super::frays::alike(p, &cur)) {
             out.u8(0xff);
             continue;
         }
@@ -1007,6 +1009,38 @@ mod tests {
                 assert_eq!(biomes[bedrock(i)], if b < 0 { BEDROCK_PLAINS } else { b as i32 }, "Bedrock's biome {i} of sub-chunk {si}");
             }
         }
+    }
+
+    /// Above the blocks Bedrock is told that the biomes are the same as below, as by Mojang's server
+    /// (tools/bedrock_diff, the `borders` script), but for what is really another there.
+    #[test]
+    fn bedrock_hears_of_no_borders_above_the_land() {
+        let mut c = flat_template();
+        c.set(3, 40, 3, 1);
+        let mut rng = fastrand::Rng::with_seed(9);
+        for s in 0..24 {
+            for i in 0..4096usize {
+                let (y, side) = (s * 16 + (i >> 8), if (i & 15) + rng.usize(..3) < 8 { 1 } else { 2 });
+                // (In section 20 there is a layer of something else, four blocks thick.)
+                let biome = if (320..324).contains(&y) { 3 } else { side };
+                c.sections[s].biomes.set(i, biome, super::super::chunk::BIOME_MIN_BITS);
+            }
+        }
+        let (count, tail) = bedrock_tail(&c, crate::world::ChunkPos { x: 0, z: 0 });
+        assert_eq!(count, 3);
+        let mut at = 0;
+        for _ in 0..count {
+            let layers = tail[at + 1];
+            at += 3;
+            (0..layers).for_each(|_| drop(read_storage(&tail, &mut at)));
+        }
+        let own: Vec<usize> = (0..24).filter(|_| {
+            let same = tail[at] == 0xff;
+            if same { at += 1 } else { read_storage(&tail, &mut at); }
+            !same
+        }).collect();
+        assert_eq!(own, [0, 1, 2, 20, 21]);
+        assert_eq!(tail[at], 0, "no border blocks");
     }
 
     /// On Bedrock a wet block is two blocks in one spot: the block, and water in the second

@@ -238,6 +238,7 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `books` | a measurement (1 minute): a book and quill written page by page, signed, read, put on a lectern and turned by two players |
 | `maps` | a measurement (1 minute): an empty map is opened, turned with, sneaked with, asked for, carried off its edge, far away and back: every map packet its holder and a bystander get |
 | `mapcolours` | a measurement (1 minute): the colour of 140 blocks and of water 1 to 12 deep on a map. `ONLY="poppy lily_pad=waterlily"` asks for others (Java's name, and Bedrock's where it differs), `FLAT_BIOME=6` has Mojang's server make another biome (Bedrock's number); the biomes' colours in `src/game/map/tints.rs` were read this way |
+| `borders` | a measurement (1 minute, `NATURAL=1` for natural land): how the biomes lie in the chunks of twelve places, sub-chunk by sub-chunk: which have some of their own, and how far above the blocks those end |
 | `blockids` | not a comparison: prints the runtime ids Mojang's server sends for the blocks listed in the file `BEDROCK_DIFF_BLOCKS` (for `tools/bedrock_states.py`) |
 | `trade` | a farmer's trading screen opens (its name, the tier experience, the shape of an offer, who the villager trades with), the first offer is paid for and bought, the screen closes |
 | `special` | crafts without a recipe of their own: two worn swords mended, a firework star of two dyes, a rocket, a decorated pot, a banner on a shield, each shown to the other player |
