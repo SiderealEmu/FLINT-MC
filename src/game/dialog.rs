@@ -343,7 +343,8 @@ impl Range {
     /// The number nearest to this one.
     fn nearest(&self, v: f32) -> f32 {
         let n = self.from + ((v - self.from) / self.step + 0.5).floor() * self.step;
-        n.clamp(self.min, self.max)
+        // (`clamp` ends the server if one of these is above the other.)
+        n.max(self.min).min(self.max)
     }
 }
 
@@ -836,5 +837,191 @@ mod tests {
         let r = range("{start:1,end:2,step:5,initial:1}");
         assert!(r.min == 1.0 && r.max == 1.0);
         assert_eq!([number(3.0), number(-0.5), number(1e10)], ["3", "-0.5", "1.0E10"]);
+        // (The game refuses to load this one.)
+        let r = range("{start:5,end:10,step:20,initial:0}");
+        assert_eq!(r.nearest(7.0), 0.0);
+    }
+
+    /// Words of all kinds, cut anywhere.
+    fn some_words(rng: &mut fastrand::Rng) -> String {
+        const PARTS: [&str; 24] = [
+            "",
+            " ",
+            "\n",
+            "§",
+            "§l",
+            "§f",
+            "a",
+            "[",
+            "]",
+            "ß",
+            "漢字",
+            "👩‍🚀",
+            "\u{e300}",
+            "\u{fdd0}",
+            "\u{fdd1}",
+            "\u{fdd2}",
+            "$(",
+            "$(a)",
+            ")",
+            "\\",
+            "\"",
+            "% ",
+            "Welcome to the shop",
+            "https://example.org/a%20very/long/address/that/has/no/end/to/it/at/all/and/goes/on",
+        ];
+        (0..rng.usize(..8)).map(|_| PARTS[rng.usize(..PARTS.len())]).collect()
+    }
+
+    fn some_text(rng: &mut fastrand::Rng, deep: u32) -> Tag {
+        if deep == 0 || rng.u8(..4) == 0 {
+            return Tag::String(some_words(rng));
+        }
+        let mut c = Compound::new();
+        match rng.u8(..3) {
+            0 => c.insert("translate", Tag::String(["gui.ok", "advancements.progress", "%2$s %1$s %%"][rng.usize(..3)].into())),
+            1 => c.insert("keybind", Tag::String("key.sneak".into())),
+            _ => c.insert("text", Tag::String(some_words(rng))),
+        }
+        for key in ["with", "extra"] {
+            if rng.bool() {
+                let all: Vec<Tag> = (0..rng.usize(1..4)).map(|_| some_text(rng, deep - 1)).collect();
+                c.insert(key, crate::text::parts(all));
+            }
+        }
+        if rng.bool() {
+            c.insert("click_event", some_action(rng, deep - 1));
+        }
+        if rng.u8(..4) == 0 {
+            c.insert(
+                "hover_event",
+                Tag::Compound(Compound::of(vec![("action".into(), Tag::String("show_text".into())), ("value".into(), some_text(rng, deep - 1))])),
+            );
+        }
+        if rng.bool() {
+            c.insert("color", Tag::String(["white", "gold", "#12ab9f"][rng.usize(..3)].into()));
+        }
+        Tag::Compound(c)
+    }
+
+    fn some_action(rng: &mut fastrand::Rng, deep: u32) -> Tag {
+        let (kind, what) = [
+            ("run_command", "command"),
+            ("suggest_command", "command"),
+            ("minecraft:dynamic/run_command", "template"),
+            ("open_url", "url"),
+            ("copy_to_clipboard", "value"),
+            ("show_dialog", "dialog"),
+        ][rng.usize(..6)];
+        let what_for = if kind == "show_dialog" { some_dialog(rng, deep) } else { Tag::String(some_words(rng)) };
+        let kind = Tag::String(kind.into());
+        Tag::Compound(Compound::of(vec![("type".into(), kind.clone()), ("action".into(), kind), (what.into(), what_for)]))
+    }
+
+    fn some_dialog(rng: &mut fastrand::Rng, deep: u32) -> Tag {
+        let mut c = Compound::new();
+        let compound = |of: Vec<(&str, Tag)>| Tag::Compound(Compound::of(of.into_iter().map(|(k, v)| (k.to_string(), v)).collect()));
+        let button = |rng: &mut fastrand::Rng| {
+            let mut of = vec![("label", some_text(rng, deep.min(1)))];
+            if rng.bool() {
+                of.push(("tooltip", some_text(rng, deep.min(1))));
+            }
+            if rng.bool() && deep > 0 {
+                of.push(("action", some_action(rng, deep - 1)));
+            }
+            compound(of)
+        };
+        let kind = ["notice", "confirmation", "multi_action", "server_links", "dialog_list"][rng.usize(..5)];
+        c.insert("type", Tag::String(kind.into()));
+        c.insert("title", some_text(rng, deep.min(2)));
+        for key in ["action", "yes", "no", "exit_action"] {
+            if rng.bool() || kind == "confirmation" {
+                c.insert(key, button(rng));
+            }
+        }
+        c.insert("actions", Tag::List(10, (0..rng.usize(1..4)).map(|_| button(rng)).collect()));
+        c.insert("dialogs", Tag::List(10, (0..rng.usize(..3)).filter(|_| deep > 0).map(|_| some_dialog(rng, deep - 1)).collect()));
+        let body = (0..rng.usize(..4)).map(|_| match rng.bool() {
+            true => compound(vec![("type", Tag::String("plain_message".into())), ("contents", some_text(rng, deep))]),
+            false => {
+                compound(vec![("type", Tag::String("item".into())), ("item", compound(vec![("id", Tag::String("stick".into())), ("count", Tag::Int(3))]))])
+            }
+        });
+        c.insert("body", Tag::List(10, body.collect()));
+        let float = |rng: &mut fastrand::Rng| Tag::Float([0.0, -1.0, 7.5, 1e-9, 3.3e38, -3.3e38, 100.0][rng.usize(..7)]);
+        let input = (0..rng.usize(..4)).map(|_| {
+            let mut of = vec![("key", Tag::String(["a", "b"][rng.usize(..2)].into())), ("label", some_text(rng, 1))];
+            match rng.u8(..4) {
+                0 => of.extend([("type", Tag::String("text".into())), ("initial", Tag::String(some_words(rng))), ("max_length", Tag::Int(64))]),
+                1 => of.extend([("type", Tag::String("boolean".into())), ("on_true", Tag::String(some_words(rng)))]),
+                2 => {
+                    let option = |rng: &mut fastrand::Rng| compound(vec![("id", Tag::String(some_words(rng))), ("display", some_text(rng, 1))]);
+                    of.extend([("type", Tag::String("single_option".into())), ("options", Tag::List(10, (0..rng.usize(1..4)).map(|_| option(rng)).collect()))]);
+                }
+                _ => {
+                    of.extend([("type", Tag::String("number_range".into())), ("start", float(rng)), ("end", float(rng))]);
+                    for key in ["step", "initial"] {
+                        if rng.bool() {
+                            of.push((key, float(rng)));
+                        }
+                    }
+                }
+            }
+            compound(of)
+        });
+        c.insert("inputs", Tag::List(10, input.collect()));
+        Tag::Compound(c)
+    }
+
+    /// Packs write what they like, and the server goes on whatever it is.
+    #[test]
+    fn whatever_a_pack_says_comes_out_as_a_form() {
+        let rounds = std::env::var("FLINT_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(1500);
+        let mut taken = 0;
+        for seed in 0..rounds {
+            let mut rng = fastrand::Rng::with_seed(seed);
+            let tag = some_dialog(&mut rng, 3);
+            let links = [(Text(some_text(&mut rng, 1)), some_words(&mut rng))];
+            // (What comes by a click in a text was not looked over as the packs' files are.)
+            let read = dialog_format::dialog(&tag).result().ok();
+            taken += read.is_some() as u32;
+            let lines: Vec<_> = (0..rng.usize(1..5)).map(|_| Arc::new(Text(some_text(&mut rng, 3)))).collect();
+            let all = [read.and_then(|t| Dialog::read(&t, &links)), Dialog::read(&tag, &links), Dialog::of_chat(&lines)];
+            for d in all.into_iter().flatten() {
+                d.in_short();
+                let mut open = Open::new(d.clone());
+                for page in [
+                    Page::First,
+                    Page::Buttons,
+                    Page::Type(some_words(&mut rng)),
+                    Page::Sure(some_words(&mut rng)),
+                    Page::Copy(Action::Copy(some_words(&mut rng))),
+                ] {
+                    open.page = page;
+                    let form = open.form();
+                    let json: serde_json::Value = serde_json::from_str(&form.bedrock()).unwrap();
+                    let rows = json["content"].as_array().map_or(0, Vec::len);
+                    for row in json["content"].as_array().into_iter().flatten().filter(|r| r["type"] == "slider") {
+                        let [min, max, step, now] = ["min", "max", "step", "default"].map(|k| row[k].as_f64().unwrap());
+                        assert!(min < max && step > 0.0 && (min..=max).contains(&now), "{seed}: {row}");
+                    }
+                    let mut answers = vec![Answer::Closed, Answer::Button(0), Answer::Button(200), Answer::Confirmed(false)];
+                    answers.push(Answer::Values(
+                        (0..rows)
+                            .map(|_| [Value::Empty, Value::Text(some_words(&mut rng)), Value::Choice(9), Value::Number(5e9)][rng.usize(..4)].clone())
+                            .collect(),
+                    ));
+                    for answer in answers {
+                        let held = d.held(&answer);
+                        d.form(&held);
+                        d.filled("say $(a) $(b) $(c)", &held);
+                        if let Next::Do(Some(Action::Fill(template)), _) = d.next(Some(&answer), rng.bool()) {
+                            d.filled(template, &held);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(taken > rounds as u32 / 10, "{taken}");
     }
 }
