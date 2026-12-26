@@ -4,12 +4,14 @@
 //! outer ones are the neighbours' too: of 25 columns of corners only 16 are new to a chunk that has
 //! neighbours on two sides. So whoever is made first leaves the samples along its edges here, and
 //! the neighbour takes them. They are taken once, so what lies here is the rim of the land made so
-//! far.
+//! far. Mostly the neighbour is made within seconds or not at all, and an edge takes kilobytes: what
+//! nobody came for in a minute is forgotten, and would be worked out again.
 
 use super::sampler::{Ctx, Sampler};
 use super::volume::Volume;
 use parking_lot::Mutex;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// What samples are of: the cache of a function, or the address of one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,19 +115,23 @@ pub fn sample(of: Of, s: &Sampler, ctx: &mut Ctx, out: &mut [f32], vol: &Volume)
     ctx.edges = Some(edges);
 }
 
-/// What lies along an edge: which it is, and the samples.
-type Left = Option<Box<([i32; 3], Known)>>;
+/// What lies along an edge: which it is, the samples, and the round they were left in.
+type Left = Option<Box<([i32; 3], Known, u32)>>;
 
 /// The edges on the rim of the land, each in the one place it can have.
 #[derive(Default)]
-pub struct Rim(OnceLock<Box<[Mutex<Left>]>>);
+pub struct Rim {
+    places: OnceLock<Box<[Mutex<Left>]>>,
+    /// Calls of `forget_idle` so far.
+    round: AtomicU32,
+}
 
 impl Rim {
     /// Places along each axis.
     const SIDE: i32 = 64;
 
     fn place(&self, [x, z, across]: [i32; 3]) -> &Mutex<Left> {
-        let places = self.0.get_or_init(|| (0..Self::SIDE * Self::SIDE * 2).map(|_| Default::default()).collect());
+        let places = self.places.get_or_init(|| (0..Self::SIDE * Self::SIDE * 2).map(|_| Default::default()).collect());
         &places[((x.rem_euclid(Self::SIDE) * Self::SIDE + z.rem_euclid(Self::SIDE)) * 2 + across) as usize]
     }
 
@@ -142,14 +148,30 @@ impl Rim {
 
     #[cfg(test)]
     pub fn forget(&self) {
-        self.0.get().iter().flat_map(|p| p.iter()).for_each(|p| *p.lock() = None);
+        self.places.get().iter().flat_map(|p| p.iter()).for_each(|p| *p.lock() = None);
+    }
+
+    /// To be called every few seconds: what was left `rounds` calls ago or earlier goes.
+    pub fn forget_idle(&self, rounds: u32) {
+        let now = self.round.fetch_add(1, Relaxed).wrapping_add(1);
+        for p in self.places.get().iter().flat_map(|p| p.iter()) {
+            // (Freed when nobody waits for the place any more.)
+            let _old = p.lock().take_if(|left| now.wrapping_sub(left.2) >= rounds);
+        }
+    }
+
+    /// How many edges lie here.
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.places.get().iter().flat_map(|p| p.iter()).filter(|p| p.lock().is_some()).count()
     }
 
     /// Of a chunk that was made.
     pub fn leave(&self, edges: Edges) {
+        let round = self.round.load(Relaxed);
         for ((name, made), known) in Self::names(edges.chunk).into_iter().zip(edges.made).zip(edges.known) {
             if known.is_none() {
-                *self.place(name).lock() = Some(Box::new((name, made)));
+                *self.place(name).lock() = Some(Box::new((name, made, round)));
             }
         }
     }
@@ -165,6 +187,8 @@ mod tests {
     /// them what it can: the noise along its edges, and what is known of the water (`waters`).
     #[test]
     fn neighbours_change_nothing() {
+        // (And whatever of it is forgotten in between.)
+        let mut idle = 0;
         let mut wet = 0;
         for (dim, preset, places) in [
             ("overworld", Some("overworld"), &[(6, -2), (300, 300), (37, 112), (1000, -2000)][..]),
@@ -180,7 +204,17 @@ mod tests {
             for &(cx, cz) in places {
                 // From the middle out, so that some have neighbours on one side, some on three.
                 let order = [4, 1, 5, 7, 3, 0, 2, 8, 6].map(|i| (cx + i % 3, cz + i / 3));
-                let made = order.map(|(x, z)| g.generate(x, z));
+                let made = order.map(|(x, z)| {
+                    idle += 1;
+                    if idle % 4 == 0 {
+                        g.rs.rim.forget_idle(1 + idle % 3);
+                        g.rs.waters.iter().for_each(|w| w.forget_idle(1 + idle % 3));
+                    }
+                    g.generate(x, z)
+                });
+                assert!(g.rs.rim.len() > 0);
+                (0..12).for_each(|_| g.forget_idle());
+                assert_eq!(g.rs.rim.len(), 0);
                 for ((x, z), made) in order.into_iter().zip(made) {
                     fresh.rs.forget_neighbours();
                     let alone = fresh.generate(x, z);
