@@ -54,6 +54,9 @@ fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse
   Java versions before 1.21.9 see the words alone.
 - A second line in a button's words says what it is for (`.button("Miner\nA pickaxe and torches")`): Java
   shows it when the button is pointed at, Bedrock below the first.
+- Words on buttons and titles may have colours (`§aBuy`). Java's buttons are dark and Bedrock's light grey, so there white
+  and grey become the game's own dark grey, and `§a`, `§b`, `§c`, `§d`, `§e` and `§6` the dark colour of their kind. They stay
+  as you say them if a plugin [brings](sounds.md#any-other-file) a `ui/server_form.json` or a picture of its own for those buttons.
 - A player has one form at a time. A new one closes the one before, whose plugin hears
   `Closed`. Closing a question counts as "no", and closing a menu with a single button
   counts as that button. A player who leaves the server answers nothing.
