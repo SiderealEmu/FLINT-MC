@@ -52,6 +52,7 @@ use super::item_looks;
 use super::pack_files::{self, Extra};
 use super::player_moves::{self, Move};
 use super::arts::{self, Painting};
+use super::coats::{self, Coats};
 use super::skins::{self, OwnSkin};
 use super::sounds::{self, Sound};
 use super::sparks::{self, Kind};
@@ -580,6 +581,8 @@ pub struct Registry {
     skins: Vec<OwnSkin>,
     /// By id.
     paintings: Vec<Painting>,
+    /// Kinds of the game's animals.
+    pub(super) coats: Coats,
     particles: Vec<Arc<Kind>>,
     /// The names of all this in the languages the plugins have them in.
     pub names: Names,
@@ -1999,6 +2002,7 @@ impl Registry {
             .collect();
         let looks = looks_apart(&blocks);
         let crack_tints = crack_tints(&blocks, &block_textures, &models);
+        let coats = coats::make(&mut extra);
         let sent = !(items.is_empty() && icons.is_empty() && models.is_empty() && extra.bedrock.is_empty());
         let item_looks = item_looks::make(&mut extra, first_bedrock_id as i32 + items.len() as i32, sent);
         let java = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, &menu_pictures, on_screen, toasts, leaves.as_deref(), &translated, &extra.java);
@@ -2036,6 +2040,7 @@ impl Registry {
             moves,
             skins,
             paintings,
+            coats,
             particles,
             names: translated,
             own_spawns: OnceLock::new(),

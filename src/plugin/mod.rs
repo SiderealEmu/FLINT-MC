@@ -29,6 +29,7 @@ pub mod fill;
 mod fit;
 mod game_pictures;
 mod ground;
+pub mod coats;
 pub mod content;
 pub mod config;
 pub mod counts;

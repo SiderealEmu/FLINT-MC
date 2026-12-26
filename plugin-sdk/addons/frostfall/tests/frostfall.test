@@ -45,3 +45,11 @@ test A painting of its own hangs on the wall
   check entity @e[type=painting,limit=1,nbt={variant:"frostfall:north_lights"}]
   console runs give Kim painting[painting/variant="frostfall:north_lights"]
   Kim has 1 painting
+
+test A cat with a coat of its own
+  Alex joins on java
+  Kim joins on bedrock
+  console runs summon minecraft:cat 1 -60 3 {variant:"frostfall:frost",NoAI:1b}
+  check entity @e[type=cat,limit=1,nbt={variant:"frostfall:frost"}]
+  console runs data merge entity @e[type=cat,limit=1] {Age:-6000}
+  check entity @e[type=cat,limit=1,nbt={variant:"frostfall:frost"}]

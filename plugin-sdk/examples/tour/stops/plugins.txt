@@ -363,6 +363,16 @@ needs frostfall
 see On the wall hangs a painting, three blocks wide and two high: green lights in the sky at night above hills of snow, with a dark frame.
 see The painting in your hotbar says North Lights and 3x2 below its name. Hung up, it is the same picture.
 
+stop A cat that a data pack brings
+needs frostfall
+/summon minecraft:cat ~-2 ~ ~4 {variant:"frostfall:frost",NoAI:1b,Rotation:[180f,0f]}
+/summon minecraft:cat ~ ~ ~4 {variant:"frostfall:frost",NoAI:1b,Rotation:[180f,0f],Owner:[I;1,2,3,4],CollarColor:14b}
+/summon minecraft:cat ~2 ~ ~4 {variant:"frostfall:frost",NoAI:1b,Rotation:[180f,0f],Age:-24000}
+/summon minecraft:cat ~4 ~ ~4 {variant:"minecraft:black",NoAI:1b,Rotation:[180f,0f]}
+see The cat on the left is pale blue with darker stripes, a white belly and light blue eyes.
+see The next one is the same with a red collar. To the right of it stands a white kitten.
+see The cat on the far right is one of the game's own, black with white paws.
+
 stop Things made of that wand
 needs frostfall
 /summon minecraft:item_display ~4 ~1 ~6 {item:{id:"minecraft:stick",count:1,components:{"minecraft:item_model":"frostfall:frost_wand"}}}

@@ -238,8 +238,8 @@ pub fn of_packs(java: &BTreeMap<String, Vec<u8>>) -> Vec<Painting> {
         return Vec::new();
     }
     let files = Files::of(java, &|_| None);
-    let found = crate::data::java_registry("painting_variant").iter().filter(|id| id.contains(':'));
-    found.filter_map(|id| of_pack(id, &crate::data::items::datapack_json(&format!("painting_variant/{id}"))?, &files)).collect()
+    let all = crate::data::java_registry("painting_variant").iter();
+    all.filter_map(|id| of_pack(id, &super::coats::of_a_pack("painting_variant", id, &["asset_id", "width", "height"])?, &files)).collect()
 }
 
 /// One of them, by its data pack's file.
@@ -249,7 +249,7 @@ fn of_pack(id: &str, about: &Value, files: &Files) -> Option<Painting> {
     let blocks = |side: &str| about[side].as_u64().and_then(|n| u8::try_from(n).ok()).filter(|n| (1..=MAX_BLOCKS).contains(n));
     let size = (blocks("width")?, blocks("height")?);
     let picture = files.picture(&format!("{space}:painting/{path}"))?.encode_png();
-    let (ns, name) = split(id);
+    let (ns, name) = id.split_once(':').unwrap_or(("flint", id));
     let actor = format!("{ns}:painting_{}", name.replace('/', "__"));
     // (Taken off the wall it is an item like any other painting, as in Java.)
     Some(Painting { id: id.to_string(), actor, rid: 0, size, common: true, of_pack: true, picture })
@@ -290,7 +290,8 @@ pub fn java_files(paintings: &[Painting], out: &mut impl JavaFiles) {
 /// game's painting behind it, which it hides.
 pub fn bedrock_files(paintings: &[Painting], files: &mut Vec<(String, Vec<u8>)>) {
     for p in paintings {
-        let (ns, name) = split(&p.id);
+        // (A pack may call its own like the game's, `minecraft:dawn`, which is `dawn` here.)
+        let (ns, name) = p.id.split_once(':').unwrap_or(("flint", &p.id));
         let name = name.replace('/', "__");
         let (file, geometry) = (format!("{ns}_{name}"), format!("geometry.flint.painting.{ns}.{name}"));
         let (w, h) = (p.size.0 as f32 * 16.0, p.size.1 as f32 * 16.0);
@@ -359,10 +360,10 @@ pub fn bedrock_lines(s: &ItemStack) -> Vec<String> {
         "goat_horn" => lines.extend(tables::horn_of(s).and_then(|h| h.title.as_ref().map(grey))),
         "painting" => {
             // (The game's own say nothing of themselves there either.)
-            let Some(id) = s.component("painting/variant").and_then(Tag::as_str).filter(|id| id.contains(':') && !id.starts_with("minecraft:")) else {
+            let Some(id) = s.component("painting/variant").and_then(Tag::as_str).map(|id| id.strip_prefix("minecraft:").unwrap_or(id)) else {
                 return lines;
             };
-            let Some(file) = crate::data::items::datapack_json(&format!("painting_variant/{id}")) else { return lines };
+            let Some(file) = super::coats::of_a_pack("painting_variant", id, &["asset_id", "width", "height"]) else { return lines };
             let text = |key: &str| file.get(key).map(|t| Text(crate::game::predicate::json_tag(t)));
             // (Which have their colours in the file.)
             lines.extend(["title", "author"].into_iter().filter_map(text).map(|t| format!("§r{}", t.to_bedrock())));

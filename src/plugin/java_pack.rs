@@ -82,7 +82,7 @@ pub fn about(file: &Path, names: &[String], read: &Files) -> Value {
 }
 
 /// JSON as the game reads it, which allows a little more than JSON does: comments, and whatever stands behind the end.
-fn loose(bytes: &[u8]) -> Option<Value> {
+pub(super) fn loose(bytes: &[u8]) -> Option<Value> {
     let text = String::from_utf8_lossy(bytes);
     let text = text.trim_start_matches('\u{feff}');
     let first = |text: &str| serde_json::Deserializer::from_str(text).into_iter().next()?.ok();

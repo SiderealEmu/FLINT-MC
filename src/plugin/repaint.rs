@@ -609,6 +609,15 @@ fn together(mut parts: Vec<(How, Option<Image>)>, own: impl Fn() -> Option<Image
     Ok(out)
 }
 
+/// A picture with one over it that is dyed, as Bedrock tells them apart: a tame animal and its collar.
+pub fn with_dyed(under: Image, dyed: Option<Image>) -> Image {
+    let whole = |of: Image| with_alpha(of, |a| if a > 0 { UNDYED } else { 0 });
+    match dyed {
+        Some(dyed) => together(vec![(How::Solid, Some(under.clone())), (How::Dyed, Some(dyed))], || None).unwrap_or_else(|_| whole(under)),
+        None => whole(under),
+    }
+}
+
 /// The files that plugins bring for the packs, with those of the pictures they change.
 pub fn and_files(changes: Vec<(String, PictureChange)>, mut files: Vec<(String, PackFile)>) -> Vec<(String, PackFile)> {
     for (plugin, change) in &changes {

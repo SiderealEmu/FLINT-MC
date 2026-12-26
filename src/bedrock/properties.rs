@@ -108,7 +108,10 @@ fn archetype(item: u16) -> i32 {
 
 /// The values of a mob's properties, in the order of their definition.
 fn values(d: &Synced) -> Vec<i32> {
-    let climate = |registry, i| variant(registry, d.get(i).as_int(), CLIMATES);
+    let climate = |registry, i| {
+        let own = variant_name(registry, d.get(i).as_int()).and_then(|name| crate::plugin::coats::of(registry, name));
+        own.map_or_else(|| variant(registry, d.get(i).as_int(), CLIMATES), |coat| coat.climate)
+    };
     let sound = |registry, i, names| variant(registry, d.get(i).as_int(), names);
     match d.ty {
         // Java's idle, rolling, scared (peeking out, or not) and unrolling.
