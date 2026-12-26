@@ -129,7 +129,7 @@ impl Sim {
         let path = a.path();
         let scale = a.double("scale").unwrap_or(1.0);
         let modifier_id = match a.get("id") {
-            Some(Arg::Id(id)) => id.as_str(),
+            Some(Arg::Id(id)) => &**id,
             _ => "",
         };
         let there = self.attr_modifiers(target, at).find(|m| m.0 == modifier_id).map(|m| m.1);
