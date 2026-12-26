@@ -33,6 +33,11 @@ The bytes on the wire are ordinary SCTP; only when what is sent has changed.
   lowers the measured speed (`Path::limited`). Otherwise a lone message, acknowledged after 200 ms,
   makes a good line look like one of a few hundred bytes a second.
 
+- **The start.** 32 packets go out before anything is known of the line, as in Chrome's QUIC (the
+  original and dcSCTP: 10), evenly over the first third of a round trip. The first windowful always
+  doubles the window: when its first packets are acknowledged, the measured speed is still that of
+  the few small messages before it (a login), and that held the window back for a whole round trip.
+
 - **Queues that ran empty** give back the room they grew to (`ROOM_KEPT`). The original keeps it
   for the life of the connection: after a join some 400 KB for each player.
 
@@ -40,17 +45,19 @@ The bytes on the wire are ordinary SCTP; only when what is sent has changed.
 
 | line | original | here |
 |---|---:|---:|
-| 50 Mbit/s, 30 ms | 1.2 | 1.2 |
-| 4 Mbit/s, 50 ms | 13.3 | 13.5 |
-| 50 Mbit/s, 250 ms | 7.0 | 3.0 |
+| 50 Mbit/s, 30 ms | 1.2 | 1.1 |
+| 4 Mbit/s, 50 ms | 13.3 | 13.4 |
+| 50 Mbit/s, 250 ms | 7.0 | 2.5 |
 | 50 Mbit/s, 40 ms, 1% lost | 14.7 | 1.2 |
-| 20 Mbit/s, 80 ms, 2% lost in pairs | 30.6 | 3.0 |
-| 20 Mbit/s, 80 ms, 8% lost | over 120 | 3.4 |
+| 20 Mbit/s, 80 ms, 2% lost in pairs | 30.6 | 2.8 |
+| 20 Mbit/s, 80 ms, 8% lost | over 120 | 3.2 |
 | 50 Mbit/s, 30 ms, nothing gets through for 1.5 s | 5.8 | 4.1 |
 
 Changed files: `association/{mod,path,stream,timer}.rs`, `chunk/chunk_payload_data.rs`,
 `config.rs`, `queue/{outbound,payload,pending}_queue.rs`, and the tests that expected the old window,
-timeouts, acknowledgements or buffered amount. `doc/`, `deny.toml` and `.github/` are left out.
+timeouts, acknowledgements or buffered amount
+(`tests/partial_reliability.rs` sends 60,000 bytes where it sent 24,000: more than the first window).
+`doc/`, `deny.toml` and `.github/` are left out.
 
 ## Tests
 

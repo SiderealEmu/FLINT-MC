@@ -18,6 +18,8 @@ nethernet-key.pem
 /tools/bedrock_diff/bedrock_diff_out
 /tools/bedrock_diff/bds
 /tools/bedrock_diff/out
+/quick_join/
+/quick_join_bedrock/
 /tools/crash/ledger/target
 /tools/bedrock_tests/node_modules
 /tools/bedrock_tests/package-lock.json

@@ -10,6 +10,7 @@ cd tools/nethernet_bot
 go build -o nethernet_bot .
 ./nethernet_bot ping http://HOST:19132          # GET /v1/join (the server's status JSON)
 ./nethernet_bot join http://HOST:19132 5        # join by address, stay 5 s, count packets
+./nethernet_bot same http://HOST:PORT http://HOST:PORT  # do two servers tell who joins the same
 ./nethernet_bot lan [HOST:7551]                 # LAN discovery request (default: broadcast)
 ./nethernet_bot lanjoin [HOST:7551] 5           # discover, then join over LAN signaling
 ./nethernet_bot split http://HOST:19132 3 5     # split screen: 3 players on one connection

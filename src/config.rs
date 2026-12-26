@@ -678,6 +678,8 @@ pub struct BedrockConfig {
     /// Name land to clients that keep it from earlier, and send only what they lack
     /// (`bedrock/conn/keep.rs`).
     pub client_cache: bool,
+    /// Show players the world before they ask for it (bedrock/conn/ahead.rs).
+    pub quick_join: bool,
     /// Public IP address(es) to give NetherNet clients, comma-separated, for servers behind
     /// NAT or a proxy. Empty: the address the client reached and the local address.
     pub public_address: String,
@@ -802,6 +804,7 @@ impl Default for BedrockConfig {
             split_screen: true,
             display_entity: false,
             client_cache: false,
+            quick_join: true,
             public_address: String::new(),
             tls_cert: String::new(),
             tls_key: String::new(),
@@ -1044,6 +1047,10 @@ display_entity = false
 # sent what changed (Bedrock's "client blob cache"). Nobody has seen it with a real phone or
 # console yet. Consoles that keep nothing are sent all land as ever.
 client_cache = false
+# Players who join are sent the land around them at once, not only when their game has asked for
+# it: one trip there and back less. A game that cannot take that is noticed when it fails to
+# join, and is asked step by step from then on.
+quick_join = true
 # Behind NAT, clients are told to use the address they connected to. Set the public IP
 # here (comma-separated for several) if they reach the server some other way, like a proxy.
 public_address = ""
