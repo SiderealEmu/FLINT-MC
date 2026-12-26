@@ -176,9 +176,10 @@ pub fn parse_stem(v: &Value) -> Result<Terrain, String> {
         }
         "flat" => {
             let parsed = FlatSettings::from_json(g.get("settings").ok_or("flat generator without settings")?);
-            match (parsed.settings, parsed.errors.is_empty()) {
+            let wrong: Vec<&str> = parsed.errors.iter().map(String::as_str).filter(|e| *e != super::flat::PLAINS).collect();
+            match (parsed.settings, wrong.is_empty()) {
                 (Some(s), true) => Ok(Terrain::Flat(s)),
-                (_, _) => Err(parsed.errors.join("; ")),
+                (_, _) => Err(wrong.join("; ")),
             }
         }
         "debug" => Ok(Terrain::Debug),
@@ -257,6 +258,16 @@ mod tests {
     use super::*;
 
     /// Every vanilla world preset reads, and gives the overworld it should.
+    /// A flat dimension of a data pack without a biome has plains.
+    #[test]
+    fn a_flat_dimension_needs_no_biome() {
+        let stem = |settings: Value| parse_stem(&json!({"type": "minecraft:overworld", "generator": {"type": "minecraft:flat", "settings": settings}}));
+        let flat = |t: Terrain| matches!(t, Terrain::Flat(f) if f.biome == "minecraft:plains" && f.layers.is_empty());
+        assert!(stem(json!({"layers": [], "structure_overrides": []})).is_ok_and(flat));
+        assert!(stem(json!({"layers": [], "biome": "nobody:knows"})).is_ok_and(flat));
+        assert_eq!(stem(json!({"layers": 5})).err().as_deref(), Some("Not a json array: 5"));
+    }
+
     #[test]
     fn vanilla_presets() {
         for (id, want) in [
