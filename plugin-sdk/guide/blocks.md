@@ -747,8 +747,6 @@ Good to know:
   also with an error. Vanilla items are named in full: `minecraft:diamond`.
 - A solid block whose picture has clear places gets a warning in the log: it probably
   wants `see_through()`.
-- Not yet: shapes of your own to walk against, and a block's own behaviour
-  beyond the events.
 - Checked so far with scripted clients of both editions: they place the blocks (a block
   that turns facing them), read the states and ids the server sends, dig them and
   collect the drops, and one plays the

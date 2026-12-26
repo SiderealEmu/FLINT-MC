@@ -16,6 +16,7 @@ export default plugin({
   commands: {
     visits: {
       description: 'Who came most often',
+      aliases: ['regulars'],
       run({ reply }) {
         const all = storage.keys().map(visitsOf).sort((a, b) => b.visits - a.visits)
         reply(['§6Most visits:', ...all.slice(0, 5).map(({ name, visits }, i) => `§e${i + 1}. §f${name}: ${visits}`)].join('\n'))
@@ -23,6 +24,8 @@ export default plugin({
     },
   },
   async onJoin(player) {
+    // (They were here all along when the server has only been updated.)
+    if (server.carriedOver(player)) return
     const now = visitsOf(player.uuid).visits + 1
     storage.set(player.uuid, { name: player.name, visits: now })
     server.sendMessage(player, now === 1 ? `§eWelcome, ${player.name}!` : `§eWelcome back, ${player.name}: your ${ordinal(now)} visit.`)

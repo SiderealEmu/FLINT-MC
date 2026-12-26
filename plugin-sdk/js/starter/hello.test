@@ -4,6 +4,15 @@ test Whoever joins is greeted
   Alex joins
   Alex sees "Welcome, Alex" in chat
 
+test Nobody is greeted again because Flint is updated
+  Alex joins on java
+  Steve joins on bedrock
+  the server is updated
+  Alex does not see "Welcome"
+  Steve does not see "Welcome"
+  Alex runs /hello
+  Alex sees "Hello, Alex!"
+
 test /hello says hello
   Alex joins
   Alex runs /hello

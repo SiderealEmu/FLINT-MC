@@ -81,6 +81,8 @@ pub enum Raw {
 pub const JAVA_CLICK: &str = "flint:form";
 
 const MAX_TEXT: usize = 256;
+/// A choice may say more in the lines after its first one.
+const MAX_CHOICE: usize = 1024;
 const MAX_BODY: usize = 4096;
 const MAX_ROWS: usize = 32;
 const MAX_OPTIONS: usize = 64;
@@ -198,7 +200,7 @@ impl Form {
                 if pictures.len() > buttons.len() {
                     return Err(format!("the form has more pictures ({}) than buttons ({})", pictures.len(), buttons.len()));
                 }
-                buttons.iter().try_for_each(|b| short("a button", b, MAX_TEXT))?;
+                buttons.iter().try_for_each(|b| short("a button", b, MAX_CHOICE))?;
                 pictures.iter().flatten().try_for_each(Picture::check)
             }
             Form::Confirm { title, body, yes, no } => {
@@ -613,6 +615,11 @@ mod tests {
         assert_eq!(settings().check(), Ok(()));
         let none = Form::Buttons { title: "t".into(), body: String::new(), buttons: vec![], pictures: vec![] };
         assert_eq!(none.check().unwrap_err(), "a form has 1 to 32 buttons, not 0");
+        // A choice may say a good deal in its further lines.
+        let one =
+            |more: usize| Form::Buttons { title: "t".into(), body: String::new(), buttons: vec![format!("A quest\n{}", "x".repeat(more))], pictures: vec![] };
+        assert_eq!(one(1016).check(), Ok(()));
+        assert_eq!(one(1017).check().unwrap_err(), "a button is longer than 1024 characters");
         let bad = |f: Field| Form::Input { title: "t".into(), fields: vec![f], submit: "ok".into() }.check().unwrap_err();
         assert_eq!(
             bad(Field::Text { label: "l".into(), placeholder: String::new(), initial: "too long".into(), max_len: 3 }),
