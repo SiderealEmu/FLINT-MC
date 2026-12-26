@@ -433,7 +433,7 @@ impl Sections {
         let l = *e.listed();
         // (What happens here from now on is later.)
         self.clock.fetch_max(l.since.max(l.lent), Ordering::Relaxed);
-        let (bb, aside) = (e.bb(), e.aside());
+        let (bb, aside) = (with(&e.bb(), e.at()), e.aside());
         self.enter_at(l.id, l.section, l.since, e.listed_mut(), &bb, aside);
         e.listed_mut().lent = l.lent;
         self.note(l.id, e.uuid(), e.kind());
