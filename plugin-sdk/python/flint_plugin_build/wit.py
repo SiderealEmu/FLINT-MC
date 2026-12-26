@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import keyword
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 
@@ -211,3 +212,13 @@ def read_wit(text: str) -> Api:
             raise ValueError(f'flint.wit: "{word}" is not known here')
         read.interface(api, {"server": api.functions, "events": api.events}.get(name, []))
     return api
+
+
+def wit_of(text: str, kept: Callable[[str], bool]) -> str:
+    """The same file without the calls whose names `kept` does not take. What a plugin asks the server for
+    is told to the server's owner by the calls that its file names."""
+    text = text.replace("\r\n", "\n")
+    start = text.index("\ninterface server {")
+    end = text.index("\n}\n", start) + 1
+    calls = re.sub(r"(?:^ +//[^\n]*\n)*^ +%?([\w-]+): func\([^;]*;[^\n]*\n", lambda call: call[0] if kept(call[1]) else "", text[start:end], flags=re.M)
+    return text[:start] + calls + text[end:]

@@ -125,8 +125,12 @@ impl Powers {
     /// Those that a plugin's file calls something of, by the names of all it calls. None: it
     /// calls everything there is, which says nothing about it.
     pub fn of_calls(calls: &[String]) -> Option<Powers> {
-        let wants = |p: &Power| p.about().2.iter().any(|c| calls.iter().any(|x| x == c));
-        (calls.len() <= MOST_CALLS).then(|| Power::ALL.into_iter().filter(wants).collect())
+        (calls.len() <= MOST_CALLS).then(|| Powers::of_those(|call| calls.iter().any(|x| x == call)))
+    }
+
+    /// Those that need a call for which `named` is true.
+    pub fn of_those(named: impl Fn(&str) -> bool) -> Powers {
+        Power::ALL.into_iter().filter(|p| p.about().2.iter().any(|call| named(call))).collect()
     }
 }
 

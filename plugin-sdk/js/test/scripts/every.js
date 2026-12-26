@@ -59,6 +59,15 @@ const tries = {
       await rest(1)
     }
   },
+  // (The server's owner was told what is named in here, and no call for that is.)
+  names() {
+    const any = host
+    try {
+      return any['add' + 'Ban']('Eve', undefined, undefined, undefined)
+    } catch (error) {
+      return error.message
+    }
+  },
   job: () => work('squares', { to: 4 }),
   globals: () => [fillIn === sdk.fillIn, storage === sdk.storage, typeof fetch, typeof all.soon, this === undefined].join(' '),
 }

@@ -6,10 +6,11 @@
 //! that has to do with plugins knows nothing of scripts.
 
 use super::compiled;
+use super::powers::Powers;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 use std::path::{Component as Part, Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -103,6 +104,39 @@ pub fn tidy(folder: &Path, plugins: &[PathBuf]) {
     }
 }
 
+/// What a script asks of the server.
+pub struct Asks {
+    /// What it may do beyond the game itself. None: it calls by names that it puts together, so nobody knows.
+    pub wants: Option<Powers>,
+    /// It uses its database.
+    pub db: bool,
+}
+
+fn asks_in(code: &str) -> Asks {
+    let words: HashSet<&str> = code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$')).collect();
+    let any_name = code.match_indices("server").any(|(at, word)| {
+        let after = code[at + word.len()..].trim_start();
+        after.strip_prefix("?.").map_or(after, str::trim_start).starts_with('[')
+    });
+    let named = |call: &str| {
+        let behind: &[&str] = match call {
+            "http-send" => &["fetch"],
+            "socket-open" => &["WebSocket"],
+            "tcp-connect" | "tcp-listen" => &["tcp"],
+            _ => &[],
+        };
+        words.contains(camel(call).as_str()) || behind.iter().any(|word| words.contains(word))
+    };
+    Asks { wants: (!any_name).then(|| Powers::of_those(named)), db: words.contains("db") }
+}
+
+/// `add-ban` as JavaScript names it: `addBan`.
+fn camel(name: &str) -> String {
+    let mut parts = name.split('-');
+    let first = parts.next().unwrap_or_default().to_string();
+    parts.fold(first, |out, part| out + &part[..1].to_ascii_uppercase() + &part[1..])
+}
+
 /// The id of the plugin that this script is, if it can be one.
 pub fn id_of(file: &Path) -> Result<String, String> {
     if !file.extension().is_some_and(|e| e.eq_ignore_ascii_case("js")) {
@@ -126,6 +160,7 @@ pub struct Script {
     kept: PathBuf,
     /// What the first instance made of its text: the others need not do that again.
     made: OnceLock<String>,
+    asks: OnceLock<Asks>,
     /// Why it cannot run.
     failed: Mutex<Option<String>>,
     /// The files it is made of, as it asked for them, and what was in them.
@@ -137,7 +172,8 @@ impl Script {
     pub fn new(file: &Path, plugins: &Path, code: &Path) -> Result<Arc<Script>, String> {
         let id = id_of(file)?;
         let (own, kept) = (plugins.join(&id), code.join(&id).with_extension(KEPT));
-        let script = Script { id, file: file.into(), own, kept, made: OnceLock::new(), failed: Mutex::default(), files: Mutex::default() };
+        let script =
+            Script { id, file: file.into(), own, kept, made: OnceLock::new(), asks: OnceLock::new(), failed: Mutex::default(), files: Mutex::default() };
         // As it was made before, if none of its files has changed since.
         let before: Option<Kept> = std::fs::read(&script.kept).ok().and_then(|k| serde_json::from_slice(&k).ok());
         if let Some(k) = before.filter(|k| k.runner == runner() && k.files.iter().all(|(f, s)| script.read(f).is_ok_and(|now| sum(&now) == *s))) {
@@ -192,13 +228,14 @@ impl Script {
         self.failed.lock().take()
     }
 
-    /// Whether this name is anywhere in it.
-    pub fn names(&self, name: &str) -> bool {
-        let part = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
-        let made = self.made.get().and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok());
-        // (The first line has all names that scripts are given.)
-        let mut lines = made.iter().filter_map(|m| m["code"].as_str()).flat_map(|code| code.lines().skip(1));
-        lines.any(|line| line.split(|c| !part(c)).any(|word| word == name))
+    /// What it calls of the server, as far as it names that. (As `namedIn` does in plugin-sdk/js/lib/build.mjs for
+    /// plugins that are built.)
+    pub fn asks(&self) -> &Asks {
+        self.asks.get_or_init(|| {
+            let made = self.made.get().and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok());
+            // (The first line has all names that scripts are given.)
+            asks_in(made.as_ref().and_then(|m| m["code"].as_str()?.split_once('\n')).map_or("", |(_, code)| code))
+        })
     }
 
     /// When the newest of its files was written, of those it has read.
@@ -315,6 +352,20 @@ pub mod tests {
     }
 
     #[test]
+    fn a_script_names_what_it_asks_for() {
+        let wants = |code: &str| asks_in(code).wants.map(|w| if w.is_empty() { "nothing".into() } else { w.said() });
+        assert_eq!(wants("server.sendMessage(player, 'Hi')").as_deref(), Some("nothing"));
+        assert_eq!(wants("const { addBan } = server").as_deref(), Some("kick and ban players and change the allow list"));
+        for code in ["await fetch(url)", "server.httpSend({})", "new WebSocket('wss://a.org')", "tcp.listen(25)"] {
+            assert_eq!(wants(code).as_deref(), Some("use the network, as far as flint.toml lets it"), "{code}");
+        }
+        for code in ["server[name](1)", "server ?. [name](1)"] {
+            assert_eq!(wants(code), None, "{code}");
+        }
+        assert!(asks_in("await db.query('')").db && !asks_in("const dbs = 1").db);
+    }
+
+    #[test]
     fn what_was_made_of_a_script_is_kept() {
         if !can_run() {
             return;
@@ -338,8 +389,6 @@ pub mod tests {
         std::fs::write(dir.join("kept-one.js"), "import { version } from './kept-one/a.js'\nexport default { version }").unwrap();
         std::fs::write(dir.join("kept-one/a.js"), "export const version = '1.1'").unwrap();
         says("kept-one 1.1 ");
-        let script = Script::new(&dir.join("kept-one.js"), &dir, &settings.code_folder).unwrap();
-        assert!(script.names("version") && !script.names("versio") && !script.names("db"));
         // It is not made again: what is kept counts.
         let made = std::fs::read_to_string(&kept).unwrap();
         std::fs::write(&kept, made.replace("'1.1'", "'1.2'")).unwrap();

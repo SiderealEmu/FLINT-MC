@@ -140,3 +140,17 @@ export function readWit(text) {
   }
   return api
 }
+
+/**
+ * The same file without the calls whose names `kept` does not take. What a plugin asks the server for is told to
+ * the server's owner by the calls that its file names.
+ *
+ * @param {string} text the WIT file
+ * @param {(name: string) => boolean} kept
+ */
+export function witOf(text, kept) {
+  text = text.replaceAll('\r\n', '\n')
+  const [from, to] = [text.indexOf('\ninterface server {'), text.indexOf('\n}\n', text.indexOf('\ninterface server {'))]
+  const calls = text.slice(from, to + 1).replace(/(?:^ +\/\/[^\n]*\n)*^ +%?([\w-]+): func\([^;]*;[^\n]*\n/gm, (all, name) => (kept(name) ? all : ''))
+  return text.slice(0, from) + calls + text.slice(to + 1)
+}

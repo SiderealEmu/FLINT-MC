@@ -10,6 +10,7 @@ from pathlib import Path
 from harness import API, ROOT, build
 from flint_plugin_build import generate
 from flint_plugin_build.__main__ import new_plugin
+from flint_plugin_build.wit import read_wit, snake, wit_of
 
 
 class Made(unittest.TestCase):
@@ -22,6 +23,29 @@ class Made(unittest.TestCase):
             compile(getattr(stubs, name)(), f"{name}.pyi", "exec")
         self.assertIn("def send_message(player: HasId, message: str) -> None:", stubs.server())
         self.assertIn("def __init__(self, x: int, y: int, z: int, dimension: DimensionLike = 'overworld') -> None: ...", stubs.types())
+
+
+class Asked(unittest.TestCase):
+    def asked(self, source: str) -> list[str]:
+        """What the file of a plugin with this code asks the server for."""
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "plugin.py").write_text(source, "utf-8")
+            # (The copy of the SDK that a new plugin's folder has is no part of it.)
+            Path(folder, "flint-plugin").mkdir()
+            Path(folder, "flint-plugin", "all.py").write_text("server.kick(1)")
+            named = build.named_in(Path(folder))
+        read = read_wit(wit_of(build.source("flint.wit").read_text("utf-8"), lambda name: named(snake(name))))
+        self.assertEqual((len(read.events), read.types), (len(API.events), API.types), "nothing else goes")
+        return [f.name for f in read.functions]
+
+    def test_a_plugin_asks_for_what_it_names(self):
+        little = self.asked("server.add_ban('Eve')")
+        self.assertTrue("add-ban" in little and "log" in little and len(little) < 80, little)
+        self.assertFalse({"kick", "http-send", "create-world", "tcp-listen"} & set(little))
+        for code, call in {"fetch('https://a.org')": "http-send", "websocket('wss://a.org')": "socket-open", "tcp.listen(25)": "tcp-listen"}.items():
+            self.assertIn(call, self.asked(code))
+        for code in ("getattr(server, name)()", "vars(server)", "server.__dict__[name]"):
+            self.assertEqual(self.asked(code), [f.name for f in API.functions], code)
 
 
 class Builds(unittest.TestCase):

@@ -62,8 +62,8 @@ function compact(api, type) {
   return type.is
 }
 
-/** The module `flint:tables`, which the SDK imports. */
-export function tables(api) {
+/** The module `flint:tables`, which the SDK imports. `unnamed`: the calls that this plugin's file does not name. */
+export function tables(api, unnamed = []) {
   const types = {}
   for (const type of api.types.values()) {
     const { kind, name, members } = type
@@ -81,7 +81,7 @@ export function tables(api) {
   }
   const functions = Object.fromEntries(api.functions.map(f => [camel(f.name), f.params.map(p => [camel(p.name), compact(api, p.type)])]))
   const events = Object.fromEntries(api.events.map(e => [camel(e.name), compact(api, e.result)]))
-  const out = { version: api.version, types, functions, events }
+  const out = { version: api.version, types, functions, events, unnamed }
   return Object.entries(out).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)}\n`).join('')
 }
 
