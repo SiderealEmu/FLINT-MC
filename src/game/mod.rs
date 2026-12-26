@@ -1729,6 +1729,8 @@ pub struct Control {
     pub busy_since: std::sync::atomic::AtomicU64,
     /// The length of a game tick in milliseconds (`/tick rate`), for the watchdog's report.
     pub tick_millis: std::sync::atomic::AtomicU32,
+    /// How much of the time between ticks the last ones took, in percent. 0 while the game sleeps.
+    pub load: std::sync::atomic::AtomicU32,
     /// Server list settings the connections read and the management server changes.
     pub motd: parking_lot::RwLock<Arc<str>>,
     /// What a plugin has the server list say in place of these settings.
@@ -1757,6 +1759,7 @@ impl Default for Control {
             low_disk: Default::default(),
             busy_since: Default::default(),
             tick_millis: Default::default(),
+            load: Default::default(),
             motd: parking_lot::RwLock::new(Arc::from("A Minecraft Server")),
             listing: Default::default(),
             max_players: std::sync::atomic::AtomicI32::new(20),

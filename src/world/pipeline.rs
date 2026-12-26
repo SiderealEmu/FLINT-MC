@@ -60,6 +60,9 @@ const FIRST_SEQ: u64 = 1 << 32;
 /// of `FIRST_SEQ` count as such until `Pipeline::tidy` has ranked them.
 const PASSED: u64 = 1 << 31;
 
+/// The rank of steps nobody waits for (`Pipeline::make_ahead`): the workers leave them alone.
+const AHEAD: u64 = 1 << 62;
+
 /// The rank of requests away from every player: as if a player were this many chunks away.
 const ALONE_DISTANCE: u64 = 5;
 
@@ -194,6 +197,9 @@ struct Inner {
     unneeded: bool,
     /// How often `release_memory` was asked for.
     releases: u32,
+    /// The request nobody waits for (`Pipeline::make_ahead`). Once somebody does, it is one like
+    /// all others, and this is None.
+    ahead: Option<ChunkPos>,
     /// A far pipeline (see `Pipeline::far`).
     far: bool,
 }
@@ -237,6 +243,9 @@ pub trait Host: Send + Sync {
     }
     /// A requested chunk is finished: it becomes part of the world.
     fn deliver(&self, pos: ChunkPos, chunk: Chunk);
+    /// The same for one that nobody waits for (`Pipeline::make_ahead`): it is put where `existing`
+    /// finds it, if there is none.
+    fn put_by(&self, _pos: ChunkPos, _chunk: &Chunk) {}
     /// Which requests still matter. None: every one of them, always.
     fn interest(&self) -> Option<Interest> {
         None
@@ -475,6 +484,20 @@ impl Pipeline {
 
     /// Hand a finished chunk to the world, then let waiters and listeners know.
     fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
+        let ahead = self.inner.lock().ahead == Some(pos);
+        if ahead && let Some(h) = self.host() {
+            h.put_by(pos, &chunk);
+            let mut g = self.inner.lock();
+            if g.ahead == Some(pos) {
+                g.ahead = None;
+                g.wanted.remove(&pos);
+                return;
+            }
+            // (Somebody asked for it meanwhile, or it was given up.)
+            if !g.wanted.contains_key(&pos) {
+                return;
+            }
+        }
         // (A surface chunk can be thrown away and asked for again as soon as the host has it: that
         // is a new request, which stays.)
         if self.far {
@@ -514,8 +537,16 @@ impl Pipeline {
     }
 
     fn ask(&self, pos: ChunkPos, prio: Option<u64>) {
+        let mut finished = false;
         let mut g = self.inner.lock();
-        if g.wanted.contains_key(&pos) {
+        if g.ahead == Some(pos) {
+            // From now on somebody waits for it: planned once more, its steps are the workers'.
+            g.ahead = None;
+            g.full_q.remove(&key(AHEAD, pos));
+            // (Not if it is made already. Whoever is about to hand it over does, and the host may
+            // not have it yet: looked for there, it would be made once more.)
+            finished = g.full_gone.contains(&pos) || g.slots.get(&pos).is_some_and(|s| s.stage == Stage::Full);
+        } else if g.wanted.contains_key(&pos) {
             return;
         }
         let prio = prio.unwrap_or_else(|| self.seq.fetch_add(1, Ordering::Relaxed));
@@ -523,9 +554,52 @@ impl Pipeline {
         if !g.far {
             g.fresh.insert(pos);
         }
-        g.plan_q.push_back((pos, prio));
+        if !finished {
+            g.plan_q.push_back((pos, prio));
+        }
         drop(g);
         self.work.notify_all();
+    }
+
+    /// Make a chunk that nobody asked for, on the calling thread and as long as `go_on` says so
+    /// before each step. The workers do nothing for it, unless somebody asks for the same chunk
+    /// meanwhile. (`Host::put_by` gets it.) False: it was given up. Only for one thread at a time.
+    pub fn make_ahead(&self, pos: ChunkPos, go_on: impl Fn() -> bool) -> bool {
+        {
+            let mut g = self.inner.lock();
+            if g.stop || g.wanted.contains_key(&pos) {
+                return false;
+            }
+            g.wanted.insert(pos, AHEAD);
+            g.ahead = Some(pos);
+        }
+        self.run(Job::Plan(pos, AHEAD));
+        loop {
+            let go = go_on();
+            let mut g = self.inner.lock();
+            if g.ahead != Some(pos) {
+                return true;
+            }
+            if g.stop || !go {
+                g.ahead = None;
+                g.wanted.remove(&pos);
+                g.full_q.remove(&key(AHEAD, pos));
+                return false;
+            }
+            match Self::next_step(&mut g, AHEAD..u64::MAX) {
+                Some(job) => {
+                    drop(g);
+                    self.run(job);
+                }
+                // (A worker has one of the chunks it needs.)
+                None => drop(self.work.wait_for(&mut g, Duration::from_millis(20))),
+            }
+        }
+    }
+
+    /// Whether the workers were told to end.
+    pub fn stopped(&self) -> bool {
+        self.inner.lock().stop
     }
 
     /// Someone is blocked on this requested chunk (the simulation): move it, and every step
@@ -573,7 +647,8 @@ impl Pipeline {
     /// Wait until a requested chunk has been delivered.
     pub fn wait_ready(&self, pos: ChunkPos) {
         let mut g = self.inner.lock();
-        while g.wanted.contains_key(&pos) {
+        // (One that is made ahead by now was handed over before that.)
+        while g.wanted.contains_key(&pos) && g.ahead != Some(pos) {
             self.done.wait(&mut g);
         }
     }
@@ -713,21 +788,29 @@ impl Pipeline {
             // Already a full chunk (it existed, or was generated before): hand it over.
             let c = g.slots[&pos].chunk.clone().unwrap();
             g.open.insert(pos);
-            self.found_full(g, &existing);
+            self.found_full(g, pos, &existing);
             return Some(c);
         }
         for p in around(pos, 2) {
             self.check_features(g, p);
         }
         self.check_full(g, pos);
-        self.found_full(g, &existing);
+        self.found_full(g, pos, &existing);
         None
     }
 
     /// These chunks turned out to exist: the steps around them that other requests wait for
     /// may be able to run now (those requests were planned while the lookup was going on).
-    fn found_full(&self, g: &mut Inner, existing: &[ChunkPos]) {
+    /// One that is wanted itself is handed over: `pos` is by whoever plans it, others are
+    /// planned again for that.
+    fn found_full(&self, g: &mut Inner, pos: ChunkPos, existing: &[ChunkPos]) {
         for &q in existing {
+            if q != pos
+                && g.slots.get(&q).is_some_and(|s| s.stage == Stage::Full)
+                && let Some(&prio) = g.wanted.get(&q)
+            {
+                g.plan_q.push_back((q, prio));
+            }
             around(q, 1).for_each(|p| self.check_features(g, p));
             around(q, 2).for_each(|p| self.check_full(g, p));
         }
@@ -766,6 +849,25 @@ impl Pipeline {
         if let Some((p, prio)) = g.plan_q.pop_front() {
             return Some(Job::Plan(p, prio));
         }
+        if let Some(j) = Self::next_step(g, 0..if held { PASSED } else { AHEAD }) {
+            return Some(j);
+        }
+        // (What is made ahead goes on with the chunks that lie open.)
+        if held || g.ahead.is_some() {
+            return None;
+        }
+        while let Some(&p) = g.open.iter().next() {
+            g.open.remove(&p);
+            if let Some(j) = Self::pack_job(g, p) {
+                return Some(j);
+            }
+        }
+        None
+    }
+
+    /// The same of those with a rank.
+    fn next_step(g: &mut Inner, ranks: std::ops::Range<u64>) -> Option<Job> {
+        let ranks = (ranks.start, i32::MIN, i32::MIN)..(ranks.end, i32::MIN, i32::MIN);
         // A step was queued when the chunks it needs had got far enough. Chunks may be forgotten
         // and begun anew since (`trim`, or a host that lost one): then the step waits for them
         // again.
@@ -776,7 +878,7 @@ impl Pipeline {
                 1 => &g.features_q,
                 _ => &g.terrain_q,
             };
-            let found = q.iter().copied().take_while(|e| !held || e.0 < PASSED).find(|&(_, x, z)| {
+            let found = q.range(ranks.clone()).copied().find(|&(_, x, z)| {
                 let p = ChunkPos { x, z };
                 match which {
                     0 if g.far => ready(g, p, 0, Stage::Featured),
@@ -801,25 +903,16 @@ impl Pipeline {
             g.slots.get_mut(&p).unwrap().stage = Stage::Decorating;
             return Some(Job::Features(p));
         }
-        while let Some(p) = g.cold.pop() {
+        while ranks.start.0 == 0
+            && let Some(p) = g.cold.pop()
+        {
             if let Some(j) = Self::pack_job(g, p) {
                 return Some(j);
             }
         }
-        if let Some(p) = take(g, 2) {
-            g.slots.get_mut(&p).unwrap().busy = true;
-            return Some(Job::Terrain(p));
-        }
-        if held {
-            return None;
-        }
-        while let Some(&p) = g.open.iter().next() {
-            g.open.remove(&p);
-            if let Some(j) = Self::pack_job(g, p) {
-                return Some(j);
-            }
-        }
-        None
+        let p = take(g, 2)?;
+        g.slots.get_mut(&p).unwrap().busy = true;
+        Some(Job::Terrain(p))
     }
 
     fn pack_job(g: &mut Inner, p: ChunkPos) -> Option<Job> {
@@ -891,284 +984,287 @@ impl Pipeline {
                 }
             };
             worked = true;
-            match job {
-                Job::Plan(pos, prio) => {
-                    // The request was called off (`trim`).
-                    if !self.inner.lock().wanted.contains_key(&pos) {
-                        continue;
-                    }
-                    // Generated before and dropped here: the world has it (memory or disk).
-                    if self.inner.lock().full_gone.contains(&pos) {
-                        match self.existing(pos) {
-                            Some(Found::Full(c)) => self.deliver(pos, c),
-                            _ => {
-                                let mut g = self.inner.lock();
-                                g.full_gone.remove(&pos);
-                                self.plan_again(&mut g, pos, pos);
-                                g.plan_q.push_back((pos, prio));
-                            }
-                        }
-                        self.work.notify_all();
-                        continue;
-                    }
-                    let missing = {
-                        let mut g = self.inner.lock();
-                        if self.generator.own.is_some() && !self.begin_anew(&mut g, pos) {
-                            // (It takes some milliseconds.)
+            self.run(job);
+        }
+    }
+
+    /// One step.
+    fn run(&self, job: Job) {
+        match job {
+            Job::Plan(pos, _) => {
+                // (Its rank may be another by now, or the request was called off: `trim`.)
+                let Some(prio) = self.inner.lock().wanted.get(&pos).copied() else { return };
+                // Generated before and dropped here: the world has it (memory or disk).
+                if self.inner.lock().full_gone.contains(&pos) {
+                    match self.existing(pos) {
+                        Some(Found::Full(c)) => self.deliver(pos, c),
+                        _ => {
+                            let mut g = self.inner.lock();
+                            g.full_gone.remove(&pos);
+                            self.plan_again(&mut g, pos, pos);
                             g.plan_q.push_back((pos, prio));
-                            self.work.wait_for(&mut g, Duration::from_millis(5));
-                            continue;
                         }
-                        self.missing(&mut g, pos, prio)
+                    }
+                    self.work.notify_all();
+                    return;
+                }
+                let missing = {
+                    let mut g = self.inner.lock();
+                    if self.generator.own.is_some() && !self.begin_anew(&mut g, pos) {
+                        // (It takes some milliseconds.)
+                        g.plan_q.push_back((pos, prio));
+                        self.work.wait_for(&mut g, Duration::from_millis(5));
+                        return;
+                    }
+                    self.missing(&mut g, pos, prio)
+                };
+                let found: Vec<(ChunkPos, Option<Found>)> = missing
+                    .into_iter()
+                    .map(|q| match self.existing(q) {
+                        // (The world may want it because it could not read it: then it is made anew.)
+                        Some(Found::Shut(mut m)) if q == pos => match m.filed() {
+                            Some(raw) => (q, self.host().and_then(|h| h.unfold(q, raw))),
+                            None => (q, Some(Found::Shut(m))),
+                        },
+                        Some(Found::Filed(raw, _)) if q == pos => (q, self.host().and_then(|h| h.unfold(q, raw))),
+                        found => (q, found),
+                    })
+                    .collect();
+                let full = {
+                    let mut g = self.inner.lock();
+                    self.plan(&mut g, pos, prio, found)
+                };
+                if let Some(c) = full {
+                    let mut c = {
+                        let mut c = c.lock();
+                        self.unfold(pos, &mut c);
+                        c.copy()
                     };
-                    let found: Vec<(ChunkPos, Option<Found>)> = missing
-                        .into_iter()
-                        .map(|q| match self.existing(q) {
-                            // (The world may want it because it could not read it: then it is made anew.)
-                            Some(Found::Shut(mut m)) if q == pos => match m.filed() {
-                                Some(raw) => (q, self.host().and_then(|h| h.unfold(q, raw))),
-                                None => (q, Some(Found::Shut(m))),
-                            },
-                            Some(Found::Filed(raw, _)) if q == pos => (q, self.host().and_then(|h| h.unfold(q, raw))),
-                            found => (q, found),
+                    c.settle(self.spot(pos));
+                    self.deliver(pos, c);
+                }
+            }
+            Job::Terrain(p) => {
+                // terrain shaped around the structures that reach this chunk
+                let proto = if self.far {
+                    Box::new(self.far_terrain(p))
+                } else {
+                    let beard = self.structures.as_ref().and_then(|st| Beardifier::for_chunk(&st.references(&self.generator, p.x, p.z), p.x, p.z));
+                    Box::new(self.generator.generate_shaped(p.x, p.z, beard.as_ref().map(|b| b as &dyn FieldSampler)))
+                };
+                let proto = self.to_wait(proto);
+                let mut g = self.inner.lock();
+                let s = g.slots.get_mut(&p).unwrap();
+                if proto.extra.missing != 0 && proto.extra.missing != super::worldgen::own::loaded() {
+                    // Somebody who may make it has come meanwhile.
+                    s.busy = false;
+                    let prio = s.prio;
+                    g.terrain_q.insert(key(prio, p));
+                    return;
+                }
+                s.missing = proto.extra.missing;
+                s.proto = Some(Held::Open(proto));
+                s.stage = Stage::Terrain;
+                s.busy = false;
+                g.open.insert(p);
+                for q in around(p, 1) {
+                    self.check_features(&mut g, q);
+                }
+            }
+            Job::Features(p) => {
+                // The 3x3 are busy, so their protos are this step's alone. A neighbour that
+                // was already a full chunk is read from a copy: features never change it.
+                let taken: Vec<(Option<Held>, Option<Arc<Mutex<Made>>>)> = {
+                    let mut g = self.inner.lock();
+                    around(p, 1)
+                        .map(|q| {
+                            let s = g.slots.get_mut(&q).unwrap();
+                            (s.proto.take(), s.chunk.clone())
                         })
-                        .collect();
-                    let full = {
-                        let mut g = self.inner.lock();
-                        self.plan(&mut g, pos, prio, found)
-                    };
-                    if let Some(c) = full {
-                        let mut c = {
-                            let mut c = c.lock();
-                            self.unfold(pos, &mut c);
-                            c.copy()
-                        };
-                        c.settle(self.spot(pos));
-                        self.deliver(pos, c);
+                        .collect()
+                };
+                let mut protos: Vec<Box<Proto>> = taken
+                    .into_iter()
+                    .zip(around(p, 1))
+                    .map(|((proto, chunk), q)| match proto {
+                        Some(h) => self.proto(q, h),
+                        None => {
+                            let chunk = chunk.expect("neighbour has terrain");
+                            let mut chunk = chunk.lock();
+                            self.unfold(q, &mut chunk);
+                            let (shift, x, z) = if self.far { Self::as_coarse(q) } else { (0, q.x, q.z) };
+                            let mut p = Box::new(from_chunk(chunk.open(), x, z));
+                            p.step = 1 << shift;
+                            p
+                        }
+                    })
+                    .collect();
+                if self.far {
+                    self.far_features(p, &mut protos);
+                } else {
+                    let refs = self.structures.as_ref().map(|st| st.references(&self.generator, p.x, p.z));
+                    self.generator.decorate(protos.iter_mut().map(|b| &mut **b).collect(), refs.as_deref());
+                }
+                // Chunks whose 3x3 have all had their features can no longer change: they
+                // become world chunks (and stay busy until then).
+                let (mut finals, mut waiting) = (Vec::new(), Vec::new());
+                {
+                    let mut g = self.inner.lock();
+                    g.slots.get_mut(&p).unwrap().stage = Stage::Featured;
+                    for (q, proto) in around(p, 1).zip(protos) {
+                        // (Or as good as full, beside one that was begun anew.)
+                        if g.slots[&q].stage == Stage::Full || g.slots[&q].chunk.is_some() {
+                            g.slots.get_mut(&q).unwrap().busy = false;
+                            g.open.insert(q);
+                        } else if around(q, 1).all(|r| Self::done_enough(&g, r, Stage::Featured)) {
+                            finals.push((q, proto));
+                        } else {
+                            waiting.push((q, proto));
+                        }
                     }
                 }
-                Job::Terrain(p) => {
-                    // terrain shaped around the structures that reach this chunk
-                    let proto = if self.far {
-                        Box::new(self.far_terrain(p))
-                    } else {
-                        let beard = self.structures.as_ref().and_then(|st| Beardifier::for_chunk(&st.references(&self.generator, p.x, p.z), p.x, p.z));
-                        Box::new(self.generator.generate_shaped(p.x, p.z, beard.as_ref().map(|b| b as &dyn FieldSampler)))
-                    };
-                    let proto = self.to_wait(proto);
-                    let mut g = self.inner.lock();
-                    let s = g.slots.get_mut(&p).unwrap();
-                    if proto.extra.missing != 0 && proto.extra.missing != super::worldgen::own::loaded() {
-                        // Somebody who may make it has come meanwhile.
-                        s.busy = false;
-                        let prio = s.prio;
-                        g.terrain_q.insert(key(prio, p));
-                        continue;
-                    }
-                    s.missing = proto.extra.missing;
+                let waiting: Vec<_> = waiting.into_iter().map(|(q, proto)| (q, self.to_wait(proto))).collect();
+                let chunks: Vec<(ChunkPos, Chunk)> = finals
+                    .into_iter()
+                    .map(|(q, proto)| (q, self.world_chunk(q, &proto)))
+                    .collect();
+                // (`open` may still name them: `Job::Pack` skips slots without a proto.)
+                let mut g = self.inner.lock();
+                for (q, proto) in waiting {
+                    let s = g.slots.get_mut(&q).unwrap();
                     s.proto = Some(Held::Open(proto));
-                    s.stage = Stage::Terrain;
                     s.busy = false;
-                    g.open.insert(p);
-                    for q in around(p, 1) {
-                        self.check_features(&mut g, q);
-                    }
+                    s.saved = false;
+                    g.open.insert(q);
                 }
-                Job::Features(p) => {
-                    // The 3x3 are busy, so their protos are this step's alone. A neighbour that
-                    // was already a full chunk is read from a copy: features never change it.
-                    let taken: Vec<(Option<Held>, Option<Arc<Mutex<Made>>>)> = {
-                        let mut g = self.inner.lock();
-                        around(p, 1)
-                            .map(|q| {
-                                let s = g.slots.get_mut(&q).unwrap();
-                                (s.proto.take(), s.chunk.clone())
-                            })
-                            .collect()
-                    };
-                    let mut protos: Vec<Box<Proto>> = taken
-                        .into_iter()
-                        .zip(around(p, 1))
-                        .map(|((proto, chunk), q)| match proto {
-                            Some(h) => self.proto(q, h),
-                            None => {
-                                let chunk = chunk.expect("neighbour has terrain");
-                                let mut chunk = chunk.lock();
-                                self.unfold(q, &mut chunk);
-                                let (shift, x, z) = if self.far { Self::as_coarse(q) } else { (0, q.x, q.z) };
-                                let mut p = Box::new(from_chunk(chunk.open(), x, z));
-                                p.step = 1 << shift;
-                                p
-                            }
-                        })
-                        .collect();
-                    if self.far {
-                        self.far_features(p, &mut protos);
-                    } else {
-                        let refs = self.structures.as_ref().map(|st| st.references(&self.generator, p.x, p.z));
-                        self.generator.decorate(protos.iter_mut().map(|b| &mut **b).collect(), refs.as_deref());
-                    }
-                    // Chunks whose 3x3 have all had their features can no longer change: they
-                    // become world chunks (and stay busy until then).
-                    let (mut finals, mut waiting) = (Vec::new(), Vec::new());
-                    {
-                        let mut g = self.inner.lock();
-                        g.slots.get_mut(&p).unwrap().stage = Stage::Featured;
-                        for (q, proto) in around(p, 1).zip(protos) {
-                            // (Or as good as full, beside one that was begun anew.)
-                            if g.slots[&q].stage == Stage::Full || g.slots[&q].chunk.is_some() {
-                                g.slots.get_mut(&q).unwrap().busy = false;
-                                g.open.insert(q);
-                            } else if around(q, 1).all(|r| Self::done_enough(&g, r, Stage::Featured)) {
-                                finals.push((q, proto));
-                            } else {
-                                waiting.push((q, proto));
-                            }
-                        }
-                    }
-                    let waiting: Vec<_> = waiting.into_iter().map(|(q, proto)| (q, self.to_wait(proto))).collect();
-                    let chunks: Vec<(ChunkPos, Chunk)> = finals
-                        .into_iter()
-                        .map(|(q, proto)| (q, self.world_chunk(q, &proto)))
-                        .collect();
-                    // (`open` may still name them: `Job::Pack` skips slots without a proto.)
-                    let mut g = self.inner.lock();
-                    for (q, proto) in waiting {
-                        let s = g.slots.get_mut(&q).unwrap();
-                        s.proto = Some(Held::Open(proto));
-                        s.busy = false;
-                        s.saved = false;
-                        g.open.insert(q);
-                    }
-                    for (q, chunk) in chunks {
-                        let s = g.slots.get_mut(&q).unwrap();
-                        s.chunk = Some(Arc::new(Mutex::new(Made::new(chunk))));
-                        s.busy = false;
-                        s.saved = false;
-                        g.open.insert(q);
-                    }
-                    let wanted: Vec<ChunkPos> = around(p, 2).filter(|q| g.wanted.contains_key(q)).collect();
-                    for q in wanted {
-                        self.check_full(&mut g, q);
-                    }
+                for (q, chunk) in chunks {
+                    let s = g.slots.get_mut(&q).unwrap();
+                    s.chunk = Some(Arc::new(Mutex::new(Made::new(chunk))));
+                    s.busy = false;
+                    s.saved = false;
+                    g.open.insert(q);
                 }
-                Job::Pack(p) => {
-                    let (proto, chunk) = {
-                        let mut g = self.inner.lock();
-                        let s = g.slots.get_mut(&p).unwrap();
-                        (s.proto.take(), s.chunk.clone())
-                    };
-                    let held = proto.map(|h| match h {
-                        Held::Open(proto) => Held::pack(proto),
-                        packed => packed,
-                    });
-                    if let Some(c) = chunk {
-                        c.lock().stow();
-                    }
+                let wanted: Vec<ChunkPos> = around(p, 2).filter(|q| g.wanted.contains_key(q)).collect();
+                for q in wanted {
+                    self.check_full(&mut g, q);
+                }
+            }
+            Job::Pack(p) => {
+                let (proto, chunk) = {
                     let mut g = self.inner.lock();
                     let s = g.slots.get_mut(&p).unwrap();
-                    s.proto = held;
-                    s.busy = false;
+                    (s.proto.take(), s.chunk.clone())
+                };
+                let held = proto.map(|h| match h {
+                    Held::Open(proto) => Held::pack(proto),
+                    packed => packed,
+                });
+                if let Some(c) = chunk {
+                    c.lock().stow();
                 }
-                Job::Full(p) if self.far => {
-                    // A surface chunk's light is worked out within the chunk alone.
-                    let (chunk, lit) = {
-                        let mut g = self.inner.lock();
-                        let s = g.slots.get_mut(&p).unwrap();
-                        if s.chunk.is_none() {
-                            let proto = s.proto.take().expect("a featured chunk").open();
-                            s.chunk = Some(Arc::new(Mutex::new(Made::new(to_chunk(&proto, self.dim)))));
-                        }
-                        (s.chunk.clone().unwrap(), s.lit)
-                    };
-                    let finished = {
-                        let mut c = chunk.lock();
-                        let c = c.open();
-                        if !lit {
-                            // Nothing in a surface chunk ever ticks or is saved: the
-                            // ticks and post-processing marks of generation are dropped.
-                            // (Its heightmaps are `to_chunk`'s: nothing changed it since.)
-                            c.extra = Default::default();
-                            light::relight_chunk_standalone(c);
-                            for l in c.sky.iter_mut().chain(c.block_light.iter_mut()) {
-                                l.normalize();
-                            }
-                        }
-                        c.clone()
-                    };
+                let mut g = self.inner.lock();
+                let s = g.slots.get_mut(&p).unwrap();
+                s.proto = held;
+                s.busy = false;
+            }
+            Job::Full(p) if self.far => {
+                // A surface chunk's light is worked out within the chunk alone.
+                let (chunk, lit) = {
                     let mut g = self.inner.lock();
                     let s = g.slots.get_mut(&p).unwrap();
-                    s.busy = false;
-                    s.lit = true;
-                    s.stage = Stage::Full;
-                    let wanted = g.wanted.contains_key(&p);
-                    Self::collect(&mut g, p);
-                    drop(g);
-                    if wanted {
-                        self.deliver(p, finished);
+                    if s.chunk.is_none() {
+                        let proto = s.proto.take().expect("a featured chunk").open();
+                        s.chunk = Some(Arc::new(Mutex::new(Made::new(to_chunk(&proto, self.dim)))));
                     }
-                }
-                Job::Full(p) => {
-                    // Usually the last features step around a chunk made its world chunk. Not
-                    // if that neighbour had its features already and was looked up only later
-                    // (a finished chunk read back): then it is made here.
-                    let protos: Vec<(ChunkPos, Held)> = {
-                        let mut g = self.inner.lock();
-                        around(p, 1)
-                            .filter_map(|q| {
-                                let s = g.slots.get_mut(&q).unwrap();
-                                if s.chunk.is_some() { None } else { Some((q, s.proto.take().expect("a featured chunk"))) }
-                            })
-                            .collect()
-                    };
-                    for (q, proto) in protos {
-                        let c = self.world_chunk(q, &self.proto(q, proto));
-                        self.inner.lock().slots.get_mut(&q).unwrap().chunk = Some(Arc::new(Mutex::new(Made::new(c))));
-                    }
-                    let (chunks, unlit): (Vec<Arc<Mutex<Made>>>, Vec<bool>) = {
-                        let g = self.inner.lock();
-                        around(p, 1).map(|q| (g.slots[&q].chunk.clone().unwrap(), !g.slots[&q].lit)).unzip()
-                    };
-                    let finished = {
-                        let mut guards: Vec<_> = chunks.iter().map(|c| c.lock()).collect();
-                        guards.iter_mut().zip(around(p, 1)).for_each(|(c, q)| self.unfold(q, c));
-                        for (gd, unlit) in guards.iter_mut().zip(&unlit) {
-                            if *unlit {
-                                let gd = gd.open();
-                                gd.recompute_heightmaps();
-                                light::relight_chunk_standalone(gd);
-                            }
-                        }
-                        let mut area = Area { cx: p.x, cz: p.z, chunks: guards.iter_mut().map(|g| g.open()).collect() };
-                        light::relight_borders(&mut area);
-                        let c = &mut *area.chunks[4];
+                    (s.chunk.clone().unwrap(), s.lit)
+                };
+                let finished = {
+                    let mut c = chunk.lock();
+                    let c = c.open();
+                    if !lit {
+                        // Nothing in a surface chunk ever ticks or is saved: the
+                        // ticks and post-processing marks of generation are dropped.
+                        // (Its heightmaps are `to_chunk`'s: nothing changed it since.)
+                        c.extra = Default::default();
+                        light::relight_chunk_standalone(c);
                         for l in c.sky.iter_mut().chain(c.block_light.iter_mut()) {
                             l.normalize();
                         }
-                        // Its blocks are what they will be, for the players as for the neighbours
-                        // that still need it: made small here, it is copied, stowed away and kept
-                        // in a third of the memory.
-                        c.settle(self.spot(p));
-                        c.clone()
-                    };
-                    let mut g = self.inner.lock();
-                    for (q, unlit) in around(p, 1).zip(unlit) {
-                        let s = g.slots.get_mut(&q).unwrap();
-                        s.busy = false;
-                        s.lit |= unlit;
-                        g.open.insert(q);
                     }
-                    g.slots.get_mut(&p).unwrap().stage = Stage::Full;
-                    let wanted = g.wanted.contains_key(&p);
-                    Self::collect(&mut g, p);
-                    drop(g);
-                    if wanted {
-                        self.deliver(p, finished);
-                    }
+                    c.clone()
+                };
+                let mut g = self.inner.lock();
+                let s = g.slots.get_mut(&p).unwrap();
+                s.busy = false;
+                s.lit = true;
+                s.stage = Stage::Full;
+                let wanted = g.wanted.contains_key(&p);
+                Self::collect(&mut g, p);
+                drop(g);
+                if wanted {
+                    self.deliver(p, finished);
                 }
             }
-            self.work.notify_all();
+            Job::Full(p) => {
+                // Usually the last features step around a chunk made its world chunk. Not
+                // if that neighbour had its features already and was looked up only later
+                // (a finished chunk read back): then it is made here.
+                let protos: Vec<(ChunkPos, Held)> = {
+                    let mut g = self.inner.lock();
+                    around(p, 1)
+                        .filter_map(|q| {
+                            let s = g.slots.get_mut(&q).unwrap();
+                            if s.chunk.is_some() { None } else { Some((q, s.proto.take().expect("a featured chunk"))) }
+                        })
+                        .collect()
+                };
+                for (q, proto) in protos {
+                    let c = self.world_chunk(q, &self.proto(q, proto));
+                    self.inner.lock().slots.get_mut(&q).unwrap().chunk = Some(Arc::new(Mutex::new(Made::new(c))));
+                }
+                let (chunks, unlit): (Vec<Arc<Mutex<Made>>>, Vec<bool>) = {
+                    let g = self.inner.lock();
+                    around(p, 1).map(|q| (g.slots[&q].chunk.clone().unwrap(), !g.slots[&q].lit)).unzip()
+                };
+                let finished = {
+                    let mut guards: Vec<_> = chunks.iter().map(|c| c.lock()).collect();
+                    guards.iter_mut().zip(around(p, 1)).for_each(|(c, q)| self.unfold(q, c));
+                    for (gd, unlit) in guards.iter_mut().zip(&unlit) {
+                        if *unlit {
+                            let gd = gd.open();
+                            gd.recompute_heightmaps();
+                            light::relight_chunk_standalone(gd);
+                        }
+                    }
+                    let mut area = Area { cx: p.x, cz: p.z, chunks: guards.iter_mut().map(|g| g.open()).collect() };
+                    light::relight_borders(&mut area);
+                    let c = &mut *area.chunks[4];
+                    for l in c.sky.iter_mut().chain(c.block_light.iter_mut()) {
+                        l.normalize();
+                    }
+                    // Its blocks are what they will be, for the players as for the neighbours
+                    // that still need it: made small here, it is copied, stowed away and kept
+                    // in a third of the memory.
+                    c.settle(self.spot(p));
+                    c.clone()
+                };
+                let mut g = self.inner.lock();
+                for (q, unlit) in around(p, 1).zip(unlit) {
+                    let s = g.slots.get_mut(&q).unwrap();
+                    s.busy = false;
+                    s.lit |= unlit;
+                    g.open.insert(q);
+                }
+                g.slots.get_mut(&p).unwrap().stage = Stage::Full;
+                let wanted = g.wanted.contains_key(&p);
+                Self::collect(&mut g, p);
+                drop(g);
+                if wanted {
+                    self.deliver(p, finished);
+                }
+            }
         }
+        self.work.notify_all();
     }
 
     /// Drop chunks nothing will read again: full chunks whose 3x3 are all full.
@@ -1250,8 +1346,11 @@ impl Pipeline {
             // Kept requests outside every view, and the steps they need (see `missing`).
             let mut alone: HashMap<ChunkPos, i32> = HashMap::new();
             let mut urgent: HashSet<ChunkPos> = HashSet::new();
-            let (slots, fresh) = (&g.slots, &g.fresh);
+            let (slots, fresh, ahead) = (&g.slots, &g.fresh, g.ahead);
             g.wanted.retain(|&p, prio| {
+                if ahead == Some(p) {
+                    return true;
+                }
                 let waited_for = *prio == 0;
                 if waited_for {
                     urgent.extend(around(p, 3));
@@ -1273,7 +1372,8 @@ impl Pipeline {
                 }
                 keep
             });
-            let needed = |p: ChunkPos, r: i32| viewed(p, r) || alone.get(&p).is_some_and(|&d| d <= r);
+            let waited_for = |p: ChunkPos, r: i32| viewed(p, r) || alone.get(&p).is_some_and(|&d| d <= r);
+            let needed = |p: ChunkPos, r: i32| waited_for(p, r) || ahead.is_some_and(|a| (a.x - p.x).abs().max((a.z - p.z).abs()) <= r);
             let mut drop_them = Vec::new();
             let mut idle = HashSet::new();
             // Untouched terrain is known by having no such neighbours: what they did to it has to
@@ -1304,7 +1404,13 @@ impl Pipeline {
                 g.slots.shrink_to_fit();
             }
             for (p, s) in &mut g.slots {
-                s.prio = if urgent.contains(p) { 0 } else { rank(*p) };
+                s.prio = if urgent.contains(p) {
+                    0
+                } else if waited_for(*p, 3) {
+                    rank(*p)
+                } else {
+                    AHEAD
+                };
                 s.idle = idle.contains(p);
             }
             // A chunk that stays but is not needed now is queued again by the next request
@@ -1845,6 +1951,91 @@ pub(super) mod tests {
         }
         p.stop();
         real.stop();
+    }
+
+    /// A host that takes its time, counts what it is given, and wants a chunk just while it is put by.
+    #[derive(Default)]
+    struct Slow {
+        pipeline: std::sync::OnceLock<Arc<Pipeline>>,
+        has: Mutex<HashMap<ChunkPos, Chunk>>,
+        /// This one takes long to look up.
+        slow: Mutex<Option<ChunkPos>>,
+        wants: Option<ChunkPos>,
+        given: Mutex<Vec<ChunkPos>>,
+    }
+    impl Host for Slow {
+        fn existing(&self, pos: ChunkPos) -> Option<Found> {
+            if *self.slow.lock() == Some(pos) {
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            self.has.lock().get(&pos).cloned().map(Found::Full)
+        }
+        fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
+            self.given.lock().push(pos);
+            self.has.lock().insert(pos, chunk);
+        }
+        fn put_by(&self, pos: ChunkPos, chunk: &Chunk) {
+            if self.wants == Some(pos) {
+                self.pipeline.get().unwrap().request(pos);
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            self.has.lock().entry(pos).or_insert_with(|| chunk.clone());
+        }
+    }
+
+    fn slow(name: &str, host: Slow) -> (Arc<Slow>, Arc<Pipeline>) {
+        use crate::world::worldgen::own::{Plan, set_maker};
+        let dim = super::super::dim::Dim::Overworld;
+        set_maker(name, Arc::new(Flat));
+        let plan = Plan::parse(&Plan::to_json(name, "x", &["minecraft:forest".into()], false)).unwrap();
+        let (host, p) = (Arc::new(host), Pipeline::for_dim(plan.generator(5, dim).unwrap(), 2, false, dim));
+        let weak: std::sync::Weak<dyn Host> = Arc::downgrade(&host) as _;
+        p.set_host(weak);
+        let _ = host.pipeline.set(p.clone());
+        (host, p)
+    }
+
+    fn until(what: &str, f: impl Fn() -> bool) {
+        let since = Instant::now();
+        while !f() {
+            assert!(since.elapsed().as_secs() < 30, "{what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// A chunk somebody asks for just when it was made ahead, before it is where the host finds it,
+    /// is handed over and not made again.
+    #[test]
+    fn asked_for_while_it_is_put_by() {
+        let c = ChunkPos { x: 3, z: -2 };
+        let (host, p) = slow("pipe-put-by", Slow { wants: Some(c), ..Slow::default() });
+        for q in around(c, 1).filter(|q| *q != c).chain([c]) {
+            assert!(p.make_ahead(q, || true));
+        }
+        until("the request was forgotten", || !p.is_wanted(c));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(*host.given.lock(), [c]);
+        assert_eq!(p.stats().1, 0);
+        p.stop();
+    }
+
+    /// A chunk that is there, asked for while it is looked up for its neighbour, is handed over.
+    #[test]
+    fn found_for_a_neighbour() {
+        let (a, c) = (ChunkPos { x: 0, z: 0 }, ChunkPos { x: 2, z: 1 });
+        let (host, p) = slow("pipe-found", Slow::default());
+        assert!(p.make_ahead(c, || true));
+        let made = std::mem::take(&mut *host.has.lock());
+        p.stop();
+        let (host, p) = slow("pipe-found", Slow { has: Mutex::new(made), slow: Mutex::new(Some(c)), ..Slow::default() });
+        p.request(a);
+        std::thread::sleep(Duration::from_millis(100));
+        p.request(c);
+        until("a request was forgotten", || p.stats().1 == 0);
+        let mut given = host.given.lock().clone();
+        given.sort_by_key(|p| p.x);
+        assert_eq!(given, [a, c]);
+        p.stop();
     }
 
     struct Flat;
