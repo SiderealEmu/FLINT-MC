@@ -333,7 +333,13 @@ def serve(side, d, case, vdir, flint, port, backwards=False, few=False):
                     say('execute in %s if loaded %d 64 %d run say %s' % (dim, cx * 16, cz * 16, mark))
                     time.sleep(0.02 if k or few else 0.3)
             if few:
-                time.sleep(0.4)  # (Water flows once a chunk ticks, which is a little later.)
+                # (Chunks tick when those around are there. A command that looks at a block waits for its chunk.)
+                for cx, cz in [(cx, cz) for cx in range(x - 2, x + SIZE + 2) for cz in range(z - 2, z + SIZE + 2) if not (x - 1 <= cx <= x + SIZE and z - 1 <= cz <= z + SIZE)]:
+                    say('execute in %s if block %d 64 %d stone' % (dim, cx * 16, cz * 16))
+                for k in range(2):  # (Water flows once a chunk ticks, which is a little later; a tick with much of it takes long.)
+                    say('say ticked-%d-%d-' % (i, k))
+                    until(lambda t: 'ticked-%d-%d-' % (i, k) in t, 60)
+                    time.sleep(0.1)
                 say('execute in %s run forceload remove all' % dim)
         say('save-all flush')
         time.sleep(1)
