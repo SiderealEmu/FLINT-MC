@@ -625,7 +625,7 @@ fn keep_current(p: &mut crate::game::mob::track::MobSpawn, u: &crate::game::mob:
             p.passengers = list.clone();
             p.seats = seats.clone();
         }
-        MobUpdate::Equipment { slots, .. } | MobUpdate::InHands { slots, .. } => {
+        MobUpdate::Equipment { slots, .. } | MobUpdate::OnShape { slots, .. } => {
             for (i, stack) in slots {
                 if let Some(e) = p.equipment.get_mut(*i as usize) {
                     *e = stack.clone();

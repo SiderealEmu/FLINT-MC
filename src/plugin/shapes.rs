@@ -23,6 +23,7 @@ use super::MobShape;
 use super::content::{JavaFiles, split};
 use super::formula::{Facts, Formula, STEP};
 use super::models::Face;
+use super::worn::{self, Limb};
 use crate::skin::image::Image;
 use serde_json::{Value as Json, json};
 use std::fmt::Write;
@@ -54,15 +55,15 @@ pub const DEATH: &str = "death";
 
 /// One box of a bone, in the file's frame.
 #[derive(Clone, Debug, PartialEq)]
-struct Cube {
-    origin: [f32; 3],
-    size: [f32; 3],
-    inflate: f32,
+pub struct Cube {
+    pub(super) origin: [f32; 3],
+    pub(super) size: [f32; 3],
+    pub(super) inflate: f32,
     /// Degrees and the point it turns round.
-    turn: Option<([f32; 3], [f32; 3])>,
+    pub(super) turn: Option<([f32; 3], [f32; 3])>,
     /// By its Java name in the world, with what it shows of the picture in the file's own
     /// pixels (left, top, right, bottom as Java has them) and quarter turns.
-    faces: Vec<(Face, [f32; 4], u16)>,
+    pub(super) faces: Vec<(Face, [f32; 4], u16)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -70,10 +71,10 @@ pub struct Bone {
     pub name: String,
     /// An earlier bone.
     pub parent: Option<u16>,
-    pivot: [f32; 3],
+    pub(super) pivot: [f32; 3],
     /// Degrees.
     turn: [f32; 3],
-    cubes: Vec<Cube>,
+    pub(super) cubes: Vec<Cube>,
     /// How much larger than its item model it is shown on Java, whose models are small.
     grow: f32,
 }
@@ -161,10 +162,12 @@ pub struct Shape {
     pub rid: i32,
     /// Parents before children.
     pub bones: Vec<Bone>,
-    /// The bones that have boxes: those Java clients have an entity for.
+    /// The bones that have boxes, or that armour is drawn on: those Java clients have an entity for.
     pub drawn: Vec<u16>,
     /// The bones what it holds is in, and whether that is its left hand.
     pub hands: Vec<(u16, bool)>,
+    /// The bones that armour is drawn on, if it is on any.
+    pub limbs: Vec<(u16, Limb)>,
     /// The bone that turns to where the mob looks.
     pub head: Option<u16>,
     /// By name.
@@ -240,7 +243,7 @@ fn pair(v: &Json) -> Result<[f32; 2], String> {
 }
 
 /// The faces of a box whose picture is laid out as a player's skin is, from `at` on.
-fn box_faces(at: [f32; 2], size: [f32; 3], mirror: bool) -> [(Face, [f32; 4]); 6] {
+pub(super) fn box_faces(at: [f32; 2], size: [f32; 3], mirror: bool) -> [(Face, [f32; 4]); 6] {
     // (Blockbench and the game count whole pixels only.)
     let [w, h, d] = size.map(|v| (v + 1e-4).floor());
     let [u, v] = at;
@@ -527,7 +530,7 @@ pub fn read(id: &str, s: &MobShape, rid: i32) -> Result<Shape, String> {
         return Err(format!("its picture is {}x{}: each side must be {least} to {most}", picture.w, picture.h));
     }
     let translucent = (0..picture.h).any(|y| (0..picture.w).any(|x| (26..=229).contains(&picture.get(x, y)[3])));
-    let (bones, raw, uv_size) = geometry(&s.geometry)?;
+    let (mut bones, raw, uv_size) = geometry(&s.geometry)?;
     let mut animations = match &s.animations {
         Some(text) if !text.trim().is_empty() => animations(text, &bones.iter().map(|b| b.name.as_str()).collect::<Vec<_>>())?,
         _ => Vec::new(),
@@ -542,13 +545,19 @@ pub fn read(id: &str, s: &MobShape, rid: i32) -> Result<Shape, String> {
         }
     };
     let (ns, name) = split(id);
+    let limbs: Vec<_> = (0..).zip(&bones).filter(|_| s.armour).filter_map(|(i, b)| Some((i, Limb::named(&b.name)?))).collect();
+    for (i, _) in &limbs {
+        let b = &mut bones[*i as usize];
+        b.grow = ((b.reach() + worn::FARTHEST) / MODEL_REACH).max(1.0);
+    }
     let hand = |name: &str, left: bool| bones.iter().position(|b| b.name.eq_ignore_ascii_case(name)).map(|i| (i as u16, left));
     Ok(Shape {
         hands: hand("rightItem", false).into_iter().chain(hand("leftItem", true)).collect(),
         id: id.into(),
         actor: format!("{ns}:mob_{name}"),
         rid,
-        drawn: (0..bones.len()).filter(|&i| bones[i].cubes.iter().any(|c| !c.faces.is_empty())).map(|i| i as u16).collect(),
+        drawn: (0..).zip(&bones).filter(|(i, b)| b.is_seen() || limbs.iter().any(|l| l.0 == *i)).map(|(i, _)| i).collect(),
+        limbs,
         turned_uv: bones.iter().flat_map(|b| &b.cubes).flat_map(|c| &c.faces).any(|f| f.2 != 0),
         bones,
         head,
@@ -756,6 +765,11 @@ impl Shape {
         self.bones[bone as usize].reach()
     }
 
+    /// The limb that a bone is, if armour is drawn on it.
+    pub fn limb(&self, bone: u16) -> Option<Limb> {
+        self.limbs.iter().find(|l| l.0 == bone).map(|l| l.1)
+    }
+
     /// How much larger than its item model a bone is shown on Java.
     pub fn grow(&self, bone: u16) -> f32 {
         self.bones[bone as usize].grow
@@ -769,6 +783,11 @@ impl Shape {
 }
 
 impl Bone {
+    /// Whether it has boxes that show something.
+    fn is_seen(&self) -> bool {
+        self.cubes.iter().any(|c| !c.faces.is_empty())
+    }
+
     /// The farthest a box of it is from the point it turns round, along any axis.
     fn reach(&self) -> f32 {
         let mut far = 0.0f32;
@@ -787,36 +806,41 @@ fn to_bytes(v: &Json) -> Vec<u8> {
     serde_json::to_vec(v).unwrap_or_default()
 }
 
-impl Shape {
-    /// A bone's boxes as a Java model's `elements`, the point it turns round in the middle.
-    fn java_elements(&self, b: &Bone) -> Json {
-        let point = |p: [f32; 3]| {
-            let p = world_point([0, 1, 2].map(|i| p[i] - b.pivot[i]));
-            p.map(|v| v / b.grow + 8.0)
-        };
-        let one = |c: &Cube| {
-            let (low, high) = ([0, 1, 2].map(|i| c.origin[i] - c.inflate), [0, 1, 2].map(|i| c.origin[i] + c.size[i] + c.inflate));
-            let (p, q) = (point(low), point(high));
-            let mut faces = serde_json::Map::new();
-            for (face, uv, turned) in &c.faces {
-                let uv = [0, 1, 2, 3].map(|i| (uv[i] * 16.0 / self.uv_size[i % 2]).clamp(0.0, 16.0));
-                let mut f = json!({ "texture": "#0", "uv": uv, "tintindex": 0 });
-                if *turned != 0 {
-                    f["rotation"] = json!(turned);
-                }
-                faces.insert(face.java().into(), f);
+/// Boxes of a bone as a Java model's `elements`, the point it turns round in the middle. `uv_size`: how
+/// large the picture, `texture`, is to them.
+pub fn elements(cubes: &[Cube], b: &Bone, uv_size: [f32; 2], texture: &str, tint: Option<u8>) -> Vec<Json> {
+    let point = |p: [f32; 3]| {
+        let p = world_point([0, 1, 2].map(|i| p[i] - b.pivot[i]));
+        p.map(|v| v / b.grow + 8.0)
+    };
+    let one = |c: &Cube| {
+        let (low, high) = ([0, 1, 2].map(|i| c.origin[i] - c.inflate), [0, 1, 2].map(|i| c.origin[i] + c.size[i] + c.inflate));
+        let (p, q) = (point(low), point(high));
+        let mut faces = serde_json::Map::new();
+        for (face, uv, turned) in &c.faces {
+            let uv = [0, 1, 2, 3].map(|i| (uv[i] * 16.0 / uv_size[i % 2]).clamp(0.0, 16.0));
+            let mut f = json!({ "texture": texture, "uv": uv });
+            if let Some(tint) = tint {
+                f["tintindex"] = json!(tint);
             }
-            let mut out = json!({ "from": [p[0], p[1], q[2]], "to": [q[0], q[1], p[2]], "faces": faces });
-            if let Some((r, round)) = c.turn {
-                out["rotation"] = json!({ "origin": point(round), "x": r[0], "y": -r[1], "z": -r[2] });
+            if *turned != 0 {
+                f["rotation"] = json!(turned);
             }
-            out
-        };
-        b.cubes.iter().filter(|c| !c.faces.is_empty()).map(one).collect()
-    }
+            faces.insert(face.java().into(), f);
+        }
+        let mut out = json!({ "from": [p[0], p[1], q[2]], "to": [q[0], q[1], p[2]], "faces": faces });
+        if let Some((r, round)) = c.turn {
+            out["rotation"] = json!({ "origin": point(round), "x": r[0], "y": -r[1], "z": -r[2] });
+        }
+        out
+    };
+    cubes.iter().filter(|c| !c.faces.is_empty()).map(one).collect()
+}
 
-    /// Its part of the Java pack: its picture, and an item model for each bone with boxes.
-    pub fn java_files(&self, out: &mut impl JavaFiles) {
+impl Shape {
+    /// Its part of the Java pack: its picture, and an item model for each bone with boxes. `looks`: the
+    /// armour there is.
+    pub fn java_files(&self, looks: &worn::Looks, out: &mut impl JavaFiles) {
         let (ns, name) = split(&self.id);
         // Under textures/item, whose atlas keeps pictures as they are, as mobs' own are kept.
         let picture = format!("{ns}:item/mob/{name}");
@@ -825,12 +849,25 @@ impl Shape {
             let at = self.java_item_model(k);
             // Dyed red while it is hurt.
             let tints = json!([{ "type": "minecraft:custom_model_data", "index": 0, "default": 0xffffff }]);
+            let bone = &self.bones[k as usize];
+            let mut shown = json!({ "type": "minecraft:model", "model": at, "tints": tints });
+            if let Some(limb) = self.limb(k) {
+                let (mut all, models) = looks.java_models(&at, limb, bone);
+                if bone.is_seen() {
+                    all.insert(0, shown);
+                }
+                shown = json!({ "type": "minecraft:composite", "models": all });
+                for (id, model) in models {
+                    let (ns, path) = split(&id);
+                    out.file(&format!("assets/{ns}/models/{path}.json"), &to_bytes(&model));
+                }
+            }
+            out.file(&format!("assets/{ns}/items/mob/{name}/{k}.json"), &to_bytes(&json!({ "model": shown })));
+            let elements = elements(&bone.cubes, bone, self.uv_size, "#0", Some(0));
             out.file(
-                &format!("assets/{ns}/items/mob/{name}/{k}.json"),
-                &to_bytes(&json!({ "model": { "type": "minecraft:model", "model": at, "tints": tints } })),
+                &format!("assets/{ns}/models/mob/{name}/{k}.json"),
+                &to_bytes(&json!({ "textures": { "0": picture, "particle": picture }, "elements": elements })),
             );
-            let model = json!({ "textures": { "0": picture, "particle": picture }, "elements": self.java_elements(&self.bones[k as usize]) });
-            out.file(&format!("assets/{ns}/models/mob/{name}/{k}.json"), &to_bytes(&model));
         }
     }
 }
@@ -1049,8 +1086,9 @@ impl Shape {
                     "animations": animations,
                     "scripts": { "animate": always },
                     "render_controllers": ["controller.render.default"],
-                    // (What it holds is drawn in the bones `rightItem` and `leftItem`.)
-                    "enable_attachables": !self.hands.is_empty(),
+                    // (What it holds is drawn in the bones `rightItem` and `leftItem`, and its armour on
+                    // the bones that are named as a person's.)
+                    "enable_attachables": !self.hands.is_empty() || !self.limbs.is_empty(),
                 }
             }
         });
@@ -1077,7 +1115,7 @@ pub mod tests {
 
     /// The beetle of the example plugin.
     pub fn beetle() -> MobShape {
-        MobShape { geometry: BEETLE.into(), texture: PICTURE.to_vec(), animations: Some(MOVES.into()), head: Some("head".into()) }
+        MobShape { geometry: BEETLE.into(), texture: PICTURE.to_vec(), animations: Some(MOVES.into()), head: Some("head".into()), armour: false }
     }
 
     /// A thing of one leg that swings as it walks, an arm that goes up when it burns, and two hands.
@@ -1097,6 +1135,19 @@ pub mod tests {
         shape_of(bones, Some(moves))
     }
 
+    /// Somebody of a person's limbs who wears armour. The left arm has no box.
+    pub fn knight() -> MobShape {
+        let bones = json!([
+            { "name": "body", "pivot": [0, 24, 0], "cubes": [{ "origin": [-4, 12, -2], "size": [8, 12, 4], "uv": [0, 0] }] },
+            { "name": "head", "parent": "body", "pivot": [0, 24, 0], "cubes": [{ "origin": [-4, 24, -4], "size": [8, 8, 8], "uv": [0, 16] }] },
+            { "name": "rightArm", "parent": "body", "pivot": [-5, 22, 0], "cubes": [{ "origin": [-8, 12, -2], "size": [4, 12, 4], "uv": [0, 32] }] },
+            { "name": "leftArm", "parent": "body", "pivot": [5, 22, 0] },
+            { "name": "rightleg", "pivot": [-2, 12, 0], "cubes": [{ "origin": [-4, 0, -2], "size": [4, 12, 4], "uv": [0, 32] }] },
+            { "name": "tail", "parent": "body", "pivot": [0, 12, 2], "cubes": [{ "origin": [-1, 11, 2], "size": [2, 2, 6], "uv": [0, 48] }] },
+        ]);
+        MobShape { armour: true, ..shape_of(bones, None) }
+    }
+
     /// A shape of bones given as JSON, with animations.
     fn made(bones: Json, animations: Option<Json>) -> Result<Shape, String> {
         read("zoo:crab", &shape_of(bones, animations), 5000)
@@ -1107,7 +1158,7 @@ pub mod tests {
             "description": { "identifier": "geometry.x", "texture_width": 64, "texture_height": 64 }, "bones": bones,
         }] });
         let animations = animations.map(|a| json!({ "format_version": "1.8.0", "animations": a }).to_string());
-        MobShape { geometry: geometry.to_string(), texture: png(64, [200, 90, 40, 255]), animations, head: None }
+        MobShape { geometry: geometry.to_string(), texture: png(64, [200, 90, 40, 255]), animations, head: None, armour: false }
     }
 
     fn arm() -> Json {
@@ -1283,7 +1334,7 @@ pub mod tests {
         assert!((mixed.bones[0].1.turn[10].plain()[0][0] - 7.5).abs() < 1e-3);
     }
 
-    struct Files(BTreeMap<String, Vec<u8>>);
+    pub struct Files(pub BTreeMap<String, Vec<u8>>);
     impl JavaFiles for Files {
         fn file(&mut self, path: &str, data: &[u8]) {
             self.0.insert(path.into(), data.to_vec());
@@ -1294,7 +1345,7 @@ pub mod tests {
     fn java_has_an_item_model_for_every_bone_with_boxes() {
         let s = read("gems:ruby_beetle", &beetle(), 0).unwrap();
         let mut files = Files(BTreeMap::new());
-        s.java_files(&mut files);
+        s.java_files(&worn::Looks::of_the_game(), &mut files);
         let json = |p: &str| -> Json { serde_json::from_slice(&files.0[p]).unwrap() };
         assert_eq!(files.0.len(), 1 + 2 * 13);
         assert!(files.0.contains_key("assets/gems/textures/item/mob/ruby_beetle.png"));
@@ -1314,7 +1365,7 @@ pub mod tests {
         let long = made(json!([{ "name": "a", "pivot": [0, 0, 0], "cubes": [{ "origin": [-60, 0, -2], "size": [120, 4, 4], "uv": [0, 0] }] }]), None).unwrap();
         assert!((long.grow(0) - 60.0 / 23.9).abs() < 1e-4);
         let mut files = Files(BTreeMap::new());
-        long.java_files(&mut files);
+        long.java_files(&worn::Looks::of_the_game(), &mut files);
         let model: Json = serde_json::from_slice(&files.0["assets/zoo/models/mob/crab/0.json"]).unwrap();
         let from = model["elements"][0]["from"][0].as_f64().unwrap();
         assert!((-16.0..-15.8).contains(&from), "{from}");

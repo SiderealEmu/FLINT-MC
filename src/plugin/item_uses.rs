@@ -740,6 +740,13 @@ fn var_body(v: i32) -> Vec<u8> {
     b
 }
 
+/// Which piece of armour a plugin's item is, and the equipment asset that is its look.
+pub fn worn_as(stack: &crate::game::ItemStack) -> Option<(ArmourPiece, String)> {
+    let uses = super::content::get()?.of(stack)?.uses.as_ref()?;
+    let Kind::Armour(piece, look) = uses.kind else { return None };
+    Some((piece, uses.own_look.clone().unwrap_or_else(|| armour_asset(look).0.to_string())))
+}
+
 /// The equipment asset (worn look) and equip sound of an armour look.
 fn armour_asset(l: ArmourLook) -> (&'static str, &'static str) {
     match l {

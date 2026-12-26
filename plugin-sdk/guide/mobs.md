@@ -82,9 +82,8 @@ The bone named with `head` turns to where the mob looks.
   bone is larger one way than another, bones on it that are turned look a little different on
   Java.
 - The picture is a PNG, 16 to 512 pixels a side. Pixels that are half see-through work.
-- What it wears is not drawn, though it counts. On Java it casts no shadow, players in
-  spectator mode see the mob underneath as a ghost, and a name is over its head only when it is
-  always to be seen (`CustomNameVisible`).
+- On Java, players in spectator mode see the mob underneath as a ghost, and a name is over its
+  head only when it is always to be seen (`CustomNameVisible`).
 - The dead are gone after a second, so a `death` may take that long.
 
 *What it holds* is in a bone called `rightItem` (its main hand) or `leftItem` (its off hand),
@@ -96,6 +95,21 @@ shows nothing in its hands. The ruby beetle carries the ruby you give it below i
 ```rust
 entity.set_equipment(EquipmentSlot::MainHand, Some(&ItemStack::new("gems:ruby", 1)))?;
 ```
+
+*What it wears* counts as it does for any mob, and is seen on it with `.armour()`:
+
+```rust
+MobShape::new(include_str!("../assets/clockwork_guard.geo.json"), include_bytes!("../assets/clockwork_guard.png"))
+    .armour()
+```
+
+It is drawn on the bones called `head`, `body`, `rightArm`, `leftArm`, `rightLeg` and `leftLeg`, those
+that are there, and moves with them. It is as large as the largest box of the bone, so it looks right where
+that has about the form of a person's: 8x8x8 pixels for a head, 8x12x4 for a body, 4x12x4 for arms and legs. A
+bone without boxes wears it at a person's size. The game's armour is seen, dyed leather too, and
+plugins' own with the look they have on players; trims, the shimmer of enchantments, elytra and
+blocks on heads are not. Players on Java before 1.21.4 do not see it, nor copper before 1.21.9. The
+clockwork guard of the `gems` example puts on what you give it.
 
 *Formulas* (Molang) can stand for any number of an animation, as you type them into Blockbench:
 `math.sin(query.anim_time * 180) * 20` swings a tail once every two seconds. Angles are in
