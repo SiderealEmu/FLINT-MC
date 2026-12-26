@@ -2292,8 +2292,8 @@ impl World {
         Some(f(&c))
     }
 
-    /// A look at a chunk at the edge of the land that is there, one that waits for its neighbours to
-    /// be made whole (`Pipeline::with_begun`).
+    /// A look at a chunk at the edge of the land that is there, one that waits to be made whole
+    /// (`Pipeline::with_begun`).
     pub fn with_begun_chunk<R>(&self, pos: ChunkPos, f: impl FnOnce(&Chunk) -> R) -> Option<R> {
         self.gen_pipeline()?.with_begun(pos, f)
     }

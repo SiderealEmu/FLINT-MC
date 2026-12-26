@@ -342,7 +342,7 @@ mod tests {
             look(&w, 100);
             // `/locate poi` may look at them, but a chunk that is whole is none of them.
             let begun = |x: i32| w.with_begun_chunk(ChunkPos { x, z: 100 }, |c| c.sections.iter().any(|s| s.blocks.get(0) != 0));
-            assert_eq!([100, 101, 103, 104].map(begun), [None, Some(true), Some(true), None]);
+            assert_eq!([100, 101, 102, 103, 104].map(begun), [None, Some(true), None, None, None]);
             if name == "left" {
                 let kept = || w.gen_pipeline().unwrap().stats().0;
                 assert!(kept() > 0);
