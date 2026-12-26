@@ -1355,6 +1355,20 @@ impl World {
         }
     }
 
+    /// `VerticalAnchor.Context.from`: what heights in features count from here.
+    pub fn anchors(&self) -> worldgen::df::Anchors {
+        match self.generator() {
+            Some(g) => g.settings.anchors(),
+            // (`FlatLevelSource`: from 0 on, 384 blocks.)
+            None => worldgen::df::Anchors { min_y: self.dim.min_y().max(0), height: self.dim.height().min(384), sea_level: self.sea_level() },
+        }
+    }
+
+    /// `ChunkGenerator.getGenDepth`.
+    pub fn gen_depth(&self) -> i32 {
+        self.generator().map_or(384, |g| g.settings.own_height)
+    }
+
     /// Vanilla's initial spawn: the climate-based origin, then the first chunk of an 11x11
     /// spiral around it with a dry spot to stand on. In land that plugins shape, a safe spot,
     /// if there is one.
