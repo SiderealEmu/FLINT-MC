@@ -3341,7 +3341,7 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
                 out.push((UPDATE_ATTRIBUTES, b));
             }
         }
-        MobUpdate::Equipment { id, slots } | MobUpdate::InHands { id, slots } => {
+        MobUpdate::Equipment { id, slots } | MobUpdate::OnShape { id, slots } => {
             let (mut hands, mut armor) = ([false; 2], false);
             for (i, stack) in slots {
                 let i = *i as usize;

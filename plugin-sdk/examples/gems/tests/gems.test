@@ -65,3 +65,21 @@ test The ruby bow is drawn for a second
   Alex releases
   check entity @e[type=arrow]
   Alex hears minecraft:entity.arrow.shoot
+
+test A clockwork guard puts on what it is given
+  Alex joins as an operator in survival
+  Alex runs /gems guard
+  Alex sees "Give it armour!"
+  console runs /give Alex minecraft:iron_chestplate
+  console runs /give Alex gems:ruby_crown
+  Alex uses @e[type=gems:clockwork_guard]
+  check entity @e[type=gems:clockwork_guard,nbt={equipment:{chest:{id:"minecraft:iron_chestplate"}}}]
+  Alex has 0 minecraft:iron_chestplate
+  Alex selects gems:ruby_crown
+  Alex uses @e[type=gems:clockwork_guard]
+  Alex has 0 gems:ruby_crown
+  # What it wore there comes back.
+  console runs /give Alex minecraft:diamond_boots
+  Alex selects minecraft:diamond_boots
+  Alex uses @e[type=gems:clockwork_guard]
+  Alex has 1 minecraft:iron_boots
