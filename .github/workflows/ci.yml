@@ -326,6 +326,11 @@ jobs:
               grep -hE "WARN|ERROR" out_look/*/server-output.txt; exit 1
             }
           fi
+          # All that the published plugins bring, before the same strict client.
+          if [ ${{ matrix.part }} = 4 ]; then
+            ../../.github/scripts/fetch_published_plugins.sh published/plugins
+            python3 ../plugin_fuzz/show.py "$FLINT" published/plugins --reads ./bedrock_diff
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

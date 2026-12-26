@@ -1,0 +1,46 @@
+test Every plugin has a hall with what it brings
+  Alex joins in creative
+  Alex runs /museum
+  Alex sees "Toys (6)" in the form
+  Alex presses "Toys (6)"
+  Alex sees "2 blocks, 3 items, 1 mob" in the subtitle
+  console runs /execute in museum:halls if block -7 -60 4 toys:cube
+  console runs /execute in museum:halls if block -5 -60 4 toys:daisy
+  console runs /execute in museum:halls positioned -3.5 -61 8.5 if entity @e[type=glow_item_frame,distance=..1]
+  console runs /execute in museum:halls positioned -6.5 -61 13.5 if entity @e[type=toys:dog,distance=..1]
+  # Whoever points at a piece reads what it is, and in creative mode a click takes a copy along.
+  console runs /execute in museum:halls run tp Alex -4.5 -61 2.5
+  Alex looks at -4.5 -59.5 4.5
+  Alex sees "Toy daisy toys:daisy" in the action bar
+  Alex uses -5 -60 4 on the north
+  Alex has 1 toys:daisy
+  # Nothing is broken here.
+  Alex breaks -5 -60 4
+  wait 1 second
+  console runs /execute in museum:halls if block -5 -60 4 toys:daisy
+  # The way back.
+  Alex runs /museum leave
+  Alex is at 0 -60 0
+  Alex runs /museum leave
+  Alex sees "You are not in the museum."
+
+test A hall stays, and is not put up twice
+  Alex joins in survival
+  Alex runs /museum toys
+  Alex sees "2 blocks, 3 items, 1 mob" in the subtitle
+  the server restarts
+  Alex joins in survival
+  console runs /execute in museum:halls run tp Alex -4.5 -61 2.5
+  Alex looks at -4.5 -59.5 4.5
+  Alex sees "Toy daisy toys:daisy" in the action bar
+  Alex uses -5 -60 4 on the north
+  Alex has no toys:daisy
+  Alex runs /museum toys
+  Alex sees "2 blocks, 3 items, 1 mob" in the subtitle
+  console runs /execute in museum:halls if entity @e[type=toys:dog]
+  console sees "Test passed. Count: 1"
+
+test A plugin that is not there has no hall
+  Alex joins
+  Alex runs /museum games
+  Alex sees "No plugin games brings anything to see."

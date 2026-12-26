@@ -127,6 +127,8 @@ Those with the same name are left out: `BlockBreakEvent` is `on_block_break`. Th
 | `World.regenerateChunk` | `server::renew_land`, for any box of blocks ([Land as it was the first time](land.md#land-as-it-was-the-first-time)) |
 | `Chunk.getStructures`, `World.getStructures` | `BlockPos::structures` |
 | `World.spawnEntity`, `dropItem`, `strikeLightning`, `createExplosion` | `server::spawn_entity`, `drop_item`, `strike_lightning`, `explode` |
+| `Material.values`, `Registry`, `Bukkit.getTags`, `Tag` | `server::registry` and `items`, `tags`, `tag_members`, `has_tag` |
+| `Bukkit.getCommandMap`, `getHelpMap` | `server::commands`, of all plugins and the game, or those one player may use |
 | `Player.sendBlockChange` | `Player::show_block`, which stays until you take it back |
 | Particles along a border, block displays as lines | [`Player::draw`](screens.md#drawing-into-the-world) |
 | `Player.setCompassTarget`, `setViewDistance` | `Player::set_compass`, `Player::set_view_distance` |
