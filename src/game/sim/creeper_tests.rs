@@ -66,7 +66,6 @@ fn creepers_shrink_back_when_the_player_gets_away() {
     night(&mut t);
     let (p, _rp) = join(&mut t, [2.5, -60.0, 0.5]);
     let c = t.summon("creeper", [0.5, -60.0, 0.5]).unwrap();
-    // (It looks for somebody every now and then, by chance.)
     for _ in 0..400 {
         run(&mut t, 1);
         if swell(t.mobs.list.get_mut(&c).unwrap()) >= 10 {

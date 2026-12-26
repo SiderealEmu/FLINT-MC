@@ -53,3 +53,13 @@ test A cat with a coat of its own
   check entity @e[type=cat,limit=1,nbt={variant:"frostfall:frost"}]
   console runs data merge entity @e[type=cat,limit=1] {Age:-6000}
   check entity @e[type=cat,limit=1,nbt={variant:"frostfall:frost"}]
+
+test Somebody's head is given, carried and set down
+  Alex joins on java in creative
+  Kim joins on bedrock in creative
+  console runs execute as @a run function frostfall:traveller
+  Alex has 1 player_head
+  Kim has 1 player_head
+  Kim uses 2 -61 3
+  check block 2 -60 3 player_head
+  check block 2 -60 3 player_head{profile:{texture:"minecraft:entity/player/slim/noor"}}

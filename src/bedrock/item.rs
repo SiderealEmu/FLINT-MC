@@ -127,6 +127,10 @@ pub fn ids(s: &ItemStack) -> (i16, u16, u32) {
         // block with such a one.)
         return (it.bedrock_id, 0, it.block.filter(|_| it.is_of_block()).map_or(0, block));
     }
+    let info = s.info();
+    if info.name == "player_head" && s.components.is_some() && content::get().is_some() {
+        crate::skin::heads::met(s);
+    }
     // One that looks otherwise by a pack is an item of its own too.
     if let Some(it) = item_looks::of(s) {
         return (it.bedrock_id, 0, 0);
@@ -134,7 +138,6 @@ pub fn ids(s: &ItemStack) -> (i16, u16, u32) {
     if let Some(other) = item_looks::instead(s) {
         return ids(&ItemStack::new(other, 1));
     }
-    let info = s.info();
     if info.name == "compass" && s.component("lodestone_tracker").is_some() {
         return (lodestone_compass_id(), 0, 0);
     }

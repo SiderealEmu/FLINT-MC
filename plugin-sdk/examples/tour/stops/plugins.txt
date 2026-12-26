@@ -373,6 +373,19 @@ see The cat on the left is pale blue with darker stripes, a white belly and ligh
 see The next one is the same with a red collar. To the right of it stands a white kitten.
 see The cat on the far right is one of the game's own, black with white paws.
 
+stop Somebody's head
+needs frostfall
+/execute as @s run function frostfall:traveller
+/setblock ~3 ~ ~4 player_head[rotation=0]{profile:{texture:"minecraft:entity/player/slim/noor"}}
+/setblock ~ ~1 ~5 stone
+/setblock ~ ~1 ~4 player_wall_head[facing=north]{profile:{texture:"minecraft:entity/player/wide/kai"}}
+/setblock ~-3 ~ ~4 player_head[rotation=0]
+/summon minecraft:item_display ~-5 ~1 ~5 {item:{id:"minecraft:player_head",count:1,components:{"minecraft:profile":{texture:"minecraft:entity/player/slim/noor"}}}}
+see On the left stands a head on the ground, in the middle one hangs on a stone, and both look at you. They are two different people.
+see To the right of them is the plain head that everybody knows, with blue eyes and brown hair.
+see On the far right a head like the left one floats in the air.
+see The head in your hotbar is the same as the left one too, and you can put it on: your own head is hidden by it then.
+
 stop Things made of that wand
 needs frostfall
 /summon minecraft:item_display ~4 ~1 ~6 {item:{id:"minecraft:stick",count:1,components:{"minecraft:item_model":"frostfall:frost_wand"}}}

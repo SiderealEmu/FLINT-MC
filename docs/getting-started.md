@@ -205,8 +205,9 @@ with options such as `--nogui`, `--port` or `--world`, Flint takes the same ones
 Plugins for Paper and Spigot, what they saved, worlds they added, and the settings in `bukkit.yml`, `spigot.yml` and `config` don't come
 along. Flint names the ones it finds in the `plugins` folder, and [this list](../plugin-sdk/guide/paper.md#where-the-well-known-plugins-work-is)
 says where their work is done here. Groups and ranks from LuckPerms do come along, with
-[`/perm import`](../plugin-sdk/guide/server.md#permissions). If your players came through a proxy such as Velocity or BungeeCord, don't move yet: Flint can't check whom a
-proxy sends.
+[`/perm import`](../plugin-sdk/guide/server.md#permissions).
+
+If your players came through a proxy such as Velocity or BungeeCord, don't move yet: Flint can't check whom a proxy sends.
 
 ## 6. Turn on backups
 

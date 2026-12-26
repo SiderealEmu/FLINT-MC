@@ -18,17 +18,21 @@ use super::content::{self, Item};
 use super::item_uses::{self, Kind};
 use super::pack_files::{Extra, joined};
 use super::pictured::{Picture, flat_picture};
+use super::skins::OwnSkin;
 use super::{ArmourLook, ArmourPiece};
 use crate::bedrock::hand::{self, Thing};
+use crate::bedrock::mannequin;
 use crate::data::items::{self, slot};
 use crate::game::predicate::{self, ItemPred};
 use crate::game::{ItemStack, component_format, component_tests};
 use crate::nbt::{Compound, Tag};
+use crate::skin::{heads, image::Image};
 use crate::vanilla::languages::Words;
 use parking_lot::Mutex;
 use serde_json::{Map, Value as Json, json};
 use shape::{Files, Shape, Tints, full};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::BuildHasher;
 use std::sync::{Arc, OnceLock};
 
 /// More looks, and more items that have them, are not told to clients.
@@ -175,6 +179,15 @@ impl<T: Clone> Node<T> {
     }
 }
 
+impl Node<Models> {
+    /// How many ends it has, and how many models there are at all of them.
+    fn size(&self) -> [usize; 2] {
+        let mut ends = Vec::new();
+        self.ends(&mut ends);
+        [ends.len(), ends.iter().map(|models| models.len()).sum()]
+    }
+}
+
 enum Answer {
     Number(f32),
     Word(String),
@@ -257,6 +270,10 @@ impl Asks {
     }
 }
 
+/// How many looks parts that are drawn together may make of one item, and how many models all of these may have.
+const MOST_WAYS: usize = 1024;
+const MOST_MODELS: usize = 16_384;
+
 /// Models that are drawn together, each with its colours. Empty: as the game has it.
 type Models = Vec<(String, Tints)>;
 
@@ -305,7 +322,15 @@ fn read(v: &Json, place: &str, deep: usize) -> Node<Models> {
         "composite" => {
             let mut all: Node<Models> = nothing();
             for one in v["models"].as_array().into_iter().flatten() {
-                all = all.with(&next(one)).map(&mut |(a, b)| [a.as_slice(), b.as_slice()].concat());
+                let mut one = next(one);
+                // (A painting with a choice of colours for each of its dots: nobody can draw all there are beforehand, so
+                // the dots are what they are on a new one.)
+                let ([ways, models], [more, others]) = (all.size(), one.size());
+                if ways * more > MOST_WAYS || ways * others + models * more > MOST_MODELS {
+                    let new = ItemStack::new(items::item_id("stick").unwrap_or_default(), 1);
+                    one = Node::Is(one.of(&new).clone());
+                }
+                all = all.with(&one).map(&mut |(a, b)| [a.as_slice(), b.as_slice()].concat());
             }
             all
         }
@@ -438,6 +463,10 @@ pub struct Looks {
     usual: HashMap<u16, u16>,
     /// Bottles by what they are: the colours there are, and the look of each.
     bottles: BTreeMap<u16, Vec<([u8; 3], u16)>>,
+    /// And those of players' heads, by whose they are.
+    heads: HashMap<String, u16>,
+    /// The same by what their profiles say, of those that were asked for lately.
+    lately: Mutex<HashMap<u64, Option<u16>>>,
     /// What a stack has to say to look otherwise than it always does.
     about: BTreeSet<String>,
     /// How each look is shown by a display.
@@ -477,7 +506,30 @@ impl Looks {
 
     /// The look of a stack, if it has one of its own.
     fn look(&self, s: &ItemStack) -> Option<u16> {
-        self.look_of_packs(s).or_else(|| self.bottle(s))
+        self.look_of_packs(s).or_else(|| self.bottle(s)).or_else(|| self.head(s))
+    }
+
+    /// The one of a player's head with a skin that the server knew as it started.
+    fn head(&self, s: &ItemStack) -> Option<u16> {
+        if self.heads.is_empty() || s.info().name != "player_head" {
+            return None;
+        }
+        let find = || self.heads.get(&mannequin::whose(&heads::profile(s)?)?).copied();
+        // (Where its skin is from is written in a long word, and things on displays are asked for all the time.)
+        let says = s.component("profile")?.as_compound();
+        let word = says.filter(|c| c.get("texture").is_none()).and_then(|c| c.list("properties")?.iter().find_map(|p| p.as_compound()?.str("value")));
+        let Some(word) = word else { return find() };
+        let word = rustc_hash::FxBuildHasher.hash_one(word);
+        if let Some(known) = self.lately.lock().get(&word) {
+            return *known;
+        }
+        let found = find();
+        let mut lately = self.lately.lock();
+        if lately.len() >= MOST_LOOKS {
+            lately.clear();
+        }
+        lately.insert(word, found);
+        found
     }
 
     /// The one that it has from a pack.
@@ -640,9 +692,9 @@ impl<'a> Found<'a> {
         Found { files, looks, shapes }
     }
 
-    /// Give them items from `first_id` on. `stacks`: what the data packs are known to give out. The files of Bedrock's pack go
-    /// to `into`.
-    pub fn items(self, stacks: &[ItemStack], first_id: i32, into: &mut BTreeMap<String, Vec<u8>>) -> Looks {
+    /// Give them items from `first_id` on. `stacks`: what the data packs are known to give out. `heads`: those of players, and
+    /// those with the skins of plugins. The files of Bedrock's pack go to `into`.
+    pub fn items(self, stacks: &[ItemStack], heads: [&heads::Known; 2], first_id: i32, into: &mut BTreeMap<String, Vec<u8>>) -> Looks {
         let Found { files, mut looks, mut shapes } = self;
         // What is in bottles, in a colour that the game has no potion of.
         let filled = |s: &ItemStack| looks.look_of_packs(s).is_none().then(|| Some((s.id, bottles::colour(s)?))).flatten();
@@ -657,6 +709,15 @@ impl<'a> Found<'a> {
                 }
                 _ => {}
             }
+        }
+        let first_head = shapes.len();
+        for heads in heads {
+            let first = shapes.len();
+            shapes.extend(heads.pictures.iter().take(MOST_LOOKS.saturating_sub(first)).map(|skin| Look { slot: Shape::head(skin), held: None }));
+            looks.heads.extend(heads.whose.iter().filter(|(_, at)| first + **at < shapes.len()).map(|(whose, at)| (whose.clone(), (first + at) as u16)));
+        }
+        if first_head < shapes.len() {
+            looks.about.insert("profile".into());
         }
         // Which look goes with which ways: those of the packs' own items first, by the order of their names.
         let mut wanted: Vec<(Option<u16>, Ways)> = Vec::new();
@@ -698,6 +759,10 @@ impl<'a> Found<'a> {
                     None => _ = rest.insert(*look),
                 }
             }
+        }
+        let head = items::item_id("player_head").map(|i| ItemStack::new(i, 1)).unwrap_or(ItemStack::EMPTY);
+        for look in first_head..shapes.len() {
+            want((Some(look as u16), Ways::of(&head, &looks.assets)));
         }
         // (A look that is known to belong to nothing may be anything's: a plain thing's.)
         let paper = items::item_id("paper").map(|i| ItemStack::new(i, 1));
@@ -830,7 +895,7 @@ impl<'a> Found<'a> {
 }
 
 /// The same done with each on several cores, in their order.
-fn in_parts<T: Sync, R: Send>(all: &[T], f: &(dyn Fn(&T) -> R + Sync)) -> Vec<R> {
+pub fn in_parts<T: Sync, R: Send>(all: &[T], f: &(dyn Fn(&T) -> R + Sync)) -> Vec<R> {
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
     let part = all.len().div_ceil(cores).max(1);
     std::thread::scope(|scope| {
@@ -875,13 +940,24 @@ pub fn is_told_of(path: &str) -> bool {
 
 /// The looks that the plugins' resource packs have, if any; their items get the ids from `first_id` on. `sent`: players on
 /// Bedrock get a pack anyway.
-pub fn make(packs: &mut Extra, first_id: i32, sent: bool) -> Option<Looks> {
+pub fn make(packs: &mut Extra, skins: &[OwnSkin], first_id: i32, sent: bool) -> Option<Looks> {
     let mut stacks = given::stacks();
     if given::plugins_fill() {
         stacks.extend(bottles::usual());
     }
     let has_looks = packs.java.keys().filter_map(|path| path.strip_prefix("assets/")).any(is_told_of);
-    if !has_looks && !(sent && stacks.iter().any(|s| bottles::colour(s).is_some())) {
+    // (Heads that data packs give out are worth a pack; those of players come along with one.)
+    let given: Vec<mannequin::Lookup> = stacks.iter().filter_map(heads::profile).collect();
+    let none = heads::Known::default();
+    let heads = if sent || has_looks || !given.is_empty() { heads::known(given) } else { &none };
+    let mut own = heads::Known::default();
+    for s in skins.iter().filter(|_| sent || has_looks || !heads.pictures.is_empty()) {
+        if let Some(whole) = Image::decode_png(&s.skin.png).ok().and_then(|i| crate::skin::image::java_skin(&i)) {
+            own.whose.insert(s.skin.texture.clone(), own.pictures.len());
+            own.pictures.push(whole);
+        }
+    }
+    if !has_looks && heads.pictures.is_empty() && own.pictures.is_empty() && !(sent && stacks.iter().any(|s| bottles::colour(s).is_some())) {
         return None;
     }
     let known: Mutex<HashMap<String, Option<Vec<u8>>>> = Mutex::default();
@@ -894,7 +970,7 @@ pub fn make(packs: &mut Extra, first_id: i32, sent: bool) -> Option<Looks> {
         found
     };
     let found = Found::read(&packs.java, &games);
-    let looks = found.items(&stacks, first_id, &mut packs.bedrock);
+    let looks = found.items(&stacks, [heads, &own], first_id, &mut packs.bedrock);
     (!looks.is_empty()).then_some(looks)
 }
 

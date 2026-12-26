@@ -4,6 +4,7 @@
 use super::{potion_of, strip};
 use crate::game::ItemStack;
 use crate::game::effect::{self, Effect};
+use crate::game::mob::decor::mannequin::read_profile;
 use crate::nbt::{Compound, Tag};
 use crate::plugin::item_looks;
 use crate::text::Text;
@@ -30,8 +31,14 @@ fn is_known(s: &ItemStack) -> bool {
     potion_of(s).is_some() && item_looks::of(s).is_none()
 }
 
-/// The name of a potion or an arrow that Bedrock would call something else. (`PotionItem.getName`)
+/// The name of a potion or an arrow that Bedrock would call something else (`PotionItem.getName`), and of a head that is known
+/// to be somebody's (`PlayerHeadItem.getName`).
 pub fn name(s: &ItemStack) -> Option<Text> {
+    if s.info().name == "player_head" {
+        let owner = read_profile(s.component("profile")?)?;
+        let owner = owner.as_compound().and_then(|c| c.str("name"))?;
+        return Some(Text::tr("block.minecraft.player_head.named", vec![Text(Tag::String(owner.into()))]));
+    }
     let item = FILLED.into_iter().find(|n| *n == s.info().name)?;
     let contents = s.component("potion_contents");
     let own = contents.and_then(Tag::as_compound).and_then(|c| c.str("custom_name"));

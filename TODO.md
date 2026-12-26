@@ -159,6 +159,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   - [x] On Bedrock (shown as players with the profile's skin) the description line, the
     sleeping pose, hidden skin layers, a left main hand, and Java's built-in skins set by
     `texture` or `model`; not yet seen on a real Bedrock client
+- [x] Heads with a skin of their own, on the floor and on walls, on Bedrock (a stand-in who is only a head, as
+  Geyser does it; the nearest 128); not yet seen on a real Bedrock client
+  - [x] The same heads as items, where Bedrock players get a pack anyway or a data pack in `plugins/` gives heads out:
+    known at the start, or remembered for the next one (`src/skin/heads.rs`)
 - [x] Cushions (new in 26.x: placing them on top of blocks, sitting on them, breaking them,
   the Sit button on Bedrock touch screens)
 - [x] Dropped items and experience orbs burning in fire, lava and cactus (vanilla timing),
