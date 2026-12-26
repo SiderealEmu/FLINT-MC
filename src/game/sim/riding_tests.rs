@@ -671,3 +671,28 @@ fn who_sits_on_a_mount_is_told_once_to_those_who_see_it() {
     assert_eq!(told(l), [1, 0, 1]);
     assert_eq!(l[2].vehicle_passengers[..], root.passengers[..]);
 }
+
+#[test]
+fn a_rider_is_first_shown_where_it_came_into_the_world() {
+    let mut t = sim("riding-first-shown");
+    let zombie = mob_at(&mut t, "zombie", [4.5, -60.0, 0.5]);
+    let (_, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    let shown = |r: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>, id: i32| {
+        let all = std::iter::from_fn(|| r.try_recv().ok());
+        all.filter_map(|e| if let Event::MobsShown(l) = &*e { l.iter().find(|m| m.id == id).map(|m| m.pos) } else { None }).last()
+    };
+    t.run_tick();
+    // Summoned and seated in one tick, as a pack's functions do: the zombie's turn puts it on its seat,
+    // but it is shown where it was summoned, as on vanilla.
+    let stand = mob_at(&mut t, "armor_stand", [4.5, -60.0, 0.5]);
+    assert!(t.start_riding(stand, zombie, false));
+    t.run_tick();
+    let seat = mpos(&t, stand);
+    assert!(seat[1] > -59.0, "{seat:?}");
+    assert_eq!(shown(&mut ra, stand).unwrap()[1], -60.0);
+    // Whoever comes later sees it on the seat.
+    t.run_tick();
+    let (_, mut rb) = join(&mut t, [1.5, -60.0, 0.5]);
+    t.track_mobs();
+    assert_eq!(shown(&mut rb, stand).unwrap()[1], mpos(&t, stand)[1]);
+}

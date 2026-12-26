@@ -76,8 +76,8 @@ fn names_of_vanilla(broken: &std::collections::HashSet<(&str, String)>, names: &
     if !all().any(|(reg, path, id)| start_files::gone(path) || broken.contains(&(reg, start_files::full(id)))) {
         return;
     }
-    // (These are named by the game itself.)
-    names.extend(all().filter(|(reg, ..)| matches!(*reg, "dimension_type" | "worldgen/biome")).map(|(reg, _, id)| (reg, false, start_files::full(id))));
+    // (These are named by the game itself, all but one.)
+    names.extend(all().filter(|(reg, _, id)| matches!(*reg, "dimension_type" | "worldgen/biome") && *id != "overworld_caves").map(|(reg, _, id)| (reg, false, start_files::full(id))));
     for (reg, path, id) in all().filter(|(_, path, _)| !start_files::gone(path) && !start_files::has(path)) {
         if let Some(v) = vanilla.get(path).filter(|_| !broken.contains(&(reg, start_files::full(id)))).and_then(|b| serde_json::from_slice(&b).ok()) {
             // (Nothing of them is wrong.)
