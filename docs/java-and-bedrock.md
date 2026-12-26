@@ -153,6 +153,7 @@ numbers and settings.
 | Floating items, blocks and texts of map makers (display entities) | Exact | Mostly right. Doors, flowers and rails that are turned, mirrored blocks, brightness and glow are wrong. Bows, crossbows, tridents, shields and spears stand askew. Quick movements are in steps | **To do**: another way of showing them is built and waits for a test on a real device |
 | Mannequins (figures that look like players) | Shown | Shown as players | Flint's stand-in. **Not seen on a real device yet** |
 | Heads with a skin of their own, set down or on a wall | Shown | Shown, but only the nearest 128 within 32 blocks | Flint's stand-in: Bedrock's own block has one face only. **Not seen on a real device yet** |
+| The same heads as items | Shown | Shown on servers whose [plugins or packs](#on-servers-with-plugins) bring Bedrock players a pack, if the server knew the head when it started. A new one is a plain head until the next start | **Limit**: a player's game takes the pictures of items from a pack that it loads as it joins |
 | Some particles | All of them | About 25 kinds that Bedrock lacks are not shown, for example falling ash and the spores of the Nether forests when a command asks for them | **To do** |
 | Item frames | Things hanging on the wall | Blocks | **Can't fix**: that's how Bedrock makes them. They work the same |
 | Carts in worlds with the "minecart improvements" experiment | Smooth | Less smooth | **Limit**: Bedrock can't be told the way a cart took, only where it is |

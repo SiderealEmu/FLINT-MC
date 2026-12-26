@@ -19,6 +19,7 @@
 //! sent on later (`ToGame::SetSkin`).
 
 pub mod flatten;
+pub mod heads;
 pub mod image;
 
 use crate::bedrock::skin::SkinData;
@@ -316,13 +317,18 @@ impl Service {
         Some(format!("{scheme}://{host}/{path}"))
     }
 
+    /// Where a texture is kept, by its address as it is fetched.
+    fn texture_file(&self, url: &str) -> PathBuf {
+        self.dir.join("textures").join(format!("{}.png", &hex(&Sha256::digest(url.as_bytes()))[..40]))
+    }
+
     /// A texture file, from the cache folder or the texture server, or one of the game's own.
     fn texture(&self, url: &str) -> Result<Vec<u8>, String> {
         if let Some(id) = url.strip_prefix(BUILT_IN) {
             return crate::vanilla::client::texture(id);
         }
         let url = self.texture_url(url).ok_or_else(|| format!("texture address {url} is not allowed"))?;
-        let file = self.dir.join("textures").join(format!("{}.png", &hex(&Sha256::digest(url.as_bytes()))[..40]));
+        let file = self.texture_file(&url);
         if let Ok(bytes) = std::fs::read(&file) {
             return Ok(bytes);
         }

@@ -252,6 +252,10 @@ belongs to an item, so Flint tells Bedrock players of one more item for each loo
 - **Bottles in a colour of their own** (`custom_color`, or `custom_effects` the game has no potion of) have a look of their own as well.
   Bedrock's game would draw a bottle of water. A plugin can fill any colour while it runs: then the nearest there is stands for it. A pack for
   Bedrock players is not made for bottles alone. (What the effects are is written below the name, with or without a pack.)
+- **Heads with a skin of their own** (`player_head` with a `profile`) look like themselves in slots, in hands, on heads and on displays, up to
+  1,024 of them. The server has to have the skin as it starts. Skins that plugins bring it has, and those of the heads that data packs give
+  out it fetches then, for four seconds at most. Any other one that a Bedrock player was sent it writes down for the next start, and until
+  then it is a plain head to them. Set down in the world a head has its skin right away.
 - **A Bedrock player's crafting grid** does not take it for what it was made of.
 - **Some keep the look the game gives them:** shields, crossbows, tridents, spears, spyglasses, elytra, brushes, bundles, maps and books, since
   Bedrock's game does what they do by their name.
