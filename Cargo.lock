@@ -970,6 +970,7 @@ dependencies = [
  "libmimalloc-sys",
  "log",
  "lz4_flex",
+ "memchr",
  "mimalloc",
  "p256",
  "p384",

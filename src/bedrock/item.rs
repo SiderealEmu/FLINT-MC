@@ -15,6 +15,8 @@ use crate::text::{Style, Text};
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
+mod tooltip;
+
 /// Bedrock potion ids (`PotionType`) as Java potion names. Java has no potion of decay: it is
 /// a potion with an effect of its own (`decay`).
 pub const POTIONS: [&str; 49] = [
@@ -303,7 +305,7 @@ fn games_name(name: &str) -> Option<String> {
 
 /// The Bedrock item NBT for what Bedrock can show of a Java stack.
 fn user_nbt(s: &ItemStack) -> Option<Compound> {
-    if s.components.is_none() {
+    if s.components.is_none() && tooltip::name(s).is_none() {
         return plain_nbt(s);
     }
     let mut c = Compound::new();
@@ -349,6 +351,8 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
     let mut display = Compound::new();
     if let Some(name) = s.component("custom_name") {
         display.insert("Name", Tag::String(Text(name.clone()).to_bedrock_on(Style::ITEM_NAME)));
+    } else if let Some(name) = tooltip::name(s) {
+        display.insert("Name", Tag::String(format!("§r{}", name.to_bedrock())));
     } else if let Some(name) = s.component("item_name").filter(|n| !own_name(s, n)) {
         // The item's name as it is, not one that was given to it: not leaning.
         display.insert("Name", Tag::String(format!("§r{}", Text(name.clone()).to_bedrock())));
@@ -358,9 +362,11 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
     }
     // What a plugin says of its item, then what the stack itself says.
     lines.extend(crate::plugin::arts::bedrock_lines(s).into_iter().chain(crate::plugin::traits::bedrock_lines(s)).map(Tag::String));
-    if let Some(Tag::List(_, lore)) = s.component("lore") {
+    lines.extend(tooltip::before(s).into_iter().map(Tag::String));
+    if let Some(Tag::List(_, lore)) = s.component("lore").filter(|_| tooltip::shows(s, "lore")) {
         lines.extend(lore.iter().map(|l| Tag::String(Text(l.clone()).to_bedrock_on(Style::ITEM_LORE))));
     }
+    lines.extend(tooltip::after(s).into_iter().map(Tag::String));
     if !lines.is_empty() {
         display.insert("Lore", Tag::List(8, lines));
     }

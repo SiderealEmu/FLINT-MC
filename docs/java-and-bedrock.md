@@ -121,6 +121,8 @@ numbers and settings.
 | Reading a lectern | Opens its own screen, with a button to take the book | You read the book on the lectern. Punch it to take the book | **Can't fix**: Bedrock has no such screen |
 | Writing on signs | No colors while typing | Color codes with `§` work | **On purpose**: Bedrock players know it that way |
 | Enchantments from data packs | Shown like any other | A line of text on the item | **Can't fix**: Bedrock can't learn new ones |
+| Potions with effects of their own (from commands, data packs or plugins) | Named and described like any other, in their color | The same words on the item. The bottle has its color if the server sends you a pack for plugins or data packs, or else looks like water | **Can't fix** without a pack: Bedrock can't learn new potions |
+| Attributes that a single item changes | Listed below its name | The same lines, in your language | Same for both |
 
 ### Menus, chat and commands
 

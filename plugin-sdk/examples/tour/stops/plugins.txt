@@ -347,6 +347,14 @@ needs frostfall
 see In your hotbar and in your hand there is a wand: a dark handle, a silver ring, and blue ice on its end.
 see You hold it by the handle, as one holds a sword. Look at yourself from outside, too.
 
+stop A brew the game does not have
+needs frostfall
+/function frostfall:brew
+see In your hotbar there is a potion with something light blue in it, not a bottle of water. In the hand it has the same colour.
+see It is called Frost Brew. Below that it says "Slow Falling (01:00)" in blue and "Slowness (00:10)" in red.
+see Below "When Applied:" it says in red "-15% Speed".
+see Drink it: you hold a glass bottle, and have both effects.
+
 stop Things made of that wand
 needs frostfall
 /summon minecraft:item_display ~4 ~1 ~6 {item:{id:"minecraft:stick",count:1,components:{"minecraft:item_model":"frostfall:frost_wand"}}}

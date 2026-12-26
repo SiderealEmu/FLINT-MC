@@ -243,6 +243,9 @@ belongs to an item, so Flint tells Bedrock players of one more item for each loo
 - **What it does stays the same.** It is still a stick to the server, to commands and to data packs. So that a Bedrock player can also
   draw a bow, eat a cake or wear a hat with such a look, Flint looks through the data packs for what they give out: functions, recipes, loot tables
   and trades. A look that is found in none of them is taken for that of a plain thing.
+- **Bottles in a colour of their own** (`custom_color`, or `custom_effects` the game has no potion of) have a look of their own as well.
+  Bedrock's game would draw a bottle of water. A plugin can fill any colour while it runs: then the nearest there is stands for it. A pack for
+  Bedrock players is not made for bottles alone. (What the effects are is written below the name, with or without a pack.)
 - **A Bedrock player's crafting grid** does not take it for what it was made of.
 - **Some keep the look the game gives them:** shields, crossbows, tridents, spears, spyglasses, elytra, brushes, bundles, maps and books, since
   Bedrock's game does what they do by their name.

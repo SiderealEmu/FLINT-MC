@@ -34,6 +34,8 @@ base64 = "0.22"
 # Skins across editions: Java skins are PNG files, Bedrock skins raw pixels.
 png = "0.18"
 fastrand = "2"
+# Looks for words in the code of plugins.
+memchr = "2"
 # A quick hash for keys the server makes itself (chunk positions, entity ids).
 rustc-hash = "2"
 # Short lists that are nearly always of one (whom a command means), without memory of their own.

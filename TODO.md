@@ -1110,7 +1110,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
     are told of as items ([guide](plugin-sdk/guide/addons.md#items-with-a-look-of-their-own))
   - [x] A data pack in the same file, or alone ([guide](plugin-sdk/guide/addons.md#data-packs-and-packs-that-are-both)), and the pack's
     own words in every player's language
+  - [x] Bottles in the colour of what is in them, for potions the game does not have
   - [ ] Blocks with a look of their own (`blockstates/note_block.json` and the like)
+- [x] Potions with effects of their own and changed attributes are written on the item for Bedrock players, as Java's tooltip has them
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or
   Python, with the SDK and the guide in it, and `[plugins] watch` starts a plugin anew when its file changes
 - [x] One plugin is updated, switched on or off or started anew while all others go on, and what it did

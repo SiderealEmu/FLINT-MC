@@ -1996,7 +1996,8 @@ impl Registry {
             .collect();
         let looks = looks_apart(&blocks);
         let crack_tints = crack_tints(&blocks, &block_textures, &models);
-        let item_looks = item_looks::make(&mut extra, first_bedrock_id as i32 + items.len() as i32);
+        let sent = !(items.is_empty() && icons.is_empty() && models.is_empty() && extra.bedrock.is_empty());
+        let item_looks = item_looks::make(&mut extra, first_bedrock_id as i32 + items.len() as i32, sent);
         let java = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, &menu_pictures, on_screen, toasts, leaves.as_deref(), &translated, &extra.java);
         let views_on_bedrock = looks_of_players.is_some() && super::helmet_view::any(&items);
         let bedrock = bedrock_pack(own_body, leaves.as_deref(), &items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &menu_pictures, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock);

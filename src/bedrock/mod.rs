@@ -40,6 +40,7 @@ pub(crate) use item::creative as creative_inventory;
 pub(crate) use item::{carried_block, disk_nbt as item_disk_nbt};
 pub(crate) use item::from_disk as item_from_disk;
 pub(crate) use item::le;
+pub(crate) use item::potion_of;
 #[cfg(test)]
 pub(crate) use item::registry_body as item_registry_body;
 #[cfg(test)]

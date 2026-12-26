@@ -8,6 +8,7 @@
 //! What a definition asks the server knows for the most part (numbers, words, wear, how many there are). What only the client
 //! knows (the time, whether it is being used) is as it is when nothing happens.
 
+mod bottles;
 pub mod given;
 mod shape;
 #[cfg(test)]
@@ -435,6 +436,8 @@ pub struct Looks {
     first: HashMap<Option<u16>, usize>,
     /// The looks that items of the game's own have as they are, which Bedrock's pack gives them too.
     usual: HashMap<u16, u16>,
+    /// Bottles by what they are: the colours there are, and the look of each.
+    bottles: BTreeMap<u16, Vec<([u8; 3], u16)>>,
     /// What a stack has to say to look otherwise than it always does.
     about: BTreeSet<String>,
     /// How each look is shown by a display.
@@ -472,8 +475,13 @@ impl Looks {
         })
     }
 
-    /// The look of a stack, if it has one from a pack.
+    /// The look of a stack, if it has one of its own.
     fn look(&self, s: &ItemStack) -> Option<u16> {
+        self.look_of_packs(s).or_else(|| self.bottle(s))
+    }
+
+    /// The one that it has from a pack.
+    fn look_of_packs(&self, s: &ItemStack) -> Option<u16> {
         let model = s.component("item_model").and_then(Tag::as_str);
         let node = match model {
             Some(model) if model.contains(':') => self.definitions.get(model),
@@ -635,7 +643,21 @@ impl<'a> Found<'a> {
     /// Give them items from `first_id` on. `stacks`: what the data packs are known to give out. The files of Bedrock's pack go
     /// to `into`.
     pub fn items(self, stacks: &[ItemStack], first_id: i32, into: &mut BTreeMap<String, Vec<u8>>) -> Looks {
-        let Found { files, mut looks, shapes } = self;
+        let Found { files, mut looks, mut shapes } = self;
+        // What is in bottles, in a colour that the game has no potion of.
+        let filled = |s: &ItemStack| looks.look_of_packs(s).is_none().then(|| Some((s.id, bottles::colour(s)?))).flatten();
+        let colours: BTreeSet<(u16, [u8; 3])> = stacks.iter().filter_map(filled).collect();
+        for (bottle, colour) in colours {
+            let model = format!("minecraft:item/{}", items::item(bottle).name);
+            match Shape::read(&model, &vec![colour], &files) {
+                Ok(slot) if shapes.len() < MOST_LOOKS => {
+                    looks.bottles.entry(bottle).or_default().push((colour, shapes.len() as u16));
+                    looks.about.insert("potion_contents".into());
+                    shapes.push(Look { slot, held: None });
+                }
+                _ => {}
+            }
+        }
         // Which look goes with which ways: those of the packs' own items first, by the order of their names.
         let mut wanted: Vec<(Option<u16>, Ways)> = Vec::new();
         let mut seen = BTreeSet::new();
@@ -851,9 +873,15 @@ pub fn is_told_of(path: &str) -> bool {
     (matches!(path.split('/').nth(1), Some("items" | "equipment")) || path.starts_with("minecraft/models/item/")) && path.ends_with(".json")
 }
 
-/// The looks that the plugins' resource packs have, if any; their items get the ids from `first_id` on.
-pub fn make(packs: &mut Extra, first_id: i32) -> Option<Looks> {
-    if !packs.java.keys().filter_map(|path| path.strip_prefix("assets/")).any(is_told_of) {
+/// The looks that the plugins' resource packs have, if any; their items get the ids from `first_id` on. `sent`: players on
+/// Bedrock get a pack anyway.
+pub fn make(packs: &mut Extra, first_id: i32, sent: bool) -> Option<Looks> {
+    let mut stacks = given::stacks();
+    if given::plugins_fill() {
+        stacks.extend(bottles::usual());
+    }
+    let has_looks = packs.java.keys().filter_map(|path| path.strip_prefix("assets/")).any(is_told_of);
+    if !has_looks && !(sent && stacks.iter().any(|s| bottles::colour(s).is_some())) {
         return None;
     }
     let known: Mutex<HashMap<String, Option<Vec<u8>>>> = Mutex::default();
@@ -866,7 +894,7 @@ pub fn make(packs: &mut Extra, first_id: i32) -> Option<Looks> {
         found
     };
     let found = Found::read(&packs.java, &games);
-    let looks = found.items(&given::stacks(), first_id, &mut packs.bedrock);
+    let looks = found.items(&stacks, first_id, &mut packs.bedrock);
     (!looks.is_empty()).then_some(looks)
 }
 
