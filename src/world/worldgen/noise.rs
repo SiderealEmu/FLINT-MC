@@ -6,7 +6,7 @@
 //! grid. They round slightly differently in rare cases, and vanilla's caches mix the two, so
 //! both are ported exactly.
 
-use super::interval::Interval;
+use super::interval::{Interval, jclamp};
 use super::providers::Whole;
 use super::rand::{Positional, Random};
 use super::volume::Volume;
@@ -402,6 +402,47 @@ pub struct NoiseStack {
     eights: Vec<Eight>,
 }
 
+/// The permutations of eight octaves as walks through them ask for them: of a coordinate and the next at once.
+#[derive(Clone, Debug)]
+struct Walks {
+    /// The permutations, with the first one again at the end.
+    perms: [[u8; 257]; 8],
+    /// Which gradients a corner of a cube and the one behind it along Z have: four bits for each.
+    ends: [[u8; 256]; 8],
+}
+
+impl Walks {
+    /// Of up to eight octaves; the last one stands in for those that are not there.
+    fn new(of: &[(Perlin, f64, f32)]) -> Self {
+        let mut w = Self { perms: [[0; 257]; 8], ends: [[0; 256]; 8] };
+        for i in 0..8 {
+            let of = &of[i.min(of.len() - 1)].0;
+            for at in 0..257 {
+                w.perms[i][at as usize] = of.p(at) as u8;
+            }
+            for at in 0..256 {
+                w.ends[i][at as usize] = (of.p(at) & 15 | (of.p(at + 1) & 15) << 4) as u8;
+            }
+        }
+        w
+    }
+
+    /// What octave `i` says to a coordinate and to the next one.
+    #[inline(always)]
+    fn two(&self, i: usize, at: i32) -> [i32; 2] {
+        let at = (at & 0xFF) as usize;
+        [self.perms[i][at] as i32, self.perms[i][at + 1] as i32]
+    }
+
+    /// Which gradients the corners of a cube have (see `mix`). `x`: `two` of the cube's X.
+    #[inline(always)]
+    fn gradients(&self, i: usize, x: [i32; 2], y: i32, z: i32) -> u32 {
+        let (low, high) = (self.two(i, x[0].wrapping_add(y)), self.two(i, x[1].wrapping_add(y)));
+        let end = |of: i32| self.ends[i][(of.wrapping_add(z) & 0xFF) as usize] as u32;
+        end(low[0]) | end(high[0]) << 8 | end(low[1]) << 16 | end(high[1]) << 24
+    }
+}
+
 /// Eight octaves of plain noise with their numbers side by side: a point is asked of all of them at
 /// once. Only the walks through the permutations are still made one by one. (AVX2's `gather` can
 /// make those side by side as well, but is no faster.)
@@ -413,6 +454,7 @@ struct Eight {
     amplitude: [f32; 8],
     /// The largest of `freq`.
     most: f64,
+    walks: Walks,
 }
 
 /// From here on `wrap` moves a coordinate.
@@ -424,7 +466,7 @@ impl Eight {
 
     /// Of up to eight octaves; the last one stands in for those that are not there.
     fn new(of: &[(Perlin, f64, f32)]) -> Self {
-        let mut e = Self { freq: [0.0; 8], from: [[0.0; 8]; 3], amplitude: [0.0; 8], most: 0.0 };
+        let mut e = Self { freq: [0.0; 8], from: [[0.0; 8]; 3], amplitude: [0.0; 8], most: 0.0, walks: Walks::new(of) };
         for i in 0..8 {
             let (n, f, a) = &of[i.min(of.len() - 1)];
             (e.freq[i], e.amplitude[i]) = (*f, *a);
@@ -442,7 +484,7 @@ impl Eight {
 
     /// The octaves' values at a point, times their amplitudes. Each coordinate must be in reach.
     #[inline(always)]
-    fn work_out(&self, of: &[(Perlin, f64, f32)], point: [f64; 3]) -> [f32; 8] {
+    fn work_out(&self, point: [f64; 3]) -> [f32; 8] {
         let (mut cube, mut place) = ([[0i32; 8]; 3], [[0f32; 8]; 3]);
         for a in 0..3 {
             for i in 0..8 {
@@ -454,61 +496,257 @@ impl Eight {
                 place[a][i] = (v - whole as f64) as f32;
             }
         }
-        // Which gradient each corner has: four bits for each, in the order of `lerp3`.
         let mut hash = [0u32; 8];
         for i in 0..8 {
-            let perms = &of[i.min(of.len() - 1)].0.perms;
-            let p = |x: i32| perms[(x & 0xFF) as usize] as i32;
-            let [x, y, z] = [cube[0][i], cube[1][i], cube[2][i]];
-            let (x0, x1) = (p(x) + y, p(x + 1) + y);
-            let (y00, y01, y10, y11) = (p(x0) + z, p(x0 + 1) + z, p(x1) + z, p(x1 + 1) + z);
-            let mut all = 0;
-            for at in [y11 + 1, y01 + 1, y10 + 1, y00 + 1, y11, y01, y10, y00] {
-                all = all << 4 | p(at) as u32 & 15;
-            }
-            hash[i] = all;
+            hash[i] = self.walks.gradients(i, self.walks.two(i, cube[0][i]), cube[1][i], cube[2][i]);
         }
-        let mut d = [[0f32; 8]; 8];
-        for c in 0..8 {
+        let mut smooth = [[0f32; 8]; 3];
+        for a in 0..3 {
             for i in 0..8 {
-                let h = (hash[i] >> (4 * c)) as i32;
-                let x = place[0][i] - (c & 1) as f32;
-                let y = place[1][i] - (c >> 1 & 1) as f32;
-                let z = place[2][i] - (c >> 2) as f32;
-                // `GRADIENT`: two of the three, each with its sign.
-                let u = if h & 8 == 0 { x } else { y };
-                let v = if h & 12 == 0 {
-                    y
-                } else if h & 13 == 12 {
-                    x
-                } else {
-                    z
-                };
-                d[c][i] = f32::from_bits(u.to_bits() ^ (h as u32) << 31) + f32::from_bits(v.to_bits() ^ (h as u32 & 2) << 30);
+                smooth[a][i] = smoothstep(place[a][i]);
             }
         }
-        let mut out = [0f32; 8];
-        for i in 0..8 {
-            let at = |c: usize| d[c][i];
-            out[i] = self.amplitude[i] * lerp3(smoothstep(place[0][i]), smoothstep(place[1][i]), smoothstep(place[2][i]), at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7));
-        }
-        out
+        mix(&hash, [&place[0], &place[1], &place[2]], [&smooth[0], &smooth[1], &smooth[2]], &self.amplitude)
     }
 
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
-    fn work_out_wide(&self, of: &[(Perlin, f64, f32)], point: [f64; 3]) -> [f32; 8] {
-        self.work_out(of, point)
+    fn work_out_wide(&self, point: [f64; 3]) -> [f32; 8] {
+        self.work_out(point)
     }
 
     #[inline]
-    fn get(&self, of: &[(Perlin, f64, f32)], point: [f64; 3]) -> [f32; 8] {
+    fn get(&self, point: [f64; 3]) -> [f32; 8] {
         #[cfg(target_arch = "x86_64")]
         if is_x86_feature_detected!("avx2") {
             // SAFETY: the processor has it.
-            return unsafe { self.work_out_wide(of, point) };
+            return unsafe { self.work_out_wide(point) };
         }
-        self.work_out(of, point)
+        self.work_out(point)
+    }
+}
+
+/// Eight octaves at a point: which gradients their corners have, where in its cube the point is along
+/// each axis, and what weights that gives the corners (`smoothstep`). The gradients: four bits for each
+/// corner, first those of the lowest one and the one behind it along Z, then those of the two next to
+/// these along X, above these, and next to these and above.
+#[inline(always)]
+fn mix(hash: &[u32; 8], place: [&[f32; 8]; 3], smooth: [&[f32; 8]; 3], amplitude: &[f32; 8]) -> [f32; 8] {
+    let mut out = [0f32; 8];
+    // (One loop with all there is to do, without a branch: that is what compilers do side by side.
+    // Loops in here would be unrolled first, and then it goes one by one.)
+    for i in 0..8 {
+        let (px, py, pz) = (place[0][i], place[1][i], place[2][i]);
+        let at = |c: u32| {
+            let h = hash[i] >> (8 * (c & 3) + 4 * (c >> 2));
+            let x = (px - (c & 1) as f32).to_bits();
+            let y = (py - (c >> 1 & 1) as f32).to_bits();
+            let z = (pz - (c >> 2) as f32).to_bits();
+            // `GRADIENT`: two of the three, each with its sign: X (or Y if `h & 8`), and Y (if not
+            // `h & 12`), X (if `h & 13` is 12) or Z.
+            let all = |bit: u32| 0u32.wrapping_sub(h >> bit & 1);
+            let (b0, b2, b3) = (all(0), all(2), all(3));
+            let (is_y, is_x) = (!(b2 | b3), b2 & b3 & !b0);
+            let u = x & !b3 | y & b3;
+            let v = y & is_y | x & is_x | z & !(is_y | is_x);
+            f32::from_bits(u ^ h << 31) + f32::from_bits(v ^ (h & 2) << 30)
+        };
+        out[i] = amplitude[i] * lerp3(smooth[0][i], smooth[1][i], smooth[2][i], at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7));
+    }
+    out
+}
+
+/// Where eight octaves have a coordinate: the cube, the place in it (for the corners' distances)
+/// and its smoothstep.
+#[derive(Clone, Copy)]
+struct Side {
+    cube: [i32; 8],
+    place: [f32; 8],
+    smooth: [f32; 8],
+}
+
+/// The old blended noise: a noise that says how much of two others there is at a place. Mostly that
+/// is all of the one or all of the other, so only the one is worked out.
+///
+/// It takes 40 octaves, so many that it is most of the noise there is in land. Its octaves are as fine
+/// as blocks: from one sample of a grid to the next nearly each is in another cube, and a column has
+/// nothing to share. So a grid is worked out point by point, eight octaves at a time, which leaves
+/// out the points nobody needs.
+#[derive(Debug)]
+pub struct Blended {
+    main: (NoiseStack, Vec<Walks>),
+    low: (NoiseStack, Vec<Walks>),
+    high: (NoiseStack, Vec<Walks>),
+    /// By how much blocks are multiplied for the main one, along X and Z and along Y; then for the others.
+    main_scale: [f64; 2],
+    scale: [f64; 2],
+}
+
+impl Blended {
+    /// `BlendedNoise`, as a density function says it.
+    pub fn new(r: &mut Random, xz_scale: f64, y_scale: f64, xz_factor: f64, y_factor: f64, smear: f64) -> Self {
+        let xz = 684.412 * xz_scale;
+        let y = 684.412 * y_scale;
+        let limit_smear = y * smear;
+        let main_smear = limit_smear / y_factor;
+        let low = blended_fbm(r, -15, limit_smear, 0.99998474f32 as f64);
+        let high = blended_fbm(r, -15, limit_smear, 0.99998474f32 as f64);
+        let main = blended_fbm(r, -7, main_smear, 12.75);
+        let [main, low, high] = [main, low, high].map(|of| {
+            assert!(of.layers.len() % 8 == 0);
+            let walks = of.layers.chunks_exact(8).map(Walks::new).collect();
+            (of, walks)
+        });
+        Self { main, low, high, main_scale: [xz / xz_factor, y / y_factor], scale: [xz, y] }
+    }
+
+    /// No value is outside this.
+    pub fn bound(&self) -> Interval {
+        Interval::encapsulating([self.low.0.bound(), self.high.0.bound()])
+    }
+
+    /// How much there is of the higher one.
+    #[inline(always)]
+    fn share(main: f32) -> f32 {
+        jclamp(main + 0.5, 0.0, 1.0)
+    }
+
+    pub fn get(&self, x: i32, y: i32, z: i32) -> f32 {
+        let at = |of: &(NoiseStack, Vec<Walks>), [xz, ys]: [f64; 2]| of.0.get(x as f64 * xz, y as f64 * ys, z as f64 * xz);
+        let share = Self::share(at(&self.main, self.main_scale));
+        if share == 0.0 {
+            at(&self.low, self.scale)
+        } else if share == 1.0 {
+            at(&self.high, self.scale)
+        } else {
+            let low = at(&self.low, self.scale);
+            lerp(share, low, at(&self.high, self.scale))
+        }
+    }
+
+    /// Adds the noise to each value of a grid. With `enough`, all sums from there on up are the same to
+    /// whoever asks: where a value is so high that no noise brings it below that, it gets the least
+    /// there can be of it.
+    pub fn add_to_volume(&self, buf: &mut [f32], vol: &Volume, enough: Option<f32>) {
+        let least = self.bound().min;
+        // (The margin is far more than a sum is rounded by.)
+        let enough = enough.map_or(f32::INFINITY, |e| e + 1e-3);
+        #[cfg(target_arch = "x86_64")]
+        if is_x86_feature_detected!("avx2") {
+            // SAFETY: the processor has it.
+            return unsafe { self.add_wide(buf, vol, least, enough) };
+        }
+        self.add(buf, vol, least, enough);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn add_wide(&self, buf: &mut [f32], vol: &Volume, least: f32, enough: f32) {
+        self.add(buf, vol, least, enough);
+    }
+
+    #[inline(always)]
+    fn add(&self, buf: &mut [f32], vol: &Volume, least: f32, enough: f32) {
+        // Mostly one of the two is not asked for, or nothing at all.
+        let part = |of, scale| Part { of, scale, sides: None };
+        let (mut main, mut low, mut high) = (part(&self.main, self.main_scale), part(&self.low, self.scale), part(&self.high, self.scale));
+        for (column, values) in buf.chunks_exact_mut(vol.size_y as usize).enumerate() {
+            let (x, z) = (column / vol.size_z as usize, column % vol.size_z as usize);
+            for (y, v) in values.iter_mut().enumerate() {
+                if *v + least >= enough {
+                    *v += least;
+                    continue;
+                }
+                let share = Self::share(main.at(vol, x, y, z));
+                *v += if share == 0.0 {
+                    low.at(vol, x, y, z)
+                } else if share == 1.0 {
+                    high.at(vol, x, y, z)
+                } else {
+                    let low = low.at(vol, x, y, z);
+                    lerp(share, low, high.at(vol, x, y, z))
+                };
+            }
+        }
+    }
+}
+
+/// One of the three noises for a grid; its `Sides` are worked out when the first point asks for it.
+struct Part<'a> {
+    of: &'a (NoiseStack, Vec<Walks>),
+    scale: [f64; 2],
+    sides: Option<Sides>,
+}
+
+impl Part<'_> {
+    #[inline(always)]
+    fn at(&mut self, vol: &Volume, x: usize, y: usize, z: usize) -> f32 {
+        self.sides.get_or_insert_with(|| Sides::new(self.of, vol, self.scale)).at(self.of, x, y, z)
+    }
+}
+
+/// What the octaves of a stack have in common along the axes of a grid: for each coordinate all eights
+/// one after the other.
+struct Sides {
+    /// Also what the permutations say to the lower X of the cube and to the higher one.
+    x: Vec<(Side, [[i32; 2]; 8])>,
+    y: Vec<Side>,
+    z: Vec<Side>,
+}
+
+impl Sides {
+    /// The places are those `Perlin::add_to_volume` has.
+    fn new((of, walks): &(NoiseStack, Vec<Walks>), vol: &Volume, [xz_scale, y_scale]: [f64; 2]) -> Self {
+        let sides = |n: i32, place: &dyn Fn(&Perlin, f64, i32) -> (i32, f32, f32)| {
+            let mut all = Vec::with_capacity(n as usize * of.layers.len() / 8);
+            for at in 0..n {
+                for octaves in of.layers.chunks_exact(8) {
+                    let mut s = Side { cube: [0; 8], place: [0.0; 8], smooth: [0.0; 8] };
+                    for (i, (n, f, _)) in octaves.iter().enumerate() {
+                        let (cube, place, weight) = place(n, *f, at);
+                        (s.cube[i], s.place[i], s.smooth[i]) = (cube, place, smoothstep(weight));
+                    }
+                    all.push(s);
+                }
+            }
+            all
+        };
+        let across = |block: i32, scale: f64, from: f64| {
+            let at = wrap(block as f64 * scale) + from;
+            let cube = floor(at);
+            let place = (at - cube as f64) as f32;
+            (cube, place, place)
+        };
+        let x = sides(vol.size_x, &|n, f, i| across(vol.block_x(i), xz_scale * f, n.ox));
+        let z = sides(vol.size_z, &|n, f, i| across(vol.block_z(i), xz_scale * f, n.oz));
+        let y = sides(vol.size_y, &|n, f, i| {
+            let original_y = vol.block_y(i) as f64 * (y_scale * f);
+            let y = wrap(original_y) + n.oy;
+            let cube = floor(y);
+            let at = y - cube as f64;
+            (cube, (at - n.fudge_y.map_or(0.0, |_| n.fudge(original_y, at))) as f32, at as f32)
+        });
+        let x = x.into_iter().zip(walks.iter().cycle()).map(|(s, of)| (s, std::array::from_fn(|i| of.two(i, s.cube[i]))));
+        Self { x: x.collect(), y, z }
+    }
+
+    /// The noise at a point of the grid.
+    #[inline(always)]
+    fn at(&self, (of, walks): &(NoiseStack, Vec<Walks>), x: usize, y: usize, z: usize) -> f32 {
+        let n = walks.len();
+        let mut sum = 0f32;
+        for (e, (octaves, walks)) in of.layers.chunks_exact(8).zip(walks).enumerate() {
+            let ((x, first), y, z) = (&self.x[x * n + e], &self.y[y * n + e], &self.z[z * n + e]);
+            let (mut hash, mut amplitude) = ([0u32; 8], [0f32; 8]);
+            for i in 0..8 {
+                hash[i] = walks.gradients(i, first[i], y.cube[i], z.cube[i]);
+                amplitude[i] = octaves[i].2;
+            }
+            for v in mix(&hash, [&x.place, &y.place, &z.place], [&x.smooth, &y.smooth, &z.smooth], &amplitude) {
+                sum += v;
+            }
+        }
+        sum
     }
 }
 
@@ -544,7 +782,7 @@ impl NoiseStack {
                 break;
             }
             let (of, rest) = octaves.split_at(octaves.len().min(8));
-            for v_of in &e.get(of, [x, y, z])[..of.len()] {
+            for v_of in &e.get([x, y, z])[..of.len()] {
                 v += v_of;
             }
             octaves = rest;
@@ -980,6 +1218,48 @@ mod tests {
         let of = NoiseStack::new((0..8).map(|_| (Perlin::new(&mut r), 1.0, 1.0)).collect());
         assert!(of.get(f64::NAN, 0.0, 0.0).is_nan());
         assert!(of.get(0.0, f64::INFINITY, 0.0).is_nan());
+    }
+
+    /// The old blended noise of a grid is what vanilla gets from all three of its noises, octave by octave,
+    /// near and far; and where it has no say it leaves out no more than it may.
+    #[test]
+    fn blended_noise_is_the_same_point_by_point() {
+        let n = Blended::new(&mut Random::xoroshiro(3), 0.25, 0.125, 80.0, 160.0, 8.0);
+        let mut r = Random::xoroshiro(5);
+        let (mut mixed, mut spared) = (0, 0);
+        for i in 0..60 {
+            let far = [300, 40_000, 29_999_000][i % 3];
+            let mut any = |most: i32| r.next_int_bound(2 * most) - most;
+            let vol = Volume { size_x: 5, size_y: 17, size_z: 3, min_x: any(far), min_y: any(200), min_z: any(far), step_x: 4, step_y: [1, 8][i % 2], step_z: 4 };
+            let of = |(s, _): &(NoiseStack, Vec<Walks>), [xz, y]: [f64; 2]| {
+                let mut b = vec![0f32; vol.size()];
+                s.add_to_volume(&mut b, &vol, xz, y, 1.0);
+                b
+            };
+            let (main, low, high) = (of(&n.main, n.main_scale), of(&n.low, n.scale), of(&n.high, n.scale));
+            let land: Vec<f32> = (0..vol.size()).map(|_| r.next_float() * 9.0 - 3.0).collect();
+            let (mut all, mut some) = (land.clone(), land.clone());
+            n.add_to_volume(&mut all, &vol, None);
+            n.add_to_volume(&mut some, &vol, Some(2.0));
+            for i in 0..vol.size() {
+                let share = jclamp(main[i] + 0.5, 0.0, 1.0);
+                mixed += (share > 0.0 && share < 1.0) as i32;
+                let v = if share == 0.0 {
+                    low[i]
+                } else if share == 1.0 {
+                    high[i]
+                } else {
+                    lerp(share, low[i], high[i])
+                };
+                assert!(n.bound().contains(v));
+                assert_eq!(all[i].to_bits(), (land[i] + v).to_bits(), "{vol:?} at {i}");
+                if some[i].to_bits() != all[i].to_bits() {
+                    assert!(some[i] >= 2.0 && all[i] >= 2.0, "{} for {}", some[i], all[i]);
+                    spared += 1;
+                }
+            }
+        }
+        assert!(mixed > 1000 && spared > 1000, "{mixed} {spared}");
     }
 
     /// Down columns and up again, near and far: `ColumnNoise` gives what `get` does, bit for bit.
