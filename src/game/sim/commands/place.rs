@@ -255,12 +255,11 @@ impl Sim {
 
     // ---------------------------------------------------------------- the region
 
-    /// The generator's seed, sea level and height anchors (superflat: vanilla's flat ones).
+    /// The generator's seed, sea level and height anchors.
     fn gen_params(&self) -> (i64, i32, Anchors) {
         match self.world.generator() {
             Some(g) => (g.seed, g.settings.sea_level, g.settings.anchors()),
-            // `VerticalAnchor.Context.from`: FlatLevelSource's getMinY is 0, its depth 384.
-            None => (self.cmd.seed, -63, Anchors { min_y: 0, height: 384, sea_level: -63 }),
+            None => (self.cmd.seed, -63, self.world.anchors()),
         }
     }
 
@@ -322,6 +321,7 @@ impl Sim {
                 sea_level,
                 seed,
                 anchors,
+                gen_depth: self.world.gen_depth(),
                 random: Random::legacy(fastrand::i64(..)),
                 frozen_wg: Some(std::cell::RefCell::new(frozen)),
                 floors: Default::default(),
