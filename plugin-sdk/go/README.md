@@ -264,6 +264,43 @@ An owner writes `Hello {player}, you have {bank.balance|no} coins` in your plugi
 fills it in, with the game's words and those of other plugins
 ([the guide](../guide/texts.md#words-that-stand-for-something) has the rules). `flint.AddWord` makes a word of your own.
 
+## Land, many blocks at once, buildings
+
+A world whose land your plugin makes needs `OnMakeChunk`, said in an `init`, and an `OwnLand` as its ground:
+
+```go
+func init() {
+	flint.OnMakeChunk(func(chunk *flint.LandChunk) error {
+		hills := flint.NewNoise(chunk.Seed, 4)
+		for x, z := range chunk.Columns() {
+			chunk.Fill(x, z, chunk.MinY, 70+int32(hills.At(float64(x)/200, float64(z)/200)*40), "stone")
+		}
+		chunk.Dress() // grass, earth, deepslate and bedrock
+		return nil
+	})
+}
+
+world, err := flint.CreateWorld(flint.NewNewWorld("hills", flint.NewOwnLand("gentle", func(land *flint.OwnLand) {
+	land.Biomes, land.Features = []string{"meadow", "cherry_grove"}, true
+})))
+```
+
+It runs in fresh copies of the plugin on several cores, without the game: everything comes from the chunk, its `Seed` and its
+`Land`, the text you gave. `chunk.Dice(salt)` falls the same way each time. [The guide](../guide/land.md#land-you-make-yourself)
+says what else is to be known.
+
+`flint.ReadBlocks` takes up to a million blocks at once into a `BlockArea`, which can be changed and put down again, turned or not:
+
+```go
+house, err := flint.ReadBlocks(corner, otherCorner)
+house.Replace("oak_planks", "birch_planks")
+changed, err := house.PlaceAs(plot, flint.AreaPlacing{Turn: flint.TemplateTurnRight})
+```
+
+`flint.CopyBuilding` takes who lives there along, and `flint.ReadBuilding` reads a `.schem`, `.litematic`, `.nbt` or
+`.mcstructure` file; `building.Write(flint.BuildingFormatSchematic)` makes one. What is large goes down in `building.Parts(at, how)`,
+one each tick, so that nobody notices.
+
 ## What there is of Go
 
 - All of the language, and the library but for what a plugin cannot do: `net` and `net/http` build but reach nobody (use `flint.Fetch`),

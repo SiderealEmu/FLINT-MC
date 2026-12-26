@@ -19,6 +19,12 @@ test files, goroutines and jobs
   Alex runs /jobs
   Alex sees "jobs: 49999995000000, expected integer"
 
+test land of its own, areas and buildings
+  Alex runs /land
+  Alex sees "made: "
+  Alex sees "placed: 1682, "
+  Alex sees "built: 1682 in 4 parts, "
+
 test a mistake ends only what it is in
   Alex says panic
   console sees "assignment to entry in nil map"

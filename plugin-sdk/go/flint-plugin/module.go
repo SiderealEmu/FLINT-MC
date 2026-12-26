@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -84,9 +85,10 @@ const (
 	ofData      = 11
 )
 
-// Where things are in `shared` of the SDK (memory.go), counted from behind the mark it begins with.
+// Where things are in `shared` of the SDK (memory.go), counted from behind what it begins with.
 const (
-	mark        = "flint: here is the shared room.."
+	begins      = "flint: here is the shared room.."
+	ends        = "flint: the shared room ends here"
 	usedAt      = 0
 	busyAt      = 4
 	clockAt     = 8
@@ -270,10 +272,10 @@ func callInstead(code *part, imported, but, other int) error {
 	return nil
 }
 
-// roomAt is the address of the shared room, behind its mark.
+// roomAt is the address of the shared room, behind what it begins with.
 func roomAt(data []byte) (int, error) {
 	c := &cursor{data: data}
-	at := 0
+	var first, last []int
 	for range c.number() {
 		if c.number() != 0 || c.byte() != 0x41 {
 			panic("a kind of data that Go does not make")
@@ -281,22 +283,26 @@ func roomAt(data []byte) (int, error) {
 		from := c.signed()
 		c.byte()
 		inside := c.bytes(c.number())
-		for i := bytes.Index(inside, []byte(mark)); i >= 0; {
-			if at != 0 {
-				return 0, errors.New("the SDK's shared room is there twice")
+		find := func(mark string, all []int) []int {
+			for i := 0; ; i++ {
+				next := bytes.Index(inside[i:], []byte(mark))
+				if next < 0 {
+					return all
+				}
+				i += next
+				all = append(all, from+i)
 			}
-			at = from + i + len(mark)
-			more := bytes.Index(inside[i+1:], []byte(mark))
-			if more < 0 {
-				break
-			}
-			i += 1 + more
 		}
+		first, last = find(begins, first), find(ends, last)
 	}
-	if at == 0 {
+	if len(first)+len(last) == 0 {
 		return 0, errors.New("the plugin does not use the SDK's package flint")
 	}
-	return at, nil
+	// Anywhere else it would be written over what is the plugin's own.
+	if len(first) != 1 || len(last) != 1 || last[0]-first[0] != len(begins)+adapterAt+adapterSize {
+		return 0, fmt.Errorf("the SDK's shared room is not where it should be: it begins at %v and ends at %v", first, last)
+	}
+	return first[0] + len(begins), nil
 }
 
 // importedFunctions is how many there are, and which one tells the time (or -1).
