@@ -260,7 +260,7 @@ impl<'a> Reader<'a> {
     /// VarInt-prefixed UTF-8 string with a length cap.
     pub fn str(&mut self, max: usize) -> DResult<&'a str> {
         let n = self.uvar()? as usize;
-        if n > max * 4 {
+        if n > max.saturating_mul(4) {
             return Err(DecodeError("string too long"));
         }
         std::str::from_utf8(self.take(n)?).map_err(|_| DecodeError("invalid utf-8"))

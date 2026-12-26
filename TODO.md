@@ -709,7 +709,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Mobs and persons that follow, stay at a post, walk their rounds or keep away for a plugin, and fight
   whom it says, with blows or arrows (API 0.100)
 - [x] The owner sees what each plugin may do beyond the game itself (type commands, ban, make operators,
-  change settings) and forbids what it should not: `/plugins forbid` and `allow`
+  change settings) and forbids what it should not: `/plugins forbid` and `allow`; also of plugins in JavaScript
+  and Python and of scripts
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
@@ -1052,6 +1053,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Plugins in JavaScript and TypeScript: an SDK with a build tool, types for editors,
   `async`/`await`, an example and a guide ([page](plugin-sdk/js/README.md)). Tested with scripted
   clients of both editions.
+- [x] Scripts: a plugin can be one `.js` file in the `plugins` folder, which runs as it is, with nothing to install or
+  build ([page](plugin-sdk/js/README.md#scripts)). Tested with scripted clients of both editions.
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or
   Python, with the SDK and the guide in it, and `[plugins] watch` starts a plugin anew when its file changes
 - [x] One plugin is updated, switched on or off or started anew while all others go on, and what it did
@@ -1087,7 +1090,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   examples and a guide ([page](plugin-sdk/java/README.md)). Small files, compiled like Rust's.
 - [x] Plugins in Go: an SDK for the ordinary Go compiler with the whole API, tasks that wait while the game goes on, commands with
   parts, settings, `flint --new-plugin <folder> go`, an example and a guide ([page](plugin-sdk/go/README.md)).
-- [ ] SDKs and tested examples for more languages (C#)
+- [x] Plugins in C#: an SDK for the ordinary .NET SDK with the whole API, `async`/`await`, commands with parts, settings,
+  `flint --new-plugin <folder> csharp`, an example and a guide ([page](plugin-sdk/csharp/README.md)). .NET's runtime is in each.
 
 ## Performance
 

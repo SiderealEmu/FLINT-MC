@@ -35,8 +35,9 @@ pub struct Param {
 impl Param {
     #[inline]
     pub fn distance(self, t: i64) -> i64 {
-        let above = t - self.max + 1;
-        let below = self.min - t;
+        // (Vanilla's numbers go round too, where a pack's climate is beyond all bounds.)
+        let above = t.wrapping_sub(self.max) + 1;
+        let below = self.min.wrapping_sub(t);
         if above > 0 { above } else { below.max(0) }
     }
 }

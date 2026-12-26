@@ -131,6 +131,7 @@ impl World {
                 c.heightmaps.plain()[kind][col] = height;
             }
         }
+        live.odds_unknown();
         let (x0, z0) = (pos.x * 16, pos.z * 16);
         let place = |i: u16| (i as i32 & 15, i as i32 >> 8, i as i32 >> 4 & 15);
         let dark = out.was.iter().filter(|&&(i, old)| light_differs(old, states[i as usize]));

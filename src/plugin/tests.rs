@@ -40,7 +40,7 @@ fn folder(test: &str, plugins: &[&str]) -> Option<PathBuf> {
 }
 
 /// Where the tests keep the plugins' machine code: each is made once for all of them.
-fn code_folder() -> PathBuf {
+pub(crate) fn code_folder() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/target/compiled-for-tests")
 }
 
@@ -2903,7 +2903,7 @@ fn bad_plugin_files_are_refused() {
     let linker = linker(&engine).unwrap();
     let load = |name: &str| {
         let code = compiled::component(&engine, &dir.join(name), &code_folder(), || ())?;
-        identify(&engine, &linker, &code, &settings(&dir)).map(|(_, info, _)| info.id)
+        identify(&engine, &linker, &code, &settings(&dir), None).map(|(_, info, _)| info.id)
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
@@ -3128,6 +3128,7 @@ fn a_plugin_in_javascript_runs_as_any_other() {
     assert_eq!(super::impact::of_file(&dir.join("fortune.wasm")), Some(1));
     let mut g = Mock { land: Some(Arc::new(Plains)), ..Mock::new() };
     let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
+    assert_eq!(rt.standings()[0].wants, Some(Powers::NONE), "its file names only what it calls");
     let declared = rt.content();
     let (plugin, cookie) = &declared.items[0];
     assert_eq!((plugin.as_str(), cookie.name.as_str(), cookie.max_stack), ("fortune", "cookie", 16));
@@ -3183,6 +3184,7 @@ fn a_plugin_in_python_runs_as_any_other() {
     assert_eq!(super::impact::of_file(&dir.join("quiz.wasm")), Some(1));
     let mut g = Mock { land: Some(Arc::new(Plains)), ..Mock::new() };
     let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
+    assert_eq!(rt.standings()[0].wants, Some(Powers::NONE), "its file names only what it calls");
     let declared = rt.content();
     let (plugin, trophy) = &declared.items[0];
     assert_eq!((plugin.as_str(), trophy.name.as_str(), trophy.max_stack, trophy.glint), ("quiz", "trophy", 16, true));

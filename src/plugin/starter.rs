@@ -1,13 +1,15 @@
-//! `flint --new-plugin <folder> [java | kotlin | js | ts | python]`: a folder to write a plugin in, ready to build.
+//! `flint --new-plugin <folder> [java | kotlin | js | ts | python | go | csharp]`: a folder to write a plugin in, ready to build.
 //!
 //! The folder gets a copy of the SDK this Flint was made with (Rust's if no other language is said), so what is built there
 //! fits this server, the guide is at hand, and nobody fetches Flint's whole history for it.
 //! Run once more on the same folder, the command renews that copy and nothing else.
 
+mod csharp;
 mod go;
 mod java;
 mod js;
 mod python;
+mod script;
 
 use super::runtime::{API, API_VERSION};
 use std::path::Path;
@@ -65,7 +67,7 @@ fn guide() -> String {
 }
 
 /// What of the SDK is not in a plugin's folder.
-const ELSEWHERE: [&str; 6] = ["examples", "go/", "js/", "python/", "java/", "defaults.json"];
+const ELSEWHERE: [&str; 7] = ["examples", "csharp/", "go/", "js/", "python/", "java/", "defaults.json"];
 
 /// The chapters, by their names in the copy, with links as in [`guide`].
 fn chapters() -> impl Iterator<Item = (String, String)> {
@@ -210,6 +212,7 @@ enum Language {
     TypeScript,
     Python,
     Go,
+    CSharp,
 }
 
 impl Language {
@@ -222,6 +225,7 @@ impl Language {
             "typescript" | "ts" => Language::TypeScript,
             "python" | "py" => Language::Python,
             "go" | "golang" => Language::Go,
+            "csharp" | "c#" | "cs" => Language::CSharp,
             _ => return None,
         })
     }
@@ -234,6 +238,7 @@ impl Language {
             ("package.json", "\"name\": \"flint-plugin\"", Language::JavaScript),
             ("pyproject.toml", "name = \"flint-plugin\"", Language::Python),
             ("go.mod", "FLINT-MC/plugin-sdk/go", Language::Go),
+            ("Flint.Plugin.targets", "<Project>", Language::CSharp),
         ]
         .into_iter()
         .find(|(file, says, _)| std::fs::read_to_string(folder.join(SDK).join(file)).is_ok_and(|t| t.contains(says)))
@@ -248,7 +253,13 @@ impl Language {
             Language::JavaScript | Language::TypeScript => js::sdk(),
             Language::Python => python::sdk(),
             Language::Go => go::sdk(),
+            Language::CSharp => csharp::sdk(),
         }
+    }
+
+    /// What there is of it that is no text.
+    fn bytes(self) -> Result<Option<(String, Vec<u8>)>, String> {
+        if self == Language::CSharp { csharp::runner().map(Some) } else { Ok(None) }
     }
 
     /// The plugin's own files, the code first (or whichever begins with `src/`).
@@ -259,6 +270,7 @@ impl Language {
             Language::JavaScript | Language::TypeScript => js::plugin(id, self == Language::TypeScript),
             Language::Python => python::plugin(id),
             Language::Go => go::plugin(id),
+            Language::CSharp => csharp::plugin(id),
         }
     }
 
@@ -283,6 +295,9 @@ impl Language {
                 "Python is from https://www.python.org, 3.11 or newer. On Windows it is `python`, and `.venv\\Scripts\\activate` for the second line.",
             ),
             Language::Go => ("go tool flint-plugin build", format!("{id}.wasm"), "Go is from https://go.dev/dl, 1.24 or newer."),
+            Language::CSharp => {
+                ("dotnet build", format!("bin/{id}.wasm"), "That takes the .NET SDK, 10 or newer, from https://dotnet.microsoft.com/download.")
+            }
         }
     }
 }
@@ -290,26 +305,30 @@ impl Language {
 /// Make the folder, or renew the SDK in one that was made before. Says what was done and what
 /// comes next.
 pub fn make(folder: &Path, language: Option<&str>) -> Result<String, String> {
+    if language.is_none() && folder.extension().is_some_and(|e| e == "js") {
+        return script::make(folder);
+    }
     let language = match language {
         None => None,
-        Some(name) => Some(Language::named(name).ok_or_else(|| format!("no plugins are made in \"{name}\" this way: rust, java, kotlin, js, ts, python or go"))?),
+        Some(name) => Some(Language::named(name).ok_or_else(|| format!("no plugins are made in \"{name}\" this way: rust, java, kotlin, js, ts, python, go or csharp"))?),
     };
     let shown = folder.display();
     let there = std::fs::read_dir(folder).is_ok_and(|mut d| d.next().is_some());
-    let write = |files: Vec<(String, String)>| {
-        files.iter().try_for_each(|(name, text)| {
-            let path = folder.join(name);
-            let made = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, text));
-            made.map_err(|e| format!("cannot write {}: {e}", path.display()))
-        })
+    let put = |name: &str, bytes: &[u8]| {
+        let path = folder.join(name);
+        let made = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, bytes));
+        made.map_err(|e| format!("cannot write {}: {e}", path.display()))
     };
+    let write = |files: Vec<(String, String)>| files.iter().try_for_each(|(name, text)| put(name, text.as_bytes()));
     if there {
         let Some(here) = Language::of(folder) else {
             return Err(format!("{shown} is not empty: name a new folder, or one that was made this way to renew the SDK in it"));
         };
         let api = std::fs::read_to_string(folder.join(SDK).join("wit/flint.wit")).unwrap_or_default();
         let old = api.lines().find_map(|l| l.strip_prefix("package flint:plugin@")).map_or("?", |v| v.trim_end_matches(';'));
+        let bytes = here.bytes()?;
         write(here.sdk())?;
+        bytes.iter().try_for_each(|(name, b)| put(name, b))?;
         // (Python's is not used where it lies.)
         let then = if here == Language::Python { format!(". `pip install ./{SDK}` puts it to use") } else { String::new() };
         return Ok(format!("{shown}/{SDK} is the SDK of plugin API {API_VERSION} now (it was {old}); nothing else was changed{then}"));
@@ -323,8 +342,10 @@ pub fn make(folder: &Path, language: Option<&str>) -> Result<String, String> {
     let language = language.unwrap_or(Language::Rust);
     let files = language.plugin(&id);
     let code = files.iter().find(|f| f.0.starts_with("src/")).or(files.first()).map_or("", |f| &f.0).to_string();
+    let bytes = language.bytes()?;
     write(files)?;
     write(language.sdk())?;
+    bytes.iter().try_for_each(|(name, b)| put(name, b))?;
     let (build, file, tools) = language.build(&id);
     Ok(format!(
         "{shown} is a plugin now, for plugin API {API_VERSION}. It says hello; the code is in {shown}/{code}, the guide in {shown}/{SDK}/README.md. Next:\n  \
@@ -407,7 +428,7 @@ mod tests {
 
         let mut pages = guide.clone();
         pages.extend(["README.md", "TODO.md", "companion/README.md"].map(String::from));
-        pages.extend(["go", "java", "js", "python"].map(|l| format!("plugin-sdk/{l}/README.md")));
+        pages.extend(["csharp", "go", "java", "js", "python"].map(|l| format!("plugin-sdk/{l}/README.md")));
         let docs = std::fs::read_dir(root.join("docs")).unwrap().map(|f| format!("docs/{}", f.unwrap().file_name().to_string_lossy()));
         pages.extend(docs.filter(|f| f.ends_with(".md")));
         for page in &pages {
@@ -444,10 +465,14 @@ mod tests {
                 }
             }
         }
-        // (What is made there by building, and what is for the SDKs' own tests.)
-        const NOT: [&str; 10] = ["build", ".gradle", ".kotlin", "examples", ".idea", "node_modules", "test", "tests", "__pycache__", ".venv"];
+        // (What is made there by building, what is for the SDKs' own tests, and what Flint itself has to run scripts.)
+        const NOT: [&str; 15] = [
+            "build", "scripts", ".gradle", ".kotlin", "examples", ".idea", "node_modules", "test", "tests", "__pycache__", ".venv", "runner", "made", "bin", "obj",
+        ];
         const FILES: [&str; 4] = ["flint-plugin.d.ts", "package-lock.json", ".gitignore", "flint/layout.txt"];
-        for (language, folder) in [(Language::Java, "java"), (Language::TypeScript, "js"), (Language::Python, "python"), (Language::Go, "go")] {
+        let all =
+            [(Language::Java, "java"), (Language::TypeScript, "js"), (Language::Python, "python"), (Language::Go, "go"), (Language::CSharp, "csharp")];
+        for (language, folder) in all {
             let mut have = Vec::new();
             walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk").join(folder), "", &mut have);
             have.retain(|f| !FILES.contains(&f.as_str()) && !f.ends_with(".pyi") && !f.starts_with("flint/api_") && !f.ends_with("_test.go"));
@@ -511,6 +536,33 @@ mod tests {
     }
 
     #[test]
+    fn a_new_plugins_folder_in_csharp() {
+        let folder = std::env::temp_dir().join(format!("flint-starter-csharp-{}", std::process::id())).join("ruby-shop");
+        let _ = std::fs::remove_dir_all(&folder);
+        let made = make(&folder, Some("C#"));
+        if made.as_ref().is_err_and(|e| e.contains("built without")) {
+            assert!(std::env::var_os("FLINT_REQUIRE_CSHARP_PLUGIN").is_none() && !folder.exists(), "bash plugin-sdk/csharp/runner/build.sh");
+            return;
+        }
+        let said = made.unwrap();
+        assert!(said.contains("/RubyShopPlugin.cs, ") && said.contains("\n  dotnet build\n") && said.contains("\nand put bin/ruby-shop.wasm into "), "{said}");
+        let read = |name: &str| std::fs::read_to_string(folder.join(name)).unwrap();
+        assert!(read("RubyShopPlugin.cs").contains("class RubyShopPlugin : Plugin\n"));
+        let project = read("ruby-shop.csproj");
+        assert!(project.contains("<Title>Ruby Shop</Title>") && project.contains("\"flint-plugin/Flint.Plugin.targets\"") && !project.contains(".."));
+        assert!(std::fs::read(folder.join("flint-plugin/runner.wasm")).unwrap().starts_with(b"\0asm"));
+        assert!(!crate::playtest::script::Script::read(&read("tests/hello.test")).unwrap().tests.is_empty());
+
+        std::fs::write(folder.join("RubyShopPlugin.cs"), "mine").unwrap();
+        std::fs::write(folder.join("flint-plugin/runner.wasm"), "old").unwrap();
+        std::fs::write(folder.join("flint-plugin/wit/flint.wit"), "package flint:plugin@0.60.0;\n").unwrap();
+        assert!(make(&folder, None).unwrap().contains("(it was 0.60.0)"));
+        assert!(read("RubyShopPlugin.cs") == "mine" && read("flint-plugin/wit/flint.wit").contains(API_VERSION));
+        assert!(std::fs::read(folder.join("flint-plugin/runner.wasm")).unwrap().starts_with(b"\0asm"));
+        let _ = std::fs::remove_dir_all(folder.parent().unwrap());
+    }
+
+    #[test]
     fn a_new_plugins_folder_in_java() {
         let dir = std::env::temp_dir().join(format!("flint-starter-java-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -532,7 +584,7 @@ mod tests {
             assert!(said.contains("(it was 0.60.0)"), "{said}");
             assert!(read(code) == "// mine" && read("flint-plugin/wit/flint.wit").contains(API_VERSION));
         }
-        assert!(make(&dir.join("x"), Some("cobol")).unwrap_err().contains("rust, java, kotlin, js, ts, python or go"));
+        assert!(make(&dir.join("x"), Some("cobol")).unwrap_err().contains("rust, java, kotlin, js, ts, python, go or csharp"));
         let _ = std::fs::remove_dir_all(&dir);
         // A package has no name that is a word of the language.
         let first = |id: &str| java::plugin(id, false)[2].0.clone();

@@ -166,6 +166,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   plugin that changes world generation.
 - [`fortune`](../js/examples/fortune/plugin.js) is written in JavaScript: fortune cookies with a recipe, a
   form to write fortunes on, and a database that keeps them.
+- [`visits`](../js/examples/visits.js) is a [script](../js/README.md#scripts), a plugin that nobody has to build: it greets
+  players, counts their visits, and has a golden ticket for whoever comes often.
 - [`quiz`](../python/examples/quiz/plugin.py) is written in Python: questions in the chat, a trophy for whoever
   knows the answer first, and how high the land is as a riddle.
 - [`contest`](../java/examples/contest/src/main/java/contest/ContestPlugin.java) is written in Java: digging contests with
@@ -174,6 +176,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   menu to choose from.
 - [`course`](../go/examples/course/main.go) is written in Go: races from one pressure plate to another, with a form to choose
   how, settings, a database of best times and a word other plugins can show.
+- [`auction`](../csharp/examples/auction/AuctionPlugin.cs) is written in C#: players sell to each other in a menu with pages,
+  and what is due to somebody who is away waits for them.
 - [`misbehave`](../examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 

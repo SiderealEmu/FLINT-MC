@@ -199,7 +199,7 @@ impl Navigation {
             Some(ship) => {
                 let aboard = Aboard::new(ship, &ways);
                 aboard.takes(&mut pm);
-                Finder::new(&aboard, &pm, self.eval(m)).of(m).sent(self.sent).find(targets, max_len, reach, visited).map(|p| p.over(ship, pm.width))
+                Finder::new(&aboard, &pm, self.eval(m)).of(m).sent(self.sent).find(targets, max_len, reach, visited).map(|p| p.over(ship, &aboard, &pm))
             }
         };
         if let Some(p) = &p {

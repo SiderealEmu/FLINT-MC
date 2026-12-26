@@ -1,0 +1,27 @@
+test Imports, and what an async function can hold
+  Alex joins as an operator
+  Alex runs /every imports
+  Alex sees "asked"
+  wait 1 second
+  Alex sees "imports: 6 3 3 two all Some words 30 3 5"
+  Alex runs /every waits
+  wait 1 second
+  Alex sees "waits: 4 8 {\"a\":1,\"b\":2} 9"
+  Alex runs /every catches
+  wait 1 second
+  Alex sees "catches: RangeError far"
+  Alex runs /every job
+  wait 1 second
+  Alex sees "job: 0,1,4,9"
+  Alex runs /every globals
+  Alex sees "globals: true true function function true"
+  Alex runs /every names
+  Alex sees "names: a script has to name what it calls, as in server.kick(...)"
+
+test An error says where it was
+  Alex joins as an operator
+  Alex runs /fails
+  console sees "every.js:86"
+  Alex runs /far
+  wait 5 ticks
+  console sees "every/more/counter.js:15"

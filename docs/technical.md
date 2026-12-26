@@ -1674,7 +1674,7 @@ what it sends.
   Pictures behind the items of a plugin's menu (`plugin/menu_pictures.rs`) are, on Java, characters
   of a font at the start of the title, and on Bedrock marks nobody sees there, which a
   `ui/chest_screen.json` of ours looks for: it lays the screen out as Java's, so that one picture
-  fits both.
+  fits both. A plugin's own file of that name becomes a part of it.
   Land put back as it was (`world/renew.rs`, `game/sim/plugin_renew.rs`) comes from a second
   generation pipeline that neither sees nor touches the world's own chunks. Its two threads give way
   to all others. Some chunks a tick go in as any change of blocks does: plain blocks a section at a
@@ -1735,7 +1735,8 @@ what it sends.
   files and keeps the version before. `find` asks GitHub for projects with the topic `flint-mc-plugin`. Addresses a plugin or a list names lead out into the internet
   by https and nowhere else.
   What a plugin may ask for beyond the game itself (commands, bans, operators, settings) is read from
-  the calls its file imports, and `/plugins forbid` refuses it at the call (`src/plugin/powers.rs`).
+  the calls its file imports, and `/plugins forbid` refuses it at the call (`src/plugin/powers.rs`). The builders
+  for JavaScript and Python import only what the plugin's code names; of a script Flint reads it itself.
   What an owner can set about a plugin is named in its description of itself. Flint
   (`src/plugin/config.rs`) writes `plugins/<id>/config.toml`, checks it line by line, changes single values
   without touching the owner's remarks, and looks twice a second whether a file was saved.
@@ -1794,6 +1795,14 @@ what it sends.
   really needs a browser is refused with its name. It also has the module count the bytes of its
   objects, and gives them more room as soon as those in use fill half of it. The engine by itself would
   wait until nearly nothing can be freed, and spend a plugin's whole time on looking for it.
+  A single `.js` file runs without being built (`src/plugin/scripts.rs`): Flint has one component in it that holds the
+  JavaScript engine and the SDK (`plugin-sdk/js/scripts`), whose machine code all scripts share. The first instance of a
+  script asks for its text, rewrites what the engine does not have by itself (`import`, `await`) without moving a line, and
+  hands the result back to be kept, so that the others and the next start of the server begin with that.
+  Plugins in C# hold .NET's runtime (Mono), which interprets them. `plugin-sdk/csharp/runner` makes one WebAssembly module of it
+  and of what is between it and the server, in Rust, before Flint is built. The SDK's tool (`plugin-sdk/csharp/tool`)
+  copies that for each plugin and puts into it the plugin's code, what that uses of .NET's libraries, and only those of the
+  API's functions it calls. Memory for what the server hands over is taken from room of its own, as .NET may tidy up in between.
 
 ## Not done yet
 
