@@ -209,6 +209,13 @@ mod tests {
         assert_eq!((erosion(json!([-1, 1])), erosion(json!(0.5))), (String::new(), String::new()));
         assert_eq!(erosion(json!([-1, 3])).matches("Second: Failed to parse either. First: Value 3.0 outside of range [-2.0:2.0]; Input is not a list of 2 elements; Second: Not a JSON object: [-1,3]").count(), 1);
         assert_eq!(erosion(json!([-1])).matches("First: Input is not a list of 2 elements; Second").count(), 1);
+        let ends = erosion(json!({}));
+        assert!(ends.contains("Second: No key max in MapLike[{}]; No key min in MapLike[{}]"), "{ends}");
+        // A preset can be written out in its place, a biome's name cannot be a tag.
+        let from = |source: Value| told("world_preset", json!({"dimensions": {"overworld": {"type": "overworld", "generator": {"type": "noise", "settings": "overworld", "biome_source": source}}}}));
+        assert_eq!(from(json!({"type": "multi_noise", "preset": {"preset": "nether"}})), "");
+        assert!(from(json!({"type": "multi_noise", "preset": {"preset": "end"}})).starts_with("Unknown preset: minecraft:end; No key biomes"));
+        assert!(from(json!({"type": "fixed", "biome": "#plains"})).starts_with("Not a JSON object: \"#plains\""));
         // Neither biomes nor a preset: the preset is told first.
         let nothing = told("world_preset", json!({"dimensions": {"overworld": {"type": "overworld", "generator": {"type": "noise", "settings": "overworld", "biome_source": {"type": "multi_noise"}}}}}));
         assert!(nothing.starts_with("No key preset in MapLike[{\"type\":\"multi_noise\"}]; No key biomes in MapLike["), "{nothing}");
