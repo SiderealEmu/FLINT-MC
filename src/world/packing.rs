@@ -248,6 +248,18 @@ mod tests {
                 assert!(w.java_chunk_ready(p).is_some());
                 assert_eq!(w.get_block(p.x * 16 + 3, 70, p.z * 16 + 5), crate::data::generated::STONE);
             }
+            // What was made for the only player around goes once it was sent, and is made again for the
+            // next. If others are near it stays for them.
+            let kept = || far.iter().filter(|p| w.loaded(**p).unwrap().is_encoded()).count();
+            assert_eq!(kept(), far.len());
+            let mut others = [Viewer::default(), Viewer::default()];
+            others.iter_mut().for_each(|o| o.look(&w, ChunkPos { x: there.x + 10, z: there.z }, 6));
+            w.have_gone(far.iter().copied());
+            let near_them = kept();
+            assert!(near_them > 0 && near_them < far.len(), "{near_them}");
+            drop(others);
+            w.have_gone(far.iter().copied());
+            assert_eq!(kept(), 0);
             // Gone again before anything was done: nothing is left over, and nothing is lost
             // for the one who comes back.
             for i in 0..40 {

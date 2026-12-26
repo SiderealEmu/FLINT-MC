@@ -127,7 +127,7 @@ what it sends.
   size of block, in each thread. A page holds only a handful of
   packed chunks or packets, there are two dozen sizes from 4 to 64 KB, and most pages were nearly
   empty: with 100 players a third of the memory was room between blocks. On Linux Flint keeps
-  these sizes itself. They lie in one row cut into steps of 1 KB, each in the first gap that is
+  these sizes itself. They lie in one row cut into steps of 256 bytes, each in the first gap that is
   long enough, whatever its size and whichever thread asks, and pages of the system in which
   nothing is left go back to it within a second or two. 100 players in a normal world: 150 MB of
   data before, 123 MB now, and 91 MB in place of 115 after they left, with the same CPU time
@@ -144,6 +144,13 @@ what it sends.
   data before and 305 MB now, and 47 MB in place of 96 a minute after they left; 100 walking 105 and
   88 MB, with the same CPU time or a little less ([`src/memory/trays.rs`](../src/memory/trays.rs)).
   `FLINT_PLAIN_MEMORY=1` in the environment leaves all of this to mimalloc.
+- **What is only kept in case goes sooner.** A chunk's finished packet stays for the next player who
+  comes near. Where nobody else is, it goes as soon as the one player around has it, not some seconds
+  later. A connection had kept room for the largest packet it ever sent, up to 150 KB for each
+  player. And the scheduled ticks of a chunk where none was ever due take the room of two pointers.
+  With the finer steps of the blocks above: 30 players far apart 262 MB of data in place of 280, at
+  the peak 496 MB in place of 518, with the same CPU time
+  (`World::have_gone`, `FrameWriter::after_flush`, [`src/world/ticks.rs`](../src/world/ticks.rs)).
 - **New land's to-do list is numbers.** Water that will run and leaves that will look for their
   tree are hundreds of scheduled ticks in each new chunk, and out of players' reach they wait for
   ever. In the form they are saved in they weigh more than the chunk. The generator hands them
