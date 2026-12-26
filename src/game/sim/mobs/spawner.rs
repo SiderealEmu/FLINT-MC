@@ -452,6 +452,7 @@ impl Sim {
                             std::mem::swap(&mut m.rng.land, &mut level_rng.land);
                             log::debug!("chunk generation spawn: {} at {fx} {} {fz} in {cx_} {cz_}", t.name, p[1]);
                             drop(cx);
+                            m.set_health(m.health); // see `add_with_land`
                             self.add_mob(m);
                             added += 1;
                             success = true;
