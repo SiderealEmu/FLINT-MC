@@ -623,6 +623,7 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
         }
     }
     let for_backups = backup::Ctx { game: game.clone(), io: io.clone(), settings: cfg.backup.clone() };
+    let for_land = io.clone();
     upgrade::init(upgrade::Ctx {
         game: game.clone(),
         cfg: cfg.clone(),
@@ -664,6 +665,7 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
         h.begin(backup::came_from(&cfg.backup, std::path::Path::new(&cfg.world)));
     }
     backup::init(for_backups);
+    world::ahead::start(&cfg.idle_terrain, worlds.clone(), game.control.clone(), for_land);
     files::write_later();
     // The console runs every vanilla command as the server (level 4); /stop or Ctrl+C stops.
     // `upgrade` hands the server to a new binary without disconnecting anyone. After that the

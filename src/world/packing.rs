@@ -51,6 +51,11 @@ impl Packing {
         Self { ready: ready.unwrap_or_else(|| broadcast::channel(1024).0), todo: Default::default(), unlike: Default::default() }
     }
 
+    /// Whether chunks wait for their turn.
+    pub fn busy(&self) -> bool {
+        !self.todo.lock().asked.is_empty()
+    }
+
     /// Whether the chunk waits for its turn already; it is asked for this as well now.
     pub fn has(&self, pos: ChunkPos, what: u8) -> bool {
         self.todo.lock().asked.get_mut(&pos).map(|w| *w |= what).is_some()
@@ -72,6 +77,7 @@ impl World {
         loop {
             if let Some(l) = self.loaded(pos) {
                 l.last_used.store(self.now(), std::sync::atomic::Ordering::Relaxed);
+                self.come_to(pos, &l);
                 if let Some(e) = get(&l) {
                     return Some(e);
                 }

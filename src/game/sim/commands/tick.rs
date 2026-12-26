@@ -119,6 +119,10 @@ impl Sim {
         if let Some(s) = tr.sprint_start.take() {
             tr.sprint_spent += s.elapsed().as_nanos() as u64;
         }
+        if tr.index % 20 == 0 {
+            let load = if tr.sprinting() { 100 } else { tr.average() * 100 / tr.nanos_per_tick().max(1) } as u32;
+            self.cmd.control.load.store(load, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     /// What a joining player's client needs (vanilla `updateJoiningPlayer`).

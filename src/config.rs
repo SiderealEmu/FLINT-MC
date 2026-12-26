@@ -186,6 +186,7 @@ pub struct Config {
     pub anticheat: AntiCheatConfig,
     pub tuning: TuningConfig,
     pub far_terrain: FarTerrainConfig,
+    pub idle_terrain: crate::world::ahead::Settings,
     pub upgrade: UpgradeConfig,
     pub log: crate::logfile::Settings,
     pub backup: crate::backup::Settings,
@@ -776,6 +777,7 @@ impl Default for Config {
             anticheat: AntiCheatConfig::default(),
             tuning: TuningConfig::default(),
             far_terrain: FarTerrainConfig::default(),
+            idle_terrain: Default::default(),
             upgrade: UpgradeConfig::default(),
             log: Default::default(),
             backup: Default::default(),
@@ -1175,6 +1177,18 @@ real_distance = 8
 # there is: Bedrock on a PC goes that far, consoles to 16 to 36, Java to 32.
 view_distance = 96
 
+# Land made ahead (the overworld of a world with vanilla terrain or a plugin's): while the
+# server has little to do, it slowly makes the land around the spawn that nobody has been to
+# yet, the nearest first, so that players find it ready. It stops at once when somebody needs
+# land or the game gets busy, and goes on when it is quiet again, also with nobody online and
+# after a restart.
+[idle_terrain]
+enabled = false
+# How far from the spawn, in blocks. The land takes room on the disk: about @SIZE@.
+radius = 1000
+# How much of one CPU core it may use, in percent.
+cpu_percent = 20
+
 # Fighting. Java and Bedrock Edition fight by different rules in Mojang's games. Flint
 # runs one game for both, so everyone here fights by the same rules, whichever edition
 # they play on.
@@ -1373,6 +1387,7 @@ mod tests {
         assert_eq!(parsed.management_server_tls_enabled, d.management_server_tls_enabled);
         assert_eq!(parsed.generator_settings, d.generator_settings);
         assert_eq!(parsed.java.lan_visibility, d.java.lan_visibility);
+        assert_eq!(parsed.idle_terrain, d.idle_terrain);
     }
 
     #[test]
