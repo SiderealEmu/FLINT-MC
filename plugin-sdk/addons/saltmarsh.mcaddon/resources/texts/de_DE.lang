@@ -18,4 +18,5 @@ tile.marsh:lamp.name=Sumpflaterne
 tile.marsh:cattail.name=Rohrkolben
 entity.marsh:heron.name=Reiher
 entity.marsh:mudling.name=Schlammling
+entity.marsh:pedlar.name=Sumpfhändler
 entity.marsh:pebble.name=Kiesel

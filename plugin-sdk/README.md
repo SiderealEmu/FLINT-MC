@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.142.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.143.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), one for
 [Go](go/README.md), one for [C#](csharp/README.md), and example plugins.
@@ -488,6 +488,7 @@ server does. The [example plugins](examples) have tests to look at.
 | `Alex sends` | a form with fields |
 | `Alex clicks "Free bread"` | an item of the open menu by the name it shows, `Alex clicks minecraft:bread` by what it is, `Alex clicks slot 11` by its place |
 | | after it: `with shift`, `with the right button`, and `in the inventory` for what the player has |
+| `Alex buys "Bread"` | what a merchant sells, once: the price is taken from the inventory. Also `Alex buys minecraft:bread 3 times` |
 | `Alex closes` | the form or the menu |
 
 **What is to be so**
@@ -718,8 +719,8 @@ downloads = "console"  # see "Getting plugins and newer versions"
   other plugins carry on. What it did to players' screens and the like is put right.
   `/plugins reload <plugin>` starts it again.
   What the server does for it in between (a command, a structure to build, another plugin's
-  answer) is not held against it, up to 20 times `timeout_ms`, nor is what its database waits
-  for a slow disk (on Windows only while the database is opened).
+  answer) is not held against it, up to 20 times `timeout_ms`, nor is what it waits for a slow
+  disk or a machine that has others to serve first.
 - Plugins cannot set each other off without an end, nor themselves. When commands of plugins
   run commands of plugins, such a chain may be 32 long: one more is not run, `run_command` says why, and
   the log names the command and its plugin. Of events that come of what plugins do when they hear of

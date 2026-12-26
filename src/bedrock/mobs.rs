@@ -1739,7 +1739,8 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         if d.ty == ty::VILLAGER {
             // BDS: the top tier, the experience the trading screen's bar shows, and the
             // player it trades with (0 for nobody).
-            out.put(key::MAX_TRADE_TIER, META_T_I32, |b| b.zz32(4));
+            let levels = d.shape.and_then(|x| crate::game::trade::own_levels(&x.own.id)).unwrap_or(5);
+            out.put(key::MAX_TRADE_TIER, META_T_I32, |b| b.zz32(levels - 1));
             out.put(key::TRADE_EXPERIENCE, META_T_I32, |b| b.zz32(d.trade_xp));
             out.put(key::TRADE_TARGET, META_T_I64, |b| b.zz64(d.trade_target as i64));
         }

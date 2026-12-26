@@ -343,7 +343,7 @@ impl Behavior for Armadillo {
         if m.no_ai || m.health <= 0.0 || m.dead {
             return;
         }
-        if d.attacker.and_then(|a| cx.scene.get(a)).is_some_and(Ent::living) {
+        if cx.doer(d).is_some_and(Ent::living) {
             m.ai.mind.set_for(Mem::DangerDetectedRecently, Val::Bool(true), DANGER_TICKS);
             if can_stay_rolled_up(m) {
                 roll_up(m, cx);

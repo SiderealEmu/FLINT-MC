@@ -1090,7 +1090,8 @@ impl Behavior for CartBehavior {
             let arrow = d.direct.and_then(|i| cx.scene.get(i)).filter(|e| super::super::projectile::class(e.ty) == Some(super::super::projectile::Class::Arrow) && e.has(Ent::ON_FIRE));
             if let Some(a) = arrow {
                 let speed2 = a.vel[0] * a.vel[0] + a.vel[1] * a.vel[1] + a.vel[2] * a.vel[2];
-                let by = d.attacker;
+                // (An arrow that is nobody's is its own doer: `DamageSources.arrow`.)
+                let by = d.attacker.or(d.direct);
                 if let Some(c) = cart_mut(m) {
                     if let Cargo::Tnt { igniter, .. } = &mut c.cargo {
                         *igniter = by;
@@ -1098,6 +1099,10 @@ impl Behavior for CartBehavior {
                     c.explosions.push(speed2);
                 }
                 cx.push(Action::VehicleBlast(m.id));
+                // It is gone by the time the rest would be looked at.
+                if cx.tnt_explodes || matches!(cart(m).map(|c| &c.cargo), Some(Cargo::Tnt { fuse, .. }) if *fuse >= 0) {
+                    return true;
+                }
             }
         }
         let destroys = tnt && ignites_tnt(&d, cx);

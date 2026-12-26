@@ -531,6 +531,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   and `/debug function` traces, 5,000 chains without a difference in order or result
 - [x] Arithmetic of scores at random (`tools/parity/score_fuzz.py`): 1,000 functions of up to 40 lines
   with extreme numbers, stores, forks, small limits and objectives that cannot be written
+- [x] Deeds of players who are elsewhere (`tools/parity/far_deeds.py`): nearly sixty scenes with
+  their shots, blasts, pets and angry mobs while they are in another dimension, far off or dead
 - [x] Commands of functions timed against vanilla (`tools/parity/command_speed.py`): most
   kinds are faster than there
 - [x] Loot tables compared with vanilla by random ones with chance in every part, 2,600 of them
@@ -1090,10 +1092,16 @@ side ([guide](plugin-sdk/README.md), in chapters).
     ([guide](plugin-sdk/guide/addons.md#changes-to-the-games-own-mobs-and-loot))
   - [x] What they change of the game's own pictures, sounds and texts, and Bedrock texture packs (`.mcpack`) for players of both
     editions ([guide](plugin-sdk/guide/addons.md#texture-packs-and-what-an-add-on-changes-of-the-games-looks))
+  - [x] Mobs that trade, and what they change of what the game's own villagers and wandering traders sell
+    ([guide](plugin-sdk/guide/addons.md#traders-and-what-villagers-sell)). Tested with scripted clients
   - [x] What they change of the game's own biomes: climate, colours, fog, sounds and music, for Java players too
   - [ ] What they change of the game's own items and blocks
+- [x] Mobs of plugins that trade, with Java's own files for trades, in which plugins' items stand by their ids
+  ([guide](plugin-sdk/guide/mobs.md#mobs-that-trade))
 - [x] The game's own mobs with other health, speed, strength, size and sounds, for players of both editions (API 0.141,
   [guide](plugin-sdk/guide/mobs.md#changing-the-games-own-mobs))
+- [x] The game's own mobs turn up in other biomes, more often, more at once or not at all, by a plugin or by an add-on's
+  `spawn_rules` (API 0.143, [guide](plugin-sdk/guide/mobs.md#changing-the-games-own-mobs))
 - [x] Another picture for one of the game's own blocks, items or mobs: one PNG for players of both editions (API 0.142,
   [guide](plugin-sdk/guide/sounds.md#other-pictures-for-the-games-own-things))
 - [x] Resource packs for Java (`.zip`) in the plugins folder, for players of both editions
@@ -1158,6 +1166,8 @@ What has been built since the list began, and the ideas that are left (see
 - [x] A game loop that never waits on chunk generation (only commands to new land still do)
 - [x] Java players get the same chunks as from vanilla for a view distance: one further than it,
   with the corners rounded off
+- [x] Land made ahead around the spawn while the server has little to do (`[idle_terrain]`, off by default); maps
+  show it once a player comes there
 - [x] Up to 96 chunks of view for Bedrock (`[far_terrain]`), with plugins' and packs' structures in
   the distant land and moving structures shown as blocks from afar. Tested with scripted clients;
   how it looks on real devices still needs checking.

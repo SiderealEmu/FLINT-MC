@@ -5,7 +5,7 @@
 use super::blocks::{SpawnClass, pathfindable_land, valid_spawn};
 use super::scene::Ent;
 use super::types::{Category, MobType, Placement};
-use super::own::OwnMob;
+use super::own::{Change, OwnMob};
 use super::types_gen::base;
 use super::view::{BlockView, HM_WORLD_SURFACE};
 use super::{Cx, Difficulty, Mob, SpawnReason, attr, fluid};
@@ -16,6 +16,7 @@ use crate::data::blocks::{flag, registry};
 use crate::data::items::{Bits, tags};
 use crate::game::physics::Aabb;
 use crate::nbt::Tag;
+use crate::plugin::mobs::Spawn;
 use crate::world::dim::Dim;
 use crate::world::worldgen::feature::predicate::parse_biomes;
 use crate::world::worldgen::providers::IntP;
@@ -262,40 +263,115 @@ const CATEGORIES: [Category; 8] = [
 /// What turns up in each biome of a dimension, by Flint's biome ids.
 pub type Biomes = Arc<[Arc<Settings>]>;
 
-/// What plugins' own mobs add to the biomes; None when none of them turns up by itself.
-pub fn own_spawns(mobs: &'static [OwnMob]) -> Option<Vec<Settings>> {
-    if mobs.iter().all(|m| m.spawns.is_empty()) {
+/// What plugins say of what turns up in a biome.
+#[derive(Clone, Debug, Default)]
+pub struct Told {
+    /// Mobs of their own, and those of the game's whose place there they changed.
+    more: Settings,
+    /// The game's mobs that are there only as `more` has them.
+    instead: Vec<u16>,
+}
+
+impl Told {
+    fn add(&mut self, e: Entry) {
+        let list = self.more.lists[super::types::get(e.ty).category.index()].get_or_insert_default();
+        list.total += e.weight;
+        list.entries.push(e);
+    }
+}
+
+impl List {
+    /// Take out the game's own mobs that `of` names.
+    fn without(&mut self, of: impl Fn(u16) -> bool) {
+        self.entries.retain(|e| e.own.is_some() || !of(e.ty));
+        self.total = self.entries.iter().map(|e| e.weight).sum();
+    }
+}
+
+/// The biomes that a plugin names for a mob, each once.
+fn told_biomes(mob: &str, names: &[String]) -> Vec<u8> {
+    let mut biomes = Vec::new();
+    for name in names {
+        if name == "*" {
+            biomes.extend(0..registry().biomes.len());
+            continue;
+        }
+        match parse_biomes(&serde_json::json!([name])) {
+            Ok(some) => biomes.extend(some.into_iter().map(usize::from)),
+            Err(why) => log::error!("the mob {mob} does not turn up there: {why}"),
+        }
+    }
+    biomes.sort_unstable();
+    biomes.dedup();
+    biomes.into_iter().map(|b| b as u8).collect()
+}
+
+/// What plugins say of each biome, of their own mobs and of the game's; None when they say nothing.
+pub fn own_spawns(mobs: &'static [OwnMob], changes: &[&Change]) -> Option<Vec<Told>> {
+    if mobs.iter().all(|m| m.spawns.is_empty()) && changes.iter().all(|c| c.spawns.is_empty()) {
         return None;
     }
-    let mut all: Vec<Settings> = vec![Settings::default(); registry().biomes.len()];
-    for (own, s) in mobs.iter().flat_map(|m| m.spawns.iter().map(move |s| (m, s))) {
-        let mut biomes = Vec::new();
-        for name in &s.biomes {
-            match parse_biomes(&serde_json::json!([name])) {
-                Ok(some) => biomes.extend(some),
-                Err(why) => log::error!("the mob {} does not turn up there: {why}", own.id),
-            }
-        }
-        biomes.sort_unstable();
-        biomes.dedup();
+    let mut all: Vec<Told> = vec![Told::default(); registry().biomes.len()];
+    let entry = |ty, own, s: &Spawn| {
         let count = if s.min == s.max { Count::Const(s.min) } else { Count::Uniform(s.min, s.max) };
-        for b in biomes {
-            let list = all[b as usize].lists[own.base().category.index()].get_or_insert_default();
-            list.total += s.weight;
-            list.entries.push(Entry { ty: own.ty, own: Some(own), count, weight: s.weight });
+        Entry { ty, own, count, weight: s.weight }
+    };
+    for (own, s) in mobs.iter().flat_map(|m| m.spawns.iter().map(move |s| (m, s))) {
+        for b in told_biomes(&own.id, &s.biomes) {
+            all[b as usize].add(entry(own.ty, Some(own), s));
+        }
+    }
+    for (c, s) in changes.iter().flat_map(|c| c.spawns.iter().map(move |s| (c, s))) {
+        for b in told_biomes(super::own::type_id(c.ty), &s.biomes) {
+            let told = &mut all[b as usize];
+            // What was said of it here before counts no longer.
+            if told.instead.contains(&c.ty) {
+                told.more.lists.iter_mut().flatten().for_each(|l| l.without(|ty| ty == c.ty));
+            } else {
+                told.instead.push(c.ty);
+            }
+            if s.weight > 0 {
+                told.add(entry(c.ty, None, s));
+            }
         }
     }
     Some(all)
 }
 
-/// The same biomes with plugins' own mobs among what turns up there.
-pub fn with_own(biomes: &Biomes, own: &[Settings]) -> Biomes {
-    let both = |(s, own): (&Arc<Settings>, &Settings)| {
-        if own.is_empty() {
+/// Where the game's own mobs turn up as Mojang has it, whatever packs say: mob, biome, weight, and how many at once.
+pub fn games_own() -> Vec<(String, String, u32, u32, u32)> {
+    let pack = crate::vanilla::datapack();
+    let mut all = Vec::new();
+    let mut files: Vec<&str> = pack.names().filter(|n| n.starts_with("worldgen/biome/")).collect();
+    files.sort_unstable();
+    for file in files {
+        let Some(json) = pack.get(file).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { continue };
+        let says = &json["attributes"]["minecraft:gameplay/natural_mob_spawns"];
+        let here = Settings::read(&crate::game::predicate::json_tag(says.get("argument").unwrap_or(says)));
+        for e in here.lists.iter().flatten().flat_map(|l| &l.entries) {
+            let (min, max) = match e.count {
+                Count::Const(n) => (n, n),
+                Count::Uniform(min, max) => (min, max),
+                Count::Other(_) => (1, 1),
+            };
+            let biome = file.replacen("worldgen/biome/", "minecraft:", 1);
+            all.push((super::own::type_id(e.ty).to_string(), biome, e.weight.max(0) as u32, min.max(1) as u32, max.max(1) as u32));
+        }
+    }
+    all
+}
+
+/// The same biomes with what plugins say of them.
+pub fn with_own(biomes: &Biomes, own: &[Told]) -> Biomes {
+    let both = |(s, own): (&Arc<Settings>, &Told)| {
+        if own.instead.is_empty() && own.more.is_empty() {
             return s.clone();
         }
         let mut s = Settings::clone(s);
-        for (list, more) in s.lists.iter_mut().zip(&own.lists) {
+        if !own.instead.is_empty() {
+            s.lists.iter_mut().flatten().for_each(|l| l.without(|ty| own.instead.contains(&ty)));
+        }
+        for (list, more) in s.lists.iter_mut().zip(&own.more.lists) {
             if let Some(more) = more {
                 let list = list.get_or_insert_default();
                 list.total += more.total;

@@ -87,6 +87,8 @@ pub enum Act {
     Close,
     /// A slot of the open menu, or (true) of the player's own inventory.
     Click(Pick, Button, bool),
+    /// What a merchant sells, so many times.
+    Buy(Pick, u32),
     Respawn,
     BeAt(Place),
     Be(State),
@@ -244,7 +246,7 @@ const SIDES: [&str; 6] = ["bottom", "top", "north", "south", "west", "east"];
 /// What a line about a player can say, for whoever wrote one that is none of them.
 const VERBS: &str = "\
 joins, leaves, says, runs, sees, does not see, hears, does not hear, has, holds, walks to, looks at, sneaks, stands up, jumps, selects, uses, releases, hits, \
-breaks, drops, presses, fills, sends, closes, clicks, respawns, is";
+breaks, drops, presses, fills, sends, closes, clicks, buys, respawns, is";
 
 /// The longest that a line waits: ten minutes.
 const LONGEST_WAIT: f64 = 12_000.0;
@@ -624,6 +626,17 @@ fn act(name: &str, r: &mut Rest) -> Result<Act, String> {
             };
             Act::Click(what, button, own)
         }
+        "buys" => {
+            let what = match r.pick()? {
+                Pick::Slot(_) => return Err("goods are named: \"Bread\" or minecraft:bread".into()),
+                what => what,
+            };
+            let times = if r.done() { 1 } else { r.number("how many times")? };
+            if times != 1 && !r.takes("times") || !(1..=1000).contains(&times) {
+                return Err(format!("{name} buys it how many times? \"3 times\" (up to 1000)"));
+            }
+            Act::Buy(what, times)
+        }
         "respawns" => Act::Respawn,
         "is" if r.takes("at") => Act::BeAt(r.place()?),
         "is" => Act::Be(match r.word() {
@@ -741,6 +754,8 @@ mod tests {
         assert_eq!(does("Alex clicks \"Red apple\" with shift"), Act::Click(Pick::Named("Red apple".into()), Button::Shift, false));
         assert_eq!(does("Alex clicks minecraft:apple in the inventory with shift"), Act::Click(Pick::Item("minecraft:apple".into()), Button::Shift, true));
         assert_eq!(does("Alex clicks slot 3"), Act::Click(Pick::Slot(3), Button::Left, false));
+        assert_eq!(does("Alex buys \"Red apple\""), Act::Buy(Pick::Named("Red apple".into()), 1));
+        assert_eq!(does("Alex buys minecraft:apple 3 times"), Act::Buy(Pick::Item("minecraft:apple".into()), 3));
         assert_eq!(does("Alex fills \"Name\" with \"\""), Act::Fill("Name".into(), String::new()));
         assert_eq!(one("wait 2.5 seconds"), What::Wait(50));
         let friday = What::Clock(When::Weekly { days: 1 << 4, hour: Some(17), minute: 59 });
@@ -793,6 +808,8 @@ mod tests {
         wrong("test a\nAlex leaves now", "\"now\" is too much");
         wrong("test a\nAlex joins on xbox", "on java or on bedrock?");
         wrong("test a\nAlex clicks slot one", "\"one\" is not a slot's number");
+        wrong("test a\nAlex buys minecraft:apple 3", "how many times");
+        wrong("test a\nAlex buys slot 3", "goods are named");
         wrong("test a\nwait 5", "how many ticks, seconds or minutes");
         wrong("test a\nwait 1 hour", "how many ticks, seconds or minutes");
         wrong("test a\nwait 5000 seconds", "between 1 tick and 10 minutes");

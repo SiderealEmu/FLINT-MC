@@ -188,7 +188,14 @@ what it sends.
   very top of the world, for the same processor time. [`tools/parity/air_watch.py`](../tools/parity/air_watch.py) has a
   spectator go to the same places on a server with it and one without, while blocks are placed in the air, and compares the
   biomes everywhere the game looks; pictures of the real game (26.4.1, 1.21.4 and 1.20.1) are the same.
-  Whoever sends blocks to a client in a new way calls `biomes_beside` first. Bedrock's chunks are not touched.
+  Whoever sends blocks to a client in a new way calls `biomes_beside` first.
+- **Bedrock is told of no borders above the land** ([`src/world/frays.rs`](../src/world/frays.rs)). Bedrock's chunks carry the biome of each
+  block too, and frayed borders were 13 to 37% of them. Mojang's own server does not send those above the land: from the
+  first sub-chunk above all blocks on, each has "the same biomes as the one below" (all of 3,341 chunks of natural land;
+  the `borders` script of `tools/bedrock_diff` looks). Flint now says the same, unless something else is up there
+  (`/fillbiome`, plugins' land): in every cube of 4x4x4 blocks the two must have a biome in common, and neither may
+  have one that the other lacks. Overworld chunks get 3 to 17% smaller, 11% over five worlds, and all that a joining player
+  is sent 6 to 7%, for the same processor time. Chunks of the Nether, which has a roof, and of the End stay as they were.
 - **Java players join in fewer trips** (`quick_join = true` under `[java]`; [`src/java/conn/ahead.rs`](../src/java/conn/ahead.rs)).
   Vanilla's server says a few words, waits for "understood" and goes on, five times before the first land (seven with
   accounts checked by Mojang), and each time a player far away waits for a trip there and back. A client reads one packet after the other,
@@ -1844,6 +1851,8 @@ what it sends.
   (`plugin-sdk/js/scripts/addon`): its JSON becomes what a plugin's `content` is made of, with geometry as the boxes of a Java
   block model. `src/plugin/addons.rs` unpacks it, turns its pictures into what both editions take, and knows Java's names of
   Bedrock's items, blocks of all versions and sounds. All of it is read once, as the server starts, and let go of then.
+  Its trade tables become the `trade_set` and `villager_trade` files of a data pack (`addon/trades.js`), with a few words of Flint's
+  own where Java's format has none (`src/game/trade.rs`).
   The add-on's scripts run in the same instance: `addon/api` is Mojang's `@minecraft/server` and `@minecraft/server-ui`, written with
   the SDK. What an add-on names and does not bring is the game's own (`addon/game.js`): those files come from Mojang's samples, one by
   one, and stay in the cache (`vanilla::bedrock::file`). A resource pack for Java's game (`.zip`) goes the same way in, but its files
@@ -2105,6 +2114,11 @@ enabled = false
 real_distance = 8         # chunks around each player that are real: loaded, ticking, top to bottom
 view_distance = 96        # the most a player sees, surface chunks included (replaces view_distance when on)
 
+[idle_terrain]            # land made while there is little else to do, see below (off by default)
+enabled = false
+radius = 1000             # how far from the spawn, in blocks; 1000 is about 150 MB on the disk
+cpu_percent = 20          # how much of one CPU core it may use
+
 [upgrade]                 # live updates, see docs/live-updates.md
 watch = false             # update by itself when the binary on disk changes
 binary = ""               # the binary an update starts; empty = the one that is running
@@ -2365,6 +2379,32 @@ player is only told of the blocks that differ (`world/reveal.rs` finds them,
 
 A chunk with more than 16,384 blocks to change in plain sight is sent
 whole.
+
+### Land made ahead
+
+With `[idle_terrain]` on, the server makes the land around the world's spawn that nobody has been
+to yet while it has little else to do, the nearest first, up to `radius` blocks away
+(`world/ahead.rs`). Players then find it ready. One thread works on it at a low priority for
+`cpu_percent` of the time. It stops within one step of a chunk (some milliseconds) when anybody waits
+for land or the game's ticks take a quarter of their time, and goes on after three quiet seconds. It
+also works with nobody online, when the game itself sleeps, and carries on after a restart or a live
+update.
+
+A chunk made this way goes straight to the world's files, so the game never
+has it in memory and nothing happens in it. It is the chunk a player would have got (a test compares the two). Plugins are not told of it
+until a player comes there or the game needs it: `changed_chunks` leaves it out and `read_chunk` gives
+nothing, so the Maps plugin only shows what was explored. `saved_chunks` does name it, as it is in the
+files. In the file it has the tag `flint:unseen` until then, which vanilla ignores.
+
+Measured on 4 cores: the land within 1,000 blocks is 12,060 chunks and 147 MB. It takes a minute and a
+half with a whole core, so about eight minutes at 20 %. With two players who fly over new land at 22
+blocks a second the thread rests nearly all the time, and their ticks were as long as without it
+(9.8 ms and 9.5 ms on average, half of them under 7.2 ms and 6.4 ms; one run each). An empty server
+used about 75 MB of memory while it made land.
+
+Limits: only the overworld, and only where land is made from a seed (superflat worlds need none).
+At least 2 GB of the disk stay free. Land stays as it was made: turn it on after the plugins and
+data packs that change the land are in place.
 
 ### Split screen
 
@@ -2779,6 +2819,10 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Scores.** [`tools/parity/score_fuzz.py`](../tools/parity/score_fuzz.py) plays functions full of random
   score arithmetic on both servers, compares all scores, stores and answers, and names the first line
   that makes a difference.
+- **Owners who are elsewhere.** [`tools/parity/far_deeds.py`](../tools/parity/far_deeds.py) plays nearly sixty
+  scenes with somebody's arrows, TNT, potions, wolves and pearls on both servers while that player stands beside
+  them, is far off, in the Nether, dead or gone from the server, or leaves while the shot is in the air, and
+  compares who gets the kills, scores and advancements.
 - **The Nether and the End.** [`tools/parity/odd_dims.py`](../tools/parity/odd_dims.py) gives a world two
   flat dimensions with their rules. With `DIM=fuzz:nether` or `DIM=fuzz:end` most of these random
   tests play there.

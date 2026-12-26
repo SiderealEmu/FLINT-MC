@@ -12,7 +12,7 @@ use crate::command::reader::Reader;
 use crate::game::command_out::{BossOp, CmdEvent, TitleKind};
 use crate::game::form::{Answer, Field, Form, Value};
 use crate::game::inventory::{ReqSlot, StackAction, mode};
-use crate::game::menu::MenuKind;
+use crate::game::menu::{MenuKind, WorkReq};
 use crate::game::player::PlayedOn;
 use crate::nbt::{Compound, Tag};
 use crate::playtest::script::{Act, Button, Join, Pick, Spot, State, Step, Target, What, Words};
@@ -776,6 +776,7 @@ impl Play<'_> {
                 self.send(ToGame::CloseScreen { id })
             }
             Act::Click(pick, button, own) => self.click(i, pick, *button, *own)?,
+            Act::Buy(goods, times) => (0..*times).try_for_each(|_| self.buy(i, goods))?,
             Act::Respawn => {
                 if !self.player(i)?.dead {
                     return Err(format!("{name} is not dead"));
@@ -983,10 +984,7 @@ impl Play<'_> {
                 out.extend(more.iter().map(|l| (Spot::Menu, plain(l))));
             }
             // (`20 Wheat for 1 Emerald`)
-            let some = |items: &[ItemStack]| {
-                items.iter().filter(|s| !s.is_empty()).map(|s| format!("{} {}", s.count, self.called(s))).collect::<Vec<_>>().join(" and ")
-            };
-            out.extend(g.offers.iter().map(|o| (Spot::Menu, format!("{} for {}", some(&[o.cost_a(), o.cost_b()]), some(std::slice::from_ref(&o.sell))))));
+            out.extend(g.offers.iter().map(|o| (Spot::Menu, format!("{} for {}", self.counted(&[o.cost_a(), o.cost_b()]), self.counted(std::slice::from_ref(&o.sell))))));
         }
         out.retain(|(_, t)| !t.trim().is_empty());
         out
@@ -999,6 +997,11 @@ impl Play<'_> {
         }
         let name = told(&self.sim.item_display(s));
         name.strip_prefix('[').and_then(|n| n.strip_suffix(']')).unwrap_or(&name).to_string()
+    }
+
+    /// `20 Wheat and 1 Stick`
+    fn counted(&self, items: &[ItemStack]) -> String {
+        items.iter().filter(|s| !s.is_empty()).map(|s| format!("{} {}", s.count, self.called(s))).collect::<Vec<_>>().join(" and ")
     }
 
     /// The names of some items, for a message.
@@ -1516,8 +1519,77 @@ impl Play<'_> {
             Button::Left => StackAction::Move { count: stack.count, from, to: ReqSlot::Cursor },
             Button::Right => StackAction::Move { count: stack.count.div_ceil(2), from, to: ReqSlot::Cursor },
         };
+        self.request(id, vec![action]);
+        Ok(())
+    }
+
+    /// What a Bedrock game says that a player did with items.
+    fn request(&mut self, id: i32, actions: Vec<StackAction>) {
         self.requests += 1;
-        self.send(ToGame::StackRequest { id, req: -(self.requests * 2 + 1), actions: vec![action] });
+        self.send(ToGame::StackRequest { id, req: -(self.requests * 2 + 1), actions });
+    }
+
+    /// One tap on what a merchant sells, and one on what lies there for it.
+    fn buy(&mut self, i: usize, goods: &Pick) -> Done {
+        let (id, name) = (self.guests[i].id, self.guests[i].name.clone());
+        let found = self.until(|s| {
+            if s.player(i)?.menu.kind != MenuKind::Merchant {
+                return Ok(None);
+            }
+            let offers = s.guests[i].offers.clone();
+            // (Of several the first that is not sold out.)
+            let fitting = |all: bool| s.find(goods, offers.iter().map(|o| if all || !o.out_of_stock() { &o.sell } else { &ItemStack::EMPTY }));
+            Ok(fitting(false)?.or(fitting(true)?).map(|n| (n, offers[n].clone())))
+        })?;
+        let Some((n, offer)) = found else {
+            return Err(match self.player(i)?.menu.kind {
+                MenuKind::Merchant => format!("there is only {}", self.names(&self.guests[i].offers.iter().map(|o| o.sell.clone()).collect::<Vec<_>>())),
+                _ => format!("{name} does not see what a merchant sells"),
+            });
+        };
+        if offer.out_of_stock() {
+            return Err(format!("{} is sold out", self.called(&offer.sell)));
+        }
+        let price = [offer.cost_a(), offer.cost_b()];
+        let poor = |s: &Self| format!("{name} cannot pay for it: it costs {}", s.counted(&price));
+        // (One of the player's own slots: its number in the window, and theirs.)
+        let own = |s: &Self, fits: &dyn Fn(&ItemStack) -> bool| {
+            let slots = s.window(id);
+            slots.iter().enumerate().find_map(|(at, (item, own))| own.filter(|own| *own < 36 && fits(item)).map(|own| (at, own)))
+        };
+        let room = |s: &Self| {
+            let more = |item: &ItemStack| item.stacks_with(&offer.sell) && item.count as i32 + offer.sell.count as i32 <= item.max_stack() as i32;
+            own(s, &more).or_else(|| own(s, &ItemStack::is_empty)).ok_or(format!("{name} has no room for it"))
+        };
+        if self.guests[i].edition == Edition::Java {
+            // (The server moves the payment, and all there is of it.)
+            self.send(ToGame::SelectTrade { id, item: n as i32 });
+            if self.window(id)[2].0.is_empty() {
+                return Err(poor(self));
+            }
+            let to = room(self)?.0;
+            for (slot, mode) in [(2, mode::PICKUP), (to, mode::PICKUP), (0, mode::QUICK_MOVE), (1, mode::QUICK_MOVE)] {
+                let p = self.player(i)?;
+                let click = ToGame::Click { id, window: p.menu.window, state_id: p.inv.state_id, slot: slot as i16, button: 0, mode };
+                self.send(click);
+            }
+            return Ok(());
+        }
+        let mut actions = vec![StackAction::Work(WorkReq::Trade(n as u16, 1))];
+        for (slot, price) in price.iter().enumerate().filter(|(_, p)| !p.is_empty()) {
+            let there = self.window(id)[slot].0.clone();
+            let mut lacking = price.count.saturating_sub(if there.is_empty() { 0 } else { there.count });
+            while lacking > 0 {
+                let (at, from) = own(self, &|item: &ItemStack| item.stacks_with(price)).ok_or_else(|| poor(self))?;
+                let count = lacking.min(self.window(id)[at].0.count);
+                self.request(id, vec![StackAction::Move { count, from: ReqSlot::Slot(from as u8), to: ReqSlot::Menu(slot as u8) }]);
+                lacking -= count;
+            }
+            actions.push(StackAction::Consume { count: price.count, from: ReqSlot::Menu(slot as u8) });
+        }
+        let to = room(self)?.1;
+        actions.push(StackAction::Move { count: offer.sell.count, from: ReqSlot::Created, to: ReqSlot::Slot(to as u8) });
+        self.request(id, actions);
         Ok(())
     }
 }

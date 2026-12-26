@@ -177,7 +177,7 @@ fn bedrock_players_dig_on() {
 }
 
 /// Who comes back while they are dead reads nothing on the screen of the dead, as in vanilla:
-/// nobody knows any more what of.
+/// nobody knows any more what of. A body that was gone when they left does not lie there again.
 #[test]
 fn the_dead_come_back_without_a_word() {
     let threads = tokio::runtime::Builder::new_current_thread().build().unwrap();
@@ -185,9 +185,11 @@ fn the_dead_come_back_without_a_word() {
     let dir = folder("dead");
     let mut s = open(&dir, 0);
     let saved = crate::command::snbt::parse_str("{Health:0.0f,DeathTime:20s}").ok().unwrap();
-    let (_, mut rx) = join(&mut s, Uuid::from_u128(9), saved.as_compound().cloned(), None);
+    let (id, mut rx) = join(&mut s, Uuid::from_u128(9), saved.as_compound().cloned(), None);
     let said = told(&mut rx).iter().find_map(|e| if let Event::YouDied { message, .. } = &**e { Some(message.to_plain()) } else { None });
     assert_eq!(said.as_deref(), Some(""));
+    s.run_tick();
+    assert!(s.players[&id].body_gone());
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);
 }

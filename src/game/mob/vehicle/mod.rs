@@ -32,7 +32,7 @@ pub fn hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, amount: f32, source_destroys: 
     if m.removed {
         return Hurt::Wobble;
     }
-    let creative = d.attacker.and_then(|a| cx.scene.get(a)).is_some_and(|e| e.player && e.has(Ent::CREATIVE));
+    let creative = cx.doer(d).is_some_and(|e| e.player && e.has(Ent::CREATIVE));
     // isInvulnerableToBase
     if (m.is_invulnerable() && !d.kind.bypasses_invulnerability() && !creative)
         || (d.kind.is_fire() && m.t.has(super::MobType::FIRE_IMMUNE))

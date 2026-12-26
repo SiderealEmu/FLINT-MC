@@ -378,6 +378,7 @@ impl Env {
             tell_paths: self.tell_paths,
             tell_blocks: self.tell_blocks,
             guard: None,
+            by: None,
         }
     }
 }
@@ -726,7 +727,7 @@ impl Sim {
             }
         }
         mob::kinds::shulker::placed(&mut m);
-        mob::save::anger_from_now(&mut m, self.world.game_time() as i64);
+        self.anger_is_back(&mut m);
         mob::decor::display::settle_look(&mut m);
         m.tracker = track::Tracker::start(&m);
         // Teams list entities by UUID (vanilla looks them up on the scoreboard), so a mob
@@ -1276,12 +1277,13 @@ impl Sim {
         let region = Region::new(&world);
         let mut out = Vec::new();
         let guard = self.fx_guard(id, &d);
+        let by = self.doer_from_afar(attacker);
         let d = mob::Damage { breach: d.breach.max(self.breach_of(d.direct)), ..d };
         let hurt = {
             let m = self.mobs.list.get_mut(&id).unwrap();
             let mut cx = env.cx(&region, &scene, &mut out);
             cx.ask_damage = false; // asked above
-            cx.guard = guard;
+            (cx.guard, cx.by) = (guard, by);
             combat::hurt(m, &mut cx, d, amount)
         };
         drop(scene);
@@ -1335,7 +1337,6 @@ impl Sim {
         let c = self.with_owner(&c).unwrap_or(c);
         let Some(old) = self.mobs.list.get(&id) else { return false };
         let Some(mut m) = mob::save::load(&c, id) else { return false };
-        mob::save::anger_from_now(&mut m, self.world.game_time() as i64);
         m.uuid = uuid;
         (m.vehicle, m.passengers, m.controller, m.controlled_by_mob, m.boarding_cooldown) =
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
@@ -1358,6 +1359,10 @@ impl Sim {
             mob::decor::display::carry_over(old, &mut m);
         } else if let Some(old) = self.mobs.list.remove(&id) {
             mob::save::carry_on(*old, &mut m);
+        }
+        if m.t.is_a(mob::types_gen::base::NEUTRALMOB) {
+            m.target = None;
+            self.anger_is_back(&mut m);
         }
         let (ty, removed) = (m.ty, m.removed);
         self.mobs.list.insert(id, Box::new(m));
@@ -1441,6 +1446,32 @@ impl Sim {
         self.riders_off_the_gone(id);
         self.run_mob_actions(&env, &region, out);
         Some(r)
+    }
+
+    /// The same for a blow of `attacker`, who may be in another dimension.
+    pub(super) fn with_mob_by<R>(&mut self, id: i32, attacker: Option<i32>, f: impl FnOnce(&mut Mob, &mut Cx) -> R) -> Option<R> {
+        self.reach_doer(attacker);
+        let by = self.doer_from_afar(attacker);
+        self.with_mob(id, |m, cx| {
+            cx.by = by;
+            f(m, cx)
+        })
+    }
+
+    /// `NeutralMob.readPersistentAngerSaveData`, once the world is there: the mob goes for whom its data
+    /// says it is angry at. (Vanilla's also walk towards where players in other dimensions are.)
+    fn anger_is_back(&self, m: &mut Mob) {
+        mob::save::anger_from_now(m, self.world.game_time() as i64);
+        if let Some(u) = m.angry_at.filter(|_| m.target.is_none()) {
+            let player = self.players.values().find(|p| p.snap.uuid == u && !p.body_gone()).map(|p| p.snap.id);
+            m.target = player.or_else(|| self.mobs.list.by_uuid(u).filter(|o| self.mob(*o).is_some()));
+        }
+    }
+
+    /// Whoever does something here from another dimension, for `Cx::by`.
+    fn doer_from_afar(&self, id: Option<i32>) -> Option<Box<Ent>> {
+        let p = self.players.get(&id?).filter(|p| p.snap.dim != self.players.dim)?;
+        Some(Box::new(player_ent(p, self.world.game_time())))
     }
 
     /// See the active level as its mobs do, and change nothing of it.
@@ -1668,8 +1699,17 @@ impl Sim {
             }
             let mut more = Vec::new();
             match a {
+                Action::Bite { fangs, pos, target, owner } => {
+                    self.reach_player(owner);
+                    let afar = self.doer_from_afar(self.body_by_uuid(owner));
+                    let scene = self.scene_now();
+                    let by = afar.as_deref().or_else(|| scene.by_uuid(owner)).filter(|by| by.living());
+                    let bite = scene.get(target).and_then(|t| mob::fangs::bite(fangs, pos, t, by));
+                    bite.into_iter().for_each(|a| queue.push_front(a));
+                }
                 Action::Hurt { target, amount, damage, knockback, event_only, on_hit } => {
                     let source = damage.attacker;
+                    self.reach_doer(source);
                     let mut hit = false;
                     let outer = if event_only { None } else { Some(self.harm_begins(target, &damage)) };
                     let packs = crate::game::enchant_fx::any();
@@ -1682,6 +1722,7 @@ impl Sim {
                     let is_mob = !event_only && self.mobs.list.contains_key(&target);
                     let asked = if is_mob { self.plugin_entity_damage(target, amount, damage.kind, damage.attacker) } else { Some(amount) };
                     let guard = if is_mob { self.fx_guard(target, &damage) } else { None };
+                    let by = if is_mob { self.doer_from_afar(damage.attacker) } else { None };
                     let damage = mob::Damage { breach: damage.breach.max(self.breach_of(damage.direct)), ..damage };
                     if event_only {
                         let (at, deadly) = self.mobs.list.get(&target).map_or((None, false), |m| (Some(m.pos), m.t.is_a(mob::types_gen::base::LIVINGENTITY) && m.health <= 0.0 && (damage.kind.bypasses_invulnerability() || combat::totem(m).is_none())));
@@ -1693,7 +1734,7 @@ impl Sim {
                         let m = self.mobs.list.get_mut(&target).expect("it is there");
                         let mut cx = env.cx(region, &scene, &mut more);
                         cx.ask_damage = false; // asked above
-                        cx.guard = guard;
+                        (cx.guard, cx.by) = (guard, by);
                         let hurt = if on_hit.late { combat::hurt_late } else { combat::hurt };
                         if let Some(amount) = asked && hurt(m, &mut cx, damage, amount) {
                             hit = true;
@@ -2065,6 +2106,9 @@ impl Sim {
                 Action::SummonGolem { villager, needed } => self.spawn_golem_if_needed(villager, needed),
                 Action::VillagerBirth { id, partner, bed, ty, pos } => self.villager_birth(id, partner, bed, ty, pos, &mut more),
                 Action::Breed { id, partner } => {
+                    for u in [id, partner].into_iter().filter_map(|i| self.mobs.list.get(&i)?.love_cause).collect::<Vec<_>>() {
+                        self.reach_player(u);
+                    }
                     let scene = self.scene_now();
                     if let Some(mut a) = self.mobs.list.remove(&id) {
                         let (mut causes, mut bred, before) = ([None; 2], false, more.len());
@@ -2090,8 +2134,8 @@ impl Sim {
                             }
                             young.id
                         });
-                        let here = |u| self.players.values().find(|q| q.snap.uuid == u).map(|q| q.snap.id);
-                        let by = causes.into_iter().flatten().find_map(here).filter(|_| bred);
+                        // (In any dimension.)
+                        let by = causes.into_iter().flatten().find_map(|u| self.body_by_uuid(u)).filter(|_| bred);
                         if bred {
                             self.plugin_breed(by, id, partner, child);
                         }

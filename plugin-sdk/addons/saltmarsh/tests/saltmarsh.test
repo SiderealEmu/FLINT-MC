@@ -145,3 +145,32 @@ test A village on stilts
   console runs /fill -60 -58 -60 60 -58 60 minecraft:gold_block replace minecraft:campfire
   console runs /fill -60 -59 -60 60 -59 60 minecraft:gold_block replace minecraft:spruce_planks
   console runs /fill -60 -57 -60 60 -57 60 minecraft:gold_block replace marsh:lamp[lit=true]
+
+test A pedlar buys salt and sells what the marsh has
+  console runs /summon marsh:pedlar 2 -60 0 {NoAI:1b}
+  console runs /give Alex marsh:salt 12
+  Alex uses @e[type=marsh:pedlar,limit=1]
+  Alex sees "12 Salt for 1 Emerald"
+  # (Of a lamp and a chair a pedlar has one, and of tea and fish as well.)
+  Alex sees "1 Emerald for "
+  Alex buys minecraft:emerald
+  Alex has 1 minecraft:emerald
+  Alex has 0 marsh:salt
+  check entity @e[type=marsh:pedlar,nbt={VillagerData:{level:1},Xp:5}]
+  # (More salt is wanted soon.)
+  wait 6 seconds
+  check entity @e[type=marsh:pedlar,nbt={RestocksToday:1}]
+
+test A pedlar who has sold enough has more to sell
+  console runs /summon marsh:pedlar 2 -60 0 {NoAI:1b}
+  console runs /give Alex marsh:salt 24
+  Alex uses @e[type=marsh:pedlar,limit=1]
+  Alex buys minecraft:emerald 2 times
+  Alex has 2 minecraft:emerald
+  check entity @e[type=marsh:pedlar,nbt={VillagerData:{level:2,profession:"minecraft:none"}}]
+  Alex sees "1 Amber for 3 Emerald"
+  Alex sees "Emerald for 1 Amber Pickaxe"
+
+test A pedlar lives in the hut on stilts
+  console runs /place template marsh:addon/marsh/stilts/hut 2 -60 0
+  check entity @e[type=marsh:pedlar]

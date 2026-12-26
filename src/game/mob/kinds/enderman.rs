@@ -497,7 +497,7 @@ impl Behavior for Enderman {
             return Some(false);
         }
         let hurt = combat::living_hurt(m, cx, d, amount);
-        let by_living = d.attacker.and_then(|a| cx.scene.get(a)).is_some_and(|e| e.living());
+        let by_living = cx.doer(&d).is_some_and(|e| e.living());
         if !by_living && m.rng.int(10) != 0 {
             teleport(m, cx);
         }

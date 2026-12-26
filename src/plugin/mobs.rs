@@ -9,7 +9,7 @@
 
 use super::content::{Drops, Item, JavaFiles, display_problem, name_problem, some_of, split, texture_problem};
 use super::shapes::{self, Shape};
-use super::{CustomItem, CustomMob, ItemBehaviour, MobChange, MobLook, worn};
+use super::{CustomItem, CustomMob, ItemBehaviour, MobChange, MobLook, MobSpawn, worn};
 use crate::bedrock::skin::SkinData;
 use crate::command::reader::Reader;
 use crate::command::snbt;
@@ -109,6 +109,8 @@ pub struct Change {
     pub ambient: Option<String>,
     pub hurt: Option<String>,
     pub death: Option<String>,
+    /// Where it turns up instead of where the game has it. A weight of 0: not there.
+    pub spawns: Vec<Spawn>,
 }
 
 impl Change {
@@ -138,6 +140,8 @@ impl Change {
         both |= over(&mut self.burns, more.burns);
         both |= over(&mut self.ambient, more.ambient);
         both |= over(&mut self.hurt, more.hurt);
+        // (Of places the last one named counts, one by one.)
+        self.spawns.extend(more.spawns);
         both | over(&mut self.death, more.death)
     }
 }
@@ -254,19 +258,7 @@ fn read(plugin: &str, m: CustomMob) -> Result<(OwnMob, Option<Vec<u8>>), String>
         data.remove(key);
     }
     let drops = m.drops.map(|all| all.iter().map(some_of).collect());
-    let mut spawns = Vec::new();
-    for s in m.spawns {
-        if s.biomes.is_empty() || s.weight == 0 || s.min == 0 || s.min > s.max || s.max > 64 {
-            log::error!(
-                "plugin {plugin}: mob \"{}\" has a place to turn up that is left out: it needs a biome, a weight and a number of 1 to 64, least first",
-                m.name
-            );
-        } else if !Category::SPAWNING.contains(&t.category) {
-            log::error!("plugin {plugin}: mob \"{}\" does not turn up by itself, because no {} does", m.name, t.name);
-        } else {
-            spawns.push(Spawn { biomes: s.biomes, weight: s.weight as i32, min: s.min as i32, max: s.max as i32 });
-        }
-    }
+    let spawns = places(plugin, &m.name, t, m.spawns, false);
     let (ns, name) = split(&id);
     let own = OwnMob {
         display: m.display_name.trim().to_string(),
@@ -288,6 +280,25 @@ fn read(plugin: &str, m: CustomMob) -> Result<(OwnMob, Option<Vec<u8>>), String>
         id,
     };
     Ok((own, m.egg))
+}
+
+/// Where a mob made like `t` turns up. `gone`: a place may be one where it does not.
+fn places(plugin: &str, name: &str, t: &MobType, told: Vec<MobSpawn>, gone: bool) -> Vec<Spawn> {
+    if !told.is_empty() && !Category::SPAWNING.contains(&t.category) {
+        log::error!("plugin {plugin}: mob \"{name}\" does not turn up by itself, because no {} does", t.name);
+        return Vec::new();
+    }
+    let read = |s: MobSpawn| {
+        let nowhere = gone && s.weight == 0;
+        if s.biomes.is_empty() || !nowhere && (s.weight == 0 || s.min == 0 || s.min > s.max || s.max > 64) {
+            log::error!(
+                "plugin {plugin}: mob \"{name}\" has a place to turn up that is left out: it needs a biome, a weight and a number of 1 to 64, least first"
+            );
+            return None;
+        }
+        Some(Spawn { biomes: s.biomes, weight: s.weight as i32, min: s.min as i32, max: s.max as i32 })
+    };
+    told.into_iter().filter_map(read).collect()
 }
 
 /// Read a change to one of the game's own mobs.
@@ -313,6 +324,7 @@ fn read_change(plugin: &str, m: MobChange) -> Result<Change, String> {
         ambient: sound_id(m.sounds.ambient)?,
         hurt: sound_id(m.sounds.hurt)?,
         death: sound_id(m.sounds.death)?,
+        spawns: places(plugin, &m.mob, t, m.spawns, true),
     })
 }
 

@@ -391,7 +391,7 @@ fn plugins_read_and_set_attributes() {
 
 fn change(mob: &str) -> pl::MobChange {
     let sounds = pl::MobSounds { ambient: None, hurt: None, death: None };
-    pl::MobChange { mob: mob.into(), attributes: Vec::new(), experience: None, fireproof: None, burns_in_daylight: None, sounds }
+    pl::MobChange { mob: mob.into(), attributes: Vec::new(), experience: None, fireproof: None, burns_in_daylight: None, sounds, spawns: Vec::new() }
 }
 
 /// Stronger zombies, blazes that burn, slimes and wolves with another health, all of them by two plugins.
@@ -464,6 +464,53 @@ fn plugins_change_the_games_own_mobs() {
     run(&mut s, 25);
     let points: i32 = s.entities.values().filter_map(|e| if let Body::Xp { value, count } = e.body { Some(value as i32 * count as i32) } else { None }).sum();
     assert_eq!(points, 9);
+}
+
+/// Where the game's own mobs turn up is as plugins say, in the biomes they name; of two that name one, the later counts.
+#[test]
+fn plugins_say_where_the_games_mobs_turn_up() {
+    use crate::game::mob::spawn::{biome_settings, games_own};
+    use crate::game::mob::types::Category;
+    let _s = sim("where_mobs_are");
+    let place = |biomes: &[&str], weight, min, max| pl::MobSpawn { biomes: biomes.iter().map(|b| b.to_string()).collect(), weight, min, max };
+    let says = |plugin: &str, mob: &str, spawns: Vec<pl::MobSpawn>| (plugin.to_string(), pl::MobChange { spawns, ..change(mob) });
+    let mob_changes = vec![
+        says("calm", "minecraft:zombie", vec![place(&["*"], 0, 1, 1), place(&["minecraft:desert", "minecraft:plains"], 7, 2, 3)]),
+        says("wild", "zombie", vec![place(&["minecraft:plains"], 300, 5, 5)]),
+        says(
+            "wild",
+            "minecraft:cow",
+            vec![place(&["minecraft:desert"], 8, 4, 4), place(&["minecraft:nowhere"], 8, 4, 4), place(&["minecraft:plains"], 8, 9, 4)],
+        ),
+        // Villagers are of no group that turns up by itself.
+        says("wild", "minecraft:villager", vec![place(&["minecraft:desert"], 8, 4, 4)]),
+    ];
+    let usual = biome_settings(Dim::Overworld, None);
+    let declared = content::Declared { mobs: declared(), mob_changes, ..Default::default() };
+    let _content = content::tests::with_content(content::Registry::build(content::check(declared), 900).unwrap());
+    let told = biome_settings(Dim::Overworld, None);
+    let r = crate::data::blocks::registry();
+    let find = |all: &crate::game::mob::spawn::Biomes, biome: &str, c: Category, mob: &str| {
+        let list = all[r.biome(biome.strip_prefix("minecraft:").unwrap()).unwrap() as usize].mobs(c).clone();
+        assert_eq!(list.total, list.entries.iter().map(|e| e.weight).sum::<i32>());
+        let ty = mob::own::type_named(mob).unwrap();
+        list.entries.iter().filter(|e| e.ty == ty && e.own.is_none()).map(|e| (e.weight, format!("{:?}", e.count))).collect::<Vec<_>>()
+    };
+    let zombies = |biome| find(&told, biome, Category::Monster, "minecraft:zombie");
+    assert_eq!(zombies("minecraft:plains"), [(300, "Const(5)".into())]);
+    assert_eq!(zombies("minecraft:desert"), [(7, "Uniform(2, 3)".into())]);
+    assert!(zombies("minecraft:forest").is_empty() && !find(&usual, "minecraft:forest", Category::Monster, "minecraft:zombie").is_empty());
+    assert_eq!(find(&told, "minecraft:desert", Category::Creature, "minecraft:cow"), [(8, "Const(4)".into())]);
+    for (biome, c, mob) in [("minecraft:plains", Category::Creature, "minecraft:cow"), ("minecraft:forest", Category::Monster, "minecraft:creeper")] {
+        assert_eq!(find(&told, biome, c, mob), find(&usual, biome, c, mob));
+    }
+    assert!(find(&told, "minecraft:desert", Category::Misc, "minecraft:villager").is_empty());
+    // What the game has itself, as add-ons are told.
+    let own = games_own();
+    let line = |mob: &str, biome: &str| own.iter().find(|l| l.0 == mob && l.1 == biome).map(|l| (l.2, l.3, l.4));
+    assert_eq!(line("minecraft:zombie", "minecraft:plains"), Some((90, 4, 4)));
+    assert_eq!(line("minecraft:enderman", "minecraft:plains"), Some((10, 1, 4)));
+    assert_eq!(line("minecraft:villager", "minecraft:plains"), None);
 }
 
 /// Nothing of it stays with the mobs of a world: without the plugin they are as before, and those

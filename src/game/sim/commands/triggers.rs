@@ -448,7 +448,7 @@ impl Sim {
 
     /// `SimpleCriterionTrigger.trigger`: award every listening criterion of trigger `t`
     /// (or of those listed in `only`) that passes `test` and then its `player` condition.
-    /// Conditions are tested in the player's level.
+    /// Conditions are tested in the player's level, those of the deed where it was done.
     fn fire(&mut self, id: i32, t: usize, only: Option<&[u32]>, test: impl Fn(&Sim, &Ev) -> bool) {
         let (Some(got), trig) = self.adv_known(id) else { return };
         if trig.get(t).is_empty() {
@@ -462,8 +462,19 @@ impl Sim {
             let now = self.cmd.adv.changes(id);
             self.cmd.adv.track(id).is_some_and(|track| std::mem::replace(&mut track.asked[slot], now) == now)
         });
+        let place = |s: &Sim| s.players.get(&id).map(|p| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]);
+        // A shot may hit when its owner is in another dimension: what it hit is not to be seen from there.
+        let afar = if self.players.get_here(&id).is_some() { None } else { place(self) };
+        let passed: Option<Vec<u32>> = afar.map(|pos| {
+            let asked = only.map_or_else(|| (0..list.len() as u32).collect(), <[u32]>::to_vec);
+            let passes = |c: &Crit| got.listening(c.adv, c.number) && test(self, &Ev { player: id, pos, crit: c });
+            asked.into_iter().filter(|&n| passes(&list[n as usize])).collect()
+        });
+        if passed.as_ref().is_some_and(Vec::is_empty) {
+            return;
+        }
         let due: Vec<usize> = self.in_ent_level(id, |s| {
-            let Some(pos) = s.players.get(&id).map(|p| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]) else { return Vec::new() };
+            let Some(pos) = place(s) else { return Vec::new() };
             let ctx = LootCtx { this: Some(id), origin: Some(pos), ..Default::default() };
             let mut out = Vec::new();
             let mut check = |n: usize| {
@@ -473,11 +484,11 @@ impl Sim {
                     assert!(!got.listening(c.adv, c.number) || !s.test_cond(c.player.as_ref().unwrap(), &ctx, 0), "a criterion came true and nobody asked");
                     return;
                 }
-                if got.listening(c.adv, c.number) && test(s, &Ev { player: id, pos, crit: c }) && c.player.as_ref().is_none_or(|pc| s.test_cond(pc, &ctx, 0)) {
+                if got.listening(c.adv, c.number) && (passed.is_some() || test(s, &Ev { player: id, pos, crit: c })) && c.player.as_ref().is_none_or(|pc| s.test_cond(pc, &ctx, 0)) {
                     out.push(n);
                 }
             };
-            match only {
+            match passed.as_deref().or(only) {
                 Some(l) => l.iter().for_each(|&n| check(n as usize)),
                 None => (0..list.len()).for_each(&mut check),
             }
@@ -902,26 +913,23 @@ impl Sim {
         }
     }
 
-    /// The blow that killed a mob and the player who gets the kill (vanilla
-    /// `getLastDamageSource`, else a player attack by `getLastHurtByPlayer`).
-    fn mob_kill_blow(&self, id: i32) -> Option<(i32, crate::game::mob::Damage)> {
-        let m = self.mobs.list.get(&id)?;
-        let (killer, _) = m.last_hurt_by_player?;
-        let blow = m.last_damage.unwrap_or(crate::game::mob::Damage::by(crate::game::DamageKind::PlayerAttack, killer));
-        Some((killer, blow))
+    /// The blow that killed a mob (vanilla `getLastDamageSource`, else an attack of player `killer`).
+    fn last_blow(&self, id: i32, killer: i32) -> crate::game::mob::Damage {
+        let last = self.mobs.list.get(&id).and_then(|m| m.last_damage);
+        last.unwrap_or(crate::game::mob::Damage::by(crate::game::DamageKind::PlayerAttack, killer))
     }
 
-    /// A mob died with a player's kill credit: player_killed_entity.
-    pub(in crate::game::sim) fn adv_mob_died(&mut self, id: i32) {
-        if let Some((killer, blow)) = self.mob_kill_blow(id).filter(|(k, _)| *k != id) {
-            self.adv_killed(killer, kind::PLAYER_KILLED_ENTITY, Some(id), &blow);
-        }
+    /// A mob's death is put down to player `killer`: player_killed_entity.
+    pub(in crate::game::sim) fn adv_mob_died(&mut self, id: i32, killer: i32) {
+        self.adv_killed(killer, kind::PLAYER_KILLED_ENTITY, Some(id), &self.last_blow(id, killer));
     }
 
-    /// A sculk catalyst took a dying mob's experience (`tryAwardItSpreadsAdvancement`).
+    /// A sculk catalyst took a dying mob's experience (`tryAwardItSpreadsAdvancement`: this goes to
+    /// `getLastHurtByMob`, if that is a player).
     pub(in crate::game::sim) fn adv_catalyst_kill(&mut self, id: i32) {
-        if let Some((killer, blow)) = self.mob_kill_blow(id) {
-            self.adv_killed(killer, kind::KILL_MOB_NEAR_SCULK_CATALYST, Some(id), &blow);
+        let by = self.players.get(&id).map_or_else(|| self.mobs.list.get(&id)?.last_hurt_by_uuid, |p| Some(p.hurt_by?.uuid));
+        if let Some(killer) = by.and_then(|u| self.body_by_uuid(u)) {
+            self.adv_killed(killer, kind::KILL_MOB_NEAR_SCULK_CATALYST, Some(id), &self.last_blow(id, killer));
         }
     }
 
@@ -964,7 +972,7 @@ impl Sim {
         let mut c = crate::nbt::Compound::new();
         crate::game::mob::kinds::zombie_villager::save(m, &mut c);
         let u = c.get("ConversionPlayer").and_then(crate::game::mob::save::uuid_of)?;
-        self.players.values().find(|p| p.snap.uuid == u).map(|p| p.snap.id)
+        self.players.values().find(|p| p.snap.uuid == u && !p.body_gone()).map(|p| p.snap.id)
     }
 
     /// `CuredZombieVillagerTrigger`.

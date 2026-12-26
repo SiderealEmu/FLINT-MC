@@ -295,15 +295,21 @@ impl Sim {
         self.reset_stat(id, Stat::custom(custom::TIME_SINCE_REST));
     }
 
-    /// A player killed something (`Player.killedEntity`, `ServerPlayer.awardKillScore`):
-    /// the victim's type, and a player or mob kill.
-    pub(in crate::game::sim) fn kill_stats(&mut self, id: i32, victim_type: i32) {
-        if !self.players.contains_key(&id) {
-            return;
+    /// The death of a player or a mob is put down to a player (`ServerPlayer.awardKillScore`), who may
+    /// only have hurt it before it fell, or whose wolf it was.
+    pub(in crate::game::sim) fn kill_stats(&mut self, id: i32, of_player: bool) {
+        if self.players.contains_key(&id) {
+            self.award_custom(id, if of_player { custom::PLAYER_KILLS } else { custom::MOB_KILLS }, 1);
         }
-        self.award_stat(id, Stat::entity(stats::KILLED, victim_type), 1);
-        let player = victim_type == crate::data::items::entity_type("player");
-        self.award_custom(id, if player { custom::PLAYER_KILLS } else { custom::MOB_KILLS }, 1);
+    }
+
+    /// The last blow to a mob was a player's own, or their shot's or blast's (`Player.killedEntity`):
+    /// counted by its type. (Vanilla does not ask this when a player dies: nobody ever killed
+    /// any of `minecraft:player`.)
+    pub(in crate::game::sim) fn killed_stat(&mut self, id: i32, victim_type: i32) {
+        if self.players.contains_key(&id) {
+            self.award_stat(id, Stat::entity(stats::KILLED, victim_type), 1);
+        }
     }
 }
 

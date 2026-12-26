@@ -139,7 +139,6 @@ impl Runtime {
 
     /// Call `disable` of the running plugins with these ids, what they need last.
     pub fn disable_some(&mut self, host: &mut (dyn Host + 'static), which: impl Fn(&str) -> bool) {
-        let deadline = self.plugins.deadline;
         for i in self.start.clone().into_iter().rev() {
             let mut p = self.plugins.at_mut(i);
             let p = &mut *p;
@@ -147,7 +146,7 @@ impl Runtime {
                 continue;
             }
             if p.enabled && !p.failed {
-                call(p, host, deadline, For::Itself, None, |b, s| b.call_disable(s));
+                call(p, host, For::Itself, None, |b, s| b.call_disable(s));
                 p.enabled = false;
                 p.store.data_mut().sockets = Default::default();
                 p.store.data_mut().lines = Default::default();

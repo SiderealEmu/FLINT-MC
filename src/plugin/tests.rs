@@ -166,6 +166,8 @@ struct Mock {
     now: u64,
     /// What jobs read of the world.
     land: Option<Arc<dyn jobs::Reads>>,
+    /// How long the machine stands still whenever a plugin asks who the server is.
+    still: Duration,
 }
 
 impl Mock {
@@ -189,6 +191,7 @@ impl Host for Mock {
         Ok(())
     }
     fn server_info(&self) -> ServerInfo {
+        std::thread::sleep(self.still);
         ServerInfo {
             version: "9.9.9".into(),
             java_version: "26.4.1".into(),
@@ -2773,6 +2776,34 @@ fn a_plugin_is_not_stopped_for_what_its_database_waits_for() {
     other.execute_batch("ROLLBACK").unwrap();
     assert_eq!(pay(&mut rt).0.len(), 2);
     drop(rt);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Nor for a machine that stands still, or lets others work first: a plugin that hardly did anything
+/// in all that time goes on. But not without an end.
+#[test]
+fn a_plugin_is_not_stopped_for_a_machine_that_stands_still() {
+    let Some(dir) = folder("stands", &["misbehave"]) else { return };
+    let mut g = Mock::new();
+    let mut rt = Runtime::load(&Settings { timeout_ms: 100, ..settings(&dir) }).expect("plugins load");
+    rt.enable_all(&mut g);
+    let cmds = rt.take_commands().expect("commands");
+    let mut stand = |g: &mut Mock, still: u64, times: &str| {
+        g.still = Duration::from_millis(still);
+        let began = Instant::now();
+        rt.on_command(g, command(&cmds, "stand"), CommandSender::Console, &args(&[times]));
+        (g.take(), began.elapsed(), rt.list()[0].2)
+    };
+    let (said, took, runs) = stand(&mut g, 80, "6");
+    assert!(took > Duration::from_millis(480), "{took:?}");
+    assert_eq!((said, runs), (vec!["console still here (252)".to_string()], true));
+    // All at once, before the clock has looked at it the first time.
+    let (said, _, runs) = stand(&mut g, 700, "1");
+    assert_eq!((said, runs), (vec!["console still here (42)".to_string()], true));
+    // Twenty times as long as a call may take, and what is its own.
+    let (said, took, runs) = stand(&mut g, 80, "1000");
+    assert!((2000..4000).contains(&took.as_millis()), "{took:?}");
+    assert_eq!((said, runs), (vec![], false));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

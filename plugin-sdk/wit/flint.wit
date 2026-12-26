@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.142.0;
+package flint:plugin@0.143.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2670,8 +2670,8 @@ interface types {
     ///
     /// It faces north in Blockbench, its feet at 0 0 0. The boxes are for the eyes only: it
     /// walks, is hit and carries riders as the mob it is made like, so make it about that
-    /// size (or give it the attribute `minecraft:scale`, which makes both larger). It shows no armour and nothing
-    /// in its hands.
+    /// size (or give it the attribute `minecraft:scale`, which makes both larger). It shows nothing
+    /// in its hands, and armour only if you say so.
     record mob-shape {
         /// The geometry file (JSON, `minecraft:geometry`, format 1.12.0 or newer): at most
         /// 64 bones and 512 boxes, and no meshes.
@@ -2724,7 +2724,8 @@ interface types {
     /// Where a mob of the plugin's own turns up by itself. It does so when, where and in what
     /// numbers the game lets the mob it is made like: monsters in the dark, animals on grass.
     record mob-spawn {
-        /// The biomes (`minecraft:plains`, `#minecraft:is_forest`), at least one.
+        /// The biomes (`minecraft:plains`, `#minecraft:is_forest`, or `*` for all there are), at
+        /// least one.
         biomes: list<string>,
         /// How often it is picked among the others of its kind there. In most of the
         /// overworld a zombie has 90, a skeleton, spider or creeper 100, an enderman 10.
@@ -2788,6 +2789,11 @@ interface types {
         /// Whether daylight sets it on fire.
         burns-in-daylight: option<bool>,
         sounds: mob-sounds,
+        /// Where it turns up by itself, instead of what the game (or a data pack) says of these
+        /// biomes: so often and so many at once, and with a weight of 0 not at all. Biomes that are
+        /// not named stay as they are; where several name the same one, the last counts. What
+        /// structures bring (blazes in a fortress, guardians), and spawners, stays as well.
+        spawns: list<mob-spawn>,
     }
 
     /// A skin that people of the plugin's own can have (`server.spawn-npc`).

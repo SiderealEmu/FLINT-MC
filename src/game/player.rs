@@ -1396,6 +1396,8 @@ impl Player {
         self.book.load_nbt(c.compound("recipeBook"));
         self.ender = super::container::read_items(c.list("EnderItems"), 27);
         self.dead = self.health <= 0.0;
+        // (Whose body was gone already loses it again in the first tick.)
+        self.death_ticks = c.int("DeathTime").unwrap_or(0).clamp(0, 19) as u32;
         for (i, k) in SHOULDER_KEYS.iter().enumerate() {
             self.shoulder[i] = c.compound(k).cloned().unwrap_or_default();
         }

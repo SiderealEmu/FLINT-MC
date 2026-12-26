@@ -1,0 +1,15 @@
+{
+  "format_version": "1.10.0",
+  "minecraft:client_entity": {
+    "description": {
+      "identifier": "marsh:pedlar",
+      "materials": { "default": "entity_alphatest" },
+      "textures": { "default": "textures/entity/pedlar" },
+      "geometry": { "default": "geometry.pedlar" },
+      "animations": { "walk": "animation.pedlar.walk", "stand": "animation.pedlar.stand" },
+      "scripts": { "animate": ["stand", {"walk": "query.modified_move_speed"}] },
+      "spawn_egg": { "texture": "marsh_pedlar_egg" },
+      "render_controllers": ["controller.render.default"]
+    }
+  }
+}
