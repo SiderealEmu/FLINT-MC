@@ -153,8 +153,9 @@ plugins get modrinth:terralith
   nice to have you are told about.
 - Flint reads the pack first. Is there something in it that would keep the server from starting, it is not installed, and you are told what it is.
 - Mods and plugins for other servers (`.jar`) are on Modrinth too. Those Flint cannot run, and says so.
-- Its functions, recipes, loot and advancements count at once. Its land, dimensions and enchantments, and what players see and hear of it, do
-  from the next start of the server on, and you are told so. One that shapes the land belongs there before the world is made.
+- A pack of functions, recipes, loot and the like counts at once. One with something that the game only reads at the start, such as land,
+  dimensions or enchantments, counts from the next start of the server on, and so does what players see and hear of a pack. You are told so.
+  One that shapes the land belongs there before the world is made.
 
 `plugins/sources.txt` keeps where each plugin came from, a line with its id and the address, and
 that is where `/plugins updates` and `/plugins update` look. You can write lines there for plugins

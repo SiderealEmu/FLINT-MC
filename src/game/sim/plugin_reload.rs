@@ -2,7 +2,7 @@
 //! have changed and those that need them, while the others go on as if nothing happened.
 
 use super::*;
-use crate::game::plugin_packs::{self, PluginPack};
+use crate::game::plugin_packs::{self, Fits};
 use crate::plugin::{Again, AskedBy, Fresh, PluginEnd, Renewal};
 use std::collections::BTreeSet;
 
@@ -22,11 +22,9 @@ impl Sim {
         let tell = |s: &mut Sim, what: String| ask.iter().for_each(|id| s.tell_who_asked(AskedBy::Player(*id), what.clone()));
         let restart = made.as_ref().is_some_and(|m| m.restart);
         // (They are there when the first of the new plugins runs.)
-        let packs = match &mut made {
-            Some(made) => made.packs.take(),
-            None => (!plugin_packs::get().is_empty()).then(Vec::new),
-        };
-        let read = packs.map(|packs| self.put_plugin_packs(packs));
+        let packs = plugin_packs::fit(made.as_mut().map(|m| std::mem::take(&mut m.packs)).unwrap_or_default());
+        let wait = data_packs_wait(&packs);
+        let read = self.put_plugin_packs(packs);
         let some = match (&made, self.plugins.runtime()) {
             (Some(made), Some(rt)) if *again != Again::All => Some(rt.renewal(&made.rt, again)),
             _ => None,
@@ -47,6 +45,10 @@ impl Sim {
             let note = "What plugins add to the game (items, blocks, sounds, recipes, loot, ores, land) has changed: restart the server to apply that. Until then it keeps what it started with";
             log::warn!("{note}");
             tell(self, format!("§e{note}"));
+        }
+        if let Some(wait) = wait {
+            log::warn!("{wait}");
+            tell(self, format!("§e{wait}"));
         }
         if read == Some(false) {
             tell(self, "§cThe data packs cannot be read (the log says why): what they said before still counts".into());
@@ -74,10 +76,16 @@ impl Sim {
         self.menu_done(by);
     }
 
-    /// The plugins bring these data pack files now: they are read as `/reload` does it. False: something cannot be
-    /// read, and what there was still counts.
-    fn put_plugin_packs(&mut self, packs: Vec<PluginPack>) -> bool {
-        let before = plugin_packs::put(packs.into_iter().map(Arc::new).collect());
+    /// The plugins bring these data pack files now: they are read as `/reload` does it. None: there is nothing new in
+    /// them. False: something cannot be read, and what there was still counts.
+    fn put_plugin_packs(&mut self, Fits { packs, differ, .. }: Fits) -> Option<bool> {
+        if !plugin_packs::settled() {
+            return None;
+        }
+        let before = plugin_packs::put(packs);
+        if !differ {
+            return None;
+        }
         let new: Vec<String> = plugin_packs::get().iter().filter(|p| !before.contains(p)).map(|p| p.id.clone()).collect();
         let recipes = crate::game::recipe::recipes();
         self.cmd.fns.commands_come();
@@ -87,7 +95,7 @@ impl Sim {
         } else {
             plugin_packs::put(before);
         }
-        read
+        Some(read)
     }
 
     /// `/reload` has read these packs of plugins again.
@@ -97,10 +105,7 @@ impl Sim {
         }
         let names: Vec<&str> = changed.iter().map(|id| &id[plugin_packs::PREFIX.len()..]).collect();
         log::info!("Read again in the plugins folder: the data pack(s) of {}", names.join(", "));
-        let waits: Vec<_> = plugin_packs::waits(&plugin_packs::get()).into_iter().collect();
-        if !waits.is_empty() {
-            log::warn!("plugins: some of what data packs say only counts from the next start of the server on: {}", waits.join(", "));
-        }
+        plugin_packs::tell_waits("until then it is as it was");
         self.plugin_packs_left_out();
     }
 
@@ -147,6 +152,17 @@ impl Sim {
     pub(super) fn plugin_stopped(&mut self, id: &str, why: PluginEnd) {
         self.with_plugins(|rt, h| rt.on_plugin_stop(h, id, why));
     }
+}
+
+/// The owner is told which data packs count from the next start of the server on, and why.
+pub(super) fn data_packs_wait(packs: &Fits) -> Option<String> {
+    let of = |(id, what): &(String, BTreeSet<&str>)| format!("{id} ({})", what.iter().copied().collect::<Vec<_>>().join(", "));
+    let mut all: Vec<String> = packs.wait.iter().take(NAMED).map(of).collect();
+    if packs.wait.len() > NAMED {
+        all.push(format!("{} others", packs.wait.len() - NAMED));
+    }
+    let what = "count from the next start of the server on, for they have files that are only read then";
+    (!all.is_empty()).then(|| format!("These data packs {what}: {}", all.join(", ")))
 }
 
 /// What such a reload did (`done`) or would do, in words.

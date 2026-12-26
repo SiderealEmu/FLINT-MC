@@ -165,6 +165,8 @@ pub(in crate::game::sim) struct Functions {
     /// `items::overlay_load` after they were read; and what was told of them.
     data: Option<(u64, u64)>,
     told: Vec<String>,
+    /// The same when not all of it could be read.
+    tags_told: Vec<String>,
     /// Packs of plugins with files that cannot be read: they do not count until there are others in their place.
     left_out: Vec<String>,
     /// Since which `generation` those are the same.
@@ -193,10 +195,10 @@ pub(super) fn look_over(dir: &Path) -> (usize, Vec<String>, bool) {
     let mut f = Functions::blank(dir, 2, features);
     let mut out = Vec::new();
     while let Err(errors) = f.load_packs(&found, &counts) {
-        let broken: Vec<&Pack> = found.iter().filter(|p| counts.contains(&p.id) && p.id != "vanilla" && errors.iter().any(|e| names(e, &p.id))).collect();
-        for p in &broken {
-            let first = errors.iter().find(|e| names(e, &p.id)).map_or("", |e| e.strip_prefix("minecraft:").unwrap_or(e));
-            let first = shortly(&first.replacen(&format!(" (data pack {})", p.id), "", 1));
+        let broken: Vec<(&Pack, String)> =
+            whose(&errors, &f.tags_told).into_iter().filter_map(|(id, why)| Some((found.iter().find(|p| p.id == id && id != "vanilla" && counts.contains(&p.id))?, why))).collect();
+        for (p, first) in &broken {
+            let first = shortly(&first.strip_prefix("minecraft:").unwrap_or(first).replacen(&format!(" (data pack {})", p.id), "", 1));
             let what = if p.of_plugin() { "would be left out" } else { "would switch off all data packs" };
             out.push(format!("Data pack {}: {what}: {first}", p.id));
         }
@@ -204,7 +206,7 @@ pub(super) fn look_over(dir: &Path) -> (usize, Vec<String>, bool) {
             out.push(format!("Data packs: {}", errors.first().map_or("cannot be read".into(), |e| shortly(e))));
             return (many, out, false);
         }
-        let broken: Vec<String> = broken.iter().map(|p| p.id.clone()).collect();
+        let broken: Vec<String> = broken.iter().map(|(p, _)| p.id.clone()).collect();
         counts.retain(|id| !broken.contains(id));
     }
     let good = out.is_empty();
@@ -215,9 +217,33 @@ pub(super) fn look_over(dir: &Path) -> (usize, Vec<String>, bool) {
     (many, out, good)
 }
 
-/// Whether an error of the registries says that the pack brought what is wrong.
-fn names(error: &str, pack: &str) -> bool {
-    error.split_once(" (data pack ").is_some_and(|(_, rest)| rest.strip_prefix(pack).is_some_and(|rest| rest.starts_with("):")))
+/// Which packs brought what is wrong, and the first thing for each: `errors` of the registries, and what was `told` of the
+/// tags meanwhile. A tag that cannot be read takes files along that are good, the game's own too: if nobody else is to
+/// blame, it is whoever put something into a tag that is not there.
+fn whose(errors: &[String], told: &[String]) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for e in errors {
+        if let Some((pack, _)) = e.split_once(" (data pack ").and_then(|(_, rest)| rest.split_once("):")) {
+            out.entry(pack.to_string()).or_insert_with(|| e.clone());
+        }
+    }
+    if out.keys().any(|id| id != "vanilla") {
+        return out;
+    }
+    // (What is missing may be another tag, which is somebody else's doing then.)
+    for of_tags in [false, true] {
+        for e in told {
+            let missing = e.split_once(" as it is missing following references: ").map_or("", |(_, list)| list);
+            for (what, pack) in missing.split("), ").filter_map(|one| one.split_once(" (from ")).filter(|(what, _)| what.starts_with('#') == of_tags) {
+                let why = || format!("tag {}: there is no {what}", e.strip_prefix("Couldn't load tag ").and_then(|e| e.split(' ').next()).unwrap_or_default());
+                out.entry(pack.trim_end_matches(')').to_string()).or_insert_with(why);
+            }
+        }
+        if out.keys().any(|id| id != "vanilla") {
+            break;
+        }
+    }
+    out
 }
 
 /// What the owner is told of a plugin's pack that is left out.
@@ -288,6 +314,7 @@ impl Functions {
             read_by: None,
             data: None,
             told: Vec::new(),
+            tags_told: Vec::new(),
             left_out: Vec::new(),
             data_since: 0,
             templates: None,
@@ -321,7 +348,8 @@ impl Functions {
         while let Err(errors) = &loaded {
             // One broken pack among the plugins does not take all the others with it.
             let may_go = |p: &Pack| p.of_plugin() && counts.contains(&p.id) && (first || new.contains(&p.id));
-            let broken: Vec<String> = found.iter().filter(|p| may_go(p) && errors.iter().any(|e| names(e, &p.id))).map(|p| p.id.clone()).collect();
+            let whose = whose(errors, &self.tags_told);
+            let broken: Vec<String> = found.iter().filter(|p| may_go(p) && whose.contains_key(&p.id)).map(|p| p.id.clone()).collect();
             if broken.is_empty() {
                 break;
             }
@@ -412,7 +440,8 @@ impl Functions {
             if self.data.is_none_or(|(_, before)| before != overlay()) {
                 crate::game::enchant_fx::reload();
             }
-            self.adv_files = read?;
+            // (If not all of it can be read, what was told of the tags may say why.)
+            self.adv_files = read.inspect_err(|_| self.tags_told.clone_from(&told))?;
             // (They may name advancements of the packs, which come to life in the next tick.)
             advcmd::expect(&self.adv_files);
             (self.data, self.told, self.data_since) = (Some((mark, overlay())), told, self.generation + 1);
@@ -1101,6 +1130,9 @@ impl Sim {
             self.packs_reloaded(before);
             self.plugin_packs_told(&changed);
         } else {
+            if !changed.is_empty() {
+                plugin_packs::tell_waits("what names something of that cannot be read before");
+            }
             packs.map(plugin_packs::put);
             self.fail(src, Text::key("commands.reload.failure"));
         }

@@ -97,6 +97,12 @@ impl PluginPack {
         (self.files.iter().filter(|(p, _)| at_start(p).is_some()).map(|(p, b)| (p.as_str(), b)).collect(), &self.merges, self.filter.as_ref())
     }
 
+    /// The kinds of files it has of those.
+    fn only_at_start(&self) -> BTreeSet<&'static str> {
+        let (files, merges, _) = self.start();
+        files.into_keys().chain(merges.iter().map(|(p, _)| p.as_str())).filter_map(at_start).collect()
+    }
+
     /// Whether newly made land depends on its files.
     pub fn shapes_land(&self) -> bool {
         let paths = self.files.keys().chain(self.merges.iter().map(|(p, _)| p));
@@ -242,35 +248,77 @@ pub fn waits<P: Borrow<PluginPack>>(packs: &[P]) -> BTreeSet<&'static str> {
 }
 
 fn waits_since<P: Borrow<PluginPack>>(had: &[Arc<PluginPack>], packs: &[P]) -> BTreeSet<&'static str> {
-    let mut out = BTreeSet::new();
-    let of = |p: &PluginPack| -> Vec<&'static str> {
-        let (files, merges, _) = p.start();
-        files.into_keys().chain(merges.iter().map(|(p, _)| p.as_str())).filter_map(at_start).collect()
-    };
-    for new in packs.iter().map(P::borrow) {
-        let old = had.iter().find(|p| p.id == new.id);
-        let Some(old) = old else {
-            out.extend(of(new));
-            continue;
-        };
-        let ((a, merges_a, filter_a), (b, merges_b, filter_b)) = (old.start(), new.start());
-        out.extend(b.iter().filter(|(p, c)| a.get(*p) != Some(c)).chain(a.iter().filter(|(p, _)| !b.contains_key(*p))).filter_map(|(p, _)| at_start(p)));
-        if merges_a != merges_b {
-            out.extend(merges_a.iter().chain(merges_b).filter(|m| !(merges_a.contains(m) && merges_b.contains(m))).filter_map(|(p, _)| at_start(p)));
-        }
-        if filter_a != filter_b {
-            out.insert("the filter in pack.mcmeta");
-        }
-    }
+    let mut out: BTreeSet<_> = packs.iter().flat_map(|new| waits_in(had, new.borrow())).collect();
     for old in had.iter().filter(|old| !packs.iter().any(|p| p.borrow().id == old.id)) {
-        out.extend(of(old));
+        out.extend(old.only_at_start());
     }
     // (The one that comes last counts.)
-    let order = |all: &mut dyn Iterator<Item = &PluginPack>| all.filter(|p| !of(p).is_empty()).map(|p| p.id.clone()).collect::<Vec<_>>();
+    let order = |all: &mut dyn Iterator<Item = &PluginPack>| all.filter(|p| !p.only_at_start().is_empty()).map(|p| p.id.clone()).collect::<Vec<_>>();
     if out.is_empty() && order(&mut had.iter().map(|p| &**p)) != order(&mut packs.iter().map(P::borrow)) {
         out.insert("the order of the packs");
     }
     out
+}
+
+/// What of one of these packs waits in that way, `had` being the ones the server started with.
+fn waits_in(had: &[Arc<PluginPack>], new: &PluginPack) -> BTreeSet<&'static str> {
+    let Some(old) = had.iter().find(|p| p.id == new.id) else {
+        return new.only_at_start().into_iter().chain(new.filter.as_ref().map(|_| FILTER)).collect();
+    };
+    let ((a, merges_a, filter_a), (b, merges_b, filter_b)) = (old.start(), new.start());
+    let files = b.iter().filter(|(p, c)| a.get(*p) != Some(c)).chain(a.iter().filter(|(p, _)| !b.contains_key(*p)));
+    let mut out: BTreeSet<_> = files.filter_map(|(p, _)| at_start(p)).collect();
+    if merges_a != merges_b {
+        out.extend(merges_a.iter().chain(merges_b).filter(|m| !(merges_a.contains(m) && merges_b.contains(m))).filter_map(|(p, _)| at_start(p)));
+    }
+    if filter_a != filter_b {
+        out.insert(FILTER);
+    }
+    out
+}
+
+/// What a `pack.mcmeta` takes away of other packs, as `waits` names it.
+const FILTER: &str = "the filter in pack.mcmeta";
+
+/// Packs that plugins bring now, after a reload.
+pub struct Fits {
+    /// Those that can count while the server runs, in their order.
+    pub packs: Vec<Arc<PluginPack>>,
+    /// Those that wait for the next start, and what for. All of what they say does, since the rest of it may be about that: what a
+    /// function gives out has an enchantment that is not there. (Until then it is as it was, if they were there.)
+    pub wait: Vec<(String, BTreeSet<&'static str>)>,
+    /// Whether they say something else than the ones there are.
+    pub differ: bool,
+}
+
+/// Which of these can take the place of those there are.
+pub fn fit(new: Vec<PluginPack>) -> Fits {
+    let started = STARTED.get().map_or(&[][..], |s| s.as_slice());
+    fit_after(started, &get(), new)
+}
+
+fn fit_after(started: &[Arc<PluginPack>], have: &[Arc<PluginPack>], new: Vec<PluginPack>) -> Fits {
+    let (mut packs, mut wait) = (Vec::new(), Vec::new());
+    for p in new {
+        let waits = waits_in(started, &p);
+        if waits.is_empty() {
+            packs.push(Arc::new(p));
+            continue;
+        }
+        wait.push((p.plugin().to_string(), waits));
+        // (`/reload` need not look at these files again.)
+        packs.extend(have.iter().find(|had| had.id == p.id).map(|had| Arc::new(PluginPack { from: p.from, ..PluginPack::clone(had) })));
+    }
+    let differ = packs != have;
+    Fits { packs, wait, differ }
+}
+
+/// Say in the log what of the packs there are only counts from the next start on, and what comes of that.
+pub fn tell_waits(so: &str) {
+    let waits: Vec<_> = waits(&get()).into_iter().collect();
+    if !waits.is_empty() {
+        log::warn!("plugins: some of what their data packs say only counts from the next start of the server on ({}): {so}", waits.join(", "));
+    }
 }
 
 /// Apply a JSON merge patch (RFC 7396).
@@ -364,6 +412,29 @@ mod tests {
         assert_eq!(waits(&[hills.clone()], &[picky]), ["the filter in pack.mcmeta"]);
         let moors = pack("moors", &[], &[(LAND, json!({"sea_level": 50}))]);
         assert_eq!(waits(&[hills.clone(), moors.clone()], &[moors, hills]), ["the order of the packs"]);
+    }
+
+    /// A pack with something that has to wait waits as a whole, and the others do not wait for it.
+    #[test]
+    fn packs_wait_one_by_one() {
+        let enchant = |level: u8| pack("e", &[("e/enchantment/x.json", json!(level)), ("e/function/x.mcfunction", json!(level))], &[]);
+        let shop = |n: u8| pack("shop", &[("shop/recipe/x.json", json!(n))], &[]);
+        let arcs = |packs: &[PluginPack]| packs.iter().cloned().map(Arc::new).collect::<Vec<_>>();
+        let waits = |f: &Fits| f.wait.iter().map(|(id, what)| format!("{id}: {what:?}")).collect::<Vec<_>>();
+        let started = arcs(&[enchant(1), shop(1)]);
+        let f = fit_after(
+            &started,
+            &started,
+            vec![enchant(2), shop(2), pack("new", &[("n/dimension/x.json", json!(1)), ("n/function/x.mcfunction", json!(1))], &[])],
+        );
+        assert_eq!((f.packs.as_slice(), f.differ), (arcs(&[enchant(1), shop(2)]).as_slice(), true));
+        assert_eq!(waits(&f), [r#"e: {"enchantment"}"#, r#"new: {"dimension"}"#]);
+        // Once more, and nothing changes.
+        let f = fit_after(&started, &f.packs, vec![enchant(2), shop(2)]);
+        assert!(!f.differ && f.wait.len() == 1);
+        // One that was switched off meanwhile is as it was at the start: it has not to wait.
+        let f = fit_after(&started, &arcs(&[shop(2)]), vec![enchant(1), shop(2)]);
+        assert_eq!((f.packs, f.wait.len(), f.differ), (arcs(&[enchant(1), shop(2)]), 0, true));
     }
 
     /// The examples of RFC 7396 that say something about objects.

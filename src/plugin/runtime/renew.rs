@@ -35,8 +35,8 @@ pub struct Fresh {
     pub rt: Box<Runtime>,
     /// They add other things to the game than it has, which takes a restart.
     pub restart: bool,
-    /// Their data pack files, if there are others among them than there were.
-    pub packs: Option<Vec<PluginPack>>,
+    /// Their data pack files.
+    pub packs: Vec<PluginPack>,
     /// How long it took.
     pub took: Duration,
 }

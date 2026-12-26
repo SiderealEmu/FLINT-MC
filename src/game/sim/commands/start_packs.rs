@@ -1603,6 +1603,8 @@ mod tests {
             PluginPack::new("old", "Old", vec![file("old/recipe/map.json", r#"{"type": "minecraft:crafting_shapeless", "ingredients": 5}"#), file("old/function/a.mcfunction", "say old")]),
             PluginPack::new("older", "Older", vec![file("older/predicate/p.json", "[7]"), file("older/function/a.mcfunction", "say older")]),
             PluginPack::new("good", "Good", vec![file("good/function/a.mcfunction", "say good"), file("good/loot_table/x.json", r#"{"type": "minecraft:chest"}"#)]),
+            // (The game's own chests ask for that tag, which nobody can read with it.)
+            PluginPack::new("tagged", "Tagged", vec![file("minecraft/tags/enchantment/on_random_loot.json", r#"{"values": ["tagged:none"]}"#)]),
         ]);
         read(&dir, None);
         check().unwrap();
@@ -1610,7 +1612,7 @@ mod tests {
         let there = |fns: &Functions| ["old:a", "older:a", "good:a"].map(|id| fns.has(id));
         assert_eq!(there(&fns), [false, false, true]);
         let told = fns.plugins_left_out();
-        assert!(told.len() == 2 && told[0].starts_with("old has data pack files") && told[1].starts_with("older has"), "{told:?}");
+        assert!(told.len() == 3 && told[0].starts_with("old has data pack files") && told[1].starts_with("older has") && told[2].starts_with("tagged has"), "{told:?}");
         // They stay out, or `/reload` would keep what it has for good.
         assert!(fns.reload(None));
         assert_eq!(there(&fns), [false, false, true]);

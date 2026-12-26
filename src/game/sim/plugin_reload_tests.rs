@@ -179,11 +179,32 @@ fn data_packs_among_the_plugins_change_without_a_restart() {
     assert_eq!(says(&mut s, "plugins reload changed"), "Stopped wind. 3 others went on");
     is_told!("wind:blow", "a breeze", false);
 
-    // What only counts at the start waits for that, and the owner is told.
+    // What only counts at the start waits for that, with all else in the pack, and the owner is told.
     write("cold.zip/data/cold/dimension_type/ice.json", "{}");
+    write("cold.zip/data/cold/function/hail.mcfunction", "tellraw @a \"hail of another world\"");
+    write("fire.zip/pack.mcmeta", meta);
+    write("fire.zip/data/fire/function/burn.mcfunction", "tellraw @a \"a flame\"");
+    write("fire.zip/data/minecraft/tags/enchantment/on_random_loot.json", r#"{"values": ["fire:flame"]}"#);
+    write("fire.zip/data/fire/enchantment/flame.json", "{}");
+    write("wind.zip/pack.mcmeta", meta);
+    write("wind.zip/data/wind/function/blow.mcfunction", "tellraw @a \"a storm\"");
     let told = says(&mut s, "plugins reload changed");
-    assert!(told.contains("restart the server to apply that") && told.contains("Restarted cold"), "{told}");
+    for want in [
+        "restart the server to apply that",
+        "Started fire and wind. Restarted cold",
+        "on, for they have files that are only read then: cold (dimension_type), fire (enchantment)",
+    ] {
+        assert!(told.contains(want), "{want} is not in {told}");
+    }
+    is_told!("wind:blow", "a storm", true);
     is_told!("cold:hail", "the fourth hail", true);
+    is_told!("fire:burn", "a flame", false);
+    says(&mut s, "reload");
+    is_told!("cold:hail", "the fourth hail", true);
+    // (Who writes a pack may want the rest of it at once, as with one in the world's folder.)
+    write("cold.zip/data/cold/function/hail.mcfunction", "tellraw @a \"hail that is written now\"");
+    says(&mut s, "reload");
+    is_told!("cold:hail", "hail that is written now", true);
     done(s, settings);
 }
 

@@ -603,7 +603,7 @@ impl Sim {
     }
 
     /// The plugins in the folder are ready: say what they would change, or let them in.
-    pub(super) fn plugins_made_ready(&mut self, made: Option<pl::Fresh>, asked: pl::Reloading) {
+    pub(super) fn plugins_made_ready(&mut self, mut made: Option<pl::Fresh>, asked: pl::Reloading) {
         if !asked.only_look {
             return self.reload_plugins(made, asked.by, &asked.again);
         }
@@ -615,8 +615,12 @@ impl Sim {
         if made.as_ref().is_some_and(|m| m.restart) {
             lines.push("§eWhat plugins add to the game (items, blocks, sounds, recipes, loot, ores, land) changes with the next start of the server".into());
         }
-        if made.as_ref().is_some_and(|m| m.packs.is_some()) {
-            lines.push("§eFunctions, recipes, loot and the like in the plugins' data packs change at once".into());
+        if let Some(m) = made.as_mut().filter(|_| crate::game::plugin_packs::settled()) {
+            let packs = crate::game::plugin_packs::fit(std::mem::take(&mut m.packs));
+            lines.extend(plugin_reload::data_packs_wait(&packs).map(|w| format!("§e{w}")));
+            if packs.differ {
+                lines.push("§eFunctions, recipes, loot and the like in the plugins' data packs change at once".into());
+            }
         }
         if lines.is_empty() {
             lines.push(match self.plugins.troubles().is_empty() {

@@ -411,24 +411,22 @@ pub fn let_go_of_code(data: bool) {
 pub struct Differs {
     /// Content the server did not start with, and what it started with stays until a restart.
     pub restart: bool,
-    /// All their data pack files, if there are others among them than there were.
-    pub packs: Option<Vec<plugin_packs::PluginPack>>,
+    /// Their data pack files.
+    pub packs: Vec<plugin_packs::PluginPack>,
 }
 
 pub fn content_differs(rt: &mut Runtime) -> Differs {
     let mut declared = rt.content();
     let packs = std::mem::take(&mut declared.world_files);
     let restart = !plugin_packs::waits(&packs).is_empty() || differs(declared);
-    let have = plugin_packs::get();
-    let same = !plugin_packs::settled() || (have.len() == packs.len() && have.iter().zip(&packs).all(|(a, b)| **a == *b));
-    if !same {
+    if plugin_packs::settled() {
         let clashes = |packs: &[Arc<plugin_packs::PluginPack>]| plugin_packs::clashes(packs, |a, b| rt.goes_with(a, b));
-        let before = clashes(&have);
+        let before = clashes(&plugin_packs::get());
         for n in plugin_packs::clashes(&packs, |a, b| rt.goes_with(a, b)).into_iter().filter(|n| !before.contains(n)) {
             log::warn!("plugins: {n}");
         }
     }
-    Differs { restart, packs: (!same).then_some(packs) }
+    Differs { restart, packs }
 }
 
 /// Whether it takes a restart to have this content.
