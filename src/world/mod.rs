@@ -24,6 +24,7 @@ mod flood;
 mod frays;
 pub mod light;
 mod recent;
+pub mod relight;
 mod relit;
 pub mod bulk;
 pub mod made;
@@ -188,8 +189,8 @@ pub struct LiveChunk {
     walks: RwLock<Option<Arc<walks::Walks>>>,
     /// The number of its last change (`World::edits`).
     edit: AtomicU64,
-    /// The one with which its light last changed, or it came.
-    lit: AtomicU64,
+    /// Those with which its light changed.
+    relit: relight::Relit,
     /// The `edit` after which its contents were laid out in cubes (`Chunk::settle`), or one
     /// of `FRESH` and `STAYING`.
     settled: AtomicU64,
@@ -262,7 +263,7 @@ impl LiveChunk {
             sites: Default::default(),
             walks: RwLock::new(None),
             edit: AtomicU64::new(0),
-            lit: AtomicU64::new(0),
+            relit: Default::default(),
             settled: AtomicU64::new(FRESH),
             unseen: AtomicBool::new(false),
             in_passing: AtomicBool::new(false),
@@ -1613,7 +1614,7 @@ impl World {
             generated: AtomicBool::new(generated),
             dirty: AtomicBool::new(dirty),
             edit: AtomicU64::new(came),
-            lit: AtomicU64::new(came),
+            relit: relight::Relit::from(came),
             ..LiveChunk::new(chunk, self.look_at_clock())
         });
         w.insert(pos, live.clone());
@@ -2105,11 +2106,6 @@ impl World {
         let l = self.loaded(pos)?;
         let c = l.chunk.read();
         Some(encode::java_biomes(&c))
-    }
-
-    /// The same for what a Java player is shown of a chunk near or far.
-    pub fn shown_biomes(&self, pos: ChunkPos) -> Option<Vec<u8>> {
-        self.glance(pos).map(|c| encode::java_biomes(&c))
     }
 
     /// Biomes look different from now on: no chunk is sent any more as it was put down for the
@@ -2680,17 +2676,22 @@ impl World {
         self.shards[pos.shard()].read().get(&pos).map(|l| l.edit.load(Ordering::Acquire))
     }
 
-    /// Whether a loaded chunk's light has changed since then.
-    pub fn light_since(&self, pos: ChunkPos, edit: u64) -> bool {
+    /// What a Java client lacks of a loaded chunk's light, if anything, as the body of a light update: it knows the
+    /// light from after that change. `lost`: and has been without one of the chunks around it (`encode::light_from_beside`).
+    pub fn java_light_since(&self, pos: ChunkPos, edit: u64, lost: bool) -> Option<Vec<u8>> {
         self.light_up_around(pos);
-        self.shards[pos.shard()].read().get(&pos).is_some_and(|l| l.lit.load(Ordering::Acquire) > edit)
-    }
-
-    /// Whether a loaded chunk has light that a client forgets with the chunks around it
-    /// (`encode::has_light_from_beside`).
-    pub fn light_from_beside(&self, pos: ChunkPos) -> bool {
-        self.light_up_around(pos);
-        self.loaded(pos).is_some_and(|l| encode::has_light_from_beside(&l.chunk.read()))
+        let l = self.loaded(pos)?;
+        let changed = l.relit.since(edit);
+        if changed == relight::NONE && !lost {
+            return None;
+        }
+        let c = l.chunk.read();
+        if changed == relight::NONE && encode::light_from_beside(&c) == relight::NONE {
+            return None;
+        }
+        let mut out = Vec::with_capacity(6 << 10);
+        encode::java_some_light(&c, changed, &mut out);
+        Some(out)
     }
 
     /// Whether a chunk is as it was at a change's number: not loaded then and now, or loaded and
@@ -2908,16 +2909,6 @@ impl World {
         let li = |y: i32| (((y - min_y()).clamp(-16, height() + 15) >> 4) + 1) as usize;
         let mut out = Vec::with_capacity(4200);
         encode::java_block_light(&chunk, li(lo_y), li(hi_y), &mut out);
-        Some(out)
-    }
-
-    /// All of a loaded chunk's light as the body of a Java light update.
-    pub fn java_light(&self, pos: ChunkPos) -> Option<Vec<u8>> {
-        self.light_up_around(pos);
-        let slot = self.loaded(pos)?;
-        let chunk = slot.chunk.read();
-        let mut out = Vec::with_capacity(16 << 10);
-        encode::java_all_light(&chunk, &mut out);
         Some(out)
     }
 

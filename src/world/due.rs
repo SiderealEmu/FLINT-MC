@@ -14,7 +14,7 @@
 
 use super::chunk::Chunk;
 use super::light::{self, LightView, Queues};
-use super::{ChunkPos, LiveChunk, World, chunk};
+use super::{ChunkPos, LiveChunk, World, chunk, relight};
 use crate::data::generated as ids;
 use parking_lot::{MappedRwLockWriteGuard, Mutex};
 use std::sync::Arc;
@@ -82,6 +82,8 @@ struct Cells {
     list: Vec<(u32, u16)>,
     /// So many entries were there when light from next door last came through this chunk.
     seen: usize,
+    /// The sections (of light, a bit each) with places that changed more than once.
+    often: u64,
 }
 
 /// In place of a state: light from next door has come through the block as it was in between,
@@ -109,7 +111,14 @@ impl Cells {
     /// Keep the first entry of every place.
     fn tidy(&mut self) {
         self.list.sort_by_key(|c| c.0);
-        self.list.dedup_by_key(|c| c.0);
+        let often = &mut self.often;
+        self.list.dedup_by(|c, before| {
+            let same = c.0 == before.0;
+            if same {
+                *often |= 1 << (place(c.0).1 >> 4).min(63);
+            }
+            same
+        });
         self.seen = 0;
     }
 
@@ -260,8 +269,10 @@ impl World {
         let c = live.as_ref().map(|l| l.chunk.read());
         let mut l = due.list.lock();
         let Some(cells) = l.cells.get_mut(&pos) else { return false };
-        if let Some(c) = c {
+        let mut often = 0;
+        if let Some(c) = &c {
             cells.tidy();
+            often = cells.often;
             if cells.list.iter().any(|&(at, old)| {
                 let (x, ly, z) = place(at);
                 differs(old, c.block(x, ly, z).unwrap_or(ids::AIR))
@@ -270,7 +281,23 @@ impl World {
             }
         }
         l.cells.remove(&pos);
+        drop((l, c));
+        self.flickered(pos, often);
         false
+    }
+
+    /// In these sections of a chunk's light something came and went before it was lit. Here nobody saw that, but a client
+    /// has worked it out step by step, and may have lost light that comes from a chunk it does not have.
+    fn flickered(&self, pos: ChunkPos, often: u64) {
+        if often == 0 {
+            return;
+        }
+        // (Light goes no further than one section and one chunk.)
+        let of = often | often << 1 | often >> 1;
+        let edit = self.next_edit();
+        for live in (0..9).filter_map(|i| self.loaded(beside(pos, i))) {
+            live.relit.note(edit, [of, of]);
+        }
     }
 
     /// Light what changed in some chunks, there and in the ones around them.
@@ -297,9 +324,11 @@ impl World {
             }
         }
         let mut cells: Vec<(i32, i32, i32)> = Vec::new();
+        let mut often = Vec::new();
         changed.retain_mut(|(i, of)| {
             let (c, p, before) = (guards[*i].as_ref().expect("it is loaded"), at[*i], cells.len());
             of.tidy();
+            often.push((p, of.often));
             // What is as it was, or shines and shades as it did, needs nothing.
             let these = of.list.iter().map(|&(c, old)| (place(c), old)).filter(|&((x, ly, z), old)| differs(old, c.block(x, ly, z).unwrap_or(ids::AIR)));
             cells.extend(these.map(|((x, ly, z), _)| (p.x * 16 + x, ly, p.z * 16 + z)));
@@ -315,16 +344,25 @@ impl World {
                 }
             }
             let slots = guards.iter_mut().map(|g| g.as_mut().map_or(Slot::Away, |g| Slot::Read(&mut *g))).collect();
-            let mut area = Area { low, wide, dim: self.dim, slots };
+            let mut area = Area { low, wide, dim: self.dim, slots, relit: vec![relight::NONE; lives.len()] };
             light::blocks_changed(&mut area, &cells, q);
             let written: Vec<usize> = (0..area.slots.len()).filter(|&i| matches!(area.slots[i], Slot::Written(_))).collect();
-            drop(area);
+            let relit = area.relit;
             drop(guards);
-            for i in written {
-                let live = lives[i].as_ref().expect("it was written");
-                self.changed(live);
-                live.lit.store(live.edit.load(Ordering::Acquire), Ordering::Release);
+            let edit = self.next_edit();
+            for (i, live) in lives.iter().enumerate().filter_map(|(i, l)| Some((i, l.as_ref()?))) {
+                if written.contains(&i) {
+                    self.changed(live);
+                    live.relit.note(live.edit.load(Ordering::Acquire), relit[i]);
+                } else if relit[i] != relight::NONE {
+                    live.relit.note(edit, relit[i]);
+                }
             }
+        } else {
+            drop(guards);
+        }
+        for (pos, often) in often {
+            self.flickered(pos, often);
         }
         due.list.lock().now.clear();
     }
@@ -339,6 +377,8 @@ struct Area<'a> {
     wide: usize,
     dim: super::dim::Dim,
     slots: Vec<Slot<'a>>,
+    /// Which sections of their light changed (`LightView::relit`).
+    relit: Vec<relight::Sections>,
 }
 
 enum Slot<'a> {
@@ -366,6 +406,9 @@ impl LightView for Area<'_> {
         }
         let Slot::Written(c) = slot else { panic!("no chunk there") };
         c
+    }
+    fn relit(&mut self, slot: usize, sky: bool, li: usize) {
+        relight::add(&mut self.relit[slot], sky, li);
     }
     fn origin(&self) -> (i32, i32) {
         (self.low.x * 16, self.low.z * 16)
@@ -444,7 +487,7 @@ mod tests {
         };
         for at in around(0..2) {
             let mut chunks: Vec<Arc<Chunk>> = (0..9).map(|i| fresh(ChunkPos { x: at.x + i % 3 - 1, z: at.z + i / 3 - 1 })).collect();
-            let mut area = Area { low: ChunkPos { x: at.x - 1, z: at.z - 1 }, wide: 3, dim: w.dim, slots: chunks.iter_mut().map(Slot::Read).collect() };
+            let mut area = Area { low: ChunkPos { x: at.x - 1, z: at.z - 1 }, wide: 3, dim: w.dim, relit: vec![relight::NONE; 9], slots: chunks.iter_mut().map(Slot::Read).collect() };
             light::relight_borders(&mut area);
             drop(area);
             let (want, have) = (&chunks[4], w.chunk_if_loaded(at).unwrap());
@@ -483,6 +526,46 @@ mod tests {
             }
         }
         assert!(!w.here.due.around(ChunkPos { x: 0, z: 0 }), "all is lit");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Clients that work out nothing themselves know all light when they are told what changed since they last heard.
+    #[test]
+    fn who_hears_of_changed_light_knows_all_of_it() {
+        let (w, dir) = world("hears");
+        let blocks = blocks();
+        let mut rng = fastrand::Rng::with_seed(20);
+        let places: Vec<ChunkPos> = around(-1..3).collect();
+        let light = |p: ChunkPos| w.read_chunk(p, |c| (c.sky.iter().cloned().collect::<Vec<_>>(), c.block_light.iter().cloned().collect::<Vec<_>>()));
+        // What each knows of each chunk's light, and from which change on.
+        let mut clients = vec![places.iter().map(|&p| (w.edits_begun(), light(p))).collect::<Vec<_>>(); 5];
+        let (mut told, mut left) = (0, 0);
+        for _ in 0..200 {
+            for _ in 0..1 << rng.i32(0..6) {
+                let at = [rng.i32(-9..32), -61 + rng.i32(0..60), rng.i32(-9..32)];
+                w.set_block(at[0], at[1], at[2], blocks[rng.usize(..blocks.len())]);
+            }
+            let client = rng.usize(..clients.len());
+            for (&p, (known, has)) in places.iter().zip(&mut clients[client]) {
+                let now = w.edits_begun();
+                w.light_up_around(p);
+                let of = w.loaded(p).unwrap().relit.since(*known);
+                let is = light(p);
+                for li in 0..is.0.len() {
+                    for (sky, has, is) in [(true, &mut has.0[li], &is.0[li]), (false, &mut has.1[li], &is.1[li])] {
+                        if relight::has(of, sky, li) {
+                            *has = is.clone();
+                            told += 1;
+                        } else {
+                            left += 1;
+                        }
+                        assert!(has.to_bytes() == is.to_bytes(), "light of section {li} in {p:?}, sky: {sky}");
+                    }
+                }
+                *known = now;
+            }
+        }
+        assert!(told > 500 && left > told, "told of {told} sections, not of {left}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
