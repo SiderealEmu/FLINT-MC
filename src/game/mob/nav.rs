@@ -152,6 +152,7 @@ impl Navigation {
             sea_level: cx.sea_level,
             home: m.b.path_home(m),
             flat: m.b.path_is_flat(),
+            askew: false,
         }
     }
 
@@ -180,7 +181,9 @@ impl Navigation {
             }
         }
         let Some(ship) = self.deck(m, cx) else { return self.search(m, cx, None, targets, reach, max_len) };
-        let cells: Vec<_> = targets.iter().map(|t| ship.cell(t.map(|v| v as f64 + 0.5))).collect();
+        let ways = cx.ways();
+        let aboard = Aboard::new(ship, &ways);
+        let cells: Vec<_> = targets.iter().map(|t| aboard.place(t.map(|v| v as f64 + 0.5))).collect();
         self.search(m, cx, Some(ship), &cells, reach, max_len)
     }
 
@@ -228,7 +231,7 @@ impl Navigation {
                     return Some(p.clone());
                 }
                 let aboard = Aboard::new(ship, &ways);
-                let mut at = ship.cell(exact);
+                let mut at = aboard.place(exact);
                 if !self.below_surface {
                     at = surface(&aboard, at, aboard.level(low), aboard.level(high));
                 }

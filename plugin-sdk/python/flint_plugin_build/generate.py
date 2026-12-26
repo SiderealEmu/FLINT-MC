@@ -278,6 +278,8 @@ from collections.abc import Collection, Mapping, Sequence
 from enum import Enum, Flag
 from typing import Any, ClassVar, Generic, Literal, Protocol, TypeAlias, TypeVar
 
+from ._area import Area
+
 T = TypeVar("T")
 
 class _HasId(Protocol):
@@ -330,6 +332,7 @@ def disable(run: Callable[[], Any], /) -> Callable[..., Any]:
 # What stands for these as well.
 LOOSE = {
     "item-stack": ["str"],
+    "block-area": ["Area"],
     "plugin-need": ["str"],
     "block-pos": ["Location", "tuple[float, float, float]", "tuple[float, float, float, DimensionLike]"],
     "chunk-pos": ["tuple[int, int]", "tuple[int, int, DimensionLike]"],

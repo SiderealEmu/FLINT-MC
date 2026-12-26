@@ -331,7 +331,7 @@ impl Runtime {
             let (file, callers) = (folder.join(&p.file), callers.clone());
             move || {
                 // (One in Java has them once it is made a component.)
-                let plugin = crate::files::read(&file).ok().and_then(|f| java::component(f).ok());
+                let plugin = crate::files::read(&file).ok().and_then(|f| super::super::modules::component(f).ok());
                 let _ = callers.set(plugin.and_then(|p| self::callers(&p).ok()).unwrap_or_default());
             }
         };

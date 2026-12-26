@@ -254,6 +254,20 @@ before.place(elsewhere, { turn: 'right' })
 `fillWith` goes through every block with a function, which takes JavaScript 30 to 50 ms for 100,000 of them; `fill`,
 `replace` and `place` are nearly as fast as Rust's.
 
+`server.readBuilding(file)` reads a `.schem`, `.litematic`, `.nbt` or `.mcstructure` file
+([buildings from other programs](../guide/land.md#buildings-from-other-programs)), and `Area.of(building.area)` is what it is built of.
+A large one goes down in parts, so that nobody notices:
+
+```js
+import { buildingParts, server, sleep } from 'flint-plugin'
+
+const how = { turn: 'right' }
+for (const { at, what } of buildingParts(corner, castle, how)) {
+  server.placeBuilding(at, what, how)
+  await sleep(1)
+}
+```
+
 ## Commands
 
 Each has its name, a `run` and, if you like, `description`, `usage`, `aliases`, `opLevel`, `permission`
