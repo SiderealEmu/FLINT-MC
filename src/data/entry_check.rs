@@ -234,6 +234,15 @@ mod tests {
         assert_eq!((erosion(json!([-1, 1])), erosion(json!(0.5))), (String::new(), String::new()));
         assert_eq!(erosion(json!([-1, 3])).matches("Second: Failed to parse either. First: Value 3.0 outside of range [-2.0:2.0]; Input is not a list of 2 elements; Second: Not a JSON object: [-1,3]").count(), 1);
         assert_eq!(erosion(json!([-1])).matches("First: Input is not a list of 2 elements; Second").count(), 1);
+        // The wrong way round it is no interval in the one form it has.
+        assert_eq!(erosion(json!([1, -0.5])).matches("Second: Failed to parse either. First: Cannon construct interval, min > max (1.0 > -0.5); Second: Not a JSON object: [1,-0.5]").count(), 1);
+        assert_eq!(erosion(json!({"min": 1, "max": 0})).matches("; Second: Cannon construct interval, min > max (1.0 > 0.0)").count(), 1);
+        // Another set of structures cannot be written out.
+        let beside = |other: Value| {
+            let zone = json!({"type": "random_spread", "salt": 1, "spacing": 32, "separation": 8, "exclusion_zone": {"chunk_count": 10, "other_set": other}});
+            told("structure_set", json!({"structures": [], "placement": zone}))
+        };
+        assert_eq!((beside(json!("a:b")), beside(json!(7)), beside(json!("A b"))), (String::new(), "Inline definitions not allowed here".into(), "Inline definitions not allowed here".into()));
         let ends = erosion(json!({}));
         assert!(ends.contains("Second: No key max in MapLike[{}]; No key min in MapLike[{}]"), "{ends}");
         // A preset can be written out in its place, a biome's name cannot be a tag.

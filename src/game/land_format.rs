@@ -179,9 +179,14 @@ pub(super) fn floats_within(t: Tag, lo: f32, hi: f32) -> Read {
     }
 }
 
-/// `ExtraCodecs.intervalCodec`: one value for both ends, a list of the two or an object.
-fn interval(of: &C, min: &'static str, max: &'static str, t: &Tag) -> Read {
+/// `ExtraCodecs.intervalCodec`: one value for both ends, a list of the two or an object. `wrong` says what
+/// is the matter with two ends that are the wrong way round.
+fn interval(of: &C, min: &'static str, max: &'static str, t: &Tag, wrong: fn(f64, f64) -> String) -> Read {
     let two = |a: Tag, b: Tag| Read::ok(list_of(vec![a, b]));
+    let turned = |t: Tag| match ends(&t) {
+        (a, b) if a > b => Read::fail(wrong(a, b)),
+        _ => Read::ok(t),
+    };
     either(read(of, t).then(|v| two(v.clone(), v)), || {
         let list = match elements(t) {
             None => not("a list", t),
@@ -199,12 +204,12 @@ fn interval(of: &C, min: &'static str, max: &'static str, t: &Tag) -> Read {
                 })
             }
         };
-        either(list, || match t {
+        either(list.then(turned), || match t {
             Tag::Compound(c) => {
                 let (low, high) = (field(min, of, c), field(max, of, c));
                 let mut err = low.err;
                 also(&mut err, high.err);
-                Read { val: low.val.zip(high.val).map(|(a, b)| list_of(vec![a, b])), err }
+                Read { val: low.val.zip(high.val).map(|(a, b)| list_of(vec![a, b])), err }.then(turned)
             }
             _ => not("a map", t),
         })
@@ -220,18 +225,12 @@ fn ends(t: &Tag) -> (f64, f64) {
 
 /// `InclusiveRange.codec`.
 fn inclusive(of: &C, t: &Tag) -> Read {
-    interval(of, "min_inclusive", "max_inclusive", t).then(|t| match ends(&t) {
-        (a, b) if a > b => Read::fail("min_inclusive must be less than or equal to max_inclusive"),
-        _ => Read::ok(t),
-    })
+    interval(of, "min_inclusive", "max_inclusive", t, |_, _| "min_inclusive must be less than or equal to max_inclusive".into())
 }
 
 /// `Climate.Parameter.CODEC`.
 const PARAMETER: C = C::Own(|t| {
-    interval(&FloatOf(-2.0, 2.0), "min", "max", t).then(|t| match ends(&t) {
-        (a, b) if a > b => Read::fail(format!("Cannon construct interval, min > max ({} > {})", java_float(a, true), java_float(b, true))),
-        _ => Read::ok(t),
-    })
+    interval(&FloatOf(-2.0, 2.0), "min", "max", t, |a, b| format!("Cannon construct interval, min > max ({} > {})", java_float(a, true), java_float(b, true)))
 });
 
 /// `Climate.ParameterPoint.CODEC`.
@@ -1267,8 +1266,14 @@ const SPREADING: &[F] = &[
     May("frequency_reduction_method", Enum(&["default", "legacy_type_1", "legacy_type_2", "legacy_type_3"])),
     May("frequency", CHANCE),
     Must("salt", NotNegative),
-    May("exclusion_zone", Rec(&[Must("other_set", Reg("worldgen/structure_set")), Must("chunk_count", IntOf(1, 16))])),
+    May("exclusion_zone", Rec(&[Must("other_set", OTHER_SET), Must("chunk_count", IntOf(1, 16))])),
 ];
+
+/// `StructureSet.CODEC` is a `RegistryFileCodec` that takes nothing but names, unlike `Reg`, which says what else it is.
+const OTHER_SET: C = C::Own(|t| match read(&Id, t).err {
+    None => read(&Reg("worldgen/structure_set"), t),
+    Some(_) => Read::fail("Inline definitions not allowed here"),
+});
 
 // ---------- dimensions ----------
 
