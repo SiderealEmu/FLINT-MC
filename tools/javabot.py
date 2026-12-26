@@ -86,7 +86,10 @@ class Client:
         if self.comp >= 0:
             if len(body) >= self.comp: body = vi(len(body)) + zlib.compress(body)
             else: body = vi(0) + body
+        # (A short time limit for reading is none for writing.)
+        limit = self.sock.gettimeout(); self.sock.settimeout(10)
         self.sock.sendall(vi(len(body)) + body)
+        self.sock.settimeout(limit)
 
     def frames(self):
         while True:

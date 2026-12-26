@@ -211,6 +211,9 @@ jobs:
         run: |
           chmod +x target/release/flint
           .github/scripts/smoke.sh flint
+      - name: Quick join (Java players are told the same as when the server waits for each answer)
+        shell: bash
+        run: .github/scripts/quick_join.sh flint
       - name: Live update test (3 bots stay connected while a new process takes the server over)
         shell: bash
         run: .github/scripts/live_update.sh flint
