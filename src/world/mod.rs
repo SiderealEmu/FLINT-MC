@@ -142,6 +142,10 @@ const NOBODY_NEAR: i32 = 2;
 /// At most so many chunks are packed harder at once (`stow::Keep::harden`).
 const HARDENED: usize = 300;
 
+/// So many chunks further than the game goes on, land is in memory: who flies there takes a
+/// second or two, and it is read from the disk by then (`World::fetch_around`).
+const AHEAD: i32 = 3;
+
 /// An encoding that went to this many players was worth making small.
 const MANY_USES: u32 = 8;
 
@@ -2004,6 +2008,30 @@ impl World {
         near >= 0 && !self.views.near(pos, near + 1)
     }
 
+    /// Whether a chunk is so far from where the game goes on that it can lie on the disk.
+    fn far_out(&self, pos: ChunkPos) -> bool {
+        let near = self.near.load(Ordering::Relaxed);
+        near < 0 || !self.views.near(pos, near + 1 + AHEAD + 1)
+    }
+
+    /// A player came into this chunk: what the game will read there and a little further on is in
+    /// memory from now on. Only for threads that may wait for the disk.
+    fn fetch_around(&self, center: ChunkPos) {
+        let near = self.near.load(Ordering::Relaxed);
+        if near < 0 {
+            return;
+        }
+        let r = near + 1 + AHEAD;
+        let mut all: Vec<ChunkPos> = (-r..=r).flat_map(|x| (-r..=r).map(move |z| ChunkPos { x: center.x + x, z: center.z + z })).collect();
+        all.sort_unstable_by_key(|p| (p.x - center.x).abs().max((p.z - center.z).abs()));
+        for p in all {
+            let l = self.shards[p.shard()].read().get(&p).cloned();
+            if let Some(l) = l {
+                l.chunk.fetch();
+            }
+        }
+    }
+
     /// Look at a whole chunk as it is now (loading it if needed). `f` holds no lock: it may
     /// wait for others who want to change the chunk, or light it.
     pub fn read_chunk<R>(&self, pos: ChunkPos, f: impl FnOnce(&Chunk) -> R) -> R {
@@ -3064,11 +3092,12 @@ impl World {
                     l.java_uses.store(MANY_USES, Ordering::Relaxed);
                     l.bedrock_uses.store(MANY_USES, Ordering::Relaxed);
                 }
-                if quiet >= ENCODED_SECS && hard < HARDENED && l.chunk.harden() {
+                if quiet >= ENCODED_SECS && hard < HARDENED && self.far_out(pos) && l.chunk.harden() {
                     hard += 1;
                 }
             }
         }
+        hard += self.gen_pipeline().map_or(0, |p| p.rest(HARDENED));
         n + hard + self.fars().map(|f| f.stow(now, ENCODED_SECS)).sum::<usize>()
     }
 
