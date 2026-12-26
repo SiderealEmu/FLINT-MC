@@ -462,7 +462,7 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
         new.body = old.body.take();
     }
     new.tracker = std::mem::take(&mut old.tracker);
-    new.tracker.equipment |= new.equipment != old.equipment;
+    // (Viewers hear of other gear with its next tick, `detectEquipmentUpdates`.)
     new.equipment_dirty = old.equipment_dirty || new.equipment != old.equipment;
     new.tracker.leash |= new.leash.as_ref().and_then(|l| l.holder()) != old.leash.as_ref().and_then(|l| l.holder());
     new.tracker.force = true;

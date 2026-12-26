@@ -1355,9 +1355,8 @@ impl Sim {
         if m.fitted != [0.0; 2] {
             m.refit(&Region::new(&self.world));
         }
-        // Displays stay shown and hear only what changed (their changes are animated), and
-        // so do mannequins (map makers pose them with /data merge).
-        let inert = mob::decor::display::is_inert(old.ty, old.t.base) || old.ty == mob::types_gen::id::MANNEQUIN;
+        // Displays stay shown and hear only what changed (their changes are animated).
+        let inert = mob::decor::display::is_inert(old.ty, old.t.base);
         if inert {
             mob::decor::display::carry_over(old, &mut m);
         } else if let Some(old) = self.mobs.list.remove(&id) {

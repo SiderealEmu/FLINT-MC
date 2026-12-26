@@ -1207,6 +1207,24 @@ mod tests {
         assert_eq!(out, vec![format!("{uuid} has no scores to show")]);
     }
 
+    /// Whose data is written stays on its team, and leaves it when it is gone.
+    #[test]
+    fn data_takes_nobody_off_a_team() {
+        let mut s = crate::game::sim::redstone_tests::sim("scores-data-team");
+        let (_, _rx) = crate::game::sim::environment_tests::join(&mut s, [0.5, -60.0, 0.5]);
+        s.console_command("team add t", false);
+        for kind in ["text_display", "item_display", "block_display", "interaction", "marker", "mannequin", "armor_stand", "item_frame", "pig", "chest_minecart"] {
+            let mut cmd = |c: &str| s.console_command(c, false).concat();
+            cmd(&format!("summon {kind} 2 -60 2 {{Tags:[m]}}"));
+            cmd("team join t @e[tag=m]");
+            cmd("data merge entity @e[tag=m,limit=1] {CustomName:\"n\"}");
+            assert!(cmd("execute if entity @e[tag=m,team=t]").contains("passed"), "{kind}");
+            assert!(cmd("kill @e[tag=m]").contains("Killed n"), "{kind}");
+            s.track_mobs();
+            assert!(s.console_command("team list t", false).concat().contains("no members"), "{kind}");
+        }
+    }
+
     /// Whoever is on a team stays on it when others go, and `execute store` knows its objective
     /// again when others went, but not one that only has its name.
     #[test]
