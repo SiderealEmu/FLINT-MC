@@ -13,6 +13,10 @@
 //! the way from one pose to the next itself, as the Java client does: places and sizes go
 //! straight, turns the shortest way round, each in the time the display asks for.
 //!
+//! What a resource pack for Java draws of boxes (`plugin::item_looks`: the furniture and the moving
+//! models that data packs make of item displays) is shown by a second type with the same bones, `LOOK`,
+//! for every client: the last bone has the boxes themselves, so nothing depends on how a hand holds things.
+//!
 //! How a hand holds things was worked out from the Java client of old, which Bedrock's was made
 //! after. That agrees with what others found by trying on real Bedrock clients: GeyserDisplayEntity's
 //! turn of the hand sets a picture upright by these numbers, and the Bedrock wiki's turn of an
@@ -37,6 +41,12 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 /// The entity type, and its number in the list of types (below those of plugins' models).
 pub const ACTOR: &str = "flint:hand";
 pub const RID: i32 = crate::plugin::models::FIRST_RID - 1;
+
+/// The entity that is itself what a display shows, one of all looks of boxes, and its number.
+pub const LOOK: &str = "flint:look";
+pub const LOOK_RID: i32 = RID - 1;
+/// Which look it is. (The last by its name, so that all others have the same numbers as a hand's.)
+const WHICH: &str = "flint:which";
 
 /// Farther than this no number goes (pixels, or times as large).
 const FARTHEST: f64 = 4096.0;
@@ -69,6 +79,9 @@ impl Kind {
         }
         if let Some(own) = crate::plugin::content::get().and_then(|c| c.of(&d.item)) {
             return if own.handheld { Kind::Tool } else { Kind::Flat };
+        }
+        if let Some(look) = crate::plugin::item_looks::on_display(&d.item) {
+            return if look.handheld { Kind::Tool } else { Kind::Flat };
         }
         match ITEMS.get(d.item.id as usize).map_or("", |i| i.name) {
             "fishing_rod" | "carrot_on_a_stick" | "warped_fungus_on_a_stick" => Kind::Rod,
@@ -187,6 +200,8 @@ fn to_quat(a: &M3) -> [f64; 4] {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Told {
     pub item: ItemStack,
+    /// The entity is itself what is shown: this one of the looks.
+    which: Option<u16>,
     /// What is held (`Kind`) times four, and how the display turns to its viewer.
     way: i32,
     p: [f32; NUMBERS],
@@ -221,7 +236,16 @@ impl Told {
             *to = v.clamp(-FARTHEST, FARTHEST) as f32 + 0.0;
         }
         let way = Kind::of(&shown) as i32 * 4 + eye;
-        Told { item: shown.item, way, p, nth: [0; 2], times: [0.0; 3] }
+        Told { item: shown.item, which: shown.thing, way, p, nth: [0; 2], times: [0.0; 3] }
+    }
+
+    /// The entity type, and what it has to hold if it is a hand.
+    pub fn actor(&self) -> &'static str {
+        if self.which.is_some() { LOOK } else { ACTOR }
+    }
+
+    pub fn holds(&self) -> Option<&ItemStack> {
+        self.which.is_none().then_some(&self.item)
     }
 
     /// The same after it was `last`: a change that takes `time` seconds from `wait` on, a turn
@@ -242,7 +266,7 @@ impl Told {
 
     /// Whether a client that was told `last` sees another pose.
     pub fn moved(&self, last: &Told) -> bool {
-        self.p != last.p || self.way != last.way
+        self.p != last.p || self.way != last.way || self.which != last.which
     }
 
     /// The properties as AddActor and SetActorData carry them: the whole numbers, then the
@@ -251,10 +275,15 @@ impl Told {
         let whole = |t: &Told| [t.nth[0], t.nth[1], t.way];
         let (new, old) = (whole(self), last.map(whole));
         let told = |i: &usize| old.is_none_or(|o| o[*i] != new[*i]);
-        b.uvar((0..new.len()).filter(told).count() as u32);
+        let which = self.which.filter(|_| last.is_none_or(|l| l.which != self.which));
+        b.uvar((0..new.len()).filter(told).count() as u32 + which.is_some() as u32);
         for i in (0..new.len()).filter(told) {
             b.uvar(WHOLE[i]);
             b.zz32(new[i]);
+        }
+        if let Some(which) = which {
+            b.uvar(PROPERTIES.len() as u32);
+            b.zz32(which as i32);
         }
         let parts = |t: &Told| -> [f32; 3 + NUMBERS] { std::array::from_fn(|i| if i < 3 { t.times[i] } else { t.p[i - 3] }) };
         let (new, old) = (parts(self), last.map(parts));
@@ -267,15 +296,17 @@ impl Told {
     }
 }
 
-/// The body of SyncActorProperty: the properties' definitions.
-pub fn property_definitions() -> Compound {
-    let props = PROPERTIES.iter().enumerate().map(|(i, name)| {
+/// The body of SyncActorProperty: the properties' definitions, of a hand or of the entity that is one of so many `looks`.
+pub fn property_definitions(looks: Option<usize>) -> Compound {
+    let whole = |i: usize| WHOLE.contains(&(i as u32)).then_some(MOST);
+    let names = PROPERTIES.iter().enumerate().map(|(i, name)| (*name, whole(i)));
+    let props = names.chain(looks.map(|n| (WHICH, Some(n as i32 - 1)))).map(|(name, most)| {
         let mut c = Compound::new();
-        c.insert("name", Tag::String((*name).into()));
-        if WHOLE.contains(&(i as u32)) {
+        c.insert("name", Tag::String(name.into()));
+        if let Some(most) = most {
             c.insert("type", Tag::Int(0));
             c.insert("min", Tag::Int(0));
-            c.insert("max", Tag::Int(MOST));
+            c.insert("max", Tag::Int(most));
         } else {
             c.insert("type", Tag::Int(1));
             c.insert("min", Tag::Float(-FARTHEST as f32));
@@ -285,7 +316,7 @@ pub fn property_definitions() -> Compound {
     });
     let mut c = Compound::new();
     c.insert("properties", Tag::List(10, props.collect()));
-    c.insert("type", Tag::String(ACTOR.into()));
+    c.insert("type", Tag::String(if looks.is_some() { LOOK } else { ACTOR }.into()));
     c
 }
 
@@ -347,7 +378,9 @@ fn each_frame() -> Vec<String> {
 /// The bones, each in the one before it. (A bone goes to its place, is turned and then sized.)
 const BONES: [&str; 7] = ["flint_place", "flint_left", "flint_size", "flint_right", "flint_round", "flint_item", "rightItem"];
 
-fn animation() -> Json {
+/// `name`: the animation; without the hand itself if nothing is to be held.
+fn animation(name: &str, hand: bool) -> Json {
+    let holds = hand;
     let by_kind = |f: &dyn Fn(Kind) -> f64| {
         let [a, b, c, d] = KINDS.map(|k| num(f(k)));
         format!("v.kind==0?{a}:(v.kind==1?{b}:(v.kind==2?{c}:{d}))")
@@ -372,13 +405,109 @@ fn animation() -> Json {
     json!({
         "format_version": "1.8.0",
         "animations": {
-            "animation.flint.hand": {
+            name: {
                 "loop": true,
                 "animation_length": 3600,
-                "bones": BONES.into_iter().zip(bones).map(|(n, b)| (n.to_string(), b)).collect::<serde_json::Map<_, _>>(),
+                "bones": BONES.into_iter().zip(bones).take(if holds { BONES.len() } else { BONES.len() - 1 }).map(|(n, b)| (n.to_string(), b)).collect::<serde_json::Map<_, _>>(),
             }
         }
     })
+}
+
+/// The bones, one in the other, with what is in one of them.
+fn shape(identifier: String, size: [usize; 2], bones: &[&str], (at, cubes): (usize, Json)) -> Json {
+    let bone = |(i, name): (usize, &&str)| {
+        let mut b = json!({ "name": name, "pivot": [0, 0, 0] });
+        if i > 0 {
+            b["parent"] = json!(bones[i - 1]);
+        }
+        if i == at {
+            b["cubes"] = cubes.clone();
+        }
+        b
+    };
+    json!({
+        "format_version": "1.12.0",
+        "minecraft:geometry": [{
+            "description": {
+                "identifier": identifier,
+                "texture_width": size[0],
+                "texture_height": size[1],
+                "visible_bounds_width": 16,
+                "visible_bounds_height": 16,
+                "visible_bounds_offset": [0, 0, 0],
+            },
+            "bones": bones.iter().enumerate().map(bone).collect::<Vec<Json>>(),
+        }],
+    })
+}
+
+/// How a client begins to draw either.
+fn scripts() -> Json {
+    json!({
+        "initialize": ["v.nth=-1;v.done=1;v.turn=-1;v.round=1;"],
+        "pre_animation": each_frame(),
+        "animate": ["pose"],
+    })
+}
+
+/// Something made of boxes that `LOOK` can be.
+pub struct Thing {
+    /// The file with its pictures, without its ending: one under the other, each sixteen wide and high as `cubes` count.
+    pub picture: String,
+    pub tiles: usize,
+    /// Whether anything of it is half seen through.
+    pub clear: bool,
+    /// Round its middle, as an entity has them.
+    pub cubes: Vec<Json>,
+}
+
+/// The files of `LOOK`, which can be each of these things.
+pub fn thing_files(things: &[Thing]) -> Vec<(String, Vec<u8>)> {
+    if things.is_empty() {
+        return Vec::new();
+    }
+    let text = |v: Json| serde_json::to_vec(&v).unwrap_or_default();
+    let named = |n: usize| if n == 0 { "default".to_string() } else { format!("look{n}") };
+    let all = |f: &dyn Fn(usize) -> String| (0..things.len()).map(|n| (named(n), json!(f(n)))).collect::<serde_json::Map<_, _>>();
+    let array = |f: &dyn Fn(usize) -> String| (0..things.len()).map(f).collect::<Vec<_>>();
+    let of = |array: &str| format!("Array.{array}[q.property('{WHICH}')]");
+    let controller = json!({
+        "format_version": "1.8.0",
+        "render_controllers": { "controller.render.flint.look": {
+            "arrays": {
+                "geometries": { "Array.shapes": array(&|n| format!("Geometry.{}", named(n))) },
+                "materials": { "Array.looks": array(&|n| if things[n].clear { "Material.blended" } else { "Material.default" }.to_string()) },
+                "textures": { "Array.pictures": array(&|n| format!("Texture.{}", named(n))) },
+            },
+            "geometry": of("shapes"),
+            "materials": [{ "*": of("looks") }],
+            "textures": [of("pictures")],
+        } }
+    });
+    let entity = json!({
+        "format_version": "1.10.0",
+        "minecraft:client_entity": { "description": {
+            "identifier": LOOK,
+            "materials": { "default": "entity_alphatest", "blended": "entity_alphablend" },
+            "textures": all(&|n| things[n].picture.clone()),
+            "geometry": all(&|n| format!("geometry.flint.stand_{n}")),
+            "animations": { "pose": "animation.flint.look" },
+            "scripts": scripts(),
+            "render_controllers": ["controller.render.flint.look"],
+        } }
+    });
+    let last = BONES.len() - 2;
+    let shapes = things.iter().enumerate().map(|(n, t)| {
+        let shape = shape(format!("geometry.flint.stand_{n}"), [16, 16 * t.tiles], &BONES[..=last], (last, json!(t.cubes)));
+        (format!("models/entity/flint_stand_{n}.geo.json"), text(shape))
+    });
+    let others = [
+        ("animations/flint_look.animation.json", animation("animation.flint.look", false)),
+        ("entity/flint_look.entity.json", entity),
+        ("render_controllers/flint_look.json", controller),
+    ];
+    shapes.chain(others.map(|(path, v)| (path.to_string(), text(v)))).collect()
 }
 
 static OFFERED: AtomicBool = AtomicBool::new(false);
@@ -405,24 +534,7 @@ fn made() -> &'static [(String, Vec<u8>)] {
         let text = |v: Json| serde_json::to_vec(&v).unwrap_or_default();
         // (A speck of nothing: that a client draws an entity without a single box is not known.)
         let speck = json!([{ "origin": [-0.05, -0.05, -0.05], "size": [0.1, 0.1, 0.1], "uv": [0, 0] }]);
-        let bone = |(i, name): (usize, &&str)| match i {
-            0 => json!({ "name": name, "pivot": [0, 0, 0], "cubes": speck }),
-            _ => json!({ "name": name, "parent": BONES[i - 1], "pivot": [0, 0, 0] }),
-        };
-        let geometry = json!({
-            "format_version": "1.12.0",
-            "minecraft:geometry": [{
-                "description": {
-                    "identifier": "geometry.flint.hand",
-                    "texture_width": 16,
-                    "texture_height": 16,
-                    "visible_bounds_width": 16,
-                    "visible_bounds_height": 16,
-                    "visible_bounds_offset": [0, 0, 0],
-                },
-                "bones": BONES.iter().enumerate().map(bone).collect::<Vec<Json>>(),
-            }],
-        });
+        let geometry = shape("geometry.flint.hand".into(), [16, 16], &BONES, (0, speck));
         let entity = json!({
             "format_version": "1.10.0",
             "minecraft:client_entity": {
@@ -432,11 +544,7 @@ fn made() -> &'static [(String, Vec<u8>)] {
                     "textures": { "default": "textures/entity/flint/hand" },
                     "geometry": { "default": "geometry.flint.hand" },
                     "animations": { "pose": "animation.flint.hand" },
-                    "scripts": {
-                        "initialize": ["v.nth=-1;v.done=1;v.turn=-1;v.round=1;"],
-                        "pre_animation": each_frame(),
-                        "animate": ["pose"],
-                    },
+                    "scripts": scripts(),
                     "render_controllers": ["controller.render.default"],
                     "enable_attachables": true,
                 }
@@ -445,7 +553,7 @@ fn made() -> &'static [(String, Vec<u8>)] {
         vec![
             ("textures/entity/flint/hand.png".into(), crate::skin::image::Image::new(16, 16).encode_png()),
             ("models/entity/flint_hand.geo.json".into(), text(geometry)),
-            ("animations/flint_hand.animation.json".into(), text(animation())),
+            ("animations/flint_hand.animation.json".into(), text(animation("animation.flint.hand", true))),
             ("entity/flint_hand.entity.json".into(), text(entity)),
         ]
     })
@@ -478,30 +586,47 @@ mod tests {
         hand: Actor,
         before: Vec<String>,
         bones: Vec<Json>,
+        /// The boxes it is drawn as itself.
+        cubes: Json,
         told: Told,
     }
 
-    fn file(name: &str) -> Json {
-        serde_json::from_slice(&made().iter().find(|f| f.0 == name).unwrap().1).unwrap()
+    type Pack = [(String, Vec<u8>)];
+
+    fn file(pack: &Pack, name: &str) -> Json {
+        serde_json::from_slice(&pack.iter().find(|f| f.0 == name).unwrap_or_else(|| panic!("no {name}")).1).unwrap()
     }
 
     impl Client {
         fn new(told: &Told) -> Client {
-            let entity = file("entity/flint_hand.entity.json");
-            let scripts = &entity["minecraft:client_entity"]["description"]["scripts"];
+            Client::with(made(), told)
+        }
+
+        fn with(pack: &Pack, told: &Told) -> Client {
+            let kind = told.actor().strip_prefix("flint:").unwrap();
+            let entity = file(pack, &format!("entity/flint_{kind}.entity.json"));
+            let entity = &entity["minecraft:client_entity"]["description"];
+            assert_eq!(entity["identifier"], told.actor());
+            let scripts = &entity["scripts"];
             let list = |v: &Json| v.as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect::<Vec<_>>();
-            let geometry = file("models/entity/flint_hand.geo.json");
-            let moves = file("animations/flint_hand.animation.json");
+            let geometry = file(pack, &told.which.map_or("models/entity/flint_hand.geo.json".into(), |n| format!("models/entity/flint_stand_{n}.geo.json")));
+            let moves = file(pack, &format!("animations/flint_{kind}.animation.json"));
             let bones = geometry["minecraft:geometry"][0]["bones"].as_array().unwrap().iter();
             let mut parent = Json::Null;
             let bones = bones
                 .map(|b| {
                     assert_eq!((&b["parent"], &b["pivot"]), (&parent, &json!([0, 0, 0])));
                     parent = b["name"].clone();
-                    moves["animations"]["animation.flint.hand"]["bones"][b["name"].as_str().unwrap()].clone()
+                    moves["animations"][entity["animations"]["pose"].as_str().unwrap()]["bones"][b["name"].as_str().unwrap()].clone()
                 })
                 .collect();
-            let mut c = Client { hand: Actor::default(), before: list(&scripts["pre_animation"]), bones, told: told.clone() };
+            let mut c = Client {
+                hand: Actor::default(),
+                before: list(&scripts["pre_animation"]),
+                bones,
+                cubes: geometry["minecraft:geometry"][0]["bones"][5]["cubes"].clone(),
+                told: told.clone(),
+            };
             for s in list(&scripts["initialize"]) {
                 c.hand.run(&s);
             }
@@ -515,6 +640,10 @@ mod tests {
             let mut r = crate::net::buf::Reader::new(&b);
             for _ in 0..r.uvar().unwrap() {
                 let (i, v) = (r.uvar().unwrap(), r.zz32().unwrap());
+                if i as usize == PROPERTIES.len() {
+                    assert_eq!(Some(v as u16), told.which);
+                    continue;
+                }
                 assert!(WHOLE.contains(&i) && (0..=MOST).contains(&v));
                 self.hand.properties.insert(PROPERTIES[i as usize].into(), v as f64);
             }
@@ -545,7 +674,21 @@ mod tests {
         fn point(&mut self, p: [f64; 3]) -> [f64; 3] {
             let kind = KINDS[self.hand.vars["v.kind"] as usize];
             let (axes, middle) = kind.grip();
-            let mut p = add(middle, apply(&axes, p)).map(|v| v * 16.0);
+            self.in_bones(add(middle, apply(&axes, p)).map(|v| v * 16.0))
+        }
+
+        /// The same for a corner of the first of its boxes: which end of each axis.
+        fn corner(&mut self, end: [bool; 3]) -> [f64; 3] {
+            let of = |what: &str| -> [f64; 3] { std::array::from_fn(|i| self.cubes[0][what][i].as_f64().unwrap()) };
+            let (from, size, pivot) = (of("origin"), of("size"), of("pivot"));
+            // (The last axis goes north in a shape: the far end of a box is the near one in it.)
+            let ends = [end[0], end[1], !end[2]];
+            let p: [f64; 3] = std::array::from_fn(|i| from[i] + if ends[i] { size[i] } else { 0.0 } - pivot[i]);
+            let turned = apply(&bone(of("rotation")), [p[0], p[1], -p[2]]);
+            self.in_bones(add([pivot[0], pivot[1], -pivot[2]], turned))
+        }
+
+        fn in_bones(&mut self, mut p: [f64; 3]) -> [f64; 3] {
             for b in self.bones.clone().iter().rev() {
                 let mut three = |what: &str, or: f64| -> [f64; 3] {
                     std::array::from_fn(|i| match &b[what][i] {
@@ -620,6 +763,10 @@ mod tests {
         d.vals[m::DISPLAY_RIGHT_ROTATION as usize] = quat();
         d.vals[m::DISPLAY_SCALE as usize] = Value::Vec3([number(3.0).abs() + 0.1, number(3.0).abs() + 0.1, number(3.0).abs() + 0.1]);
         d.vals[m::DISPLAY_TRANSLATION as usize] = Value::Vec3([number(4.0), number(4.0), number(4.0)]);
+    }
+
+    fn item_of(name: &str) -> Value {
+        item(name)
     }
 
     const THINGS: [&str; 6] = ["diamond", "iron_sword", "stick", "fishing_rod", "stone", "block:stone"];
@@ -712,6 +859,70 @@ mod tests {
         }
     }
 
+    /// A display of something that a resource pack draws of boxes: each corner is where Java has it.
+    #[test]
+    fn what_packs_make_of_boxes_stands_where_java_has_it() {
+        use crate::game::mob::decor::display::ITEM_CONTEXTS;
+        use crate::plugin::content::{Declared, Registry, check, get, tests::with_content};
+        use crate::plugin::{PackEdition, PackFile, zip};
+        let (from, to, origin) = ([2.0, 0.0, 4.0], [6.0, 10.0, 15.0], [8.0, 6.0, 1.0]);
+        let (turned, off, sizes) = ([10.0, 20.0, 30.0], [1.0, 2.0, 3.0], [0.5, 0.75, 1.25]);
+        let model = json!({
+            "textures": { "all": "cool:item/chair" },
+            "display": { "fixed": { "rotation": turned, "translation": off, "scale": sizes } },
+            "elements": [{ "from": from, "to": to, "rotation": { "origin": origin, "axis": "y", "angle": 22.5 }, "faces": { "up": { "texture": "#all" } } }],
+        });
+        let other = json!({ "textures": { "all": "cool:item/chair" }, "elements": [{ "from": from, "to": to, "faces": { "up": { "texture": "#all" } } }] });
+        let item = |name: &str| json!({ "model": { "type": "model", "model": format!("cool:item/{name}") } }).to_string().into_bytes();
+        let files = [
+            ("items/chair.json", item("chair")),
+            ("items/table.json", item("table")),
+            ("models/item/chair.json", model.to_string().into_bytes()),
+            ("models/item/table.json", other.to_string().into_bytes()),
+            ("textures/item/chair.png", crate::skin::image::Image::new(16, 16).encode_png()),
+        ];
+        let files = files.map(|(path, contents)| ("cool".to_string(), PackFile { edition: PackEdition::Java, path: format!("cool/{path}"), contents }));
+        let _content = with_content(Registry::build(check(Declared { pack_files: files.into(), ..Default::default() }), 900).unwrap());
+        let pack: Vec<(String, Vec<u8>)> = zip::read(&get().unwrap().bedrock_pack().unwrap().zip);
+        assert_eq!(crate::plugin::item_looks::things(), 2);
+        let Some(Tag::List(10, list)) = property_definitions(Some(2)).get("properties").cloned() else { panic!() };
+        assert_eq!((list.len(), WHICH > PROPERTIES[30]), (32, true));
+
+        let shown = |name: &str| Value::Item(crate::command::args::item_stack(&format!("stick[item_model=\"cool:{name}\"]")).unwrap());
+        let mut rng = fastrand::Rng::with_seed(3);
+        for context in ["none", "fixed"] {
+            for _ in 0..20 {
+                let mut d = display(ty::ITEM_DISPLAY);
+                change(&mut rng, &mut d);
+                d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = shown("chair");
+                d.vals[m::ITEM_DISPLAY_ITEM_DISPLAY as usize] = Value::Byte(ITEM_CONTEXTS.iter().position(|c| *c == context).unwrap() as u8);
+                let (yaw, pitch) = (rng.f32() * 400.0 - 200.0, rng.f32() * 180.0 - 90.0);
+                let (now, next) = (Told::new(&d, yaw, pitch, [0.0; 3]).unwrap(), (0.0, 0.0));
+                assert_eq!((super::super::display::form(&d, yaw, pitch), now.actor(), now.holds()), (super::super::display::Form::Thing, LOOK, None));
+                let mut c = Client::with(&pack, &now);
+                c.frame(1.0);
+                for n in 0..8 {
+                    let end = [n & 1 != 0, n & 2 != 0, n & 4 != 0];
+                    let p: [f64; 3] = std::array::from_fn(|i| if end[i] { to[i] } else { from[i] } - origin[i]);
+                    let p = add(origin, apply(&rot_y(22.5), p)).map(|v| v / 16.0 - 0.5);
+                    let p = if context == "fixed" {
+                        let turn = mul(&mul(&rot_x(turned[0]), &rot_y(turned[1])), &rot_z(turned[2]));
+                        add(off.map(|v| v / 16.0), apply(&turn, std::array::from_fn(|i| p[i] * sizes[i])))
+                    } else {
+                        p
+                    };
+                    near(c.corner(end), wanted(&d, yaw, pitch, p), 3e-3);
+                }
+                // Something else in its place is the same entity.
+                d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = shown("table");
+                let other = Told::new(&d, yaw, pitch, [0.0; 3]).unwrap().after(&now, next, 0.0);
+                assert!(other.moved(&now) && other.which != now.which && other.actor() == LOOK);
+                d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = item_of("stick");
+                assert_eq!(super::super::display::form(&d, yaw, pitch), super::super::display::Form::Held);
+            }
+        }
+    }
+
     #[test]
     fn a_client_is_told_what_changed() {
         let mut d = any(&mut fastrand::Rng::with_seed(1), "stone");
@@ -735,7 +946,7 @@ mod tests {
         let mut b = Vec::new();
         new.write(&mut b, Some(&last));
         assert_eq!(b.len(), 1 + 2 + 1 + 5);
-        let names = property_definitions();
+        let names = property_definitions(None);
         let Some(Tag::List(10, list)) = names.get("properties") else { panic!() };
         assert_eq!(list.len(), PROPERTIES.len());
         assert!(each_frame().iter().all(|s| s.len() < 1400), "as long as the longest a client is known to have run");

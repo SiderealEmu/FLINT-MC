@@ -1202,7 +1202,9 @@ what it sends.
   does with it what Java's does: place, left rotation, size and right rotation by themselves,
   the turns by the same way between quaternions, the turn of the entity on a clock of its own,
   turning to the viewer, and the pose of its context. So glides of any length and three
-  different sizes come out as on Java. Bedrock draws what a hand holds small and askew, by the
+  different sizes come out as on Java. What a resource pack for Java draws of boxes (`plugin/item_looks`)
+  is always shown by the same bones: an entity type (`flint:look`) whose last bone has the boxes themselves,
+  one of its properties saying which of all looks it is (not seen on a real client yet either). Bedrock draws what a hand holds small and askew, by the
   steps of the old Java client; the last bone undoes that. Unit tests run the pack's own files
   as a client would and compare every kind of display with Java's maths, at rest and gliding.
 - Cushions (both editions), the seats new in 26.x, ported from vanilla 26.4.1: the cushion

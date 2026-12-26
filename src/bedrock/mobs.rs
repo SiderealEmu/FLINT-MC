@@ -594,10 +594,10 @@ impl Shown {
     /// from the display's place.
     fn hold(&mut self, d: &Synced) {
         (self.held, self.hand) = (None, None);
-        if self.form != Form::Held {
+        if !matches!(self.form, Form::Held | Form::Thing) {
             return;
         }
-        if self.own_hand {
+        if self.own_hand || self.form == Form::Thing {
             self.hand = hand::Told::new(d, self.yaw, self.pitch, self.shift).map(Box::new);
         } else if let Some(drawn) = super::held::drawn(d) {
             self.held = Some(Box::new(Told::new(&drawn, drawn.pose(d, self.yaw, self.pitch, self.shift, None))));
@@ -608,7 +608,7 @@ impl Shown {
     /// entity's): what shows a display stands somewhere else, and may be turned another way.
     pub fn seat(&self, off: [f32; 3]) -> [f32; 3] {
         let Some(d) = self.display.as_deref().filter(|d| crate::game::mob::far::goes_alone(d.ty)) else { return off };
-        let turn = if self.form == Form::Held { 0.0 } else { self.yaw - super::display::model_yaw(d, self.yaw) };
+        let turn = if matches!(self.form, Form::Held | Form::Thing) { 0.0 } else { self.yaw - super::display::model_yaw(d, self.yaw) };
         if turn == self.yaw && self.shift == [0.0; 3] {
             return off;
         }
@@ -2247,8 +2247,8 @@ pub fn add_actor(s: &MobSpawn, hand: Option<&hand::Told>) -> Vec<(u32, Vec<u8>)>
     let blue = s.ty == ty::WITHER_SKULL && s.data.get(m::WITHER_SKULL_DANGEROUS).as_bool();
     let kind = if blue { "minecraft:wither_skull_dangerous" } else { t.bedrock };
     let shape = s.data.shape.and_then(|x| x.own.shape.as_ref());
-    let held = super::display::form(&s.data, s.yaw, s.pitch) == Form::Held;
-    let holder = if hand.is_some() { hand::ACTOR } else { "minecraft:fox" };
+    let held = matches!(super::display::form(&s.data, s.yaw, s.pitch), Form::Held | Form::Thing);
+    let holder = hand.map_or("minecraft:fox", |h| h.actor());
     let display = if held { Some(holder) } else { super::display::bedrock_type(s.ty) };
     b.str(model.as_ref().map(|(m, _)| m.actor.as_str()).or(shape.map(|x| x.actor.as_str())).or(display).unwrap_or(kind));
     let turn = yaw_offset(s.ty);
@@ -2901,8 +2901,8 @@ pub fn dress(id: i32, data: &Synced, shown: &Shown) -> Vec<(u32, Vec<u8>)> {
         out.push(hold(id, &told.item));
         out.extend(told.play(id));
     }
-    if let Some(told) = &shown.hand {
-        out.push(hold(id, &told.item));
+    if let Some(item) = shown.hand.as_ref().and_then(|h| h.holds()) {
+        out.push(hold(id, item));
     }
     if let Some(stand) = shown.stand.as_ref().filter(|_| shown.any_pose) {
         out.push(stand.play(id));
@@ -3008,7 +3008,7 @@ fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)
             out.extend(changed_data(actor(id, shown), &data, dirty, shown));
         }
         match form {
-            Form::Held if shown.own_hand => {
+            Form::Held | Form::Thing if shown.hand.is_some() => {
                 jumps = pose_in_hand(id, &data, dirty, data_came, shown, out);
                 moved |= jumps;
             }
@@ -3071,7 +3071,7 @@ fn pose_in_hand(id: i32, data: &Synced, dirty: u64, data_came: bool, shown: &mut
 /// Tell a hand what it holds now, and how, if that is not what it was told.
 fn tell_hand(id: i32, new: hand::Told, told: &mut hand::Told, out: &mut Vec<(u32, Vec<u8>)>) {
     if new.item != told.item {
-        out.push(hold(id, &new.item));
+        out.extend(new.holds().map(|item| hold(id, item)));
     }
     if new.moved(told) {
         let mut b = Vec::with_capacity(64);

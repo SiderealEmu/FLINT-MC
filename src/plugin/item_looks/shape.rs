@@ -2,6 +2,8 @@
 //! (`parent`), and how both games show that. In a slot Bedrock knows pictures only, so a model of boxes is drawn once as Java
 //! shows it there; in a hand and on a head it is an attachable with the same boxes, held as the model's `display` says.
 
+use crate::bedrock::hand::Thing;
+use crate::game::mob::decor::display::ITEM_CONTEXTS;
 use crate::plugin::in_hand::{Mat, apply, turn};
 use crate::plugin::models::{Face, FaceTex};
 use crate::plugin::whole::{Seen, drawn, lies};
@@ -133,6 +135,9 @@ pub struct Lies {
     pub translation: [f32; 3],
     pub scale: [f32; 3],
 }
+
+/// How a model lies in each way a display shows an item (`ITEM_CONTEXTS`); `None`: straight.
+pub type Ways = [Option<Lies>; ITEM_CONTEXTS.len()];
 
 impl Default for Lies {
     fn default() -> Lies {
@@ -437,19 +442,45 @@ impl Shape {
                 .is_none_or(|lies| usual(lies, [([0.0; 3], [0.0, 3.0, 1.0], 0.55), ([0.0, -90.0, 55.0], [0.0, 4.0, 0.5], 0.85)]))
     }
 
-    /// The files of Bedrock's pack that draw it in hands and on heads: `name` is what they are called, `item` the item that is
-    /// drawn so.
-    pub fn bedrock_files(&self, name: &str, item: &str, files: &mut Vec<(String, Vec<u8>)>) {
-        let mut push = |path: String, bytes: Vec<u8>| files.push((path, bytes));
+    /// What an entity of Flint's own shows of it where a display does (`bedrock::hand`), if it is made of boxes: a flat picture is
+    /// held by what holds the game's own. `picture` is the file of its pictures, without its ending.
+    pub fn stands(&self, picture: String) -> Option<Thing> {
+        let Body::Boxes(parts) = &self.body else { return None };
+        let sheet = Sheet::of(parts, &self.pictures);
+        Some(Thing { picture, tiles: sheet.tiles.len(), clear: sheet.clear(), cubes: sheet.cubes(parts, true) })
+    }
+
+    /// All its pictures in one file.
+    pub fn sheet(&self) -> Vec<u8> {
+        self.with_sheet(|_, sheet| sheet.image.encode_png())
+    }
+
+    fn with_sheet<T>(&self, f: impl FnOnce(&[Part], &Sheet) -> T) -> T {
         let (parts, pictures) = match &self.body {
             Body::Flat(image) => (Cow::Owned(thick(image)), std::slice::from_ref(image)),
             Body::Boxes(parts) => (Cow::Borrowed(parts), self.pictures.as_slice()),
         };
-        let sheet = Sheet::of(&parts, pictures);
-        push(format!("textures/items/{name}.png"), sheet.image.encode_png());
-        push(format!("models/entity/{name}.geo.json"), sheet.geometry(name, &parts).to_string().into_bytes());
+        f(&parts, &Sheet::of(&parts, pictures))
+    }
+
+    /// How it lies in each of a display's ways to show an item, if its model says.
+    pub fn ways(&self) -> Ways {
+        ITEM_CONTEXTS.map(|place| {
+            let of = |place: &str| self.display.get(place).copied();
+            match place.strip_suffix("_lefthand") {
+                Some(person) => of(place).or_else(|| of(&format!("{person}_righthand"))).map(Lies::mirrored),
+                None => of(place),
+            }
+        })
+    }
+
+    /// The files of Bedrock's pack that draw it in hands and on heads: `name` is what they are called, `item` the item that is
+    /// drawn so, `picture` the file of its pictures (`sheet`).
+    pub fn bedrock_files(&self, name: &str, item: &str, picture: &str, files: &mut Vec<(String, Vec<u8>)>) {
+        let (geometry, clear) = self.with_sheet(|parts, sheet| (sheet.geometry(name, parts), sheet.clear()));
+        let mut push = |path: String, bytes: Vec<u8>| files.push((path, bytes));
+        push(format!("models/entity/{name}.geo.json"), geometry.to_string().into_bytes());
         push(format!("animations/{name}.json"), self.animations(name).to_string().into_bytes());
-        let clear = sheet.image.rgba.chunks_exact(4).any(|px| (26..230).contains(&px[3]));
         let material = if clear { "entity_alphablend" } else { "entity_alphatest" };
         let when: Vec<Json> = POSES.iter().map(|p| json!({ p.name: p.when })).collect();
         let animations: Map<String, Json> = POSES.iter().map(|p| (p.name.to_string(), json!(format!("animation.{name}.{}", p.name)))).collect();
@@ -458,7 +489,7 @@ impl Shape {
             "minecraft:attachable": { "description": {
                 "identifier": item,
                 "materials": { "default": material, "enchanted": "entity_alphatest_glint" },
-                "textures": { "default": format!("textures/items/{name}"), "enchanted": "textures/misc/enchanted_item_glint" },
+                "textures": { "default": picture, "enchanted": "textures/misc/enchanted_item_glint" },
                 "geometry": { "default": format!("geometry.{name}") },
                 "animations": animations,
                 "scripts": { "animate": when },
@@ -767,6 +798,11 @@ impl Sheet {
         Sheet { image, tiles }
     }
 
+    /// Whether anything on it is half seen through.
+    fn clear(&self) -> bool {
+        self.image.rgba.chunks_exact(4).any(|px| (26..230).contains(&px[3]))
+    }
+
     fn tile(tex: &FaceTex) -> (usize, u16) {
         (tex.key, if matches!(tex.rotation, 90 | 270) { tex.rotation } else { 0 })
     }
@@ -784,34 +820,41 @@ impl Sheet {
         ([a1, n * 16.0 + b1], [a2 - a1, b2 - b1])
     }
 
-    /// The boxes in the bone that hangs on the hand or the head they are drawn on. (East is west in it, as in the shape of a
-    /// block: `models`.)
-    fn geometry(&self, name: &str, parts: &[Part]) -> Json {
+    /// The boxes as Bedrock has them. East is west in them, as in the shape of a block; those of an entity (`alone`) are turned
+    /// half round from there (`models`), and lie round the middle of the model.
+    fn cubes(&self, parts: &[Part], alone: bool) -> Vec<Json> {
         let cube = |p: &Part| {
             let [f, t] = [p.from, p.to];
+            let at = |a: [f32; 3], b: [f32; 3]| if alone { [a[0] - 8.0, a[1] - 8.0, 8.0 - b[2]] } else { [8.0 - b[0], a[1], a[2] - 8.0] }.map(round);
             let mut c = json!({
-                "origin": ([8.0 - t[0], f[1], f[2] - 8.0].map(round)),
+                "origin": (at(f, t)),
                 "size": ([t[0] - f[0], t[1] - f[1], t[2] - f[2]].map(round)),
             });
             if let Some(([x, y, z], o)) = p.turned {
-                c["pivot"] = json!([8.0 - o[0], o[1], o[2] - 8.0].map(round));
-                c["rotation"] = json!([-x, -y, z].map(round));
+                c["pivot"] = json!(at(o, o));
+                c["rotation"] = json!(if alone { [x, -y, -z] } else { [-x, -y, z] }.map(round));
             }
             let mut uv = Map::new();
             for (face, tex) in &p.faces {
                 let (mut at, mut size) = self.place(tex);
-                // (From above and below Bedrock lays them the other way round.)
-                if matches!(face, Face::Up | Face::Down) {
+                // (From above and below Bedrock lays those of a block the other way round.)
+                if !alone && matches!(face, Face::Up | Face::Down) {
                     at = [at[0] + size[0], at[1] + size[1]];
                     size = size.map(|v| -v);
                 }
-                uv.insert(face.java().into(), json!({ "uv": at.map(round), "uv_size": size.map(round) }));
+                let side = if alone { face.bedrock() } else { face.java() };
+                uv.insert(side.into(), json!({ "uv": at.map(round), "uv_size": size.map(round) }));
             }
             c["uv"] = Json::Object(uv);
             c
         };
+        parts.iter().map(cube).collect()
+    }
+
+    /// The boxes in the bone that hangs on the hand or the head they are drawn on.
+    fn geometry(&self, name: &str, parts: &[Part]) -> Json {
         let pivot = [0, 8, 0];
-        let cubes: Vec<Json> = parts.iter().map(cube).collect();
+        let cubes = self.cubes(parts, false);
         json!({
             "format_version": "1.16.0",
             "minecraft:geometry": [{

@@ -141,8 +141,17 @@ fn flat() -> M3 {
 /// How the Java client draws an item in a display (`assets/item_looks.txt`).
 struct Look {
     solid: bool,
-    /// The turn, place and size of each `item_display` context.
-    ways: [Option<(M3, [f64; 3], [f64; 3])>; 10],
+    ways: [Option<Way>; 10],
+}
+
+/// The turn, place and size of an `item_display` context.
+type Way = (M3, [f64; 3], [f64; 3]);
+
+/// The same as a model says it (`display`): round x, y and z, in sixteenths of a block, and how large.
+fn way(turn: [f32; 3], place: [f32; 3], size: [f32; 3]) -> Way {
+    let turn = turn.map(|v| v as f64);
+    let turn = mul(&mul(&rot_x(turn[0]), &rot_y(turn[1])), &rot_z(turn[2]));
+    (turn, place.map(|v| v.clamp(-80.0, 80.0) as f64 / 16.0), size.map(|v| v.clamp(-4.0, 4.0) as f64))
 }
 
 /// All looks, each item's (what the file does not list is drawn the first way), and the
@@ -164,7 +173,7 @@ fn looks() -> &'static Looks {
             for (context, way) in words.filter_map(|w| w.split_once('=')) {
                 let left = context.ends_with("_lefthand");
                 let mut v = way.split('/').map(|t| {
-                    let mut n = t.split(',').map(|n| n.parse::<f64>().unwrap_or(0.0));
+                    let mut n = t.split(',').map(|n| n.parse::<f32>().unwrap_or(0.0));
                     [(); 3].map(|_| n.next().unwrap_or(0.0))
                 });
                 let [mut turn, mut place, size] = [(); 3].map(|_| v.next().unwrap_or_default());
@@ -172,10 +181,9 @@ fn looks() -> &'static Looks {
                     // The left hand's are mirrored.
                     (turn[1], turn[2], place[0]) = (-turn[1], -turn[2], -place[0]);
                 }
-                let turn = mul(&mul(&rot_x(turn[0]), &rot_y(turn[1])), &rot_z(turn[2]));
                 let i = crate::game::mob::decor::display::ITEM_CONTEXTS.iter().position(|c| *c == context);
                 if let Some(slot) = i.and_then(|i| ways.get_mut(i)) {
-                    *slot = Some((turn, place.map(|v| v.clamp(-80.0, 80.0) / 16.0), size.map(|v| v.clamp(-4.0, 4.0))));
+                    *slot = Some(self::way(turn, place, size));
                 }
             }
             for name in names.split(' ').filter(|n| !n.is_empty()) {
@@ -234,6 +242,8 @@ pub struct Drawn {
     pub item: ItemStack,
     /// A block, not a flat item.
     pub(super) solid: bool,
+    /// What it is of Flint's own entity that can be anything made of boxes (`hand::LOOK`).
+    pub(super) thing: Option<u16>,
     /// The item's axes, and its middle.
     axes: M3,
     middle: [f64; 3],
@@ -255,7 +265,7 @@ pub(super) struct Steps {
 impl Steps {
     fn drawn(self, item: ItemStack, solid: bool) -> Drawn {
         let own = mul(&mul(&self.left, &diag(self.size)), &self.right);
-        Drawn { item, solid, axes: mul(&own, &diag(self.form)), middle: add(self.at, apply(&own, self.place)), steps: self }
+        Drawn { item, solid, thing: None, axes: mul(&own, &diag(self.form)), middle: add(self.at, apply(&own, self.place)), steps: self }
     }
 }
 
@@ -279,10 +289,21 @@ pub fn drawn(d: &Synced) -> Option<Drawn> {
             // The Java client turns every item display round.
             let mut right = mul(&own, &rot_y(180.0));
             let (mut place, mut form) = ([0.0; 3], [1.0; 3]);
-            if let Some((turn, off, sizes)) = &look.ways[d.get(m::ITEM_DISPLAY_ITEM_DISPLAY).as_byte().min(9) as usize] {
-                place = apply(&transpose(turn), *off);
-                right = mul(&right, turn);
-                form = *sizes;
+            let context = d.get(m::ITEM_DISPLAY_ITEM_DISPLAY).as_byte().min(9) as usize;
+            // A resource pack may have a look of its own for it.
+            let own_look = crate::plugin::item_looks::on_display(item);
+            let way = match own_look {
+                Some(own) => own.ways[context].map(|l| way(l.rotation, l.translation, l.scale)),
+                None => look.ways[context],
+            };
+            if let Some((turn, off, sizes)) = way {
+                place = apply(&transpose(&turn), off);
+                right = mul(&right, &turn);
+                form = sizes;
+            }
+            if let Some(own) = own_look {
+                let drawn = Steps { at, left, size, right, place, form }.drawn(item.clone(), own.thing.is_some());
+                return Some(Drawn { thing: own.thing, ..drawn });
             }
             let held = stands_in_hand(item).filter(|_| look.solid);
             if let (Some(held), Some(_)) = (&held, facing) {

@@ -18,6 +18,7 @@ use super::item_uses::{self, Kind};
 use super::pack_files::{Extra, joined};
 use super::pictured::{Picture, flat_picture};
 use super::{ArmourLook, ArmourPiece};
+use crate::bedrock::hand::{self, Thing};
 use crate::data::items::{self, slot};
 use crate::game::predicate::{self, ItemPred};
 use crate::game::{ItemStack, component_format, component_tests};
@@ -436,6 +437,20 @@ pub struct Looks {
     usual: HashMap<u16, u16>,
     /// What a stack has to say to look otherwise than it always does.
     about: BTreeSet<String>,
+    /// How each look is shown by a display.
+    shown: Vec<OnDisplay>,
+    /// How many of them are things of an entity of Flint's own.
+    pub things: usize,
+}
+
+/// How a display shows a look.
+#[derive(Debug)]
+pub struct OnDisplay {
+    pub ways: shape::Ways,
+    /// Which thing of Flint's own entity it is, if it is made of boxes (`bedrock::hand`).
+    pub thing: Option<u16>,
+    /// Else it is a picture, held like a tool or not.
+    pub handheld: bool,
 }
 
 /// What of a stack always has to do with looks.
@@ -444,7 +459,7 @@ const SAYS: [&str; 3] = ["item_model", "custom_model_data", "equippable"];
 impl Looks {
     /// Whether nobody has to be told of anything.
     fn is_empty(&self) -> bool {
-        self.items.is_empty()
+        self.items.is_empty() && self.things == 0
     }
 
     /// What Bedrock's players are told of, called as the game's own items are in their language.
@@ -466,6 +481,11 @@ impl Looks {
             None => self.definitions.get(&full(s.info().name)),
         };
         *node?.of(s)
+    }
+
+    /// How a display shows a stack, if a pack has a look for it.
+    fn on_display(&self, s: &ItemStack) -> Option<&OnDisplay> {
+        self.shown.get(self.look(s)? as usize)
     }
 
     /// The item as which Bedrock's players are sent a stack, if it is not the stack's own.
@@ -665,6 +685,17 @@ impl<'a> Found<'a> {
         let mut pictures: Map<String, Json> = Map::new();
         let mut made: BTreeSet<String> = BTreeSet::new();
         let icons = in_parts(&shapes, &|l: &Look| l.slot.icon());
+        let sheet = |look: usize| format!("textures/items/flint_look_sheet_{look}");
+        let mut things = Vec::new();
+        for (look, thing) in in_parts(&shapes, &|l: &Look| l.held().stands(String::new())).into_iter().enumerate() {
+            let held = shapes[look].held();
+            looks.shown.push(OnDisplay { ways: held.ways(), thing: thing.as_ref().map(|_| things.len() as u16), handheld: held.handheld });
+            things.extend(thing.map(|t| Thing { picture: sheet(look), ..t }));
+        }
+        looks.things = things.len();
+        // The looks whose pictures are needed in one file.
+        let mut sheets: BTreeSet<usize> = (0..shapes.len()).filter(|l| looks.shown[*l].thing.is_some()).collect();
+        into.extend(hand::thing_files(&things));
         for (base, look) in &looks.usual {
             let (info, look) = (items::item(*base), *look as usize);
             let (Some(path), Some(own_id)) = (flat_picture(info.name), crate::bedrock::item_name(*base)) else { continue };
@@ -672,8 +703,9 @@ impl<'a> Found<'a> {
             // (Several of Java's may be one of Bedrock's.)
             if shapes[look].needs_telling() && info.bedrock_meta == 0 {
                 let mut files = Vec::new();
-                shapes[look].held().bedrock_files(&format!("flint_look_of_{}", info.name), own_id, &mut files);
+                shapes[look].held().bedrock_files(&format!("flint_look_of_{}", info.name), own_id, &sheet(look), &mut files);
                 into.extend(files);
+                sheets.insert(look);
             }
         }
         let mut left_out = 0;
@@ -731,8 +763,9 @@ impl<'a> Found<'a> {
                 }
                 None => {
                     let telling = |l: &&Look| l.needs_telling() || ways.worn == slot::HEAD;
-                    if let Some(look) = shape.filter(telling) {
-                        look.held().bedrock_files(&name, &own_id, &mut files_of_it);
+                    if let (Some(shape), Some(look)) = (shape.filter(telling), look) {
+                        shape.held().bedrock_files(&name, &own_id, &sheet(look as usize), &mut files_of_it);
+                        sheets.insert(look as usize);
                     }
                 }
             }
@@ -761,6 +794,9 @@ impl<'a> Found<'a> {
         if left_out > 0 {
             log::warn!("plugins: {left_out} looks of items are not told to Bedrock players: there are more than {MOST_ITEMS}");
         }
+        let sheets: Vec<usize> = sheets.into_iter().collect();
+        let drawn = in_parts(&sheets, &|l: &usize| shapes[*l].held().sheet());
+        into.extend(sheets.iter().zip(drawn).map(|(l, png)| (format!("{}.png", sheet(*l)), png)));
         if !pictures.is_empty() {
             let list = json!({ "resource_pack_name": "vanilla", "texture_name": "atlas.items", "texture_data": pictures }).to_string().into_bytes();
             let path = "textures/item_texture.json";
@@ -843,6 +879,16 @@ pub fn instead(s: &ItemStack) -> Option<u16> {
     let info = items::item(other);
     let quiet = info.class == "Item" && info.block == items::NONE && info.food.is_none() && info.equip_slot == slot::NONE && info.max_damage == 0;
     (quiet && item_uses::does_nothing(s.info().name) && s.consume_ticks().is_none() && Ways::of(s, &BTreeMap::new()).worn == slot::NONE).then_some(other)
+}
+
+/// How a display shows a stack that looks like none of the game's own items.
+pub fn on_display(s: &ItemStack) -> Option<&'static OnDisplay> {
+    content::get()?.item_looks.as_ref()?.on_display(s)
+}
+
+/// How many things of Flint's own entity there are (`bedrock::hand`).
+pub fn things() -> usize {
+    content::get().and_then(|c| c.item_looks.as_ref()).map_or(0, |l| l.things)
 }
 
 /// As what Bedrock's players are sent a stack that looks like none of the game's own items.

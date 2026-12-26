@@ -216,6 +216,8 @@ belongs to an item, so Flint tells Bedrock players of one more item for each loo
 
 - **In a slot** it is a picture. A model of boxes is drawn as Java shows it there, once, when the server starts. **In a hand and on a
   head** it is the model itself, held as its `display` says. Lying on the ground or in an item frame it is its picture.
+- **On an item display** it is the model itself too, turned, stretched and moved step by step as Java's game does it: the chairs and the
+  moving creatures that data packs build of item displays are there for Bedrock players as well.
 - **What a definition asks of the item** (numbers, words and flags in `custom_model_data`, how worn it is, the trim of a piece of armour,
   its components, such as which enchantment a book holds) is looked up each time it is sent. How many there are does not count, or Bedrock's
   game would not stack them. What only a player's game knows (the time, whether it is being used, a compass's needle) stays as it is when

@@ -71,7 +71,8 @@ def main():
         for look in [l for f in theirs if f.endswith('.zip') for l in looks(f)]:
             thing = look.split(':')[1] if look.startswith('minecraft:') else f'stick[item_model="{look}"]'
             for line in (f'give Listener {thing}', f'item replace entity Listener armor.head with {thing}', f'item replace entity Listener weapon.offhand with {thing}',
-                         f'summon item 0 -58 3 {{Item:{{id:"stick",components:{{item_model:"{look}"}}}}}}'):
+                         f'summon item 0 -58 3 {{Item:{{id:"stick",components:{{item_model:"{look}"}}}}}}',
+                         f'summon item_display 2 -58 3 {{item:{{id:"stick",components:{{item_model:"{look}"}}}},item_display:"fixed"}}'):
                 say(line)
         say(f'show Listener {LEAVES}')
         if not wait(r'\[show\] shown: '):

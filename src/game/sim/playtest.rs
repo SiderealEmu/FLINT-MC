@@ -1632,7 +1632,7 @@ mod tests {
     /// Example plugins that do nothing without others, or that have more to show with them.
     const BESIDE: [(&str, &[&str]); 2] = [
         ("bakery", &["bank"]),
-        ("tour", &["afk", "claims", "duel", "gallery", "gems", "lounge", "market", "masks", "menus", "parlour", "party", "rigging", "runes", "vats", "wagon", "wardrobe", "js/examples/lamps.js", "addons/saltmarsh.mcaddon"]),
+        ("tour", &["afk", "claims", "duel", "gallery", "gems", "lounge", "market", "masks", "menus", "parlour", "party", "rigging", "runes", "vats", "wagon", "wardrobe", "js/examples/lamps.js", "addons/saltmarsh.mcaddon", "addons/frostfall.zip"]),
     ];
 
     /// Test a plugin as its author does: whether all went well, and what was said.

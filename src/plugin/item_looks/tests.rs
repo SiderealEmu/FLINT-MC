@@ -61,8 +61,9 @@ fn a_stack_is_sent_as_what_its_pack_shows() {
 
     let own = BTreeMap::from_iter(zip::read(&get().unwrap().bedrock_pack().expect("a pack for Bedrock").zip));
     let there = |start: &str| own.keys().filter(|f| f.starts_with(start)).count();
-    // (Only the box has to be told how it is held.)
-    assert_eq!((there("textures/items/flint_look_icon_"), there("attachables/"), there("models/entity/"), there("animations/")), (2, 1, 1, 1));
+    // (Only the box has to be told how it is held, and is there once more for displays, with the same pictures.)
+    assert_eq!((there("textures/items/flint_look_icon_"), there("textures/items/flint_look_sheet_"), there("attachables/")), (2, 1, 1));
+    assert_eq!((there("models/entity/"), there("animations/"), there("entity/"), there("render_controllers/")), (2, 2, 1, 1));
 }
 
 #[test]
