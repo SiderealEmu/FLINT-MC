@@ -379,6 +379,30 @@ fn left_out_data_is_the_default() {
     assert_eq!(s.entities.len(), there);
 }
 
+/// `/save-all` right after something was put into land that has only just come, with its own entities still
+/// on the disk or not even asked for: all of it is written, and nothing of it twice.
+#[test]
+fn a_save_waits_for_what_the_disk_still_has() {
+    let mut s = sim("simple_soon");
+    s.eng.tick_all = false;
+    let _p = join(&mut s, [0.5, -60.0, 0.5]);
+    s.rules.set("spawn_mobs", 0);
+    s.world.get_block(4000, 0, 0);
+    for n in 1..3 {
+        cmd(&mut s, "forceload add 4000 0");
+        assert!(!s.entities_loaded((250, 0)));
+        cmd(&mut s, r#"summon item 4000.5 -60 0.5 {NoGravity:1b,Item:{id:"minecraft:stick"}}"#);
+        s.save_mobs(false);
+        assert!(s.entities_loaded((250, 0)) && s.entities.len() == n);
+        s.mob_store().read(250, 0);
+        s.mob_store().wait_read();
+        let read = s.mob_store().take_loaded(|_| true);
+        assert_eq!(read[0].entities.iter().filter(|e| e.str("id") == Some("minecraft:item")).count(), n);
+        cmd(&mut s, "forceload remove 4000 0");
+        until(&mut s, "they are put away", |s| s.entities.is_empty());
+    }
+}
+
 /// A chunk left and wanted again while the disk is still busy with the first time it was
 /// read: what was put away in between must not be lost.
 #[test]

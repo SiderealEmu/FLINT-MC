@@ -41,6 +41,16 @@ pub fn state_of_bedrock(block: &Compound) -> Option<u16> {
     bedrock::state(block).ok()
 }
 
+/// What a `.mcstructure` file of Bedrock's holds; None: the file is something else.
+pub fn root_of_bedrock(file: &[u8]) -> Option<Compound> {
+    bedrock::root(file)
+}
+
+/// The template of the game that such a file is.
+pub fn from_bedrock(root: &Compound) -> Result<Template, String> {
+    bedrock::read(root).map(|b| b.template())
+}
+
 /// No block: what is there stays (a structure void).
 pub const NONE: u16 = u16::MAX;
 /// How many blocks a building may have, a file unpacked may be long.

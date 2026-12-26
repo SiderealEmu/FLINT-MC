@@ -7,7 +7,8 @@ have to be the same.
   python3 tools/parity/saved_fuzz.py VANILLA:RCON FLINT:RCON PASSWORD VANILLA_DIR FLINT_DIR [cases] [seed]
 
 Both worlds are flat with the same seed; time stands still in them. ONLY=3,17 plays only these cases, WIDE=300
-shows more of each difference, FURTHER=8 goes that many chunks further (nothing is cleared away).
+shows more of each difference, FURTHER=8 goes that many chunks further (nothing is cleared away), ALL as in
+template_fuzz.py.
 """
 import collections
 import json
@@ -153,11 +154,11 @@ def main():
         for i, (_, lines, _) in cases.items():
             with open(f'{pack}/data/saved/function/s{seed}_{i}.mcfunction', 'w') as f:
                 f.write('\n'.join(lines))
-    for c in ('tick freeze', 'gamerule random_tick_speed 0', 'gamerule spawn_mobs false', 'gamerule block_drops true', 'reload', 'datapack enable "file/saved_fuzz"', 'forceload remove all'):
+    for c in ('tick freeze', 'gamerule random_tick_speed 0', 'gamerule spawn_mobs false', T.DROPS, T.DROPS.replace('block', 'entity'), 'reload', 'datapack enable "file/saved_fuzz"', 'forceload remove all'):
         both(c, True)
-    zs = [at[1] for at, _, _ in cases.values()]
-    both(f'forceload add 0 {min(zs) * 16} 255 {max(zs) * 16 + 15}')
-    time.sleep(3)
+    for z in sorted({at[1] for at, _, _ in cases.values()}):
+        both(f'forceload add 0 {z * 16} 255 {z * 16 + 31}')
+    T.wait_for(con, [(x + i, z) for (x, z), _, _ in cases.values() for i in (0, 1)])
     for (cx, cz), _, _ in cases.values():  # (Flint does not save flat land in which nothing was done.)
         both(f'fill {cx * 16} 40 {cz * 16} {cx * 16 + 16} 40 {cz * 16} barrier')
     for i in cases:

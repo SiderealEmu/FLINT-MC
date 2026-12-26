@@ -8,10 +8,11 @@ import * as api from './api/index.js'
 import { Addon, versionOf } from './files.js'
 import { Blocks } from './blocks.js'
 import { Items } from './items.js'
-import { oresOf } from './land.js'
+import { landOf } from './land.js'
 import { Loot } from './loot.js'
 import { Mobs } from './mobs.js'
 import { Names } from './names.js'
+import { withOwn } from './nbt.js'
 import { Particles } from './particles.js'
 import { recipesOf } from './recipes.js'
 import { geometries } from './shapes.js'
@@ -116,7 +117,11 @@ function contentOf(addon, names, uses, scripts) {
     taken.add(name)
     add('recipes', path, () => recipesOf(names, file, name))
   }
-  const land = oresOf(addon, names)
+  // (A script can give anything out of its loot tables, and so can the chests of its structures.)
+  for (const path of loot.tables.keys()) addon.try(path, () => void loot.named(path))
+  const structure = file => withOwn(addon.bytes(file), names, makeBlocks.states, path => loot.named(path))
+  const { land, ...features } = landOf(addon, names, makeBlocks.states, structure)
+  made.worldFiles.push(...[...loot.files, ...features.files].map(file => convert('WorldFile', file, file.path)))
   if (runs) {
     const code = [...scripts.flatMap(pack => pack.below('scripts', '.js').map(file => addon.text(pack.folder + file))), ...functions.map(([, text]) => text)].join('\n')
     const parts = new Map(mobs.map(([id, [, entity]]) => {
@@ -127,13 +132,12 @@ function contentOf(addon, names, uses, scripts) {
     }))
     const pictures = picturesIn(addon, names, code)
     made.icons.push(...pictures.map(([, icon]) => icon))
-    // (A script can play any of its sounds, and give anything out of its loot tables.)
-    // (So can a function.)
+    // (A script can play any of its sounds, and so can a function.)
     const heard = new Map(Object.keys(sounds.definitions).map(sound => [sound, sounds.id(sound)]))
-    const drops = new Map([...loot.tables.keys()].map(path => [`loot_tables/${path.replace(/^loot_tables\//, '')}`, addon.try(path, () => loot.drops(path)) ?? []]))
     api.about({
-      addon, names, scripts, drops, states: makeBlocks.states, projectiles: uses.projectiles,
+      addon, names, scripts, structure, loot: loot.made, states: makeBlocks.states, projectiles: uses.projectiles,
       sounds: { id: sound => heard.get(sound) },
+      features,
       particles: new Map([...particles.all].map(([id, { name }]) => [id, `${names.id}:${name}`])),
       icons: new Map(pictures.map(([path, icon]) => [path, `${names.id}:${icon.name}`])),
       items: new Map(items.map(([id, [, item]]) => [id.toLowerCase(), item.components ?? {}])),

@@ -1637,7 +1637,7 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
-    /// Plugins that are a file of JavaScript: examples, and one with what is hard on them. And a Bedrock add-on, which the
+    /// Plugins that are a file of JavaScript or TypeScript: examples, and one with what is hard on them. And a Bedrock add-on, which the
     /// same runs.
     #[test]
     fn scripts_pass_their_tests() {
@@ -1650,6 +1650,7 @@ mod tests {
             "examples/museum.js",
             "examples/dragon.js",
             "examples/lamps.js",
+            "examples/quests.ts",
             "test/scripts/every.js",
             "../addons/saltmarsh.mcaddon",
             "test/ground-addon/ground.mcaddon test/ground-addon/tests",

@@ -1983,13 +1983,14 @@ impl Sim {
     }
 
     /// A container's contents changed: comparators reading it look again (vanilla
-    /// `BlockEntity.setChanged`).
+    /// `BlockEntity.setChanged`: beside any block with data; where it gives no signal, only a comparator that
+    /// has lost its floor does anything then).
     pub(super) fn contents_changed(&mut self, p: P) {
         let state = self.bs(p);
         if registry().is_custom(state) {
             self.plugin_contents_changed(p);
         }
-        if behavior::analog_output(state) {
+        if behavior::analog_output(state) || self.comparator_beside(p) {
             self.update_neighbour_for_output_signal(p, kind::block(state));
         }
     }

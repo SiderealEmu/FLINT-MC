@@ -115,7 +115,7 @@ commands do not.)
 ### Getting plugins and newer versions
 
 `/plugins get` takes the address of a project on GitHub, `github:owner/name`, whose newest
-release has the plugin's file, or the web address of a plugin's file (`.wasm`, `.js` for a
+release has the plugin's file, or the web address of a plugin's file (`.wasm`, `.js` or `.ts` for a
 [script](js/README.md#scripts), or `.mcaddon` for a [Bedrock add-on](guide/addons.md)). Where several plugins live in one place, name the one you want after it:
 
 ```
@@ -622,7 +622,7 @@ folder on GitHub as a project of its own, and there is nothing to set up:
   `/plugins get` and `/plugins update` find it. A tag such as `v1.4.0-beta.1` makes a pre-release, which they leave
   out.
 
-A script (one `.js` file) needs no build and has no such file. A plugin whose folder was made before
+A script (one `.js` or `.ts` file) needs no build and has no such file. A plugin whose folder was made before
 there was one gets it from a new folder in the same language: only the plugin's id in it has to be changed.
 
 ### Let others find your plugin

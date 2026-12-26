@@ -20,13 +20,13 @@ functions. The settings can be changed while the server runs (`plugins/mess/conf
 `--reload 4` starts the plugin anew every four seconds, with other calls each time, while those named
 with `--with` go on.
 
-With `--things 60` the plugin brings 60 random items (`mess:i0` and on), as many blocks (`mess:b0`)
-and some models, mobs, sounds, recipes, enchantments, paintings, particles and so on (`things.js`), other
-ones for each `--seed`. What is not allowed about one is told in the server's log, and it is left
-out. With `--stay` it goes on in the world of the last run: with another seed, blocks that lie there
-and items in chests are other ones now, or gone. The real Java game says in its log which pictures and models it misses; it takes a look to see
-whether a block looks as it should. Bedrock's says nothing, so `packs.py` checks what its players are
-given: that every picture, shape, animation, sound and property that is named somewhere is there.
+With `--things 60` the plugin brings 60 random items (`mess:i0` and on), as many blocks (`mess:b0`) and some models,
+mobs with shapes and movements, sounds, recipes, enchantments, paintings, particles and so on (`things.js`,
+`moving.js`), other ones for each `--seed`. What is not allowed about one is told in the server's log, and it is left
+out. With `--stay` it goes on in the world of the last run: with another seed, blocks that lie there and items in chests
+are other ones now, or gone. The real Java game says in its log which pictures and models it misses; it takes a look to
+see whether a block looks as it should. Bedrock's says nothing, so `packs.py` checks what its players are given: that
+every picture, shape, animation, sound and property that is named somewhere is there.
 
 ```sh
 bedrock_diff listen -url http://127.0.0.1:19190 -for 10s -keep out
