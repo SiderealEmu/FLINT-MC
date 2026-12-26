@@ -9,7 +9,8 @@ thing changed in it. Kinds: `v` an id nobody has, `t` a tag nobody has, `x` a va
 `d` a field left out, `n` a number out of the way (default `vtxdn`; vanilla looks for tags only when no
 ids are missing, so `v` and `t` go into packs of their own to see all of both).
 Start each server on a new world with the pack; both end at once and say in their logs what is wrong.
-`compare` then lists the files that only one of the two refused.
+`compare` then lists the files that only one of the two refused. Or give many such packs to load_packs.py, which
+compares every message too, also of what /reload reads (`-r recipe,loot_table,...`: in packs of their own).
 """
 import argparse
 import copy
@@ -76,7 +77,7 @@ def make(a):
     by = {}
     for n in sorted(jar.namelist()):
         m = re.fullmatch(r'data/minecraft/((?:worldgen/)?[a-z_]+)/(.+)\.json', n)
-        if m and m[1] not in RELOADED:
+        if m and (m[1] not in RELOADED or a.registries):
             by.setdefault(m[1], []).append(n)
     if a.registries:
         by = {k: v for k, v in by.items() if k in a.registries.split(',')}

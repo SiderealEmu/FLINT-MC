@@ -143,6 +143,42 @@ fn nobody_waits_but_who_needs_the_land() {
     assert!(t.has_land(a));
 }
 
+/// What generation left to do in a chunk (water that starts to flow, shapes at its edge) is done
+/// when somebody sees it or it ticks, not because something looked at a block there: what flows
+/// out could bring in the next chunk, and so on.
+#[test]
+fn land_only_looked_at_stays_as_it_was_made() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let _in = rt.enter();
+    let Some(mut t) = new_world("still") else { return };
+    // (312, 312) is the chunk in the middle.
+    for x in 308..=316 {
+        for z in 308..=316 {
+            t.world.get_block(x * 16, 60, z * 16);
+        }
+    }
+    let left = |t: &Sim| {
+        let mut l: Vec<_> = t.world.here().post_pending.lock().iter().map(|c| (c.x, c.z)).filter(|&(x, z)| (308..=316).contains(&x) && (308..=316).contains(&z)).collect();
+        l.sort_unstable();
+        l
+    };
+    let before = left(&t);
+    assert!(before.len() > 20, "most land has some: {before:?}");
+    for _ in 0..5 {
+        t.run_tick();
+    }
+    assert_eq!(left(&t), before);
+    assert!(!t.world.is_loaded(ChunkPos { x: 306, z: 312 }), "nothing went on beyond it");
+    // Held by a ticket the chunk ticks, and those right beside it: they are done, no others.
+    t.console_command("forceload add 4992 4992", false);
+    for _ in 0..5 {
+        t.run_tick();
+    }
+    let after: Vec<_> = before.iter().copied().filter(|&(x, z): &(i32, i32)| (x - 312).abs() > 1 || (z - 312).abs() > 1).collect();
+    assert!(after.len() < before.len());
+    assert_eq!(left(&t), after);
+}
+
 /// The spawn of this seed is on a tree, in vanilla too. Where plugins shape the land nobody
 /// appears up there, and nothing waits while the place on the ground is found.
 #[test]

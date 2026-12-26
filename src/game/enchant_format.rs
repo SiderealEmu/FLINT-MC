@@ -106,7 +106,8 @@ const TO_ENTITY: C = C::Own(|t| {
     read(&TYPED, t)
 });
 
-/// `EnchantmentLocationBasedEffect.CODEC`.
+/// `EnchantmentLocationBasedEffect.CODEC`, and a list of them with their conditions.
+pub(super) const AT_PLACES: C = List(&Rec(&[Must("effect", AT_PLACE), WHEN]));
 const AT_PLACE: C = C::Own(|t| {
     const TYPED: C = By("type", &Named("enchantment_location_based_effect_type"), |kind| match kind {
         "all_of" => &[Must("effects", List(&AT_PLACE))],
