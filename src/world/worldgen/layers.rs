@@ -311,6 +311,41 @@ impl<T: Copy + PartialEq> Layers<T> {
         })
     }
 
+    /// How many of the `n` values below a place, a layer apart, are the same as the one there, up to the
+    /// first that is not.
+    pub fn same_below(&self, i: usize, n: usize) -> usize {
+        let v = self[i];
+        let mut same = 0;
+        while same < n {
+            let next = i - (same + 1) * 256;
+            let (part, at) = (next / PART, next % PART);
+            let here = (at / 256 + 1).min(n - same);
+            let alike = match &self.parts[part] {
+                Part::All(w) => if *w == v { here } else { 0 },
+                Part::Each(e) => (0..here).take_while(|k| self.each[*e][at - k * 256] == v).count(),
+                Part::Few(f) => (0..here).take_while(|k| *self.few[*f].get(&self.words, at - k * 256) == v).count(),
+            };
+            same += alike;
+            if alike < here {
+                break;
+            }
+        }
+        same
+    }
+
+    /// All values as a plain array.
+    pub fn to_vec(&self) -> Vec<T> {
+        let mut to = Vec::with_capacity(self.len());
+        for s in self.sections() {
+            match s {
+                Values::All(v) => to.resize(to.len() + PART, v),
+                Values::Each(s) => to.extend_from_slice(s),
+                Values::Few(s) => to.extend_from_slice(&s.plain()),
+            }
+        }
+        to
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &T> {
         (0..self.len()).map(|i| &self[i])
     }
@@ -412,6 +447,16 @@ mod tests {
             assert!(c[i] == v);
         }
         assert!(c.iter().eq(plain.iter()) && Layers::from_slice(&plain) == c);
+        for layers in [&a, &b, &c] {
+            let plain = layers.to_vec();
+            assert!(layers.iter().eq(plain.iter()));
+            for _ in 0..500 {
+                let i = rng.usize(..plain.len());
+                let n = rng.usize(..=i / 256);
+                let same = (1..=n).take_while(|k| plain[i - k * 256] == plain[i]).count();
+                assert_eq!(layers.same_below(i, n), same, "{n} below {i}");
+            }
+        }
         // (Four bits a block, and one section of more values than that.)
         for (i, v) in (0..40).map(|k| (k * 97, 100 + k as u16)).chain((0..6).map(|k| (3 * PART + k * 31, 50 + k as u16))) {
             c.set(i, v);

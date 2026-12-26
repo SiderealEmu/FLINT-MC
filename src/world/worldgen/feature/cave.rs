@@ -3,7 +3,7 @@
 
 use super::super::providers::{IntP, Whole};
 use super::super::rand::Random;
-use super::basic::{between_closed, can_attach_to};
+use super::basic::{between_closed, can_attach_to, holds_face};
 use super::level::*;
 use super::placement::Placed;
 use super::predicate::*;
@@ -259,8 +259,10 @@ impl Multiface {
             || (self.sculk && replaceable(existing))
     }
 
-    fn can_be_replaced(&self, l: &Region, source: P, at: P, face: Dir, existing: u16) -> bool {
-        if !self.makes_room(existing) {
+    /// The rest of `stateCanBeReplaced` where it makes room, and `isValidStateForPlacement`.
+    fn grows_into(&self, l: &Region, source: P, at: P, face: Dir, existing: u16) -> bool {
+        let on = l.get(at.rel(face));
+        if block_of(existing) == self.block && has_face(existing, face) || !holds_face(on, face) {
             return false;
         }
         if !self.sculk {
@@ -268,7 +270,7 @@ impl Multiface {
         }
         static B: OnceLock<[u16; 3]> = OnceLock::new();
         let b = B.get_or_init(|| [block_index("sculk"), block_index("sculk_catalyst"), block_index("moving_piston")]);
-        let against = block_of(l.get(at.rel(face)));
+        let against = block_of(on);
         if against == b[0] || against == b[1] || against == b[2] {
             return false;
         }
@@ -277,6 +279,9 @@ impl Multiface {
             if facts().sturdy(l.get(n), face) {
                 return false;
             }
+        }
+        if is_air(existing) {
+            return true;
         }
         let f = facts().fluid(existing);
         if !f.is_empty() && !f.is_source_of(FLUID_WATER) {
@@ -287,7 +292,7 @@ impl Multiface {
 
     pub fn can_spread_into(&self, l: &Region, source: P, at: P, face: Dir) -> bool {
         let e = l.get(at);
-        self.can_be_replaced(l, source, at, face, e) && self.valid_for_placement(l, e, at, face)
+        self.makes_room(e) && self.grows_into(l, source, at, face, e)
     }
 
     pub fn other_valid_source(&self, s: u16) -> bool {
@@ -311,17 +316,14 @@ impl Multiface {
     /// sculk vein's same-space spreader).
     pub fn spread_all(&self, l: &mut Region, s: u16, p: P, post: bool, same_only: bool) -> u32 {
         let mut n = 0;
-        // Which of the places around make room, looked up when first asked for (a bit each: 9 for
-        // a step along X, 3 along Y, 1 along Z). What grows here never changes that: it takes a
-        // place that makes room, and makes room itself.
-        let (mut known, mut open) = (0u32, 0u32);
-        let mut makes_room = |l: &Region, q: P| {
-            let bit = 1 << ((q.x - p.x + 1) * 9 + (q.y - p.y + 1) * 3 + (q.z - p.z + 1));
-            if known & bit == 0 {
-                known |= bit;
-                open |= if self.makes_room(l.get(q)) { bit } else { 0 };
-            }
-            open & bit != 0
+        // What is in the places around that make room, looked up when first asked for. What grows here
+        // never changes which do: it takes a place that makes room, and makes room itself.
+        const ROCK: u16 = u16::MAX;
+        let mut around = [None; 27];
+        let place = |q: P| ((q.x - p.x + 1) * 9 + (q.y - p.y + 1) * 3 + (q.z - p.z + 1)) as usize;
+        let fits = |l: &Region, around: &mut [Option<u16>; 27], q: P, face: Dir| {
+            let there = *around[place(q)].get_or_insert_with(|| Some(l.get(q)).filter(|&b| self.makes_room(b)).unwrap_or(ROCK));
+            there != ROCK && self.grows_into(l, p, q, face, there)
         };
         for from in Dir::ALL {
             if !(self.other_valid_source(s) || has_face(s, from)) {
@@ -332,12 +334,13 @@ impl Multiface {
                     continue;
                 }
                 let target = if same_only {
-                    Some((p, toward)).filter(|&(q, face)| makes_room(l, q) && self.can_spread_into(l, p, q, face))
+                    Some((p, toward)).filter(|&(q, face)| fits(l, &mut around, q, face))
                 } else {
                     let candidates = [(p, toward), (p.rel(toward), from), (p.rel(toward).rel(from), toward.opposite())];
-                    candidates.into_iter().find(|&(q, face)| makes_room(l, q) && self.can_spread_into(l, p, q, face))
+                    candidates.into_iter().find(|&(q, face)| fits(l, &mut around, q, face))
                 };
                 if let Some((q, face)) = target {
+                    around[place(q)] = None;
                     let old = l.get(q);
                     if let Some(ns) = self.state_for_placement(l, old, q, face) {
                         if post {
