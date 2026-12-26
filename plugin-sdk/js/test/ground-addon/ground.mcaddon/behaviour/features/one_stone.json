@@ -1,0 +1,8 @@
+{
+  "format_version": "1.21.40",
+  "minecraft:single_block_feature": {
+    "description": { "identifier": "ground:one_stone" },
+    "places_block": "minecraft:stone",
+    "may_replace": ["minecraft:air"]
+  }
+}

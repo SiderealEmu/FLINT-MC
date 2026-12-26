@@ -15,7 +15,7 @@ const inPack = id => own.structuresInPacks.get(id.includes(':') ? id : `mystruct
 
 function building(id) {
   const file = inPack(id)
-  if (file) return server.readBuilding(host.read(file))
+  if (file) return server.readBuilding(own.structure(file))
   return server.templateBuilding(`${own.addon.names.id}:${nameOf(id)}`)
 }
 const isKept = id => server.storageGet(kept + id) !== undefined

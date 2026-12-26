@@ -1,0 +1,24 @@
+{
+  "format_version": "1.21.40",
+  "minecraft:tree_feature": {
+    "description": { "identifier": "marsh:willow" },
+    "base_block": ["minecraft:dirt"],
+    "base_cluster": { "may_replace": ["minecraft:grass_block", "minecraft:dirt"], "num_clusters": 3, "cluster_radius": 1 },
+    "may_grow_on": ["minecraft:grass_block", "minecraft:dirt", "minecraft:mud", "minecraft:clay"],
+    "may_grow_through": ["minecraft:dirt", "minecraft:grass_block"],
+    "may_replace": ["minecraft:air", "minecraft:short_grass", "minecraft:tall_grass", "minecraft:vine", "minecraft:oak_leaves", "marsh:cattail"],
+    "trunk": {
+      "can_be_submerged": { "max_depth": 1 },
+      "trunk_height": { "range_min": 6, "range_max": 9 },
+      "trunk_block": "minecraft:oak_log"
+    },
+    "canopy": {
+      "canopy_offset": { "min": -3, "max": 1 },
+      "min_width": 2,
+      "canopy_slope": { "rise": 1, "run": 2 },
+      "variation_chance": [70, 50, 50],
+      "canopy_decoration": { "decoration_chance": { "numerator": 2, "denominator": 5 }, "decoration_block": "minecraft:vine", "num_steps": 3, "step_direction": "down" },
+      "leaf_block": "minecraft:oak_leaves"
+    }
+  }
+}

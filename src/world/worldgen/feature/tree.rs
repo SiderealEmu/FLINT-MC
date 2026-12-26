@@ -12,11 +12,14 @@ use super::basic::between_closed;
 use super::level::*;
 use super::predicate::*;
 use super::shape::{Voxels, update_shape_at_edge};
+use super::addon::Kinds;
 use super::state::{StateP, provider, try_set};
 use super::{Feature, Features, Place};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
+
+pub(super) mod addon;
 
 pub fn parse(t: &str, v: &Value) -> R<Option<Arc<Feature>>> {
     Ok(Some(match t {
@@ -106,6 +109,8 @@ pub struct Tree {
     decorators: Vec<Deco>,
     ignore_vines: bool,
     below: Arc<StateP>,
+    /// What the boughs carry, if that is not what the trunk does.
+    boughs: Option<Box<Tree>>,
 }
 
 impl Tree {
@@ -120,10 +125,12 @@ impl Tree {
             decorators: decorators(v.get("decorators"))?,
             ignore_vines: bool_or(v, "ignore_vines", false),
             below: provider(field(v, "below_trunk_provider")?)?,
+            boughs: None,
         })
     }
 
-    fn do_place(&self, l: &mut Region, r: &mut Random, origin: P, s: &mut Sets) -> bool {
+    /// How high its trunk is; None if it has no room.
+    fn do_place(&self, l: &mut Region, r: &mut Random, origin: P, s: &mut Sets) -> Option<i32> {
         let tree_height = self.trunk_placer.tree_height(r);
         let foliage_height = self.foliage_placer.foliage_height(r, tree_height);
         let trunk_height = tree_height - foliage_height;
@@ -135,22 +142,57 @@ impl Tree {
         let min_y = origin.y.min(trunk_origin.y);
         let max_y = origin.y.max(trunk_origin.y) + tree_height + 1;
         if min_y < l.min_y + 1 || max_y > l.max_y() + 1 {
-            return false;
+            return None;
         }
         let clipped = self.max_free_tree_height(l, tree_height, trunk_origin);
         if clipped < tree_height && !self.size.min_clipped.is_some_and(|m| clipped >= m) {
-            return false;
+            return None;
         }
         if let Some(rp) = &self.roots {
             if !rp.place_roots(l, r, s, origin, trunk_origin) {
-                return false;
+                return None;
             }
         }
         let attachments = self.trunk_placer.place_trunk(self, l, r, s, clipped, trunk_origin);
-        for a in attachments {
-            self.foliage_placer.create_foliage(self, l, r, s, clipped, a, foliage_height, leaf_radius);
+        for (i, a) in attachments.into_iter().enumerate() {
+            match &self.boughs {
+                Some(own) if i > 0 => {
+                    let high = own.foliage_placer.foliage_height(r, clipped);
+                    let wide = own.foliage_placer.foliage_radius(r, clipped - high);
+                    own.foliage_placer.create_foliage(own, l, r, s, clipped, a, high, wide);
+                }
+                _ => self.foliage_placer.create_foliage(self, l, r, s, clipped, a, foliage_height, leaf_radius),
+            }
         }
-        true
+        Some(clipped)
+    }
+
+    /// Grows one, with what hangs on it. How high its trunk is; None if it has no room.
+    fn grow(&self, l: &mut Region, r: &mut Random, origin: P, decorate: Option<&dyn Fn(&mut Region, &mut Random, &Ctx, &mut DecoSet)>) -> Option<i32> {
+        let mut s = Sets::default();
+        let high = self.do_place(l, r, origin, &mut s)?;
+        if s.trunks.is_empty() && s.foliage.is_empty() {
+            return None;
+        }
+        if let Some(decorate) = decorate {
+            decorate(l, r, &Ctx::new(&s.trunks, &s.foliage, &s.roots), &mut DecoSet(Some(&mut s.decorations)));
+        }
+        // BoundingBox.encapsulatingPositions(roots, trunks, foliage, decorations)
+        let mut min = P::new(i32::MAX, i32::MAX, i32::MAX);
+        let mut max = P::new(i32::MIN, i32::MIN, i32::MIN);
+        for p in s.roots.iter().chain(s.trunks.iter()).chain(s.foliage.iter()).chain(s.decorations.iter()) {
+            min = P::new(min.x.min(p.x), min.y.min(p.y), min.z.min(p.z));
+            max = P::new(max.x.max(p.x), max.y.max(p.y), max.z.max(p.z));
+        }
+        if min.x > max.x {
+            return None;
+        }
+        let mut shape = update_leaves(l, min, max, &s);
+        for p in s.foliage.iter() {
+            shape.fill_at(p);
+        }
+        update_shape_at_edge(l, &shape, 3);
+        Some(high)
     }
 
     fn max_free_tree_height(&self, l: &Region, max_height: i32, at: P) -> i32 {
@@ -172,33 +214,8 @@ impl Tree {
 
 impl Place for Tree {
     fn place(&self, f: &Features, l: &mut Region, r: &mut Random, origin: P) -> bool {
-        let mut s = Sets::default();
-        if !self.do_place(l, r, origin, &mut s) || (s.trunks.is_empty() && s.foliage.is_empty()) {
-            return false;
-        }
-        if !self.decorators.is_empty() {
-            let c = Ctx::new(&s.trunks, &s.foliage, &s.roots);
-            let mut out = DecoSet(Some(&mut s.decorations));
-            for d in &self.decorators {
-                d.place(f, l, r, &c, &mut out);
-            }
-        }
-        // BoundingBox.encapsulatingPositions(roots, trunks, foliage, decorations)
-        let mut min = P::new(i32::MAX, i32::MAX, i32::MAX);
-        let mut max = P::new(i32::MIN, i32::MIN, i32::MIN);
-        for p in s.roots.iter().chain(s.trunks.iter()).chain(s.foliage.iter()).chain(s.decorations.iter()) {
-            min = P::new(min.x.min(p.x), min.y.min(p.y), min.z.min(p.z));
-            max = P::new(max.x.max(p.x), max.y.max(p.y), max.z.max(p.z));
-        }
-        if min.x > max.x {
-            return false;
-        }
-        let mut shape = update_leaves(l, min, max, &s);
-        for p in s.foliage.iter() {
-            shape.fill_at(p);
-        }
-        update_shape_at_edge(l, &shape, 3);
-        true
+        let all = |l: &mut Region, r: &mut Random, c: &Ctx, out: &mut DecoSet| self.decorators.iter().for_each(|d| d.place(f, l, r, c, out));
+        self.grow(l, r, origin, if self.decorators.is_empty() { None } else { Some(&all) }).is_some()
     }
 }
 
@@ -294,14 +311,18 @@ struct TrunkPlacer {
     rand_a: i32,
     rand_b: i32,
     kind: Trunk,
+    /// The only blocks that such a tree takes the place of, if it is more particular than Java's.
+    only: Option<Kinds>,
 }
 
 enum Trunk {
     Straight(IntP),
-    Forking,
+    /// It leans to one side below its top, and so does a bough to another.
+    Forking { lean: Lean, bough: Option<IntP> },
     Giant,
-    MegaJungle,
-    DarkOak,
+    MegaJungle(Boughs),
+    /// Twice as thick, with short logs beside it.
+    DarkOak { lean: Lean, bough: Option<IntP> },
     Bending { min_leaves: i32, bend: IntP },
     Fancy,
     Upwards { steps: IntP, chance: f32, length: IntP, through: BlockSet },
@@ -309,14 +330,43 @@ enum Trunk {
     Poplar { above: IntP, amount: IntP },
 }
 
+/// How a trunk leans, and how often a place for a bough has one. Java has these numbers in its code, Bedrock in the
+/// trees' files.
+struct Lean {
+    /// How far below the top it begins.
+    below: IntP,
+    steps: IntP,
+    /// (Of so many times.)
+    boughs: (i32, i32),
+    /// How far under the place where the trunk leans the bough begins.
+    under: IntP,
+}
+
+/// The boughs of a tall jungle tree.
+struct Boughs {
+    long: i32,
+    slope: f32,
+    /// How far they are from one another.
+    apart: IntP,
+    /// The lowest and the highest place, of the height of the tree.
+    from: f32,
+    to: f32,
+}
+
 impl TrunkPlacer {
     fn parse(v: &Value) -> R<TrunkPlacer> {
         let kind = match strip(ty(v)) {
             "straight_trunk_placer" => Trunk::Straight(v.get("trunk_width").map(IntP::parse).transpose()?.unwrap_or(IntP::Const(1))),
-            "forking_trunk_placer" => Trunk::Forking,
+            "forking_trunk_placer" => Trunk::Forking {
+                lean: Lean { below: IntP::Uniform(1, 4), steps: IntP::Uniform(1, 3), boughs: (1, 1), under: IntP::Uniform(1, 2) },
+                bough: Some(IntP::Uniform(1, 3)),
+            },
             "giant_trunk_placer" => Trunk::Giant,
-            "mega_jungle_trunk_placer" => Trunk::MegaJungle,
-            "dark_oak_trunk_placer" => Trunk::DarkOak,
+            "mega_jungle_trunk_placer" => Trunk::MegaJungle(Boughs { long: 5, slope: 0.5, apart: IntP::Uniform(2, 5), from: 0.5, to: 1.0 }),
+            "dark_oak_trunk_placer" => Trunk::DarkOak {
+                lean: Lean { below: IntP::Uniform(0, 3), steps: IntP::Uniform(0, 2), boughs: (1, 3), under: IntP::Const(1) },
+                bough: Some(IntP::Uniform(2, 4)),
+            },
             "bending_trunk_placer" => Trunk::Bending { min_leaves: int_or(v, "min_height_for_leaves", 1), bend: IntP::parse(field(v, "bend_length")?)? },
             "fancy_trunk_placer" => Trunk::Fancy,
             "upwards_branching_trunk_placer" => Trunk::Upwards {
@@ -340,15 +390,20 @@ impl TrunkPlacer {
             },
             t => return Err(format!("unknown trunk placer {t}")),
         };
-        Ok(TrunkPlacer { base: int(v, "base_height")?, rand_a: int(v, "height_rand_a")?, rand_b: int(v, "height_rand_b")?, kind })
+        Ok(TrunkPlacer { base: int(v, "base_height")?, rand_a: int(v, "height_rand_a")?, rand_b: int(v, "height_rand_b")?, kind, only: None })
     }
 
     fn tree_height(&self, r: &mut Random) -> i32 {
         self.base + r.next_int_bound(self.rand_a + 1) + r.next_int_bound(self.rand_b + 1)
     }
 
+    /// Whether a log or leaves may be at a place.
+    fn room(&self, l: &Region, p: P) -> bool {
+        self.only.as_ref().map_or_else(|| valid_tree_pos(l, p), |only| only.has(l.get(p)))
+    }
+
     fn valid(&self, l: &Region, p: P) -> bool {
-        if valid_tree_pos(l, p) {
+        if self.room(l, p) {
             return true;
         }
         match &self.kind {
@@ -402,25 +457,26 @@ impl TrunkPlacer {
                 }
                 vec![Att { pos: nw.above_n(h), radius: 0, height_off: 0, sx: w, sz: w }]
             }
-            Trunk::Forking => self.forking(t, l, r, s, h, o),
+            Trunk::Forking { lean, bough } => self.forking(t, l, r, s, h, o, lean, bough.as_ref()),
             Trunk::Giant => self.giant(t, l, r, s, h, o),
-            Trunk::MegaJungle => {
+            Trunk::MegaJungle(boughs) => {
                 let mut out = self.giant(t, l, r, s, h, o);
-                let mut branch = h - 2 - r.next_int_bound(4);
-                while branch > h / 2 {
+                let mut branch = (h as f32 * boughs.to) as i32 - boughs.apart.sample(r);
+                let rises = (boughs.long as f32 * boughs.slope).ceil() as i32;
+                while branch > (h as f32 * boughs.from) as i32 {
                     let angle = r.next_float() * (std::f64::consts::PI * 2.0) as f32;
                     let (mut bx, mut bz) = (0, 0);
-                    for b in 0..5 {
+                    for b in 0..boughs.long {
                         bx = (1.5f32 + mth::cos(angle as f64) * b as f32) as i32;
                         bz = (1.5f32 + mth::sin(angle as f64) * b as f32) as i32;
-                        self.log(t, l, r, s, o.offset(bx, branch - 3 + b / 2, bz), None);
+                        self.log(t, l, r, s, o.offset(bx, branch - rises + (b as f32 * boughs.slope) as i32, bz), None);
                     }
                     out.push(Att::new(o.offset(bx, branch, bz), -2, false));
-                    branch -= 2 + r.next_int_bound(4);
+                    branch -= boughs.apart.sample(r).max(1);
                 }
                 out
             }
-            Trunk::DarkOak => self.dark_oak(t, l, r, s, h, o),
+            Trunk::DarkOak { lean, bough } => self.dark_oak(t, l, r, s, h, o, lean, bough.as_ref()),
             Trunk::Bending { min_leaves, bend } => {
                 let dir = Dir::random_horizontal(r);
                 let log_height = h - 1;
@@ -431,7 +487,7 @@ impl TrunkPlacer {
                     if i + 1 >= log_height + r.next_int_bound(2) {
                         p = p.rel(dir);
                     }
-                    if valid_tree_pos(l, p) {
+                    if self.room(l, p) {
                         self.log(t, l, r, s, p, None);
                     }
                     if i >= *min_leaves {
@@ -441,7 +497,7 @@ impl TrunkPlacer {
                 }
                 let len = bend.sample(r);
                 for _ in 0..=len {
-                    if valid_tree_pos(l, p) {
+                    if self.room(l, p) {
                         self.log(t, l, r, s, p, None);
                     }
                     out.push(Att::new(p, 0, false));
@@ -490,12 +546,13 @@ impl TrunkPlacer {
         }
     }
 
-    fn forking(&self, t: &Tree, l: &mut Region, r: &mut Random, s: &mut Sets, h: i32, o: P) -> Vec<Att> {
+    #[allow(clippy::too_many_arguments)]
+    fn forking(&self, t: &Tree, l: &mut Region, r: &mut Random, s: &mut Sets, h: i32, o: P, how: &Lean, bough: Option<&IntP>) -> Vec<Att> {
         Self::below_trunk(t, l, r, s, o.below());
         let mut out = Vec::new();
         let lean = Dir::random_horizontal(r);
-        let lean_height = h - r.next_int_bound(4) - 1;
-        let mut lean_steps = 3 - r.next_int_bound(3);
+        let lean_height = h - how.below.sample(r);
+        let mut lean_steps = how.steps.min_inclusive() + how.steps.max_inclusive() - how.steps.sample(r);
         let (mut tx, mut tz) = (o.x, o.z);
         let mut ey = None;
         for yo in 0..h {
@@ -515,9 +572,9 @@ impl TrunkPlacer {
         }
         let (mut tx, mut tz) = (o.x, o.z);
         let branch = Dir::random_horizontal(r);
-        if branch != lean {
-            let branch_pos = lean_height - r.next_int_bound(2) - 1;
-            let mut branch_steps = 1 + r.next_int_bound(3);
+        if let Some(bough) = bough.filter(|_| branch != lean && (how.boughs.1 == 1 || r.next_int_bound(how.boughs.1) < how.boughs.0)) {
+            let branch_pos = lean_height - how.under.sample(r);
+            let mut branch_steps = bough.sample(r);
             let mut ey = None;
             let mut yo = branch_pos;
             while yo < h && branch_steps > 0 {
@@ -557,7 +614,8 @@ impl TrunkPlacer {
         vec![Att::new(o.above_n(h), 0, true)]
     }
 
-    fn dark_oak(&self, t: &Tree, l: &mut Region, r: &mut Random, s: &mut Sets, h: i32, o: P) -> Vec<Att> {
+    #[allow(clippy::too_many_arguments)]
+    fn dark_oak(&self, t: &Tree, l: &mut Region, r: &mut Random, s: &mut Sets, h: i32, o: P, how: &Lean, bough: Option<&IntP>) -> Vec<Att> {
         let mut out = Vec::new();
         let below = o.below();
         Self::below_trunk(t, l, r, s, below);
@@ -565,8 +623,8 @@ impl TrunkPlacer {
         Self::below_trunk(t, l, r, s, below.offset(0, 0, 1));
         Self::below_trunk(t, l, r, s, below.offset(1, 0, 1));
         let lean = Dir::random_horizontal(r);
-        let lean_height = h - r.next_int_bound(4);
-        let mut lean_steps = 2 - r.next_int_bound(3);
+        let lean_height = h - how.below.sample(r);
+        let mut lean_steps = how.steps.min_inclusive() + how.steps.max_inclusive() - how.steps.sample(r);
         let (x, y, z) = (o.x, o.y, o.z);
         let (mut tx, mut tz) = (x, z);
         let ey = y + h - 1;
@@ -588,10 +646,11 @@ impl TrunkPlacer {
             }
         }
         out.push(Att::new(P::new(tx, ey, tz), 0, true));
+        let Some(bough) = bough else { return out };
         for ox in -1..=2 {
             for oz in -1..=2 {
-                if (ox < 0 || ox > 1 || oz < 0 || oz > 1) && r.next_int_bound(3) <= 0 {
-                    let length = r.next_int_bound(3) + 2;
+                if (ox < 0 || ox > 1 || oz < 0 || oz > 1) && r.next_int_bound(how.boughs.1) < how.boughs.0 {
+                    let length = bough.sample(r);
                     for by in 0..length {
                         self.log(t, l, r, s, P::new(x + ox, ey - by - 1, z + oz), None);
                     }
@@ -802,11 +861,17 @@ enum Foliage {
     Pine(IntP),
     Acacia,
     Jungle(i32),
-    MegaPine(IntP),
+    /// The same, always as high as it says.
+    Round(IntP),
+    /// (How much wider it is at its foot.)
+    MegaPine(IntP, f32),
     DarkOak,
     RandomSpread(IntP, i32),
     Cherry { height: IntP, wide_hole: f32, corner_hole: f32, hanging: f32, hanging_ext: f32 },
     Poplar { height: IntP, side_hole: f32 },
+    /// Bedrock's `canopy`: layers from `low` to `high` over the trunk, each wider than the one above it by
+    /// `slope.0 / slope.1`, that leave out their corners by chance (from the lowest layer up).
+    Layers { low: i32, high: i32, least: i32, slope: (i32, i32), corners: Vec<f32> },
 }
 
 impl FoliagePlacer {
@@ -819,7 +884,7 @@ impl FoliagePlacer {
             "pine_foliage_placer" => Foliage::Pine(IntP::parse(field(v, "height")?)?),
             "acacia_foliage_placer" => Foliage::Acacia,
             "jungle_foliage_placer" => Foliage::Jungle(int(v, "height")?),
-            "mega_pine_foliage_placer" => Foliage::MegaPine(IntP::parse(field(v, "crown_height")?)?),
+            "mega_pine_foliage_placer" => Foliage::MegaPine(IntP::parse(field(v, "crown_height")?)?, 3.5),
             "dark_oak_foliage_placer" => Foliage::DarkOak,
             "random_spread_foliage_placer" => Foliage::RandomSpread(IntP::parse(field(v, "foliage_height")?)?, int(v, "leaf_placement_attempts")?),
             "cherry_foliage_placer" => Foliage::Cherry {
@@ -839,10 +904,11 @@ impl FoliagePlacer {
         match &self.kind {
             Foliage::Blob(h) | Foliage::Bush(h) | Foliage::Fancy(h) | Foliage::Jungle(h) => *h,
             Foliage::Spruce(th) => 4.max(tree_height - th.sample(r)),
-            Foliage::Pine(h) | Foliage::MegaPine(h) | Foliage::RandomSpread(h, _) => h.sample(r),
+            Foliage::Pine(h) | Foliage::MegaPine(h, _) | Foliage::Round(h) | Foliage::RandomSpread(h, _) => h.sample(r),
             Foliage::Cherry { height, .. } | Foliage::Poplar { height, .. } => height.sample(r),
             Foliage::Acacia => 0,
             Foliage::DarkOak => 4,
+            Foliage::Layers { low, high, .. } => high - low + 1,
         }
     }
 
@@ -871,7 +937,7 @@ impl FoliagePlacer {
                     dx == rad && dz == rad && rad > 0
                 }
             }
-            Foliage::Jungle(_) | Foliage::MegaPine(_) => dx + dz >= 7 || dx * dx + dz * dz > rad * rad,
+            Foliage::Jungle(_) | Foliage::Round(_) | Foliage::MegaPine(..) => dx + dz >= 7 || dx * dx + dz * dz > rad * rad,
             Foliage::DarkOak => {
                 if y == -1 && !double {
                     dx == rad && dz == rad
@@ -880,6 +946,10 @@ impl FoliagePlacer {
                 }
             }
             Foliage::RandomSpread(..) | Foliage::Poplar { .. } => false,
+            Foliage::Layers { low, corners, .. } => {
+                let bare = corners.get((y - low) as usize).or(corners.last()).copied().unwrap_or(0.0);
+                dx == rad && dz == rad && bare > 0.0 && r.next_float() < bare
+            }
             Foliage::Cherry { wide_hole, corner_hole, .. } => {
                 if y == -1 && (dx == rad || dz == rad) && r.next_float() < *wide_hole {
                     return true;
@@ -1007,8 +1077,8 @@ impl FoliagePlacer {
                 self.row(t, l, r, s, fp, leaf_radius - 1, -fho, double);
                 self.row(t, l, r, s, fp, leaf_radius + a.radius - 1, 0, double);
             }
-            Foliage::Jungle(_) => {
-                let leaf_height = (if double { fh } else { 1 + r.next_int_bound(2) }) + a.height_off;
+            Foliage::Jungle(_) | Foliage::Round(_) => {
+                let leaf_height = (if double || matches!(self.kind, Foliage::Round(_)) { fh } else { 1 + r.next_int_bound(2) }) + a.height_off;
                 let mut yo = offset;
                 while yo >= offset - leaf_height {
                     let rad = leaf_radius + a.radius + 1 - yo;
@@ -1016,13 +1086,13 @@ impl FoliagePlacer {
                     yo -= 1;
                 }
             }
-            Foliage::MegaPine(_) => {
+            Foliage::MegaPine(_, wider) => {
                 let fp = a.pos;
                 let mut prev = 0;
                 let fho = fh + a.height_off;
                 for yy in fp.y - fho + offset..=fp.y + offset {
                     let yo = fp.y - yy;
-                    let smooth = leaf_radius + a.radius + floor_f(yo as f32 / fho as f32 * 3.5);
+                    let smooth = leaf_radius + a.radius + floor_f(yo as f32 / fho as f32 * wider);
                     let jagged = if yo > 0 && smooth == prev && yy & 1 == 0 { smooth + 1 } else { smooth };
                     self.row(t, l, r, s, P::new(fp.x, yy, fp.z), jagged, 0, double);
                     prev = smooth;
@@ -1065,6 +1135,12 @@ impl FoliagePlacer {
                 self.row_hanging(t, l, r, s, fp, rad, -1, double, *hanging, *hanging_ext);
                 self.row_hanging(t, l, r, s, fp, rad - 1, -2, double, *hanging, *hanging_ext);
             }
+            Foliage::Layers { low, high, least, slope, .. } => {
+                for y in (*low..=*high).rev() {
+                    let rad = (least + (high - y) * slope.0 / slope.1).clamp(0, 16);
+                    self.row(t, l, r, s, a.pos, rad, y, double);
+                }
+            }
             Foliage::Poplar { side_hole, .. } => {
                 let fp = a.pos.above_n(offset);
                 let rad = leaf_radius + a.radius - 1;
@@ -1090,7 +1166,7 @@ impl FoliagePlacer {
 /// `FoliagePlacer.tryPlaceLeaf`.
 fn try_leaf(t: &Tree, l: &mut Region, r: &mut Random, s: &mut Sets, p: P) -> bool {
     let cur = l.get(p);
-    if prop_bool(cur, "persistent") || !valid_tree_pos(l, p) {
+    if prop_bool(cur, "persistent") || !t.trunk_placer.room(l, p) {
         return false;
     }
     let mut st = t.foliage.get(l, r, p);
