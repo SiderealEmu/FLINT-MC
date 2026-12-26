@@ -14,7 +14,7 @@ use crate::world::worldgen::feature::level::*;
 use crate::world::worldgen::feature::addon::BEDROCKS;
 use crate::world::worldgen::feature::predicate::{BlockSet, RuleTest};
 use crate::world::worldgen::feature::shape::{Voxels, update_shape, update_shape_at_edge};
-use crate::world::worldgen::providers::IntP;
+use crate::world::worldgen::providers::{IntP, Whole};
 use crate::world::worldgen::rand::{Random, pos_seed};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -1136,14 +1136,22 @@ impl Modifier {
 }
 
 impl PosTest {
-    /// (One that cannot be read holds everywhere: `lenientOptionalFieldOf`.)
-    fn parse(v: Option<&Value>) -> PosTest {
-        v.and_then(Self::read).unwrap_or(PosTest::Always)
+    /// (One that cannot be read holds everywhere: `lenientOptionalFieldOf`. One that can be, but has
+    /// no distances in it, is an exception in vanilla, which costs the file.)
+    fn parse(v: Option<&Value>) -> Result<PosTest, String> {
+        let test = v.and_then(Self::read).unwrap_or(PosTest::Always);
+        match test {
+            PosTest::Linear { min_dist, max_dist, .. } | PosTest::AxisLinear { min_dist, max_dist, .. } if min_dist >= max_dist => {
+                Err(format!("Invalid range: [{min_dist},{max_dist}]"))
+            }
+            _ => Ok(test),
+        }
     }
 
     fn read(v: &Value) -> Option<PosTest> {
-        let of = |k: &str| v.get(k).map_or(Some(0.0), Value::as_f64);
-        let (f, i) = (|k: &str| of(k).map(|v| v as f32), |k: &str| of(k).map(|v| v as i32));
+        let at = |k: &str| v.get(k).filter(|v| !v.is_null());
+        let f = |k: &str| at(k).map_or(Some(0.0), Value::as_f64).map(|v| v as f32);
+        let i = |k: &str| at(k).map_or(Some(0), Whole::whole).map(|v| v as i32);
         Some(match strip(v.get("predicate_type").and_then(|t| t.as_str()).unwrap_or("")) {
             "always_true" => PosTest::Always,
             "linear_pos" => {
@@ -1154,7 +1162,7 @@ impl PosTest {
                 max_chance: f("max_chance")?,
                 min_dist: i("min_dist")?,
                 max_dist: i("max_dist")?,
-                axis: match v.get("axis").map_or(Some("y"), Value::as_str)? {
+                axis: match at("axis").map_or(Some("y"), Value::as_str)? {
                     "x" => 0,
                     "y" => 1,
                     "z" => 2,
@@ -1235,7 +1243,7 @@ impl Rule {
         Ok(Rule {
             input: RuleTest::parse(r.get("input_predicate").ok_or("input_predicate")?)?,
             location: RuleTest::parse(r.get("location_predicate").ok_or("location_predicate")?)?,
-            position: PosTest::parse(r.get("position_predicate")),
+            position: PosTest::parse(r.get("position_predicate"))?,
             output: state_of(r.get("output_state").ok_or("output_state")?)?,
             modifier: r.get("block_entity_modifier").and_then(Modifier::read).unwrap_or(Modifier::Passthrough),
         })
@@ -1325,7 +1333,7 @@ impl Processor {
             "block_age" => Processor::BlockAge(v.get("mossiness").and_then(|x| x.as_f64()).ok_or("mossiness")? as f32),
             "gravity" => Processor::Gravity(
                 Hm::from_name(v.get("heightmap").and_then(|x| x.as_str()).unwrap_or("WORLD_SURFACE_WG")).ok_or("heightmap")?,
-                v.get("offset").and_then(crate::world::worldgen::providers::Whole::whole).unwrap_or(0) as i32,
+                v.get("offset").and_then(Whole::whole).unwrap_or(0) as i32,
             ),
             "jigsaw_replacement" => Processor::JigsawReplacement,
             "protected_blocks" => Processor::Protected(BlockSet::parse(v.get("value").ok_or("value")?)?),
@@ -1716,6 +1724,27 @@ mod tests {
         assert_eq!(rule(serde_json::json!("minecraft:oak_slab")), None);
         assert_eq!(rule(serde_json::json!({"id": "minecraft:oak_slab", "properties": {"type": "top"}})), None);
         assert!(rule(serde_json::json!({"Name": "minecraft:oak_slab"})).unwrap().starts_with("No key id"));
+    }
+
+    /// What cannot be read of where a rule holds is passed over; a range with nothing in it is not.
+    #[test]
+    fn a_rule_by_distance_needs_one() {
+        let rule = |position: Value| {
+            let always = serde_json::json!({"predicate_type": "minecraft:always_true"});
+            let rule = serde_json::json!({"input_predicate": always, "location_predicate": always, "output_state": "minecraft:stone", "position_predicate": position});
+            processor_list(&serde_json::json!([{"processor_type": "minecraft:rule", "rules": [rule]}])).map(|l| match &*l[0] {
+                Processor::Rule(r) => !matches!(r[0].position, PosTest::Always),
+                _ => panic!("another processor"),
+            })
+        };
+        for kind in ["linear_pos", "minecraft:axis_aligned_linear_pos"] {
+            assert_eq!(rule(serde_json::json!({"predicate_type": kind, "max_chance": 0.05, "max_dist": 100})), Ok(true));
+            assert_eq!(rule(serde_json::json!({"predicate_type": kind, "max_dist": null})), Err("Invalid range: [0,0]".into()));
+            assert_eq!(rule(serde_json::json!({"predicate_type": kind, "min_dist": 7, "max_dist": 4294967299i64})), Err("Invalid range: [7,3]".into()));
+            assert_eq!(rule(serde_json::json!({"predicate_type": kind, "min_chance": "no", "max_dist": 5})), Ok(false));
+        }
+        assert_eq!(rule(serde_json::json!({"predicate_type": "axis_aligned_linear_pos", "axis": "w"})), Ok(false));
+        assert_eq!(rule(serde_json::json!({"max_dist": 0})), Ok(false));
     }
 
     /// Those of a Bedrock add-on name blocks as Bedrock does. A rule about one that is not there is left out alone.
