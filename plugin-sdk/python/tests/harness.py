@@ -18,7 +18,7 @@ API = build.api()
 _made = tempfile.TemporaryDirectory(prefix="flint-plugin-tests-")
 MADE = Path(_made.name)
 build.lay_out(MADE, API, "plugin", {"id": "test", "version": "1.0.0", "description": "", "authors": []})
-_bindings = build.componentize(API, "bindings", MADE)
+_bindings = build.componentize(API, MADE / "flint.wit", "bindings", MADE)
 assert _bindings.returncode == 0, _bindings.stderr
 
 

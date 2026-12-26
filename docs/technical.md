@@ -1735,7 +1735,8 @@ what it sends.
   files and keeps the version before. `find` asks GitHub for projects with the topic `flint-mc-plugin`. Addresses a plugin or a list names lead out into the internet
   by https and nowhere else.
   What a plugin may ask for beyond the game itself (commands, bans, operators, settings) is read from
-  the calls its file imports, and `/plugins forbid` refuses it at the call (`src/plugin/powers.rs`).
+  the calls its file imports, and `/plugins forbid` refuses it at the call (`src/plugin/powers.rs`). The builders
+  for JavaScript and Python import only what the plugin's code names; of a script Flint reads it itself.
   What an owner can set about a plugin is named in its description of itself. Flint
   (`src/plugin/config.rs`) writes `plugins/<id>/config.toml`, checks it line by line, changes single values
   without touching the owner's remarks, and looks twice a second whether a file was saved.

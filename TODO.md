@@ -709,7 +709,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Mobs and persons that follow, stay at a post, walk their rounds or keep away for a plugin, and fight
   whom it says, with blows or arrows (API 0.100)
 - [x] The owner sees what each plugin may do beyond the game itself (type commands, ban, make operators,
-  change settings) and forbids what it should not: `/plugins forbid` and `allow`
+  change settings) and forbids what it should not: `/plugins forbid` and `allow`; also of plugins in JavaScript
+  and Python and of scripts
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
