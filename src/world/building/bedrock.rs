@@ -6,7 +6,7 @@ use crate::data::blocks::registry;
 use crate::data::generated::DATA_VERSION;
 use crate::data::{bedrock_states, java_to_bedrock};
 use crate::game::banner::{self, DYES};
-use crate::game::mob::types;
+use crate::game::mob::{own, types};
 use crate::nbt::{Compound, Tag};
 use crate::world::worldgen::feature::level::{Dir, has_prop, prop_value, with_prop};
 use std::collections::HashMap;
@@ -133,6 +133,18 @@ pub fn read(c: &Compound) -> Result<Building, String> {
     }
     settle::settle(&mut b, false);
     Ok(b)
+}
+
+/// One of the game's mobs or a plugin's by its name there, and how it is saved here.
+fn mob(id: &str) -> Option<(&'static types::MobType, Compound)> {
+    let own = own::find(id);
+    let ty = own.map_or_else(|| types::by_bedrock(id), |own| Some(types::get(own.ty)))?;
+    let mut c = Compound::new();
+    c.insert("id", Tag::String(format!("minecraft:{}", ty.name)));
+    if let Some(own) = own {
+        c.insert(own::KEY, Tag::String(own.id.clone()));
+    }
+    Some((ty, c))
 }
 
 /// A frame, and what is in it.
@@ -281,10 +293,7 @@ fn tell(b: &mut Building, cell: usize, a: &Compound) {
             c.insert("auto", Tag::Byte(a.flag("auto") as i8));
         }
         "MobSpawner" => {
-            let mob = a.str("EntityIdentifier").and_then(types::by_bedrock);
-            if let Some(mob) = mob {
-                let mut entity = Compound::new();
-                entity.insert("id", Tag::String(format!("minecraft:{}", mob.name)));
+            if let Some((_, entity)) = a.str("EntityIdentifier").and_then(mob) {
                 let mut data = Compound::new();
                 data.insert("entity", Tag::Compound(entity));
                 c.insert("SpawnData", Tag::Compound(data));
@@ -303,6 +312,12 @@ fn tell(b: &mut Building, cell: usize, a: &Compound) {
         Some(l) if name == "brewing_stand" => c.insert("Items", items(l, |i| [3, 0, 1, 2].get(i).copied().unwrap_or(i))),
         Some(l) if !l.is_empty() => c.insert("Items", items(l, |i| i)),
         _ => {}
+    }
+    // What a chest gives when it is first opened: `loot_tables/chests/desert_pyramid.json`, or by Java's name for it.
+    if let Some(table) = a.str("LootTable").filter(|t| !t.is_empty()) {
+        let table = table.strip_prefix("loot_tables/").and_then(|t| t.strip_suffix(".json")).unwrap_or(table).to_ascii_lowercase();
+        c.insert("LootTable", Tag::String(if table.contains(':') { table } else { format!("minecraft:{table}") }));
+        c.insert("LootTableSeed", Tag::Long(a.int("LootTableSeed").unwrap_or(0)));
     }
     if let Some(n) = a.str("CustomName").filter(|n| !n.is_empty()) {
         c.insert("CustomName", Tag::String(n.into()));
@@ -326,9 +341,7 @@ fn pair(b: &mut Building, cell: usize, a: &Compound) {
 
 /// An entity as Java saves it: its kind, how it stands, its name and the looks both keep alike.
 fn living(e: &Compound) -> Option<Compound> {
-    let ty = types::by_bedrock(e.str("identifier")?)?;
-    let mut c = Compound::new();
-    c.insert("id", Tag::String(format!("minecraft:{}", ty.name)));
+    let (ty, mut c) = mob(e.str("identifier")?)?;
     if let Some(l @ Tag::List(..)) = e.get("Rotation") {
         c.insert("Rotation", l.clone());
     }

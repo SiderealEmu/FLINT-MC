@@ -16,7 +16,7 @@ pub struct Extra(Form);
 #[derive(Clone)]
 enum Form {
     Tags(Compound),
-    Packed(Arc<Small>),
+    Packed(Small),
 }
 
 impl Default for Extra {
@@ -70,7 +70,7 @@ impl Extra {
         if *c == *USUAL {
             self.0 = Form::Tags(USUAL.clone());
         } else if let Some(bytes) = written(c) {
-            self.0 = Form::Packed(Arc::new(Small::new(&bytes)));
+            self.0 = Form::Packed(Small::new(&bytes));
         }
     }
 

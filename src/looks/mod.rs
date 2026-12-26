@@ -103,6 +103,11 @@ pub async fn settled() {
     let _ = SETTLED.subscribe().wait_for(|done| *done).await;
 }
 
+/// Whether it is known by now.
+pub fn are_settled() -> bool {
+    *SETTLED.borrow()
+}
+
 /// Whether this server gives everyone that edition's look.
 pub fn is(style: Style) -> bool {
     STYLE.get().is_some_and(|s| s.0 == style)

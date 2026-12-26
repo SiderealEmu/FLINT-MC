@@ -30,7 +30,7 @@ pub struct Scheduled {
     pub ty: TickType,
 }
 
-/// What a chunk came with, in order, in a quarter of the room: land that players only see from
+/// What a chunk came with, in order, in a tenth of the room: land that players only see from
 /// afar never ticks, and new land has hundreds of these in each chunk (water that will run,
 /// leaves that will look for their tree).
 struct Waiting {
@@ -38,9 +38,12 @@ struct Waiting {
     /// The trigger tick of the first, and the lowest number.
     trigger: u64,
     sub: u64,
-    ticks: Box<[Waits]>,
+    len: u32,
+    /// A `Waits` after the other, each by what sets it apart from the one before it (`put`).
+    ticks: Box<[u8]>,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
 struct Waits {
     after: u32,
     y: i16,
@@ -49,6 +52,70 @@ struct Waits {
     /// z << 4 | x
     xz: u8,
     priority: i8,
+}
+
+/// What the first one is compared with.
+const NONE: Waits = Waits { after: 0, y: 0, ty: 0, sub: u16::MAX, xz: 0, priority: 0 };
+/// Another type, trigger tick or priority than the one before it: they follow.
+const TYPE: u8 = 1;
+const AFTER: u8 = 2;
+const PRIORITY: u8 = 4;
+/// The bits above are by how much its number is higher than that of the one before it. This much: it
+/// follows as a whole.
+const FAR: u8 = 31;
+
+impl Waits {
+    /// Most take three bytes: they lie in the order in which the chunk was made.
+    fn put(&self, before: &Waits, out: &mut Vec<u8>) {
+        let step = self.sub.wrapping_sub(before.sub).min(FAR as u16) as u8;
+        let other = |is: bool, bit: u8| if is { bit } else { 0 };
+        out.extend([other(self.ty != before.ty, TYPE) | other(self.after != before.after, AFTER) | other(self.priority != before.priority, PRIORITY) | step << 3, self.xz]);
+        let up = self.y.wrapping_sub(before.y);
+        match i8::try_from(up) {
+            Ok(up) if up != i8::MIN => out.push(up as u8),
+            _ => {
+                out.push(i8::MIN as u8);
+                out.extend(self.y.to_le_bytes());
+            }
+        }
+        if self.ty != before.ty {
+            out.extend(self.ty.to_le_bytes());
+        }
+        if self.after != before.after {
+            out.extend(self.after.to_le_bytes());
+        }
+        if self.priority != before.priority {
+            out.push(self.priority as u8);
+        }
+        if step == FAR {
+            out.extend(self.sub.to_le_bytes());
+        }
+    }
+
+    /// The next one of what `put` wrote.
+    fn take(before: &Waits, from: &mut &[u8]) -> Waits {
+        fn next<const N: usize>(from: &mut &[u8]) -> [u8; N] {
+            let (a, rest) = from.split_first_chunk().expect("it was written whole");
+            *from = rest;
+            *a
+        }
+        let [head, xz, up] = next(from);
+        let mut t = Waits { xz, y: before.y.wrapping_add(up as i8 as i16), ..*before };
+        if up as i8 == i8::MIN {
+            t.y = i16::from_le_bytes(next(from));
+        }
+        if head & TYPE != 0 {
+            t.ty = u16::from_le_bytes(next(from));
+        }
+        if head & AFTER != 0 {
+            t.after = u32::from_le_bytes(next(from));
+        }
+        if head & PRIORITY != 0 {
+            [t.priority] = next(from).map(|b| b as i8);
+        }
+        t.sub = if head >> 3 == FAR { u16::from_le_bytes(next(from)) } else { before.sub.wrapping_add((head >> 3) as u16) };
+        t
+    }
 }
 
 impl Waiting {
@@ -66,10 +133,21 @@ impl Waiting {
                 priority: t.priority,
             })
         };
-        Some(Waiting { chunk, trigger, sub, ticks: all.iter().map(small).collect::<Option<_>>()? })
+        let (mut out, mut before) = (Vec::with_capacity(all.len() * 4), NONE);
+        for t in all {
+            let t = small(t)?;
+            t.put(&before, &mut out);
+            before = t;
+        }
+        Some(Waiting { chunk, trigger, sub, len: all.len() as u32, ticks: out.into() })
     }
     fn iter(&self) -> impl Iterator<Item = Scheduled> {
-        self.ticks.iter().map(|t| Scheduled {
+        let (mut from, mut before) = (&*self.ticks, NONE);
+        let all = std::iter::from_fn(move || {
+            before = (!from.is_empty()).then(|| Waits::take(&before, &mut from))?;
+            Some(before)
+        });
+        all.map(|t| Scheduled {
             trigger: self.trigger + t.after as u64,
             priority: t.priority,
             sub: self.sub + t.sub as u64,
@@ -129,7 +207,7 @@ impl ChunkTicks {
         }))
     }
     fn len(&self) -> usize {
-        self.waiting.as_ref().map_or(0, |w| w.ticks.len()) + self.rows.values().map(|r| r.len()).sum::<usize>()
+        self.waiting.as_ref().map_or(0, |w| w.len as usize) + self.rows.values().map(|r| r.len()).sum::<usize>()
     }
     /// Something is about to happen to them.
     #[inline]
@@ -708,6 +786,17 @@ mod tests {
             assert!(want.iter().all(|w| t.blocks.has(w.pos, w.ty)));
             assert_eq!(t.blocks.remove_chunk(cp).unwrap(), want);
         }
+    }
+
+    /// As new land has them: water that will run and leaves, all in the order they were placed in.
+    #[test]
+    fn waiting_ticks_are_small() {
+        let mut rng = fastrand::Rng::with_seed(8);
+        let of = |i: u64, rng: &mut fastrand::Rng| Scheduled { trigger: 50, priority: 0, sub: 900 + i, pos: [rng.i32(0..16), 60 + (i / 40) as i32 + rng.i32(-9..9), rng.i32(16..32)], ty: 7 + (i / 100) as u16 };
+        let all: Vec<Scheduled> = (0..400).map(|i| of(i, &mut rng)).collect();
+        let w = Waiting::new(ChunkPos { x: 0, z: 1 }, &all).unwrap();
+        assert!(w.iter().eq(all) && w.len == 400);
+        assert!(w.ticks.len() < 400 * 3 + 20, "{}", w.ticks.len());
     }
 
     /// Ticks are collected in the order in which vanilla takes them from the chunks' queues

@@ -131,7 +131,7 @@ def hidden(a, rock):
 
 
 class Server:
-    def __init__(self, flint, cache, world, out, port, how):
+    def __init__(self, flint, cache, world, out, port, how, java='', looker=Looker):
         self.dir = out
         os.makedirs(out)
         os.symlink(os.path.abspath(cache), out + '/cache')
@@ -140,7 +140,7 @@ class Server:
         line = '' if os.environ.get('BEFORE') and how == 'false' else f'plain_buried_rock = {how}\n'
         with open(out + '/flint.toml', 'w') as f:
             f.write(f'online_mode = false\nlevel_type = "normal"\nseed = "12345"\ngamemode = "spectator"\nview_distance = {VIEW}\n'
-                    f'allow_flight = true\nfit_to_machine = false\n{line}[java]\nbind = "127.0.0.1:{port}"\n[bedrock]\nenabled = false\n[tuning]\nadaptive = false\n[anticheat]\nenabled = false\n[far_terrain]\nenabled = false\n'
+                    f'allow_flight = true\nfit_to_machine = false\n{line}[java]\nbind = "127.0.0.1:{port}"\n{java}[bedrock]\nenabled = false\n[tuning]\nadaptive = false\n[anticheat]\nenabled = false\n[far_terrain]\nenabled = false\n'
                     f'[rcon]\nenabled = true\nbind = "127.0.0.1:{port + 1}"\npassword = "watch"\n')
         self.p = subprocess.Popen([os.path.abspath(flint)], cwd=out, stdin=subprocess.DEVNULL, stdout=open(out + '/log', 'w'), stderr=subprocess.STDOUT)
         atexit.register(self.p.terminate)
@@ -150,7 +150,7 @@ class Server:
             except OSError: continue
             break
         javabot.setup('127.0.0.1', port, out, {})
-        self.c = Looker('Looker', out)
+        self.c = looker('Looker', out)
         self.c.pump(2)
 
 
@@ -233,4 +233,4 @@ def main():
     sys.exit(wrong > 0)
 
 
-main()
+if __name__ == '__main__': main()
