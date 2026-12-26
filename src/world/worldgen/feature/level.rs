@@ -8,7 +8,7 @@ use super::super::structure::FINALIZE;
 use super::super::layers::Values;
 use super::super::terrain::Proto;
 use crate::data::reloaded::Reloaded;
-use crate::world::chunk::{HM_MOTION_BLOCKING, HM_MOTION_BLOCKING_NO_LEAVES, HM_OCEAN_FLOOR, hm_test};
+use crate::world::chunk::{HM_MOTION_BLOCKING, HM_MOTION_BLOCKING_NO_LEAVES, HM_OCEAN_FLOOR, HM_WORLD_SURFACE, hm_test, not_air};
 use crate::data::blocks::{flag, registry};
 use crate::data::items::{Bits, tags};
 use std::collections::BTreeMap;
@@ -495,31 +495,14 @@ impl Proto {
         for (n, s) in e.non_air.iter_mut().zip(self.blocks.sections()) {
             *n = match s {
                 Values::All(b) => if is_air(b) { 0 } else { 4096 },
-                Values::Few(s) => s.plain().iter().filter(|b| !is_air(**b)).count() as u16,
-                Values::Each(s) => s.iter().filter(|b| !is_air(**b)).count() as u16,
+                Values::Few(s) => not_air(&s.plain()),
+                Values::Each(s) => not_air(s),
             };
         }
-        // The highest block there may be: above it is only air.
-        let highest = self.min_y + e.non_air.iter().rposition(|&n| n > 0).map_or(0, |s| s as i32 + 1) * 16 - 1;
-        for z in 0..16 {
-            for x in 0..16 {
-                let col = (x + z * 16) as usize;
-                let mut todo = FINAL.len();
-                let mut done = [false; 4];
-                let mut y = highest;
-                while y >= self.min_y && todo > 0 {
-                    let s = self.blocks[self.idx(x, y, z)];
-                    if !is_air(s) {
-                        for (k, &h) in FINAL.iter().enumerate() {
-                            if !done[k] && h.opaque(s) {
-                                e.heights[h as usize][col] = y + 1;
-                                done[k] = true;
-                                todo -= 1;
-                            }
-                        }
-                    }
-                    y -= 1;
-                }
+        let tops = self.blocks.tops();
+        for (h, kind) in [(Hm::WorldSurface, HM_WORLD_SURFACE), (Hm::OceanFloor, HM_OCEAN_FLOOR), (Hm::MotionBlocking, HM_MOTION_BLOCKING), (Hm::MotionBlockingNoLeaves, HM_MOTION_BLOCKING_NO_LEAVES)] {
+            for (to, top) in e.heights[h as usize].iter_mut().zip(&tops[kind]) {
+                *to = self.min_y + *top as i32;
             }
         }
         e.heights[Hm::WorldSurfaceWg as usize] = e.heights[Hm::WorldSurface as usize];
