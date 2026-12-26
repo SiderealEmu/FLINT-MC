@@ -57,9 +57,10 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Vec<String> 
         log::warn!("Safe mode leaves out what plugins add to the world too: new land will not have it");
     }
     let Gathered { files, patches, structures, gone_templates, tags, in_tags, by_plugins, unread } = gather(&found, &selected);
+    start_files::install_tags(packtags::merge_own(tags.files.clone(), tags.vanilla_at, &tags.gone, None).into_iter().collect());
+    *OWN_TAGS.lock() = Some(tags);
     template::set_sources(world.join("generated"), Some(template::PackTemplates { files: structures, vanilla_off: false, gone: gone_templates }));
     start_files::install(files, patches, in_tags, by_plugins, unread);
-    start_files::install_tags(tags);
     // (A plugin may have asked for a tag before its packs were there.)
     crate::data::items::tags_changed();
     notes
@@ -74,14 +75,27 @@ struct Gathered {
     structures: std::collections::HashMap<String, Cold>,
     /// Vanilla's templates that a pack takes away.
     gone_templates: std::collections::HashSet<&'static str>,
-    /// The tags of the game's own registries (`start_files::install_tags`).
-    tags: Files,
+    /// The tags of the game's own registries.
+    tags: OwnTags,
     /// What tags of these registries need and may not be there (`start_files::in_tags`).
     in_tags: Vec<(&'static str, String)>,
     /// The files that are a plugin's, or that one has changed.
     by_plugins: BTreeSet<String>,
     unread: Vec<Unread>,
 }
+
+/// The packs' tags of blocks, items, kinds of mobs and so on.
+struct OwnTags {
+    files: TagFiles,
+    selected: Vec<String>,
+    vanilla_at: Option<usize>,
+    gone: BTreeSet<&'static str>,
+}
+
+/// Nobody can say what blocks there are while the packs are read (plugins add theirs later). So their
+/// tags are first put together as if all they name were there (`start_files::early_tag`), and these
+/// files wait for `check`.
+static OWN_TAGS: parking_lot::Mutex<Option<OwnTags>> = parking_lot::Mutex::new(None);
 
 /// The files of each tag, by registry and id, each with its pack's place.
 type TagFiles = BTreeMap<(String, String), Vec<(usize, Value)>>;
@@ -112,7 +126,8 @@ fn gather(found: &[Pack], selected: &[String]) -> Gathered {
                 }
                 if !matches!(read, Err((_, false))) {
                     let tag = if ours { &mut tags } else { &mut own_tags }.entry((reg.to_string(), format!("{ns}:{name}"))).or_default();
-                    tag.extend(read.ok().map(|v| (at, v)));
+                    // (What a plugin names and nobody has does not cost the tag.)
+                    tag.extend(read.ok().map(|v| (at, if ours || !of_plugin(at) { v } else { packtags::needing_nothing(&v) })));
                 }
             }
             continue;
@@ -199,7 +214,7 @@ fn gather(found: &[Pack], selected: &[String]) -> Gathered {
     let merged = packtags::merge_checked(tags, vanilla_at, &gone, &|reg| start_files::REGISTRIES.contains(&reg), &exists, Some((selected, &mut |_, e| log::error!("{e}"))));
     let in_tags = wanted.into_inner().into_iter().collect();
     files.extend(merged);
-    Gathered { files, patches, structures, gone_templates, in_tags, by_plugins, unread, tags: packtags::merge_unasked(own_tags, vanilla_at, &gone).into_iter().collect() }
+    Gathered { files, patches, structures, gone_templates, in_tags, by_plugins, unread, tags: OwnTags { files: own_tags, selected: selected.to_vec(), vanilla_at, gone } }
 }
 
 /// What vanilla's tags need of its entries that packs took away, or have files for, which may turn
@@ -245,8 +260,13 @@ pub(super) fn report(errors: &BTreeMap<&str, Vec<String>>) -> String {
 /// stops the server like it stops vanilla.
 /// Blocks and items are all known now, those of plugins too, so their tags are worked out first.
 pub fn check() -> Result<(), String> {
+    // (What is wrong with them is told once all are read again, if the server starts at all.)
+    let mut told = Vec::new();
+    if let Some(OwnTags { files, selected, vanilla_at, gone }) = OWN_TAGS.lock().take() {
+        start_files::install_tags(packtags::merge_own(files, vanilla_at, &gone, Some((&selected, &mut |_, e| told.push(e)))).into_iter().collect());
+    }
     packtags::build_early();
-    if !start_files::any() {
+    if !start_files::any() && !start_files::tag_gone() {
         return Ok(());
     }
     let mut errors: BTreeMap<&str, Vec<String>> = BTreeMap::new();
@@ -267,6 +287,7 @@ pub fn check() -> Result<(), String> {
     }
     errors.values_mut().for_each(|list| list.sort());
     if !errors.is_empty() {
+        told.iter().for_each(|e| log::error!("{e}"));
         return Err(report(&errors));
     }
     if let Some((reg, id)) = crate::game::item_defaults::missing_entry() {
@@ -1433,6 +1454,37 @@ mod tests {
         assert!(e.contains(&unbound("enchantment", "minecraft:mending, fl:none, minecraft:sharpness")) && e.contains(&unbound("worldgen/feature", "minecraft:oak")), "{e}");
         // (Dimensions come later, and what items need.)
         assert!(!e.contains("fl:x") && !e.contains("jukebox_song"), "{e}");
+    }
+
+    /// Tags of blocks and kinds of mobs that vanilla's own land, dimensions and enchantments cannot do
+    /// without: one that a pack broke (what it names is not there), and one that it takes away.
+    #[test]
+    fn vanillas_files_need_their_tags() {
+        let Some(dir) = own_process("vanillas_files_need_their_tags") else { return };
+        let unknown = json!({"values": ["minecraft:nothing"]});
+        pack(&dir, &[("minecraft/tags/block/mud.json", unknown), ("minecraft/tags/block/infiniburn_end.json", json!({"values": [{"id": "minecraft:nothing", "required": false}, "dirt"]}))]);
+        let filter = json!({"block": [{"path": "tags/entity_type/sensitive_to_smite\\.json"}]});
+        std::fs::write(dir.join("datapacks/p/pack.mcmeta"), json!({"pack": {"min_format": 129, "max_format": 129, "description": "test"}, "filter": filter}).to_string()).unwrap();
+        read(&dir, None);
+        let e = check().unwrap_err();
+        // (`lush_ground_replaceable` needs it by way of three others.)
+        assert!(e.contains(">> Errors in element minecraft:clay_with_dripleaves: Missing tag: 'minecraft:lush_ground_replaceable' in 'minecraft:block'"), "{e}");
+        assert!(e.contains(">> Errors in element minecraft:smite: Missing tag: 'minecraft:sensitive_to_smite' in 'minecraft:entity_type'"), "{e}");
+        assert!(e.contains("ResourceKey[minecraft:root / minecraft:enchantment]: [minecraft:smite]") && e.contains("minecraft:moss_patch,") && !e.contains("the_end"), "{e}");
+    }
+
+    /// A plugin's tag may name what is not there (another plugin's block, say): the rest of it counts.
+    #[test]
+    fn a_plugins_tag_does_not_cost_the_start() {
+        use crate::game::plugin_packs::{self, PluginPack};
+        use crate::plugin::{WorldFile, WorldFileMode};
+        let Some(dir) = own_process("a_plugins_tag_does_not_cost_the_start") else { return };
+        let file = |path: &str, v: Value| WorldFile { path: path.into(), contents: v.to_string().into_bytes(), mode: WorldFileMode::Replace };
+        plugin_packs::install(vec![PluginPack::new("one", "One", vec![file("minecraft/tags/block/mud.json", json!({"values": ["other:mud", "#other:muds", "minecraft:gold_block"]}))])]);
+        read(&dir, None);
+        check().unwrap();
+        let mud = crate::game::predicate::read_tag("block", "minecraft:mud").unwrap();
+        assert!(mud.iter().any(|b| b.ends_with("gold_block")) && mud.iter().any(|b| b.ends_with("muddy_mangrove_roots")) && !mud.iter().any(|b| b.starts_with("other:")), "{mud:?}");
     }
 
     #[test]
