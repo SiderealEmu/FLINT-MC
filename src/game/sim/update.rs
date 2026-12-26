@@ -950,6 +950,16 @@ impl Sim {
         s
     }
 
+    /// Whether there is a comparator that `update_neighbour_for_output_signal` would tell.
+    pub(super) fn comparator_beside(&self, p: P) -> bool {
+        HORIZONTAL.into_iter().any(|d| {
+            let np = rel(p, d);
+            self.world.loaded_block_near(&self.near, np[0], np[1], np[2]).is_some_and(|s| {
+                kind::of(s) == Kind::Comparator || conductor(self.carrier(np)) && kind::of(self.bs(rel(np, d))) == Kind::Comparator
+            })
+        })
+    }
+
     /// `Level.updateNeighbourForOutputSignal`: comparators next to (or behind a conductor
     /// next to) a block whose analog output may have changed.
     pub(super) fn update_neighbour_for_output_signal(&mut self, p: P, block: u16) {

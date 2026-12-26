@@ -667,7 +667,7 @@ impl Template {
     fn place_entities(&self, l: &mut Region, pos: P, s: &Settings) {
         for e in &self.entities {
             let bp = transform(e.block_pos, s.mirror, s.rotation, s.pivot).add(pos);
-            if !s.bb.is_none_or(|bb| bb.is_inside(bp)) {
+            if !s.bb.is_none_or(|bb| bb.is_inside(bp)) || e.nbt.get("id").is_none() {
                 continue;
             }
             let mut tag = e.nbt.clone();
@@ -675,12 +675,16 @@ impl Template {
             let v = [rel[0] + pos.x as f64, rel[1] + pos.y as f64, rel[2] + pos.z as f64];
             tag.insert("Pos", Tag::List(6, v.iter().map(|d| Tag::Double(*d)).collect()));
             tag.remove("UUID");
+            // (`EntityType.create` reads the entity alone; who rode it stays behind.)
+            tag.remove("Passengers");
             if tag.get("block_pos").is_some() {
                 tag.insert("block_pos", Tag::IntArray(vec![bp.x, bp.y, bp.z]));
             }
-            let rot: Vec<f32> = tag.list("Rotation").unwrap_or(&[]).iter().map(|t| t.as_f64().unwrap_or(0.0) as f32).collect();
-            let (y, pitch) = (turned(rot.first().copied().unwrap_or(0.0), s), rot.get(1).copied().unwrap_or(0.0));
-            tag.insert("Rotation", Tag::List(5, vec![Tag::Float(y), Tag::Float(pitch)]));
+            if !hang(&mut tag, v, s) {
+                let rot: Vec<f32> = tag.list("Rotation").unwrap_or(&[]).iter().map(|t| t.as_f64().unwrap_or(0.0) as f32).collect();
+                let (y, pitch) = (turned(rot.first().copied().unwrap_or(0.0), s), rot.get(1).copied().unwrap_or(0.0));
+                tag.insert("Rotation", Tag::List(5, vec![Tag::Float(y), Tag::Float(pitch)]));
+            }
             if s.finalize_entities {
                 tag.insert(super::FINALIZE, Tag::Byte(1));
             }
@@ -702,6 +706,39 @@ fn turned(yaw: f32, s: &Settings) -> f32 {
         Mirror::None => a,
     };
     rotated + (mirrored - yaw)
+}
+
+/// An item frame or a painting of a template whose middle came to `middle` once it was laid. It looks the new
+/// way (`HangingEntity.rotate` and `mirror`) from the block that holds the spot (`snapTo`), so a painting of
+/// an even size may hang a block beside where its template has it. False: it is something else.
+fn hang(tag: &mut Compound, middle: [f64; 3], s: &Settings) -> bool {
+    use crate::game::mob::decor;
+    let painting = match tag.str("id").map(|id| id.strip_prefix("minecraft:").unwrap_or(id)) {
+        Some("painting") => true,
+        Some("item_frame" | "glow_item_frame") => false,
+        _ => return false,
+    };
+    let d = Dir::ALL[decor::saved_direction(tag, painting) as usize];
+    let yaw = |d: Dir| if d.is_horizontal() { (decor::dir_2d(d as u8) * 90) as f32 } else { 0.0 };
+    // (What `rotate` answers has the turn in it twice, and the other way round.)
+    let rotate = |d: Dir, r: Rotation| {
+        let d = r.rotate(d);
+        (d, wrap_degrees(yaw(d)) + [0.0, 270.0, 180.0, 90.0][r as usize])
+    };
+    let (d, rotated) = rotate(d, s.rotation);
+    let (d, mirrored) = rotate(d, if s.mirror.mirror(d) == d { Rotation::None } else { Rotation::Cw180 });
+    let block = middle.map(|v| v.floor() as i32);
+    let shape = if painting { decor::painting_box(block, d as u8, tag.str("variant").and_then(decor::variant_id).unwrap_or(0)) } else { decor::frame_box(block, d as u8, false) };
+    tag.insert("Pos", Tag::List(6, (0..3).map(|i| Tag::Double(shape.min[i] + 0.5 * (shape.max[i] - shape.min[i]))).collect()));
+    tag.insert("block_pos", Tag::IntArray(block.to_vec()));
+    if painting {
+        tag.insert("facing", Tag::Byte(decor::dir_2d(d as u8) as i8));
+        return true;
+    }
+    tag.insert("Facing", Tag::Byte(d as i8));
+    let pitch = [90.0, -90.0].get(d as usize).copied().unwrap_or(0.0);
+    tag.insert("Rotation", Tag::List(5, vec![Tag::Float(rotated + (mirrored - yaw(d))), Tag::Float(pitch)]));
+    true
 }
 
 fn wrap_degrees(a: f32) -> f32 {

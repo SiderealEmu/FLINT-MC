@@ -376,9 +376,10 @@ impl Sim {
             let mut dice = Default::default();
             for e in &p.extra.entities {
                 let id = self.add_generated(e, &mut dice);
-                // (Vanilla turns it after its data are read, which bring what they say into one full turn.)
+                // (Vanilla turns it after its data are read, which bring what they say into one full turn, and
+                // a frame to how it hangs.)
                 if let (Some(id), Some([yaw, pitch])) = (id, e.numbers::<2>("Rotation").map(|v| v.map(|n| n as f32)))
-                    && yaw.abs() >= 360.0
+                    && (yaw.abs() >= 360.0 || self.mob(id).is_some_and(|m| matches!(m.ty, mob::types_gen::id::ITEM_FRAME | mob::types_gen::id::GLOW_ITEM_FRAME)))
                 {
                     self.turn_ent(id, [yaw, pitch]);
                     if let Some(m) = self.mob_mut(id) {
@@ -405,6 +406,7 @@ impl Sim {
             _ => {}
         }
         self.world.set_block_entity(pos[0], pos[1], pos[2], ty, c);
+        self.listener_loaded(pos);
         match ty {
             "command_block" => self.command_block_loaded(pos, None),
             "structure_block" | "jigsaw" => return self.game_master_block_loaded(pos),
@@ -447,7 +449,7 @@ impl template::Ground for Sim {
         self.update_neighbors_at(p, kind::block(new));
     }
     fn data_changed(&mut self, p: P) {
-        self.contents_changed(at(p));
+        self.data_put(at(p));
     }
 }
 
@@ -541,6 +543,94 @@ mod tests {
             assert_eq!(run(&mut s, &format!("execute if block {b}")), "Test passed", "{b}");
         }
         template::forget("flint:heard");
+    }
+
+    /// Frames of a template that is turned or mirrored look the new way, at the yaw vanilla leaves them with
+    /// (seen on a vanilla server). Who rode an entity of the template does not come along.
+    #[test]
+    fn frames_turn_with_their_template() {
+        use crate::nbt::Tag;
+        use crate::world::worldgen::structure::template::{self, Template};
+        let mut s = sim("place-frames");
+        run(&mut s, "forceload add 0 0 47 47");
+        let text = r#"{size:[8,7,12],palette:[{id:"minecraft:air"}],blocks:[{pos:[0,0,0],state:0}],entities:[
+            {pos:[2.5d,0.0d,5.5d],blockPos:[2,0,5],nbt:{id:"minecraft:pig",NoAI:1b,NoGravity:1b,Tags:["r"],Passengers:[{id:"minecraft:chicken",Tags:["r"]}]}},
+            {pos:[3.96875d,1.5d,3.5d],blockPos:[3,1,3],nbt:{id:"minecraft:item_frame",Facing:4b,Fixed:1b,Tags:["r","a"],block_pos:[I;6,-57,3],Rotation:[90f,0f]}},
+            {pos:[2.5d,1.5d,8.03125d],blockPos:[2,1,8],nbt:{id:"minecraft:glow_item_frame",Facing:3b,Fixed:1b,Tags:["r","b"],block_pos:[I;5,-57,8],Rotation:[0f,0f]}}]}"#;
+        let Ok(Tag::Compound(c)) = crate::command::snbt::parse_str(text) else { panic!("{text}") };
+        template::store("flint:frames", Template::from_nbt(&c));
+        for (how, a, b) in [
+            ("none none", ([3.96875, 3.5], 90.0, 4), ([2.5, 8.03125], 0.0, 3)),
+            ("clockwise_90 none", ([-2.5, 3.96875], -270.0, 2), ([-7.03125, 2.5], 360.0, 4)),
+            ("180 front_back", ([3.96875, -2.5], 270.0, 4), ([2.5, -7.03125], -360.0, 2)),
+            ("counterclockwise_90 left_right", ([-2.5, -2.03125], -90.0, 2), ([-7.96875, -1.5], -360.0, 5)),
+            ("none front_back", ([-2.96875, 3.5], -90.0, 5), ([-1.5, 8.03125], 0.0, 3)),
+            ("none left_right", ([3.96875, -2.5], 90.0, 4), ([2.5, -7.03125], -180.0, 2)),
+        ] {
+            run(&mut s, &format!("place template flint:frames 20 -58 20 {how}"));
+            assert_eq!(run(&mut s, "execute if entity @e[tag=r]"), "Test passed. Count: 3", "{how}");
+            for (tag, ([x, z], yaw, facing)) in [("a", a), ("b", b)] {
+                let mut get = |path: &str| run(&mut s, &format!("data get entity @e[tag={tag},limit=1] {path}")).split_once("data: ").unwrap().1.to_string();
+                let is = (get("Pos"), get("Rotation[0]"), get("Facing"));
+                assert_eq!(is, (format!("[{:?}d, -56.5d, {:?}d]", 20.0 + x, 20.0 + z), format!("{yaw:?}f"), format!("{facing}b")), "{tag} {how}");
+            }
+            run(&mut s, "kill @e[tag=r]");
+        }
+        template::forget("flint:frames");
+        // A structure block keeps the riders with who carries them only.
+        run(&mut s, "summon pig 30 -58 30 {NoAI:1b,NoGravity:1b,Passengers:[{id:\"chicken\"}]}");
+        let t = s.template_from_world([28, -60, 28], [5, 6, 5], true, "", 0);
+        let kept: Vec<_> = t.entities.iter().map(|e| (e.nbt.str("id"), e.nbt.list("Passengers").map_or(0, |l| l.len()))).collect();
+        assert_eq!(kept, [(Some("minecraft:pig"), 1), (None, 0)]);
+    }
+
+    /// A block that a command or a template gives data is heard of, however strictly it is put there: a comparator
+    /// on nothing looks again and pops off, and a sensor hears a shelf that is filled.
+    #[test]
+    fn data_of_new_blocks_are_heard_of() {
+        use crate::nbt::Tag;
+        use crate::world::worldgen::structure::template::{self, Template};
+        let mut s = sim("place-data-heard");
+        run(&mut s, "forceload add 0 0 15 15");
+        run(&mut s, "setblock 1 -45 1 chest");
+        let mut stays = |line: &str| {
+            run(&mut s, "fill 0 -50 0 15 -49 15 air strict");
+            run(&mut s, "setblock 5 -50 5 comparator strict");
+            run(&mut s, line);
+            run(&mut s, "execute if block 5 -50 5 comparator") == "Test passed"
+        };
+        assert!(stays("setblock 6 -50 5 chest strict"));
+        assert!(stays("setblock 6 -50 5 chest{Items:[]} strict"), "nothing it did not have");
+        assert!(!stays("setblock 6 -50 5 chest{Items:[{Slot:0b,id:\"stone\"}]} strict"));
+        assert!(!stays("fill 6 -50 5 6 -50 6 chest{Items:[{Slot:0b,id:\"stone\"}]} strict"));
+        assert!(!stays("clone 1 -45 1 1 -45 1 6 -50 5 strict"));
+        assert!(!stays("setblock 5 -50 4 white_banner{patterns:[{pattern:\"cross\",color:\"red\"}]} strict"));
+        let text = r#"{size:[1,1,1],entities:[],palette:[{id:"minecraft:oak_shelf"}],blocks:[{pos:[0,0,0],state:0,nbt:{id:"minecraft:shelf",Items:[]}}]}"#;
+        let Ok(Tag::Compound(c)) = crate::command::snbt::parse_str(text) else { panic!("{text}") };
+        template::store("flint:shelf", Template::from_nbt(&c));
+        for (line, hears) in [("setblock 8 -50 8 oak_shelf", false), ("place template flint:shelf 8 -50 8", true), ("clone 1 -40 1 1 -40 1 8 -50 8 strict", true), ("setblock 8 -50 8 oak_shelf{Items:[{Slot:1b,id:\"stone\"}]}", true)] {
+            run(&mut s, "setblock 1 -40 1 oak_shelf");
+            run(&mut s, "setblock 8 -50 8 air");
+            run(&mut s, "setblock 8 -50 10 sculk_sensor");
+            s.run_tick();
+            run(&mut s, line);
+            for _ in 0..4 {
+                s.run_tick();
+            }
+            assert_eq!(run(&mut s, "execute if block 8 -50 10 sculk_sensor[sculk_sensor_phase=active]") == "Test passed", hears, "{line}");
+            run(&mut s, "setblock 8 -50 10 air");
+        }
+        // A sensor that reads data forgets what it heard before: here the torch that it leaves without a foothold.
+        for (block, hears) in [("sculk_sensor", true), ("sculk_sensor{last_vibration_frequency:3}", false)] {
+            run(&mut s, "fill 8 -50 10 8 -49 10 air strict");
+            run(&mut s, "setblock 8 -50 10 stone");
+            run(&mut s, "setblock 8 -49 10 torch");
+            run(&mut s, &format!("setblock 8 -50 10 {block}"));
+            assert_eq!(run(&mut s, "execute if block 8 -49 10 air"), "Test passed");
+            let heard = run(&mut s, "data get block 8 -50 10 listener.selector.event.game_event");
+            assert_eq!(heard.ends_with("\"minecraft:block_destroy\""), hears, "{block}: {heard}");
+        }
+        template::forget("flint:shelf");
     }
 
     /// The generator is only shown what is near a template. With all of the land before it, it
