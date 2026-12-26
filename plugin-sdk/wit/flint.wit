@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.136.0;
+package flint:plugin@0.137.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2357,7 +2357,11 @@ interface types {
         /// Block/Item"): its `elements`, boxes `from` and `to` in sixteenths of a block
         /// (0 to 16 is one block; a little outside is allowed), each with its `faces` and
         /// an optional `rotation` (one axis, -45 to 45 degrees). A face names its picture
-        /// `#key` and may give its `uv`. Anything else in the JSON is left out.
+        /// `#key` and may give its `uv`. `"flint:reach"` beside `elements` is
+        /// for a model a display's translation draws elsewhere, or a very large one: how many
+        /// blocks round the display's place it can be seen (2 without it, at most 4096).
+        /// Bedrock leaves a model out while none of that is in view. Anything else in the
+        /// JSON is left out.
         model: string,
         /// The pictures the faces name: (`key`, PNG bytes). Square, 16x16 to 64x64.
         textures: list<tuple<string, list<u8>>>,
@@ -3691,6 +3695,20 @@ interface types {
         ender-chest,
     }
 
+    /// A command of the server (`commands`).
+    record known-command {
+        /// What is typed after the `/`: `give`, or `gems:find` where another plugin has `find`.
+        name: string,
+        /// Its other names.
+        aliases: list<string>,
+        /// One line about what it does. Empty for the game's own commands.
+        description: string,
+        /// How it is written, a line for each way: `/give <targets> <item> [<count>]`.
+        usage: list<string>,
+        /// The plugin it is from. None: the game's own, or Flint's.
+        plugin: option<string>,
+    }
+
     /// Somebody who has been on this server, whether they are online or not (`get-known-player`).
     record known-player {
         uuid: string,
@@ -4801,7 +4819,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress, known-command};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -6228,6 +6246,15 @@ interface server {
     /// The ids a tag lists (`minecraft:logs`, a data pack's `mypack:ores`), those of the tags
     /// in it included. None when there is no such tag.
     tag-members: func(kind: tag-kind, tag: string) -> option<list<string>>;
+    /// The tags there are of a kind, those of plugins and data packs among them: `minecraft:logs`.
+    tags: func(kind: tag-kind) -> list<string>;
+    /// The names of all there is of a kind: the game's own first, then what plugins and data
+    /// packs bring. `block`, `item`, `entity_type`, `enchantment`, `mob_effect`, `potion`,
+    /// `attribute`, `biome`, `structure`, `dimension`, `sound_event`, `particle_type`,
+    /// `damage_type`, `recipe`, `advancement`, `loot_table`, `painting_variant`, `jukebox_song`,
+    /// `villager_profession` and the game's other registries, under the names it has for them.
+    /// Fails where there is none of that name, and says which there are.
+    registry: func(name: string) -> result<list<string>, string>;
     /// Whether a tag lists an id. A block may be given as its state, as `get-block` gives it.
     /// A plugin's tool or armour piece is also in the tags of the vanilla item it works like
     /// (an axe in `minecraft:axes`).
@@ -6450,6 +6477,9 @@ interface server {
     /// have). There the game's own command goes first where a plugin's has the same name;
     /// `/<plugin>:<name>` always is the plugin's.
     register-command: func(spec: command-spec) -> result<_, string>;
+    /// The commands of the server by name, the game's own and all plugins': those a player may
+    /// use, or without one all there are. None for a player who is not here.
+    commands: func(player: option<s32>) -> list<known-command>;
     /// In `on-command`: what the parts of the command were given, in the order they were typed,
     /// its words included. The server has worked them out already: players are here, points
     /// are worked out from where the command is run. Empty for a command without `forms`.
