@@ -717,3 +717,26 @@ fn data_changes_only_what_it_says() {
     merge(&mut t, cloud, "{Duration:600}");
     assert_eq!(touched(&t), was);
 }
+
+/// Who has died and is given health by data can be found again, but goes all the same, once its
+/// second is over (`dead` is not in the data).
+#[test]
+fn data_brings_nobody_back() {
+    let mut t = sim("mob-data-dead");
+    calm(&mut t);
+    let (_p, _rx) = join(&mut t, [20.5, -60.0, 20.5]);
+    let cow = t.summon_nbt("cow", [0.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
+    run(&mut t, 1);
+    t.console_command("damage @e[type=cow,limit=1] 100", false);
+    run(&mut t, 3);
+    let found = |t: &mut TestSim| t.console_command("execute if entity @e[type=cow]", false).concat().contains("passed");
+    assert!(!found(&mut t));
+    let mut c = t.mob_nbt(cow).unwrap();
+    c.insert("Health", Tag::Float(8.0));
+    assert!(t.load_mob_nbt(cow, &c));
+    assert!(found(&mut t));
+    run(&mut t, 10);
+    assert!(found(&mut t));
+    run(&mut t, 10);
+    assert!(!t.mobs.list.contains_key(&cow));
+}

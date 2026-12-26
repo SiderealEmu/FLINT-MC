@@ -509,7 +509,8 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
     (new.extinguish_cooldown, new.stuck_things, new.portal.inside) = (old.extinguish_cooldown, old.stuck_things, old.portal.inside);
     (new.fresh, new.unheard) = (old.fresh, old.unheard);
     new.moves = std::mem::take(&mut old.moves);
-    (new.dead, new.revived) = (old.dead && new.health <= 0.0, old.revived || old.dead && new.health > 0.0);
+    // (Health does not bring back who has died.)
+    new.dead = old.dead;
     if old.has_rare() {
         (new.using, new.stabbed) = (old.using, std::mem::take(&mut old.stabbed));
         (new.in_boat, new.dry_below, new.leash_spin, new.steer) = (old.in_boat, old.dry_below, old.leash_spin, old.steer.take());

@@ -1627,9 +1627,6 @@ pub struct Rare {
     /// Sitting in a boat that is not under water: how high the boat goes. Fluids touch only
     /// what is above that (`AbstractBoat.modifyPassengerFluidInteractionBox`).
     pub dry_below: Option<f64>,
-    /// It had died already when data gave it health again (vanilla's `dead` stays set): its next death
-    /// is none that anybody notes, it leaves nothing.
-    pub revived: bool,
     /// Why it was in the world at first, for one that was saved or changed worlds since
     /// (see `first_reason`).
     pub came_as: Option<SpawnReason>,
@@ -1652,7 +1649,7 @@ pub struct Rare {
 crate::clone_fields!(Rare {
     body, missing_own, errand, duty, hunt, stays_until, no_jumps_until, keeps_job_until, last_hurt_by_uuid, last_hurt_by_player, last_hurt_by_player_time, last_hurt_mob,
     last_hurt_mob_time, last_damage, last_damage_tick, fx, lit, equipment, drop_chances, swing, death_loot, spared, impulse, locator_icon,
-    custom_data, team, unfit_target, home, leash, leash_spin, steer, boarding_cooldown, controlled, jockey, using, stabbed, in_boat, dry_below, revived, came_as,
+    custom_data, team, unfit_target, home, leash, leash_spin, steer, boarding_cooldown, controlled, jockey, using, stabbed, in_boat, dry_below, came_as,
     seen_by, forced_age, forced_age_timer, age_lock_timer, in_love, love_cause, owner, vibration, angry_at,
 });
 
@@ -1731,7 +1728,7 @@ macro_rules! usual_fields {
 usual_fields!(Rare {
     body, missing_own, errand, duty, hunt, stays_until, no_jumps_until, keeps_job_until, last_hurt_by_uuid, last_hurt_by_player, last_hurt_by_player_time, last_hurt_mob,
     last_hurt_mob_time, last_damage, last_damage_tick, fx, lit, equipment, drop_chances, swing, death_loot, spared, impulse, locator_icon,
-    custom_data, team, unfit_target, home, leash, leash_spin, steer, boarding_cooldown, controlled, jockey, using, stabbed, in_boat, dry_below, revived, came_as,
+    custom_data, team, unfit_target, home, leash, leash_spin, steer, boarding_cooldown, controlled, jockey, using, stabbed, in_boat, dry_below, came_as,
     seen_by, forced_age, forced_age_timer, age_lock_timer, in_love, love_cause, owner, vibration, angry_at,
 });
 
@@ -1775,7 +1772,6 @@ impl Rare {
         stabbed: Vec::new(),
         in_boat: false,
         dry_below: None,
-        revived: false,
         came_as: None,
         seen_by: None,
         forced_age: 0,
@@ -2245,8 +2241,9 @@ impl Mob {
 
     // ----- state -----
 
+    /// (`dead` says nothing here: who died and has health again by data is found until it is gone.)
     pub fn alive(&self) -> bool {
-        !self.removed && self.health > 0.0 && !self.dead
+        !self.removed && self.health > 0.0
     }
     pub fn is_baby(&self) -> bool {
         self.baby_age < 0

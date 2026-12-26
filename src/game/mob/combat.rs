@@ -502,7 +502,7 @@ pub fn totem(m: &Mob) -> Option<usize> {
 
 /// `LivingEntity.die`: drops, experience, the death animation.
 pub fn die(m: &mut Mob, cx: &mut Cx, d: Damage) {
-    if m.removed || m.dead || m.revived {
+    if m.removed || m.dead {
         return;
     }
     super::sleep::wake(m, cx);
