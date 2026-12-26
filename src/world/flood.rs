@@ -327,6 +327,8 @@ struct Layer {
     spread: Bits,
     /// Blocks put out. Until the end of `follow` they have the level they had.
     gone: Bits,
+    /// Some went out, if only for a moment.
+    went: bool,
     /// Those of them whose neighbours are still to be looked at.
     out: Bits,
     /// Blocks that light may come to now, from wherever it is around them.
@@ -405,6 +407,8 @@ impl Buffers {
 /// The layers a flood changed: of which chunk (its slot), how high, and where they are.
 pub struct Changed {
     these: Vec<(usize, i32, usize)>,
+    /// Those in which light went out, and is as it was.
+    back: Vec<(usize, i32)>,
     of: Buffers,
 }
 
@@ -482,7 +486,7 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
         };
         let kinds = if let What::One(k) = self.secs[sec as usize].what { Some(k) } else { None };
         let n = self.of.layers.len() as u32;
-        self.of.layers.push(Layer { levels, were: levels, kinds, asked: 0, spread: NONE, gone: NONE, out: NONE, open: NONE, waits: [0; 2], at: at as u32, sec, y: ly as u32 & 15 });
+        self.of.layers.push(Layer { levels, were: levels, kinds, asked: 0, spread: NONE, gone: NONE, went: false, out: NONE, open: NONE, waits: [0; 2], at: at as u32, sec, y: ly as u32 & 15 });
         self.look[at] = n + 2;
         n
     }
@@ -629,6 +633,7 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
     pub fn put_out(&mut self, at: At) {
         let l = self.layer(at.layer);
         l.gone |= Bits::one(at.i);
+        l.went |= level(&l.levels, at.i) > 0;
         l.out |= Bits::one(at.i);
         self.wait(at.layer, OUT, 0);
     }
@@ -966,6 +971,7 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
         l.gone |= dark;
         l.out |= dark;
         if dark.any() {
+            l.went = true;
             let next = brightest(&l.levels, dark);
             self.wait(n, OUT, next);
         }
@@ -974,23 +980,32 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
 
     pub fn changed(mut self) -> Changed {
         let one = self.wide * self.deep;
-        let mut these = Vec::new();
+        let (mut these, mut back) = (Vec::new(), Vec::new());
         for (n, l) in self.of.layers.iter().enumerate() {
-            if l.levels != l.were {
+            let place = || {
                 let (h, column) = (l.at as usize / one, l.at as usize % one);
-                these.push(((column / self.wide - 1) * (self.wide - 2) + column % self.wide - 1, self.low + h as i32 - 1, n));
+                ((column / self.wide - 1) * (self.wide - 2) + column % self.wide - 1, self.low + h as i32 - 1)
+            };
+            if l.levels != l.were {
+                let (slot, ly) = place();
+                these.push((slot, ly, n));
+            } else if l.went {
+                back.push(place());
             }
         }
         self.of.look = std::mem::take(&mut self.look);
         self.of.sec_at = std::mem::take(&mut self.sec_at);
-        Changed { these, of: self.of }
+        Changed { these, back, of: self.of }
     }
 }
 
 impl Changed {
     /// Writes them back, and gives back what the next flood can use.
     pub fn write<V: LightView + ?Sized>(self, v: &mut V, sky: bool) -> Buffers {
-        let Changed { these, mut of } = self;
+        let Changed { these, back, mut of } = self;
+        for (slot, ly) in back {
+            v.relit(slot, sky, (ly >> 4) as usize);
+        }
         for (slot, ly, n) in these {
             let c = v.chunk_mut(slot);
             let li = (ly >> 4) as usize;
@@ -1002,6 +1017,7 @@ impl Changed {
                     *to = row_of(&l.levels, z).to_le_bytes();
                 }
             }
+            v.relit(slot, sky, li);
         }
         of.layers.clear();
         of.rows.clear();

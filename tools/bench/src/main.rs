@@ -12,6 +12,8 @@
 //!
 //! FLINT_BENCH_VIEW: the view distance every bot asks for (default 10).
 //! FLINT_BENCH_MIXES: set, the first bot tells which packets came to it together.
+//! FLINT_BENCH_DUMP: a file to which the first bot writes every packet it gets: the bytes it took on the wire and its
+//! length (4 bytes each, little endian), then the packet itself.
 //!
 //! Modes:
 //!   walk             circles on the ground where the server put the bot (default)
@@ -194,6 +196,7 @@ struct Conn {
     deflate: Compress,
     out: Vec<u8>,
     stats: Arc<Stats>,
+    dump: Option<std::io::BufWriter<std::fs::File>>,
 }
 
 impl Conn {
@@ -268,6 +271,12 @@ impl Conn {
                     let slot = &self.stats.by_id[(id as usize) & 0xff];
                     slot.0.fetch_add(1, Relaxed);
                     slot.1.fetch_add(wire, Relaxed);
+                    if let Some(f) = &mut self.dump {
+                        use std::io::Write;
+                        f.write_all(&(wire as u32).to_le_bytes())?;
+                        f.write_all(&(data.len() as u32).to_le_bytes())?;
+                        f.write_all(&data)?;
+                    }
                     return Ok((id, data[k..].to_vec()));
                 }
             }
@@ -289,7 +298,9 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
     let t0 = Instant::now();
     let s = TcpStream::connect(&addr).await?;
     s.set_nodelay(true)?;
-    let mut c = Conn { enc: None, dec: None, s, buf: Vec::new(), start: 0, threshold: None, inflate: Decompress::new(true), deflate: Compress::new(Compression::new(1), true), out: Vec::new(), stats: stats.clone() };
+    let first = name.trim_start_matches(|c: char| !c.is_ascii_digit()).parse() == Ok(0);
+    let dump = std::env::var_os("FLINT_BENCH_DUMP").filter(|_| first).map(std::fs::File::create).transpose()?.map(std::io::BufWriter::new);
+    let mut c = Conn { enc: None, dec: None, s, buf: Vec::new(), start: 0, threshold: None, inflate: Decompress::new(true), deflate: Compress::new(Compression::new(1), true), out: Vec::new(), stats: stats.clone(), dump };
     let (host, port) = addr.rsplit_once(':').unwrap();
     let mut b = Vec::new();
     put_var(&mut b, PROTOCOL);
