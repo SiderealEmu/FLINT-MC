@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.135.0;
+package flint:plugin@0.136.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2652,6 +2652,11 @@ interface types {
         animations: option<string>,
         /// The bone that turns to where the mob looks.
         head: option<string>,
+        /// Whether the armour it wears is drawn on it, on the bones named `head`, `body`, `rightArm`,
+        /// `leftArm`, `rightLeg` and `leftLeg`, as on a person's. It looks right where those
+        /// have about the size of a person's. Java players need 1.21.4 or newer for it. False: nobody sees
+        /// what it wears.
+        armour: bool,
     }
 
     /// What a mob of the plugin's own looks like, to players of both editions.

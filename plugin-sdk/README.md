@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.135.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.136.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -237,7 +237,7 @@ add the most.
 
 Past the last one there can be more blocks of every kind. The ones with the most looks are then
 drawn for Java players by an entity each, which they cannot tell from a block but for small things
-(such blocks show no cracks while they are dug). It takes more of their computers, though: a few thousand of
+(the cracks while they are dug lie on their outline). It takes more of their computers, though: a few thousand of
 them in sight are fine, a mountain range of them is not. `/plugins room` names these blocks. Bedrock
 players get real blocks, however many there are. (Only [liquids](guide/blocks.md#liquids-of-your-own) have an end:
 past the last one they look like water to Java players. And Java players older than 1.21.4 see
