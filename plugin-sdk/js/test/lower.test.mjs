@@ -1,0 +1,116 @@
+// Scripts are written another way before the engine gets them: `scripts/lower.js`, here in Node.
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { lowered } from '../scripts/lower.js'
+
+/** What a module exports, with `given` for what it imports. */
+function run(source, given = {}) {
+  const { needs, body } = lowered(source)
+  // (Every line of the script stays where it is, one further down.)
+  assert.equal(body.split('\n').length, source.split('\n').length + 1)
+  const exports = {}
+  const own = (all, ofAnother) => {
+    const { default: main, ...more } = Object.getOwnPropertyDescriptors(all)
+    Object.defineProperties(exports, main && !ofAnother ? { default: main, ...more } : more)
+  }
+  const asynchronous = async (self, args, body) => {
+    const steps = body.apply(self, args)
+    let next = steps.next()
+    while (!next.done) {
+      let value, error
+      try {
+        value = await next.value
+      } catch (e) {
+        error = [e]
+      }
+      next = error ? steps.throw(error[0]) : steps.next(value)
+    }
+    return next.value
+  }
+  const each = of => of[Symbol.asyncIterator]?.() ?? of[Symbol.iterator]()
+  new Function('$own', '$import', '$async', '$each', `'use strict';${body}`)(own, name => given[name], asynchronous, each)
+  return { needs, exports }
+}
+
+test('imports and exports', () => {
+  const { needs, exports } = run(
+    `#!/usr/bin/env node
+import a, { b as c, 'd-e' as f } from 'x' // two
+import * as all from 'y'; import 'z'
+export { c, f as 'an f', g as default }
+export * from 'y'
+export * as y from 'y'
+export { one as first } from 'y'
+export const { h, i: [j = 4, ...k], ...l } = { h: a, i: [undefined, 1, 2], m: all.one }, n = 5
+export function g() { return n }
+export class O {}
+export
+  let p = 6
+`,
+    { x: { default: 1, b: 2, 'd-e': 3 }, y: { one: 1, default: 'not this' } },
+  )
+  assert.deepEqual(needs, ['x', 'y', 'z'])
+  const { O, g, default: main, ...others } = exports
+  assert.deepEqual({ ...others }, { c: 2, 'an f': 3, one: 1, y: { one: 1, default: 'not this' }, first: 1, h: 1, j: 4, k: [1, 2], l: { m: 1 }, n: 5, p: 6 })
+  assert.deepEqual([g(), main, O.name], [5, g, 'O'])
+})
+
+test('every kind of async function', async () => {
+  const { exports } = run(`
+const later = x => new Promise(done => setTimeout(() => done(x), 1))
+export class A {
+  #n = 1
+  static async of() { return new A() }
+  async #own(x) { return await later(this.#n + x) }
+  async 'a b'() { return await this.#own(1) }
+  async ['c' + 1]() { return this }
+}
+export const o = { async: 1, async async(/* ( */) { return 2 }, async run({ a }, b = 3) { return a + b } }
+export async function sum(list, wait = later) { // a comment (
+  let all = 0
+  for await (const x of list)
+    all += x
+  await later()
+  await later() || all++
+  ;(await later({ add: n => (all += n) })).add(await later(1))
+  return all
+}
+export const short = async x => await later(x) + 1
+export const object = async (x) => ({ x: await later(x) })
+export const nested = async () => async y => async () => { return (await later(y)) + \`\${await later('!')}\` }
+export const catches = async function () {
+  try {
+    await (async () => { throw new Error('no') })()
+  } catch ({ message }) { return message } finally { await later() }
+}
+export const self = { async outer() { return [1].map(() => this)[0] === self && (await (async () => this)()) === self } }
+export async function first(lists) {
+  outer: for await (const list of lists) {
+    let y
+    for await (y of list) { if (y > 2) continue outer; if (y === 2) return 'two' }
+  }
+}
+export default async () => {
+  const yes = true
+  return yes
+}`)
+  const { A, o, sum, short, object, nested, catches, self, first } = exports
+  const a = await A.of()
+  assert.deepEqual([await a['a b'](), await a.c1(), await o.async(), await o.run({ a: 1 })], [2, a, 2, 4])
+  assert.deepEqual([await sum([1, 2]), await short(1), await object(4), await (await (await nested())(5))()], [5, 2, { x: 4 }, '5!'])
+  assert.deepEqual([await catches(), await self.outer(), await first([[3, 2], [1, 2]]), await exports.default()], ['no', true, 'two', true])
+})
+
+test('what scripts cannot have is told with its place', () => {
+  const wrong = [
+    ['const a = 1\nawait a', 2, 0, /nothing to wait for/],
+    ['for await (const a of []) {}', 1, 0, /nothing to wait for/],
+    ['const a = () => import("b")', 1, 16, /at its top/],
+    ['async function* a() {}', 1, 0, /async function\*/],
+    ['class A extends B { async a() { super.a() } }', 1, 32, /super/],
+    ['let a =\n  ]', 2, 2, /Unexpected token/],
+  ]
+  for (const [source, line, column, why] of wrong) {
+    assert.throws(() => lowered(source), error => error instanceof SyntaxError && error.loc.line === line && error.loc.column === column && why.test(error.message))
+  }
+})

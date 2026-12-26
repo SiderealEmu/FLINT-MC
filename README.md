@@ -87,7 +87,8 @@ nothing to install on their side.
 The [official plugins](https://github.com/SiderealEmu/FLINT-MC-PLUGINS) include a port of the
 Create mod, flying ships, maps, waystones, skills, new biomes and bosses, and server management.
 To make your own in Rust, Java, Kotlin, JavaScript, TypeScript, Python or Go, start with the
-[plugin SDK](plugin-sdk).
+[plugin SDK](plugin-sdk). For a small one, a single `.js` file in the server's `plugins` folder will do: it
+[runs as it is](plugin-sdk/js/README.md#scripts), with nothing to install or build.
 
 Java players who like can add the optional [companion mod](companion), which makes plugin
 blocks feel like real ones and can show a server's own lighting and shadows.

@@ -1,0 +1,359 @@
+//! Scripts: plugins that are one file of JavaScript in the plugins folder (`plugins/welcome.js`), with
+//! nothing to install or build.
+//!
+//! What runs them is a plugin itself, one for all of them, that Flint holds: the JavaScript engine with
+//! the JavaScript SDK in it (`npm run scripts` in plugin-sdk/js makes it, before Flint is built). Each instance of it asks which script it is and becomes that one, so everything else in here
+//! that has to do with plugins knows nothing of scripts.
+
+use super::compiled;
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::{Component as Part, Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime};
+use wasmtime::component::{Component, Linker};
+use wasmtime::{Engine, StoreContextMut as Of};
+
+/// What runs scripts, packed. (Empty in a Flint that was built without it.)
+static RUNNER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/scripts.wasm.gz"));
+
+/// What editors know of what scripts can use, packed. (Empty as well then.)
+static TYPES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/scripts.d.ts.gz"));
+
+/// What its code is kept as. (No plugin's file can be called that and be a script as well.)
+pub const KEPT_AS: &str = "(scripts)";
+
+/// How long the first instance of a script may take to make of it what the engine runs.
+pub const FIRST_LOOK: Duration = Duration::from_secs(30);
+
+/// The biggest file a script can read.
+const MOST: u64 = 64 << 20;
+
+/// Whether this Flint can run scripts at all.
+pub fn there() -> bool {
+    !RUNNER.is_empty()
+}
+
+/// A `.d.ts` file with all that scripts can use.
+pub fn types() -> Option<String> {
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(TYPES).read_to_string(&mut text).ok().filter(|n| *n > 0)?;
+    Some(text)
+}
+
+/// How much WebAssembly there is to make code of for all scripts together.
+pub fn weight() -> u64 {
+    // (Its length unpacked is the last thing in a packed file.)
+    RUNNER.last_chunk().map_or(0, |n| u32::from_le_bytes(*n) as u64)
+}
+
+/// Whether a file in the plugins folder is a script, by its name.
+pub fn is_one(file: &Path) -> bool {
+    let name = file.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    name.ends_with(".js") || (name.ends_with(".ts") && !name.ends_with(".d.ts"))
+}
+
+/// What runs scripts, as code for this machine.
+pub fn component(engine: &Engine, folder: &Path, making: impl FnOnce()) -> Result<Component, String> {
+    if !there() {
+        return Err("this Flint was built without what runs scripts (see plugin-sdk/js/README.md, \"Scripts\")".into());
+    }
+    let unpacked = || {
+        let mut wasm = Vec::with_capacity(weight() as usize);
+        flate2::read::GzDecoder::new(RUNNER).read_to_end(&mut wasm).map_err(|e| format!("what runs scripts is damaged: {e}"))?;
+        Ok(wasm)
+    };
+    compiled::code(engine, KEPT_AS, &compiled::made_from(engine, RUNNER), folder, making, unpacked)
+}
+
+/// What was made of a script, kept from one start of the server to the next beside the plugins' machine
+/// code, where no plugin can write: the engine takes a while to read a long script.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    /// What made it.
+    runner: String,
+    /// The script's files that are in it, and what was in them.
+    files: BTreeMap<String, String>,
+    made: String,
+}
+
+/// What the names of these files end in.
+const KEPT: &str = "script";
+
+fn sum(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What runs scripts, in short.
+fn runner() -> &'static str {
+    static SUM: OnceLock<String> = OnceLock::new();
+    SUM.get_or_init(|| sum(RUNNER))
+}
+
+/// Remove what is kept of scripts that are gone: all but these files.
+pub fn tidy(folder: &Path, plugins: &[PathBuf]) {
+    for file in std::fs::read_dir(folder).into_iter().flatten().flatten().map(|f| f.path()) {
+        let is_kept = file.extension().is_some_and(|e| e == KEPT);
+        if is_kept && !plugins.iter().any(|p| is_one(p) && p.file_stem() == file.file_stem()) {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
+/// The id of the plugin that this script is, if it can be one.
+pub fn id_of(file: &Path) -> Result<String, String> {
+    if !file.extension().is_some_and(|e| e.eq_ignore_ascii_case("js")) {
+        return Err("a script is JavaScript, in a file that ends in .js. TypeScript has to be built (flint --new-plugin <name> ts)".into());
+    }
+    let id = file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if !super::valid_name(&id) {
+        return Err("the name of a script is the plugin's id: lowercase letters, digits, - and _".into());
+    }
+    Ok(id)
+}
+
+/// One script, for all instances of it.
+pub struct Script {
+    /// The plugin's id: the name of the file, without its `.js`.
+    pub id: String,
+    file: PathBuf,
+    /// Where its other files are, which is the plugin's own folder.
+    own: PathBuf,
+    /// Where what was made of it is kept.
+    kept: PathBuf,
+    /// What the first instance made of its text: the others need not do that again.
+    made: OnceLock<String>,
+    /// Why it cannot run.
+    failed: Mutex<Option<String>>,
+    /// The files it is made of, as it asked for them, and what was in them.
+    files: Mutex<BTreeMap<String, String>>,
+}
+
+impl Script {
+    /// The script in this file. Its folder is in `plugins`, and the plugins' machine code in `code`.
+    pub fn new(file: &Path, plugins: &Path, code: &Path) -> Result<Arc<Script>, String> {
+        let id = id_of(file)?;
+        let (own, kept) = (plugins.join(&id), code.join(&id).with_extension(KEPT));
+        let script = Script { id, file: file.into(), own, kept, made: OnceLock::new(), failed: Mutex::default(), files: Mutex::default() };
+        // As it was made before, if none of its files has changed since.
+        let before: Option<Kept> = std::fs::read(&script.kept).ok().and_then(|k| serde_json::from_slice(&k).ok());
+        if let Some(k) = before.filter(|k| k.runner == runner() && k.files.iter().all(|(f, s)| script.read(f).is_ok_and(|now| sum(&now) == *s))) {
+            let _ = script.made.set(k.made);
+        } else {
+            script.files.lock().clear();
+        }
+        Ok(Arc::new(script))
+    }
+
+    /// The first instance has made this of it.
+    fn keep(&self, made: String) {
+        let kept = Kept { runner: runner().into(), files: self.files.lock().clone(), made };
+        let text = serde_json::to_vec(&kept).unwrap_or_default();
+        // (Whoever reads it meanwhile gets a whole one. One that a power cut left in pieces is made anew.)
+        let part = self.kept.with_extension(format!("{}.part", std::process::id()));
+        let folder = self.kept.parent().map_or(Ok(()), std::fs::create_dir_all);
+        if let Err(e) = folder.and_then(|()| std::fs::write(&part, text)).and_then(|()| std::fs::rename(&part, &self.kept)) {
+            let _ = std::fs::remove_file(&part);
+            log::warn!("cannot keep what was made of the script {} in {}, so it is made again at every start: {e}", self.id, self.kept.display());
+        }
+        let _ = self.made.set(kept.made);
+    }
+
+    /// A file of the script by its path in the plugins folder: the script itself, or one in the folder
+    /// that has its name (which is the plugin's own).
+    fn path(&self, asked: &str) -> Option<PathBuf> {
+        if asked.strip_suffix(".js") == Some(&self.id) {
+            return Some(self.file.clone());
+        }
+        let within = Path::new(asked.strip_prefix(&self.id)?.strip_prefix('/')?);
+        let plain = !asked.contains(['\\', ':', '\0']) && within.components().all(|p| matches!(p, Part::Normal(_)));
+        (plain && within.components().next().is_some()).then(|| self.own.join(within))
+    }
+
+    fn read(&self, asked: &str) -> Result<Vec<u8>, String> {
+        let path = self.path(asked).ok_or_else(|| format!("{asked} is no file of this script"))?;
+        let about = std::fs::metadata(&path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => format!("there is no {asked}"),
+            _ => format!("{asked} cannot be read: {e}"),
+        })?;
+        if !about.is_file() || about.len() > MOST {
+            return Err(format!("{asked} is no file, or one of more than {} MB", MOST >> 20));
+        }
+        let found = std::fs::read(&path).map_err(|e| format!("{asked} cannot be read: {e}"))?;
+        self.files.lock().insert(asked.into(), sum(&found));
+        Ok(found)
+    }
+
+    /// Why it could not be run, if it said so.
+    pub fn failure(&self) -> Option<String> {
+        self.failed.lock().take()
+    }
+
+    /// Whether this name is anywhere in it.
+    pub fn names(&self, name: &str) -> bool {
+        let part = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
+        let made = self.made.get().and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok());
+        // (The first line has all names that scripts are given.)
+        let mut lines = made.iter().filter_map(|m| m["code"].as_str()).flat_map(|code| code.lines().skip(1));
+        lines.any(|line| line.split(|c| !part(c)).any(|word| word == name))
+    }
+
+    /// When the newest of its files was written, of those it has read.
+    pub fn modified(&self) -> Option<SystemTime> {
+        self.files.lock().keys().filter_map(|f| self.path(f)?.metadata().ok()?.modified().ok()).max()
+    }
+}
+
+/// What the plugin that runs scripts asks: `flint:script/source`, as `forScripts` in
+/// plugin-sdk/js/lib/build.mjs has it.
+pub fn add_to_linker<T: 'static>(linker: &mut Linker<T>, script: fn(&T) -> Option<&Arc<Script>>) -> wasmtime::Result<()> {
+    let of = move |t: &T| script(t).cloned().ok_or_else(|| wasmtime::Error::msg("only Flint itself runs scripts"));
+    let mut source = linker.instance("flint:script/source")?;
+    source.func_wrap("name", move |s: Of<T>, ()| Ok((of(s.data())?.id.clone(),)))?;
+    source.func_wrap("read", move |s: Of<T>, (path,): (String,)| Ok((of(s.data())?.read(&path),)))?;
+    source.func_wrap("kept", move |s: Of<T>, ()| Ok((of(s.data())?.made.get().cloned(),)))?;
+    source.func_wrap("keep", move |s: Of<T>, (made,): (String,)| {
+        of(s.data())?.keep(made);
+        Ok(())
+    })?;
+    source.func_wrap("failed", move |s: Of<T>, (why,): (String,)| {
+        *of(s.data())?.failed.lock() = Some(why);
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    #[test]
+    fn a_script_reads_its_own_files_only() {
+        let dir = std::env::temp_dir().join(format!("flint-tests-script-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("welcome/more")).unwrap();
+        let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).unwrap();
+        write("welcome.js", "main");
+        write("welcome/more/a.js", "a");
+        write("other.js", "not mine");
+        let s = Script::new(&dir.join("welcome.js"), &dir, &dir.join("kept")).unwrap();
+        assert_eq!((s.id.as_str(), s.modified()), ("welcome", None));
+        assert_eq!((s.read("welcome.js"), s.read("welcome/more/a.js")), (Ok(b"main".to_vec()), Ok(b"a".to_vec())));
+        assert!(s.modified().is_some());
+        for not in [
+            "other.js",
+            "welcome/../other.js",
+            "/etc/passwd",
+            "welcome//etc/passwd",
+            "welcome",
+            "welcome/",
+            "welcome/more",
+            "welcome\\more\\a.js",
+            "",
+            "welcome/c:/x",
+            "welcome/./../other.js",
+        ] {
+            assert!(s.read(not).is_err(), "{not}");
+        }
+        assert_eq!(s.read("welcome/b.js"), Err("there is no welcome/b.js".into()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scripts_are_told_by_their_names() {
+        let is = ["a.js", "A.JS", "a.ts", "a.d.ts", "a.wasm", "a.json", "js"].map(|n| is_one(Path::new(n)));
+        assert_eq!(is, [true, true, true, false, false, false, false]);
+        let why = |n: &str| id_of(Path::new(n)).err().unwrap_or_default();
+        assert_eq!(why("my-shop_2.js"), "");
+        assert!(why("a.ts").contains("TypeScript") && why("My shop.js").contains("lowercase"));
+    }
+
+    /// Whether what runs scripts is in here: it takes tools that not everybody has.
+    pub fn can_run() -> bool {
+        assert!(there() || std::env::var_os("FLINT_REQUIRE_JS_PLUGIN").is_none(), "`npm run scripts` in plugin-sdk/js comes before the build");
+        there()
+    }
+
+    #[test]
+    fn what_is_wrong_with_a_script_is_told() {
+        if !can_run() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("flint-tests-scripts-{}", std::process::id()));
+        let all = [
+            ("good.js", "export default { version: '1.2' }", "good 1.2 "),
+            ("syntax.js", "export default {\n  a: ,\n}", "SyntaxError: syntax.js:2:6: Unexpected token"),
+            ("throws.js", "const none = null\n\nnone.x\nexport default {}", "(throws.js:3)"),
+            ("waits.js", "export default {}\nawait sleep(1)", "waits.js:2:1: there is nothing to wait for before the plugin runs"),
+            ("early.js", "server.broadcast('hi')\nexport default {}", "server.broadcast was called before the plugin runs"),
+            ("package.js", "import all from 'lodash'\nexport default {}", "not 'lodash'"),
+            ("gone.js", "import { a } from './gone/a.js'\nexport default {}", "there is no gone/a.js"),
+            ("lacks.js", "import { b } from './lacks/a.js'\nexport default {}", "lacks.js:1: './lacks/a.js' has no `b`"),
+            ("deep.js", "import './deep/a.js'\nexport default {}", "deep/a.js:2:3: Unexpected token"),
+            ("nosy.js", "import './good.js'\nexport default {}", "the files of a script are in the folder nosy beside it"),
+            ("named.js", "export default { id: 'other' }", "a script's id is the name of its file, named. It calls itself other"),
+            ("empty.js", "", "the script exports nothing"),
+            ("event.js", "export default { onJion() {} }", "there is no event `onJion`"),
+            ("Big.js", "export default {}", "lowercase"),
+            ("typed.ts", "export default {}", "TypeScript"),
+        ];
+        for folder in ["lacks", "deep"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        std::fs::write(dir.join("lacks/a.js"), "export const a = 1").unwrap();
+        std::fs::write(dir.join("deep/a.js"), "const a = 1\n  )").unwrap();
+        all.iter().for_each(|(file, text, _)| std::fs::write(dir.join(file), text).unwrap());
+        let code_folder = crate::plugin::runtime_tests::code_folder();
+        let (lines, good) = crate::plugin::check_folder(&crate::plugin::Settings { folder: dir.clone(), code_folder, ..Default::default() });
+        assert!(!good);
+        for (file, _, why) in all {
+            let line = lines.iter().find(|l| l.starts_with(&format!("{file}: "))).unwrap_or_else(|| panic!("nothing about {file} in {lines:#?}"));
+            assert!(line.contains(why), "{line}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_was_made_of_a_script_is_kept() {
+        if !can_run() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("flint-tests-kept-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("kept-one")).unwrap();
+        // (A folder of its own: other tests tidy up in theirs. What runs scripts need not be made again.)
+        let code_folder = dir.join("code");
+        std::fs::create_dir_all(&code_folder).unwrap();
+        for f in std::fs::read_dir(crate::plugin::runtime_tests::code_folder()).into_iter().flatten().flatten() {
+            if f.file_name().to_string_lossy().starts_with(KEPT_AS) {
+                let _ = std::fs::copy(f.path(), code_folder.join(f.file_name()));
+            }
+        }
+        let kept = code_folder.join("kept-one.script");
+        let settings = crate::plugin::Settings { folder: dir.clone(), code_folder, ..Default::default() };
+        let says = |what: &str| {
+            let (lines, _) = crate::plugin::check_folder(&settings);
+            assert!(lines[0].contains(what), "{lines:?}");
+        };
+        std::fs::write(dir.join("kept-one.js"), "import { version } from './kept-one/a.js'\nexport default { version }").unwrap();
+        std::fs::write(dir.join("kept-one/a.js"), "export const version = '1.1'").unwrap();
+        says("kept-one 1.1 ");
+        let script = Script::new(&dir.join("kept-one.js"), &dir, &settings.code_folder).unwrap();
+        assert!(script.names("version") && !script.names("versio") && !script.names("db"));
+        // It is not made again: what is kept counts.
+        let made = std::fs::read_to_string(&kept).unwrap();
+        std::fs::write(&kept, made.replace("'1.1'", "'1.2'")).unwrap();
+        says("kept-one 1.2 ");
+        // Until one of its files is another one, or Flint is.
+        std::fs::write(dir.join("kept-one/a.js"), "export const version = '1.3'").unwrap();
+        says("kept-one 1.3 ");
+        std::fs::write(&kept, made.replace(runner(), "another").replace("'1.1'", "'1.4'")).unwrap();
+        says("kept-one 1.3 ");
+        // It goes when the script does.
+        tidy(kept.parent().unwrap(), &[dir.join("kept-one.js")]);
+        assert!(kept.exists());
+        tidy(kept.parent().unwrap(), &[dir.join("kept-one.wasm")]);
+        assert!(!kept.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -10,13 +10,15 @@
   "scripts": {
     "prepare": "node flint-plugin.mjs types",
     "examples": "node flint-plugin.mjs build examples/fortune --out ../target/wasm32-wasip2/release/fortune.wasm && node flint-plugin.mjs build test/ground-js --out ../target/wasm32-wasip2/release/ground-js.wasm",
-    "test": "node --test test/wit.test.mjs test/sdk.test.mjs"
+    "scripts": "node scripts/build.mjs",
+    "test": "node --test test/wit.test.mjs test/sdk.test.mjs test/lower.test.mjs"
   },
   "dependencies": {
     "componentize-qjs": "0.7.0",
     "esbuild": "0.28.2"
   },
   "devDependencies": {
+    "acorn": "8.19.2",
     "typescript": "7.1.2"
   },
   "engines": {
