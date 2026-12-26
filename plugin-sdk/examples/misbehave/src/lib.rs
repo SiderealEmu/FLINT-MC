@@ -7,6 +7,7 @@
 //! - `/spin`: loops forever (the call is stopped and the plugin disabled).
 //! - `/sums`: has its database compute forever, `/queue`: waits forever for a database that another
 //!   program has (both are stopped, and the plugin disabled).
+//! - `/stand <times>`: asks who the server is, so many times (which takes long if the machine stands still).
 //! - `/hog`: asks for 1 GiB of memory (more than the plugin's memory cap).
 //! - `/crash`: panics.
 //! - `/nap`: sleeps for 10 seconds (plugins never stall the game: sleeping returns at once).
@@ -66,7 +67,7 @@ impl Plugin for Misbehave {
     fn enable() -> Result<Self, String> {
         for name in [
             "spin", "hog", "crash", "nap", "escape", "files", "badcmd", "order", "orders", "work", "quit", "ruin", "tune", "pardon", "circle", "litter",
-            "pingpong", "unban", "as", "quietly", "sums", "queue", "listen", "heard", "deaf", "holding", "ears", "told",
+            "pingpong", "unban", "as", "quietly", "sums", "queue", "stand", "listen", "heard", "deaf", "holding", "ears", "told",
         ] {
             Command::new(name).register()?;
         }
@@ -87,6 +88,10 @@ impl Plugin for Misbehave {
             "queue" => loop {
                 let _ = db::batch("BEGIN IMMEDIATE; ROLLBACK");
             },
+            "stand" => {
+                let seeds: i64 = (0..args.first().and_then(|n| n.parse().ok()).unwrap_or(1)).map(|_| server::get_server_info().seed).sum();
+                server::reply(&format!("still here ({seeds})"));
+            }
             "hog" => {
                 let v = vec![1u8; 1 << 30];
                 server::reply(&format!("got {} bytes", std::hint::black_box(&v).len()));
