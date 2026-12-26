@@ -240,7 +240,7 @@ impl Far {
             if now.saturating_sub(f.sent.load(Ordering::Relaxed)) >= idle {
                 f.java.write().take();
                 f.bedrock.write().take();
-                if hard < super::HARDENED && f.chunk.harden() {
+                if hard < super::HARDENED && f.chunk.harden(true) {
                     hard += 1;
                 }
             }
