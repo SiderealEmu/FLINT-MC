@@ -111,14 +111,17 @@ fn pattern(c: &Compound) -> Read<Compound> {
     let rows = field_with("pattern", c, |t| read(&List(&Str), t).then(rows));
     let mut err = key.err;
     also(&mut err, rows.err);
-    let (Some(Tag::Compound(key)), Some(rows), None) = (key.val, rows.val, &err) else { return Read { val: None, err } };
-    if let Err(e) = fits(&key, &rows) {
-        return Read::fail(e);
-    }
-    let mut out = Compound::new();
-    out.insert("key", Tag::Compound(key));
-    out.insert("pattern", rows);
-    Read::ok(out)
+    // (Rows that are no text are left out, and the others looked at.)
+    let (Some(Tag::Compound(key)), Some(rows)) = (key.val, rows.val) else { return Read { val: None, err } };
+    Read { val: Some((key, rows)), err }.then(|(key, rows)| {
+        if let Err(e) = fits(&key, &rows) {
+            return Read::fail(e);
+        }
+        let mut out = Compound::new();
+        out.insert("key", Tag::Compound(key));
+        out.insert("pattern", rows);
+        Read::ok(out)
+    })
 }
 
 /// `StrictUnboundedMapCodec` of letters: the first mistake is the only one told.

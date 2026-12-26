@@ -45,13 +45,22 @@ pub fn of_vanilla<R>(f: impl FnOnce() -> R) -> R {
 /// Read something that comes from a JSON file (`predicate::json_tag` of it): what is wrong is
 /// told as vanilla does for those, and numbers do not pass for booleans.
 pub fn of_json<R>(f: impl FnOnce() -> R) -> R {
+    reading(true, f)
+}
+
+/// Read something that is no JSON (any more), in the middle of a file too.
+pub fn of_nbt<R>(f: impl FnOnce() -> R) -> R {
+    reading(false, f)
+}
+
+fn reading<R>(json: bool, f: impl FnOnce() -> R) -> R {
     struct Before(bool);
     impl Drop for Before {
         fn drop(&mut self) {
             JSON.set(self.0);
         }
     }
-    let _before = Before(JSON.replace(true));
+    let _before = Before(JSON.replace(json));
     f()
 }
 
@@ -98,6 +107,11 @@ pub fn partly(what: &str, r: Read) -> Read {
         LEFT_OUT.with_borrow_mut(|l| l.push(format!("{what}{e}")));
     }
     Read { err: r.err.filter(|_| r.val.is_none()), val: r.val }
+}
+
+/// Say something about a file that is no mistake of it (`left_out`).
+pub fn remark(what: &str) {
+    partly("", Read::fail(what));
 }
 
 /// What was wrong with the parts of values that were left out since this was last asked.
