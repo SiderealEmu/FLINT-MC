@@ -116,6 +116,11 @@ pub fn early_tag(path: &str) -> Option<Option<Arc<Value>>> {
     TAGS.read().get(path).cloned()
 }
 
+/// Whether packs take away or broke a tag: one of those, or one of the registries read at the start.
+pub fn tag_gone() -> bool {
+    TAGS.read().values().any(|t| t.is_none()) || START.get().is_some_and(|s| s.files.iter().any(|(path, f)| f.is_none() && path.starts_with("tags/")))
+}
+
 /// The paths of all those tags.
 pub fn early_tags() -> Vec<String> {
     TAGS.read().keys().cloned().collect()
@@ -223,6 +228,21 @@ fn without_nulls(mut v: Value) -> Value {
     }
     clean(&mut v);
     v
+}
+
+/// A value of a tag file: what it names, and whether the tag needs it.
+pub fn tag_entry(v: &Value) -> (&str, bool) {
+    match v {
+        Value::String(s) => (s, true),
+        Value::Object(o) => (o.get("id").and_then(Value::as_str).unwrap_or(""), o.get("required").and_then(Value::as_bool).unwrap_or(true)),
+        _ => ("", true),
+    }
+}
+
+/// The elements a tag's file cannot do without, by their whole ids.
+pub fn needs(file: &Value) -> impl Iterator<Item = String> + '_ {
+    let values = file.get("values").and_then(Value::as_array).into_iter().flatten();
+    values.map(tag_entry).filter(|(id, required)| *required && !id.starts_with('#')).map(|(id, _)| full(id))
 }
 
 /// The packs' files vanilla has none for, below a folder ("worldgen/structure/").

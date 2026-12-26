@@ -4,7 +4,7 @@
 use super::types_gen::{COUNT, LAYOUT, ser};
 use crate::game::ItemStack;
 use crate::nbt::Tag;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use uuid::Uuid;
 
 /// A particle as entity data carries it: its type id and, for the colour particles
@@ -126,8 +126,8 @@ impl Value {
     }
 }
 
-/// One entity's data values by Java data id, and which of them were ever set (those are
-/// what a client gets when the entity appears).
+/// One entity's data values by Java data id, and which of them are not what its kind starts with
+/// (those are what a client gets when the entity appears).
 #[derive(Clone, Debug, PartialEq)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Synced {
@@ -282,6 +282,12 @@ impl Synced {
     }
 }
 
+/// The values every new entity of a kind starts with, once the first one has been made: that is what
+/// clients take for granted, so what is (again) as it started is not told to whoever sees it anew.
+static START: [OnceLock<Box<[Value]>>; COUNT] = [const { OnceLock::new() }; COUNT];
+/// Those that are not zero, noted while the first one is made.
+static DEFINED: [Mutex<Vec<(u8, Value)>>; COUNT] = [const { Mutex::new(Vec::new()) }; COUNT];
+
 /// The values of an entity, one for each id of its kind's layout. Most are what every new one of
 /// the kind has, so only the others lie here: a full list takes 24 bytes for each of up to 28,
 /// and a cow has four of its own.
@@ -296,9 +302,17 @@ pub struct Vals {
 impl Vals {
     /// What a new entity of a kind has: all of them share it.
     fn of(ty: u16) -> Vals {
+        if let Some(usual) = START[ty as usize].get() {
+            return Vals { usual, owned: 0, own: Vec::new() };
+        }
         static USUAL: [OnceLock<Box<[Value]>>; COUNT] = [const { OnceLock::new() }; COUNT];
         let usual = USUAL[ty as usize].get_or_init(|| LAYOUT[ty as usize].iter().map(|&s| Value::zero(s)).collect());
         Vals { usual, owned: 0, own: Vec::new() }
+    }
+    /// The value its kind starts with, if that is known already.
+    fn start(&self, ty: u16, id: u8) -> Option<&'static Value> {
+        let all = START[ty as usize].get().filter(|all| std::ptr::eq(all.as_ptr(), self.usual.as_ptr()))?;
+        all.get(id as usize)
     }
     /// Where `own` has a value, or would have it.
     #[inline]
@@ -637,11 +651,35 @@ impl Data {
     /// it changes.
     pub fn define(&mut self, id: u8, v: Value) {
         let s = Arc::make_mut(&mut self.cur);
-        if let Some(slot) = s.vals.get_mut(id as usize) {
-            *slot = v;
-            s.set &= !(1 << id);
-            self.dirty &= !(1 << id);
-            self.before.retain(|(b, _)| *b != id);
+        if id as usize >= s.vals.len() {
+            return;
+        }
+        if !s.vals[id as usize].same(&v) {
+            if START[s.ty as usize].get().is_none() {
+                let mut all = DEFINED[s.ty as usize].lock().unwrap();
+                if !all.iter().any(|(i, _)| *i == id) {
+                    all.push((id, v.clone()));
+                }
+            }
+            s.vals[id as usize] = v;
+        }
+        s.set &= !(1 << id);
+        self.dirty &= !(1 << id);
+        self.before.retain(|(b, _)| *b != id);
+    }
+
+    /// All that its kind starts with is defined: from here on every new one of the kind shares it.
+    pub fn all_defined(&mut self) {
+        let ty = self.cur.ty as usize;
+        let start = START[ty].get_or_init(|| {
+            let mut all: Box<[Value]> = LAYOUT[ty].iter().map(|&s| Value::zero(s)).collect();
+            for (id, v) in std::mem::take(&mut *DEFINED[ty].lock().unwrap()) {
+                all[id as usize] = v;
+            }
+            all
+        });
+        if !std::ptr::eq(start.as_ptr(), self.cur.vals.usual.as_ptr()) {
+            Arc::make_mut(&mut self.cur).vals.usual = start;
         }
     }
 
@@ -655,8 +693,12 @@ impl Data {
             self.before.push((id, self.cur.vals[id as usize].clone()));
         }
         let s = Arc::make_mut(&mut self.cur);
+        // (`getNonDefaultValues`: who sees it anew is not told what it started with.)
+        match s.vals.start(s.ty, id) {
+            Some(start) if start.same(&v) => s.set &= !(1 << id),
+            _ => s.set |= 1 << id,
+        }
         s.vals[id as usize] = v;
-        s.set |= 1 << id;
         self.dirty |= 1 << id;
     }
     /// Set a value and send it even when it is what it was (`entityData.set(.., true)`:
@@ -669,8 +711,10 @@ impl Data {
         let s = Arc::make_mut(&mut self.cur);
         // A new viewer still gets it only when it is not the type's default (vanilla
         // `getNonDefaultValues`).
-        if !v.same(&Value::zero(s.serializer(id))) {
-            s.set |= 1 << id;
+        match s.vals.start(s.ty, id) {
+            Some(start) if start.same(&v) => s.set &= !(1 << id),
+            None if v.same(&Value::zero(s.serializer(id))) => {}
+            _ => s.set |= 1 << id,
         }
         s.vals[id as usize] = v;
         self.dirty |= 1 << id;

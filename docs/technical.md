@@ -1295,7 +1295,7 @@ what it sends.
   which ones both servers refuse. What vanilla's own files, tags and items need and a pack
   took away or broke is missed in the same way. `tools/parity/load_packs.py` loads any number
   of whole packs, each alone, on both and compares which are taken and what the logs say of
-  them.
+  them; `tools/parity/gone_files.py` makes one for each of vanilla's files, which takes it away.
   What a pack's own enchantments do is read from their files too
   (`game/enchant_fx.rs`, `game/sim/enchant_effects.rs`, `game/sim/enchant_fx.rs`): every
   effect vanilla knows, with its conditions and level formulas. An item that carries one goes

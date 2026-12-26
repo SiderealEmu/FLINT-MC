@@ -92,7 +92,8 @@ function value(type, name) {
   if (Array.isArray(type)) {
     const [is, of] = type
     if (is === 'list') {
-      if (of === 'u8') return new Uint8Array(chance(0.05) ? 100000 : int(64)).map(() => int(256))
+      // (Hundreds of long ones would take this plugin longer to make than it has.)
+      if (of === 'u8') return new Uint8Array(chance(depth ? 0.01 : 0.05) ? 100000 : int(64)).map(() => int(256))
       // (A chunk's columns.)
       const n = of === 's8' ? (chance(0.9) ? 256 : int(300)) : depth > 4 ? 0 : chance(0.02) ? 300 : int(4)
       return Array.from({ length: n }, () => value(of, name))

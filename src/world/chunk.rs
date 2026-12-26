@@ -702,6 +702,68 @@ fn hm_bits() -> &'static [u8] {
             .collect()
     })
 }
+
+/// The blocks of a section, for `tops`.
+pub enum Rows<'a> {
+    All(u16),
+    Each(&'a [u16; 4096]),
+    /// They were put in the room.
+    Room,
+}
+
+/// The height maps (`HM_*`) of so many sections: how many layers there are up to the highest block
+/// that counts, 0 if none does. `section` is asked for the highest first, and may lay it out in the
+/// room it is given.
+///
+/// This goes down layer by layer with those columns that have not met all four kinds yet: the
+/// blocks of a layer lie side by side, those of a column far apart.
+pub fn tops<'a>(sections: usize, section: impl Fn(usize, &mut [u16; 4096]) -> Rows<'a>) -> [[u16; 256]; 4] {
+    let bits = hm_bits();
+    let mut out = [[0; 256]; 4];
+    let mut columns: [u8; 256] = std::array::from_fn(|i| i as u8);
+    let (mut n, mut open) = (256, [0b1111u8; 256]);
+    let mut layer = |height: usize, at: &[u16; 256]| {
+        let mut left = 0;
+        for i in 0..n {
+            let c = columns[i] as usize;
+            let met = open[c] & bits[at[c] as usize];
+            if met != 0 {
+                for (kind, tops) in out.iter_mut().enumerate() {
+                    if met >> kind & 1 != 0 {
+                        tops[c] = height as u16;
+                    }
+                }
+                open[c] &= !met;
+            }
+            columns[left] = c as u8;
+            left += (open[c] != 0) as usize;
+        }
+        n = left;
+        n > 0
+    };
+    let mut room = [0; 4096];
+    for s in (0..sections).rev() {
+        let blocks = match section(s, &mut room) {
+            Rows::All(b) if bits[b as usize] == 0 => continue,
+            // (What its highest layer does not meet the others don't either.)
+            Rows::All(b) if layer(s * 16 + 16, &[b; 256]) => continue,
+            Rows::All(_) => break,
+            Rows::Each(blocks) => blocks,
+            Rows::Room => &room,
+        };
+        if !blocks.as_chunks::<256>().0.iter().enumerate().rev().all(|(y, at)| layer(s * 16 + y + 1, at)) {
+            break;
+        }
+    }
+    out
+}
+
+/// How many of these blocks are not air.
+pub fn not_air(blocks: &[u16; 4096]) -> u16 {
+    let bits = hm_bits();
+    blocks.iter().map(|&b| (bits[b as usize] >> HM_WORLD_SURFACE & 1) as u16).sum()
+}
+
 /// Vanilla `Heightmap.Types.MOTION_BLOCKING`'s test: blocks motion or holds a fluid.
 pub fn motion_blocking(s: u16) -> bool {
     hm_test(HM_MOTION_BLOCKING, s)
@@ -1012,20 +1074,15 @@ impl Chunk {
     }
 
     pub fn recompute_heightmaps(&mut self) {
-        let top = self.highest_non_empty_section().map(|s| (s as i32 + 1) * 16).unwrap_or(0);
-        let mut heights = [[0; 256]; 4];
-        for z in 0..16 {
-            for x in 0..16 {
-                let col = (z * 16 + x) as usize;
-                for kind in 0..4 {
-                    let mut y = top - 1;
-                    while y >= 0 && !hm_test(kind, self.get(x, y, z)) {
-                        y -= 1;
-                    }
-                    heights[kind][col] = (y + 1) as u16;
-                }
+        let sections = &self.sections;
+        let heights = tops(self.highest_non_empty_section().map_or(0, |s| s + 1), |s, room| match sections[s].blocks.look() {
+            Inside::One(b) => Rows::All(b),
+            Inside::Many(palette, which) => {
+                which.unpack(room);
+                room.iter_mut().for_each(|b| *b = palette[*b as usize]);
+                Rows::Room
             }
-        }
+        });
         *self.heightmaps.plain() = heights;
     }
 
