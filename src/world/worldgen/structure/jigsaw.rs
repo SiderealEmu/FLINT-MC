@@ -179,6 +179,38 @@ fn can_attach(s: &Jigsaw, t: &Jigsaw) -> bool {
     s.front == t.front.opposite() && (s.rollable || s.top == t.top) && t.name.as_ref().is_none_or(|n| *n == s.target)
 }
 
+/// The jigsaw blocks of an element as its template has them. An element is tried in each rotation, and most
+/// are never placed: so only the order they are tried in is shuffled, and only those are turned that fit.
+struct Jigsaws {
+    all: Arc<Vec<Vec<Jigsaw>>>,
+    palette: usize,
+    /// A feature's made up one looks the same way in every rotation.
+    turns: bool,
+}
+
+impl Jigsaws {
+    fn list(&self) -> &[Jigsaw] {
+        self.all.get(self.palette).map_or(&[], |l| l)
+    }
+
+    /// One of them where it is in an element placed at `pos`.
+    fn placed(&self, i: u16, pos: P, rot: Rotation) -> Jigsaw {
+        let j = &self.list()[i as usize];
+        if self.turns { j.rotated(pos, rot) } else { Jigsaw { pos, ..j.clone() } }
+    }
+
+    /// Their order as `getShuffledJigsawBlocks` has it, into `order`.
+    fn shuffled(&self, order: &mut Vec<u16>, r: &mut Random) {
+        let list = self.list();
+        order.clear();
+        order.extend(0..list.len() as u16);
+        shuffle(order, r);
+        if list.iter().any(|j| j.selection_priority != list[0].selection_priority) {
+            order.sort_by_key(|&i| std::cmp::Reverse(list[i as usize].selection_priority));
+        }
+    }
+}
+
 /// The jigsaw blocks of each palette of a template, in palette order, unrotated.
 fn template_jigsaws(location: &str) -> Arc<Vec<Vec<Jigsaw>>> {
     static CACHE: OnceLock<RwLock<HashMap<String, Arc<Vec<Vec<Jigsaw>>>>>> = OnceLock::new();
@@ -303,38 +335,45 @@ impl Element {
         1
     }
 
-    /// `getShuffledJigsawBlocks`.
-    pub fn shuffled_jigsaws(&self, pos: P, rot: Rotation, r: &mut Random) -> Vec<Jigsaw> {
+    /// Its jigsaw blocks when it is placed at `pos`.
+    fn jigsaws(&self, pos: P) -> Jigsaws {
+        static NONE: OnceLock<Arc<Vec<Vec<Jigsaw>>>> = OnceLock::new();
+        static OF_FEATURE: OnceLock<Arc<Vec<Vec<Jigsaw>>>> = OnceLock::new();
         match self {
-            Element::Empty => Vec::new(),
+            Element::Empty => Jigsaws { all: NONE.get_or_init(Default::default).clone(), palette: 0, turns: false },
             Element::Single { location, .. } => {
                 let all = template_jigsaws(location);
-                if all.is_empty() {
-                    return Vec::new();
-                }
                 // StructurePlaceSettings.getRandomPalette with a random made from the position
-                let pal = if all.len() == 1 { 0 } else { Random::legacy(pos_seed(pos.x, pos.y, pos.z)).next_int_bound(all.len() as i32) as usize };
-                let mut v: Vec<Jigsaw> = all[pal].iter().map(|j| j.rotated(pos, rot)).collect();
-                shuffle(&mut v, r);
-                v.sort_by(|a, b| b.selection_priority.cmp(&a.selection_priority));
-                v
+                let palette = if all.len() <= 1 { 0 } else { Random::legacy(pos_seed(pos.x, pos.y, pos.z)).next_int_bound(all.len() as i32) as usize };
+                Jigsaws { all, palette, turns: true }
             }
             Element::Feature { .. } => {
-                let e: Arc<str> = Arc::from(EMPTY);
-                vec![Jigsaw {
-                    pos,
-                    front: Dir::Down,
-                    top: Dir::South,
-                    rollable: true,
-                    name: None,
-                    pool: e.clone(),
-                    target: e,
-                    placement_priority: 0,
-                    selection_priority: 0,
-                }]
+                let all = OF_FEATURE.get_or_init(|| {
+                    let e: Arc<str> = Arc::from(EMPTY);
+                    Arc::new(vec![vec![Jigsaw {
+                        pos: P::new(0, 0, 0),
+                        front: Dir::Down,
+                        top: Dir::South,
+                        rollable: true,
+                        name: None,
+                        pool: e.clone(),
+                        target: e,
+                        placement_priority: 0,
+                        selection_priority: 0,
+                    }]])
+                });
+                Jigsaws { all: all.clone(), palette: 0, turns: false }
             }
-            Element::List { elements, .. } => elements[0].shuffled_jigsaws(pos, rot, r),
+            Element::List { elements, .. } => elements[0].jigsaws(pos),
         }
+    }
+
+    /// `getShuffledJigsawBlocks`.
+    fn shuffled_jigsaws(&self, pos: P, rot: Rotation, r: &mut Random) -> Vec<Jigsaw> {
+        let of = self.jigsaws(pos);
+        let mut order = Vec::new();
+        of.shuffled(&mut order, r);
+        order.into_iter().map(|i| of.placed(i, pos, rot)).collect()
     }
 
     /// Whether a feature is in it, whose box is the one block it is put at.
@@ -818,6 +857,25 @@ impl Placer<'_, '_> {
         item
     }
 
+    /// With the expansion hack: how tall the parts are that go on inside of an element's box.
+    fn expand_to(&self, te: &Element, of: &Jigsaws, rot: Rotation) -> i32 {
+        let zero = P::new(0, 0, 0);
+        let hack_box = if self.expansion_hack { te.bounding_box(zero, rot) } else { return 0 };
+        if hack_box.y_span() > 16 {
+            return 0;
+        }
+        let tall = |tj: Jigsaw| {
+            if !hack_box.is_inside(tj.pos.rel(tj.front)) {
+                return 0;
+            }
+            match pool(self.alias(&tj.pool)) {
+                Some(cp) => cp.max_size().max(pool(&cp.fallback).map_or(0, |f| f.max_size())),
+                None => 0,
+            }
+        };
+        (0..of.list().len() as u16).map(|i| tall(of.placed(i, zero, rot))).max().unwrap_or(0)
+    }
+
     /// `Placer.tryPlacingChildren`.
     fn try_placing_children(&mut self, src: usize, context_free: usize, depth: i32) {
         let src_el = self.pieces[src].element.clone();
@@ -829,6 +887,7 @@ impl Placer<'_, '_> {
         let src_bb = self.pieces[src].b.bb;
         let src_box_y = src_bb.min_y;
         let jigsaws = src_el.shuffled_jigsaws(src_pos, src_rot, &mut self.gc.random);
+        let mut order = Vec::new();
         'jigsaws: for sj in &jigsaws {
             let front = sj.front;
             let sj_pos = sj.pos;
@@ -869,29 +928,23 @@ impl Placer<'_, '_> {
                 }
                 let t_proj = te.projection();
                 let t_rigid = t_proj == Projection::Rigid;
+                let zero = P::new(0, 0, 0);
+                let of = te.jigsaws(zero);
+                let named = |j: &Jigsaw| j.name.as_ref().is_none_or(|n| *n == sj.target);
+                let any = of.list().iter().any(named);
                 for trot in Rotation::shuffled(&mut self.gc.random) {
-                    let tjs = te.shuffled_jigsaws(P::new(0, 0, 0), trot, &mut self.gc.random);
-                    let hack_box = te.bounding_box(P::new(0, 0, 0), trot);
-                    let expand_to = if self.expansion_hack && hack_box.y_span() <= 16 {
-                        tjs.iter()
-                            .map(|tj| {
-                                if !hack_box.is_inside(tj.pos.rel(tj.front)) {
-                                    return 0;
-                                }
-                                match pool(self.alias(&tj.pool)) {
-                                    Some(cp) => cp.max_size().max(pool(&cp.fallback).map_or(0, |f| f.max_size())),
-                                    None => 0,
-                                }
-                            })
-                            .max()
-                            .unwrap_or(0)
-                    } else {
-                        0
-                    };
-                    for tj in &tjs {
+                    of.shuffled(&mut order, &mut self.gc.random);
+                    if !any {
+                        continue;
+                    }
+                    // How far it is expanded, once something fits.
+                    let mut expansion = None;
+                    for &i in order.iter().filter(|i| named(&of.list()[**i as usize])) {
+                        let tj = &of.placed(i, zero, trot);
                         if !can_attach(sj, tj) {
                             continue;
                         }
+                        let expand_to = *expansion.get_or_insert_with(|| self.expand_to(te, &of, trot));
                         let raw_pos = target_pos.sub(tj.pos);
                         let raw_bb = te.bounding_box(raw_pos, trot);
                         let tj_local_y = tj.pos.y;
@@ -928,6 +981,7 @@ impl Placer<'_, '_> {
                                     continue;
                                 }
                             } else {
+                                let tjs: Vec<Jigsaw> = order.iter().map(|&i| of.placed(i, zero, trot)).collect();
                                 let s = self.street(&even, te, tj, tpos, trot, &tjs, self.level(src, sj_pos.x, sj_pos.z));
                                 // (Where it goes no further nothing is asked: it has to end somehow.)
                                 let g = self.gc.g;

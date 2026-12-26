@@ -19,7 +19,25 @@ fn fnv(h: &mut u64, bytes: impl Iterator<Item = u8>) {
     }
 }
 
-/// The generator the benchmarks look at: FLINT_BENCH_DIM, FLINT_BENCH_SEED, FLINT_BENCH_WORLD.
+/// Land that the example plugin `realms` makes itself: FLINT_BENCH_OWN is `wilds`, `islands` or `maze`.
+fn own_land(land: &str, seed: i64) -> Generator {
+    use crate::world::{dim::Dim, worldgen::own::Plan};
+    let mut rt = crate::plugin::runtime_tests::load("bench-land", &["realms"]).expect("the example plugins are built");
+    rt.enable_all(&mut crate::plugin::NoServer);
+    // (It makes land as long as it is there.)
+    Box::leak(rt);
+    let biomes: &[&str] = match land {
+        "wilds" => &["plains", "forest", "river", "savanna"],
+        "islands" => &["plains", "forest", "cherry_grove", "meadow", "birch_forest"],
+        _ => &["flower_forest"],
+    };
+    let mut plan = Plan::to_json("realms", land, &biomes.iter().map(|b| format!("minecraft:{b}")).collect::<Vec<_>>(), land != "maze");
+    plan["caves"] = (land == "wilds").into();
+    plan["structures"] = (land == "wilds").into();
+    Plan::parse(&plan).unwrap().generator(seed, Dim::Overworld).unwrap()
+}
+
+/// The generator the benchmarks look at: FLINT_BENCH_DIM, FLINT_BENCH_SEED, FLINT_BENCH_WORLD or FLINT_BENCH_OWN.
 pub(crate) fn generator_asked_for() -> Generator {
     let var = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
     let seed: i64 = var("FLINT_BENCH_SEED", "12345").parse().unwrap();
@@ -28,6 +46,9 @@ pub(crate) fn generator_asked_for() -> Generator {
         "end" => ("the_end", "end", 0, 256),
         _ => ("overworld", "overworld", -64, 384),
     };
+    if let Ok(land) = std::env::var("FLINT_BENCH_OWN") {
+        return own_land(&land, seed);
+    }
     if let Ok(world) = std::env::var("FLINT_BENCH_WORLD") {
         use crate::game::sim::commands::start_packs;
         start_packs::read(world.as_ref(), None);

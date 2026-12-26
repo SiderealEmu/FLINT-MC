@@ -825,8 +825,10 @@ pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, n
         let to = &mut fiddles[index(x, y, z)];
         if to[0].is_nan() {
             let mut f = zseed;
-            for s in [min_qx + x, min_qy + y, min_qz + z].into_iter().cycle().take(6) {
-                f = lcg(f, s as i64);
+            for _ in 0..2 {
+                for s in [min_qx + x, min_qy + y, min_qz + z] {
+                    f = lcg(f, s as i64);
+                }
             }
             for by in to.iter_mut() {
                 *by = fiddle(f);
@@ -846,24 +848,35 @@ pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, n
             out[ys.start as usize * 256..ys.end as usize * 256].fill(around[0]);
             continue;
         }
+        // Where the 8 are all the same, it does not matter which is the nearest: that is alike in all
+        // these layers, so it is laid out for one of them.
+        let mut layer = [0; 256];
+        let mut mixed = [[false; 5]; 5];
+        for (pz, mixed) in mixed.iter_mut().enumerate() {
+            let mut row = [0; 5];
+            for (px, (biome, mixed)) in row.iter_mut().zip(mixed).enumerate() {
+                let four = |y: i32| {
+                    let at = index(px as i32, y, pz as i32);
+                    [cells[at], cells[at + 1], cells[at + 6], cells[at + 7]]
+                };
+                let (low, high) = (four(py), four(py + 1));
+                *biome = low[0];
+                *mixed = low != [low[0]; 4] || high != low;
+            }
+            // (Which cell a block is in: `between`.)
+            let row: [BiomeId; 16] = [0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4].map(|px: usize| row[px]);
+            between(pz as i32, 16).for_each(|z| layer[z as usize * 16..][..16].copy_from_slice(&row));
+        }
+        ys.clone().for_each(|y| out[y as usize * 256..][..256].copy_from_slice(&layer));
         for pz in 0..5 {
             let zs = between(pz, 16);
-            for px in 0..5 {
+            for px in (0..5).filter(|&px| mixed[pz as usize][px as usize]) {
                 let xs = between(px, 16);
                 let corner = |i: i32| (px + (i >> 2), py + (i >> 1 & 1), pz + (i & 1));
                 let biomes: [BiomeId; 8] = std::array::from_fn(|i| {
                     let (x, y, z) = corner(i as i32);
                     cells[index(x, y, z)]
                 });
-                // Where the 8 are all the same, it does not matter which is the nearest.
-                if biomes == [biomes[0]; 8] {
-                    for y in ys.clone() {
-                        for z in zs.clone() {
-                            out[((y * 16 + z) * 16 + xs.start) as usize..][..xs.len()].fill(biomes[0]);
-                        }
-                    }
-                    continue;
-                }
                 // Squares of the distances to each corner along each axis, for the 4 places between.
                 let mut squares = [[[0f64; 4]; 3]; 8];
                 for (i, of) in (0..).zip(&mut squares) {
