@@ -124,7 +124,8 @@ mod tests {
         let mut empty = Vec::new();
         for name in OTHERS.into_iter().chain(folders) {
             let all = registry(name).unwrap_or_else(|e| panic!("{name}: {e}"));
-            if all.is_empty() {
+            // (Advancements are there once some world was opened.)
+            if all.is_empty() && name != "advancement" {
                 empty.push(name);
             }
             assert!(all.iter().all(|n| n.contains(':') && !n.contains("minecraft:minecraft")), "{name}: {all:?}");
