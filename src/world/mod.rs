@@ -2662,6 +2662,12 @@ impl World {
         self.edits.load(Ordering::Acquire)
     }
 
+    /// The number of the last change to a chunk; None: it is not in memory. (Whoever only asks for
+    /// blocks need not wait for light.)
+    pub fn last_edit(&self, pos: ChunkPos) -> Option<u64> {
+        self.shards[pos.shard()].read().get(&pos).map(|l| l.edit.load(Ordering::Acquire))
+    }
+
     /// Whether a loaded chunk's light has changed since then.
     pub fn light_since(&self, pos: ChunkPos, edit: u64) -> bool {
         self.light_up_around(pos);

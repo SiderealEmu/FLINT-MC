@@ -411,6 +411,8 @@ fn framed_maps_are_marked() {
     let frame =
         hang(s, "item_frame", [2, GROUND, 2], &format!("{{Facing:3b,Item:{{id:\"minecraft:filled_map\",count:1,components:{{\"minecraft:map_id\":{map}}}}}}}"));
     step(s, 10);
+    assert_eq!(s.tick % 10, 0);
+    s.tick_all_maps(&[Dim::Overworld]);
     let data = s.maps.get(map).unwrap();
     assert!(data.has_decoration(&format!("frame-{frame}")));
     assert_eq!(data.holders.len(), 1, "the watching player is kept up to date");
