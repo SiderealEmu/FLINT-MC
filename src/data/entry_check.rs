@@ -109,7 +109,7 @@ fn check(reg: &str, v: &Value, names: &mut Named) -> Result<(), String> {
     let Some(format) = entry_format::of(reg) else { return Ok(()) };
     // (Dimensions are read once the others are there for good.)
     let regs: &[&str] = if reg == "dimension" { &[] } else { &REGISTRIES };
-    codec::loading_of(regs, names, || codec::of_json(|| codec::read(format, &predicate::json_tag(v)))).result().map(|_| ())
+    codec::loading_of(regs, names, || codec::of_json(|| codec::caught(|| codec::read(format, &predicate::json_tag(v))))).result().map(|_| ())
 }
 
 /// Registries that must have something in them (`RegistryValidator.nonEmpty`), if packs take all of it away.
@@ -209,6 +209,32 @@ mod tests {
         assert_eq!(codec::left_out(), ["Failed to read field (id=0.5f): Not a string"]);
     }
 
+    /// What the world is made of is read first: it cannot name what `/reload` reads, and its numbers know who asks.
+    #[test]
+    fn world_files_cannot_name_what_is_read_later() {
+        let names = std::cell::RefCell::new(Named::new());
+        let told = |reg: &str, v: Value| check(reg, &v, &mut names.borrow_mut()).err().unwrap_or_default();
+        let has = |e: String, part: &str| assert!(e.contains(part), "{e}");
+        let trade = |more: Value| {
+            let mut t = json!({"wants": {"id": "emerald"}, "gives": {"id": "stone"}});
+            t.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            told("villager_trade", t)
+        };
+        assert_eq!(trade(json!({"max_uses": 12, "xp": 2, "merchant_predicate": {"type": "any_of", "terms": []}})), "");
+        has(trade(json!({"merchant_predicate": "tool/can_shear"})), "Registry does not exist: minecraft:predicate");
+        has(trade(json!({"merchant_predicate": {"type": "any_of", "terms": "#a:b"}})), "Registry minecraft:predicate is not available in this context");
+        has(trade(json!({"max_uses": "a:b"})), "Registry does not exist: minecraft:context_int_provider");
+        // A trade knows who sells and where, not who strikes.
+        let score = |target: &str| json!({"type": "score", "target": target, "score": "x"});
+        assert_eq!(trade(json!({"max_uses": score("this"), "wants": {"id": "emerald", "count": score("this")}})), "");
+        has(trade(json!({"max_uses": score("attacker")})), "Validation error:  at .max_uses: [Error] Parameters [<parameter minecraft:attacking_entity>] are not provided");
+        has(trade(json!({"wants": {"id": "emerald", "count": score("attacker")}})), "Validation error:  at .wants.count: [Error] Parameters [");
+        // Who never takes it does not mind what is given.
+        let given = json!({"type": "set_count", "count": score("attacker")});
+        has(trade(json!({"given_item_modifier": given})), "Validation error:  at .given_item_modifier: [Error] Parameters [");
+        assert_eq!(trade(json!({"given_item_modifier": given, "merchant_predicate": {"type": "any_of", "terms": []}})), "");
+    }
+
     /// Numbers no generator could stand, and other things in the files of the world generation.
     #[test]
     fn broken_land_is_told_apart() {
@@ -234,6 +260,26 @@ mod tests {
         assert_eq!((erosion(json!([-1, 1])), erosion(json!(0.5))), (String::new(), String::new()));
         assert_eq!(erosion(json!([-1, 3])).matches("Second: Failed to parse either. First: Value 3.0 outside of range [-2.0:2.0]; Input is not a list of 2 elements; Second: Not a JSON object: [-1,3]").count(), 1);
         assert_eq!(erosion(json!([-1])).matches("First: Input is not a list of 2 elements; Second").count(), 1);
+        // The wrong way round it is no interval in the one form it has.
+        assert_eq!(erosion(json!([1, -0.5])).matches("Second: Failed to parse either. First: Cannon construct interval, min > max (1.0 > -0.5); Second: Not a JSON object: [1,-0.5]").count(), 1);
+        assert_eq!(erosion(json!({"min": 1, "max": 0})).matches("; Second: Cannon construct interval, min > max (1.0 > 0.0)").count(), 1);
+        // Another set of structures cannot be written out.
+        let beside = |other: Value| {
+            let zone = json!({"type": "random_spread", "salt": 1, "spacing": 32, "separation": 8, "exclusion_zone": {"chunk_count": 10, "other_set": other}});
+            told("structure_set", json!({"structures": [], "placement": zone}))
+        };
+        assert_eq!((beside(json!("a:b")), beside(json!(7)), beside(json!("A b"))), (String::new(), "Inline definitions not allowed here".into(), "Inline definitions not allowed here".into()));
+        // An exception costs the file, wherever it comes from, and it is all that is told.
+        let rule = |position: Value| {
+            let always = json!({"predicate_type": "always_true"});
+            told("processor_list", json!([{"processor_type": "rule", "rules": [{"input_predicate": always, "location_predicate": always, "output_state": "stone", "position_predicate": position}]}]))
+        };
+        assert_eq!(rule(json!({"predicate_type": "linear_pos", "max_dist": 1.5, "axis": "w"})), "");
+        assert_eq!(rule(json!({"predicate_type": "axis_aligned_linear_pos", "max_dist": 1, "axis": "w"})), "");
+        assert_eq!(rule(json!({"predicate_type": "axis_aligned_linear_pos", "max_dist": "far", "axis": "w"})), "Invalid range: [0,0]");
+        assert_eq!((rule(json!({"predicate_type": "nearby", "max_dist": -1})), rule(json!({"max_dist": -1}))), (String::new(), String::new()));
+        assert_eq!(pool(0, json!({"element_type": "list_pool_element", "elements": []})), "Elements are empty");
+        assert_eq!(pool(1, json!({"element_type": "list_pool_element", "elements": [7]})), "Elements are empty");
         let ends = erosion(json!({}));
         assert!(ends.contains("Second: No key max in MapLike[{}]; No key min in MapLike[{}]"), "{ends}");
         // A preset can be written out in its place, a biome's name cannot be a tag.

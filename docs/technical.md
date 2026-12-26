@@ -190,7 +190,8 @@ what it sends.
   blocks that take their colour from them (up to 7 blocks beside grass, leaves or water). So the sections more than four above
   the highest one with blocks go out with one biome each, and the client is told what is really there before
   that can be noticed: when its player gets up there, when blocks are placed there or beside it, and when a chunk with blocks
-  that high comes to lie beside it. Chunks get 2 to 11% smaller, depending on how many borders there are (3% in the
+  that high comes to lie beside it. The first time it is told only up to somewhat above what it needs then: most players
+  never get higher. Chunks get 2 to 11% smaller, depending on how many borders there are (3% in the
   Nether). With what is told afterwards, players flying low over natural land are sent 5% fewer bytes for it, and 2.5% fewer at the
   very top of the world, for the same processor time. [`tools/parity/air_watch.py`](../tools/parity/air_watch.py) has a
   spectator go to the same places on a server with it and one without, while blocks are placed in the air, and compares the
@@ -312,7 +313,8 @@ what it sends.
   sent on joining; it was 172, and is 254 to 268 with vanilla. Light can reach a chunk at the edge
   of what a client has from land it does not have. Vanilla sends such a chunk's light every time it
   changes. A client draws a chunk once it has all those around it, so Flint sends the light once, at
-  that moment.
+  that moment, and only of the sections in which it has changed since the client got it
+  (`src/world/relight.rs`): one or two of 26, mostly where water and lava begin to run in new land.
 - **How fast a mob goes is said when it matters.** Vanilla sends the motion of a mob with nearly every
   move, about a seventh of what a Java player in the middle of living land gets besides chunks. The
   game does not move mobs by it. It needs it for the bubbles and drops of who comes into water or

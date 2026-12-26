@@ -12,8 +12,8 @@
 //! itself where blocks change, but at the edge of what it has light can come in from a chunk it
 //! does not have. Vanilla sends the light of a chunk at the edge each time it changes. No client
 //! draws a chunk before it has all those around it, so here it is sent once, when the chunk is
-//! no longer at the edge and its light has changed (`World::light_since`), or the client has
-//! forgotten some of it with the chunk beside (`World::light_from_beside`).
+//! no longer at the edge: those sections of its light that have changed (`World::java_light_since`),
+//! or that the client has forgotten with the chunk beside.
 
 use crate::world::ChunkPos;
 use crate::world::view::View;

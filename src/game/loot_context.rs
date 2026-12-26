@@ -111,6 +111,25 @@ pub fn check(kind: &'static str, v: &Value, place: u32) -> Result<(), String> {
     if fine { Ok(()) } else { Err(c.problem.unwrap_or_default()) }
 }
 
+/// The same for a villager's trade (`VillagerTrade.validate`), with the field that has the problem.
+pub fn check_trade(trade: &Value) -> Result<(), (&'static str, String)> {
+    let place = id("villager_trade").unwrap_or_default();
+    let look = |field: &'static str, kind: &'static str, v: &Value| if v.is_null() { Ok(()) } else { check(kind, v, place).map_err(|e| (field, e)) };
+    look("wants.count", INT, &trade["wants"]["count"])?;
+    look("additional_wants.count", INT, &trade["additional_wants"]["count"])?;
+    look("max_uses", INT, &trade["max_uses"])?;
+    look("reputation_discount", FLOAT, &trade["reputation_discount"])?;
+    look("xp", INT, &trade["xp"])?;
+    let when = &trade["merchant_predicate"];
+    look("merchant_predicate", "predicate", when)?;
+    // (Who never takes the trade does not mind what is given for it.)
+    let given = Check { given: SETS[place as usize].1, inside: Vec::new(), problem: None };
+    match !when.is_null() && given.constant(when, 0) == Some(false) {
+        true => Ok(()),
+        false => look("given_item_modifier", "item_modifier", &trade["given_item_modifier"]),
+    }
+}
+
 /// The same for a file of a data pack: a loot table is used in the place that its type names,
 /// the rest anywhere.
 pub fn check_file(kind: &'static str, id: &str) -> Result<(), String> {

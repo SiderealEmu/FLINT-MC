@@ -22,6 +22,9 @@ pub trait LightView {
     fn chunk(&self, slot: usize) -> Option<&Chunk>;
     /// The same to change its light. (Only for a slot with a chunk.)
     fn chunk_mut(&mut self, slot: usize) -> &mut Chunk;
+    /// Section `li` of its sky or block light is another now, or went out and came back in the same places: who
+    /// works that out without all the chunks around (a client) may find less.
+    fn relit(&mut self, _slot: usize, _sky: bool, _li: usize) {}
     /// The lowest x and z.
     fn origin(&self) -> (i32, i32);
     /// How many chunks from west to east and from north to south.
