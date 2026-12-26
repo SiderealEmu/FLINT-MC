@@ -74,6 +74,12 @@ func (e *Env) Join(name string) *Client {
 	if err != nil {
 		e.Fail("%s could not join: %v", name, err)
 	}
+	if err == nil {
+		// A server's first words about a player (who sleeps, health, hunger) may come after the word that it may
+		// show itself: they belong to the joining, not to what the script does next.
+		c.WaitFor(20, func() bool { return c.counted })
+		c.Ticks(2)
+	}
 	c.Phase(e.phase)
 	return c
 }
