@@ -23,6 +23,8 @@ pub struct JavaChunk {
     pub spliced: SplicedTail,
     /// What is left out of it.
     pub hiding: super::buried::Hiding,
+    /// From this height on several biomes are sent as one (`high_air`).
+    pub plain_from: i32,
 }
 
 impl JavaChunk {
@@ -33,7 +35,7 @@ impl JavaChunk {
         let spliced = SplicedTail::last(&raw, level, well);
         let kept = if raw.len() < keep_raw_below { raw.as_slice().to_vec() } else { Vec::new() };
         keep_buffer(raw);
-        Self { raw: kept, spliced, hiding: Default::default() }
+        Self { raw: kept, spliced, hiding: Default::default(), plain_from: super::high_air::NOWHERE }
     }
 }
 
