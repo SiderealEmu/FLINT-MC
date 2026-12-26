@@ -174,6 +174,11 @@ def dimensions(rng, made, jar, n, per):
     return files, told
 
 
+def kept(e):
+    """A block entity without what is only there once it was loaded."""
+    return json.dumps({k: v for k, v in e.items() if k not in ('components', 'keepPacked') and v != []}, sort_keys=True, default=str)
+
+
 def differ(a, b, dims):
     """How many blocks and block entities of each dimension differ, and which."""
     out = {}
@@ -182,7 +187,7 @@ def differ(a, b, dims):
         for cx in range(W.SIZE):
             for cz in range(W.SIZE):
                 x, y = (W.chunk(W.region_dir(w, f't:{d}'), cx, cz, c) for w, c in ((a, ca), (b, cb)))
-                if not (x and y and 'full' in str(x.get('Status')) and 'full' in str(y.get('Status'))):
+                if not all(c and 'full' in str(c.get('Status', c.get('status'))) for c in (x, y)):
                     missing += 1
                     continue
                 sx, sy = ({s['Y']: s for s in c.get('sections', [])} for c in (x, y))
@@ -191,7 +196,7 @@ def differ(a, b, dims):
                     diff = px != py
                     n += int(diff.sum())
                     pairs.update(zip(px[diff].tolist(), py[diff].tolist()))
-                bx, by = ({(e['x'], e['y'], e['z']): repr(sorted(e.items(), key=str)) for e in c.get('block_entities', [])} for c in (x, y))
+                bx, by = ({(e['x'], e['y'], e['z']): kept(e) for e in c.get('block_entities', [])} for c in (x, y))
                 for at in set(bx) | set(by):
                     if bx.get(at) != by.get(at) and at in bx and at in by:
                         n += 1
@@ -222,10 +227,10 @@ def main():
 
     def run(who):
         """`who`: (name, side, dimensions) of servers that run at once."""
-        def one(i, name, side, dims):
+        def one(i, name, side, dims, backwards=False):
             W.CASES[name] = ('minecraft:normal', pack, [(f't:{d}', 0, 0) for d in dims])
             t = time.time()
-            wrong = W.serve(side, f'{work}/{name}', name, vdir, os.path.abspath(flint), 26180 + 2 * i)
+            wrong = W.serve(side, f'{work}/{name}', name, vdir, os.path.abspath(flint), 26180 + 2 * i, backwards)
             print(f'{name}: {time.time() - t:.0f} s' + (f', {wrong}' if wrong else ''), flush=True)
         ts = [threading.Thread(target=one, args=(i, *w)) for i, w in enumerate(who)]
         [t.start() for t in ts]
@@ -235,9 +240,12 @@ def main():
     got = differ(f'{work}/v', f'{work}/f', dims)
     bad = [d for d in dims if got[d][0] or got[d][1]]
     if bad and not os.environ.get('KEEP') and not os.environ.get('VV'):
-        run([('v2', 'v', bad)])
+        run([('v2', 'v', bad, True)])
     again = differ(f'{work}/v', f'{work}/v2', bad) if os.path.isdir(f'{work}/v2') else {}
-    print(f'{len(dims)} dimensions, {len(bad)} differ')
+    # (Features that build on each other come out differently in another order, by as much as this or more.)
+    order = [d for d in bad if not got[d][1] and d in again and got[d][0] <= 3 * again[d][0]]
+    bad = [d for d in bad if d not in order]
+    print(f'{len(dims)} dimensions, {len(bad)} differ; {len(order)} only by the order of the chunks: ' + ' '.join(f'{d}:{got[d][0]}/{again[d][0]}' for d in order))
     for d in sorted(bad, key=lambda d: -got[d][0]):
         n, missing, pairs = got[d]
         print(f"## {d}: {n} blocks differ (vanilla twice: {again[d][0] if d in again else '?'})" + (f', {missing} chunks not there' if missing else ''))

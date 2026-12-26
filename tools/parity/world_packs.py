@@ -266,7 +266,8 @@ def from_file(case):
     return name
 
 
-def serve(side, d, case, vdir, flint, port):
+def serve(side, d, case, vdir, flint, port, backwards=False):
+    """Makes the land and stops again; `backwards`: one chunk after the other from the far corner on, so in another order."""
     level, pack, areas = CASES[case]
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(os.path.join(d, 'world'))
@@ -313,6 +314,9 @@ def serve(side, d, case, vdir, flint, port):
             return 'did not start: ' + ' | '.join(text().splitlines()[-6:])[:1500]
         for c in ('gamerule random_tick_speed 0', 'gamerule spawn_mobs false', 'tick freeze'):
             say(c)
+        for dim, x, z in areas if backwards else []:
+            for cx, cz in [(cx, cz) for cx in range(x + SIZE - 1, x - 1, -1) for cz in range(z + SIZE - 1, z - 1, -1)]:
+                say('execute in %s run forceload add %d %d' % (dim, cx * 16, cz * 16))
         for dim, x, z in areas:
             say('execute in %s run forceload add %d %d %d %d' % (dim, x * 16, z * 16, (x + SIZE - 1) * 16, (z + SIZE - 1) * 16))
         for i, (dim, x, z) in enumerate(areas):
