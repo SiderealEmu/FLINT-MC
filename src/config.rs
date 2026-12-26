@@ -651,6 +651,8 @@ pub struct JavaConfig {
     pub oldest_version: String,
     /// Tell players of the world without waiting for answers that are known (java/conn/ahead.rs).
     pub quick_join: bool,
+    /// Send one biome in place of several high above the land (`world/high_air.rs`).
+    pub plain_high_air: bool,
     /// Mojang session server (only changed for testing).
     pub session_server: String,
     /// Where Mojang's keys for signed chat come from (only changed for testing).
@@ -789,7 +791,7 @@ impl Default for Config {
 
 impl Default for JavaConfig {
     fn default() -> Self {
-        Self { enabled: true, bind: "0.0.0.0:25565".into(), compression_threshold: 256, lan_visibility: true, oldest_version: "1.20".into(), quick_join: true, session_server: "https://sessionserver.mojang.com".into(), services_server: "https://api.minecraftservices.com".into() }
+        Self { enabled: true, bind: "0.0.0.0:25565".into(), compression_threshold: 256, lan_visibility: true, oldest_version: "1.20".into(), quick_join: true, plain_high_air: true, session_server: "https://sessionserver.mojang.com".into(), services_server: "https://api.minecraftservices.com".into() }
     }
 }
 
@@ -1021,6 +1023,9 @@ oldest_version = "1.20"
 # trips there and back, so who is far away is in sooner. A proxy or bot that cannot take that
 # is noticed when it fails to join, and is asked step by step from then on.
 quick_join = true
+# Where biomes meet high above the land is only told to players who get up there: land where
+# biomes meet is up to a tenth smaller to send, and nobody sees a difference.
+plain_high_air = true
 
 [bedrock]
 enabled = true
