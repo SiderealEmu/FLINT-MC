@@ -362,11 +362,12 @@ jobs:
   # now and then twice in a row. So a job that found none is tried up to three times more, in
   # turns on the older macOS, whose queue may be shorter. `macos-result` says how macOS did:
   # only that job counts, since a dropped try is no failure.
+  # (The job took 60 to 86 minutes on December 25, 2026, and once the 90 it then had.)
   macos:
     name: macos-arm64 server and tests
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 150
     continue-on-error: true
     strategy:
       matrix:
@@ -384,7 +385,7 @@ jobs:
       always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
       needs.macos.outputs.found != 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 150
     continue-on-error: true
     strategy:
       matrix:
@@ -400,7 +401,7 @@ jobs:
       always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
       needs.macos.outputs.found != 'true' && needs.macos-second.outputs.found != 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 150
     continue-on-error: true
     strategy:
       matrix:
@@ -416,7 +417,7 @@ jobs:
       always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
       needs.macos.outputs.found != 'true' && needs.macos-second.outputs.found != 'true' && needs.macos-third.outputs.found != 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 150
     continue-on-error: true
     strategy:
       matrix:

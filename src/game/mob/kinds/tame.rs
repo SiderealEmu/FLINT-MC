@@ -67,7 +67,7 @@ fn maybe_teleport(m: &mut Mob, cx: &mut Cx, p: [i32; 3]) -> bool {
     if !can_teleport_to(m, cx, p) {
         return false;
     }
-    let to = [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5];
+    let to = [p[0] as f64 + 0.5, p[1] as f64 + cx.ways().lift(p, m.width()), p[2] as f64 + 0.5];
     m.pos = to;
     m.old_pos = to;
     nav_of(m).stop();
@@ -83,8 +83,11 @@ fn can_teleport_to(m: &Mob, cx: &Cx, p: [i32; 3]) -> bool {
         return false;
     }
     let here = m.block_pos();
-    let d = [(p[0] - here[0]) as f64, (p[1] - here[1]) as f64, (p[2] - here[2]) as f64];
+    // (Somewhat higher on a moving structure, whose floors are seldom level with the world's blocks.)
+    let lift = cx.ways().lift(p, m.width());
     let b = m.bb();
+    let up = if lift > 0.0 { p[1] as f64 + lift - b.min[1] } else { (p[1] - here[1]) as f64 };
+    let d = [(p[0] - here[0]) as f64, up, (p[2] - here[2]) as f64];
     let moved = crate::game::physics::Aabb { min: [b.min[0] + d[0], b.min[1] + d[1], b.min[2] + d[2]], max: [b.max[0] + d[0], b.max[1] + d[1], b.max[2] + d[2]] };
     motion::no_collision(m, cx, &moved)
 }

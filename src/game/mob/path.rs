@@ -4,6 +4,7 @@
 use super::blocks::{self, PATH_TYPES, PathType};
 use super::fluid;
 use super::Mob;
+use super::decor::solid::Ship;
 use super::view::{self, BlockView};
 use crate::data::generated as ids;
 use crate::game::collide::Who;
@@ -115,11 +116,24 @@ pub struct Path {
     pub dist_to_target: f32,
     pub reached: bool,
     pub searched: Option<Arc<Searched>>,
+    pub deck: Option<Box<Deck>>,
 }
 
 crate::clone_fields!(Path {
-    nodes, next, target, dist_to_target, reached, searched,
+    nodes, next, target, dist_to_target, reached, searched, deck,
 });
+
+/// A way over a moving structure is one over that one's own blocks. `Path::nodes` and `target` are where
+/// those are in the world as of now (`Path::sail`), for all who only want to know that.
+#[derive(Clone, Debug)]
+pub struct Deck {
+    pub ship: i32,
+    /// The nodes, as places of the structure go.
+    cells: Vec<[i32; 3]>,
+    target: [i32; 3],
+    /// How wide the mob was there (`Ship::girth`).
+    pub width: f32,
+}
 
 /// All a search looked at (`Path.DebugData`), kept only while an operator's client asks for it
 /// (`Cx::tell_paths`).
@@ -140,20 +154,41 @@ impl Path {
     pub fn next_node(&self) -> &Node {
         &self.nodes[self.next]
     }
-    pub fn next_pos(&self) -> [i32; 3] {
-        self.nodes[self.next].pos()
+    /// Node `i`, as places of the structure go if it is a way over one.
+    pub fn cell(&self, i: usize) -> [i32; 3] {
+        self.deck.as_ref().map_or_else(|| self.nodes[i].pos(), |d| d.cells[i])
     }
-    /// Where the mob's feet go for node `i` (`getEntityPosAtNode`).
+    /// Where the mob's feet go for node `i` (`getEntityPosAtNode`), with the same in mind.
     pub fn entity_pos_at(&self, width: f64, i: usize) -> [f64; 3] {
-        let n = &self.nodes[i];
+        let [x, y, z] = self.cell(i);
+        let width = self.deck.as_ref().map_or(width, |d| d.width as f64);
         let off = ((width + 1.0) as i32) as f64 * 0.5;
-        [n.x as f64 + off, n.y as f64, n.z as f64 + off]
+        [x as f64 + off, y as f64, z as f64 + off]
     }
     pub fn same_as(&self, o: &Path) -> bool {
-        self.nodes.len() == o.nodes.len() && self.nodes.iter().zip(&o.nodes).all(|(a, b)| a.pos() == b.pos())
+        let ship = |p: &Path| p.deck.as_ref().map(|d| d.ship);
+        self.nodes.len() == o.nodes.len() && ship(self) == ship(o) && (0..self.nodes.len()).all(|i| self.cell(i) == o.cell(i))
     }
     pub fn truncate(&mut self, i: usize) {
         self.nodes.truncate(i);
+        if let Some(d) = &mut self.deck {
+            d.cells.truncate(i);
+        }
+    }
+    /// The same as a way over this structure, whose blocks it was found over for who is that wide there.
+    pub fn over(mut self, ship: &Ship, width: f32) -> Path {
+        let cells = self.nodes.iter().map(Node::pos).collect();
+        self.deck = Some(Box::new(Deck { ship: ship.id, cells, target: self.target, width }));
+        self.sail(ship);
+        self
+    }
+    /// Its structure is there now.
+    pub fn sail(&mut self, ship: &Ship) {
+        let Some(d) = &self.deck else { return };
+        for (n, &at) in self.nodes.iter_mut().zip(&d.cells) {
+            [n.x, n.y, n.z] = ship.block_at(at);
+        }
+        self.target = ship.block_at(d.target);
     }
 }
 
@@ -216,6 +251,8 @@ pub struct Finder<'a> {
     heap: Vec<u32>,
     /// Keep what was looked at (`Path::searched`).
     tell: bool,
+    /// A plugin sent the mob (`Finder::sent`).
+    sent: bool,
     ew: i32,
     eh: i32,
     ed: i32,
@@ -237,6 +274,7 @@ impl<'a> Finder<'a> {
             collisions,
             heap,
             tell: false,
+            sent: false,
             ew,
             eh,
             ed: ew,
@@ -253,6 +291,12 @@ impl<'a> Finder<'a> {
     /// `PathFinder.setCaptureDebug`.
     pub fn telling(mut self, tell: bool) -> Finder<'a> {
         self.tell = tell;
+        self
+    }
+
+    /// A way a plugin asks for: it may be as long as is said, however often the search looks at its nodes.
+    pub fn sent(mut self, sent: bool) -> Finder<'a> {
+        self.sent = sent;
         self
     }
 
@@ -1051,8 +1095,13 @@ impl<'a> Finder<'a> {
                 let walked = c.walked + d;
                 let g = c.g + d + nn.cost_malus;
                 let in_open = nn.heap >= 0;
-                self.nodes[n as usize].walked = walked;
+                if !self.sent {
+                    // (Vanilla notes it also when the way there from here is not the one it takes, so
+                    // that long ways round seem longer than they are.)
+                    self.nodes[n as usize].walked = walked;
+                }
                 if walked < max_len && (!in_open || g < self.nodes[n as usize].g) {
+                    self.nodes[n as usize].walked = walked;
                     self.nodes[n as usize].came_from = cur;
                     self.nodes[n as usize].g = g;
                     let h = best_h(&self, &mut ts, n) * 1.5;
@@ -1108,7 +1157,7 @@ impl<'a> Finder<'a> {
         }
         nodes.reverse();
         let dist = nodes.last().map_or(f32::MAX, |l| l.manhattan(target));
-        Path { nodes, next: 0, target, dist_to_target: dist, reached, searched: None }
+        Path { nodes, next: 0, target, dist_to_target: dist, reached, searched: None, deck: None }
     }
 
     /// The type of one position for this mob (used by `MoveControl` strafing checks).

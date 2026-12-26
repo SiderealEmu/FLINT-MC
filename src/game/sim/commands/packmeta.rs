@@ -32,13 +32,27 @@ fn format(v: &Value, minor: i32) -> Read<Format> {
     }
 }
 
-/// `InclusiveRange.codec`: one number, a list of two, or both by their names.
-fn range(v: &Value) -> Read<(i32, i32)> {
+/// `InclusiveRange.codec`: one number, a list of two, or both by their names. Of a longer list the first two are read
+/// all the same.
+fn range(v: &Value, wrong: &mut Vec<String>) -> Option<(i32, i32)> {
+    let l = match v {
+        Value::Array(l) if l.len() != 2 => {
+            wrong.push("Input is not a list of 2 elements".into());
+            Value::Array(l.get(..2)?.to_vec())
+        }
+        v => v.clone(),
+    };
+    told(two(&l), wrong)
+}
+
+/// What was read, or nothing and what is wrong noted.
+fn told<T>(r: Read<T>, wrong: &mut Vec<String>) -> Option<T> {
+    r.map_err(|e| wrong.push(e)).ok()
+}
+
+fn two(v: &Value) -> Read<(i32, i32)> {
     let (a, b) = match v {
-        Value::Array(l) => match &l[..] {
-            [a, b] => (int(a)?, int(b)?),
-            _ => return Err(format!("Input is not a list of 2 elements: {v}")),
-        },
+        Value::Array(l) => (int(&l[0])?, int(&l[1])?),
         Value::Object(o) => {
             let part = |k: &str| o.get(k).ok_or_else(|| format!("No key {k} in {v}")).and_then(int);
             (part("min_inclusive")?, part("max_inclusive")?)
@@ -58,13 +72,13 @@ struct Formats {
 }
 
 impl Formats {
-    /// `old`: what the old way is called.
-    fn read(e: &Value, old: &str) -> Read<Formats> {
-        Ok(Formats {
-            new: [e.get("min_format").map(|v| format(v, 0)).transpose()?, e.get("max_format").map(|v| format(v, i32::MAX)).transpose()?],
-            old: e.get(old).map(range).transpose()?,
-            main: None,
-        })
+    /// `old`: what the old way is called; `pack`: a whole pack, which has a `pack_format`. With what is wrong.
+    fn read(e: &Value, old: &str, pack: bool) -> (Formats, Vec<String>) {
+        let mut wrong = Vec::new();
+        let new = [("min_format", 0), ("max_format", i32::MAX)].map(|(k, minor)| e.get(k).and_then(|v| told(format(v, minor), &mut wrong)));
+        let main = e.get("pack_format").filter(|_| pack).and_then(|v| told(int(v), &mut wrong));
+        let old = e.get(old).and_then(|v| range(v, &mut wrong));
+        (Formats { new, old, main }, wrong)
     }
 
     /// Why `pack_format` does not go with the versions the pack says it is for.
@@ -121,11 +135,11 @@ impl Formats {
 }
 
 /// What is wrong with how the pack says which versions it is for (`PackFormat.packCodec`). It is
-/// taken all the same.
+/// taken all the same. (What could be read is checked also when something could not.)
 pub fn versions(pack: &Value) -> Read<()> {
-    let mut f = Formats::read(pack, "supported_formats")?;
-    f.main = pack.get("pack_format").map(int).transpose()?;
-    f.check("Pack", "supported_formats", true, false).map(|_| ())
+    let (f, mut wrong) = Formats::read(pack, "supported_formats", true);
+    told(f.check("Pack", "supported_formats", true, false), &mut wrong);
+    if wrong.is_empty() { Ok(()) } else { Err(wrong.join("; ")) }
 }
 
 fn said((major, minor): Format) -> String {
@@ -143,7 +157,11 @@ pub fn overlays(json: &Value) -> Read<Vec<String>> {
         if dir.is_empty() || !dir.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
             return Err(format!("{dir} is not accepted directory name"));
         }
-        entries.push((dir, Formats::read(e, "formats")?));
+        let (formats, wrong) = Formats::read(e, "formats", false);
+        if !wrong.is_empty() {
+            return Err(wrong.join("; "));
+        }
+        entries.push((dir, formats));
     }
     let oldest = entries.iter().flat_map(|(_, f)| f.new[0].map(|m| m.0).into_iter().chain(f.old.map(|o| o.0))).min();
     let mut out = Vec::new();
@@ -216,6 +234,18 @@ mod tests {
     use serde_json::json;
 
     /// Like vanilla's server says of packs with these overlays (Dec 2026, 26.4.1).
+    /// Vanilla's words, also where two things are wrong at once.
+    #[test]
+    fn versions_that_cannot_be_read() {
+        let said = |v: &str| versions(&serde_json::from_str(v).unwrap()).unwrap_err();
+        assert_eq!(said(r#"{"pack_format": [94, 1]}"#), "Not a number: [94,1]; Pack could not be parsed, missing format version information");
+        assert_eq!(
+            said(r#"{"pack_format": 15, "supported_formats": [18, 26, 41, 48]}"#),
+            "Input is not a list of 2 elements; Pack declared support for versions 18 to 26 but declared main format is 15"
+        );
+        assert!(said(r#"{"pack_format": 48, "supported_formats": [48]}"#).starts_with("Input is not a list of 2 elements"));
+    }
+
     #[test]
     fn overlays_go_by_major_and_minor() {
         let of = |entries: Value| overlays(&json!({"overlays": {"entries": entries}}));
