@@ -183,6 +183,18 @@ what it sends.
   ([`tools/link_bench.py`](../tools/link_bench.py)). A program in between that cannot take this is noticed when
   its connection ends too early, and its address is asked step by step from then on; players of older versions always are. The packets are vanilla's,
   the same ones either way: [`tools/quick_join_bot.py`](../tools/quick_join_bot.py) holds the two ways against each other.
+- **Bedrock players too** (`quick_join = true` under `[bedrock]`; [`src/bedrock/conn/ahead.rs`](../src/bedrock/conn/ahead.rs)).
+  Mojang's server starts the game, waits until the client asks for land, and only then sends some. Flint sends the
+  land right behind the start of the game, as far as the player's game asked to see the last time (at first 5 chunks, which every
+  device shows); Geyser has always done it so with real games. The recipes, 70 kB, wait until the land around the player
+  is out. The steps before (login, resource packs) go on one by one. Setting up the connection takes a trip less as
+  well: Flint begins the encryption itself, as Mojang's games do when they join each other, and its first
+  32 packets go out at once (Chrome's number for QUIC) instead of 10. Who comes back sees the first land after 4.0
+  seconds instead of 5.1 over a line with a quarter of a second there and back, after 1.6 instead of 2.0 on a mobile
+  one, 0.67 instead of 0.82 at home (30 ms), 1.1 instead of 1.4 over 4 Mbit; about 2.6 seconds of the first
+  are the steps that the game itself takes one by one until it says its first word. An address whose
+  connection ends before the player is in the world is asked step by step from then on. The packets are the same ones
+  either way, byte by byte ([`quick_join_bedrock.sh`](../.github/scripts/quick_join_bedrock.sh)).
 - **Land a Bedrock player already has is only named** (`client_cache = true` under `[bedrock]`, off by
   default until somebody has seen it on a real device; `bedrock/parts.rs`, `bedrock/conn/keep.rs`). Bedrock
   games, but for the Switch's, keep the sub-chunks and biomes they were sent on the device, each under the hash
