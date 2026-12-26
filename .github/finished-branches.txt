@@ -1,4 +1,3 @@
 # Branches the cleanup job (workflows/branches.yml) deletes at once, each with the commit it
 # must still be at: work that is on main in another form, or that is no longer wanted.
-claude/project-thread-yczkm6 4ad9cdf572bd5708646c8abe385d5d412c461331
-claude/project-thread-d4wyw2 08675f606f892464646333bdc0e2ee3a1dff26d8
+claude/project-thread-ljyp7r 033ec022c6e3182caaedbe851b1dc897c915fc29

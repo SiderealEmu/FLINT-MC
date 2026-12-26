@@ -440,6 +440,64 @@ fn a_piston_head_is_no_skull() {
     }
 }
 
+/// Whoever has a copy of a map is known to all others who have one, be they far off or in another
+/// dimension: nobody is forgotten and told of the whole map again in each tick.
+#[test]
+fn far_off_carriers_share_a_map() {
+    let mut t = sim("mapshared");
+    let (a, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    let (b, mut rb) = join(&mut t, [40.5, -60.0, 0.5]);
+    let (c, _rc) = join(&mut t, [4000.5, -60.0, 0.5]);
+    t.sides.split_small = true;
+    let slot = t.players[&a].inv.selected;
+    t.players.get_mut(&a).unwrap().inv.slots[slot] = ItemStack::new(items::item_id("map").unwrap(), 1);
+    t.use_empty_map(a, 0);
+    let stack = t.players[&a].inv.slots[slot].clone();
+    let id = super::maps::map_id(&stack).unwrap();
+    for (p, at) in [(b, slot), (c, 20)] {
+        t.players.get_mut(&p).unwrap().inv.slots[at] = stack.clone();
+    }
+    t.change_dimension(b, Dim::Nether, Pos { x: 20.5, y: 70.0, z: 8.5, yaw: 0.0, pitch: 0.0, on_ground: false }, false);
+    for _ in 0..40 {
+        t.run_tick();
+    }
+    let holders: Vec<(i32, i32)> = t.maps.get(id).unwrap().holders.iter().map(|h| (h.player, h.step)).collect();
+    assert_eq!(holders.len(), 3, "{holders:?}");
+    assert!(holders.iter().any(|h| h.0 == a && h.1 >= 32), "{holders:?}");
+    for rx in [&mut ra, &mut rb] {
+        let whole = drain(rx).iter().filter(|e| matches!(&***e, Event::MapData(u) if u.patch.as_ref().is_some_and(|p| (p.w, p.h) == (128, 128)))).count();
+        assert_eq!(whole, 1);
+    }
+}
+
+/// What a map remembers of the land is the land as it is now.
+#[test]
+fn maps_see_every_change() {
+    use crate::game::map::{Land, MapData};
+    let mut t = sim("mapland");
+    let (a, _ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    let blocks = ["stone", "water", "glass", "oak_leaves", "air", "gold_block", "short_grass", "lava"];
+    let name = t.players[&a].snap.name.clone();
+    for scale in [0, 1, 3] {
+        let fresh = || MapData::fresh(10.0, 10.0, scale, true, false, "minecraft:overworld");
+        let (mut kept, mut anew, mut land) = (fresh(), fresh(), Land::default());
+        for i in 0..150 {
+            for _ in 0..fastrand::usize(0..4) {
+                let p = [fastrand::i32(-30..30), fastrand::i32(-61..-56), fastrand::i32(-30..30)];
+                t.world.set_block(p[0], p[1], p[2], st(blocks[fastrand::usize(..blocks.len())], &[]));
+            }
+            let (x, z) = ((i / 20) as f64, -((i / 30) as f64));
+            kept.render(&t.world, &mut land, a, &name, x, z, false);
+            anew.render(&t.world, &mut Land::default(), a, &name, x, z, false);
+            assert!(kept.colors == anew.colors, "scale {scale}, step {i}");
+            if i % 50 == 0 {
+                land.tidy(t.world.look_at_clock());
+            }
+        }
+        assert!(kept.colors.iter().filter(|c| **c != 0).count() > 100);
+    }
+}
+
 /// `MapItem.update` and `tickCarriedBy`: a map shows its own dimension only, the Nether as the
 /// speckles of its roof, and a carrier who goes elsewhere leaves their marker where it was.
 #[test]

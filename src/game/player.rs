@@ -193,6 +193,8 @@ pub struct Player {
     pub impulse_at: Option<[f64; 3]>,
     /// `currentImpulseContextResetGraceTime`.
     pub impulse_grace: u32,
+    /// The last tick in which they had a map with them.
+    pub maps_due: u64,
     pub dead: bool,
     pub death_ticks: u32,
     /// Vanilla `invulnerableTime`: hits within 10 ticks of the last only deal the difference.
@@ -764,6 +766,7 @@ impl Player {
             pearls: Vec::new(),
             impulse_at: None,
             impulse_grace: 0,
+            maps_due: 0,
             dead: false,
             death_ticks: 0,
             previous_gamemode: None,

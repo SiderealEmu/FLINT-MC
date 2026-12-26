@@ -3672,6 +3672,7 @@ impl Sim {
         } else {
             self.players_have_their_turns(&ticked, runs);
         }
+        self.tick_all_maps(&ticked);
         self.tick_plugin_scenes();
         self.tick_plugin_skins();
         self.tick_repaint();
@@ -3854,7 +3855,7 @@ impl Sim {
                     s.player_food_tick(id);
                     s.stance_tick(id);
                     s.player_shoulders(id);
-                    s.tick_maps(id);
+                    s.note_maps(id);
                     if s.apart.is_none() {
                         s.count_floating(id);
                     }

@@ -38,6 +38,38 @@ pub(super) fn hidden_from_maps(p: &Player) -> bool {
 }
 
 impl Sim {
+    /// Whether a player has a map with them, which has its turn after all players then.
+    pub(super) fn note_maps(&mut self, id: i32) {
+        let (Some(maps), tick) = (tags().item("clonable_maps"), self.tick) else { return };
+        if self.players.get(&id).is_some_and(|p| p.inv.slots[..SLOTS].iter().any(|s| !s.is_empty() && maps.contains(s.id)))
+            && let Some(p) = self.players.get_mut(&id)
+        {
+            p.maps_due = tick;
+        }
+    }
+
+    /// The maps have their turn once all players had theirs: all levels share them, and whoever has
+    /// a copy of one is told of all others who have one, wherever they are.
+    pub(super) fn tick_all_maps(&mut self, levels: &[Dim]) {
+        if self.tick % 10 == 0 {
+            for &d in levels {
+                let mut held = Vec::new();
+                self.in_each_area(d, |s| held.append(&mut s.mobs.framed));
+                self.tick_framed_maps(d, held);
+            }
+        }
+        if self.tick % 100 == 0 {
+            self.maps.tidy(self.world.look_at_clock());
+        }
+        let mut due: Vec<(i32, Dim)> = self.players.all().filter(|p| p.maps_due == self.tick).map(|p| (p.snap.id, p.snap.dim)).collect();
+        // (In the order of their connections.)
+        due.sort_unstable_by_key(|p| p.0);
+        for (id, d) in due {
+            self.enter_lightly(d);
+            self.tick_maps(id);
+        }
+    }
+
     pub(super) fn tick_maps(&mut self, id: i32) {
         let tick = self.world.game_time();
         let here = self.dim();
@@ -57,7 +89,7 @@ impl Sim {
         let name = p.snap.name.clone();
         let players = &self.players;
         for (mid, hand, statics) in &carried {
-            let Some(data) = self.maps.get(*mid) else { continue };
+            let Some((data, land)) = self.maps.with_land(*mid) else { continue };
             // Vanilla `tickCarriedBy`.
             data.holder(id, &name);
             let holders: Vec<i32> = data.holders.iter().map(|h| h.player).collect();
@@ -86,7 +118,7 @@ impl Sim {
                 }
             }
             if !data.locked && *hand && here.key() == data.dimension {
-                data.render(&self.world, id, &name, px, pz, here.has_ceiling());
+                data.render(&self.world, land, id, &name, px, pz, here.has_ceiling());
             }
         }
         let mut updates = Vec::new();
