@@ -105,6 +105,7 @@ pub mod typed;
 pub mod stash;
 pub mod times;
 pub mod traits;
+mod trims;
 pub mod updates;
 mod watch;
 pub mod web;

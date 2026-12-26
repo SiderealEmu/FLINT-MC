@@ -270,9 +270,10 @@ fn a_box_is_drawn_as_it_lies_in_a_slot() {
     let _content = with_content(built(&[("wands/items/ice.json", br#"{"model":{"type":"model","model":"wands:item/ice"}}"#.to_vec())]));
     let pack = BTreeMap::from_iter(zip::read(&get().unwrap().bedrock_pack().unwrap().zip));
     let icon = Image::decode_png_within(&pack["textures/items/flint_look_icon_0.png"], 1024).unwrap();
-    // The top is the brightest, then the side to the left, then the one to the right, and the corners are empty.
+    // As bright as Java's game has its sides (measured in its picture of a white block), and the corners are empty.
     let at = |x: f32, y: f32| icon.get((x * icon.w as f32) as u32, (y * icon.h as f32) as u32);
     let (top, left, right) = (at(0.5, 0.25), at(0.25, 0.6), at(0.75, 0.6));
-    assert!(top[2] > left[2] && left[2] > right[2] && right[2] > 50, "{top:?} {left:?} {right:?}");
+    let part = |side: [u8; 4]| (side[2] as f32 / top[2] as f32 * 100.0).round();
+    assert_eq!((part(left), part(right)), (65.0, 40.0), "{top:?} {left:?} {right:?}");
     assert_eq!((at(0.02, 0.02)[3], at(0.98, 0.98)[3]), (0, 0));
 }

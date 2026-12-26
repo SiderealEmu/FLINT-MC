@@ -2929,8 +2929,11 @@ fn java_pack(
             _ if it.handheld => "minecraft:item/handheld",
             _ => "minecraft:item/generated",
         };
-        let flat =
+        let mut flat =
             serde_json::json!({ "type": "minecraft:model", "model": format!("{ns}:item/{name}") });
+        if let Some(super::item_uses::Kind::Armour(piece, _)) = it.uses.as_ref().map(|u| u.kind) {
+            flat = super::trims::java_item(piece, &it.id, flat, |at, trimmed| zip.file(&format!("assets/{ns}/models/{at}.json"), &json(trimmed)));
+        }
         // The model shown in a hand is another one where the item says how it lies there.
         let display = art
             .in_hand
@@ -4433,6 +4436,15 @@ pub mod tests {
         assert_eq!(file(&java, "assets/gems/textures/entity/equipment/humanoid/mask.png"), header(64, 32));
         assert_eq!(file(&java, "assets/gems/textures/entity/equipment/humanoid_baby/mask.png"), header(64, 64));
         assert_eq!(file(&java, "assets/gems/textures/entity/equipment/humanoid_leggings/jeans.png"), header(128, 64));
+        // Its icon shows a trim in the material's colour, with the picture the game has for its own.
+        let mask = &parsed(&java, "assets/gems/items/mask.json")["model"];
+        let gold = mask["cases"].as_array().unwrap().iter().find(|c| c["when"] == "minecraft:gold").unwrap();
+        assert_eq!((&mask["property"], &gold["model"]["model"]), (&"minecraft:trim_material".into(), &"gems:item/trim/mask_gold".into()));
+        assert_eq!(mask["fallback"], serde_json::json!({ "type": "minecraft:model", "model": "gems:item/mask" }));
+        assert_eq!(
+            parsed(&java, "assets/gems/models/item/trim/mask_gold.json"),
+            serde_json::json!({ "parent": "minecraft:item/generated", "textures": { "layer0": "gems:item/mask", "layer1": "minecraft:trims/items/helmet_trim_gold" } })
+        );
 
         let bedrock = super::super::zip::read(&reg.bedrock.zip);
         let mask = &parsed(&bedrock, "attachables/flint_gems_mask.json")["minecraft:attachable"]["description"];

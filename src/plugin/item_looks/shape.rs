@@ -752,10 +752,11 @@ fn by_all([x, y, z]: [f32; 3]) -> Mat {
     times(c, times(b, a))
 }
 
-/// How bright a side is in a slot that looks this way (to the right, up, towards who sees it): the game's two lamps.
+/// How bright a side is in a slot that looks this way (to the right, up, towards who sees it): the two lamps that
+/// the game has for things of boxes in its screens. (Measured in 26.4: a white block is at 1, 0.65 and 0.4.)
 fn lit(way: [f32; 3]) -> f32 {
     let from = |lamp: [f32; 3]| (0..3).map(|i| lamp[i] * way[i]).sum::<f32>().max(0.0);
-    (0.4 + 0.6 * (from([-0.223, 0.171, 0.96]) + from([-0.215, 0.972, 0.097]))).min(1.0)
+    (0.4 + 0.6 * (from([-0.9334, 0.2627, -0.2443]) + from([-0.1036, 0.9766, 0.1884]))).min(1.0)
 }
 
 /// A model's pictures one under the other, all as large, each turned the way faces want it: Bedrock does not turn them.
