@@ -40,3 +40,17 @@ What clients make of it needs a client that is as strict as the real ones. Start
   leaves over what it cannot read, and says why in `debug/disconnect-*.txt` in its folder;
 - `bedrock_diff listen -url http://127.0.0.1:19190 -for 5m` (`tools/bedrock_diff`): prints packets
   that do not decode, numbers that are none and texts that are no text.
+
+## Everything that plugins bring
+
+`show.py` is for plugins that are real ones. It goes through all blocks, items, mobs and commands of the plugins in a folder
+before a Bedrock player who reads strictly (`show.js` does it, with `server.registry` and `server.commands`), and
+fails when a packet is wrong, the player is sent away, a plugin does not run or the server writes an error:
+
+```sh
+(cd tools/bedrock_diff && go build -o bedrock_diff .)
+.github/scripts/fetch_published_plugins.sh /tmp/published/plugins
+python3 tools/plugin_fuzz/show.py target/release/flint /tmp/published/plugins
+```
+
+The checks on GitHub do that with the published plugins (`ci.yml`, part 4 of the Bedrock test).

@@ -713,6 +713,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] The owner sees what each plugin may do beyond the game itself (type commands, ban, make operators,
   change settings) and forbids what it should not: `/plugins forbid` and `allow`; also of plugins in JavaScript
   and Python and of scripts
+- [x] Plugins list what there is (`registry`, `tags`, `commands`, API 0.137): the names of all blocks, items, mobs,
+  sounds and the rest, those of other plugins among them, and every command with its other names and how it is
+  written. The script `museum` puts up a hall for each plugin with all it brings
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
