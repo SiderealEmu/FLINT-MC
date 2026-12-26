@@ -115,8 +115,8 @@ commands do not.)
 ### Getting plugins and newer versions
 
 `/plugins get` takes the address of a project on GitHub, `github:owner/name`, whose newest
-release has the plugin's file, or the web address of a plugin's file (`.wasm`, or `.js` for a
-[script](js/README.md#scripts)). Where several plugins live in one place, name the one you want after it:
+release has the plugin's file, or the web address of a plugin's file (`.wasm`, `.js` for a
+[script](js/README.md#scripts), or `.mcaddon` for a [Bedrock add-on](guide/addons.md)). Where several plugins live in one place, name the one you want after it:
 
 ```
 plugins get github:someone/shop

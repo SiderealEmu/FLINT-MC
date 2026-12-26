@@ -16,6 +16,10 @@ Restart the server, or type `/plugins reload changed`. From then on it is a plug
 add-on's files itself and makes of them what [a plugin's content](items.md#items-of-your-own) is made of, once
 at each start.
 
+With its web address the console gets it for you, and newer versions later on, as it does [other
+plugins](../README.md#getting-plugins-and-newer-versions): `/plugins get https://example.org/saltmarsh.mcaddon`, or
+`/plugins get github:someone/saltmarsh`.
+
 An add-on belongs to who made it, and many may not be passed on or used on a server without asking:
 look at its licence first.
 
