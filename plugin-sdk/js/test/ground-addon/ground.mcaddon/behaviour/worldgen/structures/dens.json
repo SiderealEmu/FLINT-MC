@@ -1,0 +1,26 @@
+{
+  "format_version": "1.21.20",
+  "minecraft:jigsaw": {
+    "description": {
+      "identifier": "ground:dens"
+    },
+    "biome_filters": [
+      {
+        "test": "has_biome_tag",
+        "operator": "==",
+        "value": "warren"
+      }
+    ],
+    "step": "underground_decoration",
+    "start_pool": "ground:dens",
+    "start_jigsaw_name": "ground:middle",
+    "max_depth": 2,
+    "start_height": {
+      "type": "constant",
+      "value": {
+        "absolute": 100
+      }
+    },
+    "max_distance_from_center": 80
+  }
+}

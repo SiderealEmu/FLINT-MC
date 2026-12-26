@@ -10,7 +10,7 @@ use crate::game::mob::{own, types};
 use crate::nbt::{Compound, Tag};
 use crate::world::worldgen::feature::level::{Dir, has_prop, prop_value, with_prop};
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// The file, if it is one of Bedrock's.
 pub fn root(raw: &[u8]) -> Option<Compound> {
@@ -216,6 +216,31 @@ fn potted(plant: &Compound) -> Option<u16> {
     registry().block(&format!("potted_{flower}")).map(|b| b.default)
 }
 
+/// The block that a jigsaw block of Bedrock's becomes, as Java writes it. It is written so there as well, only a wrong state in it
+/// does not matter; what is no block is air.
+fn becomes(text: &str) -> String {
+    let (name, states) = text.split_once('[').map_or((text, ""), |(name, states)| (name, states.trim_end_matches(']')));
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    let r = registry();
+    let of = |k: &str| states.split(',').filter_map(|s| s.split_once('=')).find(|s| s.0.trim().trim_matches('"') == k).map(|s| s.1.trim().trim_matches('"'));
+    let state = r.state(name, of).or_else(|| {
+        let mut c = Compound::new();
+        c.insert("name", Tag::String(format!("minecraft:{name}")));
+        state(&c).ok()
+    });
+    let state = state.unwrap_or_else(|| {
+        // (The file may be read again and again.)
+        static TOLD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let mut told = TOLD.lock().unwrap();
+        if told.len() < 100 && !told.iter().any(|t| t == text) {
+            told.push(text.to_string());
+            log::warn!("there is no block {text:?}, which a jigsaw block of a structure is to become");
+        }
+        r.block("air").map_or(0, |b| b.default)
+    });
+    crate::game::sim::state_string(state)
+}
+
 /// What Bedrock keeps beside a block, as Java has it: some of it is the block itself there.
 fn tell(b: &mut Building, cell: usize, a: &Compound) {
     let s = b.cells[cell];
@@ -303,6 +328,17 @@ fn tell(b: &mut Building, cell: usize, a: &Compound) {
             let sherds = a.list("sherds").unwrap_or(&[]).iter().filter_map(Tag::as_str);
             let sides = ["back", "left", "right", "front"].into_iter().zip(sherds).map(|(k, v)| (k.to_string(), Tag::String(v.into())));
             c.insert("sherds", Tag::Compound(Compound::of(sides.collect())));
+        }
+        "JigsawBlock" => {
+            // (It names the pool otherwise, and the block that it becomes as Java does: `minecraft:oak_stairs[facing=east]`.)
+            for (theirs, java) in [("name", "name"), ("target", "target"), ("target_pool", "pool")] {
+                c.insert(java, Tag::String(a.str(theirs).filter(|t| !t.is_empty()).unwrap_or("minecraft:empty").into()));
+            }
+            c.insert("joint", Tag::String(if a.str("joint") == Some("rollable") { "rollable" } else { "aligned" }.into()));
+            for priority in ["placement_priority", "selection_priority"] {
+                c.insert(priority, Tag::Int(a.int(priority).unwrap_or(0) as i32));
+            }
+            c.insert("final_state", Tag::String(becomes(a.str("final_state").unwrap_or("minecraft:air"))));
         }
         "Chest" => pair(b, cell, a),
         _ => {}

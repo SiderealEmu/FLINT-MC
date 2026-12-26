@@ -1,0 +1,19 @@
+{
+  "format_version": "1.21.20",
+  "minecraft:template_pool": {
+    "description": {
+      "identifier": "marsh:stilts/ends"
+    },
+    "elements": [
+      {
+        "weight": 1,
+        "element": {
+          "element_type": "minecraft:single_pool_element",
+          "location": "marsh/stilts/jetty",
+          "projection": "rigid",
+          "processors": "marsh:weathered"
+        }
+      }
+    ]
+  }
+}

@@ -143,6 +143,34 @@ fn an_old_structure_of_bedrock() {
     );
 }
 
+/// Jigsaw blocks of Bedrock's say what they become as Java does. A state that does not fit counts for nothing, and what is no block is air.
+#[test]
+fn jigsaw_blocks_of_bedrock() {
+    let becomes = |text: &str| {
+        let c = nbt(&format!(
+            "{{format_version:1,size:[1,1,1],structure_world_origin:[0,0,0],structure:{{block_indices:[[0],[-1]],entities:[],palette:{{default:{{block_palette:[\
+             {{name:\"minecraft:jigsaw\",states:{{facing_direction:5,rotation:0}},version:18168865}}],block_position_data:{{\"0\":{{block_entity_data:{{id:\"JigsawBlock\",\
+             name:\"a:in\",target:\"\",target_pool:\"a:pool\",final_state:'{text}',joint:\"rollable\",placement_priority:2,selection_priority:1}}}}}}}}}}}}}}"
+        ));
+        let mut raw = Vec::new();
+        crate::bedrock::le::write_root(&c, &mut raw);
+        let (b, _) = read(&raw).unwrap();
+        assert_eq!(named(b.cells[0]), "jigsaw[orientation=east_up]");
+        let t = b.template();
+        let data = t.palettes[0].get(0).unwrap().nbt.unwrap();
+        let text = |k: &str| data.str(k).unwrap_or("?").to_string();
+        assert_eq!([text("name"), text("target"), text("pool"), text("joint")], ["a:in", "minecraft:empty", "a:pool", "rollable"]);
+        assert_eq!((data.int("placement_priority"), data.int("selection_priority")), (Some(2), Some(1)));
+        text("final_state")
+    };
+    assert_eq!(becomes("minecraft:quartz_pillar[axis=x]"), "minecraft:quartz_pillar[axis=x]");
+    assert_eq!(becomes("birch_planks"), "minecraft:birch_planks");
+    // (One that only Bedrock calls so.)
+    assert_eq!(becomes("minecraft:grass_path"), "minecraft:dirt_path");
+    assert!(becomes("minecraft:oak_stairs[\"weirdo_direction\"=2,half=top]").contains("facing=north,half=top"));
+    assert_eq!(becomes("minecraft:no_such_block"), "minecraft:air");
+}
+
 /// A schematic of WorldEdit's for 1.13, whose names have changed since, with a chest of then.
 #[test]
 fn a_schematic_of_1_13() {

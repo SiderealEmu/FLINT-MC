@@ -7,7 +7,7 @@
       "minecraft:tags": { "tags": ["nether", "monster", "warren"] },
       "minecraft:replace_biomes": {
         "replacements": [
-          { "dimension": "minecraft:nether", "targets": ["minecraft:hell", "minecraft:crimson_forest", "minecraft:warped_forest", "minecraft:soulsand_valley", "minecraft:basalt_deltas"], "amount": 1 }
+          { "dimension": "minecraft:nether", "targets": ["minecraft:hell", "minecraft:crimson_forest", "minecraft:warped_forest", "minecraft:soulsand_valley", "minecraft:basalt_deltas"], "amount": 1, "noise_frequency_scale": 1 }
         ]
       },
       "minecraft:surface_builder": {

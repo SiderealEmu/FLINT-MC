@@ -296,7 +296,13 @@ const NEAR: C = Then(&POS, |t| {
 
 /// `BlockState.CODEC`: a block, or one with its properties. (Properties that cannot be read count
 /// for nothing: it is the block's usual state then.)
-pub(super) const BLOCK_STATE: C = C::Own(|t| either(read(&Named("block"), t), || full_state(t)));
+pub(super) const BLOCK_STATE: C = C::Own(|t| if by_bedrock(t) { Read::ok(t.clone()) } else { either(read(&Named("block"), t), || full_state(t)) });
+
+/// A block by what Bedrock calls it, as the files of its add-ons name one (`feature::addon`).
+fn by_bedrock(t: &Tag) -> bool {
+    t.as_compound().is_some_and(|c| c.str("flint:bedrock").is_some())
+}
+const A_BLOCK: C = C::Own(|t| if by_bedrock(t) { Read::ok(t.clone()) } else { read(&Named("block"), t) });
 
 /// `BlockState.FULL_CODEC`.
 fn full_state(t: &Tag) -> Read {
@@ -416,11 +422,11 @@ pub(super) const BLOCK_TEST: C = C::Own(|t| {
 const RULE_TEST: C = C::Own(|t| {
     let kinds = By("predicate_type", &Named("rule_test_type"), |kind| match kind {
         "all_of" | "any_of" => &[Must("rules", List(&RULE_TEST))],
-        "block_match" => &[Must("block", Named("block"))],
+        "block_match" => &[Must("block", A_BLOCK)],
         "blockstate_match" => &[Must("block_state", BLOCK_STATE)],
         "height_match" => &[Must("min_inclusive", Int), Must("max_inclusive", Int)],
         "not" => &[Must("rule", RULE_TEST)],
-        "random_block_match" => &[Must("block", Named("block")), Must("probability", Float)],
+        "random_block_match" => &[Must("block", A_BLOCK), Must("probability", Float)],
         "random_blockstate_match" => &[Must("block_state", BLOCK_STATE), Must("probability", Float)],
         "tag_match" => &[Must("tag", Id)],
         // always_true

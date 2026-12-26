@@ -46,6 +46,8 @@ package flint:script {
     /// What Java calls an item, a block or a sound of Bedrock's.
     java-item: func(name: string, data: u32) -> option<string>;
     java-sound: func(name: string) -> option<string>;
+    /// Whether the game's own data pack has a file: \`worldgen/template_pool/village/plains/houses\`.
+    java-has: func(path: string) -> bool;
     /// A file of the game's own resource pack, as Mojang publishes it for people who make packs, and a picture of it.
     game: func(path: string) -> option<list<u8>>;
     game-picture: func(path: string, how: string, most: u32) -> option<tuple<list<u8>, u32, u32>>;

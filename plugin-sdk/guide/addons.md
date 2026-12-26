@@ -43,6 +43,7 @@ look at its licence first.
 | What grows and stands in new land | ores, plants, trees, structures (`features`, `feature_rules`): [more on that](#what-grows-and-stands-in-new-land) |
 | Biomes | land of their own among the game's, with their ground, colours, fog, sounds, music and mobs: [more on that](#biomes-of-an-add-on) |
 | Structures (`.mcstructure`) | with the add-on's own blocks, and what its loot tables put into their chests |
+| Villages, dungeons and the like (`worldgen/`) | structures put together out of many pieces by jigsaw blocks: [more on that](#structures-out-of-many-pieces) |
 | Sounds | those that its mobs and their movements make, from `.ogg` files |
 | Particles | the effects in `particles/`, which its scripts, functions, events and movements show |
 | Texts | names in every language the add-on has, for Java players too |
@@ -70,8 +71,27 @@ An add-on's rules put its trees, flowers and huts into land that players of both
 - **To try one** you need not look for new land: `/place feature marsh:willow` puts it where you stand, and
   `/place template marsh:addon/marsh/hide` a structure. Scripts have `dimension.placeFeature`.
 - **Land that is there already** stays as it is, so put such an add-on in before you explore.
-- **Left out** are caves (`cave_carver_feature` and its like), fossils and structures out of many pieces (`worldgen/`). The log
-  names each.
+- **Left out** are caves (`cave_carver_feature` and its like) and fossils. The log names each.
+
+### Structures out of many pieces
+
+A village, a dungeon, a camp: pieces that jigsaw blocks join, each time in another way. Bedrock has the files for them from Java's
+game, and Flint's generator puts them together as both games do.
+
+- **All four kinds of files** in `worldgen/` are taken: jigsaw structures, the sets that say how far they are from one another, the
+  pools of pieces, and the processors that change blocks as a piece is placed (moss, gaps, what a brush finds in the sand). Pieces may
+  be the add-on's own or the game's, trees and flowers among them, and a pool of the game's may be named as well.
+- **To try one**: `/place structure marsh:stilts` builds it where you stand (from the corner of the chunk), `/place jigsaw` begins with
+  a pool, and `/locate structure marsh:stilts` finds one in new land. Those are Java's commands, and work for operators on both
+  editions. Scripts have `world.structureManager.placeJigsaw` and `placeJigsawStructure`. The box they return is only the place where
+  it begins, and `placeJigsawStructure` also starts at the corner of the chunk.
+- **What a jigsaw block becomes** is written as Bedrock reads it: `minecraft:oak_stairs[facing=east]`, with Java's names of the states.
+- **How far from its middle** a structure with `terrain_adaptation` may reach is 116 blocks, without it 128.
+- **Left out** alone is what is wrong: a piece whose file is missing, a processor of an unknown kind. The log names it, and the rest of
+  the structure is there.
+
+The example has a village on stilts, [its files](../addons/saltmarsh.mcaddon/behaviour/worldgen): a square with a fire, walks over the
+water, crossings and huts, which stands here and there in the salt marsh.
 
 ### Biomes of an add-on
 
@@ -204,7 +224,7 @@ belong in there.
 
 The example [`saltmarsh.mcaddon`](../addons/saltmarsh.mcaddon) has one of everything: amber with its ore, tools and
 armour, tea and salted fish, a chair, a lamp and a bundle of reeds, pebbles to throw, a heron, a mudling, a script and a function. In its swamps grow
-cattails and willows, and here and there stands a hide for whoever watches herons. Its
+cattails and willows, and here and there stands a hide for whoever watches herons, or a whole village on stilts. Its
 [tests](../addons/saltmarsh/tests/saltmarsh.test) show what may be asked. Whoever wants more than an add-on can do
 writes [a plugin](../README.md#writing-a-plugin-in-rust) or [a script of Flint's](../js/README.md#scripts), and
 both can use the add-on's things by their names.

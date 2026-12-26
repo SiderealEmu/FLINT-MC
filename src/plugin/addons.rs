@@ -375,6 +375,12 @@ pub fn java_sound(name: &str) -> Option<String> {
     crate::bedrock::sounds::java(name).map(|n| format!("minecraft:{n}"))
 }
 
+/// Whether there is such a file in the game's own data pack, without its ending: `worldgen/template_pool/trail_ruins/tower`,
+/// `structure/trail_ruins/tower/one_room_1`.
+pub fn java_has(path: &str) -> bool {
+    path.strip_prefix("structure/").map_or_else(|| crate::vanilla::datapack().contains(path), |building| crate::vanilla::structures().contains(building))
+}
+
 /// A file of Bedrock's own resource pack, which an add-on may name without bringing it. When Mojang cannot be reached, nobody
 /// is made to wait for it again and again: what is missing then comes with the next start.
 pub fn game_file(path: &str) -> Option<Vec<u8>> {

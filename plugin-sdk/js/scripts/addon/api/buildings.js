@@ -2,7 +2,7 @@
 import * as host from 'flint:script/source'
 import { server } from '../../../sdk/server.js'
 import { BlockPermutation } from './blocks.js'
-import { cell, lacks, own, validates } from './core.js'
+import { cell, flintsOf, full, javaDimension, lacks, own, validates } from './core.js'
 
 const turns = { None: 'none', Rotate90: 'right', Rotate180: 'around', Rotate270: 'left' }
 // (Bedrock names the axis along which it is turned round.)
@@ -96,8 +96,16 @@ export const structures = {
     const what = one instanceof Structure ? one.all : building(idOf(one))
     server.placeBuilding(cell(dimension.flint, at), includeEntities ? what : { ...what, entities: [] }, { turn: turns[rotation] ?? 'none', mirror: mirrors[mirror] ?? 'none', updates: false })
   },
-  placeJigsaw: () => lacks('placeJigsaw'),
-  placeJigsawStructure: () => lacks('placeJigsawStructure'),
+  /** Pieces from a pool, one after the other, from the jigsaw block of the first that has this name. */
+  placeJigsaw: (pool, target, depth, dimension, at) => grown(dimension, at, `jigsaw ${flintsOf('template_pool', pool)} ${full(target)} ${depth}`),
+  placeJigsawStructure: (id, dimension, at) => grown(dimension, at, `structure ${flintsOf('structure', id)}`),
+}
+
+function grown(dimension, at, what) {
+  const { x, y, z } = cell(dimension.flint, at)
+  server.runQuietly(`execute in ${javaDimension(dimension.flint)} run place ${what} ${x} ${y} ${z}`)
+  // (How far it goes nobody says here: this is where it begins.)
+  return { min: { x, y, z }, max: { x, y, z } }
 }
 
 validates(Structure)
