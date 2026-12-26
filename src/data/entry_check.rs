@@ -230,7 +230,7 @@ mod tests {
         has(trade(json!({"max_uses": score("attacker")})), "Validation error:  at .max_uses: [Error] Parameters [<parameter minecraft:attacking_entity>] are not provided");
         has(trade(json!({"wants": {"id": "emerald", "count": score("attacker")}})), "Validation error:  at .wants.count: [Error] Parameters [");
         // Who never takes it does not mind what is given.
-        let given = json!({"function": "set_count", "count": score("attacker")});
+        let given = json!({"type": "set_count", "count": score("attacker")});
         has(trade(json!({"given_item_modifier": given})), "Validation error:  at .given_item_modifier: [Error] Parameters [");
         assert_eq!(trade(json!({"given_item_modifier": given, "merchant_predicate": {"type": "any_of", "terms": []}})), "");
     }
