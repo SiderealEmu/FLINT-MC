@@ -620,6 +620,8 @@ pub struct Region<'a> {
     /// `VerticalAnchor.Context.from(generator, level)`: the generator's noise range clamped
     /// to the dimension, with the generator's sea level.
     pub anchors: super::super::df::Anchors,
+    /// `ChunkGenerator.getGenDepth`.
+    pub gen_depth: i32,
     /// `getRandom()`: the "worldgen_region_random" positional random at the chunk's corner.
     pub random: Random,
     /// Live worlds only (None while chunks generate): the worldgen heightmaps as a full
@@ -688,6 +690,14 @@ impl<'a> Region<'a> {
     pub fn get(&self, p: P) -> u16 {
         #[cfg(test)]
         trace_read(self.cx, self.cz, p);
+        // (Almost always.)
+        if self.shift == 0 {
+            let n = 2 * self.r as u32 + 1;
+            let (dx, dz) = (((p.x >> 4) - self.cx + self.r) as u32, ((p.z >> 4) - self.cz + self.r) as u32);
+            if dx < n && dz < n {
+                return self.chunks[(dz * n + dx) as usize].block(p.x & 15, p.y, p.z & 15);
+            }
+        }
         match self.near(p.x, p.z) {
             Some(c) => c.block(self.col(p.x), p.y, self.col(p.z)),
             None if self.is_outside_build_height(p.y) => blocks().s_void_air,
@@ -1401,6 +1411,7 @@ mod tests {
             sea_level: 32,
             seed: 0,
             anchors: super::super::super::df::Anchors { min_y: 0, height: 64, sea_level: 32 },
+            gen_depth: 64,
             random: Random::legacy(0),
             frozen_wg: None,
             floors: Default::default(),

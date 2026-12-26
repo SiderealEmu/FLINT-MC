@@ -257,6 +257,7 @@ impl Generator {
         let noise_max = (settings.min_y + settings.height).min(min_y + height);
         settings.min_y = noise_min;
         settings.height = (noise_max - noise_min).max(0);
+        settings.world_height = height;
         let rs = RandomState::new(&settings, seed);
         let rule_json = settings.json.get("material_rule").cloned().ok_or("noise settings without material_rule")?;
         let rules = Rules::new(&rs, loader, &rule_json, settings.sea_level, settings.anchors())?;
@@ -306,6 +307,7 @@ impl Generator {
         let mut g = Generator::new("overworld", source, seed, min_y, height)?;
         g.settings.min_y = min_y.max(0);
         g.settings.height = height.min(384);
+        (g.settings.own_min_y, g.settings.own_height) = (0, 384);
         g.settings.sea_level = -63;
         // (Structures count the layers there is no room for as well: `getBaseColumn`.)
         let mut column: Vec<u16> = spec.layers.iter().map(|&s| if crate::world::chunk::motion_blocking(s) { s } else { AIR }).collect();
@@ -587,18 +589,38 @@ impl Generator {
         }
         let mut blocks = land.blocks;
         // What is in chests and the like: nothing, where the plugin says nothing.
-        let holds = blocks.iter().enumerate().filter(|(_, s)| has_block_entity(**s));
-        p.extra.block_entities.extend(holds.map(|(i, _)| (i as u32, None)));
+        // (`plain`: a block that has nothing in it. Mostly the next sixteen are the same.)
+        let mut plain = AIR;
+        for (i, row) in blocks.chunks(16).enumerate() {
+            if *row == [plain; 16] {
+                continue;
+            }
+            for (x, &b) in row.iter().enumerate() {
+                if b == plain {
+                    continue;
+                }
+                if has_block_entity(b) {
+                    p.extra.block_entities.insert((i * 16 + x) as u32, None);
+                } else {
+                    plain = b;
+                }
+            }
+        }
         blocks.resize(self.height as usize * 256, AIR);
         if let Some(beard) = beardifier {
             self.level_ground(&mut blocks, beard, cx, cz, land.dressed.then(|| self.default_block()));
         }
         p.blocks = Layers::from_slice(&blocks);
+        // (Its neighbours have the same noise of ores and caves along their edges.)
+        let mut edges = (land.dressed || own.plan.caves).then(|| self.rs.rim.take([cx, cz]));
         if land.dressed {
-            self.dress(&mut p, &blocks);
+            edges = self.dress(&mut p, &blocks, edges);
         }
         if own.plan.caves {
-            self.dig_caves(own, &mut p, &blocks, beardifier);
+            edges = self.dig_caves(own, &mut p, &blocks, beardifier, edges);
+        }
+        if let Some(edges) = edges {
+            self.rs.rim.leave(*edges);
         }
         p.prime();
         let min_y = self.min_y;
@@ -616,40 +638,64 @@ impl Generator {
 
     /// Give the stone of a plugin's land the ground that belongs to its biomes, as the material
     /// rules do for the game's own: grass, sand or snow where it is open above, deepslate and
-    /// bedrock far down. `blocks` is what the plugin made; its other blocks stay.
-    fn dress(&self, p: &mut Proto, blocks: &[u16]) {
+    /// bedrock far down. `blocks` is what the plugin made; its other blocks stay. `edges`: as in `dig_caves`.
+    fn dress(&self, p: &mut Proto, blocks: &[u16], edges: Option<Box<super::edges::Edges>>) -> Option<Box<super::edges::Edges>> {
         let s = &self.settings;
         let base = ((s.min_y - self.min_y) * 256) as usize;
-        let Some(top) = blocks[base..base + (s.height * 256) as usize].iter().rposition(|&b| b != AIR).map(|i| i as i32 / 256) else { return };
+        let blocks = &blocks[base..base + (s.height * 256) as usize];
+        let used = super::own_ground::used_layers(blocks);
+        if used == 0 {
+            return edges;
+        }
+        let top = used as i32 - 1;
         let vol = Volume::blocks(16, s.height, 16, p.cx << 4, s.min_y, p.cz << 4);
         let with_blocks = Volume::blocks(16, top + 1, 16, vol.min_x, vol.min_y, vol.min_z);
         let mut ctx = Ctx::cached();
+        ctx.edges = edges;
         // (Only carved caves ask it anything, and those come later: `dig_caves`.)
-        let mut aquifer = Aquifer::new(&self.rs, &mut ctx, &vol, self.picker);
+        let mut aquifer = Aquifer::Disabled(self.picker);
         let mut st = State::new(&self.rules, &self.rs, &mut ctx, with_blocks);
         st.open_everywhere();
         st.see_biomes(&p.biomes);
         // The columns as the noise would have left them. A block that is neither stone nor a
         // fluid is nothing to the rules.
         let stone = self.default_block();
-        let cell = |x: i32, y: i32, z: i32| match blocks[base + ((y * 16 + z) * 16 + x) as usize] {
+        let cell = |b: u16| match b {
             b if b == stone => SOLID,
             b if super::feature::level::liquid(b) => b,
             _ => AIR,
         };
-        let tops: [i32; 256] = std::array::from_fn(|i| (0..=top).rev().find(|&y| cell(i as i32 & 15, y, i as i32 >> 4) != AIR).unwrap_or(-1));
+        // Column by column, each from the lowest block up.
+        let mut columns = vec![AIR; used * 256];
+        let mut last = (AIR, cell(AIR));
+        for (y, layer) in blocks.as_chunks::<256>().0[..used].iter().enumerate() {
+            if *layer == [layer[0]; 256] {
+                let is = cell(layer[0]);
+                if is != AIR {
+                    columns[y..].iter_mut().step_by(used).for_each(|to| *to = is);
+                }
+                continue;
+            }
+            for (&b, to) in layer.iter().zip(columns[y..].iter_mut().step_by(used)) {
+                if b != last.0 {
+                    last = (b, cell(b));
+                }
+                *to = last.1;
+            }
+        }
+        let column_of = |x: i32, z: i32| &columns[(x + z * 16) as usize * used..][..used];
+        let tops: [i32; 256] = std::array::from_fn(|i| column_of(i as i32 & 15, i as i32 >> 4).iter().rposition(|&b| b != AIR).map_or(-1, |y| y as i32));
         let top_of = |x: i32, z: i32| tops[(x + z * 16) as usize];
-        let mut column = vec![AIR; top as usize + 1];
-        let still = vec![false; top as usize + 1];
+        let still = vec![false; used];
         for z in 0..16 {
             for x in 0..16 {
-                (0..=top).for_each(|y| column[y as usize] = cell(x, y, z));
                 let grad_x = top_of((x + 1).min(15), z) - top_of((x - 1).max(0), z);
                 let grad_z = top_of(x, (z + 1).min(15)) - top_of(x, (z - 1).max(0));
-                self.fill_column(p, &mut st, &mut ctx, &mut aquifer, &column, &still, top_of(x, z), x, z, grad_x, grad_z, None, None, 0);
+                self.fill_column(p, &mut st, &mut ctx, &mut aquifer, column_of(x, z), &still, top_of(x, z), x, z, grad_x, grad_z, None, None, 0);
             }
         }
         st.release(&mut ctx);
+        ctx.edges.take()
     }
 
     /// `default_block`: what the ground is before the rules see it.
@@ -670,7 +716,15 @@ impl Generator {
     pub fn structure_state(&self) -> &super::structure::State {
         self.structures.get_or_init(|| match self.flat {
             Some(_) => super::structure::State::for_flat(&self.source, self.seed, self.sets.as_deref()),
-            None => super::structure::State::with_sets(&self.source, self.seed, self.sets.as_deref()),
+            None => {
+                let mut state = super::structure::State::with_sets(&self.source, self.seed, self.sets.as_deref());
+                // (Only worked out for packs that place something at the origin.)
+                if state.asks_for_origin() {
+                    let (x, z) = self.spawn_origin();
+                    state.origin = (x >> 4, z >> 4);
+                }
+                state
+            }
         })
     }
 
@@ -707,6 +761,7 @@ impl Generator {
             sea_level: self.settings.sea_level,
             seed: self.seed,
             anchors: self.settings.anchors(),
+            gen_depth: self.settings.own_height,
             random: self.region_random(cx, cz),
             frozen_wg: None,
             floors: Default::default(),
@@ -1143,7 +1198,7 @@ impl Generator {
                     if let Some(c) = mask.and_then(|m| m.highest_carved(x, low, by, z)) {
                         low = c + 1;
                     }
-                    let (biome, low) = st.biome_run(by, low, &biomes);
+                    let (biome, low) = st.biome_run(by, low, all_biomes, pmin);
                     if low < by {
                         let mut stretch = Stretch { low, high: by, stone_above: solid_above, stone_below: solid_below, water_height: fluid_height, biome };
                         if let Ok(found) = st.over(ctx, &mut stretch) {
@@ -1274,6 +1329,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Heights "below the top" count from the higher bottom and the lesser height, which may be
+    /// above all noise (`VerticalAnchor.Context.from`): caves in a low world keep their roof open.
+    #[test]
+    fn heights_count_from_what_dimension_and_noise_have() {
+        let plains = registry().biome("plains").unwrap();
+        let of = |preset: &str, min_y: i32, height: i32| {
+            let s = Generator::new(preset, Source::Fixed(plains), 1, min_y, height).unwrap().settings;
+            let a = s.anchors();
+            ((s.min_y, s.height), (a.min_y, a.height), (s.own_min_y, s.own_height))
+        };
+        assert_eq!(of("overworld", -64, 384), ((-64, 384), (-64, 384), (-64, 384)));
+        assert_eq!(of("nether", 0, 256), ((0, 128), (0, 128), (0, 128)));
+        assert_eq!(of("caves", 32, 128), ((32, 96), (32, 128), (-64, 192)));
+        assert_eq!(of("nether", 64, 320), ((64, 64), (64, 128), (0, 128)));
     }
 
     /// A pack's density may come to no number at all (the root of less than 0): there is no ground there, but water up to the sea.

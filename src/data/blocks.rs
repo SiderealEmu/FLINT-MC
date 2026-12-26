@@ -2275,11 +2275,21 @@ impl Registry {
         self.block_of(state).props.iter().find(|p| p.name == name).map_or(&[], |p| &p.values)
     }
 
-    /// Same block with one property changed.
+    /// Same block with one property changed. (A value it cannot have: that of the default state.)
     pub fn with_prop(&self, state: u16, name: &str, value: &str) -> u16 {
         let b = self.block_of(state);
-        let cur: Vec<(&str, &str)> = self.props(state).collect();
-        self.state(b.name, |k| if k == name { Some(value) } else { cur.iter().find(|(n, _)| *n == k).map(|(_, v)| *v) }).unwrap_or(state)
+        // How many states lie between two values of the property: those of all after it.
+        let mut step = 1;
+        for p in b.props.iter().rev() {
+            let n = p.values.len() as u16;
+            if p.name == name {
+                let now = |state: u16| (state - b.base) / step % n;
+                let new = p.values.iter().position(|v| *v == value).map_or_else(|| now(b.default), |i| i as u16);
+                return state - now(state) * step + new * step;
+            }
+            step *= n;
+        }
+        state
     }
 
     pub fn biome(&self, name: &str) -> Option<u8> {
@@ -2302,6 +2312,13 @@ mod tests {
             let props: Vec<_> = r.props(s).collect();
             let back = r.state(b.name, |k| props.iter().find(|(n, _)| *n == k).map(|(_, v)| *v));
             assert_eq!(back, Some(s), "{} {:?}", b.name, props);
+            for p in &b.props {
+                for value in p.values.iter().copied().chain(["no such value"]) {
+                    let slowly = r.state(b.name, |k| if k == p.name { Some(value) } else { props.iter().find(|(n, _)| *n == k).map(|(_, v)| *v) });
+                    assert_eq!(Some(r.with_prop(s, p.name, value)), slowly, "{} {props:?} with {} {value}", b.name, p.name);
+                }
+            }
+            assert_eq!(r.with_prop(s, "no such property", "true"), s);
         }
         assert!(r.info(ids::AIR).has(flag::AIR));
         assert_eq!(r.info(ids::STONE).dampening, 15);

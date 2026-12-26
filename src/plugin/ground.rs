@@ -42,9 +42,29 @@ pub fn land(made: MadeChunk) -> Result<Land, String> {
             }
         }
     }
-    let state = |b: u16| palette.get(b as usize).map(|b| b.state).ok_or_else(|| format!("there is no block {b} in its palette of {}", palette.len()));
-    let blocks = made.blocks.iter().map(|&b| state(b)).collect::<Result<_, _>>()?;
+    if made.blocks.iter().fold(0, |most, &b| b.max(most)) as usize >= palette.len()
+        && let Some(b) = made.blocks.iter().find(|b| **b as usize >= palette.len())
+    {
+        return Err(format!("there is no block {b} in its palette of {}", palette.len()));
+    }
+    let states: Vec<u16> = palette.iter().map(|b| b.state).collect();
+    let mut blocks = made.blocks;
+    named(&mut blocks, &states);
     Ok(Land { blocks, contents, biomes: made.biomes, dressed: made.dressed })
+}
+
+/// Put the block states in the place of the numbers of a palette. There are 98,304 of them in a chunk,
+/// and mostly 16 beside each other are the same.
+fn named(blocks: &mut [u16], states: &[u16]) {
+    let (rows, rest) = blocks.as_chunks_mut::<16>();
+    for row in rows {
+        if *row == [row[0]; 16] {
+            *row = [states[row[0] as usize]; 16];
+        } else {
+            row.iter_mut().for_each(|b| *b = states[*b as usize]);
+        }
+    }
+    rest.iter_mut().for_each(|b| *b = states[*b as usize]);
 }
 
 #[cfg(test)]

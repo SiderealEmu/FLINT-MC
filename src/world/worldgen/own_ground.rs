@@ -7,8 +7,10 @@
 //! the plugin made (`df::OfLand`, `Around`); the rest is the game's: the same caves with the same
 //! water and lava in them.
 
-use super::aquifer::{AIR, Aquifer, SOLID};
+use super::aquifer::{AIR, ASK, Aquifer, SOLID};
+use super::cells::Density;
 use super::df::{Df, Loader, OfLand};
+use super::edges::Edges;
 use super::feature::level::{has_block_entity, in_tag, liquid, tag};
 use super::own::Own;
 use super::router;
@@ -83,6 +85,13 @@ impl Kinds {
     }
 }
 
+/// How many layers there are up to the highest that is not all air (or the last, which may not be whole).
+pub(super) fn used_layers(blocks: &[u16]) -> usize {
+    // (All at once, not up to the first: that way many are looked at side by side.)
+    let used = |layer: &[u16]| layer.iter().fold(0, |any, b| any | (b ^ AIR)) != 0;
+    blocks.chunks(256).rposition(used).map_or(0, |y| y + 1)
+}
+
 /// What caves and structures want to know of a chunk. It is kept for longer than its blocks.
 pub struct Shape {
     /// The first layer free of ground and water, and the first free of ground, by column.
@@ -97,19 +106,24 @@ impl Shape {
         let mut s = Shape { heights: [[0; 256]; 2], deep: vec![0; height as usize / TALL * 16] };
         let mut kinds = Kinds::new();
         let mut run = [0u8; 16];
-        for (y, layer) in blocks.chunks(256).enumerate().rev() {
-            for (i, &b) in layer.iter().enumerate() {
-                let k = kinds.of(b);
-                if k != Kind::Open && s.heights[0][i] == 0 {
-                    s.heights[0][i] = y as u16 + 1;
+        // In how many columns there is no ground so far.
+        let mut open = 256;
+        for (y, layer) in blocks[..(used_layers(blocks) * 256).min(blocks.len())].chunks(256).enumerate().rev() {
+            if open > 0 {
+                for (i, &b) in layer.iter().enumerate().filter(|(_, b)| **b != AIR) {
+                    let k = kinds.of(b);
+                    if k != Kind::Open && s.heights[0][i] == 0 {
+                        s.heights[0][i] = y as u16 + 1;
+                    }
+                    if k == Kind::Ground && s.heights[1][i] == 0 {
+                        s.heights[1][i] = y as u16 + 1;
+                        open -= 1;
+                    }
                 }
-                if k == Kind::Ground && s.heights[1][i] == 0 {
-                    s.heights[1][i] = y as u16 + 1;
-                }
-                if (i % WIDE, i / 16 % WIDE) == (0, 0) {
-                    let c = i / 16 / WIDE * 4 + i % 16 / WIDE;
-                    run[c] = if k == Kind::Ground { (run[c] + 1).min(DEEP) } else { 0 };
-                }
+            }
+            for (c, run) in run.iter_mut().enumerate() {
+                let i = (c / 4 * 16 + c % 4) * WIDE;
+                *run = if layer.get(i).is_some_and(|&b| kinds.of(b) == Kind::Ground) { (*run + 1).min(DEEP) } else { 0 };
             }
             if y % TALL == 0 {
                 s.deep[y / TALL * 16..][..16].copy_from_slice(&run);
@@ -296,23 +310,25 @@ impl Generator {
         }
     }
 
-    /// Dig the game's caves through a chunk of a plugin's land. `blocks`: what the plugin made.
-    pub(super) fn dig_caves(&self, own: &Own, p: &mut Proto, blocks: &[u16], beard: Option<&dyn FieldSampler>) {
+    /// Dig the game's caves through a chunk of a plugin's land. `blocks`: what the plugin made. `edges`:
+    /// the noise its neighbours left, which are given back with what this chunk adds.
+    pub(super) fn dig_caves(&self, own: &Own, p: &mut Proto, blocks: &[u16], beard: Option<&dyn FieldSampler>, edges: Option<Box<Edges>>) -> Option<Box<Edges>> {
         let s = &self.settings;
         let base = ((s.min_y - self.min_y) * 256) as usize;
         let mut kinds = Kinds::new();
         let within = &blocks[base..base + (s.height * 256) as usize];
-        let Some(top) = within.iter().rposition(|&b| kinds.of(b) == Kind::Ground).map(|i| i as i32 / 256) else { return };
+        let Some(top) = within[..used_layers(within) * 256].iter().rposition(|&b| kinds.of(b) == Kind::Ground).map(|i| i as i32 / 256) else { return edges };
         let vol = Volume::blocks(16, top + 1, 16, p.cx << 4, s.min_y, p.cz << 4);
         let around = Around { g: self, own, shapes: Default::default() };
         let mut ctx = Ctx::cached();
         ctx.beardifier = beard;
         ctx.land = Some(&around);
+        ctx.edges = edges;
         let mut aquifer = Aquifer::new(&self.rs, &mut ctx, &vol, self.picker);
-        let mut noise = own.noise_caves.then(|| ctx.acquire(vol.size()));
-        if let Some(d) = &mut noise {
-            self.rs.router[router::FINAL_DENSITY].sample_in_parts(&mut ctx, d, &vol);
-        }
+        // (Most of the ground has no cave far and wide, which the corners of the noise's cells tell.)
+        let mut noise = own.noise_caves.then(|| Density::new(&self.rs.router[router::FINAL_DENSITY], &mut ctx, &vol, vol.size_y));
+        // The game's own land ends at -64, where its caves close: so they do here.
+        let shut = |y: i32| if s.min_y > -64 { (1.0 - y as f32 / 24.0).max(0.0) * 0.3 } else { 0.0 };
         let mask = self.carving_mask(&mut ctx, p.cx, p.cz);
         let uncarvable = tag("uncarvable");
         let dirt = crate::data::generated::DIRT;
@@ -323,8 +339,35 @@ impl Generator {
         for (x, z) in (0..256).map(|i| (i & 15, i >> 4)) {
             // What lay on top, where the top is gone.
             let mut lost = None;
-            for y in (0..=top).rev() {
+            let from = noise.as_ref().map_or(0, |d| d.column(x, z));
+            // The next places from here down where the noise has a cave, and where a tunnel goes through.
+            let (mut next_open, mut next_carved) = (i32::MAX, i32::MAX);
+            let mut from_here = top + 1;
+            while from_here > 0 {
+                let mut y = from_here - 1;
+                // Most blocks: there is no cave, and nothing is left over from one above.
+                if lost.is_none() {
+                    if let Some(d) = noise.as_ref().filter(|_| next_open > y) {
+                        let high = y.min(NO_LAND - 1 - s.min_y);
+                        let run = if high < 0 { &[][..] } else { d.run(from, from + high as usize) };
+                        next_open = run.iter().rposition(|d| !(*d > 0.0)).map_or(-1, |y| y as i32);
+                    } else if noise.is_none() {
+                        next_open = -1;
+                    }
+                    if next_carved > y {
+                        next_carved = mask.as_ref().and_then(|m| m.highest_carved(x, s.min_y, vol.block_y(y), z)).map_or(-1, |by| by - s.min_y);
+                    }
+                    y = next_open.max(next_carved);
+                    if y < 0 {
+                        break;
+                    }
+                }
+                from_here = y;
                 let (bx, by, bz) = (vol.block_x(x), vol.block_y(y), vol.block_z(z));
+                let carved = mask.as_ref().is_some_and(|m| m.is_carved(x, by, z));
+                let at = from + y as usize;
+                // (A density that is no number, which only a pack's can be, digs nothing.)
+                let dug = by < NO_LAND && noise.as_ref().is_some_and(|d| !(d.at(at) > 0.0) && d.at(at) != f32::NEG_INFINITY);
                 let i = p.idx(x, by, z);
                 let old = p.blocks[i];
                 if old == AIR {
@@ -335,14 +378,18 @@ impl Generator {
                     continue;
                 }
                 let mut left = SOLID;
-                if let Some(d) = noise.as_ref().filter(|_| by < NO_LAND) {
-                    // (The game's own land ends at -64, where its caves close: so they do here.)
-                    let d = d[vol.index(x, y, z)] + if s.min_y > -64 { (1.0 - y as f32 / 24.0).max(0.0) * 0.3 } else { 0.0 };
-                    if d <= 0.0 {
-                        left = aquifer.compute(&mut ctx, bx, by, bz, d as f64);
+                if let Some(n) = noise.as_mut().filter(|_| dug) {
+                    let shut = shut(y);
+                    let d = shut + if shut > 0.0 { n.ask(&mut ctx, at) } else { n.at(at) };
+                    if !(d > 0.0) {
+                        left = aquifer.compute_or_ask(&mut ctx, bx, by, bz, d as f64);
+                        if left == ASK {
+                            let d = n.ask(&mut ctx, at);
+                            left = aquifer.compute(&mut ctx, bx, by, bz, d as f64);
+                        }
                     }
                 }
-                if left == SOLID && mask.as_ref().is_some_and(|m| m.is_carved(x, by, z)) {
+                if left == SOLID && carved {
                     left = aquifer.compute(&mut ctx, bx, by, bz, 0.0);
                 }
                 let above = there(x, y + 1, z);
@@ -390,8 +437,9 @@ impl Generator {
             }
         }
         if let Some(d) = noise {
-            ctx.release(d);
+            d.release(&mut ctx);
         }
+        ctx.edges.take()
     }
 }
 

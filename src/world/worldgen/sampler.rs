@@ -34,7 +34,7 @@ struct CacheCell {
     buf: Option<Vec<f32>>,
     key: i64,
     value: f32,
-    /// `Sampler::of_place_alone`, once somebody had to know.
+    /// `Sampler::of_place_here`, once somebody had to know.
     alone: Option<bool>,
 }
 
@@ -167,7 +167,7 @@ impl<'a> Ctx<'a> {
             return out.copy_from_slice(b);
         }
         // Some of the same places, or more.
-        let alone = cell.volume.is_some() && *cell.alone.get_or_insert_with(|| input.of_place_alone());
+        let alone = cell.volume.is_some() && *cell.alone.get_or_insert_with(|| input.of_place_here());
         if let (Some(b), Some(kept), true) = (&cell.buf, &cell.volume, alone)
             && let Some([x, y, z]) = place_in(vol, kept)
         {
@@ -463,23 +463,33 @@ impl Sampler {
     /// Whether the value of a place is always the same, but near land of older versions, whatever
     /// chunk asks for it and for how many places at once.
     pub fn of_place_alone(&self) -> bool {
+        self.of_place(false)
+    }
+
+    /// The same for one chunk (one `Ctx`): what a plugin says of its land does not change meanwhile.
+    fn of_place_here(&self) -> bool {
+        self.of_place(true)
+    }
+
+    fn of_place(&self, land: bool) -> bool {
         use Sampler::*;
         match self {
-            Beardifier | Land(_) | Warp { .. } | Undivided(_) => false,
+            Land(_) => land,
+            Beardifier | Warp { .. } | Undivided(_) => false,
             Const(_) | BlendAlpha | BlendOffset | Noise { .. } | ShiftB(_) | Gradient { .. } | Distance { .. } | EndIslands(_) => true,
-            Abs(i) | Square(i) | Cube(i) | Sqrt(i) | LeakyRelu(i, _) | Reciprocal(i) | Negate(i) | Squeeze(i) | Log(i) | Sign(i) => i.of_place_alone(),
-            ConstAdd(i, _) | ConstSub(_, i) | ConstMul(i, _) | ConstDiv(_, i) | ConstMin(i, _) | ConstMax(i, _) | Clamp(i, ..) => i.of_place_alone(),
-            Blend(i) | SliceX(i, _) | SliceY(i, _) | SliceZ(i, _) | SliceXz(i, ..) | Moved(i, _) | Round(_, i) | PowConstBase(_, i) | PowConstExp(i, _) => i.of_place_alone(),
-            RangeChoiceConst { input, .. } | UpscaleNearest { input, .. } | Upscale { input, .. } => input.of_place_alone(),
-            Cache(_, i) => i.of_place_alone(),
-            NoiseXz { sx: a, sz: b, .. } | FindTopSurface { density: a, upper: b, .. } => a.of_place_alone() && b.of_place_alone(),
-            Add(a, b) | Sub(a, b) | Mul(a, b) | Div(a, b) | Min(a, b, _) | Max(a, b, _) | Pow(a, b) | RoundMultiple(_, a, b) => a.of_place_alone() && b.of_place_alone(),
-            LerpConstFirst(a, _, b) | LerpConstSecond(a, b, _) => a.of_place_alone() && b.of_place_alone(),
+            Abs(i) | Square(i) | Cube(i) | Sqrt(i) | LeakyRelu(i, _) | Reciprocal(i) | Negate(i) | Squeeze(i) | Log(i) | Sign(i) => i.of_place(land),
+            ConstAdd(i, _) | ConstSub(_, i) | ConstMul(i, _) | ConstDiv(_, i) | ConstMin(i, _) | ConstMax(i, _) | Clamp(i, ..) => i.of_place(land),
+            Blend(i) | SliceX(i, _) | SliceY(i, _) | SliceZ(i, _) | SliceXz(i, ..) | Moved(i, _) | Round(_, i) | PowConstBase(_, i) | PowConstExp(i, _) => i.of_place(land),
+            RangeChoiceConst { input, .. } | UpscaleNearest { input, .. } | Upscale { input, .. } => input.of_place(land),
+            Cache(_, i) => i.of_place(land),
+            NoiseXz { sx: a, sz: b, .. } | FindTopSurface { density: a, upper: b, .. } => a.of_place(land) && b.of_place(land),
+            Add(a, b) | Sub(a, b) | Mul(a, b) | Div(a, b) | Min(a, b, _) | Max(a, b, _) | Pow(a, b) | RoundMultiple(_, a, b) => a.of_place(land) && b.of_place(land),
+            LerpConstFirst(a, _, b) | LerpConstSecond(a, b, _) => a.of_place(land) && b.of_place(land),
             NoiseXyz { sx: a, sy: b, sz: c, .. } | Lerp(a, b, c) | RangeChoice { input: a, inside: b, outside: c, .. } | Select1 { input: a, below: b, above: c, .. } => {
-                a.of_place_alone() && b.of_place_alone() && c.of_place_alone()
+                a.of_place(land) && b.of_place(land) && c.of_place(land)
             }
-            Select { input, samplers, .. } => input.of_place_alone() && samplers.iter().all(Self::of_place_alone),
-            Spline(s) => s.coords.iter().all(Self::of_place_alone),
+            Select { input, samplers, .. } => input.of_place(land) && samplers.iter().all(|s| s.of_place(land)),
+            Spline(s) => s.coords.iter().all(|s| s.of_place(land)),
         }
     }
 
@@ -1134,7 +1144,7 @@ fn choose(ctx: &mut Ctx, input: &Sampler, pick: impl Fn(f32) -> bool, yes: &Samp
                 to[which] = to[which].max(y + 1);
             }
         }
-        if (from, to) != ([0; 2], [rows; 2]) && !(yes.of_place_alone() && no.of_place_alone()) {
+        if (from, to) != ([0; 2], [rows; 2]) && !(yes.of_place_here() && no.of_place_here()) {
             (from, to) = ([0; 2], [rows; 2]);
         }
     }
