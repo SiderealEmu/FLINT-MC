@@ -1129,6 +1129,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
     ([guide](plugin-sdk/guide/addons.md#dialogs-of-data-packs)). Checked with scripted clients only
   - [x] Words to click on in the chat as buttons for Bedrock players
     ([guide](plugin-sdk/guide/addons.md#menus-in-the-chat)). Checked with scripted clients only
+  - [x] Java's screens of advancements and statistics as forms for Bedrock players, and the pop-ups
+    ([guide](plugin-sdk/guide/addons.md#advancements-of-data-packs)). Checked with scripted clients only
   - [ ] Blocks with a look of their own (`blockstates/note_block.json` and the like)
 - [x] Potions with effects of their own and changed attributes are written on the item for Bedrock players, as Java's tooltip has them
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or

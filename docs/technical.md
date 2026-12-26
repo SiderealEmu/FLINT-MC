@@ -1609,7 +1609,8 @@ what it sends.
   settings are opened. The dialogs of data packs become forms for Bedrock players
   (`game/dialog.rs`: what a dialog says, its forms, what comes of an answer; `game/sim/dialogs.rs`: who has which
   open, and doing it), and those of Java's pause screen entries in that menu. Lines of the chat with words to click on
-  become such forms too (`game/dialog/lines.rs`, `game/sim/chat_buttons.rs`). Boss
+  become such forms too (`game/dialog/lines.rs`, `game/sim/chat_buttons.rs`), and so do Java's screens of advancements
+  and statistics (`game/dialog/progress.rs`, `game/sim/progress_screens.rs`), which are in that menu as well. Boss
   bars, a sidebar (an objective of its own that takes the scoreboard's place for that
   player and gives it back) and the text around the player list are per player, and a
   change sends only the parts that changed. An item menu is a chest screen whose slots

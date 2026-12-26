@@ -252,7 +252,7 @@ impl Dialog {
                 if (blank(&words) && hint.is_none()) || buttons.len() >= MOST || buttons.iter().any(|b| b.action.as_ref() == Some(&action)) {
                     continue;
                 }
-                buttons.push(Button { label: Text::plain(label), hint, action: Some(action) });
+                buttons.push(Button { label: Text::plain(label), hint, action: Some(action), picture: None });
             }
         }
         if buttons.is_empty() {

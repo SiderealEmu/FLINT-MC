@@ -61,6 +61,8 @@ fn client_only(key: &str) -> Option<&'static str> {
         "key.use" => "Use Item/Place Block",
         "chat_screen.title" => "Chat Screen",
         "book.byAuthor" => "by %1$s",
+        "book.page_button.next" => "Next Page",
+        "book.page_button.previous" => "Previous Page",
         "book.generation.0" => "Original",
         "book.generation.1" => "Copy of original",
         "book.generation.2" => "Copy of a copy",

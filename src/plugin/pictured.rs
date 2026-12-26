@@ -7,6 +7,7 @@
 //! (`tools/gen_item_pictures.py`). None of them is in Flint: the players' games have them.
 
 use super::content;
+use crate::game::ItemStack;
 use crate::nbt::{Compound, Tag};
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -18,6 +19,8 @@ pub enum Picture {
     Item(String),
     /// An icon of a plugin's (`gems:coin`).
     Icon(String),
+    /// An item with a look that a resource pack gives it, by where Bedrock's pack has the picture.
+    Look(String),
 }
 
 /// One of the game's own items: Java's sprite, the colour it is drawn in, and Bedrock's path.
@@ -97,6 +100,17 @@ impl From<super::ButtonPicture> for Picture {
 }
 
 impl Picture {
+    /// What a stack looks like in a slot.
+    pub fn of(s: &ItemStack) -> Picture {
+        if let Some(id) = content::item_id_of(s) {
+            return Picture::Item(id.into());
+        }
+        match super::item_looks::of(s).and_then(super::item_looks::own_picture) {
+            Some(path) => Picture::Look(path),
+            None => Picture::Item(format!("minecraft:{}", s.info().name)),
+        }
+    }
+
     /// Why there can be no such picture.
     pub fn check(&self) -> Result<(), String> {
         match self {
@@ -108,7 +122,7 @@ impl Picture {
                 if known { Ok(()) } else { Err(format!("a button cannot show \"{id}\": there is no such item")) }
             }
             // (Another plugin's may be there or not, as in text.)
-            Picture::Icon(_) => Ok(()),
+            Picture::Icon(_) | Picture::Look(_) => Ok(()),
         }
     }
 
@@ -127,6 +141,7 @@ impl Picture {
                 None => sprite(content::get()?.slot_picture(id)?.0, None),
             }),
             Picture::Icon(id) => Some(part(vec![("text", Tag::String(content::get()?.icon(id)?.to_string()))], None)),
+            Picture::Look(_) => None,
         }
     }
 
@@ -138,6 +153,7 @@ impl Picture {
                 None => Some(content::get()?.slot_picture(id)?.1),
             },
             Picture::Icon(id) => content::get()?.icon_picture(id),
+            Picture::Look(path) => Some(path.clone()),
         }
     }
 }

@@ -2,6 +2,7 @@
 //! (what is in it: `crate::plugin::server_menu`).
 
 use super::*;
+use crate::game::dialog::Screen;
 use crate::game::form::Answer;
 use crate::plugin as pl;
 use crate::plugin::server_menu::{self, Menu};
@@ -20,13 +21,13 @@ impl Sim {
         menu.shown(language, |node| self.plugins.perms.has(uuid, level, node))
     }
 
-    /// The same for somebody who is here, with the dialogs of data packs. (Java's game shows those on
-    /// the pause screen by itself.)
+    /// The same for somebody who is here, with the dialogs of data packs, and the screens that Bedrock's
+    /// game lacks. (Java's shows them on the pause screen by itself.)
     fn server_menu(&self, id: i32) -> Menu {
         let Some(p) = self.players.get(&id) else { return Menu::default() };
         let of_plugins = self.server_menu_of(p.snap.uuid, &p.snap.name, &p.language);
-        let of_packs = self.dialog_entries(id);
-        if of_packs.is_empty() { of_plugins } else { of_plugins.iter().cloned().chain(of_packs).collect() }
+        let others = [self.dialog_entries(id), self.progress_entries(id)].concat();
+        if others.is_empty() { of_plugins } else { of_plugins.iter().cloned().chain(others).collect() }
     }
 
     /// Something is in the menu, or not, that was not, or was.
@@ -95,6 +96,8 @@ impl Sim {
         if let Some(dialog) = key.and_then(|k| k.strip_prefix(dialogs::DIALOG)?.strip_prefix(':')) {
             return match dialog {
                 chat_buttons::CHAT => self.open_chat(id),
+                progress_screens::ADVANCEMENTS => self.progress_screen(id, &Screen::Tabs),
+                progress_screens::STATISTICS => self.progress_screen(id, &Screen::Statistics),
                 _ => self.show_dialog(id, &crate::nbt::Tag::String(dialog.into())),
             };
         }

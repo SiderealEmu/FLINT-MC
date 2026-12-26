@@ -219,7 +219,7 @@ fn menus_in_the_chat_are_forms_on_bedrock() {
     let typed = |one: &mut One, line: &str| one.s.handle(ToGame::Command { id, line: line.into(), signed: None });
     typed(&mut one, "menu");
     one.see();
-    assert_eq!(one.seen(), "Server menu: Chat Screen\n§r§7Recoil §r[ON]§r, §r§7Recoil §r[OFF], Done");
+    assert_eq!(one.seen(), "Server menu: Chat Screen\n§r§7Recoil §r[ON]§r, §r§7Recoil §r[OFF], Advancements, Statistics");
     one.answer(Answer::Button(0));
     assert_eq!(one.seen(), "Chat Screen: §r§7Recoil §r[ON], §r§7Recoil §r[OFF]");
     // It does what a click on it does, and what comes of it is on the screen at once.
@@ -259,11 +259,89 @@ fn menus_in_the_chat_are_forms_on_bedrock() {
     one.ticks(8);
     typed(&mut one, "menu");
     one.see();
-    assert_eq!(one.seen(), "Server menu: Chat Screen\nRead §rmore§r, Say it§r, §r§7Trim §r[ON], Done");
+    assert_eq!(one.seen(), "Server menu: Chat Screen\nRead §rmore§r, Say it§r, §r§7Trim §r[ON], Advancements, Statistics");
 
     // Java's players click on it.
     let mut one = One::new("menus_in_the_chat_are_forms_on_bedrock_java", Edition::Java);
     one.s.handle(ToGame::Command { id: one.id, line: "function a:b".into(), signed: None });
     menu(&mut one);
     assert_eq!((one.seen().as_str(), one.said.iter().any(|s| s.contains("/menu"))), ("nothing", false));
+}
+
+/// Bedrock's game has no screens of advancements and statistics: they are forms.
+#[test]
+fn advancements_and_statistics_are_forms_on_bedrock() {
+    let typed = |one: &mut One, line: &str| {
+        let id = one.id;
+        one.s.handle(ToGame::Command { id, line: line.into(), signed: None });
+        one.see();
+    };
+    let body = |one: &One| match one.form.as_ref().map(|f| &*f.1) {
+        Some(Form::Buttons { body, .. }) => body.replace("§r", ""),
+        form => panic!("{form:?}"),
+    };
+    let mut one = One::new("progress_screens", Edition::Bedrock);
+    one.s.adv_join(one.id);
+    one.ticks(2);
+    typed(&mut one, "advancements");
+    assert_eq!((one.seen().as_str(), body(&one).lines().next()), ("Advancements: Done", Some("There doesn't seem to be anything here...")));
+
+    // What somebody has comes with what is next. The first one that pops up also says where they are.
+    one.run("give @a crafting_table");
+    one.ticks(3);
+    assert_eq!(one.said.iter().filter(|s| s.contains("/advancements")).count(), 0, "{:?}", one.said);
+    one.run("give @a cobblestone");
+    one.ticks(3);
+    assert_eq!(one.said.iter().filter(|s| s.contains("/advancements")).count(), 1, "{:?}", one.said);
+    typed(&mut one, "advancements");
+    let plain = |s: String| s.replace("§r", "").replace("§2", "");
+    let first = plain(one.seen());
+    assert!(first.starts_with("Minecraft: ✔ Minecraft\nThe heart and story of the game, ✔ Stone Age\n"), "{first}");
+    assert!(first.contains("Getting an Upgrade\nConstruct a better Pickaxe") && first.ends_with(", Done"), "{first}");
+    let Some((_, form)) = &one.form else { panic!() };
+    let Form::Buttons { pictures, buttons, .. } = &**form else { panic!() };
+    assert_eq!((pictures.len(), pictures[1].as_ref().and_then(|p| p.bedrock()).as_deref()), (buttons.len() - 1, Some("textures/items/wood_pickaxe")));
+    one.answer(Answer::Button(1));
+    assert_eq!((plain(one.seen()).as_str(), body(&one)), ("Stone Age: Back, Done", "§eAdvancement Made!\n\n§aMine Stone with your new Pickaxe".into()));
+    // With several tabs they come first, and a way back leads to them.
+    one.run("advancement grant @a only nether/root");
+    one.ticks(3);
+    one.answer(Answer::Button(0));
+    assert!(plain(one.seen()).ends_with(", Back, Done"));
+    let back = plain(one.seen()).matches(", ").count() as u32 - 1;
+    one.answer(Answer::Button(back));
+    let tabs = plain(one.seen());
+    assert!(tabs.starts_with("Advancements: ") && tabs.contains("Nether\n1/") && tabs.contains("Minecraft\n2/"), "{tabs}");
+    one.answer(Answer::Button(2));
+    assert_eq!(one.seen(), "nothing");
+
+    // Statistics: only the lists that have something in them.
+    one.s.award_stat(one.id, crate::game::stats::Stat::parse("picked_up", "crafting_table").unwrap(), 1);
+    typed(&mut one, "statistics");
+    assert_eq!(one.seen(), "Statistics: General, Items, Done");
+    one.answer(Answer::Button(1));
+    let items = plain(one.seen());
+    assert!(items.starts_with("Items: ") && items.contains("Crafting Table\nPicked Up: 1"), "{items}");
+    one.answer(Answer::Closed);
+    one.s.award_stat(one.id, crate::game::stats::Stat::entity(crate::game::stats::KILLED_BY, crate::data::items::entity_type("zombie")), 2);
+    typed(&mut one, "statistics");
+    one.answer(Answer::Button(2));
+    assert_eq!(body(&one), "§eZombie\nYou have never killed Zombie\nZombie killed you 2 time(s)");
+    one.answer(Answer::Button(0));
+    one.answer(Answer::Button(0));
+    let general = body(&one);
+    assert!(general.starts_with("Animals Bred: 0\n") && general.contains("\nNumber of Deaths: 0\n") && general.contains("\nTime Played: "), "{general}");
+
+    // Both are in the server's menu, which is always there for them.
+    one.answer(Answer::Closed);
+    typed(&mut one, "menu");
+    assert_eq!(one.seen(), "Server menu: Advancements, Statistics");
+    one.answer(Answer::Button(1));
+    assert_eq!(one.seen(), "Statistics: General, Items, Mobs, Done");
+
+    // Java's game has its own.
+    let mut one = One::new("progress_screens_java", Edition::Java);
+    typed(&mut one, "advancements");
+    assert_eq!(one.seen(), "nothing");
+    assert!(one.said.iter().any(|s| s.contains("Unknown or incomplete command")), "{:?}", one.said);
 }

@@ -285,6 +285,14 @@ impl Guest {
                     self.scores.insert((objective.clone(), holder.clone()), (*value, shown));
                 }
                 CmdEvent::ResetScore { holder, objective } => self.scores.retain(|(o, h), _| h != holder || objective.as_ref().is_some_and(|w| w != o)),
+                // (Bedrock's players are sent a toast.)
+                CmdEvent::Advancements { reset: false, show: true, tree, progress, .. } if self.edition == Edition::Java => {
+                    for (a, times) in progress.iter().map(|(i, times)| (&tree.list[*i], times)) {
+                        if let Some(d) = a.display.as_deref().filter(|d| d.show_toast && a.is_done(times)) {
+                            see(Spot::Toast, format!("{}\n{}", told(&Text::key(&format!("advancements.toast.{}", d.frame.name()))), told(&d.title)));
+                        }
+                    }
+                }
                 CmdEvent::Transfer { host, port } => {
                     see(Spot::Goodbye, format!("sent to another server: {host}:{port}"));
                     return true;

@@ -128,8 +128,8 @@ numbers and settings.
 
 | What you notice | On Java | On Bedrock | Why, and can it be fixed? |
 |---|---|---|---|
-| Statistics | A screen in the pause menu | No screen. Everything is still counted | **Can't fix**: Bedrock has no such screen |
-| Advancements | A screen, and pop-ups | You earn them, get their rewards and see them in chat, but there is no screen | **Can't fix**, as above |
+| Statistics | A screen in the pause menu | The same three lists as forms: type `/statistics` | **Limit**: Bedrock has no such screen, so the server sends forms |
+| Advancements | A screen, and pop-ups | Pop-ups too. The tabs and all that is in them come as forms: type `/advancements` | **Limit**, as above. The lines between them are missing |
 | Clicking on words in chat | Works | As buttons: what a data pack or plugin answers to a command opens as a form, the rest is in `/menu`. For some server messages, what a click would do is written behind the words | **Limit**: Bedrock's chat can't be clicked |
 | Windows of data packs with texts, buttons and fields (`/dialog`) | Java's own dialogs | Forms with the same buttons and fields. Where one has both, the buttons come after the fields. The ones on Java's pause screen are in `/menu` | **Limit**: Bedrock's forms have either buttons or fields |
 | Boss bars | Several at once, with notches | One at a time, the newest, without notches | **Can't fix** |
@@ -239,7 +239,7 @@ everybody who is watching. Compared with a Bedrock world, you may notice:
 - **Cushions** face the way you look when you put them down.
 - **Rain** fades in and out slowly.
 - **Dispensers** shoot, place and dress things by Java's rules.
-- **Advancements** are announced in chat.
+- **Advancements** are announced in chat, pop up for you, and are listed under `/advancements`. Your numbers are under `/statistics`.
 - **Spectators** can look into chests.
 - **Things left in a crafting table or an anvil** come back to you as soon as you close it.
 - **Visitor and custom permission ranks** don't exist. You are a member or an operator.

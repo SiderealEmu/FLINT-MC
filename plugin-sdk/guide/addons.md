@@ -279,6 +279,19 @@ a player's `/trigger` or `/function`, a command of a plugin, or a button of such
 `frostfall` has such lines behind `/trigger frostfall.help`
 ([`help.mcfunction`](../addons/frostfall.zip/data/frostfall/function/help.mcfunction)).
 
+### Advancements of data packs
+
+What a pack has in `data/cool/advancement/` is on Java's screen of advancements (the key `L`). Bedrock's game has no such screen. Its
+players type `/advancements`, or pick it in [the server's menu](screens.md#the-servers-menu):
+
+- **The tabs come first**, each with its icon and how much of it is done, then all that a Java player would see in a tab, in the order from
+  left to right. A tick stands before what they have, `(3/10)` behind what they have begun. What Java hides is not there.
+- **Whoever gets one sees it pop up** on both editions, unless its `show_toast` is off, with the same words ("Challenge Complete!").
+- An icon with a look of the pack's own is drawn with that look.
+- `/statistics` has the three lists of Java's screen.
+
+`frostfall` has three of them ([`advancement/`](../addons/frostfall.zip/data/frostfall/advancement)).
+
 ### Items with a look of their own
 
 A data pack makes a wand of a stick, and a resource pack draws it: `assets/cool/items/wand.json` says which model it is, or

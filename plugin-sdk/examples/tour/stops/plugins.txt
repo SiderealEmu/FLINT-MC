@@ -459,6 +459,17 @@ see A window called "Chat Screen" opened by itself. It has a button for the jour
 see They do what they say.
 see The same buttons are in /menu under "Chat Screen" after you closed the window.
 
+stop What there is to achieve
+needs frostfall
+only bedrock
+/advancement revoke @s only frostfall:wand
+/execute as @s run function frostfall:wand
+waits 2 seconds
+types /advancements
+see "Advancement Made! Cold Hands" popped up at the upper edge of the screen.
+see A window shows tabs with small pictures, or what is in the only one: "Frostfall" with a snowball.
+see In it "Cold Hands" has a tick and a blue wand for a picture. The buttons lead to a page about each, and back.
+
 stop Runes on things
 needs runes
 /setblock ~2 ~ ~4 minecraft:enchanting_table

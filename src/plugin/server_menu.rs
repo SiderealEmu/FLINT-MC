@@ -154,6 +154,7 @@ pub fn print(menu: &[Shown]) -> u64 {
             None => ["", ""],
             Some(Picture::Item(id)) => ["item", id],
             Some(Picture::Icon(id)) => ["icon", id],
+            Some(Picture::Look(path)) => ["look", path],
         };
         for t in [&*s.key, &s.title, &s.about, picture[0], picture[1]] {
             h.write(t.as_bytes());

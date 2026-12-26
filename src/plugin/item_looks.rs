@@ -444,6 +444,9 @@ fn slot_named(name: &str) -> u8 {
     }
 }
 
+/// What the pictures of the looks in slots are called, before their numbers.
+const ICON: &str = "flint_look_icon_";
+
 /// The looks of a pack's items, and the items by which Bedrock's players are told of them.
 #[derive(Debug, Default)]
 pub struct Looks {
@@ -818,7 +821,7 @@ impl<'a> Found<'a> {
             let held = shape.map(Look::held);
             let icon = match look {
                 Some(l) => {
-                    let icon = format!("flint_look_icon_{l}");
+                    let icon = format!("{ICON}{l}");
                     if made.insert(icon.clone()) {
                         into.insert(format!("textures/items/{icon}.png"), icons[l as usize].clone());
                         pictures.insert(icon.clone(), json!({ "textures": format!("textures/items/{icon}") }));
@@ -1012,6 +1015,11 @@ pub fn on_display(s: &ItemStack) -> Option<&'static OnDisplay> {
 /// How many things of Flint's own entity there are (`bedrock::hand`).
 pub fn things() -> usize {
     content::get().and_then(|c| c.item_looks.as_ref()).map_or(0, |l| l.things)
+}
+
+/// Where Bedrock's pack has the picture of such an item, if it is not that of the item of the game's.
+pub fn own_picture(look: &Item) -> Option<String> {
+    look.icon.starts_with(ICON).then(|| format!("textures/items/{}", look.icon))
 }
 
 /// As what Bedrock's players are sent a stack that looks like none of the game's own items.

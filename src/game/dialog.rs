@@ -12,12 +12,15 @@ use super::{codec, dialog_format, item};
 use crate::command::snbt::java_float;
 use crate::data;
 use crate::nbt::{Compound, Tag};
+use crate::plugin::pictured::Picture;
 use crate::text::Text;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 mod lines;
+mod progress;
 pub use lines::can_be_clicked;
+pub use progress::{Progress, Screen};
 
 /// How long what a button says when it is pointed at may be: the button has it in a second line.
 const LONGEST_HINT: usize = 60;
@@ -43,6 +46,8 @@ pub enum Action {
     Copy(String),
     /// A text for the line one types in. (In the chat alone.)
     Type(String),
+    /// Advancements or statistics. (In those screens alone.)
+    Screen(Screen),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -51,6 +56,8 @@ struct Button {
     hint: Option<Text>,
     /// None: it does nothing but close the dialog.
     action: Option<Action>,
+    /// What is drawn beside its words.
+    picture: Option<Picture>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -276,14 +283,19 @@ impl Action {
 impl Button {
     fn read(c: &Compound) -> Button {
         let action = c.get("action").and_then(Tag::as_compound).and_then(Action::read);
-        Button { label: text(c, "label").unwrap_or_else(|| Text::plain("")), hint: text(c, "tooltip"), action }
+        Button { label: text(c, "label").unwrap_or_else(|| Text::plain("")), hint: text(c, "tooltip"), action, picture: None }
     }
 
     /// The button that shows a dialog of a list.
     fn to(dialog: &Tag) -> Option<Button> {
         let named = dialog.as_str().and_then(known);
         let said = named.as_ref().unwrap_or(dialog).as_compound()?;
-        Some(Button { label: text(said, "external_title").or_else(|| text(said, "title"))?, hint: None, action: Some(Action::Show(dialog.clone())) })
+        Some(Button {
+            label: text(said, "external_title").or_else(|| text(said, "title"))?,
+            hint: None,
+            action: Some(Action::Show(dialog.clone())),
+            picture: None,
+        })
     }
 
     /// Its words: what it says when it is pointed at stands below them.
@@ -439,7 +451,7 @@ fn clicks(t: &Tag, whole: &Compound, out: &mut Vec<Button>) {
         return;
     };
     let hint = c.get("hover_event").and_then(Tag::as_compound).and_then(told_of);
-    let button = Button { label: Text(Tag::Compound(c)), hint, action: Some(action) };
+    let button = Button { label: Text(Tag::Compound(c)), hint, action: Some(action), picture: None };
     // (A place without a word, over a picture, says what it is only when it is pointed at.)
     let blank = button.hint.is_none() && button.label.to_plain().trim().is_empty();
     if !blank && out.iter().all(|b| b.action != button.action) {
@@ -515,12 +527,14 @@ impl Dialog {
             }
         }
         let count = buttons.len();
-        let ok = || Button { label: Text::key("gui.ok"), hint: None, action: None };
+        let ok = || Button { label: Text::key("gui.ok"), hint: None, action: None, picture: None };
         let own = match kind {
             "notice" => vec![one("action").unwrap_or_else(ok)],
             "confirmation" => vec![one("yes")?, one("no")?],
             "multi_action" => list(c, "actions").into_iter().map(Button::read).collect(),
-            "server_links" => links.iter().map(|(label, url)| Button { label: label.clone(), hint: None, action: Some(Action::Link(url.clone())) }).collect(),
+            "server_links" => {
+                links.iter().map(|(label, url)| Button { label: label.clone(), hint: None, action: Some(Action::Link(url.clone())), picture: None }).collect()
+            }
             _ => match c.get("dialogs")? {
                 Tag::String(tag) if tag.starts_with('#') => {
                     let ids = data::start_files::tag_ids("dialog", tag).unwrap_or_default();
@@ -611,8 +625,13 @@ impl Dialog {
             [yes, no] if self.asks && yes.hint.is_none() && no.hint.is_none() => {
                 Form::Confirm { title, body, yes: yes.label.to_bedrock(), no: no.label.to_bedrock() }
             }
-            all => Form::Buttons { title, body, buttons: all.iter().map(Button::words).collect(), pictures: Vec::new() },
+            all => Form::Buttons { title, body, buttons: all.iter().map(Button::words).collect(), pictures: self.pictures() },
         }
+    }
+
+    fn pictures(&self) -> Vec<Option<Picture>> {
+        let some = self.buttons.iter().rposition(|b| b.picture.is_some()).map_or(0, |last| last + 1);
+        self.buttons[..some].iter().map(|b| b.picture.clone()).collect()
     }
 
     /// What the fields hold, of an answer to [`Dialog::form`].

@@ -424,6 +424,7 @@ impl Sim {
         }
         if edition == Edition::Bedrock {
             all.extend(super::commands::bedrock_own::told(from));
+            all.extend(super::progress_screens::told(from));
         }
         let t = Arc::new(from.with_extra(&all));
         if self.cross_save.trees.len() >= 16 {

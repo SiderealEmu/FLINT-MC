@@ -132,6 +132,7 @@ impl Sim {
                 open.closed = 0;
                 let line = match action {
                     Some(Action::Show(other)) => return self.show_dialog(id, other),
+                    Some(Action::Screen(screen)) => return self.progress_screen(id, screen),
                     Some(Action::Type(line)) => {
                         open.page = Page::Type(line.clone());
                         return self.dialog_page(id, open);
