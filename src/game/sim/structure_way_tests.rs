@@ -3,6 +3,7 @@
 
 use super::brain_tests::calm;
 use super::environment_tests::join;
+use super::push_tests::{join_team, team};
 use super::redstone_tests::{TestSim, sim};
 use super::*;
 use crate::game::mob::decor::moving;
@@ -178,6 +179,9 @@ fn they_stroll_about_on_board() {
     let now = ship(&s, on);
     let place = |i: i32| now.outside([(i % 3) as f64 * 2.5 - 3.5, 1.0, (i / 3) as f64 * 3.0 - 2.5]);
     let all: Vec<i32> = (0..6).map(|i| put(&mut s, "minecraft:pig", place(i))).collect();
+    // (They do push each other overboard, as pigs on any raft do. That is not what this is about.)
+    team(&mut s, "crew", "never");
+    all.iter().for_each(|&id| join_team(&mut s, "crew", id));
     go(&mut s, on, [0.05, 0.0, -0.08], 0.2);
     let mut gone = vec![0.0; all.len()];
     let mut last: Vec<P3> = all.iter().map(|&id| aboard(&s, on, id)).collect();
@@ -196,6 +200,11 @@ fn they_stroll_about_on_board() {
         for (i, &id) in all.iter().enumerate() {
             let at = aboard(&s, on, id);
             assert!(at[1] > 0.9 && at.iter().all(|c| c.abs() < 7.0), "a pig is at {at:?} after {t}");
+            // Not even their way leads along the very edge, half over it.
+            let way = s.mobs.list[&id].ai.nav.path.as_ref().filter(|p| p.deck.is_some());
+            for to in way.iter().flat_map(|p| (0..p.nodes.len()).map(|i| p.entity_pos_at(0.9, i))) {
+                assert!([to[0], to[2]].iter().all(|c| (-4.5..=5.5).contains(c)), "a pig's way goes to {to:?}");
+            }
             gone[i] += apart(at, last[i]);
             last[i] = at;
         }
