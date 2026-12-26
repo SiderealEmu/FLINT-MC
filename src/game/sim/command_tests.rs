@@ -230,7 +230,6 @@ fn item_commands_leave_the_chest_as_it_is_saved() {
     assert_eq!(count(s.world.block_entity(3, -60, 3)), Some(1), "and was written back");
 }
 
-/// What a function makes and kills again, over and over, is not found any more.
 /// Searches by place that need no look at everybody (every one is held against one that does).
 #[test]
 fn the_nearest_and_anybody_near_are_found_in_a_crowd() {
@@ -254,7 +253,7 @@ fn the_nearest_and_anybody_near_are_found_in_a_crowd() {
         cmd(&mut s, &format!("{at} if entity @e[{kind}dx=3,dy=1,dz=3,scores={{n=2..}}] run scoreboard players add #some n 1"));
     }
     // Of those as near the first to come is meant, and there is one even where all are far.
-    for c in ["kill @e", "summon marker 3 -60 0 {Tags:[\"a\"]}", "summon marker -3 -60 0 {Tags:[\"b\"]}", "summon marker 0 -60 12"] {
+    for c in ["kill @e", "summon marker 3 -60 0 {Tags:[\"a\"]}", "summon marker -3 -60 0 {Tags:[\"b\"]}", "summon marker 0 -60 12 {Tags:[\"c\"]}"] {
         cmd(&mut s, c);
     }
     for _ in 0..20 {
@@ -262,10 +261,10 @@ fn the_nearest_and_anybody_near_are_found_in_a_crowd() {
     }
     let mut first = |c: &str| cmd(&mut s, &format!("execute positioned 0 -60 0 run tag @e[type=marker,{c}] list"));
     let near = first("distance=..20,sort=nearest,limit=1");
-    assert!(near.contains("Marker has 1 tags: b"), "{near}");
+    assert_eq!(near, "Marker has 1 tag(s): b");
     let near = first("distance=..20,sort=nearest,limit=2");
-    assert!(near.starts_with("The 2 entities have 2 total tags: "), "{near}");
-    assert!(first("distance=10..20,sort=nearest,limit=1").contains("Marker has no tags"));
+    assert_eq!(near, "The 2 entities have 2 total tag(s): a, b");
+    assert_eq!(first("distance=10..20,sort=nearest,limit=1"), "Marker has 1 tag(s): c");
 }
 
 #[test]
@@ -289,6 +288,7 @@ fn spreadplayers_puts_them_on_the_highest_ground_there_is() {
     assert_eq!(to("fill 2 -64 2 7 41 7 air", ""), (false, 41.0));
 }
 
+/// What a function makes and kills again, over and over, is not found any more.
 #[test]
 fn the_killed_are_gone_from_their_tags() {
     let mut s = sim("command-killed-tags");
