@@ -11,6 +11,8 @@ use smallvec::SmallVec;
 
 /// Criteria whose scores only the game sets.
 pub(in crate::game::sim) const READ_ONLY: [&str; 6] = ["health", "food", "air", "armor", "xp", "level"];
+/// What vanilla's console says when a command sets such a score, which no player is told.
+pub(super) const READ_ONLY_SCORE: &str = "Cannot modify read-only score";
 
 /// Vanilla `ObjectiveCriteria` names a scoreboard accepts.
 pub(in crate::game::sim) fn valid_criteria(c: &str) -> bool {
@@ -697,16 +699,18 @@ impl Sim {
                 for tgt in targets {
                     let (mut v, mut new) = self.cmd.scores.score_in(to, &tgt, |s, new| (s.value, new));
                     for s in &sources {
-                        let (mut sv, new_source) = self.cmd.scores.score_in(from, s, |s, new| (s.value, new));
-                        let mut tv = v;
+                        let (sv, new_source) = self.cmd.scores.score_in(from, s, |s, new| (s.value, new));
+                        let old = v;
+                        v = super::quick::reckon(*op, old, sv).ok_or_else(|| CmdError::key("arguments.operation.div0"))?;
+                        self.write_score(to, &tgt, v, std::mem::take(&mut new));
                         if *op == Operation::Swap {
-                            std::mem::swap(&mut tv, &mut sv);
-                            self.write_score(from, s, sv, new_source);
-                        } else {
-                            tv = super::quick::reckon(*op, tv, sv).ok_or_else(|| CmdError::key("arguments.operation.div0"))?;
+                            // (The first of the two has the other's score by then.)
+                            if self.cmd.scores.objectives[from].read_only {
+                                self.break_chain(READ_ONLY_SCORE);
+                                return Ok(0);
+                            }
+                            self.write_score(from, s, old, new_source);
                         }
-                        self.write_score(to, &tgt, tv, std::mem::take(&mut new));
-                        v = tv;
                     }
                     items.push((tgt, v));
                 }
@@ -1236,6 +1240,23 @@ mod tests {
         assert!(cmd("scoreboard players get #n o3").contains("has 2 "));
         cmd("execute store result score #n o2 run scoreboard objectives remove o2");
         assert!(cmd("scoreboard players list #n").contains("1 score"), "{}", cmd("scoreboard players list #n"));
+    }
+
+    /// Vanilla throws in the middle of a swap with a score that only the game writes.
+    #[test]
+    fn half_a_swap_ends_it_all() {
+        use crate::game::sim::redstone_tests::sim;
+        let mut s = sim("scores-half-swap");
+        let mut cmd = |c: &str| s.console_command(c, false).concat();
+        cmd("scoreboard objectives add a dummy");
+        cmd("scoreboard objectives add h health");
+        cmd("scoreboard players set #x a 5");
+        assert_eq!(cmd("scoreboard players operation #x a >< #y h"), "An unexpected error occurred while trying to execute that command");
+        assert!(cmd("scoreboard players get #x a").contains("has 0 "));
+        assert!(cmd("scoreboard players get #y h").contains("has 0 "));
+        cmd("scoreboard players set #z a 7");
+        assert!(cmd("scoreboard players operation #x a >< #z a").contains("to 7"));
+        assert!(cmd("scoreboard players get #z a").contains("has 0 "));
     }
 
     /// Vanilla `ServerPlayer.doTick`: a criterion is written when its value changes, so a

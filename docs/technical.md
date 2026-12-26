@@ -318,9 +318,14 @@ what it sends.
   rolled ([`src/game/loot/ready.rs`](../src/game/loot/ready.rs)); before, every broken block and
   every block of an explosion went through the file's text again. `tools/parity/command_speed.py`
   runs functions of thousands of commands of 26 kinds on a warmed-up vanilla server and on Flint:
-  most kinds take less time than on vanilla (`@e[tag=x,limit=1]` a twentieth, scores, predicates
-  and returns half to four fifths). Commands that put items in chests take longer than there,
-  about 2 microseconds each.
+  nearly all kinds take less time than on vanilla (`@e[tag=x,limit=1]` a twentieth, scores and
+  storage a third to half, searches by score, team or distance and items put in chests half).
+- **Maps remember the land.** A map in the hand draws an eighth of its columns or so anew in every
+  tick, and at the largest scale each dot stands for 256 columns of blocks. What a column shows
+  (colour, height, depth of water) is kept for each chunk, 6 bytes a column, until a block of
+  the chunk changes, so most dots are a look into a table. A map also never waits for land that has
+  to be read or made first: such dots are drawn when it is there. A player with a map costs 0.02
+  to 0.04 ms a tick, on vanilla 0.3 to 1 ([`src/game/map/land.rs`](../src/game/map/land.rs)).
 - **`/reload` reads what changed.** The game stands still while data packs are read again, on
   vanilla as on Flint, so whoever works on a pack waits for it all day. Flint knows each file by a
   hash of its bytes (of a zipped one, as it lies in the zip). If only functions changed, only those
@@ -2761,6 +2766,9 @@ identity, so a login naming a player who is already on the console is taken as a
   both servers (bans, a second login, broken packets, a server that stops) and compares what players are told.
 - **Maps.** [`tools/parity/map_fuzz.py`](../tools/parity/map_fuzz.py) gives two players the same map over
   random land on both servers and compares every dot and marker each of them is shown.
+- **Scores.** [`tools/parity/score_fuzz.py`](../tools/parity/score_fuzz.py) plays functions full of random
+  score arithmetic on both servers, compares all scores, stores and answers, and names the first line
+  that makes a difference.
 - **The Nether and the End.** [`tools/parity/odd_dims.py`](../tools/parity/odd_dims.py) gives a world two
   flat dimensions with their rules. With `DIM=fuzz:nether` or `DIM=fuzz:end` most of these random
   tests play there.

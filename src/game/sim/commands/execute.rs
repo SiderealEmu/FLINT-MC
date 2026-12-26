@@ -525,7 +525,11 @@ impl Sim {
         let v = if s.success { ok as i32 } else if ok { value } else { 0 };
         match &s.target {
             StoreTarget::Score { holders, at, born } => match self.cmd.scores.still_at(*at, *born) {
-                Some(at) if self.cmd.scores.objectives[at].read_only => self.break_chain("Cannot modify read-only score"),
+                // (Vanilla throws once it has made the first of them.)
+                Some(at) if self.cmd.scores.objectives[at].read_only => {
+                    holders.first().into_iter().for_each(|h| self.cmd.scores.score_in(at, h, |_, _| ()));
+                    self.break_chain(super::scores::READ_ONLY_SCORE);
+                }
                 Some(at) => holders.iter().for_each(|h| drop(self.change_score(at, h, |_| v))),
                 None => {}
             },

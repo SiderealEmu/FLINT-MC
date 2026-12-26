@@ -13,14 +13,18 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use crate::data::blocks::{flag, registry};
+use smallvec::SmallVec;
+
+use crate::data::blocks::registry;
 use crate::data::generated as ids;
 use crate::nbt::{Compound, Tag};
-use crate::world::chunk::Chunk;
 use crate::world::dim::Dim;
 use crate::world::{ChunkPos, World};
 
+mod land;
 pub mod tints;
+
+pub use land::Land;
 
 pub const SIZE: usize = 128;
 
@@ -690,7 +694,7 @@ impl MapData {
 
     /// Vanilla `MapItem.update`: draw the terrain around a player holding the map, one
     /// sixteenth of the columns per call (plus any column right after one that changed).
-    pub fn render(&mut self, world: &World, player: i32, name: &std::sync::Arc<str>, px: f64, pz: f64, has_ceiling: bool) {
+    pub fn render(&mut self, world: &World, land: &mut Land, player: i32, name: &std::sync::Arc<str>, px: f64, pz: f64, has_ceiling: bool) {
         let scale = 1i32 << self.scale;
         let [cx, cz] = self.center;
         let pix = (px - cx as f64).floor() as i32 / scale + 64;
@@ -704,111 +708,60 @@ impl MapData {
             h.step += 1;
             h.step
         };
-        let r = registry();
-        let check_banners = !self.banners.is_empty();
         let mut consecutive = false;
         for ix in (pix - radius + 1)..(pix + radius) {
             if (ix & 15) != (step & 15) && !consecutive {
                 continue;
             }
             consecutive = false;
+            if !(0..SIZE as i32).contains(&ix) {
+                continue;
+            }
+            let ax = (cx / scale + ix - 64) * scale;
+            // Its banners, by where they stand from north to south.
+            let banners: SmallVec<[(i32, i32); 4]> = self.banners.iter().filter(|b| (ax..ax + scale).contains(&b.pos[0])).map(|b| (b.pos[2], b.pos[0])).collect();
             let mut prev_height = 0.0f64;
-            for iy in (piy - radius - 1)..(piy + radius) {
-                if !(ix >= 0 && iy >= -1 && ix < 128 && iy < 128) {
-                    continue;
-                }
+            // The chunk the pixels are in, and what is known of its columns.
+            let mut at: Option<(ChunkPos, Option<&[land::Column; 256]>)> = None;
+            for iy in (piy - radius - 1).max(-1)..(piy + radius).min(SIZE as i32) {
                 let dist = (ix - pix) * (ix - pix) + (iy - piy) * (iy - piy);
                 let dither = dist > (radius - 2) * (radius - 2);
-                let ax = (cx / scale + ix - 64) * scale;
                 let az = (cz / scale + iy - 64) * scale;
-                // Colours, how often, and Bedrock's own of the first such block.
-                let mut counts: [(u8, u32, u8); 8] = [(0, 0, 0); 8];
-                let mut kinds = 0usize;
-                let mut more: Vec<(u8, u32, u8)> = Vec::new(); // (Hardly ever so many.)
-                let mut add = |c: u8, n: u32, tint: u8| {
-                    if let Some(e) = counts[..kinds].iter_mut().chain(&mut more).find(|e| e.0 == c) {
-                        e.1 += n;
-                    } else if kinds < counts.len() {
-                        counts[kinds] = (c, n, tint);
-                        kinds += 1;
-                    } else {
-                        more.push((c, n, tint));
-                    }
-                };
-                let mut water_depth = 0i32;
-                let mut height = 0.0f64;
+                let (color, tint, water_depth, height);
                 if has_ceiling {
                     let mut noise = ax.wrapping_add(az.wrapping_mul(231871));
                     noise = noise.wrapping_mul(noise).wrapping_mul(31287121).wrapping_add(noise.wrapping_mul(11));
-                    if (noise >> 20 & 1) == 0 {
-                        add(color_of(ids::DIRT), 10, 0);
-                    } else {
-                        add(color_of(ids::STONE), 100, 0);
-                    }
-                    height = 100.0;
+                    color = color_of(if (noise >> 20 & 1) == 0 { ids::DIRT } else { ids::STONE });
+                    (tint, water_depth, height) = (0, 0, 100.0);
                 } else {
-                    let (mut cols, mut depth) = ([0u8; 256], [0i32; 256]);
-                    let mut tints = [0u8; 256];
-                    let mut heights = [0i32; 256];
-                    let n = (scale * scale) as usize;
-                    world.read_chunk(ChunkPos::of_block(ax, az), |ch| {
-                        let low = ch.dim.min_y() - crate::world::min_y();
-                        for k in 0..n {
-                            let (bx, bz) = (ax + (k as i32) / scale, az + (k as i32) % scale);
-                            let hm = ch.heightmaps.get(crate::world::chunk::HM_WORLD_SURFACE, ((bz & 15) * 16 + (bx & 15)) as usize) as i32;
-                            // Vanilla: getHeight (the top non-air block) + 1, then down past
-                            // blocks that show nothing.
-                            let mut y = hm; // relative to the bottom of the room for blocks
-                            let mut state;
-                            if y <= low {
-                                state = ids::BEDROCK;
-                                y = low;
-                            } else {
-                                loop {
-                                    y -= 1;
-                                    state = ch.get(bx & 15, y, bz & 15);
-                                    if color_of(state) != 0 || y <= low {
-                                        break;
-                                    }
-                                }
-                                if y > low && r.info(state).has(flag::HAS_FLUID) {
-                                    let mut solid = y - 1;
-                                    loop {
-                                        let below = ch.get(bx & 15, solid, bz & 15);
-                                        solid -= 1;
-                                        depth[k] += 1;
-                                        if !(solid > low && r.info(below).has(flag::HAS_FLUID)) {
-                                            break;
-                                        }
-                                    }
-                                    cols[k] = fluid_color_of(state);
-                                    heights[k] = y;
-                                    tints[k] = tint_from(k, &cols, tints::of_fluid(cols[k]), ch, [bx, y, bz]);
-                                    continue;
-                                }
-                            }
-                            cols[k] = color_of(state);
-                            heights[k] = y;
-                            tints[k] = tint_from(k, &cols, tints::of(state), ch, [bx, y, bz]);
-                        }
-                    });
-                    for k in 0..n {
-                        if check_banners {
-                            self.check_banners(ax + (k as i32) / scale, az + (k as i32) % scale, world);
-                        }
-                        water_depth += depth[k];
-                        height += (heights[k] + crate::world::min_y()) as f64 / (scale * scale) as f64;
-                        add(cols[k], 1, tints[k]);
+                    let pos = ChunkPos::of_block(ax, az);
+                    if at.is_none_or(|(p, _)| p != pos) {
+                        at = Some((pos, land.of(world, pos, (ax & 15) as usize, scale as usize)));
                     }
-                }
-                water_depth /= scale * scale;
-                // The most common colour; ties go to the first seen.
-                let (mut color, mut tint) = (0u8, 0u8);
-                let mut best = 0u32;
-                for &(c, n, t) in counts[..kinds].iter().chain(&more) {
-                    if n > best {
-                        best = n;
-                        (color, tint) = (c, t);
+                    let Some((_, Some(columns))) = at else { continue };
+                    for &(z, x) in banners.iter().filter(|b| (az..az + scale).contains(&b.0)) {
+                        // (Nobody takes one down where the land is not even in memory.)
+                        if world.is_loaded(pos) {
+                            self.check_banners(x, z, world);
+                        }
+                    }
+                    let (first, n) = ((ax & 15) as usize * 16 + (az & 15) as usize, scale * scale);
+                    if scale == 1 {
+                        let c = columns[first];
+                        (color, tint, water_depth) = (c.color, c.tint, c.depth as i32);
+                        height = (c.height as i32 + crate::world::min_y()) as f64;
+                    } else {
+                        let (mut depth, mut sum) = (0, 0);
+                        let mut colors = Shown::default();
+                        for x in 0..scale as usize {
+                            for c in &columns[first + x * 16..][..scale as usize] {
+                                depth += c.depth as i32;
+                                sum += c.height as i32 + crate::world::min_y();
+                                colors.add(c.color, c.tint);
+                            }
+                        }
+                        (color, tint) = colors.most();
+                        (water_depth, height) = (depth / n, sum as f64 / n as f64);
                     }
                 }
                 let checker = ((ix + iy) & 1) as f64;
@@ -841,14 +794,30 @@ impl MapData {
     }
 }
 
-/// Bedrock's own colour of the block a column of a map shows: asked for the first of a run
-/// of columns in one colour, for only the first of a pixel's columns in its colour counts.
-#[inline]
-fn tint_from(k: usize, cols: &[u8; 256], kind: tints::Kind, ch: &Chunk, at: [i32; 3]) -> u8 {
-    if kind == tints::Kind::None || k > 0 && cols[k] == cols[k - 1] {
-        return 0;
+/// The colours of a pixel's columns: which there are, how many columns of each, and Bedrock's own of
+/// the first of them.
+#[derive(Default)]
+struct Shown(SmallVec<[(u8, u32, u8); 8]>);
+
+impl Shown {
+    #[inline]
+    fn add(&mut self, color: u8, tint: u8) {
+        match self.0.iter_mut().find(|c| c.0 == color) {
+            Some(c) => c.1 += 1,
+            None => self.0.push((color, 1, tint)),
+        }
     }
-    tints::tint(kind, || ch.biome(at[0], at[1] + crate::world::min_y(), at[2]))
+
+    /// The most common one; ties go to the first seen.
+    fn most(&self) -> (u8, u8) {
+        let mut best = (0, 0, 0);
+        for &c in &self.0 {
+            if c.1 > best.1 {
+                best = c;
+            }
+        }
+        (best.0, best.2)
+    }
 }
 
 fn clamp_coord(d: f32) -> i8 {
@@ -911,6 +880,8 @@ fn save(file: &Path, c: &Compound) -> std::io::Result<()> {
 pub struct Maps {
     dir: PathBuf,
     loaded: HashMap<i32, Option<MapData>>,
+    /// What they show of the land now.
+    land: Land,
     last_id: Option<i32>,
     last_id_dirty: bool,
 }
@@ -924,7 +895,7 @@ impl Maps {
 
     /// Of a simulation that has none (`Sim::helper`).
     pub fn none() -> Maps {
-        Maps { dir: PathBuf::new(), loaded: HashMap::new(), last_id: None, last_id_dirty: false }
+        Maps { dir: PathBuf::new(), loaded: HashMap::new(), land: Land::default(), last_id: None, last_id_dirty: false }
     }
 
     fn path(&self, id: i32) -> PathBuf {
@@ -938,6 +909,17 @@ impl Maps {
             self.loaded.insert(id, m);
         }
         self.loaded.get_mut(&id).and_then(Option::as_mut)
+    }
+
+    /// The same, with what is known of the land.
+    pub fn with_land(&mut self, id: i32) -> Option<(&mut MapData, &mut Land)> {
+        self.get(id)?;
+        Some((self.loaded.get_mut(&id)?.as_mut()?, &mut self.land))
+    }
+
+    /// Forget the land no map has shown for a while (`World::look_at_clock`).
+    pub fn tidy(&mut self, now: u32) {
+        self.land.tidy(now);
     }
 
     /// Every map loaded so far.
