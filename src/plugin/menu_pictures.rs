@@ -16,6 +16,7 @@
 //! many rows as the menu has, and with the pictures the marks name between the cells and the items.
 //! What a pack can tell of a title there is whether taking something out of it changes it. Packs made
 //! for Geyser servers show their own chests in this way; this one has not been seen on a real game.
+//! A plugin may do the same with a `ui/chest_screen.json` of its own, so that one becomes a part of ours.
 
 use super::MenuPicture;
 use super::content::{self, JavaFiles, MAX_TEXTURE_BYTES, name_problem, split};
@@ -222,8 +223,12 @@ pub fn bedrock_title(title: &str, rows: u8, shown: &[u16]) -> String {
     format!("{}{marks}§r{title}", rows_mark(rows))
 }
 
-/// The pack's part: the pictures, and the screens that show them.
-pub fn bedrock_files(pictures: &[Own], files: &mut Vec<(String, Vec<u8>)>) {
+/// The file of chests' screens. A pack has one, so a plugin's own is made a part of ours.
+pub const SCREENS: &str = "ui/chest_screen.json";
+
+/// The pack's part: the pictures, and the screens that show them, with what a plugin's own file
+/// of [`SCREENS`] does to chests (`theirs`).
+pub fn bedrock_files(pictures: &[Own], theirs: Option<&[u8]>, files: &mut Vec<(String, Vec<u8>)>) {
     if pictures.is_empty() {
         return;
     }
@@ -260,8 +265,71 @@ pub fn bedrock_files(pictures: &[Own], files: &mut Vec<(String, Vec<u8>)>) {
         all.push(json!({ format!("flint_menu_picture_{i}"): picture }));
     }
     ui.insert("flint_menu_pictures".into(), json!({ "type": "panel", "controls": all }));
-    files.push(("ui/chest_screen.json".into(), serde_json::to_vec(&Value::Object(ui)).unwrap_or_default()));
+    if let Some(Value::Object(theirs)) = theirs.and_then(|t| serde_json::from_slice(t).ok()) {
+        join(&mut ui, theirs);
+    }
+    files.push((SCREENS.into(), serde_json::to_vec(&Value::Object(ui)).unwrap_or_default()));
 }
+
+/// A part's name without what it is made from.
+fn bare(name: &str) -> &str {
+    name.split('@').next().unwrap_or(name)
+}
+
+/// Puts a plugin's own file of chests' screens into ours: its parts stand beside ours, and what it
+/// has a chest's screen look like for some titles counts unless the title has marks of ours.
+fn join(ui: &mut Map<String, Value>, theirs: Map<String, Value>) {
+    if theirs.get("namespace").is_some_and(|n| n != "chest") {
+        log::error!("plugins: the Bedrock pack file \"{SCREENS}\" is left out: its namespace is not \"chest\"");
+        return;
+    }
+    for (name, part) in theirs {
+        let ours = ui.keys().find(|k| bare(k) == bare(&name)).cloned();
+        match (ours, part) {
+            (None, part) => _ = ui.insert(name, part),
+            (Some(ours), Value::Object(part)) if ours.contains("_chest_screen@") => join_screen(&mut ui[&ours], part),
+            (Some(ours), _) if ours == "namespace" => {}
+            _ => log::error!("plugins: \"{name}\" in the Bedrock pack file \"{SCREENS}\" is left out: Flint has a part of that name"),
+        }
+    }
+}
+
+/// The same for one screen: its variables are looked at before those for our marks, and the rest of
+/// it is taken unless ours says it too.
+fn join_screen(ours: &mut Value, theirs: Map<String, Value>) {
+    let mut variables = Vec::new();
+    let mut add = |v: Value| match v {
+        Value::Array(all) => variables.extend(all),
+        one => variables.push(one),
+    };
+    for (key, value) in theirs {
+        match (key.as_str(), value) {
+            ("variables", value) => add(value),
+            ("modifications", Value::Array(all)) => {
+                let mut others = Vec::new();
+                for mut change in all {
+                    let adds = change["array_name"] == "variables" && change["operation"].as_str().is_some_and(|o| o.starts_with("insert_"));
+                    if adds { add(change["value"].take()) } else { others.push(change) }
+                }
+                if !others.is_empty() {
+                    ours["modifications"] = others.into();
+                }
+            }
+            (_, value) => {
+                let name = |k: &str| k.split('|').next().unwrap_or(k).to_string();
+                if !ours.as_object().is_some_and(|o| o.keys().any(|k| name(k) == name(&key))) {
+                    ours[&key] = value;
+                }
+            }
+        }
+    }
+    if let Some(all) = ours["variables"].as_array_mut() {
+        all.splice(GAMES_OWN..GAMES_OWN, variables);
+    }
+}
+
+/// How many of a screen's variables are the game's own: for computers, and for phones.
+const GAMES_OWN: usize = 2;
 
 /// The screen of a chest: the game's own, or ours when the title has the mark for so many rows. (The
 /// last that fits counts.)
@@ -275,10 +343,11 @@ fn screen(vanilla: &str, rows: std::ops::RangeInclusive<u8>) -> Value {
             "$screen_background_alpha": 0.4,
         })
     };
-    let mut variables = vec![
+    let games_own: [Value; GAMES_OWN] = [
         desktop(format!("chest.{vanilla}"), "$desktop_screen".into()),
         json!({ "requires": "$pocket_screen", "$use_custom_pocket_toast": true, "$screen_content": format!("pocket_containers.{vanilla}") }),
     ];
+    let mut variables = Vec::from(games_own);
     variables.extend(rows.map(|n| desktop(format!("chest.flint_menu_{n}"), format!("(not (($flint_title - '{}') = $flint_title))", rows_mark(n)))));
     json!({
         "$close_on_player_hurt|default": true,
@@ -368,6 +437,7 @@ fn panel(rows: u8) -> Value {
 mod tests {
     use super::*;
     use crate::plugin::content::{Declared, Registry, check as check_all};
+    use crate::plugin::{PackEdition, PackFile};
     use std::collections::BTreeMap;
 
     /// A picture with something in its first `painted` columns.
@@ -382,7 +452,11 @@ mod tests {
     }
 
     fn packs(pictures: Vec<(String, MenuPicture)>) -> [BTreeMap<String, Vec<u8>>; 2] {
-        let reg = Registry::build(check_all(Declared { menu_pictures: pictures, ..Default::default() }), 900).unwrap();
+        packs_with(pictures, vec![])
+    }
+
+    fn packs_with(menu_pictures: Vec<(String, MenuPicture)>, pack_files: Vec<(String, PackFile)>) -> [BTreeMap<String, Vec<u8>>; 2] {
+        let reg = Registry::build(check_all(Declared { menu_pictures, pack_files, ..Default::default() }), 900).unwrap();
         [&reg.java_pack().unwrap().zip, &reg.bedrock_pack().unwrap().zip].map(|zip| crate::plugin::zip::read(zip).into_iter().collect())
     }
 
@@ -461,6 +535,50 @@ mod tests {
             assert!(bedrock.contains_key(&format!("{}.png", p["texture"].as_str().unwrap())));
             assert_eq!((&p["offset"], &p["size"], &p["layer"]), (&json!([i as i32 - 100, 5]), &json!([4, 4]), &json!(i % 8)));
         }
+    }
+
+    /// A plugin that draws chests of its own for its titles does so beside another's pictures.
+    #[test]
+    fn a_plugins_own_chest_screen_is_joined_with_ours() {
+        let theirs = json!({
+            "namespace": "chest",
+            "panels_box": { "type": "image", "texture": "textures/panels/box" },
+            "panels_small@chest.small_chest_panel": { "$dialog_background": "chest.panels_box" },
+            "flint_menu_cell": { "type": "panel" },
+            "small_chest_screen": {
+                "$flint_title|default": "$container_title",
+                "$panels": true,
+                "modifications": [
+                    { "array_name": "variables", "operation": "insert_back", "value": [
+                        { "requires": "(not (($flint_title - '§r§f§r') = $flint_title))", "$screen_content": "chest.panels_small" },
+                    ] },
+                    { "array_name": "bindings", "operation": "insert_back", "value": [] },
+                ],
+            },
+        });
+        let file = |path: &str, contents: Vec<u8>| ("panels".to_string(), PackFile { edition: PackEdition::Bedrock, path: path.into(), contents });
+        let files = || vec![file(SCREENS, theirs.to_string().into_bytes()), file("ui/other.json", b"{}".to_vec())];
+        let [_, bedrock] = packs_with(vec![declared("shop", png(176, 168, 176), [0, 0], 0)], files());
+        assert!(bedrock.contains_key("ui/other.json"));
+        let ui: Value = serde_json::from_slice(&bedrock[SCREENS]).unwrap();
+        for (title, screen, pictures) in [
+            ("Chest".to_string(), "chest.small_chest_panel", 0),
+            ("§r§f§rBackpack".to_string(), "chest.panels_small", 0),
+            // Both have marks on it: a menu with pictures is what shows them.
+            (bedrock_title("§f§rShop", 3, &[0]), "chest.flint_menu_3", 1),
+        ] {
+            let (shows, there) = shown(&ui, &title, true);
+            assert_eq!((shows.as_str(), there.len()), (screen, pictures), "{title}");
+        }
+        let screen = &ui["small_chest_screen@common.inventory_screen_common"];
+        assert_eq!((&screen["$flint_title"], &screen["$flint_title|default"], &screen["$panels"]), (&json!("$container_title"), &Value::Null, &json!(true)));
+        assert_eq!(screen["modifications"], json!([{ "array_name": "bindings", "operation": "insert_back", "value": [] }]));
+        assert_eq!((&ui["panels_box"], &ui["flint_menu_cell"]["type"]), (&theirs["panels_box"], &json!("image")));
+        assert!(ui.get("small_chest_screen").is_none() && ui.get("panels_small@chest.small_chest_panel").is_some());
+
+        // Without pictures of menus there is nothing to join: the file stays as it is.
+        let [_, bedrock] = packs_with(vec![], files());
+        assert_eq!(serde_json::from_slice::<Value>(&bedrock[SCREENS]).unwrap(), theirs);
     }
 
     /// What the screens are made of is there: ours in the file, the rest among the game's.

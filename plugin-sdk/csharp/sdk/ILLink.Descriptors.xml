@@ -1,0 +1,8 @@
+<linker>
+  <assembly fullname="Flint.Plugin">
+    <!-- What the runner calls (runner/src/lib.rs). All else stays only if the plugin uses it. -->
+    <type fullname="Flint.Entry">
+      <method name="Call" />
+    </type>
+  </assembly>
+</linker>

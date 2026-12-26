@@ -421,12 +421,14 @@ test('commands of the plugin object', async () => {
     commands: {
       home: { opLevel: 2, run: ({ player, args, reply }) => { if (!args.length) return false; reply(player ? player.name : 'console') }, complete: () => ['set', 'Go', 'delete'] },
       later: async ({ reply }) => { await null; reply('now') },
+      Shop: { aliases: ['Home', 'Buy'], run: ({ command, reply }) => reply(command) },
     },
   }`)
   plugin.enable()
   assert.deepEqual(take(), [
     ['registerCommand', { name: 'home', description: '', usage: '/home', aliases: [], opLevel: 2, permission: undefined, forms: [] }],
     ['registerCommand', { name: 'later', description: '', usage: '/later', aliases: [], opLevel: 0, permission: undefined, forms: [] }],
+    ['registerCommand', { name: 'Shop', description: '', usage: '/Shop', aliases: ['Home', 'Buy'], opLevel: 0, permission: undefined, forms: [] }],
   ])
   const { events } = plugin
   const steve = { tag: 'player', val: player }
@@ -436,6 +438,9 @@ test('commands of the plugin object', async () => {
   assert.deepEqual(take(), [['reply', 'console'], ['reply', 'now']])
   assert.deepEqual(events.onComplete(steve, 'home', ['g']), ['Go'])
   assert.equal(events.onComplete(steve, 'later', ['g']), undefined)
+  // By its name and its alias, as the server writes them. The other alias is a command's own name.
+  for (const name of ['shop', 'buy']) assert.equal(events.onCommand(steve, name, []), 'allow')
+  assert.deepEqual(take(), [['reply', 'shop'], ['reply', 'buy']])
 })
 
 test('commands with parts', async () => {

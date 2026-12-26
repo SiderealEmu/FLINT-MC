@@ -82,7 +82,7 @@ func enable() error {
 		},
 		"no": func(*flint.Call) error { return errors.New("No, not now.") },
 	} {
-		flint.AddCommand(flint.Command{Name: name, Run: do})
+		flint.AddCommand(flint.Command{Name: name, Aliases: []string{"very-" + name}, Run: do})
 	}
 	return nil
 }
