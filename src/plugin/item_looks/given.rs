@@ -19,6 +19,8 @@ const MOST: usize = 32 << 20;
 
 /// What is in a bottle that is none of the game's potions.
 const FILLS: [&str; 2] = ["custom_color", "custom_effects"];
+/// Heads with a skin of their own look as nobody's game knows them.
+const HEADS: [&str; 1] = ["player_head"];
 
 static WANTED: AtomicBool = AtomicBool::new(false);
 /// A plugin fills bottles of its own.
@@ -55,13 +57,18 @@ fn names(text: &[u8], words: &[&str]) -> bool {
 
 /// Keep a file if it has anything to say of looks.
 pub fn seen(path: &str, bytes: &[u8]) {
-    if !names(bytes, &SAYS) && !names(bytes, &FILLS) {
+    if ![&SAYS[..], &FILLS, &HEADS].iter().any(|words| names(bytes, words)) {
         return;
     }
     let mut texts = TEXTS.lock();
     if texts.iter().map(|t| t.1.len()).sum::<usize>() + bytes.len() <= MOST {
         texts.push((path.ends_with(".mcfunction"), bytes.to_vec()));
     }
+}
+
+/// Whether a file that was kept may hand out heads with a skin of their own.
+pub fn has_heads() -> bool {
+    TEXTS.lock().iter().any(|(_, text)| names(text, &HEADS) && names(text, &["profile"]))
 }
 
 /// The items in all files that were kept. (What an item may say is only known once all blocks are.)
@@ -88,7 +95,7 @@ fn stack(name: &str, components: impl IntoIterator<Item = (String, Tag)>) -> Opt
 
 /// Items in commands: `stick[item_model="pack:wand"]`, and `{id: "minecraft:stick", components: {…}}` in what is summoned.
 pub fn in_function(text: &str, out: &mut Vec<ItemStack>) {
-    for line in text.lines().map(str::trim).filter(|l| !l.starts_with('#') && SAYS.iter().chain(&FILLS).any(|word| l.contains(word))) {
+    for line in text.lines().map(str::trim).filter(|l| !l.starts_with('#') && SAYS.iter().chain(&FILLS).chain(&HEADS).any(|word| l.contains(word))) {
         let mut r = Reader::new(line);
         let mut at = 0;
         while let Some(i) = r.s[at..].iter().position(|c| matches!(c, '[' | '{')).map(|i| at + i) {

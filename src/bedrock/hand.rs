@@ -34,6 +34,7 @@ use crate::game::mob::types_gen::meta as m;
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::Put;
 use serde_json::{Value as Json, json};
+use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -468,6 +469,9 @@ pub fn thing_files(things: &[Thing]) -> Vec<(String, Vec<u8>)> {
         return Vec::new();
     }
     let text = |v: Json| serde_json::to_vec(&v).unwrap_or_default();
+    // Which has the same boxes first.
+    let mut first: HashMap<(usize, Vec<u8>), usize> = HashMap::new();
+    let boxes: Vec<usize> = things.iter().enumerate().map(|(n, t)| *first.entry((t.tiles, text(json!(t.cubes)))).or_insert(n)).collect();
     let named = |n: usize| if n == 0 { "default".to_string() } else { format!("look{n}") };
     let all = |f: &dyn Fn(usize) -> String| (0..things.len()).map(|n| (named(n), json!(f(n)))).collect::<serde_json::Map<_, _>>();
     let array = |f: &dyn Fn(usize) -> String| (0..things.len()).map(f).collect::<Vec<_>>();
@@ -491,14 +495,15 @@ pub fn thing_files(things: &[Thing]) -> Vec<(String, Vec<u8>)> {
             "identifier": LOOK,
             "materials": { "default": "entity_alphatest", "blended": "entity_alphablend" },
             "textures": all(&|n| things[n].picture.clone()),
-            "geometry": all(&|n| format!("geometry.flint.stand_{n}")),
+            "geometry": all(&|n| format!("geometry.flint.stand_{}", boxes[n])),
             "animations": { "pose": "animation.flint.look" },
             "scripts": scripts(),
             "render_controllers": ["controller.render.flint.look"],
         } }
     });
     let last = BONES.len() - 2;
-    let shapes = things.iter().enumerate().map(|(n, t)| {
+    // (Heads differ in their pictures only.)
+    let shapes = things.iter().enumerate().filter(|(n, _)| boxes[*n] == *n).map(|(n, t)| {
         let shape = shape(format!("geometry.flint.stand_{n}"), [16, 16 * t.tiles], &BONES[..=last], (last, json!(t.cubes)));
         (format!("models/entity/flint_stand_{n}.geo.json"), text(shape))
     });

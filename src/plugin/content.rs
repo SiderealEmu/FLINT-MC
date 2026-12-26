@@ -1747,7 +1747,9 @@ impl Registry {
     /// uses. The blocks have to be in the block registry already (`Checked::customs`)
     /// when this is the content the server runs with.
     pub fn build(checked: Checked, first_bedrock_id: i16) -> Option<Registry> {
-        if checked.is_empty() {
+        let bare = checked.is_empty();
+        // (Heads that data packs hand out are worth a pack for Bedrock's players.)
+        if bare && !item_looks::given::has_heads() {
             return None;
         }
         let only_biomes = checked.adds_nothing();
@@ -2004,7 +2006,10 @@ impl Registry {
         let crack_tints = crack_tints(&blocks, &block_textures, &models);
         let coats = coats::make(&mut extra);
         let sent = !(items.is_empty() && icons.is_empty() && models.is_empty() && extra.bedrock.is_empty());
-        let item_looks = item_looks::make(&mut extra, first_bedrock_id as i32 + items.len() as i32, sent);
+        let item_looks = item_looks::make(&mut extra, &skins, first_bedrock_id as i32 + items.len() as i32, sent);
+        if bare && item_looks.is_none() {
+            return None;
+        }
         let java = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, &menu_pictures, on_screen, toasts, leaves.as_deref(), &translated, &extra.java);
         let views_on_bedrock = looks_of_players.is_some() && super::helmet_view::any(&items);
         let bedrock = bedrock_pack(own_body, leaves.as_deref(), &items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &menu_pictures, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock);
@@ -2081,7 +2086,7 @@ impl Registry {
         Some(format!("textures/items/{ns}/icon/{name}"))
     }
 
-    /// The pack Java clients get: none when all there is are biomes.
+    /// The pack Java clients get: none when all there is are biomes, and heads that data packs hand out.
     pub fn java_pack(&self) -> Option<&JavaPack> {
         (!self.only_biomes).then_some(&self.java)
     }

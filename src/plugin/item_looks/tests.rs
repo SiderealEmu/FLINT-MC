@@ -125,7 +125,7 @@ fn an_item_keeps_its_ways() {
     ];
     let stacks = stacks.map(|s| item_stack(s).unwrap());
     let mut files = BTreeMap::new();
-    let looks = Found::read(&packs, &|_| None).items(&stacks, 900, &mut files);
+    let looks = Found::read(&packs, &|_| None).items(&stacks, [&heads::Known::default(); 2], 900, &mut files);
     let kind = |i: usize| looks.of(&stacks[i]).map(|it| (it.display.as_str(), it.uses.as_ref().unwrap().kind));
     let held = item_uses::Held { pose: super::super::HeldPose::Bow, lasts: None, speed: 0.2 };
     assert_eq!(kind(0), Some(("Bow", Kind::Held(held))));
@@ -214,6 +214,27 @@ fn what_a_stack_says_picks_its_look() {
     // Boots are boots to Bedrock's game as well.
     let boots = of(&item_stack("iron_boots[trim={material:gold,pattern:coast}]").unwrap()).unwrap();
     assert_eq!(boots.uses.as_ref().map(|u| u.info.equip_slot), Some(slot::FEET));
+}
+
+/// A painting with forty dots, each in one of 16 colours: 16^40 looks. The first few dots change, the others stay as they are
+/// on a new one.
+#[test]
+fn a_thing_of_too_many_looks_is_drawn_as_a_new_one() {
+    let dot = |i: usize| {
+        let cases: Vec<Json> = (0..15).map(|c| json!({ "when": format!("{c}"), "model": { "type": "model", "model": "wands:item/ice" } })).collect();
+        let property = json!({ "type": "select", "property": "custom_model_data", "index": i, "cases": cases });
+        let mut dot = property.as_object().unwrap().clone();
+        dot.insert("fallback".into(), json!({ "type": "model", "model": "wands:item/fire" }));
+        Json::Object(dot)
+    };
+    let all: Vec<Json> = (0..40).map(dot).collect();
+    let Node::Cases(_, cases, _) = read(&json!({ "type": "composite", "models": all }), "gui", 0) else { panic!("no choice left") };
+    let node = &cases[3].1;
+    let [ways, models] = node.size();
+    assert!(ways <= 16 && models == ways * 40, "{ways} {models}");
+    let stack = item_stack("stick[custom_model_data={strings:['3','4','5','6']}]").unwrap();
+    let names: Vec<&str> = node.of(&stack).iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!((names[..2].to_vec(), &names[3..], names.len()), (vec!["wands:item/ice"; 2], &["wands:item/fire"; 37][..], 40));
 }
 
 #[test]
@@ -306,7 +327,7 @@ fn bottles_have_the_colour_of_what_is_in_them() {
         _ => None,
     };
     let (packs, mut files) = (BTreeMap::new(), BTreeMap::new());
-    let looks = Found::read(&packs, &game).items(&stacks, 900, &mut files);
+    let looks = Found::read(&packs, &game).items(&stacks, [&heads::Known::default(); 2], 900, &mut files);
     assert_eq!(looks.items.len(), 2);
     let own = |s: &str| looks.of(&item_stack(s).unwrap()).map(|it| (it.display.as_str(), it.uses.as_ref().unwrap().kind));
     assert_eq!(own("potion[potion_contents={custom_color:7561558}]"), Some(("Potion", Kind::Food { drink: true })));
@@ -319,4 +340,63 @@ fn bottles_have_the_colour_of_what_is_in_them() {
     assert_eq!(icon.get(icon.w / 2, icon.h / 2), [0x73, 0x61, 0x56, 255]);
     assert!(matches!(own("lingering_potion[potion_contents={custom_color:2039587}]"), Some(("Lingering Potion", _))));
     assert_eq!(own("splash_potion[potion_contents={custom_color:7561558}]"), None);
+}
+
+/// Heads whose skins the server knows as it starts look like themselves in slots, hands and on displays.
+#[test]
+fn a_head_looks_like_its_owner() {
+    use crate::skin::heads::{Known, tests::IN_TEST};
+    let skin = |face: [u8; 4], side: [u8; 4]| {
+        let mut i = Image::new(64, 64);
+        i.blit(&Image { w: 1, h: 1, rgba: face.into() }, [0, 0, 1, 1], [8, 8, 8, 8], false);
+        i.blit(&Image { w: 1, h: 1, rgba: side.into() }, [0, 0, 1, 1], [0, 8, 8, 8], false);
+        i
+    };
+    let whose = [("@friend".to_string(), 0), ("@other".to_string(), 1), ("minecraft:entity/player/wide/kai".to_string(), 1)];
+    let known = Known { pictures: vec![skin([200, 0, 0, 255], [0, 200, 0, 255]), skin([0, 0, 200, 255], [0, 0, 100, 255])], whose: whose.into() };
+    IN_TEST.set(Some(Box::leak(Box::new(known))));
+    let wand = r#"{"model":{"type":"model","model":"wands:item/fire"}}"#;
+    let _content = with_content(built(&[("wands/items/wand.json", wand.into())]));
+    IN_TEST.set(None);
+
+    let (friend, other) = (seen_as("player_head[profile=Friend]").unwrap(), seen_as("player_head[profile=Other]").unwrap());
+    assert_ne!(friend, other);
+    assert_eq!(seen_as("player_head[profile={texture:\"entity/player/wide/kai\"}]"), Some(other));
+    for plain in ["player_head", "player_head[profile=Nobody]", "zombie_head"] {
+        assert_eq!(seen_as(plain), None, "{plain}");
+    }
+    let stack = item_stack("player_head[profile=Friend]").unwrap();
+    assert_eq!(of(&stack).unwrap().max_stack, 64);
+    let saved = crate::bedrock::item_disk_nbt(&stack).unwrap();
+    assert_eq!(saved.compound("tag").and_then(|t| t.compound("display")).and_then(|d| d.str("Name")), Some("§rFriend's Head"));
+
+    // In a slot the face looks to the right, and its right side to the left. (The client shows that: Java 26.4.1.)
+    let pack: BTreeMap<String, Vec<u8>> = zip::read(&get().unwrap().bedrock_pack().unwrap().zip).into_iter().collect();
+    let icons: Vec<Image> =
+        pack.iter().filter(|(path, _)| path.starts_with("textures/items/flint_look_icon_")).map(|(_, png)| Image::decode_png(png).unwrap()).collect();
+    let red = icons.iter().find(|i| i.rgba.chunks_exact(4).any(|p| p[0] > 50 && p[1] == 0)).expect("the friend's icon");
+    let (w, h) = (red.w, red.h);
+    let (left, right) = (red.get(w * 5 / 16, h * 9 / 16), red.get(w * 11 / 16, h * 9 / 16));
+    assert!(left[1] > 90 && left[0] == 0 && right[0] > 60 && right[1] == 0, "{left:?} {right:?}");
+    // They share what they are made of.
+    let named = |part: &str, end: &str| pack.keys().filter(|p| p.starts_with(part) && p.ends_with(end)).cloned().collect::<Vec<_>>();
+    assert_eq!(named("models/entity/flint_head", ""), ["models/entity/flint_head.geo.json"]);
+    assert_eq!((named("attachables/flint_look", ".json").len(), named("models/entity/flint_stand", ".geo.json").len()), (2, 1));
+    let shown = on_display(&stack).expect("a display shows it");
+    assert_eq!((shown.thing, on_display(&item_stack("player_head[profile=Other]").unwrap()).unwrap().thing), (Some(0), Some(1)));
+}
+
+/// So do those with the skin of a plugin (`content.skins`).
+#[test]
+fn a_head_with_the_skin_of_a_plugin() {
+    let file = |path: &str, contents: Vec<u8>| ("wands".to_string(), PackFile { edition: PackEdition::Java, path: path.into(), contents });
+    let wand = r#"{"model":{"type":"model","model":"minecraft:item/apple"}}"#;
+    let mut skin = Image::new(64, 64);
+    skin.rgba.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[10, 120, 200, 255]));
+    let keeper = crate::plugin::CustomSkin { name: "keeper".into(), picture: skin.encode_png(), slim: false };
+    let declared = Declared { pack_files: vec![file("wands/items/wand.json", wand.into())], skins: vec![("market".into(), keeper)], ..Default::default() };
+    let _content = with_content(Registry::build(check(declared), 900).unwrap());
+    let head = seen_as("player_head[profile={texture:\"market:skin/keeper\"}]").expect("it is known");
+    assert_ne!(seen_as("stick[item_model=\"wands:wand\"]"), Some(head));
+    assert_eq!(seen_as("player_head[profile={texture:\"market:skin/nobody\"}]"), None);
 }
