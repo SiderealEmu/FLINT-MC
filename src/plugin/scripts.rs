@@ -12,6 +12,7 @@ use super::java_pack;
 use super::powers::Powers;
 use super::repaint;
 use super::{PackEdition, PackFile};
+use crate::game::plugin_packs::Source;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -260,6 +261,11 @@ impl Script {
         drop(pack);
         self.close();
         rest
+    }
+
+    /// Where the pack for Java lies that it is, and how its files look now.
+    pub fn source(&self) -> Option<Source> {
+        self.is_java_pack().then(|| Source { file: self.file.clone(), look: addons::look(&self.file) })
     }
 
     /// Nothing more is read of the add-on for now.

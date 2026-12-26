@@ -6,7 +6,8 @@
 use super::packmeta::{self, Filter};
 use crate::game::features::{Features, Flag};
 use crate::game::predicate::json_tag;
-use crate::game::{codec, component_format, plugin_packs};
+use crate::game::plugin_packs::{self, PluginPack};
+use crate::game::{codec, component_format};
 use crate::memory::Cold;
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
@@ -40,12 +41,12 @@ pub(in crate::game::sim) struct Pack {
 
 /// The files of the selected packs that count (`FallbackResourceManager`).
 #[derive(Default)]
-pub(in crate::game::sim) struct Counting {
+pub(in crate::game::sim) struct Counting<'a> {
     /// By path below `data/`: the file of the highest pack that has it, or of a tag those of all of
     /// them, each with its pack's place in the selection.
     pub files: BTreeMap<String, Vec<(usize, Raw)>>,
     /// What plugins change in a file that is still there (`Pack::merges`), with their place.
-    pub merges: Vec<(usize, &'static str, &'static [u8])>,
+    pub merges: Vec<(usize, &'a str, &'a [u8])>,
     /// Vanilla's own files that a pack takes away ("recipe/stick", tags and all).
     pub gone: BTreeSet<&'static str>,
     /// Vanilla's structure templates that a pack takes away.
@@ -132,7 +133,7 @@ fn searched(path: &str) -> bool {
 }
 
 /// Which files count, with these packs on, the last one on top.
-pub(in crate::game::sim) fn counting(found: &[Pack], selected: &[String]) -> Counting {
+pub(in crate::game::sim) fn counting<'a>(found: &'a [Pack], selected: &[String]) -> Counting<'a> {
     let mut out = Counting::default();
     let (data, templates) = (crate::vanilla::datapack(), crate::vanilla::structures());
     let mut vanilla_below = false;
@@ -178,8 +179,8 @@ enum Src {
     Experiment(Flag),
     Folder(PathBuf),
     Zip(PathBuf),
-    /// What a plugin brings: its place in `plugin_packs::get`.
-    Plugin(usize),
+    /// What a plugin brings.
+    Plugin(Arc<PluginPack>),
 }
 
 impl Pack {
@@ -189,9 +190,9 @@ impl Pack {
     }
 
     /// The changes to parts of files (JSON merge patches) that come after `data_files`.
-    pub fn merges(&self) -> &'static [(String, Vec<u8>)] {
-        match self.src {
-            Src::Plugin(i) => &plugin_packs::get()[i].merges,
+    pub fn merges(&self) -> &[(String, Vec<u8>)] {
+        match &self.src {
+            Src::Plugin(p) => &p.merges,
             _ => &[],
         }
     }
@@ -218,7 +219,7 @@ impl Pack {
         let roots: Vec<String> = std::iter::once(String::new()).chain(self.overlays.iter().map(|o| format!("{o}/"))).collect();
         match &self.src {
             Src::BuiltIn => {}
-            Src::Plugin(i) => out.extend(plugin_packs::get()[*i].files.iter().map(|(path, bytes)| (path.clone(), Raw::Own(bytes.clone())))),
+            Src::Plugin(p) => out.extend(p.files.iter().map(|(path, bytes)| (path.clone(), Raw::Own(bytes.clone())))),
             Src::Experiment(f) => {
                 let all = crate::vanilla::experiments();
                 for name in all.names() {
@@ -297,14 +298,13 @@ pub(in crate::game::sim) fn discover(world: &Path, tell: bool) -> Vec<Pack> {
         filter: None,
         assets: false,
     }];
-    packs.extend(plugin_packs::get().iter().enumerate().map(|(i, p)| Pack {
+    packs.extend(plugin_packs::get().into_iter().map(|p| Pack {
         id: p.id.clone(),
         title: Text::plain(p.name.clone()),
         description: Text::plain(format!("What the plugin {} adds", p.name)),
         built_in: true,
         features: Features::VANILLA,
         feature_pack: false,
-        src: Src::Plugin(i),
         overlays: Vec::new(),
         filter: p.filter.as_ref().and_then(|meta| {
             let filter = Filter::read(meta);
@@ -314,6 +314,7 @@ pub(in crate::game::sim) fn discover(world: &Path, tell: bool) -> Vec<Pack> {
             })
         }),
         assets: false,
+        src: Src::Plugin(p),
     }));
     let mut found: Vec<Pack> = Flag::ALL
         .into_iter()
@@ -877,7 +878,8 @@ mod tests {
         }
         std::fs::write(pack.join("data/.DS_Store"), "").unwrap();
         std::fs::write(pack.join("pack.mcmeta"), r#"{"pack": {"description": "", "min_format": 129, "max_format": 129}}"#).unwrap();
-        let on = counting(&discover(&dir, false), &["file/p".into()]);
+        let found = discover(&dir, false);
+        let on = counting(&found, &["file/p".into()]);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(on.files.keys().collect::<Vec<_>>(), ["ok.a-1/function/x_1.b-c.mcfunction"]);
         let mut told = on.ignored;

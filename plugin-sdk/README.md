@@ -93,7 +93,7 @@ which ones it was: `Restarted bank and bakery (it uses bank). 25 others went on`
   is over. What others did stays.
 - `/plugins check` says beforehand what all of this would do.
 - Items, blocks and the like that a new file brings are there from the next start of the server on, and
-  you are told so.
+  you are told so. Functions, recipes and loot in [data packs](guide/addons.md#data-packs-and-packs-that-are-both) are there at once.
 
 ### Settings
 
@@ -153,7 +153,8 @@ plugins get modrinth:terralith
   nice to have you are told about.
 - Flint reads the pack first. Is there something in it that would keep the server from starting, it is not installed, and you are told what it is.
 - Mods and plugins for other servers (`.jar`) are on Modrinth too. Those Flint cannot run, and says so.
-- A pack counts from the next start of the server on. One that shapes the land belongs there before the world is made.
+- Its functions, recipes, loot and advancements count at once. Its land, dimensions and enchantments, and what players see and hear of it, do
+  from the next start of the server on, and you are told so. One that shapes the land belongs there before the world is made.
 
 `plugins/sources.txt` keeps where each plugin came from, a line with its id and the address, and
 that is where `/plugins updates` and `/plugins update` look. You can write lines there for plugins

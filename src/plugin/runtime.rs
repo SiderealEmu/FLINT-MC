@@ -1225,6 +1225,7 @@ impl Runtime {
             if addon.is_some() {
                 p.store.data_mut().timeout = scripts::FIRST_LOOK;
             }
+            let from = addon.as_ref().and_then(|a| a.source());
             let told = call(p, &mut NoServer, For::Itself, None, |b, s| b.call_content(s));
             p.store.data_mut().timeout = usual;
             let (packed, rest) = addon.map_or_else(Default::default, |addon| {
@@ -1265,7 +1266,7 @@ impl Runtime {
                 if !c.world_files.is_empty() {
                     out.world_files.push(PluginPack::new(&p.info.id, &p.info.name, c.world_files));
                 } else if !rest.world.is_empty() {
-                    out.world_files.push(PluginPack { filter: rest.filter, ..PluginPack::new(&p.info.id, &p.info.name, rest.world) });
+                    out.world_files.push(PluginPack { filter: rest.filter, from, ..PluginPack::new(&p.info.id, &p.info.name, rest.world) });
                 }
                 for (language, words) in rest.words {
                     let all = out.words.entry(language).or_default();
@@ -1702,8 +1703,7 @@ impl Runtime {
         self.pack_troubles.clone_from(&old.pack_troubles);
     }
 
-    /// Some of the plugins are data packs that do not count, a line for each that begins with its id. They are read
-    /// once, so it stays like that.
+    /// Some of the plugins are data packs that do not count, a line for each that begins with its id.
     pub fn packs_left_out(&mut self, told: Vec<String>) {
         self.pack_troubles = told;
     }

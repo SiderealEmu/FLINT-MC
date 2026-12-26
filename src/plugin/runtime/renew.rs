@@ -35,6 +35,8 @@ pub struct Fresh {
     pub rt: Box<Runtime>,
     /// They add other things to the game than it has, which takes a restart.
     pub restart: bool,
+    /// Their data pack files, if there are others among them than there were.
+    pub packs: Option<Vec<PluginPack>>,
     /// How long it took.
     pub took: Duration,
 }
@@ -47,8 +49,8 @@ impl Fresh {
         let ready = Ready::make_for(s, engine)?;
         ready.make_databases(s);
         let mut rt = Box::new(Runtime::assemble(s, &ready));
-        let restart = content_differs(&mut rt);
-        Some(Fresh { ready, rt, restart, took: started.elapsed() })
+        let Differs { restart, packs } = content_differs(&mut rt);
+        Some(Fresh { ready, rt, restart, packs, took: started.elapsed() })
     }
 }
 

@@ -1347,7 +1347,9 @@ what it sends.
   in `scheduled_events.dat`), `/datapack` and `/reload`, within `max_command_sequence_length`.
   Recipes, loot tables, item modifiers, predicates, advancements, tags and structure
   templates come from the packs too, and `/reload` puts all of it in place or, when a file
-  is broken, none of it.
+  is broken, none of it. That goes for data packs in the plugins folder as well (`game/plugin_packs.rs`), whose
+  files also change with `/plugins reload`: what is left for the next start is then found by comparing the
+  files of `start_files::REGISTRIES` with those the server started with.
 - What vanilla reads from data packs once, before the world opens, Flint reads then too
   (`game/sim/commands/start_packs.rs`, `data/start_files.rs`): world generation (noise
   settings, density functions, material rules, biomes, features, carvers, structures and

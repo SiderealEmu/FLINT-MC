@@ -430,7 +430,9 @@ Content::new()
   deeper, `"flint:on_sea_floor": true` in `minecraft/worldgen/structure/monument.json`
   (a key only Flint knows) sets them on its floor.
 - `content` runs before the world opens, and can read the plugin's data folder: files can
-  depend on its config. They are fixed until the server restarts.
+  depend on its config. After `/plugins reload` other functions, recipes, loot tables, predicates,
+  advancements, tags and templates take the place of those there were, as with `/reload`. The files that
+  are read at the start are fixed until the server restarts.
 - Land that was made before stays as it is, so a plugin that shapes terrain is best there
   from the start: new land will not fit the old at its edge. The log warns when a plugin is
   new to a world, and the log and `/plugins` when one the world was made with does not run.

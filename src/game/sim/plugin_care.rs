@@ -613,7 +613,10 @@ impl Sim {
             None => rt.iter().flat_map(|r| r.standings()).filter(|p| p.runs).map(|p| format!("§e{} {} is gone", p.info.id, p.info.version)).collect(),
         };
         if made.as_ref().is_some_and(|m| m.restart) {
-            lines.push("§eWhat plugins add to the game (items, blocks, sounds, recipes, loot, ores, data pack files) changes with the next start of the server".into());
+            lines.push("§eWhat plugins add to the game (items, blocks, sounds, recipes, loot, ores, land) changes with the next start of the server".into());
+        }
+        if made.as_ref().is_some_and(|m| m.packs.is_some()) {
+            lines.push("§eFunctions, recipes, loot and the like in the plugins' data packs change at once".into());
         }
         if lines.is_empty() {
             lines.push(match self.plugins.troubles().is_empty() {

@@ -309,8 +309,8 @@ plugins get github:someone/shop
 
 `plugins find shop` looks for plugins on GitHub, and `plugins find github:someone/shop` tells which ones are there.
 
-It finds data packs on [Modrinth](https://modrinth.com) too, and gets them with what they need. Java and Bedrock players both have them,
-from the next start of the server on:
+It finds data packs on [Modrinth](https://modrinth.com) too, and gets them with what they need. Java and Bedrock players both have them.
+New land, dimensions and pictures come with the next start of the server, and Flint tells you when a pack needs one:
 
 ```
 plugins get modrinth:terralith
