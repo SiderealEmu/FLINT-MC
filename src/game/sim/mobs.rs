@@ -725,7 +725,7 @@ impl Sim {
         m.tracker = track::Tracker::start(&m);
         // Teams list entities by UUID (vanilla looks them up on the scoreboard), so a mob
         // loaded from disk or from data rejoins its team.
-        let team: Option<Arc<str>> = if self.no_teams() { None } else { self.teams().team_of(&m.uuid.to_string()).map(|t| Arc::from(t.name.as_str())) };
+        let team: Option<Arc<str>> = if self.no_teams() { None } else { self.teams().team_with(&super::commands::Holder::Entity(m.uuid)).map(|t| Arc::from(t.name.as_str())) };
         if m.team != team {
             m.team = team;
         }

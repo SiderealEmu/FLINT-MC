@@ -12,7 +12,7 @@ impl Sim {
         let list: Vec<u16> = match a.get("recipe") {
             Some(Arg::Id(id)) => {
                 let short = id.strip_prefix("minecraft:").unwrap_or(id);
-                let found = r.by_key.get(id.as_str()).or_else(|| r.by_key.get(short)).or_else(|| r.by_key.get(&format!("minecraft:{short}"))).copied();
+                let found = r.by_key.get(&**id).or_else(|| r.by_key.get(short)).or_else(|| r.by_key.get(&format!("minecraft:{short}"))).copied();
                 match found {
                     Some(i) if !r.get(i).kind.is_special() => vec![i],
                     _ => return Err(CmdError::tr("argument.resource.not_found", vec![t(id), t("minecraft:recipe")])),

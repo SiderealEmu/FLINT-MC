@@ -204,10 +204,11 @@ impl Sim {
             (Arg::Int(n) | Arg::Time(n), _) => CommandValue::Whole(*n),
             (Arg::Double(n), _) => CommandValue::Number(*n),
             (Arg::Id(id), Parser::Dimension) => {
-                let dim = Dim::from_key(id).ok_or_else(|| CmdError::tr("argument.dimension.invalid", vec![Text::plain(id.clone())]))?;
+                let dim = Dim::from_key(id).ok_or_else(|| CmdError::tr("argument.dimension.invalid", vec![Text::plain(id.to_string())]))?;
                 CommandValue::Dimension(api_dim(dim))
             }
-            (Arg::Str(s) | Arg::Id(s), _) => CommandValue::Text(s.clone()),
+            (Arg::Str(s), _) => CommandValue::Text(s.clone()),
+            (Arg::Id(s), _) => CommandValue::Text(s.to_string()),
             _ => return Err(CmdError::key("command.unknown.argument")),
         })
     }
