@@ -53,6 +53,9 @@ pub(super) struct Mobs {
     pub scoreless: rustc_hash::FxHashSet<i32>,
     /// The last picture made of them this tick (`picture.rs`).
     pub kept: Option<super::picture::Kept>,
+    /// Every cart has a turn of its own, as they all did once.
+    #[cfg(test)]
+    pub carts_apart: bool,
     /// The minecarts among them (ids; ones that left the list are dropped when the cart
     /// pass next meets them).
     pub carts: std::collections::BTreeSet<i32>,

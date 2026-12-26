@@ -21,6 +21,7 @@ use super::heights::Heights;
 use super::missing::Missing;
 use super::region::Raw;
 use super::ticks::Fresh;
+use super::zoomed::Spot;
 use crate::memory::Cold;
 use crate::nbt::{self, Compound};
 use crate::net::deflate::{inflate, keep_buffer, take_buffer, with_deflater};
@@ -191,10 +192,10 @@ impl Keep {
     /// Make what was written to since the last time small again, if nobody has the chunk in
     /// their hands. Whether it is so now. (One that is stowed away may be as plain as it was
     /// when it was read.)
-    pub fn settle(&self) -> bool {
+    pub fn settle(&self, at: Spot) -> bool {
         let Some(mut g) = self.what.try_write() else { return false };
         match &mut *g {
-            What::Open(c) => Arc::get_mut(c).map(Chunk::settle).is_some(),
+            What::Open(c) => Arc::get_mut(c).map(|c| c.settle(Some(at))).is_some(),
             What::Stowed(_) => false,
         }
     }
@@ -409,7 +410,7 @@ impl Stowed {
                 }
                 Lit::Bricks(b) => {
                     out.push(2);
-                    cubes.put(b, &mut out);
+                    cubes.put(b.raw(), &mut out);
                 }
             }
         }
@@ -420,7 +421,7 @@ impl Stowed {
             }
             Heights::Small(b) => {
                 out.push(1);
-                cubes.put(b, &mut out);
+                cubes.put(b.raw(), &mut out);
             }
         }
         out[..4].copy_from_slice(&(cubes.room as u32).to_le_bytes());
@@ -474,11 +475,13 @@ impl Stowed {
 
 /// In place of the number of bits: they are in cubes, and those know their palette.
 const BRICKS: u8 = 0x80;
+/// The same of biomes kept as cells.
+const CELLS: u8 = 0x81;
 
 /// The cubes written so far.
 #[derive(Default)]
 struct Cubes<'a> {
-    seen: Vec<&'a Bricks>,
+    seen: Vec<&'a [u16]>,
     /// What they take together (`Yard::room`).
     room: usize,
 }
@@ -486,15 +489,15 @@ struct Cubes<'a> {
 impl<'a> Cubes<'a> {
     /// Writes how many numbers they are, and the numbers; or 0 and which one of those before it is
     /// the same.
-    fn put(&mut self, b: &'a Bricks, out: &mut Vec<u8>) {
-        if let Some(i) = self.seen.iter().position(|s| s.is(b)) {
+    fn put(&mut self, raw: &'a [u16], out: &mut Vec<u8>) {
+        if let Some(i) = self.seen.iter().position(|s| std::ptr::eq(*s, raw)) {
             out.extend([0, 0, i as u8]);
             return;
         }
-        self.seen.push(b);
-        self.room += Yard::room(b.raw().len());
-        out.extend((b.raw().len() as u16).to_le_bytes());
-        b.raw().iter().for_each(|v| out.extend(v.to_le_bytes()));
+        self.seen.push(raw);
+        self.room += Yard::room(raw.len());
+        out.extend((raw.len() as u16).to_le_bytes());
+        raw.iter().for_each(|v| out.extend(v.to_le_bytes()));
     }
 }
 
@@ -508,7 +511,11 @@ pub(super) fn put_blocks(v: &Blocks, out: &mut Vec<u8>) {
 fn put_with<'a>(v: &'a Blocks, out: &mut Vec<u8>, cubes: &mut Cubes<'a>) {
     if let Some(b) = v.bricks() {
         out.push(BRICKS);
-        return cubes.put(b, out);
+        return cubes.put(b.raw(), out);
+    }
+    if let Some(z) = v.zoomed() {
+        out.push(CELLS);
+        return cubes.put(z.raw(), out);
     }
     match v.look() {
         Inside::One(v) => {
@@ -565,6 +572,9 @@ impl<'a> Reader<'a> {
         let bits = self.u8();
         if bits == BRICKS {
             return Blocks::cubes(self.bricks());
+        }
+        if bits == CELLS {
+            return Blocks::cells(self.bricks());
         }
         let n = self.u16();
         if bits == 0 {
@@ -648,7 +658,7 @@ mod tests {
         c.extra.open().insert("structures", Tag::Compound(Compound::of(vec![("starts".into(), Tag::Compound(Compound::new())), ("References".into(), Tag::Compound(Compound::new()))])));
         // (Land is seldom as steep as a heap of random blocks, whose heights may not fit in bytes.)
         *c.heightmaps.plain() = [std::array::from_fn(|col| 100 + col as u16 % 40); 4];
-        c.settle();
+        c.settle(None);
         let back = Stowed::pack(&c).unwrap().unpack();
         assert!(std::ptr::eq(c.extra.see().0.as_ptr(), back.extra.see().0.as_ptr()), "one for both");
         assert_eq!(whole(&back), whole(&c));
@@ -678,12 +688,21 @@ mod tests {
     #[test]
     fn settled_chunks_are_the_same() {
         let mut rng = fastrand::Rng::with_seed(11);
-        let mut smaller = 0;
+        let (mut smaller, mut cells) = (0, 0);
         for i in 0..60 {
             let mut plain = mixed_up(&mut rng, [Dim::Overworld, Dim::Nether, Dim::End][i % 3]);
+            // (Land is where it is, and has biomes with ragged borders.)
+            let at = (i % 4 != 0).then(|| Spot { seed: rng.i64(..), cx: rng.i32(-999..999), cz: rng.i32(-999..999) });
+            for (s, section) in plain.sections.iter_mut().zip(chunk::min_section()..) {
+                if let (Some(at), true) = (at, rng.bool()) {
+                    let (palette, values) = zoomed::tests::land(&mut rng, at, section);
+                    s.biomes = Blocks::from_compact(palette, Some(values.to_vec()), chunk::BIOME_MIN_BITS);
+                }
+            }
             let mut settled = plain.clone();
             for _ in 0..3 {
-                settled.settle();
+                settled.settle(at);
+                cells += settled.sections.iter().filter(|s| s.biomes.zoomed().is_some()).count();
                 smaller += settled.sections.iter().filter(|s| s.blocks.bricks().is_some()).count();
                 let stowed = Stowed::pack(&settled).unwrap().unpack();
                 assert_eq!(whole(&stowed), whole(&settled));
@@ -702,15 +721,19 @@ mod tests {
                     let (x, y, z) = (rng.i32(0..16), rng.i32(0..plain.sections.len() as i32 * 16), rng.i32(0..16));
                     let (state, level, at) = (rng.u16(..300), rng.u8(..16), rng.usize(..4096));
                     let light = rng.usize(..plain.sky.len());
+                    let biome = (rng.u8(..20) == 0).then(|| rng.u16(..40));
                     for c in [&mut settled, &mut plain] {
                         c.set(x, y, z, state);
+                        if let Some(biome) = biome {
+                            c.sections[y as usize >> 4].biomes.set(at, biome, chunk::BIOME_MIN_BITS);
+                        }
                         c.sky[light].set(at, level);
                         c.block_light[light].set(at, level);
                     }
                 }
             }
         }
-        assert!(smaller > 100, "{smaller}");
+        assert!(smaller > 100 && cells > 300, "{smaller} {cells}");
     }
 
     /// A chunk nobody looks into is stowed away the second time around, and is there again for

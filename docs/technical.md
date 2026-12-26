@@ -81,6 +81,13 @@ what it sends.
   new land: 266 MB at the peak before, 244 MB now. All cubes of a chunk lie in one block of memory
   that its copies share ([`src/world/bricks.rs`](../src/world/bricks.rs)): as some thirty blocks
   of all sizes they left gaps between them.
+- **Biomes are kept as what they were made from.** The game chooses a biome for every 4x4x4 blocks and
+  then frays the borders, block by block, by a chance that follows from the world's seed. Saved chunks have
+  the frayed outcome, up to the top of the sky, and it was a quarter of all that a chunk took in memory. Flint
+  works out the 4x4x4 cells it came from and keeps only those, 0.5 KB a chunk in place of 2.4
+  ([`src/world/zoomed.rs`](../src/world/zoomed.rs)). It does so only where every single block comes out as it
+  was, so what `/fillbiome` or a plugin has painted stays as it is. Thirty players far apart in explored
+  land: 555 MB at the peak before, 514 MB now.
 - **A loaded chunk is two pieces of memory.** The palettes lie behind the cubes they belong to,
   the height maps beside them, and a section of one block is just that block's number
   ([`src/world/slim.rs`](../src/world/slim.rs)); it used to be some forty pieces a chunk, most
