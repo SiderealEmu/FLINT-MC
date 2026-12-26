@@ -1,0 +1,13 @@
+{
+  "entity.sheep.ambient": {
+    "replace": true,
+    "subtitle": "subtitles.entity.sheep.ambient",
+    "sounds": [
+      "frostfall:bleat1",
+      {
+        "name": "frostfall:bleat2",
+        "volume": 0.8
+      }
+    ]
+  }
+}

@@ -61,7 +61,7 @@ pub use bindings::flint::plugin::types::{
     Edition, Effect, Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, FullPicture,
     GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel,
     LoginOutcome, LootChange, LootEdit, LootEntry, LootOutcome, LootPool, MapMarker, MenuClick, MenuItem, MenuPicture, MobChange, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore,
-    OreSpread, OreTarget, Outcome, PermissionSpec, Picked, PictureMoves, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginEnd, PluginInfo,
+    OreSpread, OreTarget, Outcome, PermissionSpec, Picked, PictureChange, PictureMoves, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginEnd, PluginInfo,
     PluginNeed, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput,
     ShieldSpec, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind,
     ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WeatherArea, Workstation, WorldFile, WorldFileMode, WornLook,
@@ -309,7 +309,7 @@ pub mod prelude {
         EnchantOutcome, EnchantmentFound, ExperienceOutcome, FightWay, Fighter, FireCause, FishOutcome, FishWaitOutcome, FollowTask, FoundPlace, HealCause,
         HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnockbackCause, KnockbackOutcome, KnownTrade, LeadEnd, Leftover, LootCondition, LootLine,
         MachineOutcome, Made, MadeOutcome, Mark, MarkPlace, MenuItem, MessagePart, MobTask, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective,
-        Onlookers, OreBed, Origin, PatrolTask, Picked, PictureMoves, PlainMove, PlayerDrops, PlayerDropsOutcome, PortalWay, PressedBy, Product, DragonState, FoundWay, SpawnGroup, Spawning, Raid, RaidState, RaidStep, Rarity,
+        Onlookers, OreBed, Origin, PatrolTask, Picked, PictureChange, PictureMoves, PlainMove, PlayerDrops, PlayerDropsOutcome, PortalWay, PressedBy, Product, DragonState, FoundWay, SpawnGroup, Spawning, Raid, RaidState, RaidStep, Rarity,
         RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StayTask, StructureClick, StructureClicks,
         StructureHit, StructurePos, Suspicion, SuspicionOutcome, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
     };
@@ -2909,6 +2909,7 @@ impl Content {
             sounds: Vec::new(),
             mobs: Vec::new(),
             mob_changes: Vec::new(),
+            picture_changes: Vec::new(),
             pack_files: Vec::new(),
             look: Vec::new(),
             player_animations: Vec::new(),
@@ -3070,6 +3071,12 @@ impl Content {
     /// A change to one of the game's own mobs: `MobChange::new("minecraft:zombie").health(40.0)`.
     pub fn mob_change(mut self, change: MobChange) -> Content {
         self.mob_changes.push(change);
+        self
+    }
+    /// Another picture for one of the game's own blocks, items or mobs, for players of both
+    /// editions: `PictureChange::new("block/stone", include_bytes!("../assets/stone.png"))`.
+    pub fn picture_change(mut self, change: PictureChange) -> Content {
+        self.picture_changes.push(change);
         self
     }
     /// Something to put into newly made land: ore, flowers and the like.
@@ -3635,6 +3642,20 @@ impl MobChange {
     /// (`"minecraft:entity.villager.ambient"`) or your own (`"gems:growl"`); `""` is silence.
     pub fn sounds(mut self, ambient: &str, hurt: &str, death: &str) -> MobChange {
         self.sounds = MobSounds { ambient: Some(ambient.to_string()), hurt: Some(hurt.to_string()), death: Some(death.to_string()) };
+        self
+    }
+}
+
+impl PictureChange {
+    /// Another picture (PNG) for something of the game's own, by its name in Java's resource
+    /// packs, without `textures/` and `.png`: `block/stone`, `item/apple`,
+    /// `entity/pig/pig_temperate`. Things lie in it where they lie in the game's own.
+    pub fn new(picture: &str, texture: impl Into<Vec<u8>>) -> PictureChange {
+        PictureChange { picture: picture.to_string(), texture: texture.into(), moves: None }
+    }
+    /// It is a column of pictures, one below the other: `PictureMoves::every(4)`.
+    pub fn moves(mut self, how: PictureMoves) -> PictureChange {
+        self.moves = Some(how);
         self
     }
 }

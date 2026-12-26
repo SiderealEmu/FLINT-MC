@@ -44,6 +44,9 @@ function solidity(material) {
   return /emissive/.test(material) && !/alpha/.test(material) ? 'full' : 'any'
 }
 
+/** Where Mojang's own file of a mob lies. */
+const gamesFile = id => `entities/${id === 'minecraft:cod' ? 'fish' : id.slice('minecraft:'.length)}.json`
+
 export class Mobs {
   constructor(addon, names, shapes, loot, sounds, items, particles) {
     Object.assign(this, { addon, names, shapes, loot, sounds, items, particles })
@@ -174,6 +177,11 @@ export class Mobs {
     return { mob, id, seat: like.seat, like: like.mob }
   }
 
+  /** Mojang's own files of these mobs will be asked for. */
+  compare(files) {
+    this.addon.game.ready(files.map(({ description }) => `behavior_pack/${gamesFile(description.identifier)}`))
+  }
+
   /**
    * What an add-on's file for one of the game's own mobs changes of it, as `content.mobChanges` takes it. Such a file is a copy of
    * Mojang's with something different in it, and only what differs counts.
@@ -183,7 +191,7 @@ export class Mobs {
     const short = id.slice('minecraft:'.length)
     const java = `minecraft:${javaMobs[short] ?? short}`
     if (host.mobUsual(java, 'minecraft:max_health') === undefined) return void this.addon.note(`${id} stays as it is: only mobs of the game's can be changed`)
-    const usual = this.addon.game.behaviour(`entities/${short === 'cod' ? 'fish' : short}.json`)?.['minecraft:entity']
+    const usual = this.addon.game.behaviour(gamesFile(id))?.['minecraft:entity']
     if (!usual) return void this.addon.note(`${id} stays as it is: Mojang's own file, to compare it with, is not there`)
     const [now, before] = [file, usual].map(one => this.components(one))
     const differs = part => !alike(component(now, part), component(before, part))

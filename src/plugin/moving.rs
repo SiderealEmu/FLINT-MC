@@ -200,6 +200,7 @@ pub mod tests {
             sounds: Vec::new(),
             mobs: Vec::new(),
             mob_changes: Vec::new(),
+            picture_changes: Vec::new(),
             pack_files: Vec::new(),
             look: Vec::new(),
             player_animations: Vec::new(),

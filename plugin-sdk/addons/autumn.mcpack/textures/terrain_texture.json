@@ -1,0 +1,8 @@
+{
+  "resource_pack_name": "autumn",
+  "texture_name": "atlas.terrain",
+  "texture_data": {
+    "autumn_bale_side": {"textures": "textures/autumn/bale_side"},
+    "autumn_bale_top": {"textures": "textures/autumn/bale_top"}
+  }
+}

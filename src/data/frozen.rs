@@ -77,6 +77,11 @@ impl Texts {
         self.0.get(name).is_some()
     }
 
+    /// All of them, in the order they came.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.names().filter_map(|name| Some((name, self.get(name)?)))
+    }
+
     /// From a JSON object with nothing but texts in it.
     pub fn from_json(json: &[u8]) -> serde_json::Result<Texts> {
         serde_json::from_slice(json)

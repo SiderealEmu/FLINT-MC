@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.141.0;
+package flint:plugin@0.142.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2948,6 +2948,21 @@ interface types {
         mode: world-file-mode,
     }
 
+    /// Another picture for something of the game's own (a block, an item, a mob), which players of
+    /// both editions see in place of the game's.
+    record picture-change {
+        /// Which one, by its name in Java's resource packs, without `textures/` and `.png`:
+        /// `block/stone`, `item/apple`, `entity/pig/pig_temperate`. For Bedrock players Flint knows
+        /// what the same picture is called there. Some of them they have none like, and the
+        /// server says so as it starts.
+        picture: string,
+        /// PNG. Things lie in it where they lie in the game's own picture; it may be larger: two,
+        /// four or eight times. Those of blocks and items are squares.
+        texture: list<u8>,
+        /// How it moves, if it does (blocks; items for Java players only). None: it stands still.
+        moves: option<picture-moves>,
+    }
+
     enum pack-edition { java, bedrock }
 
     /// A file of the plugin's own in the resource pack that players of one edition get.
@@ -3139,9 +3154,14 @@ interface types {
         /// Changes to the game's own mobs. Of two plugins that change the same of one mob the
         /// later one's word counts.
         mob-changes: list<mob-change>,
-        /// Files of its own in the resource packs, next to those Flint makes: other pictures
-        /// for the game's blocks, how they take light, the colours of the sky. Flint's own
-        /// files win over them, and of two plugins' the first one's.
+        /// Other pictures for the game's own blocks, items and mobs. Of two plugins that change the
+        /// same one the first one's counts.
+        picture-changes: list<picture-change>,
+        /// Files of its own in the resource packs, next to those Flint makes: how blocks take
+        /// light, the colours of the sky, pictures of only one edition's. Flint's own files win over
+        /// them, and of two plugins' the first one's; Bedrock's lists (`blocks.json`,
+        /// `textures/terrain_texture.json`, `textures/flipbook_textures.json` and the like) hold
+        /// what all of them say.
         pack-files: list<pack-file>,
         /// How the world looks, for the companion mod. A game without it is told nothing.
         look: list<look-setting>,

@@ -2,7 +2,7 @@
 // biome as Java's data packs have them, which says itself which of the game's biomes it takes land from and what its ground is made
 // of (src/world/worldgen/own_biomes.rs): so it is there for players of both editions, and beside those of other plugins.
 import { ownBlock } from './api/ids.js'
-import { dimensionOf, joins, javaNamed, likeOf } from './biomes.js'
+import { allNamed, dimensionOf, joins, javaNamed, likeOf } from './biomes.js'
 import { molang } from './molang.js'
 
 const list = value => (value === undefined ? [] : Array.isArray(value) ? value : [value])
@@ -164,19 +164,35 @@ const inTheAir = { ash: ['ash', 8], white_ash: ['white_ash', 17], red_spores: ['
 const colour = value => (/^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : /^#[0-9a-f]{8}$/i.test(value) ? `#${value.slice(3).toLowerCase()}` : Array.isArray(value) ? `#${value.slice(0, 3).map(one => Math.round(one).toString(16).padStart(2, '0')).join('')}` : undefined)
 const leaves = { swamp_foliage: '#6a7039', mangrove_swamp_foliage: '#8db127', birch: '#80a755', evergreen: '#619961' }
 
+const full = id => (id.includes(':') ? id.toLowerCase() : `minecraft:${id.toLowerCase()}`)
+const short = id => id.replace(/^.*:/, '')
+
 class Looks {
   constructor(addon, sounds) {
     this.sounds = sounds
-    const known = (folder, key) => new Map(addon.all(addon.resources, folder).flatMap(([, file]) => (file[key]?.description?.identifier ? [[file[key].description.identifier.toLowerCase(), file[key]]] : [])))
+    const known = (folder, key) => new Map(addon.all(addon.resources, folder).flatMap(([, file]) => (file[key]?.description?.identifier ? [[full(file[key].description.identifier), file[key]]] : [])))
     this.biomes = known('biomes', 'minecraft:client_biome')
     this.fogs = known('fogs', 'minecraft:fog_settings')
     this.old = addon.merged('biomes_client.json', file => file.biomes ?? {})
-    this.music = addon.merged('sounds/music_definitions.json')
+    this.musics = addon.merged('sounds/music_definitions.json')
   }
 
+  /** What there is about a biome in a file of its own, what in the list of all of them, as there was before, and a fog. */
+  biome(id) {
+    return this.biomes.get(id)?.components ?? {}
+  }
+  listed(id) {
+    return this.old[id] ?? this.old[short(id)] ?? {}
+  }
+  fog(id) {
+    return this.fogs.get(id)
+  }
+  music = name => this.musics[name]
+
   of(id, components) {
-    const old = this.old[id] ?? this.old[id.replace(/^.*:/, '')] ?? {}
-    const has = name => this.biomes.get(id)?.components?.[`minecraft:${name}`]
+    const old = this.listed(id)
+    const own = this.biome(id)
+    const has = name => own[`minecraft:${name}`]
     const [effects, attributes, bedrock] = [{}, {}, {}]
     const set = (into, name, value) => value !== undefined && (into[name] = value)
     set(effects, 'water_color', colour(has('water_appearance')?.surface_color ?? old.water_surface_color))
@@ -188,7 +204,7 @@ class Looks {
     set(effects, 'dry_foliage_color', colour(has('dry_foliage_color')?.color))
     set(attributes, 'minecraft:visual/sky_color', colour(has('sky_color')?.sky_color))
     const fogId = has('fog_appearance')?.fog_identifier ?? old.fog_identifier
-    const fog = this.fogs.get(fogId?.toLowerCase())
+    const fog = fogId && this.fog(full(fogId))
     if (fog) {
       const { air, water } = fog.distance ?? {}
       set(attributes, 'minecraft:visual/fog_color', colour(air?.fog_color))
@@ -213,7 +229,7 @@ class Looks {
     if (sound(addition?.asset)) heard.additions = { sound: sound(addition.asset), tick_chance: addition.chance ?? 0.0111 }
     if (Object.keys(heard).length) attributes['minecraft:audio/ambient_sounds'] = heard
     const { music_definition: track, volume_multiplier: loud } = has('biome_music') ?? {}
-    const { event_name: event = track && `music.game.${track}`, min_delay: min = 600, max_delay: max = 1200 } = this.music[track] ?? {}
+    const { event_name: event = track && `music.game.${track}`, min_delay: min = 600, max_delay: max = 1200 } = this.music(track) ?? {}
     if (track === '') attributes['minecraft:audio/background_music'] = {}
     else if (sound(event)) attributes['minecraft:audio/background_music'] = { default: { sound: sound(event), min_delay: Math.round(min * 20), max_delay: Math.round(Math.max(min, max) * 20) } }
     set(attributes, 'minecraft:audio/music_volume', loud)
@@ -230,6 +246,81 @@ class Looks {
   }
 }
 
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+const changed = (now, was = {}) => Object.fromEntries(Object.entries(now).filter(([key, value]) => !same(value, was[key])))
+
+/** The game's own biomes, with what an add-on says of them. */
+class GamesLooks extends Looks {
+  constructor(addon, sounds) {
+    super(addon, sounds)
+    this.game = addon.game
+  }
+  /** What the list of all biomes that a pack may have says of one that Mojang's does not. */
+  listed(id) {
+    return changed(super.listed(id), this.game.json('biomes_client.json')?.biomes?.[id])
+  }
+  biome(id) {
+    const theirs = this.game.json(clientFile(id))?.['minecraft:client_biome']?.components ?? {}
+    const { water_surface_color: surface_color, fog_identifier } = this.listed(id)
+    return {
+      ...theirs,
+      ...(surface_color && { 'minecraft:water_appearance': { ...theirs['minecraft:water_appearance'], surface_color } }),
+      ...(fog_identifier && { 'minecraft:fog_appearance': { fog_identifier } }),
+      ...super.biome(id),
+    }
+  }
+  fog(id) {
+    return super.fog(id) ?? this.game.json(fogFile(id))?.['minecraft:fog_settings']
+  }
+  music = name => this.musics[name] ?? this.game.json('sounds/music_definitions.json')?.[name]
+}
+const clientFile = id => `biomes/${short(id)}.client_biome.json`
+const fogFile = id => `fogs/${short(id).replace(/^fog_/, '')}_fog_setting.json`
+const none = { resources: [], all: () => [], merged: () => ({}) }
+
+/**
+ * What the packs change of the game's own biomes, for Java players (Bedrock's game reads the packs itself), as files of a data
+ * pack: the colours, the fog and the sounds that are not as in Mojang's files (many packs carry those along as they are), and
+ * the climate, which is for players of both editions. `[{ path, contents }]`
+ */
+export function gameBiomes(addon, sounds) {
+  const { game } = addon
+  const now = new GamesLooks(addon, sounds)
+  const climates = new Map(addon.all(addon.behaviours, 'biomes').flatMap(([, file]) => {
+    const { description, components = {} } = file['minecraft:biome'] ?? {}
+    const id = description?.identifier && full(description.identifier)
+    return id && javaNamed(id) ? [[id, components]] : []
+  }))
+  const own = [...now.biomes.keys(), ...climates.keys(), ...Object.keys(now.old).map(full)].filter(javaNamed)
+  const fogs = [...now.fogs.keys()].filter(id => id.startsWith('minecraft:'))
+  // (Without Mojang's own nobody can say what is changed.)
+  const games = (own.length || fogs.length) && game.json('biomes_client.json')?.biomes
+  if (!games) return []
+
+  game.ready(fogs.map(fogFile))
+  const others = new Set(fogs.filter(id => !same(now.fogs.get(id), game.json(fogFile(id))?.['minecraft:fog_settings'])))
+  const foggy = [...Object.entries(games).filter(([, { fog_identifier: fog }]) => fog && others.has(full(fog))).map(([id]) => full(id)), ...[...others].map(id => id.replace(/:fog_/, ':'))]
+  const ids = [...new Set([...now.biomes.keys(), ...climates.keys(), ...foggy, ...Object.keys(now.old).map(full).filter(id => Object.keys(now.listed(id)).length)].filter(javaNamed))]
+  const land = id => `behavior_pack/biomes/${short(id)}.biome.json`
+  game.ready([...ids.map(clientFile), ...ids.filter(id => climates.has(id)).map(land)])
+  const was = new GamesLooks({ ...none, game }, sounds)
+  return ids.flatMap(id => {
+    const theirs = climates.has(id) ? game.json(land(id))?.['minecraft:biome']?.components : undefined
+    const own = (theirs && climates.get(id)) ?? {}
+    const [a, b] = [now.of(id, own), was.of(id, theirs ?? {})]
+    const { temperature, downfall } = changed(own['minecraft:climate'] ?? {}, theirs?.['minecraft:climate'])
+    const file = {
+      ...(temperature !== undefined && { temperature }),
+      ...(downfall !== undefined && { downfall, has_precipitation: downfall > 0 }),
+      ...Object.fromEntries(['effects', 'attributes'].map(what => [what, changed(a[what], b[what])]).filter(([, made]) => Object.keys(made).length)),
+    }
+    const more = Object.keys(changed(own, theirs)).filter(name => !['minecraft:climate', 'minecraft:tags'].includes(name))
+    if (more.length) addon.note(`${short(id)} keeps the ground and the shape it has in the game: of what the add-on changes in it only the climate is taken (not ${more.join(', ')})`)
+    if (!Object.keys(file).length) return []
+    return allNamed(id).map(java => ({ path: `minecraft/worldgen/biome/${short(java)}.json`, contents: JSON.stringify({ 'flint:like': java, 'flint:bedrock': {}, ...file }) }))
+  })
+}
+
 // ----- who lives there -----
 
 const farm = [['sheep', 12], ['pig', 10], ['chicken', 10], ['cow', 8]].map(([type, weight]) => ({ type: `minecraft:${type}`, count: 4, weight }))
@@ -240,7 +331,10 @@ const villages = { default: 'plains', desert: 'desert', ice: 'snowy', savanna: '
  * To be asked before anything that goes by biomes: they are among those of the game from here on.
  */
 export function ownBiomes(addon, names, states, sounds) {
-  const all = addon.all(addon.behaviours, 'biomes').flatMap(([path, file]) => (file['minecraft:biome']?.description?.identifier ? [[path, file['minecraft:biome']]] : []))
+  const all = addon.all(addon.behaviours, 'biomes').flatMap(([path, file]) => {
+    const { identifier } = file['minecraft:biome']?.description ?? {}
+    return identifier && !javaNamed(identifier) ? [[path, file['minecraft:biome']]] : []
+  })
   const [files, tags, ids] = [[], new Map(), new Map()]
   if (!all.length) return { files, tags: [], ids }
   const looks = new Looks(addon, sounds)
@@ -254,7 +348,6 @@ export function ownBiomes(addon, names, states, sounds) {
   for (const [path, { description, components = {} }] of all) {
     addon.try(path, () => {
       const theirs = description.identifier.toLowerCase()
-      if (javaNamed(theirs)) throw new Error('what an add-on changes in the biomes of the game is not taken')
       const name = names.nameOf(theirs)
       const id = `${names.id}:${name}`
       const words = list(components['minecraft:tags']?.tags).map(tag => String(tag).toLowerCase())

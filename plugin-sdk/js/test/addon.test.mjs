@@ -7,7 +7,21 @@ import test from 'node:test'
 const files = {
   'models/entity/cow.geo.json': { 'geometry.cow.v1.8:geometry.box': { bones: [{ name: 'horn' }] } },
   'models/mobs.json': { 'geometry.box': { bones: [{ name: 'all' }] } },
-  'textures/item_texture.json': { texture_data: { apple: { textures: 'textures/items/apple' } } },
+  'textures/item_texture.json': { texture_data: { apple: { textures: 'textures/items/apple' }, bread: { textures: 'textures/items/bread' } } },
+  'textures/terrain_texture.json': {
+    texture_data: { bale_side: { textures: 'textures/blocks/bale_side' }, wood: { textures: ['textures/blocks/oak', 'textures/blocks/birch'] }, plain: { textures: 'textures/blocks/plain' }, lamp: { textures: 'textures/blocks/lamp' } },
+  },
+  'texts/en_US.lang': '\uFEFFitem.apple.name=Apple\t#\r\ngui.done=Done\ntile.planks.oak.name=Oak Planks\nui.left=%d left\n',
+  'textures/flipbook_textures.json': [{ flipbook_texture: 'textures/blocks/lamp', atlas_tile: 'lamp', ticks_per_frame: 3 }],
+  'blocks.json': { bale: { textures: { up: 'plain', down: 'plain', side: 'bale_side' }, sound: 'grass' }, slab: { textures: 'plain' }, stone: { textures: 'plain' } },
+  'sounds/sound_definitions.json': {
+    sound_definitions: {
+      'mob.pig.say': { sounds: [{ name: 'sounds/mob/pig/say1' }, 'sounds/mob/pig/say2'], subtitle: 'subtitles.entity.pig.ambient' }, 'mob.pig.step': { sounds: ['sounds/mob/pig/step1'] },
+      'mob.cow.say': { sounds: ['sounds/mob/cow/say1'] }, 'random.pop': { sounds: ['sounds/random/pop'] },
+    },
+  },
+  'sounds.json': { entity_sounds: { entities: { cow: { events: { ambient: 'mob.cow.say', hurt: { sound: 'mob.cow.say', pitch: 2 } } } } } },
+  'entity/pig.entity.json': { 'minecraft:client_entity': { description: { identifier: 'minecraft:pig', textures: { default: 'textures/entity/pig/pig_v3' }, geometry: { default: 'geometry.pig' } } } },
   'behavior_pack/entities/cow.json': {
     'minecraft:entity': {
       components: { 'minecraft:health': { value: 10, max: 10 }, 'minecraft:type_family': { family: ['cow'] }, 'minecraft:loot': { table: 'loot_tables/entities/cow.json' } },
@@ -15,17 +29,32 @@ const files = {
       events: { 'minecraft:entity_spawned': { add: { component_groups: ['grown'] } } },
     },
   },
+  'biomes_client.json': { biomes: { default: { water_surface_color: '#44AFF5' }, 'minecraft:plains': { water_surface_color: '#44AFF5', fog_identifier: 'minecraft:fog_plains' }, 'minecraft:forest': { water_surface_color: '#1E97F2', fog_identifier: 'minecraft:fog_forest' }, 'minecraft:the_end': { fog_identifier: 'minecraft:fog_the_end' }, 'minecraft:desert': { water_surface_color: '#32A598', fog_identifier: 'minecraft:fog_plains' } } },
+  'biomes/plains.client_biome.json': { 'minecraft:client_biome': { components: { 'minecraft:water_appearance': { surface_color: '#44AFF5' }, 'minecraft:fog_appearance': { fog_identifier: 'minecraft:fog_plains' } } } },
+  'biomes/forest.client_biome.json': { 'minecraft:client_biome': { components: { 'minecraft:water_appearance': { surface_color: '#1E97F2' }, 'minecraft:fog_appearance': { fog_identifier: 'minecraft:fog_forest' }, 'minecraft:biome_music': { music_definition: 'forest' } } } },
+  'biomes/the_end.client_biome.json': { 'minecraft:client_biome': { components: { 'minecraft:fog_appearance': { fog_identifier: 'minecraft:fog_the_end' } } } },
+  'fogs/plains_fog_setting.json': { 'minecraft:fog_settings': { distance: { water: { fog_end: 60, fog_color: '#44AFF5', render_distance_type: 'fixed' } } } },
+  'fogs/the_end_fog_setting.json': { 'minecraft:fog_settings': { distance: { air: { fog_start: 0.92, fog_end: 1, fog_color: '#0B080C', render_distance_type: 'render' } } } },
+  'behavior_pack/biomes/forest.biome.json': { 'minecraft:biome': { components: { 'minecraft:climate': { temperature: 0.7, downfall: 0.8 }, 'minecraft:village_type': { type: 'default' }, 'minecraft:tags': { tags: ['forest'] } } } },
   'behavior_pack/loot_tables/entities/fish.json': { pools: [{ rolls: 1, entries: [{ type: 'item', name: 'minecraft:fish' }] }] },
 }
 const nothing = [
-  'export const name = () => "marsh"; export const [read, packs, picture, png, javaSound, mobHas, bedrockItem, bedrockBlock, kept, keep, gamePicture] = Array(11).fill(() => undefined)',
+  'export const name = () => "marsh"; export const [packs, picture, png, mobHas, bedrockItem, bedrockBlock, kept, keep, gamePicture] = Array(9).fill(() => undefined)',
   'export const javaItem = id => id.replace("minecraft:porkchop_raw", "minecraft:porkchop"); export const javaBlock = (id, states) => (id.includes("nothing") ? undefined : id + (states === "{}" ? "[usual=true]" : "[java=true]"))',
   'export const [functions, unnamed, types, events] = [{}, [], {}, []]; export const version = ""; export const now = () => 0; export const set = () => {}',
   // (Some files of the game's.)
   'export const javaHas = path => ["worldgen/template_pool/village/plains/houses", "structure/trail_ruins/tower/one_room_1", "loot_table/archaeology/trail_ruins_common", "loot_table/chests/shipwreck_supply", "loot_table/entities/cod", "loot_table/entities/slime", "loot_table/entities/zombified_piglin"].includes(path)',
   'export const mobUsual = (mob, attribute) => ({ "minecraft:cow": { "minecraft:max_health": 10, "minecraft:movement_speed": 0.2, "minecraft:scale": 1 } })[mob]?.[attribute]',
+  // (The add-on's files, and what of the game's pictures they stand for.)
+  'export const gameReady = paths => { globalThis.asked = paths }',
+  'export const read = path => new TextEncoder().encode(globalThis.packed?.[path] ?? "")',
+  'export const bedrockHasPicture = name => ["blocks/planks_oak", "items/bread", "items/apple", "blocks/stone", "entity/pig/pig_v3"].includes(name)',
+  'export const javaPictures = (...given) => { globalThis.swaps?.push(given.map(one => (one.buffer ? [...one] : one))); return given[0].startsWith("ui/") ? [] : [`minecraft/${given[0]}.png`] }',
+  'export const packFile = (bedrock, name, path) => { if (!(path in globalThis.packed)) throw new Error(path) }',
+  'export const javaSound = name => ({ "mob.pig.say": "minecraft:entity.pig.ambient", "mob.pig.step": "minecraft:entity.pig.step", "mob.cow.say": "minecraft:entity.cow.ambient" })[name]',
+  'export const javaKeys = english => english.map(text => ({ Apple: ["item.minecraft.apple", "color.apple"], Done: ["gui.done"], "Oak Planks": ["block.minecraft.oak_planks"], "%d left": ["left"] })[text] ?? [])',
   `const game_ = ${JSON.stringify(files)}`,
-  'export const game = path => (game_[path] ? new TextEncoder().encode(JSON.stringify(game_[path])) : undefined)',
+  'export const game = path => (game_[path] ? new TextEncoder().encode(typeof game_[path] === "string" ? game_[path] : JSON.stringify(game_[path])) : undefined)',
 ].join(';')
 const hook = `export const resolve = (what, about, next) => (what.startsWith('flint:') ? { url: 'data:text/javascript,${encodeURIComponent(nothing)}', shortCircuit: true } : next(what, about))`
 register(`data:text/javascript,${encodeURIComponent(hook)}`)
@@ -33,7 +62,8 @@ const { biomesByDimension, biomesOf, biomesWith } = await import('../scripts/add
 const { Blocks } = await import('../scripts/addon/blocks.js')
 const { lineOf, translated } = await import('../scripts/addon/api/commands.js')
 const { own } = await import('../scripts/addon/api/core.js')
-const { title, versionOf } = await import('../scripts/addon/files.js')
+const { Addon, title, versionOf } = await import('../scripts/addon/files.js')
+const { GameLooks, madeIn, onSide, pathsOf } = await import('../scripts/addon/game-looks.js')
 const { filesFor, Game } = await import('../scripts/addon/game.js')
 const { Jigsaws } = await import('../scripts/addon/jigsaws.js')
 const { looseJson } = await import('../scripts/addon/json.js')
@@ -45,7 +75,7 @@ const { movement, variablesOf } = await import('../scripts/addon/moves.js')
 const { Mobs } = await import('../scripts/addon/mobs.js')
 const { Names } = await import('../scripts/addon/names.js')
 const { withOwn } = await import('../scripts/addon/nbt.js')
-const { ownBiomes } = await import('../scripts/addon/own-biomes.js')
+const { gameBiomes, ownBiomes } = await import('../scripts/addon/own-biomes.js')
 const { Particles } = await import('../scripts/addon/particles.js')
 const { MolangVariableMap, particleText } = await import('../scripts/addon/api/particles.js')
 const { coversGround, cross, elementsOf, geometries, sideAfter, tooLarge, turns } = await import('../scripts/addon/shapes.js')
@@ -632,7 +662,164 @@ test('biomes of an add-on, with their ground, looks and mobs', () => {
   assert.deepEqual(biomesOf({ test: 'is_biome', value: 'cool:bog' }), ['cool:bog'])
   assert.deepEqual(addon.notes, [
     'biomes/nowhere.json: it is nowhere: it takes no land from any biome that there is (minecraft:replace_biomes)',
-    'biomes/plains.json: what an add-on changes in the biomes of the game is not taken',
     'biomes/odd.json: there is no block gone:grass',
   ])
+})
+
+/** What a resource pack with these files (JSON, or a text) changes of the game's own: its files for the packs by their paths, and what Java was asked for. */
+function looksOf(pack, own = []) {
+  const all = { 'manifest.json': { header: {}, modules: [{ type: 'resources' }] }, ...pack }
+  globalThis.packed = Object.fromEntries(Object.entries(all).map(([path, file]) => [`marsh/${path}`, typeof file === 'string' ? file : JSON.stringify(file)]))
+  globalThis.swaps = []
+  const addon = new Addon(Object.keys(globalThis.packed))
+  const looks = new GameLooks(addon).read(name => own.includes(name))
+  const files = edition => Object.fromEntries([...looks.files.values()].filter(file => file.edition === edition).map(({ path, contents }) => [path, contents && new TextDecoder().decode(contents)]))
+  return { bedrock: files('bedrock'), java: files('java'), swaps: globalThis.swaps, notes: [...addon.notes], found: looks.found }
+}
+const png = 'a picture'
+
+test("what packs change of the game's own biomes", () => {
+  const client = (id, components) => ({ 'minecraft:client_biome': { description: { identifier: `minecraft:${id}` }, components: Object.fromEntries(Object.entries(components).map(([name, about]) => [`minecraft:${name}`, about])) } })
+  const fog = (id, distance) => ({ 'minecraft:fog_settings': { description: { identifier: `minecraft:fog_${id}` }, distance } })
+  const air = (fog_color, fog_end = 1) => ({ air: { fog_start: 0.92, fog_end, fog_color, render_distance_type: fog_end > 1 ? 'fixed' : 'render' } })
+  const made = files => {
+    const all = { 'manifest.json': { header: {}, modules: [{ type: 'resources' }, { type: 'data' }] }, ...files }
+    globalThis.packed = Object.fromEntries(Object.entries(all).map(([path, file]) => [`marsh/${path}`, JSON.stringify(file)]))
+    const addon = new Addon(Object.keys(globalThis.packed))
+    const [found, notes] = [gameBiomes(addon, { id: name => (name.startsWith('music.') ? `minecraft:${name}` : undefined) }), [...addon.notes]]
+    return { notes, ...Object.fromEntries(found.map(({ path, contents }) => [path.replace('minecraft/worldgen/biome/', ''), JSON.parse(contents)])) }
+  }
+  // Nothing about biomes: nothing of the game's is asked for. And what is a copy of the game's changes nothing.
+  assert.deepEqual(made({}), { notes: [] })
+  assert.deepEqual(made({
+    'biomes_client.json': { biomes: { default: { water_surface_color: '#000000' }, plains: { water_surface_color: '#44AFF5', fog_identifier: 'minecraft:fog_plains' } } },
+    'biomes/forest.client_biome.json': client('forest', { water_appearance: { surface_color: '#1E97F2' }, fog_appearance: { fog_identifier: 'minecraft:fog_forest' }, biome_music: { music_definition: 'forest' } }),
+    'fogs/the_end_fog_setting.json': fog('the_end', { air: { fog_start: 0.92, fog_end: 1, fog_color: '#0B080C', render_distance_type: 'render' } }),
+  }), { notes: [] })
+
+  // The list of older packs, and a fog that several have.
+  const { notes, ...older } = made({
+    'biomes_client.json': { biomes: { plains: { water_surface_color: '#102030', fog_identifier: 'minecraft:fog_plains' } } },
+    'fogs/plains_fog_setting.json': fog('plains', { ...air('#ABCDEF', 80), water: { fog_end: 60, fog_color: '#44AFF5', render_distance_type: 'fixed' } }),
+  })
+  assert.deepEqual(notes, [])
+  const mist = { 'minecraft:visual/fog_color': '#abcdef', 'minecraft:visual/fog_start_distance': 0.92, 'minecraft:visual/fog_end_distance': 80 }
+  assert.deepEqual(older['plains.json'], { 'flint:like': 'minecraft:plains', 'flint:bedrock': {}, effects: { water_color: '#102030' }, attributes: mist })
+
+  // Files of their own; the climate; and one of Bedrock's that is several of Java's.
+  const newer = made({
+    'biomes/forest.client_biome.json': client('forest', { sky_color: { sky_color: '#ff8800' }, grass_appearance: { color: '#112233' } }),
+    'fogs/end.json': fog('the_end', air('#445566')),
+    'forest.biome.json': {},
+    'biomes/forest.biome.json': { 'minecraft:biome': { description: { identifier: 'minecraft:forest' }, components: { 'minecraft:climate': { temperature: 0.1, downfall: 0.8 }, 'minecraft:village_type': { type: 'desert' }, 'minecraft:tags': { tags: ['forest', 'odd'] } } } },
+  })
+  assert.deepEqual(newer['forest.json'], { 'flint:like': 'minecraft:forest', 'flint:bedrock': {}, temperature: 0.1, effects: { grass_color: '#112233' }, attributes: { 'minecraft:visual/sky_color': '#ff8800' } })
+  assert.deepEqual(Object.keys(newer).filter(name => name.includes('end')).sort(), ['end_barrens.json', 'end_highlands.json', 'end_midlands.json', 'small_end_islands.json', 'the_end.json'])
+  assert.deepEqual(newer['end_barrens.json'], { 'flint:like': 'minecraft:end_barrens', 'flint:bedrock': {}, attributes: { 'minecraft:visual/fog_color': '#445566' } })
+  assert.match(newer.notes.join(), /^forest keeps the ground .*\(not minecraft:village_type\)$/)
+})
+
+test("pictures in place of the game's own", () => {
+  const { bedrock, swaps, java, found } = looksOf({
+    'textures/blocks/planks_oak.png': png, 'textures/ui/White.png': png, 'textures/ui/White.json': { nineslice_size: 1 }, 'textures/blocks/own_thing.png': png,
+    'textures/blocks/planks_oak.texture_set.json': { 'minecraft:texture_set': { color: 'planks_oak', metalness_emissive_roughness: 'planks_mer', normal: '#ff0000' } }, 'textures/blocks/planks_mer.png': png,
+  })
+  assert.deepEqual(Object.keys(bedrock).sort(), ['textures/blocks/planks_mer.png', 'textures/blocks/planks_oak.png', 'textures/blocks/planks_oak.texture_set.json', 'textures/ui/White.json', 'textures/ui/White.png'])
+  // (One that nothing says how it moves stands still.)
+  assert.deepEqual(swaps, [['blocks/planks_oak', 'marsh/textures/blocks/planks_oak.png', 1, false, [0]], ['ui/White', 'marsh/textures/ui/White.png', 1, false, [0]]])
+  assert.deepEqual(Object.keys(java), ['minecraft/blocks/planks_oak.png'])
+  assert.match(found[0], /^5 files .*\(1 picture on Java too/)
+})
+
+test("lists that give the game's own things other pictures", () => {
+  const { bedrock, swaps, notes } = looksOf({
+    'textures/terrain_texture.json': {
+      texture_data: {
+        // The game's own word on one, another picture, another for the second kind, and one of the add-on's.
+        plain: { textures: 'textures/blocks/plain' }, lamp: { textures: 'textures/cool/lamp' }, wood: { textures: ['textures/blocks/oak', { variations: [{ path: 'textures/cool/birch' }, { path: 'textures/cool/birch2' }] }] },
+        cool_side: { textures: 'textures/cool/side' }, cool_top: { textures: 'textures/cool/top' }, 'cool:brick': { textures: 'textures/cool/brick' },
+      },
+    },
+    'textures/item_texture.json': { texture_data: { bread: { textures: 'textures/cool/loaf' }, 'cool:sword': { textures: 'textures/cool/sword' } } },
+    'textures/flipbook_textures.json': [{ flipbook_texture: 'textures/cool/birch', atlas_tile: 'wood', atlas_index: 1, ticks_per_frame: 5, frames: [0, 2], blend_frames: false }, { flipbook_texture: 'textures/cool/brick', atlas_tile: 'cool:brick' }],
+    'blocks.json': { bale: { textures: { up: 'cool_top', down: 'plain', side: 'cool_side' }, sound: 'grass' }, slab: { textures: 'plain' }, 'cool:brick': { textures: 'cool:brick' } },
+    ...Object.fromEntries(['lamp', 'birch', 'birch2', 'side', 'top', 'brick', 'loaf', 'sword'].map(name => [`textures/cool/${name}.png`, png])),
+  })
+  assert.deepEqual(Object.keys(JSON.parse(bedrock['textures/terrain_texture.json']).texture_data).sort(), ['cool_side', 'cool_top', 'lamp', 'wood'])
+  assert.deepEqual(Object.keys(JSON.parse(bedrock['blocks.json'])).sort(), ['bale', 'format_version'])
+  assert.deepEqual(Object.keys(JSON.parse(bedrock['textures/item_texture.json']).texture_data), ['bread'])
+  assert.equal(JSON.parse(bedrock['textures/flipbook_textures.json']).length, 1)
+  assert.deepEqual(Object.keys(bedrock).filter(path => path.endsWith('.png')).map(path => path.slice(14, -4)).sort(), ['birch', 'birch2', 'lamp', 'loaf', 'side', 'top'])
+  assert.deepEqual(swaps.map(([name, path, ...how]) => [name, path.replace('marsh/textures/cool/', ''), ...how]), [
+    ['blocks/lamp', 'lamp.png', 3, true, []],
+    ['blocks/birch', 'birch.png', 5, false, [0, 2]],
+    ['blocks/bale_side', 'side.png', 1, false, [0]],
+    ['items/bread', 'loaf.png', 1, false, [0]],
+  ])
+  // (What is on top of it is on others too.)
+  assert.deepEqual(notes, ["Java players see bale as it was: others of the game's blocks have its pictures too"])
+})
+
+test("mobs of the game's that look otherwise", () => {
+  const pig = (more, id = 'minecraft:pig') => ({ 'minecraft:client_entity': { description: { identifier: id, textures: { default: 'textures/entity/pig/pig_v3' }, geometry: { default: 'geometry.pig' }, ...more } } })
+  const shape = name => ({ 'minecraft:geometry': [{ description: { identifier: name } }] })
+  // The same as the game's: nothing to change.
+  assert.deepEqual(looksOf({ 'entity/pig.entity.json': pig({}) }).bedrock, {})
+  const other = looksOf({ 'entity/Pig.entity.json': pig({ textures: { default: 'textures/cool/boar' } }), 'textures/cool/boar.png': png })
+  assert.deepEqual(Object.keys(other.bedrock), ['entity/pig.entity.json', 'textures/cool/boar.png'])
+  assert.deepEqual(other.swaps[0].slice(0, 2), ['entity/pig/pig_v3', 'marsh/textures/cool/boar.png'])
+  // Another shape, with all it needs. Java stays as it is.
+  const shaped = looksOf({
+    'entity/pig.entity.json': pig({ geometry: { default: 'geometry.boar' }, animations: { walk: 'animation.boar.walk', move: 'controller.animation.boar' }, textures: { default: 'textures/cool/boar' } }),
+    'models/entity/boar.geo.json': shape('geometry.boar'), 'animations/boar.json': { animations: { 'animation.boar.walk': {} } }, 'textures/cool/boar.png': png,
+    'animation_controllers/boar.json': { animation_controllers: { 'controller.animation.boar': { states: { default: { particle_effects: [{ effect: 'cool:puff' }] } } } } },
+    'particles/puff.json': { particle_effect: { description: { identifier: 'cool:puff', basic_render_parameters: { texture: 'textures/particle/puff' } } } }, 'textures/particle/puff.png': png,
+    // These are the add-on's own thing's, and another one for the game's.
+    'entity/hog.entity.json': pig({ geometry: { default: 'geometry.hog' } }, 'cool:hog'), 'models/entity/hog.geo.json': shape('geometry.hog'), 'models/entity/cow.geo.json': { 'geometry.cow.v1.8': {} },
+    'particles/own.json': { particle_effect: { description: { identifier: 'cool:own' } } },
+  }, ['geometry.hog'])
+  assert.deepEqual(Object.keys(shaped.bedrock).sort(), [
+    'animation_controllers/boar.json', 'animations/boar.json', 'entity/pig.entity.json', 'models/entity/boar.geo.json', 'models/entity/cow.geo.json', 'particles/puff.json', 'textures/cool/boar.png', 'textures/particle/puff.png',
+  ])
+  assert.deepEqual([shaped.swaps.length, shaped.notes], [1, ["Java players see pig in the game's own shape, with the game's own picture"]])
+})
+
+test("texts, letters and pages in place of the game's own", () => {
+  const { bedrock, java, notes } = looksOf({
+    'texts/en_US.lang': 'pack.name=Cool\nitem.apple.name=Orchard Apple\t# a note\n## more\nitem.cool:sword.name=Sword\nentity.pig.name=Boar\ngui.done=Ready\ntile.planks.oak.name=Boards\ntile.stone.name=Rock\nui.left=Still %1$d\n',
+    'font/glyph_E1.png': png, 'ui/hud_screen.json': { image: { texture: 'textures/cool/bar' } }, 'textures/cool/bar.png': png,
+    'ui/_ui_defs.json': { ui_defs: ['ui/a.json'] }, 'fogs/plains.json': {}, 'biomes_client.json': { biomes: { plains: { water_surface_color: '#ff0000' }, 'cool:land': {} } }, 'somewhere/else.json': {},
+    'subpacks/large/textures/blocks/stone.png': png, 'ui/two words.json': {},
+  })
+  assert.equal(bedrock['texts/en_US.lang'], 'item.apple.name=Orchard Apple\nentity.pig.name=Boar\ngui.done=Ready\ntile.planks.oak.name=Boards\ntile.stone.name=Rock\nui.left=Still %1$d\n')
+  assert.deepEqual(JSON.parse(java['minecraft/lang/en_us.json']), {
+    'item.minecraft.apple': 'Orchard Apple', 'entity.minecraft.pig': 'Boar', 'gui.done': 'Ready', 'block.minecraft.oak_planks': 'Boards', 'block.minecraft.stone': 'Rock', 'item.minecraft.stone': 'Rock',
+    left: 'Still %1$s',
+  })
+  assert.deepEqual(JSON.parse(bedrock['biomes_client.json']), { biomes: { plains: { water_surface_color: '#ff0000' } } })
+  assert.deepEqual(Object.keys(bedrock).sort(), ['biomes_client.json', 'fogs/plains.json', 'font/glyph_E1.png', 'texts/en_US.lang', 'textures/cool/bar.png', 'ui/_ui_defs.json', 'ui/hud_screen.json'])
+  assert.deepEqual(globalThis.swaps.map(([name]) => name), ['font/glyph_e1'])
+  assert.equal(notes.length, 2)
+  assert.deepEqual([pathsOf('a'), pathsOf([{ path: 'b' }, 'c']), onSide({ up: 'a', side: 'b' }, 'north'), onSide({ side: 'b' }, 'up')], [['a'], ['b', 'c'], 'b', undefined])
+  assert.deepEqual(madeIn({ 'geometry.a:geometry.b': {}, format_version: '1.8.0' }), ['geometry.a'])
+})
+
+test("sounds in place of the game's own", () => {
+  const { bedrock, java, found } = looksOf({
+    // One of two by the name of the game's file, one that is another in the list, and one that the game plays in another's place.
+    'sounds/mob/pig/say1.ogg': png, 'sounds/random/pop.fsb': png, 'sounds/cool/Step.ogg': png, 'sounds/cool/moo.ogg': png, 'sounds/cool/other.ogg': png,
+    'sounds/sound_definitions.json': {
+      sound_definitions: { 'mob.pig.step': { sounds: [{ name: 'sounds/cool/Step', volume: 0.5, pitch: 1, weight: 2 }] }, 'cool.moo': { sounds: ['sounds/cool/moo'] }, 'cool.other': { sounds: ['sounds/cool/other'] } },
+    },
+    'sounds.json': { entity_sounds: { entities: { cow: { events: { ambient: 'cool.moo', hurt: { sound: 'mob.cow.say' } } }, 'cool:hog': { events: { ambient: 'cool.other' } } } } },
+  })
+  assert.deepEqual(Object.keys(bedrock).sort(), ['sounds.json', 'sounds/cool/Step.ogg', 'sounds/cool/moo.ogg', 'sounds/mob/pig/say1.ogg', 'sounds/random/pop.fsb', 'sounds/sound_definitions.json'])
+  assert.deepEqual(Object.keys(JSON.parse(bedrock['sounds/sound_definitions.json']).sound_definitions).sort(), ['cool.moo', 'mob.pig.step'])
+  assert.deepEqual(JSON.parse(java['minecraft/sounds.json']), {
+    'entity.pig.ambient': { sounds: [{ name: 'minecraft:marsh/mob/pig/say1' }] },
+    'entity.pig.step': { replace: true, sounds: [{ name: 'minecraft:marsh/cool/step', volume: 0.5, pitch: 1, weight: 2 }] },
+    'entity.cow.ambient': { replace: true, sounds: [{ name: 'minecraft:marsh/cool/moo' }] },
+  })
+  assert.deepEqual(Object.keys(java).sort(), ['minecraft/sounds.json', 'minecraft/sounds/marsh/cool/moo.ogg', 'minecraft/sounds/marsh/cool/step.ogg', 'minecraft/sounds/marsh/mob/pig/say1.ogg'])
+  assert.match(found[0], /0 pictures and 3 sounds on Java too/)
 })

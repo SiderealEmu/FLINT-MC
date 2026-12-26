@@ -8,7 +8,10 @@
 
 use super::addons::{self, Pack};
 use super::compiled;
+use super::java_pack;
 use super::powers::Powers;
+use super::repaint;
+use super::{PackEdition, PackFile};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -180,6 +183,8 @@ pub struct Script {
     failed: Mutex<Option<String>>,
     /// The files it is made of, as it asked for them, and what was in them.
     files: Mutex<BTreeMap<String, String>>,
+    /// Files of the add-on for the resource packs. (They are many, and need not go through the script.)
+    packed: Mutex<Vec<PackFile>>,
 }
 
 impl Script {
@@ -191,7 +196,19 @@ impl Script {
         let addon = pack.map(|pack| Mutex::new(Some(Arc::new(pack))));
         let ending = file.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let (main, files) = (format!("{id}.{ending}"), Mutex::default());
-        let script = Script { id, main, file: file.into(), addon, own, kept, made: OnceLock::new(), asks: OnceLock::new(), failed: Mutex::default(), files };
+        let script = Script {
+            id,
+            main,
+            file: file.into(),
+            addon,
+            own,
+            kept,
+            made: OnceLock::new(),
+            asks: OnceLock::new(),
+            failed: Mutex::default(),
+            files,
+            packed: Mutex::default(),
+        };
         if script.is_addon() {
             return Ok(Arc::new(script));
         }
@@ -216,6 +233,11 @@ impl Script {
             *open = Some(Arc::new(Pack::whole(&self.file)?));
         }
         open.clone().ok_or_else(|| "it cannot be read".into())
+    }
+
+    /// What it has put into the resource packs beside its `pack-files`, once.
+    pub fn packed(&self) -> Vec<PackFile> {
+        std::mem::take(&mut *self.packed.lock())
     }
 
     /// Nothing more is read of the add-on for now.
@@ -322,6 +344,20 @@ pub fn add_to_linker<T: 'static>(linker: &mut Linker<T>, script: fn(&T) -> Optio
         let script = of(s.data())?;
         Ok((script.is_addon().then(|| script.pack().map(|p| p.names()).unwrap_or_default()),))
     })?;
+    source.func_wrap("java-pack", move |s: Of<T>, ()| {
+        let script = of(s.data())?;
+        let pack = if script.is_addon() { script.pack().ok().filter(|p| p.is_java()) } else { None };
+        Ok((pack.map(|pack| java_pack::about(&script.file, &pack.names(), &|name| pack.read(name)).to_string()),))
+    })?;
+    source.func_wrap("java-pack-content", move |s: Of<T>, ()| {
+        let script = of(s.data())?;
+        let made = script.pack().and_then(|pack| java_pack::read(&pack.names(), &|name| pack.read(name)));
+        Ok((made.map(|mut made| {
+            let told = made.told().to_string();
+            script.packed.lock().append(&mut made.files);
+            told
+        }),))
+    })?;
     source.func_wrap("picture", move |s: Of<T>, (path, how, most): (String, String, u32)| {
         let made = of(s.data())?.read(&path).and_then(|found| addons::picture(&found, &how, most));
         Ok((made.map_err(|e| if e.contains(&path) { e } else { format!("{path}: {e}") }),))
@@ -330,10 +366,34 @@ pub fn add_to_linker<T: 'static>(linker: &mut Linker<T>, script: fn(&T) -> Optio
         Ok((crate::skin::image::Image::from_rgba(width, height, &pixels).map(|i| i.encode_png()),))
     })?;
     source.func_wrap("game", |_: Of<T>, (path,): (String,)| Ok((addons::game_file(&path),)))?;
+    source.func_wrap("game-ready", |_: Of<T>, (paths,): (Vec<String>,)| {
+        addons::fetch(&paths);
+        Ok(())
+    })?;
     source.func_wrap("game-picture", |_: Of<T>, (path, how, most): (String, String, u32)| {
         let found = ["png", "tga"].iter().find_map(|ending| addons::game_file(&format!("{path}.{ending}")));
         Ok((found.and_then(|found| addons::picture(&found, &how, most).ok()),))
     })?;
+    source.func_wrap("java-pictures", move |s: Of<T>, (name, path, ticks, blend, order): (String, String, u16, bool, Vec<u16>)| {
+        let moves = super::PictureMoves { ticks, blend, order };
+        let script = of(s.data())?;
+        let made = script.read(&path).and_then(|found| repaint::java_files(&name, &found, &moves)).map(|made| {
+            let paths: Vec<String> = made.iter().map(|(path, _)| path.clone()).collect();
+            script.packed.lock().extend(made.into_iter().map(|(path, contents)| PackFile { edition: PackEdition::Java, path, contents }));
+            paths
+        });
+        Ok((made.map_err(|e| if e.contains(&path) { e } else { format!("{path}: {e}") }),))
+    })?;
+    source.func_wrap("pack-file", move |s: Of<T>, (bedrock, named, path): (bool, String, String)| {
+        let script = of(s.data())?;
+        let made = script.read(&path).map(|contents| {
+            let edition = if bedrock { PackEdition::Bedrock } else { PackEdition::Java };
+            script.packed.lock().push(PackFile { edition, path: named, contents });
+        });
+        Ok((made,))
+    })?;
+    source.func_wrap("bedrock-has-picture", |_: Of<T>, (name,): (String,)| Ok((repaint::bedrock_has(&name),)))?;
+    source.func_wrap("java-keys", |_: Of<T>, (english,): (Vec<String>,)| Ok((addons::java_keys(&english),)))?;
     source.func_wrap("java-item", |_: Of<T>, (name, data): (String, u32)| Ok((addons::java_item(&name, data),)))?;
     source.func_wrap("bedrock-item", |_: Of<T>, (name,): (String,)| Ok((addons::bedrock_item(&name),)))?;
     source.func_wrap("java-block", |_: Of<T>, (name, states): (String, String)| Ok((addons::java_block(&name, &states),)))?;

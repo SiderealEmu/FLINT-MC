@@ -1314,7 +1314,8 @@ what it sends.
   pack's own), dimension types, enchantments, paintings, jukebox songs, trims, banner
   patterns, damage types, villager trades, animal variants and the other registries.
   Joining Java players are told of the new entries exactly as vanilla tells them. Bedrock
-  players get new biomes with their colours; a pack's own enchantment is a line of text on
+  players get new biomes with their colours, and what a pack changes in vanilla's own (climate,
+  colours, fog, sounds: `plugin/biome_looks.rs`); a pack's own enchantment is a line of text on
   the item there, its songs and paintings are shown by vanilla ones. A file that cannot be
   used stops the start with vanilla's report of every error, since half a pack would leave
   its mark on the world for good; `--safeMode` starts with vanilla's data alone. These files
@@ -1838,7 +1839,9 @@ what it sends.
   Bedrock's items, blocks of all versions and sounds. All of it is read once, as the server starts, and let go of then.
   The add-on's scripts run in the same instance: `addon/api` is Mojang's `@minecraft/server` and `@minecraft/server-ui`, written with
   the SDK. What an add-on names and does not bring is the game's own (`addon/game.js`): those files come from Mojang's samples, one by
-  one, and stay in the cache (`vanilla::bedrock::file`). Commands in Bedrock's words become Java's, or, where there is no such command, a call of the add-on's own that does it.
+  one, and stay in the cache (`vanilla::bedrock::file`). A resource pack for Java's game (`.zip`) goes the same way in, but its files
+  never pass through the component: `src/plugin/java_pack.rs` makes those for Bedrock of them, with the table of names in
+  `src/plugin/repaint.rs`. Commands in Bedrock's words become Java's, or, where there is no such command, a call of the add-on's own that does it.
   Where a plugin names one of the game's own pictures, it is put in as soon as the plugin's content is there
   (`src/plugin/game_pictures.rs`), so nothing after that has to know. A picture that moves is cut to its first one at the same
   place, and that PNG carries the whole column along in a chunk of its own, which only what writes the packs looks for

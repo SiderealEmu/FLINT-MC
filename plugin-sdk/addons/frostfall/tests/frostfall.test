@@ -1,0 +1,9 @@
+# A resource pack for Java's game changes nothing that happens: the world is the game's own, whoever looks at it.
+test The pack comes with the server, for players of both editions
+  Alex joins on java
+  Kim joins on bedrock
+  console runs setblock 0 -60 3 oak_planks
+  console runs give Kim apple 2
+  Kim has 2 apple
+  check block 0 -60 3 oak_planks
+  console runs playsound frostfall:chime master @a
