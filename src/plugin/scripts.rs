@@ -1,5 +1,5 @@
-//! Scripts: plugins that are one file of JavaScript in the plugins folder (`plugins/welcome.js`), with
-//! nothing to install or build.
+//! Scripts: plugins that are one file of JavaScript or TypeScript in the plugins folder (`plugins/welcome.js`),
+//! with nothing to install or build.
 //!
 //! What runs them is a plugin itself, one for all of them, that Flint holds: the JavaScript engine with
 //! the JavaScript SDK in it (`npm run scripts` in plugin-sdk/js makes it, before Flint is built). Each instance of it asks which script it is and becomes that one, so everything else in here
@@ -58,8 +58,10 @@ pub fn is_one(file: &Path) -> bool {
     addons::is_one(file) || is_script(file)
 }
 
-fn is_script(file: &Path) -> bool {
+/// Whether a file is a script, by its name.
+pub fn is_script(file: &Path) -> bool {
     let name = file.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    // (What ends in `.d.ts` only tells editors of types.)
     name.ends_with(".js") || (name.ends_with(".ts") && !name.ends_with(".d.ts"))
 }
 
@@ -148,8 +150,8 @@ pub fn id_of(file: &Path) -> Result<String, String> {
     if addons::is_one(file) {
         return Pack::whole(file)?.id(file);
     }
-    if !file.extension().is_some_and(|e| e.eq_ignore_ascii_case("js")) {
-        return Err("a script is JavaScript, in a file that ends in .js. TypeScript has to be built (flint --new-plugin <name> ts)".into());
+    if !is_script(file) {
+        return Err("a script is a file that ends in .js or .ts".into());
     }
     let id = file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if !super::valid_name(&id) {
@@ -160,8 +162,10 @@ pub fn id_of(file: &Path) -> Result<String, String> {
 
 /// One script, for all instances of it.
 pub struct Script {
-    /// The plugin's id: the name of the file, without its `.js`.
+    /// The plugin's id: the name of the file, without its `.js` or `.ts`.
     pub id: String,
+    /// The name with that.
+    main: String,
     file: PathBuf,
     /// It is an add-on. Its file is open from when something is read of it until `close`.
     addon: Option<Mutex<Option<Arc<Pack>>>>,
@@ -185,8 +189,9 @@ impl Script {
         let id = pack.as_ref().map_or_else(|| id_of(file), |pack| pack.id(file))?;
         let (own, kept) = (plugins.join(&id), code.join(&id).with_extension(KEPT));
         let addon = pack.map(|pack| Mutex::new(Some(Arc::new(pack))));
-        let script =
-            Script { id, file: file.into(), addon, own, kept, made: OnceLock::new(), asks: OnceLock::new(), failed: Mutex::default(), files: Mutex::default() };
+        let ending = file.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        let (main, files) = (format!("{id}.{ending}"), Mutex::default());
+        let script = Script { id, main, file: file.into(), addon, own, kept, made: OnceLock::new(), asks: OnceLock::new(), failed: Mutex::default(), files };
         if script.is_addon() {
             return Ok(Arc::new(script));
         }
@@ -242,7 +247,7 @@ impl Script {
     /// A file of the script by its path in the plugins folder: the script itself, or one in the folder
     /// that has its name (which is the plugin's own).
     fn path(&self, asked: &str) -> Option<PathBuf> {
-        if asked.strip_suffix(".js") == Some(&self.id) {
+        if asked == self.main {
             return Some(self.file.clone());
         }
         let within = Path::new(asked.strip_prefix(&self.id)?.strip_prefix('/')?);
@@ -302,6 +307,7 @@ pub fn add_to_linker<T: 'static>(linker: &mut Linker<T>, script: fn(&T) -> Optio
     let of = move |t: &T| script(t).cloned().ok_or_else(|| wasmtime::Error::msg("only Flint itself runs scripts"));
     let mut source = linker.instance("flint:script/source")?;
     source.func_wrap("name", move |s: Of<T>, ()| Ok((of(s.data())?.id.clone(),)))?;
+    source.func_wrap("main", move |s: Of<T>, ()| Ok((of(s.data())?.main.clone(),)))?;
     source.func_wrap("read", move |s: Of<T>, (path,): (String,)| Ok((of(s.data())?.read(&path),)))?;
     source.func_wrap("kept", move |s: Of<T>, ()| Ok((of(s.data())?.made.get().cloned(),)))?;
     source.func_wrap("keep", move |s: Of<T>, (made,): (String,)| {
@@ -377,7 +383,8 @@ pub mod tests {
         assert_eq!(is, [true, true, true, false, false, false, false]);
         let why = |n: &str| id_of(Path::new(n)).err().unwrap_or_default();
         assert_eq!(why("my-shop_2.js"), "");
-        assert!(why("a.ts").contains("TypeScript") && why("My shop.js").contains("lowercase"));
+        assert_eq!(why("my-shop_2.ts"), "");
+        assert!(why("a.d.ts").contains(".ts") && why("My shop.js").contains("lowercase"));
     }
 
     /// Whether what runs scripts is in here: it takes tools that not everybody has.
@@ -407,8 +414,16 @@ pub mod tests {
             ("empty.js", "", "the script exports nothing"),
             ("event.js", "export default { onJion() {} }", "there is no event `onJion`"),
             ("Big.js", "export default {}", "lowercase"),
-            ("typed.ts", "export default {}", "TypeScript"),
+            (
+                "typed.ts",
+                "import { version as v, type A } from './typed/a.js'\nimport { B } from './typed/b'\nlet version: A & B = v\nexport default { version }",
+                "typed 1.4 ",
+            ),
+            ("untyped.ts", "let version: string = '1'\n\nexport default { version: = 1 }", "SyntaxError: untyped.ts:3:27: Unexpected token"),
         ];
+        std::fs::create_dir_all(dir.join("typed")).unwrap();
+        std::fs::write(dir.join("typed/a.ts"), "export type A = string\nexport const version = '1.4' as const").unwrap();
+        std::fs::write(dir.join("typed/b.ts"), "export interface B {}").unwrap();
         for folder in ["lacks", "deep"] {
             std::fs::create_dir_all(dir.join(folder)).unwrap();
         }

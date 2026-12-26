@@ -813,6 +813,7 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Moving structures one can stand on, ride and bump into: lifts, ships, trains (API 0.55).
   Tried in the official Java game; on Bedrock with scripted clients only.
 - [x] Formulas (Molang) in such mobs' animations, and what they hold in their hands
+- [x] Particles and sounds that such mobs' animations give off, as Blockbench writes them
 - [x] What such mobs wear, and their shadow on Java (API 0.136)
 - [x] Shots hit solid moving structures, and arrows stick in them and go along; hoppers, droppers and
   crafters fill and empty the chests on a structure that lets them (API 0.84; tried with scripted
@@ -1067,7 +1068,7 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Plugins in JavaScript and TypeScript: an SDK with a build tool, types for editors,
   `async`/`await`, an example and a guide ([page](plugin-sdk/js/README.md)). Tested with scripted
   clients of both editions.
-- [x] Scripts: a plugin can be one `.js` file in the `plugins` folder, which runs as it is, with nothing to install or
+- [x] Scripts: a plugin can be one `.js` or `.ts` file in the `plugins` folder, which runs as it is, with nothing to install or
   build ([page](plugin-sdk/js/README.md#scripts)). Tested with scripted clients of both editions.
 - [x] Bedrock add-ons as plugins: a `.mcaddon` file in the `plugins` folder gives players of both editions its items, food,
   tools, armour, blocks, plants, recipes, mobs, ores, sounds and texts ([guide](plugin-sdk/guide/addons.md)). Seen in the real
@@ -1076,7 +1077,7 @@ side ([guide](plugin-sdk/README.md), in chapters).
     editions ([what does nothing here](plugin-sdk/guide/addons.md#scripts-and-functions)). Tested with scripted clients.
   - [x] Pictures of blocks that move, and larger ones in models
   - [x] Particles of their own, with what their scripts tell them
-  - [ ] Particles that animations of their mobs give off
+  - [x] Particles and sounds that animations of their mobs give off
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or
   Python, with the SDK and the guide in it, and `[plugins] watch` starts a plugin anew when its file changes
 - [x] One plugin is updated, switched on or off or started anew while all others go on, and what it did

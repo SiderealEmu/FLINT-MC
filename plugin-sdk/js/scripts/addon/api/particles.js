@@ -3,6 +3,8 @@ import { server } from '../../../sdk/server.js'
 import { lacks, number, place } from './core.js'
 import { particleOf } from './ids.js'
 
+export { particleLike } from './ids.js'
+
 /** What an effect is told of itself: numbers by names such as `color.r`. */
 export class MolangVariableMap {
   #all = new Map()
@@ -40,8 +42,11 @@ const float = value => (Number.isInteger(value) ? `${value}.0` : `${value}`)
 /** A particle by Bedrock's name, as Flint's commands and calls have it. Undefined: there is none. */
 export function particleText(name, variables) {
   const particle = particleOf(name)
-  if (!particle) return undefined
-  const given = variables?.given ?? []
+  return particle && textOf(particle, variables?.given ?? [])
+}
+
+/** The same for one by Flint's name, with the numbers it is `given`. */
+export function textOf(particle, given) {
   if (!particle.startsWith('minecraft:')) return given.length ? `${particle}{variables:{${given.map(([key, value]) => `${JSON.stringify(key)}:${float(value)}`).join(',')}}}` : particle
   const colour = new Map(given)
   const [r, g, b] = ['r', 'g', 'b'].map(part => colour.get(`color.${part}`))

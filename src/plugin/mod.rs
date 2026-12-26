@@ -37,6 +37,7 @@ pub mod cuts;
 pub mod db;
 mod db_log;
 pub mod doors;
+pub mod cues;
 pub mod effects;
 pub mod enchants;
 mod evs;
@@ -115,6 +116,7 @@ pub(crate) use runtime::tests as runtime_tests;
 #[cfg(test)]
 pub(crate) use scripts::tests::can_run as scripts_run_here;
 pub use addons::is_one as is_addon;
+pub use scripts::is_script;
 
 use crate::command::live::OwnLists;
 use crate::command::tree::{Extra, Part, Tree};
@@ -2237,9 +2239,8 @@ pub struct Plugins {
     pub contents: std::collections::BTreeSet<(crate::world::dim::Dim, [i32; 3])>,
     /// Models that spin, by entity id (ticked in id order).
     pub spinning: std::collections::BTreeMap<i32, Spin>,
-    /// Animations players' bodies are playing, by their ids: which of `player_moves`, and the
-    /// tick it is over (None: when a plugin says so).
-    pub playing: std::collections::BTreeMap<i32, (usize, Option<u64>)>,
+    /// Animations players' bodies are playing, by their ids.
+    pub playing: std::collections::BTreeMap<i32, player_moves::Playing>,
     /// Moving structures that got to where they were sent, for `on-structure-arrive`.
     pub arrived: Vec<(crate::world::dim::Dim, i32)>,
     /// Cracks plugins show on blocks their machines dig, the oldest first.

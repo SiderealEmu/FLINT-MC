@@ -157,6 +157,7 @@ impl Sim {
             if !updates.is_empty() {
                 self.broadcast(Event::MobUpdates(updates.into()));
             }
+            self.tell_given(c.given_off(|| fastrand::i64(..)), |p| p.sees.binary_search(&id).is_ok() && c.is_for(p));
             true
         });
         self.plugins.disguises = all;

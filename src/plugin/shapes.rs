@@ -21,6 +21,7 @@
 
 use super::MobShape;
 use super::content::{JavaFiles, split};
+use super::cues::{self, Cue};
 use super::formula::{Facts, Formula, STEP};
 use super::models::Face;
 use super::worn::{self, Limb};
@@ -150,6 +151,8 @@ pub struct Animation {
     pub asks: bool,
     /// By the bones' places in the list they were read with.
     pub bones: Vec<(u16, Channels)>,
+    /// What it gives off, in turn.
+    pub cues: Vec<Cue>,
 }
 
 /// The shape of a mob, checked.
@@ -330,8 +333,11 @@ fn kept(v: &Json, keys: &[&str]) -> Json {
     Json::Object(out)
 }
 
-/// The bones of a geometry file, the way the file has them, and how large its picture is.
-fn geometry(text: &str) -> Result<(Vec<Bone>, Vec<Json>, [f32; 2]), String> {
+/// A point on a bone that has a name, for what movements give off there.
+type Locator = (String, (u16, [f32; 3]));
+
+/// The bones of a geometry file, the way the file has them, how large its picture is, and its locators.
+fn geometry(text: &str) -> Result<(Vec<Bone>, Vec<Json>, [f32; 2], Vec<Locator>), String> {
     if text.len() > MAX_JSON {
         return Err(format!("its geometry is larger than {} KiB", MAX_JSON / 1024));
     }
@@ -382,6 +388,7 @@ fn geometry(text: &str) -> Result<(Vec<Bone>, Vec<Json>, [f32; 2]), String> {
     }
     let mut bones = Vec::new();
     let mut raw = Vec::new();
+    let mut locators = Vec::new();
     let mut boxes = 0;
     for &i in &order {
         let b = &list[i];
@@ -405,6 +412,11 @@ fn geometry(text: &str) -> Result<(Vec<Bone>, Vec<Json>, [f32; 2]), String> {
             cubes.push(cube(c, mirror, inflate).map_err(|why| bad(format!("has a box that {why}")))?);
         }
         boxes += cubes.len();
+        for (name, l) in b.get("locators").and_then(Json::as_object).into_iter().flatten() {
+            if let Ok(at) = vec3(l.get("offset").unwrap_or(l)) {
+                locators.push((name.clone(), (bones.len() as u16, at)));
+            }
+        }
         let mut file = kept(b, &["name", "parent", "pivot", "rotation", "mirror", "inflate"]);
         if parent_of(i)?.is_none() {
             file["parent"] = json!(ROOT);
@@ -421,7 +433,9 @@ fn geometry(text: &str) -> Result<(Vec<Bone>, Vec<Json>, [f32; 2]), String> {
     if boxes == 0 || boxes > MAX_BOXES {
         return Err(format!("its geometry has {boxes} boxes: it must have 1 to {MAX_BOXES}"));
     }
-    Ok((bones, raw, uv_size))
+    // (What a file gives off at a bone comes from the point it turns round.)
+    locators.extend((0..).zip(&bones).map(|(i, b)| (b.name.clone(), (i, b.pivot))));
+    Ok((bones, raw, uv_size, locators))
 }
 
 /// The bone Flint puts under all others in Bedrock's geometry.
@@ -439,14 +453,18 @@ fn key(at: f32, v: &Json) -> Result<Key, String> {
     Ok(Key { at, before: to.clone(), after: to, smooth: false })
 }
 
+/// A moment of an animation, as its file has it.
+pub(super) fn seconds(at: &str) -> Result<f32, String> {
+    at.trim().parse().ok().filter(|t: &f32| t.is_finite() && *t >= 0.0).ok_or_else(|| format!("has the moment \"{at}\""))
+}
+
 fn channel(v: Option<&Json>) -> Result<Vec<Key>, String> {
     let Some(v) = v.filter(|v| !v.is_null()) else { return Ok(Vec::new()) };
     let mut keys = match v {
         Json::Object(o) if !o.contains_key("post") && !o.contains_key("pre") => {
             let mut keys = Vec::new();
             for (at, v) in o {
-                let at: f32 = at.trim().parse().ok().filter(|t: &f32| t.is_finite() && *t >= 0.0).ok_or_else(|| format!("has the moment \"{at}\""))?;
-                keys.push(key(at, v)?);
+                keys.push(key(seconds(at)?, v)?);
             }
             keys
         }
@@ -492,6 +510,8 @@ pub(super) fn animations(text: &str, bones: &[&str]) -> Result<Vec<Animation>, S
             moved.push((i as u16, c));
         }
         moved.sort_by_key(|m| m.0);
+        let cues = cues::read(a).map_err(bad)?;
+        last = last.max(cues.last().map_or(0.0, |c| c.at));
         let said = some(a.get("animation_length"), number).map_err(bad)?;
         let length = said.unwrap_or(last);
         if !(0.0..=MAX_LENGTH).contains(&length) || last > MAX_LENGTH {
@@ -513,7 +533,8 @@ pub(super) fn animations(text: &str, bones: &[&str]) -> Result<Vec<Animation>, S
         let asks: Vec<_> = formulas.chain(&clock).map(Formula::asks).collect();
         let endless = said.is_none() && last == 0.0 && !asks.is_empty();
         let end = if endless { End::Again } else { end };
-        out.push(Animation { name, length, end, endless, clock, asks: asks.iter().any(|a| a[1]), bones: moved });
+        let asks = asks.iter().any(|a| a[1]) || cues.iter().any(Cue::asks);
+        out.push(Animation { name, length, end, endless, clock, asks, bones: moved, cues });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
@@ -530,11 +551,24 @@ pub fn read(id: &str, s: &MobShape, rid: i32) -> Result<Shape, String> {
         return Err(format!("its picture is {}x{}: each side must be {least} to {most}", picture.w, picture.h));
     }
     let translucent = (0..picture.h).any(|y| (0..picture.w).any(|x| (26..=229).contains(&picture.get(x, y)[3])));
-    let (mut bones, raw, uv_size) = geometry(&s.geometry)?;
+    let (mut bones, raw, uv_size, locators) = geometry(&s.geometry)?;
     let mut animations = match &s.animations {
         Some(text) if !text.trim().is_empty() => animations(text, &bones.iter().map(|b| b.name.as_str()).collect::<Vec<_>>())?,
         _ => Vec::new(),
     };
+    for a in &mut animations {
+        for c in &mut a.cues {
+            let Some(on) = &c.on else { continue };
+            let there = locators.iter().find(|l| l.0.eq_ignore_ascii_case(on));
+            c.spot = Some(
+                there
+                    .ok_or_else(|| {
+                        format!("its animation \"{}\" gives something off at \"{on}\", and its geometry has no locator or bone of that name", a.name)
+                    })?
+                    .1,
+            );
+        }
+    }
     // Whoever dies does not get up again.
     animations.iter_mut().filter(|a| a.name == DEATH).for_each(|a| a.end = End::Stays);
     let head = match &s.head {
@@ -704,55 +738,85 @@ impl Animation {
     }
 }
 
+/// How every bone stands. What several animations say of a bone adds up, as it does on
+/// Bedrock. (A bone larger one way than another makes the bones on it larger along their
+/// own axes: exact as long as they are not turned.)
+pub(super) fn stand<'a>(
+    bones: &[Bone],
+    head: Option<u16>,
+    plays: impl Iterator<Item = (&'a Animation, f32)>,
+    facts: &Facts,
+    fallen: f32,
+    out: &mut Vec<Placed>,
+) {
+    out.clear();
+    let mut moves = [([0.0f32; 3], [0.0f32; 3], [1.0f32; 3]); MAX_BONES];
+    for (a, t) in plays {
+        let Some(anim_time) = a.moment(t) else { continue };
+        let facts = Facts { anim_time, ..*facts };
+        for (bone, c) in &a.bones {
+            let m = &mut moves[*bone as usize];
+            if let Some(v) = sample(&c.turn, &facts) {
+                m.0 = [0, 1, 2].map(|i| m.0[i] + v[i]);
+            }
+            if let Some(v) = sample(&c.place, &facts) {
+                m.1 = [0, 1, 2].map(|i| m.1[i] + v[i]);
+            }
+            if let Some(v) = sample(&c.size, &facts) {
+                m.2 = [0, 1, 2].map(|i| m.2[i] * v[i]);
+            }
+        }
+    }
+    if let Some(h) = head {
+        let m = &mut moves[h as usize];
+        (m.0[0], m.0[1]) = (m.0[0] + facts.look[0], m.0[1] + facts.look[1]);
+    }
+    // A dying one falls onto its side, round its feet.
+    let feet = Placed { at: [0.0; 3], turn: round(2, -fallen), size: [1.0; 3] };
+    for (i, b) in bones.iter().enumerate() {
+        let (turn, place, size) = moves[i];
+        let (on, from) = match b.parent {
+            Some(p) => (out[p as usize], bones[p as usize].pivot),
+            None => (feet, [0.0; 3]),
+        };
+        let away = world_point([0, 1, 2].map(|i| b.pivot[i] - from[i] + place[i]));
+        let away = turned(on.turn, [0, 1, 2].map(|i| away[i] * on.size[i]));
+        out.push(Placed {
+            at: [0, 1, 2].map(|i| on.at[i] + away[i]),
+            turn: qmul(on.turn, world_turn([0, 1, 2].map(|i| b.turn[i] + turn[i]))),
+            size: [0, 1, 2].map(|i| on.size[i] * size[i]),
+        });
+    }
+}
+
+/// Where a point of a bone is once they all stand like this, in sixteenths of a block from the feet of one who
+/// looks south.
+pub(super) fn point(bones: &[Bone], stand: &[Placed], (bone, at): (u16, [f32; 3])) -> [f32; 3] {
+    let (on, pivot) = (&stand[bone as usize], bones[bone as usize].pivot);
+    let away = world_point([0, 1, 2].map(|i| at[i] - pivot[i]));
+    let away = turned(on.turn, [0, 1, 2].map(|i| away[i] * on.size[i]));
+    [0, 1, 2].map(|i| on.at[i] + away[i])
+}
+
 impl Shape {
     pub fn animation(&self, name: &str) -> Option<u16> {
         self.animations.binary_search_by(|a| a.name.as_str().cmp(name)).ok().map(|i| i as u16)
     }
 
-    /// How every bone stands. What several animations say of a bone adds up, as it does on
-    /// Bedrock. (A bone larger one way than another makes the bones on it larger along their
-    /// own axes: exact as long as they are not turned.)
+    /// How every bone stands.
     pub fn stand(&self, doing: &Doing, out: &mut Vec<Placed>) {
-        out.clear();
-        let mut moves = [([0.0f32; 3], [0.0f32; 3], [1.0f32; 3]); MAX_BONES];
-        for &(a, t) in doing.plays {
-            let Some(a) = self.animations.get(a as usize) else { continue };
-            let Some(anim_time) = a.moment(t) else { continue };
-            let facts = Facts { anim_time, ..doing.facts };
-            for (bone, c) in &a.bones {
-                let m = &mut moves[*bone as usize];
-                if let Some(v) = sample(&c.turn, &facts) {
-                    m.0 = [0, 1, 2].map(|i| m.0[i] + v[i]);
-                }
-                if let Some(v) = sample(&c.place, &facts) {
-                    m.1 = [0, 1, 2].map(|i| m.1[i] + v[i]);
-                }
-                if let Some(v) = sample(&c.size, &facts) {
-                    m.2 = [0, 1, 2].map(|i| m.2[i] * v[i]);
-                }
-            }
-        }
-        if let Some(h) = self.head {
-            let m = &mut moves[h as usize];
-            let look = doing.facts.look;
-            (m.0[0], m.0[1]) = (m.0[0] + look[0], m.0[1] + look[1]);
-        }
-        // A dying one falls onto its side, round its feet.
-        let feet = Placed { at: [0.0; 3], turn: round(2, -doing.fallen), size: [1.0; 3] };
-        for (i, b) in self.bones.iter().enumerate() {
-            let (turn, place, size) = moves[i];
-            let (on, from) = match b.parent {
-                Some(p) => (out[p as usize], self.bones[p as usize].pivot),
-                None => (feet, [0.0; 3]),
-            };
-            let away = world_point([0, 1, 2].map(|i| b.pivot[i] - from[i] + place[i]));
-            let away = turned(on.turn, [0, 1, 2].map(|i| away[i] * on.size[i]));
-            out.push(Placed {
-                at: [0, 1, 2].map(|i| on.at[i] + away[i]),
-                turn: qmul(on.turn, world_turn([0, 1, 2].map(|i| b.turn[i] + turn[i]))),
-                size: [0, 1, 2].map(|i| on.size[i] * size[i]),
-            });
-        }
+        let plays = doing.plays.iter().filter_map(|&(a, t)| Some((self.animations.get(a as usize)?, t)));
+        stand(&self.bones, self.head, plays, &doing.facts, doing.fallen, out);
+    }
+
+    /// Where a point of its body is once its bones stand like this (`point`).
+    pub fn point(&self, stand: &[Placed], spot: (u16, [f32; 3])) -> [f32; 3] {
+        point(&self.bones, stand, spot)
+    }
+
+    /// What is wrong with what its movements give off (`Cue::wrong`).
+    pub fn wrong_cues(&self, theirs: impl Fn(&str, bool) -> bool) -> Vec<String> {
+        self.animations.iter().flat_map(|a| a.wrong_cues(split(&self.id).0, &theirs)).collect()
     }
 
     /// How many entities Java clients have for it: one for each bone with boxes, then one for each hand.
@@ -783,6 +847,11 @@ impl Shape {
 }
 
 impl Bone {
+    /// One without boxes.
+    pub(super) fn bare(name: &str, parent: Option<u16>, pivot: [f32; 3]) -> Bone {
+        Bone { name: name.into(), parent, pivot, turn: [0.0; 3], cubes: Vec::new(), grow: 1.0 }
+    }
+
     /// Whether it has boxes that show something.
     fn is_seen(&self) -> bool {
         self.cubes.iter().any(|c| !c.faces.is_empty())
@@ -1149,7 +1218,7 @@ pub mod tests {
     }
 
     /// A shape of bones given as JSON, with animations.
-    fn made(bones: Json, animations: Option<Json>) -> Result<Shape, String> {
+    pub fn made(bones: Json, animations: Option<Json>) -> Result<Shape, String> {
         read("zoo:crab", &shape_of(bones, animations), 5000)
     }
 

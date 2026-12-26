@@ -401,6 +401,8 @@ mod plugin_mob_tests;
 #[cfg(test)]
 mod place_tests;
 #[cfg(test)]
+mod plugin_cue_tests;
+#[cfg(test)]
 mod plugin_shape_tests;
 mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
@@ -479,6 +481,7 @@ mod plugin_hear_tests;
 mod plugin_worlds;
 mod plugin_yields;
 mod plugin_disguises;
+mod plugin_cues;
 pub mod plugin_skins;
 #[cfg(test)]
 mod plugin_skin_tests;

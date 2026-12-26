@@ -9,8 +9,8 @@ know about items, blocks, events, menus and so on is written there once, with ex
 This page says how the same things look in JavaScript.
 
 There are two ways to write one. A [script](#scripts) is a file that the server runs as it is, with nothing to install
-or build. A [plugin that is built](#a-first-plugin) can also be written in TypeScript and use packages from npm, and is one
-`.wasm` file with everything in it.
+or build. A [plugin that is built](#a-first-plugin) can also use packages from npm, and is one `.wasm` file with everything
+in it. Both can be in TypeScript.
 
 ## Scripts
 
@@ -35,17 +35,20 @@ in the log, with its file and line, and until it is mended the plugin does not r
 
 - Everything on this page that comes from `flint-plugin` (`server`, `sleep`, `ask`, `storage`, `db`, `settings`, ...) is there
   without an `import`, and with one too: the same file can become a plugin that is built.
+- A script can be in TypeScript as well: `welcome.ts` instead of `welcome.js`. Flint leaves the types out and does not check
+  them, your editor does. Types come from the package: `import type { Player } from 'flint-plugin'`. Decorators,
+  `import x = require()` and `export =` are not understood.
 - Pictures, sounds and more code go into a folder with the script's name, where the plugin's own files are as well:
-  `import hat from './welcome/hat.png'`, `import { count } from './welcome/counting.js'`. Besides `.js` these can be `.json`,
+  `import hat from './welcome/hat.png'`, `import { count } from './welcome/counting.js'`. Besides `.js` and `.ts` these can be `.json`,
   `.txt`, `.html`, `.css`, `.svg`, `.sql` and `.mcfunction` for a text, `.png`, `.ogg`, `.nbt` and `.bin` for bytes. [The game's own
   pictures](../guide/items.md#the-games-own-pictures) need no file: `texture: 'minecraft:item/amethyst_shard'`.
-- `flint --new-plugin welcome.js` begins a script, with a test for it and with what an editor such as VS Code needs to
+- `flint --new-plugin welcome.js` (or `welcome.ts`) begins a script, with a test for it and with what an editor such as VS Code needs to
   complete names and to tell of mistakes (`flint-plugin.d.ts` and `jsconfig.json`). For a script that is there already it adds
   only those two; with a newer Flint, use it again.
 - `flint --test-plugin welcome.js` plays the tests in `welcome/tests`.
 - Flint reads a script once, which takes a second or two for thousands of lines, and keeps what it made of it beside its other
   prepared code. After that it starts as fast as any plugin.
-- There is no TypeScript, no `import` of packages or in the middle of the code, no `async function*`, and no `super` in `async`
+- There is no `import` of packages or in the middle of the code, no `async function*`, and no `super` in `async`
   functions. For these, build it.
 
 To hand a script on, give away the file, and its folder if it has one. One without a folder can also be got from the web, as
@@ -53,6 +56,7 @@ all plugins: `/plugins get https://example.org/welcome.js`. It runs on servers w
 [`examples/museum.js`](examples/museum.js) shows everything that the plugins of your server bring, in a world of its own, and
 [`examples/dragon.js`](examples/dragon.js) brings the dragon of the End back an hour after it was beaten.
 [`examples/lamps.js`](examples/lamps.js) has blocks of its own in a single file: their pictures are the game's.
+[`examples/quests.ts`](examples/quests.ts), in TypeScript, gives everybody three quests a day and rewards for them.
 
 ## A first plugin
 
@@ -455,7 +459,7 @@ is not there yet then: ask it things from `enable` on. `content` is put together
 Editors know every call, event and field, with their descriptions: `flint-plugin.d.ts` is made
 from `flint.wit` with `npm install`. In JavaScript wrap the object in `plugin({ ... })`, as above. For TypeScript name the
 file `plugin.ts` (and in `package.json`, if `main` is there); types are left out of what is built, so run
-`npx tsc --noEmit` to have them checked.
+`npx tsc --noEmit` to have them checked. (For scripts that is `npx tsc -p jsconfig.json` in the plugins folder.)
 
 Packages from npm work as long as they need neither Node.js nor a browser.
 
