@@ -749,29 +749,22 @@ impl<'r> State<'r> {
     }
 
     /// The biomes the chunk's blocks are in: with only one, `biome_run` need not look.
-    pub fn see_biomes(&mut self, all: &super::layers::Layers<BiomeId>) {
-        use super::layers::Values;
-        self.biomes.clear();
-        for section in all.sections() {
-            // (Most chunks have one or two, in large areas.)
-            match section {
-                Values::All(b) => self.see_biome(b),
-                Values::Few(s) => s.values().iter().for_each(|b| self.see_biome(*b)),
-                Values::Each(s) => s.chunk_by(|a, b| a == b).for_each(|run| self.see_biome(run[0])),
-            }
-        }
-    }
-
-    fn see_biome(&mut self, b: BiomeId) {
-        if !self.biomes.contains(&b) {
-            self.biomes.push(b);
+    pub fn see_biomes(&mut self, all: &super::zoom::Biomes) {
+        let seen = &mut self.biomes;
+        seen.clear();
+        for section in 0..all.sections() {
+            all.each_of(section, |b| {
+                if !seen.contains(&b) {
+                    seen.push(b);
+                }
+            });
         }
     }
 
     /// The biome of this column's block at `y`, and how far down, to `low` at most, the blocks
     /// below have the same one.
     /// (`all`: those of the chunk's blocks, from `min_y` up; beyond them it is as at their end.)
-    pub fn biome_run(&mut self, y: i32, low: i32, all: &super::layers::Layers<BiomeId>, min_y: i32) -> (BiomeId, i32) {
+    pub fn biome_run(&mut self, y: i32, low: i32, all: &super::zoom::Biomes, min_y: i32) -> (BiomeId, i32) {
         if let [only] = self.biomes[..] {
             return (only, low);
         }

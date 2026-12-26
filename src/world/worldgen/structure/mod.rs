@@ -1071,7 +1071,8 @@ pub struct Store {
     /// The generation steps whose structures are made (a bit each; all of them for a world's
     /// real chunks).
     steps: u32,
-    map: std::sync::Mutex<std::collections::HashMap<(i32, i32), std::sync::Arc<StartCell>>>,
+    /// (Every chunk of land asks for 289 of them, so finding one has to be quick.)
+    map: std::sync::Mutex<rustc_hash::FxHashMap<(i32, i32), std::sync::Arc<StartCell>>>,
     /// Explorer map references to starts, by start chunk and structure. Vanilla keeps them in
     /// the half-generated chunk it saves at STRUCTURE_STARTS; Flint makes no such chunks, so
     /// the world saves this list and every start made from it gets its count back.

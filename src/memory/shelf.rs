@@ -413,6 +413,12 @@ fn start() -> usize {
     START.load(Ordering::Acquire)
 }
 
+/// Whether there is a shelf (and not all is left to mimalloc).
+#[inline]
+pub fn is_there() -> bool {
+    START.load(Ordering::Relaxed) > NOWHERE
+}
+
 /// Room for so many bytes (one of `SIZES`), and whether all of it is zero. None: there is none.
 pub fn take(size: usize) -> Option<(*mut u8, bool)> {
     if start() == NOWHERE {
