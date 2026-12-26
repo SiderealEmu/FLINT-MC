@@ -26,6 +26,7 @@
 
 use super::held;
 use super::packets::*;
+use crate::game::ItemStack;
 use crate::game::mob::data::{Synced, Value, flag};
 use crate::game::mob::decor::display::{DEFAULT_BACKGROUND, style};
 use crate::game::mob::decor::moving::Piece;
@@ -61,6 +62,17 @@ pub enum Form {
     Own,
     /// Something that holds it: Flint's own `hand`, or a fox.
     Held,
+    /// The entity that is itself what a resource pack makes of the item (`hand::LOOK`).
+    Thing,
+}
+
+/// The item of an item display.
+fn stack(d: &Synced) -> Option<&ItemStack> {
+    if d.ty != ty::ITEM_DISPLAY {
+        return None;
+    }
+    let Value::Item(item) = d.get(m::ITEM_DISPLAY_ITEM_STACK) else { return None };
+    Some(item)
 }
 
 /// How Bedrock gets an entity of one of these types.
@@ -80,6 +92,7 @@ pub fn form(d: &Synced, yaw: f32, pitch: f32) -> Form {
         _ if matches!(d.piece, Some(Piece::Held { .. })) => Form::Held,
         ty::MARKER => Form::Hidden,
         ty::ITEM_DISPLAY if model(d).is_some() => Form::Own,
+        ty::ITEM_DISPLAY if crate::plugin::item_looks::on_display(stack(d).unwrap_or(&ItemStack::EMPTY)).is_some_and(|l| l.thing.is_some()) => Form::Thing,
         ty::ITEM_DISPLAY if held::drawn(d).is_some() => Form::Held,
         ty::ITEM_DISPLAY => Form::Hidden,
         ty::BLOCK_DISPLAY if d.piece.is_none() && !(block_size(d, pitch).is_some() && level(yaw)) && held::drawn(d).is_some() => Form::Held,
@@ -89,11 +102,7 @@ pub fn form(d: &Synced, yaw: f32, pitch: f32) -> Form {
 
 /// The plugin model an item display shows, and how it stands and spins.
 pub fn model(d: &Synced) -> Option<(&'static Model, ModelLook)> {
-    if d.ty != ty::ITEM_DISPLAY {
-        return None;
-    }
-    let Value::Item(item) = d.get(m::ITEM_DISPLAY_ITEM_STACK) else { return None };
-    let look = ModelLook::of(item)?;
+    let look = ModelLook::of(stack(d)?)?;
     Some((crate::plugin::content::get()?.model(&look.model)?, look))
 }
 
@@ -252,6 +261,9 @@ pub fn look(d: &Synced, yaw: f32, pitch: f32) -> Option<Look> {
         // Not to be seen or hit; what it holds is to show all the same.
         ty::BLOCK_DISPLAY | ty::ITEM_DISPLAY if form(d, yaw, pitch) == Form::Held => {
             Some(Look { held: true, invisible: true, gravity: false, scale: 1.0, width: 0.0, height: 0.0, variant: None, nameless: true })
+        }
+        ty::ITEM_DISPLAY if form(d, yaw, pitch) == Form::Thing => {
+            Some(Look { held: false, invisible: false, gravity: false, scale: 1.0, width: 0.0, height: 0.0, variant: None, nameless: true })
         }
         // No body, no box: only the text shape shows.
         ty::TEXT_DISPLAY => Some(Look { held: false, invisible: false, gravity: false, scale: 0.0, width: 0.0, height: 0.0, variant: None, nameless: true }),

@@ -37,6 +37,7 @@
 //! description) in `plugin::traits`.
 
 use super::{ArmMotion, ArmMotionKind, ArmourLook, ArmourPiece, ArmourSpec, CustomItem, FoodSpec, HeldPose, HeldSpec, HeldStage, ItemBehaviour, ItemTraits, ShieldSpec, ToolKind, ToolSpec, ToolTier, WornLook, content, shields, traits};
+use super::item_looks::Ways;
 use crate::data::items::{self, Food, ItemInfo};
 use crate::game::attribute;
 use crate::nbt::{Compound, Tag};
@@ -798,6 +799,64 @@ fn tool_body(k: ToolKind, tier: ToolTier, info: &ItemInfo) -> Vec<u8> {
     b
 }
 
+// ---------- the game's own with another look ----------
+
+/// Those of the game's own items that Bedrock's game only knows as themselves: what they do is done there, by the item's name.
+pub fn is_the_games_alone(name: &str) -> bool {
+    const ENDS: [&str; 3] = ["bundle", "_spear", "_map"];
+    const NAMES: [&str; 8] = ["shield", "crossbow", "trident", "spyglass", "elytra", "brush", "written_book", "writable_book"];
+    NAMES.contains(&name) || ENDS.iter().any(|end| name.ends_with(end))
+}
+
+fn kind_of(name: &str) -> Kind {
+    use ArmourLook as L;
+    use ToolTier as T;
+    const TIERS: [ToolTier; 7] = [T::Wood, T::Stone, T::Copper, T::Iron, T::Gold, T::Diamond, T::Netherite];
+    const KINDS: [ToolKind; 5] = [ToolKind::Pickaxe, ToolKind::Axe, ToolKind::Shovel, ToolKind::Hoe, ToolKind::Sword];
+    const LOOKS: [ArmourLook; 7] = [L::Leather, L::Chainmail, L::Copper, L::Iron, L::Gold, L::Diamond, L::Netherite];
+    if name == "bow" {
+        return Kind::Held(Held { pose: HeldPose::Bow, lasts: None, speed: 0.2 });
+    }
+    let Some((of, what)) = name.rsplit_once('_') else { return Kind::Plain };
+    let tool = || Some(Kind::Tool(*KINDS.iter().find(|k| kind_name(**k) == what)?, *TIERS.iter().find(|t| tier_prefix(**t) == of)?));
+    let armour = || Some(Kind::Armour(*PIECES.iter().find(|p| piece_name(**p) == what)?, *LOOKS.iter().find(|l| look_prefix(**l) == of)?));
+    tool().or_else(armour).unwrap_or(Kind::Plain)
+}
+
+const PIECES: [ArmourPiece; 4] = [ArmourPiece::Helmet, ArmourPiece::Chestplate, ArmourPiece::Leggings, ArmourPiece::Boots];
+
+/// Whether one of the game's own is nothing that Bedrock's game would have to know of when it is another item to it.
+pub fn does_nothing(name: &str) -> bool {
+    !is_the_games_alone(name) && kind_of(name) == Kind::Plain
+}
+
+/// The armour that is worn in a slot.
+pub fn piece_of(slot: u8) -> Option<ArmourPiece> {
+    PIECES.into_iter().find(|p| equip_slot_of(*p) == slot)
+}
+
+/// What Bedrock's players are told that one of the game's own items does whose look a pack changes (`plugin::item_looks`),
+/// since it is an item of its own to them. None for one that they only know as itself.
+pub(super) fn of_the_games(w: &Ways) -> Option<Uses> {
+    let base = items::item(w.base);
+    if is_the_games_alone(base.name) {
+        return None;
+    }
+    let mut info = ItemInfo { max_stack: w.most, max_damage: w.wear, equip_slot: w.worn, food: None, consume_ticks: 0, ..base.clone() };
+    let kind = match (kind_of(base.name), &w.food) {
+        (Kind::Armour(piece, _), _) if equip_slot_of(piece) != w.worn => Kind::Plain,
+        (Kind::Plain, Some(f)) => {
+            info.food = Some(Food { nutrition: f.nutrition, saturation: f32::from_bits(f.saturation), always: f.always });
+            info.consume_ticks = f.ticks;
+            Kind::Food { drink: f.drink }
+        }
+        (kind, _) => kind,
+    };
+    let enchants_as = if base.enchantable > 0 || w.wear > 0 { w.base } else { 0 };
+    let info: &'static ItemInfo = Box::leak(Box::new(info));
+    Some(Uses { kind, info, swing: None, java: OnceLock::new(), own_look: None, view: None, shades: true, acts_as: 0, enchants_as, traits: traits::Traits::default() })
+}
+
 // ---------- Bedrock ----------
 
 /// The item registry components and item properties that make a Bedrock client treat
@@ -877,18 +936,7 @@ pub fn bedrock(id: &str, u: &Uses, comps: &mut Compound, props: &mut Compound, t
             tags.push(format!("minecraft:{}_tier", tier_prefix(tier)));
         }
         Kind::Armour(piece, look) => {
-            let slot = match piece {
-                ArmourPiece::Helmet => "slot.armor.head",
-                ArmourPiece::Chestplate => "slot.armor.chest",
-                ArmourPiece::Leggings => "slot.armor.legs",
-                ArmourPiece::Boots => "slot.armor.feet",
-            };
-            let protection = info.armor.round() as i32;
-            let mut wearable = Compound::new();
-            wearable.insert("hides_player_location", flag(false));
-            wearable.insert("protection", Tag::Int(protection));
-            wearable.insert("slot", Tag::String(slot.into()));
-            comps.insert("minecraft:wearable", Tag::Compound(wearable));
+            comps.insert("minecraft:wearable", wearable(piece, info.armor.round() as i32));
             tags.push("minecraft:is_armor".into());
             tags.push("minecraft:trimmable_armors".into());
             let tier = match look {
@@ -921,7 +969,27 @@ pub fn bedrock(id: &str, u: &Uses, comps: &mut Compound, props: &mut Compound, t
         }
         Kind::Shield(_) => {}
     }
+    // (Something else that is worn: a carved pumpkin.)
+    if !matches!(u.kind, Kind::Armour(..))
+        && let Some(piece) = piece_of(info.equip_slot)
+    {
+        comps.insert("minecraft:wearable", wearable(piece, info.armor.round() as i32));
+    }
     u.traits.bedrock(info, comps);
+}
+
+fn wearable(piece: ArmourPiece, protection: i32) -> Tag {
+    let slot = match piece {
+        ArmourPiece::Helmet => "slot.armor.head",
+        ArmourPiece::Chestplate => "slot.armor.chest",
+        ArmourPiece::Leggings => "slot.armor.legs",
+        ArmourPiece::Boots => "slot.armor.feet",
+    };
+    let mut c = Compound::new();
+    c.insert("hides_player_location", Tag::Byte(0));
+    c.insert("protection", Tag::Int(protection));
+    c.insert("slot", Tag::String(slot.into()));
+    Tag::Compound(c)
 }
 
 /// The cooldown a Bedrock item has: a category of its own, for `set-item-cooldown` to name.
@@ -1061,7 +1129,6 @@ pub fn spares_blocks_in_creative(s: &crate::game::ItemStack) -> bool {
 }
 
 /// Flint's equipment slot of an armour piece.
-#[cfg(test)]
 fn equip_slot_of(p: ArmourPiece) -> u8 {
     use crate::data::items::slot;
     match p {

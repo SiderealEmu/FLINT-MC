@@ -188,7 +188,14 @@ what it sends.
   very top of the world, for the same processor time. [`tools/parity/air_watch.py`](../tools/parity/air_watch.py) has a
   spectator go to the same places on a server with it and one without, while blocks are placed in the air, and compares the
   biomes everywhere the game looks; pictures of the real game (26.4.1, 1.21.4 and 1.20.1) are the same.
-  Whoever sends blocks to a client in a new way calls `biomes_beside` first. Bedrock's chunks are not touched.
+  Whoever sends blocks to a client in a new way calls `biomes_beside` first.
+- **Bedrock is told of no borders above the land** ([`src/world/frays.rs`](../src/world/frays.rs)). Bedrock's chunks carry the biome of each
+  block too, and frayed borders were 13 to 37% of them. Mojang's own server does not send those above the land: from the
+  first sub-chunk above all blocks on, each has "the same biomes as the one below" (all of 3,341 chunks of natural land;
+  the `borders` script of `tools/bedrock_diff` looks). Flint now says the same, unless something else is up there
+  (`/fillbiome`, plugins' land): in every cube of 4x4x4 blocks the two must have a biome in common, and neither may
+  have one that the other lacks. Overworld chunks get 3 to 17% smaller, 11% over five worlds, and all that a joining player
+  is sent 6 to 7%, for the same processor time. Chunks of the Nether, which has a roof, and of the End stay as they were.
 - **Java players join in fewer trips** (`quick_join = true` under `[java]`; [`src/java/conn/ahead.rs`](../src/java/conn/ahead.rs)).
   Vanilla's server says a few words, waits for "understood" and goes on, five times before the first land (seven with
   accounts checked by Mojang), and each time a player far away waits for a trip there and back. A client reads one packet after the other,
@@ -1209,7 +1216,9 @@ what it sends.
   does with it what Java's does: place, left rotation, size and right rotation by themselves,
   the turns by the same way between quaternions, the turn of the entity on a clock of its own,
   turning to the viewer, and the pose of its context. So glides of any length and three
-  different sizes come out as on Java. Bedrock draws what a hand holds small and askew, by the
+  different sizes come out as on Java. What a resource pack for Java draws of boxes (`plugin/item_looks`)
+  is always shown by the same bones: an entity type (`flint:look`) whose last bone has the boxes themselves,
+  one of its properties saying which of all looks it is (not seen on a real client yet either). Bedrock draws what a hand holds small and askew, by the
   steps of the old Java client; the last bone undoes that. Unit tests run the pack's own files
   as a client would and compare every kind of display with Java's maths, at rest and gliding.
 - Cushions (both editions), the seats new in 26.x, ported from vanilla 26.4.1: the cushion
@@ -1850,7 +1859,8 @@ what it sends.
   the SDK. What an add-on names and does not bring is the game's own (`addon/game.js`): those files come from Mojang's samples, one by
   one, and stay in the cache (`vanilla::bedrock::file`). A resource pack for Java's game (`.zip`) goes the same way in, but its files
   never pass through the component: `src/plugin/java_pack.rs` makes those for Bedrock of them, with the table of names in
-  `src/plugin/repaint.rs`. Commands in Bedrock's words become Java's, or, where there is no such command, a call of the add-on's own that does it.
+  `src/plugin/repaint.rs`. A data pack in the same file (`data/`) goes to the files that plugins bring (`src/game/plugin_packs.rs`), and the
+  words of such a pack to `plugin::languages`, where `Text` finds them for whoever's game does not know them. Commands in Bedrock's words become Java's, or, where there is no such command, a call of the add-on's own that does it.
   Where a plugin names one of the game's own pictures, it is put in as soon as the plugin's content is there
   (`src/plugin/game_pictures.rs`), so nothing after that has to know. A picture that moves is cut to its first one at the same
   place, and that PNG carries the whole column along in a chunk of its own, which only what writes the packs looks for

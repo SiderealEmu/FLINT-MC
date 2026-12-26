@@ -331,6 +331,37 @@ repeats
 waits 3 seconds
 see Before your eyes small golden stars and dots fly apart, sink, and are gone. They are gold, not white and not black.
 
+stop A pedlar who buys salt
+needs marsh
+/summon marsh:pedlar ~ ~ ~4 {Rotation:[180f,0f],NoAI:1b}
+/give @s marsh:salt 48
+/give @s minecraft:emerald 8
+see Somebody with a broad hat stands ahead of you. On their back there is a pack with reeds and a lantern.
+see Use them: a window to trade opens, and its title says that this is a marsh pedlar.
+see The first offer takes 12 salt and gives an emerald, and what else is for sale has pictures of its own.
+see When you have sold salt a few times, there are more offers.
+
+stop A wand from a pack for Java
+needs frostfall
+/give @s minecraft:stick[minecraft:item_model="frostfall:frost_wand",minecraft:item_name="Frost wand"]
+see In your hotbar and in your hand there is a wand: a dark handle, a silver ring, and blue ice on its end.
+see You hold it by the handle, as one holds a sword. Look at yourself from outside, too.
+
+stop Things made of that wand
+needs frostfall
+/summon minecraft:item_display ~4 ~1 ~6 {item:{id:"minecraft:stick",count:1,components:{"minecraft:item_model":"frostfall:frost_wand"}}}
+/summon minecraft:item_display ~1.5 ~1 ~6 {item:{id:"minecraft:stick",count:1,components:{"minecraft:item_model":"frostfall:frost_wand"}},transformation:{left_rotation:{axis:[0f,0f,1f],angle:1.5708f},right_rotation:[0f,0f,0f,1f],translation:[0f,0f,0f],scale:[1.5f,1.5f,1.5f]}}
+/summon minecraft:item_display ~-1 ~1.5 ~6 {item:{id:"minecraft:stick",count:1,components:{"minecraft:item_model":"frostfall:frost_wand"}},transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],translation:[0f,0f,0f],scale:[1f,3f,1f]}}
+/summon minecraft:item_display ~-4 ~1 ~6 {Tags:["tour"],item:{id:"minecraft:stick",count:1,components:{"minecraft:item_model":"frostfall:frost_wand"}}}
+repeats
+/execute as @e[tag=tour,distance=..12] run data merge entity @s {start_interpolation:0,interpolation_duration:40,transformation:{left_rotation:{axis:[1f,0f,0f],angle:3.0f},right_rotation:[0f,0f,0f,1f],translation:[0f,1f,0f],scale:[2f,2f,2f]}}
+waits 3 seconds
+/execute as @e[tag=tour,distance=..12] run data merge entity @s {start_interpolation:0,interpolation_duration:40,transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],translation:[0f,0f,0f],scale:[1f,1f,1f]}}
+waits 3 seconds
+see Four wands float in the air, and all of them are things one can walk round, not flat pictures.
+see From the left: one stands upright, one lies on its side and is larger, one stands upright and is three times as long.
+see The one on the right rises, turns over and grows for two seconds, rests, and comes back the same way. It does so smoothly.
+
 stop A person who is none
 needs market
 types /market:market keeper

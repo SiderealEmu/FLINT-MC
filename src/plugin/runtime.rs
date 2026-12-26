@@ -101,6 +101,8 @@ pub struct State {
     id: String,
     /// The script it runs, if it is one.
     script: Option<Arc<Script>>,
+    /// Where it says what went wrong.
+    errors: Option<Prints>,
     /// The version of the plugin API it was built for (the 85 of 0.85), when that is an older one.
     older: Option<u32>,
     /// What the owner forbids it, and what it has done of what they could forbid.
@@ -264,6 +266,7 @@ impl State {
             others: Duration::ZERO,
             id: id.to_string(),
             script: None,
+            errors: None,
             older: None,
             forbidden: Powers::NONE,
             done: Powers::NONE,
@@ -469,9 +472,9 @@ impl MakesLand for Copies {
         self.maker.away.lock().add(For::Other("make_chunk"), began.elapsed());
         // (One that went wrong is not asked again: who knows what is left in its memory.)
         let said = said.map_err(|e| {
-            let why = trapped(&e);
+            let (why, short) = why_it_stopped(store.data(), &e);
             log::debug!("plugin {}: making chunk {} {} of {}: {why}", self.maker.info.id, w.x, w.z, w.world);
-            Trouble::Mistake(in_short(&e, &why))
+            Trouble::Mistake(short)
         })?;
         self.idle.lock().push((Instant::now(), store, bindings));
         log::debug!("plugin {}: chunk {} {} of {} took {:.1} ms", self.maker.info.id, w.x, w.z, w.world, began.elapsed().as_secs_f64() * 1000.0);
@@ -1206,9 +1209,9 @@ impl Runtime {
             }
             let told = call(p, &mut NoServer, For::Itself, None, |b, s| b.call_content(s));
             p.store.data_mut().timeout = usual;
-            let packed = addon.map(|addon| {
+            let (packed, rest) = addon.map_or_else(Default::default, |addon| {
                 addon.close();
-                addon.packed()
+                (addon.packed(), addon.rest())
             });
             if let Some(mut c) = told {
                 game_pictures::fill(&p.info.id, &mut c, &crate::vanilla::client::find, &mut away, &mut out.notes);
@@ -1243,6 +1246,14 @@ impl Runtime {
                 out.land.extend(c.land.into_iter().map(|l| (p.info.id.clone(), l)));
                 if !c.world_files.is_empty() {
                     out.world_files.push(PluginPack::new(&p.info.id, &p.info.name, c.world_files));
+                } else if !rest.world.is_empty() {
+                    out.world_files.push(PluginPack { filter: rest.filter, ..PluginPack::new(&p.info.id, &p.info.name, rest.world) });
+                }
+                for (language, words) in rest.words {
+                    let all = out.words.entry(language).or_default();
+                    words.into_iter().for_each(|(key, word)| {
+                        all.entry(key).or_insert(word);
+                    });
                 }
                 out.sounds.extend(c.sounds.into_iter().map(|s| (p.info.id.clone(), s)));
                 out.mobs.extend(c.mobs.into_iter().map(|m| (p.info.id.clone(), m)));
@@ -1252,7 +1263,7 @@ impl Runtime {
                 out.own_body |= c.own_body;
                 let maker = p.store.data().pool.as_ref().map(|(_, maker)| maker);
                 out.toasts |= maker.is_some_and(|m| calls_of(m.code.pre.instance_pre().component(), &m.engine).iter().any(|c| c == super::toasts::CALL));
-                out.pack_files.extend(c.pack_files.into_iter().chain(packed.into_iter().flatten()).map(|f| (p.info.id.clone(), f)));
+                out.pack_files.extend(c.pack_files.into_iter().chain(packed).map(|f| (p.info.id.clone(), f)));
                 out.player_animations.extend(c.player_animations.into_iter().map(|a| (p.info.id.clone(), a)));
                 out.skins.extend(c.skins.into_iter().map(|s| (p.info.id.clone(), s)));
                 out.particles.extend(c.particles.into_iter().map(|k| (p.info.id.clone(), k)));
@@ -3275,11 +3286,11 @@ fn call<R>(
     match r {
         Ok(v) => Some(v),
         Err(e) => {
-            let why = trapped(&e);
+            let (why, short) = why_it_stopped(p.store.data(), &e);
             log::error!("plugin {} stopped and is now disabled: {why}", p.info.id);
             p.failed = true;
             p.store.data_mut().jobs.stop_all();
-            p.why = Some(format!("it stopped: {}", in_short(&e, &why)));
+            p.why = Some(format!("it stopped: {short}"));
             p.store.data_mut().commands_dirty = true;
             None
         }
@@ -3407,10 +3418,12 @@ impl Maker {
         let data = self.folder.join(&self.info.id);
         std::fs::create_dir_all(&data).map_err(|e| format!("cannot make its folder {}: {e}", data.display()))?;
         let mut wasi = WasiCtx::builder();
-        wasi.stdout(Prints::output(&self.info.id)).stderr(Prints::errors(&self.info.id)).allow_blocking_current_thread(true).wall_clock(OnTheWall);
+        let errors = Prints::errors(&self.info.id);
+        wasi.stdout(Prints::output(&self.info.id)).stderr(errors.clone()).allow_blocking_current_thread(true).wall_clock(OnTheWall);
         wasi.preopened_dir(&data, "/", FsPerms::ReadWrite).map_err(|e| format!("cannot open its folder {}: {e}", data.display()))?;
         let mut state = State::new(&self.info.id, wasi.build(), self.max_memory);
         state.script = self.code.script.clone();
+        state.errors = Some(errors);
         // Outside the plugin's own folder: the plugin can put any bytes into that one.
         state.db_file = Some(db::file(&self.folder, &self.info.id));
         state.db_max_mb = self.database_max_mb;
@@ -3441,10 +3454,25 @@ impl Maker {
             Ok(JobEnd::Unhandled) => Err(format!("the plugin has no job \"{name}\"")),
             Err(_) if st.job.as_ref().is_some_and(|j| j.0.stopped()) => Err("it was stopped".into()),
             Err(e) => {
-                let why = trapped(&e);
+                let (why, short) = why_it_stopped(st, &e);
                 log::error!("plugin {}: its job {name} stopped: {why}", self.info.id);
-                Err(in_short(&e, &why))
+                Err(short)
             }
+        }
+    }
+}
+
+/// Why a plugin did not come to the end of a call, for the log, and in one line.
+fn why_it_stopped(s: &State, e: &wasmtime::Error) -> (String, String) {
+    let why = trapped(e);
+    let by_itself = matches!(e.downcast_ref::<wasmtime::Trap>(), Some(wasmtime::Trap::UnreachableCodeReached));
+    match s.errors.as_ref().and_then(|p| p.why_it_broke()).filter(|_| by_itself) {
+        // (Where the engine of a script was as it gave up says nothing.)
+        Some((short, Some(places))) => (format!("{short}{places}"), short),
+        Some((short, None)) => (why, short),
+        None => {
+            let short = in_short(e, &why);
+            (why, short)
         }
     }
 }

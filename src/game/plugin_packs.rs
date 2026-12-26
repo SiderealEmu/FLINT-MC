@@ -26,11 +26,13 @@ pub struct PluginPack {
     pub files: BTreeMap<String, Cold>,
     /// Merge patches, in the plugin's order.
     pub merges: Vec<(String, Vec<u8>)>,
+    /// What it takes away of the packs below it, as a `pack.mcmeta` says it (only for a data pack that is a plugin).
+    pub filter: Option<Value>,
 }
 
 impl PluginPack {
     pub fn new(plugin: &str, name: &str, files: Vec<WorldFile>) -> Self {
-        let mut p = PluginPack { id: format!("{PREFIX}{plugin}"), name: name.to_string(), files: BTreeMap::new(), merges: Vec::new() };
+        let mut p = PluginPack { id: format!("{PREFIX}{plugin}"), name: name.to_string(), files: BTreeMap::new(), merges: Vec::new(), filter: None };
         for f in files {
             match f.mode {
                 WorldFileMode::Replace => {

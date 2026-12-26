@@ -2005,7 +2005,11 @@ impl Conn {
             self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::property_definitions(m), b));
         }
         if self.own_hand {
-            self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&super::hand::property_definitions(), b));
+            self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&super::hand::property_definitions(None), b));
+        }
+        let looks = crate::plugin::item_looks::things();
+        if looks > 0 {
+            self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&super::hand::property_definitions(Some(looks)), b));
         }
         let paintings = crate::plugin::content::get().map_or(&[][..], |r| r.paintings());
         let shapes = || crate::plugin::mobs::shapes_of(crate::plugin::content::get().map_or(&[][..], |r| r.mobs()));
@@ -2024,8 +2028,9 @@ impl Conn {
         // What armour can be trimmed with (the smithing table, and trims worn by anyone).
         self.send(TRIM_DATA, super::item::trim_data);
         // Mojang's list of entity types, with those of plugins' models and mobs added.
-        let hand = self.own_hand.then_some((super::hand::ACTOR, super::hand::RID));
-        self.send(AVAILABLE_ACTOR_IDENTIFIERS, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::actor_identifiers(hand, models, shapes(), paintings), b));
+        let own: Vec<(&str, i32)> =
+            [self.own_hand.then_some((super::hand::ACTOR, super::hand::RID)), (looks > 0).then_some((super::hand::LOOK, super::hand::LOOK_RID))].into_iter().flatten().collect();
+        self.send(AVAILABLE_ACTOR_IDENTIFIERS, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::actor_identifiers(&own, models, shapes(), paintings), b));
         self.send(CAMERA_PRESETS, super::camera::presets);
         self.send(CAMERA_AIM_ASSIST_PRESETS, super::camera::aim_assist);
         self.send(CAMERA_SPLINE, |b| b.uvar(0)); // none

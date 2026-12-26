@@ -36,10 +36,10 @@ pub fn problem(h: &InHand, b: &ItemBehaviour) -> Option<String> {
     h.texture.as_ref().and_then(|png| content::texture_problem("picture in the hand", png))
 }
 
-type Mat = [[f32; 3]; 3];
+pub(super) type Mat = [[f32; 3]; 3];
 
 /// Rx Ry Rz, right-handed: Java's `display` rotation (degrees).
-fn turn(deg: [f32; 3]) -> Mat {
+pub(super) fn turn(deg: [f32; 3]) -> Mat {
     let [(sx, cx), (sy, cy), (sz, cz)] = deg.map(|d| d.to_radians().sin_cos());
     let x = [[1.0, 0.0, 0.0], [0.0, cx, -sx], [0.0, sx, cx]];
     let y = [[cy, 0.0, sy], [0.0, 1.0, 0.0], [-sy, 0.0, cy]];
@@ -51,7 +51,7 @@ fn times(a: Mat, b: Mat) -> Mat {
     std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum()))
 }
 
-fn apply(m: Mat, v: [f32; 3]) -> [f32; 3] {
+pub(super) fn apply(m: Mat, v: [f32; 3]) -> [f32; 3] {
     m.map(|row| (0..3).map(|k| row[k] * v[k]).sum())
 }
 

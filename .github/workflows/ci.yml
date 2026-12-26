@@ -339,6 +339,8 @@ jobs:
           if [ ${{ matrix.part }} = 4 ]; then
             ../../.github/scripts/fetch_published_plugins.sh published/plugins
             python3 ../plugin_fuzz/show.py "$FLINT" published/plugins --reads ./bedrock_diff
+            # And what the example add-ons and packs bring, whose files Flint makes over for Bedrock.
+            python3 ../plugin_fuzz/show.py "$FLINT" ../../plugin-sdk/addons --reads ./bedrock_diff --dir /tmp/flint_addon_show
           fi
       - uses: actions/upload-artifact@v4
         if: always()

@@ -216,6 +216,8 @@ client_cache = %t
 		if err := os.CopyFS(filepath.Join(dir, "world"), os.DirFS(Land)); err != nil {
 			return nil, err
 		}
+	}
+	if Land != "" || natural() {
 		cfg = strings.Replace(cfg, "level_type = \"flat\"\ngenerate_structures = false", "level_type = \"normal\"", 1)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "flint.toml"), []byte(cfg), 0o644); err != nil {
@@ -230,6 +232,16 @@ client_cache = %t
 		return nil, err
 	}
 	return s, nil
+}
+
+// natural says that the land is to be natural, not flat: NATURAL=1.
+func natural() bool { return os.Getenv("NATURAL") != "" }
+
+func landType() string {
+	if natural() {
+		return "DEFAULT"
+	}
+	return "FLAT"
 }
 
 // StartBDS starts Mojang's Bedrock Dedicated Server (unpacked in bdsDir) in dir with a fresh
@@ -278,7 +290,7 @@ player-idle-timeout=0
 max-threads=4
 level-name=diff
 level-seed=1
-level-type=FLAT
+level-type=%s
 default-player-permission-level=member
 texturepack-required=false
 content-log-file-enabled=false
@@ -299,7 +311,7 @@ disable-persona=false
 disable-custom-skins=false
 server-build-radius-ratio=Disabled
 emit-server-telemetry=false
-`, port, port+1)
+`, port, port+1, landType())
 	for name, body := range map[string]string{"server.properties": props, "allowlist.json": "[]", "permissions.json": "[]"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 			return nil, err

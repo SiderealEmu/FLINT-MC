@@ -793,6 +793,7 @@ use commands::whois::Job;
 use areas::{Deal, Levels};
 pub(in crate::game) use commands::{copy_data, item_key, item_name, loot_float, loot_int, macro_template, nbt_matches};
 pub(crate) use commands::packs::Zip as ZipFile;
+pub(crate) use commands::packmeta;
 pub use commands::start_packs;
 pub use commands::gametest::TibRequest;
 pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedrock_structure_actor};

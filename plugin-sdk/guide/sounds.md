@@ -283,7 +283,7 @@ Content::new()
 - Things lie in it where they lie in the game's own. It may be larger, by two, four or eight times. Those of blocks and items are
   squares.
 - About 600 of Java's 2,900 have none like them on Bedrock. Then only Java players see the new one, and the server says so as it starts.
-  Where several of Java's are one picture there (a sheep and its wool), the others stay in it as the game has them.
+  Where several of Java's are one picture there (a sheep and its wool, most paintings), those that nobody changes stay in it as the game has them.
 - Players of Bedrock see items stand still.
 - The [`gallery`](../examples/gallery/src/lib.rs) example lets the disc on top of the game's jukeboxes turn.
 - A whole texture pack needs no plugin around it, whether it is [Bedrock's](addons.md#texture-packs-and-what-an-add-on-changes-of-the-games-looks)

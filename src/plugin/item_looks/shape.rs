@@ -1,0 +1,879 @@
+//! Models of items in a Java resource pack: what they are drawn with, taken together with all that they are made from
+//! (`parent`), and how both games show that. In a slot Bedrock knows pictures only, so a model of boxes is drawn once as Java
+//! shows it there; in a hand and on a head it is an attachable with the same boxes, held as the model's `display` says.
+
+use crate::bedrock::hand::Thing;
+use crate::game::mob::decor::display::ITEM_CONTEXTS;
+use crate::plugin::in_hand::{Mat, apply, turn};
+use crate::plugin::models::{Face, FaceTex};
+use crate::plugin::whole::{Seen, drawn, lies};
+use crate::skin::image::Image;
+use serde_json::{Map, Value as Json, json};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
+
+/// More boxes than this in one model are too many for a phone.
+const MOST_BOXES: usize = 1024;
+/// How wide one of a model's pictures is on Bedrock at most, and how high all of them are.
+const WIDEST: u32 = 256;
+const HIGHEST: u32 = 4096;
+/// How many models a model may be made from, one from the other.
+const DEEPEST: usize = 32;
+
+/// Where models and pictures are read.
+pub struct Files<'a> {
+    /// The files of all resource packs, by their path (`assets/minecraft/models/item/stick.json`).
+    pub packs: &'a BTreeMap<String, Vec<u8>>,
+    /// The game's own pictures by their name (`item/stick`), if there is one.
+    pub games: &'a (dyn Fn(&str) -> Option<Vec<u8>> + Sync),
+    /// Pictures that are others in other colours (`atlases/*.json`), as with the trims of armour: which one, and the lists of
+    /// the colours it has and of those it gets.
+    recoloured: BTreeMap<String, [String; 3]>,
+}
+
+/// More pictures made of others are not looked at.
+const MOST_RECOLOURED: usize = 1 << 16;
+
+/// A name with its namespace.
+pub fn full(id: &str) -> String {
+    if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") }
+}
+
+impl<'a> Files<'a> {
+    pub fn of(packs: &'a BTreeMap<String, Vec<u8>>, games: &'a (dyn Fn(&str) -> Option<Vec<u8>> + Sync)) -> Files<'a> {
+        let mut recoloured = BTreeMap::new();
+        let atlases = packs.iter().filter(|(path, _)| path.split('/').nth(2) == Some("atlases") && path.ends_with(".json"));
+        let read: Vec<Json> = atlases.filter_map(|(_, bytes)| serde_json::from_slice(bytes).ok()).collect();
+        for source in read.iter().filter_map(|a| a["sources"].as_array()).flatten() {
+            let (Some(textures), Some(ways), Some(from)) = (source["textures"].as_array(), source["permutations"].as_object(), source["palette_key"].as_str())
+            else {
+                continue;
+            };
+            let between = source["separator"].as_str().unwrap_or("_");
+            for texture in textures.iter().filter_map(Json::as_str).map(full) {
+                for (name, to) in ways.iter().filter_map(|(name, to)| Some((name, to.as_str()?))) {
+                    if recoloured.len() < MOST_RECOLOURED {
+                        recoloured.insert(format!("{texture}{between}{name}"), [texture.clone(), full(from), full(to)]);
+                    }
+                }
+            }
+        }
+        Files { packs, games, recoloured }
+    }
+
+    fn path(kind: &str, id: &str, end: &str) -> Option<String> {
+        let (ns, name) = id.split_once(':')?;
+        Some(format!("assets/{ns}/{kind}/{name}{end}"))
+    }
+
+    fn json(&self, kind: &str, id: &str) -> Option<Json> {
+        serde_json::from_slice(self.packs.get(&Self::path(kind, id, ".json")?)?).ok()
+    }
+
+    /// Whether a pack has a model of this name.
+    pub fn has_model(&self, id: &str) -> bool {
+        Self::path("models", id, ".json").is_some_and(|path| self.packs.contains_key(&path))
+    }
+
+    /// A picture by its name; of one that moves the first that is seen.
+    pub fn picture(&self, id: &str) -> Option<Image> {
+        let Some([of, from, to]) = self.recoloured.get(id) else { return self.file(id) };
+        let mut image = self.file(of)?;
+        let colours = |list: &str| {
+            let (ns, name) = list.split_once(':')?;
+            self.file(&format!("{ns}:palettes/{name}")).or_else(|| self.file(list))
+        };
+        let (from, to) = (colours(from)?, colours(to)?);
+        let ways: HashMap<[u8; 3], [u8; 4]> = from
+            .rgba
+            .chunks_exact(4)
+            .zip(to.rgba.chunks_exact(4))
+            .filter(|(f, _)| f[3] > 0)
+            .map(|(f, t)| ([f[0], f[1], f[2]], [t[0], t[1], t[2], t[3]]))
+            .collect();
+        for pixel in image.rgba.chunks_exact_mut(4).filter(|p| p[3] > 0) {
+            if let Some([r, g, b, a]) = ways.get(&[pixel[0], pixel[1], pixel[2]]) {
+                pixel.copy_from_slice(&[*r, *g, *b, (*a as u16 * pixel[3] as u16 / 255) as u8]);
+            }
+        }
+        Some(image)
+    }
+
+    fn file(&self, id: &str) -> Option<Image> {
+        let own = Self::path("textures", id, ".png").and_then(|path| self.packs.get(&path));
+        let bytes = match own {
+            Some(png) => Cow::Borrowed(png.as_slice()),
+            None => Cow::Owned((self.games)(id.strip_prefix("minecraft:")?)?),
+        };
+        let image = Image::decode_png_within(&bytes, 8192).ok()?;
+        let about = Self::path("textures", id, ".png.mcmeta").and_then(|path| serde_json::from_slice::<Json>(self.packs.get(&path)?).ok());
+        let moves = about.as_ref().and_then(|a| a.get("animation"));
+        if moves.is_none() && (own.is_some() || image.h <= image.w) {
+            return Some(image);
+        }
+        let moves = moves.unwrap_or(&Json::Null);
+        let side = |name: &str| moves[name].as_u64().map(|v| v as u32);
+        // (Without a word on it each is a square.)
+        let (w, h) = match (side("width"), side("height")) {
+            (None, None) => (image.w.min(image.h), image.w.min(image.h)),
+            (w, h) => (w.unwrap_or(image.w), h.unwrap_or(image.h)),
+        };
+        let (w, h) = (w.clamp(1, image.w), h.clamp(1, image.h));
+        let first = moves["frames"].get(0).map_or(0, |f| f.as_u64().or(f["index"].as_u64()).unwrap_or(0)) as u32;
+        let (across, down) = (image.w / w, image.h / h);
+        let first = first % (across * down);
+        let mut out = Image::new(w, h);
+        out.blit(&image, [first % across * w, first / across * h, w, h], [0, 0, w, h], false);
+        Some(out)
+    }
+}
+
+/// How a model lies somewhere (`display`): turned, moved and made larger, in that order from the outside.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lies {
+    pub rotation: [f32; 3],
+    pub translation: [f32; 3],
+    pub scale: [f32; 3],
+}
+
+/// How a model lies in each way a display shows an item (`ITEM_CONTEXTS`); `None`: straight.
+pub type Ways = [Option<Lies>; ITEM_CONTEXTS.len()];
+
+impl Default for Lies {
+    fn default() -> Lies {
+        Lies { rotation: [0.0; 3], translation: [0.0; 3], scale: [1.0; 3] }
+    }
+}
+
+fn three(v: &Json) -> Option<[f32; 3]> {
+    let a = v.as_array().filter(|a| a.len() == 3)?;
+    let mut out = [0.0; 3];
+    for (o, x) in out.iter_mut().zip(a) {
+        *o = x.as_f64().filter(|x| x.is_finite())? as f32;
+    }
+    Some(out)
+}
+
+impl Lies {
+    fn read(v: &Json) -> Lies {
+        Lies {
+            rotation: three(&v["rotation"]).unwrap_or_default(),
+            translation: three(&v["translation"]).unwrap_or_default().map(|v| v.clamp(-80.0, 80.0)),
+            scale: three(&v["scale"]).unwrap_or([1.0; 3]).map(|v| v.clamp(-4.0, 4.0)),
+        }
+    }
+
+    /// The other hand's: the client holds everything in it as in a mirror.
+    fn mirrored(self) -> Lies {
+        let ([x, y, z], [a, b, c]) = (self.rotation, self.translation);
+        Lies { rotation: [x, -y, -z], translation: [-a, b, c], ..self }
+    }
+}
+
+/// One box, in sixteenths of a block.
+#[derive(Clone, Debug)]
+struct Part {
+    from: [f32; 3],
+    to: [f32; 3],
+    /// How far it is turned round each axis (first round x, then y, then z), and round which point.
+    turned: Option<([f32; 3], [f32; 3])>,
+    faces: Vec<(Face, FaceTex)>,
+}
+
+#[derive(Clone, Debug)]
+enum Body {
+    /// Pictures one over the other, in one.
+    Flat(Image),
+    Boxes(Vec<Part>),
+}
+
+/// A model with all that it is made from.
+#[derive(Clone, Debug)]
+pub struct Shape {
+    body: Body,
+    /// The pictures its faces name.
+    pictures: Vec<Image>,
+    display: BTreeMap<String, Lies>,
+    /// Held like a tool.
+    pub handheld: bool,
+    /// Lit from the front in slots, as flat things are.
+    front: bool,
+}
+
+/// What a model says, with what the ones it is made from say.
+#[derive(Default)]
+struct Whole {
+    textures: BTreeMap<String, String>,
+    elements: Option<Json>,
+    display: Map<String, Json>,
+    light: Option<String>,
+    flat: bool,
+    handheld: bool,
+}
+
+/// The game's own tools, which are held as such.
+pub fn is_held(item: &str) -> bool {
+    const ENDS: [&str; 8] = ["_sword", "_pickaxe", "_axe", "_shovel", "_hoe", "_rod", "_on_a_stick", "stick"];
+    ENDS.iter().any(|end| item.ends_with(end)) || matches!(item, "bone" | "mace" | "debug_stick")
+}
+
+/// Models of the game's own that others are made from, and those of its own items and blocks.
+fn known(id: &str, files: &Files) -> Option<Json> {
+    let name = id.strip_prefix("minecraft:")?;
+    let has = |picture: &str| files.picture(&full(picture)).is_some();
+    let one = |v: f32| [v, v, v];
+    let sides = |down: &str, up: &str, north: &str, south: &str, west: &str, east: &str| json!({ "parent": "block/cube", "textures": { "down": down, "up": up, "north": north, "south": south, "west": west, "east": east } });
+    let made = match name {
+        "item/generated" | "builtin/generated" => json!({ "gui_light": "front", "display": {
+            "ground": { "translation": [0, 2, 0], "scale": one(0.5) },
+            "head": { "rotation": [0, 180, 0], "translation": [0, 13, 7] },
+            "thirdperson_righthand": { "translation": [0, 3, 1], "scale": one(0.55) },
+            "firstperson_righthand": { "rotation": [0, -90, 25], "translation": [1.13, 3.2, 1.13], "scale": one(0.68) },
+            "fixed": { "rotation": [0, 180, 0] },
+        } }),
+        "item/handheld" | "item/handheld_mace" => json!({ "parent": "item/generated", "display": {
+            "thirdperson_righthand": { "rotation": [0, -90, 55], "translation": [0, 4, 0.5], "scale": one(0.85) },
+            "thirdperson_lefthand": { "rotation": [0, 90, -55], "translation": [0, 4, 0.5], "scale": one(0.85) },
+            "firstperson_righthand": { "rotation": [0, -90, 25], "translation": [1.13, 3.2, 1.13], "scale": one(0.68) },
+            "firstperson_lefthand": { "rotation": [0, 90, -25], "translation": [1.13, 3.2, 1.13], "scale": one(0.68) },
+        } }),
+        "item/handheld_rod" => json!({ "parent": "item/handheld", "display": {
+            "thirdperson_righthand": { "rotation": [0, 90, 55], "translation": [0, 4, 2.5], "scale": one(0.85) },
+            "thirdperson_lefthand": { "rotation": [0, -90, -55], "translation": [0, 4, 2.5], "scale": one(0.85) },
+            "firstperson_righthand": { "rotation": [0, 90, 25], "translation": [0, 1.6, 0.8], "scale": one(0.68) },
+            "firstperson_lefthand": { "rotation": [0, -90, -25], "translation": [0, 1.6, 0.8], "scale": one(0.68) },
+        } }),
+        "block/block" => json!({ "gui_light": "side", "display": {
+            "gui": { "rotation": [30, 225, 0], "scale": one(0.625) },
+            "ground": { "translation": [0, 3, 0], "scale": one(0.25) },
+            "fixed": { "scale": one(0.5) },
+            "thirdperson_righthand": { "rotation": [75, 45, 0], "translation": [0, 2.5, 0], "scale": one(0.375) },
+            "firstperson_righthand": { "rotation": [0, 45, 0], "scale": one(0.4) },
+            "firstperson_lefthand": { "rotation": [0, 225, 0], "scale": one(0.4) },
+        } }),
+        "block/cube" => {
+            let faces: Map<String, Json> =
+                ["down", "up", "north", "south", "west", "east"].map(|f| (f.to_string(), json!({ "texture": format!("#{f}") }))).into_iter().collect();
+            json!({ "parent": "block/block", "elements": [{ "from": [0, 0, 0], "to": [16, 16, 16], "faces": faces }] })
+        }
+        "block/cube_all" | "block/cube_mirrored_all" => sides("#all", "#all", "#all", "#all", "#all", "#all"),
+        "block/cube_column" | "block/cube_column_horizontal" => sides("#end", "#end", "#side", "#side", "#side", "#side"),
+        "block/cube_bottom_top" => sides("#bottom", "#top", "#side", "#side", "#side", "#side"),
+        "block/cube_top" => sides("#side", "#top", "#side", "#side", "#side", "#side"),
+        "block/orientable" => sides("#top", "#top", "#front", "#side", "#side", "#side"),
+        "block/orientable_with_bottom" => sides("#bottom", "#top", "#front", "#side", "#side", "#side"),
+        "block/orientable_vertical" => sides("#side", "#front", "#side", "#side", "#side", "#side"),
+        _ => match name.split_once('/')? {
+            ("item", item) if has(name) => json!({ "parent": if is_held(item) { "item/handheld" } else { "item/generated" }, "textures": { "layer0": name } }),
+            ("block", _) if has(name) => json!({ "parent": "block/cube_all", "textures": { "all": name } }),
+            _ => return None,
+        },
+    };
+    Some(made)
+}
+
+fn whole(id: &str, files: &Files) -> Result<Whole, String> {
+    let mut out = Whole::default();
+    let mut id = full(id);
+    for _ in 0..DEEPEST {
+        let (_, name) = id.split_once(':').unwrap_or_default();
+        out.flat |= matches!(name, "builtin/generated" | "item/generated") && out.elements.is_none();
+        out.handheld |= name.starts_with("item/handheld");
+        if name == "builtin/entity" {
+            // What the game draws by itself: chests, banners, heads. Bedrock's does as well.
+            return Err(String::new());
+        }
+        let model = files.json("models", &id).or_else(|| known(&id, files)).ok_or_else(|| format!("there is no model \"{id}\""))?;
+        for (key, texture) in model["textures"].as_object().into_iter().flatten() {
+            // (Newer ones may say more of a picture than its name.)
+            if let Some(name) = texture.as_str().or(texture["sprite"].as_str()) {
+                out.textures.entry(key.clone()).or_insert_with(|| name.to_string());
+            }
+        }
+        if out.elements.is_none() && model["elements"].is_array() {
+            out.elements = Some(model["elements"].clone());
+        }
+        for (place, how) in model["display"].as_object().into_iter().flatten() {
+            out.display.entry(place.clone()).or_insert_with(|| how.clone());
+        }
+        out.light = out.light.or_else(|| model["gui_light"].as_str().map(str::to_string));
+        match model["parent"].as_str() {
+            Some(parent) => id = full(parent),
+            None => return Ok(out),
+        }
+    }
+    Err(format!("its model is made from more than {DEEPEST} others"))
+}
+
+/// A picture with each of its colours taken times another.
+fn tinted(mut image: Image, [r, g, b]: [u8; 3]) -> Image {
+    for px in image.rgba.chunks_exact_mut(4) {
+        for (have, by) in px.iter_mut().zip([r, g, b]) {
+            *have = (*have as u16 * by as u16 / 255) as u8;
+        }
+    }
+    image
+}
+
+/// A colour for each `tintindex`.
+pub type Tints = Vec<[u8; 3]>;
+
+impl Shape {
+    /// The model `id`, drawn with these colours.
+    pub fn read(id: &str, tints: &Tints, files: &Files) -> Result<Shape, String> {
+        let w = whole(id, files)?;
+        let name = |key: &str| {
+            let mut key = key;
+            for _ in 0..DEEPEST {
+                match key.strip_prefix('#') {
+                    Some(other) => key = w.textures.get(other)?,
+                    None => return Some(full(key)),
+                }
+            }
+            None
+        };
+        let tint = |index: i64| usize::try_from(index).ok().and_then(|i| tints.get(i)).copied().filter(|t| *t != [255; 3]);
+        let display: BTreeMap<String, Lies> = w.display.iter().map(|(place, how)| (place.clone(), Lies::read(how))).collect();
+        let front = w.light.as_deref() == Some("front");
+        let Some(elements) = w.elements.as_ref().and_then(Json::as_array).filter(|e| !e.is_empty()) else {
+            if !w.flat {
+                return Err(format!("its model \"{id}\" shows nothing"));
+            }
+            let mut layers = Vec::new();
+            for i in 0.. {
+                let key = format!("layer{i}");
+                let Some(said) = w.textures.get(&key) else { break };
+                let picture = name(said)
+                    .and_then(|name| files.picture(&name))
+                    .ok_or_else(|| format!("there is no picture \"{said}\", which its model \"{id}\" names"))?;
+                layers.push(match tint(i) {
+                    Some(colour) => tinted(picture, colour),
+                    None => picture,
+                });
+            }
+            let flat = one_over_the_other(&layers).ok_or_else(|| format!("its model \"{id}\" names no picture"))?;
+            return Ok(Shape { body: Body::Flat(flat), pictures: Vec::new(), display, handheld: w.handheld, front });
+        };
+        if elements.len() > MOST_BOXES {
+            return Err(format!("its model \"{id}\" has more than {MOST_BOXES} boxes"));
+        }
+        let mut pictures: Vec<Image> = Vec::new();
+        let mut seen: Vec<(String, Option<[u8; 3]>)> = Vec::new();
+        let mut parts = Vec::with_capacity(elements.len());
+        for e in elements {
+            let (Some(from), Some(to)) = (three(&e["from"]), three(&e["to"])) else { continue };
+            let mut faces = Vec::new();
+            for (side, f) in e["faces"].as_object().into_iter().flatten() {
+                let (Some(face), Some(said)) = (Face::named(side), f["texture"].as_str()) else { continue };
+                // (A key may be written without its `#`.)
+                let of = name(said).filter(|_| said.starts_with('#')).or_else(|| name(&format!("#{said}"))).or_else(|| name(said));
+                let Some(of) = of else { continue };
+                let colour = f["tintindex"].as_i64().and_then(tint);
+                let key = match seen.iter().position(|s| s.0 == of && s.1 == colour) {
+                    Some(k) => k,
+                    None => {
+                        let picture = files.picture(&of).ok_or_else(|| format!("there is no picture \"{of}\", which its model \"{id}\" names"))?;
+                        pictures.push(match colour {
+                            Some(colour) => tinted(picture, colour),
+                            None => picture,
+                        });
+                        seen.push((of, colour));
+                        seen.len() - 1
+                    }
+                };
+                let given = f["uv"].as_array().filter(|a| a.len() == 4).map(|a| [0, 1, 2, 3].map(|i| a[i].as_f64().unwrap_or(0.0) as f32));
+                let uv = given.unwrap_or_else(|| face.default_uv(from, to)).map(|v| v.clamp(0.0, 16.0));
+                let rotation = (f["rotation"].as_i64().unwrap_or(0).rem_euclid(360) / 90 * 90) as u16;
+                faces.push((face, FaceTex { key, uv, rotation }));
+            }
+            parts.push(Part { from, to, turned: None, faces }.turned(&e["rotation"]));
+        }
+        Ok(Shape { body: Body::Boxes(parts), pictures, display, handheld: w.handheld, front })
+    }
+
+    /// Several as one (`composite`).
+    pub fn together(mut all: Vec<Shape>) -> Option<Shape> {
+        if all.len() < 2 {
+            return all.pop();
+        }
+        let flat = |s: &Shape| match &s.body {
+            Body::Flat(image) => Some(image.clone()),
+            Body::Boxes(_) => None,
+        };
+        let pictures: Vec<Image> = all.iter().filter_map(flat).collect();
+        if pictures.len() == all.len() {
+            let body = Body::Flat(one_over_the_other(&pictures)?);
+            return Some(Shape { body, ..all.swap_remove(0) });
+        }
+        let mut out: Option<Shape> = None;
+        for one in all {
+            let Body::Boxes(mut parts) = one.body else { continue };
+            match &mut out {
+                Some(Shape { body: Body::Boxes(have), pictures, .. }) => {
+                    parts.iter_mut().flat_map(|p| &mut p.faces).for_each(|(_, tex)| tex.key += pictures.len());
+                    have.extend(parts);
+                    pictures.extend(one.pictures);
+                }
+                _ => out = Some(Shape { body: Body::Boxes(parts), ..one }),
+            }
+        }
+        out
+    }
+
+    /// What is seen of it in a slot, as a PNG.
+    pub fn icon(&self) -> Vec<u8> {
+        let parts = match &self.body {
+            Body::Flat(image) => return image.encode_png(),
+            Body::Boxes(parts) => parts,
+        };
+        let lies = self.display.get("gui").copied().unwrap_or_default();
+        let faces = parts.iter().flat_map(|p| p.faces.iter().map(|(face, tex)| p.seen(*face, tex, &lies, self.front))).collect();
+        drawn(faces, &self.pictures, [0.0; 2], 16.0)
+    }
+
+    /// Whether Bedrock has to be told how it is held: anything but a flat picture that lies in the hand as the game's do.
+    pub fn needs_telling(&self) -> bool {
+        let usual =
+            |lies: &Lies, how: [([f32; 3], [f32; 3], f32); 2]| how.iter().any(|(r, t, s)| *lies == Lies { rotation: *r, translation: *t, scale: [*s; 3] });
+        matches!(self.body, Body::Boxes(_))
+            || !self
+                .display
+                .get("thirdperson_righthand")
+                .is_none_or(|lies| usual(lies, [([0.0; 3], [0.0, 3.0, 1.0], 0.55), ([0.0, -90.0, 55.0], [0.0, 4.0, 0.5], 0.85)]))
+    }
+
+    /// What an entity of Flint's own shows of it where a display does (`bedrock::hand`), if it is made of boxes: a flat picture is
+    /// held by what holds the game's own. `picture` is the file of its pictures, without its ending.
+    pub fn stands(&self, picture: String) -> Option<Thing> {
+        let Body::Boxes(parts) = &self.body else { return None };
+        let sheet = Sheet::of(parts, &self.pictures);
+        Some(Thing { picture, tiles: sheet.tiles.len(), clear: sheet.clear(), cubes: sheet.cubes(parts, true) })
+    }
+
+    /// All its pictures in one file.
+    pub fn sheet(&self) -> Vec<u8> {
+        self.with_sheet(|_, sheet| sheet.image.encode_png())
+    }
+
+    fn with_sheet<T>(&self, f: impl FnOnce(&[Part], &Sheet) -> T) -> T {
+        let (parts, pictures) = match &self.body {
+            Body::Flat(image) => (Cow::Owned(thick(image)), std::slice::from_ref(image)),
+            Body::Boxes(parts) => (Cow::Borrowed(parts), self.pictures.as_slice()),
+        };
+        f(&parts, &Sheet::of(&parts, pictures))
+    }
+
+    /// How it lies in each of a display's ways to show an item, if its model says.
+    pub fn ways(&self) -> Ways {
+        ITEM_CONTEXTS.map(|place| {
+            let of = |place: &str| self.display.get(place).copied();
+            match place.strip_suffix("_lefthand") {
+                Some(person) => of(place).or_else(|| of(&format!("{person}_righthand"))).map(Lies::mirrored),
+                None => of(place),
+            }
+        })
+    }
+
+    /// The files of Bedrock's pack that draw it in hands and on heads: `name` is what they are called, `item` the item that is
+    /// drawn so, `picture` the file of its pictures (`sheet`).
+    pub fn bedrock_files(&self, name: &str, item: &str, picture: &str, files: &mut Vec<(String, Vec<u8>)>) {
+        let (geometry, clear) = self.with_sheet(|parts, sheet| (sheet.geometry(name, parts), sheet.clear()));
+        let mut push = |path: String, bytes: Vec<u8>| files.push((path, bytes));
+        push(format!("models/entity/{name}.geo.json"), geometry.to_string().into_bytes());
+        push(format!("animations/{name}.json"), self.animations(name).to_string().into_bytes());
+        let material = if clear { "entity_alphablend" } else { "entity_alphatest" };
+        let when: Vec<Json> = POSES.iter().map(|p| json!({ p.name: p.when })).collect();
+        let animations: Map<String, Json> = POSES.iter().map(|p| (p.name.to_string(), json!(format!("animation.{name}.{}", p.name)))).collect();
+        let attachable = json!({
+            "format_version": "1.10.0",
+            "minecraft:attachable": { "description": {
+                "identifier": item,
+                "materials": { "default": material, "enchanted": "entity_alphatest_glint" },
+                "textures": { "default": picture, "enchanted": "textures/misc/enchanted_item_glint" },
+                "geometry": { "default": format!("geometry.{name}") },
+                "animations": animations,
+                "scripts": { "animate": when },
+                "render_controllers": ["controller.render.item_default"],
+            } },
+        });
+        push(format!("attachables/{name}.json"), attachable.to_string().into_bytes());
+    }
+
+    /// How it is held, by where it is (`POSES`).
+    fn animations(&self, name: &str) -> Json {
+        let of = |place: &str| self.display.get(place).copied();
+        let mut all = Map::new();
+        for p in &POSES {
+            let lies = match p.place {
+                // (Without a word on the left hand it holds things as the right one does.)
+                "thirdperson_lefthand" | "firstperson_lefthand" => of(p.place).or_else(|| of(&p.place.replace("left", "right"))).unwrap_or_default().mirrored(),
+                place => of(place).unwrap_or_default(),
+            };
+            let ([rx, ry, rz], [x, y, z]) = (lies.rotation, lies.translation);
+            let size = p.size;
+            let mut bones = json!({
+                "held": { "rotation": p.rotation, "position": p.position, "scale": p.scale },
+                "held_x": { "rotation": [round(-rx), 0.0, 0.0], "position": ([-x * size, y * size, z * size * p.depth].map(round)) },
+                "held_y": { "rotation": [0.0, round(-ry), 0.0] },
+                "held_z": { "rotation": [0.0, 0.0, round(rz)], "scale": lies.scale.map(|v| round(v * size)) },
+            });
+            if p.place.is_empty() {
+                bones = json!({ "held": { "scale": 0 } });
+            }
+            all.insert(format!("animation.{name}.{}", p.name), json!({ "loop": true, "bones": bones }));
+        }
+        json!({ "format_version": "1.8.0", "animations": all })
+    }
+}
+
+/// Where Bedrock draws an attachable, and how to get from there to where Java starts from: worked out from the way both games
+/// go from the arm to the item (`in_hand`) for the first two and the head. Through the player's own eyes it is what those found
+/// who bring Java's packs to Bedrock (GeyserMC's converter has the same).
+struct Pose {
+    name: &'static str,
+    /// The part of `display` it follows. "": nothing is seen there.
+    place: &'static str,
+    when: &'static str,
+    rotation: [i32; 3],
+    position: [f32; 3],
+    scale: f32,
+    /// How large a sixteenth of a block is there.
+    size: f32,
+    depth: f32,
+}
+
+const POSES: [Pose; 6] = [
+    Pose {
+        name: "right",
+        place: "thirdperson_righthand",
+        when: "c.item_slot == 'main_hand' && !c.is_first_person",
+        rotation: [90, 0, 0],
+        position: [0.0, 13.0, -3.0],
+        scale: 1.0,
+        size: 1.0,
+        depth: 1.0,
+    },
+    Pose {
+        name: "left",
+        place: "thirdperson_lefthand",
+        when: "c.item_slot == 'off_hand' && !c.is_first_person",
+        rotation: [90, 0, 0],
+        position: [0.0, 13.0, -3.0],
+        scale: 1.0,
+        size: 1.0,
+        depth: 1.0,
+    },
+    Pose {
+        name: "own_right",
+        place: "firstperson_righthand",
+        when: "c.item_slot == 'main_hand' && c.is_first_person",
+        rotation: [90, 60, -40],
+        position: [4.0, 10.0, 4.0],
+        scale: 1.5,
+        size: 1.0,
+        depth: -1.0,
+    },
+    Pose {
+        name: "own_left",
+        place: "firstperson_lefthand",
+        when: "c.item_slot == 'off_hand' && c.is_first_person",
+        rotation: [90, 60, -40],
+        position: [4.0, 10.0, 4.0],
+        scale: 1.5,
+        size: 1.0,
+        depth: -1.0,
+    },
+    Pose {
+        name: "worn",
+        place: "head",
+        when: "c.item_slot == 'head' && !c.is_first_person",
+        rotation: [0, 0, 0],
+        position: [0.0, 19.9, 0.0],
+        scale: 1.0,
+        size: 0.625,
+        depth: 1.0,
+    },
+    Pose {
+        name: "own_worn",
+        place: "",
+        when: "c.item_slot == 'head' && c.is_first_person",
+        rotation: [0, 0, 0],
+        position: [0.0, 0.0, 0.0],
+        scale: 1.0,
+        size: 1.0,
+        depth: 1.0,
+    },
+];
+
+/// As it is written to a file, with nothing behind that nobody can see.
+fn round(v: f32) -> f64 {
+    (v as f64 * 1000.0).round() / 1000.0 + 0.0
+}
+
+/// Pictures laid one over the other, each made as large as the largest.
+fn one_over_the_other(layers: &[Image]) -> Option<Image> {
+    let side = layers.iter().map(|i| i.w.max(i.h)).max()?;
+    if let [only] = layers
+        && only.w == only.h
+    {
+        return Some(only.clone());
+    }
+    let mut out = Image::new(side, side);
+    for layer in layers {
+        let mut full = Image::new(side, side);
+        full.blit(layer, [0, 0, layer.w, layer.h], [0, 0, side, side], false);
+        lay(&mut out, &full);
+    }
+    Some(out)
+}
+
+/// A picture with another one over it, as large as the larger of the two.
+pub fn over(under: Image, picture: &Image) -> Image {
+    let (w, h) = (under.w.max(picture.w), under.h.max(picture.h));
+    let large = |i: &Image| {
+        let mut out = Image::new(w, h);
+        out.blit(i, [0, 0, i.w, i.h], [0, 0, w, h], false);
+        out
+    };
+    let mut out = large(&under);
+    lay(&mut out, &large(picture));
+    out
+}
+
+/// Draw a picture over one of the same size.
+fn lay(under: &mut Image, picture: &Image) {
+    for (have, new) in under.rgba.chunks_exact_mut(4).zip(picture.rgba.chunks_exact(4)) {
+        let (a, b) = (new[3] as u32, have[3] as u32);
+        let all = a * 255 + b * (255 - a);
+        if all == 0 {
+            continue;
+        }
+        for (h, n) in have.iter_mut().zip(new).take(3) {
+            *h = ((*n as u32 * a * 255 + *h as u32 * b * (255 - a)) / all) as u8;
+        }
+        have[3] = (all / 255) as u8;
+    }
+}
+
+/// A flat picture as the game makes a thing of it: as thick as a sixteenth of a block, with a rim round what is drawn. (Without
+/// the rim if that would be too much for a phone.)
+fn thick(image: &Image) -> Vec<Part> {
+    let (w, h) = (image.w as i32, image.h as i32);
+    let (px, py) = (16.0 / w as f32, 16.0 / h as f32);
+    let there = |x: i32, y: i32| (0..w).contains(&x) && (0..h).contains(&y) && image.get(x as u32, y as u32)[3] >= 26;
+    let part = |x: i32, y: i32, wide: i32, high: i32, faces: &[Face]| {
+        let (left, top) = (x as f32 * px, y as f32 * py);
+        let (right, bottom) = (left + wide as f32 * px, top + high as f32 * py);
+        let uv = |face: &Face| if *face == Face::North { [right, top, left, bottom] } else { [left, top, right, bottom] };
+        let faces = faces.iter().map(|f| (*f, FaceTex { key: 0, uv: uv(f), rotation: 0 })).collect();
+        Part { from: [left, 16.0 - bottom, 7.5], to: [right, 16.0 - top, 8.5], turned: None, faces }
+    };
+    let mut parts = vec![part(0, 0, w, h, &[Face::North, Face::South])];
+    // Each edge of what is drawn, as long as it goes on.
+    let mut edges = |across: bool, long: i32, wide: i32| {
+        for a in 0..wide {
+            for (step, face) in if across { [(-1, Face::Up), (1, Face::Down)] } else { [(-1, Face::West), (1, Face::East)] } {
+                let edge = |i: i32| if across { there(i, a) && !there(i, a + step) } else { there(a, i) && !there(a + step, i) };
+                let mut i = 0;
+                while i < long {
+                    let n = (i..long).take_while(|&k| edge(k)).count() as i32;
+                    if n > 0 {
+                        parts.push(if across { part(i, a, n, 1, &[face]) } else { part(a, i, 1, n, &[face]) });
+                    }
+                    i += n.max(1);
+                }
+            }
+        }
+    };
+    edges(true, w, h);
+    edges(false, h, w);
+    if parts.len() > 2 * MOST_BOXES {
+        parts.truncate(1);
+    }
+    parts
+}
+
+impl Part {
+    /// The same, turned as an element's `rotation` says.
+    fn turned(mut self, r: &Json) -> Part {
+        let angle = |name: &str| r[name].as_f64().unwrap_or(0.0) as f32;
+        let origin = three(&r["origin"]).unwrap_or([8.0; 3]);
+        let axis = r["axis"].as_str().and_then(|a| ["x", "y", "z"].iter().position(|x| *x == a));
+        let turns = match axis {
+            Some(axis) => std::array::from_fn(|i| if i == axis { angle("angle") } else { 0.0 }),
+            None => [angle("x"), angle("y"), angle("z")],
+        };
+        if turns == [0.0; 3] {
+            return self;
+        }
+        // Made longer both ways across the axis, so that it reaches the edges of its block again.
+        if let (Some(axis), true) = (axis, r["rescale"].as_bool().unwrap_or(false)) {
+            let by = 1.0 / turns[axis].to_radians().cos().abs().max(0.1);
+            for i in (0..3).filter(|i| *i != axis) {
+                self.from[i] = origin[i] + (self.from[i] - origin[i]) * by;
+                self.to[i] = origin[i] + (self.to[i] - origin[i]) * by;
+            }
+        }
+        self.turned = Some((turns, origin));
+        self
+    }
+
+    /// A face as it is seen in a slot.
+    fn seen<'a>(&self, face: Face, tex: &'a FaceTex, how: &Lies, front: bool) -> Seen<'a> {
+        let [(across, back), (along, up)] = lies(face);
+        let through = 3 - across - along;
+        let far = matches!(face, Face::Up | Face::South | Face::East);
+        let mut corner = [0.0; 3];
+        corner[through] = if far { self.to[through] } else { self.from[through] };
+        corner[across] = if back { self.to[across] } else { self.from[across] };
+        corner[along] = if up { self.to[along] } else { self.from[along] };
+        let (mut right, mut down, mut out) = ([0.0; 3], [0.0; 3], [0.0; 3]);
+        right[across] = (self.to[across] - self.from[across]) * if back { -1.0 } else { 1.0 };
+        down[along] = (self.to[along] - self.from[along]) * if up { -1.0 } else { 1.0 };
+        out[through] = if far { 1.0 } else { -1.0 };
+        if let Some((turns, o)) = self.turned {
+            let m = by_all(turns);
+            let from_there = apply(m, std::array::from_fn(|i| corner[i] - o[i]));
+            corner = std::array::from_fn(|i| from_there[i] + o[i]);
+            (right, down, out) = (apply(m, right), apply(m, down), apply(m, out));
+        }
+        let m = turn(how.rotation);
+        let sized = |v: [f32; 3]| apply(m, std::array::from_fn(|i| v[i] * how.scale[i]));
+        let at = sized(corner.map(|v| v - 8.0));
+        let shade = if front { 1.0 } else { lit(apply(m, out)) };
+        Seen { corner: std::array::from_fn(|i| at[i] + how.translation[i]), right: sized(right), down: sized(down), shade, tex }
+    }
+}
+
+/// Round x, then y, then z.
+fn by_all([x, y, z]: [f32; 3]) -> Mat {
+    let (a, b, c) = (turn([x, 0.0, 0.0]), turn([0.0, y, 0.0]), turn([0.0, 0.0, z]));
+    let times = |a: Mat, b: Mat| -> Mat { std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum())) };
+    times(c, times(b, a))
+}
+
+/// How bright a side is in a slot that looks this way (to the right, up, towards who sees it): the two lamps that
+/// the game has for things of boxes in its screens. (Measured in 26.4: a white block is at 1, 0.65 and 0.4.)
+fn lit(way: [f32; 3]) -> f32 {
+    let from = |lamp: [f32; 3]| (0..3).map(|i| lamp[i] * way[i]).sum::<f32>().max(0.0);
+    (0.4 + 0.6 * (from([-0.9334, 0.2627, -0.2443]) + from([-0.1036, 0.9766, 0.1884]))).min(1.0)
+}
+
+/// A model's pictures one under the other, all as large, each turned the way faces want it: Bedrock does not turn them.
+struct Sheet {
+    image: Image,
+    /// Which picture, and whether it is turned by a quarter.
+    tiles: Vec<(usize, u16)>,
+}
+
+impl Sheet {
+    fn of(parts: &[Part], pictures: &[Image]) -> Sheet {
+        let mut tiles: Vec<(usize, u16)> = Vec::new();
+        for (_, tex) in parts.iter().flat_map(|p| &p.faces) {
+            let tile = Sheet::tile(tex);
+            if !tiles.contains(&tile) {
+                tiles.push(tile);
+            }
+        }
+        if tiles.is_empty() {
+            tiles.push((0, 0));
+        }
+        let most = (HIGHEST / tiles.len() as u32).clamp(1, WIDEST);
+        let side = tiles.iter().filter_map(|t| pictures.get(t.0)).map(|i| i.w.max(i.h)).max().unwrap_or(16).min(most);
+        let mut image = Image::new(side, side * tiles.len() as u32);
+        for (n, (k, turned)) in tiles.iter().enumerate() {
+            let Some(picture) = pictures.get(*k) else { continue };
+            let mut tile = Image::new(side, side);
+            tile.blit(picture, [0, 0, picture.w, picture.h], [0, 0, side, side], false);
+            for y in 0..side {
+                for x in 0..side {
+                    let (a, b) = match turned {
+                        90 => (side - 1 - y, x),
+                        270 => (y, side - 1 - x),
+                        _ => (x, y),
+                    };
+                    image.set(a, n as u32 * side + b, tile.get(x, y));
+                }
+            }
+        }
+        Sheet { image, tiles }
+    }
+
+    /// Whether anything on it is half seen through.
+    fn clear(&self) -> bool {
+        self.image.rgba.chunks_exact(4).any(|px| (26..230).contains(&px[3]))
+    }
+
+    fn tile(tex: &FaceTex) -> (usize, u16) {
+        (tex.key, if matches!(tex.rotation, 90 | 270) { tex.rotation } else { 0 })
+    }
+
+    /// Where a face's picture is in the sheet, in sixteenths of one of its pictures: its upper left corner, and how far it goes.
+    fn place(&self, tex: &FaceTex) -> ([f32; 2], [f32; 2]) {
+        let [u1, v1, u2, v2] = tex.uv;
+        let [a1, b1, a2, b2] = match tex.rotation {
+            90 => [16.0 - v2, u1, 16.0 - v1, u2],
+            180 => [u2, v2, u1, v1],
+            270 => [v1, 16.0 - u2, v2, 16.0 - u1],
+            _ => tex.uv,
+        };
+        let n = self.tiles.iter().position(|t| *t == Sheet::tile(tex)).unwrap_or(0) as f32;
+        ([a1, n * 16.0 + b1], [a2 - a1, b2 - b1])
+    }
+
+    /// The boxes as Bedrock has them. East is west in them, as in the shape of a block; those of an entity (`alone`) are turned
+    /// half round from there (`models`), and lie round the middle of the model.
+    fn cubes(&self, parts: &[Part], alone: bool) -> Vec<Json> {
+        let cube = |p: &Part| {
+            let [f, t] = [p.from, p.to];
+            let at = |a: [f32; 3], b: [f32; 3]| if alone { [a[0] - 8.0, a[1] - 8.0, 8.0 - b[2]] } else { [8.0 - b[0], a[1], a[2] - 8.0] }.map(round);
+            let mut c = json!({
+                "origin": (at(f, t)),
+                "size": ([t[0] - f[0], t[1] - f[1], t[2] - f[2]].map(round)),
+            });
+            if let Some(([x, y, z], o)) = p.turned {
+                c["pivot"] = json!(at(o, o));
+                c["rotation"] = json!(if alone { [x, -y, -z] } else { [-x, -y, z] }.map(round));
+            }
+            let mut uv = Map::new();
+            for (face, tex) in &p.faces {
+                let (mut at, mut size) = self.place(tex);
+                // (From above and below Bedrock lays those of a block the other way round.)
+                if !alone && matches!(face, Face::Up | Face::Down) {
+                    at = [at[0] + size[0], at[1] + size[1]];
+                    size = size.map(|v| -v);
+                }
+                let side = if alone { face.bedrock() } else { face.java() };
+                uv.insert(side.into(), json!({ "uv": at.map(round), "uv_size": size.map(round) }));
+            }
+            c["uv"] = Json::Object(uv);
+            c
+        };
+        parts.iter().map(cube).collect()
+    }
+
+    /// The boxes in the bone that hangs on the hand or the head they are drawn on.
+    fn geometry(&self, name: &str, parts: &[Part]) -> Json {
+        let pivot = [0, 8, 0];
+        let cubes = self.cubes(parts, false);
+        json!({
+            "format_version": "1.16.0",
+            "minecraft:geometry": [{
+                "description": {
+                    "identifier": format!("geometry.{name}"),
+                    "texture_width": 16,
+                    "texture_height": 16 * self.tiles.len(),
+                    "visible_bounds_width": 8,
+                    "visible_bounds_height": 8,
+                    "visible_bounds_offset": [0, 1, 0],
+                },
+                "bones": [
+                    { "name": "held", "binding": "c.item_slot == 'head' ? 'head' : q.item_slot_to_bone_name(c.item_slot)", "pivot": pivot },
+                    { "name": "held_x", "parent": "held", "pivot": pivot },
+                    { "name": "held_y", "parent": "held_x", "pivot": pivot },
+                    { "name": "held_z", "parent": "held_y", "pivot": pivot, "cubes": cubes },
+                ],
+            }],
+        })
+    }
+}
