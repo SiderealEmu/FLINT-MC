@@ -7,7 +7,7 @@
 //! If the density can't be positive however the noises turn out, nothing solid is there. The
 //! lowest such height is found by halving, and nothing is sampled above it.
 
-use super::interval::{INFINITE, Interval};
+use super::interval::Interval;
 use super::sampler::{self, Axis, Ctx, Sampler, squeeze};
 use super::upscale::{self, Mode};
 use super::volume::Volume;
@@ -33,6 +33,125 @@ struct Over<'a> {
     unsure: &'a Cell<bool>,
 }
 
+/// The lowest and the highest something can be.
+type Pair = (f32, f32);
+const ANYTHING: Pair = (f32::NEG_INFINITY, f32::INFINITY);
+
+/// One `Pair` for each column or box: all lowest ones side by side, and all highest ones, so that the
+/// loops below do several at once. (So what they do is without branches, and none of the numbers is NaN:
+/// `bound` sees to that after each step.)
+struct Bounds {
+    low: Vec<f32>,
+    high: Vec<f32>,
+}
+
+impl Bounds {
+    /// What is in it is anything.
+    fn new(ctx: &mut Ctx, n: usize) -> Self {
+        Self { low: ctx.acquire(n), high: ctx.acquire(n) }
+    }
+
+    fn of(s: &Sampler, ctx: &mut Ctx, over: &Over, n: usize) -> Self {
+        let mut b = Self::new(ctx, n);
+        bound(s, ctx, over, &mut b);
+        b
+    }
+
+    fn release(self, ctx: &mut Ctx) {
+        ctx.release(self.low);
+        ctx.release(self.high);
+    }
+
+    fn len(&self) -> usize {
+        self.low.len()
+    }
+
+    fn fill(&mut self, (low, high): Pair) {
+        self.low.fill(low);
+        self.high.fill(high);
+    }
+
+    fn set(&mut self, i: usize, (low, high): Pair) {
+        (self.low[i], self.high[i]) = (low, high);
+    }
+
+    fn iter(&self) -> impl Iterator<Item = Pair> + '_ {
+        self.low.iter().copied().zip(self.high.iter().copied())
+    }
+
+    /// Those of its first `n` once more for each `n` that follow.
+    fn repeat(&mut self, n: usize) {
+        for of in [&mut self.low, &mut self.high] {
+            let (first, rest) = of.split_at_mut(n);
+            rest.chunks_exact_mut(n).for_each(|o| o.copy_from_slice(first));
+        }
+    }
+
+    #[inline(always)]
+    fn each(&mut self, f: impl Fn(Pair) -> Pair) {
+        for (low, high) in self.low.iter_mut().zip(&mut self.high) {
+            (*low, *high) = f((*low, *high));
+        }
+    }
+
+    #[inline(always)]
+    fn with(&mut self, other: &Self, f: impl Fn(Pair, Pair) -> Pair) {
+        for ((low, high), other) in self.low.iter_mut().zip(&mut self.high).zip(other.low.iter().zip(&other.high)) {
+            (*low, *high) = f((*low, *high), (*other.0, *other.1));
+        }
+    }
+}
+
+#[inline(always)]
+fn least(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+#[inline(always)]
+fn most(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
+}
+
+/// Nothing times anything is nothing, also if that may be infinite.
+#[inline(always)]
+fn product(a: f32, b: f32) -> f32 {
+    let p = a * b;
+    if p.is_nan() { 0.0 } else { p }
+}
+
+#[inline(always)]
+fn add(a: Pair, b: Pair) -> Pair {
+    (a.0 + b.0, a.1 + b.1)
+}
+
+#[inline(always)]
+fn sub(a: Pair, b: Pair) -> Pair {
+    (a.0 - b.1, a.1 - b.0)
+}
+
+#[inline(always)]
+fn mul(a: Pair, b: Pair) -> Pair {
+    let of = [product(a.0, b.0), product(a.0, b.1), product(a.1, b.0), product(a.1, b.1)];
+    (least(least(of[0], of[1]), least(of[2], of[3])), most(most(of[0], of[1]), most(of[2], of[3])))
+}
+
+#[inline(always)]
+fn either(a: Pair, b: Pair) -> Pair {
+    (least(a.0, b.0), most(a.1, b.1))
+}
+
+/// Of something that only grows with its input, or only falls.
+#[inline(always)]
+fn steady(v: Pair, f: impl Fn(f32) -> f32) -> Pair {
+    let (a, b) = (f(v.0), f(v.1));
+    (least(a, b), most(a, b))
+}
+
+#[inline(always)]
+fn abs(v: Pair) -> Pair {
+    (most(most(v.0, -v.1), 0.0), most(-v.0, v.1))
+}
+
 /// How many layers of `vol`, from its bottom, may hold a density above zero.
 pub fn layers_below_sky(density: &Sampler, ctx: &mut Ctx, vol: &Volume) -> i32 {
     // (Near land of older versions the ground can be anywhere.)
@@ -45,9 +164,10 @@ pub fn layers_below_sky(density: &Sampler, ctx: &mut Ctx, vol: &Volume) -> i32 {
         let mid = (lo + hi) / 2;
         let from = mid * STEP;
         let empty = from >= vol.size_y || {
-            let mut b = [INFINITE];
-            bound(density, ctx, &Over { grid: *vol, columns: false, y0: vol.block_y(from), y1: vol.max_y(), cells: None, unsure: &Cell::new(false) }, &mut b);
-            b[0].max < -MARGIN
+            let b = Bounds::of(density, ctx, &Over { grid: *vol, columns: false, y0: vol.block_y(from), y1: vol.max_y(), cells: None, unsure: &Cell::new(false) }, 1);
+            let highest = b.high[0];
+            b.release(ctx);
+            highest < -MARGIN
         };
         if empty { hi = mid } else { lo = mid + 1 }
     }
@@ -59,13 +179,14 @@ pub fn layers_below_sky(density: &Sampler, ctx: &mut Ctx, vol: &Volume) -> i32 {
 /// keeps them (`Ctx::whole`).
 pub fn in_cells(s: &Sampler, ctx: &mut Ctx, vol: &Volume, cell: [i32; 3]) -> Vec<Interval> {
     let n = vol.size() / (cell[0] * cell[1] * cell[2]) as usize;
-    let mut out = vec![INFINITE; n];
     let unsure = Cell::new(false);
-    bound(s, ctx, &Over { grid: *vol, columns: false, y0: vol.min_y, y1: vol.max_y(), cells: Some(cell), unsure: &unsure }, &mut out);
+    let mut out = Bounds::of(s, ctx, &Over { grid: *vol, columns: false, y0: vol.min_y, y1: vol.max_y(), cells: Some(cell), unsure: &unsure }, n);
     if unsure.get() {
-        out.fill(INFINITE);
+        out.fill(ANYTHING);
     }
-    out
+    let all = out.iter().map(|(low, high)| Interval::of(low, high)).collect();
+    out.release(ctx);
+    all
 }
 
 /// Whether `s` always comes to a number (unless one grows beyond all bounds, which takes more than packs do).
@@ -73,62 +194,50 @@ fn a_number(s: &Sampler) -> bool {
     use Sampler::*;
     match s {
         Const(v) => v.is_finite(),
-        BlendAlpha | BlendOffset | Noise { .. } | ShiftB(_) | Beardifier | Land(_) | Gradient { .. } | Distance { .. } | EndIslands(_) => true,
+        BlendAlpha | BlendOffset | Noise { .. } | ShiftB(_) | Blended(_) | Beardifier | Land(_) | Gradient { .. } | Distance { .. } | EndIslands(_) => true,
         Sqrt(_) | Reciprocal(_) | Log(_) | Div(..) | ConstDiv(..) | PowConstBase(..) | PowConstExp(..) | Pow(..) | RoundMultiple(..) => false,
         Abs(i) | Square(i) | Cube(i) | LeakyRelu(i, _) | Negate(i) | Squeeze(i) | Sign(i) | ConstAdd(i, _) | ConstSub(_, i) | ConstMul(i, _) | ConstMin(i, _) | ConstMax(i, _) | Clamp(i, ..) => a_number(i),
         RangeChoiceConst { input: i, .. } | Blend(i) | UpscaleNearest { input: i, .. } | Upscale { input: i, .. } | Round(_, i) => a_number(i),
         SliceX(i, _) | SliceY(i, _) | SliceZ(i, _) | SliceXz(i, ..) | Moved(i, _) | Undivided(i) => a_number(i),
         Cache(_, i) => a_number(i),
+        AddBlended { to, .. } => a_number(to),
         Add(a, b) | Sub(a, b) | Mul(a, b) | Min(a, b, _) | Max(a, b, _) | LerpConstFirst(a, _, b) | LerpConstSecond(a, b, _) => a_number(a) && a_number(b),
         NoiseXz { sx: a, sz: b, .. } | FindTopSurface { density: a, upper: b, .. } => a_number(a) && a_number(b),
         NoiseXyz { sx: a, sy: b, sz: c, .. } | Lerp(a, b, c) | RangeChoice { input: a, inside: b, outside: c, .. } | Select1 { input: a, below: b, above: c, .. } => a_number(a) && a_number(b) && a_number(c),
         Select { input, samplers, .. } => a_number(input) && samplers.iter().all(a_number),
         Warp { input, x, y, z } => [input, x, z].into_iter().chain(y).all(|s| a_number(s)),
         Spline(s) => s.coords.iter().all(a_number),
-        _ => false,
-    }
-}
-
-/// Calls `f` for each box: its place in the order, its lowest block and its highest.
-fn each_cell(vol: &Volume, cell: [i32; 3], mut f: impl FnMut(usize, [i32; 3], [i32; 3])) {
-    let mut i = 0;
-    for x in (vol.min_x..=vol.max_x()).step_by(cell[0] as usize) {
-        for z in (vol.min_z..=vol.max_z()).step_by(cell[2] as usize) {
-            for y in (vol.min_y..=vol.max_y()).step_by(cell[1] as usize) {
-                f(i, [x, y, z], [x + cell[0] - 1, y + cell[1] - 1, z + cell[2] - 1]);
-                i += 1;
-            }
-        }
     }
 }
 
 /// Every block of a box is a mix of the samples at its corners, so it is between the lowest and
 /// the highest of them. `cells` are the samples of `grid`, one box apart. False if some are no numbers.
-fn between_corners(cells: &[f32], grid: &Volume, of: [i32; 3], out: &mut [Interval]) -> bool {
+fn between_corners(cells: &[f32], grid: &Volume, of: [i32; 3], out: &mut Bounds) -> bool {
     // (A sum of numbers is a number: one that is not would be lost among the lowest and highest.)
     if !cells.iter().sum::<f32>().is_finite() {
         return false;
     }
     let rows = grid.size_y as usize;
     let column = |x: i32, z: i32| &cells[grid.index(x.min(grid.size_x - 1), 0, z.min(grid.size_z - 1))..][..rows];
-    let (mut low, mut high) = (vec![0f32; rows], vec![0f32; rows]);
-    let mut boxes = out.chunks_exact_mut(of[1] as usize);
+    // (The last sample once more, for boxes that end with it.)
+    let (mut low, mut high) = (vec![0f32; rows + 1], vec![0f32; rows + 1]);
+    let mut boxes = out.low.chunks_exact_mut(of[1] as usize).zip(out.high.chunks_exact_mut(of[1] as usize));
     for x in 0..of[0] {
         for z in 0..of[2] {
-            low.copy_from_slice(column(x, z));
-            high.copy_from_slice(&low);
+            low[..rows].copy_from_slice(column(x, z));
+            high[..rows].copy_from_slice(column(x, z));
             for next in [column(x + 1, z), column(x, z + 1), column(x + 1, z + 1)] {
                 for ((l, h), v) in low.iter_mut().zip(&mut high).zip(next) {
-                    *l = if *v < *l { *v } else { *l };
-                    *h = if *v > *h { *v } else { *h };
+                    (*l, *h) = (least(*v, *l), most(*v, *h));
                 }
             }
-            for (y, o) in boxes.next().unwrap().iter_mut().enumerate() {
-                let up = (y + 1).min(rows - 1);
-                let (l, h) = (low[y].min(low[up]), high[y].max(high[up]));
+            (low[rows], high[rows]) = (low[rows - 1], high[rows - 1]);
+            let (lows, highs) = boxes.next().unwrap();
+            for ((o_low, o_high), (l, h)) in lows.iter_mut().zip(highs).zip(low.windows(2).zip(high.windows(2))) {
+                let (l, h) = (least(l[0], l[1]), most(h[0], h[1]));
                 // The mix is rounded a few times.
-                let e = 1e-5 * l.abs().max(h.abs());
-                *o = Interval::of(l - e, h + e);
+                let e = 1e-5 * most(l.abs(), h.abs());
+                (*o_low, *o_high) = (l - e, h + e);
             }
         }
     }
@@ -136,136 +245,130 @@ fn between_corners(cells: &[f32], grid: &Volume, of: [i32; 3], out: &mut [Interv
 }
 
 /// What `s` can be for each column of `over`. What is not worked out here may be anything.
-fn bound(s: &Sampler, ctx: &mut Ctx, over: &Over, out: &mut [Interval]) {
+fn bound(s: &Sampler, ctx: &mut Ctx, over: &Over, out: &mut Bounds) {
     use Sampler::*;
     macro_rules! each {
         ($input:expr, |$v:ident| $e:expr) => {{
             bound($input, ctx, over, out);
-            for o in out.iter_mut() {
-                let $v = *o;
-                *o = $e;
-            }
+            out.each(|$v| $e);
         }};
     }
     macro_rules! both {
         ($l:expr, $r:expr, |$a:ident, $b:ident| $e:expr) => {{
             bound($l, ctx, over, out);
-            let mut right = vec![INFINITE; out.len()];
-            bound($r, ctx, over, &mut right);
-            for (o, $b) in out.iter_mut().zip(right) {
-                let $a = *o;
-                *o = $e;
-            }
+            let right = Bounds::of($r, ctx, over, out.len());
+            out.with(&right, |$a, $b| $e);
+            right.release(ctx);
         }};
     }
-    let c = Interval::exact;
+    let c = |v: f32| (v, v);
+    let ends = |i: Interval| (i.min, i.max);
     match s {
         Const(v) => out.fill(c(*v)),
         BlendAlpha if ctx.blender.is_none() => out.fill(c(1.0)),
         BlendOffset if ctx.blender.is_none() => out.fill(c(0.0)),
-        Noise { n, .. } => out.fill(n.bound()),
-        NoiseXz { n, .. } | NoiseXyz { n, .. } if !over.columns => out.fill(n.bound()),
+        Noise { n, .. } => out.fill(ends(n.bound())),
+        Blended(n) => out.fill(ends(n.bound())),
+        AddBlended { to, n, .. } => {
+            let n = ends(n.bound());
+            each!(to, |v| add(v, n))
+        }
+        NoiseXz { n, .. } | NoiseXyz { n, .. } if !over.columns => out.fill(ends(n.bound())),
         // The same at every height, so this is the exact value (and the chunk's caches keep it).
         SliceY(..) if over.columns => {
             let mut v = ctx.acquire(out.len());
             s.sample_volume(ctx, &mut v, &over.grid);
-            for (o, v) in out.iter_mut().zip(&v) {
-                *o = if v.is_nan() {
-                    over.unsure.set(true);
-                    INFINITE
-                } else {
-                    c(*v)
-                };
-            }
+            // (One that is no number is found below.)
+            out.low.copy_from_slice(&v);
+            out.high.copy_from_slice(&v);
             ctx.release(v);
         }
         // Of the boxes of one column, for those of all.
         SliceXz(i, x, z) if let Some([_, height, _]) = over.cells => {
             let g = &over.grid;
             let grid = Volume::stepped(1, g.size_y, 1, *x, g.min_y, *z, 1, g.step_y, 1);
-            let mut v = vec![INFINITE; (g.size_y / height) as usize];
-            bound(i, ctx, &Over { grid, cells: Some([1, height, 1]), ..*over }, &mut v);
-            out.chunks_exact_mut(v.len()).for_each(|o| o.copy_from_slice(&v));
+            let rows = (g.size_y / height) as usize;
+            let v = Bounds::of(i, ctx, &Over { grid, cells: Some([1, height, 1]), ..*over }, rows);
+            out.low[..rows].copy_from_slice(&v.low);
+            out.high[..rows].copy_from_slice(&v.high);
+            out.repeat(rows);
+            v.release(ctx);
         }
         // Of one column, for all of them.
         SliceXz(i, x, z) => {
             let grid = Volume::stepped(1, 1, 1, *x, 0, *z, over.grid.step_x, over.grid.step_y, over.grid.step_z);
-            let mut v = [INFINITE];
-            bound(i, ctx, &Over { grid, columns: true, ..*over }, &mut v);
-            out.fill(v[0]);
+            let v = Bounds::of(i, ctx, &Over { grid, columns: true, ..*over }, 1);
+            out.fill((v.low[0], v.high[0]));
+            v.release(ctx);
         }
-        Gradient { axis: Axis::Y, g: g @ sampler::Gradient::Clamped { .. }, from_value, factor } if over.cells.is_some() => {
-            each_cell(&over.grid, over.cells.unwrap(), |i, low, high| {
-                out[i] = Interval::encapsulating2(g.compute(low[1], *from_value, *factor), g.compute(high[1], *from_value, *factor));
-            });
+        Gradient { axis: Axis::Y, g: g @ sampler::Gradient::Clamped { .. }, from_value, factor } if let Some([_, height, _]) = over.cells => {
+            let rows = (over.grid.size_y / height) as usize;
+            for y in 0..rows {
+                let low = over.grid.min_y + y as i32 * height;
+                out.set(y, steady((low as f32, (low + height - 1) as f32), |y| g.compute(y as i32, *from_value, *factor)));
+            }
+            out.repeat(rows);
         }
         Gradient { axis: Axis::Y, g: g @ sampler::Gradient::Clamped { .. }, from_value, factor } => {
-            out.fill(Interval::encapsulating2(g.compute(over.y0, *from_value, *factor), g.compute(over.y1, *from_value, *factor)));
+            out.fill(either(c(g.compute(over.y0, *from_value, *factor)), c(g.compute(over.y1, *from_value, *factor))));
         }
-        Abs(i) => each!(i, |v| Interval::abs(v)),
-        Square(i) => each!(i, |v| Interval::square(v)),
-        Cube(i) => each!(i, |v| Interval::map_monotonic(v, |v| v * v * v)),
-        LeakyRelu(i, f) if *f >= 0.0 => each!(i, |v| Interval::map_monotonic(v, |v| if v > 0.0 { v } else { v * *f })),
-        Negate(i) => each!(i, |v| Interval::sub(c(0.0), v)),
-        Squeeze(i) => each!(i, |v| Interval::map_monotonic(v, squeeze)),
-        ConstAdd(i, k) => each!(i, |v| Interval::add(v, c(*k))),
-        ConstSub(k, i) => each!(i, |v| Interval::sub(c(*k), v)),
-        ConstMul(i, k) => each!(i, |v| Interval::mul(v, c(*k))),
-        ConstMin(i, k) => each!(i, |v| Interval::min(v, c(*k))),
-        ConstMax(i, k) => each!(i, |v| Interval::max(v, c(*k))),
-        Clamp(i, lo, hi) => each!(i, |v| Interval::clamp(v, *lo, *hi)),
-        Add(l, r) => both!(l, r, |a, b| Interval::add(a, b)),
-        Sub(l, r) => both!(l, r, |a, b| Interval::sub(a, b)),
-        Mul(l, r) => both!(l, r, |a, b| Interval::mul(a, b)),
-        Min(l, r, _) => both!(l, r, |a, b| Interval::min(a, b)),
-        Max(l, r, _) => both!(l, r, |a, b| Interval::max(a, b)),
+        Abs(i) => each!(i, |v| abs(v)),
+        Square(i) => each!(i, |v| {
+            let (low, high) = abs(v);
+            (low * low, high * high)
+        }),
+        Cube(i) => each!(i, |v| steady(v, |v| v * v * v)),
+        LeakyRelu(i, f) if *f >= 0.0 => each!(i, |v| steady(v, |v| if v > 0.0 { v } else { v * *f })),
+        Negate(i) => each!(i, |v| (-v.1, -v.0)),
+        Squeeze(i) => each!(i, |v| steady(v, squeeze)),
+        ConstAdd(i, k) => each!(i, |v| (v.0 + *k, v.1 + *k)),
+        ConstSub(k, i) => each!(i, |v| (*k - v.1, *k - v.0)),
+        ConstMul(i, k) => each!(i, |v| steady(v, |v| product(v, *k))),
+        ConstMin(i, k) => each!(i, |v| (least(v.0, *k), least(v.1, *k))),
+        ConstMax(i, k) => each!(i, |v| (most(v.0, *k), most(v.1, *k))),
+        Clamp(i, lo, hi) => each!(i, |v| steady(v, |v| most(least(v, *hi), *lo))),
+        Add(l, r) => both!(l, r, |a, b| add(a, b)),
+        Sub(l, r) => both!(l, r, |a, b| sub(a, b)),
+        Mul(l, r) => both!(l, r, |a, b| mul(a, b)),
+        Min(l, r, _) => both!(l, r, |a, b| (least(a.0, b.0), least(a.1, b.1))),
+        Max(l, r, _) => both!(l, r, |a, b| (most(a.0, b.0), most(a.1, b.1))),
         Lerp(a, f, t) => {
-            let (mut from, mut to) = (vec![INFINITE; out.len()], vec![INFINITE; out.len()]);
-            bound(f, ctx, over, &mut from);
-            bound(t, ctx, over, &mut to);
+            let (from, to) = (Bounds::of(f, ctx, over, out.len()), Bounds::of(t, ctx, over, out.len()));
             bound(a, ctx, over, out);
-            for ((o, f), t) in out.iter_mut().zip(from).zip(to) {
-                *o = lerp(*o, f, t);
+            for (((low, high), from), to) in out.low.iter_mut().zip(&mut out.high).zip(from.low.iter().zip(&from.high)).zip(to.low.iter().zip(&to.high)) {
+                (*low, *high) = lerp((*low, *high), (*from.0, *from.1), (*to.0, *to.1));
             }
+            from.release(ctx);
+            to.release(ctx);
         }
         LerpConstFirst(a, k, t) => both!(a, t, |a, t| lerp(a, c(*k), t)),
         LerpConstSecond(a, f, k) => both!(a, f, |a, f| lerp(a, f, c(*k))),
-        Select1 { below, above, .. } => both!(below, above, |a, b| Interval::encapsulating([a, b])),
+        Select1 { below, above, .. } => both!(below, above, |a, b| either(a, b)),
         Select { samplers, .. } => {
             bound(&samplers[0], ctx, over, out);
-            let mut other = vec![INFINITE; out.len()];
             for s in &samplers[1..] {
-                bound(s, ctx, over, &mut other);
-                for (o, other) in out.iter_mut().zip(&other) {
-                    *o = Interval::encapsulating([*o, *other]);
-                }
+                let other = Bounds::of(s, ctx, over, out.len());
+                out.with(&other, either);
+                other.release(ctx);
             }
         }
-        RangeChoiceConst { input, min, max, inside, outside } => each!(input, |v| match in_range(&v, *min, *max) {
-            Some(true) => c(*inside),
-            Some(false) => c(*outside),
-            None => Interval::encapsulating2(*inside, *outside),
-        }),
+        RangeChoiceConst { input, min, max, inside, outside } => each!(input, |v| choice(in_range(v, *min, *max), c(*inside), c(*outside))),
         RangeChoice { input, min, max, inside, outside } => {
-            let mut v = vec![INFINITE; out.len()];
-            bound(input, ctx, over, &mut v);
-            let surely = |yes: bool| v.iter().all(|v| in_range(v, *min, *max) == Some(yes));
-            if surely(true) {
+            let v = Bounds::of(input, ctx, over, out.len());
+            if v.iter().all(|v| in_range(v, *min, *max).0) {
+                v.release(ctx);
                 return bound(inside, ctx, over, out);
             }
             bound(outside, ctx, over, out);
-            if surely(false) {
-                return;
+            if v.iter().all(|v| in_range(v, *min, *max).1) {
+                return v.release(ctx);
             }
-            let mut other = vec![INFINITE; out.len()];
-            bound(inside, ctx, over, &mut other);
-            for ((o, inside), v) in out.iter_mut().zip(other).zip(&v) {
-                match in_range(v, *min, *max) {
-                    Some(true) => *o = inside,
-                    Some(false) => {}
-                    None => *o = Interval::encapsulating([*o, inside]),
-                }
+            let other = Bounds::of(inside, ctx, over, out.len());
+            for (((low, high), inside), v) in out.low.iter_mut().zip(&mut out.high).zip(other.low.iter().zip(&other.high)).zip(v.low.iter().zip(&v.high)) {
+                (*low, *high) = choice(in_range((*v.0, *v.1), *min, *max), (*inside.0, *inside.1), (*low, *high));
             }
+            other.release(ctx);
+            v.release(ctx);
         }
         Cache(_, i) => bound(i, ctx, over, out),
         Undivided(i) => bound(i, ctx, over, out),
@@ -277,20 +380,16 @@ fn bound(s: &Sampler, ctx: &mut Ctx, over: &Over, out: &mut [Interval]) {
             let g = over.grid;
             let mut v = ctx.acquire(g.size());
             b.sample_volume(&mut v, &g);
-            let mut most = vec![(f32::INFINITY, f32::NEG_INFINITY); out.len()];
+            out.fill((f32::INFINITY, f32::NEG_INFINITY));
             let (rows, across) = ((g.size_y / cell[1]) as usize, (g.size_z / cell[2]) as usize);
             for (i, column) in v.chunks_exact(g.size_y as usize).enumerate() {
                 let (x, z) = (i / g.size_z as usize / cell[0] as usize, i % g.size_z as usize / cell[2] as usize);
-                let boxes = &mut most[(x * across + z) * rows..][..rows];
-                for ((low, high), blocks) in boxes.iter_mut().zip(column.chunks_exact(cell[1] as usize)) {
+                let of = (x * across + z) * rows;
+                for ((low, high), blocks) in out.low[of..][..rows].iter_mut().zip(&mut out.high[of..][..rows]).zip(column.chunks_exact(cell[1] as usize)) {
                     for &v in blocks {
-                        *low = if v < *low { v } else { *low };
-                        *high = if v > *high { v } else { *high };
+                        (*low, *high) = either((*low, *high), c(v));
                     }
                 }
-            }
-            for (o, (low, high)) in out.iter_mut().zip(most) {
-                *o = Interval::of(low, high);
             }
             ctx.grids.push((s, g, v));
         }
@@ -303,12 +402,12 @@ fn bound(s: &Sampler, ctx: &mut Ctx, over: &Over, out: &mut [Interval]) {
                     let (_, grid, samples) = &ctx.grids[at];
                     if !between_corners(samples, grid, of, out) {
                         over.unsure.set(true);
-                        out.fill(INFINITE);
+                        out.fill(ANYTHING);
                     }
                 }
                 _ => {
                     over.unsure.set(over.unsure.get() || !a_number(input));
-                    out.fill(INFINITE);
+                    out.fill(ANYTHING);
                 }
             }
         }
@@ -317,44 +416,55 @@ fn bound(s: &Sampler, ctx: &mut Ctx, over: &Over, out: &mut [Interval]) {
             let g = &over.grid;
             let (Some(px), Some(pz)) = (upscale::plan(mode[0], cell[0], g.min_x, g.size_x, g.step_x), upscale::plan(mode[2], cell[2], g.min_z, g.size_z, g.step_z)) else {
                 over.unsure.set(over.unsure.get() || !a_number(input));
-                return out.fill(INFINITE);
+                return out.fill(ANYTHING);
             };
             let grid = Volume::stepped(px.sample_count, 1, pz.sample_count, px.sample_min, 0, pz.sample_min, px.sample_step, cell[1], pz.sample_step);
             let columns = Over { grid, columns: true, y0: over.y0.div_euclid(cell[1]) * cell[1], y1: (over.y1.div_euclid(cell[1]) + 1) * cell[1], cells: None, unsure: over.unsure };
-            let mut v = vec![INFINITE; grid.size()];
-            bound(input, ctx, &columns, &mut v);
-            let all = Interval::encapsulating(v);
+            let v = Bounds::of(input, ctx, &columns, grid.size());
+            let (low, high) = v.iter().fold((f32::INFINITY, f32::NEG_INFINITY), either);
+            v.release(ctx);
             // The mix is rounded a few times.
-            let e = 1e-5 * all.min.abs().max(all.max.abs());
-            out.fill(Interval::add(all, Interval::symmetric(e)));
+            let e = 1e-5 * most(low.abs(), high.abs());
+            out.fill((low - e, high + e));
         }
         _ => {
             over.unsure.set(over.unsure.get() || !a_number(s));
-            out.fill(INFINITE);
+            out.fill(ANYTHING);
         }
     }
-    for o in out.iter_mut() {
-        if o.is_nai() {
-            over.unsure.set(true);
-            *o = INFINITE;
-        }
+    // What came to no number.
+    let mut odd = false;
+    for (low, high) in out.low.iter().zip(&out.high) {
+        odd |= low.is_nan() | high.is_nan();
+    }
+    if odd {
+        over.unsure.set(true);
+        out.each(|v| if v.0.is_nan() || v.1.is_nan() { ANYTHING } else { v });
     }
 }
 
-/// Whether all numbers of `v` are from `min` to below `max`, or none is. None if it may be either.
-fn in_range(v: &Interval, min: f32, max: f32) -> Option<bool> {
-    if v.min >= min + MARGIN && v.max < max - MARGIN {
-        Some(true)
-    } else if v.max < min - MARGIN || v.min >= max + MARGIN {
-        Some(false)
-    } else {
-        None
-    }
+/// Whether all numbers of `v` are from `min` to below `max`, and whether none is.
+#[inline(always)]
+fn in_range(v: Pair, min: f32, max: f32) -> (bool, bool) {
+    ((v.0 >= min + MARGIN) & (v.1 < max - MARGIN), (v.1 < min - MARGIN) | (v.0 >= max + MARGIN))
 }
 
-fn lerp(alpha: Interval, from: Interval, to: Interval) -> Interval {
-    let known = |i: &Interval| i.min.is_finite() && i.max.is_finite();
-    if [alpha, from, to].iter().all(known) { Interval::lerp(alpha, from, to) } else { INFINITE }
+#[inline(always)]
+fn choice((all, none): (bool, bool), inside: Pair, outside: Pair) -> Pair {
+    let any = either(inside, outside);
+    let of = |any: f32, inside: f32, outside: f32| {
+        let v = if none { outside } else { any };
+        if all { inside } else { v }
+    };
+    (of(any.0, inside.0, outside.0), of(any.1, inside.1, outside.1))
+}
+
+#[inline(always)]
+fn lerp(alpha: Pair, from: Pair, to: Pair) -> Pair {
+    let mix = |from: f32, to: f32| steady(alpha, |a| from + product(a, to - from));
+    let (low, high) = either(either(mix(from.0, to.0), mix(from.1, to.0)), either(mix(from.0, to.1), mix(from.1, to.1)));
+    let known = alpha.0.abs() + alpha.1.abs() + from.0.abs() + from.1.abs() + to.0.abs() + to.1.abs() < f32::INFINITY;
+    (if known { low } else { ANYTHING.0 }, if known { high } else { ANYTHING.1 })
 }
 
 #[cfg(test)]
@@ -363,6 +473,37 @@ mod tests {
     use crate::world::worldgen::biome::{self, Source};
     use crate::world::worldgen::router;
     use crate::world::worldgen::terrain::Generator;
+
+    /// Whatever numbers go in, what comes out lies within what is said of it.
+    #[test]
+    fn pairs_hold_all_there_is() {
+        let mut r = crate::world::worldgen::rand::Random::xoroshiro(1);
+        for _ in 0..100_000 {
+            let ends = [f32::NEG_INFINITY, -2.0, -1.0, -0.5, 0.0, 0.25, 1.0, 3.0, f32::INFINITY];
+            // A pair and a number in it.
+            let mut any = || {
+                let (i, j) = (r.next_int_bound(9) as usize, r.next_int_bound(9) as usize);
+                let (low, high) = (ends[i.min(j)], ends[i.max(j)]);
+                let within = low.max(-1e6) + (high.min(1e6) - low.max(-1e6)) * r.next_float();
+                ((low, high), if low == high && low.is_infinite() { low } else { within.clamp(low, high) })
+            };
+            let ((a, x), (b, y), (c, z)) = (any(), any(), any());
+            let holds = |v: Pair, of: f32| {
+                let e = if of.is_finite() { of.abs() * 1e-5 + 1e-5 } else { 0.0 };
+                of.is_nan() || v.0.is_nan() || v.1.is_nan() || v.0 <= of + e && of - e <= v.1
+            };
+            assert!(holds(add(a, b), x + y), "{x} + {y}");
+            assert!(holds(sub(a, b), x - y), "{x} - {y}");
+            assert!(holds(mul(a, b), x * y), "{x} * {y}");
+            assert!(holds(abs(a), x.abs()), "|{x}|");
+            assert!(holds(either(a, b), x) && holds(either(a, b), y), "{x} or {y}");
+            assert!(holds(lerp(a, b, c), y + x * (z - y)), "{x} from {y} to {z}");
+            let (all, none) = in_range(a, -0.5, 1.0);
+            assert!(!all || (-0.5..1.0).contains(&x), "{x} surely");
+            assert!(!none || !(-0.5..1.0).contains(&x), "{x} surely not");
+            assert!(holds(choice((all, none), b, c), if (-0.5..1.0).contains(&x) { y } else { z }));
+        }
+    }
 
     /// No density above the sky's start is above zero, in all dimensions; and most of the
     /// overworld's height is found to be sky.

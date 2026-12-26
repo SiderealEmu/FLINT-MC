@@ -701,6 +701,154 @@ impl Df {
     }
 }
 
+/// From where on down, and from where on up, all values of a function are the same to whoever asks for it.
+#[derive(Clone, Copy)]
+struct Wanted {
+    low: f32,
+    high: f32,
+}
+
+impl Wanted {
+    const ALL: Wanted = Wanted { low: f32::NEG_INFINITY, high: f32::INFINITY };
+
+    /// The same of what is multiplied by a number and then has another added.
+    fn before(self, times: f32, plus: f32) -> Self {
+        // (Wider than a rounding can matter.)
+        let back = |v: f32, out: f32| {
+            let v = (v - plus) / times;
+            v + (v.abs() + 1.0) * 1e-4 * out
+        };
+        if times > 0.0 {
+            Self { low: back(self.low, -1.0), high: back(self.high, 1.0) }
+        } else if times < 0.0 {
+            Self { low: back(self.high, -1.0), high: back(self.low, 1.0) }
+        } else {
+            Self::ALL
+        }
+    }
+
+    fn within(self, low: f32, high: f32) -> Self {
+        // (All of it may be the same to them: then any value will do, and one of them is `high`.)
+        Self { low: self.low.max(low), high: self.high.min(high) }
+    }
+}
+
+/// What `Df::ask` came by.
+#[derive(Default)]
+struct Asked {
+    /// Values that some functions are known to be below wherever they are asked for now.
+    below: Vec<(DfRef, f32)>,
+    /// The kept functions it is about, and from where on up they are all the same.
+    found: Vec<(DfRef, f32)>,
+    /// What was asked for in full already, with nothing known.
+    all: std::collections::HashSet<*const Df>,
+}
+
+impl Df {
+    /// The kept functions in this one that have an old blended noise added last, and which this one can't
+    /// tell apart from some value on up (that is given): vanilla's ground asks of `sloped_cheese`
+    /// whether it is below 1.5625, what it is if so, and else for what is left of 1.5 less 0.64 of it, but
+    /// never less than 0. That is 0 from 2.34 on, which all rock is that lies deeper than some 20 blocks.
+    fn enough_of(self: &DfRef) -> Vec<(DfRef, f32)> {
+        let mut asked = Asked::default();
+        self.ask(Wanted::ALL, &mut asked);
+        asked.found.retain(|(_, enough)| *enough < f32::INFINITY);
+        asked.found
+    }
+
+    /// What is behind names.
+    fn plain<'a>(self: &'a DfRef) -> &'a DfRef {
+        match &**self {
+            Df::Holder(n) => n.get().plain(),
+            _ => self,
+        }
+    }
+
+    /// Goes through all that is asked for if this is asked for `wanted`.
+    fn ask(self: &DfRef, wanted: Wanted, asked: &mut Asked) {
+        use Df::*;
+        let this = self.plain();
+        match &**this {
+            Cache(i) => {
+                if matches!(&**i.plain(), Binary(Bin::Add, _, n) if matches!(**n.plain(), OldBlended { .. })) {
+                    let high = asked.below.iter().filter(|(of, _)| **of == **this).fold(wanted.high, |high, (_, b)| high.min(*b));
+                    match asked.found.iter_mut().find(|(of, _)| **of == **i) {
+                        Some((_, most)) => *most = most.max(high),
+                        None => asked.found.push((i.clone(), high)),
+                    }
+                }
+                i.ask(wanted, asked)
+            }
+            Unary(Un::Squeeze, i) => i.ask(Wanted { low: -1.0, high: 1.0 }, asked),
+            Unary(Un::Negate, i) => i.ask(wanted.before(-1.0, 0.0), asked),
+            Clamp(i, low, high) => i.ask(wanted.within(*low, *high), asked),
+            Binary(op, l, r) => {
+                let (lc, rc) = (konst(l.plain()), konst(r.plain()));
+                match (op, lc, rc) {
+                    (Bin::Add, None, Some(c)) => l.ask(wanted.before(1.0, c), asked),
+                    (Bin::Add, Some(c), None) => r.ask(wanted.before(1.0, c), asked),
+                    (Bin::Sub, None, Some(c)) => l.ask(wanted.before(1.0, -c), asked),
+                    (Bin::Sub, Some(c), None) => r.ask(wanted.before(-1.0, c), asked),
+                    (Bin::Mul, None, Some(c)) => l.ask(wanted.before(c, 0.0), asked),
+                    (Bin::Mul, Some(c), None) => r.ask(wanted.before(c, 0.0), asked),
+                    // What is above all the other can be never comes out.
+                    (Bin::Min, ..) => {
+                        l.ask(wanted.within(f32::NEG_INFINITY, r.range().max), asked);
+                        r.ask(wanted.within(f32::NEG_INFINITY, l.range().max), asked);
+                    }
+                    (Bin::Max, ..) => {
+                        l.ask(wanted.within(r.range().min, f32::INFINITY), asked);
+                        r.ask(wanted.within(l.range().min, f32::INFINITY), asked);
+                    }
+                    _ => {
+                        l.ask(Wanted::ALL, asked);
+                        r.ask(Wanted::ALL, asked);
+                    }
+                }
+            }
+            RangeChoice(i, _, max, inside, outside) => {
+                // (From `max` on up all are outside.)
+                i.ask(Wanted { low: f32::NEG_INFINITY, high: *max }, asked);
+                asked.below.push((i.plain().clone(), *max));
+                inside.ask(wanted, asked);
+                asked.below.pop();
+                outside.ask(wanted, asked);
+            }
+            IntervalSelect(i, thresholds, of) => {
+                i.ask(Wanted { low: f32::NEG_INFINITY, high: thresholds.last().copied().unwrap_or(f32::INFINITY) }, asked);
+                of.iter().for_each(|f| f.ask(wanted, asked));
+            }
+            // Those that look at other places, of which nothing is known, and those that do with it what they like.
+            _ => {
+                let below = std::mem::take(&mut asked.below);
+                this.each_child(&mut |c| {
+                    if asked.all.insert(Arc::as_ptr(c.plain())) {
+                        c.ask(Wanted::ALL, asked);
+                    }
+                });
+                asked.below = below;
+            }
+        }
+    }
+
+    fn each_child(self: &DfRef, f: &mut dyn FnMut(&DfRef)) {
+        self.rewrite_children(&mut |c| {
+            f(c);
+            c.clone()
+        });
+    }
+
+    /// Whether `part` is somewhere in it (or it is `part`).
+    fn is_made_of(self: &DfRef, part: &DfRef) -> bool {
+        let this = self.plain();
+        let mut found = **this == **part.plain();
+        if !found {
+            this.each_child(&mut |c| found = found || c.is_made_of(part));
+        }
+        found
+    }
+}
+
 /// `Beardifier.RANGE`.
 fn beardifier_range() -> Interval {
     Interval::of(-1.0, 1.0)
@@ -749,11 +897,14 @@ pub struct Compiler {
     next_id: usize,
     /// Whether what was compiled since this was last put to false has a `domain_warp` in it.
     warps: bool,
+    /// While the ground's density is compiled: what it keeps of others that it only wants to know up to a
+    /// value (`Df::enough_of`), what that is, and what it turned into.
+    enough: Vec<(DfRef, f32, Option<DfRef>)>,
 }
 
 impl Compiler {
     pub fn new(ctx: CompileCtx) -> Self {
-        Self { ctx, prepared: Vec::new(), compiled: Vec::new(), next_id: 0, warps: false }
+        Self { ctx, prepared: Vec::new(), compiled: Vec::new(), next_id: 0, warps: false, enough: Vec::new() }
     }
 
     /// `getSampler`: compile once per distinct function.
@@ -769,6 +920,26 @@ impl Compiler {
         }
         let s = Arc::new(s);
         self.compiled.push((f.clone(), s.clone()));
+        s
+    }
+
+    /// `sampler` of a function that asks for so much noise that it pays to leave out what it can't tell
+    /// from other values.
+    pub fn sparing_sampler(&mut self, f: &DfRef) -> Arc<Sampler> {
+        self.enough = f.enough_of().into_iter().map(|(of, enough)| (of, enough, None)).collect();
+        if self.enough.is_empty() {
+            return self.sampler(f);
+        }
+        let (before, compiled) = (self.prepared.len(), self.compiled.len());
+        let s = self.sampler(f);
+        // What others share must not be made of what only this one is content with.
+        self.compiled.truncate(compiled);
+        let enough = std::mem::take(&mut self.enough);
+        let mut i = 0;
+        self.prepared.retain(|(of, _)| {
+            i += 1;
+            i <= before || !enough.iter().any(|(e, _, _)| of.is_made_of(e))
+        });
         s
     }
 
@@ -792,14 +963,36 @@ impl Compiler {
         if let Some((_, p)) = self.prepared.iter().find(|(k, _)| Arc::ptr_eq(k, input) || **k == **input) {
             return p.clone();
         }
+        let sparing = self.enough.iter().position(|(of, _, _)| Arc::ptr_eq(of, input) || **of == **input);
+        if let Some(p) = sparing.and_then(|i| self.enough[i].2.clone()) {
+            return p;
+        }
         let id = self.next_id;
         self.next_id += 1;
         let opt = self.optimize(input);
         self.warps = false;
-        let sampler = Arc::new(self.compile(&opt));
-        let p: DfRef = Arc::new(Df::Prepared(Arc::new(Prepared { id, range: opt.range(), axes: opt.axes(), input: sampler, warps: self.warps })));
+        let sampler = match &*opt {
+            Df::Binary(Bin::Add, to, n)
+                if let Some(i) = sparing
+                    && let Some(n) = self.blended(n) =>
+            {
+                Sampler::AddBlended { to: Box::new(self.compile(to)), n, enough: self.enough[i].1 }
+            }
+            _ => self.compile(&opt),
+        };
+        let p: DfRef = Arc::new(Df::Prepared(Arc::new(Prepared { id, range: opt.range(), axes: opt.axes(), input: Arc::new(sampler), warps: self.warps })));
+        if let Some(i) = sparing {
+            self.enough[i].2 = Some(p.clone());
+            return p;
+        }
         self.prepared.push((input.clone(), p.clone()));
         p
+    }
+
+    /// The noise that `f` is, if it is an `old_blended_noise`.
+    fn blended(&self, f: &Df) -> Option<Arc<noise::Blended>> {
+        let Df::OldBlended { xz_scale, y_scale, xz_factor, y_factor, smear } = f else { return None };
+        Some(Arc::new(noise::Blended::new(&mut self.ctx.random_for("minecraft:terrain"), *xz_scale, *y_scale, *xz_factor, *y_factor, *smear)))
     }
 
     fn compile(&mut self, f: &DfRef) -> Sampler {
@@ -1029,18 +1222,7 @@ impl Compiler {
                 r.consume(17292);
                 Sampler::EndIslands(Arc::new(Simplex::new_scaled(&mut r, 0.0)))
             }
-            OldBlended { xz_scale, y_scale, xz_factor, y_factor, smear } => {
-                let mut r = self.ctx.random_for("minecraft:terrain");
-                let xzm = 684.412 * xz_scale;
-                let ym = 684.412 * y_scale;
-                let limit_smear = ym * smear;
-                let main_smear = limit_smear / y_factor;
-                let min = Arc::new(noise::blended_fbm(&mut r, -15, limit_smear, 0.99998474f32 as f64));
-                let max = Arc::new(noise::blended_fbm(&mut r, -15, limit_smear, 0.99998474f32 as f64));
-                let main = Arc::new(noise::blended_fbm(&mut r, -7, main_smear, 12.75));
-                let choice = Sampler::Clamp(b(Sampler::ConstAdd(b(Sampler::Noise { n: main, xz: xzm / xz_factor, y: ym / y_factor }), 0.5)), 0.0, 1.0);
-                Sampler::Lerp(b(choice), b(Sampler::Noise { n: min, xz: xzm, y: ym }), b(Sampler::Noise { n: max, xz: xzm, y: ym }))
-            }
+            OldBlended { .. } => Sampler::Blended(self.blended(f).unwrap()),
             Round(t, i, m) => {
                 let s = b(self.compile(i));
                 if konst(m) == Some(1.0) { Sampler::Round(*t, s) } else { Sampler::RoundMultiple(*t, s, b(self.compile(m))) }
@@ -1124,6 +1306,35 @@ mod tests {
         assert_eq!(at(5, 1, "mirrored_repeat"), [0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4]);
         assert_eq!(at(5, 1, "clamp_to_edge"), [4, 4, 4, 4, 4, 3, 2, 1, 0, 0, 0, 0, 0]);
         at(i32::MIN, i32::MAX, "repeat");
+    }
+
+    /// From where on up nobody can tell the values of a kept noise apart.
+    #[test]
+    fn enough_is_enough() {
+        let noise = serde_json::json!({"type": "old_blended_noise", "xz_scale": 0.25, "y_scale": 0.125, "xz_factor": 80, "y_factor": 160, "smear_scale_multiplier": 8});
+        let add = |a: Value, b: Value| serde_json::json!({"type": "add", "left": a, "right": b});
+        let mul = |a: Value, b: Value| serde_json::json!({"type": "mul", "left": a, "right": b});
+        let y = |from: f64, to: f64| serde_json::json!({"type": "gradient", "axis": "y", "from_coordinate": -64, "to_coordinate": 320, "from_value": from, "to_value": to});
+        let kept = serde_json::json!({"type": "cache", "input": add(y(9.0, -9.0), noise.clone())});
+        let clamp = |i: Value, min: f64, max: f64| serde_json::json!({"type": "clamp", "input": i, "min": min, "max": max});
+        let enough = |json: Value| Loader::default().parse(&json).unwrap().enough_of().iter().map(|e| e.1).collect::<Vec<_>>();
+        assert!(enough(kept.clone()).is_empty());
+        assert!(enough(add(kept.clone(), y(1.0, 2.0))).is_empty());
+        let near = |json: Value, want: f32| {
+            let got = enough(json.clone());
+            assert!(got.len() == 1 && got[0] >= want && got[0] < want + 0.001, "{json}: {got:?} for {want}");
+        };
+        near(clamp(kept.clone(), -1.0, 1.0), 1.0);
+        near(clamp(add(mul(kept.clone(), 2.0.into()), 1.0.into()), -1.0, 4.0), 1.5);
+        near(clamp(add(mul(kept.clone(), (-0.5).into()), 1.0.into()), 0.0, 0.5), 2.0);
+        near(serde_json::json!({"type": "min", "left": kept, "right": y(3.0, 5.0)}), 5.0);
+        let choice = |inside: Value, outside: Value| serde_json::json!({"type": "range_choice", "input": kept, "min_inclusive": -1000, "max_exclusive": 1.5, "when_in_range": inside, "when_out_of_range": outside});
+        near(choice(kept.clone(), y(0.0, 1.0)), 1.5);
+        near(choice(kept.clone(), clamp(kept.clone(), 0.0, 3.0)), 3.0);
+        assert!(enough(choice(y(0.0, 1.0), kept.clone())).is_empty());
+        // Somewhere else it can be anything.
+        let elsewhere = serde_json::json!({"type": "domain_warp", "input": kept, "offset_x": 3});
+        assert!(enough(choice(elsewhere, y(0.0, 1.0))).is_empty());
     }
 
     /// `domain_warp` gives what its input has at the place it moves to, asked for one block or for
