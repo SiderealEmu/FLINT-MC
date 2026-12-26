@@ -181,6 +181,14 @@ impl Many {
         done
     }
 
+    /// The last one took the place of `old`, which was broken just before: what `old` tells the
+    /// blocks around it when it goes, it tells them once more at the end.
+    pub(super) fn after(&mut self, old: u16) {
+        if let Some(last) = self.put.last_mut() {
+            last.1 = old;
+        }
+    }
+
     /// Whether these can go into the world together, as `Sim::lay_blocks` lays them: each place
     /// is a barrier until its block has its turn, and then nobody around does anything. If so,
     /// they are put on the list.

@@ -229,13 +229,18 @@ impl Sim {
                         continue;
                     }
                     let edge = x == lo[0] || x == hi[0] || y == lo[1] || y == hi[1] || z == lo[2] || z == hi[2];
+                    let old = if destroy { self.bs(pos) } else { ids::AIR };
                     let affected = destroy && self.destroy_for_command(pos);
                     let input = match edge {
                         false if outline => None,
                         false if hollow => Some(&air),
                         _ => Some(&b),
                     };
-                    if input.is_some_and(|i| blocks.place(self, i, pos)) || affected {
+                    let placed = input.is_some_and(|i| blocks.place(self, i, pos));
+                    if placed && destroy {
+                        blocks.after(old);
+                    }
+                    if placed || affected {
                         count += 1;
                     }
                 }
@@ -310,8 +315,12 @@ impl Sim {
                     }
                     let to = [dlo[0] + x - lo[0], dlo[1] + y - lo[1], dlo[2] + z - lo[2]];
                     let before = self.in_dim(into, |s| s.world.get_block(to[0], to[1], to[2]));
-                    self.store_container(pos, false);
-                    let be = self.world.block_entity(x, y, z);
+                    let be = if registry().info(state).has(flag::BLOCK_ENTITY) {
+                        self.store_live_block(pos);
+                        self.world.block_entity(x, y, z)
+                    } else {
+                        None
+                    };
                     lay.add(pos, Laid { pos: to, state, be, before });
                 }
             }
