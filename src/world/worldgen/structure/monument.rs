@@ -357,9 +357,10 @@ fn water_box(c: &Cx, w: &mut Region, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32
     static KEEP: OnceLock<[u16; 4]> = OnceLock::new();
     let keep = KEEP.get_or_init(|| [bs!("ice"), bs!("packed_ice"), bs!("blue_ice"), bs!("water")].map(block_of));
     let water = bs!("water");
-    for y in y0..=y1 {
-        for x in x0..=x1 {
-            for z in z0..=z1 {
+    let [(xa, xb), (ya, yb), (za, zb)] = c.b.part_in(c.cbb, x0, y0, z0, x1, y1, z1);
+    for y in ya..=yb {
+        for x in xa..=xb {
+            for z in za..=zb {
                 let s = c.b.get(w, x, y, z, c.cbb);
                 if !keep.contains(&block_of(s)) {
                     if c.b.world_y(y) >= c.sea && s != water {
@@ -395,9 +396,10 @@ fn default_floor(c: &Cx, w: &mut Region, x_off: i32, z_off: i32, down_opening: b
 #[allow(clippy::too_many_arguments)]
 fn fill_only(c: &Cx, w: &mut Region, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32, s: u16) {
     let water = bs!("water");
-    for y in y0..=y1 {
-        for x in x0..=x1 {
-            for z in z0..=z1 {
+    let [(xa, xb), (ya, yb), (za, zb)] = c.b.part_in(c.cbb, x0, y0, z0, x1, y1, z1);
+    for y in ya..=yb {
+        for x in xa..=xb {
+            for z in za..=zb {
                 if c.b.get(w, x, y, z, c.cbb) == water {
                     c.b.place(w, s, x, y, z, c.cbb);
                 }

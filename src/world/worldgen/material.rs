@@ -14,10 +14,13 @@ use super::volume::Volume;
 use crate::data::blocks::registry;
 use crate::data::generated as ids;
 use serde_json::Value;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+
+mod rock;
+pub use rock::Inside;
 
 /// A material condition, resolved for one `RandomState`.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Cond {
     Biome(Arc<[bool]>),
     Noise { slot: usize, is3d: bool, min: f64, max: f64 },
@@ -32,7 +35,7 @@ enum Cond {
     StoneDepth { offset: i32, add_surface: bool, secondary: i32, ceiling: bool },
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Rule {
     Block(u16),
     Bandlands,
@@ -60,6 +63,11 @@ impl Cond {
     }
 
     /// Whether it holds for a block, for those kinds that ask for nothing but its place and biome.
+    /// How likely a gradient holds at a height between its ends.
+    fn chance(y: i32, true_at: i32, false_at: i32) -> f64 {
+        1.0 + ((y - true_at) as f64 / (false_at - true_at) as f64) * (0.0 - 1.0)
+    }
+
     fn of_block(&self, x: i32, y: i32, z: i32, b: BiomeId, sea_level: i32) -> bool {
         match self {
             Cond::VGrad { true_at, false_at, random } => {
@@ -69,8 +77,7 @@ impl Cond {
                 if y >= *false_at {
                     return false;
                 }
-                let p = 1.0 + ((y - true_at) as f64 / (false_at - true_at) as f64) * (0.0 - 1.0);
-                (random.at(x, y, z).next_float() as f64) < p
+                (random.at(x, y, z).next_float() as f64) < Cond::chance(y, *true_at, *false_at)
             }
             Cond::Temperature => biome::cold_enough_to_snow(b, x, y, z, sea_level),
             _ => unreachable!("asks for more"),
@@ -82,11 +89,16 @@ impl Rule {
     /// What is left of it in a biome, None if nothing: a plugin with a hundred biomes has rules for
     /// each of them, of which a block needs those of its own.
     fn only_in(&self, b: BiomeId) -> Option<Rule> {
+        self.left(&|c| c.known_in(b), true)
+    }
+
+    /// What is left of it where some conditions are known, with its ore veins or without them.
+    fn left(&self, known: &dyn Fn(&Cond) -> Option<bool>, veins: bool) -> Option<Rule> {
         match self {
             Rule::Sequence(all) => {
                 let mut left = Vec::new();
                 for r in all {
-                    match r.only_in(b) {
+                    match r.left(known, veins) {
                         Some(Rule::Sequence(of)) => left.extend(of),
                         Some(r) => left.push(r),
                         None => {}
@@ -98,11 +110,12 @@ impl Rule {
                 }
                 if left.len() < 2 { left.pop() } else { Some(Rule::Sequence(left)) }
             }
-            Rule::If(c, inner) => match c.known_in(b) {
-                Some(true) => inner.only_in(b),
+            Rule::If(c, inner) => match known(c) {
+                Some(true) => inner.left(known, veins),
                 Some(false) => None,
-                None => Some(Rule::If(c.clone(), Box::new(inner.only_in(b)?))),
+                None => Some(Rule::If(c.clone(), Box::new(inner.left(known, veins)?))),
             },
+            Rule::OreVein { .. } if !veins => None,
             r => Some(r.clone()),
         }
     }
@@ -113,6 +126,12 @@ pub struct Rules {
     root: Rule,
     /// What is left of them in each biome, worked out when a block of it is first asked for.
     in_biome: Vec<OnceLock<Option<Rule>>>,
+    /// The same for the inside of the rock, and the layers that these have among them.
+    rocks: Vec<OnceLock<rock::Rock>>,
+    rock_layers: Mutex<Vec<Arc<rock::Layers>>>,
+    no_rock: rock::Layers,
+    /// Whether any of them asks for the surface that the noise knows of.
+    has_surface: bool,
     getters: Vec<Getter>,
     getter_keys: Vec<DfRef>,
     /// Getters in the order vanilla prefills them when it compiles the rules for a chunk.
@@ -403,8 +422,12 @@ impl Rules {
         let Builder { getters, keys, prefill, noises, .. } = b;
         let mut bands_random = rs.random.from_hash("minecraft:clay_bands");
         Ok(Rules {
+            has_surface: root.asks_surface(),
             root,
             in_biome: registry().biomes.iter().map(|_| OnceLock::new()).collect(),
+            rocks: registry().biomes.iter().map(|_| OnceLock::new()).collect(),
+            rock_layers: Mutex::default(),
+            no_rock: rock::Layers::default(),
             getters,
             getter_keys: keys,
             prefill,
@@ -426,6 +449,11 @@ impl Rules {
 
     fn in_biome(&self, b: BiomeId) -> Option<&Rule> {
         self.in_biome[b as usize].get_or_init(|| self.root.only_in(b)).as_ref()
+    }
+
+    fn rock(&self, b: BiomeId) -> &rock::Rock {
+        let heights = self.anchors.min_y..self.anchors.min_y + self.anchors.height;
+        self.rocks[b as usize].get_or_init(|| rock::Rock::new(self.in_biome(b), heights, self.surface_secondary.bound(), &self.rock_layers))
     }
 
     fn surface_depth(&self, x: i32, z: i32) -> i32 {
@@ -498,6 +526,12 @@ pub struct State<'r> {
     biome: Option<BiomeId>,
     /// Which biomes the chunk has (`see_biomes`).
     biomes: Vec<BiomeId>,
+    /// What is below the surface, if it is the same in all of these.
+    below: Option<&'r rock::Layers>,
+    /// What `lay` has put down in the chunk.
+    laid: [rock::Laid<'r>; 2],
+    /// Of each density of an ore vein: a column (as `update_xz`) and `vein_ends` there.
+    vein_ends: Vec<(i64, usize, (i32, i32))>,
     /// The last answer of `biome_run`: the column (as `update_xz`), its lowest and highest
     /// block and their biome.
     run: (i64, i32, i32, BiomeId),
@@ -568,6 +602,9 @@ impl<'r> State<'r> {
             dug: i32::MAX,
             biome: None,
             biomes: Vec::new(),
+            below: None,
+            laid: [(&rules.no_rock, 0..0), (&rules.no_rock, 0..0)],
+            vein_ends: Vec::new(),
             run: (start - 1, 0, 0, 0),
             block_y: 0,
             water_height: 0,
@@ -635,19 +672,21 @@ impl<'r> State<'r> {
         }
         if self.min_surface.0 != self.update_xz {
             let level = match self.vol2d.index_of_block(self.block_x, 0, self.block_z) {
-                Some(i) => {
-                    if self.prelim_buf.is_none() {
-                        let mut b = vec![0f32; self.vol2d.size()];
-                        self.prelim.sample_volume(ctx, &mut b, &self.vol2d);
-                        self.prelim_buf = Some(b);
-                    }
-                    self.prelim_buf.as_ref().unwrap()[i]
-                }
+                Some(i) => self.levels(ctx)[i],
                 None => self.prelim.sample_value(ctx, self.block_x, 0, self.block_z),
             };
             self.min_surface = (self.update_xz, ((level as f64).floor() as i32 + self.surface_depth - 8).min(self.dug));
         }
         self.min_surface.1
+    }
+
+    /// The surface that the noise knows of, in each column of the chunk.
+    fn levels(&mut self, ctx: &mut Ctx) -> &[f32] {
+        self.prelim_buf.get_or_insert_with(|| {
+            let mut b = vec![0f32; self.vol2d.size()];
+            self.prelim.sample_volume(ctx, &mut b, &self.vol2d);
+            b
+        })
     }
 
     fn get_density(&mut self, ctx: &mut Ctx, g: usize) -> f32 {
@@ -759,6 +798,9 @@ impl<'r> State<'r> {
                 }
             });
         }
+        let mut below = seen.iter().map(|&b| &self.rules.rock(b).below);
+        let first = below.next();
+        self.below = first.filter(|first| below.all(|b| Arc::ptr_eq(b, first))).map(|b| &**b);
     }
 
     /// The biome of this column's block at `y`, and how far down, to `low` at most, the blocks
@@ -843,21 +885,26 @@ impl<'r> State<'r> {
                 }
             }
             Rule::OreVein { density, .. } => {
-                if self.veins_off || self.never_positive[*density] && self.xz_in_volume && s.low >= self.vol.min_y && s.high <= self.vol.max_y() {
+                if self.veins_off {
                     return Ok(false);
                 }
-                // No ore where the vein's density is not above zero.
-                let (Some(d), false) = (&self.getters[*density].0, self.rules.getters[*density].is2d) else { return Err(Varies) };
-                let at = |y: i32| d.index_of_block(self.block_x, y, self.block_z);
-                let (Some(a), Some(b), 1) = (at(s.low), at(s.high), self.vol.step_y) else { return Err(Varies) };
-                let none = d.run(a, b).iter().rev().take_while(|&&d| d <= 0.0).count() as i32;
-                if none == 0 {
-                    return Err(Varies);
-                }
-                s.low = s.high - none + 1;
+                s.low = s.high - self.no_vein(*density, s.low, s.high).ok_or(Varies)? + 1;
                 Ok(false)
             }
         }
+    }
+
+    /// How many of a column's blocks from `low` to `high` have no ore vein, counted from the highest down:
+    /// its density is not above zero there. None if the highest has one, or if nothing is known of it.
+    fn no_vein(&self, density: usize, low: i32, high: i32) -> Option<i32> {
+        if self.never_positive[density] && self.xz_in_volume && low >= self.vol.min_y && high <= self.vol.max_y() {
+            return Some(high - low + 1);
+        }
+        let (Some(d), false) = (&self.getters[density].0, self.rules.getters[density].is2d) else { return None };
+        let at = |y: i32| d.index_of_block(self.block_x, y, self.block_z);
+        let (Some(a), Some(b), 1) = (at(low), at(high), self.vol.step_y) else { return None };
+        let none = d.run(a, b).iter().rev().take_while(|&&d| d <= 0.0).count() as i32;
+        (none > 0).then_some(none)
     }
 
     /// `test` for the blocks of a stretch, which ends where the answer does. None if each block has
