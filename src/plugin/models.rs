@@ -60,6 +60,9 @@ pub const MOST_MOVES: i32 = 100;
 /// The number of the first move of a model that was shown at its display's place, which has 0 (one
 /// shown elsewhere has 1).
 const FIRST_MOVE: i32 = 2;
+/// How many blocks round its place Bedrock looks for a model that says nothing else (`reach`). Where
+/// none of that is in view, Bedrock leaves the model out, also if it is drawn somewhere else.
+const REACH: u32 = 2;
 /// How far a model can stand from its display's place, in sixteenths of its own size.
 const FARTHEST: f32 = 4096.0;
 /// Models in one family.
@@ -155,6 +158,14 @@ pub struct Model {
     /// and which of the family it is.
     pub actor: String,
     pub skin: usize,
+    /// How many blocks round its place Bedrock looks for it.
+    pub reach: u32,
+}
+
+/// How many blocks a model's JSON says it reaches from its place (`"flint:reach"`).
+fn reach(model: &str) -> u32 {
+    let v: Json = serde_json::from_str(model).unwrap_or_default();
+    v.get("flint:reach").and_then(Json::as_f64).map_or(REACH, |r| r.ceil().clamp(REACH as f64, 4096.0) as u32)
 }
 
 fn floats<const N: usize>(v: Option<&Json>) -> Option<[f32; N]> {
@@ -343,6 +354,7 @@ impl Model {
             keys: m.textures.iter().map(|(k, _)| k.clone()).collect(),
             textures: m.textures.iter().map(|(_, png)| png.clone()).collect(),
             rid: FIRST_RID + k as i32,
+            reach: reach(&m.model),
         }
     }
 
@@ -680,15 +692,15 @@ fn glide() -> (String, String) {
 }
 
 /// A model's boxes as geometry, in the bones the animation moves.
-fn geometry(id: &str, width: u32, height: u32, cubes: &[Json]) -> Json {
+fn geometry(id: &str, width: u32, height: u32, cubes: &[Json], reach: u32) -> Json {
     let pivot = json!([0, 8, 0]);
     json!({
         "description": {
             "identifier": id,
             "texture_width": width,
             "texture_height": height,
-            "visible_bounds_width": 4,
-            "visible_bounds_height": 4,
+            "visible_bounds_width": 2 * reach,
+            "visible_bounds_height": 2 * reach,
             "visible_bounds_offset": [0, 0.5, 0],
         },
         "bones": [
@@ -726,10 +738,10 @@ pub fn bedrock_files(models: &[Model], files: &mut Vec<(String, Vec<u8>)>) {
                 sheets.len() - 1
             });
             skins[0].push(format!("Texture.{}", place(n)));
-            let shape = (side, side * m.textures.len().max(1) as u32, m.elements.iter().map(|e| cube(e, side)).collect::<Vec<Json>>());
+            let shape = (side, side * m.textures.len().max(1) as u32, m.elements.iter().map(|e| cube(e, side)).collect::<Vec<Json>>(), m.reach);
             let n = geometries.iter().position(|g| *g == shape).unwrap_or_else(|| {
                 let id = format!("geometry.flint.{name}{}", suffix(geometries.len()));
-                geos.push(geometry(&id, shape.0, shape.1, &shape.2));
+                geos.push(geometry(&id, shape.0, shape.1, &shape.2, shape.3));
                 all[1].insert(place(geometries.len()), json!(id));
                 geometries.push(shape);
                 geometries.len() - 1
@@ -868,7 +880,13 @@ impl Told {
         self.whole[1] = last.whole[1];
         self.parts[0] = last.parts[0];
         if self.parts[1..4] != last.parts[1..4] {
-            self.whole[1] = if last.whole[1] == 0 { FIRST_MOVE } else { last.whole[1] % MOST_MOVES + 1 };
+            // (`FIRST_MOVE` is for that one alone: a client that has not drawn the model yet would
+            // have it set out from its display's place.)
+            self.whole[1] = match last.whole[1] {
+                0 => FIRST_MOVE,
+                1 => FIRST_MOVE + 1,
+                n => n % MOST_MOVES + 1,
+            };
             self.parts[0] = time.clamp(0.0, 3600.0);
         }
         self
@@ -1061,7 +1079,7 @@ mod tests {
     fn half_clear_pictures_are_blended_on_bedrock() {
         let material = |alpha: u8| {
             let picture = Image::from_rgba(1, 1, &[60, 110, 220, alpha]).unwrap().encode_png();
-            let m = Model { id: "sea:tile".into(), elements: parse(COG, &keys()).unwrap(), keys: keys(), textures: vec![picture.clone(), picture], rid: 0, actor: "sea:tile".into(), skin: 0 };
+            let m = Model { id: "sea:tile".into(), elements: parse(COG, &keys()).unwrap(), keys: keys(), textures: vec![picture.clone(), picture], rid: 0, actor: "sea:tile".into(), skin: 0, reach: REACH };
             let mut files = Vec::new();
             bedrock_files(&[m], &mut files);
             let entity = files.iter().find(|f| f.0.starts_with("entity/")).unwrap();
@@ -1071,13 +1089,28 @@ mod tests {
         assert_eq!([0, 215, 255].map(material), ["entity_alphatest", "entity_alphablend", "entity_alphatest"]);
     }
 
+    #[test]
+    fn bedrock_looks_for_a_model_as_far_as_it_says_it_reaches() {
+        let bounds = |more: &str| {
+            let json = COG.replacen('{', &format!("{{{more}"), 1);
+            let picture = Image::from_rgba(1, 1, &[1, 2, 3, 255]).unwrap().encode_png();
+            let m = CustomModel { name: "cloud".into(), model: json.clone(), textures: keys().into_iter().map(|k| (k, picture.clone())).collect() };
+            let mut files = Vec::new();
+            bedrock_files(&[Model::new("sky:cloud".into(), &m, parse(&json, &keys()).unwrap(), 0)], &mut files);
+            let geo: Json = serde_json::from_slice(&files.iter().find(|f| f.0.starts_with("models/")).unwrap().1).unwrap();
+            let d = &geo["minecraft:geometry"][0]["description"];
+            [&d["visible_bounds_width"], &d["visible_bounds_height"]].map(|v| v.as_u64().unwrap())
+        };
+        assert_eq!(["", r#""flint:reach": 700,"#, r#""flint:reach": 0.5,"#, r#""flint:reach": "far","#].map(bounds), [[4; 2], [1400; 2], [4; 2], [4; 2]]);
+    }
+
     /// Models whose names differ in the number at their end share one entity type.
     #[test]
     fn a_family_of_models_is_one_entity_type_on_bedrock() {
         let picture = |red: u8, alpha: u8| Image::from_rgba(1, 1, &[red, 110, 220, alpha]).unwrap().encode_png();
         let one = |id: &str, red: u8, alpha: u8, boxes: usize| {
             let elements = parse(COG, &keys()).unwrap()[..boxes].to_vec();
-            Model { id: id.into(), elements, keys: keys(), textures: vec![picture(red, alpha); 2], rid: 0, actor: id.into(), skin: 0 }
+            Model { id: id.into(), elements, keys: keys(), textures: vec![picture(red, alpha); 2], rid: 0, actor: id.into(), skin: 0, reach: REACH }
         };
         let mut all = vec![one("sea:rock", 1, 255, 1), one("sea:wave0", 1, 255, 1), one("sea:wave1", 2, 200, 1), one("sea:wave2", 1, 255, 2)];
         families(&mut all);
