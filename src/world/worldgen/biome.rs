@@ -748,6 +748,12 @@ impl NoiseBiomes {
         self.biomes[Self::idx(qx & 3, y, qz & 3)]
     }
 
+    /// The 4x4 cells (z * 4 + x) of a layer, the nearest there is.
+    pub fn layer(&self, qy: i32) -> &[BiomeId; 16] {
+        let y = (qy - self.min_qy).clamp(0, self.qh - 1);
+        self.biomes[y as usize * 16..].first_chunk().expect("sixteen cells")
+    }
+
     /// As a chunk saves them: by section, a palette and the cells (`noise_biomes`).
     pub fn to_sections(&self) -> HashMap<i32, crate::nbt::Compound> {
         use crate::nbt::{Compound, Tag};
@@ -869,111 +875,10 @@ pub fn with_block_buffer<R>(height: i32, f: impl FnOnce(&mut [BiomeId]) -> R) ->
 /// Per-block biomes of one chunk from the noise biomes of it and its 8 neighbours
 /// (`CachedChunkBiomeResolver`). `nb(dx, dz)` gives the neighbour at chunk offset dx, dz.
 pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, nb: &dyn Fn(i32, i32) -> Arc<NoiseBiomes>, out: &mut [BiomeId]) {
-    debug_assert!(min_y % 4 == 0 && height % 4 == 0, "whole cells");
-    let zseed = zoom_seed(seed);
-    let min_qx = (cx << 2) - 1;
-    let min_qy = (min_y >> 2) - 1;
-    let min_qz = (cz << 2) - 1;
-    let ysize = (height >> 2) + 2;
-    let n = (6 * ysize * 6) as usize;
-    let mut cells = vec![0u8; n];
-    let index = |x: i32, y: i32, z: i32| ((y * 6 + z) * 6 + x) as usize;
-    let chunks: [Arc<NoiseBiomes>; 9] = std::array::from_fn(|i| nb(i as i32 / 3 - 1, i as i32 % 3 - 1));
-    for y in 0..ysize {
-        for z in 0..6 {
-            for x in 0..6 {
-                let (qx, qy, qz) = (min_qx + x, min_qy + y, min_qz + z);
-                let c = &chunks[(((qx >> 2) - cx + 1) * 3 + ((qz >> 2) - cz + 1)) as usize];
-                cells[index(x, y, z)] = c.get(qx, qy, qz);
-            }
-        }
+    match super::zoom::Zoom::new(cx, cz, min_y, height, seed, nb) {
+        Ok(z) => z.lay(out),
+        Err(one) => out.fill(one),
     }
-    // How far a cell's biome is moved along x, y and z. (NaN: nobody asked yet.)
-    static FIDDLES: Kept<Vec<[f64; 3]>> = Kept::new();
-    let mut fiddles = FIDDLES.take().unwrap_or_default();
-    fiddles.clear();
-    fiddles.resize(n, [f64::NAN; 3]);
-    let mut moved = |x: i32, y: i32, z: i32| {
-        let to = &mut fiddles[index(x, y, z)];
-        if to[0].is_nan() {
-            *to = cell_moved(zseed, min_qx + x, min_qy + y, min_qz + z);
-        }
-        *to
-    };
-    // The blocks that lie between the same 8 cells: from two before the second one, or the chunk's
-    // edge, to two before the next.
-    let between = |p: i32, size: i32| (p * 4 - 2).max(0)..(p * 4 + 2).min(size);
-    for py in 0..ysize - 1 {
-        let ys = between(py, height);
-        // Mostly there is only one biome far and wide.
-        let around = &cells[index(0, py, 0)..index(0, py + 2, 0)];
-        if around[1..] == around[..around.len() - 1] {
-            out[ys.start as usize * 256..ys.end as usize * 256].fill(around[0]);
-            continue;
-        }
-        // Where the 8 are all the same, it does not matter which is the nearest: that is alike in all
-        // these layers, so it is laid out for one of them.
-        let mut layer = [0; 256];
-        let mut mixed = [[false; 5]; 5];
-        for (pz, mixed) in mixed.iter_mut().enumerate() {
-            let mut row = [0; 5];
-            for (px, (biome, mixed)) in row.iter_mut().zip(mixed).enumerate() {
-                let four = |y: i32| {
-                    let at = index(px as i32, y, pz as i32);
-                    [cells[at], cells[at + 1], cells[at + 6], cells[at + 7]]
-                };
-                let (low, high) = (four(py), four(py + 1));
-                *biome = low[0];
-                *mixed = low != [low[0]; 4] || high != low;
-            }
-            // (Which cell a block is in: `between`.)
-            let row: [BiomeId; 16] = [0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4].map(|px: usize| row[px]);
-            between(pz as i32, 16).for_each(|z| layer[z as usize * 16..][..16].copy_from_slice(&row));
-        }
-        ys.clone().for_each(|y| out[y as usize * 256..][..256].copy_from_slice(&layer));
-        for pz in 0..5 {
-            let zs = between(pz, 16);
-            for px in (0..5).filter(|&px| mixed[pz as usize][px as usize]) {
-                let xs = between(px, 16);
-                let corner = |i: i32| (px + (i >> 2), py + (i >> 1 & 1), pz + (i & 1));
-                let biomes: [BiomeId; 8] = std::array::from_fn(|i| {
-                    let (x, y, z) = corner(i as i32);
-                    cells[index(x, y, z)]
-                });
-                // Squares of the distances to each corner along each axis, for the 4 places between.
-                let mut squares = [[[0f64; 4]; 3]; 8];
-                for (i, of) in (0..).zip(&mut squares) {
-                    let (x, y, z) = corner(i);
-                    let by = moved(x, y, z);
-                    for (axis, far) in [i >> 2, i >> 1 & 1, i & 1].into_iter().enumerate() {
-                        for at in 0..4 {
-                            let d = at as f64 / 4.0 - far as f64 + by[axis];
-                            of[axis][at] = d * d;
-                        }
-                    }
-                }
-                for y in ys.clone() {
-                    for z in zs.clone() {
-                        let (fy, fz) = (((y + 2) & 3) as usize, ((z + 2) & 3) as usize);
-                        let (mut least, mut nearest) = ([f64::INFINITY; 4], [0u64; 4]);
-                        for (i, of) in (0u64..).zip(&squares) {
-                            for x in 0..4 {
-                                let d = of[0][x] + of[1][fy] + of[2][fz];
-                                let nearer = d < least[x];
-                                least[x] = if nearer { d } else { least[x] };
-                                nearest[x] = if nearer { i } else { nearest[x] };
-                            }
-                        }
-                        let row = &mut out[((y * 16 + z) * 16) as usize..][..16];
-                        for x in xs.clone() {
-                            row[x as usize] = biomes[nearest[((x + 2) & 3) as usize] as usize];
-                        }
-                    }
-                }
-            }
-        }
-    }
-    FIDDLES.put(fiddles);
 }
 
 // ---------------------------------------------------------------- biome data

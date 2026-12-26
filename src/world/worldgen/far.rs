@@ -313,7 +313,7 @@ impl Generator {
             for layer in above.chunks_mut(256) {
                 layer.copy_from_slice(&rest[to - 256..]);
             }
-            Layers::from_slice(all)
+            Layers::from_slice(all).into()
         });
     }
 
@@ -363,7 +363,7 @@ impl Generator {
                     rest.chunks_mut(256).for_each(|l| l.copy_from_slice(first));
                 }
             }
-            Layers::from_slice(all)
+            Layers::from_slice(all).into()
         });
     }
 

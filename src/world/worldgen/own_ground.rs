@@ -19,8 +19,8 @@ use super::terrain::{Generator, Proto};
 use super::volume::Volume;
 use crate::data::blocks::registry;
 use crate::world::chunk::motion_blocking;
+use rustc_hash::FxHashMap;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// What the game's own noise settings call how deep below the open a block is.
@@ -68,20 +68,21 @@ fn kind(state: u16) -> Kind {
     }
 }
 
-/// `kind`, which remembers the last answer: blocks are mostly like the one before.
-struct Kinds(u16, Kind);
+/// `kind`, which remembers what it was asked: land is made of a few blocks, and to find out about one takes a while.
+struct Kinds([(u16, Kind); 16]);
 
 impl Kinds {
     fn new() -> Kinds {
-        Kinds(AIR, Kind::Open)
+        Kinds([(AIR, Kind::Open); 16])
     }
 
     #[inline]
     fn of(&mut self, state: u16) -> Kind {
-        if state != self.0 {
-            *self = Kinds(state, kind(state));
+        let known = &mut self.0[state as usize & 15];
+        if state != known.0 {
+            *known = (state, kind(state));
         }
-        self.1
+        known.1
     }
 }
 
@@ -157,7 +158,7 @@ pub fn column(blocks: &[u16]) -> Vec<u16> {
 struct Around<'a> {
     g: &'a Generator,
     own: &'a Own,
-    shapes: RefCell<HashMap<(i32, i32), Option<Arc<Shape>>>>,
+    shapes: RefCell<FxHashMap<(i32, i32), Option<Arc<Shape>>>>,
 }
 
 impl Around<'_> {

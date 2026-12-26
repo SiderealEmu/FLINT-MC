@@ -590,13 +590,9 @@ impl Proto {
     pub fn collect_palette(&mut self, section_first: impl Fn(usize) -> BiomeId) {
         let mut set = [0u64; 4];
         let mut add = |b: BiomeId| set[b as usize / 64] |= 1 << (b % 64);
-        for (i, s) in self.biomes.sections().enumerate() {
+        for i in 0..self.biomes.sections() {
             add(section_first(i));
-            match s {
-                Values::All(b) => add(b),
-                Values::Few(s) => s.values().iter().for_each(|&b| add(b)),
-                Values::Each(s) => s.iter().for_each(|&b| add(b)),
-            }
+            self.biomes.each_of(i, &mut add);
         }
         self.extra.palette = set;
     }
