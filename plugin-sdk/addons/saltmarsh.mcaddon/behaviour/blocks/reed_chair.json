@@ -1,0 +1,30 @@
+{
+  "format_version": "1.21.60",
+  "minecraft:block": {
+    "description": {
+      "identifier": "marsh:reed_chair",
+      "menu_category": { "category": "construction" },
+      "traits": { "minecraft:placement_direction": {"enabled_states": ["minecraft:cardinal_direction"], "y_rotation_offset": 180} }
+    },
+    "components": {
+      "minecraft:geometry": "geometry.marsh.reed_chair",
+      "minecraft:material_instances": { "*": {"texture": "marsh_planks"}, "seat": {"texture": "marsh_reed_top"} },
+      "minecraft:collision_box": { "origin": [-7, 0, -7], "size": [14, 9, 14] },
+      "minecraft:selection_box": { "origin": [-7, 0, -7], "size": [14, 16, 14] },
+      "minecraft:destructible_by_mining": { "seconds_to_destroy": 1.5 },
+      "minecraft:destructible_by_explosion": { "explosion_resistance": 2 },
+      "tag:minecraft:is_axe_item_destructible": {}
+    },
+    "permutations": [
+      { "condition": "q.block_state('minecraft:cardinal_direction') == 'west'", "components": {"minecraft:transformation": {"rotation": [0, 90, 0]}} },
+      {
+        "condition": "q.block_state('minecraft:cardinal_direction') == 'south'",
+        "components": { "minecraft:transformation": {"rotation": [0, 180, 0]} }
+      },
+      {
+        "condition": "q.block_state('minecraft:cardinal_direction') == 'east'",
+        "components": { "minecraft:transformation": {"rotation": [0, -90, 0]} }
+      }
+    ]
+  }
+}

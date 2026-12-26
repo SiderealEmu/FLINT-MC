@@ -1,0 +1,6 @@
+{
+  "format_version": "1.20.20",
+  "sound_definitions": {
+    "mob.marsh.heron.call": { "category": "neutral", "max_distance": 24, "sounds": ["sounds/heron/call1", {"name": "sounds/heron/call2", "volume": 0.9}] }
+  }
+}

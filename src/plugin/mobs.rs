@@ -115,6 +115,12 @@ pub(super) fn attribute(name: &str) -> Option<u8> {
     attr::INFO.iter().position(|i| i.0 == short).map(|i| i as u8)
 }
 
+/// Whether a mob of the game can have an attribute, or (`spawns`) turns up by itself: what is made like it can, too.
+pub(super) fn has(mob: &str, what: &str) -> bool {
+    let Ok(t) = base_type(mob).map(types::get) else { return false };
+    if what == "spawns" { Category::SPAWNING.contains(&t.category) } else { attribute(what).is_some_and(|a| t.attr(a).is_some()) }
+}
+
 /// A skin out of a picture of one. `texture` is what the Java pack has it as.
 pub(super) fn skin(id: &str, texture: String, png: &[u8], slim: bool) -> Result<Skin, String> {
     if let Some(why) = texture_problem("skin", png).filter(|why| !why.contains("must be square")) {

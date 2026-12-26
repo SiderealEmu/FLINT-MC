@@ -6,6 +6,7 @@ import { trace } from '../sdk/globals.js'
 // (All of the SDK is awake before that, so that a script starts at once.)
 import '../sdk/index.js'
 import './lower.js'
+import './addon/index.js'
 
 function plugin() {
   try {

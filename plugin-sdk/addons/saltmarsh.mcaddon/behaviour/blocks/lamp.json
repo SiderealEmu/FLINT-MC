@@ -1,0 +1,25 @@
+{
+  "format_version": "1.21.60",
+  "minecraft:block": {
+    "description": { "identifier": "marsh:lamp", "menu_category": {"category": "construction"}, "states": {"marsh:lit": [true, false]} },
+    "components": {
+      "minecraft:geometry": "geometry.marsh.lamp",
+      "minecraft:material_instances": { "*": {"texture": "marsh_planks"}, "glass": {"texture": "marsh_lamp"} },
+      "minecraft:light_emission": 14,
+      "minecraft:collision_box": { "origin": [-4, 0, -4], "size": [8, 11, 8] },
+      "minecraft:selection_box": { "origin": [-4, 0, -4], "size": [8, 11, 8] },
+      "minecraft:destructible_by_mining": { "seconds_to_destroy": 1.5 },
+      "minecraft:destructible_by_explosion": { "explosion_resistance": 3 },
+      "tag:minecraft:is_pickaxe_item_destructible": {}
+    },
+    "permutations": [
+      {
+        "condition": "q.block_state('marsh:lit') == false",
+        "components": {
+          "minecraft:material_instances": { "*": {"texture": "marsh_planks"}, "glass": {"texture": "marsh_lamp_out"} },
+          "minecraft:light_emission": 0
+        }
+      }
+    ]
+  }
+}

@@ -42,6 +42,20 @@ pub fn bedrock(java: &str) -> (&str, f32, f32) {
     }
 }
 
+/// The other way: what Java calls a sound of Bedrock's (`random.orb`), without `minecraft:`. Of several that sound
+/// so there, the one that sounds most as it does here, and of those the one whose name says most of the same.
+pub fn java(bedrock: &str) -> Option<&'static str> {
+    let as_it_is = |&(_, pitch, volume): &Entry| (pitch - 1.0).abs() + (volume - 1.0).abs();
+    let same = table().iter().filter(|(_, e)| e.0 == bedrock);
+    // (`random.orb` is that of `experience_orb`, and `mob.zombie.say` a zombie's, not a zombie villager's.)
+    let theirs: Vec<&str> = bedrock.split(['.', '_']).collect();
+    let unlike = |java: &str| {
+        let ours: Vec<&str> = java.split(['.', '_']).collect();
+        (theirs.iter().filter(|w| !ours.contains(w)).count(), ours.iter().filter(|w| !theirs.contains(w)).count())
+    };
+    same.min_by(|(a, x), (b, y)| as_it_is(x).total_cmp(&as_it_is(y)).then_with(|| unlike(a).cmp(&unlike(b))).then(a.cmp(b))).map(|(java, _)| *java)
+}
+
 /// The same for a sound that is heard so many blocks away, whatever is usual for it: a song, a
 /// horn's call.
 pub fn carried(java: &str, blocks: f32) -> (Cow<'_, str>, f32, f32) {
@@ -57,7 +71,10 @@ pub fn carried(java: &str, blocks: f32) -> (Cow<'_, str>, f32, f32) {
 /// louder, by Mojang's own sound list (tools/bedrock_sound_reach.py holds this to it). Only the
 /// everyday sounds are looked at; any other may carry as far as it likes.
 fn carries(entity: &str, event: &str) -> f64 {
-    if !matches!(event, "step" | "ambient" | "ambient.in.water" | "swim" | "splash" | "flop" | "eat" | "drink" | "hurt" | "hurt.in.water" | "death" | "death.in.water") {
+    if !matches!(
+        event,
+        "step" | "ambient" | "ambient.in.water" | "swim" | "splash" | "flop" | "eat" | "drink" | "hurt" | "hurt.in.water" | "death" | "death.in.water"
+    ) {
         return f64::INFINITY;
     }
     match entity.strip_prefix("minecraft:") {
@@ -119,7 +136,9 @@ mod reach_tests {
     fn only_everyday_sounds_of_known_mobs_end_somewhere() {
         assert_eq!(worth_telling("minecraft:cow", "step"), 32.0);
         assert_eq!(worth_telling("minecraft:ghast", "ambient"), 92.0);
-        for (entity, event) in [("minecraft:ender_dragon", "hurt"), ("minecraft:vindicator", "ambient.in.raid"), ("flint_ships:gull", "ambient"), ("", "splash")] {
+        for (entity, event) in
+            [("minecraft:ender_dragon", "hurt"), ("minecraft:vindicator", "ambient.in.raid"), ("flint_ships:gull", "ambient"), ("", "splash")]
+        {
             assert_eq!(worth_telling(entity, event), f64::INFINITY, "{entity} {event}");
         }
     }

@@ -1,0 +1,15 @@
+{
+  "format_version": "1.10.0",
+  "minecraft:client_entity": {
+    "description": {
+      "identifier": "marsh:heron",
+      "materials": { "default": "entity_alphatest" },
+      "textures": { "default": "textures/entity/heron" },
+      "geometry": { "default": "geometry.heron" },
+      "animations": { "walk": "animation.heron.walk", "stand": "animation.heron.stand", "look_at_target": "animation.common.look_at_target" },
+      "scripts": { "animate": ["stand", "look_at_target", {"walk": "query.modified_move_speed"}] },
+      "spawn_egg": { "texture": "marsh_heron_egg" },
+      "render_controllers": ["controller.render.default"]
+    }
+  }
+}

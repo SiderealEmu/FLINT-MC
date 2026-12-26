@@ -11,7 +11,7 @@
     "prepare": "node flint-plugin.mjs types",
     "examples": "node flint-plugin.mjs build examples/fortune --out ../target/wasm32-wasip2/release/fortune.wasm && node flint-plugin.mjs build test/ground-js --out ../target/wasm32-wasip2/release/ground-js.wasm",
     "scripts": "node scripts/build.mjs",
-    "test": "node --test test/wit.test.mjs test/sdk.test.mjs test/lower.test.mjs"
+    "test": "node --test test/wit.test.mjs test/sdk.test.mjs test/lower.test.mjs test/addon.test.mjs"
   },
   "dependencies": {
     "componentize-qjs": "0.7.0",

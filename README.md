@@ -79,6 +79,8 @@ nothing to install on their side.
   structures such as ships and lifts, and much more.
 - **They keep working:** update Flint and your plugins run on, without anyone having to build them
   again ([since plugin API 0.51](plugin-sdk/README.md#versions-of-the-api)).
+- **Bedrock add-ons are plugins too:** put a `.mcaddon` file into the plugins folder, and Java players have
+  its items, blocks and mobs as well ([what is taken](plugin-sdk/guide/addons.md)).
 - **They're easy to run:** Flint works out the load order, tells you when something doesn't
   fit, and can install and update plugins from inside the game.
 - **They're safe to try:** each one runs in a sandbox, so a broken plugin can't take the server

@@ -1,0 +1,11 @@
+{
+  "format_version": "1.21.60",
+  "minecraft:recipe_shaped": {
+    "description": { "identifier": "marsh:reed_bundle" },
+    "tags": ["crafting_table"],
+    "pattern": ["CC", "CC"],
+    "key": { "C": {"item": "marsh:cattail"} },
+    "unlock": [{"item": "marsh:cattail"}],
+    "result": { "item": "marsh:reed_bundle", "count": 1 }
+  }
+}
