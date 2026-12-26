@@ -7,7 +7,7 @@ logs say of each.
 LIST: a file with the paths of the packs (.zip), one a line. LIBRARIES: the folder of the server's libraries.
 JAVA: java's folder (Java 25). Vanilla loads the packs in one process (LoadPacks.java: a second a pack, instead of twenty for a
 server); its log stays in WORK_FOLDER/vanilla.txt and is used again if the list is the same. WORKERS (2): how many of Flint's
-servers run at once. SHOW="name.zip ...": all that differs in these packs, the texts whole.
+servers run at once, on ports from PORT (27000) on. SHOW="name.zip ...": all that differs in these packs, the texts whole.
 """
 import collections, glob, hashlib, os, re, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -38,7 +38,7 @@ def vanilla(jar, libraries, work, packs, out):
 
 def flint(binary, work, i, pack):
     """The log of a start in a fresh world with this pack, as LoadPacks shows vanilla's."""
-    name, at, port = os.path.basename(pack), f'{work}/f{i}', 27000 + 10 * (i % 60)
+    name, at, port = os.path.basename(pack), f'{work}/f{i}', int(os.environ.get('PORT', 27000)) + 10 * (i % 60)
     shutil.rmtree(at, ignore_errors=True)
     os.makedirs(at + '/world/datapacks')
     shutil.copy(pack, at + '/world/datapacks/')
@@ -118,10 +118,12 @@ def said(lines, java):
 
 
 def words(text):
-    """The words of a message in no order: Flint sorts the keys of JSON objects."""
+    """The words of a message in no order, and numbers however they are written: Flint sorts the keys of JSON objects, and vanilla
+    shows the numbers as they stand in the file."""
     text = re.sub(r"data pack file/\S+: |datapack: |(?<=fallback type: )file/.*?\.zip: |Can't parse function line \d+: '.*': ", '', text).replace('data pack', 'datapack')
     text = re.sub(r'in pack \S+(?=, ignoring)', 'in pack', text)
-    return tuple(sorted(re.findall(r'[\w:./#-]+', text)))
+    number = lambda w: f'{float(w):.12g}' if re.fullmatch(r'-?\d+(\.\d*)?([eE][-+]?\d+)?', w) else w
+    return tuple(sorted(map(number, re.findall(r'-?\d+(?:\.\d*)?(?:[eE][-+]?\d+)?(?![\w:./#-])|[\w:./#-]+', text))))
 
 
 def main():
