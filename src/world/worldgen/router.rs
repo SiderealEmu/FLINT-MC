@@ -2,9 +2,11 @@
 //! them (`RandomState`): the compiled noise router and the named random streams.
 
 use super::df::{Anchors, CompileCtx, Compiler, DfRef, Loader};
+use super::edges::Rim;
 use super::providers::Whole;
 use super::rand::{Positional, Random};
 use super::sampler::Sampler;
+use super::waters::Waters;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -93,6 +95,12 @@ pub struct RandomState {
     compiler: Mutex<Compiler>,
     pub router: [Arc<Sampler>; 8],
     pub aquifers: Option<[Arc<Sampler>; 6]>,
+    /// What the aquifers of all chunks have in common, if it hangs on nothing but the place.
+    pub waters: Option<Arc<Waters>>,
+    /// The noise along the edges of chunks whose neighbours are not made yet.
+    pub rim: Rim,
+    /// The lowest block of the noise, and how many there are above each other.
+    pub heights: (i32, i32),
     factories: Mutex<HashMap<String, Positional>>,
     /// Samplers of density functions asked for by name (`sampler_named`).
     named: Mutex<HashMap<String, Option<Arc<Sampler>>>>,
@@ -105,7 +113,15 @@ impl RandomState {
         let mut compiler = Compiler::new(ctx);
         let router = std::array::from_fn(|i| compiler.sampler(&settings.router[i]));
         let aquifers = settings.aquifers.as_ref().map(|a| std::array::from_fn(|i| compiler.sampler(&a[i])));
-        Self { seed, random, compiler: Mutex::new(compiler), router, aquifers, factories: Default::default(), named: Default::default() }
+        let waters = aquifers.as_ref().is_some_and(|a: &[Arc<Sampler>; 6]| a.iter().all(|s| s.of_place_alone())).then(Default::default);
+        Self { seed, random, compiler: Mutex::new(compiler), router, aquifers, waters, rim: Default::default(), heights: (settings.min_y, settings.height), factories: Default::default(), named: Default::default() }
+    }
+
+    /// Makes the next chunk one without neighbours.
+    #[cfg(test)]
+    pub fn forget_neighbours(&self) {
+        self.rim.forget();
+        self.waters.iter().for_each(|w| w.forget());
     }
 
     /// `getSampler` for any other density function (material rules, debug functions).
