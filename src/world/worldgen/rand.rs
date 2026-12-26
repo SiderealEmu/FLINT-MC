@@ -376,7 +376,7 @@ impl Random {
 }
 
 /// `PositionalRandomFactory`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Positional {
     Legacy(i64),
     Xoro(i64, i64),
@@ -388,6 +388,14 @@ impl Positional {
         match *self {
             Positional::Legacy(s) => Random::legacy(p ^ s),
             Positional::Xoro(lo, hi) => Random::xoroshiro128(p ^ lo, hi),
+        }
+    }
+    /// `at(x, y, z).next_float()`.
+    #[inline]
+    pub fn first_float(&self, x: i32, y: i32, z: i32) -> f32 {
+        match *self {
+            Positional::Xoro(lo, hi) => (Xoroshiro::new(pos_seed(x, y, z) ^ lo, hi).next_long() as u64 >> 40) as f32 * 5.9604645E-8,
+            Positional::Legacy(_) => self.at(x, y, z).next_float(),
         }
     }
     pub fn from_hash(&self, name: &str) -> Random {

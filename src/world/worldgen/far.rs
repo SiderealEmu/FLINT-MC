@@ -16,7 +16,7 @@ use super::material::State;
 use super::router;
 use super::layers::Layers;
 use super::sampler::Ctx;
-use super::terrain::{Generator, Proto};
+use super::terrain::{Generator, Laid, Proto};
 use super::volume::Volume;
 use crate::data::blocks::registry;
 
@@ -231,7 +231,7 @@ impl Generator {
                 let to = (tops[(x + z * 16) as usize] - RULE_DEPTH).max(0);
                 column.fill(AIR);
                 column[..to as usize].fill(SOLID);
-                self.fill_column(&mut p, &mut st, &mut ctx, &mut aquifer, &column, &no_updates, to - 1, x, z, 0, 0, None, None, 0);
+                self.fill_column(&mut p, &mut st, &mut ctx, &mut aquifer, &column, &no_updates, to - 1, x, z, 0, 0, None, None, 0, Laid::NOTHING);
                 // (The rules take its top for the ground's own.)
                 (0..(to - RULE_DEPTH + 7) / 16).map(|si| p.get(x, s.min_y + si * 16 + 8, z)).collect::<Vec<u16>>()
             };
@@ -265,7 +265,7 @@ impl Generator {
                         let i = p.idx(x, s.min_y + y, z);
                         p.blocks.set(i, deep.get(y as usize / 16).copied().unwrap_or(stone));
                     }
-                    self.fill_column(&mut p, &mut st, &mut ctx, &mut aquifer, &column, &no_updates, top_index, x, z, grad_x, grad_z, None, None, bottom);
+                    self.fill_column(&mut p, &mut st, &mut ctx, &mut aquifer, &column, &no_updates, top_index, x, z, grad_x, grad_z, None, None, bottom, Laid::NOTHING);
                     if Some(surface_biome) == frozen || Some(surface_biome) == deep_frozen {
                         let min_surface = st.min_surface_level(&mut ctx);
                         let (min_y, max_y) = (p.min_y, p.min_y + p.height - 1);
