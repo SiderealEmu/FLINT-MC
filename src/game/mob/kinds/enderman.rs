@@ -539,6 +539,8 @@ impl Behavior for Enderman {
     fn load(&self, m: &mut Mob, c: &Compound) {
         let held = c.get("carriedBlockState").and_then(crate::world::chunk::state_of).unwrap_or(0);
         set_carried(m, held);
+        // (Its target is read with its anger, and what goes with a new target looks at its speed.)
+        m.attrs.touch(attr::MOVEMENT_SPEED);
     }
 }
 

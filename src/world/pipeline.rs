@@ -203,6 +203,13 @@ impl Inner {
             *self = Inner { stop: true, far: self.far, ..Inner::default() };
         }
     }
+
+    /// Whether a chunk has its land, waits for more and has features in it, its own or parts of
+    /// a neighbour's.
+    fn half_made(&self, p: ChunkPos) -> bool {
+        let is = |q: ChunkPos, of: [Stage; 2]| self.slots.get(&q).is_some_and(|s| of.contains(&s.stage));
+        (is(p, [Stage::Terrain, Stage::Decorating]) || is(p, [Stage::Featured; 2])) && around(p, 1).any(|q| is(q, [Stage::Decorating, Stage::Featured]))
+    }
 }
 
 /// What the world has of a chunk.
@@ -1377,54 +1384,74 @@ impl Pipeline {
     /// being saved. With it come its `TERRAIN_HEIGHTS`, if they can still be asked for.
     /// `only_idle`: only of those nobody needs. `save` says whether it could.
     pub fn save_begun(&self, only_idle: bool, save: impl Fn(ChunkPos, Chunk, Option<[[i32; 256]; 2]>) -> bool) -> usize {
-        let has_features = |s: &Slot| matches!(s.stage, Stage::Decorating | Stage::Featured);
         let mut list: Vec<ChunkPos> = {
             let g = self.inner.lock();
-            let touched = |p: ChunkPos| around(p, 1).any(|q| g.slots.get(&q).is_some_and(has_features));
-            g.slots.iter().filter(|(p, s)| !s.saved && (s.idle || !only_idle) && s.missing == 0 && s.stage != Stage::Pending && s.stage != Stage::Full && touched(**p)).map(|(p, _)| *p).collect()
+            g.slots.iter().filter(|(p, s)| !s.saved && (s.idle || !only_idle) && s.missing == 0 && g.half_made(**p)).map(|(p, _)| *p).collect()
         };
         list.sort_unstable_by_key(|p| (p.x, p.z));
         let mut n = 0;
         for p in list {
-            let mut g = self.inner.lock();
-            let taken = loop {
-                match g.slots.get_mut(&p) {
-                    None => break None,
-                    Some(s) if s.stage == Stage::Full => break None,
-                    // (A step takes some milliseconds, and tells when it is through.)
-                    Some(s) if s.busy => drop(self.work.wait_for(&mut g, Duration::from_millis(50))),
-                    Some(s) => {
-                        s.busy = true;
-                        break Some((s.proto.take(), s.chunk.clone(), s.stage));
-                    }
-                }
+            let save = |mut c: Chunk, heights: Option<[[i32; 256]; 2]>, stage| {
+                c.extra.open().insert("status", Tag::String(if stage == Stage::Featured { "minecraft:features" } else { "minecraft:terrain" }.into()));
+                save(p, c, heights)
             };
-            drop(g);
-            let Some((proto, chunk, stage)) = taken else { continue };
-            let of = |proto: &Proto| (self.world_chunk(p, proto), Some(TERRAIN_HEIGHTS.map(|(h, _)| proto.extra.heights[h as usize])));
-            let (mut c, heights) = match (&chunk, &proto) {
-                (Some(c), _) => {
-                    let mut c = c.lock();
-                    self.unfold(p, &mut c);
-                    (c.copy(), None)
-                }
-                (None, Some(Held::Open(proto))) => of(proto),
-                (None, Some(Held::Packed(k))) => of(&Held::Packed(k.clone()).open()),
-                (None, Some(Held::Filed(raw))) => of(&self.proto(p, Held::Filed(raw.clone()))),
-                (None, None) => unreachable!("a begun chunk has blocks"),
-            };
-            c.extra.open().insert("status", Tag::String(if stage == Stage::Featured { "minecraft:features" } else { "minecraft:terrain" }.into()));
-            let saved = save(p, c, heights);
-            let mut g = self.inner.lock();
-            let s = g.slots.get_mut(&p).unwrap();
-            s.proto = proto;
-            s.busy = false;
-            s.saved = saved;
-            drop(g);
-            self.work.notify_all();
-            n += saved as usize;
+            n += self.copy_begun(p, save, |s, &saved| s.saved = saved).unwrap_or(false) as usize;
         }
         n
+    }
+
+    /// What there is of a half made chunk goes to `f`, and nobody touches the chunk until `then`
+    /// was told what came of it.
+    fn copy_begun<R>(&self, p: ChunkPos, f: impl FnOnce(Chunk, Option<[[i32; 256]; 2]>, Stage) -> R, then: impl FnOnce(&mut Slot, &R)) -> Option<R> {
+        let mut g = self.inner.lock();
+        let (proto, chunk, stage) = loop {
+            match g.slots.get_mut(&p) {
+                None => return None,
+                Some(s) if s.stage == Stage::Full => return None,
+                // (A step takes some milliseconds, and tells when it is through.)
+                Some(s) if s.busy => drop(self.work.wait_for(&mut g, Duration::from_millis(50))),
+                Some(s) => {
+                    s.busy = true;
+                    break (s.proto.take(), s.chunk.clone(), s.stage);
+                }
+            }
+        };
+        drop(g);
+        let of = |proto: &Proto| (self.world_chunk(p, proto), Some(TERRAIN_HEIGHTS.map(|(h, _)| proto.extra.heights[h as usize])));
+        let (c, heights) = match (&chunk, &proto) {
+            (Some(c), _) => {
+                let mut c = c.lock();
+                self.unfold(p, &mut c);
+                (c.copy(), None)
+            }
+            (None, Some(Held::Open(proto))) => of(proto),
+            (None, Some(Held::Packed(k))) => of(&Held::Packed(k.clone()).open()),
+            (None, Some(Held::Filed(raw))) => of(&self.proto(p, Held::Filed(raw.clone()))),
+            (None, None) => unreachable!("a begun chunk has blocks"),
+        };
+        let r = f(c, heights, stage);
+        let mut g = self.inner.lock();
+        let s = g.slots.get_mut(&p).unwrap();
+        s.proto = proto;
+        s.busy = false;
+        then(s, &r);
+        drop(g);
+        self.work.notify_all();
+        Some(r)
+    }
+
+    /// A look at a chunk that is half made, has its features and lies beside a whole one: at the
+    /// edge of the land that is there, vanilla knows what villages and trees have put into such
+    /// chunks. (Here those one further out have theirs as well, there they do not.)
+    pub fn with_begun<R>(&self, p: ChunkPos, f: impl FnOnce(&Chunk) -> R) -> Option<R> {
+        {
+            let g = self.inner.lock();
+            let whole = |q: ChunkPos| g.full_gone.contains(&q) || g.slots.get(&q).is_some_and(|s| s.stage == Stage::Full);
+            if g.slots.get(&p).is_none_or(|s| s.stage != Stage::Featured) || !around(p, 1).any(whole) {
+                return None;
+            }
+        }
+        self.copy_begun(p, |c, _, _| f(&c), |_, _| {})
     }
 
     /// (chunks in the pipeline, chunks asked for) for diagnostics.
