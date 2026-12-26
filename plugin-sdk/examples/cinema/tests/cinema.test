@@ -13,5 +13,31 @@ test A scene is a list of places
 
 test Whoever has watched is where they were
   Alex runs /scene play intro
+  Alex sees "intro" in the subtitle
+  Alex runs /scene play intro
+  Alex sees "Alex watches a scene already"
   wait 5 seconds
   Alex is at 5 -60 5
+  Alex runs /scene play intro
+  Alex sees "1 see intro"
+
+test Whoever sneaks leaves it
+  Alex runs /scene add intro 1m
+  Alex runs /scene play intro
+  Alex sees "Sneak to leave" in the action bar
+  Alex sneaks
+  wait 1 seconds
+  Alex runs /scene play intro
+  Alex sees "Sneak to leave" in the action bar
+  Alex leaves
+  Alex joins as an operator
+  Alex runs /scene play intro
+  Alex sees "Sneak to leave" in the action bar
+
+test What is not there
+  Alex runs /scene play outro
+  Alex sees "There is no scene called outro"
+  console runs /scene play intro
+  console sees "Only a player can do that"
+  console runs /scene play intro Alex
+  Alex sees "intro" in the subtitle

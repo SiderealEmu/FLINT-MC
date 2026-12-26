@@ -20,6 +20,7 @@ const SDK_CODE: &str = include_str!("../../plugin-sdk/src/lib.rs");
 const SDK_AREA: &str = include_str!("../../plugin-sdk/src/area.rs");
 const SDK_COMMAND: &str = include_str!("../../plugin-sdk/src/command.rs");
 const SDK_BUILDING: &str = include_str!("../../plugin-sdk/src/building.rs");
+const SDK_TASKS: &str = include_str!("../../plugin-sdk/src/tasks.rs");
 const SDK_TCP: &str = include_str!("../../plugin-sdk/src/tcp.rs");
 const SDK_SETTINGS: &str = include_str!("../../plugin-sdk/src/settings.rs");
 const SDK_WORDS: &str = include_str!("../../plugin-sdk/src/words.rs");
@@ -108,6 +109,7 @@ fn sdk() -> Vec<(String, String)> {
         ("src/area.rs", text(SDK_AREA)),
         ("src/command.rs", text(SDK_COMMAND)),
         ("src/building.rs", text(SDK_BUILDING)),
+        ("src/tasks.rs", text(SDK_TASKS)),
         ("src/tcp.rs", text(SDK_TCP)),
         ("src/settings.rs", text(SDK_SETTINGS)),
         ("src/words.rs", text(SDK_WORDS)),

@@ -347,19 +347,16 @@ struct MyPlugin;
 
 impl Plugin for MyPlugin {
     fn enable() -> Result<Self, String> {
-        Command::new("hello").description("Say hello").usage("/hello [name]").register()?;
+        Command::new("hello").description("Say hello").usage("/hello [name]").run(|_: &mut MyPlugin, call| {
+            let who = call.args.first().map_or(call.sender.name(), String::as_str);
+            server::reply(&format!("§eHello, {who}!"));
+        })?;
         flint_plugin::info!("ready");
         Ok(MyPlugin)
     }
 
     fn on_join(&mut self, player: Player) -> Outcome {
         player.send_message(&format!("§aWelcome, {}!", player.name));
-        Outcome::Allow
-    }
-
-    fn on_command(&mut self, sender: CommandSender, _command: String, args: Vec<String>) -> Outcome {
-        let who = args.first().map(String::as_str).unwrap_or(sender.name());
-        server::reply(&format!("§eHello, {who}!"));
         Outcome::Allow
     }
 }
@@ -666,7 +663,7 @@ names (`minecraft:oak_stairs[facing=east]`, `minecraft:zombie`,
 
 | About | Read |
 | --- | --- |
-| [Hear of things and act](guide/events.md) | [Events](guide/events.md#events), [Only the changes you need](guide/events.md#only-the-changes-you-need), [Calls](guide/events.md#calls), [Times of the day](guide/events.md#times-of-the-day), [Many blocks at once](guide/events.md#many-blocks-at-once), [Whole chunks](guide/events.md#whole-chunks), [Breaking blocks for a player](guide/events.md#breaking-blocks-for-a-player), [Work on other cores](guide/events.md#work-on-other-cores) |
+| [Hear of things and act](guide/events.md) | [Events](guide/events.md#events), [Only the changes you need](guide/events.md#only-the-changes-you-need), [Calls](guide/events.md#calls), [Later, and waiting for an answer](guide/events.md#later-and-waiting-for-an-answer), [Times of the day](guide/events.md#times-of-the-day), [Many blocks at once](guide/events.md#many-blocks-at-once), [Whole chunks](guide/events.md#whole-chunks), [Breaking blocks for a player](guide/events.md#breaking-blocks-for-a-player), [Work on other cores](guide/events.md#work-on-other-cores) |
 | [Commands and texts](guide/texts.md) | [Commands with parts](guide/texts.md#commands-with-parts), [Words to click on](guide/texts.md#words-to-click-on), [Words that stand for something](guide/texts.md#words-that-stand-for-something), [Icons in text](guide/texts.md#icons-in-text), [Several languages](guide/texts.md#several-languages) |
 | [What players see](guide/screens.md) | [Menus and the screen](guide/screens.md#menus-and-the-screen), [The server's menu](guide/screens.md#the-servers-menu), [What only one player sees](guide/screens.md#what-only-one-player-sees), [Marks on the locator bar](guide/screens.md#marks-on-the-locator-bar), [Scenes: the camera and the dark](guide/screens.md#scenes-the-camera-and-the-dark), [Pictures and maps](guide/screens.md#pictures-and-maps), [Fog for one Bedrock player](guide/screens.md#fog-for-one-bedrock-player), [Fog and sky for one Java player](guide/screens.md#fog-and-sky-for-one-java-player), [The server list](guide/screens.md#the-server-list) |
 | [Players](guide/players.md) | [Looking after players](guide/players.md#looking-after-players), [What the anti-cheat finds](guide/players.md#what-the-anti-cheat-finds), [Scores and teams](guide/players.md#scores-and-teams), [Records, borders and finding places](guide/players.md#records-borders-and-finding-places), [Fights](guide/players.md#fights), [Protecting land](guide/players.md#protecting-land), [Disguises](guide/players.md#disguises), [Skins for players](guide/players.md#skins-for-players), [Animations for players](guide/players.md#animations-for-players), [Players see their own body](guide/players.md#players-see-their-own-body), [Clicks on a phone](guide/players.md#clicks-on-a-phone) |
@@ -729,7 +726,7 @@ downloads = "console"  # see "Getting plugins and newer versions"
   access beyond the web requests and the web site the owner allows them, no environment variables and no
   other files.
 - Plugins run on the game thread between ticks and must not wait. `std::thread::sleep`
-  returns at once. Use `server::schedule` to do something later, and a
+  returns at once. Use [tasks](guide/events.md#later-and-waiting-for-an-answer) to do something later, and a
   [job](guide/events.md#work-on-other-cores) for what takes long.
 - A plugin built for an older version of the API runs on newer servers without being built
   again (see [Versions of the API](#versions-of-the-api)). One built for a newer version than the

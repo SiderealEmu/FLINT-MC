@@ -136,6 +136,7 @@ which formula cannot be read, and why.
 
 **Telling mobs what to do** works for every mob, the game's too:
 
+<!-- code: let intruder: Entity -->
 ```rust
 let id = server::spawn_entity("gems:ruby_knight", at, None)?;
 let there_is_a_way = server::walk_to(id, player.location.point(), 1.2)?;
@@ -161,6 +162,7 @@ server::set_attack_target(id, Some(intruder.id))?;
 **fighter** is whom it fights meanwhile, and how. Both work for the game's mobs, for a plugin's own and
 for [people who are no players](#people-who-are-no-players), on both editions:
 
+<!-- code: let gate: Location; let tower: Location -->
 ```rust
 let guard = Npc::new("Guard").movable().vulnerable().spawn(gate)?;
 guard.set_equipment(EquipmentSlot::MainHand, Some(&ItemStack::new("minecraft:iron_sword", 1)))?;
@@ -213,8 +215,10 @@ rounds or come with you, and a baker who runs from monsters: `/guard`.
 mate, what its lead is tied to, whom it is angry at, its saddle and what it wears. All of that can be
 changed too:
 
+<!-- code: let wolf: Entity; let friend: Player; let foal: Entity; let cow: Entity; let horse: Entity; let post:
+  BlockPos; let statue: Entity; let boss: Entity -->
 ```rust
-let wolf = Entity { .. };                               // of an event, `entities_near` or `target_entity`
+// `wolf` and the others are entities of an event, `entities_near` or `target_entity`.
 if wolf.belongs_to(&player) {
     wolf.set_sitting(true)?;
 }
@@ -244,6 +248,7 @@ owner, and lightning away from them; `/pets` calls them, has them stay and gives
 A shopkeeper, a guide, a guard at the gate: `Npc` is a person who looks like a player on both
 editions and is none.
 
+<!-- code: let coin: ItemStack -->
 ```rust
 Content::new().skin("keeper", include_bytes!("../assets/keeper.png"), false) // a player's skin
 

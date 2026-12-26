@@ -224,7 +224,7 @@ impl Shared {
         let [a, b, c] = parts;
         let w_out = [a.out, b.out, c.out];
         let bug_report_link = (!cfg.bug_report_link.trim().is_empty()).then(|| cfg.bug_report_link.trim().to_string());
-        Self { config_frames: w_out, oldest: super::older::oldest(&cfg.java.oldest_version), online: cfg.online_mode, favicon: load_icon(cfg), status: Default::default(), bug_report_link, code_of_conduct: read_codes_of_conduct(cfg), resource_pack: ResourcePack::from_config(cfg), ahead: Arc::new(ahead::Ahead::new(cfg)) }
+        Self { config_frames: w_out, oldest: super::older::oldest(&cfg.java.oldest_version), online: cfg.online_mode, favicon: load_icon(cfg), status: Default::default(), bug_report_link, code_of_conduct: read_codes_of_conduct(cfg), resource_pack: ResourcePack::from_config(cfg), ahead: Arc::new(ahead::Ahead::new(cfg.java.quick_join)) }
     }
 }
 
@@ -1026,7 +1026,9 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
             sb::CFG_CLIENT_INFORMATION => {
                 said.settings(&data, cfg)?;
                 settled |= ahead;
-                shared.ahead.remember(uuid, &data, &said.brand);
+                if let Some(visit) = ahead::Visit::new(&data, &said.brand) {
+                    shared.ahead.remember(uuid, visit);
+                }
                 if !told_packs && !ahead {
                     menu_asked = server_menu::ask(game, uuid, name, &said.locale);
                 }

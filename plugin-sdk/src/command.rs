@@ -1,6 +1,13 @@
 //! Commands: adding them, the ways they are written, and what their parts were given.
 
-use crate::{BlockPos, CommandGiven, CommandPart, CommandSpec, CommandValue, Dimension, Entity, ItemStack, Location, Player, server};
+use crate::tasks::{self, Ending, mine};
+use crate::{
+    BlockPos, CommandGiven, CommandPart, CommandSender, CommandSpec, CommandValue, Dimension, Entity, ItemStack, Location, Outcome, Player, Plugin, server,
+};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::future::Future;
+use std::rc::Rc;
 
 /// Builds a [`CommandSpec`] and registers it.
 ///
@@ -66,8 +73,67 @@ impl Command {
         self.0.forms.push(parts.into_iter().collect());
         self
     }
+    /// Add it. Whoever types it is heard in [`Plugin::on_command`](crate::Plugin::on_command).
     pub fn register(self) -> Result<(), String> {
         server::register_command(&self.0)
+    }
+
+    /// Add it, and say what it does:
+    ///
+    /// <!-- code: struct Warps; impl Plugin for Warps { fn enable() -> Result<Self, String> { any() } }
+    /// impl Warps { fn place(&self, name: &str) -> Option<Location> { any() } } -->
+    /// ```ignore
+    /// Command::new("warp").form([part::name("name", "places")]).run(|me: &mut Warps, call| {
+    ///     let to = me.place(call.text("name").unwrap_or_default()).ok_or("There is no such warp")?;
+    ///     call.me()?.teleport(to);
+    ///     Ok(())
+    /// })?;
+    /// ```
+    ///
+    /// An error is told in red to whoever typed it, and the command has failed. [`Outcome::Cancel`] shows how it is used. It does
+    /// not come to [`Plugin::on_command`](crate::Plugin::on_command) then.
+    pub fn run<P: Plugin, E: Ending>(self, mut run: impl FnMut(&mut P, &Call) -> E + 'static) -> Result<(), String> {
+        self.runs(Rc::new(RefCell::new(move |me: &mut dyn Plugin, call: &Call| run(mine(me), call).end())))
+    }
+
+    /// Add it, and say what it does if that takes its time: each time it is typed a [task](crate::tasks) begins.
+    ///
+    /// <!-- code: async fn sell(to: &Player, slot: u32) -> Result<(), String> { any() } -->
+    /// ```ignore
+    /// async fn shop(call: Call) -> Result<(), String> {
+    ///     let mut shop = tasks::open(call.me()?, &ItemMenu::new("Shop", 3).item(11, ItemStack::new("minecraft:bread", 1)))?;
+    ///     while let Some(click) = shop.click().await {
+    ///         sell(call.me()?, click.slot).await?;
+    ///     }
+    ///     call.reply("Come again");
+    ///     Ok(())
+    /// }
+    ///
+    /// Command::new("shop").description("Open the shop").task(shop)?;
+    /// ```
+    ///
+    /// An error is told in red to whoever typed it, also after a wait.
+    pub fn task<F, E>(self, mut run: impl FnMut(Call) -> F + 'static) -> Result<(), String>
+    where
+        F: Future<Output = E> + 'static,
+        E: Ending,
+    {
+        self.runs(Rc::new(RefCell::new(move |_: &mut dyn Plugin, call: &Call| {
+            let (told, task) = (call.clone(), run(call.clone()));
+            tasks::start(async move {
+                if let Err(why) = task.await.end() {
+                    told.refuse(&why);
+                }
+            });
+            Ok(Outcome::Allow)
+        })))
+    }
+
+    fn runs(self, run: Run) -> Result<(), String> {
+        server::register_command(&self.0)?;
+        // (It comes by the name that was typed.)
+        COMMANDS.with_borrow_mut(|all| all.extend(self.0.aliases.iter().chain([&self.0.name]).map(|name| (name.clone(), run.clone()))));
+        Ok(())
     }
 
     /// In [`Plugin::on_command`](crate::Plugin::on_command): what the parts of the command were
@@ -166,12 +232,87 @@ pub mod part {
     }
 }
 
+type Run = Rc<RefCell<dyn FnMut(&mut dyn Plugin, &Call) -> Result<Outcome, String>>>;
+
+thread_local! {
+    static COMMANDS: RefCell<HashMap<String, Run>> = RefCell::default();
+    /// The last one that was typed, and whether it is being answered now.
+    static TYPED: Cell<(u32, bool)> = const { Cell::new((0, false)) };
+}
+
+/// Whether the plugin said with [`Command::run`] what this one does.
+pub(crate) fn runs(command: &str) -> bool {
+    COMMANDS.with_borrow(|all| all.contains_key(command))
+}
+
+pub(crate) fn run(plugin: &mut dyn Plugin, sender: CommandSender, command: String, args: Vec<String>) -> Outcome {
+    let Some(run) = COMMANDS.with_borrow(|all| all.get(&command).cloned()) else { return Outcome::Unhandled };
+    let number = TYPED.get().0.wrapping_add(1);
+    TYPED.set((number, true));
+    let end = (run.borrow_mut())(plugin, &Call { sender, command, args, given: Command::given(), number });
+    end.unwrap_or_else(|why| {
+        server::refuse(&why);
+        Outcome::Allow
+    })
+}
+
+/// Whoever typed the command has their answer.
+pub(crate) fn over() {
+    TYPED.set((TYPED.get().0, false));
+}
+
+/// A command that somebody typed, for [`Command::run`] and [`Command::task`]. What its parts were given is there as in [`Given`]:
+/// `call.text("name")`.
+#[derive(Clone, Debug)]
+pub struct Call {
+    pub sender: CommandSender,
+    /// The name that was typed: its own or one of its others.
+    pub command: String,
+    /// The words behind it, as they were typed.
+    pub args: Vec<String>,
+    given: Given,
+    number: u32,
+}
+
+impl Call {
+    /// The player who typed it, or an error that says so if it was the console, RCON or a command block.
+    pub fn me(&self) -> Result<&Player, String> {
+        self.sender.player().ok_or_else(|| "Only a player can do that".to_string())
+    }
+
+    /// Answer whoever typed it, also after a wait: then a player gets a message, and what is for the console goes into the log.
+    pub fn reply(&self, message: &str) {
+        match self.sender.player() {
+            _ if TYPED.get() == (self.number, true) => server::reply(message),
+            Some(player) => player.send_message(message),
+            None => crate::info!("{message}"),
+        }
+    }
+
+    /// Say in red why it cannot be done, also after a wait. ([`server::refuse`] is for the command that is being typed now.)
+    pub fn refuse(&self, why: &str) {
+        match self.sender.player() {
+            _ if TYPED.get() == (self.number, true) => server::refuse(why),
+            Some(player) => player.send_message(&format!("{}{why}", crate::color::RED)),
+            None => crate::error!("/{}: {why}", self.command),
+        }
+    }
+}
+
+impl std::ops::Deref for Call {
+    type Target = Given;
+    fn deref(&self) -> &Given {
+        &self.given
+    }
+}
+
 /// What the parts of the command being handled were given ([`Command::given`]).
 ///
+/// <!-- code: fn give(to: Option<Player>, count: Option<i32>) {} fn top() {} -->
 /// ```ignore
 /// let given = Command::given();
 /// match given.parts()[..] {
-///     ["give", "to", "count"] => give(given.player("to")?, given.whole("count")?),
+///     ["give", "to", "count"] => give(given.player("to"), given.whole("count")),
 ///     ["top"] => top(),
 ///     _ => {}
 /// }

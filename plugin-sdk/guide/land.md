@@ -8,6 +8,7 @@ A plugin can make a world while the server runs and everybody plays on: an arena
 match, plots, a lobby, a mine that is new every Monday. It is a dimension like any other,
 for both editions, and it is there at once:
 
+<!-- code: let monday: i64 -->
 ```rust
 let arena = NewWorld::empty("arena").open()?;                       // nothing in it
 let plots = NewWorld::flat("plots", &[("bedrock", 1), ("dirt", 3), ("grass_block", 1)]).open()?;
@@ -180,6 +181,7 @@ up again overnight, a world for resources that never runs out, a village after t
 made anew from the seed beside the game, which goes on meanwhile, and comes into the world a few
 chunks at a time:
 
+<!-- code: let low: BlockPos; let high: BlockPos; self.coming: Option<u32> -->
 ```rust
 self.coming = Some(server::renew_land(low, high, true)?);    // true: with who lived there
 
@@ -305,6 +307,7 @@ A template is a piece of land to put down as often as one likes. The server has 
 [data pack files](#world-generation-and-other-data-pack-files), and those saved in the world with
 a structure block or by a plugin:
 
+<!-- code: let at: BlockPos -->
 ```rust
 template::save("stall", corner, corner.offset(4, 3, 4), true)?; // true: with who lives in it
 template::place("market:stall", at, TemplatePlacing::turned(TemplateTurn::Right))?;
@@ -334,6 +337,7 @@ The [`market`](../examples/market/src/lib.rs) example saves a stall, shows it an
 A `Building` is an area with what lives in it: mobs, item frames, armor stands. It comes out of the
 files that other programs write, and goes into them:
 
+<!-- code: let how: AreaPlacing -->
 ```rust
 let file = std::fs::read(flint_plugin::data_dir().join("castle.schem")).map_err(|e| e.to_string())?;
 let castle = Building::read(&file)?;                     // Flint sees by itself which kind it is

@@ -70,7 +70,7 @@ func enable() error {
 	fmt.Println("what a plugin prints is in the log")
 	for name, do := range map[string]func(*flint.Call) error{
 		"small": small, "large": large, "garbage": garbage, "files": files, "goroutines": goroutines, "jobs": jobs,
-		"land": land,
+		"land": land, "look": look,
 		"nothing": func(call *flint.Call) error {
 			var nobody *flint.Player
 			call.Reply(nobody.Name)
@@ -84,6 +84,56 @@ func enable() error {
 	} {
 		flint.AddCommand(flint.Command{Name: name, Aliases: []string{"very-" + name}, Run: do})
 	}
+	return nil
+}
+
+// look has menus whose clicks are waited for.
+func look(call *flint.Call) error {
+	player, err := call.Me()
+	if err != nil {
+		return err
+	}
+	stone := func(slots ...uint32) (items []flint.MenuItem) {
+		for _, slot := range slots {
+			items = append(items, flint.MenuItem{Slot: slot, Item: flint.Item("minecraft:stone", 1)})
+		}
+		return items
+	}
+	first, err := flint.OpenMenu(player, flint.NewItemMenu("First", 1, func(m *flint.ItemMenu) {
+		m.Items, m.Open, m.Keeping = stone(0, 1, 2), []flint.OpenSlot{{Slot: 8}}, flint.MenuKeepingHandOver
+	}))
+	if err != nil {
+		return err
+	}
+	changed := false
+	for click := range first.Clicks() {
+		if changed = click.Slot == 2; changed {
+			break
+		}
+		call.Replyf("first: %d", click.Slot)
+		// (What is clicked meanwhile waits.)
+		if click.Slot == 0 {
+			flint.Sleep(20)
+		} else {
+			first.Close()
+		}
+	}
+	if !changed {
+		call.Replyf("the first is gone, with %d emeralds", first.Items()[0].Item.Count)
+		return nil
+	}
+	// Another takes its place, which ends the first.
+	second, err := flint.OpenMenu(player, flint.NewItemMenu("Second", 1, func(m *flint.ItemMenu) { m.Items = stone(0) }))
+	if err != nil {
+		return err
+	}
+	_, still := first.Click()
+	first.Close()
+	call.Replyf("the first is gone: %t, the second is not", !still)
+	for click := range second.Clicks() {
+		call.Replyf("second: %d %v", click.Slot, map[flint.MenuClick]string{flint.MenuClickPrimary: "primary"}[click.Click])
+	}
+	flint.Broadcast("the second is gone")
 	return nil
 }
 

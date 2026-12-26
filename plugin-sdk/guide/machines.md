@@ -24,6 +24,7 @@ export it (File, Export, Export Block/Item Model): boxes from `[0, 0, 0]` to
 
 Then put it where it goes and set it spinning:
 
+<!-- code: let x: i32; let y: i32; let z: i32; let location: Location -->
 ```rust
 // The middle of the model goes at `at`. Made lying flat (its axle up), it is turned to
 // lie east-west, as a log placed against the side of a block does.
@@ -92,12 +93,13 @@ A machine is a block of your own that does something to the world: `on_redstone`
 starts it, a model shows it moving, and these calls do the work. A drill, for one, digs the
 block in front of it and puts what it drops into the chest behind it:
 
+<!-- code: let facing: Direction; self.progress: f32 -->
 ```rust
 let front = pos.next(facing); // facing: Direction::facing(&block), from the block's state
 let there = server::get_block(front);
-let Some(info) = server::get_block_info(&there) else { return };
+let Some(info) = server::get_block_info(&there) else { return Ok(()) };
 if info.replaceable || info.hardness < 0.0 {
-    return; // air, water or grass; or bedrock
+    return Ok(()); // air, water or grass; or bedrock
 }
 
 // Each time the timer fires, a little further: everyone near sees the cracks grow.
@@ -137,6 +139,7 @@ if self.progress < 1.0 {
   pours one out as a full bucket does, and answers `false` when there is no room or the place
   is full already. That is a pump, with nothing lost on the way:
 
+  <!-- code: let from: BlockPos; let to: BlockPos -->
   ```rust
   if let Some(fluid) = server::take_fluid(from) {
       if server::place_fluid(to, &fluid) != Ok(true) {
@@ -163,6 +166,7 @@ A machine gets into the world in many ways: a player places it, `/setblock` or `
 or another plugin brings it along, a piston pushes it, it was there last year. And it goes in as many.
 Instead of an event for each of these, follow the blocks:
 
+<!-- code: self.machines: HashMap<BlockPos, String> -->
 ```rust
 fn enable() -> Result<Self, String> {
     server::follow_blocks(&["sprinkler:sprinkler"], true)?;
@@ -206,6 +210,7 @@ Blocks of the world can be picked up as one piece, moved and turned, and put dow
 lift, a drawbridge, a door that swings open, a sail, a train. Any block goes, vanilla or a
 plugin's own, and what it holds goes with it: a chest keeps its items, a machine its data.
 
+<!-- code: let platform: Vec<BlockPos>; let middle: BlockPos -->
 ```rust
 // A platform goes up ten blocks in four seconds. `middle` is the block it turns round.
 let id = server::lift_structure(&platform, middle)?; // platform: Vec<BlockPos>
@@ -266,12 +271,14 @@ fn on_structure_arrive(&mut self, id: i32) -> Outcome {
 `set_structure_solid(id, true)` makes a structure as solid as the world: players, mobs and
 items stand on it, bump into it and go along as it moves.
 
+<!-- code: let platform: Vec<BlockPos>; let middle: BlockPos; let up: Vec3 -->
 ```rust
 let lift = server::lift_structure(&platform, middle)?;
 server::set_structure_solid(lift, true)?;
 server::move_structure(lift, up, Turn::NONE, 60)?;
 ```
 
+<!-- code: let ship: i32 -->
 ```rust
 // Off it goes once somebody is on board.
 let aboard = server::structure_standing(ship).iter().any(|&id| server::get_player(id).is_some());
@@ -315,6 +322,7 @@ was before any turn, counted from the block the structure turns round. With it a
 changes the block, reaches into it, and knows it again in a click, wherever the structure is
 by then and however it stands.
 
+<!-- code: let cart: i32 -->
 ```rust
 let lever = StructurePos::new(cart, 1, 1, 0);
 let barrel = StructurePos::new(cart, -1, 1, 0);
@@ -386,6 +394,7 @@ and `insert_item` and `extract_item`, reach the chests, barrels, furnaces and pl
 structure while it stands beside them or goes past: a wagon that is loaded at one station and
 unloaded at the other.
 
+<!-- code: let wagon: i32 -->
 ```rust
 server::set_structure_hoppers(wagon, true)?;
 ```

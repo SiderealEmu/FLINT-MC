@@ -24,8 +24,6 @@ use crate::java::conn::farewell::Listens;
 use std::net::IpAddr;
 use std::time::Instant;
 
-/// How many addresses and players are remembered.
-const REMEMBERED: usize = 4096;
 /// How long a client may take to answer everything (vanilla: two keep-alives of 15 seconds).
 pub(super) const PATIENCE: Duration = Duration::from_secs(30);
 
@@ -37,48 +35,15 @@ pub(super) struct Visit {
     pub brand: Box<str>,
 }
 
+impl Visit {
+    /// None: longer than any game's settings are.
+    pub fn new(settings: &[u8], brand: &str) -> Option<Self> {
+        (settings.len() <= 64).then(|| Self { settings: settings.into(), brand: brand.into() })
+    }
+}
+
 /// Who takes words ahead of time.
-pub(super) struct Ahead {
-    on: bool,
-    /// Addresses, and whether a connection from there ever answered everything.
-    from: parking_lot::Mutex<HashMap<IpAddr, bool>>,
-    visits: parking_lot::Mutex<HashMap<Uuid, Visit>>,
-}
-
-fn put<K: std::hash::Hash + Eq, V>(m: &mut HashMap<K, V>, k: K, v: V) {
-    if m.len() >= REMEMBERED && !m.contains_key(&k) {
-        m.clear();
-    }
-    m.insert(k, v);
-}
-
-impl Ahead {
-    pub fn new(cfg: &Config) -> Self {
-        Self { on: cfg.java.quick_join, from: Default::default(), visits: Default::default() }
-    }
-
-    pub fn takes(&self, from: IpAddr) -> bool {
-        self.on && self.from.lock().get(&from) != Some(&false)
-    }
-
-    /// A connection that was told ahead of time has answered everything, or ended before it had.
-    pub fn went(&self, from: IpAddr, well: bool) {
-        let mut all = self.from.lock();
-        if well || !all.contains_key(&from) {
-            put(&mut all, from, well);
-        }
-    }
-
-    pub fn visit(&self, who: Uuid) -> Option<Visit> {
-        self.visits.lock().get(&who).cloned()
-    }
-
-    pub fn remember(&self, who: Uuid, settings: &[u8], brand: &str) {
-        if self.on && settings.len() <= 64 {
-            put(&mut self.visits.lock(), who, Visit { settings: settings.into(), brand: brand.into() });
-        }
-    }
-}
+pub(super) type Ahead = crate::net::ahead::Ahead<Visit>;
 
 /// The client has the same game data as the server (`select_known_packs`).
 pub(super) fn has_core(data: &[u8]) -> io::Result<()> {
@@ -174,8 +139,8 @@ impl Play {
             }
             sb::CFG_SELECT_KNOWN_PACKS => has_core(data),
             sb::CFG_CLIENT_INFORMATION => {
-                if let Some(a) = &self.arriving {
-                    a.ahead.remember(self.uuid, data, &self.brand);
+                if let Some((a, visit)) = self.arriving.as_ref().zip(Visit::new(data, &self.brand)) {
+                    a.ahead.remember(self.uuid, visit);
                 }
                 self.handle(sb::CLIENT_INFORMATION, data)
             }
@@ -228,25 +193,13 @@ impl Drop for Arriving {
 mod tests {
     use super::*;
 
-    /// An address is asked step by step once a connection from there ended early, unless others
-    /// from there took it well.
     #[test]
-    fn who_is_told_ahead_of_time() {
-        let mut cfg = Config::default();
-        let a = Ahead::new(&cfg);
-        let [x, y]: [IpAddr; 2] = [[10, 0, 0, 1].into(), [10, 0, 0, 2].into()];
-        assert!(a.takes(x));
-        a.went(x, false);
-        a.went(y, true);
-        a.went(y, false);
-        assert!(!a.takes(x) && a.takes(y));
-        a.went(x, true);
-        assert!(a.takes(x));
+    fn what_a_game_said_is_remembered() {
+        let a = Ahead::new(true);
         let who = Uuid::from_u128(5);
         assert!(a.visit(who).is_none());
-        a.remember(who, &[1, 2, 3], "vanilla");
+        a.remember(who, Visit::new(&[1, 2, 3], "vanilla").unwrap());
+        assert!(Visit::new(&[0; 65], "vanilla").is_none());
         assert_eq!(a.visit(who).map(|v| (v.settings.to_vec(), v.brand.to_string())), Some((vec![1, 2, 3], "vanilla".into())));
-        cfg.java.quick_join = false;
-        assert!(!Ahead::new(&cfg).takes(y));
     }
 }

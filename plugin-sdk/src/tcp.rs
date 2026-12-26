@@ -7,11 +7,12 @@ use crate::server;
 /// [`Plugin::on_tcp`](crate::Plugin::on_tcp). The server's owner says where a plugin may call and
 /// where it may listen: `[plugins.network]` in flint.toml.
 ///
+/// <!-- code: self.inbox: TcpInbox -->
 /// ```ignore
 /// fn on_tcp(&mut self, line: TcpLine, event: TcpEvent) -> Outcome {
 ///     match event {
 ///         TcpEvent::Open => { let _ = line.send("hello\n"); }
-///         TcpEvent::Caller(who) => log::info!("{} calls port {}", who.address, who.port),
+///         TcpEvent::Caller(who) => info!("{} calls port {}", who.address, who.port),
 ///         TcpEvent::Data(bytes) => {
 ///             self.inbox.push(&bytes);
 ///             while let Some(text) = self.inbox.line() { /* a whole line of text */ }

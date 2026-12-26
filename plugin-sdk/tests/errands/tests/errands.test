@@ -1,0 +1,125 @@
+before every test
+  Alex joins as an operator at 0 -60 0
+
+test Later, once and again and again
+  Alex runs /errand after
+  console sees "this one failed"
+  Alex sees "half a second later" in chat
+  Alex runs /errand every
+  Alex sees "round 3" in chat
+  wait 1 seconds
+  Alex does not see "round 4" in chat
+
+test Called off
+  Alex runs /errand stop
+  Alex sees "all quiet after 1 round" in chat
+  wait 1 seconds
+  Alex does not see "wrong" in chat
+
+test By the clock on the wall
+  it is fri 19:59
+  Alex runs /errand at
+  Alex does not see "it is eight" in chat
+  it is fri 20:00
+  Alex sees "it is eight" in chat
+  Alex runs /errand never
+  Alex sees "half past nine" in chat
+
+test What takes its time
+  Alex runs /errand together
+  Alex sees "[42], a village: false, in half a second or more: true" in chat
+  Alex runs /errand job
+  console sees "nobody knows how to do nonsense"
+  Alex runs /errand land
+  Alex sees "1 block as it was: true" in chat
+  Alex runs /errand fetch
+  Alex sees "the web answers: false" in chat
+  console sees "example.org"
+  Alex does not see "wrong" in chat
+
+test A question each
+  Bea joins as an operator at 2 -60 0
+  Alex runs /errand ask
+  Bea runs /errand ask
+  Bea presses "No"
+  Alex sees "Bea: FormResponse::Confirmed(false)" in chat
+  Alex presses "Yes"
+  Bea sees "Alex: FormResponse::Confirmed(true)" in chat
+  Bea runs /errand ask
+  Bea sees "Tea?" in the form
+  Bea leaves
+  Alex sees "Bea: FormResponse::Closed" in chat
+  # (A second question takes the place of the first.)
+  Alex runs /errand ask
+  Alex runs /errand ask
+  Alex sees "Alex: FormResponse::Confirmed(false)" in chat
+  Alex presses "Yes"
+  Alex sees "Alex: FormResponse::Confirmed(true)" in chat
+
+test Beside the plugin's own ways
+  Alex runs /errand both
+  Alex sees "Coffee?" in the form
+  Alex sees "the outer one: 7" in chat
+  Alex sees "and the inner one: 7" in chat
+  Alex sees "on_timer: true" in chat
+  Alex presses "Yes"
+  Alex sees "on_form_response: true FormResponse::Confirmed(true)" in chat
+
+test Commands with a function of their own, and without
+  Alex runs /run usage
+  Alex sees "there is no such errand" in chat
+  Alex runs /plain
+  Alex sees "on_command: plain" in chat
+  Alex runs /shrug
+  Alex sees "Usage" in chat
+  console runs /errand ask
+  console sees "Only a player can do that"
+
+test Commands that take their time
+  Alex runs /slow
+  Alex sees "at once" in chat
+  Alex sees "later" in chat
+  Alex does not see "too slow" in chat
+  Alex runs /snail
+  Alex sees "too slow" in chat
+  console runs /snail
+  console sees "at once"
+  console sees "later"
+  console sees "/snail: too slow"
+  console runs /look
+  console sees "Only a player can do that"
+
+test Menus whose clicks are waited for
+  console runs /give Alex minecraft:emerald 3
+  Alex runs /look
+  Alex clicks minecraft:emerald in the inventory with shift
+  Alex clicks slot 0
+  Alex clicks slot 0
+  Alex clicks slot 1
+  Alex does not see "first: 1" in chat
+  Alex sees "first: 1" in chat
+  Alex sees "the first is gone, with 1 items" in chat
+  Alex sees "that was all" in chat
+  Alex has no minecraft:emerald
+  Alex runs /look
+  Alex clicks slot 2
+  Alex clicks slot 2
+  Alex sees "the first is gone: true, the second is not" in chat
+  Alex sees "Second" in the menu
+  Alex clicks slot 0
+  Alex sees "second: Some(SlotClick { slot: 0" in chat
+  Alex clicks slot 0
+  Alex sees "on_menu_click: true 0" in chat
+  Alex runs /look
+  Alex leaves
+
+test Nothing goes on after the plugin has started anew
+  Alex runs /errand ask
+  Alex runs /errand after
+  console sees "this one failed"
+  Alex runs /errand every
+  the server is updated
+  wait 2 seconds
+  Alex does not see "wrong" in chat
+  Alex runs /errand every
+  Alex sees "round 3" in chat

@@ -126,6 +126,90 @@ public static class Forms
     public static async Task<IReadOnlyList<FormValue>?> Fill(EntityId player, InputForm form) => (await Ask(player, form) as FormResponse.Values)?.Value;
 }
 
+/// <summary>A click on a slot of an item menu. Slots count from 0 at the top left.</summary>
+public readonly record struct SlotClick(int Slot, MenuClick Click);
+
+/// <summary>Item menus whose clicks can be waited for.</summary>
+public static class Menus
+{
+    private static readonly Dictionary<int, OpenMenu> shown = [];
+
+    static Menus()
+    {
+        Events.MenuClick += (_, menu, slot, click) => Told(menu, open => open.Clicked(new(slot, click)));
+        Events.MenuClose += (_, menu, items) => Told(menu, open =>
+        {
+            shown.Remove(menu);
+            open.Closed(items);
+        });
+    }
+
+    /// <summary>
+    /// Shows a player an item menu: <c>var shop = Menus.Open(player, menu); while (await shop.Click() is { } click) ...</c>
+    /// </summary>
+    public static OpenMenu Open(EntityId player, ItemMenu menu)
+    {
+        var open = new OpenMenu(player, Server.ShowMenu(player, menu));
+        shown[open.Number] = open;
+        return open;
+    }
+
+    private static Outcome Told(int menu, Action<OpenMenu> tell)
+    {
+        if (!shown.TryGetValue(menu, out var open)) return Outcome.Unhandled;
+        tell(open);
+        return Outcome.Allow;
+    }
+}
+
+/// <summary>An item menu on a player's screen (<see cref="Menus.Open"/>).</summary>
+public sealed class OpenMenu
+{
+    private readonly EntityId player;
+    private readonly Queue<SlotClick> clicks = [];
+    private readonly Queue<TaskCompletionSource<SlotClick?>> waiting = [];
+    private IReadOnlyList<MenuItem>? left;
+
+    internal OpenMenu(EntityId player, int number) => (this.player, Number) = (player, number);
+
+    /// <summary>What <see cref="Events.MenuTake"/> and <see cref="Events.MenuChange"/> know it by.</summary>
+    public int Number { get; }
+
+    /// <summary>What is in its open slots, or was as it went from the screen.</summary>
+    public IReadOnlyList<MenuItem> Items => left ?? Server.MenuItems(player);
+
+    /// <summary>
+    /// The next click, or null once the menu is gone from the screen: they closed it or left, another took its place, or
+    /// <see cref="Close"/>. Clicks that nobody waits for yet are kept.
+    /// </summary>
+    public Task<SlotClick?> Click()
+    {
+        if (clicks.TryDequeue(out var click)) return Task.FromResult<SlotClick?>(click);
+        if (left != null) return Task.FromResult<SlotClick?>(null);
+        var next = new TaskCompletionSource<SlotClick?>();
+        waiting.Enqueue(next);
+        return next.Task;
+    }
+
+    /// <summary>Takes it from the screen.</summary>
+    public void Close()
+    {
+        if (left == null) Server.CloseMenu(player);
+    }
+
+    internal void Clicked(SlotClick click)
+    {
+        if (waiting.TryDequeue(out var next)) next.SetResult(click);
+        else clicks.Enqueue(click);
+    }
+
+    internal void Closed(IReadOnlyList<MenuItem> items)
+    {
+        left = items;
+        while (waiting.TryDequeue(out var next)) next.SetResult(null);
+    }
+}
+
 /// <summary>Requests to web services (those that the server's owner allows, see "The web" in the guide).</summary>
 public static class Http
 {

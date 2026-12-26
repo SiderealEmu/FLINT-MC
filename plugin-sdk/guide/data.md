@@ -9,6 +9,7 @@ tables, indexes, joins, transactions, full-text search (`fts5`) and JSON functio
 data that is too big or too connected for the key-value store, such as an economy, land
 claims or a log of who did what. Nothing is installed: SQLite is built into Flint.
 
+<!-- code: let x: f64; let y: f64; let z: f64; let payer: &str; let payee: &str -->
 ```rust
 use flint_plugin::prelude::*;
 
@@ -60,6 +61,7 @@ match server::ask("economy", "take", &format!("{} 30 a new sign", player.uuid))?
 
 and the other one answers, while the first one waits:
 
+<!-- code: impl Shown { fn balance(&self, who: &str) -> Result<String, String> { any() } } -->
 ```rust
 fn on_ask(&mut self, from: String, question: String, details: String) -> Reply {
     match question.as_str() {
@@ -103,6 +105,7 @@ that it `needs` or `can_use` the other one, it is started anew with it, and ther
 others tell something it keeps, such as the jobs, shops or map marks they want there. It goes on, and
 hears of it in time to let go of what is not so any more:
 
+<!-- code: struct Shop { owner: String }; self.shops: Vec<Shop> -->
 ```rust
 fn on_plugin_stop(&mut self, id: String, why: PluginEnd) -> Outcome {
     self.shops.retain(|shop| shop.owner != id);
@@ -152,7 +155,8 @@ fn on_http_response(&mut self, request: u32, response: Result<HttpResponse, Stri
 ```
 
 - A request travels in the background while the game goes on; its answer comes to
-  `on_http_response` with the number `send` returned, also while nobody is online.
+  `on_http_response` with the number `send` returned, also while nobody is online. In a
+  [task](events.md#later-and-waiting-for-an-answer), `tasks::fetch(request).await?` is the answer.
   An error status (404, 500) is still an answer; `Err` means there is none (the host
   could not be reached, it took too long, the answer was too big).
 - `GET`, `POST`, `PUT`, `PATCH`, `DELETE` and `HEAD`, any headers but the few Flint
@@ -176,6 +180,7 @@ folder; a visitor never makes the plugin run. It listens only where the owner sa
 atlas = "0.0.0.0:8123"        # this plugin's site, for everyone who can reach port 8123
 ```
 
+<!-- code: let json: String -->
 ```rust
 server::web_page("/", "text/html; charset=utf-8", Some(include_bytes!("index.html")))?;
 server::web_folder("/tiles", "web/tiles")?;       // plugins/atlas/web/tiles/a.png is /tiles/a.png
@@ -203,6 +208,7 @@ if server::web_address().is_none() {
 A web socket is a line that stays open and carries messages both ways: what a chat bot
 listens to, a panel that shows what happens as it happens, a link between two servers.
 
+<!-- code: self.line: WebSocket -->
 ```rust
 fn enable() -> Result<Self, String> {
     Ok(Link { line: WebSocket::open("wss://chat.example.org/room")? })
@@ -253,6 +259,7 @@ panel = ["listen 127.0.0.1:9000"]             # the same for programs on this ma
 ranks = ["db.example.org:3306"]               # it may call this port of this host
 ```
 
+<!-- code: self.db: TcpLine; self.inboxes: HashMap<TcpLine, TcpInbox> -->
 ```rust
 fn enable() -> Result<Self, String> {
     tcp::listen(9000)?;                                   // `tcp::stop_listening(9000)`
