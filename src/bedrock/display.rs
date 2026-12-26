@@ -631,12 +631,13 @@ mod tests {
         let mut b = Vec::new();
         model_told(&d, 0.0, 0).unwrap().after(&there, 0.5).write(&mut b, Some(&there));
         // Only what is new: the number of the move, the time it takes and the height.
-        let mut new = vec![1, 5, 4, 2, 1];
+        let mut new = vec![1, 5, 6, 2, 1];
         new.extend(0.5f32.to_le_bytes());
         new.push(3);
         new.extend(16f32.to_le_bytes());
         assert_eq!(b, new);
-        // The first move of one that came at its display's place has a number of its own (2).
+        // The first move of one that came at its display's place has a number of its own (2), which
+        // the one above, shown elsewhere before (1), must not get.
         let mut b = Vec::new();
         there.after(&Told::new(0, &seen, 0.0, [0.0; 3], 0), 0.5).write(&mut b, None);
         assert_eq!(b[3..5], [5, 4]);

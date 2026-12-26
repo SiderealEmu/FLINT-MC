@@ -61,9 +61,9 @@ fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse
 - Flint checks every answer against the form it showed: a button the form does not
   have, a choice outside the list, a number outside the slider or an answer to a form
   that is no longer open never reach the plugin. Text is cut at the field's length.
-- Limits: 32 buttons or fields in a form, 64 options in a dropdown, 64 characters in a
-  text line (a longer one, up to 256, is a `TextField` with its own `max_length`). `show_form` returns an error
-  that says what is wrong with a form.
+- Limits: 32 buttons or fields in a form, 1,024 characters on a button to pick (all its lines together), 64 options in
+  a dropdown, 64 characters in a text line (a longer one, up to 256, is a `TextField` with its own
+  `max_length`). `show_form` returns an error that says what is wrong with a form.
 
 An item menu is a screen like a chest's whose items are buttons: a shop, a kit
 selector, a list of warps. Nobody can take what it shows or put anything in, except in

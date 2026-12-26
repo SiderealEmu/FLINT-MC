@@ -30,6 +30,10 @@ func enable() error {
 }
 
 func welcome(player flint.Player) flint.Outcome {
+	// (They were here all along when the server has only been updated.)
+	if player.CarriedOver() {
+		return flint.Allow
+	}
 	edition := "Bedrock"
 	if player.Edition == flint.EditionJava {
 		edition = "Java"

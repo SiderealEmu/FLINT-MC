@@ -419,7 +419,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: thin-release-and-ci, settings: &mac-settings "--config profile.release.lto='thin' --config profile.release.codegen-units=16" }
+          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: thin-release-and-ci, settings: &mac-settings "--config 'profile.release.lto=\"thin\"' --config profile.release.codegen-units=16" }
     outputs: &macos-outputs
       found: ${{ steps.machine.outputs.found }}
       passed: ${{ steps.checks.outputs.passed }}

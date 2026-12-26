@@ -14,4 +14,7 @@ def start():
 
 @on.join
 def welcome(player):
+    # (They were here all along when the server has only been updated.)
+    if server.carried_over(player):
+        return
     server.send_message(player, f"§eWelcome, {player.name}")

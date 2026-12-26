@@ -64,6 +64,9 @@ server::spin_model(cog, ModelAxis::Y, 0.0)?;
   a plugin can keep many hundred models moving with a few changes a second each. Turn one at
   once with `Rotation` (without a `teleport_duration`). Bedrock leaves out other changes of the
   transformation (its own rotations, or a size that is not the same in every direction).
+- Say how far such a model is seen from its entity's place, or a very large one: `"flint:reach": 40` beside the
+  `elements` in its JSON, in blocks (2 without it, 4096 at most). Bedrock does not draw a model while nothing within that
+  reach is in view, wherever its translation has put it. Java draws it in any case. (Not yet seen on a Bedrock device.)
 - Models whose names differ only in a number at the end (`wave0`, `wave1`, up to 64 of them) are
   one family: a model can go from one of them to another by getting the other's `item`
   (`entity_data` of one that shows it) without vanishing for a moment on Bedrock.
