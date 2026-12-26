@@ -5,16 +5,18 @@
 //! there. `/plugins words` lists them. Whoever shows the text fills it in with [`fill_in`]:
 //!
 //! ```ignore
-//! let line = words::fill_in(self, &self.settings.greeting, Some(&player));
+//! let line = words::fill_in(self, &settings::text("greeting"), Some(&player));
 //! ```
 //!
 //! And a plugin that knows something others may want to show has words of its own:
 //!
+//! <!-- code: impl Shown { fn coins(&self, who: &Player) -> i64 { any() } } -->
 //! ```ignore
 //! fn enable() -> Result<Self, String> {
 //!     words::register("bank.balance", "how many coins they have")?;
-//!     // …
+//!     Ok(Self::default())
 //! }
+//!
 //! fn on_word(&mut self, word: String, detail: String, about: Option<Player>) -> Option<String> {
 //!     match word.as_str() {
 //!         "bank.balance" => Some(self.coins(&about?).to_string()),

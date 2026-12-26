@@ -269,6 +269,7 @@ It runs in copies of the plugin that were never enabled, on several cores, witho
 
 `BlockArea.read` takes up to a million blocks at once, which can be changed and put down again, turned or not:
 
+<!-- code: let plot: BlockPos -->
 ```java
 var house = BlockArea.read(corner, otherCorner);
 house.replace("oak_planks", "birch_planks");

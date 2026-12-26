@@ -231,7 +231,9 @@ var (
 	wait    = flint.SettingTime("homes.wait", "3s", "How long to stand still before going home.")
 )
 
-if welcome.Get() { ... }
+if welcome.Get() {
+	player.SendMessage(fmt.Sprintf("You may have %d homes.", most.Get()))
+}
 ```
 
 There are `SettingToggle`, `SettingWhole`, `SettingNumber`, `SettingText`, `SettingSecret` (a password or a token, which nobody is
@@ -291,6 +293,7 @@ says what else is to be known.
 
 `flint.ReadBlocks` takes up to a million blocks at once into a `BlockArea`, which can be changed and put down again, turned or not:
 
+<!-- code: let plot: BlockPos -->
 ```go
 house, err := flint.ReadBlocks(corner, otherCorner)
 house.Replace("oak_planks", "birch_planks")

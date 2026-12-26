@@ -464,6 +464,7 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
 What is to happen at eight in the evening, or every Saturday, goes by the clock on the wall where the
 server stands:
 
+<!-- code: self.party: u32 -->
 ```rust
 fn enable() -> Result<Self, String> {
     let party = server::schedule_at(&["fri 20:00", "sat 20:00"])?;
@@ -506,6 +507,7 @@ fn on_timer(&mut self, task: u32) -> Outcome {
 A `BlockArea` is a box of blocks with what is in its chests. Read one from the world, change it,
 and put it down there or anywhere else:
 
+<!-- code: let at: BlockPos -->
 ```rust
 let before = BlockArea::read(corner, other_corner)?;     // up to 1,048,576 blocks
 let mut after = before.clone();
@@ -546,6 +548,7 @@ Asking for blocks one by one is slow when it is thousands of them. `read_chunk` 
 over a chunk at once: every block (as places in a list of block states, each with the
 colour maps give it), light, the highest block of each column and the biomes there.
 
+<!-- code: let x: usize; let z: usize; self.seen: u64 -->
 ```rust
 if let Some(chunk) = server::read_chunk(ChunkPos { dimension: Dimension::Overworld, x: 0, z: 0 }) {
     let top = chunk.surface[z * 16 + x];
@@ -584,6 +587,7 @@ An axe that fells the whole tree breaks many blocks for one the player dug. With
 `break_block` nobody would hear of the others: a plugin that protects land would only be
 asked about the first. `Player::break_block` breaks a block as if the player had just dug it:
 
+<!-- code: fn the_trunk_above(pos: BlockPos) -> Vec<BlockPos> { any() } -->
 ```rust
 fn on_block_break(&mut self, player: Player, pos: BlockPos, block: String) -> Outcome {
     if player.sneaking && server::has_tag(TagKind::Block, &block, "minecraft:logs") {

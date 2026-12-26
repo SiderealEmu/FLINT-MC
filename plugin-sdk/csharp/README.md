@@ -257,6 +257,7 @@ says what else is to be known.
 
 `Server.ReadBlocks` takes up to a million blocks at once into a `BlockArea`, which can be changed and put down again, turned or not:
 
+<!-- code: let plot: BlockPos -->
 ```csharp
 var house = Server.ReadBlocks(corner, otherCorner);
 house.Replace("oak_planks", "birch_planks");
