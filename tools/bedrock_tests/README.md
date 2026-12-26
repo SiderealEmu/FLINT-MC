@@ -23,6 +23,7 @@ server in offline mode and print PASS/FAIL lines.
     node bstats.js 19132 <world folder>   # statistics: walks, jumps, sneaks, mines, places, drops, dies, leaves, then reads the saved statistics file (survival, fresh flat world)
     node btrial.js 19132      # watcher for tools/trial_bot.py: trial spawner and vault block actors, particles, animations, sounds, mobs, rewards (creative; start it 3 s before the Java bot)
     node bmannequin.js 19132 <rcon port>   # mannequins as player figures: body, skin on the player list and off it, poses, new profiles, hurt and death (creative)
+    node bhead.js 19132 <rcon port> <skin port>   # heads with a skin of their own: their stand-ins on the floor and on walls, other profiles, far away, the Nether, a hall full of them (creative; serves the skins itself, see its first lines)
     node bwatch.js 19132 45   # watcher for a mixed run while tools/survival_bot.py drives Java players
     node bupgrade.js 19132 <server log> [enc]   # two bots stay connected through two live updates (see docs/live-updates.md)
 

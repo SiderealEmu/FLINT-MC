@@ -187,7 +187,9 @@ player.set_sidebar("§6Bank", &[&format!("§f{coin} §e12")]);
 ```
 
 - The picture is a PNG of at most 64x64, no wider than it is tall. It is shown as tall
-  as a line of text, so 8x8 or 16x16 pixel art looks at home.
+  as a line of text, which is 8 of the pixels that letters are made of. Bedrock's game
+  can only draw signs in those pixels, so a finer picture loses detail there: 8x8 pixel
+  art looks the same in both.
 - Behind the scenes an icon is a character of its own (from a range no language uses),
   the same one for both editions, and each edition's pack gives it the picture: a font
   entry for Java, a glyph sheet for Bedrock. So the text a plugin builds is the same
@@ -199,6 +201,8 @@ player.set_sidebar("§6Bank", &[&format!("§f{coin} §e12")]);
 - A player who turned the server's pack down sees an empty box instead. `require_pack`
   (see "Items of your own") keeps such players out.
 - Up to 1,024 icons on a server. Like items, they are fixed until the server restarts.
+- Fonts of your own (`font/icons.json` among a plugin's [files for Java's pack](sounds.md#any-other-file)) are seen on both
+  editions too, as [those of resource packs](addons.md#signs-in-texts) are.
 - Checked so far by reading both packs back (the font entry and file for Java, the
   glyph sheet for Bedrock), and seen in the real Java game. Not yet looked at in a real Bedrock game.
 

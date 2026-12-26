@@ -1227,6 +1227,11 @@ what it sends.
   Bottles in a colour that Bedrock has no potion of are items with a look of their own (`plugin/item_looks/bottles.rs`) where a pack
   goes to Bedrock players anyway: those that data packs give out, and if a plugin's code knows the words `custom_color` or
   `custom_effects`, one for each colour the game's effects have. The nearest stands for any other.
+- Kinds of animals from data packs (`plugin/coats.rs`): Mojang's own two files about a cat (`entity/cat.entity.json` and its render
+  controller, read when the server starts) go to Bedrock players with longer lists of pictures, and such a cat is told its place in
+  them as its variant. So it stays Bedrock's cat in all it does. Pigs, cows and chickens go by a property for the climate there, which
+  cannot have more values, so theirs is a number of its own beside it. A tame one's picture is made of Java's two, the coat and the
+  collar. Paintings are an actor over one of the game's own (`plugin/arts.rs`).
 - Cushions (both editions), the seats new in 26.x, ported from vanilla 26.4.1: the cushion
   items set a cushion down on top of the clicked block, at the height of the click (inside
   cauldrons, hoppers and composters, where the click meets their insides), facing the way

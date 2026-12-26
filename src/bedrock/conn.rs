@@ -40,6 +40,7 @@ mod cmdlist;
 mod cracks;
 mod decor;
 mod drawings;
+mod heads;
 mod keep;
 mod locator;
 mod mirrors;
@@ -427,6 +428,8 @@ struct Conn {
     steps: steps::Steps,
     /// The illusioners in view, and their copies.
     mirrors: HashMap<i32, mirrors::Mirror>,
+    /// Those who stand in for heads with a skin of their own.
+    heads: heads::Heads,
     /// Other players whose shield just moved: when TransitionBlocking changes, and to what.
     shield_turns: Vec<(Instant, i32, survival::ShieldTurn)>,
     /// Mannequins shown here (Bedrock players see them as players): their uuid and the
@@ -802,6 +805,7 @@ impl Conn {
             replays: Vec::new(),
             steps: Default::default(),
             mirrors: HashMap::new(),
+            heads: Default::default(),
             shield_turns: Vec::new(),
             mannequins: HashMap::new(),
             skins_found: mpsc::unbounded_channel(),
@@ -3046,6 +3050,9 @@ impl Conn {
         self.flush_replays();
         self.flush_shield_turns();
         self.flush_mannequin_skins();
+        if self.stage == Stage::Playing {
+            self.heads_turn();
+        }
         self.mirrors_tick();
         self.refresh_locator();
         let pitch = r.f32_le()?;
@@ -3224,6 +3231,7 @@ impl Conn {
             return;
         }
         let state = self.shown_at([x, y, z], state);
+        self.head_changed([x, y, z], state);
         // (A light may stand in water, or have stood in it.)
         self.update_block(x, y, z, state, layer || self.mirages.lights.contains_key(&[x, y, z]));
         if let Some(a) = crate::world::encode::bedrock_block_actor(x, y, z, state, None) {
@@ -3271,6 +3279,7 @@ impl Conn {
     /// Many blocks changed. Who is shown them all as they are gets the packets made for
     /// everybody.
     fn many_blocks_changed(&mut self, m: &crate::game::ManyBlocks) {
+        self.heads.changed = true;
         let frames = &self.decor.frame_at;
         let own_way = self.split.sub != 0
             || !self.mirages.no_blocks()
@@ -3347,6 +3356,8 @@ impl Conn {
         gone.extend(self.steps.clear().into_iter().map(|i| i as i64));
         gone.extend(self.mirror_actors().map(|i| i as i64));
         self.mirrors.clear();
+        gone.extend(self.heads.actors());
+        self.heads.clear();
         gone.extend(self.others.drain().map(|(id, _)| id as i64));
         self.bodies.clear();
         for id in gone {
@@ -3671,6 +3682,7 @@ impl Conn {
         }
         self.decor_in_chunks(list);
         self.entities_in_chunks(list);
+        self.heads.changed = true;
     }
 
     /// Show what became of the structures the client sees from afar.

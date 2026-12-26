@@ -159,6 +159,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   - [x] On Bedrock (shown as players with the profile's skin) the description line, the
     sleeping pose, hidden skin layers, a left main hand, and Java's built-in skins set by
     `texture` or `model`; not yet seen on a real Bedrock client
+- [x] Heads with a skin of their own, on the floor and on walls, on Bedrock (a stand-in who is only a head, as
+  Geyser does it; the nearest 128); not yet seen on a real Bedrock client
+  - [x] The same heads as items, where Bedrock players get a pack anyway or a data pack in `plugins/` gives heads out:
+    known at the start, or remembered for the next one (`src/skin/heads.rs`)
 - [x] Cushions (new in 26.x: placing them on top of blocks, sitting on them, breaking them,
   the Sit button on Bedrock touch screens)
 - [x] Dropped items and experience orbs burning in fire, lava and cactus (vanilla timing),
@@ -681,6 +685,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   `/plugins menu` say of it, also for plugins in JavaScript, Python, Java and Kotlin. Tested with scripted clients.
 - [x] Plugins and their newer versions from inside the game: `/plugins get`, `updates`, `update` and
   `back`, from releases on GitHub or any web site, only when somebody asks (API 0.86)
+- [x] Who moves here from Paper or a server with mods hears of each file in the plugins folder that Flint cannot run, and
+  what does the same here; `/perm import` takes over groups, ranks and players from LuckPerms
 - [x] What `flint --new-plugin` makes lets GitHub build the plugin, play its tests on both editions and publish a
   version when its tag is pushed; its steps are tried for every language with scripts, not yet on GitHub itself
 - [x] New plugins are found from inside the game: `/plugins find <words>` lists the projects on GitHub that say they have
@@ -1111,6 +1117,10 @@ side ([guide](plugin-sdk/README.md), in chapters).
   - [x] A data pack in the same file, or alone ([guide](plugin-sdk/guide/addons.md#data-packs-and-packs-that-are-both)), and the pack's
     own words in every player's language
   - [x] Bottles in the colour of what is in them, for potions the game does not have
+  - [x] Paintings, songs and kinds of cats, wolves, frogs, pigs, cows and chickens that a data pack brings
+  - [x] A data pack among the plugins that is too old or broken is left out alone, the others count
+  - [x] Signs and pictures in texts from fonts of the pack's own ([guide](plugin-sdk/guide/addons.md#signs-in-texts)), as large as on
+    Java, and plugins' icons too. Checked with scripted clients; no real Bedrock game has been looked at yet
   - [ ] Blocks with a look of their own (`blockstates/note_block.json` and the like)
 - [x] Potions with effects of their own and changed attributes are written on the item for Bedrock players, as Java's tooltip has them
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or

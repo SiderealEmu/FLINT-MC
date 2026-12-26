@@ -1,0 +1,5 @@
+{
+  "asset_id": "frostfall:entity/cat/frost",
+  "baby_asset_id": "minecraft:entity/cat/cat_white_baby",
+  "spawn_conditions": [{ "condition": { "type": "minecraft:biome", "biomes": "minecraft:snowy_plains" }, "priority": 1 }]
+}

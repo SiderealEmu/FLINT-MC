@@ -229,6 +229,8 @@ fn main() {
     }
     plugin::web::configure(&cfg.plugins.web);
     bedrock::hand::configure(cfg.bedrock.display_entity);
+    // (Before the plugins: the skins of heads go into the pack that Bedrock's players get.)
+    skin::init(&cfg);
     let collected = plugin::collect(&plugins);
     // The data packs' files (the plugins' among them) that are read once, before anything
     // else looks at the game's data: world generation, dimensions, enchantments...
@@ -551,7 +553,6 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
             }
         });
     }
-    skin::init(&cfg);
     let cfg = Arc::new(cfg);
 
     // The editions whose players can join, and those that were meant to and why not.
