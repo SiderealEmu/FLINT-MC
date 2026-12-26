@@ -42,6 +42,7 @@ With `flint --new-plugin my-plugin java` (or `kotlin`) you stay in the language 
 | WorldEdit, FAWE, schematics | [many blocks at once](events.md#many-blocks-at-once) and [buildings from other programs](land.md#buildings-from-other-programs); `mason` is an example: shapes, copies, brushes, undo |
 | WorldGuard, claims | [protecting land](players.md#protecting-land), with all the ways a change can come |
 | CoreProtect | built into the server: `/history` and what goes with it |
+| GSit, chairs one can sit on | [sitting, lying down, crawling](players.md#sitting-lying-down-crawling); `lounge` is an example |
 | Citizens | [people who are no players](mobs.md#people-who-are-no-players) |
 | MythicMobs, ModelEngine | [mobs of your own](mobs.md#mobs-of-your-own), with shapes and movements from Blockbench |
 | ItemsAdder, Oraxen, Nexo | [items](items.md), [blocks](blocks.md), armour, icons, sounds and [menus with pictures](screens.md#menus-with-a-picture-of-your-own) of your own, for Bedrock as well |
@@ -132,6 +133,9 @@ Those with the same name are left out: `BlockBreakEvent` is `on_block_break`. Th
 | `Player.sendBlockChange` | `Player::show_block`, which stays until you take it back |
 | Particles along a border, block displays as lines | [`Player::draw`](screens.md#drawing-into-the-world) |
 | `Player.setCompassTarget`, `setViewDistance` | `Player::set_compass`, `Player::set_view_distance` |
+| `Mob.getPathfinder().findPath` | [`find_way`](mobs.md#guards-and-companions) |
+| `World.setSpawnLimit`, `setTicksPerSpawns` | [`server::set_spawning`](game.md#how-many-mobs-there-are-and-the-dragon) |
+| `World.getEnderDragonBattle`, `initiateRespawn` | [`server::dragon_fight`, `respawn_dragon`](game.md#how-many-mobs-there-are-and-the-dragon) |
 | `spawnParticle(..., force)`, `ParticleBuilder.force` | [`server::spawn_particle_far`](sounds.md#particles-of-your-own) |
 | `Player.showElderGuardian`, `playEffect(EntityEffect.TOTEM_RESURRECT)` | `Player::show_screen_effect` |
 | `Player.sendHurtAnimation` | `Player::shake_camera`, which is the same on Java and shakes the camera on Bedrock |
@@ -141,6 +145,7 @@ Those with the same name are left out: `BlockBreakEvent` is `on_block_break`. Th
 | `PersistentDataContainer` | `data` and `set_data` on items, blocks, entities and players |
 | `getConfig`, `saveDefaultConfig` | [settings](server.md#settings-for-the-servers-owner), with forms for the owner in the game |
 | `Player.getClientBrandName`, `getProtocolVersion`, `getClientViewDistance` | `Player::client` |
+| `Player.setPose(pose, true)` | `Player::set_pose`: lying and crawling, as their own game shows it too |
 | `Player.getIdleDuration` | `Player::idle` |
 | `Bukkit.selectEntities` | `server::select`, `Player::select` |
 | `Block.randomTick` | `server::random_tick` |

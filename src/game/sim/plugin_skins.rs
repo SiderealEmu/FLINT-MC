@@ -390,6 +390,7 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         // Nothing may hurt them in the blink in which they see nothing; their game says when it is over.
         p.spawn_protection = p.spawn_protection.max(20);
+        p.lid = None;
         p.send(Event::NewBody);
         self.tell_all_about_them(id);
         self.send_post_effects(id);

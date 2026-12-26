@@ -15,13 +15,22 @@ use crate::game::mob::view::Region;
 use crate::game::physics::Aabb;
 use crate::plugin as pl;
 
-/// What somebody sits on: a seat of the block whose first place is `first`.
+/// What somebody sits on: a seat of the block whose first place is `first`, or anywhere on it.
 #[derive(Clone, Copy)]
 pub struct Seat {
     first: P,
-    of: usize,
+    of: On,
     /// They got up.
     left: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum On {
+    /// One of its own seats.
+    Own(usize),
+    /// Where a plugin had them sit down (`sit-at`): which block that was, if there was one, and which
+    /// way they looked.
+    Any(Option<u16>, f32),
 }
 
 /// So many of a block's places show how it breaks, next to its first one.
@@ -164,7 +173,9 @@ impl Sim {
     fn on_seats(&self, first: P) -> Vec<Option<i32>> {
         let mut who = vec![None; places::seats(first, self.bs(first)).len()];
         for (&on, seat) in self.eng.seats.iter().filter(|(_, seat)| seat.first == first) {
-            if let Some(who) = who.get_mut(seat.of) {
+            if let On::Own(of) = seat.of
+                && let Some(who) = who.get_mut(of)
+            {
                 *who = who.or(self.riders(on).first().copied());
             }
         }
@@ -186,10 +197,10 @@ impl Sim {
         let far = |i: &usize| (0..3).map(|a| (seats[*i].at[a] - at[a]).powi(2)).sum::<f64>();
         let free = (0..seats.len()).filter(|&i| who[i].is_none_or(|w| w == id));
         let Some(seat) = free.min_by(|a, b| far(a).total_cmp(&far(b))) else { return false };
-        who[seat] == Some(id) || self.sit(id, first, seat, seats[seat], false)
+        who[seat] == Some(id) || self.sit(id, first, On::Own(seat), seats[seat], false)
     }
 
-    fn sit(&mut self, id: i32, first: P, seat: usize, places::Seat { at, yaw }: places::Seat, force: bool) -> bool {
+    fn sit(&mut self, id: i32, first: P, seat: On, places::Seat { at, yaw }: places::Seat, force: bool) -> bool {
         // (An interaction of no size: nobody sees or hits it, and unlike a display that shows nothing it is
         // there for Bedrock players, too.)
         let mut nothing = crate::nbt::Compound::new();
@@ -232,7 +243,10 @@ impl Sim {
         for (on, Seat { first, of: seat, left }) in self.eng.seats.clone() {
             let there = self.mobs.list.get(&on).is_some_and(|m| !m.removed);
             let block = self.world.loaded_block(first[0], first[1], first[2]);
-            let stands = block.is_none_or(|b| seat < places::seats(first, b).len());
+            let stands = block.is_none_or(|b| match seat {
+                On::Own(seat) => seat < places::seats(first, b).len(),
+                On::Any(sat_on, _) => sat_on.is_none_or(|was| registry().block_index(was) == registry().block_index(b)),
+            });
             let taken = there && !self.riders(on).is_empty();
             if taken && stands {
                 continue;
@@ -255,22 +269,30 @@ impl Sim {
     /// Where someone of this size and one of these poses stands who gets up from a seat: before
     /// the block, beside it, behind it or on it. None: that is no seat.
     pub(super) fn beside_seat(&self, on: i32, poses: &[(f64, f64, i32)]) -> Option<([f64; 3], Option<i32>)> {
-        let first = self.eng.seats.get(&on)?.first;
-        let [x, y, z] = self.mobs.list.get(&on)?.pos.map(|v| v.floor() as i32);
+        let Seat { first, of, .. } = *self.eng.seats.get(&on)?;
+        let sat = self.mobs.list.get(&on)?.pos;
+        let [x, y, z] = sat.map(|v| v.floor() as i32);
         let state = self.bs(first);
         let taken = match places::of(state) {
             Some(w) => self.pieces(w, first).into_iter().map(|(at, _)| at).collect(),
             None => vec![first],
         };
-        let front = match registry().prop(state, "facing") {
-            Some("east") => [1, 0],
-            Some("south") => [0, 1],
-            Some("west") => [-1, 0],
+        let front = match (of, registry().prop(state, "facing")) {
+            (On::Any(_, yaw), _) => [[0, 1], [-1, 0], [0, -1], [1, 0]][((yaw / 90.0).round() as i32).rem_euclid(4) as usize],
+            (_, Some("east")) => [1, 0],
+            (_, Some("south")) => [0, 1],
+            (_, Some("west")) => [-1, 0],
             _ => [0, -1],
         };
         let [fx, fz] = front;
         let world = self.world.clone();
         let region = Region::new(&world);
+        // (Who sat on the ground stands up there.)
+        if matches!(of, On::Any(..))
+            && let Some(&(_, _, pose)) = poses.iter().find(|&&(w, h, _)| ride::can_dismount_to(&region, &Aabb::at(sat, w, h)))
+        {
+            return Some((sat, Some(pose)));
+        }
         let free = |[x, y, z]: P, &(w, h, pose): &(f64, f64, i32)| {
             let floor = ride::block_floor_height(&region, x, y, z);
             let at = [x as f64 + 0.5, y as f64 + floor, z as f64 + 0.5];
@@ -301,25 +323,37 @@ impl Sim {
         self.all_places(at).into_iter().map(|p| api_pos(p, dim)).collect()
     }
 
+    fn is_here(&self, id: i32) -> bool {
+        match self.players.get(&id) {
+            Some(p) => p.snap.dim == self.dim(),
+            None => self.mobs.list.get(&id).is_some_and(|m| !m.removed) || self.entities.contains_key(&id),
+        }
+    }
+
     pub(super) fn plug_sit_down(&mut self, id: i32, pos: pl::BlockPos, seat: u32) -> Result<(), String> {
         let at = self.plug_block(pos)?;
         let first = self.first_place(at);
         let seats = places::seats(first, self.bs(first));
         let point = *seats.get(seat as usize).ok_or_else(|| format!("that block has {} seats", seats.len()))?;
-        let dim = self.dim();
-        let here = match self.players.get(&id) {
-            Some(p) => p.snap.dim == dim,
-            None => self.mobs.list.get(&id).is_some_and(|m| !m.removed) || self.entities.contains_key(&id),
-        };
-        if !here {
+        if !self.is_here(id) {
             return Err("no such entity in the block's dimension".into());
         }
         match self.on_seats(first)[seat as usize] {
             Some(who) if who == id => Ok(()),
             Some(_) => Err("somebody sits there".into()),
-            None if self.sit(id, first, seat as usize, point, true) => Ok(()),
+            None if self.sit(id, first, On::Own(seat as usize), point, true) => Ok(()),
             None => Err("they cannot sit down".into()),
         }
+    }
+
+    /// Sit somebody down at a point of this level, looking that way.
+    pub(super) fn sit_anywhere(&mut self, id: i32, at: [f64; 3], yaw: f32) -> Result<(), String> {
+        if !self.is_here(id) {
+            return Err("no such entity in that dimension".into());
+        }
+        let on = super::plugin_poses::under(at);
+        let block = Some(self.bs(on)).filter(|&b| !crate::data::behavior::air(b));
+        if self.sit(id, on, On::Any(block, yaw), places::Seat { at, yaw }, true) { Ok(()) } else { Err("they cannot sit down".into()) }
     }
 
     pub(super) fn plug_sitters(&mut self, pos: pl::BlockPos) -> Vec<Option<i32>> {

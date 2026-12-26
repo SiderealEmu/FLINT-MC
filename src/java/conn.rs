@@ -224,7 +224,7 @@ impl Shared {
         let [a, b, c] = parts;
         let w_out = [a.out, b.out, c.out];
         let bug_report_link = (!cfg.bug_report_link.trim().is_empty()).then(|| cfg.bug_report_link.trim().to_string());
-        Self { config_frames: w_out, oldest: super::older::oldest(&cfg.java.oldest_version), online: cfg.online_mode, favicon: load_icon(cfg), status: Default::default(), bug_report_link, code_of_conduct: read_codes_of_conduct(cfg), resource_pack: ResourcePack::from_config(cfg), ahead: Arc::new(ahead::Ahead::new(cfg)) }
+        Self { config_frames: w_out, oldest: super::older::oldest(&cfg.java.oldest_version), online: cfg.online_mode, favicon: load_icon(cfg), status: Default::default(), bug_report_link, code_of_conduct: read_codes_of_conduct(cfg), resource_pack: ResourcePack::from_config(cfg), ahead: Arc::new(ahead::Ahead::new(cfg.java.quick_join)) }
     }
 }
 
@@ -1026,7 +1026,9 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
             sb::CFG_CLIENT_INFORMATION => {
                 said.settings(&data, cfg)?;
                 settled |= ahead;
-                shared.ahead.remember(uuid, &data, &said.brand);
+                if let Some(visit) = ahead::Visit::new(&data, &said.brand) {
+                    shared.ahead.remember(uuid, visit);
+                }
                 if !told_packs && !ahead {
                     menu_asked = server_menu::ask(game, uuid, name, &said.locale);
                 }
@@ -2542,6 +2544,8 @@ impl Play {
     /// and whether they are faint (ambient), the arrows and stingers stuck in it. Like vanilla's dirty entity data, only what
     /// changed since this client was last told goes out.
     fn look(&mut self, id: i32, look: &Arc<crate::game::effect::Look>, again: bool) {
+        let own = (id == self.id && look.stance.flat).then(|| Arc::new(crate::game::effect::Look { stance: look.stance.for_themselves(), ..(**look).clone() }));
+        let look = own.as_ref().unwrap_or(look);
         // Without an earlier look the client has the defaults (health 1.0).
         let old = self.looks.insert(id, look.clone()).unwrap_or_else(|| Arc::new(crate::game::effect::Look { health: 1.0, ..Default::default() }));
         let flags = |l: &crate::game::effect::Look| {

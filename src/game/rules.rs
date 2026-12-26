@@ -3,7 +3,9 @@
 //! changes them; the rest of the game reads them by name through `Sim::rules`.
 
 use super::features::{Features, Flag};
+use super::mob::types::Category;
 use crate::nbt::{Compound, Tag};
+use crate::world::dim::Dim;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -96,6 +98,29 @@ pub struct Rules {
     /// Whether monsters come by themselves while mobs do (vanilla `ServerChunkCache.spawnEnemies`):
     /// what [`Rules::may_monsters_come`] found when it was last asked.
     monsters_come: bool,
+    /// How many mobs turn up by themselves where a plugin has it otherwise than the game (nothing that
+    /// is kept: the plugin says so again when it starts).
+    spawning: Vec<(Dim, Category, Spawning)>,
+}
+
+/// How many mobs of a category turn up by themselves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spawning {
+    /// For each player (vanilla `MobCategory.max`).
+    pub most: i32,
+    /// Looked for in every so many ticks; never when that is 0.
+    pub every: u64,
+}
+
+impl Spawning {
+    /// As vanilla has it.
+    pub fn plain(c: Category) -> Spawning {
+        Spawning { most: c.max(), every: if c.persistent() { 400 } else { 1 } }
+    }
+    /// Whether a tick is one in which they are looked for.
+    pub fn now(self, tick: u64) -> bool {
+        self.every != 0 && tick % self.every == 0
+    }
 }
 
 /// Whether a world with these experiments has the rule (vanilla `GameRule.isEnabled`):
@@ -115,7 +140,7 @@ pub fn find(name: &str) -> Option<usize> {
 impl Rules {
     /// As they are where nobody has changed any, and kept nowhere.
     pub fn plain() -> Rules {
-        Rules { values: RULES.iter().map(|r| r.2).collect(), path: PathBuf::new(), extra: Compound::new(), dirty: false, features: Features::VANILLA, monsters_come: true }
+        Rules { values: RULES.iter().map(|r| r.2).collect(), path: PathBuf::new(), extra: Compound::new(), dirty: false, features: Features::VANILLA, monsters_come: true, spawning: Vec::new() }
     }
 
     /// Take the values of others.
@@ -123,6 +148,20 @@ impl Rules {
         self.values.clone_from(&others.values);
         self.features = others.features;
         self.monsters_come = others.monsters_come;
+        self.spawning.clone_from(&others.spawning);
+    }
+
+    /// How many mobs of a category turn up by themselves in a dimension.
+    pub fn spawning(&self, d: Dim, c: Category) -> Spawning {
+        self.spawning.iter().find(|s| (s.0, s.1) == (d, c)).map_or_else(|| Spawning::plain(c), |s| s.2)
+    }
+    /// The same from now on, or as vanilla has it.
+    pub fn set_spawning(&mut self, d: Dim, c: Category, to: Option<Spawning>) {
+        self.spawning.retain(|s| (s.0, s.1) != (d, c));
+        self.spawning.extend(to.map(|to| (d, c, to)));
+    }
+    pub fn plain_spawning(&mut self) {
+        self.spawning.clear();
     }
 
     /// `MinecraftServer.updateMobSpawningFlags`: done as the server starts, when the difficulty is set

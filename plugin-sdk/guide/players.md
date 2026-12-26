@@ -478,6 +478,36 @@ Only looks change: the player's box, reach and speed stay. `on_blow` says when a
 somebody or at nothing, and how far the weapon had recharged. The
 [`duel`](../examples/duel/src/lib.rs) example has a greatsword with three blows that follow each other.
 
+## Sitting, lying down, crawling
+
+```rust
+// On the ground where they stand. (On stairs: the middle of the lower half, looking away from the upper one.)
+player.sit_at(player.location)?;
+
+player.set_pose(BodyPose::Lying)?;
+player.set_pose(BodyPose::Crawling)?;
+player.set_pose(None)?;
+```
+
+It works on both editions with nothing installed, and everybody sees it. The example
+[`lounge`](../examples/lounge/src/lib.rs) has `/sit`, `/lay` and `/crawl`, and a right click that sits down on
+stairs and slabs.
+
+- **Sitting:** `sit_at` takes any place and any player or mob (`server::sit_at`). They sit on that
+  point and look the way it does. When the block under it goes, they get up. It is a ride on something
+  nobody sees, so `on_mount` is asked first, and `on_dismount` tells that they got up, to a free place
+  before it. Blocks of your own can have [seats](blocks.md#furniture-blocks-larger-than-a-block-and-seats) instead.
+- **Lying:** on the back, as in a bed. They look about from close to the ground and can click and chat,
+  but not walk. From outside they see themselves on the belly.
+- **Crawling:** they go about as in a gap one block high, slowly, and fit through one. Steps of half a
+  block are no obstacle for a Java player. A Bedrock player crouches on slabs and the like, for
+  there it takes a whole block over the head.
+- Whoever plays with Java 1.20.4 or older sees a small yellow box over themselves from outside.
+- They get up by sneaking, and when they take off, glide, sit down on something or go to bed:
+  `on_get_up` tells of it. Set the pose again there to keep somebody down. Dying ends it, and so
+  does the plugin that asked for it when it stops.
+- Checked with unit tests and the test players of both editions, not yet in a real Bedrock game.
+
 ## Players see their own body
 
 Through their own eyes the game shows players a hand and nothing else. With one line in `content()`

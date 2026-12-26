@@ -206,6 +206,20 @@ everybody alone.
 Tasks and fighters are saved with the mob. They go on after a restart, and without your plugin, until
 `end_task` and `set_fighter(None)`. Monsters vanish as ever when nobody is near (`set_stays`).
 
+`find_way` tells which way they would take, without sending them there. For a player it is the way of
+somebody who walks, opens doors and swims, to be shown to them for instance:
+
+<!-- code: let exit: Location -->
+```rust
+let way = server::find_way(player.id, exit.into())?; // up to 96 blocks of it
+for step in way.steps.iter().step_by(2).take(20) {
+    server::spawn_particle("minecraft:happy_villager", step.center(), 1, Vec3 { x: 0.0, y: 0.0, z: 0.0 }, 0.0, Some(player.id))?;
+}
+if !way.arrives {
+    player.send_message("There is no way all the way there.");
+}
+```
+
 The example [`garrison`](../examples/garrison/src/lib.rs) has guards with swords and bows who stand, walk their
 rounds or come with you, and a baker who runs from monsters: `/guard`.
 

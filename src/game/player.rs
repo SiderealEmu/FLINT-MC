@@ -343,6 +343,9 @@ pub struct Player {
     pub fly_speed: f32,
     /// A plugin holds them where they are (`hold-still`).
     pub held_still: bool,
+    /// A plugin has them lie down or crawl (`set-pose`), and what keeps them down in their game.
+    pub flat: Option<super::stance::Flat>,
+    pub lid: Option<super::sim::Lid>,
     /// A plugin has their camera (`game::scene`): their body stands still and does nothing.
     pub in_scene: bool,
     /// Where it is written down what the player gets to see, while a recording is made.
@@ -828,6 +831,8 @@ impl Player {
             fly_allowed: false,
             fly_speed: 1.0,
             held_still: false,
+            flat: None,
+            lid: None,
             in_scene: false,
             tape: None,
             area: 0,
@@ -917,8 +922,13 @@ impl Player {
         self.send(super::Event::Flight(self.flight()));
     }
 
+    /// Whether their keys take them nowhere, as a plugin wants it.
+    pub fn stays_put(&self) -> bool {
+        self.held_still || self.in_scene || self.flat == Some(super::stance::Flat::Lying)
+    }
+
     pub fn flight(&self) -> super::Flight {
-        super::Flight { allowed: self.fly_allowed, flying: self.flying, speed: self.fly_speed, walk: self.walk_for_view(), still: self.held_still || self.in_scene }
+        super::Flight { allowed: self.fly_allowed, flying: self.flying, speed: self.fly_speed, walk: self.walk_for_view(), still: self.stays_put() }
     }
 
     /// Their save's speeds in the air (times the usual one) and on foot, which other servers let
