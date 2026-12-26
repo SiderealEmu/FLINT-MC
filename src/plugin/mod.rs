@@ -277,8 +277,29 @@ pub fn collect(s: &Settings) -> Collected {
 /// Whether this Flint would run the plugins of a folder: a line for each file, and whether all
 /// that are to run do. (`flint --check-plugins`, for whoever is about to update a server.)
 pub fn check_folder(s: &Settings) -> (Vec<String>, bool) {
+    report(s, Ready::make(s).as_ref())
+}
+
+/// The same, and whether it can read the data packs among them and those of the world in `world`, if there
+/// are any. For a process that does nothing else: what is in the packs is put in place in it.
+pub fn check_folder_and_packs(s: &Settings, world: &std::path::Path) -> (Vec<String>, bool) {
     let ready = Ready::make(s);
-    let strangers = strangers::in_folder(&s.folder, &ready.as_ref().map(Ready::ids).unwrap_or_default());
+    let (mut lines, good) = report(s, ready.as_ref());
+    let (packs, others) = ready.map(|r| r.data_packs()).unwrap_or_default();
+    if packs.is_empty() && !world.join("datapacks").read_dir().is_ok_and(|mut d| d.next().is_some()) {
+        return (lines, good);
+    }
+    if let Err(e) = crate::vanilla::ensure() {
+        lines.push(format!("Data packs: cannot be looked at: {e}"));
+        return (lines, false);
+    }
+    let (more, fine) = crate::game::start_packs::look_over(world, packs, others);
+    lines.extend(more);
+    (lines, good && fine)
+}
+
+fn report(s: &Settings, ready: Option<&Ready>) -> (Vec<String>, bool) {
+    let strangers = strangers::in_folder(&s.folder, &ready.map(Ready::ids).unwrap_or_default());
     let (mut lines, good) = ready.map_or((Vec::new(), true), |r| r.report());
     if !strangers.is_empty() {
         lines.extend(strangers);
@@ -2876,6 +2897,8 @@ impl Plugins {
         let mut out: Vec<String> =
             rt.standings().into_iter().filter(|p| !p.runs && !p.off).map(|p| format!("{} does not run: {}", p.info.id, p.why.unwrap_or_else(|| "it has not started".into()))).collect();
         out.extend(rt.unused().iter().map(|(file, why)| format!("{file} is not used: {why}")));
+        let runs = |t: &&String| rt.standings().iter().any(|p| p.runs && t.strip_prefix(&p.info.id).is_some_and(|t| t.starts_with(' ')));
+        out.extend(rt.pack_troubles().iter().filter(runs).cloned());
         out.extend(strangers::lines());
         let here = ids_of(Some(rt));
         out.extend(missing_plugins(|id| here.iter().any(|h| h == id)));

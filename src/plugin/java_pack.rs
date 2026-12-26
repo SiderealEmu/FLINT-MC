@@ -242,6 +242,15 @@ pub fn read(names: &[String], read: &Files) -> Result<Made, String> {
     Ok(made)
 }
 
+/// Only what the server has of it, for a look at that without all the work for players' games.
+pub fn for_server(names: &[String], read: &Files) -> Option<Rest> {
+    let root = root(names)?;
+    let about = loose(&read(&format!("{root}{META}")).ok()?)?;
+    let mut made = Made::default();
+    data(names, root, &about, read, &mut made);
+    Some(made.rest).filter(|rest| !rest.world.is_empty())
+}
+
 /// The data pack that is in it as well. Vanilla's own reader says which of its folders count (`packmeta`).
 fn data(names: &[String], root: &str, about: &Value, read: &Files, made: &mut Made) {
     let folders = match packmeta::overlays(about) {

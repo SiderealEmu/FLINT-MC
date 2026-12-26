@@ -251,6 +251,16 @@ fn a_picture_may_be_another_one_in_other_colours() {
     let files = Files::of(&packs, &|_| None);
     assert_eq!(files.picture("cool:item/base/gold").unwrap().rgba, [[255, 220, 0, 255], [1, 2, 3, 255], [100, 80, 0, 128], [0; 4]].concat());
     assert!(files.picture("cool:item/base/iron").is_none());
+    // The game's own list needs no pack.
+    let game = BTreeMap::from([
+        ("trims/items/boots_trim", pixels(&[grays[1], [0; 4]])),
+        ("palettes/trim_base", pixels(&grays)),
+        ("palettes/trim/gold", pixels(&[[100, 80, 0, 255], [255, 220, 0, 255]])),
+    ]);
+    let (none, games) = (BTreeMap::new(), |id: &str| game.get(id).cloned());
+    let files = Files::of(&none, &games);
+    assert_eq!(files.picture("minecraft:trims/items/boots_trim_gold").unwrap().rgba, [[255, 220, 0, 255], [0; 4]].concat());
+    assert!(files.picture("minecraft:trims/items/boots_trim_gold_darker").is_none());
 }
 
 /// The wand of the example pack, with boxes that lie askew.

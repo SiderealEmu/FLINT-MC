@@ -30,7 +30,7 @@ const VANILLA: [(&str, bool); 15] = [
 /// What `flint --help` says.
 pub const HELP: &str = "\
 flint [flint.toml]                     runs the server (the file is made if there is none)
-flint [flint.toml] --check-plugins     says whether this Flint runs the server's plugins, and ends
+flint [flint.toml] --check-plugins     says whether this Flint runs the server's plugins and data packs, and ends
 flint --check-plugins <file> ...       the same of these plugins, wherever they are
 flint [flint.toml] --measure           measures this machine again, to choose settings that fit it, and ends
 flint [flint.toml] --backups           lists the world's backups, and ends

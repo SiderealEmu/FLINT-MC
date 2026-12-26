@@ -74,6 +74,39 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Vec<String> 
     notes
 }
 
+/// So many files are named that would stop the start.
+const MOST_TOLD: usize = 8;
+
+/// Whether this version can read the data packs that a world starts with, `plugins` among them: a line for each thing
+/// that is wrong, and whether all is well enough. Nothing is written. `others`: there are plugins whose files nobody
+/// looked at.
+pub fn look_over(world: &Path, plugins: Vec<plugin_packs::PluginPack>, others: bool) -> (Vec<String>, bool) {
+    let usual = log::max_level();
+    log::set_max_level(log::LevelFilter::Off);
+    plugin_packs::install(plugins);
+    read(world, None);
+    let (mut out, mut good) = (Vec::new(), true);
+    if let Err(e) = check() {
+        good = false;
+        let but = if others { " (unless another plugin brings what is missing)" } else { "" };
+        out.push(format!("Data packs: the server would not start with these files{but}:"));
+        let mut wrong: Vec<&str> = e.lines().filter(|l| l.starts_with(">>")).map(|l| l.trim_start_matches(['>', ' ']).trim_start_matches("Errors in element ")).collect();
+        // (That something is missing comes of a file that cannot be read, for the most part.)
+        wrong.sort_by_key(|l| l.contains("Unbound values"));
+        out.extend(wrong.iter().take(MOST_TOLD).map(|l| format!("  {}", super::functions::shortly(l))));
+        if wrong.len() > MOST_TOLD {
+            out.push(format!("  and {} more like these", wrong.len() - MOST_TOLD));
+        }
+    }
+    let (count, more, fine) = super::functions::look_over(world);
+    out.extend(more);
+    if out.is_empty() {
+        out.push(format!("Data packs: {count} looked at, nothing is wrong"));
+    }
+    log::set_max_level(usual);
+    (out, good && fine)
+}
+
 /// What the selected packs hold for the start.
 struct Gathered {
     files: Files,
@@ -1586,6 +1619,27 @@ mod tests {
         assert!(!fns.reload(None));
         assert_eq!(there(&fns), [false, false, true]);
         assert_eq!(there(&Functions::load(&dir, 2, Default::default())), [false; 3]);
+    }
+
+    /// What `--check-plugins` says of data packs before somebody updates.
+    #[test]
+    fn packs_are_looked_over_without_a_server() {
+        use crate::game::plugin_packs::PluginPack;
+        use crate::plugin::{WorldFile, WorldFileMode};
+        let Some(dir) = own_process("packs_are_looked_over_without_a_server") else { return };
+        let file = |path: &str, text: &str| WorldFile { path: path.into(), contents: text.into(), mode: WorldFileMode::Replace };
+        pack(&dir, &[("own/predicate/p.json", json!([7])), ("own/worldgen/biome/x.json", json!({}))]);
+        let plugins = vec![
+            PluginPack::new("old", "Old", vec![file("old/recipe/map.json", r#"{"type": "minecraft:crafting_shapeless", "ingredients": 5}"#)]),
+            PluginPack::new("good", "Good", vec![file("good/function/a.mcfunction", "say good"), file("good/function/b.mcfunction", "sey good")]),
+        ];
+        let (lines, good) = look_over(&dir, plugins, false);
+        let told = lines.join("\n");
+        assert!(!good, "{told}");
+        for want in ["the server would not start with these files:\n  own:x: No key ", "Data pack plugin/old: would be left out: recipe old:map", "Data pack file/p: would switch off all data packs: predicate own:p", "good:b: "] {
+            assert!(told.contains(want), "{want} is not in {told}");
+        }
+        assert!(!told.contains("plugin/good") && !dir.join("level.dat").exists(), "{told}");
     }
 
     #[test]

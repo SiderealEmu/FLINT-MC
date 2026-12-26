@@ -202,7 +202,7 @@ fn main() {
         playtest::settle(&mut cfg, part);
     }
     if start.check_plugins {
-        let (lines, good) = if cfg.plugins.enabled { plugin::check_folder(&plugin_settings(&cfg)) } else { (Vec::new(), true) };
+        let (lines, good) = if cfg.plugins.enabled { plugin::check_folder_and_packs(&plugin_settings(&cfg), cfg.world.as_ref()) } else { (Vec::new(), true) };
         lines.iter().for_each(|l| println!("{l}"));
         std::process::exit(!good as i32);
     }

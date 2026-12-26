@@ -640,6 +640,8 @@ pub struct Runtime {
     notes: Vec<String>,
     /// The same about what they add to the game, which stays as it is over a reload.
     content_notes: Vec<String>,
+    /// What is wrong with the data packs that some of them are.
+    pack_troubles: Vec<String>,
     /// Commands two plugins want, from the last look at them.
     command_clashes: Vec<String>,
     /// What plugins kept from happening, the last one first.
@@ -1004,6 +1006,17 @@ impl Ready {
         self.found.iter().map(|f| f.info.id.clone()).collect()
     }
 
+    /// The data packs among those that are to run, and whether there are other plugins, which may bring such files too.
+    pub fn data_packs(&self) -> (Vec<PluginPack>, bool) {
+        let mut packs = Vec::new();
+        for &i in &self.plan.start {
+            let rest = self.code[i].script.as_ref().filter(|s| s.is_addon()).and_then(|s| s.data_pack());
+            let info = &self.found[i].info;
+            packs.extend(rest.map(|rest| PluginPack { filter: rest.filter, ..PluginPack::new(&info.id, &info.name, rest.world) }));
+        }
+        (packs, self.plan.start.iter().any(|&i| self.code[i].script.as_ref().is_none_or(|s| !s.is_addon())))
+    }
+
     /// What becomes of each plugin file, a line for each, and whether every one that is to run does.
     pub fn report(&self) -> (Vec<String>, bool) {
         let mut out = Vec::new();
@@ -1119,7 +1132,7 @@ impl Runtime {
             p.store.data_mut().shelf = Arc::downgrade(&plugins);
         }
         let mut rt =
-            Runtime { pool, plugins, one_thread: PhantomData, start, unused, notes, content_notes: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), ticks: Ticks::default(), ticked: 0, asking: None, item: None, commands_dirty: true };
+            Runtime { pool, plugins, one_thread: PhantomData, start, unused, notes, content_notes: Vec::new(), pack_troubles: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), ticks: Ticks::default(), ticked: 0, asking: None, item: None, commands_dirty: true };
         rt.tell_peers();
         rt
     }
@@ -1686,6 +1699,17 @@ impl Runtime {
     /// was to say about that.
     pub fn take_over_from(&mut self, old: &Runtime) {
         self.content_notes.clone_from(&old.content_notes);
+        self.pack_troubles.clone_from(&old.pack_troubles);
+    }
+
+    /// Some of the plugins are data packs that do not count, a line for each that begins with its id. They are read
+    /// once, so it stays like that.
+    pub fn packs_left_out(&mut self, told: Vec<String>) {
+        self.pack_troubles = told;
+    }
+
+    pub fn pack_troubles(&self) -> &[String] {
+        &self.pack_troubles
     }
 
     /// Whether the plugin `later` says itself that it goes with `first`.
