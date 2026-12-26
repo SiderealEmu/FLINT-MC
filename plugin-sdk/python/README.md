@@ -293,6 +293,16 @@ before.place(elsewhere, turn="right")
 
 `fill`, `replace`, `count` and `place` are nearly as fast as Rust's; going through every block one after the other is not.
 
+`server.read_building(file)` reads a `.schem`, `.litematic`, `.nbt` or `.mcstructure` file
+([buildings from other programs](../guide/land.md#buildings-from-other-programs)), and `Area.of(building.area)` is what it is built of.
+A large one goes down in parts, so that nobody notices:
+
+```python
+for at, part in building_parts(corner, castle, turn="right"):
+    server.place_building(at, part, AreaPlacing("right"))
+    await sleep(1)
+```
+
 ## Settings for the server's owner
 
 Say at the top of the plugin what an owner can set. Flint writes `plugins/<id>/config.toml` with it, checks what is put there,

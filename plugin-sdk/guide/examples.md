@@ -172,6 +172,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   a medal to win, settings and a bar across the screen.
 - [`homes`](../java/examples/homes/src/main/kotlin/homes/HomesPlugin.kt) is written in Kotlin: `/home`, with a database and a
   menu to choose from.
+- [`course`](../go/examples/course/main.go) is written in Go: races from one pressure plate to another, with a form to choose
+  how, settings, a database of best times and a word other plugins can show.
 - [`misbehave`](../examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 
