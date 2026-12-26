@@ -17,7 +17,7 @@ a block needs stands before it, in a comment that a reader of the page does not 
     <!-- code: let wagon: i32; self.coming: Option<u32>; const SHOP: &str = "shop" -->
 
 `let name: Type` is something the reader has already, in any language. `self.name: Type` is a field of a plugin in Rust, and
-all else is code of the block's language. Pictures and other files that are named need not be there.
+all else is code of the block's language. A script of a Bedrock add-on has to be one of plugin-sdk/addons. Pictures and other files that are named need not be there.
 """
 
 import json
@@ -237,6 +237,11 @@ def javascript():
             have, _, rest = split_needs(block.needs)
             code = list(block.code)
             text = "\n".join(code)
+            if "'@minecraft/" in text:
+                # (An add-on's script: those types are Mojang's. It is a file of an example, and the example's tests run it.)
+                if not any(f.read_text().rstrip() == text.rstrip() for f in (SDK / "addons").rglob("*.js")):
+                    sys.exit(f"{path.name}:{block.line}: this is not what a script of an add-on in plugin-sdk/addons says")
+                continue
             if code[0].startswith("commands: {"):
                 code[0] = "export default plugin({" + code[0]
                 code[code.index("}")] = "} })"
