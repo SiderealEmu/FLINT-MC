@@ -3,16 +3,18 @@
 
 usage: land_fuzz.py <work dir> <vanilla server dir> <flint binary> <seed> [dimensions (60)]
   KIND: features (these are placed on normal land with one biome), terrain (noise settings with their density functions, surface
-  rules, noises, carvers and heights; no features), functions (the same, but the density functions and surface rules are made up from all
-  kinds there are) structures (with their pools and processors, close together) or flat (layers of any blocks). PER: features in a dimension (3). CHANGES: at
-  most this many changes to each thing (4).
+  rules, noises, carvers and heights; no features), functions (the same, but the density functions and surface rules are made up
+  from all kinds there are), structures (with their pools and processors, close together), flat (layers of any blocks) or animals
+  (what new land begins with). PER: features in a dimension (3). CHANGES: at most this many changes to each thing (4).
   FLINT_SERVER_JAR, JAVA: as for world_packs.py. XMX: vanilla's memory. KEEP=1 compares again what the last run left, KEEP=v lets
-  Flint make its land again before. ONLY=d3,d7: just these dimensions (of the same
-  pack), VV=1: with a second vanilla server in Flint's place.
+  Flint make its land again before. ONLY=d3,d7: just these dimensions (of the same pack), VV=1: with a second vanilla server in
+  Flint's place. AMONG=mansion: just structures with this in their name.
 
 The changes are such as a data pack could have: other numbers, blocks and parts taken from other features. What vanilla refuses
-(LoadPacks.java tells) is left out before. Then both servers make 4 by 4 (features: 6 by 6) chunks of each dimension. For each dimension that differs a third run, of vanilla again, tells how much of it comes from the
-order in which chunks are decorated, which is another each time.
+(LoadPacks.java tells) is left out before. Then both servers make 4 by 4 (features: 6 by 6) chunks of each dimension, with
+the villagers and animals that come with them, and `/locate` is asked for structures, biomes and points of interest. For each
+dimension that differs a third run, of vanilla again, tells how much of it comes from the order in which chunks are decorated, which
+is another each time.
 """
 import collections, copy, glob, json, os, random, re, subprocess, sys, threading, time, zipfile
 
@@ -431,7 +433,7 @@ def structures(rng, van, n, most):
     every, pools, processors = van.files('structure'), van.files('template_pool'), van.files('processor_list')
     pool, parts = pool_of(every.values()), pool_of([*pools.values(), *processors.values(), *(p for l in processors.values() for p in l['processors'])])
     for _ in range(n):
-        kind = rng.choice(sorted(every))
+        kind = rng.choice(sorted(k for k in every if re.search(os.environ.get('AMONG', ''), k)))
         s = copy.deepcopy(every[kind])
         some = {k: v for k, v in s.items() if k not in ('biomes', 'start_pool', 'step')}
         told = changes(rng, some, pool, most)
@@ -454,6 +456,9 @@ def structures(rng, van, n, most):
                 told.append(f"{p}: {' | '.join(more)}")
         place = {'type': 'minecraft:random_spread', 'salt': rng.randint(0, 2 ** 31 - 1), 'separation': 1, 'spacing': rng.randint(3, 6)} if rng.random() < 0.6 else placement(rng)
         told.append(json.dumps(place))
+        noise = van.read(f'noise_settings/{where}')
+        if own := heights(rng, van, where, noise, told):
+            files.update({'worldgen/noise_settings/X': noise, **own})
         if told:
             files.update({'worldgen/structure/X': some, 'worldgen/structure_set/X': {'structures': [{'structure': 't:X', 'weight': 1}], 'placement': place}})
             yield Made(files, [kind, *told], where=where)
@@ -484,11 +489,33 @@ def flat(rng, van, n, most):
         yield Made(files, told, flat=s, where=where)
 
 
+def animals(rng, van, n, most):
+    """Land with any living things as its first animals (`spawnMobsForChunkGeneration`), many of them."""
+    kinds = sorted(m[1] for m in (re.fullmatch(r'data/minecraft/loot_table/entities/([a-z_]+)\.json', x) for x in van.jar.namelist()) if m)
+    kinds = [k for k in kinds if k not in ('player', 'ender_dragon', 'wither', 'armor_stand')]
+    for i in range(n):
+        where = rng.choice(['overworld', 'overworld', 'nether'])
+        biome = rng.choice(NETHER if where == 'nether' else [b for b in van.names('biome') if b not in NETHER + END])
+        spawns = [{'type': f'minecraft:{k}', 'count': rng.choice([1, 2, 4, {'type': 'minecraft:uniform', 'min_inclusive': 1, 'max_inclusive': 6}]), 'weight': rng.randint(1, 5)}
+                  for k in [kinds[i % len(kinds)], *rng.sample(kinds, rng.randint(0, 2))]]
+        land = van.read(f'biome/{biome}')
+        land.update(features=[], carvers=[])
+        land.setdefault('attributes', {}).update({
+            'minecraft:gameplay/natural_mob_spawns': {'argument': {'spawn_costs': {}, 'spawns_by_category': {'creature': spawns}}, 'modifier': 'overlay'},
+            'minecraft:gameplay/creature_world_gen_spawn_probability': round(rng.uniform(0.3, 0.8), 2)})
+        ty = van.read(f"dimension_type/{rng.choice(['overworld', 'the_nether', 'the_end'])}")
+        ty['has_ceiling'] = where == 'nether'
+        settings = van.read(f'noise_settings/{where}')
+        if where != 'nether' and rng.random() < 0.7:  # (Dry land.)
+            settings.update(sea_level=-64, aquifers_enabled=False)
+        yield Made({'worldgen/biome/X': land, 'dimension_type/X': ty, 'worldgen/noise_settings/X': settings}, [biome, json.dumps(spawns)], where=where)
+
+
 # What flat land is mostly made of here (else any block).
 COMMON = 'short_grass snow stone dirt grass_block sand gravel water lava air snow_block deepslate netherrack end_stone oak_leaves ice glass bedrock'.split()
 
 
-MAKERS = {'flat': flat, 'features': features, 'terrain': terrain, 'functions': functions, 'structures': structures}
+MAKERS = {'animals': animals, 'flat': flat, 'features': features, 'terrain': terrain, 'functions': functions, 'structures': structures}
 
 
 def write(path, files):
@@ -564,11 +591,13 @@ def dimensions(rng, made, van, n, per):
             files.update({f'worldgen/biome/{d}': biome, **entries({f: made[f] for f in mine})})
             settings = van.read(f'noise_settings/{k}')
             settings['noise_router']['temperature'] = SPOTS
+            notes = []
+            files.update({p.replace('X', d): v for p, v in heights(rng, van, k, settings, notes).items()})
             files[f'worldgen/noise_settings/{d}'] = settings
             point = lambda *t: {'temperature': t, **{k: 0.0 for k in ('humidity', 'continentalness', 'erosion', 'depth', 'weirdness', 'offset')}}
-            files[f'dimension/{d}'] = {'type': generator(k)['type'], 'generator': {'type': 'minecraft:noise', 'settings': f't:{d}', 'biome_source': {
+            files[f'dimension/{d}'] = {'type': f't:{d}' if notes else generator(k)['type'], 'generator': {'type': 'minecraft:noise', 'settings': f't:{d}', 'biome_source': {
                 'type': 'minecraft:multi_noise', 'biomes': [{'biome': f't:{d}', 'parameters': point(0.0, 0.6)}, {'biome': f't:{d}_none', 'parameters': point(0.75, 2.0)}]}}}
-            told[d] = [' | '.join(made[f].told) for f in mine]
+            told[d] = [' | '.join(made[f].told) for f in mine] + notes
         return files, told
     for name, m in list(made.items())[:n]:
         d = f'd{len(told)}'
@@ -587,14 +616,16 @@ def dimensions(rng, made, van, n, per):
             files[f'dimension/{d}'] = generator(f't:{name}_', type='minecraft:fixed', biome=f't:{d}')
             files[f'dimension/{d}']['type'] = f't:{name}_' if f'dimension_type/{name}_' in m.files else generator(m.settings)['type']
         else:
-            files[f'dimension/{d}'] = generator(f'minecraft:{m.where}', type='minecraft:fixed', biome=f't:{name}_')
+            own = f'dimension_type/{name}_' in m.files
+            files[f'dimension/{d}'] = generator(f't:{name}_' if own else f'minecraft:{m.where}', type='minecraft:fixed', biome=f't:{name}_')
+            files[f'dimension/{d}']['type'] = f't:{name}_' if own else generator(m.where)['type']
     return files, told
 
 
 def kept(e):
     """A block entity without what is only there once it was loaded."""
     text = {'color': 'black', 'has_glowing_text': 0, 'messages': [''] * 4}
-    new = {'countdown': -1, 'last_vibration_frequency': 0, 'listener': {'event_delay': 0, 'selector': {'tick': -1}},
+    new = {'countdown': -1, 'last_vibration_frequency': 0, 'warning_level': 0, 'listener': {'event_delay': 0, 'selector': {'tick': -1}},
            'CookingTimes': [0] * 4, 'CookingTotalTimes': [0] * 4, 'back_text': text, 'front_text': text, 'is_waxed': 0}
     return json.dumps({k: v for k, v in e.items() if k not in ('components', 'keepPacked') and v != [] and new.get(k) != v}, sort_keys=True, default=str)
 
@@ -614,11 +645,24 @@ def lights(x, y, kind):
     return n
 
 
+def beings(c):
+    """The entities of a chunk by kind and place, each as a text without its id and with its attributes in order."""
+    out = collections.defaultdict(list)
+    for e in (c or {}).get('Entities', []):
+        # (Two attributes of zombies come from the zombie's own random, which nothing seeds.)
+        e = dict(e, attributes=sorted(({'id': a['id']} if short(a['id']) in ('knockback_resistance', 'spawn_reinforcements') else a for a in e.get('attributes', [])), key=str))
+        what = {k: json.dumps(v, sort_keys=True, default=str) for k, v in e.items() if k != 'UUID'}
+        out[short(e['id']), *(round(float(v), 3) for v in e['Pos'])].append(what)
+    return out
+
+
 def differ(a, b, dims):
-    """How many blocks, block entities, biomes, heights, places of light and structures (by their number of pieces) of each dimension differ, and which."""
+    """How many blocks, block entities, entities, biomes, heights, places of light and structures (by their number of pieces) of each dimension differ, and which."""
     out = {}
+    told = [json.load(open(f'{w}/answers.json')) if os.path.exists(f'{w}/answers.json') else {} for w in (a, b)]
     for d in dims:
         ca, cb, pairs, n, missing = {}, {}, collections.Counter(), 0, 0
+        ea, eb = {}, {}
         for cx in range(W.SIZE):
             for cz in range(W.SIZE):
                 x, y = (W.chunk(W.region_dir(w, f't:{d}'), cx, cz, c) for w, c in ((a, ca), (b, cb)))
@@ -655,8 +699,34 @@ def differ(a, b, dims):
                     if bx.get(at) != by.get(at) and at in bx and at in by:
                         n += 1
                         pairs[(W.gid('block entity ' + bx[at][:300]), W.gid(by[at][:300]))] += 1
+                bx, by = (beings(W.chunk(W.region_dir(w, f't:{d}')[:-len('region')] + 'entities', cx, cz, c)) for w, c in ((a, ea), (b, eb)))
+                for at in set(bx) | set(by):
+                    if len(bx[at]) != len(by[at]):
+                        n += 1
+                        pairs[tuple(W.gid(f'{len(l[at])} {at[0]}') for l in (bx, by))] += 1
+                        continue
+                    for x, y in zip(bx[at], by[at]):
+                        for k in sorted(k for k in set(x) | set(y) if x.get(k) != y.get(k)):
+                            n += 1
+                            pairs[(W.gid(f'{at[0]} {k} {x.get(k)}'[:300]), W.gid(str(y.get(k))[:300]))] += 1
+        for (ask, x), (_, y) in zip(*(l.get(f't:{d}', []) for l in told)):
+            if x != y:
+                n += 1
+                pairs[(W.gid(f'{ask}: {x}'), W.gid(f'{y}'))] += 1
         out[d] = (n, missing, pairs)
     return out
+
+
+def questions(files, d):
+    """What `/locate` is asked in a dimension: its structures, its biomes and what villagers look for there. (A jigsaw of no size
+    is nowhere: vanilla begins 40,000 chunks to find that out, and keeps them.)"""
+    dim = files[f'data/t/dimension/{d}.json']
+    out = []
+    for at in ('0 64 0', '-1203 70 907'):
+        names = sorted({n for n in re.findall(r'"t:(f\d+_)', dim)})
+        out += [f'positioned {at} run locate structure t:{short(k[:-5])}' for n in names for k in [p.rsplit('/', 1)[1] for p in files if p.startswith(f'data/t/worldgen/structure/{n}') and '"size": 0' not in files[p]]]
+        out += [f'positioned {at} run locate biome {b}' for b in sorted(set(re.findall(r'"biome": "([a-z0-9_:]+)"', dim)))]
+    return out + [f'positioned 8 64 8 run locate poi {p}' for p in ('#minecraft:acquirable_job_site', 'minecraft:home', 'minecraft:meeting', 'minecraft:nether_portal', '#minecraft:bee_home')]
 
 
 def main():
@@ -688,6 +758,8 @@ def main():
     far, z = set(), zipfile.ZipFile(pack)
     within = {d: [z.read(f'data/t/{k}/{d}.json').decode() for k in ('worldgen/biome', 'dimension') if f'data/t/{k}/{d}.json' in z.namelist()] for d in dims}
 
+    texts = {n: z.read(n).decode() for n in z.namelist()}
+    asks = {f't:{d}': questions(texts, d) for d in dims}
     touch = {}
     for d in dims if kind == 'flat' else []:
         ty = json.loads(z.read(f'data/t/dimension/{d}.json'))['type']
@@ -700,7 +772,7 @@ def main():
             nonlocal far
             W.CASES[name] = ('minecraft:normal', pack, [(f't:{d}', 0, 0) for d in dims])
             t = time.time()
-            wrong = W.serve(side, f'{work}/{name}', name, vdir, os.path.abspath(flint), 26180 + 2 * i, backwards, True, touch)
+            wrong = W.serve(side, f'{work}/{name}', name, vdir, os.path.abspath(flint), 26180 + 2 * i, backwards, True, touch, asks)
             print(f'{name}: {time.time() - t:.0f} s' + (f', {wrong}' if wrong else ''), flush=True)
             if name != 'v':
                 return

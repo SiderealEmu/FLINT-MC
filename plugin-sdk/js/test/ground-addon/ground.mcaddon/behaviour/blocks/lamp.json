@@ -1,0 +1,11 @@
+{
+  "format_version": "1.21.90",
+  "minecraft:block": {
+    "description": {
+      "identifier": "ground:lamp",
+      "states": { "ground:lit": [false, true], "ground:charge": { "values": { "min": 0, "max": 3 } } }
+    },
+    "components": { "minecraft:destructible_by_mining": { "seconds_to_destroy": 0 }, "ground:lamp": { "most": 3 } },
+    "permutations": [{ "condition": "q.block_state('ground:lit')", "components": { "minecraft:light_emission": 15 } }]
+  }
+}

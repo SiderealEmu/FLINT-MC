@@ -14,7 +14,7 @@ Restart the server, or type `/plugins reload changed`. From then on it is a plug
 `/plugins`, its things are in both editions' lists of items, `/give Alex marsh:amber` and
 `/summon marsh:heron` know them, and `/plugins check` says beforehand whether it runs. Flint reads the
 add-on's files itself and makes of them what [a plugin's content](items.md#items-of-your-own) is made of, once
-at each start. Nothing is sent to anybody that the add-on did not have in it.
+at each start.
 
 An add-on belongs to who made it, and many may not be passed on or used on a server without asking:
 look at its licence first.
@@ -39,6 +39,9 @@ look at its licence first.
 | Ores | `minecraft:ore_feature` and where its rule puts it |
 | Sounds | those that its mobs make, from `.ogg` files |
 | Texts | names in every language the add-on has, for Java players too |
+| The game's own pictures, shapes and movements | an add-on may name them without bringing them (`apple_golden`, `textures/blocks/stone`, `geometry.cow.v2`), as on Bedrock |
+| Scripts | they run, for players of both editions: [Scripts and functions](#scripts-and-functions) |
+| Functions (`.mcfunction`) | `/function marsh:tricks/jump`, and those in `functions/tick.json` every tick |
 
 What is wrong with one thing leaves out that thing alone. The log says which and why, and so does the start
 of the plugin:
@@ -59,15 +62,66 @@ of the plugin:
   render controllers say, asked for a grown mob that stands still: a saddle bag that shows once a mob has a chest stays
   hidden. Of several variants every one of these mobs has the first.
 - **Formulas know what every player sees.** An animation may ask how fast a mob walks, where it looks and how long it
-  has lived, and the variables of the add-on's `pre_animation` are worked in. Whatever else it asks counts as 0. An item
-  whose picture is not in the add-on gets a pink and black one.
-- **Scripts and functions do not run**, so what an add-on does with them is missing. The log says when it has some.
+  has lived, and the variables of the add-on's `pre_animation` are worked in. Whatever else it asks counts as 0.
+- **What is the game's own comes from Mojang.** Flint has none of the game's pictures in it. When an add-on names one, the server
+  fetches it from [the files that Mojang publishes for makers of packs](https://github.com/Mojang/bedrock-samples), once, and
+  keeps it in `cache/`: for that the first start needs the internet. An item whose picture is nowhere is pink and black.
 - **The game's own things stay as they are.** Changes to `minecraft:zombie`, new pictures for vanilla blocks and
   screens (`ui/`) are not taken.
 - **What one walks against** is one of [the shapes blocks can have](blocks.md#models-and-shapes): a full block, a slab, a
   thin rod, a sheet on the ground, or nothing at all.
 - **Pictures in a block's model** are at most 64 pixels wide, and of a picture that moves the first one is shown.
 - **Trees, plants and structures** of an add-on's `feature_rules` do not get into the land: only ores do.
+
+## Scripts and functions
+
+What an add-on's scripts do, they do here as well: a Java player who uses its wand, types its command or fills in its form is a
+player like any other to them. Nothing has to be changed for it, and there is no setting to turn on. This is the whole script
+of the example [`saltmarsh.mcaddon`](../addons/saltmarsh.mcaddon):
+
+```js
+import { EquipmentSlot, ItemStack, system, world } from '@minecraft/server'
+
+// A heron takes a salted cod and gives a piece of amber for it, but only one a day.
+world.beforeEvents.playerInteractWithEntity.subscribe(event => {
+  const { player, target: heron, itemStack } = event
+  if (heron.typeId !== 'marsh:heron' || itemStack?.typeId !== 'marsh:salted_cod') return
+  event.cancel = true
+  system.run(() => {
+    if (heron.getDynamicProperty('marsh:gave') === world.getDay()) {
+      player.onScreenDisplay.setActionBar('The heron has had enough for today')
+      return
+    }
+    heron.setDynamicProperty('marsh:gave', world.getDay())
+    const hand = player.getComponent('minecraft:equippable').getEquipmentSlot(EquipmentSlot.Mainhand)
+    if (hand.amount > 1) hand.amount--
+    else hand.setItem(undefined)
+    heron.dimension.spawnItem(new ItemStack('marsh:amber'), heron.location)
+    heron.dimension.playSound('mob.marsh.heron.call', heron.location)
+  })
+})
+```
+
+- **Both versions of the API** are there, 1 and 2: `@minecraft/server` as the add-on's `manifest.json` asks for it, beta
+  ones too. So are `@minecraft/server-ui` (forms are menus on Java) and `@minecraft/vanilla-data`.
+- **Custom components** of blocks and items work, version 1's `worldInitialize` and version 2's `startup`, and so do custom
+  commands, `/scriptevent`, dynamic properties, scoreboards, structures and `system.run`, `runInterval` and `runJob`.
+- **Commands** are Bedrock's: `runCommand('execute as @a[r=5] run give @s porkchop 2')` does what it does there, with Bedrock's
+  names of blocks, items, effects and sounds. The same goes for the lines of functions and for `queue_command` in a mob's events.
+- **What is kept** is there after a restart: the dynamic properties of the world and of players lie in the plugin's folder in
+  `plugins/`, those of a mob go with the mob, and those of an item with the item.
+- **What scripts may do** is told as of every plugin: `/plugins info marsh` says that they type commands or change game rules,
+  if they do, and [`/plugins forbid`](../README.md#what-a-plugin-may-do) keeps them from it.
+
+A few things do nothing here. The log names each once, when a script first asks for it:
+
+```text
+[marsh] it uses waypoints: that does nothing here
+```
+
+Among them are aim assist, fog, waypoints, hiding parts of the screen, playing an animation by its name, dimensions and world clocks
+of a script's own, `tickingarea` and requests to the internet (`@minecraft/server-net`). A script that goes wrong is
+told in the log with its file and line, and the rest of the add-on goes on.
 
 ## Names, and two add-ons at once
 
@@ -100,7 +154,7 @@ They may also be in a folder `saltmarsh/tests` beside it. Programs such as Block
 belong in there.
 
 The example [`saltmarsh.mcaddon`](../addons/saltmarsh.mcaddon) has one of everything: amber with its ore, tools and
-armour, tea and salted fish, a chair, a lamp and a bundle of reeds, cattails, pebbles to throw, a heron and a mudling. Its
-[tests](../addons/saltmarsh/tests/saltmarsh.test) show what may be asked. Whoever wants more than an add-on can do without
-scripts writes [a plugin](../README.md#writing-a-plugin-in-rust) or [a script](../js/README.md#scripts), and
+armour, tea and salted fish, a chair, a lamp and a bundle of reeds, cattails, pebbles to throw, a heron, a mudling, a script and a function. Its
+[tests](../addons/saltmarsh/tests/saltmarsh.test) show what may be asked. Whoever wants more than an add-on can do
+writes [a plugin](../README.md#writing-a-plugin-in-rust) or [a script of Flint's](../js/README.md#scripts), and
 both can use the add-on's things by their names.

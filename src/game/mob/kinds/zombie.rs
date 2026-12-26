@@ -111,6 +111,7 @@ pub fn extra(m: &mut Mob) -> &mut Extra {
 pub fn set_baby(m: &mut Mob, baby: bool) {
     m.baby_age = if baby { -1 } else { 0 };
     m.data.set_bool(meta::ZOMBIE_BABY, baby);
+    m.attrs.touch(attr::MOVEMENT_SPEED);
     m.attrs.remove_modifier(attr::MOVEMENT_SPEED, BABY_SPEED);
     if baby {
         m.attrs.set_transient(attr::MOVEMENT_SPEED, BABY_SPEED, 0.5, 1);

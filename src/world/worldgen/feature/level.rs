@@ -1439,6 +1439,21 @@ mod tests {
         assert!(!w.has_block_tick(far, block_of(default_state("chest"))) && !w.has_block_entity_at(far));
     }
 
+    /// Land that is being made has no light, so wheat does not hold (in the farms of mansions), while
+    /// stems do.
+    #[test]
+    fn crops_need_light() {
+        use super::super::survive::can_survive;
+        let mut protos = protos();
+        let mut w = region(&mut protos);
+        let p = P::new(3, 10, 5);
+        w.set2(p.below(), default_state("farmland"));
+        let holds = |w: &Region| ["wheat", "melon_stem"].map(|b| can_survive(w, p, default_state(b)));
+        assert_eq!(holds(&w), [false, true]);
+        w.frozen_wg = Some(Default::default());
+        assert_eq!(holds(&w), [true, true], "in a live world");
+    }
+
     /// Water that flows into a ruined portal's chest leaves its loot alone; another block does not.
     #[test]
     fn a_changed_block_keeps_its_data() {

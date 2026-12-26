@@ -185,7 +185,7 @@ async function bundled(start, folder, read, given, small = false) {
           on.onResolve({ filter: /^flint-plugin$/ }, () => ({ path: join(sdk, 'index.js') }))
           on.onResolve({ filter: /^flint:/ }, ({ path }) => {
             if (path === 'flint:server') return { path: `flint:plugin/server@${read.version}`, external: true }
-            if (path === 'flint:script/source') return { path, external: true }
+            if (path.startsWith('flint:script/')) return { path, external: true }
             if (typeof made[path] === 'string') return { path: made[path] }
             return path in made ? { path, namespace: 'flint' } : { errors: [{ text: `there is no "${path}"` }] }
           })

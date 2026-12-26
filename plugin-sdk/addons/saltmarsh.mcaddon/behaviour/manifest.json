@@ -11,6 +11,12 @@
     "version": [1, 0, 0],
     "min_engine_version": [1, 21, 60]
   },
-  "modules": [{"type": "data", "uuid": "5e1b5a0a-6d0e-4b7e-9f3c-2a8f1c40d102", "version": [1, 0, 0]}],
-  "dependencies": [{"uuid": "5e1b5a0a-6d0e-4b7e-9f3c-2a8f1c40d103", "version": [1, 0, 0]}]
+  "modules": [
+    {"type": "data", "uuid": "5e1b5a0a-6d0e-4b7e-9f3c-2a8f1c40d102", "version": [1, 0, 0]},
+    {"type": "script", "language": "javascript", "entry": "scripts/main.js", "uuid": "5e1b5a0a-6d0e-4b7e-9f3c-2a8f1c40d105", "version": [1, 0, 0]}
+  ],
+  "dependencies": [
+    {"uuid": "5e1b5a0a-6d0e-4b7e-9f3c-2a8f1c40d103", "version": [1, 0, 0]},
+    {"module_name": "@minecraft/server", "version": "2.0.0"}
+  ]
 }
