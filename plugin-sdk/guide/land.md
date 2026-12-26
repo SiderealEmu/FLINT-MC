@@ -475,6 +475,8 @@ That is all of `gems/worldgen/biome/old_wood.json`, and it goes in with `world_f
   without it the ground is that of any land. Plugins' blocks may be in it.
 - **`flint:like`**: whatever the file does not say is as in that biome, its features and mobs too.
   `{"biome": "minecraft:forest", "without": ["minecraft:forest_flowers"]}` leaves out some of what grows there.
+- **One of the game's own** can name itself: `minecraft/worldgen/biome/forest.json` with `"flint:like": "minecraft:forest"` and only what is
+  to be different there. Colours, fog, sounds and the climate change for players of both editions, in land that is there already too.
 - The shape of the land stays: such a biome lies on the hills, rivers and coasts that are there. For other hills there are `noise_settings`.
 - Tags do the rest, with `tag(TagKind::Biome, ...)`: `minecraft:is_overworld`, `minecraft:has_structure/village_plains` and the like.
 - The files of any data pack may have these keys. In superflat worlds and those of a single biome they do nothing.

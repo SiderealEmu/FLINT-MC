@@ -69,6 +69,7 @@ use crate::data::sounds::Said;
 use crate::data::leaves::stands_for;
 use crate::data::{items, java_blocks, places};
 use crate::game::ItemStack;
+use crate::game::mob::attrs::Usual;
 use crate::game::mob::spawn::{self, Biomes, Settings};
 use crate::memory::Cold;
 use crate::nbt::{Compound, Tag};
@@ -570,6 +571,8 @@ pub struct Registry {
     sounds: Vec<Sound>,
     /// By id.
     mobs: Vec<OwnMob>,
+    /// The game's own mobs that plugins change.
+    mob_changes: Vec<Usual>,
     extra: Extra,
     /// By id.
     moves: Vec<Move>,
@@ -1158,6 +1161,10 @@ pub struct Declared {
     pub leaves: Option<(String, super::LeavesInWind)>,
     pub sounds: Vec<(String, super::CustomSound)>,
     pub mobs: Vec<(String, super::CustomMob)>,
+    /// To the game's own mobs.
+    pub mob_changes: Vec<(String, super::MobChange)>,
+    /// Other pictures for the game's own things.
+    pub picture_changes: Vec<(String, super::PictureChange)>,
     /// Files of their own for the packs, and what the companion mod is told (`plugin::pack_files`).
     pub pack_files: Vec<(String, super::PackFile)>,
     /// For players' bodies (`plugin::player_moves`).
@@ -1194,6 +1201,7 @@ pub struct Checked {
     looks_of_players: Option<serde_json::Value>,
     sounds: Vec<Sound>,
     mobs: Vec<OwnMob>,
+    mob_changes: Vec<mobs::Change>,
     extra: Extra,
     /// By id.
     moves: Vec<Move>,
@@ -1387,6 +1395,7 @@ pub fn check(mut declared: Declared) -> Checked {
             log::warn!("bone meal does nothing to {id}: there is no block {other} for it to turn into");
         }
     }
+    let mob_changes = mobs::check_changes(std::mem::take(&mut declared.mob_changes));
     let (mut mobs, eggs) = mobs::check(std::mem::take(&mut declared.mobs), &mut left_out);
     declared.items.extend(eggs);
     let mut items: Vec<(String, CustomItem)> = Vec::new();
@@ -1421,7 +1430,7 @@ pub fn check(mut declared: Declared) -> Checked {
     }
     let helmets = items.iter().any(|(_, it)| matches!(&it.behaviour, super::ItemBehaviour::Armour(a) if a.view.is_some()));
     let looks_of_players = (declared.own_body || helmets).then(super::own_body::looks_of_players).flatten();
-    let extra = pack_files::check(declared.pack_files, declared.look);
+    let extra = pack_files::check(super::repaint::and_files(declared.picture_changes, declared.pack_files), declared.look);
     let moves = player_moves::check(declared.player_animations);
     let order = blocks.iter().map(|(id, _)| id.clone()).chain(items.iter().map(|(id, _)| id.clone())).collect();
     // (Nobody is offered the blocks that stand in for leaves in a storm: they are not in `order`.)
@@ -1508,7 +1517,7 @@ pub fn check(mut declared: Declared) -> Checked {
         m.wrong_cues(there).iter().for_each(|why| log::warn!("plugin {}: for players: {why}", split(&m.id).0));
     }
     let menu_pictures = menu_pictures::check(declared.menu_pictures, &mut left_out);
-    Checked { names: declared.names, order, items, blocks, icons, menu_pictures, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, leaves, looks_of_players, sounds, mobs, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages), left_out }
+    Checked { names: declared.names, order, items, blocks, icons, menu_pictures, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, leaves, looks_of_players, sounds, mobs, mob_changes, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages), left_out }
 }
 
 /// The plugins' categories in Bedrock's creative inventory: one for each plugin in each tab it
@@ -1569,10 +1578,11 @@ fn loot_name(id: &str) -> String {
 
 impl Checked {
     pub fn is_empty(&self) -> bool {
-        self.adds_nothing() && !super::biome_looks::any()
+        self.adds_nothing() && self.mob_changes.is_empty() && !super::biome_looks::any()
     }
 
-    /// Nothing but, maybe, biomes, whose looks Bedrock players need a pack for.
+    /// Nothing but, maybe, biomes, whose looks Bedrock players need a pack for, and changes to the
+    /// game's own mobs, which nobody needs one for.
     fn adds_nothing(&self) -> bool {
         self.items.is_empty()
             && self.blocks.is_empty()
@@ -1730,7 +1740,7 @@ impl Registry {
             return None;
         }
         let only_biomes = checked.adds_nothing();
-        let Checked { names, order, items: plain, blocks: declared, icons: pictures, mut menu_pictures, mut models, pictures: on_screen, own_body, toasts, leaves, looks_of_players, mut sounds, mut mobs, extra, moves, mut skins, mut paintings, mut particles, translated, .. } = checked;
+        let Checked { names, order, items: plain, blocks: declared, icons: pictures, mut menu_pictures, mut models, pictures: on_screen, own_body, toasts, leaves, looks_of_players, mut sounds, mut mobs, mob_changes, extra, moves, mut skins, mut paintings, mut particles, translated, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -2010,6 +2020,7 @@ impl Registry {
             views_on_bedrock,
             sounds,
             mobs,
+            mob_changes: mob_changes.into_iter().map(Usual::changed).collect(),
             extra: extra.packed(),
             moves,
             skins,
@@ -2092,6 +2103,11 @@ impl Registry {
     /// A plugin's own mob by its id (`gems:ruby_knight`).
     pub fn mob(&self, id: &str) -> Option<&OwnMob> {
         self.mobs.binary_search_by(|m| m.id.as_str().cmp(id)).ok().map(|i| &self.mobs[i])
+    }
+
+    /// What all mobs of a type are like, when a plugin changes them.
+    pub fn changed_mob(&self, ty: u16) -> Option<&Usual> {
+        self.mob_changes.iter().find(|u| u.change.as_ref().is_some_and(|c| c.ty == ty))
     }
 
     /// By id.
@@ -2446,7 +2462,7 @@ impl Registry {
     /// Whether two registries hold the same content (a reload found nothing new). The order the
     /// plugins declared it in does not count.
     pub fn same_as(&self, other: &Registry) -> bool {
-        self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts() && self.mobs == other.mobs && self.extra.look == other.extra.look && self.moves == other.moves && self.skins == other.skins && self.paintings == other.paintings && self.particles == other.particles
+        self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts() && self.mobs == other.mobs && self.mob_changes == other.mob_changes && self.extra.look == other.extra.look && self.moves == other.moves && self.skins == other.skins && self.paintings == other.paintings && self.particles == other.particles
     }
 
     /// What is not in the packs: how blocks and items behave.
@@ -3249,8 +3265,9 @@ fn java_pack(
         }
         let font = json(serde_json::json!({ "providers": providers }));
         // `uniform` is the font of players who turned "Force Unicode Font" on.
-        zip.file("assets/minecraft/font/default.json", &font);
-        zip.file("assets/minecraft/font/uniform.json", &font);
+        for path in FONTS {
+            zip.file(path, &own_files.get(path).and_then(|theirs| pack_files::joined(path, &font, theirs)).unwrap_or_else(|| font.clone()));
+        }
         for (path, data) in super::marks::java_files(icons, icon_textures) {
             zip.file(&path, &data);
         }
@@ -3261,12 +3278,16 @@ fn java_pack(
     if mobs::wear_armour(own_mobs) {
         joined.insert(worn::ATLAS.into(), worn::atlas(own_files.get(worn::ATLAS).map(Vec::as_slice)));
     }
-    for (path, data) in pack_files::beside("Java", own_files, zip.files(), |path| joined.contains_key(path)) {
+    let in_there = |path: &str| joined.contains_key(path) || (!icons.is_empty() && FONTS.contains(&path));
+    for (path, data) in pack_files::beside("Java", own_files, zip.files(), in_there) {
         zip.file(path, data);
     }
     joined.iter().for_each(|(path, data)| zip.file(path, data));
     JavaPack::of(zip)
 }
+
+/// Java's fonts for all that is not said to be in another one.
+const FONTS: [&str; 2] = ["assets/minecraft/font/default.json", "assets/minecraft/font/uniform.json"];
 
 /// The name in Bedrock's block atlas of the picture of nothing, which a block that is not
 /// drawn has on all sides. (No block's own picture can be called that.)
@@ -3590,8 +3611,14 @@ fn bedrock_pack(
         files.push((super::own_body::LOOKS_FILE.into(), json(looks)));
     }
     names.bedrock_files(&lang, &mut files);
+    // (What lists of the game's own hold is put together.)
+    for (path, data) in &mut files {
+        if let Some(both) = own_files.get(path).and_then(|theirs| pack_files::joined(path, data, theirs)) {
+            *data = both;
+        }
+    }
     let made: BTreeSet<String> = files.iter().map(|(path, _)| path.clone()).collect();
-    let theirs = pack_files::beside("Bedrock", own_files, &made, |path| path == menu_pictures::SCREENS && made.contains(path));
+    let theirs = pack_files::beside("Bedrock", own_files, &made, |path| (path == menu_pictures::SCREENS || pack_files::is_list(path)) && made.contains(path));
     files.extend(theirs.into_iter().map(|(path, data)| (path.clone(), data.clone())));
     BedrockPack::seal("Flint plugin content", "What this server's plugins add", &files)
 }

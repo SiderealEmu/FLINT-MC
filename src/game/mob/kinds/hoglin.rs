@@ -329,7 +329,7 @@ impl Behavior for Hoglin {
     }
     /// `ageBoundaryReached`: a baby's attack is half a point, a grown one's six.
     fn age_boundary_reached(&self, m: &mut Mob) {
-        m.attrs.set_base(attr::ATTACK_DAMAGE, if m.is_baby() { 0.5 } else { 6.0 });
+        m.attrs.set_base(attr::ATTACK_DAMAGE, if m.is_baby() { 0.5 } else { m.told_attr(attr::ATTACK_DAMAGE, 6.0) });
     }
     // A baby has its own size (`BABY_DIMENSIONS`) instead of half the adult's.
     fn age_scale(&self, _m: &Mob) -> f64 {

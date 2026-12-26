@@ -16,6 +16,10 @@ use crate::game::mob::view::Region;
 use crate::game::mob::{self, Mob, SpawnReason};
 use crate::nbt::Tag;
 
+/// A map in a frame: the frame, the map, the block it hangs in, where it faces (in degrees), and
+/// the markers the item brings along.
+pub(super) type Framed = (i32, i32, P, i32, Option<Tag>);
+
 impl Sim {
     /// The entity an item hangs on a wall, if it is one that does.
     pub(super) fn hanging_of_item(name: &str) -> Option<u16> {
@@ -519,14 +523,11 @@ impl Sim {
     /// of a dimension's players, however far away, so a wall of maps is whole the moment
     /// it comes into view), and the frame gets its marker on the map.
     ///
-    /// This reaches every player from every loaded frame: see the far-reach list in
-    /// docs/multicore-ticking.md. Frames without maps cost one look each.
-    pub(super) fn tick_framed_maps(&mut self) {
-        if self.mobs.frames.is_empty() || self.players.is_empty() {
-            return;
-        }
-        // (frame, map, block, facing in degrees, the map item's own markers)
-        let mut held: Vec<(i32, i32, P, i32, Option<Tag>)> = Vec::new();
+    /// This reaches every player from every loaded frame (see the far-reach list in
+    /// docs/multicore-ticking.md): the level, or each of its areas, only notes here which there
+    /// are, `tick_all_maps` does the rest. Frames without maps cost one look each.
+    pub(super) fn note_framed_maps(&mut self) {
+        self.mobs.framed.clear();
         for ids in self.mobs.frames.values() {
             for id in ids {
                 let Some(m) = self.mobs.list.get(id).filter(|m| !m.removed) else { continue };
@@ -535,14 +536,19 @@ impl Sim {
                     continue;
                 }
                 let (Some(map), Some(h)) = (decor::framed_map(stack), decor::hang(m)) else { continue };
-                held.push((*id, map, h.pos, decor::dir_2d(decor::direction(m)) * 90, stack.component("map_decorations").cloned()));
+                self.mobs.framed.push((*id, map, h.pos, decor::dir_2d(decor::direction(m)) * 90, stack.component("map_decorations").cloned()));
             }
         }
-        if held.is_empty() {
+    }
+
+    /// What all of a level's players are told of the maps in its frames.
+    pub(super) fn tick_framed_maps(&mut self, d: Dim, mut held: Vec<Framed>) {
+        let mut pids: Vec<i32> = self.players.all().filter(|p| p.snap.dim == d).map(|p| p.snap.id).collect();
+        if held.is_empty() || pids.is_empty() {
             return;
         }
+        self.enter_lightly(d);
         held.sort_unstable_by_key(|h| h.0);
-        let mut pids: Vec<i32> = self.players.keys().copied().collect();
         pids.sort_unstable();
         let tick = self.world.game_time();
         for (frame, mid, pos, rotation, statics) in held {

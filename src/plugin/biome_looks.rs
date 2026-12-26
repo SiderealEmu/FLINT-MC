@@ -18,11 +18,36 @@ enum Home {
     End,
 }
 
-/// A biome vanilla does not have.
+/// A biome vanilla does not have, or what is different in one that it has.
 pub struct OwnBiome {
     id: String,
     home: Home,
     file: Value,
+    /// It is one of vanilla's, and this is Bedrock's name for it.
+    vanilla: Option<&'static str>,
+}
+
+/// What packs change in the climate, the colours, the fog and the sounds of vanilla's biomes: Java's name of each, and what
+/// its file says otherwise than vanilla's. (Bedrock's End is one biome, which goes by Java's `the_end`.)
+pub fn changed() -> impl Iterator<Item = (&'static str, Value)> {
+    let differs = |now: &Value, was: &Value, keys: &[&str]| -> Map<String, Value> {
+        let fields = now.as_object().into_iter().flatten();
+        fields.filter(|(k, v)| (keys.is_empty() || keys.contains(&k.as_str())) && was.get(k.as_str()) != Some(v)).map(|(k, v)| (k.clone(), v.clone())).collect()
+    };
+    start_files::ids("worldgen/biome").filter_map(move |id| {
+        let file = format!("worldgen/biome/{id}");
+        let was: Value = serde_json::from_slice(&crate::vanilla::datapack().get(&file)?).ok()?;
+        let now = start_files::get(&file)??;
+        let mut all = differs(&now, &was, &["temperature", "downfall", "has_precipitation"]);
+        for part in ["effects", "attributes"] {
+            let of = |v: &Value| v.get(part).cloned().unwrap_or_default();
+            let fields = differs(&of(&now), &of(&was), &[]);
+            if !fields.is_empty() {
+                all.insert(part.into(), fields.into());
+            }
+        }
+        (!all.is_empty()).then(|| (id, all.into()))
+    })
 }
 
 /// The sounds Bedrock's own files let a biome name (`individual_named_sounds`), without
@@ -56,14 +81,23 @@ const IN_THE_AIR: [(&str, &str, f64); 4] =
 /// Whether there are any. (Asks nothing of the block registry, which is not there yet when
 /// the plugins' content is looked through.)
 pub fn any() -> bool {
-    start_files::added("worldgen/biome/").next().is_some() || !biome_looks::files().is_empty()
+    start_files::added("worldgen/biome/").next().is_some() || !biome_looks::files().is_empty() || looks_changed().next().is_some()
+}
+
+/// Those that look or sound otherwise. (Not where an add-on brings Bedrock's files for it, which says so with `flint:bedrock`.)
+fn looks_changed() -> impl Iterator<Item = (&'static str, Value)> {
+    changed().filter(|(id, v)| {
+        let file = || start_files::get(&format!("worldgen/biome/{id}")).flatten();
+        v.get("effects").or(v.get("attributes")).is_some() && file().is_some_and(|f| f.get("flint:bedrock").is_none())
+    })
 }
 
 /// All of them, by id.
 pub fn own() -> Vec<OwnBiome> {
     let within = |tag: &str| crate::game::predicate::tag_members("worldgen/biome", &format!("minecraft:{tag}")).unwrap_or_default();
     let mut ids: Vec<&str> = start_files::added("worldgen/biome/").filter_map(|p| p.strip_prefix("worldgen/biome/")).collect();
-    if ids.is_empty() && biome_looks::files().is_empty() {
+    let mut others = looks_changed().peekable();
+    if ids.is_empty() && biome_looks::files().is_empty() && others.peek().is_none() {
         return Vec::new();
     }
     ids.sort_unstable();
@@ -74,10 +108,14 @@ pub fn own() -> Vec<OwnBiome> {
         _ if there(&end, id) => Home::End,
         _ => Home::Overworld,
     };
-    let of = |id: &str| Some(OwnBiome { id: start_files::full(id), home: home(id), file: start_files::get(&format!("worldgen/biome/{id}"))?? });
+    let of = |id: &str| Some(OwnBiome { id: start_files::full(id), home: home(id), file: start_files::get(&format!("worldgen/biome/{id}"))??, vanilla: None });
     // (And what biomes can look like for a time.)
-    let looks = biome_looks::files().iter().map(|l| OwnBiome { id: l.id.clone(), home: home(&l.of), file: l.json.clone() });
-    ids.into_iter().filter_map(of).chain(looks).collect()
+    let looks = biome_looks::files().iter().map(|l| OwnBiome { id: l.id.clone(), home: home(&l.of), file: l.json.clone(), vanilla: None });
+    let others = others.filter_map(|(id, file)| {
+        let theirs = crate::bedrock::biomes::named(id)?;
+        Some(OwnBiome { id: start_files::full(theirs), home: home(id), file, vanilla: Some(theirs) })
+    });
+    ids.into_iter().filter_map(of).chain(looks).chain(others).collect()
 }
 
 /// A colour as Java's files write one: `#rrggbb`, a number, or three parts of 1.
@@ -249,6 +287,47 @@ impl OwnBiome {
         }
         j!({ "format_version": "1.21.120", "minecraft:client_biome": { "description": { "identifier": self.id }, "components": c } })
     }
+
+    /// For one of vanilla's: Mojang's own file for Bedrock with what is different in it, and its fog. `made` is what a biome
+    /// that says only this much would have, `game` reads Mojang's files.
+    fn over(&self, theirs: &str, made: Value, fog: Option<Value>, game: &dyn Fn(&str) -> Option<Value>) -> Option<(Value, Option<Value>)> {
+        const ALL: &str = "/minecraft:client_biome/components";
+        let mut look = game(&format!("biomes/{theirs}.client_biome.json"))?;
+        let has = look.pointer_mut(ALL)?.as_object_mut()?;
+        // (Without a word of the biome's own the usual comes out, which is no news.)
+        let plain = OwnBiome { id: String::new(), home: self.home, file: Value::Null, vanilla: None }.look(None, &mut |s| s.into());
+        let own_fog = has.get("minecraft:fog_appearance").and_then(|f| f.get("fog_identifier")?.as_str()).map(String::from);
+        for (name, new) in made.pointer(ALL)?.as_object()? {
+            let news = |new: &Value| match new {
+                Value::Object(fields) => {
+                    let usual = plain.pointer(ALL).and_then(|p| p.get(name));
+                    fields.iter().filter(|(k, v)| usual.and_then(|u| u.get(k.as_str())) != Some(v)).map(|(k, v)| (k.clone(), v.clone())).collect()
+                }
+                _ => Map::new(),
+            };
+            let news = news(new);
+            if !news.is_empty() {
+                crate::game::plugin_packs::merge(has.entry(name.as_str()).or_insert_with(|| j!({})), &news.into());
+            }
+        }
+        // What the fog says nothing of (the air, or the water) stays too.
+        let fog = fog.map(|mut fog| {
+            let file = own_fog.and_then(|id| game(&format!("fogs/{}_fog_setting.json", id.strip_prefix("minecraft:fog_")?)));
+            let theirs = file.as_ref().and_then(|f| f.get("minecraft:fog_settings")?.as_object());
+            for (part, all) in theirs.into_iter().flatten().filter(|(part, _)| *part != "description") {
+                let mut all = all.clone();
+                if let Some(new) = fog["minecraft:fog_settings"].get(part) {
+                    crate::game::plugin_packs::merge(&mut all, new);
+                }
+                fog["minecraft:fog_settings"][part.as_str()] = all;
+            }
+            if let Some(version) = file.as_ref().and_then(|f| f.get("format_version")) {
+                fog["format_version"] = version.clone();
+            }
+            fog
+        });
+        Some((look, fog))
+    }
 }
 
 /// The track of a biome's music: its sound, and the seconds of quiet before it at least and at
@@ -265,7 +344,7 @@ fn track(music: &Value) -> Option<(&str, u64, u64)> {
 pub fn bedrock_files(biomes: &[OwnBiome], added: &[Sound], theirs: &BTreeMap<String, Vec<u8>>, files: &mut Vec<(String, Vec<u8>)>) -> Map<String, Value> {
     let named = |path: &str, file: &[u8]| {
         let file: Option<Value> = path.ends_with(".json").then(|| serde_json::from_slice(file).ok())?;
-        Some(file?.pointer("/minecraft:client_biome/description/identifier")?.as_str()?.to_string())
+        Some(start_files::full(&file?.pointer("/minecraft:client_biome/description/identifier")?.as_str()?.to_lowercase()))
     };
     let done: BTreeSet<String> = theirs.iter().filter(|(p, _)| p.starts_with("biomes/")).filter_map(|(p, f)| named(p, f)).collect();
     let bedrock = |java: &str| match added.iter().find(|s| s.id == java) {
@@ -283,7 +362,17 @@ pub fn bedrock_files(biomes: &[OwnBiome], added: &[Sound], theirs: &BTreeMap<Str
             }
             name
         };
-        files.push((format!("biomes/{key}.client_biome.json"), json(b.look(fog.as_ref(), &mut sound))));
+        let mut look = b.look(fog.as_ref(), &mut sound);
+        let mut fog = fog;
+        if let Some(theirs) = b.vanilla {
+            let game = |path: &str| {
+                let file = super::addons::game_file(path)?;
+                serde_json::from_str(&crate::vanilla::bedrock::without_comments(&String::from_utf8_lossy(&file))).ok()
+            };
+            let Some(all) = b.over(theirs, look, fog, &game) else { continue };
+            (look, fog) = all;
+        }
+        files.push((format!("biomes/{key}.client_biome.json"), json(look)));
         files.extend(fog.map(|f| (format!("fogs/{key}_fog_setting.json"), json(f))));
         if let Some((sound, min, max)) = b.attribute("audio/background_music").and_then(track) {
             tracks.insert(key, j!({ "event_name": bedrock(sound), "min_delay": min, "max_delay": max.max(min) }));
@@ -300,13 +389,54 @@ mod tests {
     use super::*;
 
     fn biome(home: Home, file: Value) -> OwnBiome {
-        OwnBiome { id: "moor:old/heath".into(), home, file }
+        OwnBiome { id: "moor:old/heath".into(), home, file, vanilla: None }
     }
 
     fn made(b: OwnBiome) -> (BTreeMap<String, Value>, Map<String, Value>) {
         let mut files = Vec::new();
         let sounds = bedrock_files(&[b], &[], &BTreeMap::new(), &mut files);
         (files.into_iter().map(|(n, f)| (n, serde_json::from_slice(&f).unwrap())).collect(), sounds)
+    }
+
+    /// What is changed in one of vanilla's lies in Mojang's own file, and the rest of that stays.
+    #[test]
+    fn changes_to_vanillas_biomes() {
+        let b = OwnBiome {
+            id: "minecraft:swampland".into(),
+            home: Home::Overworld,
+            file: j!({ "temperature": 0.1, "effects": { "grass_color": "#112233" }, "attributes": { "minecraft:visual/fog_color": "#445566" } }),
+            vanilla: Some("swampland"),
+        };
+        let game = |path: &str| match path {
+            "biomes/swampland.client_biome.json" => Some(j!({ "format_version": "1.21.120", "minecraft:client_biome": {
+                "description": { "identifier": "minecraft:swampland" },
+                "components": {
+                    "minecraft:water_appearance": { "surface_color": "#4c6559", "surface_opacity": 1.0 },
+                    "minecraft:fog_appearance": { "fog_identifier": "minecraft:fog_swampland" },
+                    "minecraft:grass_appearance": { "color": { "color_map": "swamp_grass" } }
+                }
+            } })),
+            "fogs/swampland_fog_setting.json" => Some(j!({ "format_version": "1.21.90", "minecraft:fog_settings": {
+                "description": { "identifier": "minecraft:fog_swampland" },
+                "distance": { "water": { "fog_end": 30.0, "fog_color": "#4c6559" } }, "volumetric": { "density": {} }
+            } })),
+            _ => None,
+        };
+        let fog = b.fog();
+        let made = b.look(fog.as_ref(), &mut |s| s.into());
+        let (look, fog) = b.over("swampland", made, fog, &game).unwrap();
+        assert_eq!(
+            look["minecraft:client_biome"]["components"],
+            j!({
+                "minecraft:water_appearance": { "surface_color": "#4c6559", "surface_opacity": 1.0 },
+                "minecraft:fog_appearance": { "fog_identifier": "minecraft:swampland_fog" },
+                "minecraft:grass_appearance": { "color": "#112233" }
+            })
+        );
+        let fog = &fog.unwrap()["minecraft:fog_settings"];
+        assert_eq!((&fog["description"]["identifier"], &fog["volumetric"]), (&j!("minecraft:swampland_fog"), &j!({ "density": {} })));
+        assert_eq!((&fog["distance"]["air"]["fog_color"], &fog["distance"]["water"]["fog_end"]), (&j!("#445566"), &j!(30.0)));
+        assert!(b.over("swampland", Value::Null, None, &|_| None).is_none(), "without Mojang's file nothing is known");
     }
 
     const FILE: &str = "biomes/moor.old.heath.client_biome.json";

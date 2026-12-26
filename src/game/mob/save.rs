@@ -352,8 +352,8 @@ pub fn keep_unread(old: &Mob, c: &mut Compound) {
         // `AttributeMap.apply`: attributes and modifiers it says nothing about stay.
         let mut all = old.attrs.clone();
         super::kinds::cube::attrs_before(old.ty, &mut all, c);
-        all.load_nbt(c.list("attributes").unwrap_or(&[]));
-        c.insert("attributes", all.to_nbt(old.t, old.age > 0, |_| None));
+        all.load_nbt(c.list("attributes").unwrap_or(&[]), old.t, |a| old.usual_attr(a));
+        c.insert("attributes", all.to_nbt(old.t, old.age > 0, |a| old.usual_attr(a)));
         // (Of one that can be read, only the memories it names are left.)
         if c.compound("Brain").and_then(|b| b.compound("memories")).is_none() {
             c.insert("Brain", Tag::Compound(old.ai.mind.save()));
@@ -502,7 +502,7 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
 
 fn load_living(m: &mut Mob, c: &Compound) {
     if let Some(l) = c.list("attributes") {
-        m.attrs.load_nbt(l);
+        m.load_attributes(l);
     }
     if let Some(a) = c.float("AbsorptionAmount") {
         m.absorption = a as f32;

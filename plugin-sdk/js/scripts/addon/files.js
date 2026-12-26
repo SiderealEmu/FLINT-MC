@@ -13,6 +13,16 @@ export const missing = () => {
   return host.png(16, 16, pixels)
 }
 
+/** What a file of Bedrock's texts (`.lang`) says, by its keys. */
+export function textsIn(file) {
+  const texts = new Map()
+  for (const line of file.split(/\r?\n/)) {
+    const at = line.indexOf('=')
+    if (at > 0 && !line.startsWith('##')) texts.set(line.slice(0, at).trim(), line.slice(at + 1).replace(/\t+#.*$/, '').trim())
+  }
+  return texts
+}
+
 /** One pack of an add-on: `behaviour`, `resources` or both, and the folder it is in. */
 class Pack {
   constructor(folder, manifest, files) {
@@ -135,10 +145,7 @@ export class Addon {
         const language = file.slice('texts/'.length, -'.lang'.length)
         if (!this.read.has(language)) this.read.set(language, new Map())
         const texts = this.read.get(language)
-        for (const line of this.text(pack.folder + file).split(/\r?\n/)) {
-          const at = line.indexOf('=')
-          if (at > 0 && !line.startsWith('##')) texts.set(line.slice(0, at).trim(), line.slice(at + 1).replace(/\t+#.*$/, '').trim())
-        }
+        for (const [key, text] of textsIn(this.text(pack.folder + file))) texts.set(key, text)
       }
     }
     return this.read

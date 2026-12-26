@@ -349,7 +349,7 @@ mod tests {
                 }
             }
             if round % 2 == 1 {
-                c.settle();
+                c.settle(None);
             }
             let tags = c.to_nbt(3, -4);
             let sections = tags.list("sections").unwrap();

@@ -1286,9 +1286,13 @@ mod tests {
         s.console_command("scoreboard objectives add h health", false);
         let said = s.console_command("function t:out", false).concat();
         assert_eq!((score(&mut s, "#ran"), said.as_str()), (Some(1), "Running function t:outAn unexpected error occurred while trying to execute that command"));
-        assert!(s.console_command("scoreboard players get #x h", false).concat().starts_with("Can't get value"));
+        assert!(s.console_command("scoreboard players get #x h", false).concat().contains("has 0 "));
         s.console_command("scoreboard players add #ran s 1", false);
         assert_eq!(score(&mut s, "#ran"), Some(2));
+        // Nor is the next one told of the result.
+        s.console_command("execute store result score #y h store result score #late s run seed", false);
+        assert!(s.console_command("scoreboard players get #y h", false).concat().contains("has 0 "));
+        assert_eq!(score(&mut s, "#late"), None);
     }
 
     /// `execute store` keeps what its path made on the way also where the value found no place;

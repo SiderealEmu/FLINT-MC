@@ -5,6 +5,7 @@ import * as host from 'flint:script/source'
 import * as sdk from '../sdk/index.js'
 import { endingOf, made, used } from './link.js'
 import { addonOf } from './addon/index.js'
+import { javaPackOf } from './addon/java-pack.js'
 
 // (The file's name without its ending, which is the plugin's id.)
 const name = host.name()
@@ -55,9 +56,10 @@ function loaded() {
   return used(script, pathOf, modules, Object.values(sdk))(main)
 }
 
-// (Or it is no script but an add-on for Bedrock: `plugins/gems.mcaddon`.)
-const files = host.files()
-const module = files ? { default: addonOf(files) } : loaded()
+// (Or it is no script but an add-on for Bedrock, `plugins/gems.mcaddon`, or a resource pack for Java, `plugins/cool.zip`.)
+const javaPack = host.javaPack()
+const files = javaPack ? undefined : host.files()
+const module = javaPack ? { default: javaPackOf(JSON.parse(javaPack)) } : files ? { default: addonOf(files) } : loaded()
 if (!Object.keys(module).length) throw new TypeError('the script exports nothing: it has to `export default { ... }`')
 export default module.default ?? module
 

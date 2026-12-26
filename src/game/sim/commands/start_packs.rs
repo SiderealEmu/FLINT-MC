@@ -442,6 +442,8 @@ mod tests {
             ],
         );
         read(&dir, None);
+        // (Nobody sees that the desert is less hot, but the client is told.)
+        assert_eq!(crate::plugin::biome_looks::changed().collect::<Vec<_>>(), [("desert", json!({"temperature": 1.9}))]);
         let reg = content::Registry::build(content::check(content::Declared::default()), 900).unwrap();
         assert!(reg.java_pack().is_none());
         let files: std::collections::HashMap<String, Vec<u8>> = zip::read(&reg.bedrock_pack().unwrap().zip).into_iter().collect();

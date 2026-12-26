@@ -62,6 +62,7 @@ mod wire_bench;
 pub mod buried;
 pub mod worldgen;
 mod written;
+mod zoomed;
 
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
@@ -233,9 +234,9 @@ impl LiveChunk {
     }
 
     /// Lay out a chunk in cubes that came from a file and was not changed since (`Chunk::settle`).
-    fn settle_new(&self) {
+    fn settle_new(&self, at: zoomed::Spot) {
         let edit = self.edit.load(Ordering::Acquire);
-        if self.settled.load(Ordering::Relaxed) >= STAYING && self.chunk.settle() {
+        if self.settled.load(Ordering::Relaxed) >= STAYING && self.chunk.settle(at) {
             self.settled.store(edit, Ordering::Relaxed);
         }
     }
@@ -2662,6 +2663,12 @@ impl World {
         self.edits.load(Ordering::Acquire)
     }
 
+    /// The number of the last change to a chunk; None: it is not in memory. (Whoever only asks for
+    /// blocks need not wait for light.)
+    pub fn last_edit(&self, pos: ChunkPos) -> Option<u64> {
+        self.shards[pos.shard()].read().get(&pos).map(|l| l.edit.load(Ordering::Acquire))
+    }
+
     /// Whether a loaded chunk's light has changed since then.
     pub fn light_since(&self, pos: ChunkPos, edit: u64) -> bool {
         self.light_up_around(pos);
@@ -2807,6 +2814,11 @@ impl World {
             Some(Tag::List(_, v)) => Some(v.into_iter().filter_map(|t| if let Tag::Compound(c) = t { Some(c) } else { None }).collect()),
             _ => Some(Vec::new()),
         }
+    }
+
+    /// Where a chunk is, for its biomes (`Chunk::settle`).
+    fn spot(&self, pos: ChunkPos) -> zoomed::Spot {
+        zoomed::Spot { seed: worldgen::biome::zoom_seed(self.seed), cx: pos.x, cz: pos.z }
     }
 
     /// The world seed.
@@ -3104,7 +3116,7 @@ impl World {
                     let (edit, was) = (l.edit.load(Ordering::Acquire), l.settled.load(Ordering::Relaxed));
                     if was == FRESH {
                         l.settled.store(STAYING, Ordering::Relaxed);
-                    } else if was != edit && l.chunk.settle() {
+                    } else if was != edit && l.chunk.settle(self.spot(pos)) {
                         l.settled.store(edit, Ordering::Relaxed);
                     }
                 }

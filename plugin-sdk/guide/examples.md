@@ -39,8 +39,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies
   from redstone, upgrade a diamond pickaxe at the smithing table and brew a ruby tonic.
-  It puts rubies into chests and buried treasure, and zombies drop rubies instead of
-  rotten flesh.
+  It puts rubies into chests and buried treasure, zombies drop rubies instead of
+  rotten flesh, and silverfish are larger and tougher than in the game.
 - [`menus`](../examples/menus/src/lib.rs) puts things on the screen: a menu of kits, a
   yes-or-no question, a profile form that remembers what was filled in, a shop made of
   items to click, a backpack, a gilding bench and a donation box to put things into, a market
@@ -180,6 +180,10 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   form that shows how far one is and gives the rewards. The quests stand in a file of their own, to be changed.
 - [`museum`](../js/examples/museum.js) is a script too, one for your own server: put the file into the plugins folder, and `/museum`
   leads into halls with all blocks, items and mobs that the other plugins bring. Point at a piece to read its name and id.
+- [`autumn`](../addons/autumn.mcpack) is a [texture pack for Bedrock](addons.md#texture-packs-and-what-an-add-on-changes-of-the-games-looks) that Java players see too: red leaves, straw,
+  a loaf, a lantern that flickers, a pig that grunts, two signs for texts, and golden mist in the woods.
+- [`frostfall`](../addons/frostfall.zip) is the other way round, a [resource pack for Java](addons.md#resource-packs-for-java) that Bedrock players
+  see too: pale planks, snow on the grass, curly sheep that bleat, a chest of blue wood, names in two languages.
 - [`saltmarsh`](../addons/saltmarsh.mcaddon) is a [Bedrock add-on](addons.md) that Java players have too: amber with its ore, tools
   and armour, tea, a chair, a lamp, cattails, a heron and a mudling, and a salt marsh with villages on stilts.
 - [`quiz`](../python/examples/quiz/plugin.py) is written in Python: questions in the chat, a trophy for whoever

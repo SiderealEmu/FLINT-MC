@@ -92,3 +92,9 @@ test The ruby beetle beats its wings
   Alex sees "spreads its wings"
   Alex hears minecraft:entity.parrot.fly
   Alex sees minecraft:dust particles
+
+test Silverfish are a match for whoever digs for rubies
+  console runs /summon minecraft:silverfish 3 -60 0 {NoAI:1b}
+  check entity @e[type=minecraft:silverfish,nbt={Health:20.0f}]
+  console runs /damage @e[type=minecraft:silverfish,limit=1] 8
+  check entity @e[type=minecraft:silverfish,nbt={Health:12.0f}]

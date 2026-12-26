@@ -19,13 +19,14 @@ use super::light::{self, LightView};
 use super::region::Raw;
 use super::stow::{self, Made, Small};
 use super::ticks;
-use super::worldgen::biome::BiomeId;
+use super::worldgen::biome::{BiomeId, zoom_seed};
 use super::worldgen::feature::level::{Hm, facts};
 use super::worldgen::layers::{Layers, Values};
 use super::worldgen::sampler::{FieldSampler, keep_buffers};
 use super::worldgen::far::References;
 use super::worldgen::structure::beard::Beardifier;
 use super::worldgen::terrain::{Generator, Proto};
+use super::zoomed::Spot;
 use crate::data::behavior;
 use crate::data::blocks::{flag, registry};
 use crate::nbt::{Compound, Tag};
@@ -837,6 +838,12 @@ impl Pipeline {
         c
     }
 
+    /// Where a chunk is, for its biomes (`Chunk::settle`). (What is seen from afar has a biome for
+    /// several blocks.)
+    fn spot(&self, p: ChunkPos) -> Option<Spot> {
+        (!self.far).then(|| Spot { seed: zoom_seed(self.generator.seed), cx: p.x, cz: p.z })
+    }
+
     /// Whether chunks that only players in a hurry are near have to wait.
     fn held(&self) -> bool {
         !self.far && self.host().is_some_and(|h| h.others_first())
@@ -936,7 +943,7 @@ impl Pipeline {
                             self.unfold(pos, &mut c);
                             c.copy()
                         };
-                        c.settle();
+                        c.settle(self.spot(pos));
                         self.deliver(pos, c);
                     }
                 }
@@ -1141,7 +1148,7 @@ impl Pipeline {
                         // Its blocks are what they will be, for the players as for the neighbours
                         // that still need it: made small here, it is copied, stowed away and kept
                         // in a third of the memory.
-                        c.settle();
+                        c.settle(self.spot(p));
                         c.clone()
                     };
                     let mut g = self.inner.lock();

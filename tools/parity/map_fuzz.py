@@ -118,7 +118,8 @@ class Side:
                     b.use_on(*s[2:])
                 else: self.cmd(s)
             self.pump(.15)
-            self.ticks(20)
+            # (Sixteen until all is drawn, ten more until a framed map is told to those who do not hold it.)
+            self.ticks(28)
             # (In the Nether markers spin by the world's age, which is not the same on both.)
             spin = 'nether' in c['data']['dimension']
             out.append([(bytes(m['colours']), sorted([x[:3] + (0 if spin else x[3], x[4]) for x in m['marks']], key=str), m.get('scale'), m.get('locked')) for m in [b.maps.get(c['id'], {'colours': b'', 'marks': []}) for b in self.bots]])
@@ -181,8 +182,9 @@ def case(seed, blocks, first):
             hold.append(here + f'summon item_frame {x + dx} {top + 20 + dy} {z + dz} {{Facing:{f}b,Fixed:1b,Item:{{id:"filled_map",components:{{map_id:{n}}}}}}}')
     later = []
     for _ in range(3 if seed else 0):
-        s = []
-        for _ in range(r.choice([1, 2, 4])):
+        rest = []
+        for _ in range(r.choice([1, 2, 3])):
+            s = []
             what = r.choice(['fill', 'fill', 'move', 'move1', 'banner', 'gone', 'pumpkin', 'drop', 'frames', 'hand'])
             if what == 'fill': s.append(here + f'fill {x0 + r.randint(-30, 0)} {top + 3} {z0 + r.randint(-30, 0)} {x0 + r.randint(1, 30)} {top + 3} {z0 + r.randint(1, 30)} {r.choice(OVER)} strict')
             if what in ('move', 'move1'): s.append(f'execute as M{int(what == "move1")} at @s run tp @s ~{r.randint(-20, 20)} ~ ~{r.randint(-20, 20)} {r.randrange(360)} 0')
@@ -194,8 +196,12 @@ def case(seed, blocks, first):
             if what == 'drop': s.append(f'clear M{r.randrange(2)} filled_map')
             if what == 'hand': s.append(f'item replace entity M{r.randrange(2)} weapon.mainhand with {held}')
             if what == 'frames': s.append('kill @e[type=item_frame]')
-        # (Players draw on while the game is frozen: whoever loses the map does so before the land changes.)
-        later.append(sorted(s, key=lambda x: not x[0:5] == 'clear'))
+            # (Players draw on while the game is frozen, and how many ticks lie between two commands is chance: whoever
+            # goes somewhere has seen everything there was to see before, and whoever loses the map does so before the land changes.)
+            if what in ('move', 'move1', 'banner', 'frames'): later.append(s)
+            else: rest += s
+        later.append(sorted(rest, key=lambda x: not x[0:5] == 'clear'))
+    later = [s for s in later if s]
     return {'id': n, 'data': data, 'go': go, 'build': build, 'hold': hold, 'later': later, 'about': f'{dim}, scale {scale}, centre {cx} {cz}, M0 at {at}, M1 {second}'}
 
 

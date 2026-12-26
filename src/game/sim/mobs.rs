@@ -89,6 +89,8 @@ pub(super) struct Mobs {
     pub bodies: BTreeMap<i32, i32>,
     /// Item frames by the block they hang in (`sim/decor.rs`: comparators look them up).
     pub frames: BTreeMap<[i32; 3], Vec<i32>>,
+    /// The maps in frames, in the ticks in which players are told of them (`note_framed_maps`).
+    pub framed: Vec<super::decor::Framed>,
     /// The mobs each player has been shown, lowest id first.
     pub seen: FxHashMap<i32, Vec<i32>>,
     /// The items, orbs, falling blocks and lit TNT each player has been shown, lowest id first
@@ -232,6 +234,7 @@ impl Mobs {
     pub(super) fn after(&mut self, of: &mut Mobs) {
         self.saved_away.extend(of.saved_away.drain());
         self.scoreless.extend(of.scoreless.drain());
+        self.framed.append(&mut of.framed);
         self.raids.after(&mut of.raids);
         if !of.no_visitors {
             of.lend_visitors(self);
@@ -1507,7 +1510,7 @@ impl Sim {
 
     fn after_the_turns(&mut self) {
         if self.tick % 10 == 0 {
-            self.tick_framed_maps();
+            self.note_framed_maps();
         }
         self.structures_tick();
         self.seats_tick();

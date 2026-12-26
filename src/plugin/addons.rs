@@ -4,6 +4,7 @@
 //! What runs scripts makes a plugin of it (plugin-sdk/js/scripts/addon). Here is what it cannot do itself:
 //! read the file, its pictures, and Flint's lists of what Bedrock calls the things that Java has as well.
 
+use super::java_pack;
 use super::moving;
 use super::powers::{Power, Powers};
 use crate::data::bedrock_states;
@@ -33,9 +34,9 @@ fn ends_in(name: &str, endings: &[&str]) -> bool {
     endings.iter().any(|e| name.ends_with(e))
 }
 
-/// Whether something in the plugins folder is an add-on, by its name.
+/// Whether something in the plugins folder is an add-on, or a resource pack for Java's game, by its name.
 pub fn is_one(file: &Path) -> bool {
-    file.file_name().is_some_and(|n| ends_in(&n.to_string_lossy(), &[".mcaddon", ".mcpack"]))
+    file.file_name().is_some_and(|n| ends_in(&n.to_string_lossy(), &[".mcaddon", ".mcpack", ".zip"]))
 }
 
 /// The files of an add-on, by their paths in it.
@@ -63,10 +64,24 @@ impl Pack {
             pack.add_zip(zip, "", &mut 0)?;
         }
         pack.from.push(file.into());
-        if !pack.files.keys().any(|f| f.rsplit('/').next() == Some("manifest.json")) {
-            return Err("this is no add-on: there is no manifest.json in it".into());
+        if pack.top("manifest.json").is_none() && !pack.is_java() {
+            let either = "neither a manifest.json, as add-ons for Bedrock have, nor a pack.mcmeta, as resource packs for Java have";
+            return Err(match ends_in(&file.to_string_lossy(), &[".zip"]) {
+                true => format!("this is no plugin: there is {either}, in it"),
+                false => "this is no add-on: there is no manifest.json in it".into(),
+            });
         }
         Ok(pack)
+    }
+
+    /// How many folders deep the first file of that name lies.
+    fn top(&self, name: &str) -> Option<usize> {
+        self.files.keys().filter(|f| f.rsplit('/').next() == Some(name)).map(|f| f.matches('/').count()).min()
+    }
+
+    /// It is no add-on but a resource pack for Java's game.
+    pub fn is_java(&self) -> bool {
+        self.top(java_pack::META).is_some_and(|java| self.top("manifest.json").is_none_or(|bedrock| java < bedrock))
     }
 
     fn nothing() -> Pack {
@@ -191,7 +206,8 @@ impl Pack {
                 .ok_or_else(|| format!("\"{id}\" before the = in its name can be no plugin's id: lowercase letters, digits, - and _"));
         }
         let mut names: BTreeMap<String, usize> = BTreeMap::new();
-        let of_things = |f: &str| ["items/", "blocks/", "entities/", "entity/"].iter().any(|of| f.starts_with(of) || f.contains(&format!("/{of}")));
+        let java = self.is_java();
+        let of_things = |f: &str| !java && ["items/", "blocks/", "entities/", "entity/"].iter().any(|of| f.starts_with(of) || f.contains(&format!("/{of}")));
         for file in self.files.keys().filter(|f| f.ends_with(".json") && of_things(f)) {
             let text = self.read(file).unwrap_or_default();
             if let Some((space, _)) = identifier(&String::from_utf8_lossy(&text)).and_then(|id| id.split_once(':')).filter(|(space, _)| *space != "minecraft") {
@@ -209,7 +225,7 @@ impl Pack {
 
 /// What an add-on's scripts may do beyond the game itself, by the names that Bedrock's calls have. Without scripts: nothing.
 pub fn powers(pack: &Pack) -> Powers {
-    const CALLS: [(&str, Power); 10] = [
+    const CALLS: [(&str, Power); 12] = [
         ("runCommand", Power::Commands),
         ("runCommandAsync", Power::Commands),
         ("queue_command", Power::Commands),
@@ -218,6 +234,8 @@ pub fn powers(pack: &Pack) -> Powers {
         ("setDifficulty", Power::Commands),
         ("calculateClosestBiomeFromSeed", Power::Commands),
         ("findClosestBiome", Power::Commands),
+        ("placeJigsaw", Power::Commands),
+        ("placeJigsawStructure", Power::Commands),
         ("gameRules", Power::Settings),
         ("transferPlayer", Power::Transfers),
     ];
@@ -375,29 +393,83 @@ pub fn java_sound(name: &str) -> Option<String> {
     crate::bedrock::sounds::java(name).map(|n| format!("minecraft:{n}"))
 }
 
+/// The keys of Java's texts that say just this in English, for each.
+pub fn java_keys(english: &[String]) -> Vec<Vec<String>> {
+    // (Both games write numbers otherwise: `%d`, `%1$d`.)
+    let plain = |text: &str| text.replace("%d", "%s").replace("$d", "$s").trim().to_string();
+    let mut found: BTreeMap<String, Vec<String>> = english.iter().filter(|t| !t.is_empty()).map(|t| (plain(t), Vec::new())).collect();
+    for (key, text) in crate::text::lang().iter() {
+        if let Some(keys) = found.get_mut(&plain(text)) {
+            keys.push(key.to_string());
+        }
+    }
+    found.values_mut().for_each(|keys| keys.sort_unstable());
+    english.iter().map(|t| found.get(&plain(t)).cloned().unwrap_or_default()).collect()
+}
+
 /// Whether there is such a file in the game's own data pack, without its ending: `worldgen/template_pool/trail_ruins/tower`,
 /// `structure/trail_ruins/tower/one_room_1`.
 pub fn java_has(path: &str) -> bool {
     path.strip_prefix("structure/").map_or_else(|| crate::vanilla::datapack().contains(path), |building| crate::vanilla::structures().contains(building))
 }
 
-/// A file of Bedrock's own resource pack, which an add-on may name without bringing it. When Mojang cannot be reached, nobody
-/// is made to wait for it again and again: what is missing then comes with the next start.
+/// Mojang could not be asked for a file.
+static AWAY: AtomicBool = AtomicBool::new(false);
+
+/// A file of Bedrock's own resource pack, or of its behaviour pack with that before its name
+/// (`behavior_pack/entities/zombie.json`), which an add-on may name without bringing it. When Mojang cannot be reached,
+/// nobody is made to wait for it again and again: what is missing then comes with the next start.
 pub fn game_file(path: &str) -> Option<Vec<u8>> {
-    static AWAY: AtomicBool = AtomicBool::new(false);
-    const FOLDERS: [&str; 4] = ["textures/", "models/", "animations/", "render_controllers/"];
+    const FOLDERS: [&str; 13] = [
+        "biomes/",
+        "fogs/",
+        "behavior_pack/biomes/",
+        "textures/",
+        "models/",
+        "animations/",
+        "render_controllers/",
+        "entity/",
+        "attachables/",
+        "sounds/",
+        "texts/",
+        "behavior_pack/entities/",
+        "behavior_pack/loot_tables/",
+    ];
     let fine = |b: u8| b.is_ascii_alphanumeric() || b"/_-.".contains(&b);
-    let named = path.len() <= 200 && path.bytes().all(fine) && !path.contains("..") && FOLDERS.iter().any(|f| path.starts_with(f));
+    let named = path.len() <= 200
+        && path.bytes().all(fine)
+        && !path.contains("..")
+        && (FOLDERS.iter().any(|f| path.starts_with(f)) || ["blocks.json", "sounds.json", "biomes_client.json"].contains(&path));
     if !named {
         return None;
     }
-    let found = crate::vanilla::bedrock::file(&format!("resource_pack/{path}"), !AWAY.load(Relaxed));
+    let path = if path.starts_with("behavior_pack/") { path.to_string() } else { format!("resource_pack/{path}") };
+    let found = crate::vanilla::bedrock::file(&path, !AWAY.load(Relaxed));
     found.unwrap_or_else(|why| {
         if !AWAY.swap(true, Relaxed) {
-            log::warn!("an add-on uses pictures of the game's that are not there yet, they are looked for again at the next start: {why}");
+            log::warn!("an add-on uses files of the game's that are not there yet, they are looked for again at the next start: {why}");
         }
         None
     })
+}
+
+/// Asks Mojang for these files of the game's, those that are not there yet, several at a time.
+pub fn fetch(paths: &[String]) {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..paths.len().min(8) {
+            s.spawn(|| while paths.get(next.fetch_add(1, Relaxed)).is_some_and(|p| game_file(p).is_some() || !AWAY.load(Relaxed)) {});
+        }
+    });
+}
+
+/// What is in a PNG or TGA file.
+pub fn image(bytes: &[u8]) -> Result<Image, String> {
+    if bytes.starts_with(b"\x89PNG") {
+        Image::decode_png_within(bytes, moving::MAX_HEIGHT)
+    } else {
+        targa(bytes).ok_or_else(|| "it is no PNG or TGA file".into())
+    }
 }
 
 /// A picture of an add-on, as PNG or TGA, made what Flint can use: a PNG whose sides are at most `most` long. `how` it
@@ -407,8 +479,7 @@ pub fn game_file(path: &str) -> Option<Vec<u8>> {
 /// `column` is all of those that lie below one another, each drawn out to a square (or `first`, where they are too many
 /// for Flint). And how large it was.
 pub fn picture(bytes: &[u8], how: &str, most: u32) -> Result<(Vec<u8>, u32, u32), String> {
-    let was =
-        if bytes.starts_with(b"\x89PNG") { Image::decode_png_within(bytes, moving::MAX_HEIGHT)? } else { targa(bytes).ok_or("it is no PNG or TGA file")? };
+    let was = image(bytes)?;
     let (w, h) = (was.w, was.h);
     let mut now = was;
     if how == "column" && h > w && h % w == 0 {
@@ -616,9 +687,7 @@ mod tests {
     /// Nobody asks Mojang for what is no file of a resource pack, wherever an add-on's words may lead.
     #[test]
     fn only_files_of_the_resource_pack_are_the_games() {
-        for path in
-            ["", "../x.json", "textures/../../x.png", "entity/cow.entity.json", "https://example.com/textures/a.png", "textures/a b.png", "textures/ä.png"]
-        {
+        for path in ["", "../x.json", "textures/../../x.png", "manifest.json", "https://example.com/textures/a.png", "textures/a b.png", "textures/ä.png"] {
             assert_eq!(game_file(path), None, "{path}");
         }
     }

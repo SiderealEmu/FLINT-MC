@@ -9,7 +9,7 @@
 
 use super::content::{Drops, Item, JavaFiles, display_problem, name_problem, some_of, split, texture_problem};
 use super::shapes::{self, Shape};
-use super::{CustomItem, CustomMob, ItemBehaviour, MobLook, worn};
+use super::{CustomItem, CustomMob, ItemBehaviour, MobChange, MobLook, worn};
 use crate::bedrock::skin::SkinData;
 use crate::command::reader::Reader;
 use crate::command::snbt;
@@ -96,6 +96,52 @@ impl OwnMob {
     }
 }
 
+/// What plugins say of all of one kind of the game's own mobs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    pub ty: u16,
+    /// Attribute and base value.
+    pub attrs: Vec<(u8, f64)>,
+    pub experience: Option<i32>,
+    pub fireproof: Option<bool>,
+    pub burns: Option<bool>,
+    /// Sound ids with their namespace; "" is silence.
+    pub ambient: Option<String>,
+    pub hurt: Option<String>,
+    pub death: Option<String>,
+}
+
+impl Change {
+    pub fn attr(&self, a: u8) -> Option<f64> {
+        self.attrs.iter().find(|(i, _)| *i == a).map(|(_, v)| *v)
+    }
+
+    /// Another plugin's word on the same kind, which counts where both say something. True when
+    /// they do.
+    fn add(&mut self, more: Change) -> bool {
+        fn over<T>(mine: &mut Option<T>, more: Option<T>) -> bool {
+            let both = mine.is_some() && more.is_some();
+            if more.is_some() {
+                *mine = more;
+            }
+            both
+        }
+        let mut both = false;
+        for (a, v) in more.attrs {
+            let had = self.attrs.len();
+            self.attrs.retain(|(o, _)| *o != a);
+            both |= self.attrs.len() != had;
+            self.attrs.push((a, v));
+        }
+        both |= over(&mut self.experience, more.experience);
+        both |= over(&mut self.fireproof, more.fireproof);
+        both |= over(&mut self.burns, more.burns);
+        both |= over(&mut self.ambient, more.ambient);
+        both |= over(&mut self.hurt, more.hurt);
+        both | over(&mut self.death, more.death)
+    }
+}
+
 /// The mob whose egg an item is, by the item's id (`gems:ruby_knight_spawn_egg`).
 pub fn hatches(item: &str) -> Option<&str> {
     item.strip_suffix(EGG)
@@ -119,6 +165,17 @@ pub(super) fn attribute(name: &str) -> Option<u8> {
 pub(super) fn has(mob: &str, what: &str) -> bool {
     let Ok(t) = base_type(mob).map(types::get) else { return false };
     if what == "spawns" { Category::SPAWNING.contains(&t.category) } else { attribute(what).is_some_and(|a| t.attr(a).is_some()) }
+}
+
+/// The base value one of the game's mobs has of an attribute.
+pub(super) fn usual(mob: &str, attribute: &str) -> Option<f64> {
+    types::get(changeable(mob)?).attr(self::attribute(attribute)?)
+}
+
+/// The type of one of the game's mobs that plugins can change.
+fn changeable(name: &str) -> Option<u16> {
+    let ty = types::by_name(name.strip_prefix("minecraft:").unwrap_or(name))?;
+    (types::get(ty).has(MobType::LIVING) && !matches!(ty, id::PLAYER | id::ARMOR_STAND | id::MANNEQUIN)).then_some(ty)
 }
 
 /// A skin out of a picture of one. `texture` is what the Java pack has it as.
@@ -149,6 +206,24 @@ fn sound_id(id: Option<String>) -> Result<Option<String>, String> {
     if fine && full.matches(':').count() == 1 { Ok(Some(full)) } else { Err(format!("\"{full}\" is not the id of a sound")) }
 }
 
+/// Base values for the attributes of a mob of this type, or one made like it.
+fn attributes(t: &MobType, said: &[(String, f64)]) -> Result<Vec<(u8, f64)>, String> {
+    let mut attrs: Vec<(u8, f64)> = Vec::new();
+    for (name, v) in said {
+        let a = attribute(name).ok_or_else(|| format!("there is no attribute {name}"))?;
+        if t.attr(a).is_none() {
+            return Err(format!("a {} has no {name}, so neither has what is made like it", t.name));
+        }
+        if !v.is_finite() {
+            return Err(format!("its {name} is not a number"));
+        }
+        let (_, _, least, most) = attr::INFO[a as usize];
+        attrs.retain(|(o, _)| *o != a);
+        attrs.push((a, v.clamp(least, most)));
+    }
+    Ok(attrs)
+}
+
 /// Read one. What is only partly wrong is put right and told (`log`).
 fn read(plugin: &str, m: CustomMob) -> Result<(OwnMob, Option<Vec<u8>>), String> {
     let id = format!("{plugin}:{}", m.name);
@@ -167,19 +242,7 @@ fn read(plugin: &str, m: CustomMob) -> Result<(OwnMob, Option<Vec<u8>>), String>
         // (Its Bedrock type gets its number once all mobs are known.)
         MobLook::Shape(s) => (None, Some(Box::new(shapes::read(&id, s, 0)?))),
     };
-    let mut attrs: Vec<(u8, f64)> = Vec::new();
-    for (name, v) in &m.attributes {
-        let a = attribute(name).ok_or_else(|| format!("there is no attribute {name}"))?;
-        if t.attr(a).is_none() {
-            return Err(format!("a {} has no {name}, so neither has what is made like it", t.name));
-        }
-        if !v.is_finite() {
-            return Err(format!("its {name} is not a number"));
-        }
-        let (_, _, least, most) = attr::INFO[a as usize];
-        attrs.retain(|(o, _)| *o != a);
-        attrs.push((a, v.clamp(least, most)));
-    }
+    let attrs = attributes(t, &m.attributes)?;
     let mut data = match &m.data {
         Some(s) if !s.trim().is_empty() => {
             snbt::parse_compound(&mut Reader::new(s.trim())).map_err(|e| format!("its data cannot be read: {}", e.msg().to_plain()))?
@@ -225,6 +288,60 @@ fn read(plugin: &str, m: CustomMob) -> Result<(OwnMob, Option<Vec<u8>>), String>
         id,
     };
     Ok((own, m.egg))
+}
+
+/// Read a change to one of the game's own mobs.
+fn read_change(plugin: &str, m: MobChange) -> Result<Change, String> {
+    let ty = changeable(&m.mob).ok_or("the game has no such mob")?;
+    let t = types::get(ty);
+    let mut attrs = attributes(t, &m.attributes)?;
+    if t.is_a(crate::game::mob::types_gen::base::ABSTRACTCUBEMOB) {
+        attrs.retain(|(a, _)| {
+            let by_size = matches!(*a, attr::MAX_HEALTH | attr::MOVEMENT_SPEED | attr::ATTACK_DAMAGE | attr::ARMOR);
+            if by_size {
+                log::warn!("plugin {plugin}: the {} of a {} goes by its size and stays as it is", attr::INFO[*a as usize].0, t.name);
+            }
+            !by_size
+        });
+    }
+    Ok(Change {
+        ty,
+        attrs,
+        experience: m.experience.map(|x| x.min(i32::MAX as u32) as i32),
+        fireproof: m.fireproof,
+        burns: m.burns_in_daylight,
+        ambient: sound_id(m.sounds.ambient)?,
+        hurt: sound_id(m.sounds.hurt)?,
+        death: sound_id(m.sounds.death)?,
+    })
+}
+
+/// What the plugins change of the game's own mobs, one of each kind. Where two say something of the
+/// same, the later one's word counts.
+pub fn check_changes(declared: Vec<(String, MobChange)>) -> Vec<Change> {
+    let mut good: Vec<(String, Change)> = Vec::new();
+    for (plugin, m) in declared {
+        let name = m.mob.clone();
+        let change = match read_change(&plugin, m) {
+            Ok(change) => change,
+            Err(why) => {
+                log::error!("plugin {plugin}: its change to the mob \"{name}\" is left out: {why}");
+                continue;
+            }
+        };
+        match good.iter_mut().find(|(_, c)| c.ty == change.ty) {
+            Some((by, before)) => {
+                if before.add(change) && *by != plugin {
+                    log::warn!("plugins {by} and {plugin} change the same of the mob {name}: what {plugin} says counts");
+                }
+                *by = plugin;
+            }
+            None => good.push((plugin, change)),
+        }
+    }
+    let mut good: Vec<Change> = good.into_iter().map(|(_, c)| c).collect();
+    good.sort_by_key(|c| c.ty);
+    good
 }
 
 /// The key a saved mob names its kind under, next to the base type's `id`: a server that does

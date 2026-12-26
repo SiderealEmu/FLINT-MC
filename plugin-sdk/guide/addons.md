@@ -38,6 +38,8 @@ look at its licence first.
 | States and `permutations` | each way the block can look is there (`marsh:lamp[lit=false]`), and blocks turn to who places them, or lie as logs do |
 | Plants (`minecraft:geometry.cross`) | they stand on what the add-on lets them stand on, and drop when that goes |
 | Mobs | shape, picture, size, health, speed, damage, sounds, drops, experience, a spawn egg, and the biomes where they turn up |
+| The game's own mobs and loot | other strengths, other drops, other things in chests: [more on that](#changes-to-the-games-own-mobs-and-loot) |
+| The game's own pictures, sounds and texts | those of the pack in their place, also from a pack that has nothing else in it: [more on that](#texture-packs-and-what-an-add-on-changes-of-the-games-looks) |
 | Animations of mobs | standing, walking, attacking, being hurt and dying, chosen by their names, with their formulas, and the particles and sounds they give off |
 | Recipes | crafting, furnaces, campfires, stonecutters, smithing tables, brewing |
 | What grows and stands in new land | ores, plants, trees, structures (`features`, `feature_rules`): [more on that](#what-grows-and-stands-in-new-land) |
@@ -108,8 +110,80 @@ and rules, mobs and scripts of the add-on go by its tags.
   has bare ground, with ores and caves like all land.
 - **How it looks and sounds** comes from the resource pack: colours of sky, water, grass and leaves, fog, ash and spores, ambient
   sounds and music. What Java has no word for (how clear the water is, the lighting) is there for Bedrock players.
-- **Not taken**: what an add-on changes in a biome of the game's own.
+- **Biomes of the game's own** (`minecraft:forest`) keep their ground and their shape. What an add-on changes of their climate and
+  [of their looks](#texture-packs-and-what-an-add-on-changes-of-the-games-looks) is taken.
 - **Other plugins** may bring biomes too, and nobody has to know of the others: [how plugins do the same](land.md#a-biome-among-the-games-own).
+
+### Changes to the game's own mobs and loot
+
+Many add-ons change what is in the game already: zombies that hit harder, better treasure in dungeons. Players of both editions
+have these changes:
+
+- **Mobs of the game's** (`entities/zombie.json` with the identifier `minecraft:zombie`): health, speed, damage, how far they see,
+  how hard they are to push, size, experience, whether fire hurts them and daylight burns them, and which loot table they drop from.
+  Such a file is a copy of Mojang's with something different in it, so Flint compares the two and takes what differs. One that walks
+  twice as fast on Bedrock does so on Java too. What else is different in it (how it behaves, its `events`) stays as the game has it, and the
+  log says what.
+- **Loot tables of the game's** (`loot_tables/entities/zombie.json`, `loot_tables/chests/simple_dungeon.json`) stand in for the
+  game's for whatever uses them: mobs, chests, brushes, fishing, bartering. A husk drops what a zombie does, as on Bedrock. Tables that are
+  just as Mojang has them change nothing.
+- When the add-on goes, all of that goes with it: nothing is kept in the world.
+
+[Other plugins do the same](mobs.md#changing-the-games-own-mobs).
+
+### Texture packs, and what an add-on changes of the game's looks
+
+A resource pack may show the game's own things otherwise, and it may come alone: put a texture pack (`.mcpack`) into `plugins/`,
+and everybody who joins sees it, on Java too. Players of Bedrock get its files as they are, as far as they are about the game's own things.
+For Java's game Flint knows what the same is called there and how it lies in the picture:
+
+| In the pack | On Bedrock | On Java |
+| --- | --- | --- |
+| Pictures by the names of the game's own (`textures/blocks/stone.png`, `textures/entity/pig/pig_v3.tga`) | as they are | nearly all of them: more than 2,000 have a counterpart. Chests, leather, sheep and the like lie otherwise in Java's, and are put right |
+| Other pictures by its lists (`terrain_texture.json`, `item_texture.json`, `blocks.json`), and how they move (`flipbook_textures.json`) | yes | yes; a block that shares its picture with others stays as it was |
+| Mobs and what is worn or held (`entity/`, `attachables/` with an identifier of the game's), with the shapes and movements they name | yes | another picture, yes. Another shape: no, the mob stays as it was |
+| Sounds, by the names of the game's files, by `sound_definitions.json` or by `sounds.json` | yes | those in `.ogg` files, for what makes a sound in both games |
+| Texts (`texts/*.lang`) | yes | what items, blocks and mobs are called |
+| Pages of signs for texts (`font/glyph_E1.png`, shown by `\uE100`) | yes | yes, as tall as a line. Flint's own signs begin at `E300` |
+| Colours, fog, sounds and music of the game's biomes (`biomes/*.client_biome.json`, `biomes_client.json`, `fogs/`) | yes | yes, whatever is not as in Mojang's own files. Of a fog the colour, and how far one sees if that is said in blocks |
+| Screens (`ui/`), light (`lighting/`, `color_grading/`, `atmospherics/`...), texture sets | yes | no: its game has nothing that takes them |
+
+- The settings of a pack (`subpacks`) are not taken: it looks as it does without them.
+- Everyone downloads all of it when they join: at most 64 MB, and no file over 8 MB. A path of more than 80 letters is left out, since
+  consoles take none.
+- Two packs that change the same: the one that comes first counts.
+- [`plugin-sdk/addons/autumn.mcpack`](../addons/autumn.mcpack) is a small one to look at.
+
+[Other plugins do the same](sounds.md#other-pictures-for-the-games-own-things), and it goes [the other way round](#resource-packs-for-java)
+as well.
+
+## Resource packs for Java
+
+Put a resource pack for Java's game into `plugins/` as it was downloaded, a `.zip` file, and everybody who joins sees it, on
+Bedrock too:
+
+```text
+plugins/
+  Frostfall.zip
+```
+
+Java players get its files as they are. For Bedrock's game Flint knows what the same is called there:
+
+| In the pack | On Java | On Bedrock |
+| --- | --- | --- |
+| Pictures of blocks, items, mobs, armour, the sky and colours of leaves and grass (`assets/minecraft/textures/`) | yes | more than 2,300 of about 2,900. What is one picture there and several here (grass at the side of a block, dyed leather, a sheep and its wool, both halves of a chest) is put together, with the game's own for what the pack leaves out |
+| How pictures move (`.png.mcmeta`) | yes | those of blocks. Items stand still |
+| Sounds (`sounds.json`, files by the names of the game's own), also new ones for `/playsound cool:chime` | yes | yes |
+| Texts (`lang/`) | yes | what says the same in both games: items, blocks, mobs and much of the menus, in 29 languages |
+| Signs for texts (`font/default.json`, with a picture for `\uE200`) | yes | yes, as tall as a line. From `E000` to `E1FF` Bedrock's game has signs of its own, for the buttons of controllers, which are gone then. Flint's own begin at `E300` |
+| Other shapes (`models/`, `blockstates/`, `items/`), screens (`textures/gui/`), particles, shaders | yes | no |
+
+- Folders for certain versions of the game (`overlays` in `pack.mcmeta`) count if they are for the newest one.
+- It is a plugin like the others: `/plugins` lists it by its file's name, and what the log says at the start is how much of it Bedrock players have.
+- The limits are those of [other texture packs](#texture-packs-and-what-an-add-on-changes-of-the-games-looks): 64 MB for each edition, 8 MB for one file. Packs
+  with 16 to 64 pixels to a block fit easily, and make for a quick join.
+- A data pack is no plugin: it belongs into the world's `datapacks` folder.
+- [`plugin-sdk/addons/frostfall.zip`](../addons/frostfall.zip) is a small one to look at, unpacked: a folder whose name ends in `.zip` works as well.
 
 ## What is different, and what is left out
 
@@ -128,8 +202,9 @@ and rules, mobs and scripts of the add-on go by its tags.
 - **What is the game's own comes from Mojang.** Flint has none of the game's pictures in it. When an add-on names one, the server
   fetches it from [the files that Mojang publishes for makers of packs](https://github.com/Mojang/bedrock-samples), once, and
   keeps it in `cache/`: for that the first start needs the internet. An item whose picture is nowhere is pink and black.
-- **The game's own things stay as they are.** Changes to `minecraft:zombie`, new pictures for vanilla blocks and
-  screens (`ui/`) are not taken.
+- **Of the game's own things some can be changed**: what [mobs are like and drop, and what chests hold](#changes-to-the-games-own-mobs-and-loot),
+  and how all of it [looks and sounds](#texture-packs-and-what-an-add-on-changes-of-the-games-looks). What its items, blocks, biomes and recipes
+  do stays as it is.
 - **What one walks against** is one of [the shapes blocks can have](blocks.md#models-and-shapes): a full block, a slab, a
   thin rod, a sheet on the ground, or nothing at all.
 - **Pictures in a block's model** are at most 256 pixels wide. Pictures of blocks move as `flipbook_textures.json` says, but all of
