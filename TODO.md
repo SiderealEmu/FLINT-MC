@@ -335,7 +335,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Villagers do not make straw beds their homes, zombie villagers summoned while being cured are
   strong, names and pot patterns typed in commands are kept as vanilla writes them
 - [x] Maps at random (`tools/parity/map_fuzz.py`): every block's colour, all five scales, water depths,
-  two carriers, banners, item frames, markers, and maps of the Nether and the End
+  two carriers near and far from each other, banners, item frames, markers, and maps of the Nether and the End
 - [x] Worlds saved by older versions of the game, from 1.18 on, are upgraded as vanilla does it
   (`src/world/datafix`): checked with vanilla's own code on over 20,000 records and with whole worlds made
   by nine old servers (`tools/parity/old_worlds.py`); structure files of data packs from 1.14 on
@@ -529,6 +529,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Functions compared with vanilla by random data packs (`tools/parity/function_fuzz.py`):
   `return`, `return run`, `execute if function`, macros, tags, stores, forks, schedules, limits
   and `/debug function` traces, 5,000 chains without a difference in order or result
+- [x] Arithmetic of scores at random (`tools/parity/score_fuzz.py`): 1,000 functions of up to 40 lines
+  with extreme numbers, stores, forks, small limits and objectives that cannot be written
 - [x] Commands of functions timed against vanilla (`tools/parity/command_speed.py`): most
   kinds are faster than there
 - [x] Loot tables compared with vanilla by random ones with chance in every part, 2,600 of them
