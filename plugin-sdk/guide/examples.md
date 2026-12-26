@@ -176,6 +176,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`dragon`](../js/examples/dragon.js), another script, brings the dragon of the End back an hour after it was beaten.
 - [`lamps`](../js/examples/lamps.js) is a script with blocks of its own, a lamp with a dimmer and a lava lamp, that needs no
   picture file: it names [the game's own](items.md#the-games-own-pictures).
+- [`quests`](../js/examples/quests.ts) is a script in TypeScript: three quests a day, such as five creepers or eight fish, and a
+  form that shows how far one is and gives the rewards. The quests stand in a file of their own, to be changed.
 - [`museum`](../js/examples/museum.js) is a script too, one for your own server: put the file into the plugins folder, and `/museum`
   leads into halls with all blocks, items and mobs that the other plugins bring. Point at a piece to read its name and id.
 - [`saltmarsh`](../addons/saltmarsh.mcaddon) is a [Bedrock add-on](addons.md) that Java players have too: amber with its ore, tools
