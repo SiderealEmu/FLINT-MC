@@ -1,5 +1,6 @@
 // Random things of a plugin's own: items, blocks, models, mobs, sounds and so on. Most of what is
 // random in them lies within what is allowed; the server says in its log what it left out, and why.
+import { moving } from './moving.js'
 import words from './words.json'
 
 const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
@@ -41,11 +42,12 @@ const count = kind => Math.ceil(kinds[kind][2] * words.things)
 const own = kind => Array.from({ length: count(kind) }, (_, i) => `mess:${kinds[kind][1]}${i}`)
 
 /** The names of its own things, for calls to be about: { item: ['mess:i0', ...], block, entity, ... } */
-export const names = !words.things ? {} : { item: [...own('items'), ...own('blocks')], block: own('blocks'), entity: own('mobs'), enchantment: own('enchantments'), menuPicture: own('menuPictures') }
+export const names = !words.things ? {} : { item: [...own('items'), ...own('blocks')], block: own('blocks'), entity: own('mobs'), enchantment: own('enchantments'), menuPicture: own('menuPictures'), particle: own('particles') }
 
 export function things({ rnd, int, pick, chance, value }) {
   // (The first pictures are square; the others are wrong for nearly everything.)
-  const picture = () => (chance(0.005) ? pick(pictures) : pictures[int(8)])
+  const picture = () => (chance(0.005) ? pick(pictures) : chance(0.05) ? utf8(pick(['minecraft:item/diamond', 'minecraft:block/magma', 'minecraft:block/none'])) : pictures[int(8)])
+  const { geometry, animations, particles, number } = moving({ rnd, int, pick, chance })
   const maybe = (p, make) => (chance(p) ? make() : undefined)
   const between = (from, to) => (chance(0.01) ? pick([-1, NaN, 1e9]) : from + rnd() * (to - from))
   const some = (from, to) => from + int(to - from + 1)
@@ -151,6 +153,15 @@ export function things({ rnd, int, pick, chance, value }) {
     }
   }
 
+  const skin = () => words.skin && bytes(words.skin)
+  const gives = { particle: () => pick([local('particles'), ...own('particles'), 'minecraft:flame', 'crit', 'minecraft:dust{color:[1.0,0.0,0.0],scale:1.0}', 'mess:none']), sound: () => (chance(0.9) ? sound() : 'nothing') }
+  const shape = () => {
+    const { text, names, spots } = geometry()
+    return { tag: 'shape', val: { geometry: text, texture: skin(), animations: maybe(0.9, () => animations(names, spots, gives)), head: maybe(0.5, () => names[0]), armour: chance(0.3) } }
+  }
+  const body = ['root', 'waist', 'head', 'rightArm', 'leftArm', 'rightLeg', 'leftLeg', 'view']
+  const forPlayers = () => ({ file: animations(body, [...body, 'rightItem', 'leftItem'], gives, () => pick([number, number, () => 'math.sin(query.anim_time * 90) * 20'])()), instead: [['spin', value('PlainMove', '')]] })
+
   const make = {
     CustomModel: name => ({ name, model: model(), textures: [['all', pictures[int(6)]], ['side', pictures[int(6)]]] }),
     CustomSound: name => ({ name, files: several(1, 2, () => pick(sounds)), subtitle: maybe(0.5, shown), range: maybe(0.5, () => some(1, 64)), category: value('SoundCategory', ''), long: chance(0.2) }),
@@ -179,7 +190,7 @@ export function things({ rnd, int, pick, chance, value }) {
       name,
       displayName: shown(),
       madeLike: pick(['minecraft:cow', 'minecraft:zombie', 'minecraft:bee', 'minecraft:slime', 'minecraft:skeleton', 'minecraft:cod', 'minecraft:horse', 'minecraft:villager', 'minecraft:ghast', 'minecraft:spider']),
-      look: pick([{ tag: 'same' }, { tag: 'person', val: words.skin && bytes(words.skin) }, { tag: 'slim-person', val: words.skin && bytes(words.skin) }]),
+      look: pick([() => ({ tag: 'same' }), () => ({ tag: 'person', val: skin() }), () => ({ tag: 'slim-person', val: skin() }), shape, shape, shape])(),
       attributes: several(0, 2, () => [pick(['minecraft:max_health', 'minecraft:movement_speed', 'minecraft:scale']), between(0.1, 3)]),
       data: undefined,
       drops: maybe(0.5, () => several(0, 3, drops)),
@@ -194,7 +205,7 @@ export function things({ rnd, int, pick, chance, value }) {
     CustomSong: name => ({ name, sound: local('sounds'), title: shown(), seconds: maybe(0.5, () => between(1, 100)), comparator: some(0, 15) }),
     CustomHorn: name => ({ name, sound: local('sounds'), title: shown(), seconds: between(1, 10), range: between(1, 256) }),
     CustomPainting: name => ({ name, picture: picture(), ...(n => ({ width: n, height: n }))(some(1, 4)), title: maybe(0.5, shown), author: maybe(0.5, shown), common: chance(0.5) }),
-    CustomParticle: name => ({ name, texture: picture(), size: between(0.05, 4), endSize: maybe(0.4, () => between(0, 4)), minLife: some(1, 20), maxLife: some(20, 200), gravity: between(-0.05, 0.1), drag: between(0, 1), spin: between(0, 45), glows: chance(0.5), fades: chance(0.5) }),
+    CustomParticle: name => ({ name, texture: picture(), size: between(0.05, 4), endSize: maybe(0.4, () => between(0, 4)), minLife: some(1, 20), maxLife: some(20, 200), gravity: between(-0.05, 0.1), drag: between(0, 1), spin: between(0, 45), glows: chance(0.5), fades: chance(0.5), file: maybe(0.6, () => utf8(particles())) }),
     MenuPicture: name => ({ name, texture: picture(), left: some(-128, 255), top: some(-128, 255), layer: some(0, 7) }),
     CustomEnchantment: name => ({
       name,
@@ -217,6 +228,7 @@ export function things({ rnd, int, pick, chance, value }) {
   }
   return {
     ...Object.fromEntries(Object.entries(kinds).map(([kind, [type, letter]]) => [kind, Array.from({ length: count(kind) }, (_, i) => make[type](letter + i))])),
+    playerAnimations: [forPlayers()],
     languages: [{ language: 'de_de', texts: JSON.stringify({ 'item.i0': 'Ding', 'block.b0': 'Block' }) }],
   }
 }
