@@ -312,6 +312,33 @@ fn called(e: Option<Edition>) -> &'static str {
     }
 }
 
+/// Say whether this Flint runs these plugins, wherever they lie. The process ends with this.
+pub fn check(plugins: &[PathBuf]) -> i32 {
+    let scratch = Scratch(std::env::temp_dir().join(format!("flint-check-{}", std::process::id())));
+    let folder = scratch.0.join("plugins");
+    let put = |p: &PathBuf| put(p, &folder).map_err(|e| format!("cannot read {}: {e}", p.display()));
+    if let Err(e) = fs::create_dir_all(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display())).and_then(|()| plugins.iter().try_for_each(put)) {
+        eprintln!("{e}");
+        return 1;
+    }
+    let (lines, good) = crate::plugin::check_folder(&crate::plugin::Settings { folder, code_folder: cache().join("plugins"), ..Default::default() });
+    lines.iter().for_each(|l| println!("{l}"));
+    !good as i32
+}
+
+/// Copies a plugin into a folder for plugins.
+fn put(plugin: &Path, folder: &Path) -> std::io::Result<()> {
+    fs::copy(plugin, folder.join(plugin.file_name().unwrap_or_default()))?;
+    // What a script imports, but not what it keeps, nor its settings: each test starts afresh.
+    let own = plugin.with_extension("");
+    if let Some(name) = own.file_name().filter(|_| ends_in(plugin, "js") && own.is_dir()) {
+        let to = folder.join(name);
+        copy_all(&own, &to)?;
+        ["storage.json", crate::plugin::config::FILE].iter().for_each(|file| drop(fs::remove_file(to.join(file))));
+    }
+    Ok(())
+}
+
 /// Whether all tests passed; what there is to say of them goes to `tell`, line by line.
 pub fn test(args: Vec<String>, mut tell: impl FnMut(String)) -> Result<bool, String> {
     let here = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -366,14 +393,7 @@ pub fn test(args: Vec<String>, mut tell: impl FnMut(String)) -> Result<bool, Str
     let toml = server.join("flint.toml");
     fs::write(&toml, settings(&fs::read_to_string(&toml).unwrap_or_default())?).map_err(failed)?;
     for p in &asked.plugins {
-        fs::copy(p, server.join("plugins").join(p.file_name().unwrap_or_default())).map_err(failed)?;
-        // What a script imports, but not what it keeps, nor its settings: each test starts afresh.
-        let own = p.with_extension("");
-        if let Some(name) = own.file_name().filter(|_| ends_in(p, "js") && own.is_dir()) {
-            let to = server.join("plugins").join(name);
-            copy_all(&own, &to).map_err(failed)?;
-            ["storage.json", crate::plugin::config::FILE].iter().for_each(|file| drop(fs::remove_file(to.join(file))));
-        }
+        put(p, &server.join("plugins")).map_err(failed)?;
     }
     let (lines, good) =
         crate::plugin::check_folder(&crate::plugin::Settings { folder: server.join("plugins"), code_folder: code.clone(), ..Default::default() });

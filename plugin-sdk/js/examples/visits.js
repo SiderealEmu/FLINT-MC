@@ -16,6 +16,7 @@ export default plugin({
   commands: {
     visits: {
       description: 'Who came most often',
+      aliases: ['regulars'],
       run({ reply }) {
         const all = storage.keys().map(visitsOf).sort((a, b) => b.visits - a.visits)
         reply(['§6Most visits:', ...all.slice(0, 5).map(({ name, visits }, i) => `§e${i + 1}. §f${name}: ${visits}`)].join('\n'))

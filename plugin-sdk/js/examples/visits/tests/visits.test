@@ -6,6 +6,8 @@ test Whoever comes is greeted, and counted
   Alex sees "Welcome back, Alex: your 2nd visit."
   Alex runs /visits
   Alex sees "1. Alex: 2"
+  Alex runs /regulars
+  Alex sees "1. Alex: 2"
 
 test The third visit brings a present
   Alex joins
