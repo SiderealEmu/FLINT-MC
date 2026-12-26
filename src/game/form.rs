@@ -616,7 +616,8 @@ mod tests {
         let none = Form::Buttons { title: "t".into(), body: String::new(), buttons: vec![], pictures: vec![] };
         assert_eq!(none.check().unwrap_err(), "a form has 1 to 32 buttons, not 0");
         // A choice may say a good deal in its further lines.
-        let one = |more: usize| Form::Buttons { title: "t".into(), body: String::new(), buttons: vec![format!("A quest\n{}", "x".repeat(more))], pictures: vec![] };
+        let one =
+            |more: usize| Form::Buttons { title: "t".into(), body: String::new(), buttons: vec![format!("A quest\n{}", "x".repeat(more))], pictures: vec![] };
         assert_eq!(one(1016).check(), Ok(()));
         assert_eq!(one(1017).check().unwrap_err(), "a button is longer than 1024 characters");
         let bad = |f: Field| Form::Input { title: "t".into(), fields: vec![f], submit: "ok".into() }.check().unwrap_err();
