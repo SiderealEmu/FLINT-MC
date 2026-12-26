@@ -385,7 +385,7 @@ impl Sim {
 
     /// `Entity.setRemoved` of mobs: whoever rides one that is going gets off.
     pub(super) fn eject_from_removed(&mut self) {
-        let going: Vec<i32> = self.mobs.list.seen_of_each(|id, m, going| {
+        let going: Vec<i32> = self.mobs.list.seen_of_busy(|id, m, going| {
             if m.removed && !m.passengers.is_empty() {
                 going.push(id);
             }

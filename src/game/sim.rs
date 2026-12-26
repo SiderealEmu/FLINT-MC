@@ -33,8 +33,11 @@ pub mod arm;
 mod ahead;
 mod apart;
 mod areas;
+mod at_rest;
 #[cfg(test)]
 mod apart_tests;
+#[cfg(test)]
+mod at_rest_tests;
 mod blocks_ahead;
 mod away;
 mod backups;

@@ -86,6 +86,9 @@ fn counter_clockwise(d: u8) -> u8 {
     }
 }
 
+/// A hanging entity looks at its wall in the turn after so many.
+pub const LOOKS_EVERY: i32 = 100;
+
 /// What every block-attached entity keeps besides its synched data.
 #[derive(Clone, Debug)]
 pub struct Hang {
@@ -761,7 +764,8 @@ impl Behavior for Hanging {
     }
 
     /// `BlockAttachedEntity.tick`: falling out of the world aside, every 101st tick it
-    /// checks that it can still hang where it is.
+    /// checks that it can still hang where it is. (The turns between are left out: whatever
+    /// else is to happen in one has to be known in `at_rest.rs`.)
     fn tick(&self, m: &mut Mob, cx: &mut Cx) {
         if m.pos[1] < (cx.dim.min_y - 64) as f64 {
             m.removed = true;
@@ -773,7 +777,7 @@ impl Behavior for Hanging {
         let Some(h) = hang_mut(m) else { return };
         let t = h.since_check;
         h.since_check += 1;
-        if t >= 100 {
+        if t >= LOOKS_EVERY {
             h.since_check = 0;
             match fit(m, cx.view, cx.scene) {
                 Fit::Hangs => {}
