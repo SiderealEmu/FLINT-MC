@@ -142,8 +142,10 @@ func same(a, b string, stay time.Duration) error {
 		case packet.IDUnlockedRecipes:
 			// (That nothing is known yet may be said twice.)
 			ok = slices.EqualFunc(slices.CompactFunc(x, bytes.Equal), slices.CompactFunc(y, bytes.Equal), bytes.Equal)
-		case packet.IDSyncWorldClocks, packet.IDNetworkStackLatency, packet.IDSetTime:
+		case packet.IDSyncWorldClocks, packet.IDSetTime:
 			ok = (len(x) > 0) == (len(y) > 0) // (what time it is)
+		case packet.IDNetworkStackLatency:
+			ok = true // (asked every few seconds: who took longer to join may hear it once more, or at all)
 		case packet.IDLevelChunk:
 			slices.SortFunc(x, bytes.Compare)
 			slices.SortFunc(y, bytes.Compare)
