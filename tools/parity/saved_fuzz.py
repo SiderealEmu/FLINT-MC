@@ -154,7 +154,7 @@ def main():
         for i, (_, lines, _) in cases.items():
             with open(f'{pack}/data/saved/function/s{seed}_{i}.mcfunction', 'w') as f:
                 f.write('\n'.join(lines))
-    for c in ('tick freeze', 'gamerule random_tick_speed 0', 'gamerule spawn_mobs false', T.DROPS, 'reload', 'datapack enable "file/saved_fuzz"', 'forceload remove all'):
+    for c in ('tick freeze', 'gamerule random_tick_speed 0', 'gamerule spawn_mobs false', T.DROPS, T.DROPS.replace('block', 'entity'), 'reload', 'datapack enable "file/saved_fuzz"', 'forceload remove all'):
         both(c, True)
     for z in sorted({at[1] for at, _, _ in cases.values()}):
         both(f'forceload add 0 {z * 16} 255 {z * 16 + 31}')
