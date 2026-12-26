@@ -455,7 +455,7 @@ impl MakesLand for Copies {
         let said = said.map_err(|e| {
             let why = trapped(&e);
             log::debug!("plugin {}: making chunk {} {} of {}: {why}", self.maker.info.id, w.x, w.z, w.world);
-            Trouble::Mistake(why.lines().next().unwrap_or_default().to_string())
+            Trouble::Mistake(in_short(&e, &why))
         })?;
         self.idle.lock().push((Instant::now(), store, bindings));
         log::debug!("plugin {}: chunk {} {} of {} took {:.1} ms", self.maker.info.id, w.x, w.z, w.world, began.elapsed().as_secs_f64() * 1000.0);
@@ -3227,7 +3227,7 @@ fn call<R>(
             log::error!("plugin {} stopped and is now disabled: {why}", p.info.id);
             p.failed = true;
             p.store.data_mut().jobs.stop_all();
-            p.why = Some(format!("it stopped: {}", why.lines().next().unwrap_or_default()));
+            p.why = Some(format!("it stopped: {}", in_short(&e, &why)));
             p.store.data_mut().commands_dirty = true;
             None
         }
@@ -3404,7 +3404,7 @@ impl Maker {
             Err(e) => {
                 let why = trapped(&e);
                 log::error!("plugin {}: its job {name} stopped: {why}", self.info.id);
-                Err(why.lines().next().unwrap_or_default().to_string())
+                Err(in_short(&e, &why))
             }
         }
     }
@@ -3422,6 +3422,12 @@ fn trapped(e: &wasmtime::Error) -> String {
     // (The first few say it: an endless recursion has thousands.)
     java::methods(e).iter().take(8).for_each(|m| why += &format!("\n    at {m}"));
     why
+}
+
+/// The same in one line: what it was, without where.
+fn in_short(e: &wasmtime::Error, why: &str) -> String {
+    let first = why.lines().next().unwrap_or_default();
+    if first.starts_with("error while executing") { e.root_cause().to_string() } else { first.to_string() }
 }
 
 impl State {

@@ -26,11 +26,12 @@
 
 mod shim;
 
+use super::modules::wrapped;
 use shim::Shim;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 use wasm_compose::graph::{Component, CompositionGraph, EncodeOptions};
-use wit_component::{ComponentEncoder, DecodedWasm, StringEncoding, decode, embed_component_metadata};
+use wit_component::{DecodedWasm, decode};
 use wit_parser::{Function, InterfaceId, PackageId, Resolve, Type, TypeDefKind, TypeOwner, WorldId, WorldItem, WorldKey};
 
 /// The oldest version whose plugins still run.
@@ -205,7 +206,7 @@ fn wrap(plugin: &[u8], mut r: Resolve, world: WorldId, package: PackageId, (then
                     shim.function(&export, f, Some((&from, g))).map_err(|e| format!("{name}: {e}"))?;
                 }
             }
-            Some((passed_on(&component(shim.finish(), &r, r.packages[id].worlds["host"])?, &from, &same)?, to))
+            Some((passed_on(&wrapped(shim.finish(), &r, r.packages[id].worlds["host"])?, &from, &same)?, to))
         }
     };
 
@@ -252,7 +253,7 @@ fn wrap(plugin: &[u8], mut r: Resolve, world: WorldId, package: PackageId, (then
     if let Some(gone) = was.and_then(|i| r.interfaces[i].functions.keys().find(|n| !r.interfaces[is].functions.contains_key(*n))) {
         return Err(format!("the plugin API has no {gone} any more"));
     }
-    let mut guest = component(shim.finish(), &r, r.packages[id].worlds["guest"])?;
+    let mut guest = wrapped(shim.finish(), &r, r.packages[id].worlds["guest"])?;
     if let Some(from) = &from {
         guest = passed_on(&guest, from, &same)?;
     }
@@ -398,14 +399,6 @@ fn passed_on(translator: &[u8], from: &str, same: &BTreeSet<&str>) -> Result<Vec
     }
 }
 
-/// A core module as a component of the world it was made for.
-pub(super) fn component(mut module: Vec<u8>, r: &Resolve, world: WorldId) -> Result<Vec<u8>, String> {
-    embed_component_metadata(&mut module, r, world, StringEncoding::UTF8, false).map_err(|e| format!("{e:#}"))?;
-    let mut encoder = ComponentEncoder::default();
-    encoder.validate(cfg!(debug_assertions)).module(&module).map_err(|e| format!("{e:#}"))?;
-    encoder.encode().map_err(|e| format!("{e:#}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::runtime::{API, API_VERSION};
@@ -465,7 +458,7 @@ mod tests {
         for file in files {
             let text = std::fs::read_to_string(&file).unwrap();
             let (r, w) = parsed(&text);
-            let plugin = component(wit_component::dummy_module(&r, w, ManglingAndAbi::Legacy(LiftLowerAbi::Sync)), &r, w).unwrap();
+            let plugin = wrapped(wit_component::dummy_module(&r, w, ManglingAndAbi::Legacy(LiftLowerAbi::Sync)), &r, w).unwrap();
             let v = file.file_stem().unwrap().to_string_lossy().into_owned();
             if v == API_VERSION {
                 assert!(matches!(carry(&plugin, API), Ok(Carried::AsItIs)));
@@ -594,7 +587,7 @@ world plugin {
         for f in functions(&world.exports) {
             shim.function(&f.name, f, None).unwrap();
         }
-        component(shim.finish(), &r, w).unwrap()
+        wrapped(shim.finish(), &r, w).unwrap()
     }
 
     fn some(v: Val) -> Val {
@@ -765,7 +758,8 @@ world plugin {
     #[test]
     fn what_did_not_change_is_passed_on() {
         let made = |wasm: &[u8]| {
-            let lifts = |s: wasmparser::ComponentCanonicalSectionReader| s.into_iter().filter(|c| matches!(c, Ok(wasmparser::CanonicalFunction::Lift { .. }))).count();
+            let lifts =
+                |s: wasmparser::ComponentCanonicalSectionReader| s.into_iter().filter(|c| matches!(c, Ok(wasmparser::CanonicalFunction::Lift { .. }))).count();
             let all = wasmparser::Parser::new(0).parse_all(wasm).map(Result::unwrap);
             all.map(|p| if let wasmparser::Payload::ComponentCanonicalSection(s) = p { lifts(s) } else { 0 }).sum::<usize>()
         };

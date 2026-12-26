@@ -3,6 +3,7 @@
 //! for terrain) or answers a single point; both paths follow vanilla's float operations.
 
 use super::df::OfLand;
+use super::edges::{self, Edges, Of};
 use super::interval::{jclamp, jmax, jmin, jsignum};
 use super::noise::{NoiseStack, Simplex, lerp};
 use super::spline::{SampSpline, sample_spline};
@@ -33,6 +34,8 @@ struct CacheCell {
     buf: Option<Vec<f32>>,
     key: i64,
     value: f32,
+    /// `Sampler::of_place_alone`, once somebody had to know.
+    alone: Option<bool>,
 }
 
 thread_local! {
@@ -65,6 +68,8 @@ pub struct Ctx<'a> {
     /// whole of it (whose sampler, where, the values).
     pub(super) whole: Option<Volume>,
     pub(super) grids: Vec<(*const Sampler, Volume, Vec<f32>)>,
+    /// What the chunk has in common with its neighbours, if it is one like any other.
+    pub edges: Option<Box<Edges>>,
     pub beardifier: Option<&'a dyn FieldSampler>,
     /// The land, if a plugin made it and there are to be caves in it.
     pub land: Option<&'a dyn KnowsLand>,
@@ -89,11 +94,11 @@ impl<'a> Ctx<'a> {
     pub fn cached() -> Self {
         let mut pool = KEPT.with_borrow_mut(|k| k.as_mut().map(std::mem::take)).unwrap_or_default();
         let large = pool.extract_if(.., |b| b.capacity() > LARGE).collect();
-        Self { cells: Some(Vec::new()), pool, large, whole: None, grids: Vec::new(), beardifier: None, land: None, blender: None }
+        Self { cells: Some(Vec::new()), pool, large, whole: None, grids: Vec::new(), edges: None, beardifier: None, land: None, blender: None }
     }
     /// `SamplerContext.EMPTY_UNCACHED`.
     pub fn uncached() -> Self {
-        Self { cells: None, pool: Vec::new(), large: Vec::new(), whole: None, grids: Vec::new(), beardifier: None, land: None, blender: None }
+        Self { cells: None, pool: Vec::new(), large: Vec::new(), whole: None, grids: Vec::new(), edges: None, beardifier: None, land: None, blender: None }
     }
 
     /// A buffer of `n` values, to be written in full: what is in it is anything.
@@ -156,17 +161,68 @@ impl<'a> Ctx<'a> {
             input.sample_volume(self, out, vol);
             return;
         };
-        if cell.buf.is_none() || cell.volume.as_ref() != Some(vol) {
-            let old = cell.buf.take();
-            cell.volume = Some(*vol);
-            if let Some(b) = old {
+        if let (Some(b), Some(kept)) = (&cell.buf, &cell.volume)
+            && vol == kept
+        {
+            return out.copy_from_slice(b);
+        }
+        // Some of the same places, or more.
+        let alone = cell.volume.is_some() && *cell.alone.get_or_insert_with(|| input.of_place_alone());
+        if let (Some(b), Some(kept), true) = (&cell.buf, &cell.volume, alone)
+            && let Some([x, y, z]) = place_in(vol, kept)
+        {
+            let from = kept.index(x, y, z);
+            for (i, column) in out.chunks_exact_mut(vol.size_y as usize).enumerate() {
+                let (x, z) = (i / vol.size_z as usize, i % vol.size_z as usize);
+                column.copy_from_slice(&b[from + (x * kept.size_z as usize + z) * kept.size_y as usize..][..vol.size_y as usize]);
+            }
+            return;
+        }
+        let old = cell.volume.take().zip(cell.buf.take());
+        let (all, b) = match old {
+            // The same columns, of which some more layers are asked for.
+            Some((kept, b)) if vol.size_y > 1 && meet(&kept, vol) && alone => self.add_layers(input, kept, b, vol),
+            old => {
+                if let Some((_, b)) = old {
+                    self.release(b);
+                }
+                let mut b = self.acquire(vol.size());
+                edges::sample(Of::Cache(id), input, self, &mut b, vol);
+                (*vol, b)
+            }
+        };
+        let skip = ((vol.min_y - all.min_y) / vol.step_y) as usize;
+        for (column, all) in out.chunks_exact_mut(vol.size_y as usize).zip(b.chunks_exact(all.size_y as usize)) {
+            column.copy_from_slice(&all[skip..][..vol.size_y as usize]);
+        }
+        let cell = self.cell(id).unwrap();
+        (cell.volume, cell.buf) = (Some(all), Some(b));
+    }
+
+    /// The samples of `kept` with those layers of `vol` it has not got.
+    fn add_layers(&mut self, input: &Sampler, kept: Volume, b: Vec<f32>, vol: &Volume) -> (Volume, Vec<f32>) {
+        let step = vol.step_y;
+        let (low, high) = (kept.min_y.min(vol.min_y), kept.max_y().max(vol.max_y()));
+        let all = Volume { min_y: low, size_y: (high - low) / step + 1, ..kept };
+        let mut to = self.acquire(all.size());
+        let mut put = |from: &[f32], layers: &Volume| {
+            let skip = ((layers.min_y - low) / step) as usize;
+            for (to, from) in to.chunks_exact_mut(all.size_y as usize).zip(from.chunks_exact(layers.size_y as usize)) {
+                to[skip..][..from.len()].copy_from_slice(from);
+            }
+        };
+        put(&b, &kept);
+        self.release(b);
+        for (from, to) in [(low, kept.min_y - step), (kept.max_y() + step, high)] {
+            if from <= to {
+                let layers = Volume { min_y: from, size_y: (to - from) / step + 1, ..kept };
+                let mut b = self.acquire(layers.size());
+                input.sample_volume(self, &mut b, &layers);
+                put(&b, &layers);
                 self.release(b);
             }
-            let mut b = self.acquire(vol.size());
-            input.sample_volume(self, &mut b, vol);
-            self.cell(id).unwrap().buf = Some(b);
         }
-        out.copy_from_slice(self.cell(id).unwrap().buf.as_ref().unwrap());
+        (all, to)
     }
 
     fn value_cached(&mut self, id: usize, input: &Sampler, x: i32, y: i32, z: i32) -> f32 {
@@ -397,6 +453,29 @@ macro_rules! map_in_place {
 }
 
 impl Sampler {
+    /// Whether the value of a place is always the same, but near land of older versions, whatever
+    /// chunk asks for it and for how many places at once.
+    pub fn of_place_alone(&self) -> bool {
+        use Sampler::*;
+        match self {
+            Beardifier | Land(_) | Warp { .. } | Undivided(_) => false,
+            Const(_) | BlendAlpha | BlendOffset | Noise { .. } | ShiftB(_) | Gradient { .. } | Distance { .. } | EndIslands(_) => true,
+            Abs(i) | Square(i) | Cube(i) | Sqrt(i) | LeakyRelu(i, _) | Reciprocal(i) | Negate(i) | Squeeze(i) | Log(i) | Sign(i) => i.of_place_alone(),
+            ConstAdd(i, _) | ConstSub(_, i) | ConstMul(i, _) | ConstDiv(_, i) | ConstMin(i, _) | ConstMax(i, _) | Clamp(i, ..) => i.of_place_alone(),
+            Blend(i) | SliceX(i, _) | SliceY(i, _) | SliceZ(i, _) | SliceXz(i, ..) | Moved(i, _) | Round(_, i) | PowConstBase(_, i) | PowConstExp(i, _) => i.of_place_alone(),
+            RangeChoiceConst { input, .. } | UpscaleNearest { input, .. } | Upscale { input, .. } => input.of_place_alone(),
+            Cache(_, i) => i.of_place_alone(),
+            NoiseXz { sx: a, sz: b, .. } | FindTopSurface { density: a, upper: b, .. } => a.of_place_alone() && b.of_place_alone(),
+            Add(a, b) | Sub(a, b) | Mul(a, b) | Div(a, b) | Min(a, b, _) | Max(a, b, _) | Pow(a, b) | RoundMultiple(_, a, b) => a.of_place_alone() && b.of_place_alone(),
+            LerpConstFirst(a, _, b) | LerpConstSecond(a, b, _) => a.of_place_alone() && b.of_place_alone(),
+            NoiseXyz { sx: a, sy: b, sz: c, .. } | Lerp(a, b, c) | RangeChoice { input: a, inside: b, outside: c, .. } | Select1 { input: a, below: b, above: c, .. } => {
+                a.of_place_alone() && b.of_place_alone() && c.of_place_alone()
+            }
+            Select { input, samplers, .. } => input.of_place_alone() && samplers.iter().all(Self::of_place_alone),
+            Spline(s) => s.coords.iter().all(Self::of_place_alone),
+        }
+    }
+
     /// `sample_volume` for a chunk's blocks, a few columns at a time: the many buffers this
     /// takes are only as large as one part. What the parts share, the noise at the corners
     /// of the cells, is sampled once for the whole volume (`upscale_planned`).
@@ -593,51 +672,8 @@ impl Sampler {
                 }
                 ctx.release(fb);
             }
-            RangeChoice { input, min, max, inside, outside } => {
-                let in_range = |v: f32| v >= *min && v < *max;
-                let mut ib = ctx.acquire(vol.size());
-                input.sample_volume(ctx, &mut ib, vol);
-                let first = in_range(ib[0]);
-                if first { inside } else { outside }.sample_volume(ctx, out, vol);
-                let mut i = 1;
-                while i < ib.len() && first == in_range(ib[i]) {
-                    i += 1;
-                }
-                if i < ib.len() {
-                    let mut ob = ctx.acquire(vol.size());
-                    if first { outside } else { inside }.sample_volume(ctx, &mut ob, vol);
-                    while i < ib.len() {
-                        if first != in_range(ib[i]) {
-                            out[i] = ob[i];
-                        }
-                        i += 1;
-                    }
-                    ctx.release(ob);
-                }
-                ctx.release(ib);
-            }
-            Select1 { input, threshold, below, above } => {
-                let mut ib = ctx.acquire(vol.size());
-                input.sample_volume(ctx, &mut ib, vol);
-                let first = ib[0] < *threshold;
-                if first { below } else { above }.sample_volume(ctx, out, vol);
-                let mut i = 1;
-                while i < ib.len() && first == (ib[i] < *threshold) {
-                    i += 1;
-                }
-                if i < ib.len() {
-                    let mut ob = ctx.acquire(vol.size());
-                    if first { above } else { below }.sample_volume(ctx, &mut ob, vol);
-                    while i < ib.len() {
-                        if first != (ib[i] < *threshold) {
-                            out[i] = ob[i];
-                        }
-                        i += 1;
-                    }
-                    ctx.release(ob);
-                }
-                ctx.release(ib);
-            }
+            RangeChoice { input, min, max, inside, outside } => choose(ctx, input, |v| v >= *min && v < *max, inside, outside, out, vol),
+            Select1 { input, threshold, below, above } => choose(ctx, input, |v| v < *threshold, below, above, out, vol),
             Select { input, thresholds, samplers } => {
                 let pick = |v: f32| thresholds.iter().position(|t| v < *t).unwrap_or(samplers.len() - 1);
                 let mut ib = ctx.acquire(vol.size());
@@ -1065,6 +1101,55 @@ impl Sampler {
     }
 }
 
+/// Samples `yes` where that is what `pick` says of `input`, and `no` elsewhere.
+///
+/// Vanilla samples both for the whole volume if both are asked for. Of the corners of noise cells
+/// each is only sampled at the heights where it is asked for: the dearest are the noises of caves,
+/// which the air and the ground right below it do without.
+fn choose(ctx: &mut Ctx, input: &Sampler, pick: impl Fn(f32) -> bool, yes: &Sampler, no: &Sampler, out: &mut [f32], vol: &Volume) {
+    let rows = vol.size_y as usize;
+    let mut ib = ctx.acquire(vol.size());
+    input.sample_volume(ctx, &mut ib, vol);
+    let first = pick(ib[0]);
+    let [of_first, other] = if first { [yes, no] } else { [no, yes] };
+    if ib.iter().all(|&v| pick(v) == first) {
+        ctx.release(ib);
+        return of_first.sample_volume(ctx, out, vol);
+    }
+    // From where to where each is asked for: the first, the other.
+    let (mut from, mut to) = ([0; 2], [rows; 2]);
+    if vol.step_y > 1 {
+        (from, to) = ([rows; 2], [0; 2]);
+        for column in ib.chunks_exact(rows) {
+            for (y, &v) in column.iter().enumerate() {
+                let which = (pick(v) != first) as usize;
+                from[which] = from[which].min(y);
+                to[which] = to[which].max(y + 1);
+            }
+        }
+        if (from, to) != ([0; 2], [rows; 2]) && !(yes.of_place_alone() && no.of_place_alone()) {
+            (from, to) = ([0; 2], [rows; 2]);
+        }
+    }
+    for (which, s) in [of_first, other].into_iter().enumerate() {
+        let (from, n) = (from[which], to[which] - from[which]);
+        if which == 0 && n == rows {
+            s.sample_volume(ctx, out, vol);
+            continue;
+        }
+        let part = Volume { min_y: vol.block_y(from as i32), size_y: n as i32, ..*vol };
+        let mut b = ctx.acquire(part.size());
+        s.sample_volume(ctx, &mut b, &part);
+        for ((out, input), b) in out.chunks_exact_mut(rows).zip(ib.chunks_exact(rows)).zip(b.chunks_exact(n)) {
+            for ((o, &i), &v) in out[from..].iter_mut().zip(&input[from..]).zip(b) {
+                *o = if (pick(i) != first) as usize == which { v } else { *o };
+            }
+        }
+        ctx.release(b);
+    }
+    ctx.release(ib);
+}
+
 /// `DomainWarpFunction`: `input` where the blocks of `vol` are moved to. If those places lie close
 /// together, all of the box round them is asked for at once, else each by itself.
 fn warp(ctx: &mut Ctx, input: &Sampler, by: [Option<&Box<Sampler>>; 3], out: &mut [f32], vol: &Volume) {
@@ -1249,7 +1334,7 @@ pub(super) fn corners_of_whole(ctx: &mut Ctx, input: &Sampler, mode: [Mode; 3], 
     }
     let mut b = ctx.acquire(grid.size());
     ctx.whole = None;
-    input.sample_volume(ctx, &mut b, &grid);
+    edges::sample(Of::At(std::ptr::from_ref(input).addr()), input, ctx, &mut b, &grid);
     ctx.whole = Some(whole);
     ctx.grids.push((input, grid, b));
     Some(ctx.grids.len() - 1)
@@ -1263,11 +1348,16 @@ fn beard_of_whole(ctx: &Ctx, beardifier: &Sampler, part: &Volume) -> Option<usiz
     place_in(part, &whole).map(|_| at)
 }
 
+/// Whether these are layers of the same columns, with none missing between them.
+fn meet(a: &Volume, b: &Volume) -> bool {
+    Volume { min_y: a.min_y, size_y: a.size_y, ..*b } == *a && (a.min_y - b.min_y) % a.step_y == 0 && a.min_y <= b.max_y() + a.step_y && b.min_y <= a.max_y() + a.step_y
+}
+
 /// Where in `grid` the points of `part` start, if all of them are points of `grid`.
 fn place_in(part: &Volume, grid: &Volume) -> Option<[i32; 3]> {
     let along = |min: i32, step: i32, n: i32, of_min: i32, of_step: i32, of_n: i32| {
-        let from = (min - of_min) / step;
-        (step == of_step && min >= of_min && (min - of_min) % step == 0 && from + n <= of_n).then_some(from)
+        let from = (min - of_min) / of_step;
+        ((step == of_step || n == 1) && min >= of_min && (min - of_min) % of_step == 0 && from + n <= of_n).then_some(from)
     };
     Some([
         along(part.min_x, part.step_x, part.size_x, grid.min_x, grid.step_x, grid.size_x)?,

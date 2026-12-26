@@ -1,0 +1,9 @@
+{
+  "name": "ground-js",
+  "version": "0.1.0",
+  "description": "For Flint's own tests: land, areas and buildings of a plugin in JavaScript",
+  "author": "SiderealEmu",
+  "private": true,
+  "type": "module",
+  "main": "plugin.js"
+}
