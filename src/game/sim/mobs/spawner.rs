@@ -372,7 +372,7 @@ impl Sim {
             return Then::Stop;
         }
         let mut m = Mob::new_of(e.ty, e.own, 0, spot, SpawnReason::Natural);
-        let yaw = mob::wrap_degrees(rng.float() * 360.0);
+        let yaw = rng.float() * 360.0;
         m.yaw = yaw;
         m.head_yaw = yaw;
         m.body_yaw = yaw;
@@ -453,7 +453,7 @@ impl Sim {
                             continue; // vanilla retries the same spot
                         }
                         let mut m = Mob::new_of(e.ty, e.own, 0, [fx, p[1] as f64, fz], SpawnReason::ChunkGeneration);
-                        let yaw = mob::wrap_degrees(r.float() * 360.0);
+                        let yaw = r.float() * 360.0;
                         m.yaw = yaw;
                         m.head_yaw = yaw;
                         m.body_yaw = yaw;
@@ -463,6 +463,7 @@ impl Sim {
                             std::mem::swap(&mut m.rng.land, &mut level_rng.land);
                             log::debug!("chunk generation spawn: {} at {fx} {} {fz} in {cx_} {cz_}", t.name, p[1]);
                             drop(cx);
+                            mob::save::read_back(&mut m);
                             self.add_mob(m);
                             added += 1;
                             success = true;
