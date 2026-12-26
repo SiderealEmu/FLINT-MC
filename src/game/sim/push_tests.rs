@@ -36,12 +36,12 @@ fn assert_shoves(t: &mut TestSim, p: i32, mobs: &[i32], want: &[[f64; 2]]) {
     assert!(near && got.len() == want.len(), "{got:?}, vanilla: {want:?}");
 }
 
-fn team(t: &mut TestSim, name: &str, rule: &str) {
+pub(super) fn team(t: &mut TestSim, name: &str, rule: &str) {
     t.console_command(&format!("team add {name}"), false);
     t.console_command(&format!("team modify {name} collisionRule {rule}"), false);
 }
 
-fn join_team(t: &mut TestSim, name: &str, mob: i32) {
+pub(super) fn join_team(t: &mut TestSim, name: &str, mob: i32) {
     let u = t.mobs.list[&mob].uuid;
     t.console_command(&format!("team join {name} {u}"), false);
 }

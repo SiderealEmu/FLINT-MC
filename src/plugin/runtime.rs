@@ -11,6 +11,7 @@ use super::deeds::Deed;
 use super::alarms::Alarms;
 use super::holding::Holding;
 use super::impact;
+use super::scripts::{self, Script};
 use super::{counts, fill, ground, java, memories, *};
 use crate::game::stats::Stat;
 use crate::game::plugin_packs::PluginPack;
@@ -97,6 +98,8 @@ pub fn next_tick() {
 /// A plugin's store data: its sandbox, and what it registered.
 pub struct State {
     id: String,
+    /// The script it runs, if it is one.
+    script: Option<Arc<Script>>,
     /// The version of the plugin API it was built for (the 85 of 0.85), when that is an older one.
     older: Option<u32>,
     /// What the owner forbids it, and what it has done of what they could forbid.
@@ -256,6 +259,7 @@ impl State {
             let_off: Duration::ZERO,
             others: Duration::ZERO,
             id: id.to_string(),
+            script: None,
             older: None,
             forbidden: Powers::NONE,
             done: Powers::NONE,
@@ -360,10 +364,18 @@ impl WasiView for State {
     }
 }
 
+/// What a plugin runs.
+#[derive(Clone)]
+struct Code {
+    pre: bindings::PluginPre<State>,
+    /// The script it is, if it is one: `pre` is the same for all of them.
+    script: Option<Arc<Script>>,
+}
+
 /// A plugin's code and what an instance of it is given.
 struct Maker {
     engine: Engine,
-    code: bindings::PluginPre<State>,
+    code: Code,
     info: PluginInfo,
     /// The folder with the plugins and their folders.
     folder: PathBuf,
@@ -702,6 +714,7 @@ fn linker(engine: &Engine) -> wasmtime::Result<Linker<State>> {
     wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
     Bindings::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)?;
     java::add_to_linker(&mut linker, |s| &mut s.heap)?;
+    scripts::add_to_linker(&mut linker, |s| s.script.as_ref())?;
     no_sleep(&mut linker)?;
     no_links(&mut linker)?;
     Ok(linker)
@@ -797,6 +810,11 @@ fn calls_of(c: &Component, engine: &Engine) -> Vec<String> {
     calls
 }
 
+/// Whether a file in the plugins folder is a plugin, by its name.
+pub(super) fn is_plugin(file: &std::path::Path) -> bool {
+    file.extension().is_some_and(|x| x.eq_ignore_ascii_case("wasm")) || scripts::is_one(file)
+}
+
 /// The plugin files in the folder, in the order of their names.
 fn plugin_files(s: &Settings) -> Vec<PathBuf> {
     if let Err(e) = std::fs::create_dir_all(&s.folder) {
@@ -805,7 +823,7 @@ fn plugin_files(s: &Settings) -> Vec<PathBuf> {
     }
     let Ok(dir) = std::fs::read_dir(&s.folder) else { return Vec::new() };
     let mut files: Vec<PathBuf> =
-        dir.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wasm"))).collect();
+        dir.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| is_plugin(p) && p.is_file()).collect();
     files.sort();
     files
 }
@@ -817,7 +835,9 @@ const TELL_AGAIN: Duration = Duration::from_secs(5);
 /// that for the better part of a minute at its first start, and would seem to hang. None when it
 /// will not take long.
 fn being_made(files: &[PathBuf], n: usize) -> Option<String> {
-    let left: u64 = files[n..].iter().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum();
+    // (All scripts are run by the same code.)
+    let (scripts, others): (Vec<_>, Vec<_>) = files[n..].iter().partition(|f| scripts::is_one(f));
+    let left: u64 = others.iter().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum::<u64>() + if scripts.is_empty() { 0 } else { scripts::weight() };
     let all = files.len();
     (left >= 2 << 20).then(|| match n {
         0 => format!("Making {all} plugin(s) ready for this machine. That takes a while, but only once for each version of a plugin and of Flint"),
@@ -861,7 +881,7 @@ pub struct Ready {
     engine: Engine,
     /// Who each plugin is, and its code.
     found: Vec<fit::Found>,
-    code: Vec<bindings::PluginPre<State>>,
+    code: Vec<Code>,
     /// The files that are no use, and why.
     broken: Vec<(String, String)>,
     plan: fit::Plan,
@@ -902,6 +922,8 @@ impl Ready {
         let (mut found, mut code, mut broken) = (Vec::new(), Vec::new(), Vec::new());
         let mut keeps = Vec::new();
         let mut told: Option<Instant> = None;
+        // What runs scripts, once one is there.
+        let mut runs_scripts = None;
         // One after the other: worker threads would keep the memory they freed.
         for (n, f) in files.iter().enumerate() {
             let file = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -911,13 +933,25 @@ impl Ready {
                     told = Some(Instant::now());
                 }
             };
-            let code_of = compiled::component(&engine, f, &s.code_folder, making);
+            let script = scripts::is_one(f).then(|| Script::new(f, &s.folder, &s.code_folder)).transpose();
+            let code_of = script.as_ref().map_err(String::clone).and_then(|script| match script {
+                Some(_) => runs_scripts.get_or_insert_with(|| scripts::component(&engine, &s.code_folder, making)).clone(),
+                None => compiled::component(&engine, f, &s.code_folder, making),
+            });
+            let script = script.ok().flatten();
             let calls = code_of.as_ref().map(|c| calls_of(c, &engine)).unwrap_or_default();
-            match code_of.and_then(|c| identify(&engine, &linker, &c, s)) {
+            match code_of.and_then(|c| identify(&engine, &linker, &c, s, script)) {
                 Ok((pre, info, older)) => {
                     let wants = Powers::of_calls(&calls);
-                    keeps.push(wants.is_some() && calls.iter().any(|c| c.starts_with("db-")));
-                    found.push(fit::Found { file, modified: f.metadata().and_then(|m| m.modified()).ok(), older, info, wants, impact: impact::of_file(f) });
+                    // (What runs scripts can do everything.)
+                    let uses_it = pre.script.as_ref().is_none_or(|s| s.names("db"));
+                    keeps.push(uses_it && wants.is_some() && calls.iter().any(|c| c.starts_with("db-")));
+                    let modified = match &pre.script {
+                        Some(script) => script.modified(),
+                        None => f.metadata().and_then(|m| m.modified()).ok(),
+                    };
+                    let impact = pre.script.is_none().then(|| impact::of_file(f)).flatten();
+                    found.push(fit::Found { file, modified, older, info, wants, impact });
                     code.push(pre);
                 }
                 Err(why) => broken.push((file, why)),
@@ -938,8 +972,12 @@ impl Ready {
     pub fn look_at(s: &Settings, file: &std::path::Path) -> Result<(PluginInfo, Option<Powers>), String> {
         let engine = engine().map_err(|e| format!("cannot start the WebAssembly engine: {e}"))?;
         let linker = linker(&engine).map_err(|e| e.to_string())?;
-        let code = compiled::component(&engine, file, &s.code_folder, || ())?;
-        identify(&engine, &linker, &code, s).map(|(_, info, _)| (info, wanted_powers(&code, &engine)))
+        let script = scripts::is_one(file).then(|| Script::new(file, &s.folder, &s.code_folder)).transpose()?;
+        let code = match script {
+            Some(_) => scripts::component(&engine, &s.code_folder, || ())?,
+            None => compiled::component(&engine, file, &s.code_folder, || ())?,
+        };
+        identify(&engine, &linker, &code, s, script).map(|(_, info, _)| (info, wanted_powers(&code, &engine)))
     }
 
     /// What becomes of each plugin file, a line for each, and whether every one that is to run does.
@@ -1181,7 +1219,7 @@ impl Runtime {
                 out.pictures |= c.pictures;
                 out.own_body |= c.own_body;
                 let maker = p.store.data().pool.as_ref().map(|(_, maker)| maker);
-                out.toasts |= maker.is_some_and(|m| calls_of(m.code.instance_pre().component(), &m.engine).iter().any(|c| c == super::toasts::CALL));
+                out.toasts |= maker.is_some_and(|m| calls_of(m.code.pre.instance_pre().component(), &m.engine).iter().any(|c| c == super::toasts::CALL));
                 out.pack_files.extend(c.pack_files.into_iter().map(|f| (p.info.id.clone(), f)));
                 out.player_animations.extend(c.player_animations.into_iter().map(|a| (p.info.id.clone(), a)));
                 out.skins.extend(c.skins.into_iter().map(|s| (p.info.id.clone(), s)));
@@ -3261,7 +3299,7 @@ fn deadline(s: &Settings) -> u64 {
 
 /// Who a plugin is, its code linked to what the server offers, and the version of the plugin API
 /// it was built for when that is an older one.
-fn identify(engine: &Engine, linker: &Linker<State>, component: &Component, s: &Settings) -> Result<(bindings::PluginPre<State>, PluginInfo, Option<String>), String> {
+fn identify(engine: &Engine, linker: &Linker<State>, component: &Component, s: &Settings, script: Option<Arc<Script>>) -> Result<(Code, PluginInfo, Option<String>), String> {
     let max_memory = (s.max_memory_mb.max(1) as usize) << 20;
     let versions = api_versions(component, engine);
     if versions.is_empty() {
@@ -3272,22 +3310,34 @@ fn identify(engine: &Engine, linker: &Linker<State>, component: &Component, s: &
     let pre = bindings::PluginPre::new(pre).map_err(|e| format!("does not export what a plugin must: {e}"))?;
     // A first instance with no data folder says who the plugin is.
     let mut probe = Store::new(engine, State::new("?", WasiCtx::builder().build(), max_memory));
+    probe.data_mut().script = script.clone();
     probe.limiter(|s| &mut s.limits);
     probe.set_epoch_deadline(deadline(s));
-    let (began, time) = (Instant::now(), Duration::from_millis(s.timeout_ms.max(1) as u64));
+    let time = script.as_ref().map_or(Duration::from_millis(s.timeout_ms.max(1) as u64), |_| scripts::FIRST_LOOK);
+    let began = Instant::now();
     probe.epoch_deadline_callback(move |_| Ok(if began.elapsed() < time { UpdateDeadline::Continue(1) } else { UpdateDeadline::Interrupt }));
     let b = pre.instantiate(&mut probe).map_err(|e| format!("failed to start: {e}"))?;
-    let info = b.call_info(&mut probe).map_err(|e| format!("failed to say who it is: {e}"))?;
+    let why = |e| match script.as_ref().and_then(|s| s.failure()) {
+        Some(why) => why,
+        None => format!("failed to say who it is: {}", in_short(&e, &trapped(&e))),
+    };
+    let info = b.call_info(&mut probe).map_err(why)?;
     drop(probe);
+    if let Some(s) = &script {
+        log::debug!("script {}: read in {:.1} ms", s.id, began.elapsed().as_secs_f64() * 1000.0);
+    }
+    if let Some(s) = script.as_ref().filter(|s| s.id != info.id) {
+        return Err(format!("a script's id is the name of its file, {}. It calls itself {}: give the file that name, or leave out the id", s.id, info.id));
+    }
     if !valid_name(&info.id) {
         return Err(format!("its id \"{}\" must be lowercase letters, digits, - and _", info.id));
     }
     super::config::check(&info.settings)?;
-    Ok((pre, info, older))
+    Ok((Code { pre, script }, info, older))
 }
 
 /// A plugin with its data folder, ready to be called.
-fn instantiate(engine: &Engine, code: &bindings::PluginPre<State>, info: &PluginInfo, file: &str, s: &Settings, pool: &Arc<Pool>) -> Result<Loaded, String> {
+fn instantiate(engine: &Engine, code: &Code, info: &PluginInfo, file: &str, s: &Settings, pool: &Arc<Pool>) -> Result<Loaded, String> {
     let maker = Maker {
         engine: engine.clone(),
         code: code.clone(),
@@ -3358,6 +3408,7 @@ impl Maker {
         wasi.stdout(Prints).stderr(Prints).allow_blocking_current_thread(true).wall_clock(OnTheWall);
         wasi.preopened_dir(&data, "/", FsPerms::ReadWrite).map_err(|e| format!("cannot open its folder {}: {e}", data.display()))?;
         let mut state = State::new(&self.info.id, wasi.build(), self.max_memory);
+        state.script = self.code.script.clone();
         // Outside the plugin's own folder: the plugin can put any bytes into that one.
         state.db_file = Some(db::file(&self.folder, &self.info.id));
         state.db_max_mb = self.database_max_mb;
@@ -3383,7 +3434,7 @@ impl Maker {
                 None => UpdateDeadline::Continue((left.as_millis() as u64).div_ceil(EPOCH_MS).max(1)),
             })
         });
-        let bindings = self.code.instantiate(&mut store).map_err(|e| format!("failed to start: {e}"))?;
+        let bindings = self.code.pre.instantiate(&mut store).map_err(|e| format!("failed to start: {e}"))?;
         Ok((store, bindings))
     }
 

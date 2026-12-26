@@ -4,7 +4,7 @@
 //! Where a plugin's newer versions are is written in `sources.txt` in the plugins folder (it is
 //! where the owner got it from), or else the plugin says it itself (`info`: `updates`). It is a
 //! place on GitHub whose releases have the plugin's file, a small file that names the newest
-//! version, or the plugin's file alone.
+//! version, or the plugin's file alone: a `.wasm`, or a script (`.js`) that needs no files beside it.
 //!
 //! All that takes time is done on a thread of its own: asking, loading the file down, making it
 //! ready to run and seeing what it says it is. The game only moves files (`put`, `back`), and
@@ -40,6 +40,21 @@ const ANSWER_MAX: u64 = 4 << 20;
 const FILE_TIME: Duration = Duration::from_secs(600);
 const ANSWER_TIME: Duration = Duration::from_secs(20);
 
+/// What the names of plugins' files end in: what is built, and scripts.
+const KINDS: [&str; 2] = [WASM, JS];
+const WASM: &str = ".wasm";
+const JS: &str = ".js";
+
+/// Which of them this name ends in.
+fn kind(file: &str) -> Option<&'static str> {
+    KINDS.into_iter().find(|k| file.len().checked_sub(k.len()).and_then(|at| file.get(at..)).is_some_and(|end| end.eq_ignore_ascii_case(k)))
+}
+
+/// The name of a plugin's file without its ending.
+fn stem(file: &str) -> &str {
+    &file[..file.len() - kind(file).map_or(0, str::len)]
+}
+
 /// A place to get a plugin from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Place {
@@ -66,7 +81,7 @@ impl Place {
         if !matches!(uri.scheme_str(), Some("https" | "http")) || uri.host().is_none_or(str::is_empty) {
             return Err(format!("{text} is no address: it is github:owner/name, or starts with https://"));
         }
-        Ok(if uri.path().to_ascii_lowercase().ends_with(".wasm") { Place::File(text.into()) } else { Place::List(text.into()) })
+        Ok(if kind(uri.path()).is_some() { Place::File(text.into()) } else { Place::List(text.into()) })
     }
 
     /// The host in it, and whether it is asked without https.
@@ -248,12 +263,14 @@ fn older(releases: &serde_json::Value, repo: &str, id: &str) -> Option<Offer> {
     out(releases).find_map(|r| released(r, repo, Some(id)).ok().filter(|o| is_named(o.file.rsplit('/').next().unwrap_or_default(), id)))
 }
 
+fn without_version(stem: &str) -> &str {
+    version_in(stem).map_or(stem, |v| &stem[..stem.len() - v.len() - 1])
+}
+
 /// The plugin a file is named for: `shop` of `shop.wasm` and `shop-1.2.0.wasm`, and `my-shop` also of
 /// `my_shop.wasm`, as Rust names files.
 fn named_for(file: &str) -> String {
-    let stem = &file[..file.len().saturating_sub(".wasm".len())];
-    let stem = version_in(stem).map_or(stem, |v| &stem[..stem.len() - v.len() - 1]);
-    stem.to_ascii_lowercase().replace('_', "-")
+    without_version(stem(file)).to_ascii_lowercase().replace('_', "-")
 }
 
 fn is_named(file: &str, id: &str) -> bool {
@@ -263,7 +280,7 @@ fn is_named(file: &str, id: &str) -> bool {
 /// The plugins' files of a release on GitHub, by their names.
 fn files_of(release: &serde_json::Value) -> Vec<(&str, &serde_json::Value)> {
     let all = release["assets"].as_array().into_iter().flatten().filter_map(|a| Some((a["name"].as_str()?, a)));
-    all.filter(|(name, _)| name.to_ascii_lowercase().ends_with(".wasm")).collect()
+    all.filter(|(name, _)| kind(name).is_some()).collect()
 }
 
 /// What a release on GitHub has of a plugin.
@@ -273,14 +290,14 @@ fn released(release: &serde_json::Value, repo: &str, id: Option<&str>) -> Result
     let named = id.and_then(|id| files.iter().find(|(name, _)| is_named(name, id)));
     let (name, asset) = match (named, files.as_slice(), id) {
         (Some(f), ..) | (None, [f], _) => *f,
-        (_, [], _) => return Err(format!("the newest release of github.com/{repo} has no plugin's file (.wasm)")),
-        (.., Some(id)) => return Err(format!("the newest release of github.com/{repo} has no {id}.wasm, but {}", names())),
+        (_, [], _) => return Err(format!("the newest release of github.com/{repo} has no plugin's file (.wasm or .js)")),
+        (.., Some(id)) => return Err(format!("the newest release of github.com/{repo} has no {id}, but {}", names())),
         (.., None) => return Err(format!("there are several plugins in that release, so write which one after the address: {}", names())),
     };
     let file = asset["browser_download_url"].as_str().ok_or("GitHub does not say where the file is")?.to_string();
     // (The version of a release with several plugins is that of none of them.)
     let tag = release["tag_name"].as_str().filter(|_| files.len() == 1).and_then(|t| fit::version(t).map(|_| t).or(version_in(t)));
-    let version = version_in(&name[..name.len() - ".wasm".len()]).or(tag).map(|v| plain(v.trim_start_matches('v')));
+    let version = version_in(stem(name)).or(tag).map(|v| plain(v.trim_start_matches('v')));
     let sum = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(String::from);
     let news = release["name"].as_str().map(plain).filter(|n| !n.is_empty() && Some(n.as_str()) != release["tag_name"].as_str());
     Ok(Offer { version, file, sum, news })
@@ -363,7 +380,7 @@ fn find(what: &str) -> Result<Vec<Found>, String> {
         Place::List(url) => nothing(plugins_on(&asker.json(url)?, url), format!("the list at {url} names no plugin's file")),
         Place::Releases(repo) => {
             let releases = asker.json(&format!("{}?per_page=50", releases_of(repo)))?;
-            nothing(plugins_in(&releases, repo), format!("no release of github.com/{repo} for everybody has a plugin's file (.wasm)"))
+            nothing(plugins_in(&releases, repo), format!("no release of github.com/{repo} for everybody has a plugin's file (.wasm or .js)"))
         }
     }
 }
@@ -575,8 +592,12 @@ fn load(s: &Settings, asker: &Asker, offer: &Offer, id: Option<&str>) -> Result<
     let folder = s.folder.join(BEFORE).join(NEW);
     std::fs::create_dir_all(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
     // Under the name it is going to have: the code made from it is kept by that.
-    let name = id.map(String::from).or_else(|| offer.file.rsplit('/').next()?.split('.').next().map(|n| n.to_ascii_lowercase())).filter(|n| valid_name(n));
-    let at = folder.join(format!("{}.wasm", name.as_deref().unwrap_or("plugin")));
+    let there = offer.file.parse::<Uri>().map_or_else(|_| offer.file.clone(), |u| u.path().to_string());
+    let there = there.rsplit('/').next().unwrap_or_default();
+    let ending = kind(there).unwrap_or(WASM);
+    let named = if ending == JS { without_version(stem(there)) } else { there.split('.').next().unwrap_or_default() };
+    let name = id.map(String::from).or_else(|| Some(named.to_ascii_lowercase())).filter(|n| valid_name(n));
+    let at = folder.join(format!("{}{ending}", name.as_deref().unwrap_or("plugin")));
     std::fs::write(&at, file).map_err(|e| format!("cannot write {}: {e}", at.display()))?;
     let info = Ready::look_at(s, &at).and_then(|(info, wants)| match id {
         Some(id) if info.id.replace('_', "-") != id.replace('_', "-") => Err(format!("the file there is another plugin, {}", info.id)),
@@ -586,7 +607,9 @@ fn load(s: &Settings, asker: &Asker, offer: &Offer, id: Option<&str>) -> Result<
         Ok((info, wants)) => Ok(Got { id: info.id, version: info.version, wants, at, from: None }),
         Err(why) => {
             let _ = std::fs::remove_file(&at);
-            Err(why)
+            let id = name.unwrap_or_default();
+            let alone = ending == JS && why.contains(&format!("there is no {id}/"));
+            Err(if alone { format!("{why}. Only the script itself comes from there: put its folder, {id}, into the plugins folder first") } else { why })
         }
     }
 }
@@ -606,7 +629,7 @@ pub fn source(s: &Settings, info: &super::PluginInfo) -> Option<String> {
 /// The plugins of which the version before is kept.
 pub fn kept(s: &Settings) -> Vec<String> {
     let files = std::fs::read_dir(s.folder.join(BEFORE)).into_iter().flatten().flatten();
-    let mut ids: Vec<String> = files.filter_map(|f| f.file_name().to_str()?.strip_suffix(".wasm").map(String::from)).collect();
+    let mut ids: Vec<String> = files.filter_map(|f| f.file_name().to_str().filter(|n| kind(n).is_some()).map(|n| stem(n).into())).collect();
     ids.sort();
     ids
 }
@@ -619,18 +642,29 @@ fn note_source(folder: &Path, id: &str, address: &str) -> std::io::Result<()> {
     crate::files::replace(&folder.join(SOURCES), text.as_bytes())
 }
 
+/// Where the version of a plugin that was there before is kept, if one is.
+fn before(s: &Settings, id: &str) -> Option<PathBuf> {
+    KINDS.into_iter().map(|k| s.folder.join(BEFORE).join(format!("{id}{k}"))).find(|f| f.is_file())
+}
+
 /// Put a plugin's new file in the place of the one there is (its file's name), which is kept.
 pub fn put(s: &Settings, got: &Got, now: Option<&str>) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("cannot put {} in the plugins folder: {e}", got.id);
-    let own = format!("{}.wasm", got.id);
+    let ending = got.at.to_str().and_then(kind).unwrap_or(WASM);
+    let own = format!("{}{ending}", got.id);
+    let there = s.folder.join(&own).exists();
+    // (A script has no other name than its own, so what has that name is the one there is, even if it does not run.)
+    let now = now.or(Some(own.as_str()).filter(|_| there && ending == JS));
     let name = match now {
-        Some(now) if now == own || s.folder.join(&own).exists() => now.to_string(),
-        None if s.folder.join(&own).exists() => format!("{}-{}.wasm", got.id, got.version),
+        Some(now) if now == own || there && kind(now) == Some(ending) => now.to_string(),
+        None if there => format!("{}-{}{ending}", got.id, got.version),
         _ => own.clone(),
     };
-    let kept = s.folder.join(BEFORE).join(&own);
+    let kept = s.folder.join(BEFORE).join(format!("{}{}", got.id, now.and_then(kind).unwrap_or(WASM)));
     if let Some(now) = now {
+        let old = before(s, &got.id).filter(|b| *b != kept);
         std::fs::rename(s.folder.join(now), &kept).map_err(failed)?;
+        old.map(std::fs::remove_file).transpose().map_err(failed)?;
     }
     if let Err(e) = std::fs::rename(&got.at, s.folder.join(name)) {
         // Better the old one than none.
@@ -649,15 +683,17 @@ pub fn put(s: &Settings, got: &Got, now: Option<&str>) -> Result<(), String> {
 /// (its file's name).
 pub fn back(s: &Settings, id: &str, now: Option<&str>) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("cannot put {id} back: {e}");
-    let (before, own) = (s.folder.join(BEFORE), format!("{id}.wasm"));
-    let kept = before.join(&own);
-    if !valid_name(id) || !kept.is_file() {
-        return Err(format!("no earlier version of {id} was kept"));
-    }
-    let Some(now) = now else { return std::fs::rename(&kept, s.folder.join(own)).map_err(failed) };
-    let (place, aside) = (s.folder.join(now), before.join(NEW).join(own));
-    std::fs::create_dir_all(before.join(NEW)).map_err(failed)?;
-    std::fs::rename(&place, &aside).and_then(|()| std::fs::rename(&kept, &place)).and_then(|()| std::fs::rename(&aside, &kept)).map_err(failed)
+    let kept = before(s, id).filter(|_| valid_name(id)).ok_or_else(|| format!("no earlier version of {id} was kept"))?;
+    let own = kept.file_name().map(|n| s.folder.join(n)).unwrap_or_default();
+    let Some(now) = now else { return std::fs::rename(&kept, own).map_err(failed) };
+    let folder = s.folder.join(BEFORE);
+    let (place, was) = (s.folder.join(now), format!("{id}{}", kind(now).unwrap_or(WASM)));
+    // (One that was built may have been a script before, or the other way round.)
+    let to = if kept.file_name().is_some_and(|k| *k == *was) { place.clone() } else { own };
+    let aside = folder.join(NEW).join(&was);
+    std::fs::create_dir_all(folder.join(NEW)).map_err(failed)?;
+    let moved = std::fs::rename(&place, &aside).and_then(|()| std::fs::rename(&kept, &to));
+    moved.and_then(|()| std::fs::rename(&aside, folder.join(was))).map_err(failed)
 }
 
 #[cfg(test)]
@@ -725,6 +761,7 @@ pub mod tests {
         // The only one there is, whatever its name; the file says who it is.
         assert_eq!(offer("spring", &["plugin.wasm"], Some("shop")), is("plugin.wasm", None));
         // Several: by their names, and the tag is no version of any of them.
+        assert_eq!(offer("v2", &["shop-1.4.js"], Some("shop")), is("shop-1.4.js", Some("1.4")));
         let both = ["my_shop-1.3.wasm", "bank_v2.0.1.wasm", "bank-notes.wasm"];
         assert_eq!(offer("v9", &both, Some("my-shop")), is("my_shop-1.3.wasm", Some("1.3")));
         assert_eq!(offer("v9", &both, Some("bank")), is("bank_v2.0.1.wasm", Some("2.0.1")));
@@ -792,6 +829,44 @@ pub mod tests {
         assert_eq!(find(&format!("{site}/all.json")), Ok(vec![plugin(&format!("{site}/all.json shop"), "shop", Some("1.1"), Some("New"))]));
         assert!(find(&format!("{site}/shop.wasm")).unwrap_err().contains("/plugins get "));
         assert!(Wish::Find("github:a".into()).trouble().is_some() && Wish::Find("shop with rent".into()).trouble().is_none());
+    }
+
+    #[test]
+    fn scripts_and_built_ones_take_turns() {
+        let folder = std::env::temp_dir().join(format!("flint-tests-turns-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join(BEFORE).join(NEW)).unwrap();
+        let s = Settings { folder: folder.clone(), ..Settings::default() };
+        let there = || {
+            let mut all: Vec<String> = KINDS.iter().flat_map(|k| ["shop", "shop-1", "previous.versions/shop"].map(|n| format!("{n}{k}"))).collect();
+            all.retain(|f| folder.join(f).is_file());
+            all.iter().map(|f| format!("{f}={}", std::fs::read_to_string(folder.join(f)).unwrap())).collect::<Vec<_>>().join(" ")
+        };
+        let got = |version: &str, ending: &str| {
+            let at = folder.join(BEFORE).join(NEW).join(format!("shop{ending}"));
+            std::fs::write(&at, version).unwrap();
+            Got { id: "shop".into(), version: version.into(), wants: None, at, from: None }
+        };
+        put(&s, &got("1", JS), None).unwrap();
+        assert_eq!(there(), "shop.js=1");
+        // Also over one that does not run, which nobody names here.
+        put(&s, &got("2", JS), None).unwrap();
+        assert_eq!(there(), "shop.js=2 previous.versions/shop.js=1");
+        put(&s, &got("3", WASM), Some("shop.js")).unwrap();
+        assert_eq!(there(), "shop.wasm=3 previous.versions/shop.js=2");
+        assert_eq!(kept(&s), ["shop"]);
+        back(&s, "shop", Some("shop.wasm")).unwrap();
+        assert_eq!(there(), "previous.versions/shop.wasm=3 shop.js=2");
+        back(&s, "shop", Some("shop.js")).unwrap();
+        assert_eq!(there(), "shop.wasm=3 previous.versions/shop.js=2");
+        // One that was built may have another file name, and keeps it.
+        std::fs::rename(folder.join("shop.wasm"), folder.join("shop-1.wasm")).unwrap();
+        put(&s, &got("4", JS), Some("shop-1.wasm")).unwrap();
+        assert_eq!(there(), "previous.versions/shop.wasm=3 shop.js=4");
+        std::fs::remove_file(folder.join("shop.js")).unwrap();
+        back(&s, "shop", None).unwrap();
+        assert_eq!(there(), "shop.wasm=3");
+        assert!(back(&s, "shop", Some("shop.wasm")).is_err());
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

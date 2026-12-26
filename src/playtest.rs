@@ -210,11 +210,11 @@ fn asked(args: Vec<String>, here: &Path) -> Result<Asked, String> {
             a.tests.extend(tests);
         } else if p.is_file() {
             match () {
-                _ if ends_in(&p, "wasm") => a.plugins.push(p),
+                _ if ends_in(&p, "wasm") || ends_in(&p, "js") => a.plugins.push(p),
                 _ if ends_in(&p, "test") => a.tests.push(p),
-                _ => return Err(format!("{arg} is neither a plugin (.wasm) nor a file of tests (.test)")),
+                _ => return Err(format!("{arg} is neither a plugin (.wasm, or .js for a script) nor a file of tests (.test)")),
             }
-        } else if ends_in(&p, "wasm") || ends_in(&p, "test") || arg.contains(['/', '\\']) {
+        } else if ["wasm", "js", "test"].iter().any(|end| ends_in(&p, end)) || arg.contains(['/', '\\']) {
             return Err(format!("there is no {arg}"));
         } else {
             a.names.push(arg);
@@ -225,6 +225,11 @@ fn asked(args: Vec<String>, here: &Path) -> Result<Asked, String> {
         let made = |p: &PathBuf| fs::metadata(p).and_then(|m| m.modified()).ok();
         let builds = BUILT.map(|d| files_in(&here.join(d), "wasm", false));
         a.plugins = builds.into_iter().filter(|b| !b.is_empty()).max_by_key(|b| b.iter().filter_map(made).max()).unwrap_or_default();
+    }
+    if a.tests.is_empty() {
+        // Those of a script may be in its own folder.
+        let own = a.plugins.iter().filter(|p| ends_in(p, "js")).flat_map(|p| files_in(&p.with_extension("").join("tests"), "test", true));
+        a.tests = own.collect();
     }
     if a.tests.is_empty() {
         a.tests = files_in(&here.join("tests"), "test", true);
@@ -362,6 +367,13 @@ pub fn test(args: Vec<String>, mut tell: impl FnMut(String)) -> Result<bool, Str
     fs::write(&toml, settings(&fs::read_to_string(&toml).unwrap_or_default())?).map_err(failed)?;
     for p in &asked.plugins {
         fs::copy(p, server.join("plugins").join(p.file_name().unwrap_or_default())).map_err(failed)?;
+        // What a script imports, but not what it keeps, nor its settings: each test starts afresh.
+        let own = p.with_extension("");
+        if let Some(name) = own.file_name().filter(|_| ends_in(p, "js") && own.is_dir()) {
+            let to = server.join("plugins").join(name);
+            copy_all(&own, &to).map_err(failed)?;
+            ["storage.json", crate::plugin::config::FILE].iter().for_each(|file| drop(fs::remove_file(to.join(file))));
+        }
     }
     let (lines, good) =
         crate::plugin::check_folder(&crate::plugin::Settings { folder: server.join("plugins"), code_folder: code.clone(), ..Default::default() });

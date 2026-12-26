@@ -1,7 +1,10 @@
 # For CI's tests on Linux (`cargo test --profile ci --config .github/tests-with-checks.toml`):
-# Flint's own `debug_assert!`s are looked at too. The libraries stay as they are in the cache.
+# Flint's own `debug_assert!`s are looked at too, and numbers of its own that grow beyond their kind
+# (what is to go round says so: `wrapping_mul`). The libraries stay as they are in the cache.
 [profile.ci]
 debug-assertions = true
+overflow-checks = true
 
 [profile.ci.package."*"]
 debug-assertions = false
+overflow-checks = false

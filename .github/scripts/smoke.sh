@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# The server starts with a plugin, and three bots join and receive chunks.
+# The server starts with a plugin and a script, and three bots join and receive chunks.
 #   .github/scripts/smoke.sh <name of the server binary in target/release>
 set -eo pipefail
 mkdir -p smoke/plugins && cp plugin-sdk/target/wasm32-wasip2/release/hello.wasm smoke/plugins/
+cp -r plugin-sdk/js/examples/visits plugin-sdk/js/examples/visits.js smoke/plugins/
 cd smoke
 # Test bots are not Mojang accounts, so the smoke test runs in offline mode.
 printf 'online_mode = false\n' > flint.toml
@@ -15,3 +16,4 @@ cat flint.log
 ../tools/bench/target/release/flint-bench 127.0.0.1:25565 3 20 walk 50 | tee result.json
 grep -q '"joined":3' result.json
 grep -q "Enabled plugin hello" flint.log
+grep -q "Enabled plugin visits" flint.log

@@ -32,7 +32,7 @@ function told(value, inside = false) {
 /** An error as the log shows it: what it says and where it was, by the plugin's own files. */
 export function trace(error) {
   if (!(error instanceof Error)) return told(error)
-  const stack = readable(error.stack ?? '', globalThis.__flint_lines ?? [])
+  const stack = readable(error.stack ?? '', globalThis.__flint_lines ?? [], globalThis.__flint_script)
   const cause = error.cause === undefined ? '' : `\nbecause of ${trace(error.cause)}`
   return [`${error.name}: ${error.message}`, ...stack].join('\n') + cause
 }

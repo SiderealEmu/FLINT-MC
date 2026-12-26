@@ -10,17 +10,34 @@ use std::time::{Duration, SystemTime};
 /// How long a file has to stay as it is before it counts as written.
 const REST: Duration = Duration::from_millis(500);
 
-/// The plugins' files: name, length, when it was written.
-type Look = Vec<(std::ffi::OsString, u64, Option<SystemTime>)>;
+/// The plugins' files: where it is, length, when it was written.
+type Look = Vec<(PathBuf, u64, Option<SystemTime>)>;
 
 fn look(folder: &Path) -> Look {
-    let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
-    let plugins = files.filter(|f| Path::new(&f.file_name()).extension().is_some_and(|e| e.eq_ignore_ascii_case("wasm")));
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|f| f.path());
+    let mut plugins: Vec<PathBuf> = files.filter(|f| super::runtime::is_plugin(f)).collect();
+    // What a script imports lies in the folder with its name. (It keeps its own files there as well, but
+    // none that are scripts.)
+    let own: Vec<PathBuf> = plugins.iter().filter(|f| super::scripts::is_one(f)).map(|f| f.with_extension("")).collect();
+    own.iter().for_each(|folder| scripts_in(folder, 4, &mut plugins));
     // (Through links: the file may be the one in a plugin's build folder.)
     let mut all: Look =
-        plugins.filter_map(|f| std::fs::metadata(f.path()).ok().filter(|m| m.is_file()).map(|m| (f.file_name(), m.len(), m.modified().ok()))).collect();
+        plugins.into_iter().filter_map(|f| std::fs::metadata(&f).ok().filter(|m| m.is_file()).map(|m| (f, m.len(), m.modified().ok()))).collect();
     all.sort();
     all
+}
+
+/// The scripts in a folder and in the ones inside it, so many levels down.
+fn scripts_in(folder: &Path, levels: u32, all: &mut Vec<PathBuf>) {
+    for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        if file.file_type().is_ok_and(|t| t.is_dir()) {
+            if levels > 0 {
+                scripts_in(&file.path(), levels - 1, all);
+            }
+        } else if super::scripts::is_one(&file.path()) {
+            all.push(file.path());
+        }
+    }
 }
 
 /// Look at the folder on a thread of its own (a slow disk must not hold up the game) and say
@@ -117,6 +134,15 @@ mod tests {
         std::fs::write(dir.join("b.wasm"), "b").unwrap();
         rx.recv_timeout(REST * 20).unwrap();
         std::fs::remove_file(dir.join("a.wasm")).unwrap();
+        rx.recv_timeout(REST * 20).unwrap();
+        // What belongs to a script, but not what the plugin keeps.
+        std::fs::create_dir_all(dir.join("c/more")).unwrap();
+        std::fs::write(dir.join("c/more/a.js"), "a").unwrap();
+        std::fs::write(dir.join("c.js"), "c").unwrap();
+        rx.recv_timeout(REST * 20).unwrap();
+        std::fs::write(dir.join("c/storage.json"), "{}").unwrap();
+        assert!(rx.recv_timeout(REST * 4).is_err());
+        std::fs::write(dir.join("c/more/a.js"), "another").unwrap();
         rx.recv_timeout(REST * 20).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }

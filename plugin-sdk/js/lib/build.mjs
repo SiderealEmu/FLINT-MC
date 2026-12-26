@@ -11,7 +11,7 @@ import { readWit } from './wit.mjs'
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const sdk = join(root, 'sdk')
 
-const api = () => readWit(readFileSync(witPath, 'utf8'))
+export const api = () => readWit(readFileSync(witPath, 'utf8'))
 
 /** Writes the types that editors and TypeScript read. */
 export function writeTypes(path = join(root, 'flint-plugin.d.ts')) {
@@ -105,12 +105,19 @@ export async function build(folder) {
   const read = api()
   const info = projectInfo(project, entry)
   const impact = impactOf(project)
-  const made = {
-    'flint:tables': { contents: tables(read), loader: 'js' },
-    'flint:project': { contents: `export default ${JSON.stringify(info)}\n`, loader: 'js' },
-  }
+  const given = { 'flint:user': entry, 'flint:project': { contents: `export default ${JSON.stringify(info)}\n`, loader: 'js' } }
+  const component = await componentOf(join(sdk, 'run.js'), folder, read, given, 'plugin', witPath)
+  return { wasm: Buffer.concat([component, Buffer.from(impact)]), id: info.id, folder, version: read.version }
+}
+
+/**
+ * The component that the file `start` becomes with the modules `given`: their paths, or what is in them.
+ * `small`: nobody will look for a line in it.
+ */
+export async function componentOf(start, folder, read, given, world, wit, small = false) {
+  const made = { 'flint:tables': { contents: tables(read), loader: 'js' }, ...given }
   const { outputFiles } = await bundle({
-    entryPoints: [join(sdk, 'run.js')],
+    entryPoints: [start],
     absWorkingDir: folder,
     outdir: join(folder, 'out'),
     bundle: true,
@@ -122,6 +129,7 @@ export async function build(folder) {
     // The engine finishes no promise by itself: `async` is built on the SDK's own.
     supported: { 'async-await': false, 'async-generator': false, 'for-await': false, 'top-level-await': false },
     keepNames: true,
+    minify: small,
     sourcemap: 'external',
     loader: files,
     logLevel: 'silent',
@@ -132,7 +140,8 @@ export async function build(folder) {
           on.onResolve({ filter: /^flint-plugin$/ }, () => ({ path: join(sdk, 'index.js') }))
           on.onResolve({ filter: /^flint:/ }, ({ path }) => {
             if (path === 'flint:server') return { path: `flint:plugin/server@${read.version}`, external: true }
-            if (path === 'flint:user') return { path: entry }
+            if (path === 'flint:script/source') return { path, external: true }
+            if (typeof made[path] === 'string') return { path: made[path] }
             return path in made ? { path, namespace: 'flint' } : { errors: [{ text: `there is no "${path}"` }] }
           })
           on.onLoad({ filter: /.*/, namespace: 'flint' }, ({ path }) => made[path])
@@ -141,11 +150,11 @@ export async function build(folder) {
     ],
   })
   const [script, map] = ['.js', '.js.map'].map(end => outputFiles.find(file => file.path.endsWith(end)).text)
-  const lines = origins(JSON.parse(map), folder)
+  const lines = small ? [] : origins(JSON.parse(map), folder)
   const jsSource = `globalThis.__flint_lines = ${JSON.stringify(lines)}\n${script}`
   // (The plugin's module runs now, up to `enable`: what it holds then is in the file.)
-  const { component } = await componentize({ witPath, jsSource, world: 'plugin', sync: true }).catch(error => {
+  const { component } = await componentize({ witPath: wit, jsSource, world, sync: true }).catch(error => {
     throw new Error(readable(error.message.replace(/^[^]*Failed to finish JavaScript module evaluation: (Error: )?/, ''), lines).join('\n'))
   })
-  return { wasm: Buffer.concat([component, Buffer.from(impact)]), id: info.id, folder, version: read.version }
+  return component
 }
