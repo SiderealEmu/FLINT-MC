@@ -2126,6 +2126,7 @@ impl Mob {
         nav.configure(&m);
         m.ai.nav = nav;
         b.goals(&mut m);
+        m.data.all_defined();
         m
     }
 
