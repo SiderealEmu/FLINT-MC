@@ -90,3 +90,21 @@ test A mudling goes for players
   console runs /summon marsh:mudling 4 -60 0
   wait 4 seconds
   check not entity @a[name=Alex,nbt={Health:20.0f}]
+
+test A heron gives amber for a fish, once a day
+  console runs /summon marsh:heron 2 -60 0
+  console runs /give Alex marsh:salted_cod 3
+  Alex uses @e[type=marsh:heron,limit=1]
+  Alex hears marsh:mob_marsh_heron_call
+  check items entity @e[type=item,limit=1] contents marsh:amber
+  Alex has 2 marsh:salted_cod
+  Alex uses @e[type=marsh:heron,limit=1]
+  Alex sees "enough for today"
+  Alex has 2 marsh:salted_cod
+
+test A picnic
+  Alex runs /function marsh:picnic
+  Alex has marsh:reed_tea
+  Alex has 3 marsh:salted_cod
+  Alex sees "Mind the mudlings"
+  check block 1 -60 0 marsh:reed_chair
