@@ -188,7 +188,14 @@ what it sends.
   very top of the world, for the same processor time. [`tools/parity/air_watch.py`](../tools/parity/air_watch.py) has a
   spectator go to the same places on a server with it and one without, while blocks are placed in the air, and compares the
   biomes everywhere the game looks; pictures of the real game (26.4.1, 1.21.4 and 1.20.1) are the same.
-  Whoever sends blocks to a client in a new way calls `biomes_beside` first. Bedrock's chunks are not touched.
+  Whoever sends blocks to a client in a new way calls `biomes_beside` first.
+- **Bedrock is told of no borders above the land** ([`src/world/frays.rs`](../src/world/frays.rs)). Bedrock's chunks carry the biome of each
+  block too, and frayed borders were 13 to 37% of them. Mojang's own server does not send those above the land: from the
+  first sub-chunk above all blocks on, each has "the same biomes as the one below" (all of 3,341 chunks of natural land;
+  the `borders` script of `tools/bedrock_diff` looks). Flint now says the same, unless something else is up there
+  (`/fillbiome`, plugins' land): in every cube of 4x4x4 blocks the two must have a biome in common, and neither may
+  have one that the other lacks. Overworld chunks get 3 to 17% smaller, 11% over five worlds, and all that a joining player
+  is sent 6 to 7%, for the same processor time. Chunks of the Nether, which has a roof, and of the End stay as they were.
 - **Java players join in fewer trips** (`quick_join = true` under `[java]`; [`src/java/conn/ahead.rs`](../src/java/conn/ahead.rs)).
   Vanilla's server says a few words, waits for "understood" and goes on, five times before the first land (seven with
   accounts checked by Mojang), and each time a player far away waits for a trip there and back. A client reads one packet after the other,

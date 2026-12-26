@@ -246,11 +246,16 @@ func (w *World) onLevelChunk(c *Client, pk *packet.LevelChunk) {
 	}
 	// 3D biomes: one paletted storage per sub chunk of the dimension.
 	biomes := buf.Bytes()
-	for i := int32(0); i < height; i++ {
-		if _, err := decodePaletted(buf, i > 0); err != nil {
+	stores := make([]*[4096]uint32, height)
+	for i := range stores {
+		var err error
+		if stores[i], err = decodePaletted(buf, i > 0); err != nil {
 			w.problem("LevelChunk %d,%d biome storage %d: %v", cx, cz, i, err)
 			return
 		}
+	}
+	if Borders != nil {
+		Borders(cx, cz, max(requested, int(pk.SubChunkCount)), stores)
 	}
 	w.biomes[[2]int32{cx, cz}] = xxhash.Sum64(biomes[:len(biomes)-buf.Len()])
 	border, err := buf.ReadByte()
