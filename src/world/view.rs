@@ -151,6 +151,13 @@ impl Viewer {
     /// `look` for a view of any shape.
     pub fn see(&mut self, world: &Arc<World>, view: View) {
         let now = Instant::now();
+        if self.center.is_none_or(|(c, _)| c != view.center) || self.at.as_ref().is_none_or(|(w, _)| !Arc::ptr_eq(w, world)) {
+            // (Not here: some may have to be read from the disk.)
+            if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                let world = world.clone();
+                rt.spawn_blocking(move || world.fetch_around(view.center));
+            }
+        }
         match self.center {
             Some((c, _)) if c == view.center => {}
             Some((c, since)) => {

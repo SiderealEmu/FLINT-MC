@@ -6,7 +6,8 @@
 //! FLINT_WIRE_LEVEL: compression level (default 4), FLINT_WIRE_QUICK: compress with zlib, as
 //! land is that goes to a player or two, FLINT_WIRE_DUMP: a folder to write the
 //! uncompressed packets to, FLINT_WIRE_BURY: 1 leaves hidden rock out (buried.rs) and 0 does not, both
-//! without the outermost chunks.
+//! without the outermost chunks, FLINT_WIRE_AIR: high in the air Java is sent one biome in place of several
+//! (high_air.rs).
 
 use super::ChunkPos;
 use super::chunk::Chunk;
@@ -59,6 +60,7 @@ fn chunk_wire_bench() {
     let radius: i32 = var("FLINT_WIRE_R", "8").parse().unwrap();
     let level: u32 = var("FLINT_WIRE_LEVEL", "4").parse().unwrap();
     let well = std::env::var("FLINT_WIRE_QUICK").is_err();
+    let air = std::env::var("FLINT_WIRE_AIR").is_ok();
     let dump = std::env::var("FLINT_WIRE_DUMP").ok();
     for dim in ["overworld", "nether", "end"] {
         for seed in var("FLINT_WIRE_SEEDS", "12345,777").split(',').map(|s| s.parse::<i64>().unwrap()) {
@@ -107,7 +109,8 @@ fn chunk_wire_bench() {
                     (raw, wire) = chunks.iter().fold((0, 0), |(raw, wire), (&(x, z), c)| {
                         let (r, s) = match java {
                             true => {
-                                let j = JavaChunk::build(c, level, well, 0);
+                                let plain = if air { super::high_air::leave_out(c, None).0 } else { None };
+                                let j = JavaChunk::build(plain.as_ref().unwrap_or(c), level, well, 0);
                                 (j.spliced.len, j.spliced.deflated.len())
                             }
                             false => {

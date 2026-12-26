@@ -37,6 +37,7 @@ mod hollow;
 mod lanes;
 pub mod reveal;
 mod heights;
+pub mod high_air;
 pub mod odds;
 pub mod extra;
 pub mod held;
@@ -141,6 +142,10 @@ const NOBODY_NEAR: i32 = 2;
 
 /// At most so many chunks are packed harder at once (`stow::Keep::harden`).
 const HARDENED: usize = 300;
+
+/// So many chunks further than the game goes on, land is in memory: who flies there takes a
+/// second or two, and it is read from the disk by then (`World::fetch_around`).
+const AHEAD: i32 = 3;
 
 /// An encoding that went to this many players was worth making small.
 const MANY_USES: u32 = 8;
@@ -500,6 +505,8 @@ pub struct Land {
     changes: Changes,
     /// Rock that nobody sees is left out of what players are sent (`buried`).
     burying: AtomicBool,
+    /// Java players are sent one biome in place of several high in the air (`high_air`).
+    plain_air: AtomicBool,
     /// What becomes of the blocks that plugins follow.
     pub follow: follow::Follow,
     /// How it is split into areas.
@@ -1130,6 +1137,7 @@ impl World {
             structures,
             changes: Changes::default(),
             burying: AtomicBool::new(false),
+            plain_air: AtomicBool::new(false),
             follow: Default::default(),
             division: Default::default(),
             _lock: Some(lock),
@@ -1241,6 +1249,7 @@ impl World {
             // A plugin that keeps up with the world hears of the first chunks here too.
             changes: Changes { on: AtomicBool::new(overworld.changes.on.load(Ordering::Relaxed)), ..Changes::default() },
             burying: AtomicBool::new(overworld.buries()),
+            plain_air: AtomicBool::new(overworld.has_plain_air()),
             follow: overworld.follow.beside(),
             division: Default::default(),
             _lock: None,
@@ -1933,7 +1942,8 @@ impl World {
             self.light_up_around(pos);
         };
         let (out, hiding) = self.buried(pos, &chunk);
-        let e = Arc::new(JavaChunk { hiding, ..JavaChunk::build(out.as_ref().unwrap_or(&chunk), self.compression_level, worth_it(&live.java_uses), self.java_raw_below) });
+        let (out, plain_from) = if self.has_plain_air() { high_air::leave_out(&chunk, out) } else { (out, high_air::NOWHERE) };
+        let e = Arc::new(JavaChunk { hiding, plain_from, ..JavaChunk::build(out.as_ref().unwrap_or(&chunk), self.compression_level, worth_it(&live.java_uses), self.java_raw_below) });
         live.keep_encoded(&live.java, &e, edits);
         e
     }
@@ -2010,6 +2020,30 @@ impl World {
         near >= 0 && !self.views.near(pos, near + 1)
     }
 
+    /// Whether a chunk is so far from where the game goes on that it can lie on the disk.
+    fn far_out(&self, pos: ChunkPos) -> bool {
+        let near = self.near.load(Ordering::Relaxed);
+        near < 0 || !self.views.near(pos, near + 1 + AHEAD + 1)
+    }
+
+    /// A player came into this chunk: what the game will read there and a little further on is in
+    /// memory from now on. Only for threads that may wait for the disk.
+    fn fetch_around(&self, center: ChunkPos) {
+        let near = self.near.load(Ordering::Relaxed);
+        if near < 0 {
+            return;
+        }
+        let r = near + 1 + AHEAD;
+        let mut all: Vec<ChunkPos> = (-r..=r).flat_map(|x| (-r..=r).map(move |z| ChunkPos { x: center.x + x, z: center.z + z })).collect();
+        all.sort_unstable_by_key(|p| (p.x - center.x).abs().max((p.z - center.z).abs()));
+        for p in all {
+            let l = self.shards[p.shard()].read().get(&p).cloned();
+            if let Some(l) = l {
+                l.chunk.fetch();
+            }
+        }
+    }
+
     /// Look at a whole chunk as it is now (loading it if needed). `f` holds no lock: it may
     /// wait for others who want to change the chunk, or light it.
     pub fn read_chunk<R>(&self, pos: ChunkPos, f: impl FnOnce(&Chunk) -> R) -> R {
@@ -2059,6 +2093,11 @@ impl World {
         let l = self.loaded(pos)?;
         let c = l.chunk.read();
         Some(encode::java_biomes(&c))
+    }
+
+    /// The same for what a Java player is shown of a chunk near or far.
+    pub fn shown_biomes(&self, pos: ChunkPos) -> Option<Vec<u8>> {
+        self.glance(pos).map(|c| encode::java_biomes(&c))
     }
 
     /// Biomes look different from now on: no chunk is sent any more as it was put down for the
@@ -3076,11 +3115,13 @@ impl World {
                     l.java_uses.store(MANY_USES, Ordering::Relaxed);
                     l.bedrock_uses.store(MANY_USES, Ordering::Relaxed);
                 }
-                if quiet >= ENCODED_SECS && hard < HARDENED && l.chunk.harden() {
+                let rested = l.chunk.rested();
+                if quiet >= ENCODED_SECS && hard < HARDENED && l.chunk.harden(rested && self.far_out(pos)) {
                     hard += 1;
                 }
             }
         }
+        hard += self.gen_pipeline().map_or(0, |p| p.rest(HARDENED));
         n + hard + self.fars().map(|f| f.stow(now, ENCODED_SECS)).sum::<usize>()
     }
 

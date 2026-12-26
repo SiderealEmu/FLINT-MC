@@ -1672,6 +1672,8 @@ struct Play {
     mirages: crate::game::mirage::Mirages,
     /// What it was told of that its chunks leave out.
     bared: crate::world::buried::Bared,
+    /// And of the biomes high in the air.
+    high_air: crate::world::high_air::HighAir,
     relight: relight::Relight,
     /// The entities that are the looks of some of the plugins' blocks.
     apart: apart::Apart,
@@ -1841,6 +1843,7 @@ impl Play {
             far_sent: HashSet::new(),
             mirages: Default::default(),
             bared: Default::default(),
+            high_air: Default::default(),
             relight: Default::default(),
             apart: Default::default(),
             sparks: Default::default(),
@@ -2123,6 +2126,7 @@ impl Play {
         self.far_sent.clear();
         self.mirages.clear();
         self.bared.clear();
+        self.high_air.clear();
         self.relight.clear();
         self.apart.clear();
         self.sparks.clear();
@@ -2775,6 +2779,7 @@ impl Play {
         self.c.send(cb::FORGET_LEVEL_CHUNK, |b| b.i64_be((p.x as u32 as i64) | ((p.z as u32 as i64) << 32)));
         self.apart_out(p);
         self.bared.gone(p);
+        self.high_air.gone(p);
     }
 
     /// These chunks are not what the client has any more: they are sent again.
@@ -2867,6 +2872,7 @@ impl Play {
                 self.c.wr.frame_spliced(&head, &enc.raw, &enc.spliced);
                 self.loaded.insert(*p, *change);
                 self.bared.sent(*p, &enc.hiding);
+                self.high_air.sent(*p, enc.plain_from);
                 if *near {
                     self.far_sent.remove(p);
                 } else {
@@ -2886,6 +2892,8 @@ impl Play {
             let (open, lost) = self.bared.meet(&world, *p, |p| self.loaded.contains(p));
             open.iter().for_each(|s| self.blocks_changed(s));
             again.extend(lost);
+            let up = self.high_air.meet(&world, *p, |p| self.loaded.contains(p));
+            self.tell_biomes(&up);
             let list = self.mirages.of_chunk(*p, &self.world);
             self.mirages.tells(list.iter().map(|b| b.0));
             self.show_mirages(&list);
@@ -2918,9 +2926,47 @@ impl Play {
     /// Runs after every turn of the connection's loop: near its player's eyes the client knows all
     /// blocks as they are.
     fn bared_turn(&mut self) {
-        for s in self.bared.around(&self.world, [self.pos.x, self.pos.y + 1.62, self.pos.z]) {
+        let eyes = [self.pos.x, self.pos.y + 1.62, self.pos.z];
+        for s in self.bared.around(&self.world, eyes) {
             self.blocks_changed(&s);
         }
+        let up = self.high_air.around(eyes);
+        self.tell_biomes(&up);
+    }
+
+    /// Tell the client of all biomes in these of its chunks.
+    fn tell_biomes(&mut self, list: &[ChunkPos]) {
+        if list.is_empty() {
+            return;
+        }
+        let there: Vec<_> = list.iter().filter_map(|&p| Some((p, self.world.shown_biomes(p)?))).collect();
+        self.send_biomes(there.iter());
+        if there.len() < list.len() {
+            let lost: Vec<_> = list.iter().filter(|p| there.iter().all(|t| t.0 != **p)).copied().collect();
+            self.chunks_again(&lost);
+        }
+    }
+
+    /// Before the client is told of blocks at these places: they may take their colour from
+    /// biomes it does not know of.
+    fn biomes_beside(&mut self, places: impl Iterator<Item = [i32; 3]>) {
+        let up = self.high_air.beside(places);
+        self.tell_biomes(&up);
+    }
+
+    fn send_biomes<'a>(&mut self, list: impl Iterator<Item = &'a (ChunkPos, Vec<u8>)>) {
+        let list: Vec<_> = list.collect();
+        if list.is_empty() {
+            return;
+        }
+        self.c.send(cb::CHUNKS_BIOMES, |b| {
+            b.var(list.len() as i32);
+            for (p, data) in list {
+                b.i64_be((p.x as u32 as i64) | ((p.z as u32 as i64) << 32));
+                b.var(data.len() as i32);
+                b.bytes(data);
+            }
+        });
     }
 
     /// Show the client blocks that are not there, in the chunks it has as they really are.
@@ -2935,6 +2981,7 @@ impl Play {
 
     /// Tell the client of these blocks, in the chunks it has.
     fn tell_blocks(&mut self, list: &[([i32; 3], u16)]) {
+        self.biomes_beside(list.iter().map(|b| b.0));
         for s in crate::game::mirage::by_section(list) {
             if !self.loaded.contains(&ChunkPos { x: s.section[0], z: s.section[2] }) {
                 continue;
@@ -3573,6 +3620,7 @@ impl Play {
     /// A block that fell is a block again: drawn like that until its chunk is built anew.
     fn fall_landed(&mut self, [x, y, z]: [i32; 3], state: u16) {
         if self.loaded.contains(&ChunkPos::of_block(x, z)) {
+            self.biomes_beside(std::iter::once([x, y, z]));
             self.c.send(cb::ADD_TRANSIENT_BLOCK, |b| {
                 b.block_pos(x, y, z);
                 b.var(shown(state) as i32);
@@ -3582,6 +3630,7 @@ impl Play {
 
     fn block_changed(&mut self, at @ [x, y, z]: [i32; 3], state: u16) {
         if self.loaded.contains(&ChunkPos::of_block(x, z)) {
+            self.biomes_beside(std::iter::once(at));
             let state = self.mirages.shown(at, state);
             self.c.send(cb::BLOCK_UPDATE, |b| {
                 b.block_pos(x, y, z);
@@ -3595,6 +3644,7 @@ impl Play {
     /// Several blocks of a section changed.
     fn blocks_changed(&mut self, s: &SectionChange) {
         if self.loaded.contains(&ChunkPos { x: s.section[0], z: s.section[2] }) {
+            self.biomes_beside(s.blocks.iter().map(|&(at, ..)| s.pos(at)));
             super::sections::send(s, &self.mirages, &mut self.c.wr);
             self.apart_changed(s.blocks.iter().map(|&(at, ..)| s.pos(at)));
         }

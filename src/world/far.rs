@@ -237,15 +237,16 @@ impl Far {
         let (mut n, mut hard) = (0, 0);
         for f in all {
             n += f.chunk.stow() as usize;
+            let rested = f.chunk.rested();
             if now.saturating_sub(f.sent.load(Ordering::Relaxed)) >= idle {
                 f.java.write().take();
                 f.bedrock.write().take();
-                if hard < super::HARDENED && f.chunk.harden() {
+                if hard < super::HARDENED && f.chunk.harden(rested) {
                     hard += 1;
                 }
             }
         }
-        n + hard
+        n + hard + self.pipeline.rest(super::HARDENED)
     }
 
     /// (surface chunks held, chunks in the far pipeline, chunks asked for).
@@ -486,7 +487,8 @@ impl World {
                 // (Made anew if biomes put on another look meanwhile.)
                 let looks = crate::data::biome_looks::changes();
                 if java && f.java.read().is_none() {
-                    let e = Arc::new(JavaChunk::build(&chunk, self.compression_level, true, self.java_raw_below));
+                    let (out, plain_from) = if self.has_plain_air() { super::high_air::leave_out(&chunk, None) } else { (None, super::high_air::NOWHERE) };
+                    let e = Arc::new(JavaChunk { plain_from, ..JavaChunk::build(out.as_ref().unwrap_or(&chunk), self.compression_level, true, self.java_raw_below) });
                     let mut place = f.java.write();
                     *place = (looks == crate::data::biome_looks::changes()).then_some(e);
                 }
