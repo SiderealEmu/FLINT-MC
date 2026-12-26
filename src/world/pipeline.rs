@@ -19,13 +19,14 @@ use super::light::{self, LightView};
 use super::region::Raw;
 use super::stow::{self, Made, Small};
 use super::ticks;
-use super::worldgen::biome::BiomeId;
+use super::worldgen::biome::{BiomeId, zoom_seed};
 use super::worldgen::feature::level::{Hm, facts};
 use super::worldgen::layers::{Layers, Values};
 use super::worldgen::sampler::{FieldSampler, keep_buffers};
 use super::worldgen::far::References;
 use super::worldgen::structure::beard::Beardifier;
 use super::worldgen::terrain::{Generator, Proto};
+use super::zoomed::Spot;
 use crate::data::behavior;
 use crate::data::blocks::{flag, registry};
 use crate::nbt::{Compound, Tag};
@@ -492,7 +493,10 @@ impl Pipeline {
                 g.wanted.remove(&pos);
                 return;
             }
-            // (Somebody asked for it meanwhile.)
+            // (Somebody asked for it meanwhile, or it was given up.)
+            if !g.wanted.contains_key(&pos) {
+                return;
+            }
         }
         // (A surface chunk can be thrown away and asked for again as soon as the host has it: that
         // is a new request, which stays.)
@@ -533,11 +537,15 @@ impl Pipeline {
     }
 
     fn ask(&self, pos: ChunkPos, prio: Option<u64>) {
+        let mut finished = false;
         let mut g = self.inner.lock();
         if g.ahead == Some(pos) {
             // From now on somebody waits for it: planned once more, its steps are the workers'.
             g.ahead = None;
             g.full_q.remove(&key(AHEAD, pos));
+            // (Not if it is made already. Whoever is about to hand it over does, and the host may
+            // not have it yet: looked for there, it would be made once more.)
+            finished = g.full_gone.contains(&pos) || g.slots.get(&pos).is_some_and(|s| s.stage == Stage::Full);
         } else if g.wanted.contains_key(&pos) {
             return;
         }
@@ -546,7 +554,9 @@ impl Pipeline {
         if !g.far {
             g.fresh.insert(pos);
         }
-        g.plan_q.push_back((pos, prio));
+        if !finished {
+            g.plan_q.push_back((pos, prio));
+        }
         drop(g);
         self.work.notify_all();
     }
@@ -637,7 +647,8 @@ impl Pipeline {
     /// Wait until a requested chunk has been delivered.
     pub fn wait_ready(&self, pos: ChunkPos) {
         let mut g = self.inner.lock();
-        while g.wanted.contains_key(&pos) {
+        // (One that is made ahead by now was handed over before that.)
+        while g.wanted.contains_key(&pos) && g.ahead != Some(pos) {
             self.done.wait(&mut g);
         }
     }
@@ -777,21 +788,29 @@ impl Pipeline {
             // Already a full chunk (it existed, or was generated before): hand it over.
             let c = g.slots[&pos].chunk.clone().unwrap();
             g.open.insert(pos);
-            self.found_full(g, &existing);
+            self.found_full(g, pos, &existing);
             return Some(c);
         }
         for p in around(pos, 2) {
             self.check_features(g, p);
         }
         self.check_full(g, pos);
-        self.found_full(g, &existing);
+        self.found_full(g, pos, &existing);
         None
     }
 
     /// These chunks turned out to exist: the steps around them that other requests wait for
     /// may be able to run now (those requests were planned while the lookup was going on).
-    fn found_full(&self, g: &mut Inner, existing: &[ChunkPos]) {
+    /// One that is wanted itself is handed over: `pos` is by whoever plans it, others are
+    /// planned again for that.
+    fn found_full(&self, g: &mut Inner, pos: ChunkPos, existing: &[ChunkPos]) {
         for &q in existing {
+            if q != pos
+                && g.slots.get(&q).is_some_and(|s| s.stage == Stage::Full)
+                && let Some(&prio) = g.wanted.get(&q)
+            {
+                g.plan_q.push_back((q, prio));
+            }
             around(q, 1).for_each(|p| self.check_features(g, p));
             around(q, 2).for_each(|p| self.check_full(g, p));
         }
@@ -912,6 +931,12 @@ impl Pipeline {
         c
     }
 
+    /// Where a chunk is, for its biomes (`Chunk::settle`). (What is seen from afar has a biome for
+    /// several blocks.)
+    fn spot(&self, p: ChunkPos) -> Option<Spot> {
+        (!self.far).then(|| Spot { seed: zoom_seed(self.generator.seed), cx: p.x, cz: p.z })
+    }
+
     /// Whether chunks that only players in a hurry are near have to wait.
     fn held(&self) -> bool {
         !self.far && self.host().is_some_and(|h| h.others_first())
@@ -966,11 +991,9 @@ impl Pipeline {
     /// One step.
     fn run(&self, job: Job) {
         match job {
-            Job::Plan(pos, prio) => {
-                // The request was called off (`trim`).
-                if !self.inner.lock().wanted.contains_key(&pos) {
-                    return;
-                }
+            Job::Plan(pos, _) => {
+                // (Its rank may be another by now, or the request was called off: `trim`.)
+                let Some(prio) = self.inner.lock().wanted.get(&pos).copied() else { return };
                 // Generated before and dropped here: the world has it (memory or disk).
                 if self.inner.lock().full_gone.contains(&pos) {
                     match self.existing(pos) {
@@ -1017,7 +1040,7 @@ impl Pipeline {
                         self.unfold(pos, &mut c);
                         c.copy()
                     };
-                    c.settle();
+                    c.settle(self.spot(pos));
                     self.deliver(pos, c);
                 }
             }
@@ -1222,7 +1245,7 @@ impl Pipeline {
                     // Its blocks are what they will be, for the players as for the neighbours
                     // that still need it: made small here, it is copied, stowed away and kept
                     // in a third of the memory.
-                    c.settle();
+                    c.settle(self.spot(p));
                     c.clone()
                 };
                 let mut g = self.inner.lock();
@@ -1928,6 +1951,91 @@ pub(super) mod tests {
         }
         p.stop();
         real.stop();
+    }
+
+    /// A host that takes its time, counts what it is given, and wants a chunk just while it is put by.
+    #[derive(Default)]
+    struct Slow {
+        pipeline: std::sync::OnceLock<Arc<Pipeline>>,
+        has: Mutex<HashMap<ChunkPos, Chunk>>,
+        /// This one takes long to look up.
+        slow: Mutex<Option<ChunkPos>>,
+        wants: Option<ChunkPos>,
+        given: Mutex<Vec<ChunkPos>>,
+    }
+    impl Host for Slow {
+        fn existing(&self, pos: ChunkPos) -> Option<Found> {
+            if *self.slow.lock() == Some(pos) {
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            self.has.lock().get(&pos).cloned().map(Found::Full)
+        }
+        fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
+            self.given.lock().push(pos);
+            self.has.lock().insert(pos, chunk);
+        }
+        fn put_by(&self, pos: ChunkPos, chunk: &Chunk) {
+            if self.wants == Some(pos) {
+                self.pipeline.get().unwrap().request(pos);
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            self.has.lock().entry(pos).or_insert_with(|| chunk.clone());
+        }
+    }
+
+    fn slow(name: &str, host: Slow) -> (Arc<Slow>, Arc<Pipeline>) {
+        use crate::world::worldgen::own::{Plan, set_maker};
+        let dim = super::super::dim::Dim::Overworld;
+        set_maker(name, Arc::new(Flat));
+        let plan = Plan::parse(&Plan::to_json(name, "x", &["minecraft:forest".into()], false)).unwrap();
+        let (host, p) = (Arc::new(host), Pipeline::for_dim(plan.generator(5, dim).unwrap(), 2, false, dim));
+        let weak: std::sync::Weak<dyn Host> = Arc::downgrade(&host) as _;
+        p.set_host(weak);
+        let _ = host.pipeline.set(p.clone());
+        (host, p)
+    }
+
+    fn until(what: &str, f: impl Fn() -> bool) {
+        let since = Instant::now();
+        while !f() {
+            assert!(since.elapsed().as_secs() < 30, "{what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// A chunk somebody asks for just when it was made ahead, before it is where the host finds it,
+    /// is handed over and not made again.
+    #[test]
+    fn asked_for_while_it_is_put_by() {
+        let c = ChunkPos { x: 3, z: -2 };
+        let (host, p) = slow("pipe-put-by", Slow { wants: Some(c), ..Slow::default() });
+        for q in around(c, 1).filter(|q| *q != c).chain([c]) {
+            assert!(p.make_ahead(q, || true));
+        }
+        until("the request was forgotten", || !p.is_wanted(c));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(*host.given.lock(), [c]);
+        assert_eq!(p.stats().1, 0);
+        p.stop();
+    }
+
+    /// A chunk that is there, asked for while it is looked up for its neighbour, is handed over.
+    #[test]
+    fn found_for_a_neighbour() {
+        let (a, c) = (ChunkPos { x: 0, z: 0 }, ChunkPos { x: 2, z: 1 });
+        let (host, p) = slow("pipe-found", Slow::default());
+        assert!(p.make_ahead(c, || true));
+        let made = std::mem::take(&mut *host.has.lock());
+        p.stop();
+        let (host, p) = slow("pipe-found", Slow { has: Mutex::new(made), slow: Mutex::new(Some(c)), ..Slow::default() });
+        p.request(a);
+        std::thread::sleep(Duration::from_millis(100));
+        p.request(c);
+        until("a request was forgotten", || p.stats().1 == 0);
+        let mut given = host.given.lock().clone();
+        given.sort_by_key(|p| p.x);
+        assert_eq!(given, [a, c]);
+        p.stop();
     }
 
     struct Flat;

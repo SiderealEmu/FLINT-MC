@@ -157,7 +157,7 @@ impl World {
         for &p in chunks {
             if let Some(l) = self.try_live_viewed(p) {
                 // (Thousands may be read long before the first of them is sent to anyone.)
-                l.settle_new();
+                l.settle_new(self.spot(p));
             }
         }
     }

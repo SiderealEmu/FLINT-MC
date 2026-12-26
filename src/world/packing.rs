@@ -178,7 +178,7 @@ impl World {
                 if self.only_seen(pos) {
                     l.chunk.put_away();
                 } else {
-                    l.settle_new();
+                    l.settle_new(self.spot(pos));
                 }
             }
         }

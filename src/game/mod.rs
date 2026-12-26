@@ -1941,6 +1941,7 @@ impl GameHandle {
     /// player's, converted).
     #[allow(clippy::too_many_arguments)]
     pub async fn join_as(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, resume: Option<Resume>, tx: EventTx) -> Result<JoinInfo, Text> {
+        crate::memory::enough();
         // Read the save file off the game thread.
         let path = player::data_path(&self.world.dir, &uuid);
         let saved = tokio::task::spawn_blocking(move || player::read_file(&path)).await.ok().flatten();

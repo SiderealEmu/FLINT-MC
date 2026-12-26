@@ -241,7 +241,8 @@ impl Maker {
                         log::warn!("[idle_terrain]: less than {} GB are free on the disk, so no more land is made ahead", KEEP_FREE >> 30);
                         return;
                     }
-                    if !inside(&w.border(), pos) {
+                    // (Or somebody was there meanwhile.)
+                    if !inside(&w.border(), pos) || w.is_made(pos) {
                         break;
                     }
                     if !told {
@@ -382,6 +383,12 @@ mod tests {
             assert!(!p.make_ahead(c, go), "{steps} steps are not enough");
             assert!(!p.is_wanted(c) && !w.is_made(c));
         }
+        // Who waited for a chunk that was handed over does not wait for the same one made ahead
+        // right after that: nobody would tell them of it.
+        assert!(!p.make_ahead(c, || {
+            p.wait_ready(c);
+            false
+        }));
         let over = Arc::new(AtomicBool::new(false));
         let maker = {
             let (p, over) = (p.clone(), over.clone());
