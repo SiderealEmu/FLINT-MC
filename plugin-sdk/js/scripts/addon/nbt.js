@@ -110,11 +110,17 @@ export function renamed(bytes, see) {
 
 const naming = new Set(['Name', 'identifier', 'EntityIdentifier'])
 
-/** A structure of an add-on with its own blocks, items, mobs and loot tables called as Flint calls them (`table` says that of a file). */
-export const withOwn = (bytes, names, states, table) =>
+/**
+ * A structure of an add-on with its own blocks, items, mobs, loot tables and pools called as Flint calls them (`table` says that of a
+ * file, `pool` of a pool that a jigsaw block names).
+ */
+export const withOwn = (bytes, names, states, table, pool) =>
   renamed(bytes, {
     text(key, value) {
       const id = value.toLowerCase()
+      if (key === 'target_pool') return pool(id)
+      // (What a jigsaw block becomes: `cool:lamp`. States of a block of the add-on's own say nothing there, on Bedrock too.)
+      if (key === 'final_state') return names.own.get(id.split('[')[0].trim())
       const flints = key === 'LootTable' ? table(id.endsWith('.json') ? id : `loot_tables/${id}.json`) : naming.has(key) ? (names.own.get(id) ?? names.mobs.get(id)) : undefined
       return flints === value ? undefined : flints
     },

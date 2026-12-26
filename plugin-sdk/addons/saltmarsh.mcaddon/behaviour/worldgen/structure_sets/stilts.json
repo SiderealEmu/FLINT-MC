@@ -1,0 +1,21 @@
+{
+  "format_version": "1.21.20",
+  "minecraft:structure_set": {
+    "description": {
+      "identifier": "marsh:stilts"
+    },
+    "placement": {
+      "type": "minecraft:random_spread",
+      "salt": 7213509,
+      "spacing": 14,
+      "separation": 6,
+      "spread_type": "linear"
+    },
+    "structures": [
+      {
+        "structure": "marsh:stilts",
+        "weight": 1
+      }
+    ]
+  }
+}

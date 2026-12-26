@@ -6,7 +6,7 @@
 //! modifiers (`placement.rs`). Both come from the datapack and are parsed once.
 
 pub mod added;
-mod addon;
+pub(super) mod addon;
 pub mod basic;
 pub mod beds;
 pub mod cave;

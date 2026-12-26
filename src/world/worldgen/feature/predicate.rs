@@ -9,6 +9,7 @@ use super::super::structure::Biomes;
 use super::level::*;
 use super::survive::{View, can_survive};
 use crate::data::blocks::registry;
+use crate::data::java_to_bedrock;
 use crate::data::reloaded::BlockTag;
 use serde_json::Value;
 use std::sync::Arc;
@@ -59,6 +60,9 @@ pub fn parse_state(v: &Value) -> R<u16> {
     let r = registry();
     if let Some(s) = v.as_str() {
         return r.block(strip(s)).map(|b| b.default).ok_or_else(|| format!("unknown block {s}"));
+    }
+    if let Some(state) = super::addon::by_bedrock(v) {
+        return state;
     }
     let name = v.get("id").and_then(|n| n.as_str()).ok_or_else(|| format!("No key id in MapLike[{v}]"))?;
     let props = v.get("properties");
@@ -298,6 +302,8 @@ pub enum RuleTest {
     State(u16),
     RandomBlock(u16, f32),
     RandomState(u16, f32),
+    /// All states that are one on Bedrock, by its number there, and how likely.
+    Bedrocks(u32, f32),
     Height(i32, i32),
     AllOf(Vec<RuleTest>),
     AnyOf(Vec<RuleTest>),
@@ -307,6 +313,9 @@ pub enum RuleTest {
 impl RuleTest {
     pub fn parse(v: &Value) -> R<RuleTest> {
         let block = |k: &str| -> R<u16> {
+            if v.get(k).is_some_and(Value::is_object) {
+                return parse_state(&v[k]).map(block_of);
+            }
             let s = str_of(v, k)?;
             registry().block(strip(s)).map(|b| registry().block_index(b.default)).ok_or_else(|| format!("unknown block {s}"))
         };
@@ -315,6 +324,11 @@ impl RuleTest {
             "always_true" => RuleTest::Always,
             "tag_match" => RuleTest::Tag(BlockTag::named(str_of(v, "tag")?)),
             "block_match" => RuleTest::Block(block("block")?),
+            // (Bedrock knows less of a block than Java: all that are the same there.)
+            "blockstate_match" | "random_blockstate_match" if super::addon::by_bedrock(field(v, "block_state")?).is_some() => {
+                let state = parse_state(field(v, "block_state")?)?;
+                RuleTest::Bedrocks(java_to_bedrock()[state as usize], v.get("probability").map_or(Ok(1.0), |_| float(v, "probability"))?)
+            }
             "blockstate_match" => RuleTest::State(parse_state(field(v, "block_state")?)?),
             "random_block_match" => RuleTest::RandomBlock(block("block")?, float(v, "probability")?),
             "random_blockstate_match" => RuleTest::RandomState(parse_state(field(v, "block_state")?)?, float(v, "probability")?),
@@ -330,7 +344,7 @@ impl RuleTest {
     pub fn is_of_state(&self) -> bool {
         match self {
             RuleTest::Always | RuleTest::Tag(_) | RuleTest::Block(_) | RuleTest::State(_) => true,
-            RuleTest::RandomBlock(..) | RuleTest::RandomState(..) | RuleTest::Height(..) => false,
+            RuleTest::RandomBlock(..) | RuleTest::RandomState(..) | RuleTest::Bedrocks(..) | RuleTest::Height(..) => false,
             RuleTest::AllOf(v) | RuleTest::AnyOf(v) => v.iter().all(RuleTest::is_of_state),
             RuleTest::Not(t) => t.is_of_state(),
         }
@@ -344,6 +358,7 @@ impl RuleTest {
             RuleTest::State(x) => s == *x,
             RuleTest::RandomBlock(b, pr) => block_of(s) == *b && r.next_float() < *pr,
             RuleTest::RandomState(x, pr) => s == *x && r.next_float() < *pr,
+            RuleTest::Bedrocks(id, pr) => java_to_bedrock().get(s as usize) == Some(id) && (*pr >= 1.0 || r.next_float() < *pr),
             RuleTest::Height(lo, hi) => *lo <= p.y && p.y <= *hi,
             RuleTest::AllOf(v) => v.iter().all(|t| t.test(s, p, r)),
             RuleTest::AnyOf(v) => v.iter().any(|t| t.test(s, p, r)),

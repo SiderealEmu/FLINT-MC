@@ -1,0 +1,47 @@
+{
+  "format_version": "1.21.20",
+  "minecraft:template_pool": {
+    "description": {
+      "identifier": "marsh:stilts/walks"
+    },
+    "elements": [
+      {
+        "weight": 4,
+        "element": {
+          "element_type": "minecraft:single_pool_element",
+          "location": "marsh/stilts/walk",
+          "projection": "rigid",
+          "processors": "marsh:weathered"
+        }
+      },
+      {
+        "weight": 3,
+        "element": {
+          "element_type": "minecraft:single_pool_element",
+          "location": "marsh/stilts/lamp_walk",
+          "projection": "rigid",
+          "processors": "marsh:weathered"
+        }
+      },
+      {
+        "weight": 3,
+        "element": {
+          "element_type": "minecraft:single_pool_element",
+          "location": "marsh/stilts/crossing",
+          "projection": "rigid",
+          "processors": "marsh:weathered"
+        }
+      },
+      {
+        "weight": 4,
+        "element": {
+          "element_type": "minecraft:single_pool_element",
+          "location": "marsh/stilts/hut",
+          "projection": "rigid",
+          "processors": "marsh:weathered"
+        }
+      }
+    ],
+    "fallback": "marsh:stilts/ends"
+  }
+}

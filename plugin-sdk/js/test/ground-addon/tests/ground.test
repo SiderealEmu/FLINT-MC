@@ -124,3 +124,31 @@ test An effect of its own, for all and for one
   Kim sees ground:puff particles
   Alex runs /particle ground:puff ~ ~1 ~
   Alex runs /particle ground:puff{variables:{"wide":2.0}} ~ ~1 ~
+
+test A biome of its own in the Nether
+  # (The test world is flat, its Nether is not: all of that is this add-on's.)
+  Alex runs /execute in minecraft:the_nether run tp @s 8 128 8
+  wait 3 seconds
+  console runs /execute in minecraft:the_nether if biome 8 64 8 ground:warren
+  console runs /execute in minecraft:the_nether run fill 0 32 0 15 120 15 minecraft:gold_block replace ground:lamp
+  console runs /execute in minecraft:the_nether run fill 0 32 0 15 120 15 minecraft:gold_block replace minecraft:glowstone
+
+test One of the game's own mobs, as this add-on has it
+  # (A husk drops what a zombie does, on Bedrock.)
+  console runs /summon minecraft:husk 2 -60 2 {NoAI:1b,IsBaby:0b}
+  check entity @e[type=husk,nbt={Health:44.0f}]
+  console runs /scoreboard objectives add of_husks dummy
+  console runs /execute store result score speed of_husks run attribute @e[type=husk,limit=1] movement_speed base get 100
+  console runs /execute if score speed of_husks matches 46
+  console runs /execute store result score hits of_husks run attribute @e[type=husk,limit=1] attack_damage base get
+  console runs /execute if score hits of_husks matches 7
+  console runs /damage @e[type=husk,limit=1] 1000 minecraft:player_attack by Alex
+  wait 2 seconds
+  check entity @e[type=item,nbt={Item:{id:"minecraft:amethyst_shard",count:3}}]
+  check entity @e[type=item,nbt={Item:{id:"minecraft:echo_shard",count:1}}]
+  check not entity @e[type=item,nbt={Item:{id:"minecraft:rotten_flesh"}}]
+
+test A chest of the game's, with what this add-on puts into it
+  console runs /setblock 3 -60 3 minecraft:chest{LootTable:"minecraft:chests/simple_dungeon"}
+  Alex uses 3 -60 3
+  check items block 3 -60 3 container.* ground:wand

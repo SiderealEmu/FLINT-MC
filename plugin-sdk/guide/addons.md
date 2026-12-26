@@ -38,10 +38,13 @@ look at its licence first.
 | States and `permutations` | each way the block can look is there (`marsh:lamp[lit=false]`), and blocks turn to who places them, or lie as logs do |
 | Plants (`minecraft:geometry.cross`) | they stand on what the add-on lets them stand on, and drop when that goes |
 | Mobs | shape, picture, size, health, speed, damage, sounds, drops, experience, a spawn egg, and the biomes where they turn up |
+| The game's own mobs and loot | other strengths, other drops, other things in chests: [more on that](#changes-to-the-games-own-mobs-and-loot) |
 | Animations of mobs | standing, walking, attacking, being hurt and dying, chosen by their names, with their formulas, and the particles and sounds they give off |
 | Recipes | crafting, furnaces, campfires, stonecutters, smithing tables, brewing |
 | What grows and stands in new land | ores, plants, trees, structures (`features`, `feature_rules`): [more on that](#what-grows-and-stands-in-new-land) |
+| Biomes | land of their own among the game's, with their ground, colours, fog, sounds, music and mobs: [more on that](#biomes-of-an-add-on) |
 | Structures (`.mcstructure`) | with the add-on's own blocks, and what its loot tables put into their chests |
+| Villages, dungeons and the like (`worldgen/`) | structures put together out of many pieces by jigsaw blocks: [more on that](#structures-out-of-many-pieces) |
 | Sounds | those that its mobs and their movements make, from `.ogg` files |
 | Particles | the effects in `particles/`, which its scripts, functions, events and movements show |
 | Texts | names in every language the add-on has, for Java players too |
@@ -69,8 +72,62 @@ An add-on's rules put its trees, flowers and huts into land that players of both
 - **To try one** you need not look for new land: `/place feature marsh:willow` puts it where you stand, and
   `/place template marsh:addon/marsh/hide` a structure. Scripts have `dimension.placeFeature`.
 - **Land that is there already** stays as it is, so put such an add-on in before you explore.
-- **Left out** are caves (`cave_carver_feature` and its like), fossils, biomes of an add-on's own and structures out of many
-  pieces (`worldgen/`). The log names each.
+- **Left out** are caves (`cave_carver_feature` and its like) and fossils. The log names each.
+
+### Structures out of many pieces
+
+A village, a dungeon, a camp: pieces that jigsaw blocks join, each time in another way. Bedrock has the files for them from Java's
+game, and Flint's generator puts them together as both games do.
+
+- **All four kinds of files** in `worldgen/` are taken: jigsaw structures, the sets that say how far they are from one another, the
+  pools of pieces, and the processors that change blocks as a piece is placed (moss, gaps, what a brush finds in the sand). Pieces may
+  be the add-on's own or the game's, trees and flowers among them, and a pool of the game's may be named as well.
+- **To try one**: `/place structure marsh:stilts` builds it where you stand (from the corner of the chunk), `/place jigsaw` begins with
+  a pool, and `/locate structure marsh:stilts` finds one in new land. Those are Java's commands, and work for operators on both
+  editions. Scripts have `world.structureManager.placeJigsaw` and `placeJigsawStructure`. The box they return is only the place where
+  it begins, and `placeJigsawStructure` also starts at the corner of the chunk.
+- **What a jigsaw block becomes** is written as Bedrock reads it: `minecraft:oak_stairs[facing=east]`, with Java's names of the states.
+- **How far from its middle** a structure with `terrain_adaptation` may reach is 116 blocks, without it 128.
+- **Left out** alone is what is wrong: a piece whose file is missing, a processor of an unknown kind. The log names it, and the rest of
+  the structure is there.
+
+The example has a village on stilts, [its files](../addons/saltmarsh.mcaddon/behaviour/worldgen): a square with a fire, walks over the
+water, crossings and huts, which stands here and there in the salt marsh.
+
+### Biomes of an add-on
+
+A biome of an add-on is a biome for players of both editions: `/locate biome marsh:salt_marsh` finds it, F3 on Java names it,
+and rules, mobs and scripts of the add-on go by its tags.
+
+- **Where it is** `minecraft:replace_biomes` says: it takes a part of the land of other biomes, in patches. Flint gives it as much of
+  their land as Mojang's server does for the same `amount`. A biome without it is nowhere, on Bedrock too, and is left out.
+- **Its ground** is what the `minecraft:surface_builder` and the adjustments and steep slopes beside it say: a top, what is
+  below it, the bottom of its waters, puddles, a mesa's bands of clay, the layers of the Nether, blocks by a noise. The add-on's own
+  blocks can be in all of it. The hills and valleys stay those that were there, as on Bedrock.
+- **What lives and grows there**: whatever the rules of the add-on put into it, and besides that what is in the biome of the game
+  whose tags are most like its own. One tagged `swamp` has a swamp's trees and frogs. One with tags the game knows nothing of
+  has bare ground, with ores and caves like all land.
+- **How it looks and sounds** comes from the resource pack: colours of sky, water, grass and leaves, fog, ash and spores, ambient
+  sounds and music. What Java has no word for (how clear the water is, the lighting) is there for Bedrock players.
+- **Not taken**: what an add-on changes in a biome of the game's own.
+- **Other plugins** may bring biomes too, and nobody has to know of the others: [how plugins do the same](land.md#a-biome-among-the-games-own).
+
+### Changes to the game's own mobs and loot
+
+Many add-ons change what is in the game already: zombies that hit harder, better treasure in dungeons. Players of both editions
+have these changes:
+
+- **Mobs of the game's** (`entities/zombie.json` with the identifier `minecraft:zombie`): health, speed, damage, how far they see,
+  how hard they are to push, size, experience, whether fire hurts them and daylight burns them, and which loot table they drop from.
+  Such a file is a copy of Mojang's with something different in it, so Flint compares the two and takes what differs. One that walks
+  twice as fast on Bedrock does so on Java too. What else is different in it (how it behaves, its `events`) stays as the game has it, and the
+  log says what.
+- **Loot tables of the game's** (`loot_tables/entities/zombie.json`, `loot_tables/chests/simple_dungeon.json`) stand in for the
+  game's for whatever uses them: mobs, chests, brushes, fishing, bartering. A husk drops what a zombie does, as on Bedrock. Tables that are
+  just as Mojang has them change nothing.
+- When the add-on goes, all of that goes with it: nothing is kept in the world.
+
+[Other plugins do the same](mobs.md#changing-the-games-own-mobs).
 
 ## What is different, and what is left out
 
@@ -89,8 +146,8 @@ An add-on's rules put its trees, flowers and huts into land that players of both
 - **What is the game's own comes from Mojang.** Flint has none of the game's pictures in it. When an add-on names one, the server
   fetches it from [the files that Mojang publishes for makers of packs](https://github.com/Mojang/bedrock-samples), once, and
   keeps it in `cache/`: for that the first start needs the internet. An item whose picture is nowhere is pink and black.
-- **The game's own things stay as they are.** Changes to `minecraft:zombie`, new pictures for vanilla blocks and
-  screens (`ui/`) are not taken.
+- **Of the game's own things some can be changed**: what [mobs are like and drop, and what chests hold](#changes-to-the-games-own-mobs-and-loot).
+  Its items, blocks, biomes, recipes, pictures and screens (`ui/`) stay as they are.
 - **What one walks against** is one of [the shapes blocks can have](blocks.md#models-and-shapes): a full block, a slab, a
   thin rod, a sheet on the ground, or nothing at all.
 - **Pictures in a block's model** are at most 256 pixels wide. Pictures of blocks move as `flipbook_textures.json` says, but all of
@@ -185,7 +242,7 @@ belong in there.
 
 The example [`saltmarsh.mcaddon`](../addons/saltmarsh.mcaddon) has one of everything: amber with its ore, tools and
 armour, tea and salted fish, a chair, a lamp and a bundle of reeds, pebbles to throw, a heron, a mudling, a script and a function. In its swamps grow
-cattails and willows, and here and there stands a hide for whoever watches herons. Its
+cattails and willows, and here and there stands a hide for whoever watches herons, or a whole village on stilts. Its
 [tests](../addons/saltmarsh/tests/saltmarsh.test) show what may be asked. Whoever wants more than an add-on can do
 writes [a plugin](../README.md#writing-a-plugin-in-rust) or [a script of Flint's](../js/README.md#scripts), and
 both can use the add-on's things by their names.

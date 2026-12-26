@@ -199,6 +199,7 @@ pub mod tests {
             world_files: Vec::new(),
             sounds: Vec::new(),
             mobs: Vec::new(),
+            mob_changes: Vec::new(),
             pack_files: Vec::new(),
             look: Vec::new(),
             player_animations: Vec::new(),

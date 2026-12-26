@@ -408,7 +408,9 @@ Content::new()
   water, the fog, the ambient sounds, the music, ash and spores. A sound of your own can be among
   them, by its id (`gems:hum`). To say it better for Bedrock, add the biome's file yourself with
   `bedrock_file`, under `biomes/`: Flint leaves out its own then.
-- To lay out biomes in the overworld, merge into `minecraft/dimension/overworld.json`:
+- A biome that is to be somewhere in the game's own land needs one more key:
+  [A biome among the game's own](#a-biome-among-the-games-own).
+- To lay out all biomes of the overworld anew, merge into `minecraft/dimension/overworld.json`:
   `{"generator": {"biome_source": {...}}}`. This changes what the world's own settings say
   for as long as the plugin is there, and is never saved in the world. (When the old source
   names a `preset`, take it out with `"preset": null`.) Superflat and debug worlds
@@ -442,6 +444,41 @@ Nobody appears on top of a huge tree or a pillar of rock in such land: as soon a
 (with files like these, with something that grows on the surface, or by making the land itself), Flint
 looks for safe ground for new players and for those who come back without a bed. A plugin has nothing
 to do for that. Trees are known by the tags `leaves` and `logs`, so put blocks of your own into them.
+
+### A biome among the game's own
+
+Minecraft's files name all biomes of a dimension in one place, so of two plugins that each want to add one, only the last would
+have its way. With Flint a biome says in its own file where it wants to be:
+
+```json
+{
+  "flint:like": "minecraft:forest",
+  "flint:land": {
+    "takes": [{"dimension": "minecraft:overworld", "from": ["minecraft:plains", "#minecraft:is_forest"], "share": 0.2, "size": 400}],
+    "ground": {
+      "type": "minecraft:condition",
+      "if_true": {"type": "minecraft:stone_depth", "offset": 0, "add_surface_depth": false, "secondary_depth_range": 0, "surface_type": "floor"},
+      "then_run": {"type": "minecraft:block", "result_state": {"id": "minecraft:podzol"}}
+    }
+  },
+  "temperature": 0.4,
+  "effects": {"grass_color": "#8a9a4b", "water_color": "#3f6f73"}
+}
+```
+
+That is all of `gems/worldgen/biome/old_wood.json`, and it goes in with `world_file` like any other; a script puts it into
+`content.worldFiles`.
+
+- **`takes`**: of the places where one of the biomes `from` would be, this biome gets a `share` (0 to 1), in patches about `size` blocks
+  wide (16 to 10,000, 300 if you leave it out). Where two biomes want the same place, one of them gets it, always the same one for a seed.
+- **`ground`** is a material rule, as in `noise_settings`, for this biome alone. Where it says nothing the dimension's own rule counts, and
+  without it the ground is that of any land. Plugins' blocks may be in it.
+- **`flint:like`**: whatever the file does not say is as in that biome, its features and mobs too.
+  `{"biome": "minecraft:forest", "without": ["minecraft:forest_flowers"]}` leaves out some of what grows there.
+- The shape of the land stays: such a biome lies on the hills, rivers and coasts that are there. For other hills there are `noise_settings`.
+- Tags do the rest, with `tag(TagKind::Biome, ...)`: `minecraft:is_overworld`, `minecraft:has_structure/village_plains` and the like.
+- The files of any data pack may have these keys. In superflat worlds and those of a single biome they do nothing.
+- To see where it is: `/locate biome gems:old_wood`.
 
 ## Biomes that look different for a time
 

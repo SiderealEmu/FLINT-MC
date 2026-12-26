@@ -181,6 +181,29 @@ server::set_attack_target(id, Some(intruder.id))?;
 - `attribute` and `set_attribute` read and change strengths of players and mobs
   (`"minecraft:scale"`, `"minecraft:attack_damage"`). The world keeps them.
 
+### Changing the game's own mobs
+
+```rust
+fn content() -> Content {
+    Content::new()
+        .mob_change(MobChange::new("minecraft:zombie").health(30.0).damage(5.0).burns_in_daylight(false))
+        .mob_change(MobChange::new("minecraft:creeper").speed(0.3).experience(15).sounds("", "gems:growl", "gems:growl"))
+}
+```
+
+Every zombie there is has 30 half hearts now, on both editions, wherever it comes from. Whatever you leave out stays as the
+game has it.
+
+- **Its strengths** are the same attributes as for a mob of your own. `experience`, `fireproof`, `burns_in_daylight` and `sounds`
+  (now and then, when hurt, when dying; `""` is silence) can be changed too. What it drops is changed by a
+  [`LootChange`](game.md#loot).
+- **It is never saved in the world.** Zombies that were there before have it as well, and when the plugin goes they are as they
+  were. A zombie that a command or a plugin gave other strengths keeps those.
+- **What the game deals by chance or by size**: a horse has just the health and speed that you say, and so have all horses. Slimes,
+  magma cubes and sulfur cubes keep the health, speed and strength of their size. A tame wolf has at least the 40 it has in the game.
+- A mob of your own that is made like a zombie has what is said of zombies, but for what you say of it.
+- Where two plugins say something of the same strength of the same mob, the later one's word counts, and the log names both.
+
 ## Guards and companions
 
 `walk_to` sends a mob somewhere once. A **task** is what it does until it is told something else, and a

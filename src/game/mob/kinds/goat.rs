@@ -182,7 +182,7 @@ impl Behavior for Goat {
         finalize_base(m, cx, group);
     }
     fn age_boundary_reached(&self, m: &mut Mob) {
-        m.attrs.set_base(attr::ATTACK_DAMAGE, if m.is_baby() { 1.0 } else { 2.0 });
+        m.attrs.set_base(attr::ATTACK_DAMAGE, if m.is_baby() { 1.0 } else { m.told_attr(attr::ATTACK_DAMAGE, 2.0) });
     }
     // A baby has its own size (`BABY_DIMENSIONS`), and a leaping goat pulls its legs in.
     fn age_scale(&self, _m: &Mob) -> f64 {

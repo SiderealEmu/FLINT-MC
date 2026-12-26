@@ -38,9 +38,19 @@ pub fn parse(t: &str, v: &Value) -> R<Option<Arc<Feature>>> {
 
 // ---------------------------------------------------------------- blocks
 
+/// How a file of a data pack names a block by what Bedrock calls it: `{ "flint:bedrock": "minecraft:planks", "states": {} }`. The
+/// files of an add-on do, where they are otherwise what Java has.
+pub(in crate::world::worldgen) const BEDROCKS: &str = "flint:bedrock";
+
+/// Such a block; None: it is named as Java does.
+pub(super) fn by_bedrock(v: &Value) -> Option<R<u16>> {
+    let name = v.get(BEDROCKS)?;
+    Some(block(&json!({ "name": name, "states": v.get("states") })))
+}
+
 /// A block as an add-on's file names it: `minecraft:oak_log`, `{ name, states }`, or one of its own as Flint has it
 /// (`cool:reeds[age=3]`).
-pub(super) fn block(v: &Value) -> R<u16> {
+pub(in crate::world::worldgen) fn block(v: &Value) -> R<u16> {
     let name = v.as_str().or_else(|| v.get("name")?.as_str()).ok_or_else(|| format!("{v} is no block"))?;
     let unknown = || format!("there is no block {name}");
     if name.contains(':') && !name.starts_with("minecraft:") {
@@ -1030,7 +1040,7 @@ impl Building {
 // ---------------------------------------------------------------- reading
 
 /// A block as Java's features want to have it.
-fn told(s: u16) -> Value {
+pub(in crate::world::worldgen) fn told(s: u16) -> Value {
     let name = block_name(s);
     let props: serde_json::Map<String, Value> = registry().props(s).map(|(k, v)| (k.to_string(), Value::from(v))).collect();
     let name = if name.contains(':') { name.to_string() } else { format!("minecraft:{name}") };

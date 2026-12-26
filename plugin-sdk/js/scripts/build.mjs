@@ -46,6 +46,8 @@ package flint:script {
     /// What Java calls an item, a block or a sound of Bedrock's.
     java-item: func(name: string, data: u32) -> option<string>;
     java-sound: func(name: string) -> option<string>;
+    /// Whether the game's own data pack has a file: \`worldgen/template_pool/village/plains/houses\`.
+    java-has: func(path: string) -> bool;
     /// A file of the game's own resource pack, as Mojang publishes it for people who make packs, and a picture of it.
     game: func(path: string) -> option<list<u8>>;
     game-picture: func(path: string, how: string, most: u32) -> option<tuple<list<u8>, u32, u32>>;
@@ -54,6 +56,8 @@ package flint:script {
     java-block: func(name: string, states: string) -> option<string>;
     bedrock-block: func(block: string) -> option<tuple<string, string>>;
     mob-has: func(mob: string, what: string) -> bool;
+    /// The base value one of the game's mobs has of an attribute.
+    mob-usual: func(mob: string, attribute: string) -> option<f64>;
   }
   /// The time in the overworld with all its days, in ticks: add-ons count those.
   interface clock {
