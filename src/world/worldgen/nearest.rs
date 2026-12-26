@@ -58,7 +58,7 @@ struct Best {
 #[inline]
 fn square(s: Span, t: i64) -> i64 {
     let d = Param::from(s).distance(t);
-    d * d
+    d.wrapping_mul(d)
 }
 
 /// How near a box comes at least, and how far away it is at most, from values between `low` and `high`.
