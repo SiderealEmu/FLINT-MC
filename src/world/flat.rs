@@ -27,6 +27,9 @@ pub struct FlatSettings {
     pub biome: String,
 }
 
+/// What vanilla says of a flat world without a biome, or with one nobody knows. It is no mistake.
+pub const PLAINS: &str = "Unknown biome, defaulting to plains";
+
 /// What reading generator-settings gave: the settings (None when vanilla falls back to its
 /// default flat preset) and the error lines vanilla logs, in its order.
 pub struct Parsed {
@@ -83,7 +86,7 @@ impl FlatSettings {
         };
         // The constructor runs on the (partial) result.
         let biome = biome.unwrap_or_else(|| {
-            errors.push("Unknown biome, defaulting to plains".into());
+            errors.push(PLAINS.into());
             "minecraft:plains".into()
         });
         let settings = FlatSettings { structure_overrides: overrides, layers, lakes: lakes.0.unwrap_or(false), features: features.0.unwrap_or(false), biome };

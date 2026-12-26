@@ -226,10 +226,21 @@ impl Aquifer {
         Aquifer::Noise(Box::new(aq))
     }
 
-    /// What a block is. With a density that is not a number (`cells`: one that is 0 or less),
-    /// `ASK` if more has to be known of it.
+    /// What a block is.
     #[inline]
     pub fn compute(&mut self, ctx: &mut Ctx, x: i32, y: i32, z: i32, density: f64) -> u16 {
+        self.block::<false>(ctx, x, y, z, density)
+    }
+
+    /// The same where a density that is not a number stands for one of 0 or less that is not worked out yet: `ASK` if it has
+    /// to be. (A pack's function can also come to no number at all, the root of -1 for one.)
+    #[inline]
+    pub fn compute_or_ask(&mut self, ctx: &mut Ctx, x: i32, y: i32, z: i32, density: f64) -> u16 {
+        self.block::<true>(ctx, x, y, z, density)
+    }
+
+    #[inline]
+    fn block<const ASKS: bool>(&mut self, ctx: &mut Ctx, x: i32, y: i32, z: i32, density: f64) -> u16 {
         match self {
             Aquifer::Disabled(p) => {
                 if density > 0.0 {
@@ -238,7 +249,7 @@ impl Aquifer {
                     p.at(x, y, z).at(y)
                 }
             }
-            Aquifer::Noise(a) => a.compute(ctx, x, y, z, density),
+            Aquifer::Noise(a) => a.block::<ASKS>(ctx, x, y, z, density),
         }
     }
 
@@ -325,7 +336,7 @@ impl NoiseAquifer {
         (((gy - self.min_gy) * self.size_gz + (gz - self.min_gz)) * self.size_gx + (gx - self.min_gx)) as usize
     }
 
-    fn compute(&mut self, ctx: &mut Ctx, x: i32, y: i32, z: i32, density: f64) -> u16 {
+    fn block<const ASKS: bool>(&mut self, ctx: &mut Ctx, x: i32, y: i32, z: i32, density: f64) -> u16 {
         if density > 0.0 {
             self.schedule_fluid_update = false;
             return SOLID;
@@ -374,7 +385,7 @@ impl NoiseAquifer {
             self.schedule_fluid_update = true;
             return fluid;
         }
-        if density.is_nan() {
+        if ASKS && density.is_nan() {
             return ASK;
         }
         let mut barrier = f64::NAN;
