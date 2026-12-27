@@ -244,7 +244,7 @@ fn ingredient_problem(name: &str, plugin_items: &[(String, u8)], plugin_ok: bool
         return (!plugin_ok)
             .then(|| format!("\"{name}\" is a plugin item, which the stonecutter cannot take (Java tells items apart only by their vanilla item)"));
     }
-    Some(format!("\"{name}\" is not an item (a vanilla item is minecraft:<name>, a plugin item <plugin>:<name>)"))
+    Some(super::near::not_item(format!("\"{name}\" is not an item (a vanilla item is minecraft:<name>, a plugin item <plugin>:<name>)"), name))
 }
 
 fn problem(r: &CustomRecipe, plugin_items: &[(String, u8)]) -> Option<String> {
@@ -328,7 +328,7 @@ fn problem(r: &CustomRecipe, plugin_items: &[(String, u8)]) -> Option<String> {
     let most = match (vanilla_item(&r.output), plugin_items.iter().find(|(id, _)| *id == r.output)) {
         (Some(id), _) => items::item(id).max_stack.max(1),
         (None, Some((_, stack))) => *stack,
-        (None, None) => return Some(format!("it makes \"{}\", which is not an item (a vanilla item is minecraft:<name>)", r.output)),
+        (None, None) => return Some(super::near::not_item(format!("it makes \"{}\", which is not an item (a vanilla item is minecraft:<name>)", r.output), &r.output)),
     };
     if r.count == 0 || r.count > most {
         return Some(format!("it makes {} of {}, which stacks to {most}", r.count, r.output));

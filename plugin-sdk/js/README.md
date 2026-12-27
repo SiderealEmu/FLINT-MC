@@ -178,7 +178,7 @@ its answer comes too late: decide before the first `await`, in a function that i
 
 | | |
 | --- | --- |
-| `await sleep(20)` | goes on a second later (20 ticks) |
+| `await sleep(20)`, `await sleep('10m')` | goes on a second later (20 ticks), or ten minutes |
 | `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `true` or `false`, or a list with what each field holds; `undefined` when they closed it or left |
 | `await shop.click()` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `const shop = openMenu(player, menu)` shows: its `slot` and `click`; `undefined` when it is closed |
 | `await fetch(url, { method, headers, body })` | a [web request](../guide/data.md#web-requests), as in a browser, to the hosts the owner allows |
@@ -189,7 +189,7 @@ its answer comes too late: decide before the first `await`, in a function that i
 After a wait the world has moved on: a player may have left. `server.getPlayer(player.id)` says
 how they are now, or `undefined`.
 
-`after(ticks, f)` and `every(ticks, f)` run something later or again and again, and `cancel(task)` ends it.
+`after(20, f)` and `every('10m', f)` run something later or again and again, and `cancel(task)` ends it.
 `setTimeout` and `setInterval` are there too, in milliseconds, but nothing runs between two ticks.
 
 ## Lines that stay open

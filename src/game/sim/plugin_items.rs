@@ -119,7 +119,7 @@ impl Sim {
         if !self.players.contains_key(&id) {
             return Err("no such player".into());
         }
-        let key = content::cooldown_named(item).ok_or_else(|| format!("unknown item {item}"))?;
+        let key = content::cooldown_named(item).ok_or_else(|| crate::plugin::near::item(item))?;
         self.start_group_cooldown(id, key, ticks.min(i32::MAX as u32) as i32);
         Ok(())
     }
@@ -131,7 +131,7 @@ impl Sim {
 
     pub(super) fn plug_shoot(&mut self, shooter: i32, shot: &pl::Shot) -> Result<i32, String> {
         let short = shot.kind.strip_prefix("minecraft:").unwrap_or(&shot.kind);
-        let ty = mob::types::by_name(short).ok_or_else(|| format!("unknown entity {}", shot.kind))?;
+        let ty = mob::types::by_name(short).ok_or_else(|| crate::plugin::near::entity(&shot.kind))?;
         let class = pj::class(ty)
             .filter(|c| matches!(c, Class::Arrow | Class::Throwable | Class::Hurting))
             .ok_or_else(|| format!("{} is nothing to shoot or throw", shot.kind))?;

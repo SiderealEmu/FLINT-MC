@@ -1,16 +1,7 @@
 // What the server's owner can set about the plugin: named in `settings` of the plugin object, read
 // and changed as fields of `settings` here.
 import { server } from './server.js'
-
-const long = { t: 1, s: 20, m: 1200, h: 72000, d: 1728000, w: 12096000 }
-
-/** So many ticks: a number of them, or `'30s'`, `'10m'`, `'1h 30m'`. */
-function ticks(time, where) {
-  if (typeof time === 'number') return time
-  const parts = /^\s*(\d+(\.\d+)?\s*[tsmhdw]\s*)+$/.test(time) ? time.match(/\d+(\.\d+)?\s*[tsmhdw]/g) : undefined
-  if (!parts) throw new TypeError(`${where} is ${JSON.stringify(time)}, not a time such as '30s', '10m' or '1h 30m'`)
-  return Math.round(parts.reduce((sum, part) => sum + parseFloat(part) * long[part.at(-1)], 0))
-}
+import { ticks } from './time.js'
 
 // How each kind is written, and what the server takes for it.
 const bounds = ['least', 'most']

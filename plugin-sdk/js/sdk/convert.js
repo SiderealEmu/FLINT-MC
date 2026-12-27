@@ -90,6 +90,8 @@ const kinds = {
     return (given, where) => {
       const value = first(given)
       if (!isObject(value) || Array.isArray(value)) wrong(where, `an object with ${some(Object.keys(of))}`, value)
+      // (Who wrote `ticks` for `duration` is told of that, and not that `duration` is missing.)
+      if (strict && where !== null) for (const key in value) if (!Object.hasOwn(of, key) && value[key] !== undefined) notThere(where, key, of)
       const out = {}
       for (const { field, left, to } of fields) {
         let own = value[field]
@@ -148,6 +150,8 @@ const lists = {
     const pairs = of[0] === 'tuple' && of.length === 3
     return (value, where) => {
       if (fits && value instanceof fits) return value
+      // `{ sharpness: 5 }`
+      if (of === 'Enchantment' && isPlain(value)) value = Object.entries(value).map(([id, level]) => ({ id, level }))
       if (pairs && !Array.isArray(value)) value = value instanceof Map ? [...value] : isPlain(value) ? Object.entries(value) : value
       if (ArrayBuffer.isView(value) || value instanceof Set) value = [...value]
       if (!Array.isArray(value)) wrong(where, 'a list', value)

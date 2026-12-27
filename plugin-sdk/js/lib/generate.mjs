@@ -193,6 +193,7 @@ export function declarations(api) {
         const numbers = { u16: 'Uint16Array', u32: 'Uint32Array', s32: 'Int32Array', f32: 'Float32Array', f64: 'Float64Array' }[item.is]
         if (numbers) return saying ? `ArrayLike<number>` : numbers
         const inner = ts(of, saying)
+        if (saying && item.name === 'enchantment') return `${inner}[] | Record<string, number>`
         const list = /[|{]/.test(inner) ? `Array<${inner}>` : `${inner}[]`
         // Pairs can be written as an object.
         if (saying && item.is === 'tuple' && item.of.length === 2 && ['string', 'char'].includes(item.of[0].is)) return `${list} | Record<string, ${ts(item.of[1], saying)}>`

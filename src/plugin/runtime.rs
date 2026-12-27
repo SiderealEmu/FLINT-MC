@@ -5509,7 +5509,7 @@ impl server::Host for State {
         if !self.host.there() {
             return Err("the server is not running yet".into());
         }
-        super::finds::lines(&table).ok_or_else(|| format!("there is no loot table {table}"))
+        super::finds::lines(&table).ok_or_else(|| super::near::of("loot table", &table, "loot_table"))
     }
 
     fn loot_with(&mut self, item: String) -> Vec<String> {

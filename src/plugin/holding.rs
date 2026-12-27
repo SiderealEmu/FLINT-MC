@@ -43,7 +43,7 @@ impl Items {
             }
             // (An item of another plugin's may only be there later.)
             if space == "minecraft" && crate::data::items::item_id(name).is_none_or(|i| i == 0) {
-                return Err(format!("there is no item {id}"));
+                return Err(super::near::not_item(format!("there is no item {id}"), &id));
             }
             items.ids.insert(id);
         }

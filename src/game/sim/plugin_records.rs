@@ -129,7 +129,7 @@ impl Sim {
         if !self.cmd.adv.has_player(id) {
             return Err(GONE.into());
         }
-        self.cmd.adv.tree.get(advancement).ok_or_else(|| format!("there is no advancement {advancement}"))
+        self.cmd.adv.tree.get(advancement).ok_or_else(|| crate::plugin::near::of("advancement", advancement, "advancement"))
     }
 
     pub(super) fn plug_advancement(&mut self, id: i32, advancement: &str) -> Result<pl::AdvancementProgress, String> {
@@ -223,7 +223,7 @@ impl Sim {
         if from.dimension != to.dimension {
             return Err("the corners are in different dimensions".into());
         }
-        let biome = registry().biome(biome).ok_or_else(|| format!("there is no biome {biome}"))?;
+        let biome = registry().biome(biome).ok_or_else(|| crate::plugin::near::of("biome", biome, "worldgen/biome"))?;
         let (from, to) = (self.plug_block(from)?, self.plug_block(to)?);
         self.fill_biomes(from, to, biome, None).map(|(n, ..)| n as u32).map_err(|e| e.msg().to_plain())
     }
@@ -237,7 +237,7 @@ impl Sim {
 
     pub(super) fn plug_roll_loot(&mut self, table: &str, at: pl::Location, who: Option<i32>, luck: f32) -> Result<Vec<pl::ItemStack>, String> {
         if !crate::game::loot::exists("loot_table", table) {
-            return Err(format!("there is no loot table {table}"));
+            return Err(crate::plugin::near::of("loot table", table, "loot_table"));
         }
         if who.is_some_and(|id| self.entity_position(id).is_none()) {
             return Err("no such entity".into());
@@ -271,7 +271,7 @@ impl Sim {
                 let reg = structure::registry();
                 let wanted: Vec<usize> = ids("worldgen/structure", what)?.iter().filter_map(|id| reg.def(id)).collect();
                 if wanted.is_empty() {
-                    return Err(format!("there is no structure {what}"));
+                    return Err(crate::plugin::near::of("structure", what, "worldgen/structure"));
                 }
                 Box::new(move || locate::nearest_structure(&world, &wanted, origin).map(|([x, _, z], i)| place(&reg.defs[i].full_id(), [x, 0, z])))
             }
@@ -279,7 +279,7 @@ impl Sim {
                 let r = registry();
                 let wanted: Vec<u8> = ids("worldgen/biome", what)?.iter().filter_map(|id| r.biome(id)).collect();
                 if wanted.is_empty() {
-                    return Err(format!("there is no biome {what}"));
+                    return Err(crate::plugin::near::of("biome", what, "worldgen/biome"));
                 }
                 Box::new(move || locate::nearest_biome(&world, &wanted, origin).map(|(pos, b)| place(r.biomes[b as usize].0, pos)))
             }

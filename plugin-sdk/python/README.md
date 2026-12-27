@@ -188,7 +188,7 @@ The other options are `description`, `usage` and `permission`; `@command("name")
 
 | | |
 | --- | --- |
-| `await sleep(20)` | goes on a second later (20 ticks) |
+| `await sleep(20)`, `await sleep("10m")` | goes on a second later (20 ticks), or ten minutes |
 | `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `True` or `False`, or a list with what each field holds; `None` when they closed it or left |
 | `await shop.click()`, `async for click in shop:` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `shop = open_menu(player, menu)` shows: its `slot` and `click`; `None` when it is closed |
 | `await fetch(url, method="POST", headers={...}, body={...})` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows: `.ok`, `.status`, `.headers`, `.text`, `.json()`, `.body` |
@@ -198,7 +198,7 @@ The other options are `description`, `usage` and `permission`; `@command("name")
 
 After a wait the world has moved on: a player may have left. `server.get_player(player.id)` says how they are now, or `None`.
 
-`after(ticks, f)` runs something later, `every(ticks, f)` again and again, and `.cancel()` on what they return ends it.
+`after(20, f)` runs something later, `every("10m", f)` again and again, and `.cancel()` on what they return ends it.
 `@every(20)` before a function does the same from the start of the plugin on.
 
 This is Python's own `asyncio`, turned by the server's ticks: `asyncio.create_task`, `gather`, `timeout`, `Queue`, `Event` and

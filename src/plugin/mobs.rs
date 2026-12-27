@@ -154,7 +154,7 @@ pub fn hatches(item: &str) -> Option<&str> {
 /// The type a mob may be made like, by name.
 fn base_type(name: &str) -> Result<u16, String> {
     let short = name.strip_prefix("minecraft:").unwrap_or(name);
-    let ty = types::by_name(short).ok_or_else(|| format!("there is no mob {name} to make it like"))?;
+    let ty = types::by_name(short).ok_or_else(|| super::near::not_mob(format!("there is no mob {name} to make it like"), name))?;
     let t = types::get(ty);
     let fits = t.has(MobType::SUMMON) && t.has(MobType::LIVING) && !matches!(ty, id::PLAYER | id::ARMOR_STAND | id::MANNEQUIN | id::ENDER_DRAGON);
     if fits { Ok(ty) } else { Err(format!("a mob cannot be made like {name}")) }
@@ -203,7 +203,7 @@ fn sound_id(id: Option<String>) -> Result<Option<String>, String> {
 fn attributes(t: &MobType, said: &[(String, f64)]) -> Result<Vec<(u8, f64)>, String> {
     let mut attrs: Vec<(u8, f64)> = Vec::new();
     for (name, v) in said {
-        let a = attribute(name).ok_or_else(|| format!("there is no attribute {name}"))?;
+        let a = attribute(name).ok_or_else(|| super::near::attribute(name))?;
         if t.attr(a).is_none() {
             return Err(format!("a {} has no {name}, so neither has what is made like it", t.name));
         }

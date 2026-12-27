@@ -187,7 +187,7 @@ fn what_cannot_be_is_refused() {
     assert_eq!(why("redstone_lamp[lit=yes]", flame()), "no block is ever redstone_lamp[lit=yes]");
     assert_eq!(why("redstone_lamp[lit]", flame()), "\"lit\" in redstone_lamp[lit] says no value");
     assert_eq!(why("redstone_lamp[lit=true", flame()), "there is no ] at the end of redstone_lamp[lit=true");
-    assert_eq!(why("stone", vec![particles("flames", [0.5; 3], 1)]), "unknown particle flames");
+    assert_eq!(why("stone", vec![particles("flames", [0.5; 3], 1)]), "unknown particle flames: did you mean minecraft:flame?");
     assert_eq!(why("stone", vec![particles("flame", [0.5; 3], 0)]), "an effect comes once in 1 to 72000 ticks, not 0");
     assert_eq!(why("stone", vec![particles("flame", [0.5, 9.0, 0.5], 1)]), "an effect is at most 4 blocks from the middle of its block");
     assert_eq!(why("stone", vec![particles("flame", [f64::NAN, 1.0, 0.5], 1)]), "an effect is at most 4 blocks from the middle of its block");

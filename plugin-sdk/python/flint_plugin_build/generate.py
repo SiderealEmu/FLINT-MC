@@ -148,6 +148,8 @@ class Stubs:
             words = f"Sequence[{self.of(inner, True)}]"
             # Pairs can be written as a dict.
             pairs = inner.kind == "tuple" and len(inner.of) == 2 and inner.of[0].kind in ("string", "char")
+            if inner.kind == "named" and inner.name == "enchantment":
+                return f"Mapping[str, int] | {words}"
             return f"Mapping[str, {self.of(inner.of[1], True)}] | {words}" if pairs else words
         return "float" if kind.startswith("f") else "int"
 

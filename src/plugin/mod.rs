@@ -72,6 +72,7 @@ pub mod menu_pictures;
 pub mod mobs;
 pub mod mods;
 mod moving;
+pub mod near;
 pub mod models;
 mod modules;
 pub mod net;
@@ -1030,7 +1031,7 @@ pub trait Host {
         Vec::new()
     }
     fn advancement(&mut self, id: i32, advancement: &str) -> Result<AdvancementProgress, String> {
-        Err(format!("there is no advancement {advancement}"))
+        Err(near::of("advancement", advancement, "advancement"))
     }
     /// Give or take away an advancement, or one step of it.
     fn set_advancement(&mut self, id: i32, advancement: &str, step: Option<&str>, has: bool) -> Result<bool, String> {

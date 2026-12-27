@@ -202,7 +202,7 @@ fn problem(e: &CustomEnchantment, has_tag: impl Fn(&str) -> bool) -> Option<Stri
         }
         // (Plugins' items are only known later, and one may be there only with another plugin.)
         let vanilla = x.strip_prefix("minecraft:")?;
-        items::item_id(vanilla).is_none_or(|i| i == 0).then(|| format!("there is no item {x}"))
+        items::item_id(vanilla).is_none_or(|i| i == 0).then(|| super::near::not_item(format!("there is no item {x}"), &x))
     };
     if !good_name {
         return Some("its name must be 1 to 64 lowercase letters, digits and _".into());
@@ -227,7 +227,7 @@ fn problem(e: &CustomEnchantment, has_tag: impl Fn(&str) -> bool) -> Option<Stri
     }
     for a in &e.attributes {
         if super::mobs::attribute(&a.attribute).is_none() {
-            return Some(format!("there is no attribute {}", a.attribute));
+            return Some(super::near::attribute(&a.attribute));
         }
         if !a.amount.is_finite() || !a.per_level.is_finite() {
             return Some(format!("by how much it changes {} is no number", a.attribute));

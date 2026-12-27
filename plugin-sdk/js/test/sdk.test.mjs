@@ -79,13 +79,16 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   assert.deepEqual(say('what is usual', (s, p) => s.sendTitle(p, 'Hi')), [['sendTitle', 7, 'Hi', '', 10, 70, 20]])
   assert.deepEqual(say('some of it', (s, p) => s.sendTitle(p, 'Hi', undefined, 0)), [['sendTitle', 7, 'Hi', '', 0, 70, 20]])
   assert.deepEqual(say('one particle', (s, p) => s.spawnParticle('flame', p))[0].slice(3), [1, { x: 0, y: 0, z: 0 }, 0, undefined])
+  assert.deepEqual(say('levels', (s, p) => s.giveItem(p, { id: 'sword', enchantments: { sharpness: 5 } }))[0][2].enchantments, [{ id: 'sharpness', level: 5 }])
   assert.deepEqual(errors, [])
+  say('', (s, p) => s.addEffect(p, { id: 'speed', ticks: 100 }))
   say('', s => s.giveItem('Holder', 'stone'))
   say('', s => s.removeEntity('63e21151-f282-3ed8-b57c-75da3ac886a3'))
   say('', (s, p) => s.playSound(p, 'chime'))
   say('', (s, p) => s.sendMessage([p], 'x'))
   say('', (s, p) => s.teleport(p, { x: 1, y: 2, z: 3, world: 'nether' }))
   assert.deepEqual(errors.map(line => line.slice('onJoin failed: TypeError: '.length)), [
+    'addEffect: effect has "ticks", which means nothing there: it can have id, amplifier, duration, particles',
     'giveItem: player is "Holder", not a player or its id: ask server.findPlayer(...) for it (giveItem takes player, item)',
     'removeEntity: id is "63e21151-f282-3ed8-b57c-75da3ac886a3", not an entity or its id: ask server.entityByUuid(...) for it',
     'playSound: sound is { id, name, uuid, opLevel, location }, not a text (playSound takes sound, at, volume, pitch, only)',
@@ -448,7 +451,7 @@ test('waiting for ticks, forms and the web', async () => {
         console.log('a')
         await sleep(20)
         console.log('b')
-        const task = every(5, () => { console.log('again'); cancel(task) })
+        const task = every('0.25s', () => { console.log('again'); cancel(task) })
       },
       async onJoin(player) {
         console.log('form', await ask(player, { input: { title: 'T', fields: [{ text: { label: 'L' } }, { toggle: { label: 'S' } }] } }))

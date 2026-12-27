@@ -19,7 +19,7 @@ pub const IDLE: Duration = Duration::from_secs(30);
 fn block(name: &str) -> Result<BlockInput, String> {
     match parse(&Parser::BlockState, &mut Reader::new(name), &ParseCtx::new(4)) {
         Ok(Arg::Block(b)) => Ok(b),
-        _ => Err(format!("unknown block {name}")),
+        _ => Err(super::near::block(name)),
     }
 }
 
@@ -110,7 +110,7 @@ mod tests {
 
     #[test]
     fn mistakes_in_a_plugins_chunk_are_told() {
-        assert_eq!(land(made(&["mud_brick"], &[0], &[])), Err("unknown block mud_brick".into()));
+        assert_eq!(land(made(&["mud_brick"], &[0], &[])), Err("unknown block mud_brick: did you mean minecraft:mud_bricks?".into()));
         assert_eq!(land(made(&["stone"], &[0, 1], &[])), Err("there is no block 1 in its palette of 1".into()));
         let torn = land(made(&["chest"], &[0], &[(0, "{Items")])).unwrap_err();
         assert!(torn.starts_with("what is in block 0 cannot be read"), "{torn}");

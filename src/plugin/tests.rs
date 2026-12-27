@@ -2660,7 +2660,7 @@ fn plugins_make_land_on_other_threads() {
     let ask = |land: &str| bad.make(&wanted(land, 0, 0));
     let stone = crate::data::generated::STONE;
     assert_eq!(ask("reach").unwrap().blocks[0], stone, "nothing there is to be done but land");
-    assert_eq!(ask("blocks"), Err(Trouble::Mistake("unknown block mud_brick".into())));
+    assert_eq!(ask("blocks"), Err(Trouble::Mistake("unknown block mud_brick: did you mean minecraft:mud_bricks?".into())));
     assert_eq!(ask("tired"), Err(Trouble::Mistake("no more".into())), "it is the same copy as before");
     let began = Instant::now();
     assert_eq!(ask("spin"), Err(Trouble::Mistake("it ran for too long".into())));

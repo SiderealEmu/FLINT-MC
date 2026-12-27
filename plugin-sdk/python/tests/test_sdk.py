@@ -57,6 +57,7 @@ class Says(unittest.TestCase):
         self.assertEqual(self.sent("spawn_particle", "flame", (1, 2, 3))[2:], [1, t.Vec3(0, 0, 0), 0.0, None])
         self.assertEqual(self.sent("raycast", (1, 2, 3), (0, 1, 0), 5)[3:], [t.RayStops.BLOCKS, None])
         self.assertEqual(self.sent("translate", "key"), ["key", [], "en_us"])
+        self.assertEqual(self.sent("give_item", 1, {"id": "sword", "enchantments": {"sharpness": 5}})[1].enchantments, [t.Enchantment("sharpness", 5)])
 
     def test_a_dimension_is_its_id_as_well(self):
         t, info = self.t, lambda dimension, id: SimpleNamespace(dimension=dimension, id=id)
@@ -411,7 +412,7 @@ class Waiting(unittest.TestCase):
                 except TimeoutError:
                     call.reply("too late")
 
-            clock = every(20, lambda: server.broadcast("tick"))
+            clock = every("1s", lambda: server.broadcast("tick"))
             after(5, clock.cancel)
             """,
             show_form=lambda player, form, numbers=iter(range(1, 9)): next(numbers),

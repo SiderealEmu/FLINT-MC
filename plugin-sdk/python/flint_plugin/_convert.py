@@ -161,6 +161,9 @@ def list_of(of):
         if type(value) is not list:
             if pairs and isinstance(value, Mapping):
                 value = list(value.items())
+            # `{"sharpness": 5}`
+            elif of == "Enchantment" and isinstance(value, Mapping):
+                value = [{"id": id, "level": level} for id, level in value.items()]
             elif isinstance(value, (str, bytes, Mapping)):
                 wrong(where, "a list", value)
             else:
