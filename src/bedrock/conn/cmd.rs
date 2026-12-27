@@ -163,8 +163,15 @@ fn raid_title(name: &Text) -> Option<String> {
 }
 
 /// `TextPacket`'s types: chat as it is, and the popup of tips.
-const TEXT_RAW: u8 = 0;
+pub(super) const TEXT_RAW: u8 = 0;
 const TEXT_TIP: u8 = 5;
+/// How many bytes a message has at most.
+const LONGEST_TEXT: usize = 65_536;
+
+/// As much of a message as the game takes. (An empty one it refuses.)
+fn taken(msg: &str) -> &str {
+    if msg.is_empty() { " " } else { &msg[..msg.floor_char_boundary(LONGEST_TEXT)] }
+}
 
 impl Conn {
     pub(super) fn message_event(&mut self, text: &Text, overlay: bool) {
@@ -209,7 +216,7 @@ impl Conn {
             b.bool(false);
             b.u8(0); // category: message only
             b.u8(kind);
-            b.str(msg);
+            b.str(taken(msg));
             b.str(""); // xuid
             b.str(""); // platform chat id
             b.bool(false); // filtered message
@@ -998,6 +1005,12 @@ impl Conn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn messages_are_neither_empty_nor_too_long() {
+        assert_eq!((taken(""), taken("hi")), (" ", "hi"));
+        assert_eq!(taken(&"日".repeat(30_000)).len(), 65_535);
+    }
 
     #[test]
     fn a_bar_that_is_up_is_never_shown_again() {

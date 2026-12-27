@@ -136,6 +136,20 @@ needs gems
 see In the game's video settings there may be a graphics mode called Vibrant Visuals. If you have it, choose it for now. (If not, look at the blocks as they are.)
 see The four red blocks are lit as the iron block beside them is: none is black, and none shines like a lamp.
 
+stop Lava that glows
+only bedrock
+shows night
+/fill ~-5 ~-1 ~7 ~5 ~-1 ~13 minecraft:lava
+/fill ~-1 ~-1 ~14 ~1 ~4 ~15 minecraft:deepslate_bricks
+/fill ~ ~-1 ~14 ~ ~4 ~14 minecraft:air
+/setblock ~ ~4 ~14 minecraft:lava
+/setblock ~7 ~ ~8 minecraft:glowstone
+/setblock ~-7 ~ ~8 minecraft:magma_block
+see If your game has Vibrant Visuals, choose it for this one in the video settings.
+see It is night. The lava before you glows by itself, its bright veins more than the darker spots between them, and so does the lava that falls down the wall.
+see It is about as bright as the glowstone on its left, and not so bright that it is a white patch.
+see Its picture moves as it always does. Without Vibrant Visuals it looks like any other lava.
+
 stop Lamps that glow and one that flows
 needs lamps
 /setblock ~4 ~ ~5 lamps:lamp[level=0]

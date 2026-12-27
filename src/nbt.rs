@@ -920,8 +920,13 @@ pub fn read_network(b: &[u8]) -> R<(Tag, usize)> {
 
 pub fn put_str(out: &mut Vec<u8>, s: &str) {
     let enc = encode_mutf8(s);
-    out.extend_from_slice(&(enc.len().min(u16::MAX as usize) as u16).to_be_bytes());
-    out.extend_from_slice(&enc[..enc.len().min(u16::MAX as usize)]);
+    let mut end = enc.len().min(u16::MAX as usize);
+    // (Half a letter at the end would throw players out: their game takes the text for a broken one.)
+    while enc.get(end).is_some_and(|b| b & 0xc0 == 0x80) {
+        end -= 1;
+    }
+    out.extend_from_slice(&(end as u16).to_be_bytes());
+    out.extend_from_slice(&enc[..end]);
 }
 
 pub fn put_payload(out: &mut Vec<u8>, t: &Tag) {
@@ -1211,6 +1216,18 @@ mod tests {
         assert!(big != copy && copy.holds(&Compound::of(vec![(name(7), Tag::Int(-7))])));
         // Seconds, where each name would have been looked for from the first entry on.
         assert!(begun.elapsed().as_secs() < 20, "{:?}", begun.elapsed());
+    }
+
+    /// What is too long for a text ends with a whole letter.
+    #[test]
+    fn long_texts_end_with_a_whole_letter() {
+        for (letter, len) in [("x", 65_535), ("é", 65_534), ("日", 65_535), ("x日", 65_533), ("x\u{1f600}", 65_535)] {
+            let long = Tag::String(letter.repeat(70_000));
+            let mut out = Vec::new();
+            put_payload(&mut out, &long);
+            assert_eq!((usize::from(u16::from_be_bytes([out[0], out[1]])), out.len()), (len, len + 2), "{letter}");
+            assert!(matches!(read_payload(8, &out), Ok(Tag::String(s)) if s.starts_with(letter)), "{letter}");
+        }
     }
 
     /// The index changes nothing but the time it takes.

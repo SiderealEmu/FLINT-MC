@@ -445,6 +445,9 @@ impl Sim {
                         let fx = (x as f64).clamp(xo as f64 + w, xo as f64 + 16.0 - w);
                         let fz = (z as f64).clamp(zo as f64 + w, zo as f64 + 16.0 - w);
                         let mut cx = env.cx(&region, &scene, &mut out);
+                        // Land in the making knows neither night nor storm (`WorldGenRegion.getSkyDarken` is 0):
+                        // where there is no grass, animals look at how bright it is.
+                        cx.sky_darken = 0;
                         let rule_pos = [fx.floor() as i32, p[1], fz.floor() as i32];
                         if view::has_collision(&region, &spawn_box(t, fx, p[1] as f64, fz))
                             || !spawn::check_rules(t, &cx, &lv, SpawnReason::ChunkGeneration, rule_pos, &mut level_rng)

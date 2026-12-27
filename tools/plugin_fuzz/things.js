@@ -226,9 +226,17 @@ export function things({ rnd, int, pick, chance, value }) {
       effects: undefined,
     }),
   }
+  const sway = quickest => ({ reach: between(0, 4), seconds: between(quickest, 60) })
   return {
     ...Object.fromEntries(Object.entries(kinds).map(([kind, [type, letter]]) => [kind, Array.from({ length: count(kind) }, (_, i) => make[type](letter + i))])),
     playerAnimations: [forPlayers()],
+    leavesInWind: maybe(0.7, () => ({ calm: sway(0.5), storm: sway(0.5) })),
+    plantsInWind: maybe(0.7, () => sway(4)),
+    glowingPictures: several(0, 6, () => ({
+      picture: pick(['blocks/lava_still', 'blocks/lava_flow', 'blocks/magma', 'blocks/grass_side_carried', 'blocks/stone', 'items/apple', 'entity/cow/cow', 'blocks/none', '../manifest', '']),
+      dark: int(256),
+      bright: int(256),
+    })),
     languages: [{ language: 'de_de', texts: JSON.stringify({ 'item.i0': 'Ding', 'block.b0': 'Block' }) }],
   }
 }
