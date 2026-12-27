@@ -48,7 +48,7 @@ to install.
 **For server owners**
 
 - **Light and fast.** Flint needs a fraction of the memory and CPU that vanilla and Paper use
-  for the same players, and it starts in under a second.<!-- benchmark-claim:start --> It is the fastest full Minecraft server in [our benchmark](#how-it-compares).<!-- benchmark-claim:end -->
+  for the same players, and it starts in under a second.<!-- benchmark-claim:start --> It is the fastest full Minecraft server [we've tested](#how-it-compares), ahead of vanilla, Fabric with mods for speed, Paper, Purpur, Canvas and Pumpkin.<!-- benchmark-claim:end -->
 - **Makes land while it is quiet.** If you like, Flint slowly makes the land around the spawn while
   there is little else to do, so that players find it ready ([how](docs/technical.md#land-made-ahead)).
 - **Uses your whole processor.** Mobs, redstone, water and lava work on every core, and so do the
@@ -103,10 +103,10 @@ blocks feel like real ones and can show a server's own lighting and shadows.
 ## How it compares
 
 <!-- benchmark:start (written by bench/compare.py) -->
-**In our benchmark, Flint is the fastest full Minecraft server for 26.4.1.** On a desktop computer
-and a virtual machine in the cloud it had the shortest ticks and used the least CPU and memory of
-all servers that did the whole work. The others were vanilla, Fabric with mods for speed, Paper,
-Purpur, Canvas and Pumpkin.
+**Flint is the fastest full Minecraft server we've tested.** In our benchmark for 26.4.1, on a
+desktop computer and a virtual machine in the cloud, it had the shortest ticks and used the least
+CPU and memory of all servers that did the whole work. The others were vanilla, Fabric with mods for
+speed, Paper, Purpur, Canvas and Pumpkin.
 
 It is our own benchmark, and Flint doesn't win everything:
 
