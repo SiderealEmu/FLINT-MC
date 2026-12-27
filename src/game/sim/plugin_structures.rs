@@ -203,7 +203,7 @@ impl Sim {
         } else if loaded {
             moving::put(m, to, turn);
         } else {
-            return Err("that position is not loaded".into());
+            return Err(super::plugins::NOT_LOADED.into());
         }
         Ok(())
     }

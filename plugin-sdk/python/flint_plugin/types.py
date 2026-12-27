@@ -64,14 +64,40 @@ class _Variant(type):
 _dimensions = set()
 
 
+def _is_word(cls):
+    """`player.game_mode == "survival"`: one of the words of an `enum` is as good as its text."""
+    cls.__eq__ = lambda self, other: self is other or isinstance(other, str) and other.replace("-", "_").upper() == self._name_
+    cls.__hash__ = lambda self: hash(self._name_.lower())
+    cls.__str__ = lambda self: self._name_.lower()
+
+
+def _is_dimension(one):
+    """`player.location.dimension == "minecraft:the_nether"`, and as a text it is its id."""
+    same = one.__eq__
+
+    def equal(self, other):
+        if not isinstance(other, str):
+            return same(self, other)
+        try:
+            return same(self, _convert.convert("Dimension", other, "dimension"))
+        except TypeError:
+            return False  # (There is no such dimension.)
+
+    one.__eq__, one.__str__ = equal, _convert.dimension_id
+
+
 def _name(name, kind, of):
     if kind == "enum" or kind == "flags":
         cls = getattr(_raw, name)
+        if kind == "enum":
+            _is_word(cls)
     elif kind == "record":
         cls = getattr(_raw, name)
         if all(field[1] != "bytes" and field[1][0] not in ("list", "option") for field in of):
             names = [field for field, *_ in of]
             cls.__hash__ = lambda self: hash(tuple([getattr(self, field) for field in names]))
+        if name == "Player":
+            cls.__str__ = lambda self: self.name  # (`f"{player} left"`)
     else:
         members = {"_cases": set(), "__doc__": getattr(_raw, name).__doc__, "__module__": __name__}
         for case, raw, type in of:
@@ -80,6 +106,8 @@ def _name(name, kind, of):
             members[case] = one if type else one()
             one.__qualname__ = f"{name}.{case}"
             one.__module__ = __name__
+            if name == "Dimension":
+                _is_dimension(one)
             if type:
                 one.__hash__ = lambda self: hash((self.__class__, self.value))
             else:

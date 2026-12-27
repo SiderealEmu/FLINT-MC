@@ -138,8 +138,16 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 stops. If `on.enable` raises something, the plugin does not run. If another function does, the error is logged and the
 event goes on.
 
-An event cannot wait. An `async` function may do whatever it likes for as long as it likes, but its answer comes too
-late: decide in a function that is not `async`.
+A function takes what it needs of what the event tells, by the names in the guide: `def x(player, attacker)` is enough for
+`on.damage`. With names of its own it gets the first ones.
+
+An event cannot wait. An `async` function may do whatever it likes for as long as it likes, but what it returns after an
+`await` that had to wait comes too late (the log says so): decide before the first one.
+
+What stands for one of several words can be compared as a text: `player.game_mode == "survival"`,
+`player.location.dimension == "minecraft:the_nether"`. A block is its whole id with its state (`minecraft:stone`,
+`minecraft:oak_log[axis=y]`), and so are the ids of items and mobs without one. `flint-plugin build` says so where a plugin
+compares with what never is (`block == "stone"`) or reads what is nowhere (`player.hp`).
 
 ## Commands
 
@@ -181,6 +189,21 @@ not typed is `None` or the default:
 def gems(call, give=None, to=(), count=1, list=None): ...
 ```
 
+A command whose words do different things is a function for each. They are commands of their own, with all that one can
+have, and `/arena` alone shows how it is used unless there is a function for that, too:
+
+```python
+arenas: dict[str, Location] = {}
+
+@command("arena go")
+def go(call, name: str = "main"):
+    server.teleport(call.player, arenas[name])
+
+@command("arena set", op_level=2)
+def set_arena(call, name: str):
+    arenas[name] = call.player.location
+```
+
 `call.reply(...)` answers whoever ran it, also after an `await`; `call.player` is the player, or `None` for the console
 and command blocks. Other completions for a `str` (Java only):
 
@@ -206,6 +229,7 @@ The other options are `description`, `usage` and `permission`; `@command("name")
 | `await shop.click()`, `async for click in shop:` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `shop = open_menu(player, menu)` shows: its `slot` and `click`; `None` when it is closed |
 | `await fetch(url, method="POST", headers={...}, body={...})` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows: `.ok`, `.status`, `.headers`, `.text`, `.json()`, `.body` |
 | `await websocket(url)`, `await tcp.connect(host, port)` | [lines that stay open](#lines-that-stay-open) |
+| `await when_loaded(start, end)` | brings the land from one corner to the other where nobody is near, so that something can be built there, also as the plugin starts. It [stays loaded](../guide/land.md#chunks-that-stay-loaded) until the plugin stops |
 | `await find_place(near, "biome", "minecraft:desert")` | the nearest [biome, structure or point of interest](../guide/players.md#records-borders-and-finding-places) |
 | `await count(x, z)` | has a `@job` [done on another core](#work-on-other-cores) |
 
@@ -374,15 +398,18 @@ def welcome(player):
 ## Keeping things
 
 `storage` is a dict that is still there after a restart, for whatever JSON can say: `storage["round"] = 3`,
-`storage.get(player.uuid, 0)`. A list or a dict that you change has to be put back to be kept. For more, there is the
-[database](../guide/data.md#a-database):
+`storage.get(player.uuid, 0)`. Places and items can be kept as well: after `storage["spawn"] = player.location`,
+`server.teleport(player, storage["spawn"])` works. A list or a dict that you change has to be put back to be kept. For more,
+there is the [database](../guide/data.md#a-database):
 
 ```python
 db.batch("CREATE TABLE IF NOT EXISTS homes (owner TEXT, name TEXT, x REAL, y REAL, z REAL, PRIMARY KEY (owner, name))")
 db.run("INSERT OR REPLACE INTO homes VALUES (?, ?, ?, ?, ?)", player.uuid, "home", at.x, at.y, at.z)
 for row in db.all("SELECT name, x FROM homes WHERE owner = ?", player.uuid): ...
-found = db.get("SELECT * FROM homes WHERE owner = ? AND name = ?", player.uuid, "home")  # a dict, or None
+found = db.get("SELECT * FROM homes WHERE owner = ? AND name = ?", player.uuid, "home")  # found["x"] or found.x; or None
 ```
+
+The values can be one tuple or list as well (`(player.uuid, "home")`), or have names: `WHERE owner = :owner`, `{"owner": player.uuid}`.
 
 On an item stands what its `components` say: `ItemStack("tripwire_hook", name="Key", components={"custom_data": {"door": 3}})`,
 and `item_data(item).get("door")` reads it ([what else an item has](../guide/items.md#what-else-an-item-has)).

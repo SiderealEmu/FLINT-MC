@@ -1,8 +1,9 @@
 // What a plugin imports: `import { server, after } from 'flint-plugin'`.
 import { version } from 'flint:tables'
+import { convert, dimensionId } from './convert.js'
 import { things } from './names.js'
 import { server } from './server.js'
-import { waitFor } from './waiting.js'
+import { landOf, waitFor } from './waiting.js'
 
 export { Area } from './area.js'
 export { buildingParts } from './building.js'
@@ -32,6 +33,17 @@ export const ask = (player, form) =>
 
 /** Looks for the nearest biome or structure of a kind and waits for it. `undefined`: there is none. */
 export const findPlace = (near, kind, what) => waitFor('place', server.findPlace(near, kind, what))
+
+/** Brings the land from one corner to the other, and waits until it is there: its chunks, for `server.releaseChunks`. */
+export function whenLoaded(from, to = from) {
+  const [a, b] = [convert('BlockPos', from, 'whenLoaded: from'), convert('BlockPos', to, 'whenLoaded: to')]
+  const [[x, toX], [z, toZ]] = [[a.x, b.x], [a.z, b.z]].map(both => both.map(at => Math.floor(at / 16)).sort((a, b) => a - b))
+  const chunks = []
+  // (One more than a plugin may hold is enough to be told so.)
+  for (let i = x; i <= toX; i++) for (let k = z; k <= toZ && chunks.length <= 1024; k++) chunks.push({ dimension: a.dimension, x: i, z: k })
+  server.holdChunks(chunks)
+  return waitFor('land', landOf(chunks))
+}
 
 const store = {
   get(key, otherwise) {
@@ -65,7 +77,21 @@ const toDb = value => {
   if (typeof value === 'boolean') return { integer: value ? 1 : 0 }
   if (typeof value === 'bigint' || Number.isSafeInteger(value)) return { integer: value }
   if (typeof value === 'number') return { real: value }
-  return typeof value === 'string' ? { text: value } : { blob: value }
+  if (typeof value === 'string') return { text: value }
+  if (value instanceof Uint8Array) return { blob: value }
+  throw new TypeError(`the database keeps texts, numbers, bytes and null, and none of ${Array.isArray(value) ? 'lists' : 'objects'}: \`JSON.stringify(...)\` makes a text of one, and \`JSON.parse(...)\` the other way`)
+}
+/** What belongs to the `?` of a statement. All of it can be one list, and one object for places with names (`:owner`). */
+const placed = (sql, values) => {
+  const [one] = values
+  if (values.length !== 1 || one === null || typeof one !== 'object' || one instanceof Uint8Array) return values.map(toDb)
+  if (Array.isArray(one)) return one.map(toDb)
+  const names = [...sql.matchAll(/'[^']*'|"[^"]*"|--[^\n]*|\/\*[^]*?\*\/|[:@$]([A-Za-z_]\w*)/g)].map(([, name]) => name).filter(Boolean)
+  if (!names.length) return [toDb(one)]
+  return [...new Set(names)].map(name => {
+    if (!Object.hasOwn(one, name)) throw new TypeError(`the statement asks for :${name}, and there is only ${Object.keys(one).join(', ') || 'nothing'}`)
+    return toDb(one[name])
+  })
 }
 const fromDb = ({ tag, val }) => (tag === 'null' ? null : tag === 'integer' && Number.isSafeInteger(Number(val)) ? Number(val) : val)
 
@@ -73,13 +99,13 @@ const fromDb = ({ tag, val }) => (tag === 'null' ? null : tag === 'integer' && N
 export const db = {
   /** Every row a query finds, as an object with its columns. */
   all(sql, ...values) {
-    const { columns, rows } = server.dbQuery(sql, values.map(toDb))
+    const { columns, rows } = server.dbQuery(sql, placed(sql, values))
     return rows.map(row => Object.fromEntries(row.map((value, i) => [columns[i], fromDb(value)])))
   },
   /** The first row, or `undefined`. */
   get: (sql, ...values) => db.all(sql, ...values)[0],
   /** Changes something; returns how many rows. */
-  run: (sql, ...values) => Number(server.dbExecute(sql, values.map(toDb))),
+  run: (sql, ...values) => Number(server.dbExecute(sql, placed(sql, values))),
   /** Several statements at once, such as those that make the tables. */
   batch: sql => server.dbBatch(sql),
 }

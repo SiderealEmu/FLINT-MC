@@ -1,4 +1,5 @@
 // Item menus whose clicks somebody waits for.
+import { inSlots } from './convert.js'
 import { server } from './server.js'
 
 /** Those on players' screens, by their numbers. */
@@ -16,7 +17,14 @@ function shows(menu, does) {
   if (!items || typeof items !== 'object') return menu
   if ('item' in items) items = [items]
   if (!Array.isArray(items)) return { ...menu, items: Object.fromEntries(Object.entries(items).map(([slot, item]) => [slot, plain(slot, item)])) }
-  return { ...menu, items: items.map(there => (there?.item ? { ...there, item: plain(there.slot, there.item) } : there)) }
+  return {
+    ...menu,
+    items: inSlots(items).map(({ onClick, ...there }) => {
+      const item = plain(there.slot, there.item)
+      if (typeof onClick === 'function') does.set(Number(there.slot), onClick)
+      return { ...there, item }
+    }),
+  }
 }
 
 /** One of them. What is clicked while nobody waits is kept. */

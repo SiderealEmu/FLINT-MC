@@ -33,6 +33,8 @@ lowercase letters, digits, `-` and `_`; `version`, `description`, `needs` and th
 work on it, let the server take every change at once: `watch = true` under `[plugins]` in `flint.toml`. A mistake in it is told
 in the log, with its file, its line and the code there, and until it is mended the plugin does not run. A call that there
 is not is told as soon as the script is read: `welcome.js:4: there is no server.players: did you mean server.onlinePlayers?`
+So is what events and commands are told and is nowhere (`player.hp`) or never so (`block === 'stone'`: a block is its whole
+id, `minecraft:stone`, and its state, `minecraft:oak_log[axis=y]`).
 
 - Everything on this page that comes from `flint-plugin` (`server`, `sleep`, `ask`, `storage`, `db`, `settings`, ...) is there
   without an `import`, and with one too: the same file can become a plugin that is built.
@@ -191,8 +193,8 @@ Give the object a function with the event's name. What it returns decides:
 
 If the function throws, the error is logged and the event goes on.
 
-An event cannot wait. An `async` function may do whatever it likes for as long as it likes, but
-its answer comes too late: decide before the first `await`, in a function that is not `async`.
+An event cannot wait. An `async` function may do whatever it likes for as long as it likes, but what it returns
+after an `await` that had to wait comes too late (the log says so): decide before the first one.
 
 ## Waiting
 
@@ -206,6 +208,7 @@ its answer comes too late: decide before the first `await`, in a function that i
 | `await fetch(url, { method, headers, body })` | a [web request](../guide/data.md#web-requests), as in a browser, to the hosts the owner allows |
 | `await tcp.connect(host, port)` | [calls a service](#lines-that-stay-open) that speaks a protocol of its own |
 | `await findPlace(near, 'biome', 'minecraft:desert')` | the nearest [biome, structure or point of interest](../guide/players.md#records-borders-and-finding-places) |
+| `await whenLoaded(from, to)` | brings the land from one corner to the other where nobody is near, so that something can be built there, also in `enable`. It [stays loaded](../guide/land.md#chunks-that-stay-loaded) until the plugin stops |
 | `await job('count', input)` | has [work done on another core](#work-on-other-cores) |
 
 After a wait the world has moved on: a player may have left. `server.getPlayer(player.id)` says
@@ -374,7 +377,8 @@ commands: {
 }
 ```
 
-`reply` answers whoever ran it, also after an `await`. A text that `run` returns is an answer as well: `ping: () => 'pong'`.
+`reply` answers whoever ran it, also after an `await`. A text that `run` returns is an answer as well: `ping: () => 'pong'`,
+and a command that always says the same can be just that: `rules: '§eBe nice.'`.
 `refuse('Not enough coins')` beside `reply` says it in red, and the command has failed.
 
 With `forms` a command says how it is written. Both editions then show and complete its parts, only what fits
@@ -417,6 +421,27 @@ commands: {
 }
 server.setCommandNames('places', ['mine', 'shop'])   // in enable, and whenever there are others
 ```
+
+A command whose words do different things has a function for each, beside `run` or without one:
+
+<!-- code: const arenas = new Map<string, any>() -->
+```js
+commands: {
+  arena: {
+    description: 'Goes to arenas',
+    run: () => `There are ${arenas.size}`,                    // /arena
+    go: ({ player }, name = 'main') => { server.teleport(player, arenas.get(name)) },   // /arena go, /arena go desert
+    set: {                                                    // /arena set desert
+      opLevel: 2,
+      forms: '<name:text>',
+      run({ player }, name) { arenas.set(name, player.location) },
+    },
+  },
+}
+```
+
+Each is a command of its own, with all that one can have, and words behind it again. `args` begins after its words. Who may not
+use the whole command gets to none of them, and `opLevel` and `permission` of one say who may use that one.
 
 ## Settings for the server's owner
 
@@ -490,6 +515,8 @@ db.run('INSERT OR REPLACE INTO homes VALUES (?, ?, ?, ?, ?)', player.uuid, 'home
 for (const { name, x } of db.all('SELECT * FROM homes WHERE owner = ?', player.uuid)) reply(`${name}: ${x}`)
 const home = db.get('SELECT * FROM homes WHERE owner = ? AND name = ?', player.uuid, 'home')   // or undefined
 ```
+
+The values can be one list as well (`[player.uuid, 'home']`), or have names: `WHERE owner = :owner`, `{ owner: player.uuid }`.
 
 ## What the plugin adds
 

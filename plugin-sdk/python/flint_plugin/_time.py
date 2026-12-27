@@ -4,8 +4,8 @@ from collections.abc import Callable
 from typing import TypeVar, overload
 
 from . import _convert, server
-from ._loop import Later, call, later, loop, wait_for
-from .types import FormResponse
+from ._loop import Later, call, land_of, later, loop, wait_for
+from .types import ChunkPos, FormResponse
 
 F = TypeVar("F", bound=Callable)
 
@@ -87,3 +87,18 @@ async def ask(player, form):
 async def find_place(near, kind, what: str):
     """Looks for the nearest biome or structure of a kind, and waits for it. None: there is none around."""
     return await wait_for("place", server.find_place(near, kind, what))
+
+
+async def when_loaded(start, end=None):
+    """Brings the land from one corner to the other where nobody is near, and waits until it is there: `await when_loaded(a, b)`.
+
+    Before that, nothing can be built in it. It stays there and runs until the plugin stops, 1,024 chunks at most, or
+    until `server.release_chunks(chunks)` with the chunks that this gives.
+    """
+    a = _convert.convert("BlockPos", start, "when_loaded: start")
+    b = a if end is None else _convert.convert("BlockPos", end, "when_loaded: end")
+    (x, to_x), (z, to_z) = (sorted(at // 16 for at in both) for both in ((a.x, b.x), (a.z, b.z)))
+    # (One more than a plugin may hold is enough to be told so.)
+    chunks = [ChunkPos(a.dimension, x + i, z + k) for i in range(min(to_x - x + 1, 1025)) for k in range(min(to_z - z + 1, 1025))][:1025]
+    server.hold_chunks(chunks)
+    return await wait_for("land", land_of(chunks))

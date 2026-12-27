@@ -33,7 +33,7 @@ entities = ("attacker", "entity", "id", "ignore", "owner", "shooter", "target", 
 
 def someone(where, value) -> str:
     """What belongs where a number does: `give_item: player` is a player."""
-    name = (where or "").rpartition(" ")[2]
+    name = "player" if (where or "").startswith("get_player: id") else (where or "").rpartition(" ")[2]
     if name not in people and name not in entities:
         return "a whole number"
     wanted = "a player or its id" if name in people else "an entity or its id"
@@ -77,6 +77,9 @@ def spelled(name: str) -> str:
 # ----- numbers, texts, files -----
 
 
+SLOTS = ": 0 to 8 are the hotbar (server.held_slot(player) is in the hand), 9 to 35 the rest, 36 to 39 the armor from the feet to the head, 40 the other hand"
+
+
 def whole(least: int, most: int, entity: bool = False):
     def to(value, where):
         if type(value) is not int:
@@ -88,7 +91,7 @@ def whole(least: int, most: int, entity: bool = False):
             elif entity and type(getattr(value, "id", None)) is int:
                 value = value.id
             else:
-                wrong(where, someone(where, value) if entity else "a whole number", value)
+                wrong(where, someone(where, value) if entity else "a whole number" + (SLOTS if where == "set_slot: slot" else ""), value)
         if not least <= value <= most:
             wrong(where, f"a whole number from {least} to {most}", value)
         return value
@@ -356,9 +359,33 @@ also_takes = {
     "Location": as_place("Location", 3),
     "Vec3": as_place("Vec3", 3),
     "ChunkPos": as_place("ChunkPos", 2),
+    # (`set_flight(player, True)`)
+    "Flight": lambda value: raw.Flight(value, False, 1) if isinstance(value, bool) else None,
     # (An `Area` of the SDK.)
     "BlockArea": lambda value: value._whole() if hasattr(value, "_whole") else None,
 }
+
+
+def with_slots(menu: dict) -> dict:
+    """A menu whose items say no slot has them in a row, and it has as many rows as it needs."""
+
+    def placed(i, one):
+        if isinstance(one, Mapping) and "item" not in one:
+            return {"slot": one.get("slot", i), "item": {key: own for key, own in one.items() if key != "slot"}}
+        if isinstance(one, Mapping):
+            return {"slot": i, **one}
+        return {"slot": i, "item": one} if isinstance(one, (str, raw.ItemStack)) else one
+
+    items = menu.get("items")
+    if isinstance(items, (list, tuple)):
+        items = [placed(i, one) for i, one in enumerate(items) if one is not None]
+        menu = {**menu, "items": items}
+    if "rows" in menu:
+        return menu
+    slots = list(items) if isinstance(items, Mapping) and "item" not in items else [items] if isinstance(items, Mapping) else items or ()
+    open = menu.get("open", ())
+    slots = [one.get("slot") if isinstance(one, Mapping) else getattr(one, "slot", one[0] if isinstance(one, tuple) and one else one) for one in [*slots, *(open if isinstance(open, (list, tuple)) else [open])]]
+    return {**menu, "rows": max((slot for slot in slots if type(slot) is int), default=0) // 9 + 1}
 
 
 def record(name: str, fields):
@@ -393,6 +420,8 @@ def record(name: str, fields):
                         own = called_here(name, str(key))
                         meant = [own] if own else get_close_matches(str(key), names, 1)
                         raise TypeError(f"{where} has {key!r}, which means nothing there: {f'did you mean {meant[0]}? It' if meant else 'it'} can have {some(names)}")
+                if name == "ItemMenu":
+                    value = with_slots(value)
                 if name in TITLED and isinstance(value.get("name"), str):
                     # (`ruby_ore` is a Ruby Ore.)
                     value = {"display_name": value["name"].replace("_", " ").title(), **value}
@@ -576,5 +605,9 @@ def convert_all(name: str, params, values) -> tuple:
             # Which value belongs where, if it was one of the call's own.
             if len(params) > 1 and str(error).startswith((f"{name}: {param} is ", *([f"{name}: {param} "] if "nothing there: it can" in str(error) else []))):
                 error.args = (f"{error} ({name} takes {', '.join(one[0] for one in params)})",)
+            if name == "open_inventory" and isinstance(value, dict) and "items" in value:
+                error.args = (f"{error}: `open_menu(player, title=..., rows=..., items=...)` shows a chest of the plugin's own",)
+            if name == "schedule" and callable(value):
+                error.args = (f"{error}: `after(20, run)` and `every(20, run)` run a function",)
             raise
     return tuple(out)

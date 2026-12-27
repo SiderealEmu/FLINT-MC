@@ -314,6 +314,8 @@ pub struct Association {
     // Chunks stored for retransmission
     stored_init: Option<ChunkInit>,
     stored_cookie_echo: Option<ChunkCookieEcho>,
+    /// When the cookie went, if it went once.
+    cookie_sent: Option<Instant>,
     pub(crate) streams: FxHashMap<StreamId, StreamState>,
 
     events: VecDeque<Event>,
@@ -414,6 +416,7 @@ impl Default for Association {
             // Chunks stored for retransmission
             stored_init: None,
             stored_cookie_echo: None,
+            cookie_sent: None,
             streams: FxHashMap::default(),
 
             events: VecDeque::default(),
@@ -792,6 +795,7 @@ impl Association {
                 self.on_retransmission_failure(timer);
             } else {
                 self.on_retransmission_timeout(timer, n_rtos);
+                self.timers.thin = self.outbound_queue.inflight_bytes() < 4 * self.mtu as usize;
                 self.timers.start(timer, now, self.rto_mgr.get_rto());
             }
         }
@@ -1689,7 +1693,7 @@ impl Association {
         } else if let Some(c) = chunk_any.downcast_ref::<ChunkCookieEcho>() {
             self.handle_cookie_echo(c)?
         } else if chunk_any.downcast_ref::<ChunkCookieAck>().is_some() {
-            self.handle_cookie_ack()?
+            self.handle_cookie_ack(now)?
         } else if let Some(c) = chunk_any.downcast_ref::<ChunkPayloadData>() {
             self.handle_data(c)?
         } else if let Some(c) = chunk_any.downcast_ref::<ChunkSelectiveAck>() {
@@ -1843,6 +1847,7 @@ impl Association {
 
             self.timers
                 .start(Timer::T1Cookie, now, self.rto_mgr.get_rto());
+            self.cookie_sent = Some(now);
 
             self.set_state(AssociationState::CookieEchoed);
 
@@ -1924,7 +1929,7 @@ impl Association {
         }])
     }
 
-    fn handle_cookie_ack(&mut self) -> Result<Vec<Packet>> {
+    fn handle_cookie_ack(&mut self, now: Instant) -> Result<Vec<Packet>> {
         let state = self.state();
         debug!("[{}] COOKIE-ACK received in state '{}'", self.side, state);
         if state != AssociationState::CookieEchoed {
@@ -1937,6 +1942,10 @@ impl Association {
 
         self.timers.stop(Timer::T1Cookie);
         self.stored_cookie_echo = None;
+        // The first data need not wait for a whole second when it is lost: this was a round trip.
+        if let Some(sent) = self.cookie_sent.take() {
+            self.rto_mgr.set_new_rtt((now - sent).as_millis().max(1) as u64);
+        }
 
         self.events.push_back(Event::Connected);
         self.set_state(AssociationState::Established);
@@ -4201,6 +4210,7 @@ impl Association {
             }
 
             Timer::T1Cookie => {
+                self.cookie_sent = None;
                 if let Err(err) = self.send_cookie_echo() {
                     debug!(
                         "[{}] failed to retransmit cookie-echo (n_rtos={}): {:?}",

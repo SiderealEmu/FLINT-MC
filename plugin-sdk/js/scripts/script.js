@@ -5,6 +5,7 @@ import * as host from 'flint:script/source'
 import * as sdk from '../sdk/index.js'
 import { endingOf, made, used } from './link.js'
 import { packOf } from './pack.js'
+import { inPlaceOf } from '../sdk/names.js'
 
 // (The file's name without its ending, which is the plugin's id.)
 const name = host.name()
@@ -33,7 +34,7 @@ function fileFor(path, from) {
 /** The file that `./cookie.png` is in another one, from the plugins folder. */
 function pathOf(from, needed) {
   if (needed === 'flint-plugin') return needed
-  if (!/^\.\.?\//.test(needed)) throw new TypeError(`a script can import 'flint-plugin' and files of its own, not '${needed}'. For more there is flint-plugin build`)
+  if (!/^\.\.?\//.test(needed)) throw new TypeError(`${from.includes('/') ? `${from}: ` : ''}a script can import 'flint-plugin' and files of its own, not '${needed}': ${inPlaceOf(needed)}`)
   const parts = from.split('/').slice(0, -1)
   for (const part of needed.split('/')) {
     if (part === '..') parts.pop()
@@ -52,6 +53,7 @@ function loaded() {
   if (before === undefined) host.keep(JSON.stringify(script))
   found = script.found
   globalThis.__flint_odd = script.odd
+  globalThis.__flint_blocks = script.blocks
   // (Asked for again when something went wrong, so that nobody has to keep it.)
   let texts
   globalThis.__flint_text = file => (texts ??= JSON.parse(host.kept()).texts)[file]

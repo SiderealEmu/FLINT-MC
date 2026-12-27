@@ -127,7 +127,7 @@ def tables(api: Api, defaults: dict, unnamed: Iterable[str] = ()) -> str:
     events = {snake(e.name.removeprefix("on-")): (snake(e.name), [snake(p.name) for p in e.params], compact(api, e.result)) for e in api.events}
     # What else plugins may call an event, as other servers do.
     others = {snake(word): [snake(one.removeprefix("on-")) for one in meant] for word, meant in defaults.get("elsewhere", {}).items()}
-    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "others": others, "unnamed": frozenset(unnamed), "instead": instead_of(defaults), "otherwise": said_otherwise(api, defaults), "speaks": {pascal(of): snake(field) for of, field in defaults.get("speaks-for", {}).items() if of in api.types}}
+    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "others": others, "unnamed": frozenset(unnamed), "instead": instead_of(defaults), "otherwise": said_otherwise(api, defaults), "reads": read_otherwise(defaults), "speaks": {pascal(of): snake(field) for of, field in defaults.get("speaks-for", {}).items() if of in api.types}}
     return "".join(f"{name} = {value!r}\n" for name, value in parts.items())
 
 
@@ -146,6 +146,11 @@ def said_otherwise(api: Api, defaults: dict) -> dict[str, dict]:
         for of, fields in defaults.get("said-otherwise", {}).items()
         if of in api.types
     }
+
+
+def read_otherwise(defaults: dict) -> dict[str, dict[str, str]]:
+    """What people call what they read of a player, an item..., with what it is here."""
+    return {pascal(of): {name.replace("-", ""): snake(is_) for names, is_ in own.items() for name in names.split()} for of, own in defaults.get("read-otherwise", {}).items()}
 
 
 def instead_of(defaults: dict) -> dict[str, str]:
@@ -356,14 +361,17 @@ class Stubs:
     def on(self) -> str:
         parts = [HEAD, ON]
         for e in self.api.events:
-            told = ", ".join(self.of(p.type, False) for p in e.params)
+            told = [self.of(p.type, False) for p in e.params]
             names = ", ".join(snake(p.name) for p in e.params)
             answer = self.of(e.result, True)
             if self.api.real(e.result).kind == "named":
                 answer += " | bool"
             answer = answer.removesuffix(" | None") + " | None"
             doc = [f"`def ...({names})`", "", *(self.doc(e.doc, "").strip().strip('"').strip().split("\n"))]
-            parts.append(f"def {snake(e.name.removeprefix('on-'))}(run: Callable[[{told}], {answer} | Coroutine[Any, Any, Any]], /) -> Callable[..., Any]:\n{self.doc(doc, '    ')}    ...\n")
+            answer += " | Coroutine[Any, Any, Any]"
+            # (A function can leave out what it does not need.)
+            run = " | ".join(f"Callable[[{', '.join(told[:n])}], {answer}]" for n in range(len(told), -1, -1))
+            parts.append(f"def {snake(e.name.removeprefix('on-'))}(run: {run}, /) -> Callable[..., Any]:\n{self.doc(doc, '    ')}    ...\n")
         return self.with_types(parts)
 
 
@@ -439,6 +447,7 @@ LOOSE = {
     "button-picture": ["str"],
     "dimension": ["str"],
     "block-pos": ["Location", "_IsSomewhere", "tuple[float, float, float]", "tuple[float, float, float, DimensionLike]"],
+    "flight": ["bool"],
     "chunk-pos": ["tuple[int, int]", "tuple[int, int, DimensionLike]"],
     "vec3": ["Location", "BlockPos", "_IsSomewhere", "tuple[float, float, float]"],
     "location": ["BlockPos", "_IsSomewhere", "tuple[float, float, float]", "tuple[float, float, float, DimensionLike]"],
@@ -450,13 +459,15 @@ def stray_defaults(api: Api, defaults: dict) -> list[str]:
     all = {t.name: {m.name for m in t.members} for t in api.types.values() if t.kind == "record"}
     timed = {t.name: [m.name for m in t.members] for t in api.types.values()} | {f.name: [p.name for p in f.params] for f in api.functions}
     stray = [f"{name}.{one}" for name, own in [*defaults.get("times", {}).items(), *defaults.get("data", {}).items()] for one in own if one not in timed.get(name, ())]
-    stray += [f"{type}.{field}" for type, fields in defaults.items() if type not in ("calls", "times", "data", "elsewhere", "instead", "said-otherwise", "speaks-for") for field in fields if field not in all.get(type, ())]
+    stray += [f"{type}.{field}" for type, fields in defaults.items() if type not in ("calls", "times", "data", "elsewhere", "instead", "said-otherwise", "read-otherwise", "speaks-for") for field in fields if field not in all.get(type, ())]
     for of, fields in defaults.get("said-otherwise", {}).items():
         own = timed.get(of, ())
         if of in (speaks := defaults.get("speaks-for", {})):
             field = next(m for m in api.types[of].members if m.name == speaks[of])
             own = [*own, *(m.name for m in api.known(field.type).members)]
         stray += [f"{of}.{one}" for names, right in fields.items() for one in [*([right] if isinstance(right, str) and right not in own else ()), *(name for name in names.split() if name in own)]]
+    for of, fields in defaults.get("read-otherwise", {}).items():
+        stray += [f"{of}.{one}" for names, is_ in fields.items() for one in [*([] if is_.split(".")[0] in all[of] else [is_]), *(name for name in names.split() if name in all[of])]]
     told = {e.name for e in api.events} | {"enable", "disable", "every"}
     stray += [f"{word}: {one}" for word, meant in defaults.get("elsewhere", {}).items() for one in meant if one not in told or f"on-{word}" in told]
     calls, happens = {f.name for f in api.functions}, {e.name for e in api.events}

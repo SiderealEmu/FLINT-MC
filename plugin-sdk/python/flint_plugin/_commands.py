@@ -6,18 +6,27 @@ import re
 import types as python_types
 import typing
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
 
 from . import server
 from ._convert import convert
-from .types import BlockPos, CommandSender, CommandTakes, Dimension, Entity, ItemStack, Location, Player
+from .types import BlockPos, CommandPart, CommandSender, CommandTakes, Dimension, Entity, ItemStack, Location, Player
 
 commands: dict[str, "Command"] = {}
 
 
-def of(name: str) -> "Command | None":
-    """The command somebody typed: a command's own name comes before another's alias."""
-    own = (c for c in commands.values() if c.name.lower() == name)
-    return next(own, None) or next((c for c in commands.values() if name in map(str.lower, c.spec.aliases)), None)
+def of(name: str, args: list[str]) -> "Command | None":
+    """The command somebody typed: a command's own name comes before another's alias, and `home set` before `home`."""
+    all = [c for c in commands.values() if not c.words]
+    whole = next((c for c in all if c.name.lower() == name), None) or next((c for c in all if name in map(str.lower, c.spec.aliases)), None)
+    return whole and max((c for c in whole.parts if any(args[: len(way)] == way for way in c.ways)), key=lambda c: len(c.words), default=None)
+
+
+def specs():
+    """What the server is to know of them: each command with all that is behind it."""
+    for command in list(commands.values()):
+        if not command.words:
+            yield command.whole()
 
 
 _EMPTY = inspect.Parameter.empty
@@ -156,10 +165,20 @@ def _named(p) -> str:
     return p.name.strip("_").replace("_", "-") or p.name
 
 
+def call_name(run) -> str:
+    """What a function calls the `CommandCall`."""
+    return next(iter(inspect.signature(run).parameters))
+
+
 class Command:
     def __init__(self, run, name=None, *, description=None, usage=None, aliases=(), op_level=0, permission=None, complete=None, forms=None):
         self.run = run
-        self.name = name or run.__name__.strip("_").replace("_", "-")
+        self.name = " ".join(name.split()) if name else run.__name__.strip("_").replace("_", "-")
+        #: `home set` is the word `set` of `/home`: the words, and all ways to type them.
+        root, *self.words = self.name.split(" ")
+        self.ways = [[*self.words[:-1], word] for word in (self.words[-1], *([aliases] if isinstance(aliases, str) else aliases))] if self.words else [[]]
+        #: Itself, and all that is behind it.
+        self.parts = [self]
         self.completes = complete
         self.__doc__ = run.__doc__
         first, *self.params = inspect.signature(run, eval_str=True).parameters.values()
@@ -167,10 +186,35 @@ class Command:
         doc = (inspect.getdoc(run) or "").partition("\n")[0]
         spec = {"name": self.name, "description": doc if description is None else description, "usage": usage or ("" if forms else self._usage()), "aliases": aliases, "op_level": op_level, "permission": permission}
         spec["forms"] = self._forms() if forms is None else [_form(form) for form in ([forms] if isinstance(forms, str) else forms)]
-        self.spec = convert("CommandSpec", spec, f"the command {self.name}")
-        if self.name in commands:
+        self.spec = convert("CommandSpec", {**spec, "name": root}, f"the command {self.name}")
+        if self.name in commands and not commands[self.name].empty:
             raise ValueError(f"there are two commands `{self.name}`")
+        if self.name in commands:
+            self.parts += commands[self.name].parts[1:]
+        self.empty = False
         commands[self.name] = self
+        if self.words:
+            if root not in commands:
+                Command(_nothing, root, description="").empty = True
+            commands[root].parts.append(self)
+
+    def whole(self):
+        """What the server is to know of a command: also all ways to write what is behind it."""
+        if len(self.parts) == 1:
+            return self.spec
+        word = lambda name: CommandPart(name, CommandTakes.WORD)
+        forms = [[*map(word, way), *form] for part in self.parts for way in part.ways for form in part.spec.forms or [[]]]
+        return replace(self.spec, usage="", forms=forms)
+
+    def refused(self, call: "CommandCall") -> bool:
+        """Whether a player may not use what is behind the command. (The server asks for what the whole command needs.)"""
+        if not self.words or not call.player:
+            return False
+        node = self.spec.permission
+        if server.has_permission(call.player, node) if node else call.player.op_level >= self.spec.op_level:
+            return False
+        server.refuse(f"You may not use /{self.name}")
+        return True
 
     def complete(self, run):
         """`@home.complete` before a function: it gives the words that could stand where the last of `args` is."""
@@ -206,7 +250,8 @@ class Command:
 
     def start(self, call: CommandCall):
         """Runs it with what its parts were given as its parameters. False: they do not fit."""
-        call.given = {part.name: part.value.value for part in server.command_values()} if self.params else {}
+        call.args = call.args[len(self.words) :]
+        call.given = {part.name: part.value.value for part in server.command_values()[len(self.words) :]} if self.params else {}
         given, named = [], {}
         try:
             for p, type in zip(self.params, self.kinds):
@@ -230,6 +275,8 @@ class Command:
             result = self.run(call, *given, **named)
         except Refuse as refused:
             return call.refuse(str(refused))
+        except (AttributeError, TypeError) as error:
+            raise self._no_player(call, error)
         if inspect.iscoroutine(result):
             return self._waits(call, result)
         # A text that comes back is the answer.
@@ -238,18 +285,31 @@ class Command:
     async def _waits(self, call: CommandCall, result):
         try:
             said = await result
-            if isinstance(said, str):
-                call.reply(said)
+            return call.reply(said) if isinstance(said, str) else said
         except Refuse as refused:
             call.refuse(str(refused))
+        except (AttributeError, TypeError) as error:
+            raise self._no_player(call, error)
+
+    def _no_player(self, call: CommandCall, error: Exception) -> Exception:
+        """Whoever wrote the command thought of players only."""
+        if not call.player and re.search(r"NoneType|: (player|entity|id) is None", str(error)):
+            error.args = (f"{error} (no player ran /{self.name}: `{call_name(self.run)}.player` is None then)",)
+        return error
 
     def candidates(self, call: CommandCall):
+        call.args = call.args[len(self.words) :]
         if self.completes:
             return self.completes(call)
         at = max(len(call.args) - 1, 0)
         if self.params and self.params[-1].kind is inspect.Parameter.VAR_POSITIONAL:
             at = min(at, len(self.params) - 1)
         return _choices(self.kinds[at]) if at < len(self.params) else []
+
+
+def _nothing(call):
+    """A command that only has something behind it: it shows how it is used."""
+    return False
 
 
 @typing.overload
@@ -280,6 +340,8 @@ def command(name=None, /, **more):
     a `Literal["on", "off"]`, a word as `str`, or one from a list of `server.set_command_names` as
     `Annotated[str, "places"]`. A parameter after `*` gets all the rest as one text. A function that
     returns False shows how the command is used.
+
+    `@command("home set")` is the word `set` behind `/home`, a command of its own with all that one can have.
 
     `forms` are other ways to write it, where the parameters do not say them: lists of words
     (`"give"`) and of names with what is typed there (`{"to": "players"}`, `{"count": {"whole": (1, 64)}}`).

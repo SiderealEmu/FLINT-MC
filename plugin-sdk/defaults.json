@@ -192,6 +192,7 @@
     "set-border set-player-border": "set-world-border world-border border set-border-size get-world-border",
     "set-spawn-location": "set-spawn set-world-spawn set-world-spawn-location",
     "spawn-location": "get-spawn get-spawn-location get-world-spawn world-spawn",
+    "spawn-location respawn-point": "spawn-point",
     "set-respawn-point": "set-bed-spawn set-respawn set-spawn-point set-player-spawn set-respawn-location set-bed-spawn-location",
     "respawn-point": "get-bed-spawn get-respawn get-spawn-point get-respawn-location bed-location",
     "run-command": "execute exec dispatch-command execute-command perform-command console-command run console run-console-command execute-console-command execute-as-console send-command",
@@ -285,6 +286,23 @@
     "spawn-entity": ["data"]
   },
   "speaks-for": { "custom-item": "behaviour", "custom-recipe": "input", "land-addition": "part" },
+  "read-otherwise": {
+    "player": {
+      "x": "location.x", "y": "location.y", "z": "location.z", "position pos": "location", "world dimension level-name": "location.dimension",
+      "hp": "health", "hunger food-level": "food", "display-name username nick nickname": "name", "gamemode mode": "game-mode", "is-op op": "op-level",
+      "hand item item-in-hand main-hand held": "held-item", "is-sneaking crouching is-crouching": "sneaking", "xp exp experience experience-level": "level",
+      "platform client": "edition", "entity-id": "id", "unique-id": "uuid"
+    },
+    "entity": {
+      "type type-id entity-type mob-type": "kind", "x": "location.x", "y": "location.y", "z": "location.z", "position pos": "location",
+      "world dimension": "location.dimension", "hp": "health", "custom-name display-name name-tag": "name", "entity-id": "id", "unique-id": "uuid"
+    },
+    "item-stack": {
+      "amount quantity size": "count", "type material item type-id": "id", "display-name title custom-name name-tag": "name", "description": "lore", "enchants": "enchantments",
+      "data nbt custom-data": "components"
+    },
+    "location": { "world level": "dimension", "yaw-angle rotation": "yaw" }
+  },
   "said-otherwise": {
     "content": {
       "item": "items", "block": "blocks", "recipe": "recipes", "mob entities": "mobs", "enchantment enchants": "enchantments", "sound": "sounds",

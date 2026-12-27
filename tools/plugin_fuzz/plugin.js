@@ -119,10 +119,12 @@ function value(type, name) {
     }
     if (is === 'option') return chance(depth > 3 ? 0.15 : 0.55) ? value(of, name) : undefined
     if (is === 'tuple') return type.slice(1).map((t, i) => value(t, name))
+    if (is === 'time') return chance(0.2) ? pick(['1s', '0.5s', '2m', '90d']) : value(of, name)
     if (is === 'result') return { tag: 'err', val: 'no' }
     throw new Error(`what is ${JSON.stringify(type)}?`)
   }
   if (type === 'bytes') return bytes(0.05)
+  if (type === 'snbt') return pick(snbt)
   if (type === 'string') return word(name)
   if (type === 'bool') return chance(0.5)
   if (type === 'char') return pick(['a', '😀', '\u0000'])

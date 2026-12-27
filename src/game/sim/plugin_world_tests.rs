@@ -52,7 +52,7 @@ fn a_plugins_world_comes_and_goes() {
     assert_eq!(s.dimensions().last().map(|i| (i.id.clone(), i.lowest, i.highest)), Some(("pit:arena".into(), -64, 319)));
 
     // Nobody is there: a plugin asks for the chunks, builds, and lets go of them.
-    assert_eq!(s.fill_blocks(place(d, 0, 64, 0), place(d, 20, 64, 3), "stone").unwrap_err(), "that position is not loaded");
+    assert_eq!(s.fill_blocks(place(d, 0, 64, 0), place(d, 20, 64, 3), "stone").unwrap_err(), super::plugins::NOT_LOADED);
     let chunks = [Chunk { dimension: d, x: 0, z: 0 }, Chunk { dimension: d, x: 1, z: 0 }];
     s.hold_chunks("pit", &chunks).unwrap();
     assert!(s.awake_while_empty(), "also with nobody online");

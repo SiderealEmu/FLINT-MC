@@ -27,6 +27,7 @@ export interface CommandCall {
  * `{ to: 'players' }`, `{ count: { whole: [1, 64] } }`, `{ warp: { name: 'places' } }`.
  */
 export type Part = string | { name: string; takes: CommandTakesLike } | { [name: string]: CommandTakesLike }
+/** A command: what it does (`run`), and what else belongs to it. Functions beside `run` are words behind it (`CommandWords`). */
 export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
   /**
    * The ways to write it. Both editions show and complete them, only what fits one of them gets to
@@ -44,9 +45,16 @@ export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
    * a list of players, a place, an item... A part that was not typed is not there. The same values follow the
    * call as well, and without `forms` the words of `args`: `run({ player }, name = 'home')`.
    */
-  run(call: CommandCall & { given: Record<string, any>; reply(message: string): void; refuse(why: string): void }, ...given: any[]): boolean | string | void | Promise<string | void>
+  run?(call: CommandCall & { given: Record<string, any>; reply(message: string): void; refuse(why: string): void }, ...given: any[]): boolean | string | void | Promise<string | void>
   /** Words that could stand where the last of `args` is; the SDK leaves out those that do not fit. */
   complete?(call: CommandCall): string[] | void
+}
+/**
+ * The words behind a command, each a command of its own with all that one can have: `home: { run() {}, set() {}, delete: { forms:
+ * '<name>', run() {} } }` is `/home`, `/home set` and `/home delete <name>`. `args` has what follows these words.
+ */
+export interface CommandWords {
+  [word: string]: Command | CommandWords | ((...of: Parameters<NonNullable<Command['run']>>) => boolean | string | string[] | void | Promise<string | void>) | CommandSpecLike[keyof CommandSpecLike] | Command['forms']
 }
 
 export interface Word {
@@ -101,8 +109,8 @@ export interface Adds extends Partial<Content> {
 export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors' | 'settings'>>, Events {
   authors?: string[]
   content?: Adds | (() => Adds)
-  /** Commands by their names. */
-  commands?: Record<string, Command | Command['run']>
+  /** Commands by their names. One that always says the same can be just the text. */
+  commands?: Record<string, Command | (Command & CommandWords) | NonNullable<Command['run']> | string>
   /**
    * Words that anybody's texts can hold in braces, by what stands behind the plugin's id and a dot:
    * in a plugin `bank`, `words: { balance: player => coins(player) }` is what `{bank.balance}`
@@ -295,15 +303,17 @@ export interface SlotClick {
   click: MenuClick
 }
 /** What lies in a slot, and what a click on it does. */
-export type Clickable = ItemLike | (Exclude<ItemLike, string> & { onClick?(click: SlotClick & { menu: OpenMenu }): unknown })
+export type Clickable = ItemLike | (Exclude<ItemLike, string> & { onClick?: OnClick })
+type OnClick = (click: SlotClick & { menu: OpenMenu }) => unknown
 /**
  * Shows an item menu. What an item's `onClick` is given does what a click on it does; the other clicks can be
  * waited for:
- * `openMenu(player, { title: 'Shop', rows: 1, items: { 4: { id: 'bread', onClick: () => sell(player, 'bread') } } })`.
+ * `openMenu(player, { title: 'Shop', items: { 4: { id: 'bread', onClick: () => sell(player, 'bread') } } })`. The items can be
+ * a list as well: they lie in a row, but for those that say their `slot`.
  */
 export function openMenu(
   player: HasId,
-  menu: Omit<ItemMenu, 'items'> & { items?: { slot: number; item: Clickable }[] | { slot: number; item: Clickable } | Record<number, Clickable> },
+  menu: Omit<ItemMenu, 'items'> & { items?: (Clickable | (Exclude<Clickable, string> & { slot?: number }) | { slot?: number; item: Clickable; onClick?: OnClick } | undefined)[] | Record<number, Clickable> },
 ): OpenMenu
 
 /** A job that is being done. `stop()` ends it: whoever waits for it gets `undefined`. */
@@ -324,6 +334,13 @@ export function dimensionId(dimension: DimensionLike): string
 
 /** Looks for the nearest biome or structure of a kind. `undefined`: there is none around. */
 export function findPlace(near: BlockPosLike, kind: PlaceKind, what: string): Promise<FoundPlace | undefined>
+
+/**
+ * Brings the land from one corner to the other where nobody is near, made anew if need be, and waits until it is there: before,
+ * nothing can be built in it. `await whenLoaded(from, to)`, then `server.setBlock(...)`. It stays there and runs until the plugin
+ * stops, 1,024 chunks at most, or until `server.releaseChunks(chunks)` with what this gave.
+ */
+export function whenLoaded(from: BlockPosLike, to?: BlockPosLike): Promise<ChunkPos[]>
 
 /**
  * A TCP line. Whoever reads waits until enough has come, and gets `undefined` when the line is over
@@ -368,13 +385,15 @@ export const storage: {
 
 export type DbLike = string | number | bigint | boolean | null | undefined | Uint8Array
 /** The plugin's own database (SQLite). */
+/** What belongs to the `?` of a statement: one by one or as a list, or an object for places with names (`:owner`). */
+export type DbValues = DbLike[] | [DbLike[]] | [{ [name: string]: DbLike }]
 export const db: {
   /** Every row a query finds, as an object with its columns. */
-  all<T = Record<string, string | number | bigint | null | Uint8Array>>(sql: string, ...values: DbLike[]): T[]
+  all<T = Record<string, string | number | bigint | null | Uint8Array>>(sql: string, ...values: DbValues): T[]
   /** The first row a query finds. */
-  get<T = Record<string, string | number | bigint | null | Uint8Array>>(sql: string, ...values: DbLike[]): T | undefined
+  get<T = Record<string, string | number | bigint | null | Uint8Array>>(sql: string, ...values: DbValues): T | undefined
   /** Changes something; returns how many rows. */
-  run(sql: string, ...values: DbLike[]): number
+  run(sql: string, ...values: DbValues): number
   /** Several statements at once, such as those that make the tables. */
   batch(sql: string): void
 }

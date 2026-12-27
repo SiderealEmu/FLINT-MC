@@ -323,6 +323,9 @@ pub(crate) fn api_stack(s: &ItemStack) -> Option<pl::ItemStack> {
 
 /// Limits on what a plugin may put on a screen: a toast's lines, and a book as Java's
 /// written book holds it (`WrittenBookContent`: 100 pages, a title of 32 characters).
+/// (Whoever builds something as their plugin starts hears of it: nobody is anywhere then.)
+pub(super) const NOT_LOADED: &str = "that position is not loaded, as nobody is near: `hold-chunks` brings the land there, and `whenLoaded(from, to)` in a script waits for it";
+
 const TOAST_LINE: usize = 256;
 const BOOK_PAGES: usize = 100;
 const BOOK_PAGE: usize = 1024;
@@ -826,7 +829,7 @@ impl Sim {
         }
         self.plug_enter(pos.dimension)?;
         if !self.world.is_loaded(ChunkPos::of_block(pos.x, pos.z)) {
-            return Err("that position is not loaded".into());
+            return Err(NOT_LOADED.into());
         }
         Ok([pos.x, pos.y, pos.z])
     }

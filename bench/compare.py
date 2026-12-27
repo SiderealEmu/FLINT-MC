@@ -786,10 +786,10 @@ def words(names):
 def standing(newest):
     """What the README says of Flint's place among the others: no more than the numbers allow."""
     home = newest[HOME]
-    others = words([in_text(s) for s in full_servers(home) if s != 'flint'])
+    others = rivals(home)
     where = words([WHERE[w] for w in desk_first(newest)])
     if all(first_of_all(d) for d in newest.values()):
-        text = f"""**In our benchmark, Flint is the fastest full Minecraft server for {home['minecraft']}.** On {where}
+        text = f"""**Flint is the fastest full Minecraft server we've tested.** In our benchmark for {home['minecraft']}, on {where},
 it had the shortest ticks and used the least CPU and memory of all servers that did the whole work. The others were {others}."""
     else:
         text = f'Flint next to {others}, on {where}. The best of each row is bold.'
@@ -797,10 +797,10 @@ it had the shortest ticks and used the least CPU and memory of all servers that 
     limits = []
     if found := results_of(HOME, 'stress'):
         lost, scenes = stress.lost(found[0])
-        rivals = [in_text(s) for s in stress.SERVERS if s in found[0]['results'] and s != 'flint']
+        there = [in_text(s) for s in stress.SERVERS if s in found[0]['results'] and s != 'flint']
         if lost:
-            who = '; '.join(f"{title} ({'all of them' if len(better) == len(rivals) else words([in_text(s) for s in better])})" for title, better in lost)
-            limits.append(f'In {len(lost)} of the {scenes} [stress scenes](docs/stress.md), measured with {words(rivals)}, another server is faster: {who}.')
+            who = '; '.join(f"{title} ({'all of them' if len(better) == len(there) else words([in_text(s) for s in better])})" for title, better in lost)
+            limits.append(f'In {len(lost)} of the {scenes} [stress scenes](docs/stress.md), measured with {words(there)}, another server is faster: {who}.')
     if LIBRARY in home['results']:
         limits.append('[Minestom](docs/benchmarks.md#next-to-a-library-minestom) has shorter ticks on flat land. It is a library to build a server with, not one to play vanilla on.')
     out = [textwrap.fill(' '.join(text.split()), 100, break_long_words=False, break_on_hyphens=False)]
@@ -808,6 +808,10 @@ it had the shortest ticks and used the least CPU and memory of all servers that 
         out.append("It is our own benchmark, and Flint doesn't win everything:")
         out.append('\n'.join(textwrap.fill(l, 100, initial_indent='- ', subsequent_indent='  ', break_long_words=False, break_on_hyphens=False) for l in limits))
     return '\n\n'.join(out)
+
+def rivals(doc):
+    """The names of the full servers that Flint was measured with."""
+    return words([in_text(s) for s in full_servers(doc) if s != 'flint'])
 
 def in_text(server):
     """A server's name within a sentence."""
@@ -992,7 +996,8 @@ The players are bots on a normal world; 100 % CPU is one core fully busy. No fea
 known to be missing from Flint, but small differences remain. The [benchmark page](docs/benchmarks.md)
 is updated every week and has more numbers, how they are measured, and which servers are missing.''')
     first = all(first_of_all(d) for d in newest.values())
-    put_between(readme, ' It is the fastest full Minecraft server in [our benchmark](#how-it-compares).' if first else '', 'benchmark-claim')
+    claim = f" It is the fastest full Minecraft server [we've tested](#how-it-compares), ahead of {rivals(newest[HOME])}."
+    put_between(readme, claim if first else '', 'benchmark-claim')
     put_between(os.path.join(docs_dir, 'technical.md'), short)
 
 

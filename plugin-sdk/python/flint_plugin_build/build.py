@@ -3,20 +3,23 @@
 from __future__ import annotations
 
 import ast
+import builtins
 import os
 import re
 import runpy
 import shutil
 import subprocess
+import symtable
 import sys
 import tempfile
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from .generate import Stubs, instead_of, read_defaults, tables
-from .wit import Api, read_wit, snake, wit_of
+from .generate import Stubs, instead_of, read_defaults, read_otherwise, tables
+from .reads import reads_in
+from .wit import Api, pascal, read_wit, snake, wit_of
 
 HERE = Path(__file__).resolve().parent
 SDK = HERE.parent / "flint_plugin"
@@ -69,6 +72,9 @@ def entry_of(folder: Path, project: dict) -> str:
         path = folder.joinpath(*name.split("."))
         if path.with_suffix(".py").exists() or (path / "__init__.py").exists():
             return name
+    # (There is no choice.)
+    if not named and len(only := [path.stem for path in folder.glob("*.py") if path.stem.isidentifier()]) == 1:
+        return only[0]
     raise Problem(f"{folder} has no {named or 'plugin.py'}")
 
 
@@ -106,7 +112,7 @@ class Built:
 
 
 # Calls that the SDK has in it for all plugins (one only in what it says), and what one uses of it that needs them.
-BEHIND: dict[str, list[str]] = {"create_world": [], "http_send": ["fetch"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"]}
+BEHIND: dict[str, list[str]] = {"create_world": [], "http_send": ["fetch"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
 
 
 def named_in(folder: Path) -> Callable[[str], bool]:
@@ -135,17 +141,67 @@ def own_files(folder: Path) -> list[Path]:
     return sorted(found)
 
 
-def unknown_in(folder: Path, known: list[str]) -> list[str]:
-    """What the plugin's files call of `server` that is no call of it, each with its place. What they look for
-    first (`hasattr(server, "new_call")`) is left out."""
-    odd, calls, hint = [], instead_of(defaults()), runpy.run_path(str(SDK / "_meant.py"))["hint"]
+def names_given() -> list[str]:
+    """What `from flint_plugin import *` brings."""
+    code = (SDK / "__init__.py").read_text("utf-8")
+    return [*ast.literal_eval(re.search(r"^__all__ = (\[.*?^\])", code, re.M | re.S)[1]), "Ok", "Err", *map(pascal, api().types)]
+
+
+def nameless_in(text: str, given: list[str]) -> list[tuple[int, str]]:
+    """The names that a file asks for and nobody ever gave to anything, with the lines where they stand first.
+    Python itself says so only once it gets there."""
+    if re.search(r"\bNameError\b|\bglobals\(\)|\bexec\(", text):
+        return []  # (It knows what it does.)
+    there, asked, tree = {*dir(builtins), "__file__", "__path__"}, set(), ast.parse(text)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and any(name.name == "*" for name in node.names):
+            if node.module != "flint_plugin":
+                return []  # (Who knows what that brings.)
+            there.update(given)
+    scopes = [symtable.symtable(text, "", "exec")]
+    for scope in scopes:
+        scopes += scope.get_children()
+        for symbol in scope.get_symbols():
+            if scope is not scopes[0] and not symbol.is_global():
+                continue
+            if symbol.is_assigned() or symbol.is_imported() or symbol.is_namespace():
+                there.add(symbol.get_name())
+            elif symbol.is_referenced():
+                asked.add(symbol.get_name())
+    found = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in asked - there:
+            found[node.id] = min(found.get(node.id, node.lineno), node.lineno)
+    return [(line, name) for name, line in found.items()]
+
+
+def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]] | None = None) -> list[str]:
+    """What the plugin's files name that there is not, what they call of `server` that is no call of it, and what they
+    read that is nowhere, each with its place. What they look for first (`hasattr(server, "new_call")`) is left out.
+    Into `blocks` go those that something is compared with: the place, what is compared, and the block."""
+    odd, calls, meant = [], instead_of(defaults()), runpy.run_path(str(SDK / "_meant.py"))
+    given, read, others = names_given(), api(), read_otherwise(defaults())
+    classes = {one.name: {way.name for way in one.body if isinstance(way, ast.FunctionDef)} for one in ast.parse((SDK / "_keep.py").read_text("utf-8")).body if isinstance(one, ast.ClassDef)}
+    kept = {"db": classes["Database"], "storage": classes["Storage"] | {*dir(MutableMapping)}}
     for file in own_files(folder):
         text = file.read_text("utf-8", "replace")
         try:
-            nodes = list(ast.walk(ast.parse(text)))
+            tree = ast.parse(text)
         except (SyntaxError, ValueError):
             continue  # (Told when it is run.)
+        nodes = list(ast.walk(tree))
+        compared = lambda line, name, block, file=file: blocks is None or blocks.append((f"{file.relative_to(folder)}:{line}", name, block))
+        odd += dict.fromkeys((file, line, said) for line, said in reads_in(tree, read, others, compared))
+        lines = text.splitlines()
+        for line, name in nameless_in(text, given):
+            said = meant["nameless"](name, lines[line - 1], given, known, calls)
+            odd.append((file, line, f"there is no {name}" + (f": {said}" if said else "")))
         ours = {name.asname or name.name for node in nodes if isinstance(node, ast.ImportFrom) and node.module == "flint_plugin" for name in node.names}
+        # (`db.execute(...)`, as other libraries have it.)
+        stored = {node.id for node in nodes if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)} | {node.arg for node in nodes if isinstance(node, ast.arg)}
+        for node in nodes:
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and (of := node.value.id) in kept and ours & {of, "*"} and of not in stored and node.attr not in kept[of]:
+                odd.append((file, node.lineno, f"{of} has no `{node.attr}`: {meant['kept'][of]}"))
         theirs = any(isinstance(node, ast.Name) and node.id == "server" and isinstance(node.ctx, ast.Store) or isinstance(node, ast.arg) and node.arg == "server" for node in nodes)
         if theirs or not ours & {"server", "*"}:
             continue
@@ -154,20 +210,21 @@ def unknown_in(folder: Path, known: list[str]) -> list[str]:
             if not isinstance(call, ast.Attribute) or not isinstance(call.value, ast.Name) or call.value.id != "server":
                 continue
             if call.attr not in known and not re.search(rf"[\"']{re.escape(call.attr)}[\"']", text):
-                said = hint(call.attr, known, calls)
+                said = meant["hint"](call.attr, known, calls)
                 odd.append((file, node.lineno, f"there is no server.{call.attr}" + (f": {said}" if said else "")))
     return [f"{file.relative_to(folder)}:{line}: {why}" for file, line, why in sorted(odd)]
 
 
-def lay_out(made: Path, read: Api, entry: str, info: dict, named: Callable[[str], bool] = lambda name: True) -> None:
-    """Puts together what goes into a plugin besides its own files. `named`: which calls its file names."""
+def lay_out(made: Path, read: Api, entry: str, info: dict, named: Callable[[str], bool] = lambda name: True, blocks: list | None = None) -> None:
+    """Puts together what goes into a plugin besides its own files. `named`: which calls its file names. `blocks`: see
+    `unknown_in`."""
     whole = source("flint.wit").read_text("utf-8")
     (made / "flint.wit").write_text(wit_of(whole, lambda name: named(snake(name))), "utf-8")
     unnamed = [snake(f.name) for f in read.functions if not named(snake(f.name))]
     read.functions = [f for f in read.functions if named(snake(f.name))]
     shutil.copytree(SDK, made / "flint_plugin", ignore=shutil.ignore_patterns("*.pyi", "__pycache__"))
     (made / "_flint_tables.py").write_text(tables(read, defaults(), unnamed), "utf-8")
-    (made / "_flint_project.py").write_text(f"module = {entry!r}\ninfo = {info!r}\n", "utf-8")
+    (made / "_flint_project.py").write_text(f"module = {entry!r}\ninfo = {info!r}\nblocks = {blocks or []!r}\n", "utf-8")
     # What componentize-py makes of the server's side, under names without a version in them.
     for name, whole in {"types": "imports.flint_types", "server": "imports.flint_server", "events": "exports.flint_events"}.items():
         (made / f"flint_{name}.py").write_text(f"import sys\n\nimport wit.{whole}\n\nsys.modules[__name__] = wit.{whole}\n", "utf-8")
@@ -192,9 +249,11 @@ def build(where: str | Path) -> Built:
     entry = entry_of(folder, project) if where.is_dir() else where.stem
     info, impact = info_of(project, folder, entry), impact_of(project)
     read = api()
-    odd = unknown_in(folder, [snake(f.name) for f in read.functions] + re.findall(r"^(?:def|class) ([A-Za-z]\w*)", (SDK / "server.py").read_text("utf-8"), re.M))
+    blocks = []
+    odd = unknown_in(folder, [snake(f.name) for f in read.functions] + re.findall(r"^(?:def|class) ([A-Za-z]\w*)", (SDK / "server.py").read_text("utf-8"), re.M), blocks)
+    names = named_in(folder)
     with tempfile.TemporaryDirectory(prefix="flint-plugin-") as made:
-        lay_out(Path(made), read, entry, info, named_in(folder))
+        lay_out(Path(made), read, entry, info, lambda name: names(name) or name == "turned_block" and bool(blocks), blocks)
         out = Path(made, "plugin.wasm")
         run = componentize(read, Path(made, "flint.wit"), "componentize", "flint_plugin._run", "-p", made, "-p", folder, "-o", out)
         if run.returncode or not out.exists():
