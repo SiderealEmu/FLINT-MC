@@ -239,6 +239,29 @@ fn read_snbt(s: &str) -> Result<Compound, String> {
     parse_compound(&mut Reader::new(s.trim())).map_err(|e| format!("bad data: {}", e.msg().to_plain()))
 }
 
+/// What an item has besides, as the game keeps it. The game cannot read some of it? The plugin hears of that, and it
+/// stays as it was given.
+fn read_components(s: &str) -> Result<Compound, String> {
+    use crate::game::component_format as format;
+    let read = |(k, v): (String, Tag)| {
+        if k.starts_with('!') {
+            return (k, v);
+        }
+        let k = namespaced(&k);
+        let known = k.strip_prefix("minecraft:").filter(|n| items::COMPONENT_TYPES.contains(n) && format::is_stored(n));
+        let Some(name) = known else {
+            crate::plugin::odd::say(crate::plugin::near::component(&k));
+            return (k, v);
+        };
+        let read = format::component(name, &v);
+        if let Some(why) = read.err {
+            crate::plugin::odd::say(format!("the item component {name} is not as the game knows it: {why}"));
+        }
+        (k, read.val.unwrap_or(v))
+    };
+    Ok(Compound::of(read_snbt(s)?.0.into_iter().map(read).collect()))
+}
+
 /// An item stack as plugins see it: the name, lore, enchantments and damage as fields,
 /// every other component as SNBT. A plugin item shows as its own id (`gems:ruby`), without
 /// the components that make it one.
@@ -326,8 +349,8 @@ pub(crate) fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
         }
     };
     if let Some(c) = &s.components {
-        let named = parse_snbt(c)?.0.into_iter().map(|(k, v)| (if k.starts_with('!') { k } else { namespaced(&k) }, v));
-        stack.add_components(Compound::of(named.collect()));
+        thread_local!(static KNOWN: RefCell<Known> = const { RefCell::new(Known(Vec::new())) });
+        stack.add_components(KNOWN.with_borrow_mut(|k| k.read(c, read_components))?);
     }
     if let Some(n) = &s.name {
         stack.set_component("custom_name", Tag::String(n.clone()));

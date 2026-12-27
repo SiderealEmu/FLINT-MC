@@ -65,7 +65,7 @@ export const things = {}
 export const elsewhere = { calls: {} }
 
 /** What scripts and plugins are written with, by name: the functions of `flint-plugin` among them. */
-const written = ['after', 'Area', 'ask', 'cancel', 'console', 'db', 'Dice', 'every', 'fetch', 'findPlace', 'job', 'Noise', 'openMenu', 'plugin', 'server', 'settings', 'sleep', 'storage', 'text']
+const written = ['after', 'Area', 'ask', 'cancel', 'console', 'db', 'Dice', 'every', 'fetch', 'findPlace', 'itemData', 'job', 'Noise', 'openMenu', 'plugin', 'server', 'settings', 'sleep', 'snbt', 'storage', 'text']
 
 const notHere = {
   module: 'a plugin says what it is with `export default plugin({ ... })`',

@@ -371,6 +371,16 @@ export const db: {
   batch(sql: string): void
 }
 
+/** The game's data, wherever it can be said: `{ NoAI: true }`, `{ custom_data: { door: 3 } }`. */
+export type GameData = { [name: string]: unknown }
+/** What the game's data says, such as the text of `server.entityData(mob)`: objects, lists, texts and numbers (`true` is 1). */
+export function snbt(text: string): any
+/**
+ * What a plugin keeps on an item: what it was given as `components: { custom_data: { door: 3 } }`. An object without
+ * anything if there is nothing, or no item.
+ */
+export function itemData(item: { components?: string } | undefined): { [name: string]: any }
+
 /** The UTF-8 bytes of a text, and the text that such bytes are. */
 export function utf8(text: string): Uint8Array
 export function text(bytes: Uint8Array): string

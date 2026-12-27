@@ -350,6 +350,33 @@ Content::new()
 A block's item has the same as `CustomBlock::item_traits(ItemTraits::new()...)`. A wooden block
 is no fuel by itself: say how long it burns.
 
+## What else an item has
+
+Whatever an item can have in the game besides its name, lore, enchantments and damage is in its `components`, of vanilla
+items and of your own, written as commands write it:
+
+| | |
+| --- | --- |
+| `{unbreakable:{}}` | it never wears down |
+| `{dyed_color:16711680}` | leather in a colour (`0xff0000`) |
+| `{enchantment_glint_override:true}` | it glitters |
+| `{max_stack_size:16}` | how many lie in one slot |
+| `{potion_contents:{potion:"strength"}}` | which potion or tipped arrow it is |
+| `{profile:"Steve"}` | whose head it is |
+| `{trim:{material:"gold",pattern:"coast"}}` | trimmed armour |
+| `{attribute_modifiers:[{type:"attack_damage",id:"my:hit",amount:5,operation:"add_value"}]}` | what it does to whoever holds or wears it |
+| `{custom_data:{door:3}}` | what your plugin wants to know of it later |
+
+The last one makes a key of a tripwire hook, and nobody can make one themselves:
+
+```rust
+let key = ItemStack::new("tripwire_hook", 1).named("§6Key").components("{custom_data:{door:3}}");
+```
+
+Told back, the names are whole: `{"minecraft:custom_data":{door:3}}`. In JavaScript and Python components are said as an
+object or a dict, and `itemData(item).door` and `item_data(item)["door"]` read what is yours. A component the game does not
+know, or one with a value that it cannot read, does nothing: the log says so once, and what may have been meant.
+
 ## Enchanting and repairing
 
 Tools and armour take the enchantments of the vanilla item they are modelled on: at an

@@ -88,8 +88,10 @@ def compact(api: Api, type: Type | None):
 
 
 def compact_in(api: Api, defaults: dict, name: str, member):
-    """The same of a field, a case or a value of a call: the ticks of a time can be said as `"10s"`."""
+    """The same of a field, a case or a value of a call: the ticks of a time can be said as `"10s"`, the game's data as dicts."""
     kind = compact(api, member.type)
+    if member.name in defaults.get("data", {}).get(name, ()):
+        return ("option", "snbt") if kind[0] == "option" else "snbt"
     if member.name not in defaults.get("times", {}).get(name, ()):
         return kind
     return ("option", ("time", kind[1])) if kind[0] == "option" else ("time", kind)
@@ -119,7 +121,7 @@ def tables(api: Api, defaults: dict, unnamed: Iterable[str] = ()) -> str:
     events = {snake(e.name.removeprefix("on-")): (snake(e.name), [snake(p.name) for p in e.params], compact(api, e.result)) for e in api.events}
     # What else plugins may call an event, as other servers do.
     others = {snake(word): [snake(one.removeprefix("on-")) for one in meant] for word, meant in defaults.get("elsewhere", {}).items()}
-    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "others": others, "unnamed": frozenset(unnamed), "instead": instead_of(defaults)}
+    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "others": others, "unnamed": frozenset(unnamed), "instead": instead_of(defaults), "of_items": {name.replace("-", ""): own for names, own in defaults.get("of-items", {}).items() for name in names.split()}}
     return "".join(f"{name} = {value!r}\n" for name, value in parts.items())
 
 
@@ -183,8 +185,12 @@ class Stubs:
         return "float" if kind.startswith("f") else "int"
 
     def timed(self, name: str, member) -> str:
-        """What a plugin may say there: a time is ticks or `"10s"`."""
+        """What a plugin may say there: a time is ticks or `"10s"`, the game's data is a text or a dict."""
         said = self.of(member.type, True)
+        if member.name == "spread" and "Vec3" in said:
+            return f"float | {said}"
+        if member.name in self.defaults.get("data", {}).get(name, ()):
+            return f"Mapping[str, object] | {said}"
         return f"str | {said}" if member.name in self.defaults.get("times", {}).get(name, ()) else said
 
     def is_looser(self, named: Named) -> bool:
@@ -413,8 +419,8 @@ def stray_defaults(api: Api, defaults: dict) -> list[str]:
     """Names in `defaults.json` that the API does not have, for the tests."""
     all = {t.name: {m.name for m in t.members} for t in api.types.values() if t.kind == "record"}
     timed = {t.name: [m.name for m in t.members] for t in api.types.values()} | {f.name: [p.name for p in f.params] for f in api.functions}
-    stray = [f"{name}.{one}" for name, own in defaults.get("times", {}).items() for one in own if one not in timed.get(name, ())]
-    stray += [f"{type}.{field}" for type, fields in defaults.items() if type not in ("calls", "times", "elsewhere", "instead") for field in fields if field not in all.get(type, ())]
+    stray = [f"{name}.{one}" for name, own in [*defaults.get("times", {}).items(), *defaults.get("data", {}).items()] for one in own if one not in timed.get(name, ())]
+    stray += [f"{type}.{field}" for type, fields in defaults.items() if type not in ("calls", "times", "data", "elsewhere", "instead", "of-items") for field in fields if field not in all.get(type, ())]
     told = {e.name for e in api.events} | {"enable", "disable", "every"}
     stray += [f"{word}: {one}" for word, meant in defaults.get("elsewhere", {}).items() for one in meant if one not in told or f"on-{word}" in told]
     calls, happens = {f.name for f in api.functions}, {e.name for e in api.events}

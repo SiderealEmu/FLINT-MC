@@ -15,7 +15,7 @@ export const witPath = join(api, 'wit', 'flint.wit')
 // from too. A list, a flag and an optional field are not there: they are empty, false and none
 // unless that file says otherwise. Whatever else is missing in it has to be given. (`calls`: the
 // same of what calls take at their end.)
-const { calls: ends, times, elsewhere, instead, ...defaults } = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
+const { calls: ends, times, data, 'of-items': ofItems, elsewhere, instead, ...defaults } = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
 
 /** The numbers of players and other entities: these take the player or the entity as well. */
 const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner', 'player', 'shooter', 'target', 'vehicle', 'viewer', 'who'])
@@ -71,9 +71,10 @@ function whenLeftOff(api, f) {
 
 // ----- the tables -----
 
-/** The same of a field, a case or a value of a call: the ticks of a time can be said as `'10s'`. */
+/** The same of a field, a case or a value of a call: the ticks of a time can be said as `'10s'`, the game's data as objects. */
 function compactIn(api, name, member) {
   const type = real(api, member.type)
+  if (data[name]?.includes(member.name)) return type.is === 'option' ? ['option', 'snbt'] : 'snbt'
   if (!times[name]?.includes(member.name)) return compact(api, type)
   return type.is === 'option' ? ['option', ['time', compact(api, type.of)]] : ['time', compact(api, type)]
 }
@@ -115,7 +116,7 @@ export function tables(api, unnamed = []) {
   const events = Object.fromEntries(api.events.map(e => [camel(e.name), compact(api, e.result)]))
   // What else plugins may call an event, as other servers do.
   const others = Object.fromEntries(Object.entries(elsewhere).map(([word, meant]) => [camel(word), meant.map(camel)]))
-  const out = { version: api.version, types, functions, events, others, unnamed, instead: insteadOf() }
+  const out = { version: api.version, types, functions, events, others, unnamed, instead: insteadOf(), ofItems: Object.entries(ofItems).map(([names, own]) => [names.replaceAll('-', '').split(' '), own]) }
   return Object.entries(out).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)}\n`).join('')
 }
 
@@ -230,7 +231,11 @@ export function declarations(api) {
     }
   }
 
-  const timed = (name, member, is, saying) => (saying && times[name]?.includes(member.name) ? is.replace(/\bnumber\b/, 'Time') : is)
+  const timed = (name, member, is, saying) => {
+    if (saying && member.name === 'spread' && real(api, member.type).name === 'vec3') return `number | ${is}`
+    if (saying && data[name]?.includes(member.name)) return is.replace(/\bstring\b/, 'string | GameData')
+    return saying && times[name]?.includes(member.name) ? is.replace(/\bnumber\b/, 'Time') : is
+  }
 
   function declare(type, saying) {
     const { kind, name, members, doc } = type
@@ -296,7 +301,13 @@ export function declarations(api) {
     const left = whenLeftOff(api, f)
     const own = f.params.filter(p => ends[f.name]?.[p.name] !== undefined).map(p => `\`${camel(p.name)}\`: ${JSON.stringify(ends[f.name][p.name]).replaceAll('"', "'")}`)
     const doc = [...f.doc, ...(own.length ? ['', `Left out: ${own.join(', ')}.`] : []), ...(f.result?.is === 'result' ? ['', '@throws An `Error` that says why it cannot be done.'] : [])]
-    return `${comment(doc[0] === '' ? doc.slice(1) : doc, '  ')}  ${camel(f.name)}(${params(f.params, left, f.name)}): ${ts(result, false)}\n`
+    const [head, back] = [`${comment(doc[0] === '' ? doc.slice(1) : doc, '  ')}  ${camel(f.name)}`, `: ${ts(result, false)}\n`]
+    // (What may be left out can be named instead.)
+    const first = left.findIndex(one => one !== undefined)
+    const named = first >= 0 && first < left.length - 1 && !data[f.name] && real(api, f.params[first].type).is !== 'list'
+    const besides = named ? params(f.params.slice(first), left.slice(first), f.name) : ''
+    const more = named ? `  ${camel(f.name)}(${[params(f.params.slice(0, first), left, f.name), `more: { ${besides.replaceAll(/, (?=\w+\?: )/g, '; ')} }`].filter(Boolean).join(', ')})${back}` : ''
+    return `${head}(${params(f.params, left, f.name)})${back}${more}`
   })
   parts.push(`/** Everything a plugin can ask the server for. */\nexport interface Server {\n${calls.join('')}}\n`)
   const events = api.events.map(e => {
@@ -312,7 +323,7 @@ export function declarations(api) {
 export function strayDefaults(api) {
   const all = new Map([...api.types.values()].filter(t => t.kind === 'record').map(t => [t.name, new Set(t.members.map(m => m.name))]))
   const has = (name, member) => (api.types.get(name)?.members ?? api.functions.find(f => f.name === name)?.params ?? []).some(m => m.name === member)
-  const strayTimes = Object.entries(times).flatMap(([name, own]) => own.filter(member => !has(name, member)).map(member => `${name}.${member}`))
+  const strayTimes = [...Object.entries(times), ...Object.entries(data)].flatMap(([name, own]) => own.filter(member => !has(name, member)).map(member => `${name}.${member}`))
   const told = new Set([...api.events.map(e => e.name), 'enable', 'disable', 'every'])
   const strayWords = Object.entries(elsewhere).flatMap(([word, meant]) => meant.filter(one => !told.has(one) || told.has(`on-${word}`)).map(one => `${word}: ${one}`))
   const calls = new Set(api.functions.map(f => f.name))

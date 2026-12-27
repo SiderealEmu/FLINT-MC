@@ -377,6 +377,10 @@ for row in db.all("SELECT name, x FROM homes WHERE owner = ?", player.uuid): ...
 found = db.get("SELECT * FROM homes WHERE owner = ? AND name = ?", player.uuid, "home")  # a dict, or None
 ```
 
+On an item stands what its `components` say: `ItemStack("tripwire_hook", name="Key", components={"custom_data": {"door": 3}})`,
+and `item_data(item).get("door")` reads it ([what else an item has](../guide/items.md#what-else-an-item-has)).
+`snbt(server.entity_data(mob))["Health"]` reads what the game keeps of a mob, or of a chest with `server.block_data(pos)`.
+
 The plugin's folder on the server is the current one: `open("settings.json")` reads the file there.
 
 ## What the plugin adds

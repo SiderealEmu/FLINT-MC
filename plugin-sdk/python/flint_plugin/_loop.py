@@ -14,6 +14,7 @@ import traceback
 import _flint_tables as _tables
 
 from . import server
+from ._convert import of_item
 from ._meant import hint
 
 _SOMEBODY = ("player", "entity", "mob")
@@ -41,6 +42,8 @@ def trace(error: BaseException) -> str:
                 said = f"AttributeError: {error}"
             elif meant := _of_somebody(error.name, error.obj):
                 said = f"AttributeError: {error}: {meant}"
+        elif found := re.search(r"ItemStack\.__init__\(\) got an unexpected keyword argument '(\w+)'", said):
+            said += f": {meant}" if (meant := of_item(found[1])) else ""
         elif isinstance(error, NameError) and error.name and (meant := _instead_of(error)):
             said = f"NameError: there is no {error.name}: {meant}"
         lines.append(short(re.sub(r"^flint_plugin\.\w+\.", "", said)))
