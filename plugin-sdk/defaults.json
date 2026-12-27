@@ -96,6 +96,7 @@
     "save-template": "save-structure save-schematic create-structure save-region create-template",
     "place-template": "load-structure paste-structure paste-template load-template",
     "{online-players} says of everybody where they are: `location.dimension`": "players-in get-players-in players-in-world get-players-in-world world-players",
+    "{statistic} of `custom` and `play_time` is 0 for who comes for the first time": "has-played-before played-before is-first-join first-join is-first-time first-time is-new is-new-player",
     "set-health": "heal set-player-health",
     "set-food": "feed set-hunger set-food-level set-saturation",
     "set-experience": "set-level set-exp set-xp set-experience-level set-total-experience",
@@ -408,7 +409,8 @@
     "http-request": { "data content": "body", "timeout": "timeout-ms", "address uri": "url" },
     "spawn-particle": { "amount number": "count", "offset delta radius": "spread", "player viewer": "only" },
     "send-title": { "in": "fade-in", "out": "fade-out", "duration time": "stay" },
-    "play-sound": { "player viewer": "only", "loudness": "volume" }
+    "play-sound": { "player viewer": "only", "loudness": "volume" },
+    "objective": { "display-name title label": "display", "id identifier": "name", "criterion type kind": "criteria", "render-type": "hearts" }
   },
   "times": {
     "arm-motion": ["ticks"],

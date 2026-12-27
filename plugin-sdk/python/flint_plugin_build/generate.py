@@ -362,6 +362,7 @@ class Stubs:
             doc = self.doc(f.doc, "        ")
             if brief == "set_equipment":
                 out += "    @overload\n    def set_equipment(self, slot: Mapping[EquipmentSlotLike, ItemStackLike | str | None], /, *, drop_chance: float | None = None) -> None: ...\n    @overload\n"
+                out += f"    def set_equipment(self, *, {WORN}) -> None: ...\n    @overload\n"
             out += f"    def {brief}(self{', ' if params else ''}{params}) -> {self.of(result, False)}:" + (f"\n{doc}        ...\n" if doc else " ...\n")
         return out + (OF_PLAYERS if name == "Player" else "")
 
@@ -402,6 +403,13 @@ class Stubs:
             else:
                 shown = "..." if isinstance(left, dict) else repr(left)
             out.append(f"{snake(p.name)}: {said}{'' if left is MISSING else f' = {shown}'}")
+        # (`player.give_item("bread", 3)`, `player.add_effect("speed", "10s")`, `player.show_toast(title="Hi", icon="bread")`)
+        last = f.params and self.api.real(f.params[-1].type)
+        last = last and self.api.real(last.of[0]) if last and last.kind == "option" else last
+        if last and last.kind == "named" and self.api.known(last).kind == "record" and last.name not in ("block-pos", "location", "vec3"):
+            if " = " not in out[-1]:
+                out[-1] += " | str | Mapping[str, Any] = ..."
+            out.append({"item-stack": "*count: int, ", "effect": "*duration_and_amplifier: int | str, "}.get(last.name, "") + "**rest: Any")
         return ", ".join(out)
 
     def types(self) -> str:
@@ -419,7 +427,7 @@ class Stubs:
         return text.replace("from .types import ...", f"from .types import ({', '.join(used)})", 1)
 
     def server(self) -> str:
-        parts = [HEAD, '"""Everything a plugin can ask the server for. What cannot be done raises a `ServerError` that says why."""\n\nfrom collections.abc import Mapping, Sequence\nfrom typing import overload\n\nfrom .types import ...\n\nclass ServerError(Exception):\n    """The server cannot do that; the text says why."""\n']
+        parts = [HEAD, '"""Everything a plugin can ask the server for. What cannot be done raises a `ServerError` that says why."""\n\nfrom collections.abc import Mapping, Sequence\nfrom typing import Any, overload\n\nfrom .types import ...\n\nclass ServerError(Exception):\n    """The server cannot do that; the text says why."""\n']
         for f in self.api.functions:
             result = f.result.of[0] if f.result and f.result.kind == "result" else f.result
             doc = self.doc(f.doc, "    ")
@@ -428,6 +436,7 @@ class Stubs:
                 parts.append("@overload\ndef log(*what: object) -> None: ...\n@overload")
             if f.name == "set-equipment":
                 parts.append("@overload\ndef set_equipment(id: HasId, slot: Mapping[EquipmentSlotLike, ItemStackLike | str | None], /, *, drop_chance: float | None = None) -> None: ...\n@overload")
+                parts.append(f"def set_equipment(id: HasId, /, *, {WORN}) -> None: ...\n@overload")
             parts.append(f"def {snake(f.name)}({self.params(f)}) -> {self.of(result, False)}:" + (f"\n{doc}    ...\n" if doc else " ...\n"))
         return self.with_types(parts)
 
@@ -457,6 +466,8 @@ class Stubs:
 
 
 HEAD = "# Made by `flint-plugin types` from flint.wit: do not change it here.\n"
+# (`mob.set_equipment(head="iron_helmet")`)
+WORN = ", ".join(f"{slot}: ItemStackLike | str | None = ..." for slot in ("hand", "off_hand", "head", "chest", "legs", "feet"))
 # What the SDK itself can do for a player.
 OF_PLAYERS = '''\
     async def ask(self, form: FormLike) -> Any:

@@ -112,6 +112,7 @@ except Exception as _error:
     # (For `flint-plugin build`, which shows what is between the two marks.)
     raise RuntimeError(f"\x02{trace(_error)}\x03") from None
 _words.belong_to(_info.id)
+_convert.things |= {one.name: f"{_info.id}:{one.name}" for one in (*_content.items, *_content.blocks)}
 
 # ----- answers -----
 
@@ -234,8 +235,8 @@ _first = {
     "timer": _timer,
     "chunks_ready": lambda chunks: _loop.arrived("land", _loop.land_of(chunks), chunks),
     "form_response": lambda player, form, response: _loop.arrived("form", form, response),
-    "menu_click": lambda player, menu, slot, click: _menus.clicked(menu, slot, click),
-    "menu_close": lambda player, menu, items: _menus.closed(menu, items),
+    "menu_click": lambda player, menu, slot, click: _menus.clicked(player, menu, slot, click),
+    "menu_close": lambda player, menu, items: _menus.closed(player, menu, items),
     "place_found": lambda request, found: _loop.arrived("place", request, found),
     "http_response": _lines.http_news,
     "socket": _lines.socket_news,

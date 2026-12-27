@@ -391,7 +391,7 @@ export function declarations(api) {
     const [begins] = rest?.is === 'named' && known(api, rest).kind === 'record' ? known(api, rest).members : []
     const apart = begins && real(api, begins.type).is === 'string' ? `  ${called}(${[params(those.slice(0, -1), left, f.name).replaceAll('?: ', ': '), `${camel(those.some(p => p.name === begins.name) ? those.at(-1).name : begins.name)}: string`, `more: Omit<${nameOf(rest.name, true)}, '${camel(begins.name)}'>${rest.name === 'item-stack' ? ' | number' : ''}`].filter(Boolean).join(', ')})${back}` : ''
     // (`server.log('Ready')`)
-    const alone = { log: '  log(...what: unknown[]): void\n', 'set-equipment': `  setEquipment(${asked ? '' : 'id: HasId, '}slots: { [slot in EquipmentSlot]?: ItemLike | null }, dropChance?: number): void\n` }[f.name] ?? ''
+    const alone = { log: '  log(...what: unknown[]): void\n', 'add-effect': `  addEffect(${asked ? '' : 'entity: HasId, '}effect: string, duration: number | string, amplifier?: number): boolean\n`, 'set-equipment': `  setEquipment(${asked ? '' : 'id: HasId, '}slots: { [slot in EquipmentSlot]?: ItemLike | null }, dropChance?: number): void\n` }[f.name] ?? ''
     return `${head}(${params(those, left, f.name)})${back}${more}${apart}${alone}`
   }
   const calls = api.functions.map(f => callOf(f, false))

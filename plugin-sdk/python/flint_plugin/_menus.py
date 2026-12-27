@@ -1,11 +1,12 @@
 """Item menus whose clicks somebody waits for."""
 
 from collections import deque
+from collections.abc import Mapping
 from typing import NamedTuple
 
-from . import server
-from ._loop import loop
-from .types import MenuClick, Player
+from . import _convert, on, server
+from ._loop import call, loop
+from .types import ItemMenu, MenuClick, Player
 
 
 class SlotClick(NamedTuple):
@@ -19,14 +20,51 @@ class SlotClick(NamedTuple):
 # Those on players' screens, by their numbers.
 _shown = {}
 
+# What is told of a click and of the end of a menu: a function names of it what it wants.
+_TOLD = {"on_click": ["player", "slot", "click", "item", "menu"], "on_close": ["player", "items", "menu"]}
+
+
+def _doing(run, name: str):
+    found = on._fitted(run, _TOLD[name]) if callable(run) else None
+    if found is None:
+        raise TypeError(f"open_menu: {name} has to be a function that takes some of {', '.join(_TOLD[name])}")
+    return found
+
+
+def _shows(menu, does: dict):
+    """What a menu shows, without what is to be done when somebody clicks it: that goes into `does`, by slot, and for all others by name."""
+    if not isinstance(menu, Mapping):
+        return menu
+    does |= {name: _doing(menu[name], name) for name in _TOLD if menu.get(name) is not None}
+    menu = {key: value for key, value in menu.items() if key not in _TOLD}
+
+    def plain(slot, one):
+        if not isinstance(one, Mapping):
+            return one
+        if "on_click" in one:
+            does[slot] = _doing(one["on_click"], "on_click")
+        one = {key: value for key, value in one.items() if key != "on_click"}
+        return {**one, "item": plain(slot, one["item"])} if "item" in one else one
+
+    items = menu.get("items")
+    if isinstance(items, Mapping) and "item" not in items:
+        menu["items"] = {slot: plain(slot, one) for slot, one in items.items()}
+    elif isinstance(items, (list, tuple, Mapping)):
+        items = [items] if isinstance(items, Mapping) else items
+        menu["items"] = [plain(one.get("slot", i), one) if isinstance(one, Mapping) else one for i, one in enumerate(items)]
+    return menu
+
 
 class OpenMenu:
     """An item menu on a player's screen: see `open_menu`."""
 
     def __init__(self, player, menu):
+        self._does = {}
+        menu = _convert.convert("ItemMenu", _shows(menu, self._does), "open_menu: menu")
         self.number: int = server.show_menu(player, menu)
         """What `on.menu_take` and `on.menu_change` know it by."""
         self._player = getattr(player, "id", player)
+        self._items = {one.slot: _convert.in_full(one.item) for one in menu.items}
         self._clicks, self._left, self._news = deque(), None, None
         _shown[self.number] = self
 
@@ -64,6 +102,10 @@ def open_menu(player, menu=None, **menu_of) -> OpenMenu:
 
         async for click in open_menu(player, shop):
             if click.slot == 11: ...
+
+    What is given as `on_click` does what a click does, `items={11: {"id": "bread", "on_click": sell}}` for one item and
+    `on_click=sell` for all others: `def sell(player, slot, item)` names what it wants of `player`, `slot`, `click`, `item`
+    and `menu`. `on_close` hears of the end of the menu: `player`, `items`, `menu`.
     """
     return OpenMenu(player, menu_of if menu is None else menu)
 
@@ -71,17 +113,21 @@ def open_menu(player, menu=None, **menu_of) -> OpenMenu:
 Player.open_menu = open_menu
 
 
-def clicked(number: int, slot: int, click) -> bool:
+def clicked(player, number: int, slot: int, click) -> bool:
     menu = _shown.get(number)
-    if menu:
+    if menu and (run := menu._does.get(slot) or menu._does.get("on_click")):
+        call(f"the click on slot {slot}", run, player, slot, click, menu._items.get(slot), menu)
+    elif menu:
         menu._clicks.append(SlotClick(slot, click))
         menu._told()
     return menu is not None
 
 
-def closed(number: int, items: list) -> bool:
+def closed(player, number: int, items: list) -> bool:
     menu = _shown.pop(number, None)
     if menu:
         menu._left = items
         menu._told()
+        if run := menu._does.get("on_close"):
+            call("the end of a menu", run, player, items, menu)
     return menu is not None

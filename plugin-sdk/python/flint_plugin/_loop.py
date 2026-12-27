@@ -67,9 +67,11 @@ def trace(error: BaseException) -> str:
 
 
 def _call(name, of=None) -> str:
+    # (Nothing more than its name is kept of a call that the plugin's code names nowhere.)
+    params = _tables.functions[name][0] if name in _tables.functions else None
     if brief := next((brief for brief, call in _tables.theirs.get(of, {}).items() if call == name), None):
-        return f"{of.lower()}.{brief}({'...' if len(_tables.functions[name][0]) > 1 else ''})"
-    first = next((param for param, *_ in _tables.functions[name][0]), None)
+        return f"{of.lower()}.{brief}({'...' if params is None or len(params) > 1 else ''})"
+    first = next((param for param, *_ in params or ()), None)
     return f"server.{name}({first}, ...)" if first in _SOMEBODY else f"server.{name}"
 
 
@@ -81,6 +83,8 @@ def _of_somebody(name, somebody) -> str | None:
         return f"did you mean {own[word]}?"
     if type(somebody) is int and (word in _tables.reads["Entity"] or name in ("uuid", "kind", "location", "health", "name")):
         return "that number is the id of a player or another entity, and server.get_entity(id) says who that is"
+    if type(somebody) is int and (call := next((theirs[name] for theirs in _tables.theirs.values() if name in theirs), None)):
+        return f"that number is the id of a player or another entity: did you mean {_call(call)}?"
     if name in server.__all__:
         return f"did you mean {_call(name)}?"
     if not hasattr(somebody, "id"):

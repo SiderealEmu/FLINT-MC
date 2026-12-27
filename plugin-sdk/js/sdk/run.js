@@ -6,7 +6,7 @@ import project from 'flint:project'
 import { events as known, kinds, others, told as toldOf, types } from 'flint:tables'
 import './ask.js'
 import { commandsOf, functionsOf, partAt } from './commands.js'
-import { convert, plain } from './convert.js'
+import { convert, known as spoken, plain } from './convert.js'
 import { heard, over, pack, unpack } from './jobs.js'
 import { LandChunk } from './land.js'
 import { socketNews, tcpNews } from './lines.js'
@@ -15,8 +15,8 @@ import { close, notOfCall } from './names.js'
 import { runJobs } from './promise.js'
 import { ownOf } from './own.js'
 import { dresses, nowRunning, server, sorts } from './server.js'
-import { asWritten, known as settings, settingsOf } from './settings.js'
-import { dueTask } from './time.js'
+import { asWritten, known as settings, settings as asTheyAre, settingsOf } from './settings.js'
+import { dueTask, startEarly } from './time.js'
 import { arrived, gone, landOf } from './waiting.js'
 import { answered } from './web.js'
 import { own, sayWord } from './words.js'
@@ -84,6 +84,8 @@ const who = { ...project, ...said, settings: settingsOf(plugin.settings ?? {}) }
 const self = convert('PluginInfo', { ...who, name: who.name ?? who.id }, 'the plugin')
 
 for (const { name, takes } of self.settings) settings.set(name, takes.tag === 'choice' ? 'text' : takes.tag)
+// (`this.settings.radius` is what the owner made of it, too.)
+if (plugin.settings && Object.getOwnPropertyDescriptor(plugin, 'settings')?.writable && !Object.isFrozen(plugin)) plugin.settings = asTheyAre
 
 const folders = { block: 'block', item: 'item', 'entity-type': 'entity_type', fluid: 'fluid', biome: 'worldgen/biome', 'damage-type': 'damage_type' }
 function tagFile({ kind, tag, members }, i) {
@@ -104,7 +106,11 @@ const contentGiven = () => (typeof plugin.content === 'function' ? plugin.conten
 // (That of a pack is read when the server asks for it, and not kept here: see scripts/pack.js.)
 const later = plugin.content?.later === true
 const [ours, ownEvents] = later ? [undefined, new Map()] : ownOf(contentGiven(), self.id, { kinds, told: toldOf }, at => server.getBlock(at))
-const adds = later ? undefined : contentOf(ours)
+const withNames = adds => {
+  for (const { name } of [...adds.items, ...adds.blocks]) spoken.things.set(name, `${self.id}:${name}`)
+  return adds
+}
+const adds = later ? undefined : withNames(contentOf(ours))
 
 const commands = commandsOf(plugin.commands ?? {})
 
@@ -310,8 +316,8 @@ const first = {
     return 'allow'
   },
   onFormResponse: (player, form, response) => (arrived('form', form, formAnswer(response)) ? 'allow' : undefined),
-  onMenuClick: (player, menu, slot, click) => tell(`the click on slot ${slot}`, clicked(menu, slot, click)),
-  onMenuClose: (player, menu, items) => (closed(menu, items) ? 'allow' : undefined),
+  onMenuClick: (player, menu, slot, click) => tell(`the click on slot ${slot}`, clicked(player, menu, slot, click)),
+  onMenuClose: (player, menu, items) => tell('the end of a menu', closed(player, menu, items)),
   onChunksReady: chunks => (arrived('land', landOf(chunks), chunks) ? 'allow' : undefined),
   onPlaceFound: (request, found) => (arrived('place', request, found) ? 'allow' : undefined),
   onHttpResponse: (request, response) => (answered(request, response) ? 'allow' : undefined),
@@ -388,7 +394,7 @@ events.makeChunk = wanted => {
 }
 
 export const info = () => self
-export const content = () => adds ?? contentOf(contentGiven())
+export const content = () => adds ?? withNames(contentOf(contentGiven()))
 export function enable() {
   nowRunning()
   shuffle()
@@ -400,6 +406,7 @@ export function enable() {
       server.registerCommand(spec)
     }
     for (const [name, { description }] of words) server.registerWord({ name, description })
+    startEarly()
     const result = plugin.enable?.()
     // An `enable` that waits for something goes on later: from then on its errors are logged.
     let started = false

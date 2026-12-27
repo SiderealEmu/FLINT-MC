@@ -41,7 +41,8 @@ export function made(mains, pathOf, given = []) {
     }
     for (const [line, ...read] of reads) {
       const why = nothingThere(tables, asks, (of, block) => void blocks.push([`${file}:${line}`, of, block]), ...read)
-      if (why && !odd.includes(`${file}:${line}: ${why}`)) odd.push(`${file}:${line}: ${why}`)
+      // (`player.world.explode()` reads `player.world` as well, and is told of first.)
+      if (why && !odd.some(one => one.startsWith(`${file}:${line}: ${why.split(':')[0]}`))) odd.push(`${file}:${line}: ${why}`)
     }
     for (const [line, of, name] of sets) {
       const why = onlyTold(of, name)

@@ -33,22 +33,63 @@ def _too_many(name, params, values):
     raise TypeError(f"{name} takes {len(params)} value{'' if len(params) == 1 else 's'} ({names}), not {len(values)}" + (f": {one} is one value" if one else ""))
 
 
+def _whole(params) -> tuple | None:
+    """The record that a call takes last, and what it begins with, if that is a text. (Places are said in other ways.)"""
+    type = params[-1][1] if params else None
+    type = type[1] if isinstance(type, tuple) and type[0] == "option" else type
+    if not isinstance(type, str) or type in ("BlockPos", "Location", "Vec3") or _tables.types.get(type, ("",))[0] != "record":
+        return None
+    begins = _tables.types[type][1][0]
+    return type, begins[0] if begins[1] == "string" else None
+
+
+def _together(name, params, whole, values, own):
+    """`give_item(player, "bread", 3)`, `add_effect(player, "speed", duration="10s")`, `show_toast(player, title="Hi", icon="bread")`:
+    what the last value begins with can stand before the rest of it, and what is in it can be named."""
+    (type, begins), count = whole, len(params)
+    *before, first = values[:count]
+    more = values[count:]
+    if first is _nothing and not own:
+        raise TypeError(f"{name} takes {params[-1][0]} as well: {', '.join(param for param, *_ in params)}")
+    if isinstance(first, str) and begins:
+        row = {"ItemStack": ["count"], "Effect": ["duration", "amplifier"]}.get(type, [])
+        if len(more) == 1 and isinstance(more[0], dict):
+            own, more = {**more[0], **own}, []
+        elif len(more) <= len(row) and all(isinstance(one, (int, str)) for one in more):
+            own, more = {**dict(zip(row, more)), **own}, []
+        first = {begins: first}
+    if more:
+        _too_many(name, params, values)
+    if first is _nothing or first is None:
+        return own
+    if not isinstance(first, dict):
+        raise TypeError(f"{name} got {next(iter(own))!r}: that belongs in the {params[-1][0]} itself, such as {_as_one.get(type, f'{type}(...)')}")
+    return {**first, **own}
+
+
+_nothing = object()
+
+
 def _make(name, params, fallible):
-    known = {"too_many": _too_many, "call": getattr(_raw, name), "state": _state, "too_early": _too_early, "Again": _convert.Again, "Err": _Err, "ServerError": ServerError, "convert_all": _convert.convert_all, "params": params}
+    whole = _whole(params)
+    known = {"too_many": _too_many, "together": _together, "whole": whole, "nothing": _nothing, "call": getattr(_raw, name), "state": _state, "too_early": _too_early, "Again": _convert.Again, "Err": _Err, "ServerError": ServerError, "convert_all": _convert.convert_all, "params": params}
     said, given = [], []
     for i, (param, type, *left) in enumerate(params):
-        said.append(f"{param}={left[0]!r}" if left else param)
+        said.append(f"{param}={left[0]!r}" if left else f"{param}=nothing" if whole and i == len(params) - 1 else param)
         known[f"to_{i}"] = _convert.converter_of(name, param, type)
         given.append(f"to_{i}({param}, None)")
+    values = "".join(f"{param}, " for param, *_ in params)
     lines = [
-        f"def {name}({', '.join([*said, '*more'])}):",
-        f"    if more: too_many({name!r}, params, [{''.join(f'{param}, ' for param, *_ in params)}*more])",
+        f"def {name}({', '.join([*said, '*more', *(['**own'] if whole else [])])}):",
+        f"    if more or own or {params[-1][0]} is nothing: {params[-1][0]} = together({name!r}, params, whole, [{values}*more], own)"
+        if whole
+        else f"    if more: too_many({name!r}, params, [{values}*more])",
         "    try:",
         f"        given = ({''.join(f'{one}, ' for one in given)})",
         "    except Again:",
         "        given = None",
         "    if given is None:",
-        f"        given = convert_all({name!r}, params, ({''.join(f'{param}, ' for param, *_ in params)}))",
+        f"        given = convert_all({name!r}, params, ({values}))",
         "    if not state['running']:",
         f"        too_early({name!r})",
     ]
@@ -109,10 +150,12 @@ def _each(wear):
     def put(id, slot, item=None, *more, **named):
         if not isinstance(id, _types.Player):
             return wear(id, slot, item, *more, **named)
-        set_slot(id, _slot_of(id, _convert.convert("EquipmentSlot", slot, "set_equipment: slot")), item)
+        set_slot(id, _slot_of(id, _convert.convert("EquipmentSlot", slot, "set_equipment: slot")), item, *more, **named)
 
-    def set_equipment(id, slot, *more, **named):
-        # (`server.set_equipment(mob, {"head": "iron_helmet", "hand": "bow"})`: all of it at once.)
+    def set_equipment(id, slot=None, *more, **named):
+        # (`server.set_equipment(mob, head="iron_helmet", hand="bow")`: all of it at once.)
+        if slot is None:
+            slot, named = named, {}
         if not isinstance(slot, dict):
             return put(id, slot, *more, **named)
         for one, item in slot.items():

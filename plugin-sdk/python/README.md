@@ -127,7 +127,8 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
   `drops=["ruby", BlockDrop("stick", chance=0.5)]`.
 - What is as usual can be left out at the end of a call: `server.send_title(player, "Go!")`,
   `server.play_sound("minecraft:block.bell.use", player)`. `server.pyi` says what it is then.
-- A record can also be written as a dict: `{"id": "minecraft:bread", "count": 3}`.
+- A record can also be written as a dict: `{"id": "minecraft:bread", "count": 3}`, and where it comes last, by its parts:
+  `player.show_toast(title="Hi", icon="bread")`, `player.add_effect("speed", "10s", 1)`, `player.give_item("bread", 3)`.
 - A name the API does not have, or a value it cannot take, is an error in the log that says what is wrong, what the
   call takes and in which line of your file. Nothing else stops because of it. `flint-plugin build` names calls of
   `server` that there are not beforehand.
@@ -251,7 +252,7 @@ The other options are `description`, `usage` and `permission`; `@command("name")
 | --- | --- |
 | `await sleep(20)`, `await sleep("10m")` | goes on a second later (20 ticks), or ten minutes |
 | `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `True` or `False`, or a list with what each field holds; `None` when they closed it or left |
-| `await shop.click()`, `async for click in shop:` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `shop = open_menu(player, menu)` shows: its `slot` and `click`; `None` when it is closed |
+| `await shop.click()`, `async for click in shop:` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `shop = open_menu(player, menu)` shows: its `slot` and `click`; `None` when it is closed. One item's: `items={4: {"id": "bread", "on_click": sell}}`. `on_click=sell` beside the menu's `title` hears all others, with `def sell(player, slot, item)`, and `on_close` the end |
 | `await fetch(url, method="POST", headers={...}, body={...})` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows: `.ok`, `.status`, `.headers`, `.text`, `.json()`, `.body` |
 | `await websocket(url)`, `await tcp.connect(host, port)` | [lines that stay open](#lines-that-stay-open) |
 | `await when_loaded(start, end)` | brings the land from one corner to the other where nobody is near, so that something can be built there, also as the plugin starts. It [stays loaded](../guide/land.md#chunks-that-stay-loaded) until the plugin stops |
@@ -398,7 +399,9 @@ def changed(names): ...
 
 There are `toggle`, `whole`, `number`, `text`, `secret` (a password or a token, which nobody is shown), `choice(name, ["easy", "hard"])`,
 `time` (read as ticks), `texts` (a list), and `numbers` and `words` (dicts, such as `settings["prices"]["minecraft:dirt"]`).
-`settings["welcome"] = False` changes one, in the owner's file, too.
+`settings["welcome"] = False` changes one, in the owner's file, too. The short way to name several is
+`settings = Settings(welcome="Hi", max_homes=3, sounds=True)`: what each begins with says what it is, and
+`settings.max_homes` is `settings["max_homes"]`.
 
 ## Words in texts
 

@@ -49,6 +49,9 @@ const calledHere = (name, key) => {
 }
 const notThere = (where, key, fields, name, value) => {
   if (where === null) throw again
+  if (typeof value === 'function' && ['ItemMenu', 'MenuItem', 'ItemStack'].includes(name) && /^on(Click|Close)$/.test(key)) {
+    throw new TypeError(`${where} has a function "${key}", and nobody calls it there: a menu that player.openMenu(...) shows calls what an item's onClick, its own onClick and its onClose do`)
+  }
   // (`spawnNpc(at, { name: 'Bob', onClick() { ... } })`)
   if (typeof value === 'function') throw new TypeError(`${where} has a function "${key}", and nobody calls it there: events stand beside the plugin's name, such as ${name === 'Npc' ? 'onInteractEntity(player, entity, hand)' : 'onJoin(player)'} { ... }`)
   const own = calledHere(name, key)
@@ -167,7 +170,9 @@ const loose = new Set(['BlockPos', 'Location', 'Vec3'])
 
 // A dimension can be given by its id, with `minecraft:` left out or not. (server.js says which there are.)
 const vanilla = { 'minecraft:overworld': 'overworld', 'minecraft:the_nether': 'nether', 'minecraft:the_end': 'the-end' }
-export const known = { dimensions: () => [] }
+export const known = { dimensions: () => [], things: new Map() }
+/** An item with its whole id, as the server tells of it: `minecraft:bread`. (run.js puts the plugin's own things there.) */
+export const inFull = item => item && (item.id.includes(':') ? item : { ...item, id: known.things.get(item.id) ?? `minecraft:${item.id}` })
 const byId = {
   Dimension: name => {
     const id = name.includes(':') ? name : `minecraft:${name}`
@@ -527,6 +532,9 @@ export function converterOfAll(name, params) {
   const [kind, fields] = types[lastType?.[0] === 'option' ? lastType[1] : lastType] ?? []
   const [begins, [ofBegin] = []] = kind === 'record' ? Object.entries(fields)[0] : []
   const asOneValue = values => {
+    // (`addEffect(player, 'speed', '10s', 1)`)
+    const [id, duration, amplifier, ...others] = lastType === 'Effect' ? values.slice(all.length - 1) : []
+    if (typeof id === 'string' && duration !== undefined && !isObject(duration) && !others.length) return [...values.slice(0, all.length - 1), { id, duration, ...(amplifier !== undefined && { amplifier }) }]
     const [first, rest] = values.slice(-2)
     if (values.length !== all.length + 1 || ofBegin !== 'string' || typeof first !== 'string') return values
     // (`giveItem(player, 'bread', 3)`)

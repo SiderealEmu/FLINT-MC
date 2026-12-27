@@ -41,12 +41,22 @@ export function trace(error) {
   const code = codeAt(stack[0])
   // (The engine does not say what it is that is no function.)
   const [, nothing] = (error instanceof ReferenceError && /^'?([\w$]+)'? is not defined$/.exec(error.message)) || []
-  const why = (error.message === 'not a function' ? asks(code) : nothing && (undefinedName(nothing) ?? asks(code, nothing))) ?? error.message
+  const why = (error.message === 'not a function' ? (notCalled(code) ?? asks(code)) : nothing && (undefinedName(nothing) ?? asks(code, nothing))) ?? error.message
   // (`for (const player of server.onlinePlayers)`)
   const unasked = /not iterable|not a function/.test(error.message) && [...(code ?? '').matchAll(/(?<![\w$.])server\.(\w+)(?!\w|\s*\()/g)].map(([, name]) => name).find(name => typeof things.server?.[name] === 'function')
   const lacks = unasked ? `server.${unasked} is a function, and what it answers is server.${unasked}()` : unread(code, /^cannot read property '?([\w$]+)'? of (?:undefined|null)/.exec(error.message)?.[1])
   if (code) stack[0] += `  ${code.length > 120 ? `${code.slice(0, 120)}...` : code}`
   return [`${error.name}: ${why}${lacks ? `: ${lacks}` : ''}`, ...stack].join('\n') + cause
+}
+/** What to write for `storage('homes')`. */
+const how = {
+  storage: "storage.get('homes') reads what is kept by that name, and storage.set('homes', ...) keeps it",
+  settings: 'settings.radius is the setting of that name',
+  server: "it has functions, such as server.broadcast('hi')",
+}
+function notCalled(code = '') {
+  const [, what] = /(?<![\w$.])(storage|settings|server)\s*\(/.exec(code) ?? []
+  return what && `${what} is no function: ${how[what]}`
 }
 /** The line of a script's own file that a line of a stack names. */
 function codeAt(place = '') {
@@ -88,6 +98,9 @@ export function asks(code = '', only) {
 function unread(code = '', property) {
   const [, of, name] = [...code.matchAll(/(?<![\w$.])((?:\w+\s*\.\s*)?player|\w+)\s*\??\.\s*(\w+)\s*\??\.\s*(\w+)/g)].find(([, , , asked]) => asked === property) ?? []
   if (!of) return undefined
+  // (`player.world.createExplosion(...)`: a world is asked nothing, the server is.)
+  const asked = /^(world|level)$/i.test(name) && isSomebody(of) && asks(`${of}.${property}(`)?.split(': did you mean ')[1]
+  if (asked) return `there is no ${of}.${name}: did you mean ${asked}`
   return Object.hasOwn(server, name) && !Object.hasOwn(things, of) ? `there is no ${of}.${name}: did you mean ${calledFor(of, name)}?` : nothingAt(of, name, one => calledFor(of, one))
 }
 /** (A stack that a script puts into a text says where it was in the script's own files as well.) */

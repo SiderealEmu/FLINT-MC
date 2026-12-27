@@ -198,6 +198,9 @@ export function nothingThere({ types, kinds, told, gives, reads, theirs, there }
       if (!Object.hasOwn(members, field)) {
         const said = `there is no ${of}.${field}`
         if (/^(event|evt|ev)$/.test(of)) return `${said}: there is no event object, and each value stands by itself${all}`
+        // (`player.world.createExplosion(...)`: a world is asked nothing, the server is.)
+        const asked = i === 0 && called && path.length === 2 && /^(world|level)$/i.test(field) && asks(`${of}.${path[1]}(`)?.split(': did you mean ')[1]
+        if (asked) return `${said}: did you mean ${asked}`
         const meant = reads[kind]?.[field.toLowerCase()]
         if (meant) return `${said}: did you mean ${of}.${meant}?`
         return (i === 0 && asks(`${of}.${field}${called && path.length === 1 ? '(' : ''}`)) || `${said}: it has ${Object.keys(members).join(', ')}${all}`

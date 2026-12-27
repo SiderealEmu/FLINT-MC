@@ -260,6 +260,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   assert.deepEqual(shop.items.map(({ slot, item }) => [slot, item.id]), [[0, 'diamond'], [8, 'bread']])
   assert.deepEqual(say('a time', (s, p) => s.sendTitle(p, 'Hi', '', '0.5s', '1m')), [['sendTitle', 7, 'Hi', '', 10, 1200, 20]])
   assert.deepEqual(say('a time inside', (s, p) => s.addEffect(p, { id: 'speed', duration: '10s' }))[0][2].duration, 200)
+  assert.deepEqual(say('an effect', (s, p) => s.addEffect(p, 'speed', '10s', 1))[0][2], { id: 'speed', amplifier: 1, duration: 200, particles: true })
   assert.deepEqual(say('other spellings', (s, p) => (s.setGameMode(p, 'Creative'), s.swingArm(p, 'MAIN_HAND'))).map(c => c[2]), ['creative', 'main-hand'])
   assert.deepEqual(say('a form', (s, p) => s.showForm(p, { title: 'Hi', buttons: ['a'] }))[0][2], { tag: 'buttons', val: { title: 'Hi', body: '', buttons: ['a'], pictures: [] } })
   assert.deepEqual(errors, [])
@@ -342,6 +343,36 @@ test('menus have the rows they need, and items in a row', async () => {
   ])
   for (const slot of [1, 10]) plugin.events.onMenuClick(player, 5, slot, 'primary')
   assert.deepEqual(plain(take()), [['log', 'info', 'bread'], ['log', 'info', 'apple']])
+})
+
+test('a menu hears of its clicks itself', async () => {
+  const { plugin, take } = await run(`import { openMenu } from 'flint-plugin'
+  export default {
+    content: { items: { ruby: { texture: 'ruby' } } },
+    onJoin(player) {
+      player.openMenu({
+        title: 'Shop',
+        items: [{ id: 'bread', count: 2, name: 'Fresh', onClick: ({ item }) => console.log('one', item.id) }, 'ruby'],
+        onClick: ({ player, slot, item, click, menu }) => { console.log(player.name, slot, item?.id, item?.count, click, menu.number); menu.close() },
+        onClose: ({ player, items }) => console.log(player.name, items.length),
+      })
+    },
+    onWake(player) { player.openMenu({ title: 'a', onClick: (player, slot) => {} }) },
+    onQuit(player) { player.openMenu({ title: 'a', onClick: player => player.kick('') }) },
+  }`, { showMenu: 5 })
+  plugin.enable()
+  plugin.events.onJoin(player)
+  const [[call, , menu]] = plain(take())
+  assert.deepEqual([call, menu.rows, menu.items.map(({ slot, item }) => [slot, item.id, item.count])], ['showMenu', 1, [[0, 'bread', 2], [1, 'ruby', 1]]])
+  assert.equal(menu.items[0].item.name, 'Fresh')
+  for (const slot of [0, 1, 7]) plugin.events.onMenuClick(player, 5, slot, 'primary')
+  assert.equal(plugin.events.onMenuClose(player, 5, []), 'allow')
+  assert.deepEqual(plain(take()).filter(([call]) => call === 'log').map(([, , line]) => line), ['one minecraft:bread', 'Steve 1 test:ruby 1 primary 5', 'Steve 7 undefined undefined primary 5', 'Steve 0'])
+  for (const event of ['onWake', 'onQuit']) {
+    plugin.events[event](player)
+    const all = take()
+    assert.match(all[0]?.[2] ?? event, /openMenu: onClick is given one thing with all that it may want: onClick: \(\{ player, slot, item, click, menu \}\) => /)
+  }
 })
 
 test('land that nobody is near', async () => {
@@ -1019,6 +1050,31 @@ test('web sockets and TCP lines', async () => {
   assert.match(logged().join(), /nowhere:1: nobody answers/)
   events.onTcp(9, { tag: 'open' })
   assert.deepEqual(logged(), ['info not one of the SDK 9 open'])
+})
+
+test('what is to be done later may be said before the plugin runs', async () => {
+  const { plugin, asked, take } = await run(
+    `import { after, cancel, every, storage } from 'flint-plugin'
+    const clock = every('1s', () => { console.log('tick'); cancel(clock) })
+    const never = after(5, () => console.log('never'))
+    cancel(never)
+    setTimeout(word => console.log(word), 100, 'boom')
+    export default {
+      settings: { radius: 5 },
+      enable() { console.log(this.settings.radius) },
+      onJoin() { cancel(clock) },
+      onQuit() { storage.set('a', 1) },
+    }`,
+    { getSetting: () => ({ tag: 'whole', val: 7n }) },
+  )
+  assert.deepEqual(asked, [])
+  plugin.enable()
+  assert.deepEqual(take(), [['schedule', 20, 20], ['schedule', 2, 0], ['getSetting', 'radius'], ['log', 'info', '7']])
+  plugin.events.onTimer(2)
+  plugin.events.onTimer(1)
+  plugin.events.onJoin({ id: 1 })
+  assert.deepEqual(take(), [['log', 'info', 'boom'], ['log', 'info', 'tick'], ['cancelTask', 1]])
+  await assert.rejects(run("import { storage } from 'flint-plugin'\nconst all = storage.get('homes')\nexport default { enable() {} }"), /storage.get was called before the plugin runs/)
 })
 
 test('waiting for ticks, forms and the web', async () => {

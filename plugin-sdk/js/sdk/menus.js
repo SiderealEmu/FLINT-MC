@@ -1,16 +1,31 @@
 // Item menus whose clicks somebody waits for.
-import { inSlots } from './convert.js'
+import { convert, inFull, inSlots } from './convert.js'
 import { server } from './server.js'
 
 /** Those on players' screens, by their numbers. */
 const shown = new Map()
 
-/** What a menu shows, without what its items do when somebody clicks them: that goes into `does`, by slot. */
+/** What is to be done for a click or as a menu goes, if it takes what it is given. */
+function doing(run, name) {
+  if (typeof run !== 'function') throw new TypeError(`openMenu: ${name} is what to do then. A function belongs there: ${name}({ player${name === 'onClick' ? ', slot, item' : ', items'} }) { ... }`)
+  if (run.length > 1 || /^\s*(?:async\s+)?(?:function\b\s*)?\w*\s*\(?\s*player\d*\s*(?:[,)]|=>)/.test(String(run))) {
+    throw new TypeError(`openMenu: ${name} is given one thing with all that it may want: ${name}: ${name === 'onClick' ? '({ player, slot, item, click, menu })' : '({ player, items, menu })'} => ...`)
+  }
+  return run
+}
+
+/** What a menu shows, without what is to be done when somebody clicks it: that goes into `does`, by slot, `click` for all others and `close`. */
 function shows(menu, does) {
+  if (menu !== null && typeof menu === 'object' && ('onClick' in menu || 'onClose' in menu)) {
+    const { onClick, onClose, ...rest } = menu
+    if (onClick !== undefined) does.set('click', doing(onClick, 'onClick'))
+    if (onClose !== undefined) does.set('close', doing(onClose, 'onClose'))
+    menu = rest
+  }
   const plain = (slot, item) => {
     if (typeof item?.onClick !== 'function') return item
     const { onClick, ...rest } = item
-    does.set(Number(slot), onClick)
+    does.set(Number(slot), doing(onClick, 'onClick'))
     return rest
   }
   let items = menu?.items
@@ -21,7 +36,7 @@ function shows(menu, does) {
     ...menu,
     items: inSlots(items).map(({ onClick, ...there }) => {
       const item = plain(there.slot, there.item)
-      if (typeof onClick === 'function') does.set(Number(there.slot), onClick)
+      if (typeof onClick === 'function') does.set(Number(there.slot), doing(onClick, 'onClick'))
       return { ...there, item }
     }),
   }
@@ -31,12 +46,15 @@ function shows(menu, does) {
 class OpenMenu {
   #player
   #does = new Map()
+  #items = new Map()
   #clicks = []
   #waiting = []
   #left
 
   constructor(player, menu) {
-    this.number = server.showMenu(player, shows(menu, this.#does))
+    const asked = convert('ItemMenu', shows(menu, this.#does), 'openMenu: menu')
+    for (const { slot, item } of asked.items) this.#items.set(slot, inFull(item))
+    this.number = server.showMenu(player, asked)
     this.#player = typeof player === 'number' ? player : player.id
     shown.set(this.number, this)
   }
@@ -61,12 +79,13 @@ class OpenMenu {
   }
 
   /** A click, or it is gone with these items. What is left to do. */
-  told(click, items) {
+  told(player, click, items) {
     this.#left = items
-    const does = this.#does.get(click?.slot)
-    if (does) return [() => does({ ...click, menu: this })]
+    const does = items ? this.#does.get('close') : (this.#does.get(click.slot) ?? this.#does.get('click'))
     if (items) for (const resolve of this.#waiting.splice(0)) resolve(undefined)
-    else if (this.#waiting.length) this.#waiting.shift()(click)
+    if (does) return [() => does({ player, ...(items ? { items } : { ...click, item: this.#items.get(click.slot) }), menu: this })]
+    if (items) return []
+    if (this.#waiting.length) this.#waiting.shift()(click)
     else this.#clicks.push(click)
     return []
   }
@@ -75,11 +94,10 @@ class OpenMenu {
 export const openMenu = (player, menu) => new OpenMenu(player, menu)
 
 /** What is to be done for a click. `undefined`: the menu is not one of these. */
-export const clicked = (number, slot, click) => shown.get(number)?.told({ slot, click })
-/** False: it is not one of these. */
-export function closed(number, items) {
+export const clicked = (player, number, slot, click) => shown.get(number)?.told(player, { slot, click })
+/** The same as it goes from the screen. */
+export function closed(player, number, items) {
   const menu = shown.get(number)
   shown.delete(number)
-  menu?.told(undefined, items)
-  return !!menu
+  return menu?.told(player, undefined, items)
 }

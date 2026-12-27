@@ -133,7 +133,7 @@ class Says(unittest.TestCase):
         self.assertEqual(said(lambda: importlib.import_module("nothing_like_it")), "ModuleNotFoundError: No module named 'nothing_like_it'")
         self.assertEqual(said(lambda: world.set_block((0, 1, 2), "stone")), "NameError: there is no world: did you mean server.set_block?")  # noqa: F821
         self.assertEqual(said(lambda: storage["a"]), "NameError: there is no storage: write `from flint_plugin import storage` at the top")  # noqa: F821
-        self.assertEqual(said(lambda: self.server.give_item(1, "diamond", 5)), 'TypeError: give_item takes 2 values (player, item), not 3: ItemStack("diamond", 5) is one value')
+        self.assertEqual(said(lambda: self.server.give_item(1, "diamond", 5, "D")), 'TypeError: give_item takes 2 values (player, item), not 4: ItemStack("diamond", 5) is one value')
         self.assertEqual(said(lambda: self.server.teleport(1, 0, 64, 0)), "TypeError: teleport takes 2 values (entity, to), not 4: (0, 64, 0) is one value")
         self.assertIn("did you mean storage[\"visits\"] = 3", said(lambda: self.run_.sdk.storage.set("a", 1)))
         self.assertEqual(said(lambda: self.server.sendMessage(steve, "Hi")), "AttributeError: the server has no `sendMessage`: did you mean server.send_message?")
@@ -456,6 +456,38 @@ class Events(unittest.TestCase):
         self.assertEqual((second.input.value, second.output, second.count), (["redstone", "diamond"], "ruby", 2))
 
 
+    def test_a_menu_hears_of_its_clicks_itself(self):
+        run = Run(
+            """
+            from flint_plugin import *
+
+            def other(player, slot, item, menu):
+                server.broadcast(f"{player.name} {slot} {item and item.id}")
+                menu.close()
+
+            @on.join
+            def joins(player):
+                items = [{"id": "bread", "count": 2, "on_click": lambda item: server.broadcast(f"one {item.id}")}, "apple", None, {"slot": 5, "item": "stick", "on_click": lambda: server.broadcast("stick")}]
+                player.open_menu(title="Shop", items=items, on_click=other, on_close=lambda items, player: server.broadcast(f"{player.name} {len(items)}"))
+
+            @on.quit
+            def quits(player):
+                player.open_menu({"title": "a", "on_click": lambda a, b, c, d, e, f: 0})
+            """,
+            show_menu=5,
+        )
+        run.plugin.enable()
+        steve, click = run.player(), run.types.MenuClick.PRIMARY
+        run.events.on_join(steve)
+        ((_, _, menu),) = run.take()
+        self.assertEqual((menu.rows, [(one.slot, one.item.id, one.item.count) for one in menu.items]), (1, [(0, "bread", 2), (1, "apple", 1), (5, "stick", 1)]))
+        for slot in (0, 1, 5, 7):
+            run.events.on_menu_click(steve, 5, slot, click)
+        run.events.on_menu_close(steve, 5, [])
+        self.assertEqual([asked[1] for asked in run.take() if asked[0] == "broadcast"], ["one minecraft:bread", "Steve 1 minecraft:apple", "stick", "Steve 7 None", "Steve 0"])
+        run.events.on_quit(steve)
+        self.assertIn("open_menu: on_click has to be a function that takes some of player, slot, click, item, menu", text(run.take(), "log"))
+
     def test_menus_have_the_rows_they_need(self):
         run = Run(
             """
@@ -590,6 +622,83 @@ class Events(unittest.TestCase):
             with self.assertRaises(RuntimeError) as caught:
                 Run("from flint_plugin import *\n" + source)
             self.assertIn(said, str(caught.exception))
+
+    def test_what_an_item_begins_with_stands_before_the_rest(self):
+        run = Run(
+            """
+            from flint_plugin import *
+
+            @command
+            def gives(player: Player):
+                player.give_item("bread", 3)
+                player.give_item("bow", count=1, name="Old")
+                player.give_item("bow", {"count": 2})
+                player.set_slot(3, "stone", 5)
+                player.add_effect("speed", duration="10s", amplifier=1)
+                player.set_equipment(head="iron_helmet")
+                server.set_equipment(7, head="stone", chest=None)
+                player.add_effect("speed", "10s", 2)
+                player.show_toast(title="Hi", icon="bread")
+                player.show_toast("Hi", icon="bread")
+                server.set_objective(name="kills", display="Kills")
+
+            @command
+            def wrong(player: Player): player.give_item("bread", cout=3)
+            @command
+            def wronger(player: Player): player.give_item(ItemStack("bread"), count=3)
+            @command
+            def many(player: Player): player.give_item("bread", 3, "Fresh")
+            @command
+            def none(player: Player): player.give_item()
+            @command
+            def bar(player: Player): player.show_boss_bar("main")
+            @command
+            def mob(player: Player): player.id.set_health(5)
+            """,
+        )
+        # (A plugin that is built has only what its code names.)
+        del run.sdk._loop._tables.functions["set_boss_bar"]
+        run.enable()
+        given = run.command("gives", run.player())
+        self.assertEqual([(asked[0], asked[-1].id, asked[-1].count, asked[-1].name) for asked in given[:4]], [("give_item", "bread", 3, None), ("give_item", "bow", 1, "Old"), ("give_item", "bow", 2, None), ("set_slot", "stone", 5, None)])
+        self.assertEqual((given[4][2].id, given[4][2].duration, given[4][2].amplifier), ("speed", 200, 1))
+        self.assertEqual([(asked[0], asked[2]) for asked in given[5:8]], [("set_slot", 39), ("set_equipment", run.types.EquipmentSlot.HEAD), ("set_equipment", run.types.EquipmentSlot.CHEST)])
+        self.assertEqual((given[8][2].id, given[8][2].duration, given[8][2].amplifier), ("speed", 200, 2))
+        self.assertEqual([(asked[0], asked[-1].title, asked[-1].icon) for asked in given[9:11]], [("show_toast", "Hi", "bread")] * 2)
+        self.assertEqual((given[11][0], given[11][1].name, given[11][1].display), ("set_objective", "kills", "Kills"))
+        for name, said in {
+            "wrong": "give_item: item has 'cout', which means nothing there: did you mean count?",
+            "wronger": "give_item got 'count': that belongs in the item itself, such as ItemStack(\"diamond\", 5)",
+            "many": "give_item takes 2 values (player, item), not 4",
+            "none": "give_item takes item as well: player, item",
+            "bar": "'Player' object has no attribute 'show_boss_bar': did you mean player.set_boss_bar(...)?",
+            "mob": "that number is the id of a player or another entity: did you mean server.set_health(entity, ...)?",
+        }.items():
+            self.assertIn(said, text(run.command(name, run.player()), "log"))
+
+    def test_settings_by_what_they_begin_with(self):
+        kept = {}
+        run = Run('''
+            from flint_plugin import *
+            config = Settings(welcome="Hi", max_homes=3, sounds=True, rate=0.5, rewards=["a"], prices={"dirt": 1}, servers={"a": "b"})
+            assert config is settings
+        ''', get_setting=lambda name: kept[name])
+        t, settings = run.types, run.sdk.settings
+        self.assertEqual([(s.name, type(s.takes).__name__.rpartition("_")[2]) for s in run.plugin.info().settings], [
+            ("welcome", "Text"), ("max_homes", "Whole"), ("sounds", "Toggle"), ("rate", "Number"), ("rewards", "Texts"), ("prices", "Numbers"), ("servers", "Words"),
+        ])
+        run.enable()
+        kept["max_homes"] = t.SettingValue.Whole(3)
+        self.assertEqual(settings.max_homes, 3)
+        settings.max_homes = 5
+        self.assertEqual(run.take()[-1][1:], ("max_homes", t.SettingValue.Whole(5)))
+        with self.assertRaisesRegex(AttributeError, "there is no setting 'homes', only welcome, max_homes, "):
+            settings.homes
+        with self.assertRaisesRegex(AttributeError, "there is no setting 'homes': `settings.text"):
+            settings.homes = 1
+        with self.assertRaises(RuntimeError) as caught:
+            Run("from flint_plugin import *\nSettings(a=None)")
+        self.assertIn("the setting a is None, and has to be True or False, a number", str(caught.exception))
 
 
 class Commands(unittest.TestCase):

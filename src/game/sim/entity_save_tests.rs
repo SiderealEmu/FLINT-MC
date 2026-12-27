@@ -320,6 +320,8 @@ fn blocks_tick_one_chunk_further_than_entities() {
     }
     for _ in 0..25 {
         s.run_tick();
+        // (Nothing goes on in a chunk before the entities there have been read.)
+        s.mob_store().wait_read();
     }
     let block = |s: &Sim, c: i32| s.world.get_block(c * 16 + 8, 100, 8) == st("gravel", &[]);
     assert_eq!([d, d + 1, d + 2].map(|c| block(&s, c)), [false, false, true]);

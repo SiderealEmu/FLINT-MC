@@ -20,7 +20,7 @@ for (const name in functions) {
   const [call, convertAll, dress] = [host[name], converterOfAll(name, functions[name]), gives[name] && dresses(gives[name])]
   server[name] = (...values) => {
     const given = convertAll(values)
-    if (!state.running) throw new Error(`server.${name} was called before the plugin runs. Nothing can be before \`enable\`: call it there or in an event`)
+    if (!state.running) throw new Error(`${/^storage[A-Z]/.test(name) ? `storage.${name[7].toLowerCase()}${name.slice(8)}` : `server.${name}`} was called before the plugin runs. Nothing can be before \`enable\`: call it there or in an event`)
     if (!dress) return call(...given)
     const answer = call(...given)
     if (answer !== undefined) dress(answer)

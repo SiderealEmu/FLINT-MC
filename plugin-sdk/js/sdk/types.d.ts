@@ -317,16 +317,22 @@ export interface SlotClick {
 }
 /** What lies in a slot, and what a click on it does. */
 export type Clickable = ItemLike | (Exclude<ItemLike, string> & { onClick?: OnClick })
-type OnClick = (click: SlotClick & { menu: OpenMenu }) => unknown
+type OnClick = (click: SlotClick & {
+  /** Who clicked. */
+  player: Player
+  /** What the menu shows there. */
+  item: ItemStack | undefined
+  menu: OpenMenu
+}) => unknown
 /**
- * Shows an item menu. What an item's `onClick` is given does what a click on it does; the other clicks can be
- * waited for:
+ * Shows an item menu. An item's `onClick` does what a click on it does, the menu's own all others:
  * `openMenu(player, { title: 'Shop', items: { 4: { id: 'bread', onClick: () => sell(player, 'bread') } } })`. The items can be
- * a list as well: they lie in a row, but for those that say their `slot`.
+ * a list as well: they lie in a row, but for those that say their `slot`. A menu without an `onClick` keeps its clicks for
+ * whoever waits for them. `onClose` hears that it is gone from the screen.
  */
 export function openMenu(
   player: HasId,
-  menu: Omit<ItemMenu, 'items'> & { items?: (Clickable | (Exclude<Clickable, string> & { slot?: number }) | { slot?: number; item: Clickable; onClick?: OnClick } | undefined)[] | Record<number, Clickable> },
+  menu: Omit<ItemMenu, 'items'> & { onClick?: OnClick; onClose?: (gone: { player: Player; items: MenuItem[]; menu: OpenMenu }) => unknown; items?: (Clickable | (Exclude<Clickable, string> & { slot?: number }) | { slot?: number; item: Clickable; onClick?: OnClick } | undefined)[] | Record<number, Clickable> },
 ): OpenMenu
 
 /** A job that is being done. `stop()` ends it: whoever waits for it gets `undefined`. */

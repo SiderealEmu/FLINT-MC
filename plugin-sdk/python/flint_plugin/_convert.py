@@ -404,6 +404,18 @@ also_takes = {
 }
 
 
+# The items and blocks the plugin brings: their whole ids by their names. (_run.py puts them there.)
+things = {}
+
+
+def in_full(item):
+    """An item with its whole id, as the server tells of it: `minecraft:bread`."""
+    if ":" not in item.id:
+        item = copy(item)
+        item.id = things.get(item.id, f"minecraft:{item.id}")
+    return item
+
+
 def with_slots(menu: dict) -> dict:
     """A menu whose items say no slot has them in a row, and it has as many rows as it needs."""
 
