@@ -164,6 +164,57 @@ fn shears_carve_pumpkins_and_stop_vines() {
     assert_eq!(s.players[&id].inv.held().damage(), 2, "a stopped vine is left alone");
 }
 
+/// Puts what a command calls `item` into the hand.
+fn hold(s: &mut Sim, id: i32, item: &str) {
+    let stack = crate::command::args::item_stack(item).ok().expect("an item");
+    let p = s.players.get_mut(&id).unwrap();
+    let slot = p.inv.selected;
+    p.inv.set(slot, stack);
+}
+
+/// The `block_transformer` of a data pack's item: asked by all that have no use of their own.
+#[test]
+fn whose_turn_a_click_with_a_transformer_is() {
+    let (mut s, id, _rx) = with("whose_turn_a_click_with_a_transformer_is", "stick", "oak_log");
+    let mut clicked = |item: &str, on: &str| {
+        s.command_setblock([AT[0], AT[1] + 1, AT[2]], "air");
+        s.command_setblock(AT, on);
+        hold(&mut s, id, item);
+        click(&mut s, id, AT);
+        (block(&s, AT).split('[').next().unwrap().to_string(), block(&s, [AT[0], AT[1] + 1, AT[2]]), held(&s, id).0)
+    };
+    let of = |on: &str, above: &str, hand: &'static str| (on.to_string(), above.to_string(), hand);
+    let axe = "[block_transformer=axe]";
+    // (`consume_on_use`: things that come in stacks are used up.)
+    for (item, left) in [("stick", "air"), ("bucket", "air"), ("glass_bottle", "air"), ("compass", "air"), ("oak_boat", "oak_boat"), ("shears", "shears"), ("iron_hoe", "iron_hoe")] {
+        assert_eq!(clicked(&format!("{item}{axe}"), "oak_log"), of("stripped_oak_log", "air", left), "{item}");
+    }
+    // A block is placed, and only where it cannot stand does it act as an axe.
+    assert_eq!(clicked(&format!("stone{axe}"), "oak_log"), of("oak_log", "stone", "air"));
+    assert_eq!(clicked(&format!("wheat_seeds{axe}"), "oak_log"), of("stripped_oak_log", "air", "air"));
+    // Honeycomb waxes whatever its data says; others with a use of their own do nothing here.
+    assert_eq!(clicked(&format!("honeycomb{axe}"), "oak_log"), of("oak_log", "air", "honeycomb"));
+    assert_eq!(clicked("honeycomb[!block_transformer]", "copper_block"), of("waxed_copper_block", "air", "air"));
+    for item in ["bone_meal", "lead", "ender_eye", "minecart", "potion", "lily_pad"] {
+        assert_eq!(clicked(&format!("{item}{axe}"), "oak_log"), of("oak_log", "air", item), "{item}");
+    }
+    // An axe without it is a stick.
+    assert_eq!(clicked("iron_axe[!block_transformer]", "oak_log"), of("oak_log", "air", "iron_axe"));
+}
+
+/// Water makes mud out of any bottle; only one to drink from leaves the glass.
+#[test]
+fn any_water_bottle_makes_mud() {
+    let (mut s, id, _rx) = with("any_water_bottle_makes_mud", "stick", "dirt");
+    let water = "[potion_contents={potion:water}]";
+    for (item, left) in [("potion", "glass_bottle"), ("splash_potion", "air"), ("lingering_potion", "air")] {
+        s.command_setblock(AT, "dirt");
+        hold(&mut s, id, &format!("{item}{water}"));
+        click(&mut s, id, AT);
+        assert_eq!((block(&s, AT).as_str(), held(&s, id).0), ("mud", left), "{item}");
+    }
+}
+
 #[test]
 fn a_sponge_drinks_water_around_it() {
     let mut s = sim("sponge");
@@ -229,4 +280,59 @@ fn water_boils_away_in_the_nether() {
     s.set_block_flags(rel(floor, UP), st("wet_sponge", &[]), fl::ALL);
     assert_eq!(block(&s, rel(floor, UP)), "sponge");
     assert!(drain(&mut rx).iter().any(|e| matches!(&**e, Event::BedrockLevelEvent { pos: [0.5, 64.875, 1.5], id: 3501, .. })));
+}
+
+/// What a dispenser that looks `facing` with `{item}{components}` in it leaves in its slot.
+fn dispensed(s: &mut Sim, facing: &str, item: &str, components: &str) -> String {
+    let at = [4, -58, 4];
+    let state = st("dispenser", &[("facing", facing)]);
+    s.containers.remove(&at);
+    let stack = crate::command::args::item_stack(&format!("{item}{components}")).ok().expect("an item");
+    s.put_container(at, state, "dispenser", 9, &[stack]);
+    s.dispense_from(crate::game::kind::Kind::Dispenser, state, at);
+    s.containers[&at].items[0].info().name.to_string()
+}
+
+/// A dispenser with a list of its own on the item (data packs) places any block as if someone looked its way.
+#[test]
+fn a_dispenser_places_any_block() {
+    let mut s = sim("a_dispenser_places_any_block");
+    let mut shows = |facing: &str, item: &str, front: P, under: &str| {
+        s.command_setblock([front[0], front[1] - 1, front[2]], under);
+        s.command_setblock(front, "air");
+        let left = dispensed(&mut s, facing, item, "[dispense_behavior=[{type:place_block},{type:drop_item}]]");
+        assert_eq!(left, "air", "{item}");
+        block(&s, front)
+    };
+    let (east, up) = ([5, -58, 4], [4, -57, 4]);
+    assert_eq!(shows("east", "stone", east, "stone"), "stone");
+    // (Stairs and furnaces look along with it and back at it; a log lies along the clicked face.)
+    assert_eq!(shows("east", "oak_stairs", east, "stone"), "oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]");
+    assert_eq!(shows("east", "furnace", east, "stone"), "furnace[facing=west,lit=false]");
+    assert_eq!(shows("east", "oak_log", east, "stone"), "oak_log[axis=y]");
+    assert_eq!(shows("east", "oak_log", east, "air"), "oak_log[axis=x]");
+    assert_eq!(shows("east", "torch", east, "stone"), "torch");
+    assert_eq!(shows("up", "stone", up, "stone"), "stone");
+    // What cannot stand there falls out as an item.
+    assert_eq!(shows("east", "wheat_seeds", east, "stone"), "air");
+}
+
+/// ... and shoots, launches or hatches whatever the item stands for.
+#[test]
+fn a_dispenser_goes_by_the_items_data() {
+    use crate::game::mob::types_gen::id as ty;
+    let mut s = sim("a_dispenser_goes_by_the_items_data");
+    let kinds = |s: &Sim| s.mobs.list.values().filter(|m| m.alive()).map(|m| m.ty).collect::<Vec<_>>();
+    let mut comes = |item: &str, components: &str| {
+        dispensed(&mut s, "east", item, components);
+        let there = kinds(&s);
+        s.mobs.list.values_mut().for_each(|m| m.removed = true);
+        s.run_tick();
+        there
+    };
+    let shoot = "dispense_behavior=[{type:shoot_projectile,power:1,uncertainty:0,scale:0.7,offset:[0,0,0]}]";
+    assert_eq!(comes("trident", &format!("[{shoot}]")), [ty::TRIDENT]);
+    assert_eq!(comes("stick", "[dispense_behavior=[{type:spawn_mob}],entity_data={id:pig}]"), [ty::PIG]);
+    assert_eq!(comes("stick", "[dispense_behavior=[{type:spawn_mob}],entity_data={id:minecart}]"), [ty::MINECART]);
+    assert!(comes("pig_spawn_egg", "[!entity_data]").is_empty());
 }

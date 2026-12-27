@@ -15,7 +15,7 @@ fn state(spec: &str) -> u16 {
 /// who looks along `yaw` and `pitch`.
 fn put(s: &Sim, item: &str, face: u8, cursor: [f32; 3], [yaw, pitch]: [f32; 2]) -> Vec<(P, u16)> {
     let i = items::item(items::item_id(item).unwrap());
-    let c = place::Ctx { x: P0[0], y: P0[1], z: P0[2], face, cursor, yaw, pitch, sneaking: false };
+    let c = place::Ctx { x: P0[0], y: P0[1], z: P0[2], face, cursor, yaw, pitch, sneaking: false, from: None };
     place::place(&s.world, &c, i.block, i.wall_block, item).into_iter().flatten().map(|(x, y, z, st)| ([x, y, z], st)).collect()
 }
 

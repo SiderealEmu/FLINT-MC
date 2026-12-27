@@ -69,6 +69,63 @@ fn a_raised_shield_stops_arrows_from_the_front_and_wears() {
     assert_eq!(s.players[&id].health, 17.0, "3 from behind");
 }
 
+/// What a data pack makes a shield of clangs as its data says, and as the player who holds it.
+#[test]
+fn a_shield_sounds_as_its_data_says() {
+    let mut s = sim("shield_own_sound");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let own = crate::command::args::item_stack(r#"stick[blocks_attacks={block_sound:{sound_id:"test:clang",range:6}}]"#).ok().expect("an item");
+    s.players.get_mut(&id).unwrap().inv.set(inventory::OFFHAND, own);
+    s.use_item(id, 1);
+    s.tick += 5;
+    drain(&mut rx);
+    arrow(&mut s, [0.5, -59.0, 6.5], [0.0, 0.0, -1.0]);
+    fly(&mut s, 6);
+    assert_eq!(s.players[&id].health, 20.0, "blocked");
+    let heard = drain(&mut rx).iter().find_map(|e| if let Event::MobSound { java, source, .. } = **e { Some((java, source)) } else { None });
+    assert_eq!(heard, Some(("test:clang", PLAYERS)));
+    assert_eq!(crate::game::enchant_fx::sound_reach("test:clang", 1.0), 6.0);
+}
+
+/// A sound that a pack writes out says itself how far it carries, whoever makes it; and a horn
+/// or a shield held up for as long as it goes is put down, which the client is told.
+#[test]
+fn own_sounds_carry_as_far_as_they_say_and_uses_end() {
+    let mut s = sim("own_sounds_carry");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (_, mut near) = join(&mut s, [1.5, -60.0, 0.5]);
+    let (_, mut far) = join(&mut s, [6.5, -60.0, 0.5]);
+    for (range, reaches) in [(3.0, false), (8.0, true)] {
+        let own = crate::command::args::item_stack(&format!(r#"stick[equippable={{slot:head,equip_sound:{{sound_id:"test:put{range}",range:{range}}}}}]"#)).ok().expect("an item");
+        s.players.get_mut(&id).unwrap().inv.set(inventory::HEAD, own);
+        drain(&mut near);
+        drain(&mut far);
+        for i in 0..7 {
+            let mut now = [0; 7];
+            now[i] = 1;
+            s.worn_changed(id, [0; 7], now);
+        }
+        let heard = |rx: &mut _| drain(rx).iter().any(|e| matches!(**e, Event::MobSound { java, .. } if java.starts_with("test:put")));
+        assert!(heard(&mut near), "{range}");
+        assert_eq!(heard(&mut far), reaches, "{range}");
+    }
+    let over = |rx: &mut _| drain(rx).iter().filter(|e| matches!(***e, Event::Fx(crate::game::blockfx::Fx::UseRanOut { .. }))).count();
+    for (item, ticks) in [(r#"goat_horn[instrument={sound_event:"minecraft:block.bell.use",use_duration:1.0,range:16.0,description:"x"}]"#, 20), ("shield", 72_000)] {
+        let item = crate::command::args::item_stack(item).ok().expect("an item");
+        s.players.get_mut(&id).unwrap().inv.set(inventory::OFFHAND, item);
+        s.use_item(id, 1);
+        drain(&mut rx);
+        s.tick += ticks - 2;
+        s.run_tick();
+        assert!(s.players[&id].using.is_some());
+        assert_eq!(over(&mut rx), 0);
+        s.run_tick();
+        s.run_tick();
+        assert!(s.players[&id].using.is_none());
+        assert_eq!(over(&mut rx), 1);
+    }
+}
+
 /// The blow that breaks a shield is stopped, but seen as a blow; each blow counts as a use.
 #[test]
 fn a_shield_that_breaks_is_no_longer_heard() {

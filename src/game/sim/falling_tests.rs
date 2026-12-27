@@ -80,13 +80,13 @@ fn concrete_powder_sets_in_water() {
     step(&mut s, 40);
     assert_eq!(name_at(&s, [0, -60, 0]), "red_concrete", "landed in the water and set");
     // Placed next to water it sets at once.
-    let c = place::Ctx { x: 1, y: -61, z: 0, face: UP, cursor: [0.5; 3], yaw: 0.0, pitch: 60.0, sneaking: false };
+    let c = place::Ctx { x: 1, y: -61, z: 0, face: UP, cursor: [0.5; 3], yaw: 0.0, pitch: 60.0, sneaking: false, from: None };
     let powder = registry().block("blue_concrete_powder").unwrap().default;
     let changes = place::place(&s.world, &c, powder, crate::data::items::NONE, "blue_concrete_powder");
     assert!(changes.is_none(), "stone is in the way at [1,-60,0]");
     s.command_setblock([0, -59, 2], "stone");
     s.command_setblock([0, -60, 2], "water");
-    let c = place::Ctx { x: 1, y: -61, z: 2, face: UP, cursor: [0.5; 3], yaw: 0.0, pitch: 60.0, sneaking: false };
+    let c = place::Ctx { x: 1, y: -61, z: 2, face: UP, cursor: [0.5; 3], yaw: 0.0, pitch: 60.0, sneaking: false, from: None };
     let changes = place::place(&s.world, &c, powder, crate::data::items::NONE, "blue_concrete_powder").unwrap();
     assert_eq!(registry().block_of(changes[0].3).name, "blue_concrete");
     // Powder that gets water beside it later sets too.

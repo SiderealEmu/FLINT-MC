@@ -52,7 +52,8 @@ impl Play {
                     });
                 }
             }
-            Fx::BedrockSound { .. } | Fx::BlockActor { .. } | Fx::Record { .. } | Fx::RecordEnds { .. } | Fx::Call { .. } | Fx::UseRanOut { .. } | Fx::RecordGoes { .. } | Fx::NowPlaying { .. } | Fx::Driven { .. } => {}
+            Fx::UseRanOut { .. } => self.entity_event(self.id, 9),
+            Fx::BedrockSound { .. } | Fx::BlockActor { .. } | Fx::Record { .. } | Fx::RecordEnds { .. } | Fx::Call { .. } | Fx::RecordGoes { .. } | Fx::NowPlaying { .. } | Fx::Driven { .. } => {}
         }
     }
 

@@ -64,7 +64,7 @@ impl Sim {
         if !self.may_interact(id, above) {
             return;
         }
-        let c = Ctx { x, y: above[1], z, face, cursor: [0.5; 3], yaw: at.yaw, pitch: at.pitch, sneaking: false };
+        let c = Ctx { x, y: above[1], z, face, cursor: [0.5; 3], yaw: at.yaw, pitch: at.pitch, sneaking: false, from: None };
         self.place_block_item(id, slot, c, stack);
     }
 }

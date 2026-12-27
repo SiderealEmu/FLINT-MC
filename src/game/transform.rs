@@ -1,10 +1,13 @@
 //! Block transformers (vanilla 26.4.1 `BlockTransformer`, data/minecraft/block_transformer):
 //! what an axe, hoe, shovel or honeycomb turns a block into, read from the vanilla data.
-//! The block state providers and predicates are parsed with the worldgen ones and tested
-//! here against the live world.
+//! The block state providers and predicates are the worldgen ones, asked about the live world.
 
-use crate::world::worldgen::feature::predicate::{BlockPred, strip};
-use crate::world::worldgen::feature::state::{self, StateP, with_properties_of};
+use super::enchant_fx::Heard;
+use crate::world::worldgen::feature::level::P;
+use crate::world::worldgen::feature::predicate::strip;
+use crate::world::worldgen::feature::state::{self, StateP};
+use crate::world::worldgen::feature::survive::View;
+use crate::world::worldgen::rand::Random;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -32,20 +35,17 @@ impl Particle {
 /// One entry of a transformer (`BlockTransformData`).
 pub struct Transform {
     provider: Arc<StateP>,
-    /// Java sound id without "minecraft:".
-    pub sound: Option<String>,
+    pub sound: Option<Heard>,
     pub particle: Particle,
     /// Clicked faces this entry ignores, as bits by direction (down = 1, up = 2...).
     pub disallowed_faces: u8,
     pub loot: Option<String>,
     /// Drops pop out of the clicked face (`clicked_face`) rather than the middle (the
-    /// hoe on rooted dirt; for players' tools).
-    #[allow(dead_code)]
+    /// hoe on rooted dirt).
     pub drop_from_face: bool,
     pub update_from_neighbors: bool,
     /// `transform_type` copper_chest: the other half of a double copper chest also gets
     /// the particles.
-    #[allow(dead_code)]
     pub copper_chest: bool,
     pub consume_on_use: bool,
     pub item_damage: i32,
@@ -64,7 +64,7 @@ fn parse(v: &Value) -> Option<Transform> {
     }
     Some(Transform {
         provider: state::provider(v.get("block_state_provider")?).ok()?,
-        sound: s("sound").map(|x| strip(x).to_string()),
+        sound: v.get("sound").and_then(|x| super::enchant_fx::sound(x).ok()),
         particle: match s("particle") {
             Some("scrape") => Particle::Scrape,
             Some("wax_on") => Particle::WaxOn,
@@ -98,8 +98,8 @@ pub fn transformer(id: &str) -> &'static [Transform] {
 
 impl Transform {
     /// The state this entry turns the block at `p` into (`getOptionalState`), if any.
-    pub fn new_state(&self, get: &dyn Fn([i32; 3]) -> u16, p: [i32; 3]) -> Option<u16> {
-        eval(&self.provider, get, p)
+    pub fn new_state(&self, world: &impl View, dice: &mut Random, p: [i32; 3]) -> Option<u16> {
+        self.provider.get_optional(world, dice, P { x: p[0], y: p[1], z: p[2] })
     }
 
     pub fn allows_face(&self, face: u8) -> bool {
@@ -107,40 +107,39 @@ impl Transform {
     }
 }
 
-fn eval(sp: &StateP, get: &dyn Fn([i32; 3]) -> u16, p: [i32; 3]) -> Option<u16> {
-    match sp {
-        StateP::Simple(s) => Some(*s),
-        StateP::RuleBased(fallback, rules) => {
-            for (pred, then) in rules {
-                if test(pred, get, p) {
-                    if let Some(s) = eval(then, get, p) {
-                        return Some(s);
-                    }
-                }
-            }
-            fallback.as_ref().and_then(|f| eval(f, get, p))
-        }
-        StateP::Copy(src) => eval(src, get, p).map(|s| with_properties_of(s, get(p))),
-        // Transformers use no random or noise providers.
-        _ => None,
-    }
-}
-
-fn test(pred: &BlockPred, get: &dyn Fn([i32; 3]) -> u16, p: [i32; 3]) -> bool {
-    match pred {
-        BlockPred::True => true,
-        BlockPred::Not(b) => !test(b, get, p),
-        BlockPred::AllOf(v) => v.iter().all(|b| test(b, get, p)),
-        BlockPred::AnyOf(v) => v.iter().any(|b| test(b, get, p)),
-        BlockPred::Blocks(off, set) => set.contains(get([p[0] + off.x, p[1] + off.y, p[2] + off.z])),
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::data::blocks::registry;
+    use crate::world::worldgen::{biome::BiomeId, df::Anchors, feature::level::Hm};
+
+    /// A world of what a function says.
+    struct Blocks<F>(F);
+
+    impl<F: Fn(i32) -> u16> View for Blocks<F> {
+        fn get(&self, p: P) -> u16 {
+            self.0(p.y)
+        }
+        fn biome(&self, _: P) -> BiomeId {
+            unimplemented!()
+        }
+        fn height_at(&self, _: Hm, _: i32, _: i32) -> i32 {
+            0
+        }
+        fn anchors(&self) -> Anchors {
+            unimplemented!()
+        }
+        fn outside_height(&self, _: i32) -> bool {
+            false
+        }
+        fn raw_brightness(&self, _: P) -> i32 {
+            15
+        }
+    }
+
+    fn turns(t: &Transform, blocks: impl Fn(i32) -> u16) -> Option<u16> {
+        t.new_state(&Blocks(blocks), &mut Random::legacy(1), [0, 0, 0])
+    }
 
     #[test]
     fn honeycomb_waxes_copper_keeping_properties() {
@@ -148,8 +147,7 @@ mod tests {
         let t = transformer("honeycomb");
         assert_eq!(t.len(), 3);
         let copper = r.block("exposed_copper").unwrap().default;
-        let get = |_: [i32; 3]| copper;
-        let waxed = t.iter().find_map(|e| e.new_state(&get, [0, 0, 0])).unwrap();
+        let waxed = t.iter().find_map(|e| turns(e, |_| copper)).unwrap();
         assert_eq!(r.block_of(waxed).name, "waxed_exposed_copper");
         let door = r.state("copper_door", |k| match k {
             "facing" => Some("east"),
@@ -157,19 +155,32 @@ mod tests {
             "half" => Some("upper"),
             _ => None,
         }).unwrap();
-        let get = |_: [i32; 3]| door;
-        let waxed = t.iter().find_map(|e| e.new_state(&get, [0, 0, 0])).unwrap();
+        let waxed = t.iter().find_map(|e| turns(e, |_| door)).unwrap();
         assert_eq!(r.block_of(waxed).name, "waxed_copper_door");
         assert_eq!((r.prop(waxed, "facing"), r.prop(waxed, "open"), r.prop(waxed, "half")), (Some("east"), Some("true"), Some("upper")));
         let stone = r.block("stone").unwrap().default;
-        assert!(t.iter().all(|e| e.new_state(&|_| stone, [0, 0, 0]).is_none()));
+        assert!(t.iter().all(|e| turns(e, |_| stone).is_none()));
         // The hoe tills only with air above and never from below.
         let hoe = transformer("hoe");
         let dirt = r.block("dirt").unwrap().default;
         let air = r.block("air").unwrap().default;
         assert!(!hoe[0].allows_face(0) && hoe[0].allows_face(1));
-        let till = hoe[0].new_state(&|q| if q[1] == 0 { dirt } else { air }, [0, 0, 0]).unwrap();
+        let till = turns(&hoe[0], |y| if y == 0 { dirt } else { air }).unwrap();
         assert_eq!(r.block_of(till).name, "farmland");
-        assert!(hoe[0].new_state(&|_| dirt, [0, 0, 0]).is_none());
+        assert!(turns(&hoe[0], |_| dirt).is_none());
+    }
+
+    /// Only what is the same property of both blocks goes over: a barrel that looks east is no
+    /// stairs that do, because a barrel can also look up.
+    #[test]
+    fn a_copy_takes_over_the_same_properties_only() {
+        use crate::world::worldgen::feature::state::with_properties_of;
+        let r = registry();
+        let of = |name: &str, props: &[(&str, &'static str)]| r.state(name, |k| props.iter().find(|p| p.0 == k).map(|p| p.1)).unwrap();
+        let (stairs, furnace) = (of("oak_stairs", &[]), of("furnace", &[]));
+        assert_eq!(with_properties_of(stairs, of("barrel", &[("facing", "east")])), stairs);
+        assert_eq!(with_properties_of(stairs, of("furnace", &[("facing", "east"), ("lit", "true")])), of("oak_stairs", &[("facing", "east")]));
+        assert_eq!(with_properties_of(furnace, of("oak_stairs", &[("facing", "west"), ("half", "top")])), of("furnace", &[("facing", "west")]));
+        assert_eq!(with_properties_of(of("dropper", &[]), of("barrel", &[("facing", "up")])), of("dropper", &[("facing", "up")]));
     }
 }

@@ -769,9 +769,10 @@ impl Sim {
                     growth = kind::set_bool(growth, "waterlogged", true);
                 }
                 self.set_and_update(at, growth);
-                if let Some(s) = crate::data::sounds::block_sounds(growth).filter(|s| !s.place.is_empty()) {
+                if let Some(s) = crate::data::sounds::block_sounds(growth) {
                     let bedrock = if role(growth) == Role::Shrieker { "block.sculk_shrieker.place" } else { "block.sculk_sensor.place" };
-                    self.sound_at(pos_f(p), s.place, bedrock, 1.0, 1.0);
+                    self.block_sound(None, pos_f(p), s.place, 1.0, 1.0);
+                    self.sound_at(pos_f(p), "", bedrock, 1.0, 1.0);
                 }
             }
             return (charge - GROWTH_COST).max(0);
