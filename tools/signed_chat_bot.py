@@ -8,7 +8,8 @@
 #
 #   tools/fake_services.py <services port> <key file>          (keep it running)
 #   tools/signed_chat_bot.py <host:port> <services port> <key file> <rcon port> <rcon password>
-#   ... upgrade <flint binary>   instead: signed chat goes on over a live update (Flint only)
+#   ... upgrade   instead: signed chat goes on over a live update, to the server's own binary
+#                 or the one in `[upgrade] binary` (Flint only)
 #
 # The server runs in online mode against the stand-in (see tools/fake_services.py), on a flat
 # world, with enforce-secure-profile (enforce_secure_profile) on or off: the bot reads which
@@ -340,12 +341,12 @@ def main():
     bob.send(6, vi(3)); step('Bob acknowledges three that are not there')
     cid.say('nobody else is left', signed=False); step('Cid, without a key')
 
-def upgrade(binary):
+def upgrade():
     javabot.setup(HOST, int(PORT), OUT, {})
     ann = join('Ann'); bob = join('Bob')
     ann.start_session(); bob.start_session(); step('joined, with chat keys')
     ann.say('one'); bob.settle(); bob.say('two'); ann.settle(); ann.say('three'); step('three messages')
-    Rcon(int(sys.argv[4]), sys.argv[5]).cmd('upgrade ' + binary)
+    Rcon(int(sys.argv[4]), sys.argv[5]).cmd('upgrade')
     step('the update', secs=4)
     ann.say('four'); step('Ann goes on')
     bob.say('five'); step('Bob goes on')
@@ -355,4 +356,4 @@ def upgrade(binary):
     ann.say('eight', signed=False); step('unsigned')
 
 if __name__ == '__main__':
-    upgrade(sys.argv[7]) if sys.argv[6:7] == ['upgrade'] else main()
+    upgrade() if sys.argv[6:7] == ['upgrade'] else main()
