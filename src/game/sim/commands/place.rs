@@ -393,7 +393,7 @@ impl Sim {
     /// A block that generator code has put into the live world reads its data. (A template may
     /// say more than the block keeps, or say it in another way.)
     pub(in crate::game::sim) fn placed_data(&mut self, pos: [i32; 3], data: &Compound) {
-        let Some(ty) = crate::data::block_entities::of_block(registry().block_of(self.bs(pos)).name) else { return };
+        let Some(ty) = crate::data::block_entities::of(registry().block_index(self.bs(pos))) else { return };
         let mut c = data.clone();
         for k in ["id", "x", "y", "z"] {
             c.remove(k);

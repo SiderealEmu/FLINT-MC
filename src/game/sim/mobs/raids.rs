@@ -424,7 +424,9 @@ impl Sim {
             return;
         }
         let mut c = Compound::new();
-        c.insert("raids", Tag::List(10, r.list.iter().map(|(&id, raid)| Tag::Compound(raid.to_nbt(id))).collect()));
+        if !r.list.is_empty() {
+            c.insert("raids", Tag::List(10, r.list.iter().map(|(&id, raid)| Tag::Compound(raid.to_nbt(id))).collect()));
+        }
         c.insert("next_id", Tag::Int(r.next_id));
         c.insert("tick", Tag::Int(r.tick));
         match crate::world::write_saved_data(&self.raids_dir(), "raids", c) {

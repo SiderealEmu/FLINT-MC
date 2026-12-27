@@ -601,6 +601,11 @@ impl Sim {
         Some((pos, if self.players.contains_key(&passenger) { None } else { pose }))
     }
 
+    /// Where a player who rides would step down to now.
+    pub(super) fn steps_down_to(&self, id: i32) -> Option<[f64; 3]> {
+        self.dismount_location(self.vehicle_of(id)?, id).map(|(to, _)| to)
+    }
+
     /// Where a passenger ends up whose vehicle is gone or in a portal
     /// (`LivingEntity.dismountVehicle`): where it is, but not below the vehicle's feet, or
     /// the nearest place where it is clear of the blocks, half its own size away at most.

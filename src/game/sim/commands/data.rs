@@ -1058,7 +1058,7 @@ impl Sim {
         }
         // (Also those that read nothing from such a block: a banner's data make a comparator on nothing pop off.)
         self.update_neighbour_for_output_signal(pos, crate::game::kind::block(state));
-        if crate::data::block_entities::of_block(registry().block_of(state).name) == Some("shelf") {
+        if crate::data::block_entities::of(registry().block_index(state)) == Some("shelf") {
             self.shelf_heard(pos);
         }
     }
@@ -1203,7 +1203,7 @@ impl Sim {
             DataTarget::Block(pos) => {
                 let [x, y, z] = *pos;
                 let state = self.world.get_block(x, y, z);
-                let Some(ty) = crate::data::block_entities::of_block(registry().block_of(state).name) else {
+                let Some(ty) = crate::data::block_entities::of(registry().block_index(state)) else {
                     return Err(CmdError::key("commands.data.block.invalid"));
                 };
                 for k in ["id", "x", "y", "z"] {

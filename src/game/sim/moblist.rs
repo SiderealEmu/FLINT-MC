@@ -603,6 +603,21 @@ impl MobList {
         self.map.clone()
     }
 
+    /// Those of these ids, which go up, that are there. Where they are many of all, the list is gone through in a row and
+    /// they are not looked up one by one: to go on to the next is some ten times quicker.
+    pub fn these<'a, 'i>(&'a self, ids: &'i [i32]) -> impl Iterator<Item = &'a Mob> + use<'a, 'i> {
+        debug_assert!(ids.windows(2).all(|w| w[0] < w[1]));
+        let first = ids.first().copied().filter(|_| ids.len() * 8 >= self.map.len());
+        let mut row = first.map(|first| self.map.range(first..).peekable());
+        ids.iter().filter_map(move |id| match &mut row {
+            Some(row) => {
+                while row.next_if(|e| e.0 < id).is_some() {}
+                row.next_if(|e| e.0 == id).map(|e| &**e.1)
+            }
+            None => self.map.get(id).map(|m| &**m),
+        })
+    }
+
     /// `set_tag` for many, and what it says of each.
     pub fn set_tags(&mut self, ids: &[i32], tag: &str, on: bool) -> Vec<Option<bool>> {
         let name = self.tagged.name(tag);
@@ -625,8 +640,9 @@ impl MobList {
             e.listed_mut().lent = self.sections.moment();
             Some(true)
         };
-        // (If it is about most of them, they are gone through in a row and not looked up one by one.)
-        let said = if ids.len() * 4 >= map.len() && ids.windows(2).all(|w| w[0] < w[1]) {
+        // (As in `these`.)
+        let rising = ids.windows(2).all(|w| w[0] < w[1]);
+        let said = if ids.len() * 8 >= map.len() && rising {
             let mut row = map.range_mut(ids.first().copied().unwrap_or(0)..).peekable();
             ids.iter()
                 .map(|&id| {
@@ -638,7 +654,11 @@ impl MobList {
             ids.iter().map(|&id| one(id, map.get_mut(&id))).collect()
         };
         let mut tagged = std::mem::take(&mut self.tagged);
-        got.into_iter().for_each(|id| tagged.add(id, &name, &|id, tag| self.keeps_tag(id, tag)));
+        if rising {
+            tagged.add_all(&got, &name, &|id, tag| self.keeps_tag(id, tag));
+        } else {
+            got.into_iter().for_each(|id| tagged.add(id, &name, &|id, tag| self.keeps_tag(id, tag)));
+        }
         self.tagged = tagged;
         others.into_iter().for_each(|id| self.note_tags(id));
         said

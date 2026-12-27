@@ -7,7 +7,8 @@ A vanilla server builds machines, puts creatures and things with clocks of their
 kind going (functions, boss bars, borders, weather) and is stopped in the middle of it. Then vanilla, vanilla once more and
 Flint each open a copy, let it go on to the same tick (ON=200 after the stop) and save. Told is what is saved in another way
 by Flint, but for what comes out differently from one vanilla to the next. KEEP=1 uses the first world again. Under a minute.
-PLAYER=1: a player rides through it all, beside machines that want one, is there when it stops, and comes back.
+PLAYER=1: a player rides through it all, beside machines that want one, is there when it stops, and comes back. Before the
+second stop things are on the cursor, a pearl is in the air, and somebody else has gone to bed.
 """
 import json
 import os
@@ -136,6 +137,22 @@ title P0 times 5 6 7
 summon ender_pearl ~ ~60 ~ {Motion:[0d,2.5d,0.1d],Tags:[pearl],UUID:%}
 data modify entity @n[tag=pearl] Owner set from entity P0 UUID
 '''.strip().split('\n')
+# What they are at when the next stop comes, for all three.
+LEAVING = '''
+time set midnight
+kill @e[type=item]
+setblock ~ ~ ~14 red_bed[part=foot,facing=south]
+setblock ~ ~ ~15 red_bed[part=head,facing=south]
+tp P0 ~ ~ ~
+tp P1 ~2 ~ ~14
+item replace entity P0 player.cursor with egg 5
+item replace entity P0 player.crafting.1 with oak_log 4
+item replace entity P1 player.cursor with stick 7
+item replace entity P1 weapon.mainhand with apple 7
+ride P0 mount @n[tag=mount]
+summon ender_pearl ~ ~60 ~ {Motion:[0d,2.5d,0.1d],Tags:[pearl],UUID:%}
+data modify entity @n[tag=pearl] Owner set from entity P0 UUID
+'''.strip().split('\n')
 SEEN = range(1, 9)  # (the first ticks after the start: who is there already?)
 FUNCTIONS = {'tick': 'scoreboard players add #tick go 1\nscoreboard players add #n go 1\n' + '\n'.join(f'execute if score #n go matches {n} store result score #seen{n} go if entity @e' for n in SEEN),
              'load': 'scoreboard objectives add go dummy\nscoreboard players add #load go 1\nscoreboard players set #n go 0\nexecute store result score #things go if entity @e\n'
@@ -165,7 +182,7 @@ class Scene:
         self.now += [self.named(c, c, None, None) for c in TIMERS]
         self.far = self.rows * 9 + 6 + (i // 24 + 1) * 5
         self.near = f'8.5 -60 {self.far + 5.5}'
-        self.played = [self.named(f'execute positioned {self.near} run {c}', c, None, None) for c in PLAYED]
+        self.played, self.leaving = ([self.named(f'execute positioned {self.near} run {c}', c, None, None) for c in x] for x in (PLAYED, LEAVING))
 
     def named(self, c, what, x, z):
         if x is not None:
@@ -210,9 +227,20 @@ def flat(v, path=''):
 SKIP = ws.LIGHT + ('.DataVersion', '.Heightmaps', '.LastUpdate', '.LastPlayed', '.keepPacked', '.InhabitedTime', '.ServerBrands', '.WasModded', '.seed')
 
 
-def all_of(folder):
+def finished(files):
+    """The land that is whole. (At the edge of what a player sees some of it is only begun.)"""
+    return {key.split(' ', 1)[1] for key, read in files.items() if key.startswith('region ') and read().get('status') == 'minecraft:full'}
+
+
+def all_of(folders):
+    files = [ws.saved(f) for f in folders]
+    whole = set.intersection(*map(finished, files))
+    return [values({k: v for k, v in f.items() if '.mca ' not in k or k.split(' ', 1)[1] in whole}) for f in files]
+
+
+def values(files):
     out = {}
-    for key, read in ws.saved(folder).items():
+    for key, read in files.items():
         if 'icon' not in key:
             for p, v in flat(read()):
                 if not any(s in p for s in SKIP):
@@ -220,17 +248,21 @@ def all_of(folder):
     return out
 
 
-def join(s):
-    """The player comes, and says that they are still there until the server stops."""
-    s.join()
+def join(s, name='P0'):
+    """A player comes, and says that they are still there until the server stops."""
+    with ws.JOIN:
+        ws.javabot.HOST, ws.javabot.PORT = '127.0.0.1', ws.PORTS[s.kind][0]
+        bot = ws.Bot(name)
 
     def stay():
         try:
             while True:
-                s.pump(1)
+                bot.pump(1)
         except (EOFError, OSError):
             pass
     threading.Thread(target=stay, daemon=True).start()
+    time.sleep(1)
+    return bot
 
 
 def main():
@@ -285,12 +317,21 @@ def main():
         begun[name] = now()
         if player:
             join(s)
+            other = join(s, 'P1')
         s.cmd('tick rate 100')
         s.cmd(f'tick step {began + ticks - now()}')
         while now() < began + ticks:
             time.sleep(.1)
         asked = {n: re.search(r' has (-?\d+)', s.cmd(f'scoreboard players get #{n} go')) for n in ('things', 'block', 'data', 'below', *(f'seen{n}' for n in SEEN), 'a', 'chained', 'rep', 'chain', 'once', 'wired', 'cart', 'roll', 'a_at', 'gone')}
         said[name] = [now()] + [f'{n} {x and x[1]}' for n, x in asked.items()] + [s.cmd(c) for c in ('worldborder get', 'random value 0..1000 go:seq')]
+        if player:
+            for c in scene.leaving:
+                s.cmd(c)
+            time.sleep(.5)
+            x, y, z = (int(float(v)) for v in scene.near.split())
+            other.use_on(x, y, z + 14)
+            time.sleep(.5)
+            said[name].append(s.cmd('data get entity P1 SleepingX'))
         s.stop()
 
     began = ws.nbt(ws.gzip.open(f'{first}/world/level.dat').read())['Data']['Time']
@@ -304,7 +345,7 @@ def main():
     print('stopped at', began, 'first asked at', begun)
     for name in said:
         print(name, said[name])
-    a, b, f = (all_of(f'{work}/{n}') for n in ('own', 'again', 'flint'))
+    a, b, f = all_of([f'{work}/{n}' for n in ('own', 'again', 'flint')])
     kinds, chance = {}, 0
     for p in {**a, **b, **f}:
         if a.get(p) != b.get(p):

@@ -927,7 +927,7 @@ impl Sim {
         if let Some(tag) = tag {
             // The block entity's items (`{Items:[{Slot:0b,id:"minecraft:x",count:2},...]}`),
             // then `setChanged`.
-            let ty = crate::data::block_entities::of_block(registry().block_of(self.bs(p)).name).expect("block entity");
+            let ty = crate::data::block_entities::of(registry().block_index(self.bs(p))).expect("block entity");
             let mut items = vec![item::ItemStack::default(); super::super::container::size_of(ty)];
             let body = tag.trim_start_matches("{Items:[").trim_end_matches("]}");
             for e in body.split("},{").filter(|e| !e.is_empty()) {
@@ -1062,7 +1062,7 @@ fn parity_scenario() {
                 for y in y0..=y1 {
                     let p = [ox + x, oy + y, oz + z];
                     let st = s.bs(p);
-                    if crate::data::block_entities::of_block(registry().block_of(st).name).is_none_or(|t| super::super::container::size_of(t) == 27 && !matches!(t, "chest" | "trapped_chest" | "barrel" | "shulker_box")) {
+                    if crate::data::block_entities::of(registry().block_index(st)).is_none_or(|t| super::super::container::size_of(t) == 27 && !matches!(t, "chest" | "trapped_chest" | "barrel" | "shulker_box")) {
                         continue;
                     }
                     for (slot, it) in s.items_at(p).iter().enumerate() {

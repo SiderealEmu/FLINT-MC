@@ -8,6 +8,7 @@ use super::selector::{self, Range, Selector};
 use super::snbt;
 use super::tree::Parser;
 use crate::game::item::ItemStack;
+use crate::game::loot::{Modifier, Whole, Written};
 use crate::game::{codec, component_format, loot_format};
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
@@ -324,6 +325,9 @@ pub enum Arg {
     Enum(&'static str),
     Inline(IdOrInline),
     Test(std::sync::Arc<Test>),
+    /// An item modifier or a loot table written out.
+    Modifier(std::sync::Arc<Written<Modifier>>),
+    Table(std::sync::Arc<Written<Whole>>),
 }
 
 pub const TEAM_COLORS: [&str; 17] = [
@@ -752,8 +756,14 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 Err(e) => return Err(CmdError::tr("argument.resource_or_id.failed_to_parse", vec![t(&e)]).at(r)),
             },
         }),
-        Parser::LootTable(place) => loot_entry(r, "loot_table", loot_format::table, *place)?,
-        Parser::LootModifier(place) => loot_entry(r, "item_modifier", loot_format::modifier, *place)?,
+        Parser::LootTable(place) => match loot_entry(r, "loot_table", loot_format::table, *place)? {
+            Arg::Inline(IdOrInline::Inline(tag)) => Arg::Table(Written::new(tag)),
+            by_id => by_id,
+        },
+        Parser::LootModifier(place) => match loot_entry(r, "item_modifier", loot_format::modifier, *place)? {
+            Arg::Inline(IdOrInline::Inline(tag)) => Arg::Modifier(Written::new(tag)),
+            by_id => by_id,
+        },
         Parser::LootPredicate(place) => match loot_entry(r, "predicate", loot_format::condition, *place)? {
             Arg::Inline(IdOrInline::Inline(tag)) => Arg::Test(std::sync::Arc::new(Test::new(tag))),
             by_id => by_id,

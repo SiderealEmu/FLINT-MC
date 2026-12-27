@@ -8,10 +8,8 @@ use crate::data::{blocks, items};
 use crate::game::item::ItemStack;
 use crate::game::loot;
 use crate::game::mob::MobType;
-use crate::game::predicate::tag_json;
 use super::predicate::LootCtx;
 use crate::game::sim::hopper;
-use serde_json::Value;
 
 /// Vanilla `CommandResponseTracker<ItemStack>`: the drops used, counted each time.
 #[derive(Default)]
@@ -145,17 +143,14 @@ impl Sim {
             src.pos
         };
         let tool = if fishing { Some(self.loot_tool(a, src)?) } else { None };
-        let table = match a.get("loot_table") {
-            Some(Arg::Inline(IdOrInline::Inline(tag))) => tag_json(tag),
-            Some(Arg::Inline(IdOrInline::Id(id))) => Value::String(id.clone()),
-            _ => return Ok(Vec::new()),
-        };
+        let table = a.get("loot_table");
         let at = LootCtx { tool, origin: Some(origin), ..self.command_loot(src) };
         Ok(self.with_loot(at, |ctx| {
             let ctx = &loot::Ctx { keep_empty: true, ..ctx.clone() };
-            match &table {
-                Value::String(id) => loot::roll(id, ctx),
-                table => loot::roll_json(table, ctx),
+            match table {
+                Some(Arg::Inline(IdOrInline::Id(id))) => loot::roll(id, ctx),
+                Some(Arg::Table(table)) => table.roll(ctx),
+                _ => Vec::new(),
             }
         }))
     }

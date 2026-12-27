@@ -402,7 +402,7 @@ fn filled_in(f: &Value, ctx: &Ctx, text: Tag) -> Tag {
 
 /// `Nameable.getCustomName` of the block's data; None if it is none that can have a name.
 fn name_of_block(ctx: &Ctx) -> Option<Option<Tag>> {
-    let ty = crate::data::block_entities::of_block(blocks::registry().block_of(ctx.block_state?).name)?;
+    let ty = crate::data::block_entities::of(blocks::registry().block_index(ctx.block_state?))?;
     let can = block_data::fields(ty).iter().any(|f| f.1 == "CustomName") && ty != "command_block";
     can.then(|| ctx.block_entity?.get("CustomName").cloned())
 }
@@ -418,7 +418,7 @@ fn copy_components(f: &Value, ctx: &Ctx, s: &mut ItemStack) {
             None => return,
         },
         "block_entity" => {
-            let ty = ctx.block_state.and_then(|b| crate::data::block_entities::of_block(blocks::registry().block_of(b).name));
+            let ty = ctx.block_state.and_then(|b| crate::data::block_entities::of(blocks::registry().block_index(b)));
             let (Some(ty), Some(be)) = (ty, ctx.block_entity) else { return };
             block_data::collect(ty, be).0.into_iter().map(|(k, v)| (strip(&k).to_string(), v)).collect()
         }
