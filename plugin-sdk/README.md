@@ -800,7 +800,7 @@ example: `flint --new-plugin my-plugin js` (or `ts`), and see [its page](js/READ
 ```js
 export default plugin({
   onJoin(player) {
-    server.sendMessage(player, `§eWelcome, ${player.name}!`)
+    player.sendMessage(`§eWelcome, ${player.name}!`)
   },
 })
 ```
@@ -811,7 +811,7 @@ see [its page](python/README.md). It makes files of about 25 MB.
 ```python
 @on.join
 def welcome(player):
-    server.send_message(player, f"§eWelcome, {player.name}!")
+    player.send_message(f"§eWelcome, {player.name}!")
 ```
 
 **Go** has one, too, for the ordinary Go compiler and with most of Go's library: `flint --new-plugin my-plugin go`, and see

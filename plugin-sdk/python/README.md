@@ -42,27 +42,25 @@ say in plain words what players do and see
 This is what `plugin.py` can look like:
 
 ```python
-from flint_plugin import ConfirmForm, CustomItem, ItemTraits, ask, command, content, file, on, server, sleep, storage
+from flint_plugin import ConfirmForm, CustomItem, ItemTraits, Player, command, content, file, on, server, sleep, storage
 
 content(items=[CustomItem("ruby", "Ruby", file("ruby.png"), traits=ItemTraits(rarity="rare"))])
 
 
 @command
-async def ruby(call):
+async def ruby(player: Player):
     """A ruby for whoever dares"""
-    if not call.player:
-        return call.reply("Only for players.")
-    if not await ask(call.player, ConfirmForm("Do you dare?")):
-        return call.reply("No ruby, then.")
+    if not await player.ask(ConfirmForm("Do you dare?")):
+        return "No ruby, then."
     await sleep(40)
-    server.give_item(call.player, "my-plugin:ruby")
+    player.give_item("my-plugin:ruby")
 
 
 @on.join
 def welcome(player):
     visits = storage.get(player.uuid, 0) + 1
     storage[player.uuid] = visits
-    server.send_message(player, f"§eWelcome, {player.name}! Visit number {visits}.")
+    player.send_message(f"§eWelcome, {player.name}! Visit number {visits}.")
 
 
 @on.block_break
@@ -97,6 +95,12 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 | `Result<T, String>` | the `T`; what cannot be done raises a `ServerError` that says why |
 
 - Where a player or an entity is asked for, give the object or its `id`.
+- What the server does with a player or an entity, they can be asked themselves: `player.send_message("Hi")` is
+  `server.send_message(player, "Hi")`, and `mob.set_health(5)` is `server.set_health(mob, 5)`. Whom it is about need not be
+  said again: `mob.remove()` is `server.remove_entity(mob)`, `player.run_command("spawn")` is
+  `server.run_command_as(player, "spawn")`. `player.play_sound("block.bell.use")` and
+  `player.spawn_particle("heart", count=5)` are for them alone, where they stand; those of a mob for everybody near. What stands
+  without brackets, such as `player.health`, is what the server said when it gave you the player, and stays as it was.
 - Where an item stack is asked for, `"minecraft:diamond"` is one diamond.
 - Where a place is asked for, any place will do: `server.get_block(player.location)`, `server.get_block((1, 64, 3))` or
   `(1, 64, 3, "nether")`, and whoever is there: `server.spawn_entity("minecraft:pig", player)`. Without a dimension it is the overworld, and in the classes the dimension comes last:
@@ -108,8 +112,11 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - Where ticks are asked for, a time will do: `Effect("speed", duration="10s")`.
 - One thing alone will do for a list of one, and just its name for what needs no more than that: `lore="Very old"`,
   `needs="bank"`, `enchantments=["power", "flame"]`.
+- What a plugin adds can stand under its name: `content(items={"ruby": {"texture": file("ruby.png")}})`. A `name` in it is
+  what players see then, as it is beside an `id`: `{"id": "ruby", "name": "Big Ruby", "texture": file("ruby.png")}`.
 - In a dict, what an item does, what a recipe takes and what lies in the land can stand beside the name:
-  `{"name": "bun", "shapeless": ["wheat", "egg"], "output": "bun"}`.
+  `{"name": "bun", "shapeless": ["wheat", "egg"], "output": "bun"}`. So can the traits of an item (`"lore": "Still warm"`,
+  `"rarity": "rare"`), and a recipe can look as in the game's files (`"pattern"`, `"key"`, `"ingredients"`, `"result"`).
 - How likely an effect of a food is, or how often a sapling's tree is taken, can stand in it:
   `effects=[{"id": "speed", "duration": "10s", "chance": 0.5}]`. Left out, it is 1.
 - What has a name or a number and one thing more can be a dict: `enchantments={"sharpness": 5}`,
@@ -133,6 +140,7 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - nothing (or `True`): it happens, as if the plugin were not there;
 - `False`: it does not, where the event can be cancelled;
 - for those that take more, what they take: `return ChatOutcome.Rewrite(message.upper())`, `return LoginOutcome.Deny("Closed today")`.
+  The value alone will do where it can mean only that: `return amount / 2` for `on.damage`, `return message.strip()` for `on.chat`.
 
 `@on.enable` is for what is to happen when the server starts (or the plugin is loaded again), `@on.disable` for when it
 stops. If `on.enable` raises something, the plugin does not run. If another function does, the error is logged and the
@@ -140,6 +148,22 @@ event goes on.
 
 A function takes what it needs of what the event tells, by the names in the guide: `def x(player, attacker)` is enough for
 `on.damage`. With names of its own it gets the first ones.
+
+It can hear of one item, block or mob only (or of several, in a list), the game's or your own:
+
+```python
+@on.interact(item="wand")
+def cast(player):
+    server.play_sound("minecraft:entity.blaze.shoot", player)
+
+@on.block_break(block="wheat[age=7]")
+def ripe(player, pos): ...
+
+@on.entity_death(mob="king")
+def fallen(entity, killer): ...
+```
+
+What a player does is about the item in their hand: `@on.block_break(item="drill")`, `@on.blow(item="wand")`.
 
 An event cannot wait. An `async` function may do whatever it likes for as long as it likes, but what it returns after an
 `await` that had to wait comes too late (the log says so): decide before the first one.
@@ -196,16 +220,17 @@ have, and `/arena` alone shows how it is used unless there is a function for tha
 arenas: dict[str, Location] = {}
 
 @command("arena go")
-def go(call, name: str = "main"):
-    server.teleport(call.player, arenas[name])
+def go(player: Player, name: str = "main"):
+    player.teleport(arenas[name])
 
 @command("arena set", op_level=2)
-def set_arena(call, name: str):
-    arenas[name] = call.player.location
+def set_arena(player: Player, name: str):
+    arenas[name] = player.location
 ```
 
-`call.reply(...)` answers whoever ran it, also after an `await`; `call.player` is the player, or `None` for the console
-and command blocks. Other completions for a `str` (Java only):
+What comes first is the call. `call.reply(...)` answers whoever ran it, also after an `await`; `call.player` is the player,
+or `None` for the console and command blocks; `call.args` has the words as they were typed. A function that says it takes a
+`Player` first (`def go(player: Player)`) is given the player who runs it, and the console is told that only players can. Other completions for a `str` (Java only):
 
 ```python
 @command

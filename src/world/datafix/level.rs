@@ -178,6 +178,12 @@ const RULES: [(&str, &str, Rule); 57] = [
 ];
 const RULES_TOO: [(&str, &str, Rule); 2] = [("universalAnger", "universal_anger", Yes), ("waterSourceConversion", "water_source_conversion", Yes)];
 
+/// What a game rule of an older version (`keepInventory`) is called today, and whether its value still
+/// means the same: `raids` says the opposite of `disableRaids`.
+pub fn rule_today(old: &str) -> Option<(&'static str, bool)> {
+    RULES.iter().chain(&RULES_TOO).find(|(name, _, _)| *name == old).map(|(_, new, how)| (*new, !matches!(how, No)))
+}
+
 /// `GameRuleRegistryFix`.
 pub fn game_rules(level: &mut Compound) {
     let yes = |t: Option<&Tag>, or: bool| t.and_then(Tag::as_str).map_or(or, |s| s.eq_ignore_ascii_case("true"));

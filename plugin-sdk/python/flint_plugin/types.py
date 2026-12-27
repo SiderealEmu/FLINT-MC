@@ -38,7 +38,7 @@ def _init(cls, fields):
                 filled = f"self.{value['same_as']}"
             else:
                 known[f"new_{field}"] = lambda type=type, value=value, field=field: _convert.convert(type, value, field)
-                filled = f"new_{field}()" if value else "[]"
+                filled = "[]" if value == [] else f"new_{field}()"
             lines.append(f"self.{field} = {filled} if {field} is None else {field}")
     if fields[0][0] == "dimension" and len(fields[0]) == 3:
         # In Python the dimension comes last: `BlockPos(1, 64, 3)`. The server gives it first.

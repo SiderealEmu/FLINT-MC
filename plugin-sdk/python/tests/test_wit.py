@@ -106,6 +106,12 @@ class Unknown(unittest.TestCase):
             ["there is no p.hp: did you mean p.health?", "there is no q.level.x: q.level is a number", "there is no q.lvl: it has id, uuid, name, edition, location, game_mode, health, max_health, food, level, op_level, held_item, sneaking", "there is no all[0].hp: did you mean all[0].health?", "there is no all.size: all is a list"],
         )
         self.assertEqual(odd("call.player.hp, who.hp, call.hp", "@command\ndef x(call, who: Player, how: int):"), ["there is no call.player.hp: did you mean call.player.health?", "there is no who.hp: did you mean who.health?"])
+        # A command is given its call, and not the player, unless it says so.
+        self.assertEqual(
+            odd("player.name, player.command, player.ask(1), player.kick()", "@command\ndef x(player):"),
+            [f"player is the call of /x, which has no `{name}`: did you mean `def x(player: Player)`, which is given the player?" for name in ("ask", "kick", "name")],
+        )
+        self.assertEqual(odd("player.name, player.ask(1), player.open_menu(2), player.nam", "@command\ndef x(player: Player):")[0].partition(": it has")[0], "there is no player.nam")
         for code in ("p = server.get_player(1)\np = other\np.hp", "player.hp", "other[0].hp", "server.http_get.x", "server.write_building(1, 2).decode()", "for p in other: p.hp", "server.nothing().hp"):
             self.assertEqual([one for one in odd(code) if "server.nothing" not in one], [], code)
 

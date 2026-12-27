@@ -2,9 +2,11 @@
 import { readable } from './places.js'
 import { WebSocket } from './lines.js'
 import { functions } from 'flint:tables'
-import { askedOf, missing, nothingAt, things, undefinedName } from './names.js'
+import { briefly } from './asked.js'
+import { known } from './convert.js'
+import { askedOf, close, missing, nothingAt, things, undefinedName } from './names.js'
 import { later, Promise } from './promise.js'
-import { isRunning, server } from './server.js'
+import { isRunning, server, sorts } from './server.js'
 import { text, utf8 } from './text.js'
 import { after, cancel, every } from './time.js'
 import { fetch } from './web.js'
@@ -53,17 +55,33 @@ function codeAt(place = '') {
 }
 /** Whether a call of `server` is about a player or a mob, which it takes first. */
 const ofSomebody = name => ['player', 'entity', 'mob'].includes(functions[name]?.[0]?.[0])
-/** How it is called for `of`: `server.ping(player)`, `server.sendMessage(player, ...)`. */
-const calledFor = (of, name) => `server.${name}${ofSomebody(name) ? `(${of}${functions[name].length > 1 ? ', ...' : ''})` : ''}`
+/** Whether players or entities are asked this themselves. */
+const isTheirs = name => Object.values(sorts).some(sort => Object.hasOwn(sort, name))
+const isSomebody = of => /(^|\.)(p|pl)$|player|entity|mob|victim|target|killer|attacker/i.test(of)
+/** How it is called for `of`: `player.ping()`, `server.sendMessage(id, ...)`. */
+const calledFor = (of, name) =>
+  isSomebody(of) && isTheirs(name)
+    ? `${of}.${briefly(name)}(${functions[name].length > 1 ? '...' : ''})`
+    : `server.${name}${ofSomebody(name) ? `(${of}${functions[name].length > 1 ? ', ...' : ''})` : ''}`
+/** What is written like `of.name` among what players and entities are asked. */
+function likeTheirs(of, name) {
+  const all = Object.values(sorts).flatMap(sort => Object.getOwnPropertyNames(sort).filter(one => briefly(one) === one))
+  const meant = close(name, [...new Set(all)])
+  return meant.length ? `there is no ${of}.${name}: did you mean ${meant.map(one => `${of}.${one}`).join(', ')}?` : undefined
+}
 /** What a line of code asks of `server` and the like that they do not have, or of others that only the server has. */
 export function asks(code = '', only) {
   // (`call.player.teleport(...)`, where a command keeps all it is given in one name.)
   const calls = [...code.matchAll(/(?<![\w$.])((?:\w+\s*\.\s*)?player|\w+)\s*\.\s*(\w+)(\s*\()?/g)].filter(([, of]) => !only || of === only)
   const others = calls.filter(([, of]) => !Object.hasOwn(things, of))
-  const [, of, name] = others.find(([, , name]) => Object.hasOwn(server, name)) ?? []
+  const [, of, name] = others.find(([, , name]) => Object.hasOwn(server, name) && !isTheirs(name)) ?? []
+  // (Players have it, but an id has not.)
+  const [, id, its] = others.find(([, , name]) => Object.hasOwn(server, name)) ?? []
   return (
     calls.map(([, of, name]) => missing(of, name)).find(Boolean) ??
-    (of ? `there is no ${of}.${name}: did you mean ${calledFor(of, name)}?` : others.map(([, of, name, called]) => called && askedOf(of, name, one => calledFor(of, one))).find(Boolean))
+    (of ? `there is no ${of}.${name}: did you mean ${calledFor(of, name)}?` : others.map(([, of, name, called]) => called && !isTheirs(name) && askedOf(of, name, one => calledFor(of, one))).find(Boolean)) ??
+    others.map(([, of, name, called]) => called && isSomebody(of) && !isTheirs(name) && likeTheirs(of, name)).find(Boolean) ??
+    (id ? `there is no ${id}.${its}: did you mean server.${its}(${id}${functions[its].length > 1 ? ', ...' : ''})?` : undefined)
   )
 }
 /** Why nothing is there of which a line of code wants to know `property`: `player.data.kills`. */
@@ -129,3 +147,4 @@ Object.assign(globalThis, {
   },
 })
 things.console = console
+known.told = told

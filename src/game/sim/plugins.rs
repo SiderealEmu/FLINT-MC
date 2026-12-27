@@ -4810,14 +4810,14 @@ impl pl::Host for Sim {
     }
 
     fn game_rule(&self, name: &str) -> Option<String> {
-        let short = name.strip_prefix("minecraft:").unwrap_or(name);
+        let short = crate::plugin::near::rule_today(name.strip_prefix("minecraft:").unwrap_or(name));
         let i = crate::game::rules::find(short)?;
         let v = self.rules.get(short);
         Some(if crate::game::rules::RULES[i].1 { (v != 0).to_string() } else { v.to_string() })
     }
 
     fn set_game_rule(&mut self, name: &str, value: &str) -> Result<(), String> {
-        let short = name.strip_prefix("minecraft:").unwrap_or(name);
+        let short = crate::plugin::near::rule_today(name.strip_prefix("minecraft:").unwrap_or(name));
         let i = crate::game::rules::find(short).ok_or_else(|| crate::plugin::near::game_rule(name))?;
         let v = if crate::game::rules::RULES[i].1 {
             match value {

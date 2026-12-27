@@ -122,7 +122,19 @@ pub fn component(name: &str) -> String {
     meant(format!("there is no item component {name}"), name, all.map(full))
 }
 
+/// What the game calls a rule today that a plugin asks for by the name of an older version
+/// (`keepInventory`), if its value means the same.
+pub fn rule_today(name: &str) -> &str {
+    crate::world::datafix::rule_today(name).filter(|(_, same)| *same).map_or(name, |(now, _)| now)
+}
+
 pub fn game_rule(name: &str) -> String {
+    if name == "doFireTick" {
+        return "the game rule doFireTick is fire_spread_radius_around_player now: 0 for fire that does not spread, 128 as it was".into();
+    }
+    if let Some((now, false)) = crate::world::datafix::rule_today(name) {
+        return format!("the game rule {name} is {now} now, and says the opposite: true is what false was");
+    }
     meant(format!("unknown game rule {name}"), name, crate::game::rules::RULES.iter().map(|r| full(&r.0)))
 }
 
@@ -142,7 +154,9 @@ mod tests {
         assert_eq!(block("stoen"), "unknown block stoen: did you mean minecraft:stone?");
         assert_eq!(entity("zombi"), "unknown entity zombi: did you mean minecraft:zombie?");
         assert_eq!(particle("flam"), "unknown particle flam: did you mean minecraft:flame?");
-        assert_eq!(game_rule("keepInventory"), "unknown game rule keepInventory: did you mean minecraft:keep_inventory?");
+        assert_eq!(game_rule("keepInventorry"), "unknown game rule keepInventorry: did you mean minecraft:keep_inventory?");
+        assert_eq!(game_rule("disableRaids"), "the game rule disableRaids is raids now, and says the opposite: true is what false was");
+        assert_eq!(["keepInventory", "doDaylightCycle", "disableRaids", "raids"].map(rule_today), ["keep_inventory", "advance_time", "disableRaids", "raids"]);
         assert_eq!(sound("block.bell.usee"), "there is no sound block.bell.usee: did you mean minecraft:block.bell.use?");
         assert_eq!(attribute("max_helth"), "there is no attribute max_helth: did you mean minecraft:max_health?");
         assert_eq!(of("biome", "plain", "worldgen/biome"), "there is no biome plain: did you mean minecraft:plains?");

@@ -7,7 +7,7 @@ use super::commands::{border, locate, predicate::LootCtx};
 use super::plugins::{api_dim, api_stack, game_dim};
 use super::*;
 use crate::data::start_files::full;
-use crate::game::mob::poi::{Kind, Record};
+use crate::game::mob::poi::{self, Kind, Record};
 use crate::game::stats::{self, Stat};
 use crate::plugin as pl;
 use crate::world::worldgen::structure;
@@ -21,7 +21,11 @@ fn stat(kind: &str, what: &str) -> Result<Stat, String> {
 /// The points of interest a name or a tag stands for.
 fn points(what: &str) -> Result<Vec<Kind>, String> {
     let kinds: Vec<Kind> = ids("point_of_interest_type", what)?.iter().filter_map(|id| Kind::from_name(id)).collect();
-    if kinds.is_empty() { Err(format!("there is no kind of point of interest {what}")) } else { Ok(kinds) }
+    if kinds.is_empty() {
+        let all: Vec<&str> = poi::ALL.iter().map(|k| k.name()).collect();
+        return Err(format!("there is no kind of point of interest {what}: there are {}", all.join(", ")));
+    }
+    Ok(kinds)
 }
 
 /// The nearest whole numbers of a place, as a block.
@@ -129,7 +133,7 @@ impl Sim {
         if !self.cmd.adv.has_player(id) {
             return Err(GONE.into());
         }
-        self.cmd.adv.tree.get(advancement).ok_or_else(|| crate::plugin::near::of("advancement", advancement, "advancement"))
+        self.cmd.adv.tree.get(&full(advancement)).ok_or_else(|| crate::plugin::near::of("advancement", advancement, "advancement"))
     }
 
     pub(super) fn plug_advancement(&mut self, id: i32, advancement: &str) -> Result<pl::AdvancementProgress, String> {

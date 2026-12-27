@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { namedIn, unknownIn, writeTypes } from '../lib/build.mjs'
@@ -22,7 +22,7 @@ test('flint.wit is read whole', () => {
 
 test('a plugin asks for what it names', () => {
   const folder = mkdtempSync(join(root, 'test', 'names-'))
-  const sdk = ['server.js', 'web.js', 'lines.js', 'run.js'].map(file => join(root, 'sdk', file))
+  const sdk = readdirSync(join(root, 'sdk')).filter(file => file.endsWith('.js')).map(file => join(root, 'sdk', file))
   const asked = code => {
     writeFileSync(join(folder, 'plugin.js'), code)
     const named = namedIn([...sdk, join(folder, 'plugin.js')])
@@ -33,6 +33,9 @@ test('a plugin asks for what it names', () => {
   try {
     const little = asked("server.addBan('Eve')")
     assert.ok(little.includes('add-ban') && little.includes('log') && !little.includes('http-send') && !little.includes('kick') && little.length < 80, String(little))
+    // (What the SDK only speaks of is no call.)
+    for (const name of ['set-operator', 'remove-entity', 'show-form']) assert.ok(!little.includes(name), name)
+    assert.ok(asked('onJoin(player) { player.ask({}) }').includes('show-form'))
     assert.ok(asked('const { kick: out } = server').includes('kick'))
     assert.ok(asked("fetch('https://a.org')").includes('http-send'))
     assert.ok(asked("new WebSocket('wss://a.org')").includes('socket-open'))
@@ -65,9 +68,9 @@ test('calls that there are not are told as a plugin is built', () => {
     assert.match(odd('/* one\n */ server.xyzzy()')[0], /^3: there is no server.xyzzy$/)
     for (const code of ['// server.players()', '/* server.players() */', 'if (server.newCall) server.newCall()', 'my.server.players()', 'server.onlinePlayers()']) assert.deepEqual(odd(code), [], code)
     assert.deepEqual(odd('player.health = 20\nif (player.health === 5) mob.health -= 2\np.food++'), [
-      '2: player.health is only what the server said, and to set it changes nothing in the game: server.setHealth(player, ...) does',
-      '3: mob.health is only what the server said, and to set it changes nothing in the game: server.setHealth(mob, ...) does',
-      '4: p.food is only what the server said, and to set it changes nothing in the game: server.setFood(p, ...) does',
+      '2: player.health is only what the server said, and to set it changes nothing in the game: player.setHealth(...) does',
+      '3: mob.health is only what the server said, and to set it changes nothing in the game: mob.setHealth(...) does',
+      '4: p.food is only what the server said, and to set it changes nothing in the game: p.setFood(...) does',
     ])
     assert.deepEqual(odd('const player = { health: 5 }\nplayer.health = 20; boss.health = 3; (player.health) => 1'), [])
     writeFileSync(file, "import { server } from './mine.js'\nserver.players()")
@@ -156,7 +159,7 @@ export default plugin({
     server.setBlock([1, 2], 'minecraft:stone')
     if (player.location.dimension.tag === 'other') server.log('info', String(player.location.dimension.val))
     // @ts-expect-error no such level
-    server.log('loud', 'x')
+    server.setWeather('sunny')
     // @ts-expect-error no such field
     server.giveItem(player, { id: 'minecraft:stone', cout: 3 })
     // @ts-expect-error a picture is needed

@@ -4164,6 +4164,7 @@ impl server::Host for State {
         if fogs.len() > MOST_FOGS {
             return Err(format!("{} fogs are more than the {MOST_FOGS} there can be", fogs.len()));
         }
+        let fogs: Vec<String> = fogs.iter().map(|f| crate::data::start_files::full(f)).collect();
         if let Some(f) = fogs.iter().find(|f| !is_fog(f)) {
             return Err(format!("{f:?} is no identifier of a fog, such as minecraft:fog_ocean"));
         }

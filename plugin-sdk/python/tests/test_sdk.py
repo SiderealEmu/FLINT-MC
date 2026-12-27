@@ -108,7 +108,7 @@ class Says(unittest.TestCase):
             (lambda: self.server.get_block((1, 2, "x")), "get_block: pos.z is 'x', not a whole number"),
             (lambda: self.server.get_block((1, 2, 3, "moon")), r"get_block: pos.dimension is 'moon', not one of Dimension.OVERWORLD, "),
             (lambda: self.server.give_item(1, {"id": "a", "cuont": 2}), "give_item: item has 'cuont', which means nothing there"),
-            (lambda: self.server.log("loud", "hi"), "log: level is 'loud', not one of LogLevel.TRACE"),
+            (lambda: self.server.set_weather("sunny"), "set_weather: weather is 'sunny', not one of Weather.CLEAR"),
             (lambda: t.CustomItem("a", "A", b"", max_stak=3), "unexpected keyword argument 'max_stak'"),
         ]:  # fmt: skip
             with self.assertRaises(TypeError) as caught:
@@ -426,6 +426,34 @@ class Events(unittest.TestCase):
         ruby = t.BlockDrop("ruby")
         self.assertEqual([block.drops for block in adds.blocks], [t.BlockDrops.Items(ruby), t.BlockDrops.Several([ruby, t.BlockDrop("stick", chance=0.5)]), t.BlockDrops.NOTHING])
         self.assertEqual([(file.path, file.contents) for file in adds.world_files], [("minecraft/tags/block/logs.json", b'{"values": ["test:log"]}')])
+        # Under their names, and with an id beside the name that players see.
+        adds = Run("""
+            from flint_plugin import *
+            content(items={"ruby": {"texture": "x", "lore": "Red", "rarity": "rare", "traits": ItemTraits(burns=5)}, "wand": {"name": "Fire Wand", "texture": "x"}}, recipes={"ruby": {"input": {"shapeless": ["a"]}, "output": "ruby"}})
+            content(items=[{"id": "opal", "name": "An Opal", "texture": "x"}, {"id": "jade", "texture": "x"}], enchantments={"name": "zap", "fits": "bow"})
+        """).plugin.content()
+        self.assertEqual([(item.name, item.display_name) for item in adds.items], [("ruby", "Ruby"), ("wand", "Fire Wand"), ("opal", "An Opal"), ("jade", "Jade")])
+        self.assertEqual((adds.recipes[0].name, adds.enchantments[0].name), ("ruby", "zap"))
+        traits = adds.items[0].traits
+        self.assertEqual((traits.description, traits.rarity.name, traits.burns), (["Red"], "RARE", 5))
+        # (What is left out of a mob is there all the same.)
+        king = Run("from flint_plugin import *\ncontent(mobs={'king': {'made_like': 'zombie'}})").plugin.content().mobs[0]
+        self.assertEqual((king.display_name, king.sounds.death, king.spawns), ("King", None, []))
+        grounds = Run("from flint_plugin import *")
+        grounds.plugin.enable()
+        for ground in ("flat", "void", "normal", "minecraft:the_nether"):
+            grounds.sdk.server.create_world({"name": "a", "ground": ground})
+        flat, void, like, nether = (world.ground for _, world in grounds.take())
+        self.assertEqual(([(layer.block, layer.height) for layer in flat.value], type(void).__name__), ([("bedrock", 1), ("dirt", 2), ("grass_block", 1)], "WorldGround_Empty"))
+        self.assertEqual([str(one.value) for one in (like, nether)], ["minecraft:overworld", "minecraft:the_nether"])
+        # Recipes as the game's files have them.
+        first, second = Run("""
+            from flint_plugin import *
+            content(recipes={"a": {"pattern": ["R", "S"], "key": {"R": "ruby", "S": "stick"}, "result": "wand"}})
+            content(recipes=[{"name": "b", "ingredients": ["redstone", "diamond"], "result": {"id": "ruby", "count": 2}}])
+        """).plugin.content().recipes
+        self.assertEqual((first.input.value.pattern, first.input.value.key, first.output, first.count), (["R", "S"], [("R", "ruby"), ("S", "stick")], "wand", 1))
+        self.assertEqual((second.input.value, second.output, second.count), (["redstone", "diamond"], "ruby", 2))
 
 
     def test_menus_have_the_rows_they_need(self):
@@ -756,6 +784,51 @@ class Waiting(unittest.TestCase):
         run.events.on_quit(steve)
         self.assertEqual(run.take()[0], ("send_message", 1, "None"), "whoever leaves answers no more")
 
+    def test_who_runs_a_command(self):
+        run = Run(
+            '''
+            from flint_plugin import *
+
+            @command
+            def heal(player: Player, by: int = 20):
+                player.set_health(by)
+
+            @command
+            def who(player: Player | None): return player.name if player else "nobody"
+
+            @command
+            async def go(player: Player):
+                if await player.ask(ConfirmForm("Sure?")): player.kick("gone")
+                player.open_menu(title="Shop", items=["bread"])
+
+            @command
+            def wrong(player): player.set_health(20)
+
+            @command
+            def odd(call): call.playr
+
+            @command
+            async def waits(call): await call.player.show_form(ConfirmForm("Sure?"))
+            ''',
+            show_form=lambda player, form: 1,
+            show_menu=lambda player, menu: 1,
+        )
+        run.enable()
+        V, steve = run.types.CommandValue, run.player()
+        self.assertEqual(run.command("heal", steve), [("set_health", 1, 20)])
+        self.assertEqual(run.command("heal 5", steve, by=V.Whole(5)), [("set_health", 1, 5)])
+        self.assertEqual(run.command("heal"), [("refuse", "A player is required to run this command here")])
+        self.assertEqual([run.command("who", steve), run.command("who")], [[("reply", "Steve")], [("reply", "nobody")]])
+        self.assertEqual([asked[0] for asked in run.command("go", steve)], ["show_form"])
+        run.events.on_form_response(steve, 1, run.types.FormResponse.Confirmed(True))
+        self.assertEqual([asked[0] for asked in run.take()], ["kick", "show_menu"])
+        for name, said in {
+            "wrong": "a command is given its call first, which has no `set_health`: did you mean call.player.set_health? With `player: Player` there it is given the player",
+            "odd": "a command's call has no `playr`, but player, args, ",
+            "waits": "'await' expression: the server answers at once, without `await`. What takes its time is `await ask(player, form)`",
+        }.items():
+            self.assertIn(said, text(run.command(name, steve), "log"))
+
     def test_the_web(self):
         run = Run(
             """
@@ -837,6 +910,127 @@ class Keeping(unittest.TestCase):
         run.plugin.enable()
         for name, given, said in (("heal", "call", "entity is None, not an entity or its id"), ("who", "it", "has no attribute 'name'")):
             self.assertRegex(run.command(name, None)[-1][2], f"/{name} failed: .*{said}.* \\(no player ran /{name}: `{given}.player` is None then\\)")
+
+    def test_players_and_entities_are_asked_themselves(self):
+        run = Run("from flint_plugin import *")
+        run.plugin.enable()
+        there = run.sdk.types.Location(0, 64, 0)
+        player = run.sdk.types.Player(7, "u", "Steve", "java", there, "survival", 20, 20, 20, 3, 0, None, False)
+        player.send_message("hi")
+        player.run_command("spawn")
+        player.set_health(player.max_health)
+        mob = run.sdk.types.Entity(4, "m", "minecraft:pig", there, 10, 10, None, None)
+        mob.remove()
+        mob.remove_entity()
+        self.assertEqual(run.take(), [("send_message", 7, "hi"), ("run_command_as", 7, "spawn"), ("set_health", 7, 20), ("remove_entity", 4), ("remove_entity", 4)])
+        player.play_sound("a")
+        player.play_sound("b", 2, pitch=0.5)
+        mob.play_sound("c")
+        self.assertEqual([(what, at.x, *rest) for _, what, at, *rest in run.take()], [("a", 0, 1, 1, 7), ("b", 0, 2, 0.5, 7), ("c", 0, 1, 1, None)])
+        for name, meant in {"heal": "did you mean player.set_health(...)?", "send_mesage": "did you mean player.send_message(...)?"}.items():
+            with self.assertRaises(AttributeError) as told:
+                getattr(player, name)
+            self.assertIn(meant, run.sdk._loop.trace(told.exception))
+        with self.assertRaises(AttributeError) as told:
+            player.id.send_message
+        self.assertIn("did you mean server.send_message(player, ...)?", run.sdk._loop.trace(told.exception))
+
+    def test_all_that_a_mob_wears_at_once(self):
+        run = Run("from flint_plugin import *")
+        run.plugin.enable()
+        run.sdk.server.set_equipment(5, {"helmet": "iron_helmet", "hand": "bow"}, 0)
+        run.sdk.server.set_equipment(5, "boots", None)
+        self.assertEqual([(id, slot.name, item and item.id, chance) for _, id, slot, item, chance in run.take()], [(5, "HEAD", "iron_helmet", 0), (5, "MAIN_HAND", "bow", 0), (5, "FEET", None, None)])
+
+    def test_what_players_wear_is_in_their_slots(self):
+        run = Run("from flint_plugin import *", held_slot=3, inventory=[*range(41)])
+        run.plugin.enable()
+        player = run.player()
+        player.set_equipment({"helmet": "iron_helmet", "hand": "bow"})
+        player.set_equipment("off_hand", None)
+        self.assertEqual([(slot, item and item.id) for name, _, slot, item in filter(lambda asked: asked[0] == "set_slot", run.take())], [(39, "iron_helmet"), (3, "bow"), (40, None)])
+        self.assertEqual(player.equipment(), [3, 40, 36, 37, 38, 39])
+
+    def test_somebody_by_name_or_uuid(self):
+        run = Run("from flint_plugin import *")
+        run.plugin.enable()
+        player = run.player()
+        player.add_score("kills")
+        player.set_operator(4)
+        run.sdk.server.set_value(player, "coins", "5")
+        run.sdk.server.add_ban("Eve")
+        self.assertEqual([asked[:3] for asked in run.take()], [("add_score", "Steve", "kills"), ("set_operator", player.uuid, 4), ("set_value", player.uuid, "coins"), ("add_ban", "Eve", None)])
+        run.sdk.server.place_template("a", (0, 64, 0))
+        ((_, _, _, how),) = run.take()
+        self.assertEqual((how.turn.name, how.mirror.name, how.integrity, how.entities), ("NONE", "NONE", 1, True))
+
+    def test_a_number_and_a_text_answer_as_well(self):
+        run = Run(
+            '''
+            from flint_plugin import *
+
+            @on.damage
+            def half(amount): return amount / 2
+
+            @on.chat
+            def quiet(message): return "cancel" if message == "x" else message.lower()
+
+            @on.login
+            def closed(): return "Closed today"
+
+            @on.sign_change
+            def lines(front): return ["a"] if front else "b"
+            '''
+        )
+        run.enable()
+        t, steve = run.types, run.player()
+        self.assertEqual(run.events.on_damage(steve, 4.0, "fall", None), t.DamageOutcome.Change(2.0))
+        self.assertEqual([run.events.on_chat(steve, "HI"), run.events.on_chat(steve, "x")], [t.ChatOutcome.Rewrite("hi"), t.ChatOutcome.CANCEL])
+        self.assertEqual(run.events.on_login("Steve", "u", t.Edition.JAVA, None), t.LoginOutcome.Deny("Closed today"))
+        self.assertEqual([run.events.on_sign_change(steve, t.BlockPos(0, 0, 0), front, []) for front in (True, False)], [t.SignOutcome.Rewrite([said]) for said in "ab"])
+
+    def test_a_line_alone_is_told_as_info(self):
+        run = Run("from flint_plugin import *")
+        run.plugin.enable()
+        for said in (("Ready",), ("warn", "Low"), ("Players:", 5, [1]), ("warning", 5), (run.sdk.types.LogLevel.ERROR, "x")):
+            run.sdk.server.log(*said)
+        self.assertEqual([(level.name, line) for _, level, line in run.take()], [("INFO", "Ready"), ("WARN", "Low"), ("INFO", "Players: 5 [1]"), ("WARN", "5"), ("ERROR", "x")])
+
+    def test_events_of_one_thing_only(self):
+        run = Run("""
+            from flint_plugin import *
+            @on.interact(item=["stick", "gem"])
+            def use(player, item): server.log(f"used {item.id}"); return False
+            @on.interact(block="chest")
+            def open(player, block): server.log(f"clicked {block.x}")
+            @on.block_break(item="pick", block="wheat[age=7]")
+            def ripe(player, block): server.log(block)
+            @on.entity_death(mob="test:king")
+            def dead(entity): server.log("dead")
+            @on.join()
+            def hello(player): server.log("hello")
+        """, get_block=lambda pos: "minecraft:chest[facing=north]")
+        t, asks = run.types, run.events
+        run.plugin.enable()
+
+        def said(event, *args):
+            return getattr(asks, f"on_{event}")(*args).name, [call[-1] for call in run.take() if call[0] == "log"]
+
+        steve = run.player()
+        self.assertEqual(said("interact", steve, t.Hand.MAIN_HAND, t.ItemStack("minecraft:stick"), None), ("CANCEL", ["used minecraft:stick"]))
+        self.assertEqual(said("interact", steve, t.Hand.MAIN_HAND, t.ItemStack("test:gem"), None), ("CANCEL", ["used test:gem"]))
+        self.assertEqual(said("interact", steve, t.Hand.MAIN_HAND, t.ItemStack("other:gem"), None), ("ALLOW", []))
+        self.assertEqual(said("interact", steve, t.Hand.MAIN_HAND, None, t.BlockPos(4, 5, 6)), ("ALLOW", ["clicked 4"]))
+        self.assertEqual(said("interact", steve, t.Hand.OFF_HAND, None, t.BlockPos(4, 5, 6)), ("ALLOW", []))
+        self.assertEqual(said("block_break", steve, t.BlockPos(4, 5, 6), "minecraft:wheat[age=7]"), ("ALLOW", []))
+        steve.held_item = t.ItemStack("test:pick")
+        self.assertEqual(said("block_break", steve, t.BlockPos(4, 5, 6), "minecraft:wheat[age=7]"), ("ALLOW", ["minecraft:wheat[age=7]"]))
+        self.assertEqual(said("block_break", steve, t.BlockPos(4, 5, 6), "minecraft:wheat[age=6]"), ("ALLOW", []))
+        self.assertEqual(said("join", steve), ("ALLOW", ["hello"]))
+        with self.assertRaisesRegex(TypeError, r"on.join is told of everything: only item=... can say of which"):
+            run.sdk.on.join(block="stone")
+        with self.assertRaisesRegex(TypeError, r"the function below: @on.interact\(item='a'\)"):
+            run.sdk.on.interact(print, item="a")
 
     def test_storage_and_the_database(self):
         kept = {}

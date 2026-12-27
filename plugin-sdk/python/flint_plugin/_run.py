@@ -119,6 +119,24 @@ _ALLOW = {name: _convert.convert(answer, "pass" if name == "ask" else "allow", n
 _UNHANDLED = {name: _convert.convert(_flint_tables.events[name][2], "unhandled", name) for name in _ALLOW}
 
 
+_NUMBERS = ("f32", "f64", "u8", "u16", "u32", "u64", "s32", "s64")
+
+
+def _in_its_case(event: str, value):
+    """`return amount / 2` for `on.damage` and `return message.strip()` for `on.chat`: the first case that takes such a value."""
+    kind, cases = _flint_tables.types.get(_flint_tables.events[event][2], (None, ()))
+    if kind != "variant" or isinstance(value, str) and value.lower() in ("allow", "cancel", "deny", *(case for case, *_ in cases)):
+        return value
+    first = lambda fits: next((case for case, _, type in cases if type is not None and fits(type)), None)
+    if isinstance(value, (int, float)):
+        case = first(lambda type: type in _NUMBERS)
+    else:
+        # (One line of a sign or one item is a list as well.)
+        text = isinstance(value, str)
+        case = text and first(lambda type: type == "string") or (text or isinstance(value, list)) and first(lambda type: type[0] == "list")
+    return {case: value} if case else value
+
+
 def _answer(event: str, value):
     """What a function returned, as the answer the event wants. Nothing: let it happen."""
     if value is None or value is True:
@@ -126,7 +144,7 @@ def _answer(event: str, value):
     try:
         if event in ("join", "quit", "death") and isinstance(value, str) and value.lower() not in ("allow", "cancel", "unhandled"):
             raise TypeError(f"what is returned for on.{event} is a text, and nobody reads it: `on.announce` can return ChatOutcome.Rewrite(...) for what all read of it")
-        return _convert.convert(_flint_tables.events[event][2], "cancel" if value is False else value, f"what is returned for on.{event}")
+        return _convert.convert(_flint_tables.events[event][2], "cancel" if value is False else _in_its_case(event, value), f"what is returned for on.{event}")
     except Exception as error:
         failed(f"on.{event}", error)
         return _ALLOW[event]
@@ -153,7 +171,7 @@ def _answered_late(event: str, value):
     if event in _too_late or value is None or value is True:
         return
     try:
-        _convert.convert(_flint_tables.events[event][2], "cancel" if value is False else value, event)
+        _convert.convert(_flint_tables.events[event][2], "cancel" if value is False else _in_its_case(event, value), event)
     except Exception:
         return  # (It never was an answer.)
     _too_late.add(event)

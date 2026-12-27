@@ -68,7 +68,7 @@ export function lowered(source) {
   const statements = new Set()
   // Whether what is looked at now is in an `async` function.
   let waits = false
-  const [calls, sets, makes] = [[], [], new Set()]
+  const [calls, sets, forms, makes] = [[], [], [], new Set()]
   const looked = new Set()
   const own = new Set()
 
@@ -90,6 +90,9 @@ export function lowered(source) {
   function note(node, parent) {
     const set = node.type === 'AssignmentExpression' ? node.left : node.type === 'UpdateExpression' ? node.argument : undefined
     if (set?.type === 'MemberExpression' && set.object.type === 'Identifier' && !set.computed) sets.push([getLineInfo(source, node.start).line, set.object.name, set.property.name])
+    if (node.type === 'AwaitExpression' && node.argument.type === 'CallExpression' && node.argument.callee.property?.name === 'showForm') {
+      forms.push([getLineInfo(source, node.start).line, node.argument.callee.object.name])
+    }
     if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && ['ObjectExpression', 'NewExpression'].includes(node.init?.type)) makes.add(node.id.name)
     if (node.type === 'MemberExpression' && node.object.type === 'Identifier' && !node.computed) {
       const [of, name] = [node.object.name, node.property.name]
@@ -216,5 +219,5 @@ export function lowered(source) {
   const getters = gives.map(([name, is]) => `get ${quoted(name)}() { return ${is} }`)
   const given = calls.filter(([, of, name]) => !own.has(of) && !looked.has(`${of}.${name}`))
   const reads = readsIn(program).map(([at, ...read]) => [getLineInfo(source, at).line, ...read])
-  return { needs: [...needs], calls: given, reads, sets: sets.filter(([, of]) => !makes.has(of)), body: `$own({ ${getters.join(', ')} }); ${first.join(' ')}\n${rendered(0, source.length)}` }
+  return { needs: [...needs], calls: given, reads, sets: sets.filter(([, of]) => !makes.has(of)), forms, body: `$own({ ${getters.join(', ')} }); ${first.join(' ')}\n${rendered(0, source.length)}` }
 }

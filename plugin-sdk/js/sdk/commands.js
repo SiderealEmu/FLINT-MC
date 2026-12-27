@@ -2,7 +2,7 @@
 // `/home`, `/home set` and `/home delete`.
 import { types } from 'flint:tables'
 import { convert } from './convert.js'
-import { formsOf } from './forms.js'
+import { formsOf, formsOfArgs } from './forms.js'
 
 // A part of a command: `'give'` is that word, `{ count: { whole: [1, 64] } }` has a name and what it takes.
 const partOf = part => {
@@ -38,7 +38,7 @@ const rest = { name: 'args', takes: { tag: 'rest' } }
 /** `command` and all below it, each with the words it is called by, and the ways to write them. `names`: what it is called itself. */
 function partsOf(command, name, where, names) {
   // (A command that only ever says the same is its text: `rules: 'Be nice.'`.)
-  const { run, complete, forms, ...more } = typeof command === 'function' ? { run: command } : typeof command === 'string' ? { run: () => command } : (command ?? {})
+  let { run, complete, forms, ...more } = typeof command === 'function' ? { run: command } : typeof command === 'string' ? { run: () => command } : (command ?? {})
   const inner = below(more)
   for (const [ours, theirs] of Object.entries(others)) {
     const meant = theirs.find(name => typeof more[name] === 'function')
@@ -46,6 +46,10 @@ function partsOf(command, name, where, names) {
   }
   if (typeof run !== 'function' && (run !== undefined || !inner.length)) throw new TypeError(`${where} has no \`run\``)
   for (const [name] of inner) delete more[name]
+  if (forms === undefined && isObject(more.args)) {
+    forms = formsOfArgs(more.args, `${where}.args`)
+    delete more.args
+  }
   // (The server knows how one with forms is used.)
   const spec = convert('CommandSpec', { usage: forms || inner.length ? '' : `/${name}`, forms: waysOf(forms, `${where}.forms`), ...more, name }, where)
   const [typed, { opLevel, permission }] = [spec.forms.length > 0, spec]

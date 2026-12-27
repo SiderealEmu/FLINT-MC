@@ -49,6 +49,12 @@ class CommandCall:
         self.given: dict[str, typing.Any] = {}
         self._now = True
 
+    def __getattr__(self, name):
+        # (Whoever has just the player in mind.)
+        if hasattr(Player, name) or name in Player.__match_args__:
+            raise AttributeError(f"a command is given its call first, which has no `{name}`: did you mean call.player.{name}? With `player: Player` there it is given the player")
+        raise AttributeError(f"a command's call has no `{name}`, but player, args, given, command, sender, reply(...) and refuse(...)")
+
     def reply(self, message: str) -> None:
         """Answers whoever ran it, also later."""
         if self._now:
@@ -182,6 +188,8 @@ class Command:
         self.completes = complete
         self.__doc__ = run.__doc__
         first, *self.params = inspect.signature(run, eval_str=True).parameters.values()
+        #: `def heal(player: Player)` is given the player, and nobody else can run it. With `Player | None` they can.
+        self.for_player, self.for_players = _one(first.annotation) is Player, first.annotation is Player
         self.kinds = [str if p.annotation is _EMPTY else p.annotation for p in self.params]
         doc = (inspect.getdoc(run) or "").partition("\n")[0]
         spec = {"name": self.name, "description": doc if description is None else description, "usage": usage or ("" if forms else self._usage()), "aliases": aliases, "op_level": op_level, "permission": permission}
@@ -253,6 +261,8 @@ class Command:
         call.args = call.args[len(self.words) :]
         call.given = {part.name: part.value.value for part in server.command_values()[len(self.words) :]} if self.params else {}
         given, named = [], {}
+        if self.for_players and not call.player:
+            return call.refuse("A player is required to run this command here")
         try:
             for p, type in zip(self.params, self.kinds):
                 there = call.given.get(_named(p), _EMPTY)
@@ -272,7 +282,7 @@ class Command:
         except Refuse as refused:
             return call.refuse(str(refused))
         try:
-            result = self.run(call, *given, **named)
+            result = self.run(call.player if self.for_player else call, *given, **named)
         except Refuse as refused:
             return call.refuse(str(refused))
         except (AttributeError, TypeError) as error:
@@ -294,7 +304,7 @@ class Command:
     def _no_player(self, call: CommandCall, error: Exception) -> Exception:
         """Whoever wrote the command thought of players only."""
         if not call.player and re.search(r"NoneType|: (player|entity|id) is None", str(error)):
-            error.args = (f"{error} (no player ran /{self.name}: `{call_name(self.run)}.player` is None then)",)
+            error.args = (f"{error} (no player ran /{self.name}: `{call_name(self.run)}{'' if self.for_player else '.player'}` is None then)",)
         return error
 
     def candidates(self, call: CommandCall):
@@ -340,6 +350,9 @@ def command(name=None, /, **more):
     a `Literal["on", "off"]`, a word as `str`, or one from a list of `server.set_command_names` as
     `Annotated[str, "places"]`. A parameter after `*` gets all the rest as one text. A function that
     returns False shows how the command is used.
+
+    What comes first is the call: `call.player`, `call.args`, `call.reply(...)`. If it is said to be a `Player`
+    (`def heal(player: Player)`), it is the player who runs it, and nobody else can.
 
     `@command("home set")` is the word `set` behind `/home`, a command of its own with all that one can have.
 

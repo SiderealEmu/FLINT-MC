@@ -19,6 +19,7 @@ pub mod walk;
 
 use crate::data::generated::DATA_VERSION;
 use crate::nbt::{Compound, Tag};
+pub use level::rule_today;
 pub use walk::Kind;
 
 /// The oldest version whose records can be read: 1.18.

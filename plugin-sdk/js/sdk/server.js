@@ -1,7 +1,8 @@
 // The server's calls, as `server.sendMessage(player, 'hi')`.
 import * as host from 'flint:server'
-import { functions, instead, unnamed } from 'flint:tables'
-import { converterOfAll, known } from './convert.js'
+import { functions, gives, instead, theirs, types, unnamed } from 'flint:tables'
+import { dresser } from './asked.js'
+import { convert, converterOfAll, known, plain } from './convert.js'
 import { elsewhere, things } from './names.js'
 
 const state = { running: false }
@@ -12,12 +13,37 @@ export const isRunning = () => state.running
 
 export const server = (things.server = {})
 elsewhere.calls = instead
+const { sorts, dresses } = dresser({ types, theirs, functions }, server)
+for (const sort of Object.values(sorts)) plain.add(sort)
+export { dresses, sorts }
 for (const name in functions) {
-  const [call, convertAll] = [host[name], converterOfAll(name, functions[name])]
+  const [call, convertAll, dress] = [host[name], converterOfAll(name, functions[name]), gives[name] && dresses(gives[name])]
   server[name] = (...values) => {
     const given = convertAll(values)
     if (!state.running) throw new Error(`server.${name} was called before the plugin runs. Nothing can be before \`enable\`: call it there or in an event`)
-    return call(...given)
+    if (!dress) return call(...given)
+    const answer = call(...given)
+    if (answer !== undefined) dress(answer)
+    return answer
+  }
+}
+// What players wear is in their slots.
+const slotOf = (player, slot) => ({ feet: 36, legs: 37, chest: 38, head: 39, 'off-hand': 40 })[slot] ?? server.heldSlot(player)
+const isPlayer = of => typeof of === 'object' && of !== null && 'edition' in of
+// `server.setEquipment(mob, { head: 'iron_helmet', hand: 'bow' })`: all of it at once.
+const { equipment, setEquipment } = server
+if (setEquipment) {
+  const wear = (of, slot, item, ...more) => (isPlayer(of) ? server.setSlot(of, slotOf(of, convert('EquipmentSlot', slot, 'setEquipment: slot')), item) : setEquipment(of, slot, item, ...more))
+  server.setEquipment = (of, slots, ...more) => {
+    if (slots === null || typeof slots !== 'object' || Object.hasOwn(slots, 'slot')) return wear(of, slots, ...more)
+    for (const slot in slots) wear(of, slot, slots[slot], ...more)
+  }
+}
+if (equipment) {
+  server.equipment = of => {
+    if (!isPlayer(of)) return equipment(of)
+    const all = server.inventory(of)
+    return types.EquipmentSlot[1].map(slot => all[slotOf(of, slot)])
   }
 }
 known.dimensions = () => (state.running ? server.dimensions() : [])

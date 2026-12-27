@@ -75,6 +75,7 @@ fn points_of_interest_follow_blocks_and_survive_a_restart() {
         assert_eq!(told(&mut s, 128, "#minecraft:village"), [is("librarian", 3, 0, 1), is("meeting", 1, 1, 31), is("home", 6, 1, 0)]);
         assert_eq!(told(&mut s, 6, "#village"), [is("librarian", 3, 0, 1)], "a ball");
         assert!(told(&mut s, u32::MAX, "minecraft:lodestone").is_empty());
+        assert!(s.points_of_interest(at(0, -60, 0), 9, "bell").unwrap_err().contains("bell: there are armorer, butcher, "));
         for wrong in ["minecraft:cheese", "#minecraft:cheese", ""] {
             assert!(s.points_of_interest(at(0, -60, 0), 9, wrong).is_err() && s.find_place(at(0, -60, 0), PlaceKind::PointOfInterest, wrong).is_err());
         }

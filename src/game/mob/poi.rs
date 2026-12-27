@@ -79,7 +79,7 @@ const INFO: [(&str, i32, i32); 21] = [
     ("test_instance", 0, 1),
 ];
 
-const ALL: [Kind; 21] = [
+pub const ALL: [Kind; 21] = [
     Kind::Armorer,
     Kind::Butcher,
     Kind::Cartographer,

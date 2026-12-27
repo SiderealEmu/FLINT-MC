@@ -25,14 +25,14 @@ export default plugin({
   },
   async onJoin(player) {
     // (They were here all along when the server has only been updated.)
-    if (server.carriedOver(player)) return
+    if (player.carriedOver()) return
     const now = visitsOf(player.uuid).visits + 1
     storage.set(player.uuid, { name: player.name, visits: now })
-    server.sendMessage(player, now === 1 ? `§eWelcome, ${player.name}!` : `§eWelcome back, ${player.name}: your ${ordinal(now)} visit.`)
+    player.sendMessage(now === 1 ? `§eWelcome, ${player.name}!` : `§eWelcome back, ${player.name}: your ${ordinal(now)} visit.`)
     if (now !== settings.present) return
     await sleep(20)
     if (await ask(player, { confirm: { title: 'A present', body: 'You come often. Do you want a golden ticket?', yes: 'Yes!', no: 'No' } })) {
-      server.giveItem(player, 'visits:ticket')
+      player.giveItem('visits:ticket')
     }
   },
 })

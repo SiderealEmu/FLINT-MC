@@ -27,6 +27,22 @@ function partOf(said, where) {
   throw new TypeError(`${where}: "${name}" takes "${kind}", which is none of ${Object.keys(kinds).join(', ')}, 1..64 or one|other`)
 }
 
+/**
+ * The same said by the names of the parts, one behind the other: `{ to: 'player', amount: '1..1000', reason: 'text?' }`.
+ * What ends in a `?` may be left out.
+ */
+export function formsOfArgs(args, where) {
+  const [parts, ways] = [[], []]
+  for (const [said, kind] of Object.entries(args)) {
+    const name = said.replace(/\?$/, '')
+    const left = name !== said || (typeof kind === 'string' && kind.endsWith('?'))
+    if (left) ways.push([...parts])
+    else if (ways.length) throw new TypeError(`${where}: "${name}" follows something that may be left out, so it may be as well`)
+    parts.push(typeof kind === 'string' ? partOf(`${name}:${kind.replace(/\?$/, '')}`, where) : { name, takes: kind })
+  }
+  return [...ways, parts]
+}
+
 /** All ways to write what a text says: with everything, and without what may be left out at the end. */
 export function formsOf(text, where) {
   const [parts, ways] = [[], []]

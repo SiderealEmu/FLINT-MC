@@ -53,6 +53,148 @@ test('what is left out is filled in', async () => {
   const { displayName, maxLevel, found, weight } = made.enchantments[0]
   assert.deepEqual([displayName, maxLevel, found, weight], ['Zap', 1, { table: true, loot: true, trades: true, gear: true }, 5])
   assert.deepEqual(made.loot[0].edits[0].val.entries, [{ item: 'ruby', weight: 1, minCount: 1, maxCount: 1 }])
+  // Under their names, as commands are, and with an id beside the name that players see.
+  const under = await run(`export default { content: {
+    items: { ruby: { texture: 'x', lore: 'Red', rarity: 'rare', traits: { burns: 5 } }, wand: { name: 'Fire Wand', texture: 'x', food: { nutrition: 1, saturation: 1 } } },
+    blocks: [{ id: 'ruby_ore', name: 'Ore', texture: 'x' }, { id: 'b', texture: 'x' }],
+    recipes: { ruby: { shapeless: ['a'], output: 'ruby' } },
+    enchantments: { name: 'zap', fits: 'bow' },
+  } }`)
+  const named = under.plugin.content()
+  assert.deepEqual([...named.items, ...named.blocks].map(one => [one.name, one.displayName]), [['ruby', 'Ruby'], ['wand', 'Fire Wand'], ['ruby_ore', 'Ore'], ['b', 'B']])
+  assert.deepEqual([named.items[0].traits.description, named.items[0].traits.rarity, named.items[0].traits.burns], [['Red'], 'rare', 5])
+  assert.deepEqual([named.items[1].behaviour.tag, named.recipes[0].name, named.enchantments[0].name], ['food', 'ruby', 'zap'])
+  const logged = await run("import { server } from 'flint-plugin'\nexport default { enable() { server.log('Players:', 5, { a: [1] }); server.log('Warning', 'x'); server.log('warn'); server.log('error', new Error('no').message, 2) } }")
+  logged.plugin.enable()
+  assert.deepEqual(plain(logged.take()), [['log', 'info', 'Players: 5 {"a":[1]}'], ['log', 'warn', 'x'], ['log', 'info', 'warn'], ['log', 'error', 'no 2']])
+  const grounds = await run(`import { server } from 'flint-plugin'
+  export default { enable() { for (const ground of ['flat', 'void', 'normal', 'minecraft:the_nether', 'empty', { like: 'the_end' }]) server.createWorld('a', { ground }) } }`)
+  grounds.plugin.enable()
+  assert.deepEqual(plain(grounds.take()).map(([, world]) => world.ground), [
+    { tag: 'flat', val: [{ block: 'bedrock', height: 1 }, { block: 'dirt', height: 2 }, { block: 'grass_block', height: 1 }] }, { tag: 'empty' },
+    { tag: 'like', val: { tag: 'overworld' } }, { tag: 'like', val: { tag: 'nether' } }, { tag: 'empty' }, { tag: 'like', val: { tag: 'the-end' } },
+  ])
+  // Players and entities are asked themselves, wherever they come from. They stay records of what they are.
+  const asked = await run(`import { server } from 'flint-plugin'
+  export default {
+    enable() {},
+    onJoin(player) {
+      player.sendMessage('hi')
+      player.teleport({ x: 1, y: 2, z: 3 })
+      player.runCommand('spawn')
+      const [other] = server.onlinePlayers()
+      other.kick('bye')
+      player.playSound('a')
+      player.playSound('b', 2)
+      player.playSound('c', { pitch: 2 })
+      player.spawnParticle('d', 5, { x: 1, y: 0, z: 1 })
+      player.sendMessage(Object.keys({ ...player }).length + ' ' + JSON.stringify(player).includes('sendMessage'))
+    },
+    onEntityDeath(mob, cause, attacker) { mob.remove(); mob.removeEntity(); server.killer(mob)?.setName('x'); mob.playSound('a', 2) },
+    commands: { hp: ({ player }) => player.setHealth(player.maxHealth) },
+  }`, { onlinePlayers: () => [{ ...player, id: 9 }], getEntity: () => undefined })
+  asked.plugin.enable()
+  asked.take()
+  asked.plugin.events.onJoin({ ...player })
+  const all = plain(asked.take())
+  const [calls, heard] = [false, true].map(is => all.filter(([name]) => /^(play|spawn)/.test(name) === is))
+  assert.deepEqual(heard.map(([, what, at, ...rest]) => [what, at.x, ...rest]), [['a', 1.5, 1, 1, 7], ['b', 1.5, 2, 1, 7], ['c', 1.5, 1, 2, 7], ['d', 1.5, 5, { x: 1, y: 0, z: 1 }, 0, 7]])
+  assert.deepEqual(calls.map(([name, id]) => [name, id]), [['sendMessage', 7], ['teleport', 7], ['runCommandAs', 7], ['onlinePlayers', undefined], ['kick', 9], ['sendMessage', 7]])
+  assert.deepEqual([calls[1][2].y, calls[2][2], calls[4][2], calls[5][2]], [2, 'spawn', 'bye', '5 false'])
+  asked.plugin.events.onEntityDeath({ id: 4, uuid: 'm', kind: 'minecraft:pig', location: player.location }, undefined)
+  assert.deepEqual(plain(asked.take()), [['removeEntity', 4], ['removeEntity', 4], ['killer', 4], ['playSound', 'a', player.location, 2, 1, null]])
+  const said = command => (asked.plugin.events.onCommand({ tag: 'player', val: { ...player, maxHealth: 20 } }, command, []), plain(asked.take()).map(call => call.join(' '))[0])
+  assert.equal(said('hp'), 'setHealth 7 20')
+  // What the SDK does for a player, without an import too. A command is given its call, and not the player.
+  const asks = await run(`export default {
+    enable() {},
+    async onJoin(player) {
+      player.openMenu({ title: 'Shop', items: ['bread'] })
+      if ((await player.ask({ title: 'Go?', buttons: ['Yes'] })) === 0) player.kick('gone')
+    },
+    commands: { heal(player) { player.setHealth(20) }, who(call) { call.name = 'x'; return call.name + call.location } },
+  }`, { showForm: () => 1, showMenu: () => 1 })
+  asks.plugin.enable()
+  asks.take()
+  asks.plugin.events.onJoin({ ...player })
+  assert.deepEqual(plain(asks.take()).map(([name, id]) => [name, id]), [['showMenu', 7], ['showForm', 7]])
+  asks.plugin.events.onFormResponse({ ...player }, 1, { tag: 'button', val: 0 })
+  await new Promise(resolve => setTimeout(resolve))
+  assert.deepEqual(plain(asks.take()), [['kick', 7, 'gone']])
+  for (const [command, name] of [['heal', 'setHealth'], ['who', 'location']]) {
+    asks.plugin.events.onCommand({ tag: 'player', val: { ...player } }, command, [])
+    assert.match(plain(asks.take())[0].join(), new RegExp(`a command is given its call first, which has no ${name}: .* that has player.${name}`))
+  }
+  // What players wear is in their slots, somebody is known by name or UUID, and a number and a text answer as well.
+  const wears = await run(`import { server } from 'flint-plugin'
+  export default {
+    enable() {},
+    onJoin(player) {
+      player.setEquipment({ helmet: 'iron_helmet', hand: 'bow' })
+      player.setEquipment('off-hand', null)
+      console.log(player.equipment())
+      player.addScore('kills')
+      player.setOperator(4)
+      server.setValue(player, 'coins', '5')
+      server.addBan('Eve')
+    },
+    onDamage: (player, amount) => amount / 2,
+    onChat: (player, message) => (message === 'x' ? 'cancel' : message.toLowerCase()),
+    onLogin: () => 'Closed today',
+    onSignChange: (player, pos, front) => (front ? ['a'] : 'b'),
+  }`, { heldSlot: () => 3, inventory: () => Array.from({ length: 41 }, (_, i) => i) })
+  wears.plugin.enable()
+  wears.take()
+  wears.plugin.events.onJoin({ ...player, edition: 'java' })
+  assert.deepEqual(plain(wears.take()).filter(([name]) => !/^(heldSlot|inventory)$/.test(name)).map(([name, who, what, item]) => [name, who, what, item?.id ?? item]), [
+    ['setSlot', 7, 39, 'iron_helmet'], ['setSlot', 7, 3, 'bow'], ['setSlot', 7, 40, null], ['log', 'info', '[3,40,36,37,38,39]', undefined],
+    ['addScore', player.name, 'kills', 1], ['setOperator', player.uuid, 4, undefined], ['setValue', player.uuid, 'coins', '5'], ['addBan', 'Eve', null, null],
+  ])
+  const { onDamage, onChat, onLogin, onSignChange } = wears.plugin.events
+  assert.deepEqual(plain([onDamage(player, 4, 'fall'), onChat(player, 'HI'), onChat(player, 'x'), onLogin('Steve', 'u', 'java'), onSignChange(player, [0, 0, 0], true, []), onSignChange(player, [0, 0, 0], false, [])]), [
+    { tag: 'change', val: 2 }, { tag: 'rewrite', val: 'hi' }, { tag: 'cancel' }, { tag: 'deny', val: 'Closed today' }, { tag: 'rewrite', val: ['a'] }, { tag: 'rewrite', val: ['b'] },
+  ])
+  // All that a mob wears at once, and events where nobody calls them.
+  const dressed = await run(`import { server } from 'flint-plugin'
+  export default { enable() { server.setEquipment(5, { helmet: 'iron_helmet', hand: 'bow' }, 0); server.setEquipment(5, 'boots', null) }, onJoin(player) { server.spawnNpc(player, { name: 'Bob', onClick() {} }) } }`)
+  dressed.plugin.enable()
+  assert.deepEqual(plain(dressed.take()).map(([, id, slot, item, chance]) => [id, slot, item?.id, chance]), [[5, 'head', 'iron_helmet', 0], [5, 'main-hand', 'bow', 0], [5, 'feet', undefined, null]])
+  dressed.plugin.events.onJoin(player)
+  assert.match(plain(dressed.take())[0][2], /npc has a function "onClick", and nobody calls it there: .* such as onInteractEntity\(player, entity, hand\)/)
+  // What they hear of themselves.
+  const alive = await run(`import { server } from 'flint-plugin'
+  export default {
+    content: {
+      items: { wand: { texture: 'x', onUse(player, hand, item) { server.log('wand ' + item.id + this.mark); return false }, onHit: player => server.log('hit'), onBlockBreak: () => false } },
+      blocks: [{ name: 'ore', texture: 'x', onBreak: async (player, pos, block) => { server.log(block) }, onUse: () => 'cancel' }],
+      mobs: { king: { madeLike: 'zombie', onDeath: (entity, killer) => { server.log('dead by ' + killer) } } },
+    },
+    mark: '!',
+    onInteract: () => server.log('all'),
+  }`, { getBlock: () => 'test:ore[lit=true]' })
+  const [ask, told] = [alive.plugin.events, () => plain(alive.take()).map(([call, ...more]) => (call === 'log' ? more[1] : call))]
+  const holder = { ...player, heldItem: { id: 'test:wand' } }
+  alive.plugin.enable()
+  assert.deepEqual([ask.onInteract(player, 'main-hand', { id: 'test:wand' }, undefined), told()], ['cancel', ['wand test:wand!']])
+  assert.deepEqual([ask.onInteract(player, 'main-hand', undefined, undefined), told()], ['allow', ['all']])
+  assert.deepEqual([ask.onInteract(player, 'main-hand', undefined, { x: 1, y: 2, z: 3 }), ask.onInteract(player, 'off-hand', undefined, { x: 1, y: 2, z: 3 })], ['cancel', 'allow'])
+  told()
+  assert.deepEqual([ask.onBlow(holder, {}), ask.onBlow(player, {}), told()], ['allow', 'allow', ['hit']])
+  assert.deepEqual([ask.onBlockBreak(holder, {}, 'stone'), ask.onBlockBreak(player, {}, 'test:ore'), ask.onBlockBreak(player, {}, 'test:ore2'), told()], ['cancel', 'allow', 'allow', ['test:ore']])
+  assert.deepEqual([ask.onEntityDeath({ kind: 'test:king' }, 5), ask.onEntityDeath({ kind: 'minecraft:zombie' }, 5), told()], ['allow', 'allow', ['dead by 5']])
+  await assert.rejects(run("export default { content: { blocks: { a: { texture: 'x', onJoin() {} } } } }"), /content.blocks: there is no onJoin of a: a block can have onUse, onHit, onBreak, onPlace and the events that name one/)
+  // Recipes as the game's files have them.
+  const cooked = await run(`export default { content: { recipes: [
+    { name: 'a', pattern: ['R', 'S'], key: { R: 'ruby', S: 'stick' }, result: 'wand' },
+    { name: 'b', ingredients: ['redstone', 'diamond'], result: { id: 'ruby', count: 2 } },
+    { name: 'c', shapeless: ['a'], output: 'b', count: 3 },
+  ] } }`)
+  assert.deepEqual(plain(cooked.plugin.content().recipes), [
+    { name: 'a', input: { tag: 'shaped', val: { pattern: ['R', 'S'], key: [['R', 'ruby'], ['S', 'stick']] } }, output: 'wand', count: 1 },
+    { name: 'b', input: { tag: 'shapeless', val: ['redstone', 'diamond'] }, output: 'ruby', count: 2 },
+    { name: 'c', input: { tag: 'shapeless', val: ['a'] }, output: 'b', count: 3 },
+  ])
+  await assert.rejects(run('export default { content: { items: { ruby: { texture: "x", glows: true } } } }').then(({ plugin }) => plugin.content()), /content\.items\.ruby has "glows"/)
   const text = file => Buffer.from(file.contents).toString()
   assert.deepEqual(worldFiles.map(f => [f.path, text(f), f.mode]), [
     ['a.json', '{"a":[1]}', 'replace'],
@@ -88,7 +230,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   say('', (s, p) => s.giveItem(p, { id: 'a', unbreakable: true }))
   say('', (s, p) => s.giveItem(p, { id: 'a', amount: 3 }))
   say('', s => s.setWeather('sunny'))
-  say('', s => s.log('info', 'a', 'b'))
+  say('', s => s.broadcast('a', 'b'))
   say('', s => s.schedule(-1, 0))
   assert.deepEqual(errors, [
     'onJoin failed: TypeError: sendMessage: message is missing: a text belongs there (sendMessage takes player, message)',
@@ -97,7 +239,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
     'onJoin failed: TypeError: giveItem: item has "unbreakable", which means nothing there: did you mean components: {"unbreakable":{}}?',
     'onJoin failed: TypeError: giveItem: item has "amount", which means nothing there: did you mean count? It can have id, count, name, lore, enchantments, damage, components',
     'onJoin failed: TypeError: setWeather: weather is "sunny", not one of clear, rain, thunder (setWeather takes weather, duration)',
-    'onJoin failed: TypeError: log takes 2 values (level, message), not 3',
+    'onJoin failed: TypeError: broadcast takes 1 value (message), not 2',
     'onJoin failed: TypeError: schedule: delay is -1, not a whole number from 0 to 4294967295 (schedule takes delay, period)',
   ])
   assert.equal(asked.length, 0)
@@ -293,6 +435,21 @@ test('how a command is written, as its help says it', async () => {
   plugin.events.onCommand({ tag: 'player', val: player }, 'rules', [])
   assert.deepEqual(plain(take())[0], ['reply', 'Be nice.'])
   assert.deepEqual(await forms('<name> <until:yes-no>'), [[['name', 'text'], ['until', 'yes-no']]])
+  // The same by the names of the parts.
+  const { plugin: named, take: taken } = await run(`export default { commands: {
+    pay: { args: { to: 'player', amount: '1..1000', note: 'text?' }, run({ given, args }, to, amount, note) { return [args.length, amount, note, given.amount].join() } },
+    mode: { args: { how: 'on|off', 'at?': 'position', many: { whole: [1, 9] }, }, run() {} },
+  } }`).catch(e => ({ plugin: e.message }))
+  assert.match(named, /commands.mode.args: "many" follows something that may be left out/)
+  const pays = await run(`export default { commands: {
+    pay: { args: { to: 'player', amount: '1..1000', 'note?': 'text' }, run: ({ given, args }, to, amount, note) => [args.length, to.name, amount, note, given.amount].join() },
+    mode: { args: { how: 'on|off', many: { whole: [1, 9] } }, run() {} },
+  } }`)
+  pays.plugin.enable()
+  assert.deepEqual(plain(pays.take()).map(([, spec]) => spec.forms.map(form => form.map(({ name, takes }) => `${name}:${takes.tag}`).join(' '))), [
+    ['to:player amount:whole', 'to:player amount:whole note:text'],
+    ['how:choice many:whole'],
+  ])
   const wrongs = {
     '<a:hole>': /forms: "a" takes "hole", which is none of yes-no, .*, 1..64 or one\|other/, '[a] <b>': /<b> follows something that may be left out/, '<a': /a < stands alone in "<a"/,
     '<:player>': /needs a name/, 'on|off': /a name: <what:on\|off>/,
@@ -341,11 +498,12 @@ test('what an item does can stand beside its name', async () => {
   assert.deepEqual([land[0].part.tag, land[0].part.val.veins], ['ore', 6])
   const wrongs = [
     [{ items: [{ name: 'a', texture: 'x', durability: 5 }] }, 'content.items[0] has "durability", which means nothing there: did you mean held: {"durability":100,"speed":1}?'],
-    [{ items: [{ name: 'a', texture: 'x', lore: 'Old' }] }, 'content.items[0] has "lore", which means nothing there: did you mean traits: {"description":["Very old"]}?'],
+    [{ items: [{ name: 'a', texture: 'x', tooltip: 'Old' }] }, 'content.items[0] has "tooltip", which means nothing there: did you mean traits: {"description":["Very old"]}?'],
+    [{ items: [{ name: 'a', texture: 'x', rarity: 'odd' }] }, 'content.items[0].traits.rarity is "odd", not one of common, uncommon, rare, epic'],
     [{ items: [{ name: 'a', texture: 'x', food: { nutrition: 2, saturation: 1 }, held: {} }] }, 'content.items[0] has "food" and "held": only one of them can be its behaviour'],
     [{ items: [{ name: 'a', texture: 'art/a.png' }] }, 'content.items[0].texture is "art/a.png", the name of a file: what is in it comes with `import name from \'./art/a.png\'`'],
     [{ items: [{ name: 'a', texture: 'x', food: { nutrition: 1, saturation: 1, effects: ['speed'] } }] }, 'content.items[0].behaviour.food.effects[0] is "speed", not an object with id, amplifier, duration, particles'],
-    [{ recipes: [{ name: 'a', ingredients: ['stick'], result: 'stick' }] }, 'content.recipes[0] has "ingredients", which means nothing there: did you mean shapeless: ["ruby","stick"]?'],
+    [{ recipes: [{ name: 'a', from: ['stick'], output: 'stick' }] }, 'content.recipes[0] has "from", which means nothing there: did you mean shapeless: ["ruby","stick"]?'],
   ]
   for (const [content, why] of wrongs) await assert.rejects(of(content), error => error.message.startsWith(why) || assert.equal(error.message, why))
 })
@@ -630,6 +788,10 @@ test('answers to events', async () => {
   const { plugin: beside, take: told } = await run("export default { items: [{ name: 'ruby' }], enable() {} }")
   beside.enable()
   assert.match(told().find(([call]) => call === 'log')[2], /^nothing comes of `items` beside `enable`: what a plugin adds belongs in `content: \{ items: \[/)
+  const { plugin: under, take: heard } = await run('import { server } from "flint-plugin"\nexport default { blocks: { ruby: {} }, items: { a: { price: 5 } }, enable() { server.log(this.items.a.price + "") } }')
+  under.enable()
+  assert.deepEqual(plain(heard()), [['log', 'warn', 'nothing comes of `blocks` beside `enable`: what a plugin adds belongs in `content: { blocks: { ... } }`'], ['log', 'info', '5']])
+  await assert.rejects(run("import { server } from 'flint-plugin'\nexport default { enable() { server.registerCommand('a', () => {}) } }").then(({ plugin }) => plugin.enable()), /takes 1 value \(spec\), not 2: a command can stand beside/)
 })
 
 test('words that texts hold in braces', async () => {
