@@ -14,13 +14,17 @@ fn new_world(name: &str) -> Option<redstone_tests::TestSim> {
 }
 
 fn new_world_by(threads: usize, name: &str) -> Option<redstone_tests::TestSim> {
+    new_world_of("12345", threads, name)
+}
+
+fn new_world_of(seed: &str, threads: usize, name: &str) -> Option<redstone_tests::TestSim> {
     if !std::path::Path::new("cache").exists() && std::env::var("FLINT_CACHE").is_err() {
         eprintln!("skipped: no vanilla data");
         return None;
     }
     let dir = std::env::temp_dir().join(format!("flint-land-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let opts = GenOptions { structures: false, level_type: "normal".into(), seed: "12345".into(), threads, far: None, generator_settings: None };
+    let opts = GenOptions { structures: false, level_type: "normal".into(), seed: seed.into(), threads, far: None, generator_settings: None };
     let mut t = sim_of(World::open_with(&dir, 1, 256, &opts).unwrap(), dir);
     t.eng.tick_all = false;
     t.land.all_wait = false;
@@ -252,4 +256,23 @@ fn portals_wait_for_the_far_side() {
     until(&mut t, "the land around the exit", |t| t.has_land(a));
     until(&mut t, "the item's turn", |t| t.dim() == Dim::Overworld && !t.entities.contains_key(&item));
     assert_eq!(waits(&t), before);
+}
+
+/// The first animals of new land are the same by day, by night and in a storm. Where there is no grass (a polar bear
+/// on ice), they look at how bright it is. Seed and place are from a world that vanilla opened at midnight.
+#[test]
+fn new_land_has_its_animals_at_night_too() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let _in = rt.enter();
+    let Some(mut t) = new_world_of("-1892638645023506461", 2, "night") else { return };
+    for line in ["time set midnight", "weather thunder", "gamerule spawn_mobs true"] {
+        t.console_command(line, false);
+    }
+    until(&mut t, "a dark night", |t| t.sky_darken() == 11);
+    // (So that the bear stays where it was put.)
+    t.console_command("tick freeze", false);
+    t.console_command("forceload add -2960 -3232", false);
+    until(&mut t, "a chunk's entities", |t| t.entities_came((-185, -202)));
+    let bears: Vec<_> = t.mobs.list.values().filter(|m| m.t.name == "polar_bear").map(|m| m.pos).collect();
+    assert!(bears.contains(&[-2952.0, 63.0, -3228.0]), "{bears:?}");
 }

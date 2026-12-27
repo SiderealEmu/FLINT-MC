@@ -61,7 +61,7 @@ pub(super) struct Mobs {
     pub carts: std::collections::BTreeSet<i32>,
     /// The moving structures among them, and the numbers of the client entities each has
     /// beside its own (`mob::decor::moving`).
-    pub moving: BTreeMap<i32, std::ops::Range<i32>>,
+    pub moving: BTreeMap<i32, Vec<i32>>,
     /// What clients are told of the mobs' turns, all at once when they are over
     /// (sim/turns.rs).
     pub updates: Option<Vec<MobUpdate>>,
@@ -729,7 +729,7 @@ impl Sim {
                 self.alloc_id();
             }
             if blocks > 0 {
-                self.mobs.moving.insert(m.id, m.id + 1..m.id + 1 + blocks);
+                self.mobs.moving.insert(m.id, (m.id + 1..m.id + 1 + blocks).collect());
             } else {
                 self.mobs.bodies.insert(m.id, bones);
             }
@@ -3062,7 +3062,7 @@ impl Sim {
     pub(super) fn hide_mobs(&self, player: i32, mut list: Vec<i32>) {
         // A moving structure goes with the blocks clients have of it, a shape with its bones.
         let blocks = list.iter().filter_map(|id| self.mobs.moving.get(id).cloned());
-        let bones = list.iter().filter_map(|id| Some(id + 1..id + 1 + self.mobs.bodies.get(id)?));
+        let bones = list.iter().filter_map(|id| Some((id + 1..id + 1 + self.mobs.bodies.get(id)?).collect()));
         let parts: Vec<i32> = blocks.chain(bones).flatten().collect();
         list.extend(parts);
         if let Some(p) = self.players.get(&player) {

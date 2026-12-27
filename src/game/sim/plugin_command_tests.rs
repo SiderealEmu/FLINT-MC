@@ -90,6 +90,22 @@ fn what_a_plugin_spawns_is_not_told() {
     assert_eq!(read, 0, "the operator reads of them");
 }
 
+/// Neither are game rules, and a plugin that asks for what a rule cannot be is told so.
+#[test]
+fn what_a_plugin_makes_a_rule_is_not_told() {
+    let mut s = sim("rules-quietly");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    make_operator(&mut s, id);
+    while rx.try_recv().is_ok() {}
+    pl::Host::set_game_rule(&mut *s, "random_tick_speed", "7").unwrap();
+    pl::Host::set_game_rule(&mut *s, "minecraft:keep_inventory", "true").unwrap();
+    assert_eq!((s.rules.get("random_tick_speed"), s.rules.get("keep_inventory")), (7, 1));
+    assert!(pl::Host::set_game_rule(&mut *s, "random_tick_speed", "-7").is_err_and(|e| !e.is_empty()));
+    assert_eq!(s.rules.get("random_tick_speed"), 7);
+    let read = std::iter::from_fn(|| rx.try_recv().ok()).filter(|e| matches!(&**e, Event::Message { .. })).count();
+    assert_eq!(read, 0, "the operator reads of them");
+}
+
 /// `minecraft:pardon` is the game's own `/pardon` where a plugin has one of that name.
 #[test]
 fn the_games_own_command_beside_a_plugins() {
