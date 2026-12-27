@@ -54,7 +54,7 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins updates` | asks which plugins there is a newer version of |
 | `/plugins update <plugin>`, `/plugins update all` | gets the newer version and puts it to use |
 | `/plugins back <plugin>` | puts the version back that was there before; once more, and the newer one is back |
-| `/plugins find <words>` | [looks for plugins](#getting-plugins-and-newer-versions) on GitHub and data packs on Modrinth; with an address, says what is there |
+| `/plugins find <words>` | [looks for plugins](#getting-plugins-and-newer-versions) on GitHub; with an address, says what is there |
 | `/plugins get <address> [<plugin>]` | installs a plugin from the network |
 | `/plugins words`, `/plugins words <text>` | lists the [words](guide/texts.md#words-that-stand-for-something) texts can hold, such as `{player.health}`, or says what becomes of a text |
 | `/plugins forbid <plugin> <what>`, `/plugins allow <plugin> <what>` | what a plugin may not do, such as ban players, and that it may again |
