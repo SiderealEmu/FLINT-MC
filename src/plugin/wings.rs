@@ -199,7 +199,7 @@ mod tests {
         let java = BTreeMap::from_iter(zip::read(&content.java_pack().unwrap().zip));
         let layers = |name: &str| java.get(&format!("assets/sky/equipment/{name}.json")).map(|f| serde_json::from_slice::<Json>(f).unwrap()["layers"].clone());
         let of_elytra = json!([{ "texture": "minecraft:elytra", "use_player_texture": true }]);
-        let cape = layers("cape").unwrap();
+        let cape = serde_json::from_slice::<Json>(&java["babies/assets/sky/equipment/cape.json"]).unwrap()["layers"].clone();
         assert_eq!(
             (&cape["wings"], &cape["humanoid"][1]["texture"], &cape["humanoid_baby"]),
             (&of_elytra, &json!("minecraft:leather_overlay"), &cape["humanoid"])

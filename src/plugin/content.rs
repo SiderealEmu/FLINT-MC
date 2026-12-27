@@ -4435,9 +4435,10 @@ pub mod tests {
 
         let java = super::super::zip::read(&reg.java.zip);
         assert_eq!(
-            parsed(&java, "assets/gems/equipment/mask.json"),
+            parsed(&java, "babies/assets/gems/equipment/mask.json"),
             serde_json::json!({ "layers": { "humanoid": [{ "texture": "gems:mask" }], "humanoid_baby": [{ "texture": "gems:mask" }] } })
         );
+        assert_eq!(parsed(&java, "assets/gems/equipment/mask.json"), serde_json::json!({ "layers": { "humanoid": [{ "texture": "gems:mask" }] } }), "older games");
         assert_eq!(parsed(&java, "assets/gems/equipment/jeans.json"), serde_json::json!({ "layers": { "humanoid_leggings": [{ "texture": "gems:jeans" }] } }));
         assert_eq!(file(&java, "assets/gems/textures/entity/equipment/humanoid/mask.png"), header(64, 32));
         assert_eq!(file(&java, "assets/gems/textures/entity/equipment/humanoid_baby/mask.png"), header(64, 64));
@@ -4746,7 +4747,11 @@ pub mod tests {
             parsed(&java, "assets/gems/items/ruby_block.json")["model"],
             serde_json::json!({ "type": "minecraft:model", "model": "gems:block/ruby_block" })
         );
-        assert_eq!(parsed(&java, "assets/gems/models/item/ruby_block.json"), serde_json::json!({ "parent": "gems:block/ruby_block" }), "for clients older than 1.21.4");
+        // Clients older than 1.21.4 find that by a number.
+        let number = reg.look_number("gems:ruby_block").unwrap().0;
+        let looks = &parsed(&java, "assets/minecraft/models/item/recovery_compass.json")["overrides"];
+        let look = looks.as_array().unwrap().iter().find(|o| o["predicate"]["custom_model_data"] == number);
+        assert_eq!(look.unwrap()["model"], "gems:block/ruby_block");
         let states = parsed(&java, "assets/minecraft/blockstates/note_block.json");
         let variants = states["variants"].as_object().unwrap();
         assert_eq!(variants.len(), 1350, "every note block state has a model");
@@ -4827,7 +4832,8 @@ pub mod tests {
         );
         assert_eq!(parsed(&java, "assets/flint_test/items/shaft.json")["model"]["model"], "flint_test:block/shaft");
         assert_eq!(parsed(&java, "assets/flint_test/models/block/shaft.json")["textures"]["all"], "flint_test:block/shaft");
-        assert_eq!(java.iter().filter(|(n, _)| n.starts_with("assets/minecraft/blockstates/")).count(), 26);
+        // (One is of the rods that older games are shown: `earlier_pack`.)
+        assert_eq!(java.iter().filter(|(n, _)| n.starts_with("assets/minecraft/blockstates/")).count(), 27);
 
         // Bedrock: the pictures in the block atlas, the sounds, the names.
         let bedrock = super::super::zip::read(&test.bedrock.zip);
