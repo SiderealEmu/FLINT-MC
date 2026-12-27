@@ -85,6 +85,11 @@ def _of_somebody(name, somebody) -> str | None:
         return "that number is the id of a player or another entity, and server.get_entity(id) says who that is"
     if type(somebody) is int and (call := next((theirs[name] for theirs in _tables.theirs.values() if name in theirs), None)):
         return f"that number is the id of a player or another entity: did you mean {_call(call)}?"
+    if name in ("set_data", "get_data", "data_keys"):
+        # (`player.set_data("coins", 5)`: only mobs and blocks can keep something.)
+        name = "set_metadata"
+    if name == "raycast":
+        name = "target_block"  # (It begins at their eyes.)
     if name in server.__all__:
         return f"did you mean {_call(name)}?"
     if not hasattr(somebody, "id"):

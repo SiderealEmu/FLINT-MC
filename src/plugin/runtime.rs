@@ -49,7 +49,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.150.0";
+pub const API_VERSION: &str = "0.152.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -4159,6 +4159,17 @@ impl server::Host for State {
         self.did(Deed::Hidden(player), true);
     }
 
+    fn keep_out_of_view(&mut self, player: i32, of: Vec<String>) -> Result<(), String> {
+        let some = !of.is_empty();
+        self.lightly().keep_out_of_view(player, of)?;
+        self.did(Deed::OutOfView(player), some);
+        Ok(())
+    }
+
+    fn out_of_view_of(&mut self, player: i32) -> Vec<String> {
+        self.lightly().out_of_view_of(player)
+    }
+
     fn show_player(&mut self, player: i32) {
         self.host().show_player(player);
         self.did(Deed::Hidden(player), false);
@@ -4676,6 +4687,25 @@ impl server::Host for State {
 
     fn set_entity_name(&mut self, id: i32, name: Option<String>) {
         self.touching(id).set_entity_name(id, name.as_deref())
+    }
+
+    fn entity_tags(&mut self, id: i32) -> Vec<String> {
+        self.touching(id).entity_tags(id)
+    }
+
+    fn has_entity_tag(&mut self, id: i32, tag: String) -> bool {
+        self.touching(id).has_entity_tag(id, &tag)
+    }
+
+    fn add_entity_tag(&mut self, id: i32, tag: String) -> Result<bool, String> {
+        if tag.is_empty() || !tag.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.+".contains(&b)) {
+            return Err(format!("{tag:?} cannot be a tag: that is a word of letters, digits, _, -, . and +"));
+        }
+        self.touching(id).add_entity_tag(id, &tag)
+    }
+
+    fn remove_entity_tag(&mut self, id: i32, tag: String) -> bool {
+        self.touching(id).remove_entity_tag(id, &tag)
     }
 
     fn velocity(&mut self, id: i32) -> Option<Vec3> {

@@ -53,6 +53,10 @@ pub fn block(name: &str) -> Cow<'_, str> {
     own(name, |n| crate::data::blocks::registry().block(n).is_some())
 }
 
+pub fn template(name: &str) -> Cow<'_, str> {
+    own(name, |n| crate::world::worldgen::structure::template::find(n).is_some())
+}
+
 pub fn mob(kind: &str) -> Cow<'_, str> {
     own(kind, |n| crate::game::mob::own::named(n).is_some())
 }

@@ -886,6 +886,12 @@ pub trait Host {
     fn hold_still(&mut self, plugin: &str, id: i32, still: bool) {}
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {}
     fn show_player(&mut self, id: i32) {}
+    fn keep_out_of_view(&mut self, id: i32, of: Vec<String>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn out_of_view_of(&self, id: i32) -> Vec<String> {
+        Vec::new()
+    }
     fn show_own_body(&mut self, id: i32, shown: bool) {}
     fn set_fogs(&mut self, plugin: &str, id: i32, fogs: Vec<String>) {}
     fn set_compass(&mut self, id: i32, target: Option<BlockPos>) {}
@@ -1179,6 +1185,18 @@ pub trait Host {
         Err("not supported".into())
     }
     fn set_entity_name(&mut self, id: i32, name: Option<&str>) {}
+    fn entity_tags(&mut self, id: i32) -> Vec<String> {
+        Vec::new()
+    }
+    fn has_entity_tag(&mut self, id: i32, tag: &str) -> bool {
+        false
+    }
+    fn add_entity_tag(&mut self, id: i32, tag: &str) -> Result<bool, String> {
+        Err("not supported".into())
+    }
+    fn remove_entity_tag(&mut self, id: i32, tag: &str) -> bool {
+        false
+    }
     fn equipment(&mut self, id: i32) -> Vec<Option<ItemStack>> {
         Vec::new()
     }

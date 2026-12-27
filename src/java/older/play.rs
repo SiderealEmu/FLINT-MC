@@ -18,6 +18,7 @@ impl Older {
     pub(super) fn play(&mut self, id: i32, p: &mut Turn) -> DResult<bool> {
         match id {
             cb::ADD_ENTITY => return self.add_entity(p),
+            cb::START_CONFIGURATION => self.start_over(),
             cb::SET_ENTITY_DATA => return self.entity_data(p),
             cb::REMOVE_ENTITIES => {
                 p.list(|p| {

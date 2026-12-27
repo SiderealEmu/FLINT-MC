@@ -31,14 +31,25 @@ people = ("player", "viewer", "only")
 entities = ("attacker", "entity", "id", "ignore", "owner", "shooter", "target", "vehicle", "who")
 
 
+def _to_all(value: str) -> str | None:
+    """Who writes `"@a"` as in a command, or `"all"`."""
+    if value.lower() in ("@a", "all", "everyone", "everybody", "*"):
+        return "for player in server.online_players(): ... goes through all of them"
+    return f"server.select({value!r}, at) says whom it means" if re.match("@[a-z]", value) else None
+
+
 def someone(where, value) -> str:
     """What belongs where a number does: `give_item: player` is a player."""
     name = "player" if (where or "").startswith("get_player: id") else (where or "").rpartition(" ")[2]
     if name not in people and name not in entities:
         return "a whole number"
     wanted = "a player or its id" if name in people else "an entity or its id"
+    if isinstance(value, (list, tuple, set)):
+        return f"{wanted}, and one at a time: for one in those: ..."
     if not isinstance(value, str):
         return wanted
+    if to_all := _to_all(value):
+        return f"{wanted}: {to_all}"
     uuid = len(value) == 36 and value.count("-") == 4
     if uuid and where.startswith("statistic:"):
         return f"{wanted}: server.statistic_of(uuid, ...) says it of anybody by their UUID"
@@ -79,6 +90,26 @@ def spelled(name: str) -> str:
 # ----- numbers, texts, files -----
 
 
+# Colours by their names: those of the chat, and the dyes' for what the chat does not have.
+COLOURS = {
+    "black": 0x000000, "darkblue": 0x0000AA, "darkgreen": 0x00AA00, "darkaqua": 0x00AAAA, "darkred": 0xAA0000, "darkpurple": 0xAA00AA, "gold": 0xFFAA00, "gray": 0xAAAAAA, "darkgray": 0x555555,
+    "blue": 0x5555FF, "green": 0x55FF55, "aqua": 0x55FFFF, "red": 0xFF5555, "lightpurple": 0xFF55FF, "yellow": 0xFFFF55, "white": 0xFFFFFF,
+    "orange": 0xF9801D, "magenta": 0xC74EBD, "lightblue": 0x3AB3DA, "lime": 0x80C71F, "pink": 0xF38BAA, "lightgray": 0x9D9D97, "cyan": 0x169C9C, "purple": 0x8932B8, "brown": 0x835432,
+}  # fmt: skip
+# What is dyed is as red as that dye.
+DYES = {**COLOURS, "black": 0x1D1D21, "blue": 0x3C44AA, "green": 0x5E7C16, "red": 0xB02E26, "yellow": 0xFED83D, "white": 0xF9FFFE, "gray": 0x474F52}
+A_COLOUR = "a colour: 'red', '#ff8800' or 0xFF8800"
+
+
+def colour_of(value, named=COLOURS) -> int | None:
+    """`"#ff8800"`, `"gold"` and `"light blue"` as the number of that colour. None: it is none."""
+    if not isinstance(value, str):
+        return None
+    if re.fullmatch("#[0-9a-fA-F]{6}", value):
+        return int(value[1:], 16)
+    return named.get(re.sub("[-_ ]", "", value.lower()).replace("grey", "gray"))
+
+
 SLOTS = ": 0 to 8 are the hotbar (server.held_slot(player) is in the hand), 9 to 35 the rest, 36 to 39 the armor from the feet to the head, 40 the other hand"
 
 
@@ -87,9 +118,11 @@ def whole(least: int, most: int, entity: bool = False):
         if type(value) is not int:
             if isinstance(value, int) and not isinstance(value, bool):
                 value = int(value)
-            # (`color="#ff8800"`)
-            elif isinstance(value, str) and re.fullmatch("#[0-9a-fA-F]{6}", value) and where is not None and where.endswith("color"):
-                value = int(value[1:], 16)
+            # (`color="#ff8800"`, `color="gold"`)
+            elif isinstance(value, str) and where is not None and where.endswith("color"):
+                given, value = value, colour_of(value)
+                if value is None:
+                    wrong(where, A_COLOUR, given)
             elif isinstance(value, float) and value.is_integer():
                 value = int(value)
             # A player or an entity stands for its number.
@@ -143,6 +176,59 @@ def called_here(name: str, key: str) -> str | None:
     """What to write for something a record has under another name. (Most of what an item can have is in its components.)"""
     own = tables.otherwise.get(name, {}).get(key.lower().replace("_", "").replace("-", ""))
     return own if own is None or isinstance(own, str) else f"components={own!r}"
+
+
+def _as_sample(sample, value):
+    """`value` where an item's component is written like `sample`: `0xFF0000`, `{"potion": "strength"}`. None: it is something else."""
+    number = lambda one: isinstance(one, (int, float)) and not isinstance(one, bool)
+    alike = lambda one: type(value) is type(one) or number(value) and number(one)
+    if isinstance(sample, (list, tuple)):
+        return value if isinstance(value, (list, tuple)) else [value] if alike(sample[0]) and not isinstance(value, Mapping) else None
+    if not isinstance(sample, Mapping):
+        if type(sample) is int and isinstance(value, str) and re.fullmatch("#[0-9a-fA-F]{6}", value):
+            return int(value[1:], 16)
+        return value if alike(sample) else None
+    if isinstance(value, Mapping):
+        return value
+    if not sample:
+        return {} if value is True else None
+    ((only, inner), *more) = sample.items()
+    own = None if more else _as_sample(inner, value)
+    return None if own is None else {only: own}
+
+
+def component_of(key: str, value):
+    """What `unbreakable=True` of an item is among its components, where most of what it can have is: a dict. None: it is something else."""
+    word = key.lower().replace("_", "").replace("-", "")
+    sample = tables.otherwise.get("ItemStack", {}).get(word)
+    if sample is None or isinstance(sample, str):
+        return None
+    ((component, like),) = sample.items()
+    if component == "unbreakable" and value is False:
+        return {}
+    # (Data of its own has names. What other servers call flags and textures is something else here.)
+    if not isinstance(value, Mapping) if component == "custom_data" else isinstance(like, Mapping) and "hidden_components" in like or word == "texture":
+        return None
+    own = _as_sample(like, value if component != "dyed_color" or (dyed := colour_of(value, DYES)) is None else dyed)
+    return None if own is None else {f"minecraft:{component}": own}
+
+
+def with_components(has, own: dict):
+    """The components of an item, and more of them."""
+    if not own:
+        return has
+    if isinstance(has, str):
+        return f"{{{','.join(filter(None, (has.strip()[1:-1], in_data(own)[1:-1])))}}}"
+    return {**(has or {}), **own}
+
+
+def as_item_stack(value: dict, names) -> dict:
+    """`{"id": "leather_boots", "color": "#ff0000", "unbreakable": True}`: components can stand beside the rest."""
+    own = {key: found for key, one in value.items() if key not in names and (found := component_of(str(key), one)) is not None}
+    if not own:
+        return value
+    all = {name: one for found in own.values() for name, one in found.items()}
+    return {**{key: one for key, one in value.items() if key not in own}, "components": with_components(value.get("components"), all)}
 
 
 def with_pictures(form, where):
@@ -368,6 +454,33 @@ def as_place(name: str, count: int):
     return convert
 
 
+def towards(at, to):
+    """Where a camera at `at` looks if it looks at `to`: `CameraShot((0, 80, 0), look_at=player)`."""
+    at, to = (convert("Location", one, f"CameraShot: {name}") for name, one in (("at", at), ("look_at", to)))
+    return at.facing(to)
+
+
+def center_of(value) -> tuple:
+    """`center=(0, 0)` of a border, or a place, as its two numbers."""
+    if isinstance(value, (tuple, list)) and len(value) == 2:
+        return tuple(value)
+    at = convert("Location", value, "Border: center")
+    return at.x, at.z
+
+
+def as_shot(value: dict) -> dict:
+    if "look_at" not in value or "at" not in value:
+        return value
+    return {**{key: own for key, own in value.items() if key != "look_at"}, "at": towards(value["at"], value["look_at"])}
+
+
+def as_border(value: dict) -> dict:
+    if "center" not in value:
+        return value
+    x, z = center_of(value["center"])
+    return {"center_x": x, "center_z": z, **{key: own for key, own in value.items() if key != "center"}}
+
+
 def as_item(value: dict) -> dict:
     """The `rarity` and `lore` of an item are some of its `traits`."""
     traits = [field for field, *_ in tables.types["ItemTraits"][1]]
@@ -444,6 +557,7 @@ also_takes = {
     "ChunkPos": as_place("ChunkPos", 2),
     # (`set_flight(player, True)`)
     "Flight": lambda value: raw.Flight(value, False, 1) if isinstance(value, bool) else None,
+    "OpenSlot": lambda value: raw.OpenSlot(value, raw.SlotUse.PUT_AND_TAKE, [], 0) if type(value) is int else None,
     # (An `Area` of the SDK.)
     "BlockArea": lambda value: value._whole() if hasattr(value, "_whole") else None,
 }
@@ -480,12 +594,15 @@ def with_slots(menu: dict) -> dict:
     if isinstance(items, (list, tuple)):
         items = [placed(i, one) for i, one in enumerate(items) if one is not None]
         menu = {**menu, "items": items}
-    if "rows" in menu:
+    if "rows" in menu and menu.get("open") is not True:
         return menu
     slots = list(items) if isinstance(items, Mapping) and "item" not in items else [items] if isinstance(items, Mapping) else items or ()
-    open = menu.get("open", ())
+    open = menu.get("open", ()) if menu.get("open") is not True else ()
     slots = [one.get("slot") if isinstance(one, Mapping) else getattr(one, "slot", one[0] if isinstance(one, tuple) and one else one) for one in [*slots, *(open if isinstance(open, (list, tuple)) else [open])]]
-    return {**menu, "rows": max((slot for slot in slots if type(slot) is int), default=0) // 9 + 1}
+    rows = menu.get("rows", max((slot for slot in slots if type(slot) is int), default=0) // 9 + 1)
+    # (`open=True`: all that hold none of its items.)
+    all = {"open": [slot for slot in range(rows * 9 if rows in range(1, 7) else 0) if slot not in slots]} if menu.get("open") is True else {}
+    return {**menu, "rows": rows, **all}
 
 
 def record(name: str, fields):
@@ -518,8 +635,14 @@ def record(name: str, fields):
                         value = {own if key == same else key: one for key, one in value.items()}
                 if name == "CustomItem":
                     value = as_item(value)
+                if name == "ItemStack":
+                    value = as_item_stack(value, names)
                 if name == "CustomRecipe":
                     value = as_recipe(value)
+                if name == "CameraShot":
+                    value = as_shot(value)
+                if name == "Border":
+                    value = as_border(value)
                 if short and short not in value and (said := next((key for key in value if key not in names and spelled(str(key)) in ways), None)):
                     # `{"food": ...}` of an item is its `behaviour`.
                     value = {short: {said: value[said]}, **{key: own for key, own in value.items() if key != said}}
@@ -572,7 +695,10 @@ def dimension_named(name: str):
     id = name if ":" in name else f"minecraft:{name}"
     if id in VANILLA:
         return convert("Dimension", VANILLA[id], "dimension")
-    return next((one.dimension for one in dimensions() if one.id == id), None)
+    there = {one.id: one.dimension for one in dimensions()}
+    # `"arena"` is `mygame:arena`, if no other is called so.
+    own = [of for one, of in there.items() if one.endswith(f":{name}")]
+    return there.get(id) or (own[0] if len(own) == 1 else None)
 
 
 def dimension_id(of) -> str:
@@ -692,6 +818,9 @@ def enum(name: str, cases):
         # (`notched_10` is `NOTCHED10`.)
         if isinstance(value, str) and (found := known.get(spelled(value)) or known.get(WORN.get(value.lower())) or known.get(spelled(value).replace("_", ""))) is not None:
             return found
+        # (`turn=90`: so many degrees clockwise.)
+        if name == "TemplateTurn" and re.fullmatch(r"-?\d+", str(value)) and int(value) % 90 == 0:
+            return (cls.NONE, cls.RIGHT, cls.AROUND, cls.LEFT)[int(value) // 90 % 4]
         return wrong(where, f"one of {some(f'{name}.{case}' for case in cases)}", value)
 
     return convert
@@ -704,10 +833,11 @@ def flags(name: str, cases):
     def convert(value, where):
         if type(value) is cls:
             return value
-        if value is None or isinstance(value, (str, bytes)):
+        if value is None or isinstance(value, bytes):
             wrong(where, f"some of {some(f'{name}.{case}' for case in cases)}", value)
         out = cls(0)
-        for one in value:
+        # (One alone is itself.)
+        for one in (value,) if isinstance(value, str) else value:
             out |= one_of(one, where)
         return out
 
@@ -754,8 +884,17 @@ def person(value, where):
     return value.uuid if isinstance(value, raw.Player) else converter("string")(getattr(value, "uuid", value), where)
 
 
+def persons(value, where):
+    """Those who may see something, by their UUIDs or as players: several of them, or one alone. (None: everybody.)"""
+    if value is None:
+        return None
+    return [person(one, where and f"{where}[{i}]") for i, one in enumerate(value if isinstance(value, (list, tuple, set)) else [value])]
+
+
 def converter_of(name: str, param: str, type):
     """What makes a value of a call into what it takes."""
+    if param in ("of", "players") and type in (("list", "string"), ("option", ("list", "string"))):
+        return persons
     return holder if param == "holder" else person if param in ("who", "uuid") and type == "string" and name != "ask" else converter(type)
 
 
@@ -779,7 +918,7 @@ def convert_all(name: str, params, values) -> tuple:
     for (param, type_, *_), value in zip(params, values):
         try:
             to = converter_of(name, param, type_)
-            out.append(convert(type_, value, f"{name}: {param}") if to not in (holder, person) else to(value, f"{name}: {param}"))
+            out.append(convert(type_, value, f"{name}: {param}") if to not in (holder, person, persons) else to(value, f"{name}: {param}"))
         except TypeError as error:
             # Which value belongs where, if it was one of the call's own.
             if len(params) > 1 and str(error).startswith((f"{name}: {param} is ", *([f"{name}: {param} "] if "nothing there: it can" in str(error) else []))):

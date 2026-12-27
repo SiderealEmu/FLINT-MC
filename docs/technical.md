@@ -1406,8 +1406,8 @@ what it sends.
   the item there, its songs and paintings are shown by vanilla ones. A file that cannot be
   used stops the start with vanilla's report of every error, since half a pack would leave
   its mark on the world for good; `--safeMode` starts with vanilla's data alone. These files
-  never change while the server runs: `/reload` leaves them alone, and a live update is
-  refused when they differ. `tools/parity/world_packs.py` makes the same pack worlds on
+  never change while the server runs: `/reload` leaves them alone. A live update brings the new ones and
+  tells the games of those who are online again ([Live updates](live-updates.md#when-plugins-or-data-packs-changed)). `tools/parity/world_packs.py` makes the same pack worlds on
   vanilla and Flint and compares blocks, biomes and structures.
   What each of these files may hold is written down as tables, with every limit vanilla has
   (`game/entry_format.rs`, `game/enchant_format.rs`, `game/land_format.rs`,
@@ -2168,7 +2168,7 @@ attack_indicator = "auto" # where Bedrock players see Java's: auto | crosshair |
 [rcon]                    # remote console; stays off without a password
 enabled = false
 bind = "0.0.0.0:25575"
-password = ""
+password = ""             # with one set, other accounts on the machine cannot read this file
 
 [replays]                 # /replay and /watch, see replays.md
 folder = "replays"
@@ -2217,6 +2217,7 @@ cpu_percent = 20          # how much of one CPU core it may use
 [upgrade]                 # live updates, see docs/live-updates.md
 watch = false             # update by itself when the binary on disk changes
 binary = ""               # the binary an update starts; empty = the one that is running
+bedrock_rejoin = true     # when an update changes what a Bedrock game hears on joining, it joins again by itself
 
 [log]                     # logs/latest.log and the older logs beside it, see "Logs" above
 enabled = true

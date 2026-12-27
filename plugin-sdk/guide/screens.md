@@ -164,7 +164,10 @@ fn on_menu_take(&mut self, player: Player, menu: u32, slot: u32, item: ItemStack
 - With `.stash(name)` the slots show a *stash*: 54 slots under a name that the server keeps
   for the plugin and saves with the world. The same slots can be on any number of screens
   at once, and everybody sees what the others move, so one stash is a guild's vault. A
-  player's `uuid` is a good name for one of their own.
+  player's `uuid` is a good name for one of their own. If no slot is said to be open, all that hold no button are.
+- In JavaScript and Python: `player.openMenu({ title: 'Backpack', rows: 3, stash: player.uuid })`, and
+  `{ title: 'Sell', rows: 3, open: true, keeping: 'hand-over', onClose: ({ player, items }) => sell(player, items) }`,
+  where `open: true` is every slot without an item of the menu, and `open: [11, 13]` these two.
 - `stash::items(name)`, `stash::set(name, slot, item)`, `stash::add(name, slots, item)`,
   `stash::remove(name)` and `stash::names()` reach stashes without a menu: hand out a
   reward to somebody who is not there, empty a vault. Whoever looks at it sees it change.
@@ -566,6 +569,9 @@ player.fade_screen(0x000000, 10, 20, 10);   // black in half a second, for a sec
   `Ease` says how it gathers speed: `CameraShot::fly` starts and ends slowly (`Smooth`), and flights
   that go on into one another without a stop are `Linear`. After the last shot the camera stays
   until `release_camera`; a second `move_camera` sends it on from where it is.
+- In JavaScript and Python a shot says what it looks at: `player.moveCamera([{ at: [0, 90, 0], lookAt: player, ticks: '4s' }])`,
+  `player.move_camera([CameraShot((0, 90, 0), look_at=player, ticks="4s")])`. Colours have names there, those of the chat and of
+  the dyes: `player.fadeScreen('black', 10, 20, 10)`.
 - Meanwhile the player's body stands where it stood: it does not walk, hit, use or drop anything,
   and their hotbar, hearts and hand are off the screen. Chat, titles, the line above the hotbar, boss
   bars and the sidebar stay, so a scene can speak. `on_toggle_sneak` and `server::held_keys` still

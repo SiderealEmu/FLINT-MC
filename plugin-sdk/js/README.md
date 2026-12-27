@@ -152,7 +152,8 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   `server.sendMessage(player, 'Hi')`, and `mob.setHealth(5)` is `server.setHealth(mob, 5)`. Whom it is about need not be said again:
   `mob.remove()` is `server.removeEntity(mob)`, `player.runCommand('spawn')` is `server.runCommandAs(player, 'spawn')`.
   `player.playSound('block.bell.use')` and `player.spawnParticle('heart', { count: 5 })` are for them alone, where they stand; those of a mob
-  for everybody near. `await player.ask(form)` and `player.openMenu(menu)` are `ask` and `openMenu`, and `player.clearInventory()` takes everything they have. What stands without brackets, such as `player.health`, is what the server said when it gave you the
+  for everybody near. `await player.ask(form)` and `player.openMenu(menu)` are `ask` and `openMenu`, `player.clearInventory()` takes everything they have,
+  and `player.targetBlock(20)?.pos` and `player.targetEntity(20)` are what they look at. What stands without brackets, such as `player.health`, is what the server said when it gave you the
   player, and stays as it was.
 - What is spawned is given back as a number, its `id`, and so is the `killer` or the `attacker` of an event. Those can be asked the same:
   `const boss = server.spawnEntity('zombie', at)`, `boss.addEffect('strength', '5m')`, `killer?.giveItem('diamond')`. What they are like
@@ -168,7 +169,9 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   `'overworld'`.)
 - What can only be one thing need not be named: `{ title: 'Shop', buttons: ['Buy', 'Sell'] }` is a form with buttons, as
   `{ buttons: { title: 'Shop', buttons: ['Buy', 'Sell'] } }` is. A button can have its picture beside it:
-  `buttons: ['Bread', { text: 'Sword', picture: 'iron_sword' }]`.
+  `buttons: ['Bread', { text: 'Sword', picture: 'iron_sword' }]`. With no more than a title it is shorter still: `await player.ask('Sure?')`,
+  `await player.ask('Where to?', ['Home', 'Spawn'])`, `player.openMenu('Shop', ['bread', 'apple'], ({ slot }) => sell(slot))`.
+- A colour is a name of the chat's or a dye's, `'#ff8800'` or `0xff8800`: `player.fadeScreen('black', 10, 20, 10)`, `{ id: 'leather_boots', color: 'red' }`.
 - What an item does, what a recipe takes and what lies in the land can stand beside the name:
   `{ name: 'bun', texture, food: { nutrition: 2, saturation: 0.4 } }`, `{ name: 'bun', shapeless: ['wheat', 'egg'], output: 'bun' }`.
   So can its traits, `{ name: 'bun', texture, lore: 'Still warm', rarity: 'rare' }`, and a recipe can look as in the game's files:
@@ -184,8 +187,10 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 - What has a name or a number and one thing more can be an object: `enchantments: { sharpness: 5 }`,
   `openMenu(player, { title: 'Shop', rows: 1, items: { 0: 'diamond', 8: 'bread' } })`,
   `server.setInventory(player, { 0: 'iron_sword', 39: 'iron_helmet' })`.
-- The game's data ([what else an item has](../guide/items.md#what-else-an-item-has), a mob's or a chest's) is an object when
-  you say it, `components: { unbreakable: {} }`, `server.spawnEntity('pig', at, { NoAI: true })`, and a text when you are told it:
+- [What else an item has](../guide/items.md#what-else-an-item-has) stands beside its name:
+  `{ id: 'leather_boots', color: '#ff0000', unbreakable: true, customData: { door: 3 } }`.
+- The game's data (an item's `components`, a mob's or a chest's) is an object when
+  you say it, `components: { tool: { ... } }`, `server.spawnEntity('pig', at, { NoAI: true })`, and a text when you are told it:
   `snbt(server.entityData(mob)).Health` reads one, and `itemData(item).door` what you keep on an item.
 - An entity's data can be said in [plain words](../guide/mobs.md#an-entitys-data-in-plain-words), too: `server.spawnEntity('zombie', at, { name: '§cBoss', health: 200, scale: 2, baby: false,
   equipment: { hand: 'iron_sword' } })`, or `{ block_state: 'stone' }` for a `block_display`.
@@ -437,6 +442,9 @@ commands: {
 (a list of texts are its lines), and a command that always says the same can be just that: `rules: '§eBe nice.'`.
 `refuse('Not enough coins')` beside `reply` says it in red, and the command has failed.
 
+A command that is only for players can be given the player instead of the call: `heal(player) { player.setHealth(20) }`, with what
+was typed behind it, `give(player, item)`. The name says it: it has to be `player`. All others are told then that only players can run it.
+
 With `forms` a command says how it is written. Both editions then show and complete its parts, only what fits
 gets to `run`, and what was typed comes behind the call, worked out: `to` is a player here, `amount` a number.
 
@@ -460,6 +468,8 @@ one of a kind that is called so (`<player>`), and `<reason...>`, or `<reason:tex
 typed there. A `duration` is typed as `30s`, `10m`, `1h30m` or `7d`, and is in ticks here: `Date.now() + duration * 50` is when it is over. (A `time` is the
 game's: its `d` is a day of the game, 20 minutes.) In more words it is `args: { amount: { type: 'whole', min: 1, max: 1000, default: 1 } }`. What was typed has these names in the call
 as well: `run({ player, to, amount })`.
+
+Shorter still, all of that is the command's name: `'trust <friend:player>': (player, friend) => { ... }`, `'home set [name]': ...`.
 
 Several ways to write it are a list. Each can be a list of parts, too, and `given` has them all by name:
 

@@ -123,9 +123,9 @@ class OpenMenu:
             news.set_result(None)
 
 
-def open_menu(player, menu=None, **menu_of) -> OpenMenu:
-    """Shows an item menu (an `ItemMenu`, or what is in one: `open_menu(player, title="Shop", items=["bread", "apple"])`),
-    whose clicks can be waited for:
+def open_menu(player, menu=None, *more, **menu_of) -> OpenMenu:
+    """Shows an item menu (an `ItemMenu`, or what is in one: `open_menu(player, title="Shop", items=["bread", "apple"])`,
+    `open_menu(player, "Shop", ["bread", "apple"])`), whose clicks can be waited for:
 
         async for click in open_menu(player, shop):
             if click.slot == 11: ...
@@ -134,6 +134,12 @@ def open_menu(player, menu=None, **menu_of) -> OpenMenu:
     `on_click=sell` for all others: `def sell(player, slot, item)` names what it wants of `player`, `slot`, `click`, `item`
     and `menu`. `on_close` hears of the end of the menu: `player`, `items`, `menu`.
     """
+    if isinstance(menu, str):
+        # (What else there is says by what it is what it is for.)
+        beside = {"on_click" if callable(one) else "rows" if isinstance(one, int) else "items": one for one in more}
+        menu, menu_of = None, {"title": menu, **beside, **menu_of}
+    elif menu is not None and menu_of:
+        menu, menu_of = None, {**(menu if isinstance(menu, Mapping) else vars(menu)), **menu_of}
     return OpenMenu(player, menu_of if menu is None else menu)
 
 

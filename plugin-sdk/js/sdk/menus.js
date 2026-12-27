@@ -1,5 +1,6 @@
 // Item menus whose clicks somebody waits for.
 import { convert, inFull, inSlots } from './convert.js'
+import { paramsOf } from './names.js'
 import { server } from './server.js'
 
 /** Those on players' screens, by their numbers. */
@@ -7,9 +8,15 @@ const shown = new Map()
 /** The last one that each player was shown, by the player's id. */
 const newest = new Map()
 
+/** What there is to say of a click, and of the end of a menu. */
+const all = { onClick: ['player', 'slot', 'item', 'click', 'menu'], onClose: ['player', 'items', 'menu'] }
+
 /** What is to be done for a click or as a menu goes, if it takes what it is given. */
 function doing(run, name) {
   if (typeof run !== 'function') throw new TypeError(`openMenu: ${name} is what to do then. A function belongs there: ${name}({ player${name === 'onClick' ? ', slot, item' : ', items'} }) { ... }`)
+  // (`onClick: (player, slot) => ...`: it is given what it names.)
+  const names = paramsOf(run)
+  if (names[0] === 'player' && names.every(one => all[name].includes(one))) return told => run(...names.map(one => told[one]))
   if (run.length > 1 || /^\s*(?:async\s+)?(?:function\b\s*)?\w*\s*\(?\s*player\d*\s*(?:[,)]|=>)/.test(String(run))) {
     throw new TypeError(`openMenu: ${name} is given one thing with all that it may want: ${name}: ${name === 'onClick' ? '({ player, slot, item, click, menu })' : '({ player, items, menu })'} => ...`)
   }
@@ -115,7 +122,16 @@ class OpenMenu {
   }
 }
 
-export const openMenu = (player, menu) => new OpenMenu(player, menu)
+/** `openMenu(player, 'Shop', ['bread', 'apple'], onClick)`: a title, and what else there is by what it is. */
+function titled(title, more) {
+  const parts = more.map(one => {
+    if (typeof one === 'number') return { rows: one }
+    if (typeof one === 'function') return { onClick: one }
+    return Array.isArray(one) || one instanceof Map || !['items', 'rows', 'open', 'onClick', 'onClose', 'stash'].some(name => name in Object(one)) ? { items: one } : one
+  })
+  return Object.assign({ title }, ...parts)
+}
+export const openMenu = (player, menu, ...more) => new OpenMenu(player, typeof menu === 'string' ? titled(menu, more) : menu)
 
 /** What is to be done for a click. `undefined`: the menu is not one of these. */
 export const clicked = (player, number, slot, click) => shown.get(number)?.told(player, { slot, click })

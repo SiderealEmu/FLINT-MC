@@ -112,7 +112,8 @@ class Built:
 
 
 # Calls that the SDK has in it for all plugins (one only in what it says), and what one uses of it that needs them.
-BEHIND: dict[str, list[str]] = {"create_world": [], "get_block": [], "http_send": ["fetch"], "inventory": ["equipment"], "player_by_uuid": ["get_player"], "set_inventory": ["clear_inventory"], "set_slot": ["set_equipment"], "show_form": ["ask"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
+LOOKS = ["looking_at", "target_block", "target_entity"]
+BEHIND: dict[str, list[str]] = {"create_world": [], "eye_location": LOOKS, "get_block": [], "http_send": ["fetch"], "inventory": ["equipment"], "player_by_uuid": ["get_player"], "raycast": LOOKS, "set_inventory": ["clear_inventory"], "set_slot": ["set_equipment"], "show_form": ["ask"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
 
 
 def named_in(folder: Path) -> Callable[[str], bool]:
@@ -181,6 +182,10 @@ def nameless_in(text: str, given: list[str]) -> list[tuple[int, str]]:
     return [(line, name) for name, line in found.items()]
 
 
+#: How much of what is odd in a plugin's files is told where it cannot be built.
+MOST_ODD = 15
+
+
 def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]] | None = None, id: str = "plugin") -> list[str]:
     """What the plugin's files name that there is not, what they call of `server` that is no call of it, and what they
     read that is nowhere, each with its place. What they look for first (`hasattr(server, "new_call")`) is left out.
@@ -199,7 +204,7 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
             return "" if hasattr(places[sort], what) else meant_by and f"did you mean {name}.{meant_by}?"
         if (own := theirs.get(sort)) is None:
             return None
-        if what in own or what in own.values() or what in there or (sort == "Player" and what in ("ask", "open_menu", "clear_inventory")):
+        if what in own or what in own.values() or what in there or (sort == "Player" and what in ("ask", "open_menu", "clear_inventory", *LOOKS)):
             return ""
         briefs = {call: brief for brief, call in own.items()} | {brief: brief for brief in own}
         return meant["hint"](what, own, calls, lambda one: f"{name}.{briefs[one]}(...)" if one in briefs else f"server.{one}")
@@ -222,6 +227,12 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
             said = meant["nameless"](name, lines[line - 1], given, known, calls)
             odd.append((file, line, f"there is no {name}" + (f": {said}" if said else "")))
         ours = {name.asname or name.name for node in nodes if isinstance(node, ast.ImportFrom) and node.module == "flint_plugin" for name in node.names}
+        # (`from flint_plugin import plugin`)
+        for node in nodes:
+            for name in node.names if isinstance(node, ast.ImportFrom) and node.module == "flint_plugin" and not node.level else ():
+                if name.name not in {*given, "*", "types"} and not (SDK / f"{name.name}.py").exists():
+                    said = meant["nameless"](name.name, "", given, known, calls)
+                    odd.append((file, getattr(name, "lineno", node.lineno), f"flint_plugin has no {name.name}" + (f": {said}" if said else "")))
         # (`db.execute(...)`, as other libraries have it.)
         stored = {node.id for node in nodes if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)} | {node.arg for node in nodes if isinstance(node, ast.arg)}
         for node in nodes:
@@ -284,7 +295,10 @@ def build(where: str | Path) -> Built:
         out = Path(made, "plugin.wasm")
         run = componentize(read, Path(made, "flint.wit"), "componentize", "flint_plugin._run", "-p", made, "-p", folder, "-o", out)
         if run.returncode or not out.exists():
-            raise Problem(told(run.stderr + run.stdout))
+            # (What stops it is seldom all that is wrong.)
+            why = told(run.stderr + run.stdout)
+            besides = "\n".join(line for line in odd[:MOST_ODD] if line.split(": ")[1] not in why)
+            raise Problem(why + (f"\nWhat is odd in the plugin's files:\n{besides}" if besides else ""))
         return Built(out.read_bytes() + impact, info["id"], folder, read.version, odd)
 
 

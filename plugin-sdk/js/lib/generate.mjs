@@ -22,9 +22,38 @@ const { calls: ends, times, data, 'said-otherwise': otherwise, 'read-otherwise':
 /** The numbers of players and other entities: these take the player or the entity as well. */
 const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner', 'player', 'shooter', 'target', 'vehicle', 'viewer', 'who'])
 
+/** What stands among an item's components, and can be said beside the rest. */
+const BESIDE_AN_ITEM = `  /** This and what follows are among its \`components\`, where most of what an item can have is. */
+  unbreakable?: boolean
+  /** Of leather armour: \`'red'\`, \`'#ff0000'\`, \`0xff0000\`. */
+  color?: number | ColorName | \`#\${string}\`
+  /** It shimmers as if it were enchanted, or never does. */
+  glow?: boolean
+  rarity?: 'common' | 'uncommon' | 'rare' | 'epic'
+  /** What is in a potion or on a tipped arrow: \`'strength'\`. */
+  potion?: string
+  maxStackSize?: number
+  maxDamage?: number
+  /** The item it looks like. */
+  itemModel?: string
+  customModelData?: number | GameData
+  hideTooltip?: boolean
+  /** Whose head it is: \`'Steve'\`. */
+  profile?: string | GameData
+  attributes?: GameData[]
+  trim?: GameData
+  /** Data of your own. */
+  customData?: GameData
+`
+
+/** What else can be said in these, for what they have. */
+const BESIDE = {
+  'camera-shot': '  /** What it looks at from there: a place, a player or a mob. */\n  lookAt?: LocationLike | Somewhere\n',
+  border: '  /** Its middle: `[0, 0]`, a place, a player. */\n  center?: LocationLike | Somewhere | [x: number, z: number]\n',
+}
 /** What stands for these as well. */
 const ALSO = { 'button-picture': '  | (string & {})\n', dimension: '  | `${string}:${string}`\n', 'block-drops': '  | BlockDrop | Array<BlockDrop | string> | (string & {})\n', leftover: '  | (string & {})\n', 'npc-skin': '  | (string & {})\n', 'world-ground': "  | 'flat' | (string & {})\n" }
-const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point', flight: 'boolean' }
+const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point', flight: 'boolean', 'open-slot': 'number' }
 /** What scripts may leave out though the API wants it, and what it is then. */
 const titled = { 'display-name': "as its `name` says: 'Ruby Ore' for `ruby_ore`" }
 const SPARED = { 'custom-item': titled, 'custom-block': titled, 'custom-mob': titled, 'custom-enchantment': titled, drawing: { dimension: 'where `at` is, or the overworld' }, 'item-menu': { rows: 'as many as its slots need' } }
@@ -166,11 +195,11 @@ function saidOtherwise(api) {
 
 /**
  * What does here what other servers' functions do: names of functions with spaces between them, or a sentence (which
- * names functions as `{set-slot}`, fields as `{.op-level}` and events as `{!chat}`). With each the others' names for it,
+ * names functions as `{set-slot}`, those of the SDKs as `{+target-block}`, fields as `{.op-level}` and events as `{!chat}`). With each the others' names for it,
  * in small letters.
  */
 export function insteadOf() {
-  const say = text => (/^[a-z- ]+$/.test(text) ? text.split(' ').map(camel).join(' ') : text.replace(/\{([.!]?)([a-z-]+)\}/g, (_, what, name) => (what === '.' ? camel(name) : what ? camel(`on-${name}`) : `server.${camel(name)}`)))
+  const say = text => (/^[a-z- ]+$/.test(text) ? text.split(' ').map(camel).join(' ') : text.replace(/\{([.!+]?)([a-z-]+)\}/g, (_, what, name) => (what === '.' || what === '+' ? camel(name) : what ? camel(`on-${name}`) : `server.${camel(name)}`)))
   return Object.fromEntries(Object.entries(instead).map(([meant, theirs]) => [say(meant), theirs.replaceAll('-', '')]))
 }
 
@@ -293,7 +322,8 @@ export function declarations(api) {
     if (saying && name === 'button-form' && member.name === 'buttons') return 'Array<string | { text: string, picture?: ButtonPicture }>'
     if (saying && name === 'content' && member.name === 'recipes') return 'Recipe[] | Recipe | Record<string, Recipe>'
     if (saying && member.name === 'spread' && real(api, member.type).name === 'vec3') return `number | ${is}`
-    if (saying && member.name === 'color') return is.replace(/^number\b/, 'number | `#${string}`')
+    if (saying && member.name === 'color') return is.replace(/^number\b/, 'number | ColorName | `#${string}`')
+    if (saying && name === 'template-placing' && member.name === 'turn') return `${is} | 0 | 90 | 180 | 270`
     if (saying && data[name]?.includes(member.name)) return is.replace(/\bstring\b/, /^(custom-mob|disguise|spawn-entity|merge-entity-data)$/.test(name) ? 'string | EntityData' : 'string | GameData')
     return saying && times[name]?.includes(member.name) ? is.replace(/\bnumber\b/, 'Time') : is
   }
@@ -305,7 +335,8 @@ export function declarations(api) {
     if (kind === 'enum') return `${head}export type ${as} = ${members.map(m => quoted(m.name)).join(' | ')}\n`
     if (kind === 'flags') {
       const fields = members.map(m => `${comment(m.doc, '  ')}  ${camel(m.name)}${saying ? '?' : ''}: boolean\n`).join('')
-      return `${head}export ${saying ? 'type' : 'interface'} ${as} ${saying ? '= ' : ''}{\n${fields}}${saying ? ` | Array<${members.map(m => quoted(camel(m.name))).join(' | ')}>` : ''}\n`
+      const words = members.map(m => quoted(camel(m.name))).join(' | ')
+      return `${head}export ${saying ? 'type' : 'interface'} ${as} ${saying ? '= ' : ''}{\n${fields}}${saying ? ` | ${words} | Array<${words}>` : ''}\n`
     }
     if (kind === 'variant') {
       const cases = members.map(m => {
@@ -330,11 +361,14 @@ export function declarations(api) {
       if (left !== undefined && left !== null && left !== false && !(Array.isArray(left) && !left.length)) {
         doc.push(...(doc.length ? [''] : []), `@default ${left.sameAs ? `the same as \`${left.sameAs}\`` : JSON.stringify(left).replaceAll('"', "'")}`)
       }
-      const is = timed(name, m, none ? ts(real(api, m.type).of, saying) : ts(m.type, saying), saying)
+      const is = timed(name, m, none ? ts(real(api, m.type).of, saying) : ts(m.type, saying), saying) + (saying && name === 'item-menu' && m.name === 'open' ? ' | true' : '')
       return `${comment(doc, '  ')}  ${camel(m.name)}${left !== undefined || none || spared || (saying && speaks[name] === m.name) ? '?' : ''}: ${is}\n`
     })
     const colour = saying && members.find(m => m.name === 'colour')
     if (colour) fields.push(`  /** The same as \`colour\`. */\n  color?: ${ts(real(api, colour.type).of ?? colour.type, true)}\n`)
+    // (`withComponents` in sdk/convert.js.)
+    if (saying && name === 'item-stack') fields.push(BESIDE_AN_ITEM)
+    if (saying && BESIDE[name]) fields.push(BESIDE[name])
     // `food: { ... }` of an item is its `behaviour: { food: { ... } }`.
     const short = saying && members.find(m => m.name === speaks[name])
     for (const one of short ? known(api, short.type).members.filter(one => one.type) : []) {
@@ -372,7 +406,7 @@ export function declarations(api) {
       // (Whoever has only the id of somebody asks the same: `askedByIds` in sdk/asked.js.)
       if (!saying && /^(attacker|by|entity|killer|shooter|source|thrower)$/.test(p.name)) is = ofIds(is)
       if (call === 'get-player') is = `${is} | string`
-      else if (saying) is = p.name === 'holder' ? 'Player | Entity | string' : ['who', 'uuid'].includes(p.name) && type.is === 'string' && call !== 'ask' ? 'Player | string' : timed(call, p, is, saying)
+      else if (saying) is = p.name === 'holder' ? 'Player | Entity | string' : ['who', 'uuid'].includes(p.name) && type.is === 'string' && call !== 'ask' ? 'Player | string' : ['of', 'players'].includes(p.name) && is.includes('string') ? `Array<Player | string> | Player | string${optional || !is.endsWith('undefined') ? '' : ' | undefined'}` : timed(call, p, is, saying)
       out.push(`${camel(p.name).replace(/^(new|default)$/, '$1_')}${optional ? '?' : ''}: ${is}`)
     }
     return out.join(', ')
@@ -406,8 +440,10 @@ export function declarations(api) {
     const [begins] = rest?.is === 'named' && known(api, rest).kind === 'record' ? known(api, rest).members : []
     const apart = begins && real(api, begins.type).is === 'string' ? `  ${called}(${[params(those.slice(0, -1), left, f.name).replaceAll('?: ', ': '), `${camel(those.some(p => p.name === begins.name) ? those.at(-1).name : begins.name)}: string`, `more: Omit<${nameOf(rest.name, true)}, '${camel(begins.name)}'>${rest.name === 'item-stack' ? ' | number' : ''}`].filter(Boolean).join(', ')})${back}` : ''
     // (`server.log('Ready')`)
-    const alone = { log: '  log(...what: unknown[]): void\n', 'add-effect': `  addEffect(${asked ? '' : 'entity: HasId, '}effect: string, duration: number | string, amplifier?: number): boolean\n`, 'set-time-of-day': "  setTimeOfDay(time: 'day' | 'noon' | 'sunset' | 'night' | 'midnight' | 'sunrise'): void\n", 'set-equipment': `  setEquipment(${asked ? '' : 'id: HasId, '}slots: { [slot in EquipmentSlot]?: ItemLike | null }, dropChance?: number): void\n` }[f.name] ?? ''
-    return `${head}(${params(those, left, f.name)})${back}${more}${apart}${alone}`
+    const alone = { log: '  log(...what: unknown[]): void\n', 'set-sidebar': `  setSidebar(${asked ? '' : 'player: HasId, '}sidebar: { title: string; lines: string[] }): void\n`, 'send-title': `  sendTitle(${asked ? '' : 'player: HasId, '}all: { title: string; subtitle?: string; fadeIn?: Time; stay?: Time; fadeOut?: Time }): void\n`, 'add-effect': `  addEffect(${asked ? '' : 'entity: HasId, '}effect: string, duration: number | string, amplifier?: number): boolean\n`, 'set-time-of-day': "  setTimeOfDay(time: 'day' | 'noon' | 'sunset' | 'night' | 'midnight' | 'sunrise'): void\n", 'set-equipment': `  setEquipment(${asked ? '' : 'id: HasId, '}slots: { [slot in EquipmentSlot]?: ItemLike | null }, dropChance?: number): void\n` }[f.name] ?? ''
+    // (`setBlock(pos, 'oak_stairs', { facing: 'east' })`)
+    const inState = those.length > 1 && those.at(-1).name === 'block' && last.is === 'string' ? `  ${called}(${params(those, left, f.name)}, state: Record<string, string | number | boolean>)${back}` : ''
+    return `${head}(${params(those, left, f.name)})${back}${more}${apart}${inState}${alone}`
   }
   const calls = api.functions.map(f => callOf(f, false))
   parts.push(`/** Everything a plugin can ask the server for. */\nexport interface Server {\n${calls.join('')}}\n`)

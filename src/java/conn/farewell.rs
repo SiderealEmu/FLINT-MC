@@ -22,6 +22,8 @@ pub(super) enum Stage {
 pub(super) enum Listens {
     Login,
     Configuration,
+    /// (It is to go back to the configuration.)
+    Play,
 }
 
 /// The packets a client sends, in the order of their ids.
@@ -35,7 +37,7 @@ impl Stage {
         let names = match self {
             Stage::Login | Stage::Between(Listens::Login) => LOGIN,
             Stage::Configuration | Stage::Between(Listens::Configuration) => CONFIGURATION,
-            Stage::Play => PLAY,
+            Stage::Play | Stage::Between(Listens::Play) => PLAY,
         };
         names.split(' ').nth(usize::try_from(id).ok()?)
     }

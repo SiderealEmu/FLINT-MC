@@ -136,7 +136,7 @@ test('what is left out is filled in', async () => {
       player.openMenu({ title: 'Shop', items: ['bread'] })
       if ((await player.ask({ title: 'Go?', buttons: ['Yes'] })) === 0) player.kick('gone')
     },
-    commands: { heal(player) { player.setHealth(20) }, who(call) { call.name = 'x'; return call.name + call.location } },
+    commands: { heal(call) { call.setHealth(20) }, who(call) { call.name = 'x'; return call.name + call.location } },
   }`, { showForm: () => 1, showMenu: () => 1 })
   asks.plugin.enable()
   asks.take()
@@ -149,6 +149,49 @@ test('what is left out is filled in', async () => {
     asks.plugin.events.onCommand({ tag: 'player', val: { ...player } }, command, [])
     assert.match(plain(asks.take())[0].join(), new RegExp(`a command is given its call first, which has no ${name}: .* that has player.${name}`))
   }
+  // Said to be the player, it is given the player, and nobody else can run it.
+  const theirs = await run(`export default {
+    enable() {},
+    commands: {
+      heal(player) { player.setHealth(20) },
+      a: (player, args) => player.name + args.length,
+      b: { forms: '<what> [count:1..64]', run: async (player, what, count = 1) => [player.uuid, what, count].join() },
+      c: { run: player => player.name, complete: (player, args) => [player.name, ...args] },
+      async d(sender, args) { return sender.sendMessage(sender.isPlayer + args.join('+')) },
+      e: { run({ player }, first) { return first }, f: function (player) { return player.name } },
+    },
+  }`)
+  theirs.plugin.enable()
+  theirs.take()
+  const runs = async (command, args = [], sender = { tag: 'player', val: { ...player } }) => {
+    theirs.plugin.events.onCommand(sender, command, args)
+    await new Promise(resolve => setTimeout(resolve))
+    return plain(theirs.take()).filter(([call]) => call !== 'commandValues').map(([, ...args]) => args.join())
+  }
+  assert.deepEqual([await runs('heal'), await runs('a', ['x', 'y']), await runs('c'), await runs('d', ['x', 'y']), await runs('e', ['x', 'y']), await runs('e', ['f'])], [['7,20'], ['Steve2'], ['Steve'], ['truex+y'], ['x'], ['Steve']])
+  for (const command of ['heal', 'a', 'c']) assert.deepEqual(await runs(command, [], { tag: 'console' }), ['A player is required to run this command here'])
+  assert.deepEqual(await runs('d', ['x'], { tag: 'console' }), ['falsex'])
+  assert.deepEqual([{ tag: 'player', val: { ...player } }, { tag: 'console' }].map(sender => theirs.plugin.events.onComplete(sender, 'c', ['s'])), [['Steve', 's'], []])
+  // A command written as it is typed.
+  const spelled = await run(`export default {
+    enable() {},
+    commands: {
+      home(player) { return 'home' },
+      'home set <name>': (player, name) => 'set ' + name,
+      '/home delete': () => 'deleted',
+      'trust <friend:player> [days:1..9]': { description: 'May build here', run: (player, friend, days = 1) => friend.name + days },
+      clan: { 'invite <who>': (call, who) => who, list: () => 'nobody' },
+    },
+  }`)
+  spelled.plugin.enable()
+  assert.deepEqual(plain(spelled.take()).filter(([call]) => call === 'registerCommand').map(([, { name, description, forms }]) => [name, description, forms.map(form => form.map(part => part.name).join(' '))]), [
+    ['home', '', ['', 'args', 'set name', 'delete', 'delete args']],
+    ['trust', 'May build here', ['friend', 'friend days']],
+    ['clan', '', ['', 'invite who', 'list', 'list args']],
+  ])
+  spelled.plugin.events.onCommand({ tag: 'player', val: { ...player } }, 'home', ['delete'])
+  assert.deepEqual(plain(spelled.take()), [['reply', 'deleted']])
+  await assert.rejects(run("export default { enable() {}, commands: { 'tp <who>': () => {}, 'tp <x> <y>': () => {} } }"), /commands.tp is there twice: several ways to write a command are a list/)
   // What players wear is in their slots, somebody is known by name or UUID, and a number and a text answer as well.
   const wears = await run(`import { server } from 'flint-plugin'
   export default {
@@ -270,7 +313,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   say('', s => s.sendMessage(7))
   say('', s => s.getBlock({ x: 1, y: 2 }))
   say('', (s, p) => s.giveItem(p, { id: 'a', cout: 1 }))
-  say('', (s, p) => s.giveItem(p, { id: 'a', unbreakable: true }))
+  say('', (s, p) => s.giveItem(p, { id: 'a', trim: 'gold' }))
   say('', (s, p) => s.giveItem(p, { id: 'a', amount: 3 }))
   say('', s => s.setWeather('sunny'))
   say('', s => s.broadcast('a', 'b'))
@@ -279,7 +322,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
     'onJoin failed: TypeError: sendMessage: message is missing: a text belongs there (sendMessage takes player, message)',
     'onJoin failed: TypeError: getBlock: pos.z is missing: a whole number from -2147483648 to 2147483647 belongs there',
     'onJoin failed: TypeError: giveItem: item has "cout", which means nothing there: did you mean count? It can have id, count, name, lore, enchantments, damage, components',
-    'onJoin failed: TypeError: giveItem: item has "unbreakable", which means nothing there: did you mean components: {"unbreakable":{}}?',
+    'onJoin failed: TypeError: giveItem: item has "trim", which means nothing there: did you mean components: {"trim":{"material":"gold","pattern":"coast"}}?',
     'onJoin failed: TypeError: giveItem: item has "amount", which means nothing there: did you mean count? It can have id, count, name, lore, enchantments, damage, components',
     'onJoin failed: TypeError: setWeather: weather is "sunny", not one of clear, rain, thunder (setWeather takes weather, duration)',
     'onJoin failed: TypeError: broadcast takes 1 value (message), not 2',
@@ -363,9 +406,31 @@ test('shorter ways to say it, and mistakes told in words', async () => {
     'giveItem: player is "Holder", not a player or its id: ask server.findPlayer(...) for it (giveItem takes player, item)',
     'removeEntity: id is "63e21151-f282-3ed8-b57c-75da3ac886a3", not an entity or its id: ask server.entityByUuid(...) for it',
     'playSound: volume is "loud", not a number (playSound takes sound, at, volume, pitch, only)',
-    'sendMessage: player is a list, not a player or its id (sendMessage takes player, message)',
+    'sendMessage: player is a list, not a player or its id, and one at a time: for (const one of those) ... (sendMessage takes player, message)',
     'teleport: to has "world", which means nothing there: it can have dimension, x, y, z, yaw, pitch (teleport takes entity, to)',
   ])
+  // Whom a command would name: all of them, or whoever a selector means.
+  errors.length = 0
+  say('', s => s.sendMessage('@a', 'x'))
+  say('', s => s.addEffect('all', 'speed'))
+  say('', s => s.sendMessage('@p[distance=..5]', 'x'))
+  assert.deepEqual(errors.splice(0).map(line => line.slice('onJoin failed: TypeError: '.length)), [
+    'sendMessage: player is "@a", not a player or its id: for (const player of server.onlinePlayers()) ... goes through all of them (sendMessage takes player, message)',
+    'addEffect: entity is "all", not an entity or its id: for (const player of server.onlinePlayers()) ... goes through all of them (addEffect takes entity, effect)',
+    'sendMessage: player is "@p[distance=..5]", not a player or its id: server.select("@p[distance=..5]", at) says whom it means (sendMessage takes player, message)',
+  ])
+  // Who may see something: players, their UUIDs, one of them alone.
+  const seers = [s => s.setSeenBy(3, [{ id: 7, uuid: 'u-7' }, 'u-8']), s => s.setSeenBy(3, { id: 7, uuid: 'u-7' }), s => s.setSeenBy(3), s => s.keepOutOfView(3, [{ id: 7, uuid: 'u-7' }]), s => s.keepOutOfView(3)]
+  assert.deepEqual(seers.map(f => say('', f)[0]?.at(-1)), [['u-7', 'u-8'], ['u-7'], undefined, ['u-7'], []])
+  assert.deepEqual(errors, [])
+  // A block's state beside its name.
+  const placed = [
+    say('', s => s.setBlock([1, 2, 3], 'oak_stairs', { facing: 'east', waterlogged: true })),
+    say('', s => s.setBlock([1, 2, 3], 'oak_stairs[half=top]', { facing: 'east' })),
+    say('', s => s.fillBlocks([1, 2, 3], [4, 5, 6], 'stone', {})),
+  ]
+  assert.deepEqual(placed.map(([call]) => call.at(-1)), ['oak_stairs[facing=east,waterlogged=true]', 'oak_stairs[half=top,facing=east]', 'stone'])
+  assert.deepEqual(errors, [])
   delete globalThis.did
 })
 
@@ -435,8 +500,11 @@ test('a menu hears of its clicks itself', async () => {
         onClose: ({ player, items }) => console.log(player.name, items.length),
       })
     },
-    onWake(player) { player.openMenu({ title: 'a', onClick: (player, slot) => {} }) },
-    onQuit(player) { player.openMenu({ title: 'a', onClick: player => player.kick('') }) },
+    onWake(player) { player.openMenu({ title: 'a', onClick: (player, count) => {} }) },
+    onQuit(player) { player.openMenu({ title: 'a', onClick: (slot, player) => player.kick('') }) },
+    onRespawn(player) {
+      player.openMenu({ title: 'b', rows: 2, items: { 4: { id: 'bread', onClick: player => player.kick('no') } }, open: true, stash: player.uuid, onClick: (player, slot, item) => console.log(player.name, slot, item), onClose(player, items) { console.log(items.length) } })
+    },
   }`, { showMenu: 5 })
   plugin.enable()
   plugin.events.onJoin(player)
@@ -446,6 +514,13 @@ test('a menu hears of its clicks itself', async () => {
   for (const slot of [0, 1, 7]) plugin.events.onMenuClick(player, 5, slot, 'primary')
   assert.equal(plugin.events.onMenuClose(player, 5, []), 'allow')
   assert.deepEqual(plain(take()).filter(([call]) => call === 'log').map(([, , line]) => line), ['one minecraft:bread', 'Steve 1 test:ruby 1 primary 5', 'Steve 7 undefined undefined primary 5', 'Steve 0'])
+  // What each function calls the things it is given, if the player comes first.
+  plugin.events.onRespawn(player)
+  const [[, , vault]] = plain(take())
+  assert.deepEqual([vault.open.map(({ slot }) => slot).join(), vault.open[0], vault.keeping], ['0,1,2,3,5,6,7,8,9,10,11,12,13,14,15,16,17', { slot: 0, what: 'put-and-take', only: [], most: 0 }, { tag: 'stash', val: 'u' }])
+  for (const slot of [4, 7]) plugin.events.onMenuClick(player, 5, slot, 'primary')
+  plugin.events.onMenuClose(player, 5, [])
+  assert.deepEqual(plain(take()).filter(([call]) => call !== 'menuItems').map(all => all.slice(1).join()), ['7,no', 'info,Steve 7 undefined', 'info,0'])
   for (const event of ['onWake', 'onQuit']) {
     plugin.events[event](player)
     const all = take()
@@ -1289,6 +1364,128 @@ test('waiting for ticks, forms and the web', async () => {
   assert.deepEqual(logged(), ['["https://a/: no such host",{"y":"é"}]'])
   events.onWake(player)
   assert.match(logged()[0], /^onWake failed: Error: nobody listens/)
+})
+
+test('what an item can have stands beside its name', async () => {
+  const { plugin, take } = await run(`export default {
+    onJoin(player) {
+      const gives = item => { try { player.giveItem(item) } catch (error) { console.log(error.message) } }
+      gives({ id: 'leather_boots', color: '#ff0000', unbreakable: true, glow: false, count: 2 })
+      gives({ id: 'potion', potion: 'strength', 'max-stack-size': 16, customModelData: 7, hideTooltip: true, unbreakable: false })
+      gives({ id: 'stone', customData: { a: 1 }, components: { rarity: 'epic' } })
+      gives({ id: 'stone', color: 5, components: ' {"minecraft:lore":[]} ' })
+      gives({ id: 'stone', color: 5, components: '{}' })
+      gives({ id: 'player_head', owner: 'Steve', attributes: [{ type: 'armor' }], rarity: 'rare' })
+      for (const odd of [{ color: 'rouge' }, { flags: ['HIDE_ENCHANTS'] }, { data: 5 }, { texture: 'ruby.png' }, { attributes: { armor: 5 } }, { colours: 1 }]) gives({ id: 'stone', ...odd })
+    },
+  }`)
+  plugin.enable()
+  plugin.events.onJoin(player)
+  const all = plain(take())
+  assert.deepEqual(all.filter(([call]) => call === 'giveItem').map(([, , { count, components }]) => [count, components]), [
+    [2, '{"minecraft:dyed_color":16711680,"minecraft:unbreakable":{},"minecraft:enchantment_glint_override":false}'],
+    [1, '{"minecraft:potion_contents":{"potion":"strength"},"minecraft:max_stack_size":16,"minecraft:custom_model_data":{"floats":[7]},"minecraft:tooltip_display":{"hide_tooltip":true}}'],
+    [1, '{"rarity":"epic","minecraft:custom_data":{"a":1}}'],
+    [1, '{"minecraft:lore":[],"minecraft:dyed_color":5}'],
+    [1, '{"minecraft:dyed_color":5}'],
+    [1, '{"minecraft:profile":"Steve","minecraft:attribute_modifiers":[{"type":"armor"}],"minecraft:rarity":"rare"}'],
+  ])
+  const said = all.filter(([call]) => call === 'log').map(([, , line]) => line)
+  const hints = ['components: {"dyed_color"', 'components: {"tooltip_display"', 'components: {"custom_data"', 'components: {"item_model"', 'components: {"attribute_modifiers"', '"colours", which means nothing']
+  assert.equal(said.length, hints.length)
+  hints.forEach((hint, i) => assert.ok(said[i].includes(hint), said[i]))
+})
+
+test('colours by their names, what a camera looks at, the middle of a border', async () => {
+  const { plugin, take } = await run(`import { server } from 'flint-plugin'
+  export default {
+    onJoin(player) {
+      const says = call => { try { call() } catch (error) { console.log(error.message) } }
+      player.fadeScreen('black', 1, 2, 3)
+      player.fadeScreen('Light Blue', 1, 2, 3)
+      player.fadeScreen('#ff8800', 1, 2, 3)
+      says(() => player.fadeScreen('rouge', 1, 2, 3))
+      player.giveItem({ id: 'leather_boots', color: 'red' })
+      player.giveItem({ id: 'leather_boots', color: 'dark_red' })
+      player.moveCamera([{ at: [0, 64, 0], lookAt: [0, 64, 10] }, { at: { x: 1, y: 80, z: 2 }, lookAt: player, ticks: '1s' }])
+      says(() => player.moveCamera([{ position: [0, 64, 0] }]))
+      server.setBorder('overworld', { center: [10, -20], size: 100 })
+      server.setBorder('overworld', { center: player, size: 100 })
+      says(() => server.placeTemplate('house', [0, 64, 0], { rotation: 90 }))
+      for (const turn of [90, -90, '180', 360, 'left']) server.placeTemplate('house', [0, 64, 0], { turn })
+      says(() => server.placeTemplate('house', [0, 64, 0], { turn: 45 }))
+    },
+  }`)
+  plugin.enable()
+  plugin.events.onJoin({ ...player, location: { dimension: { tag: 'nether' }, x: 1, y: 70, z: 2, yaw: 0, pitch: 0 } })
+  const all = plain(take())
+  const of = wanted => all.filter(([call]) => call === wanted).map(([, ...values]) => values)
+  assert.deepEqual(of('fadeScreen').map(([, color]) => color), [0, 0x3ab3da, 0xff8800])
+  assert.deepEqual(of('giveItem').map(([, { components }]) => components), ['{"minecraft:dyed_color":11546150}', '{"minecraft:dyed_color":11141120}'])
+  const [[, [first, second]]] = of('moveCamera')
+  assert.deepEqual([first.at.yaw, first.at.pitch], [0, 0])
+  assert.deepEqual([second.at.dimension, second.at.pitch, second.ticks], [{ tag: 'nether' }, 90, 20])
+  assert.deepEqual(of('setBorder').map(([, { centerX, centerZ, size }]) => [centerX, centerZ, size]), [[10, -20, 100], [1, 2, 100]])
+  assert.deepEqual(of('placeTemplate').map(values => values.at(-1).turn), ['right', 'left', 'around', 'none', 'left'])
+  const said = of('log').map(([, line]) => line)
+  const hints = [`fadeScreen: color is "rouge", not a colour: 'red', '#ff8800' or 0xff8800`, 'did you mean at?', 'did you mean turn?', 'one of none, right, around, left']
+  assert.equal(said.length, hints.length, said.join('\n'))
+  hints.forEach((hint, i) => assert.ok(said[i].includes(hint), said[i]))
+})
+
+test('a question and a menu with no more than a title and what is in them', async () => {
+  const { plugin, take } = await run(`import { ask, openMenu } from 'flint-plugin'
+  export default {
+    onJoin(player) {
+      player.ask('Sure?')
+      player.ask('Sure?', { yes: 'Join', no: 'No' })
+      ask(player, 'Where to?', ['Home', 'Spawn'])
+      player.ask('Sure?', { body: 'It costs 5' })
+      player.openMenu('Shop', ['bread', 'apple'])
+      player.openMenu('Shop', { 13: 'bread' }, () => {})
+      openMenu(player, 'Shop', 2, ['bread'])
+      openMenu(player, 'Shop', { rows: 3, items: ['bread'] })
+    },
+  }`, { showForm: () => 1, showMenu: () => 1 })
+  plugin.enable()
+  plugin.events.onJoin(player)
+  const all = plain(take())
+  assert.deepEqual(all.filter(([call]) => call === 'showForm').map(([, , { tag, val }]) => [tag, val.title, val.body, val.yes ?? val.buttons, val.no]), [
+    ['confirm', 'Sure?', '', 'Yes', 'No'], ['confirm', 'Sure?', '', 'Join', 'No'], ['buttons', 'Where to?', '', ['Home', 'Spawn'], undefined], ['confirm', 'Sure?', 'It costs 5', 'Yes', 'No'],
+  ])
+  assert.deepEqual(all.filter(([call]) => call === 'showMenu').map(([, , { title, rows, items }]) => [title, rows, items.map(({ slot, item }) => [slot, item.id])]), [
+    ['Shop', 1, [[0, 'bread'], [1, 'apple']]], ['Shop', 2, [[13, 'bread']]], ['Shop', 2, [[0, 'bread']]], ['Shop', 3, [[0, 'bread']]],
+  ])
+})
+
+test('what a player looks at', async () => {
+  const eyes = { dimension: { tag: 'overworld' }, x: 0, y: 65.62, z: 0, yaw: 0, pitch: 0 }
+  const hit = target => ({ target, x: 0, y: 65, z: 3, distance: 3 })
+  const stone = { tag: 'block', val: { pos: { dimension: { tag: 'overworld' }, x: 0, y: 65, z: 3 }, block: 'minecraft:stone', face: 'north' } }
+  const cow = { tag: 'entity', val: { id: 9, kind: 'minecraft:cow' } }
+  const { plugin, take } = await run(`export default {
+    onJoin(player) {
+      console.log(player.targetBlock()?.block, player.targetBlock(20).pos.z, player.targetEntity(20)?.kind, player.lookingAt(3).distance)
+    },
+    onWake(player) { console.log(player.targetBlock(), player.targetEntity(), player.lookingAt()) },
+  }`, { eyeLocation: () => eyes, raycast: (start, way, far, stops) => (far === 5 && stops.entities ? undefined : hit(stops.entities ? cow : stone)) })
+  plugin.enable()
+  plugin.events.onJoin(player)
+  const all = plain(take())
+  assert.deepEqual(all.filter(([call]) => call === 'raycast').map(([, , way, far, , who]) => [Math.round(way.z), far, who]), [[1, 5, 7], [1, 20, 7], [1, 20, 7], [1, 3, 7]])
+  assert.deepEqual(all.at(-1), ['log', 'info', 'minecraft:stone 3 minecraft:cow 3'])
+  // (Five blocks away there is nobody.)
+  plugin.events.onWake(player)
+  assert.match(plain(take()).at(-1)[2], /minecraft:stone.* undefined undefined$/)
+})
+
+test('the tags of a player', async () => {
+  const { plugin, take } = await run(`export default {
+    onJoin(player) { console.log(player.addTag('red'), player.hasTag('red'), player.tags().length, player.removeTag('red')) },
+  }`, { addEntityTag: true, hasEntityTag: true, entityTags: ['red'], removeEntityTag: false })
+  plugin.enable()
+  plugin.events.onJoin(player)
+  assert.deepEqual(plain(take()).map(one => one.slice(0, 3)), [['addEntityTag', 7, 'red'], ['hasEntityTag', 7, 'red'], ['entityTags', 7], ['removeEntityTag', 7, 'red'], ['log', 'info', 'true true 1 false']])
 })
 
 test('an open menu shows something else', async () => {

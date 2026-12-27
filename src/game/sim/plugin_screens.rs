@@ -25,6 +25,10 @@ pub(super) trait Deed {
     fn thrown(&self) -> &[ItemStack] {
         &[]
     }
+    /// The same, taken away to be thrown.
+    fn let_go(&mut self) -> Drops {
+        Drops::new()
+    }
     /// Whether it could not be done before plugins have said what comes out.
     fn waits(&self) -> bool {
         false
@@ -38,17 +42,26 @@ impl Deed for Drops {
     fn thrown(&self) -> &[ItemStack] {
         self
     }
+    fn let_go(&mut self) -> Drops {
+        std::mem::take(self)
+    }
 }
 
 impl Deed for (bool, Drops) {
     fn thrown(&self) -> &[ItemStack] {
         &self.1
     }
+    fn let_go(&mut self) -> Drops {
+        std::mem::take(&mut self.1)
+    }
 }
 
 impl<T> Deed for Result<(T, Drops), &'static str> {
     fn thrown(&self) -> &[ItemStack] {
         self.as_ref().map_or(&[], |(_, d)| d)
+    }
+    fn let_go(&mut self) -> Drops {
+        self.as_mut().map_or(Drops::new(), |(_, d)| std::mem::take(d))
     }
     fn waits(&self) -> bool {
         matches!(self, Err(ASK))
@@ -109,7 +122,25 @@ impl Sim {
                     return None;
                 }
             }
-            let r = self.on_view(id, &act)?;
+            // (Plugins are asked about a click as a whole.)
+            let by_rounds = !asks && !self.results_judged(id);
+            let begin = |s: &mut Sim, by_rounds| s.players.get_mut(&id).map(|p| (p.menu.by_rounds, p.menu.again) = (by_rounds, None));
+            begin(self, by_rounds);
+            let mut r = self.on_view_untold(id, &act)?;
+            for d in r.let_go() {
+                self.toss(id, d);
+            }
+            // `AbstractContainerMenu.doClick`: with the shift key, once more for as long as it gives the same.
+            for _ in 0..200 {
+                let Some(p) = self.players.get(&id).filter(|p| p.menu.again.is_some()) else { break };
+                // (These tell of each, `StonecutterMenu.quickMoveStack`.)
+                if matches!(p.menu.kind, MenuKind::Stonecutter | MenuKind::Cartography) {
+                    self.tell_inventory(id);
+                }
+                self.on_view_untold(id, &act)?;
+            }
+            begin(self, false);
+            self.tell_inventory(id);
             if !self.ask_results(id) || !r.waits() {
                 return Some(r);
             }

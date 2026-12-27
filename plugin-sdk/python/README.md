@@ -131,6 +131,11 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
   `open_menu(player, title="Shop", rows=1, items={0: "diamond", 8: "bread"})`,
   `server.set_inventory(player, {0: "iron_sword", 39: "iron_helmet"})`.
 - A button of a form can have its picture beside it: `buttons=["Bread", {"text": "Sword", "picture": "iron_sword"}]`.
+- With no more than a title a question and a menu are shorter still: `await player.ask("Sure?")`,
+  `await player.ask("Where to?", ["Home", "Spawn"])`, `player.open_menu("Shop", ["bread", "apple"], sell)`.
+- A colour is a name of the chat's or a dye's, `"#ff8800"` or `0xFF8800`: `player.fade_screen("black", 10, 20, 10)`,
+  `{"id": "leather_boots", "color": "red"}`.
+- `player.target_block(20)` and `player.target_entity(20)` are what they look at, or `None`.
 - What a block drops, or a chest holds, can be just named: `drops="ruby"`,
   `drops=["ruby", BlockDrop("stick", chance=0.5)]`.
 - What is as usual can be left out at the end of a call: `server.send_title(player, "Go!")`,
@@ -475,8 +480,9 @@ The values can be one tuple or list as well (`(player.uuid, "home")`), or have n
 What the game counts itself needs no keeping: `player.statistic("deaths")`, `player.statistic("mined")` for all blocks, and
 `server.top_statistic(10, "play_time")` for a list of who has the most, online or not (`name`, `uuid`, `value`; a time is in ticks).
 
-On an item stands what its `components` say: `ItemStack("tripwire_hook", name="Key", components={"custom_data": {"door": 3}})`,
-and `item_data(item).get("door")` reads it ([what else an item has](../guide/items.md#what-else-an-item-has)).
+What you keep on an item is its `custom_data`: `ItemStack("tripwire_hook", name="Key", custom_data={"door": 3})`, and
+`item_data(item).get("door")` reads it. So stand `color`, `unbreakable`, `potion` and more beside its name, and all others in
+`components` ([what else an item has](../guide/items.md#what-else-an-item-has)).
 An entity's data can be said in [plain words](../guide/mobs.md#an-entitys-data-in-plain-words), too: `server.spawn_entity("zombie", at, {"name": "§cBoss",
 "health": 200, "equipment": {"hand": "iron_sword"}})`. `snbt(server.entity_data(mob))["Health"]` reads what the game keeps of a mob, or of a chest with `server.block_data(pos)`.
 

@@ -1,5 +1,6 @@
 # Live updates after plugins and data packs changed under the running server (Java 26.4.1):
-# when does the update go ahead, when is it refused, and does live-updates.log say why?
+# are they told again of what their games learned on joining, and does live-updates.log say why an
+# update did not happen? (For Bedrock, and for updates that have to wait: bedrock_tests/brejoin.js.)
 #
 #   python3 tools/upgrade_packs_bot.py <flint> <cache folder> <new folder> <java port> <plugins folder>
 #
@@ -36,6 +37,18 @@ def on_packet(self, pid, data):
     if self.state == 'config' and pid == 9:
         self.send(6, data[:16] + b'\x00')  # the pack built from what plugins add: loaded
         self.has_pack = data[:16]
+    if self.state == 'config' and pid == 8:
+        self.packs.append(('gone', data[1:17]))
+    if self.state == 'config' and pid == 7:
+        # The entries of a registry, by their names.
+        n, j = rvi(data, 0); of = data[j:j + n].decode(); j += n
+        count, j = rvi(data, j)
+        n, j = rvi(data, j)
+        self.told.append((of, count, data))
+    if self.state == 'play' and pid == 51:
+        self.logins += 1
+    if self.state == 'play' and pid == 108:
+        self.hand = data[0]
     if self.state == 'play' and pid == 83:
         # Another one, after an update: loaded as well.
         self.packs.append(('new', data[:16])); self.has_pack = data[:16]
@@ -69,7 +82,15 @@ javabot.Client.tables = property(lambda self: self.__dict__.setdefault('_tables'
 javabot.Client.has_pack = None
 javabot.Client.packs = property(lambda self: self.__dict__.setdefault('_packs', []))
 
+# How often it was let into the world, and the registries it was told of: (name, how many, all).
+javabot.Client.logins = 0
+javabot.Client.told = property(lambda self: self.__dict__.setdefault('_told', []))
+
 javabot.Client.on_packet = on_packet
+
+def enchantments(bot):
+    """What the bot was told of them last."""
+    return next((data for of, _, data in reversed(bot.told) if of == 'minecraft:enchantment'), b'')
 
 def check(cond, what):
     global ok
@@ -133,21 +154,47 @@ try:
     check('Updated to' in update(a), 'a pack changes what an enchantment does: the update goes ahead with a player online')
     check(not disconnected(a), 'the player stayed')
 
-    now = pid()
+    check(a.logins == 1 and b'runes:' not in enchantments(a), 'and was told nothing again so far')
+
+    # What a game was told on joining is another thing now: it is told again, and stays connected.
+    def stays(bot, what, again):
+        """An update with the bot online: whether it went through the lists again."""
+        name, was, chat, told, at = bot.name, bot.logins, len(text('server.log')), bot.id, list(bot.pos)
+        said = update(bot)
+        check('Updated to' in said and ('told anew' in said) == again, f'{what}: the update goes ahead')
+        end = time.time() + 10
+        while time.time() < end and bot.logins < was + again:
+            bot.pump(0.2)
+        bot.pump(1)
+        check(not disconnected(bot) and bot.state == 'play', f'{name} stayed connected')
+        check(bot.logins == was + again, f'{name} was ' + ('let into the world again' if again else 'told nothing again'))
+        check(bot.id == told and max(abs(p - q) for p, q in zip(bot.pos, at)) < 0.1, f'{name} is who and where they were')
+        lines = [l for l in text('server.log')[chat:].splitlines() if 'the game' in l and name in l]
+        check(not lines, f'nobody hears that {name} left or joined: {lines}')
+        return said
+
+    b = javabot.join('Bob')
+    # (A slot of the hotbar that is not the first, which a new world begins with.)
+    a.send(54, struct.pack('>h', 4))
+    a.pump(0.5)
     shutil.copy(f'{PLUGINS}/runes.wasm', f'{DIR}/plugins/runes.wasm')
-    said = update(a)
-    check('Update failed' in said and 'the enchantment runes:' in said and 'Java players' in said, 'a plugin brings enchantments a player was never told of: refused, and the file says why')
-    check(pid() == now and not disconnected(a), 'the old version runs on, and the player stayed')
+    a.hand = None
+    stays(a, 'a plugin brings enchantments', True)
+    check(a.hand == 4, 'what they had in hand is in their hand')
+    check(b'runes:' in enchantments(a), 'the player\'s game knows of them now')
+    b.pump(3)
+    check(b.logins == 2 and b'runes:' in enchantments(b) and not disconnected(b), 'and so does the other one\'s')
+    b.sock.close()
+    a.pump(1)
+    stays(a, 'nothing changed', False)
+    os.remove(f'{DIR}/plugins/runes.wasm')
+    stays(a, 'without the plugin the numbers of the others move', True)
+    check(b'runes:' not in enchantments(a), 'the player\'s game has forgotten them')
+    shutil.copy(f'{PLUGINS}/runes.wasm', f'{DIR}/plugins/runes.wasm')
+    stays(a, 'they come back', True)
     a.sock.close()
     time.sleep(1)
-    check('Updated to' in update(), 'with nobody online the same update goes ahead')
     b = javabot.join('Bob')
-    check(b.id is not None, 'a player joins the new version')
-    check('Updated to' in update(b), 'whoever was told of them can be carried on')
-    os.remove(f'{DIR}/plugins/runes.wasm')
-    said = update(b)
-    check('Update failed' in said, 'without the plugin the numbers of the others move: refused')
-    shutil.copy(f'{PLUGINS}/runes.wasm', f'{DIR}/plugins/runes.wasm')
 
     # What stops the new version is told by the old one, not only that it stopped.
     settings = text('flint.toml')
@@ -195,17 +242,17 @@ try:
     put()
     c.pump(8)
     check(pid() == now and text('live-updates.log')[before:] == '' and 'is what runs here already' in text('server.log'), 'the same program written again is no update')
+    # Blocks and enchantments at once: the game loads the new pack on the way.
     os.remove(f'{DIR}/plugins/runes.wasm')
+    open(f'{DIR}/plugins/lamps.js', 'w').write(lamps)
+    was, came = c.logins, c.has_pack
     put(b'\0')
-    c.pump(12)
-    said = text('live-updates.log')[before:]
-    check(said.count('Update failed') == 1 and 'tries again by itself' in said, 'a new file, and a player who cannot go on: refused once, and said what comes')
-    c.sock.close()
     end = time.time() + 30
-    while time.time() < end and '] Updated to' not in text('live-updates.log')[before:]:
-        time.sleep(0.2)
-    print(text('live-updates.log')[before:])
-    check('] Updated to' in text('live-updates.log')[before:], 'the player leaves, and the update goes on')
+    while time.time() < end and c.logins == was:
+        c.pump(0.5)
+    c.pump(1)
+    check('] Updated to' in text('live-updates.log')[before:] and 'Update failed' not in text('live-updates.log')[before:], 'a new file, and all of it changes: the update goes on by itself')
+    check(c.logins == was + 1 and not disconnected(c) and c.has_pack != came and len(c.tables[-1]) == 2, 'the player has the lists, the pack and the blocks of now')
 finally:
     os.kill(pid(), signal.SIGTERM)
     server.wait(20)

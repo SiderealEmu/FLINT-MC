@@ -267,7 +267,7 @@ impl Sim {
     }
 
     /// What the trading screen did outside itself: a trade (`MerchantResultSlot.onTake`:
-    /// the stat, then `notifyTrade` on the villager) or new payment (`notifyTradeUpdated`).
+    /// `notifyTrade` on the villager, then the stat) or new payment (`notifyTradeUpdated`).
     pub(super) fn trade_fx(&mut self, player: i32, fx: Fx) {
         let Some(villager) = self.trading_with(player) else { return };
         if villager == trade::NOBODY {
@@ -278,12 +278,7 @@ impl Sim {
         }
         match fx {
             Fx::Trade(index) => {
-                self.award_custom(player, custom::TRADED_WITH_VILLAGER, 1);
-                // `notifyTrade`: the trade trigger sees the offer's result.
-                if let Some(sell) = self.mobs.list.get(&villager).and_then(|m| villager::offers(m).get(index as usize).map(|o| o.sell.clone())) {
-                    self.adv_trade(player, villager, &sell);
-                    self.plugin_trade(player, villager, &sell);
-                }
+                let sell = self.mobs.list.get(&villager).and_then(|m| villager::offers(m).get(index as usize).map(|o| o.sell.clone()));
                 let Some(who) = self.players.get(&player).map(|p| p.snap.uuid) else { return };
                 let trader = self.is_wandering_trader(villager);
                 let notify = |m: &mut mob::Mob, cx: &mut mob::Cx| {
@@ -299,6 +294,14 @@ impl Sim {
                     let at = [m.pos[0], m.pos[1] + 0.5, m.pos[2]];
                     let vel = [(fastrand::f64() * 0.2 - 0.1) * 2.0, fastrand::f64() * 0.2 * 2.0, (fastrand::f64() * 0.2 - 0.1) * 2.0];
                     self.spawn_entity(at, vel, Body::Xp { value: value as i16, count: 1 });
+                }
+                // `notifyTrade`: the trade trigger sees the offer's result, the statistic comes last.
+                if let Some(sell) = &sell {
+                    self.adv_trade(player, villager, sell);
+                }
+                self.award_custom(player, custom::TRADED_WITH_VILLAGER, 1);
+                if let Some(sell) = &sell {
+                    self.plugin_trade(player, villager, sell);
                 }
                 // The screen's copy keeps the villager's experience for the bar.
                 if let Some(m) = self.mobs.list.get(&villager) {

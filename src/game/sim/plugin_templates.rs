@@ -18,7 +18,8 @@ use crate::world::worldgen::structure::template::{self, Template};
 const SIDE_MAX: i32 = 48;
 
 fn find(id: &str) -> Result<Arc<Template>, String> {
-    template::find(id).ok_or_else(|| format!("there is no template {}", full(id)))
+    // (`stall` is the plugin's own `shop:stall`, unless the game has one of that name.)
+    template::find(&own_names::template(id)).ok_or_else(|| format!("there is no template {}", full(id)))
 }
 
 pub(super) fn turned(turn: pl::TemplateTurn) -> Rotation {
@@ -138,7 +139,12 @@ impl Sim {
 
     pub(super) fn plug_place_structure(&mut self, id: &str, at: pl::BlockPos) -> Result<(), String> {
         let id = &*own_names::own(id, |n| structure::registry().def(n).is_some());
-        let d = structure::registry().def(id).ok_or_else(|| crate::plugin::near::of("structure", &full(id), "worldgen/structure"))?;
+        let d = structure::registry().def(id).ok_or_else(|| {
+            if find(id).is_ok() {
+                return format!("{id} is a template and not a structure: `place-template` places it");
+            }
+            crate::plugin::near::of("structure", &full(id), "worldgen/structure")
+        })?;
         let pos = self.plug_block(at)?;
         self.build_structure(d, pos).map_err(why)
     }

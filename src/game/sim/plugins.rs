@@ -142,6 +142,13 @@ fn same_picture(a: &pl::ScreenPicture, b: &pl::ScreenPicture) -> bool {
     (a.width, a.height, a.corner as u8, a.x, a.y) == (b.width, b.height, b.corner as u8, b.x, b.y) && a.pixels == b.pixels
 }
 
+/// Whoever says 50 for a half is told, once: a bar goes from 0 to 1. (A little more comes of dividing.)
+fn part_of_whole(what: &str, part: f32) {
+    if part >= 2.0 {
+        crate::plugin::odd::say(format!("how far {what} goes is a number from 0 to 1, and more than 1 was given, which is as good as 1. Of 100 percent, it is `percent / 100`"));
+    }
+}
+
 /// A dimension as plugins are told of it: vanilla's three by name, a data pack's by its place
 /// in the world's list.
 pub(super) fn api_dim(d: Dim) -> pl::Dimension {
@@ -1292,7 +1299,7 @@ impl Sim {
     fn plugin_ready_late(&mut self) {
         for id in self.plugins.unready.clone() {
             match self.players.get(&id) {
-                Some(p) if p.carried_over || p.snap.edition == Edition::Java && p.spawn_protection == 0 => self.plugin_ready(id),
+                Some(p) if p.carried_over && !p.told_anew || p.snap.edition == Edition::Java && p.spawn_protection == 0 => self.plugin_ready(id),
                 Some(_) => {}
                 None => self.plugins.unready.retain(|p| *p != id),
             }
@@ -2783,6 +2790,14 @@ impl pl::Host for Sim {
         self.plug_hide(id, Some(seen_by))
     }
 
+    fn keep_out_of_view(&mut self, id: i32, of: Vec<String>) -> Result<(), String> {
+        self.plug_keep_out_of_view(id, of)
+    }
+
+    fn out_of_view_of(&self, id: i32) -> Vec<String> {
+        self.players.get(&id).iter().flat_map(|p| &p.out_of_view_of).map(|u| u.to_string()).collect()
+    }
+
     fn show_own_body(&mut self, id: i32, shown: bool) {
         if let Some(p) = self.players.get(&id).filter(|_| pl::content::get().is_some_and(|c| c.own_body)) {
             p.send(Event::OwnBody { shown });
@@ -2937,7 +2952,8 @@ impl pl::Host for Sim {
     }
 
     fn can_see(&self, viewer: i32, id: i32) -> bool {
-        self.players.get(&viewer).is_none_or(|p| !p.cannot_see.contains(&id))
+        let Some(v) = self.players.get(&viewer) else { return true };
+        !v.cannot_see.contains(&id) && self.players.get(&id).is_none_or(|p| p.out_of_view_of.binary_search(&v.snap.uuid).is_err())
     }
 
     fn carried_over(&self, id: i32) -> bool {
@@ -3130,7 +3146,8 @@ impl pl::Host for Sim {
     fn set_experience(&mut self, id: i32, level: i32, progress: f32) {
         if let Some(p) = self.players.get_mut(&id) {
             p.xp_level = level;
-            p.xp_progress = progress.min(0.9999);
+            part_of_whole("experience", progress);
+            p.xp_progress = progress.min(0.9999).max(0.0);
             p.xp_total = xp_for_level(level) + (p.xp_progress * Player::xp_needed(level) as f32) as i32;
             p.xp_dirty = true;
         }
@@ -3584,6 +3601,27 @@ impl pl::Host for Sim {
                 m.set_custom_name(name.map(|n| Arc::new(Tag::String(n.to_string()))));
             }
         }
+    }
+
+    fn entity_tags(&mut self, id: i32) -> Vec<String> {
+        if self.plug_find(id) { self.ent_tags(id).iter().map(|tag| tag.to_string()).collect() } else { Vec::new() }
+    }
+
+    fn has_entity_tag(&mut self, id: i32, tag: &str) -> bool {
+        self.plug_find(id) && self.ent_tags(id).iter().any(|one| **one == *tag)
+    }
+
+    fn add_entity_tag(&mut self, id: i32, tag: &str) -> Result<bool, String> {
+        if !self.plug_find(id) {
+            return Ok(false);
+        }
+        let new = self.set_ent_tag(id, tag, true);
+        // (Those who have it, and those who have too many.)
+        if !new && !self.has_entity_tag(id, tag) { Err("nobody can have more than 1024 tags".into()) } else { Ok(new) }
+    }
+
+    fn remove_entity_tag(&mut self, id: i32, tag: &str) -> bool {
+        self.plug_find(id) && self.set_ent_tag(id, tag, false)
     }
 
     fn get_mob(&mut self, id: i32) -> Option<pl::MobState> {
@@ -4580,7 +4618,10 @@ impl pl::Host for Sim {
         match progress {
             None => self.machine_cracks_gone(at),
             Some(_) if registry().info(self.bs(at)).has(flag::AIR) => return Err("there is no block there".into()),
-            Some(p) => self.machine_cracks(at, p),
+            Some(p) => {
+                part_of_whole("the cracks of a block", p);
+                self.machine_cracks(at, p)
+            }
         }
         Ok(())
     }
@@ -5128,6 +5169,7 @@ impl pl::Host for Sim {
     fn set_boss_bar(&mut self, plugin: &str, id: i32, bar: &str, look: &pl::BossBar) {
         let Some(p) = self.players.get(&id) else { return };
         let mut look = look.clone();
+        part_of_whole("a boss bar", look.progress);
         look.progress = if look.progress.is_finite() { look.progress.clamp(0.0, 1.0) } else { 0.0 };
         let send = |uuid: Uuid, op: BossOp| p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid, op })));
         let (color, style) = (look.color as u8, look.style as u8);

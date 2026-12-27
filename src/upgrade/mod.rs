@@ -18,7 +18,7 @@ pub mod sockets;
 pub(crate) mod told;
 
 use crate::config::Config;
-use crate::game::{Busy, Edition, GameHandle, Resume, Whereabouts};
+use crate::game::{Busy, GameHandle, Resume, Whereabouts};
 use parking_lot::Mutex;
 use relay::Mux;
 use std::collections::{HashMap, HashSet};
@@ -27,7 +27,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use told::{InTheWay, Online, Told};
+pub use told::Who;
+use told::{InTheWay, Told};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -85,9 +86,8 @@ type UdpFeed = Arc<dyn Fn(SocketAddr, &[u8]) + Send + Sync>;
 
 /// A connection in play.
 struct Connection {
-    edition: Edition,
-    /// A Java player's game has the companion mod.
-    has_mod: bool,
+    /// Whose it is, as far as it matters to what the game was told.
+    who: Who,
     tx: mpsc::UnboundedSender<ParkReq>,
 }
 
@@ -107,7 +107,7 @@ struct Global {
     /// Flint looks at its own file by itself (`watch_binary`).
     watches: AtomicBool,
     /// An update to that file goes on when these players have left.
-    waits: Mutex<Option<Online>>,
+    waits: Mutex<Option<Vec<Who>>>,
     ctx: Mutex<Option<Ctx>>,
     /// The older process this one took over from: it relays the sessions it still holds.
     upstream: Mutex<Option<Arc<Mux>>>,
@@ -194,8 +194,15 @@ pub struct Registration {
 impl Registration {
     /// Whether the player's game has the companion mod.
     pub fn has_mod(&self, has: bool) {
-        if let Some(c) = g().conns.lock().get_mut(&self.id) {
-            c.has_mod = has;
+        if let Some(Who::Java { has_mod, .. }) = g().conns.lock().get_mut(&self.id).map(|c| &mut c.who) {
+            *has_mod = has;
+        }
+    }
+
+    /// Whether a Bedrock game that is sent out finds the way back by itself.
+    pub fn returns(&self, can: bool) {
+        if let Some(Who::Bedrock { returns }) = g().conns.lock().get_mut(&self.id).map(|c| &mut c.who) {
+            *returns = can;
         }
     }
 }
@@ -207,10 +214,10 @@ impl Drop for Registration {
 }
 
 /// Register a connection that reached play (and can be handed over from now on).
-pub fn register(edition: Edition) -> Registration {
+pub fn register(who: Who) -> Registration {
     let (tx, rx) = mpsc::unbounded_channel();
     let id = g().next_conn.fetch_add(1, Ordering::Relaxed);
-    g().conns.lock().insert(id, Connection { edition, has_mod: false, tx });
+    g().conns.lock().insert(id, Connection { who, tx });
     Registration { id, rx }
 }
 
@@ -532,6 +539,9 @@ struct Session {
     /// Where it was, if the world is another one now (`/backup restore`).
     from: Option<At>,
     busy: Busy,
+    /// The lists that its game was told are others now: it has to hear all of them again
+    /// (`Told`). A version that does not know this field is not asked for it.
+    again: bool,
     /// The edition's own record (see `java::Record`, `bedrock::Record`).
     record: serde_json::Value,
 }
@@ -718,7 +728,7 @@ impl Takeover {
         });
         set_gate(Gate::Open);
         for (s, link) in carried {
-            let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking, from: s.from.and_then(|a| a.there()), busy: s.busy };
+            let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking, from: s.from.and_then(|a| a.there()), busy: s.busy, anew: s.again };
             match link {
                 Carry::Java(stream) => crate::java::resume_relayed(stream, s.record, resume, cfg.clone(), game.clone()),
                 Carry::Bedrock(rx) => crate::bedrock::resume_relayed(mux.clone(), s.sid, rx, s.record, resume, cfg.clone(), game.clone()),
@@ -919,6 +929,16 @@ struct Check {
     bedrock: bool,
 }
 
+impl Check {
+    /// Whether the new version speaks with this game. (Older Java games are turned to today's.)
+    fn speaks(&self, who: Who) -> bool {
+        match who {
+            Who::Java { .. } => self.java,
+            Who::Bedrock { .. } => self.bedrock,
+        }
+    }
+}
+
 /// Ask the new binary what it is, before anything changes.
 async fn preflight(exe: &std::path::Path) -> Result<Check, String> {
     if !exe.is_file() {
@@ -961,9 +981,9 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
     let mut starting = start_child(ctx, &exe).map_err(|(e, _)| e)?;
     let ready = match starting.ready(mark).await {
         // (Asked now as well, so that a hopeless update stops nobody.)
-        Ok((s, told, edits)) => match in_the_way(&check, told.as_ref()) {
-            None => Ok((s, told, edits)),
-            Some(w) => {
+        Ok((s, told, edits)) => match told_again(&check, told.as_ref(), &in_play()) {
+            Ok(_) => Ok((s, told, edits)),
+            Err(w) => {
                 // (Ended before it hears that nobody talks to it any more, and complains.)
                 let _ = starting.child.kill();
                 Err((put_off(ctx, &exe, rewind.is_some(), w), Some(&mut starting.child)))
@@ -999,38 +1019,40 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let paused = Instant::now();
-    let why = stopping().or_else(|| in_the_way(&check, told.as_ref()).map(|w| put_off(ctx, &exe, rewind.is_some(), w)));
-    if let Some(why) = why {
-        let _ = child.kill();
-        let _ = child.wait();
-        set_gate(Gate::Open);
-        return Err(why);
-    }
+    // (In the order they joined: the next process lets them back in in that order.)
+    let conns = in_play();
+    let again = match stopping() {
+        Some(why) => Err(why),
+        None => told_again(&check, told.as_ref(), &conns).map_err(|w| put_off(ctx, &exe, rewind.is_some(), w)),
+    };
+    let again = match again {
+        Ok(again) => again,
+        Err(why) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            set_gate(Gate::Open);
+            return Err(why);
+        }
+    };
 
     // Every connection in play stops where it is and gives up its network end.
-    // (In the order they joined: the next process lets them back in in that order.)
-    let mut conns: Vec<(u64, Edition, mpsc::UnboundedSender<ParkReq>)> = g.conns.lock().iter().map(|(id, c)| (*id, c.edition, c.tx.clone())).collect();
-    conns.sort_unstable_by_key(|c| c.0);
     let mut waiting = Vec::new();
-    for (_, edition, tx) in conns {
-        let speaks = match edition {
-            Edition::Java => check.java,
-            Edition::Bedrock => check.bedrock,
-        };
-        if speaks {
+    for (_, who, tx) in conns {
+        if check.speaks(who) {
             let (reply, rx) = oneshot::channel();
             if tx.send(ParkReq::Park(reply)).is_ok() {
-                waiting.push(rx);
+                waiting.push((rx, again.contains(&who)));
             }
         } else {
             let _ = tx.send(ParkReq::Kick("The server was updated to a newer Minecraft version. Update your game, then join again.".into()));
         }
     }
-    let mut parked = Vec::new();
+    let (mut parked, mut hear_again) = (Vec::new(), Vec::new());
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    for rx in waiting {
+    for (rx, again) in waiting {
         if let Ok(Ok(p)) = tokio::time::timeout_at(deadline, rx).await {
             parked.push(p);
+            hear_again.push(again);
         }
     }
 
@@ -1085,7 +1107,7 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
         let from = rewind.is_some().then(|| was.at.into());
         // (In a world of another day the block may be another one.)
         let busy = if rewind.is_some() { Busy::default() } else { was.busy };
-        sessions.push(Session { sid: sid as u32, edition: edition.into(), sprinting: was.sprinting, sneaking: was.sneaking, from, busy, record });
+        sessions.push(Session { sid: sid as u32, edition: edition.into(), sprinting: was.sprinting, sneaking: was.sneaking, from, busy, again: hear_again[sid], record });
     }
     let mut routes: Vec<String> = crate::bedrock::route_addrs().iter().map(|a| a.to_string()).collect();
     routes.extend(g.legacy.lock().iter().map(|a| a.to_string()));
@@ -1122,7 +1144,7 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
             ctx.game.thaw();
             drop(io);
             for (p, s) in parked.into_iter().zip(handoff.sessions) {
-                let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking, from: None, busy: s.busy };
+                let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking, from: None, busy: s.busy, anew: false };
                 match p {
                     Parked::Java(p) => p.resume_here(resume, ctx.cfg.clone(), ctx.game.clone()),
                     Parked::Bedrock(p) => p.resume_here(resume, ctx.game.clone()),
@@ -1182,8 +1204,12 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
     }
     ctx.game.discard().await;
     g.settled.store(true, Ordering::Release);
+    let of_them = match hear_again.iter().filter(|a| **a).count() {
+        0 => String::new(),
+        n => format!(", {n} of whom are told anew what a game hears on joining"),
+    };
     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
-    let msg = format!("Updated to version {} (process {pid}); {n} player(s) stayed connected, paused {:.0} ms", check.version, ms(paused.elapsed()));
+    let msg = format!("Updated to version {} (process {pid}); {n} player(s) stayed connected{of_them}, paused {:.0} ms", check.version, ms(paused.elapsed()));
     log::info!(
         "{msg}: {:.0} ms to stop the connections, {:.0} ms to save ({saved} chunk(s)), {:.0} ms for the new version to open the world. Before the pause the new version took {:.0} ms to get ready. This process now only relays the players' connections.",
         ms(parked_at - paused),
@@ -1194,29 +1220,22 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
     Ok(msg)
 }
 
-/// Whether the players who are online now (those whose games the new version speaks with) could
-/// not go on with it, and why. `told`: what it tells players who join.
-fn in_the_way(check: &Check, told: Option<&Told>) -> Option<InTheWay> {
-    let online = online(check.java, check.bedrock);
-    if !(online.java || online.bedrock) {
-        return None;
-    }
-    Told::here().stands_in_the_way(told?, online)
+/// The connections in play, in the order the players joined.
+fn in_play() -> Vec<(u64, Who, mpsc::UnboundedSender<ParkReq>)> {
+    let mut conns: Vec<_> = g().conns.lock().iter().map(|(id, c)| (*id, c.who, c.tx.clone())).collect();
+    conns.sort_unstable_by_key(|c| c.0);
+    conns
 }
 
-/// Who is online now, of the editions asked for.
-fn online(java: bool, bedrock: bool) -> Online {
-    let mut online = Online::default();
-    for c in g().conns.lock().values() {
-        match c.edition {
-            Edition::Java => {
-                online.java |= java;
-                online.java_mod |= java && c.has_mod;
-            }
-            Edition::Bedrock => online.bedrock |= bedrock,
-        }
+/// Who of these players (those whose games the new version speaks with) has to be told everything
+/// anew by it; or why it cannot take over while they are here. `told`: what it tells players who
+/// join.
+fn told_again(check: &Check, told: Option<&Told>, conns: &[(u64, Who, mpsc::UnboundedSender<ParkReq>)]) -> Result<HashSet<Who>, InTheWay> {
+    let here: HashSet<Who> = conns.iter().map(|c| c.1).filter(|w| check.speaks(*w)).collect();
+    match told {
+        Some(new) if !here.is_empty() => Told::here().again(new, here),
+        _ => Ok(HashSet::new()),
     }
-    online
 }
 
 /// What is said of an update that players stand in the way of: `watch_binary` goes on with it
@@ -1364,7 +1383,7 @@ pub async fn watch_binary() {
         }
         let now = OnDisk::look(&exe);
         if now.is_none() || now == current {
-            let gone = now.is_some() && now == *g().taken.lock() && g().waits.lock().is_some_and(|who| !who.meets(online(true, true)));
+            let gone = now.is_some() && now == *g().taken.lock() && g().waits.lock().as_ref().is_some_and(|w| !g().conns.lock().values().any(|c| w.contains(&c.who)));
             if gone && !g().busy.load(Ordering::Acquire) {
                 log::info!("The players whom the update to {} waited for have left: updating", exe.display());
                 if run(None).await.is_ok() {
