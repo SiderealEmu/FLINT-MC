@@ -194,6 +194,31 @@ fn packs_say_what_suffocates_and_what_hurts_nobody() {
     assert_eq!((suffocate(), hurts()), ([true, true, false, false, true], [true, true, true]));
 }
 
+/// Switching a pack on or off is about the packs that are known: one that came since is not one that somebody
+/// turned off, so the next `/reload` takes it (and `/datapack list` knows it).
+#[test]
+fn a_new_pack_is_not_a_disabled_one() {
+    let Some(_) = own_process(module_path!(), "a_new_pack_is_not_a_disabled_one") else { return };
+    let mut s = sim("new-packs");
+    let on = |s: &Sim| s.cmd.fns.selected.join(" ");
+    write_pack(&s, "p", &[("a/function/p.mcfunction", "say p")]);
+    run(&mut s, "reload");
+    assert_eq!(on(&s), "vanilla file/p");
+    write_pack(&s, "q", &[("a/function/q.mcfunction", "say q")]);
+    run(&mut s, "datapack disable \"file/p\"");
+    assert_eq!(on(&s), "vanilla");
+    run(&mut s, "datapack enable \"file/q\"");
+    assert_eq!(on(&s), "vanilla", "nobody has looked for new ones yet");
+    run(&mut s, "reload");
+    assert_eq!(on(&s), "vanilla file/q");
+    // What the list has found is known, so it is turned off with the next change.
+    write_pack(&s, "r", &[("a/function/r.mcfunction", "say r")]);
+    run(&mut s, "datapack list");
+    run(&mut s, "datapack enable \"file/p\"");
+    run(&mut s, "reload");
+    assert_eq!(on(&s), "vanilla file/q file/p");
+}
+
 /// Write a pack with these files into the world's folder.
 pub(super) fn write_pack(s: &TestSim, name: &str, files: &[(&str, &str)]) {
     let root = s.dir.join("datapacks").join(name);

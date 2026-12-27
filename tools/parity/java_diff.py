@@ -68,6 +68,39 @@ def text(d, j=0):
     return json.dumps(plain(v), sort_keys=True, ensure_ascii=False), k
 
 
+def profile(d, j):
+    """Whose looks a mannequin has (`ResolvableProfile.STREAM_CODEC`), and where it ends."""
+    def word(j):
+        n, j = rvi(d, j)
+        return d[j:j + n].decode(), j + n
+
+    def maybe(j, read):
+        return read(j + 1) if d[j] else (None, j + 1)
+
+    def uuid(j):
+        return d[j:j + 16].hex(), j + 16
+
+    if d[j]:
+        who, j = uuid(j + 1)
+        name, j = word(j)
+    else:
+        name, j = maybe(j + 1, word)
+        who, j = maybe(j, uuid)
+    n, j = rvi(d, j)
+    out = [name, who]
+    for _ in range(n):
+        key, j = word(j)
+        value, j = word(j)
+        signed, j = maybe(j, word)
+        out += [key, value, signed]
+    # (A texture, a cape, wings and a model of its own.)
+    for _ in range(3):
+        v, j = maybe(j, word)
+        out.append(v)
+    slim, j = maybe(j, lambda j: (d[j], j + 1))
+    return out + [slim], j
+
+
 # What only the last word counts of within a step, and up to where a line says what it is about.
 LAST = {
     'block_update': r'\([^)]*\)', 'set_health': '', 'set_experience': '', 'set_entity_data': r'\S+ [^=:]*',
@@ -411,6 +444,8 @@ class Bot(javabot.Client):
                     j = i
                 out.append(f'{self.ent(e)} {key}:t{t}={n} {" ".join(sorted(dots))}')
                 continue
+            elif t == 41:
+                v, j = profile(d, j)
             elif t in SIZES:
                 out.append(f'{self.ent(e)} {key}:t{t}={d[j:j + SIZES[t]].hex()}')
                 j += SIZES[t]

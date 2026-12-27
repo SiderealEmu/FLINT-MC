@@ -321,8 +321,9 @@ impl Functions {
         }
     }
 
-    /// Find the packs again, choose the enabled ones (`selection` from `/datapack`, else
-    /// level.dat plus any new pack nobody disabled), and load their functions and tags.
+    /// Find the packs again, choose the enabled ones (level.dat's plus any new pack nobody disabled), and load
+    /// their functions and tags. With a `selection` (from `/datapack`) it stays with the packs that are known:
+    /// a new one is not one that somebody turned off, and the next `/reload` turns it on.
     /// False: a pack file could not be read, and (like vanilla) nothing changed, not even
     /// which packs are enabled. At startup Flint then goes on with the vanilla pack alone
     /// (vanilla refuses to start; its `--safeMode` does the same). If it is a plugin's pack, only that
@@ -335,7 +336,8 @@ impl Functions {
     /// cannot be read, they are left out.
     pub fn reload_new(&mut self, selection: Option<Vec<String>>, new: &[String]) -> bool {
         // (At the start `start_packs` has told of them.)
-        let found = packs::discover(&self.dir, self.generation != 0);
+        let known = selection.is_some();
+        let found = if known { std::mem::take(&mut self.packs) } else { packs::discover(&self.dir, self.generation != 0) };
         let (enabled, disabled) = packs::read_selection(&self.dir);
         let sel: Vec<String> = match selection {
             Some(s) => s.into_iter().filter(|id| found.iter().any(|p| &p.id == id)).collect(),
@@ -365,6 +367,9 @@ impl Functions {
             log::error!("Registry loading errors:\n{}", errors.join("\n"));
             if !first {
                 log::warn!("Failed to execute reload: keeping the old data");
+                if known {
+                    self.packs = found;
+                }
                 return false;
             }
             log::error!("Failed to load datapacks: starting with the vanilla data pack only. Fix the data packs above (vanilla would not start with them)");
@@ -385,6 +390,13 @@ impl Functions {
         self.selected = counts;
         self.left_out = left_out;
         true
+    }
+
+    /// Which packs there are now (`PackRepository.reload`). Those that have gone are not among the enabled any more.
+    fn look_for_packs(&mut self, tell: bool) {
+        self.packs = packs::discover(&self.dir, tell);
+        let there = &self.packs;
+        self.selected.retain(|id| there.iter().any(|p| &p.id == id));
     }
 
     /// Plugins with other commands are about to come: what is wrong with functions is told when they are there.
@@ -1133,6 +1145,8 @@ impl Sim {
                 plugin_packs::tell_waits("what names something of that cannot be read before");
             }
             packs.map(plugin_packs::put);
+            // (The new ones are known now all the same.)
+            self.cmd.fns.look_for_packs(false);
             self.fail(src, Text::key("commands.reload.failure"));
         }
         Ok(0)
@@ -1144,7 +1158,7 @@ impl Sim {
             Some("list") => {
                 // `PackRepository.reload`: the list finds new packs (enable and disable only
                 // know the packs found by the last list or reload).
-                self.cmd.fns.packs = packs::discover(&self.cmd.fns.dir, true);
+                self.cmd.fns.look_for_packs(true);
                 let fresh = &self.cmd.fns.packs;
                 let enabled: Vec<&Pack> = self.cmd.fns.selected.iter().filter_map(|id| fresh.iter().find(|p| &p.id == id)).collect();
                 // Packs that need experiments this world lacks are not listed.
