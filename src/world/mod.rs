@@ -1600,9 +1600,9 @@ impl World {
         let tracks = self.at(pos);
         {
             let mut all = tracks.ticks.lock();
-            all.load_chunk(pos, &chunk.extra.see(), self.game_time());
+            all.load_chunk(pos, &chunk.extra.see());
             if let Some(fresh) = &chunk.fresh {
-                all.add_fresh(pos, fresh, self.dim, self.game_time());
+                all.add_fresh(pos, fresh, self.dim);
             }
         }
         if chunk.fresh.is_some() {

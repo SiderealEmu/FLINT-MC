@@ -1028,6 +1028,13 @@ impl Sim {
         self.goes_on(cp, 1, self.forced.blocks_tick((cp.x, cp.z)))
     }
 
+    /// Whether scheduled ticks and block entities of a chunk that goes on have their turns: not before its entities are
+    /// there (`isPositionTickingWithEntitiesLoaded`, `LevelChunk.isTicking`), so that a pressure plate stays down
+    /// under what stood on it when the world was saved.
+    pub(super) fn all_there(&self, cp: ChunkPos) -> bool {
+        self.eng.tick_all || self.entities_loaded((cp.x, cp.z))
+    }
+
     /// Whether entities tick in a chunk, plants grow and storms strike (`inEntityTickingRange`).
     pub(super) fn chunk_lives(&self, cp: ChunkPos) -> bool {
         self.goes_on(cp, 0, self.forced.entities_tick((cp.x, cp.z)))
@@ -1078,8 +1085,10 @@ impl Sim {
                 let me = &*self;
                 // Never ask the world (chunk locks) while holding the ticks lock: see due_chunks.
                 let candidates = me.world.here().ticks.lock().due_chunks(k, now, &|cp| me.eng.tick_all || near.contains((cp.x, cp.z)) || me.forced.blocks_tick((cp.x, cp.z)));
-                let ticking: HashSet<ChunkPos> = candidates.into_iter().filter(|&cp| me.chunk_ticks(cp)).collect();
-                me.world.here().ticks.lock().collect(k, now, 65536, &mut |cp| ticking.contains(&cp))
+                let (ticking, early): (HashSet<ChunkPos>, HashSet<ChunkPos>) = candidates.into_iter().filter(|&cp| me.chunk_ticks(cp)).partition(|&cp| me.all_there(cp));
+                let mut ticks = me.world.here().ticks.lock();
+                early.into_iter().for_each(|cp| ticks.start(k, cp, now));
+                ticks.collect(k, now, 65536, &mut |cp| ticking.contains(&cp))
             };
             let due = std::sync::Arc::new(due);
             if k == ticks::Kind::Block {

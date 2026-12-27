@@ -377,7 +377,7 @@ impl Sim {
                 if !self.goes_between(d, corner, corner.map(|v| v + 15.0)) || self.dim() != d {
                     self.enter(d);
                 }
-                missing += !(self.world.load_if_ready(ChunkPos { x, z }) && self.entities_came((x, z))) as usize;
+                missing += !(self.world.load_if_ready(ChunkPos { x, z }) && self.entities_loaded((x, z))) as usize;
             }
             if missing == 0 { ready.push(a) } else { self.plugins.awaited.push(a) }
         }

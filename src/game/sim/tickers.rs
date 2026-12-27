@@ -97,6 +97,8 @@ pub(super) struct Tickers {
     border: Option<Edges>,
     /// What the list was made of (`Sim::refresh_tickers`): the chunks, and how many listeners there were.
     pub made_of: (Vec<ChunkPos>, usize),
+    /// The entities of a chunk have come: those of its machines that waited for them may go on.
+    pub more_there: bool,
     /// The recipes there were in the last round.
     recipes: usize,
     /// Everyone has a turn in every round, as in vanilla: to compare with.

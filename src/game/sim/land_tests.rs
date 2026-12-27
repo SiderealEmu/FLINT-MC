@@ -272,7 +272,7 @@ fn new_land_has_its_animals_at_night_too() {
     // (So that the bear stays where it was put.)
     t.console_command("tick freeze", false);
     t.console_command("forceload add -2960 -3232", false);
-    until(&mut t, "a chunk's entities", |t| t.entities_came((-185, -202)));
+    until(&mut t, "a chunk's entities", |t| t.entities_loaded((-185, -202)));
     let bears: Vec<_> = t.mobs.list.values().filter(|m| m.t.name == "polar_bear").map(|m| m.pos).collect();
     assert!(bears.contains(&[-2952.0, 63.0, -3228.0]), "{bears:?}");
 }

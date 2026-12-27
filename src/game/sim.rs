@@ -1135,6 +1135,8 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     if let Some(part) = test {
         playtest::play(&mut sim, &part);
     }
+    // (Before anybody looks how long a tick takes.)
+    sim.prepare_land();
     let mut clock = clock::Clock::new(tokio::time::Instant::now());
     let alarm = tokio::time::sleep_until(clock.next);
     tokio::pin!(alarm);
@@ -1159,8 +1161,9 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
         Bell,
         Tick { sprint: bool },
     }
-    // A tick is due, after this many messages: all that were there when its time came.
-    let mut due: Option<(usize, bool)> = None;
+    // A tick is due, after this many messages: all that were there when its time came. (The first one comes
+    // before anybody can say anything, as in vanilla.)
+    let mut due = sim.awake_while_empty().then_some((0, false));
     loop {
         // Plugin timers keep running while nobody is online (the game itself waits).
         // With nobody online the game runs for pause_when_empty_seconds, then only plugin
@@ -3412,6 +3415,7 @@ impl Sim {
         let mount = p.root_vehicle.take();
         let pearls = std::mem::take(&mut p.pearls);
         self.players.insert(id, p);
+        self.mobs.look_now = true;
         // `PlayerList.placeNewPlayer`: everyone already in the game hears of it, before they
         // see the player (a plugin may have the line otherwise, or hide the player).
         let line = match resume {
@@ -3660,6 +3664,7 @@ impl Sim {
         // `#minecraft:tick`), clocks and the time sync, then the overworld's weather, before the
         // level ticks (the overworld's moves the game time on).
         self.enter_lightly(Dim::Overworld);
+        let first = self.prepare_levels();
         self.give_bonus_chest();
         if runs {
             self.tick_functions();
@@ -3733,6 +3738,11 @@ impl Sim {
         for d in ticked.into_iter().filter(|_| !to_the_end) {
             self.enter(d);
             self.finish_level();
+        }
+        for d in Dim::all().filter(|_| first) {
+            if self.any_forced(d) && self.level_ticks(d) {
+                self.in_each_area(d, |s| s.entities_of_the_start());
+            }
         }
         self.looks.in_level = false;
         self.ask_of_new();
@@ -3951,22 +3961,22 @@ impl Sim {
 
     /// Which block entities tick: those in chunks up to one further from a player than the
     /// simulation distance (`chunk_ticks`) and those in chunks that
-    /// tickets keep going (`/forceload`, portals). Looked at again when the world's list changes and every
-    /// second as players move.
+    /// tickets keep going (`/forceload`, portals), once the entities of those are there. Looked at again when the
+    /// world's list changes, when entities came and every second as players move.
     fn refresh_tickers(&mut self) {
         let v = self.world.tickers_version();
         #[cfg(test)]
         if self.land.looks_up_at_once {
             self.tickers_seen = v.wrapping_add(1);
         }
-        if v == self.tickers_seen && self.tick % 20 != 0 {
+        if v == self.tickers_seen && self.tick % 20 != 0 && !std::mem::take(&mut self.tickers.more_there) {
             return;
         }
         let known = std::mem::replace(&mut self.tickers_seen, v) == v;
         let dist = self.s.simulation_distance + 1;
         let near = self.kept_going();
         let mut chunks = self.world.ticker_chunks();
-        chunks.retain(|cp| (self.forced.blocks_tick((cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist)) && self.surrounded(*cp));
+        chunks.retain(|cp| (self.forced.blocks_tick((cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist)) && self.all_there(*cp) && self.surrounded(*cp));
         let made_of = (chunks, self.eng.listeners.blocks.len());
         let same = known && made_of == self.tickers.made_of;
         // (There may be tens of thousands of them. Tests look all the same.)

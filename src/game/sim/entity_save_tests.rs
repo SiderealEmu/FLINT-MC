@@ -222,6 +222,59 @@ fn who_comes_larger_looks_for_room() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Land that tickets hold is there before the first tick of a world, and its entities at the end of it: until then its
+/// clocks wait, so a pressure plate stays down under who stood on it, and a hopper loses no turn.
+#[test]
+fn forced_land_goes_on_where_it_stopped() {
+    let dir = std::env::temp_dir().join(format!("flint-forced-start-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (plate, hopper) = ([4, -60, 4], [9, -60, 4]);
+    let down = |s: &Sim| s.world.get_block(4, -60, 4) == st("stone_pressure_plate", &[("powered", "true")]);
+    let cooldown = |s: &mut Sim| cmd(s, "data get block 9 -60 4 TransferCooldown").rsplit(' ').next().unwrap().parse::<i32>().unwrap();
+    let left;
+    {
+        let mut s = open(&dir);
+        cmd(&mut s, "forceload add 0 0");
+        until(&mut s, "its entities are there", |s| s.entities_loaded((0, 0)));
+        cmd(&mut s, "setblock 4 -60 4 stone_pressure_plate");
+        cmd(&mut s, "summon cow 4.5 -60 4.5 {NoAI:1b,PersistenceRequired:1b}");
+        until(&mut s, "it is down", down);
+        for _ in 0..13 {
+            s.run_tick();
+        }
+        cmd(&mut s, "setblock 9 -60 4 hopper{TransferCooldown:8}");
+        s.run_tick();
+        left = cooldown(&mut s);
+        assert!(down(&s) && s.has_block_tick(plate, kind::block(s.bs(plate))) && (5..=8).contains(&left), "{left}");
+        s.save_mobs(true);
+        s.world.save_all();
+        s.save_all_blocking();
+        s.save_cmd();
+        crate::files::settle(true);
+    }
+    let world = World::open(&dir, 1, 256).unwrap();
+    let mut s = Sim::new(world, Arc::new(AtomicUsize::new(0)), Settings::default());
+    s.rules.set("spawn_mobs", 0);
+    s.prepare_land();
+    assert!(s.any_forced(Dim::Overworld));
+    assert!(s.world.is_loaded(ChunkPos { x: 0, z: 0 }));
+    assert!(down(&s) && s.mobs.list.is_empty());
+    s.run_tick();
+    assert!(s.entities_loaded((0, 0)) && s.mobs.list.len() == 1);
+    assert_eq!(s.mobs.list.values().map(|m| m.age).collect::<Vec<_>>(), [0], "its first turn is in the second tick");
+    assert_eq!(cooldown(&mut s), left);
+    for i in 1..=3 {
+        s.run_tick();
+        assert_eq!(cooldown(&mut s), left - i);
+    }
+    for _ in 0..30 {
+        assert!(down(&s));
+        s.run_tick();
+    }
+    assert!(s.ticking.contains(&hopper));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Nothing ages, falls or burns down where nobody is near.
 #[test]
 fn time_stands_still_away_from_players() {
@@ -486,6 +539,7 @@ fn a_slow_disk_loses_nothing() {
     let _p = join(&mut s, [0.5, -60.0, 0.5]);
     s.world.get_block(4000, 0, 0);
     let run = |s: &mut Sim, n: usize| (0..n).for_each(|_| s.run_tick());
+    run(&mut s, 1);
     let disk = s.mob_store().stall();
     cmd(&mut s, "forceload add 4000 0");
     run(&mut s, 6);

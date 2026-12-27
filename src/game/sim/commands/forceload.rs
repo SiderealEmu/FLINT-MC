@@ -564,6 +564,33 @@ impl Sim {
         }
     }
 
+    /// `MinecraftServer.prepareLevels`, in the very first tick: what tickets hold is there before anything happens, so
+    /// that `#load` functions find their blocks and machines go on where they stopped. Whether this is that tick.
+    pub(in crate::game::sim) fn prepare_levels(&mut self) -> bool {
+        let first = self.forced.players.is_none();
+        if first {
+            self.prepare_land();
+            self.players_hold_chunks();
+        }
+        first
+    }
+
+    pub(in crate::game::sim) fn prepare_land(&mut self) {
+        let (mut due, worlds) = (Vec::new(), self.worlds.clone());
+        self.each_forced(|d, f| {
+            // (Whoever goes to a world that a plugin is just making waits for it.)
+            if d.there() && !worlds.opening(d) {
+                due.extend(f.held().map(|(x, z)| (d, ChunkPos { x, z })));
+            }
+        });
+        // (Those that lie on the disk come at once, the others are made side by side.)
+        due.retain(|&(d, c)| !worlds.get(d).load_if_ready(c));
+        due.sort_unstable_by_key(|(d, c)| (d.index(), c.x, c.z));
+        for (d, c) in due {
+            worlds.get(d).read_chunk(c, |_| ());
+        }
+    }
+
     /// Where the players are now, for `chunk_there` (at the end of each tick, as vanilla's
     /// tickets follow a player's tick).
     pub(in crate::game::sim) fn players_hold_chunks(&mut self) {

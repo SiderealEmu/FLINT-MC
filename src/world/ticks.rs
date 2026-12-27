@@ -5,8 +5,8 @@
 //! Whatever is scheduled for the same tick with the same priority comes in the order it is to
 //! run in, so a queue is a few rows (`Row`) to which ticks are only ever added at the end.
 //! Ticks are saved with their chunk (`block_ticks` / `fluid_ticks`, delays relative to the
-//! game time) and come back when it loads again. Ticks aimed at chunks that are not loaded
-//! are dropped, like vanilla.
+//! game time) and come back when it loads again; their delays count from when the chunk ticks for the
+//! first time. Ticks aimed at chunks that are not loaded are dropped, like vanilla.
 
 use super::dim::Dim;
 use super::{ChunkPos, written};
@@ -30,17 +30,24 @@ pub struct Scheduled {
     pub ty: TickType,
 }
 
-/// What a chunk came with, in order, in a tenth of the room: land that players only see from
-/// afar never ticks, and new land has hundreds of these in each chunk (water that will run,
-/// leaves that will look for their tree).
+/// From here on the trigger ticks of what waits for its chunk to tick count: less this they are what is
+/// left of the delay (vanilla's `SavedTick.delay`).
+const ASLEEP: u64 = 1 << 32;
+/// The number of the first tick that is scheduled in a world. What chunks came with has lower ones.
+const FIRST: u64 = 1 << 40;
+
+/// What a chunk came with (vanilla `LevelChunkTicks.pendingTicks`), in order, in a tenth of the room: land that
+/// players only see from afar never ticks, and new land has hundreds of these in each chunk (water that
+/// will run, leaves that will look for their tree).
 struct Waiting {
     chunk: ChunkPos,
-    /// The trigger tick of the first, and the lowest number.
+    /// The trigger tick of the first.
     trigger: u64,
-    sub: u64,
     len: u32,
     /// A `Waits` after the other, each by what sets it apart from the one before it (`put`).
     ticks: Box<[u8]>,
+    /// All of them, if one does not fit in there.
+    odd: Box<[Scheduled]>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -119,16 +126,21 @@ impl Waits {
 }
 
 impl Waiting {
-    /// `all`: in order. None if one of them does not fit in.
+    /// `all`: in order, numbered from 0 on.
     fn new(chunk: ChunkPos, all: &[Scheduled]) -> Option<Waiting> {
         let trigger = all.first()?.trigger;
-        let sub = all.iter().map(|t| t.sub).min()?;
+        let (len, few) = (all.len() as u32, Waiting::pack(chunk, trigger, all));
+        let odd = if few.is_none() { all.into() } else { Box::default() };
+        Some(Waiting { chunk, trigger, len, ticks: few.unwrap_or_default(), odd })
+    }
+    /// None if one of them does not fit in.
+    fn pack(chunk: ChunkPos, trigger: u64, all: &[Scheduled]) -> Option<Box<[u8]>> {
         let small = |t: &Scheduled| {
             (ChunkPos::of_block(t.pos[0], t.pos[2]) == chunk).then_some(Waits {
                 after: (t.trigger - trigger).try_into().ok()?,
                 y: t.pos[1].try_into().ok()?,
                 ty: t.ty,
-                sub: (t.sub - sub).try_into().ok()?,
+                sub: t.sub.try_into().ok()?,
                 xz: ((t.pos[2] & 15) << 4 | t.pos[0] & 15) as u8,
                 priority: t.priority,
             })
@@ -139,7 +151,7 @@ impl Waiting {
             t.put(&before, &mut out);
             before = t;
         }
-        Some(Waiting { chunk, trigger, sub, len: all.len() as u32, ticks: out.into() })
+        Some(out.into())
     }
     fn iter(&self) -> impl Iterator<Item = Scheduled> {
         let (mut from, mut before) = (&*self.ticks, NONE);
@@ -150,10 +162,16 @@ impl Waiting {
         all.map(|t| Scheduled {
             trigger: self.trigger + t.after as u64,
             priority: t.priority,
-            sub: self.sub + t.sub as u64,
+            sub: t.sub as u64,
             pos: [self.chunk.x * 16 + (t.xz & 15) as i32, t.y as i32, self.chunk.z * 16 + (t.xz >> 4) as i32],
             ty: t.ty,
-        })
+        }).chain(self.odd.iter().copied())
+    }
+    /// `LevelChunkTicks.unpack`: the chunk ticks from now on, at `now`. They come before all others that are due
+    /// in the same tick.
+    fn awake(&self, now: u64) -> impl Iterator<Item = Scheduled> {
+        let first = FIRST - self.len as u64;
+        self.iter().map(move |t| Scheduled { trigger: (now + t.trigger).saturating_sub(ASLEEP), sub: first + t.sub, ..t })
     }
 }
 
@@ -218,8 +236,8 @@ impl Rows {
 /// but what they came with.)
 #[derive(Default)]
 struct ChunkTicks {
-    /// What the chunk came with, in order, as long as nothing happened to it: most chunks that
-    /// players see are too far away to tick. `live` has none until then.
+    /// What the chunk came with, in order, as long as it does not tick: most chunks that players see are too
+    /// far away for that.
     waiting: Option<Box<Waiting>>,
     live: Option<Box<Live>>,
 }
@@ -233,18 +251,14 @@ struct Live {
 }
 
 impl ChunkTicks {
-    /// The trigger tick of the first.
-    #[inline]
-    fn next(&self) -> Option<u64> {
-        self.waiting.as_ref().map(|w| w.trigger).or_else(|| self.live.as_ref()?.rows.first())
-    }
+    /// Those that are not `waiting`.
     fn iter(&self, chunk: ChunkPos) -> impl Iterator<Item = Scheduled> {
-        self.waiting.iter().flat_map(|w| w.iter()).chain(self.live.iter().flat_map(|l| &l.rows.0).flat_map(move |&((trigger, priority), ref row)| {
+        self.live.iter().flat_map(|l| &l.rows.0).flat_map(move |&((trigger, priority), ref row)| {
             row.iter().map(move |&(sub, key)| {
                 let (pos, ty) = unkey(chunk, key);
                 Scheduled { trigger, priority, sub, pos, ty }
             })
-        }))
+        })
     }
     fn len(&self) -> usize {
         self.waiting.as_ref().map_or(0, |w| w.len as usize) + self.live.iter().flat_map(|l| &l.rows.0).map(|r| r.1.len()).sum::<usize>()
@@ -253,12 +267,16 @@ impl ChunkTicks {
     fn running(&self) -> usize {
         self.live.iter().flat_map(|l| l.keys.values()).filter(|&v| v & RUNS != 0).count()
     }
-    /// Something is about to happen to them.
+    /// Whether one of those it came with is `waiting` there.
+    fn asleep(&self, pos: [i32; 3], ty: TickType) -> bool {
+        self.waiting.as_ref().is_some_and(|w| w.iter().any(|t| t.pos == pos && t.ty == ty))
+    }
+    /// The chunk ticks, at `now`: it did so since the end of the tick before at least.
     #[inline]
-    fn wake(&mut self) -> &mut Live {
+    fn wake(&mut self, now: u64) -> &mut Live {
         let live = self.live.get_or_insert_default();
         if let Some(w) = self.waiting.take() {
-            for t in w.iter() {
+            for t in w.awake(now.saturating_sub(1)) {
                 *live.keys.entry(key(t.pos, t.ty)).or_default() |= WAITS;
                 live.put(&t, &mut Vec::new());
             }
@@ -307,7 +325,7 @@ impl Live {
 #[derive(Default)]
 pub struct LevelTicks {
     chunks: FxHashMap<ChunkPos, ChunkTicks>,
-    /// The next trigger tick of each chunk with pending ticks.
+    /// The next trigger tick of each chunk with pending ticks, 0 where some wait for the chunk to tick.
     next: FxHashMap<ChunkPos, u64>,
     /// How many were collected this tick and have not run yet.
     to_run: usize,
@@ -317,32 +335,20 @@ pub struct LevelTicks {
 }
 
 impl LevelTicks {
+    /// What a chunk came with, in the order it was saved in: their trigger ticks count from `ASLEEP`.
     fn add_chunk(&mut self, pos: ChunkPos, ticks: Vec<Scheduled>) {
         self.types.extend(ticks.iter().map(|t| t.ty));
         let c = self.chunks.entry(pos).or_default();
-        let mut all: Vec<Scheduled> = c.iter(pos).collect();
-        c.waiting = None;
-        let mut seen: FxHashSet<u64> = all.iter().map(|t| key(t.pos, t.ty)).collect();
+        let mut seen: FxHashSet<u64> = c.live.iter().flat_map(|l| &l.keys).filter(|k| k.1 & WAITS != 0).map(|k| *k.0).collect();
         // (Vanilla leaves out those of other chunks too.)
-        all.extend(ticks.into_iter().filter(|t| ChunkPos::of_block(t.pos[0], t.pos[2]) == pos && seen.insert(key(t.pos, t.ty))));
+        let own = |t: &Scheduled| ChunkPos::of_block(t.pos[0], t.pos[2]) == pos;
+        let was: Vec<Scheduled> = c.waiting.take().iter().flat_map(|w| w.iter()).collect();
+        let mut all: Vec<Scheduled> = was.into_iter().chain(ticks).filter(|t| own(t) && seen.insert(key(t.pos, t.ty))).collect();
+        all.iter_mut().zip(0..).for_each(|(t, sub)| t.sub = sub);
         all.sort_unstable();
-        if let Some(live) = &mut c.live {
-            live.rows.0.clear();
-            live.keys.retain(|_, v| {
-                *v &= RUNS;
-                *v != 0
-            });
-        }
         c.waiting = Waiting::new(pos, &all).map(Box::new);
-        if c.waiting.is_none() && !all.is_empty() {
-            let live = c.live.get_or_insert_default();
-            for t in &all {
-                *live.keys.entry(key(t.pos, t.ty)).or_default() |= WAITS;
-                live.put(t, &mut self.spare);
-            }
-        }
-        if let Some(t) = c.next() {
-            self.next.insert(pos, t);
+        if c.waiting.is_some() {
+            self.next.insert(pos, 0);
         }
     }
 
@@ -372,13 +378,13 @@ impl LevelTicks {
         self.to_run += from.to_run;
     }
 
-    fn remove_chunk(&mut self, pos: ChunkPos) -> Option<Vec<Scheduled>> {
+    fn remove_chunk(&mut self, pos: ChunkPos) {
         self.next.remove(&pos);
         slim(&mut self.next);
-        let c = self.chunks.remove(&pos)?;
-        slim(&mut self.chunks);
-        self.to_run -= c.running();
-        Some(c.iter(pos).collect())
+        if let Some(c) = self.chunks.remove(&pos) {
+            slim(&mut self.chunks);
+            self.to_run -= c.running();
+        }
     }
 
     /// Schedule unless the same position already has a tick of this type. Returns false when
@@ -386,12 +392,16 @@ impl LevelTicks {
     fn schedule(&mut self, t: Scheduled) -> bool {
         let cp = ChunkPos::of_block(t.pos[0], t.pos[2]);
         let Some(c) = self.chunks.get_mut(&cp) else { return false };
-        let live = c.wake();
+        if c.asleep(t.pos, t.ty) {
+            return true;
+        }
+        let asleep = c.waiting.is_some();
+        let live = c.live.get_or_insert_default();
         self.types.insert(t.ty);
         let now = live.keys.entry(key(t.pos, t.ty)).or_default();
         if *now & WAITS == 0 {
             *now |= WAITS;
-            if live.rows.first().is_none_or(|n| t.trigger < n) {
+            if !asleep && live.rows.first().is_none_or(|n| t.trigger < n) {
                 self.next.insert(cp, t.trigger);
             }
             live.put(&t, &mut self.spare);
@@ -404,8 +414,7 @@ impl LevelTicks {
     }
 
     pub fn has(&self, pos: [i32; 3], ty: TickType) -> bool {
-        self.state(pos, ty) & WAITS != 0
-            || self.chunks.get(&ChunkPos::of_block(pos[0], pos[2])).and_then(|c| c.waiting.as_ref()).is_some_and(|w| w.iter().any(|t| t.pos == pos && t.ty == ty))
+        self.state(pos, ty) & WAITS != 0 || self.chunks.get(&ChunkPos::of_block(pos[0], pos[2])).is_some_and(|c| c.asleep(pos, ty))
     }
 
     /// Whether one was collected and has not run yet.
@@ -440,6 +449,15 @@ impl LevelTicks {
         self.next.iter().filter(|&(&cp, &next)| next <= now && near(cp)).map(|(&cp, _)| cp).collect()
     }
 
+    /// A chunk ticks at `now`: what it came with counts down from here on.
+    fn start(&mut self, cp: ChunkPos, now: u64) {
+        if let Some(c) = self.chunks.get_mut(&cp).filter(|c| c.waiting.is_some())
+            && let Some(first) = c.wake(now).rows.first()
+        {
+            self.next.insert(cp, first);
+        }
+    }
+
     /// Collect the ticks due at `now` in chunks that `ticking` accepts, in vanilla's run order: it
     /// goes on with the chunk whose first tick has the lowest (priority, number), whatever comes
     /// behind that one. So a tick with a lower one than its chunk's before it runs right after that:
@@ -452,7 +470,7 @@ impl LevelTicks {
                 return true;
             }
             let Some(c) = chunks.get_mut(&cp) else { return false };
-            let live = c.wake();
+            let live = c.wake(now);
             let mut rank = 0;
             while let Some(((trigger, priority), mut row)) = live.rows.take_due(now) {
                 due.reserve(row.len());
@@ -479,7 +497,7 @@ impl LevelTicks {
         // What is too much waits on. (From the last to the first, as each goes to the front.)
         for (_, t) in due.drain(max.min(due.len())..).rev() {
             let cp = ChunkPos::of_block(t.pos[0], t.pos[2]);
-            let live = chunks.get_mut(&cp).expect("it was there just now").wake();
+            let live = chunks.get_mut(&cp).expect("it was there just now").wake(now);
             live.keys.insert(key(t.pos, t.ty), WAITS);
             live.put(&t, spare);
             next.insert(cp, t.trigger);
@@ -488,7 +506,8 @@ impl LevelTicks {
         due.into_iter().map(|t| t.1).collect()
     }
 
-    /// The pending ticks of a chunk inside a box, both corners included, in no order.
+    /// The pending ticks of a chunk inside a box, both corners included, in no order. (Those that wait for the chunk
+    /// to tick are left out, as in vanilla.)
     pub fn inside(&self, cp: ChunkPos, min: [i32; 3], max: [i32; 3]) -> Vec<Scheduled> {
         self.chunks.get(&cp).map_or_else(Vec::new, |c| c.iter(cp).filter(|t| (0..3).all(|i| t.pos[i] >= min[i] && t.pos[i] <= max[i])).collect())
     }
@@ -497,17 +516,17 @@ impl LevelTicks {
         self.chunks.values().map(|c| c.len()).sum()
     }
 
-    /// Drop the pending ticks inside a box, both corners included (vanilla `clearArea`).
+    /// Drop the pending ticks inside a box, both corners included (vanilla `clearArea`: those that wait for the
+    /// chunk to tick stay).
     pub fn clear_area(&mut self, min: [i32; 3], max: [i32; 3]) {
         for cz in min[2] >> 4..=max[2] >> 4 {
             for cx in min[0] >> 4..=max[0] >> 4 {
                 let cp = ChunkPos { x: cx, z: cz };
-                let Some(c) = self.chunks.get_mut(&cp) else { continue };
+                let Some((live, asleep)) = self.chunks.get_mut(&cp).and_then(|c| Some((c.live.as_mut()?, c.waiting.is_some()))) else { continue };
                 let inside = |k: u64| {
                     let (p, _) = unkey(cp, k);
                     (0..3).all(|i| p[i] >= min[i] && p[i] <= max[i])
                 };
-                let live = c.wake();
                 live.rows.0.retain_mut(|(_, row)| {
                     row.retain(|e| !inside(e.1));
                     !row.is_empty()
@@ -517,6 +536,7 @@ impl LevelTicks {
                     !inside(k)
                 });
                 match live.rows.first() {
+                    _ if asleep => {}
                     Some(t) => {
                         self.next.insert(cp, t);
                     }
@@ -548,16 +568,16 @@ impl Fresh {
         self.0.iter().all(|l| l.is_empty())
     }
 
-    /// The ticks of one kind, numbered from `sub` on.
-    fn ticks(&self, k: Kind, chunk: ChunkPos, dim: Dim, now: u64, sub: u64) -> Vec<Scheduled> {
+    /// The ticks of one kind.
+    fn ticks(&self, k: Kind, chunk: ChunkPos, dim: Dim, trigger: u64) -> Vec<Scheduled> {
         let at = |i: u32| [chunk.x * 16 + (i & 15) as i32, dim.min_y() + (i >> 8) as i32, chunk.z * 16 + (i >> 4 & 15) as i32];
-        self.0[k as usize].iter().zip(sub..).map(|(&(i, ty), sub)| Scheduled { trigger: now, priority: 0, sub, pos: at(i), ty }).collect()
+        self.0[k as usize].iter().zip(0..).map(|(&(i, ty), sub)| Scheduled { trigger, priority: 0, sub, pos: at(i), ty }).collect()
     }
 
     /// Written into `c` as they are saved.
     pub fn save(&self, cx: i32, cz: i32, dim: Dim, c: &mut Compound) {
         for (k, key) in [Kind::Block, Kind::Fluid].into_iter().zip(SAVED) {
-            let list = self.ticks(k, ChunkPos { x: cx, z: cz }, dim, 0, 0);
+            let list = self.ticks(k, ChunkPos { x: cx, z: cz }, dim, 0);
             if !list.is_empty() {
                 c.insert(key, Tag::List(10, list.iter().map(|t| saved(k, t, 0)).collect()));
             }
@@ -578,7 +598,6 @@ fn saved(k: Kind, t: &Scheduled, now: u64) -> Tag {
 }
 
 /// Block and fluid ticks plus the shared sub-tick counter (vanilla `nextSubTickCount`).
-#[derive(Default)]
 pub struct Ticks {
     pub blocks: LevelTicks,
     pub fluids: LevelTicks,
@@ -592,6 +611,12 @@ pub struct Ticks {
 pub enum Kind {
     Block,
     Fluid,
+}
+
+impl Default for Ticks {
+    fn default() -> Ticks {
+        Ticks { blocks: Default::default(), fluids: Default::default(), sub: FIRST, told: None }
+    }
 }
 
 impl Ticks {
@@ -671,14 +696,22 @@ impl Ticks {
         }
     }
 
+    /// `ServerLevel.startTickingChunk`, for a chunk that may not have been one that `ticking` accepts in `collect`.
+    pub fn start(&mut self, k: Kind, cp: ChunkPos, now: u64) {
+        self.level(k).start(cp, now);
+    }
+
     pub fn collect(&mut self, k: Kind, now: u64, max: usize, ticking: &mut dyn FnMut(ChunkPos) -> bool) -> Vec<Scheduled> {
         self.level(k).collect(now, max, ticking)
     }
 
-    /// Whether a tick of one of these kinds of blocks is due.
+    /// Whether a tick of one of these kinds of blocks is due (or will be once its chunk ticks).
     pub fn block_due(&self, now: u64, kind: impl Fn(u16) -> bool) -> bool {
         // (Far from all players there may be thousands of chunks with something due.)
-        self.blocks.types.iter().any(|&t| kind(t)) && self.blocks.due_chunks(now, &|_| true).iter().filter_map(|&cp| Some((cp, self.blocks.chunks.get(&cp)?))).any(|(cp, c)| c.iter(cp).any(|t| t.trigger <= now && kind(t.ty)))
+        self.blocks.types.iter().any(|&t| kind(t)) && self.blocks.due_chunks(now, &|_| true).iter().filter_map(|&cp| Some((cp, self.blocks.chunks.get(&cp)?))).any(|(cp, c)| {
+            let first = c.waiting.iter().flat_map(|w| w.awake(now.saturating_sub(1)));
+            first.chain(c.iter(cp)).any(|t| t.trigger <= now && kind(t.ty))
+        })
     }
 
     pub fn end_tick(&mut self) {
@@ -686,36 +719,33 @@ impl Ticks {
         self.fluids.end_tick();
     }
 
-    /// A chunk loaded: its saved ticks join the queues (delays count from `now`).
-    pub fn load_chunk(&mut self, pos: ChunkPos, saved: &Compound, now: u64) {
+    /// A chunk loaded, with its saved ticks.
+    pub fn load_chunk(&mut self, pos: ChunkPos, saved: &Compound) {
         for (k, key) in [Kind::Block, Kind::Fluid].into_iter().zip(SAVED) {
             let mut list = Vec::new();
             for t in saved.list(key).unwrap_or(&[]) {
                 let Some(t) = t.as_compound() else { continue };
                 let Some(ty) = t.str("i").and_then(|n| type_id(k, n)) else { continue };
                 let (Some(x), Some(y), Some(z)) = (t.int("x"), t.int("y"), t.int("z")) else { continue };
-                let delay = t.int("t").unwrap_or(0) as i64;
+                let delay = t.int("t").unwrap_or(0) as i32;
                 let priority = t.int("p").unwrap_or(0).clamp(-3, 3) as i8;
-                list.push(Scheduled { trigger: (now as i64 + delay).max(0) as u64, priority, sub: self.sub, pos: [x as i32, y as i32, z as i32], ty });
-                self.sub += 1;
+                list.push(Scheduled { trigger: ASLEEP.wrapping_add_signed(delay as i64), priority, sub: 0, pos: [x as i32, y as i32, z as i32], ty });
             }
             self.level(k).add_chunk(pos, list);
         }
     }
 
     /// The ticks a new chunk was made with.
-    pub fn add_fresh(&mut self, pos: ChunkPos, fresh: &Fresh, dim: Dim, now: u64) {
+    pub fn add_fresh(&mut self, pos: ChunkPos, fresh: &Fresh, dim: Dim) {
         for k in [Kind::Block, Kind::Fluid] {
-            let list = fresh.ticks(k, pos, dim, now, self.sub);
-            self.sub += list.len() as u64;
-            self.level(k).add_chunk(pos, list);
+            self.level(k).add_chunk(pos, fresh.ticks(k, pos, dim, ASLEEP));
         }
     }
 
     /// Those that are `inside`, for a chunk that is there already.
     pub fn add_some_fresh(&mut self, pos: ChunkPos, fresh: &Fresh, dim: Dim, now: u64, inside: impl Fn([i32; 3]) -> bool) {
         for k in [Kind::Block, Kind::Fluid] {
-            for t in fresh.ticks(k, pos, dim, now, 0).into_iter().filter(|t| inside(t.pos)) {
+            for t in fresh.ticks(k, pos, dim, now).into_iter().filter(|t| inside(t.pos)) {
                 self.schedule(k, t.pos, t.ty, t.trigger, t.priority);
             }
         }
@@ -732,9 +762,10 @@ impl Ticks {
         for (k, key, level) in [(Kind::Block, SAVED[0], &self.blocks), (Kind::Fluid, SAVED[1], &self.fluids)] {
             let ticks = level.chunks.get(&pos);
             written::tick_list(out, key, ticks.map_or(0, |c| c.len()));
-            for t in ticks.iter().flat_map(|c| c.iter(pos)) {
+            let asleep = ticks.iter().flat_map(|c| &c.waiting).flat_map(|w| w.iter()).map(|t| (t, ASLEEP));
+            for (t, from) in asleep.chain(ticks.iter().flat_map(|c| c.iter(pos)).map(|t| (t, now))) {
                 let [x, y, z] = t.pos;
-                let due = (t.trigger as i64 - now as i64) as i32;
+                let due = (t.trigger as i64 - from as i64) as i32;
                 written::one_tick(out, type_name(k, t.ty), [("x", x), ("y", y), ("z", z), ("t", due), ("p", t.priority as i32)]);
             }
         }
@@ -778,8 +809,8 @@ mod tests {
         let mut t = Ticks::default();
         let a = ChunkPos { x: 0, z: 0 };
         let b = ChunkPos { x: 1, z: 0 };
-        t.load_chunk(a, &Compound::new(), 0);
-        t.load_chunk(b, &Compound::new(), 0);
+        t.load_chunk(a, &Compound::new());
+        t.load_chunk(b, &Compound::new());
         assert!(t.schedule(Kind::Block, [1, 0, 1], 5, 2, 0));
         assert!(t.schedule(Kind::Block, [17, 0, 1], 5, 2, -1));
         assert!(t.schedule(Kind::Block, [2, 0, 1], 5, 2, 0));
@@ -798,9 +829,51 @@ mod tests {
         t.save_chunk(a, &mut c, 2);
         t.unload_chunk(a);
         assert!(!t.has(Kind::Block, [3, 0, 1], 5));
-        t.load_chunk(a, &c, 10);
-        assert!(t.collect(Kind::Block, 10, 100, &mut |_| true).is_empty());
-        assert_eq!(t.collect(Kind::Block, 11, 100, &mut |_| true).len(), 1);
+        t.load_chunk(a, &c);
+        assert!(t.has(Kind::Block, [3, 0, 1], 5));
+        assert_eq!(t.collect(Kind::Block, 10, 100, &mut |_| true).len(), 1);
+    }
+
+    /// The delays of what a chunk came with stand still until it ticks (vanilla `ServerLevel.startTickingChunk`), and
+    /// then those go before all others of the same tick.
+    #[test]
+    fn delays_count_from_when_the_chunk_ticks() {
+        let (mut t, a) = (Ticks::default(), ChunkPos { x: 0, z: 0 });
+        t.load_chunk(a, &Compound::new());
+        for (x, at) in [(1, 105), (2, 103), (3, 90)] {
+            t.schedule(Kind::Block, [x, 0, 1], 5, at, 0);
+        }
+        let saved = |t: &Ticks, now: u64| {
+            let mut c = Compound::new();
+            t.save_chunk(a, &mut c, now);
+            c.list(SAVED[0]).unwrap().iter().map(|t| t.as_compound().unwrap()).map(|t| (t.int("x").unwrap(), t.int("t").unwrap())).collect::<Vec<_>>()
+        };
+        let mut c = Compound::new();
+        t.save_chunk(a, &mut c, 100);
+        t.unload_chunk(a);
+        t.load_chunk(a, &c);
+        let some = |t: &mut Ticks, now: u64, ticks: bool| t.collect(Kind::Block, now, 100, &mut |_| ticks).iter().map(|s| s.pos[0]).collect::<Vec<_>>();
+        assert!(some(&mut t, 150, false).is_empty());
+        assert_eq!(t.due_chunks(Kind::Block, 150, &|_| true), [a]);
+        // What is scheduled meanwhile has its time as ever, and nothing is scheduled twice.
+        t.schedule(Kind::Block, [4, 0, 1], 5, 203, 0);
+        t.schedule(Kind::Block, [2, 0, 1], 5, 151, 0);
+        assert_eq!(saved(&t, 160), [(3, -10), (2, 3), (1, 5), (4, 43)]);
+        // (Vanilla only clears and copies what does not wait for the chunk.)
+        t.blocks.clear_area([0, 0, 0], [2, 9, 9]);
+        assert_eq!(t.blocks.inside(a, [0; 3], [9; 3]).len(), 1);
+        assert!(!t.block_due(199, |ty| ty == 6) && t.block_due(199, |ty| ty == 5));
+        // (The chunk ticks, and its entities are not there yet.)
+        t.start(Kind::Block, a, 200);
+        assert!(some(&mut t, 200, false).is_empty());
+        t.start(Kind::Block, a, 201);
+        assert_eq!(some(&mut t, 201, true), [3]);
+        t.end_tick();
+        assert_eq!(saved(&t, 201), [(2, 1), (4, 2), (1, 3)]);
+        assert_eq!(some(&mut t, 202, true), [2]);
+        assert_eq!(some(&mut t, 203, true), [4]);
+        t.end_tick();
+        assert_eq!(some(&mut t, 204, true), [1]);
     }
 
     /// Ticks that wait in little room come out as they went in, also those that do not fit.
@@ -809,33 +882,32 @@ mod tests {
         let mut rng = fastrand::Rng::with_seed(5);
         for i in 0..200 {
             let cp = ChunkPos { x: rng.i32(-1_875_000..1_875_000), z: rng.i32(-9..9) };
-            let mut t = Ticks { sub: rng.u64(..1 << 40), ..Default::default() };
-            let (now, mut seen) = (rng.u64(..1 << 40), FxHashSet::default());
+            let (mut t, mut seen) = (Ticks::default(), FxHashSet::default());
             let mut want: Vec<Scheduled> = Vec::new();
             for _ in 0..rng.usize(2..300) {
                 let pos = [cp.x * 16 + rng.i32(0..16), rng.i32(-64..320), cp.z * 16 + rng.i32(0..16)];
-                let (trigger, priority, ty) = (now + rng.u64(..500), rng.i8(-3..4), rng.u16(..900));
+                let (trigger, priority, ty) = (ASLEEP - 100 + rng.u64(..500), rng.i8(-3..4), rng.u16(..900));
                 if seen.insert((pos, ty)) {
-                    want.push(Scheduled { trigger, priority, sub: t.sub, pos, ty });
+                    want.push(Scheduled { trigger, priority, sub: want.len() as u64, pos, ty });
                 }
-                t.sub += 1;
             }
             if i % 4 == 0 {
-                // One too late, too high or with too high a number.
-                let t = &mut want[0];
-                match i % 3 {
-                    0 => t.trigger += 1 << 33,
-                    1 => t.pos[1] = 40_000,
-                    _ => t.sub += 1 << 20,
+                // One too late or too high.
+                match i % 8 {
+                    0 => want[0].trigger += 1 << 33,
+                    _ => want[0].pos[1] = 40_000,
                 }
             }
             t.blocks.add_chunk(cp, want.clone());
             want.sort_unstable();
-            let c = &t.blocks.chunks[&cp];
-            assert_eq!(c.waiting.is_some(), i % 4 != 0, "round {i}");
-            assert_eq!(c.iter(cp).collect::<Vec<_>>(), want);
-            assert!(want.iter().all(|w| t.blocks.has(w.pos, w.ty)));
-            assert_eq!(t.blocks.remove_chunk(cp).unwrap(), want);
+            let w = t.blocks.chunks[&cp].waiting.as_ref().unwrap();
+            assert_eq!(w.odd.is_empty(), i % 4 != 0, "round {i}");
+            assert_eq!(w.iter().collect::<Vec<_>>(), want);
+            assert!(want.iter().all(|w| t.blocks.has(w.pos, w.ty)) && t.blocks.count() == want.len());
+            let from = rng.u64(1 << 20..1 << 40);
+            t.blocks.chunks.get_mut(&cp).unwrap().wake(from + 1);
+            want.iter_mut().for_each(|t| (t.trigger, t.sub) = (t.trigger + from - ASLEEP, FIRST - seen.len() as u64 + t.sub));
+            assert_eq!(t.blocks.chunks[&cp].iter(cp).collect::<Vec<_>>(), want);
         }
     }
 
@@ -843,7 +915,7 @@ mod tests {
     #[test]
     fn waiting_ticks_are_small() {
         let mut rng = fastrand::Rng::with_seed(8);
-        let of = |i: u64, rng: &mut fastrand::Rng| Scheduled { trigger: 50, priority: 0, sub: 900 + i, pos: [rng.i32(0..16), 60 + (i / 40) as i32 + rng.i32(-9..9), rng.i32(16..32)], ty: 7 + (i / 100) as u16 };
+        let of = |i: u64, rng: &mut fastrand::Rng| Scheduled { trigger: 50, priority: 0, sub: i, pos: [rng.i32(0..16), 60 + (i / 40) as i32 + rng.i32(-9..9), rng.i32(16..32)], ty: 7 + (i / 100) as u16 };
         let all: Vec<Scheduled> = (0..400).map(|i| of(i, &mut rng)).collect();
         let w = Waiting::new(ChunkPos { x: 0, z: 1 }, &all).unwrap();
         assert!(w.iter().eq(all) && w.len == 400);
@@ -868,8 +940,9 @@ mod tests {
         let mut rng = fastrand::Rng::with_seed(11);
         for round in 0..60 {
             let (mut t, mut queues) = (Ticks::default(), Queues::new());
+            let mut asleep: BTreeMap<(i32, i32), Vec<Scheduled>> = BTreeMap::new();
             for (x, z) in [(0, 0), (-1, 0), (3, -7), (3, 8)] {
-                t.load_chunk(ChunkPos { x, z }, &Compound::new(), 0);
+                t.load_chunk(ChunkPos { x, z }, &Compound::new());
                 queues.insert((x, z), std::collections::BTreeSet::new());
             }
             for now in 1..60u64 {
@@ -877,7 +950,7 @@ mod tests {
                     let (&(x, z), q) = queues.iter_mut().nth(rng.usize(0..4)).unwrap();
                     let (pos, ty) = ([x * 16 + rng.i32(0..16), rng.i32(-2..2), z * 16 + rng.i32(0..4)], rng.u16(0..3));
                     let (trigger, priority) = (now + rng.u64(0..6), rng.i8(-3..4));
-                    let there = q.iter().any(|s| s.pos == pos && s.ty == ty);
+                    let there = q.iter().chain(asleep.get(&(x, z)).into_iter().flatten()).any(|s| s.pos == pos && s.ty == ty);
                     assert_eq!(t.has(Kind::Block, pos, ty), there);
                     if !there {
                         q.insert(Scheduled { trigger, priority, sub: t.sub, pos, ty });
@@ -887,9 +960,14 @@ mod tests {
                 if rng.u8(0..20) == 0 {
                     // Gone and back again.
                     let (&(x, z), q) = queues.iter_mut().nth(rng.usize(0..4)).unwrap();
-                    let list = t.blocks.remove_chunk(ChunkPos { x, z }).unwrap();
-                    assert_eq!(list, q.iter().copied().collect::<Vec<_>>());
-                    t.blocks.add_chunk(ChunkPos { x, z }, list);
+                    let mut c = Compound::new();
+                    t.save_chunk(ChunkPos { x, z }, &mut c, now);
+                    t.unload_chunk(ChunkPos { x, z });
+                    t.load_chunk(ChunkPos { x, z }, &c);
+                    let list = asleep.entry((x, z)).or_default();
+                    list.extend(std::mem::take(q).into_iter().map(|t| Scheduled { trigger: t.trigger + ASLEEP - now, ..t }));
+                    list.iter_mut().zip(0..).for_each(|(t, sub)| t.sub = sub);
+                    list.sort_unstable();
                 }
                 if rng.u8(0..20) == 0 {
                     let (min, max) = ([-9, -1, -100], [5, 1, 100]);
@@ -899,6 +977,11 @@ mod tests {
                 // (A chunk that does not tick for a while has late ones.)
                 let (still, max) = (rng.i32(-1..6), if round % 3 == 0 { rng.usize(1..30) } else { 1000 });
                 let ticking = |c: ChunkPos| c.x != still;
+                for (&(x, z), q) in queues.iter_mut().filter(|(c, _)| c.0 != still) {
+                    let list = asleep.remove(&(x, z)).unwrap_or_default();
+                    let first = FIRST - list.len() as u64;
+                    q.extend(list.into_iter().map(|t| Scheduled { trigger: t.trigger + now - 1 - ASLEEP, sub: first + t.sub, ..t }));
+                }
                 let got = t.collect(Kind::Block, now, max, &mut |c| ticking(c));
                 assert_eq!(got, drain(&mut queues, now, max, &ticking), "round {round}, tick {now}");
                 for (i, s) in got.iter().enumerate() {
@@ -911,7 +994,7 @@ mod tests {
                 }
                 t.end_tick();
                 assert!(got.iter().all(|s| !t.will_tick_this_tick(Kind::Block, s.pos, s.ty)));
-                assert_eq!(t.blocks.count(), queues.values().map(|q| q.len()).sum::<usize>());
+                assert_eq!(t.blocks.count(), queues.values().map(|q| q.len()).chain(asleep.values().map(|l| l.len())).sum::<usize>());
             }
         }
     }
@@ -930,11 +1013,11 @@ mod tests {
         let fresh = Fresh::new([&twice, &fluids], [&block, &water]);
         for (cp, dim) in [(ChunkPos { x: -3, z: 7 }, Dim::Overworld), (ChunkPos { x: 5, z: -1 }, Dim::Nether)] {
             let (mut a, mut b, mut c) = (Ticks::default(), Ticks::default(), Compound::new());
-            a.add_fresh(cp, &fresh, dim, 70);
+            a.add_fresh(cp, &fresh, dim);
             fresh.save(cp.x, cp.z, dim, &mut c);
-            b.load_chunk(cp, &c, 70);
+            b.load_chunk(cp, &c);
             for k in [Kind::Block, Kind::Fluid] {
-                let (a, b) = (a.level(k).remove_chunk(cp).unwrap(), b.level(k).remove_chunk(cp).unwrap());
+                let [a, b] = [&mut a, &mut b].map(|t| t.collect(k, 70, usize::MAX, &mut |_| true));
                 assert!(a.len() > 250 && a == b);
             }
         }
