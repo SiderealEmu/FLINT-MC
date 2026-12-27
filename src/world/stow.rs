@@ -209,6 +209,10 @@ impl Keep {
     pub fn is_stowed(&self) -> bool {
         self.what.read().open().is_none()
     }
+    #[cfg(test)]
+    pub fn is_hard(&self) -> bool {
+        matches!(&*self.what.read(), What::Stowed(s) if matches!(&*s.body.0.body.read(), Body::Hard(_)))
+    }
 }
 
 /// A chunk the generator still needs for its neighbours: small while it waits for them.
@@ -920,6 +924,44 @@ mod tests {
         assert_eq!(w.block_entity(50, 80, 50).unwrap().str("lock"), Some("key"));
         assert_eq!((w.get_block(63, 80, 48), w.block_light(64, 80, 48)), (0, 0));
         drop(w);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// Only chunks the game stays away from are packed hard, and they are quick to unpack again
+    /// before it gets there.
+    #[test]
+    fn chunks_are_packed_hard_where_nobody_comes() {
+        let dir = std::env::temp_dir().join(format!("flint_stow_hard_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let w = World::open(&dir, 6, 256).unwrap();
+        w.goes_on_within(1);
+        let mut v = view::Viewer::default();
+        let at = |x: i32| ChunkPos { x, z: 0 };
+        v.look(&w, at(0), 8);
+        let block = |x: i32, i: i32| (x * 16 + i % 16, 70 + i / 5, i * 7 % 16);
+        for (x, i) in (-8..=8).flat_map(|x| (0..60).map(move |i| (x, i))) {
+            let (bx, y, bz) = block(x, i);
+            w.set_block(bx, y, bz, (1 + (x + 8) * 60 + i) as u16);
+        }
+        let whole = |x: i32| whole(&w.loaded(at(x)).unwrap().chunk.glance());
+        let hard = || (-8..=8).filter(|&x| w.loaded(at(x)).unwrap().chunk.is_hard()).collect::<Vec<i32>>();
+        w.stow_idle();
+        w.stow_idle();
+        let was: Vec<String> = (-8..=8).map(whole).collect();
+        for _ in 0..LEFT_ALONE {
+            w.stow_idle();
+            assert!(hard().is_empty());
+        }
+        w.stow_idle();
+        assert_eq!(hard(), [-8, -7, -6, -5, 5, 6, 7, 8]);
+        assert!((-8..=8).map(whole).eq(was.iter().cloned()));
+        w.fetch_around(at(3));
+        assert_eq!(hard(), [-8, -7, -6, -5, 7, 8]);
+        assert!((-8..=8).map(whole).eq(was));
+        for (x, i) in (-8..=8).flat_map(|x| (0..60).map(move |i| (x, i))) {
+            let (bx, y, bz) = block(x, i);
+            assert_eq!(w.get_block(bx, y, bz), (1 + (x + 8) * 60 + i) as u16);
+        }
+        drop((v, w));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
