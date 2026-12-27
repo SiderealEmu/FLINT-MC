@@ -72,6 +72,7 @@ const BESIDE = {
   /** What it wears and holds, among its \`data\`: \`{ hand: 'iron_sword', helmet: 'golden_helmet' }\`. */
   equipment?: { [slot: string]: string | GameData }
 `,
+  'command-spec': '  /** The same as `opLevel: 2`: only for operators. */\n  op?: boolean\n',
   'block-drop': '  /** `min` and `max`: `2`, or `[1, 3]`. */\n  count?: number | [least: number, most: number]\n',
   'loot-entry': '  /** `minCount` and `maxCount`: `2`, or `[1, 3]`. */\n  count?: number | [least: number, most: number]\n',
   'loot-pool': '  /** The only thing among its `entries`: `{ item, chance: 0.1, count: [1, 2] }`. */\n  item?: string\n  count?: number | [least: number, most: number]\n',

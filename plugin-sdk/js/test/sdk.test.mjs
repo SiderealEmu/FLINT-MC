@@ -647,13 +647,13 @@ test('how a command is written, as its help says it', async () => {
     },
     tell: { permission: 'op', args: ['who:player', 'text'], run: ({ text, given }) => text + (given.text === text) },
     set: { args: [{ name: 'how', choices: ['on', 'off'] }, { name: 'name', type: 'word', optional: true }], run: ({ how, name = 'none' }) => how + name },
-    under: { subcommands: { a: () => 'A', b: { args: '<n:1..9>', run: ({ n }) => n } }, aliases: ['u'] },
+    under: { op: true, subcommands: { a: () => 'A', b: { args: '<n:1..9>', run: ({ n }) => n } }, aliases: ['u'] },
     listed: { run: () => 'all', subcommands: [{ name: 'a', run: () => 'A' }] },
     flag: { forms: ['<name> flag <flag:pvp|build>', 'flag'], run: ({ name, flag, given }, ...told) => [name, flag, given.flag, told].join() },
   } }`, { commandValues: () => given })
   more.plugin.enable()
   const specs = plain(more.take())
-  assert.deepEqual(specs.map(([, { opLevel, permission }]) => [opLevel, permission]), [[0, undefined], [2, undefined], [0, undefined], [0, undefined], [0, undefined], [0, undefined]])
+  assert.deepEqual(specs.map(([, { opLevel, permission }]) => [opLevel, permission]), [[0, undefined], [2, undefined], [0, undefined], [2, undefined], [0, undefined], [0, undefined]])
   const ways = specs.map(([, spec]) => spec.forms.map(form => form.map(({ name, takes }) => `${name}:${takes.tag}`).join(' ')))
   assert.deepEqual(ways, [['to:player', 'to:player amount:whole', 'to:player amount:whole reason:rest'], ['who:player text:rest'], ['how:choice', 'how:choice name:text'], ['', 'a:word', 'a:word args:rest', 'b:word n:whole'], ['', 'args:rest', 'a:word', 'a:word args:rest'], ['name:text flag:word flag:choice', 'flag:word']])
   const typed = (name, ...values) => {
@@ -732,7 +732,7 @@ test('things of a plugin as most people write them down', async () => {
   const items = await of({
     items: {
       ruby_sword: { texture: 'a', attackDamage: 8, durability: 900 },
-      ruby_pickaxe: { texture: 'a', tool: 'pickaxe', tier: 'diamond', maxDurability: 1800 },
+      ruby_pickaxe: { texture: 'a', tool: 'pickaxe', tier: 'diamond', maxDurability: 1800, damage: 4 },
       claws: { texture: 'a', damage: 5 },
       ruby_helmet: { texture: 'a', armor: 3, toughness: 2 },
       ring: { texture: 'a', slot: 'chest', armor: { protection: 1, look: 'gold' } },
@@ -744,7 +744,7 @@ test('things of a plugin as most people write them down', async () => {
   })
   assert.deepEqual(items.items.map(({ name, behaviour, traits }) => [name, behaviour.val ?? behaviour.tag, ...(traits ? [traits.burns, traits.description] : [])]), [
     ['ruby_sword', { kind: 'sword', tier: 'iron', durability: 900, attackDamage: 8 }],
-    ['ruby_pickaxe', { kind: 'pickaxe', tier: 'diamond', durability: 1800 }],
+    ['ruby_pickaxe', { kind: 'pickaxe', tier: 'diamond', durability: 1800, attackDamage: 4 }],
     ['claws', { kind: 'sword', tier: 'iron', attackDamage: 5 }],
     ['ruby_helmet', { piece: 'helmet', look: 'iron', protection: 3, toughness: 2, shades: true, glides: false }],
     ['ring', { piece: 'chestplate', look: 'gold', protection: 1, shades: true, glides: false }],

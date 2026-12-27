@@ -83,8 +83,7 @@ export function inParts(name, thing) {
   const tag = said ?? (called && has(called).length ? called : most > next ? likely : undefined)
   if (tag === undefined) return thing
   const [must, second] = Object.keys(byName[tag] ?? {})
-  // `tool: 'pickaxe'`
-  const own = typeof thing[tag] === 'string' && must ? { [must]: thing[tag] } : thing[tag] === true ? {} : (thing[tag] ?? {})
+  const own = thing[tag] === true ? {} : (thing[tag] ?? {})
   if (!isPlain(own)) return thing
   const { [tag]: _, ...rest } = thing
   const inside = { ...own }

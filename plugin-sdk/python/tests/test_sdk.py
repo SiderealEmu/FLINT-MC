@@ -364,7 +364,7 @@ class Says(unittest.TestCase):
             from flint_plugin import *
             content(items={
                 "ruby_sword": {"texture": "a", "attack_damage": 8, "durability": 900},
-                "ruby_pickaxe": {"texture": "a", "tool": "pickaxe", "tier": "diamond", "max_durability": 1800},
+                "ruby_pickaxe": {"texture": "a", "tool": "pickaxe", "tier": "diamond", "max_durability": 1800, "damage": 4},
                 "claws": {"texture": "a", "damage": 5},
                 "ruby_helmet": {"texture": "a", "armor": 3, "toughness": 2},
                 "ring": {"texture": "a", "slot": "chest", "armor": {"protection": 1, "look": "gold"}},
@@ -394,7 +394,7 @@ class Says(unittest.TestCase):
         sword, pickaxe, claws, helmet, ring, burger, lens, coke, ruby = adds.items
         self.assertEqual([one.name for one in adds.items][-1], "ruby")
         tools = [(it.behaviour.value.kind.name, it.behaviour.value.tier.name, it.behaviour.value.durability, it.behaviour.value.attack_damage) for it in (sword, pickaxe, claws)]
-        self.assertEqual(tools, [("SWORD", "IRON", 900, 8), ("PICKAXE", "DIAMOND", 1800, None), ("SWORD", "IRON", None, 5)])
+        self.assertEqual(tools, [("SWORD", "IRON", 900, 8), ("PICKAXE", "DIAMOND", 1800, 4), ("SWORD", "IRON", None, 5)])
         worn = [(it.behaviour.value.piece.name, it.behaviour.value.look.name, it.behaviour.value.protection, it.behaviour.value.toughness) for it in (helmet, ring)]
         self.assertEqual(worn, [("HELMET", "IRON", 3, 2), ("CHESTPLATE", "GOLD", 1, None)])
         self.assertEqual((burger.behaviour.value.nutrition, burger.behaviour.value.saturation), (8, 8))
@@ -802,7 +802,7 @@ class Events(unittest.TestCase):
             @command("arena join")
             def join(call, name: str = "main"): return f"{call.player.name} {call.args} {name}"
 
-            @command("arena delete", aliases=["remove"], permission="op")
+            @command("arena delete", aliases=["remove"], op=True)
             def delete(call, name: str, count: Annotated[int, range(1, 9)] = 1): return f"{name} {count}"
 
             @command(description="Arenas")

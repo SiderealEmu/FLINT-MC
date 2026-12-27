@@ -150,8 +150,7 @@ def in_parts(name: str, thing: dict) -> dict:
             return thing
     must, names, second = _BY_NAME.get(tag, (None, {}, None))
     own = thing.get(tag)
-    # `tool="pickaxe"`
-    own = {must: own} if isinstance(own, str) and must else {} if own is None or own is True else own
+    own = {} if own is None or own is True else own
     if not isinstance(own, Mapping):
         return thing
     inside = {**{key: thing[key] for key in has(tag)}, **own}
@@ -169,6 +168,8 @@ def as_item(item: dict) -> dict:
     item = dict(item)
     if isinstance(item.get("armor"), Mapping) and "armour" not in item:
         item["armour"] = item.pop("armor")
+    # `tool="pickaxe"`
+    item |= {part: {must: item[part]} for part, must in (("tool", "kind"), ("armour", "piece")) if isinstance(item.get(part), str)}
     # (What wears down is a tool as soon as anything else of it is one.)
     if "durability" not in item and (wears := next((key for key in ("max_durability", "max_damage", "uses") if key in item), None)):
         item["durability"] = item.pop(wears)

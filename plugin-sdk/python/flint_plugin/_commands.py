@@ -199,8 +199,9 @@ def call_name(run) -> str:
 
 
 class Command:
-    def __init__(self, run, name=None, *, description=None, usage=None, aliases=(), op_level=0, permission=None, complete=None, forms=None, cooldown=0):
+    def __init__(self, run, name=None, *, description=None, usage=None, aliases=(), op_level=0, op=False, permission=None, complete=None, forms=None, cooldown=0):
         self.run = run
+        op_level = op_level or (2 if op is True else int(op))
         # (`permission="op"`: no permission is called so.)
         if permission == "op" or type(permission) is int:
             op_level, permission = op_level or (2 if permission == "op" else permission), None
@@ -403,6 +404,7 @@ def command(
     usage: str | None = None,
     aliases: Sequence[str] = (),
     op_level: int = 0,
+    op: bool = False,
     permission: str | None = None,
     complete: Callable[[CommandCall], Iterable[str] | None] | None = None,
     forms: str | Iterable[str | Iterable[str | Mapping[str, typing.Any]]] | None = None,
@@ -426,6 +428,8 @@ def command(name=None, /, **more):
     or said to be a `Player` (`def heal(player)`, `def heal(who: Player)`), it is the player who runs it, and nobody else can.
 
     `@command("home set")` is the word `set` behind `/home`, a command of its own with all that one can have.
+
+    `op=True` is the same as `op_level=2`: for operators.
 
     `cooldown="1d"` is how long each player waits until they can use it again. They are told how long that still is. It outlasts a
     restart, and does not begin when the function returns False, refuses or fails. The console never waits.

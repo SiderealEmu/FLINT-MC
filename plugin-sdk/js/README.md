@@ -420,6 +420,7 @@ for (const { at, what } of buildingParts(corner, castle, { turn: 'right' })) {
 Each has its name, a `run` and, if you like, `description`, `usage`, `aliases`, `opLevel`, `permission`,
 `cooldown` and `complete`. `cooldown: '1d'` is how long each player waits until they can use it again: they are told how long that
 still is. It outlasts a restart, and does not begin when `run` returns `false`, says `refuse('No room')` or fails.
+`op: true` is the same as `opLevel: 2`: for operators.
 
 <!-- code: function homesOf(who: Player): string[] { return [] } function known(name: string): boolean { return true }
   function goHome(who: Player, name: string) {} -->

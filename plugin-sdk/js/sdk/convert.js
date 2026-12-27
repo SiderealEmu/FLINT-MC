@@ -180,6 +180,8 @@ const asItem = value => {
       const { armor, ...rest } = item
       item = { ...rest, armour: armor }
     }
+    // `tool: 'pickaxe'`
+    for (const [part, must] of [['tool', 'kind'], ['armour', 'piece']]) if (typeof item[part] === 'string') item = { ...item, [part]: { [must]: item[part] } }
     // (What wears down is a tool as soon as anything else of it is one.)
     const wears = ['maxDurability', 'maxDamage', 'uses'].find(key => item[key] !== undefined && item.durability === undefined)
     if (wears) {

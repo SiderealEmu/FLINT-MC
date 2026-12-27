@@ -86,6 +86,12 @@ function partsOf(command, name, where, names) {
     more.opLevel ??= more.permission === 'op' ? 2 : more.permission
     delete more.permission
   }
+  // `op: true`
+  const forOps = ['op', 'opOnly', 'admin', 'adminOnly'].find(key => typeof more[key] === 'boolean')
+  if (forOps) {
+    if (more[forOps]) more.opLevel ??= 2
+    delete more[forOps]
+  }
   const cooldown = more.cooldown === undefined ? 0 : ticks(more.cooldown, `${where}.cooldown`)
   delete more.cooldown
   let [left, last, times] = [{}, [], new Set()]
