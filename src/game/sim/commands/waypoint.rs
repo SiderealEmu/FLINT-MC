@@ -17,6 +17,7 @@
 //! the player's body draws the dot from that, wherever the body goes, as long as the block it
 //! was told is within three of it (`TrackedWaypoint.Vec3iWaypoint.position`).
 
+use super::super::player_tracking::Bodies;
 use super::*;
 use crate::game::attribute;
 use crate::game::command_out::{CmdEvent, WaypointBatch, WaypointIcon, WaypointKind, WaypointMsg};
@@ -28,6 +29,8 @@ use std::collections::{BTreeMap, HashMap};
 
 /// Vanilla `WaypointTransmitter.REALLY_FAR_DISTANCE`.
 const REALLY_FAR: f64 = 332.0;
+/// Nearer than this a client draws the largest dot.
+const NEAREST: f64 = 128.0;
 /// The default style (`WaypointStyleAssets.DEFAULT`).
 const DEFAULT_STYLE: &str = "minecraft:default";
 
@@ -172,13 +175,77 @@ struct Slot {
     live: bool,
 }
 
+/// This tick's transmitters by slot, for looking at many at once.
+struct Row {
+    /// The middle of the block each is in.
+    at: [Vec<f64>; 3],
+    /// Every receiver has to look at them: they are new, came to another block, or something
+    /// else about them changed than where they are.
+    stirred: Bits,
+    /// They are at another place than last time, or stirred.
+    moved: Bits,
+    /// Somebody could be out of their range.
+    narrow: Bits,
+    /// `TxNow::follow`.
+    follow: Bits,
+}
+
+impl Row {
+    /// Which of the 64 slots from `w * 64` on are so near to `eye` that a client draws the same
+    /// dot for the block they are in and for any that is `LEFT_BEHIND` away from it.
+    #[inline]
+    fn near(&self, w: usize, eye: [f64; 3]) -> u64 {
+        const NEAR: f64 = NEAREST - LEFT_BEHIND as f64;
+        let part = w * 64..self.at[0].len().min(w * 64 + 64);
+        let [xs, ys, zs] = [0, 1, 2].map(|k| &self.at[k][part.clone()]);
+        let mut hits = [0u8; 64];
+        for (((hit, x), y), z) in hits.iter_mut().zip(xs).zip(ys).zip(zs) {
+            let (dx, dy, dz) = (x - eye[0], y - eye[1], z - eye[2]);
+            *hit = (dx * dx + dy * dy + dz * dz < NEAR * NEAR) as u8;
+        }
+        // Eight bytes of 0 or 1 at a time: the product has them side by side in its top byte.
+        let packed = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap()).wrapping_mul(0x0102_0408_1020_4080) >> 56;
+        hits.chunks_exact(8).enumerate().fold(0, |m, (i, b)| m | packed(b) << (i * 8))
+    }
+}
+
 #[derive(Default)]
 struct RxState {
     last: Option<Side>,
+    /// `Rx::cannot_see` when it last looked at everyone.
+    cannot_see: Vec<i32>,
     /// By transmitter slot.
     conns: Vec<Option<Conn>>,
     /// The slots of connections with a `told`.
-    held: Vec<usize>,
+    held: Bits,
+    /// The slots that need a look whenever one of the two moves: no connection, or one that
+    /// shows a chunk or a direction. All others show the block the transmitter is in, and do so
+    /// until it leaves that block, wherever the receiver goes.
+    odd: Bits,
+}
+
+/// A bit for each slot.
+#[derive(Default, Clone)]
+struct Bits(Vec<u64>);
+
+impl Bits {
+    fn none(slots: usize) -> Self {
+        Self(vec![0; slots.div_ceil(64)])
+    }
+
+    fn put(&mut self, i: usize, on: bool) {
+        let w = &mut self.0[i / 64];
+        *w = *w & !(1 << (i % 64)) | (on as u64) << (i % 64);
+    }
+}
+
+/// Calls `f` with the place of each bit of a word that is the `w`th of its row.
+#[inline]
+fn each_bit(mut word: u64, w: usize, mut f: impl FnMut(usize)) {
+    while word != 0 {
+        f(w * 64 + word.trailing_zeros() as usize);
+        word &= word - 1;
+    }
 }
 
 /// A transmitter as the pairs see it this tick.
@@ -369,57 +436,119 @@ impl LevelWaypoints {
         now
     }
 
-    /// `has_body`: whether a receiver's client has a transmitter's body.
-    fn update(&mut self, txs: &[Tx], rxs: &[Rx], has_body: impl Fn(i32, i32) -> bool, out: &mut Outbox) {
+    /// The transmitters by slot, and how far apart any two of all these can be.
+    fn row(&self, txs: &[TxNow], rxs: &[Rx], relook: &[i32]) -> (Row, f64) {
+        let n = self.slots.len();
+        let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for p in txs.iter().map(|t| &t.pos).chain(rxs.iter().map(|r| &r.pos)) {
+            for k in 0..3 {
+                (low[k], high[k]) = (low[k].min(p[k]), high[k].max(p[k]));
+            }
+        }
+        // (A little more, whatever the rounding.)
+        let apart = dist(low, high) * 1.000_001 + 1.0;
+        let mut row = Row { at: [0; 3].map(|_| vec![0.0; n]), stirred: Bits::none(n), moved: Bits::none(n), narrow: Bits::none(n), follow: Bits::none(n) };
+        for t in txs {
+            for k in 0..3 {
+                row.at[k][t.slot] = t.block[k] as f64 + 0.5;
+            }
+            let last = self.slots[t.slot].as_ref().and_then(|s| s.last);
+            let stirred = t.remake || t.retrack > 0 || relook.contains(&t.id) || last.is_none_or(|(p, spectator, range)| block_of(p) != t.block || (spectator, range) != (t.spectator, t.range));
+            row.stirred.put(t.slot, stirred);
+            row.moved.put(t.slot, stirred || last.is_none_or(|l| l.0 != t.pos));
+            row.narrow.put(t.slot, !(t.range > apart));
+            row.follow.put(t.slot, t.follow);
+        }
+        (row, apart)
+    }
+
+    /// `bodies`: whether a receiver's client has a transmitter's body.
+    ///
+    /// Vanilla looks at every pair again whenever one of the two moves. Nearly all of them are
+    /// shown the block the other is in, and that stays right until the other leaves the block:
+    /// so only who came to another block is looked at by everyone, and only the other
+    /// connections (`RxState::odd`) by who moved.
+    fn update(&mut self, txs: &[Tx], rxs: &[Rx], bodies: &Bodies, out: &mut Outbox) {
         let relook = std::mem::take(&mut self.relook);
         let mut txs = self.seat(txs, rxs, out);
-        // The transmitters that every receiver has to look at; one that moved itself looks
-        // at all of them.
-        let moved: Vec<usize> = (0..txs.len())
-            .filter(|&i| {
-                let t = &txs[i];
-                t.remake || t.retrack > 0 || relook.contains(&t.id) || self.slots[t.slot].as_ref().is_none_or(|s| s.last != Some((t.pos, t.spectator, t.range)))
-            })
-            .collect();
-        let all: Vec<usize> = (0..txs.len()).collect();
+        let (row, apart) = self.row(&txs, rxs, &relook);
         let mut in_slot = vec![usize::MAX; self.slots.len()];
+        let mut placed = vec![bodies.find(-1); self.slots.len()];
         for (i, t) in txs.iter().enumerate() {
             in_slot[t.slot] = i;
+            placed[t.slot] = bodies.find(t.id);
         }
+        let words = row.stirred.0.len();
         for r in rxs {
             let st = self.rxs.entry(r.id).or_default();
-            let r_moved = st.last != Some((r.pos, r.spectator, r.range));
+            let side = (r.pos, r.spectator, r.range);
+            let r_moved = st.last != Some(side);
+            // Something else than its place changed, or its own range matters.
+            let other_eyes = st.cannot_see != r.cannot_see || !(r.range > apart);
+            let at_all = r_moved && (other_eyes || st.last.is_none_or(|l| (l.1, l.2) != (side.1, side.2)));
+            if at_all {
+                st.cannot_see.clone_from(&r.cannot_see);
+            }
             // A moving player updates first with the old chunk view, then again once the
             // view follows (vanilla `setPosRaw`, then `ChunkMap.move`).
             let now_center = chunk_of(r.pos);
             let old_center = st.last.map(|l| chunk_of(l.0)).unwrap_or(now_center);
-            st.last = Some((r.pos, r.spectator, r.range));
+            st.last = Some(side);
             if st.conns.len() < self.slots.len() {
                 st.conns.resize_with(self.slots.len(), || None);
             }
+            st.held.0.resize(words, 0);
+            st.odd.0.resize(words, 0);
             let mut picks = Vec::new();
-            let look = if r_moved { &all } else { &moved };
-            if old_center != now_center {
-                for &i in look {
-                    pair(&mut txs[i], r, old_center, true, st, out, &mut picks);
-                }
-            }
-            for &i in look {
-                pair(&mut txs[i], r, now_center, old_center == now_center, st, out, &mut picks);
+            for w in 0..words {
+                let special = st.odd.0[w] | row.narrow.0[w];
+                let look = match (at_all, r_moved) {
+                    (true, _) => u64::MAX,
+                    (_, true) => row.stirred.0[w] | special,
+                    _ if other_eyes => row.moved.0[w],
+                    _ => row.stirred.0[w] | row.moved.0[w] & special,
+                };
+                each_bit(look, w, |slot| {
+                    let Some(t) = in_slot.get(slot).and_then(|&i| txs.get_mut(i)) else { return };
+                    if old_center != now_center {
+                        pair(t, r, old_center, true, st, out, &mut picks);
+                    }
+                    pair(t, r, now_center, old_center == now_center, st, out, &mut picks);
+                    let plain = t.id == r.id || matches!(st.conns[slot], Some(Conn { shown: Shown::Block(b), .. }) if b == t.block);
+                    st.odd.put(slot, !plain);
+                });
             }
             // Tell what can no longer wait, whoever moved.
-            st.held.retain(|&slot| {
-                let Some(c) = st.conns[slot].as_mut() else { return false };
-                let (Some(told), Some(t)) = (c.told, txs.get_mut(in_slot[slot])) else { return false };
-                let wait = r.follows && told != t.block && c.shown == Shown::Block(t.block) && t.follow && same_dot(told, t.block, r.pos) && has_body(r.id, t.id);
-                if !wait {
-                    c.told = None;
-                    if c.shown != Shown::Block(told) {
-                        picks.push(out.say(2, t, &c.icon, c.shown));
-                    }
+            let viewer = bodies.find(r.id);
+            for w in 0..words {
+                let held = st.held.0[w];
+                if held == 0 {
+                    continue;
                 }
-                wait
-            });
+                let near = row.near(w, r.pos);
+                // (What waited last time and was not stirred since is as far behind as it was.)
+                let waits = if r.follows { near & row.follow.0[w] & !row.stirred.0[w] & !st.odd.0[w] } else { 0 };
+                // (Nearly all of them; what each was told is not even read for it.)
+                let mut look = held & !waits;
+                each_bit(held & waits, w, |slot| look |= (!bodies.has(viewer, placed[slot]) as u64) << (slot % 64));
+                each_bit(look, w, |slot| {
+                    let wait = 'wait: {
+                        let (Some(c), Some(t)) = (st.conns[slot].as_mut(), in_slot.get(slot).and_then(|&i| txs.get_mut(i))) else { break 'wait false };
+                        let Some(told) = c.told else { break 'wait false };
+                        let wait = r.follows && told != t.block && c.shown == Shown::Block(t.block) && t.follow && same_dot(told, t.block, r.pos) && bodies.has(viewer, placed[slot]);
+                        if !wait {
+                            c.told = None;
+                            if c.shown != Shown::Block(told) {
+                                picks.push(out.say(2, t, &c.icon, c.shown));
+                            }
+                        }
+                        wait
+                    };
+                    if !wait {
+                        st.held.put(slot, false);
+                    }
+                });
+            }
             out.send(r.id, picks);
         }
         for t in &txs {
@@ -435,9 +564,9 @@ impl LevelWaypoints {
 fn same_dot(told: [i32; 3], now: [i32; 3], eye: [f64; 3]) -> bool {
     let size = |b: [i32; 3]| match dist(b.map(|v| v as f64 + 0.5), eye) {
         // `WaypointStyle.sprite` with the four sprites of the default style.
-        d if d < 128.0 => 0,
+        d if d < NEAREST => 0,
         d if d >= REALLY_FAR => 3,
-        d => 1 + ((d - 128.0) / (REALLY_FAR - 128.0) * 2.0) as u8,
+        d => 1 + ((d - NEAREST) / (REALLY_FAR - NEAREST) * 2.0) as u8,
     };
     (0..3).map(|k| (told[k] - now[k]).abs()).sum::<i32>() <= LEFT_BEHIND && size(told) == size(now)
 }
@@ -464,16 +593,6 @@ fn pair(t: &mut TxNow, r: &Rx, center: (i32, i32), first: bool, st: &mut RxState
     }
     let far = d > REALLY_FAR;
     let visible = in_view(center, r.view, t.chunk);
-    // What a new connection would show (`makeWaypointConnectionWith`).
-    let fresh = (!ignored).then(|| {
-        if far {
-            Shown::Azimuth(azimuth(t.pos, r.pos))
-        } else if !visible {
-            Shown::Chunk(t.chunk.0, t.chunk.1)
-        } else {
-            Shown::Block(t.block)
-        }
-    });
     if first && t.remake && conn.take().is_some() {
         // A new icon: /waypoint untracks the transmitter everywhere, then tracks it again
         // (`WaypointCommand.mutateIcon`).
@@ -482,30 +601,40 @@ fn pair(t: &mut TxNow, r: &Rx, center: (i32, i32), first: bool, st: &mut RxState
     // A client that has the body may be left with the block it was told (what it was told then).
     let mut leave = |c: &Conn, slot: usize, follow: bool, now: Shown| match (c.shown, now) {
         (Shown::Block(b), Shown::Block(_)) if follow && r.follows => {
-            if c.told.is_none() {
-                held.push(slot);
-            }
+            held.put(slot, true);
             c.told.or(Some(b))
         }
         _ => None,
     };
     // `createConnection`: a new one, or none where the receiver is ignored.
-    let mut connect = |conn: &mut Option<Conn>, t: &mut TxNow| match fresh {
-        Some(shown) => {
-            let icon = t.icon.clone();
-            // Vanilla tracks again (as when somebody crosses the edges of two blocks in one
-            // tick, or runs fast). To a client that shows the player in the same way with the
-            // same icon this is the same as an update, which takes fewer bytes.
-            let shows = conn.as_ref().is_some_and(|c| Arc::ptr_eq(&c.icon, &icon) && std::mem::discriminant(&c.shown) == std::mem::discriminant(&shown));
-            let told = conn.as_ref().filter(|_| shows).and_then(|c| leave(c, t.slot, t.follow, shown));
-            if told.is_none() {
-                picks.push(out.say(if shows { 2 } else { 0 }, t, &icon, shown));
+    let mut connect = |conn: &mut Option<Conn>, t: &mut TxNow| {
+        // What a new connection shows (`makeWaypointConnectionWith`).
+        let fresh = (!ignored).then(|| {
+            if far {
+                Shown::Azimuth(azimuth(t.pos, r.pos))
+            } else if !visible {
+                Shown::Chunk(t.chunk.0, t.chunk.1)
+            } else {
+                Shown::Block(t.block)
             }
-            *conn = Some(Conn { shown, icon, told });
-        }
-        None => {
-            if conn.take().is_some() {
-                picks.push(out.write(1, t.uuid, None));
+        });
+        match fresh {
+            Some(shown) => {
+                let icon = t.icon.clone();
+                // Vanilla tracks again (as when somebody crosses the edges of two blocks in one
+                // tick, or runs fast). To a client that shows the player in the same way with the
+                // same icon this is the same as an update, which takes fewer bytes.
+                let shows = conn.as_ref().is_some_and(|c| Arc::ptr_eq(&c.icon, &icon) && std::mem::discriminant(&c.shown) == std::mem::discriminant(&shown));
+                let told = conn.as_ref().filter(|_| shows).and_then(|c| leave(c, t.slot, t.follow, shown));
+                if told.is_none() {
+                    picks.push(out.say(if shows { 2 } else { 0 }, t, &icon, shown));
+                }
+                *conn = Some(Conn { shown, icon, told });
+            }
+            None => {
+                if conn.take().is_some() {
+                    picks.push(out.write(1, t.uuid, None));
+                }
             }
         }
     };
@@ -670,7 +799,7 @@ impl Sim {
             let (txs, rxs) = self.waypoint_sides();
             let here = self.dim();
             let mut level = if apart { std::mem::take(&mut self.waypoints_here) } else { self.cmd.waypoints.take_level(here) };
-            level.update(&txs, &rxs, self.bodies(), &mut out);
+            level.update(&txs, &rxs, &self.bodies(), &mut out);
             if apart { self.waypoints_here = level } else { self.cmd.waypoints.put_level(here, level) }
         }
         self.send_waypoints(out);
@@ -953,6 +1082,160 @@ mod tests {
             }
         }
         assert!(behind > 1000 && exact > 1000, "both happen: {behind} {exact}");
+    }
+
+    /// `LevelWaypoints::update` the way vanilla goes about it: whoever moved looks at everyone,
+    /// and everyone at whoever moved.
+    fn update_plainly(l: &mut LevelWaypoints, txs: &[Tx], rxs: &[Rx], bodies: &Bodies, out: &mut Outbox) {
+        let relook = std::mem::take(&mut l.relook);
+        let mut txs = l.seat(txs, rxs, out);
+        let last = |l: &LevelWaypoints, t: &TxNow| l.slots[t.slot].as_ref().and_then(|s| s.last);
+        let moved: Vec<bool> = txs.iter().map(|t| t.remake || t.retrack > 0 || relook.contains(&t.id) || last(l, t) != Some((t.pos, t.spectator, t.range))).collect();
+        for r in rxs {
+            let st = l.rxs.entry(r.id).or_default();
+            let side = Some((r.pos, r.spectator, r.range));
+            let r_moved = st.last != side;
+            let now_center = chunk_of(r.pos);
+            let old_center = st.last.map(|l| chunk_of(l.0)).unwrap_or(now_center);
+            st.last = side;
+            st.conns.resize_with(l.slots.len(), || None);
+            st.held = Bits::none(l.slots.len());
+            let mut picks = Vec::new();
+            for first in [true, false] {
+                if first && old_center == now_center {
+                    continue;
+                }
+                for t in txs.iter_mut().enumerate().filter(|(i, _)| r_moved || moved[*i]).map(|(_, t)| t) {
+                    pair(t, r, if first { old_center } else { now_center }, first || old_center == now_center, st, out, &mut picks);
+                }
+            }
+            for t in &mut txs {
+                let Some(c) = st.conns[t.slot].as_mut() else { continue };
+                let Some(told) = c.told else { continue };
+                let wait = r.follows && told != t.block && c.shown == Shown::Block(t.block) && t.follow && same_dot(told, t.block, r.pos) && bodies.has(bodies.find(r.id), bodies.find(t.id));
+                if !wait {
+                    c.told = None;
+                    if c.shown != Shown::Block(told) {
+                        picks.push(out.say(2, t, &c.icon, c.shown));
+                    }
+                }
+            }
+            out.send(r.id, picks);
+        }
+        for t in &txs {
+            l.slots[t.slot].as_mut().unwrap().last = Some((t.pos, t.spectator, t.range));
+        }
+    }
+
+    /// Looking only at what can have changed tells everyone the same as looking at it all.
+    #[test]
+    fn a_quick_look_misses_nothing() {
+        struct One {
+            pos: [f64; 3],
+            heading: f64,
+            pace: f64,
+            spectator: bool,
+            transmit: f64,
+            receive: f64,
+            view: i32,
+            here: bool,
+            follows: bool,
+            walks: bool,
+            color: Option<i32>,
+            cannot_see: Vec<i32>,
+        }
+        let mut said = [0usize; 3];
+        for (seed, area) in [(1, 60.0), (2, 260.0), (3, 700.0), (4, 2000.0)] {
+            let mut r = fastrand::Rng::with_seed(seed);
+            // (More than one word of bits.)
+            let n = 90;
+            let ids: Vec<i32> = (0..n).map(|i| i * 3 + 1).collect();
+            let mut all: Vec<One> = (0..n)
+                .map(|i| One {
+                    pos: [(r.f64() - 0.5) * area, 64.0, (r.f64() - 0.5) * area],
+                    heading: r.f64() * 6.3,
+                    pace: 0.2,
+                    spectator: false,
+                    transmit: 6.0e7,
+                    receive: 6.0e7,
+                    view: 2 + i % 12,
+                    here: r.bool(),
+                    follows: i % 7 != 0,
+                    walks: i % 11 != 0,
+                    color: None,
+                    cannot_see: Vec::new(),
+                })
+                .collect();
+            let (mut quick, mut plain) = (LevelWaypoints::default(), LevelWaypoints::default());
+            let mut rows = vec![u64::MAX; n as usize * 2];
+            for tick in 0..1500 {
+                for i in 0..n as usize {
+                    let hide = ids[r.usize(0..n as usize)];
+                    let p = &mut all[i];
+                    match r.u16(0..1200) {
+                        0..60 => p.heading = r.f64() * 6.3,
+                        60..90 => p.pace = *r.choice(&[0.0, 0.0, 0.05, 0.22, 0.36, 0.9, 1.7]).unwrap(),
+                        90..95 => p.pos = [(r.f64() - 0.5) * area, 64.0, (r.f64() - 0.5) * area],
+                        95..97 => p.spectator = !p.spectator,
+                        97..99 => p.transmit = *r.choice(&[6.0e7, 6.0e7, area * 0.3, area]).unwrap(),
+                        99..101 => p.receive = *r.choice(&[6.0e7, 6.0e7, area * 0.3, area]).unwrap(),
+                        101..104 => p.view = r.i32(2..20),
+                        104..107 => p.here = !p.here,
+                        107 => p.follows = !p.follows,
+                        108 => p.walks = !p.walks,
+                        109 => p.color = r.bool().then(|| r.i32(0..99)),
+                        110 => {
+                            // (Now and then nobody is told to look again: whoever moves does.)
+                            if p.cannot_see.contains(&hide) { p.cannot_see.clear() } else { p.cannot_see.push(hide) }
+                            if r.bool() {
+                                quick.relook.push(hide);
+                                plain.relook.push(hide);
+                            }
+                        }
+                        111 => {
+                            quick.remake.push(ids[i]);
+                            plain.remake.push(ids[i]);
+                        }
+                        112 => {
+                            quick.retrack.push(ids[i]);
+                            plain.retrack.push(ids[i]);
+                        }
+                        113..118 => p.pos[1] += r.f64() * 4.0 - 2.0,
+                        118 => rows[i * 2 + r.usize(0..2)] = r.u64(..) | r.u64(..),
+                        _ => {}
+                    }
+                    p.pos[0] += p.heading.cos() * p.pace;
+                    p.pos[2] += p.heading.sin() * p.pace;
+                }
+                let mut txs = Vec::new();
+                let mut rxs = Vec::new();
+                for (i, p) in all.iter().enumerate() {
+                    if p.here {
+                        txs.push(Tx { id: ids[i], uuid: Uuid::from_u128(ids[i] as u128), pos: p.pos, spectator: p.spectator, range: p.transmit, icon: IconNow { style: None, color: p.color }, walks: p.walks });
+                    }
+                    if p.here || i % 5 == 0 {
+                        rxs.push(Rx { id: ids[i], pos: p.pos, spectator: p.spectator, range: p.receive, view: p.view, cannot_see: p.cannot_see.clone(), follows: p.follows && !p.spectator });
+                    }
+                }
+                let bodies = Bodies::of(&ids, rows.clone());
+                let mut told = |plainly: bool| {
+                    let mut out = Outbox::default();
+                    if plainly { update_plainly(&mut plain, &txs, &rxs, &bodies, &mut out) } else { quick.update(&txs, &rxs, &bodies, &mut out) }
+                    let mut all = BTreeMap::<i32, Vec<(Uuid, String)>>::new();
+                    for (id, picks) in &out.picks {
+                        let msgs = picks.iter().map(|&k| &out.msgs[k as usize]);
+                        all.entry(*id).or_default().extend(msgs.map(|m| (m.uuid, format!("{} {:?}", m.op, m.body))));
+                    }
+                    // (About one of them in the order it was said; between two it makes no difference.)
+                    all.values_mut().for_each(|l| l.sort_by_key(|m| m.0));
+                    all
+                };
+                let (a, b) = (told(false), told(true));
+                assert_eq!(a, b, "seed {seed}, tick {tick}");
+                a.values().flatten().for_each(|m| said[(m.1.as_bytes()[0] - b'0') as usize] += 1);
+            }
+        }
+        assert!(said.iter().all(|&n| n > 10_000), "all of it happens: {said:?}");
     }
 
     #[test]
