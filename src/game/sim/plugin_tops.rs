@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::game::stats::{self, Stat, Stats};
-use crate::plugin as pl;
+use crate::plugin::{self as pl, own_names};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
 
@@ -33,7 +33,7 @@ impl Asked {
                 let kinds = stats::TYPES.map(|t| format!("`{t}`")).join(", ");
                 format!("there is no statistic {kind}: there are the kinds {kinds}, and the names of `custom` (`play_time`, `deaths`...)")
             }),
-            _ => Stat::parse(kind, what).map(Asked::One).ok_or_else(|| format!("there is no statistic {kind} {what}")),
+            _ => Stat::parse(kind, &own_names::own(what, |n| Stat::parse(kind, n).is_some())).map(Asked::One).ok_or_else(|| format!("there is no statistic {kind} {what}")),
         }
     }
 

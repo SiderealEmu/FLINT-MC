@@ -131,9 +131,10 @@ async fn client(mut sock: TcpStream, ticket: Ticket, password: &str, game: &Game
             }
             COMMAND if authed => {
                 // Vanilla's RCON source appends each message to one buffer, with nothing between.
-                // `upgrade` is Flint's own: hand the server to the new binary on disk.
+                // `upgrade` is Flint's own: hand the server to the new binary on disk, which
+                // is never one that is named here.
                 let out = match crate::upgrade::is_command(&text) {
-                    Some(exe) => match crate::upgrade::run(exe).await {
+                    Some(exe) => match crate::upgrade::run_from_afar(exe).await {
                         Ok(msg) => msg,
                         Err(e) => crate::upgrade::failed(&e),
                     },

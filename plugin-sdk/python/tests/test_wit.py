@@ -77,6 +77,10 @@ class Unknown(unittest.TestCase):
             ],
         )
         self.assertEqual(odd("entity_death", "return entity.kind == 'zombie' or entity.kind in ('pig', 'a:b') or entity.name == 'x'", "entity"), [f"entity.kind is never '{kind}': it is the whole id, 'minecraft:{kind}'" for kind in ("pig", "zombie")])
+        own = "from flint_plugin import *\ncontent(items=[CustomItem('ruby', 'R', b''), {'name': 'opal'}], blocks={'ore': {}})\n"
+        for name, whole in {"ruby": "plugin:ruby", "opal": "plugin:opal", "ore": "plugin:ore", "stick": "minecraft:stick"}.items():
+            said = self.odd(f"{own}@on.entity_death\ndef x(entity): return entity.item.id == '{name}'")
+            self.assertEqual(said, [f"plugin.py:4: entity.item.id is never '{name}': it is the whole id, '{whole}'"])
         self.assertEqual(odd("join", "player.game_mode == 'Survival' or player.game_mode == 'god'", "player"), ["player.game_mode is never 'god', but one of survival, creative, adventure, spectator"])
         for code in ("player = other; player.hp", "[player.hp for player in other]", "f = lambda player: player.hp", "player.location.dimension == 'nether'", "player.__class__"):
             self.assertEqual(odd("join", code, "player"), [], code)

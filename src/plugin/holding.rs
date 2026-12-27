@@ -32,7 +32,7 @@ impl Items {
             if said == "*" {
                 return Err("name the plugin whose items you mean, as in gems:*".into());
             }
-            let id = if said.contains(':') { said.clone() } else { format!("minecraft:{said}") };
+            let id = super::recipes::full_id(&super::own_names::item(said));
             let (space, name) = id.split_once(':').unwrap_or_default();
             if name == "*" && crate::command::reader::valid_id(&format!("{space}:a")).is_some() {
                 items.of.push(space.into());

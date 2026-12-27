@@ -6,7 +6,7 @@ export type Bytes = Uint8Array | ArrayBuffer | string | object
 export type HasId = number | { id: number }
 /** A stack of items, or the id of one: `'minecraft:diamond'`. */
 export type ItemLike = string | ItemStackLike
-/** A place in the world is asked these. (`{ ...place }` and what comes out of `storage` have only the numbers.) */
+/** A place in the world is asked these. (`{ ...place }` has only the numbers.) */
 interface Place {
   /** How many blocks it is to there. `Infinity` if that is another dimension. */
   distance(to: LocationLike | BlockPosLike | Vec3 | Somewhere): number
@@ -477,6 +477,15 @@ export const storage: {
   has(key: string): boolean
   delete(key: string): void
   keys(prefix?: string): string[]
+  /**
+   * A table that keeps itself, for the top of a file. What you change in it is there after a restart, without saving anything:
+   * `const homes = storage.table('homes', {})`, and then `homes[player.uuid].cave = player.location`. It is used like any object:
+   * `delete homes[uuid]`, `uuid in homes`, `Object.entries(homes)`.
+   *
+   * `fresh` is what a row is that is not there yet (`0`, `{ coins: 0 }`, or a function that makes it of its key); without it such a
+   * row is `undefined`. What you put in is copied: numbers, texts, `true` and `false`, lists, objects and places.
+   */
+  table<T = any>(name: string, fresh?: T | ((key: string) => T)): { [key: string]: T }
 }
 
 export type DbLike = string | number | bigint | boolean | null | undefined | Uint8Array

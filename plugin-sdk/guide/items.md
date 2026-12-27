@@ -23,10 +23,11 @@ impl Plugin for Gems {
 
 - **The id** is the plugin's id and the item's name: plugin `gems` and item `ruby` make
   `gems:ruby`. Use it wherever the API takes an item id (`give`, `take_item`,
-  `drop_item`, `set_slot`, `ItemStack::new("gems:ruby", 3)`), and events report it the
-  same way (`stack.id == "gems:ruby"`). In what a plugin brings (recipes, loot, drops, ore,
-  what a plant grows on) the short name will do: `dirt` is `minecraft:dirt`, `#planks` is
-  `#minecraft:planks`, and `ruby`, which the game does not have, the plugin's own.
+  `drop_item`, `set_slot`, `ItemStack::new("gems:ruby", 3)`). In what a plugin brings (recipes,
+  loot, drops, ore, what a plant grows on) and in what it asks the server for, the short name will
+  do: `dirt` is `minecraft:dirt`, `#planks` is `#minecraft:planks`, and `ruby`, which the game does
+  not have, the plugin's own. That goes for its blocks, mobs, sounds, particles, enchantments,
+  recipes and biomes as well. Events always tell the whole id: `stack.id == "gems:ruby"`.
 - **The picture** is a PNG file's bytes: square, 16x16 like the game's own items (up to
   512x512), or the name of [one of the game's](#the-games-own-pictures). Names use lowercase
   letters, digits and `_`.

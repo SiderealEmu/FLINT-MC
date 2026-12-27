@@ -367,7 +367,8 @@ const lists = {
       if (fits && value instanceof fits) return value
       if (byNumber(value)) value = Object.assign([], value)
       if (underNames(value)) return Object.entries(value).map(([name, it]) => to({ [[titled, asItem].includes(alsoTakes[of]) ? 'id' : 'name']: name, ...it }, inside(where, name)))
-      if (byName(value)) value = Object.entries(value).map(([name, it]) => [nameOf(name), it])
+      // (`icons: { coin: { texture: 'gold_nugget' } }` as well, as items have it.)
+      if (byName(value)) value = Object.entries(value).map(([name, it]) => [nameOf(name), isPlain(it) && Object.keys(it).join() === second[0] ? it[second[0]] : it])
       if (pairs && !Array.isArray(value)) value = value instanceof Map ? [...value] : isPlain(value) ? Object.entries(value) : value
       if (of === 'bytes' && (value instanceof ArrayBuffer || ArrayBuffer.isView(value) || typeof value === 'string')) value = [value]
       if (ArrayBuffer.isView(value) || value instanceof Set) value = [...value]
@@ -571,8 +572,14 @@ export function converterOfAll(name, params) {
     const more = isPlain(rest) ? rest : begins === 'id' && typeof typed(rest, name) === 'number' ? { count: rest } : undefined
     return more ? [...values.slice(0, -2), { [begins]: first, ...more }] : values
   }
+  // (`dropItem(location, 'bread')`, `setBlock('stone', pos)`: elsewhere they stand the other way round.)
+  const [isPlace, isThing] = [type => loose.has(type), type => ['string', 'ItemStack'].includes(type[0] === 'option' ? type[1] : type)]
+  const pair = params.findIndex(([, one], i) => i + 1 < params.length && ((isPlace(one) && isThing(params[i + 1][1])) || (isThing(one) && isPlace(params[i + 1][1]))))
+  const place = pair >= 0 && isPlace(params[pair + 1][1]) ? pair + 1 : pair
+  const says = value => typeof value === 'string' || (isPlain(value) && typeof value.id === 'string' && value.x === undefined)
   return given => {
     const values = asOneValue(spread(given))
+    if (pair >= 0 && says(values[place]) && isObject(values[2 * pair + 1 - place]) && !says(values[2 * pair + 1 - place])) values.splice(pair, 2, values[pair + 1], values[pair])
     // (`server.log('Ready')`, `server.log('Players:', 5)`: as `console.log` does.)
     if (name === 'log' && values.length) {
       const level = values.length > 1 && typeof values[0] === 'string' ? levels[values[0].toLowerCase()] : undefined

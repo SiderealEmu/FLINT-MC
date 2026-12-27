@@ -740,6 +740,16 @@ pub fn is_command(line: &str) -> Option<Option<PathBuf>> {
     Some(words.next().map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from))
 }
 
+/// `upgrade` over RCON: only to the file the server's owner chose (the one this process was
+/// started from, or `[upgrade] binary`). A path names any program on the machine, or on
+/// another one, and whoever has the password of RCON is not to run programs.
+pub async fn run_from_afar(exe: Option<PathBuf>) -> Result<String, String> {
+    if exe.is_some() {
+        return Err("over RCON it is only `upgrade`, without a path. Set `[upgrade] binary` in flint.toml, or type the path in the server's console".into());
+    }
+    run(None).await
+}
+
 /// The answer to a console line that is still being worked on.
 type Answer = oneshot::Receiver<Vec<String>>;
 
@@ -1556,6 +1566,12 @@ mod tests {
         assert_eq!(is_command("/upgrade  /srv/flint-next "), Some(Some(PathBuf::from("/srv/flint-next"))));
         assert_eq!(is_command("upgrades"), None);
         assert_eq!(is_command("say upgrade"), None);
+    }
+
+    #[tokio::test]
+    async fn rcon_names_no_program() {
+        let r = run_from_afar(Some(PathBuf::from("/bin/true"))).await;
+        assert!(r.is_err_and(|e| e.contains("without a path")));
     }
 
     #[tokio::test]

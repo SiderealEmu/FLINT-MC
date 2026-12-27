@@ -5,6 +5,9 @@
 //! and the server replies `CONNECTRESPONSE <id> <answer>`. Packets are AES-256-ECB encrypted
 //! with a well-known key and carry an HMAC-SHA256 of the plaintext. Newer peers wrap signals in
 //! "reliable" packets that are acknowledged and repeated until they are.
+//!
+//! Only peers on the local network are answered. Offers that come this way carry no identity
+//! (see `Hub::accept_offer`), and a server on the internet has no LAN games list to be in.
 
 use crate::bedrock::Hub;
 use aes::cipher::generic_array::GenericArray;
@@ -213,6 +216,9 @@ pub async fn serve(hub: Arc<Hub>, sock: UdpSocket) {
             _ = gate.changed() => continue,
             r = sock.recv_from(&mut buf) => {
                 let Ok((n, from)) = r else { continue };
+                if !crate::net::tune::is_local(from.ip()) {
+                    continue;
+                }
                 let Some(p) = open(&buf[..n]) else { continue };
                 let Some((h, body)) = parse_payload(&p) else { continue };
                 if h.sender == me {

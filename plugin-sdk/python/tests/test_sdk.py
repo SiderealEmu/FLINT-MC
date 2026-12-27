@@ -1,6 +1,7 @@
 """The SDK as a plugin uses it, with a server that only writes down what it is asked."""
 
 import importlib
+import json
 import time
 import unittest
 from types import SimpleNamespace
@@ -49,6 +50,13 @@ class Says(unittest.TestCase):
         at = steve.location
         self.assertEqual(self.sent("get_block", steve), self.sent("get_block", at))
         self.assertEqual(self.sent("spawn_entity", "pig", steve)[1], at)
+        # The other way round, as elsewhere.
+        self.assertEqual(self.sent("spawn_entity", steve, "pig")[:2], ["pig", at])
+        self.assertEqual(self.sent("drop_item", at, {"id": "bread", "count": 2})[1], at)
+        self.assertEqual(self.sent("set_block", "stone", (1, 2, 3))[1], "stone")
+        for wrong in (("drop_item", "a", "b"), ("drop_item", at, at), ("set_block", (1, 2, 3), None)):
+            with self.assertRaises(TypeError):
+                self.sent(*wrong)
         self.assertEqual(self.sent("walk_to", 3, steve)[1:], [t.Vec3(at.x, at.y, at.z), 1.0])
 
     def test_what_is_usual_can_be_left_out(self):
@@ -64,6 +72,7 @@ class Says(unittest.TestCase):
             self.sent("set_slot", 1, "mainhand", None)
         with self.assertRaisesRegex(TypeError, r"not a whole number.* \(schedule takes delay, period\): `after\(20, run\)`"):
             self.sent("schedule", 20, print)
+        self.assertEqual(self.sent("give_item", 1, {"id": "sword", "enchantments": {"sharpness": {"level": 5}}})[1].enchantments, [t.Enchantment("sharpness", 5)])
         self.assertEqual(self.sent("give_item", 1, {"id": "sword", "enchantments": {"sharpness": 5}})[1].enchantments, [t.Enchantment("sharpness", 5)])
         # What has a slot and an item, the same way.
         shop = self.sent("show_menu", 1, {"title": "Shop", "rows": 1, "items": {0: "diamond", 8: "bread"}})[1]
@@ -1310,6 +1319,151 @@ class Keeping(unittest.TestCase):
             run.sdk.on.join(block="stone")
         with self.assertRaisesRegex(TypeError, r"the function below: @on.interact\(item='a'\)"):
             run.sdk.on.interact(print, item="a")
+
+    def test_commands_that_ask_for_nothing(self):
+        run = Run('''
+            from flint_plugin import *
+
+            @command
+            def rules():
+                return ["Be nice.", "Have fun."]
+
+            @command(cooldown=20)
+            async def late():
+                return "Later"
+        ''')
+        run.enable()
+        steve = run.player()
+        self.assertEqual([one[-1] for one in run.command("rules")], ["Be nice.", "Have fun."])
+        self.assertEqual([one[-1] for one in run.command("late", steve) if one[0] == "reply"], ["Later"])
+        with self.assertRaisesRegex(RuntimeError, r"the first parameter of a command is who runs it, and `amount: int = 5` comes after that: `def heal\(player, amount: int = 5\)`"):
+            Run("from flint_plugin import *\n@command\ndef heal(amount: int = 5): pass")
+
+    def test_tables_that_keep_themselves(self):
+        kept = {}
+
+        def start():
+            run = Run(
+                """
+                import json
+                from flint_plugin import *
+
+                coins = storage.table("coins", 0)
+                homes = storage.table("homes", {"list": [], "made": 1})
+                regions = storage.table("regions")
+                old = []
+                steps = {}
+                step = lambda run: steps.setdefault(run.__name__, run)
+
+                @step
+                def first(player):
+                    return ["spawn" in regions, player in homes, homes[player].made, len(homes), coins[player], regions.get("spawn")]
+
+                @step
+                def pay(player):
+                    coins[player] += 5
+                    return coins[player.uuid]
+
+                @step
+                def home(player):
+                    mine = homes[player]
+                    mine.list.append({"name": "cave", "at": player.location})
+                    mine.last = mine["list"][0]
+                    mine.list[0].name = "mine"
+                    mine.list += [3, 1]
+                    mine.list[1:] = sorted(mine.list[1:])
+                    mine[5] = (1, None)
+                    return mine.list[0] is homes[player]["list"][0]
+
+                @step
+                def far(player):
+                    mine = homes[player]
+                    at = mine.list[0].at
+                    return [at.distance(player.location), at.offset(0, 1, 0).y, at.block().y, mine.list[0].name, mine.last.name, mine.list[1:], mine[5], 5 in mine]
+
+                @step
+                def region(player):
+                    regions["the spawn"] = {"min": player.location.block(), "flags": {}}
+                    region = regions["the spawn"]
+                    region.flags.pvp = True
+                    regions["the spawn"] = region
+                    region.flags |= {"build": False}
+                    old.append(region)
+
+                @step
+                def everything(player):
+                    return [dict(regions), {**coins}, list(regions), repr(regions), json.dumps(regions["the spawn"])]
+
+                @step
+                def clear(player):
+                    mine = homes[player]
+                    mine.list = [one for one in mine.list if one == 1]
+                    del mine.last, mine[5]
+                    mine.pop("made")
+                    del regions["the spawn"]
+                    old[0].flags.pvp = False
+                    return ["the spawn" in regions, regions.pop("the spawn", None), len(regions), mine.pop("nothing", 7)]
+
+                @step
+                def odd(player):
+                    import copy, pickle
+                    mine = homes[player]
+                    mine.list.extend([3, 2, 4])
+                    mine.list.sort(reverse=True)
+                    mine.list.remove(3)
+                    mine.setdefault("more", {}).setdefault("deep", [1]).insert(0, 0)
+                    for one in (pickle.loads(pickle.dumps(mine)), copy.deepcopy(mine)):
+                        one.list.append(9)
+                    return [type(one).__name__, type(one.list).__name__, one.more.deep]
+
+                for name, bad in dict(nan=float("nan"), a_set={1}, many="x" * 400).items():
+                    steps[name] = lambda player, bad=bad: homes[player].update(bad=[bad])
+                steps["none"] = lambda player: regions["nothing"]
+                steps["dot"] = lambda player: regions.nothing
+                steps["key"] = lambda player: regions[1.5]
+
+                @command
+                def t(player, step: str):
+                    return json.dumps(steps[step](player))
+                """,
+                storage_get=kept.get,
+                storage_set=keep,
+                storage_delete=lambda key: kept.pop(key, None),
+                storage_keys=lambda prefix: sorted(key for key in kept if key.startswith(prefix)),
+            )
+            run.enable()
+            return run
+
+        def keep(key, value):
+            if len(value) > 400:
+                raise run.sdk.ServerError("the storage is full")
+            kept[key] = value
+
+        def does(step):
+            asked = run.command(f"t {step}", run.player(), step=run.types.CommandValue.Text(step))
+            said = [one[-1] for one in asked if one[0] in ("reply", "refuse", "log")]
+            try:
+                said = json.loads(said[0])
+            except ValueError:
+                pass
+            return said, [one[1] for one in asked if one[0] == "storage_set"]
+
+        run = start()
+        self.assertEqual((does("first"), kept), (([False, False, 1, 0, 0, None], []), {}))
+        self.assertEqual((does("pay")[0], does("pay"), kept), (5, (10, ["coins/00000001-0000"]), {"coins/00000001-0000": "10"}))
+        # However much was changed, it is kept once.
+        self.assertEqual((does("home"), does("region")), ((True, ["homes/00000001-0000"]), (None, ["regions/the spawn"])))
+        run = start()
+        self.assertEqual(does("far")[0], [0, 65, 64, "mine", "cave", [1, 3], [1, None], True])
+        spawn = {"min": {"dimension": "minecraft:overworld", "x": 0, "y": 64, "z": -4}, "flags": {"pvp": True, "build": False}}
+        self.assertEqual(does("everything")[0], [{"the spawn": spawn}, {"00000001-0000": 10}, ["the spawn"], repr({"the spawn": spawn}), json.dumps(spawn)])
+        does("region")
+        self.assertEqual((does("clear")[0], kept["homes/00000001-0000"]), ([False, None, 0, 7], '{"list":[1]}'))
+        self.assertEqual((does("odd")[0], kept["homes/00000001-0000"]), (["Kept", "list", [0, 1]], '{"list":[4,2,1],"more":{"deep":[0,1]}}'))
+        for step, said in dict(nan="cannot be nan, which is no number", a_set="storage keeps numbers", none="KeyError", dot=r"a row of it is `regions\['nothing'\]`", key="or players for names").items():
+            self.assertRegex(does(step)[0][0], said)
+        asked = run.command("t many", run.player(), step=run.types.CommandValue.Text("many"))
+        self.assertRegex(text(asked), r"keeping homes\['00000001-0000'\].*the storage is full")
 
     def test_storage_and_the_database(self):
         kept = {}

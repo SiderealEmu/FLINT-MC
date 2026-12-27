@@ -32,6 +32,8 @@ def nameless(name: str, line: str, given, known, table: dict) -> str | None:
     `given`: the names of this package."""
     if name in given:
         return f"write `from flint_plugin import {name}` at the top"
+    if name.lower() == "plugin":
+        return '`about(name="Rubies", version="1.0.0")` says what the plugin is called, and needs no `plugin`'
     if name.lower().strip("_") in ("log", "logger", "logging", "console"):
         return '`print(...)` writes into the log, and `server.log("warn", ...)` a warning'
     if called := [name] if name in known else get_close_matches(name, known, 2, 0.88):

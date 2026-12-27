@@ -65,10 +65,10 @@ function givenBy(node, known) {
 const oneOf = all => (all && !all.one ? { ...all, one: true } : undefined)
 
 /**
- * What `run` reads of `name`, a parameter or what `pattern` makes in it: `[position, path, whether it is called, the texts it is compared with]`. Nothing if
- * that is something else further on.
+ * What `run` reads of `name`, a parameter or what `pattern` makes in it: `[position, path, whether it is called, the texts it is compared with, the table whose
+ * row it names]`. Nothing if that is something else further on. `tables`: the names of tables (`storage.table`).
  */
-function readOf(run, pattern, name) {
+function readOf(run, pattern, name, tables) {
   const [found, sets] = [[], new Set()]
   let isElse = false
   const makes = one => one !== pattern && (isElse ||= namesIn(one).has(name))
@@ -81,6 +81,7 @@ function readOf(run, pattern, name) {
     const [whose, compared] = pathOf(what)
     if (whose === name) found.push([node.start, compared, false, texts])
     if (node.type !== 'MemberExpression') return
+    if (node.computed && bare(node.property).name === name && tables.has(node.object.name)) found.push([node.start, [], false, undefined, node.object.name])
     const [of, path] = pathOf(node)
     if (of !== name) return
     if ((parent.type === 'AssignmentExpression' && parent.left === node) || parent.type === 'UpdateExpression') sets.add(path.join('.'))
@@ -107,9 +108,17 @@ function partsIn(node) {
  */
 export function readsIn(program) {
   const found = []
+  // `const homes = storage.table('homes')`
+  const tables = new Set()
+  each(program, ({ type, id, init }) => {
+    if (type === 'VariableDeclarator' && id.type === 'Identifier' && bare(init)?.type === 'CallExpression' && pathOf(bare(init).callee).join('.') === 'storage.table') tables.add(id.name)
+  })
+  each(program, (node, parent) => {
+    if (parent?.type === 'CallExpression' && parent.callee === node && node.type === 'MemberExpression' && !node.computed && tables.has(node.object.name)) found.push([node.start, 'Table', node.object.name, [node.property.name]])
+  })
   const follow = (run, param, what, pattern = param) => {
     const name = param?.type === 'AssignmentPattern' ? param.left.name : param?.name
-    if (name && what) for (const [at, ...read] of readOf(run, pattern, name)) found.push([at, what, name, ...read])
+    if (name && what) for (const [at, ...read] of readOf(run, pattern, name, tables)) found.push([at, what, name, ...read])
   }
   // Commands, and the words behind them.
   const of = (command, typed) => {
@@ -127,7 +136,7 @@ export function readsIn(program) {
     // `(call) => ...`: `call.player`, and names made of that.
     const name = param?.type === 'Identifier' && param.name
     if (!name) return
-    for (const [at, [of, ...path], ...read] of readOf(command, param, name)) {
+    for (const [at, [of, ...path], ...read] of readOf(command, param, name, tables)) {
       if (of === 'player' && (path.length || read[1])) found.push([at, 'Player', `${name}.player`, path, ...read])
       else if (of && !typed?.includes(of)) found.push([at, 'CommandCall', name, [of], ...read])
     }
@@ -192,7 +201,12 @@ const ids = { Entity: 'kind', ItemStack: 'id', Effect: 'id' }
  * `asks(code)`: what somebody meant who wants something of a player that the server has; `block(name, text)`: hears of the
  * blocks that something is compared with.
  */
-export function nothingThere({ types, kinds, told, gives, reads, theirs, there }, asks, block, what, name, path, called, texts) {
+export function nothingThere({ types, kinds, told, gives, reads, theirs, there }, asks, block, what, name, path, called, texts, table) {
+  if (what === 'Table') {
+    if (path[0] in {}) return undefined
+    const ways = { get: `${name}[key]`, set: `${name}[key] = value`, has: `key in ${name}`, delete: `delete ${name}[key]`, keys: `Object.keys(${name})`, entries: `Object.entries(${name})` }
+    return `there is no ${name}.${path[0]}(...): a table is used like an object, ${ways[path[0]] ?? `and Object.values(${name}) are its rows`}`
+  }
   if (what === 'CommandCall') return Object.hasOwn(types.Player[1], path[0]) || isAsked(theirs, there, 'Player', path[0]) ? notOfCall(path[0]) : undefined
   if (what === 'CommandArgs') return `${name} is only the first word that was typed: \`({ player, args }) => ...\` takes all of them out of the call`
   const isEvent = Array.isArray(what)
@@ -201,6 +215,8 @@ export function nothingThere({ types, kinds, told, gives, reads, theirs, there }
     while (Array.isArray(kind) && kind[0] === 'option') kind = kind[1]
     kind = Array.isArray(kind) && kind[0] === 'list' ? kind[1] : undefined
   }
+  if (table && kind === 'Player') return `${table}[${name}] goes by their name, which can change: did you mean ${table}[${name}.uuid]?`
+  if (table) return kind === 'Entity' ? `${table}[${name}] is the same row for all of them: did you mean ${table}[${name}.uuid]?` : undefined
   if (name === 'what the server gave') name = `server.${what.call}(...)${what.one ? '[0]' : ''}`
   const all = isEvent ? ` (${what[0]} is told ${told[what[0]]?.join(', ')})` : ''
   let [of, id] = [name, what.call === 'getBlock' || (isEvent && ['block', 'old', 'new'].includes(told[what[0]]?.[what[1]]))]

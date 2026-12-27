@@ -260,7 +260,8 @@ def list_of(of):
             if pairs and isinstance(value, Mapping):
                 value = list(value.items())
             elif by_name and isinstance(value, Mapping) and not any(field in value for field in by_name):
-                value = list(value.items())
+                # (`icons={"coin": {"texture": "gold_nugget"}}` as well, as items have it.)
+                value = [(name, one[by_name[1]] if isinstance(one, Mapping) and [*one] == by_name[1:] else one) for name, one in value.items()]
             elif slots and isinstance(value, Mapping) and all(type(slot) is int and 0 <= slot < 1000 for slot in value):
                 value = [value.get(slot) for slot in range(max(value, default=-1) + 1)]
             elif isinstance(value, alone):
@@ -757,9 +758,23 @@ def converter_of(name: str, param: str, type):
     return holder if param == "holder" else person if param in ("who", "uuid") and type == "string" and name != "ask" else converter(type)
 
 
+def _turned(params, values) -> list:
+    """`drop_item(location, "bread")`, `set_block("stone", pos)`: elsewhere they stand the other way round."""
+    values, place, thing = list(values), ("BlockPos", "Location", "Vec3"), ("string", "ItemStack")
+    says = lambda value: isinstance(value, (str, raw.ItemStack)) or (isinstance(value, Mapping) and isinstance(value.get("id"), str) and "x" not in value)
+    for i in range(len(params) - 1):
+        one, other = (type[1] if isinstance(type, tuple) and type[0] == "option" else type for _, type, *_ in params[i : i + 2])
+        if one in place and other in thing or one in thing and other in place:
+            wrong, right = (i, i + 1) if one in place else (i + 1, i)
+            if says(values[wrong]) and not isinstance(values[right], (int, type(None))) and not says(values[right]):
+                values[i : i + 2] = values[i + 1], values[i]
+            break
+    return values
+
+
 def convert_all(name: str, params, values) -> tuple:
     """All values of a call, one of which cannot be meant."""
-    out = []
+    out, values = [], _turned(params, values)
     for (param, type_, *_), value in zip(params, values):
         try:
             to = converter_of(name, param, type_)

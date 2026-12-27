@@ -178,6 +178,7 @@
     "damage": "hurt damage-player damage-entity hurt-player hurt-entity deal-damage apply-damage harm hit",
     "strike-lightning": "lightning strike spawn-lightning summon-lightning create-lightning lightning-strike strike-lightning-effect",
     "explode": "explosion create-explosion spawn-explosion make-explosion create-explode",
+    "shoot": "spawn-projectile launch-projectile shoot-projectile throw-projectile spawn-arrow shoot-arrow launch-arrow fire-arrow shoot-fireball throw fire launch-fireball spawn-fireball",
     "set-velocity add-velocity": "launch push knockback apply-impulse apply-knockback set-motion throw-player launch-player push-player boost",
     "get-block": "block get-block-at block-at get-type get-block-type get-block-type-at block-type is-air get-block-name get-material get-block-id",
     "get-data": "get-block-entity get-tile-entity",

@@ -45,6 +45,7 @@ This is what `plugin.py` can look like:
 from flint_plugin import ConfirmForm, CustomItem, ItemTraits, Player, command, content, file, on, server, sleep, storage
 
 content(items=[CustomItem("ruby", "Ruby", file("ruby.png"), traits=ItemTraits(rarity="rare"))])
+visits = storage.table("visits", 0)  # What is in a table is still there after a restart.
 
 
 @command
@@ -58,9 +59,8 @@ async def ruby(player: Player):
 
 @on.join
 def welcome(player):
-    visits = storage.get(player.uuid, 0) + 1
-    storage[player.uuid] = visits
-    player.send_message(f"§eWelcome, {player.name}! Visit number {visits}.")
+    visits[player] += 1
+    player.send_message(f"§eWelcome, {player.name}! Visit number {visits[player]}.")
 
 
 @on.block_break
@@ -119,7 +119,9 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - One thing alone will do for a list of one, and just its name for what needs no more than that: `lore="Very old"`,
   `needs="bank"`, `enchantments=["power", "flame"]`.
 - What a plugin adds can stand under its name: `content(items={"ruby": {"texture": file("ruby.png")}})`. A `name` in it is
-  what players see then, as it is beside an `id`: `{"id": "ruby", "name": "Big Ruby", "texture": file("ruby.png")}`.
+  what players see then, as it is beside an `id`: `{"id": "ruby", "name": "Big Ruby", "texture": file("ruby.png")}`. The
+  plugin calls it by that name wherever it asks for something, `player.give_item("ruby", 3)`, and is told its whole id:
+  `item.id == "gems:ruby"`.
 - In a dict, what an item does, what a recipe takes and what lies in the land can stand beside the name:
   `{"name": "bun", "shapeless": ["wheat", "egg"], "output": "bun"}`. So can the traits of an item (`"lore": "Still warm"`,
   `"rarity": "rare"`), and a recipe can look as in the game's files (`"pattern"`, `"key"`, `"ingredients"`, `"type": "smelting"`, `"result"`).
@@ -433,10 +435,32 @@ def welcome(player):
 
 ## Keeping things
 
-`storage` is a dict that is still there after a restart, for whatever JSON can say: `storage["round"] = 3`,
-`storage.get(player.uuid, 0)`. Places and items can be kept as well: after `storage["spawn"] = player.location`,
-`server.teleport(player, storage["spawn"])` works. A list or a dict that you change has to be put back to be kept. For more,
-there is the [database](../guide/data.md#a-database):
+A table keeps itself: what you change in it is still there after a restart, and nothing has to be loaded or saved.
+
+```python
+coins = storage.table("coins", 0)
+homes = storage.table("homes", {})
+
+@command
+def sethome(player, name: str = "home"):
+    homes[player][name] = player.location
+    coins[player] -= 5
+
+@command
+def home(player, name: str = "home"):
+    if name not in homes[player]:
+        return f"You have {', '.join(homes[player]) or 'no homes'}"
+    player.teleport(homes[player][name])
+```
+
+It is a dict (`del homes[player]`, `player in homes`, `for uuid, all in homes.items()`), whose rows go by a player's uuid or by any name.
+What stands behind the table's own name is what a row is that is not there yet: `0`, `{"coins": 0, "friends": []}`, or what makes one, such as
+`list`; without it that is a `KeyError`. A row can be read as `homes[player].cave`, too. What you put in is copied: numbers,
+texts, lists, dicts, places and items.
+
+For single things `storage` is a dict itself: `storage["round"] = 3`, `storage.get("round", 0)`, `storage["spawn"] = player.location`. A list or a dict
+from there has to be put back to be kept, once you changed it. All of it together can be 8 MiB. For more, and to look for things, there is
+the [database](../guide/data.md#a-database):
 
 ```python
 db.batch("CREATE TABLE IF NOT EXISTS homes (owner TEXT, name TEXT, x REAL, y REAL, z REAL, PRIMARY KEY (owner, name))")

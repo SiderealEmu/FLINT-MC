@@ -33,7 +33,8 @@ pub fn check(forms: &[Vec<CommandPart>]) -> Result<(), String> {
             if name.is_empty() || name.chars().count() > LETTERS || name.chars().any(|c| c.is_whitespace() || c.is_control()) {
                 return Err(format!("\"{name}\" is no name for a part of a command: 1 to {LETTERS} letters without a space"));
             }
-            if !names.insert(name) {
+            // (`region flag <name> <flag>`: a word that is typed as it stands is no name.)
+            if !matches!(part.takes, CommandTakes::Word) && !names.insert(name) {
                 return Err(format!("two parts of a form are called \"{name}\""));
             }
             match &part.takes {

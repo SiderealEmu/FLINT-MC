@@ -39,8 +39,8 @@ pub struct Stage {
 pub struct Typed {
     /// All of it, from the command's name on.
     pub text: Box<str>,
-    /// What each of the stage's `args` was read as.
-    pub kinds: Box<[Parser]>,
+    /// What each of the stage's `words` was read as (None: that word itself).
+    pub kinds: Box<[Option<Parser>]>,
 }
 
 /// A command that the runner of commands does itself (`CustomCommandExecutor`).
@@ -140,7 +140,7 @@ impl Draft {
         let words = start.iter().chain(&self.nodes).map(|&n| tree.node(n).name).collect();
         let mut stage = Stage { root: self.root, args: self.args.into(), words, ..Default::default() };
         if self.root == ROOT && self.nodes.first().is_some_and(|&n| tree.node(n).of_plugin()) {
-            let kinds = self.nodes.iter().filter_map(|&n| if let Kind::Argument(p) = &tree.node(n).kind { Some(p.clone()) } else { None });
+            let kinds = self.nodes.iter().map(|&n| if let Kind::Argument(p) = &tree.node(n).kind { Some(p.clone()) } else { None });
             stage.own = Some(Arc::new(Typed { text: input.slice(self.start, self.end).into(), kinds: kinds.collect() }));
         } else {
             stage.settle();

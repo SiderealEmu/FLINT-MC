@@ -41,7 +41,14 @@ impl For {
 /// The event an author calls `on_block_break` or `on-block-break`.
 pub fn event(name: &str) -> Option<Ev> {
     static ALL: LazyLock<HashMap<String, Ev>> = LazyLock::new(|| Ev::ALL.iter().map(|&ev| (For::Event(ev).name(), ev)).collect());
-    ALL.get(name.replace('-', "_").as_str()).copied()
+    let mut snake = String::new();
+    for c in name.chars() {
+        if c.is_ascii_uppercase() && !snake.is_empty() {
+            snake.push('_');
+        }
+        snake.push(if c == '-' { '_' } else { c.to_ascii_lowercase() });
+    }
+    ALL.get(&snake).or_else(|| ALL.get(&format!("on_{snake}"))).copied()
 }
 
 /// `BlockBreak` as `on_block_break`.
@@ -213,6 +220,9 @@ mod tests {
             assert!(wit.contains(&format!("    {name}: func(")), "{name} is no event of the API");
             assert_eq!((event(&name), event(&name.replace('_', "-"))), (Some(ev), Some(ev)));
         }
+        // And as JavaScript and Python have it.
+        assert_eq!(["onBlockBreak", "block_break", "block-break", "blockBreak"].map(event), [Some(Ev::BlockBreak); 4]);
+        assert_eq!(["", "on", "onbreak", "Ö"].map(event), [None; 4]);
     }
 
     #[test]
