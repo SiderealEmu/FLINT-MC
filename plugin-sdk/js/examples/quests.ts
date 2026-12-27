@@ -34,8 +34,8 @@ function did(player: Player | undefined, deed: Deed, what: string) {
     if (quest.deed !== deed || (quest.what && quest.what !== what) || !mine || mine.times >= quest.times) return
     mine.times++
     storage.set(player.uuid, diary)
-    if (mine.times < quest.times) server.sendActionBar(player, `§7${quest.title}: ${mine.times} of ${quest.times}`)
-    else server.showToast(player, { title: quest.title, message: 'Done! /quests has your reward', icon: quest.reward[0] })
+    if (mine.times < quest.times) player.sendActionBar(`§7${quest.title}: ${mine.times} of ${quest.times}`)
+    else player.showToast({ title: quest.title, message: 'Done! /quests has your reward', icon: quest.reward[0] })
   })
 }
 
@@ -71,7 +71,7 @@ export default plugin({
         its.rewarded = true
         storage.set(player.uuid, now)
         const [id, count] = quest.reward
-        server.giveItem(player, { id, count })
+        player.giveItem({ id, count })
         reply(`§aYou got ${said(quest.reward)}`)
       },
     },

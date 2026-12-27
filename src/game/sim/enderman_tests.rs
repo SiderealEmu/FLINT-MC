@@ -137,8 +137,8 @@ fn water_hurts_endermen_and_they_teleport_out() {
             t.set_block(x, -60, z, water, false);
         }
     }
-    // (The new spot is often too far away to be heard: until one lands near enough.)
-    for _ in 0..40 {
+    // (The new spot is often too far away to be heard: until one lands near enough. Of 40 there was none once.)
+    for _ in 0..400 {
         let e = t.summon("enderman", [0.5, -60.0, 0.5]).unwrap();
         while rp.try_recv().is_ok() {}
         let mut left = false;

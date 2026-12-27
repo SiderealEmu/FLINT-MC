@@ -23,7 +23,7 @@ export default {
   },
   async onJoin(player) {
     await sleep(20)
-    server.sendMessage(player, `§eWelcome, ${player.name}`)
+    player.sendMessage(`§eWelcome, ${player.name}`)
   },
 }
 ```
@@ -104,7 +104,7 @@ export default plugin({
       description: 'A ruby for whoever dares',
       async run({ player, reply }) {
         if (!player) return reply('Only for players.')
-        if (!(await ask(player, { confirm: { title: 'Do you dare?' } }))) return reply('No ruby, then.')
+        if (!(await player.ask({ confirm: { title: 'Do you dare?' } }))) return reply('No ruby, then.')
         await sleep(40)
         server.giveItem(player, 'my-plugin:ruby')
       },
@@ -113,7 +113,7 @@ export default plugin({
   onJoin(player) {
     const visits = storage.get(player.uuid, 0) + 1
     storage.set(player.uuid, visits)
-    server.sendMessage(player, `§eWelcome, ${player.name}! Visit number ${visits}.`)
+    player.sendMessage(`§eWelcome, ${player.name}! Visit number ${visits}.`)
   },
   onBlockBreak: (player, pos, block) => block !== 'minecraft:gold_block',
 })
@@ -146,22 +146,35 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 | `i64`, `u64` | told to you as a `bigint` (`20n`); you may give a plain number |
 
 - Where a player or an entity is asked for, give the object or its `id`.
+- What the server does with a player or an entity, they can be asked themselves: `player.sendMessage('Hi')` is
+  `server.sendMessage(player, 'Hi')`, and `mob.setHealth(5)` is `server.setHealth(mob, 5)`. Whom it is about need not be said again:
+  `mob.remove()` is `server.removeEntity(mob)`, `player.runCommand('spawn')` is `server.runCommandAs(player, 'spawn')`.
+  `player.playSound('block.bell.use')` and `player.spawnParticle('heart', { count: 5 })` are for them alone, where they stand; those of a mob
+  for everybody near. `await player.ask(form)` and `player.openMenu(menu)` are `ask` and `openMenu`. What stands without brackets, such as `player.health`, is what the server said when it gave you the
+  player, and stays as it was.
+- Where somebody's name or UUID is asked for, the player will do: `server.setOperator(player, 4)`, `player.addScore('kills')`.
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
 - Where ticks are asked for, a time will do: `server.addEffect(player, { id: 'speed', duration: '10s' })`,
   `server.sendTitle(player, 'Go!', '', '0.5s', '1m')`.
 - What a call takes last can be named, and in any order: `server.sendTitle(player, 'Go!', { stay: '1m' })`,
   `server.spawnParticle('crit', player, { count: 50, spread: 1 })`.
 - What the last value begins with can stand before the rest of it: `server.giveItem(player, 'bow', { lore: 'Old' })`,
-  `server.createWorld('arena', { ground: 'empty' })`.
+  `server.createWorld('arena', { ground: 'empty' })`. (`ground` can be `'flat'` or a dimension whose land it is to be like, too:
+  `'overworld'`.)
 - What can only be one thing need not be named: `{ title: 'Shop', buttons: ['Buy', 'Sell'] }` is a form with buttons, as
   `{ buttons: { title: 'Shop', buttons: ['Buy', 'Sell'] } }` is. A button can have its picture beside it:
   `buttons: ['Bread', { text: 'Sword', picture: 'iron_sword' }]`.
 - What an item does, what a recipe takes and what lies in the land can stand beside the name:
   `{ name: 'bun', texture, food: { nutrition: 2, saturation: 0.4 } }`, `{ name: 'bun', shapeless: ['wheat', 'egg'], output: 'bun' }`.
+  So can its traits, `{ name: 'bun', texture, lore: 'Still warm', rarity: 'rare' }`, and a recipe can look as in the game's files:
+  `{ name: 'bun', pattern: ['WEW'], key: { W: 'wheat', E: 'egg' }, result: { id: 'bun', count: 2 } }`.
 - How likely an effect of a food is, or how often a sapling's tree is taken, can stand in it:
   `effects: [{ id: 'speed', duration: '10s', chance: 0.5 }]`, `trees: [{ feature: 'cherry', weight: 3 }]`. Left out, it is 1.
 - One thing alone will do for a list of one, and just its name for what needs no more than that: `lore: 'Very old'`,
   `needs: 'bank'`, `enchantments: ['power', 'flame']`, `cooking: 'beef'`.
+- What a plugin adds can stand under its name, as commands do: `items: { ruby: { texture: ruby } }`,
+  `recipes: { bun: { shapeless: ['wheat', 'egg'], output: 'bun' } }`. A `name` in it is what players see then, as it is
+  beside an `id`: `{ id: 'ruby', name: 'Big Ruby', texture: ruby }`.
 - What has a name or a number and one thing more can be an object: `enchantments: { sharpness: 5 }`,
   `openMenu(player, { title: 'Shop', rows: 1, items: { 0: 'diamond', 8: 'bread' } })`,
   `server.setInventory(player, { 0: 'iron_sword', 39: 'iron_helmet' })`.
@@ -189,9 +202,39 @@ Give the object a function with the event's name. What it returns decides:
 - nothing: it happens, as if the plugin were not there;
 - `false`: it does not, where the event can be cancelled;
 - for those that take more, what they take: `onChat: (player, text) => ({ rewrite: text.toUpperCase() })`,
-  `onLogin: () => ({ deny: 'Closed today' })`, `onDamage: () => 'cancel'`.
+  `onLogin: () => ({ deny: 'Closed today' })`, `onDamage: (player, amount) => ({ change: amount / 2 })`. The value alone will do
+  where it can mean only that: `onDamage: (player, amount) => amount / 2`, `onChat: (player, text) => text.trim()`.
 
 If the function throws, the error is logged and the event goes on.
+
+What has to do with one item, block or mob of yours can stand in it. It is told what the event is told, and only of that
+one:
+
+```js
+import { plugin, server } from 'flint-plugin'
+import wand from './wand.png'
+import altar from './altar.png'
+
+export default plugin({
+  content: {
+    items: {
+      wand: {
+        texture: wand,
+        onUse(player) { server.playSound('minecraft:entity.blaze.shoot', player) },
+        onHit: (player, blow) => { if (blow.target) server.setOnFire(blow.target, '3s') },
+      },
+    },
+    blocks: { altar: { texture: altar, onUse(player, hand, item, pos) { server.sendMessage(player, 'It hums.') } } },
+    mobs: { king: { madeLike: 'zombie', onDeath: () => server.broadcast('The king is dead!') } },
+  },
+})
+```
+
+- An item has `onUse`, `onHit`, `onEat`, `onDrink`, `onDrop`, `onPickup`, `onRelease` and `onBreak`; a block `onUse`, `onHit`,
+  `onBreak` and `onPlace`; a mob `onUse`, `onSpawn`, `onDamage` and `onDeath`.
+- Every other event that names an item, a block or a mob can stand there by its own name (`onCraft`, `onRedstone`,
+  `onTarget`), and so can what is done with the item in the hand: `onBlockBreak`, `onInteractEntity`.
+- It is asked before the plugin's own function for that event, which is not asked if this one returns something.
 
 An event cannot wait. An `async` function may do whatever it likes for as long as it likes, but what it returns
 after an `await` that had to wait comes too late (the log says so): decide before the first one.
@@ -204,7 +247,7 @@ after an `await` that had to wait comes too late (the log says so): decide befor
 | --- | --- |
 | `await sleep(20)`, `await sleep('10m')` | goes on a second later (20 ticks), or ten minutes |
 | `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `true` or `false`, or a list with what each field holds; `undefined` when they closed it or left |
-| `await shop.click()` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `const shop = openMenu(player, menu)` shows: its `slot` and `click`; `undefined` when it is closed. All of them: `for await (const { slot } of shop)`; one item's: `items: { 4: { id: 'bread', onClick: () => sell(player) } }` |
+| `await shop.click()` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `const shop = openMenu(player, menu)` shows: its `slot` and `click`; `undefined` when it is closed. All of them: `for await (const { slot } of shop)`; one item's: `items: { 4: { id: 'bread', onClick: () => sell(player) } }`. `onClick: ({ player, slot, item }) => ...` beside the menu's `title` hears all others, and `onClose` the end |
 | `await fetch(url, { method, headers, body })` | a [web request](../guide/data.md#web-requests), as in a browser, to the hosts the owner allows |
 | `await tcp.connect(host, port)` | [calls a service](#lines-that-stay-open) that speaks a protocol of its own |
 | `await findPlace(near, 'biome', 'minecraft:desert')` | the nearest [biome, structure or point of interest](../guide/players.md#records-borders-and-finding-places) |
@@ -399,7 +442,8 @@ commands: {
 What stands in `[ ]` may be left out, and words without any brackets are typed as they are. Behind the colon stands one of [the
 kinds of parts](../guide/texts.md#commands-with-parts) (`player`, `players`, `whole`, `number`, `time`, `item`, `block`,
 `position`, `yes-no`...), the least and the most (`1..64`), or words to choose from (`<mode:on|off>`). A name alone is a word, or
-one of a kind that is called so (`<player>`), and `<reason...>` is the rest of the line.
+one of a kind that is called so (`<player>`), and `<reason...>` is the rest of the line. The same by names:
+`args: { to: 'player', amount: '1..1000', reason: 'rest?' }`, where a `?` says what may be left out.
 
 Several ways to write it are a list. Each can be a list of parts, too, and `given` has them all by name:
 

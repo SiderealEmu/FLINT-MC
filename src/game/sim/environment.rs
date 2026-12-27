@@ -230,6 +230,7 @@ impl Sim {
             if !water_breathing && !invulnerable(p) {
                 // `decreaseAirSupply`: respiration (oxygen bonus) may keep the breath.
                 let bonus = p.attr(crate::game::attribute::OXYGEN_BONUS);
+                p.attrs_used |= 1 << crate::game::attribute::OXYGEN_BONUS;
                 if !(bonus > 0.0 && fastrand::f64() >= 1.0 / (bonus + 1.0)) {
                     p.env.air -= 1;
                 }

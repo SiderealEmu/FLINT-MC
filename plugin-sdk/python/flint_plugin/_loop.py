@@ -51,6 +51,8 @@ def trace(error: BaseException) -> str:
                 said = f"AttributeError: {error}: {meant}"
         elif found := re.search(r"(\w+)\.__init__\(\) got an unexpected keyword argument '(\w+)'", said):
             said += f": did you mean {meant}?" if (meant := called_here(*found.groups())) else ""
+        elif "in 'await' expression" in said or "can't be awaited" in said:
+            said += ": the server answers at once, without `await`. What takes its time is `await ask(player, form)`, `await sleep(20)`, `await fetch(url)`"
         elif isinstance(error, NameError) and error.name and (meant := _instead_of(error)):
             said = f"NameError: there is no {error.name}: {meant}"
         lines.append(short(re.sub(r"^flint_plugin\.\w+\.", "", said)))
@@ -64,27 +66,34 @@ def trace(error: BaseException) -> str:
     return "\n".join(lines[:-1] if lines[-1] == "because of:" else lines)
 
 
-def _call(name) -> str:
-    first = next((param for param, *_ in _tables.functions[name][0]), None)
+def _call(name, of=None) -> str:
+    # (Nothing more than its name is kept of a call that the plugin's code names nowhere.)
+    params = _tables.functions[name][0] if name in _tables.functions else None
+    if brief := next((brief for brief, call in _tables.theirs.get(of, {}).items() if call == name), None):
+        return f"{of.lower()}.{brief}({'...' if params is None or len(params) > 1 else ''})"
+    first = next((param for param, *_ in params or ()), None)
     return f"server.{name}({first}, ...)" if first in _SOMEBODY else f"server.{name}"
 
 
 def _of_somebody(name, somebody) -> str | None:
     """What the server does with a player or a mob, for somebody who asked them for it: `player.send_message`."""
-    word, own = name.lower().replace("_", ""), _tables.reads.get(type(somebody).__name__, {})
+    of = type(somebody).__name__
+    word, own = name.lower().replace("_", ""), _tables.reads.get(of, {})
     if word in own:
         return f"did you mean {own[word]}?"
     if type(somebody) is int and (word in _tables.reads["Entity"] or name in ("uuid", "kind", "location", "health", "name")):
         return "that number is the id of a player or another entity, and server.get_entity(id) says who that is"
+    if type(somebody) is int and (call := next((theirs[name] for theirs in _tables.theirs.values() if name in theirs), None)):
+        return f"that number is the id of a player or another entity: did you mean {_call(call)}?"
     if name in server.__all__:
         return f"did you mean {_call(name)}?"
     if not hasattr(somebody, "id"):
         return None
-    if said := hint(name, (), _tables.instead, _call):
+    if said := hint(name, (), _tables.instead, lambda one: _call(one, of)):
         return said
     theirs = [one for one, (params, _) in _tables.functions.items() if params and params[0][0] in _SOMEBODY]
     alike = [one for one in theirs if set(name.split("_")) <= set(one.split("_"))]
-    meant = [_call(one) for one in (alike or difflib.get_close_matches(name, theirs, 3, 0.75))[:3]]
+    meant = [_call(one, of) for one in (alike or difflib.get_close_matches(name, theirs, 3, 0.75))[:3]]
     return f"did you mean {' or '.join(meant)}?" if meant else None
 
 

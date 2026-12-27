@@ -7,7 +7,7 @@ _said = {}
 _adds = {}
 _folder = ["."]
 _TAGS = {"block": "block", "item": "item", "entity-type": "entity_type", "fluid": "fluid", "biome": "worldgen/biome", "damage-type": "damage_type"}
-_lists = [name for name, kind, *_ in _convert.tables.types["Content"][1] if kind[0] == "list"]
+_lists = {name: kind[1] for name, kind, *_ in _convert.tables.types["Content"][1] if kind[0] == "list"}
 
 
 def folder() -> str:
@@ -25,8 +25,8 @@ def about(**info) -> None:
 
 
 def content(*, tags=(), pictures=None, own_body=None, **lists) -> None:
-    """Adds things to the game: `content(items=[CustomItem(...)], recipes=[...])`. It can be called
-    several times. What there is, is put together once, when the plugin is built.
+    """Adds things to the game: `content(items=[CustomItem(...)], recipes=[...])`, or `items={"ruby": {...}}`, under
+    their names. It can be called several times. What there is, is put together once, when the plugin is built.
 
     `tags` puts blocks, items and other things into tags, the game's or your own:
     `tags={"block": {"minecraft:logs": ["my-plugin:log"]}}`.
@@ -34,6 +34,7 @@ def content(*, tags=(), pictures=None, own_body=None, **lists) -> None:
     for name, more in lists.items():
         if name not in _lists:
             raise TypeError(f"content() has no {name!r}, only {', '.join([*_lists, 'pictures', 'own_body', 'tags'])}")
+        more = _convert.under_names(_lists[name], more) or more
         _adds.setdefault(name, []).extend([more] if isinstance(more, dict) or not hasattr(more, "__iter__") else more)
     if pictures is not None:
         _adds["pictures"] = pictures

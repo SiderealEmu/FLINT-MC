@@ -85,12 +85,18 @@
   "toast": { "message": "" },
   "trade-offer": { "uses": 0, "villager-experience": 0, "price-multiplier": 0 },
   "world-file": { "mode": "replace" },
+  "not-asked-of": {
+    "entity": "get-player get-entity draw-map set-map-markers drive-structure move-structure land-structure get-structure structure-blocks set-structure-clicks set-structure-solid set-structure-hoppers structure-standing structure-point",
+    "player": "spawn-reason set-touch-button touch-button remove-entity merge-entity-data get-mob set-owner set-sitting set-baby set-in-love set-lead set-thinks set-stays set-saddle set-body-gear walk-to find-way is-walking stop-walking attack-target set-attack-target set-task get-task set-fighter get-fighter set-entity-name set-item-entity pose-model spin-model villager-trades set-villager-trades get-npc set-npc entity-by-uuid player-by-uuid get-known-player get-away-player away-items set-away-slot move-away-player get-ban lift-ban member-has-permission ask"
+  },
   "instead": {
+    "spawn-npc": "create-npc add-npc new-npc make-npc npc summon-npc",
     "copy-building place-building": "clone clone-blocks clone-region clone-area copy-blocks copy-region copy-area copy paste paste-blocks paste-region",
     "read-building place-building": "load-schematic paste-schematic schematic place-schematic read-schematic load-building",
     "save-template": "save-structure save-schematic create-structure save-region create-template",
     "place-template": "load-structure paste-structure paste-template load-template",
     "{online-players} says of everybody where they are: `location.dimension`": "players-in get-players-in players-in-world get-players-in-world world-players",
+    "{statistic} of `custom` and `play_time` is 0 for who comes for the first time": "has-played-before played-before is-first-join first-join is-first-time first-time is-new is-new-player",
     "set-health": "heal set-player-health",
     "set-food": "feed set-hunger set-food-level set-saturation",
     "set-experience": "set-level set-exp set-xp set-experience-level set-total-experience",
@@ -112,7 +118,7 @@
     "a player has it: `{.held-item}`": "get-item-in-hand get-item-in-main-hand get-held-item item-in-hand get-hand main-hand get-main-hand",
     "{set-slot} puts it there: slots 36 to 39 are feet to head, 40 is the other hand": "set-armor set-armour set-armor-contents set-helmet set-chestplate set-leggings set-boots set-offhand set-item-in-off-hand get-armor get-armor-contents get-helmet get-chestplate",
     "set-slot": "set-item set-inventory-item put-item set-item-in-hand set-item-in-main-hand set-held-item set-hotbar",
-    "{set-inventory} without any items takes everything they have, and {set-slot} without an item empties a slot": "clear-inventory clear-items clear-inv empty-inventory reset-inventory",
+    "{set-inventory} with an empty list ([]) takes everything they have, and {set-slot} without an item empties a slot": "clear-inventory clear-items clear-inv empty-inventory reset-inventory",
     "inventory": "get-inventory get-items get-contents",
     "count-items": "has-item has-items count-item contains-item get-item-count item-count amount-of-item get-item-amount",
     "room-for": "has-room has-space has-inventory-space can-fit can-hold inventory-full is-inventory-full first-empty has-free-slot",
@@ -135,7 +141,8 @@
     "known-players get-known-player": "get-offline-player offline-players get-offline-players offline-player",
     "get-server-info server-setting": "max-players get-max-players get-version version get-server",
     "set-server-list": "set-motd motd set-server-name set-max-players",
-    "server-setting set-server-setting": "set-difficulty difficulty get-difficulty set-pvp pvp get-property set-property",
+    "{set-server-setting} sets it: the setting `difficulty` is `peaceful`, `easy`, `normal` or `hard`": "set-difficulty",
+    "server-setting set-server-setting": "difficulty get-difficulty set-pvp pvp get-property set-property",
     "broadcast": "broadcast-message broadcast-chat message-all send-all send-message-to-all send-to-all announce announce-all say-all tell-all say chat-all",
     "send-message broadcast": "chat send-chat tell tellraw msg message send-msg send-raw-message whisper print-chat send-text send-chat-message add-chat-message",
     "send-title": "title show-title subtitle send-subtitle show-subtitle set-title set-subtitle broadcast-title title-all",
@@ -152,7 +159,7 @@
     "set-team": "create-team add-team new-team register-team",
     "join-team": "add-to-team add-player-to-team set-player-team",
     "leave-team": "remove-from-team remove-player-from-team",
-    "a text in the air is an entity, {spawn-entity} of `text_display`, or something that {draw} shows": "hologram holograms create-hologram spawn-hologram add-hologram spawn-text floating-text create-floating-text add-floating-text",
+    "a text in the air is an entity, {spawn-entity} of `text_display`, or something that {draw} shows": "hologram holograms create-hologram spawn-hologram add-hologram spawn-text spawn-text-display text-display create-text-display floating-text create-floating-text add-floating-text",
     "show-menu": "gui open-gui show-gui create-gui create-inventory open-chest open-chest-menu create-menu menu new-inventory chest-menu",
     "show-form": "form forms open-form send-form create-form dialog show-dialog open-dialog simple-form modal-form custom-form",
     "set-time-of-day": "set-time set-world-time set-day set-night",
@@ -366,7 +373,7 @@
     },
     "custom-item": { "icon image picture": "texture", "stack-size max-stack-size max-count stack": "max-stack", "title label": "display-name", "id identifier": "name", "glow glowing enchanted": "glint",
       "durability max-damage uses": { "held": { "durability": 100, "speed": 1 } }, "damage attack-damage sword": { "tool": { "kind": "sword", "tier": "iron", "attackDamage": 7 } }, "edible nutrition": { "food": { "nutrition": 4, "saturation": 0.5 } }, "armor": "armour",
-      "lore description tooltip": { "traits": { "description": ["Very old"] } }, "rarity": { "traits": { "rarity": "epic" } }, "fuel burn-time burns": { "traits": { "burns": 200 } }
+      "tooltip": { "traits": { "description": ["Very old"] } }, "fuel burn-time": { "traits": { "burns": 200 } }
     },
     "custom-block": {
       "image picture textures icon": "texture",
@@ -402,7 +409,8 @@
     "http-request": { "data content": "body", "timeout": "timeout-ms", "address uri": "url" },
     "spawn-particle": { "amount number": "count", "offset delta radius": "spread", "player viewer": "only" },
     "send-title": { "in": "fade-in", "out": "fade-out", "duration time": "stay" },
-    "play-sound": { "player viewer": "only", "loudness": "volume" }
+    "play-sound": { "player viewer": "only", "loudness": "volume" },
+    "objective": { "display-name title label": "display", "id identifier": "name", "criterion type kind": "criteria", "render-type": "hearts" }
   },
   "times": {
     "arm-motion": ["ticks"],
@@ -442,12 +450,15 @@
     "kick": { "reason": "Kicked by an operator" },
     "name-of": { "language": "en_us" },
     "open-disposal": { "rows": 3 },
+    "place-building": { "how": { "turn": "none", "mirror": "none", "updates": false } },
+    "place-template": { "how": { "turn": "none", "mirror": "none", "integrity": 1, "entities": true } },
     "play-sound": { "volume": 1, "pitch": 1 },
     "play-sound-as": { "volume": 1, "pitch": 1 },
     "raycast": { "stops": ["blocks"] },
     "roll-loot": { "luck": 0 },
     "schedule": { "period": 0 },
     "send-title": { "subtitle": "", "fade-in": 10, "stay": 70, "fade-out": 20 },
+    "set-blocks": { "how": { "turn": "none", "mirror": "none", "updates": false } },
     "set-experience": { "progress": 0 },
     "set-tab-list": { "footer": "" },
     "sit-down": { "seat": 0 },

@@ -17,7 +17,7 @@ from collections.abc import Callable, MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from .generate import Stubs, instead_of, read_defaults, read_otherwise, tables
+from .generate import Stubs, asked_of_them, briefly, instead_of, is_there, read_defaults, read_otherwise, tables
 from .reads import reads_in
 from .wit import Api, pascal, read_wit, snake, wit_of
 
@@ -112,7 +112,7 @@ class Built:
 
 
 # Calls that the SDK has in it for all plugins (one only in what it says), and what one uses of it that needs them.
-BEHIND: dict[str, list[str]] = {"create_world": [], "http_send": ["fetch"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
+BEHIND: dict[str, list[str]] = {"create_world": [], "get_block": [], "http_send": ["fetch"], "inventory": ["equipment"], "set_slot": ["set_equipment"], "show_form": ["ask"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
 
 
 def named_in(folder: Path) -> Callable[[str], bool]:
@@ -120,6 +120,7 @@ def named_in(folder: Path) -> Callable[[str], bool]:
     file asks for no more than that. Whoever puts names together (`getattr(server, name)`) asks for everything."""
     own = {name for file in SDK.glob("*.py") for name in re.findall(r"\bserver\.(\w+)\(", file.read_text("utf-8"))}
     words: set[str] = set()
+    asked: set[str] = set()
     for at, folders, files in os.walk(folder):
         # (Nothing can be imported from the others: the copy of the SDK, what is hidden, libraries of this computer.)
         folders[:] = [name for name in folders if name.isidentifier() and not Path(at, name, "pyvenv.cfg").exists()]
@@ -129,7 +130,10 @@ def named_in(folder: Path) -> Callable[[str], bool]:
                 if re.search(r"\b(getattr|vars|dir)\(\s*server\b|\bserver\.__", text):
                     return lambda name: True
                 words.update(re.findall(r"\w+", text))
-    return lambda name: name in words or (any(word in words for word in BEHIND[name]) if name in BEHIND else name in own)
+                asked.update(re.findall(r"\.\s*(\w+)\s*\(", text))  # (`mob.remove()` is `server.remove_entity(mob)`.)
+                if re.search(r"\binteract\([^)]*\bblock\s*=", text):
+                    words.add("get_block")  # (Which block that is, is asked of the server: flint_plugin/on.py.)
+    return lambda name: name in words or briefly(name) != name and briefly(name) in asked or (any(word in words for word in BEHIND[name]) if name in BEHIND else name in own)
 
 
 def own_files(folder: Path) -> list[Path]:
@@ -181,6 +185,18 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
     Into `blocks` go those that something is compared with: the place, what is compared, and the block."""
     odd, calls, meant = [], instead_of(defaults()), runpy.run_path(str(SDK / "_meant.py"))
     given, read, others = names_given(), api(), read_otherwise(defaults())
+    theirs = {of: {brief: snake(call.name) for brief, call in asked.items()} for of, asked in asked_of_them(read, defaults()).items()}
+
+    there = {snake(call.name) for call in read.functions if is_there(call)}
+
+    def asked(sort, name, what):
+        if (own := theirs.get(sort)) is None:
+            return None
+        if what in own or what in own.values() or what in there or (sort == "Player" and what in ("ask", "open_menu")):
+            return ""
+        briefs = {call: brief for brief, call in own.items()} | {brief: brief for brief in own}
+        return meant["hint"](what, own, calls, lambda one: f"{name}.{briefs[one]}(...)" if one in briefs else f"server.{one}")
+
     classes = {one.name: {way.name for way in one.body if isinstance(way, ast.FunctionDef)} for one in ast.parse((SDK / "_keep.py").read_text("utf-8")).body if isinstance(one, ast.ClassDef)}
     kept = {"db": classes["Database"], "storage": classes["Storage"] | {*dir(MutableMapping)}}
     for file in own_files(folder):
@@ -191,7 +207,7 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
             continue  # (Told when it is run.)
         nodes = list(ast.walk(tree))
         compared = lambda line, name, block, file=file: blocks is None or blocks.append((f"{file.relative_to(folder)}:{line}", name, block))
-        odd += dict.fromkeys((file, line, said) for line, said in reads_in(tree, read, others, compared))
+        odd += dict.fromkeys((file, line, said) for line, said in reads_in(tree, read, others, asked, compared))
         lines = text.splitlines()
         for line, name in nameless_in(text, given):
             said = meant["nameless"](name, lines[line - 1], given, known, calls)

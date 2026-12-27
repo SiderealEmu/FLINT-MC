@@ -38,6 +38,8 @@ export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
    * from (`on|off`).
    */
   forms?: string | Array<string | Part[]>
+  /** The same by the names of the parts, one behind the other: `{ to: 'player', amount: '1..1000', reason: 'text?' }`. What ends in a `?` may be left out. */
+  args?: Record<string, string | CommandTakesLike>
   /**
    * Runs it. A text it returns is the answer; returning `false` shows how it is used;
    * `refuse` says in red why it cannot be done.
@@ -282,6 +284,17 @@ export function ask(player: HasId, form: { confirm: ConfirmForm } | ConfirmForm)
 /** Asks for texts, numbers and choices: one value for each field. `undefined`: they closed the form or left. */
 export function ask(player: HasId, form: { input: InputForm } | InputForm): Promise<(string | number | boolean | undefined)[] | undefined>
 
+export interface Player {
+  /** Asks them which button: its number, from 0. `undefined`: they closed the form or left. */
+  ask(form: { buttons: ButtonForm } | ButtonForm): Promise<number | undefined>
+  /** Asks yes or no. `undefined`: they left. */
+  ask(form: { confirm: ConfirmForm } | ConfirmForm): Promise<boolean | undefined>
+  /** Asks for texts, numbers and choices: one value for each field. `undefined`: they closed the form or left. */
+  ask(form: { input: InputForm } | InputForm): Promise<(string | number | boolean | undefined)[] | undefined>
+  /** Shows them an item menu: see `openMenu`. */
+  openMenu(menu: Parameters<typeof openMenu>[1]): OpenMenu
+}
+
 /** An item menu on a player's screen, whose clicks somebody waits for: see `openMenu`. */
 export interface OpenMenu {
   /** What `onMenuTake` and `onMenuChange` know it by. */
@@ -304,16 +317,22 @@ export interface SlotClick {
 }
 /** What lies in a slot, and what a click on it does. */
 export type Clickable = ItemLike | (Exclude<ItemLike, string> & { onClick?: OnClick })
-type OnClick = (click: SlotClick & { menu: OpenMenu }) => unknown
+type OnClick = (click: SlotClick & {
+  /** Who clicked. */
+  player: Player
+  /** What the menu shows there. */
+  item: ItemStack | undefined
+  menu: OpenMenu
+}) => unknown
 /**
- * Shows an item menu. What an item's `onClick` is given does what a click on it does; the other clicks can be
- * waited for:
+ * Shows an item menu. An item's `onClick` does what a click on it does, the menu's own all others:
  * `openMenu(player, { title: 'Shop', items: { 4: { id: 'bread', onClick: () => sell(player, 'bread') } } })`. The items can be
- * a list as well: they lie in a row, but for those that say their `slot`.
+ * a list as well: they lie in a row, but for those that say their `slot`. A menu without an `onClick` keeps its clicks for
+ * whoever waits for them. `onClose` hears that it is gone from the screen.
  */
 export function openMenu(
   player: HasId,
-  menu: Omit<ItemMenu, 'items'> & { items?: (Clickable | (Exclude<Clickable, string> & { slot?: number }) | { slot?: number; item: Clickable; onClick?: OnClick } | undefined)[] | Record<number, Clickable> },
+  menu: Omit<ItemMenu, 'items'> & { onClick?: OnClick; onClose?: (gone: { player: Player; items: MenuItem[]; menu: OpenMenu }) => unknown; items?: (Clickable | (Exclude<Clickable, string> & { slot?: number }) | { slot?: number; item: Clickable; onClick?: OnClick } | undefined)[] | Record<number, Clickable> },
 ): OpenMenu
 
 /** A job that is being done. `stop()` ends it: whoever waits for it gets `undefined`. */

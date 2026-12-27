@@ -1,6 +1,7 @@
 """What the server's owner can set about the plugin."""
 
 from collections.abc import Mapping, Sequence
+from typing import Any
 
 from . import server
 from ._time import ticks
@@ -22,11 +23,42 @@ class Settings(Mapping):
     `"homes.most"` is `most` in the table `[homes]` of the file. Flint writes `plugins/<id>/config.toml`,
     checks what is put there, and lets operators change it in the game (`/plugins settings <id>`).
     `settings["welcome"] = False` changes one, in the owner's file, too. They are there from `on.enable`
-    on, also in jobs and where land is made."""
+    on, also in jobs and where land is made.
 
-    def __init__(self):
-        self._kinds = {}
-        self._said = []
+    `Settings(welcome="Hi", max_homes=3, sounds=True)` names several, whose first values say what they are, and
+    `settings.max_homes` is `settings["max_homes"]`."""
+
+    _kinds: dict[str, str]
+    _said: list[dict[str, Any]]
+
+    def __new__(cls, **initial: Any) -> "Settings":
+        # (There is one for the whole plugin.)
+        return globals().get("settings") or super().__new__(cls)
+
+    def __init__(self, **initial: Any):
+        if "_kinds" not in vars(self):
+            vars(self).update(_kinds={}, _said=[])
+        for name, first in initial.items():
+            kind = next((kind for of, kind in _KINDS if isinstance(first, of)), None)
+            if kind == "numbers" and first and all(isinstance(one, str) for one in first.values()):
+                kind = "words"
+            if kind is None:
+                raise TypeError(f"the setting {name} is {first!r}, and has to be True or False, a number, a text, a list of texts, or a dict of numbers or texts")
+            getattr(self, kind)(name, first)
+
+    def __bool__(self) -> bool:
+        return True
+
+    def __getattr__(self, name: str) -> Any:
+        if name in vars(self).get("_kinds", ()):
+            return self[name]
+        there = f", only {', '.join(self)}" if vars(self).get("_kinds") else ""
+        raise AttributeError(f"there is no setting {name!r}{there}")
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name not in self._kinds:
+            raise AttributeError(f"there is no setting {name!r}: `settings.text({name!r}, ...)` at the top of the plugin makes one")
+        self[name] = value
 
     def _add(self, name: str, about: str, kind: str, initial, secret: bool = False):
         if not isinstance(name, str):
@@ -101,6 +133,10 @@ class Settings(Mapping):
 
     def __repr__(self) -> str:
         return "settings"
+
+
+# How a setting is made whose first value is one of these.
+_KINDS = ((bool, "toggle"), (int, "whole"), (float, "number"), (str, "text"), ((list, tuple), "texts"), (Mapping, "numbers"))
 
 
 settings = Settings()

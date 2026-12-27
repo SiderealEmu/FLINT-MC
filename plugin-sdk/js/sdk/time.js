@@ -1,16 +1,35 @@
 // Doing things later. A tick is a twentieth of a second.
 import { ticks } from './convert.js'
-import { server } from './server.js'
+import { isRunning, server } from './server.js'
 
 const tasks = new Map()
 const isRun = (run, name) => {
   if (typeof run !== 'function') throw new TypeError(`${name}: what to do is missing. A function belongs there: ${name}(20, () => { ... })`)
 }
 
+// `setInterval(...)` at the top of a file: nothing can be before the plugin runs, so it begins then.
+const [early, begun] = [[], new Map()]
+function schedule(first, again) {
+  if (isRunning()) return server.schedule(first, again)
+  early.push([first, again])
+  return -early.length
+}
+/** The plugin runs from now on. */
+export function startEarly() {
+  for (const [i, when] of early.entries()) {
+    const due = tasks.get(-1 - i)
+    if (!due) continue
+    const task = server.schedule(...when)
+    tasks.delete(-1 - i)
+    tasks.set(task, due)
+    begun.set(-1 - i, task)
+  }
+}
+
 /** Runs something once, this many ticks from now. Returns the task's number, for `cancel`. */
 export function after(time, run, ...args) {
   isRun(run, 'after')
-  const task = server.schedule(ticks(time, 'after: the time'), 0)
+  const task = schedule(ticks(time, 'after: the time'), 0)
   tasks.set(task, { run, args, once: true })
   return task
 }
@@ -18,12 +37,13 @@ export function after(time, run, ...args) {
 export function every(time, run, ...args) {
   isRun(run, 'every')
   const each = ticks(time, 'every: the time')
-  const task = server.schedule(each, typeof each === 'number' ? Math.max(1, each) : each)
+  const task = schedule(each, typeof each === 'number' ? Math.max(1, each) : each)
   tasks.set(task, { run, args, once: false })
   return task
 }
-export function cancel(task) {
-  if (tasks.delete(task)) server.cancelTask(task)
+export function cancel(of) {
+  const task = begun.get(of) ?? of
+  if (tasks.delete(task) && isRunning()) server.cancelTask(task)
 }
 /** `await sleep(20)`: goes on a second later. The server does not wait meanwhile. */
 export const sleep = time => new Promise(resolve => after(ticks(time, 'sleep: the time'), resolve))

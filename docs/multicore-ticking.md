@@ -117,13 +117,18 @@ operations in parallel and get the serial answer" has been solved elsewhere:
    ticks), the dragon fight, the advancements that are asked every tick or about what is new in an
    inventory and what players are told of theirs (`players_are_asked`: a player who just joined is one tick
    old by then, not none; where levels tick side by side it only waits for the others when there is something
-   to award or to tell), item and
+   to award or to tell; whoever has something to be asked comes after the entities that were in the level
+   before them, or right after what they ride: `Asks` in sim/turns.rs), item and
    falling entities, mobs, projectiles, moving pistons, block entities (hoppers, furnaces), then flush.
 4. When all levels are done, the players' own turns, level by level
    (`players_have_their_turns`): effects, food, the server's own copy of their motion, the
    blocks they are in, shoving and touching others, what they pick up, statistics, portals, and
    whether they have hovered for too long. Vanilla does this where it ticks its connections.
-   Then what else advancements hear of the tick (`tick_advancements`): the end of a fall, where a player is.
+   What ends a turn (`turn_ends`): the scores that follow a player's health, food, air, armour and levels, then
+   the advancements that ask for the end of a fall or for the place. If a data pack can run functions meanwhile
+   (`turns_are_noticed`), each player's turn is over with all of it before the next one's begins, in the order
+   in which they joined, whatever level they are in; else what is picked up and what ends a turn comes after
+   all turns, which is quicker and which nobody can tell apart.
 5. Per connection: the limits on chat and items, and the kick for being idle; then GameTests.
 
 What already helps:

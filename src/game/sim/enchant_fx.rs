@@ -522,7 +522,7 @@ impl Sim {
         };
         let here = block_of(pos);
         // (Someone who has just put the first such thing on has been here before.)
-        let new = self.players.get(&id).map(|p| p.age <= 1).or(self.mobs.list.get(&id).map(|m| m.age == 0)).unwrap_or(true);
+        let new = self.players.get(&id).map(|p| p.age <= 1).or(self.mobs.list.get(&id).map(|m| m.age <= 1)).unwrap_or(true);
         let was = self.fx_state(id).map_or((Some(here).filter(|_| !new), false), |w| (w.at, w.spectator));
         if spectator != was.1 {
             // `ServerPlayer.setGameMode`: a spectator's effects of the place end.

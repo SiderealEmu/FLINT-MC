@@ -100,31 +100,31 @@ function remember(collection, hall) {
 
 async function visit(player, collection) {
   const { id, name } = collection
-  if (building.has(id)) return server.sendMessage(player, '§7This hall is being put up: try again in a moment.')
+  if (building.has(id)) return player.sendMessage('§7This hall is being put up: try again in a moment.')
   building.add(id)
   try {
     const middle = await build(collection)
     if (!server.onlinePlayers().some(p => p.id === player.id)) return
     const { location } = server.getPlayer(player)
     if (!inside(location)) storage.set(`home:${player.uuid}`, { ...location, dimension: server.dimensions().find(d => JSON.stringify(d.dimension) === JSON.stringify(location.dimension)).id })
-    server.teleport(player, { x: middle + 0.5, y: floor + 1, z: 1.5, yaw: 0, pitch: 0, dimension: world })
-    server.sendTitle(player, `§6${name}`, count(collection), 10, 50, 10)
+    player.teleport({ x: middle + 0.5, y: floor + 1, z: 1.5, yaw: 0, pitch: 0, dimension: world })
+    player.sendTitle(`§6${name}`, count(collection), 10, 50, 10)
   } finally {
     building.delete(id)
   }
 }
 
 function leave(player) {
-  if (!inside(player.location)) return server.sendMessage(player, '§7You are not in the museum.')
+  if (!inside(player.location)) return player.sendMessage('§7You are not in the museum.')
   const home = storage.get(`home:${player.uuid}`)
   const there = home && server.dimensions().find(d => d.id === home.dimension)
-  server.teleport(player, there ? { ...home, dimension: there.dimension } : server.spawnLocation())
+  player.teleport(there ? { ...home, dimension: there.dimension } : server.spawnLocation())
   storage.delete(`home:${player.uuid}`)
 }
 
 // What a player points at, if it is a piece.
 function lookedAt(player) {
-  const eye = server.eyeLocation(player)
+  const eye = player.eyeLocation()
   if (!eye) return
   const [yaw, pitch] = [eye.yaw, eye.pitch].map(a => (a * Math.PI) / 180)
   const direction = { x: -Math.sin(yaw) * Math.cos(pitch), y: -Math.sin(pitch), z: Math.cos(yaw) * Math.cos(pitch) }
@@ -141,9 +141,9 @@ function piece({ pos, entity }) {
 function take(player, hand, found) {
   if (hand !== 'main-hand' || !found || found.what === 'entity' || player.gameMode !== 'creative') return
   try {
-    server.giveItem(player, found.id)
+    player.giveItem(found.id)
   } catch {
-    server.sendMessage(player, `§7${found.id} is no item.`)
+    player.sendMessage(`§7${found.id} is no item.`)
   }
 }
 
@@ -183,8 +183,8 @@ export default plugin({
         const found = lookedAt(player)
         const before = reading.get(player.id)
         reading.set(player.id, found?.id)
-        if (found) server.sendActionBar(player, `§e${server.nameOf(found.what, found.id, server.playerLanguage(player))} §7${found.id}`)
-        else if (before) server.sendActionBar(player, '')
+        if (found) player.sendActionBar(`§e${server.nameOf(found.what, found.id, player.language())} §7${found.id}`)
+        else if (before) player.sendActionBar('')
       }
     })
   },

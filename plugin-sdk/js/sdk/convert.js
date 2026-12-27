@@ -47,8 +47,13 @@ const calledHere = (name, key) => {
   const [own, word] = [otherwise[name] ?? {}, key.toLowerCase().replace(/[-_]/g, '')]
   return Object.hasOwn(own, word) ? own[word] : undefined
 }
-const notThere = (where, key, fields, name) => {
+const notThere = (where, key, fields, name, value) => {
   if (where === null) throw again
+  if (typeof value === 'function' && ['ItemMenu', 'MenuItem', 'ItemStack'].includes(name) && /^on(Click|Close)$/.test(key)) {
+    throw new TypeError(`${where} has a function "${key}", and nobody calls it there: a menu that player.openMenu(...) shows calls what an item's onClick, its own onClick and its onClose do`)
+  }
+  // (`spawnNpc(at, { name: 'Bob', onClick() { ... } })`)
+  if (typeof value === 'function') throw new TypeError(`${where} has a function "${key}", and nobody calls it there: events stand beside the plugin's name, such as ${name === 'Npc' ? 'onInteractEntity(player, entity, hand)' : 'onJoin(player)'} { ... }`)
   const own = calledHere(name, key)
   // (Most of what an item can have is in its components.)
   if (isObject(own)) {
@@ -74,7 +79,9 @@ function numbered(where, value, least, most) {
   return `${wanted}: ask server.${uuid ? (player ? 'playerByUuid' : 'entityByUuid') : 'findPlayer'}(...) for it`
 }
 const isObject = value => value !== null && typeof value === 'object'
-const isPlain = value => isObject(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value))
+/** What an object inherits from that is nothing but its fields: players and entities have calls there (server.js). */
+export const plain = new Set([Object.prototype, null])
+const isPlain = value => isObject(value) && plain.has(Object.getPrototypeOf(value))
 const some = names => (names.length > 12 ? `${names.slice(0, 12).join(', ')}...` : names.join(', '))
 
 // Types that take more than their own fields: `'minecraft:diamond'` is one diamond, a place in the
@@ -87,8 +94,36 @@ const asPlace = value => {
 }
 // What has no `displayName` is called as its `name` says: `ruby_ore` is a Ruby Ore.
 const titled = value => {
+  // `{ id: 'ruby', name: 'Ruby' }`: the name is what players see then.
+  if (isPlain(value) && typeof value.id === 'string') {
+    const { id, name, ...rest } = value
+    value = { displayName: name, ...rest, name: id }
+  }
   if (!isObject(value) || typeof value.name !== 'string' || value.displayName !== undefined) return value
   return { ...value, displayName: value.name.replaceAll('_', ' ').replace(/(^| )[a-z]/g, c => c.toUpperCase()) }
+}
+// (`rarity: 'rare'` and `lore` of an item are some of its `traits`.)
+const asItem = value => {
+  const item = titled(value)
+  const beside = isPlain(item) ? Object.keys(item).filter(key => key === 'lore' || Object.hasOwn(types.ItemTraits[1], key)) : []
+  if (!beside.length) return item
+  const rest = { ...item, traits: { ...item.traits } }
+  for (const key of beside) {
+    rest.traits[key === 'lore' ? 'description' : key] = item[key]
+    delete rest[key]
+  }
+  return rest
+}
+// A recipe as the game's files have it: `{ pattern, key, result: { id: 'ruby', count: 2 } }`, `{ ingredients, result }`.
+const asRecipe = value => {
+  if (!isPlain(value)) return value
+  const { pattern, key, ingredients, result, output = result, ...rest } = value
+  if (isPlain(output) && Object.keys(output).every(one => one === 'id' || one === 'count')) Object.assign(rest, { count: output.count ?? rest.count, output: output.id })
+  else rest.output = output
+  if (pattern !== undefined) rest.shaped = { pattern, key }
+  else if (key !== undefined) rest.key = key
+  if (ingredients !== undefined) rest.shapeless = ingredients
+  return rest
 }
 // A button can have its picture beside it: `{ text: 'Sword', picture: 'iron_sword' }`.
 const withPictures = (form, where) => {
@@ -123,7 +158,8 @@ const withSlots = menu => {
 const alsoTakes = {
   ItemMenu: withSlots,
   ButtonForm: withPictures,
-  CustomItem: titled, CustomBlock: titled, CustomMob: titled, CustomEnchantment: titled,
+  CustomItem: asItem, CustomBlock: titled, CustomMob: titled, CustomEnchantment: titled,
+  CustomRecipe: asRecipe,
   BlockPos: asPlace, Location: asPlace, Vec3: asPlace,
   // (`setFlight(player, true)`)
   Flight: value => (typeof value === 'boolean' ? { allowed: value } : value),
@@ -134,7 +170,9 @@ const loose = new Set(['BlockPos', 'Location', 'Vec3'])
 
 // A dimension can be given by its id, with `minecraft:` left out or not. (server.js says which there are.)
 const vanilla = { 'minecraft:overworld': 'overworld', 'minecraft:the_nether': 'nether', 'minecraft:the_end': 'the-end' }
-export const known = { dimensions: () => [] }
+export const known = { dimensions: () => [], things: new Map() }
+/** An item with its whole id, as the server tells of it: `minecraft:bread`. (run.js puts the plugin's own things there.) */
+export const inFull = item => item && (item.id.includes(':') ? item : { ...item, id: known.things.get(item.id) ?? `minecraft:${item.id}` })
 const byId = {
   Dimension: name => {
     const id = name.includes(':') ? name : `minecraft:${name}`
@@ -149,6 +187,12 @@ const asNamed = {
   },
   ButtonPicture: value => (typeof value === 'string' ? { item: value } : value),
   Leftover: value => (typeof value === 'string' ? { item: value } : value),
+  // `ground: 'flat'` is a superflat world, `ground: 'overworld'` land like there.
+  WorldGround: value => {
+    if (value === 'flat') return { flat: [{ block: 'bedrock', height: 1 }, { block: 'dirt', height: 2 }, { block: 'grass_block', height: 1 }] }
+    if (typeof value !== 'string') return value
+    return /^(void|nothing)$/.test(value) ? 'empty' : { like: value === 'normal' ? 'overworld' : value }
+  },
 }
 /** The id of a dimension: `minecraft:the_nether`. */
 export function dimensionId(of) {
@@ -195,7 +239,7 @@ const kinds = {
       }
       if (short && value[short] === undefined) value = inFull(value, where)
       // (Who wrote `ticks` for `duration` is told of that, and not that `duration` is missing.)
-      if (strict && where !== null) for (const key in value) if (!Object.hasOwn(of, key) && value[key] !== undefined) notThere(where, key, of, name)
+      if (strict && where !== null) for (const key in value) if (!Object.hasOwn(of, key) && value[key] !== undefined) notThere(where, key, of, name, value[key])
       const out = {}
       for (const { field, left, to } of fields) {
         let own = value[field]
@@ -229,7 +273,7 @@ const kinds = {
     }
     return (given, where) => {
       let value = given
-      if (typeof given === 'string' && !all.has(given)) value = all.get(spelled(given)) === null ? spelled(given) : ((byId[name] ?? asNamed[name])?.(given) ?? given)
+      if (typeof given === 'string' && all.get(given) !== null) value = all.get(spelled(given)) === null ? spelled(given) : ((byId[name] ?? asNamed[name])?.(given) ?? given)
       else if (isObject(given) && given.tag === undefined) value = asNamed[name]?.(given) ?? given
       let [tag, val] = [value, undefined]
       if (isObject(value)) {
@@ -246,10 +290,13 @@ const kinds = {
     }
   },
   enum(name, cases) {
+    // (What the slots of armour and the hands are called elsewhere.)
+    const worn = { hand: 'main-hand', mainhand: 'main-hand', offhand: 'off-hand', helmet: 'head', chestplate: 'chest', leggings: 'legs', boots: 'feet' }
     return (value, where) => {
       if (cases.includes(value)) return value
       const meant = typeof value === 'string' ? spelled(value) : undefined
-      return cases.includes(meant) ? meant : wrong(where, `one of ${cases.join(', ')}`, value)
+      const also = Object.hasOwn(worn, meant ?? '') ? worn[meant] : meant
+      return cases.includes(meant) ? meant : cases.includes(also) ? also : wrong(where, `one of ${cases.join(', ')}`, value)
     }
   },
   flags(name, flags) {
@@ -285,10 +332,15 @@ const lists = {
     // Slots, some of them empty: `{ 0: 'iron_sword', 39: 'iron_helmet' }`, and `list[39] = 'iron_helmet'` has none before it.
     const slots = of[0] === 'option'
     const byNumber = value => slots && isPlain(value) && Object.keys(value).every(name => /^\d{1,3}$/.test(name))
+    // What has a name and more to it can stand under its name, as commands do: `items: { ruby: { texture } }`.
+    const isNamed = first?.[0] === 'name' && first[1][0] === 'string' && more.length > 0
+    const underNames = value =>
+      isNamed && isPlain(value) && typeof value.name !== 'string' && Object.keys(value).some(name => !Object.hasOwn(types[of][1], name)) && Object.values(value).every(isPlain)
     const nameOf = name => (first[1][0] === 'u32' && /^\d+$/.test(name) ? Number(name) : name)
     return (value, where) => {
       if (fits && value instanceof fits) return value
       if (byNumber(value)) value = Object.assign([], value)
+      if (underNames(value)) return Object.entries(value).map(([name, it]) => to({ [[titled, asItem].includes(alsoTakes[of]) ? 'id' : 'name']: name, ...it }, inside(where, name)))
       if (byName(value)) value = Object.entries(value).map(([name, it]) => [nameOf(name), it])
       if (pairs && !Array.isArray(value)) value = value instanceof Map ? [...value] : isPlain(value) ? Object.entries(value) : value
       if (of === 'bytes' && (value instanceof ArrayBuffer || ArrayBuffer.isView(value) || typeof value === 'string')) value = [value]
@@ -452,6 +504,12 @@ function namedFrom(params, at) {
 /** Whoever has a score or is on a team: a player by their name, other entities by their UUID, or any word. */
 const holder = (value, where) => converter('string')(isObject(value) ? (Object.hasOwn(value, 'edition') ? value.name : value.uuid) ?? value : value, where)
 
+/** Somebody by their name or UUID, or the player themselves. */
+const person = (value, where) => converter('string')((isObject(value) && value.uuid) || value, where)
+
+/** The levels of the log, and what else they are called. */
+const levels = { trace: 'trace', debug: 'debug', info: 'info', warn: 'warn', warning: 'warn', error: 'error', err: 'error', severe: 'error', fatal: 'error' }
+
 /** Makes all values of a call into what the call is said to take. */
 export function converterOfAll(name, params) {
   const later = params.map((_, at) => namedFrom(params, at))
@@ -467,13 +525,16 @@ export function converterOfAll(name, params) {
     }
     return [...values.slice(0, at), ...names.map(one => last[one])]
   }
-  const all = params.map(([param, type, left]) => ({ param, to: param === 'holder' ? holder : converter(type), left: left ?? undefined }))
+  const all = params.map(([param, type, left]) => ({ param, to: param === 'holder' ? holder : ['who', 'uuid'].includes(param) && type === 'string' && name !== 'ask' ? person : converter(type), left: left ?? undefined }))
   const names = params.map(p => p[0]).join(', ')
   // What the last value begins with can stand before the rest of it: `giveItem(player, 'bow', { count: 1, lore: 'Old' })`.
   const [, lastType] = params.at(-1) ?? []
   const [kind, fields] = types[lastType?.[0] === 'option' ? lastType[1] : lastType] ?? []
   const [begins, [ofBegin] = []] = kind === 'record' ? Object.entries(fields)[0] : []
   const asOneValue = values => {
+    // (`addEffect(player, 'speed', '10s', 1)`)
+    const [id, duration, amplifier, ...others] = lastType === 'Effect' ? values.slice(all.length - 1) : []
+    if (typeof id === 'string' && duration !== undefined && !isObject(duration) && !others.length) return [...values.slice(0, all.length - 1), { id, duration, ...(amplifier !== undefined && { amplifier }) }]
     const [first, rest] = values.slice(-2)
     if (values.length !== all.length + 1 || ofBegin !== 'string' || typeof first !== 'string') return values
     // (`giveItem(player, 'bread', 3)`)
@@ -482,10 +543,16 @@ export function converterOfAll(name, params) {
   }
   return given => {
     const values = asOneValue(spread(given))
+    // (`server.log('Ready')`, `server.log('Players:', 5)`: as `console.log` does.)
+    if (name === 'log' && values.length) {
+      const level = values.length > 1 && typeof values[0] === 'string' ? levels[values[0].toLowerCase()] : undefined
+      if (!level || values.length > 2) values.splice(0, Infinity, level ?? 'info', values.slice(level ? 1 : 0).map(value => known.told?.(value) ?? String(value)).join(' '))
+      else values[0] = level
+    }
     if (values.length > all.length) {
       const at = params.findIndex(([, type], i) => loose.has(type) && typeof values[i] === 'number')
       const one = params.find(([, type], i) => Object.hasOwn(asOne, type) && typeof values[i] === 'string')
-      const hint = at >= 0 ? `: a place is one value, such as [${values.slice(at, at + 3).map(shown).join(', ')}]` : one ? `: ${asOne[one[1]]} is one value` : ''
+      const hint = at >= 0 ? `: a place is one value, such as [${values.slice(at, at + 3).map(shown).join(', ')}]` : one ? `: ${asOne[one[1]]} is one value` : name === 'registerCommand' ? ": a command can stand beside the plugin's name, `commands: { heal: ({ player }) => { ... } }`" : ''
       throw new TypeError(`${name} takes ${all.length} value${all.length === 1 ? '' : 's'} (${names}), not ${values.length}${hint}`)
     }
     return all.map(({ param, to, left }, i) => {

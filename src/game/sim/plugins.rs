@@ -1700,16 +1700,14 @@ impl Sim {
         (!rest.is_empty()).then_some(rest)
     }
 
-    /// The (player, item entity) pairs plugins will not let be picked up this tick.
-    pub(super) fn plugin_pickups(&mut self) -> Vec<(i32, i32)> {
+    /// The (player, item entity) pairs plugins will not let be picked up this tick (of all players, or of one).
+    pub(super) fn plugin_pickups(&mut self, only: Option<i32>) -> Vec<(i32, i32)> {
         if !self.plugins.wants(Ev::PickupItem) {
             return Vec::new();
         }
         let mut asked: Vec<(i32, i32, pl::ItemStack)> = Vec::new();
-        for p in self.players.values() {
-            if p.dead || !p.picks_up() {
-                continue;
-            }
+        for id in self.takers(only) {
+            let Some(p) = self.players.get(&id) else { continue };
             let reach = p.bb().inflate(1.0, 0.5, 1.0);
             for e in self.entities.near(&reach) {
                 let Body::Item { stack, pickup_delay: 0 } = &e.body else { continue };
@@ -4812,14 +4810,14 @@ impl pl::Host for Sim {
     }
 
     fn game_rule(&self, name: &str) -> Option<String> {
-        let short = name.strip_prefix("minecraft:").unwrap_or(name);
+        let short = crate::plugin::near::rule_today(name.strip_prefix("minecraft:").unwrap_or(name));
         let i = crate::game::rules::find(short)?;
         let v = self.rules.get(short);
         Some(if crate::game::rules::RULES[i].1 { (v != 0).to_string() } else { v.to_string() })
     }
 
     fn set_game_rule(&mut self, name: &str, value: &str) -> Result<(), String> {
-        let short = name.strip_prefix("minecraft:").unwrap_or(name);
+        let short = crate::plugin::near::rule_today(name.strip_prefix("minecraft:").unwrap_or(name));
         let i = crate::game::rules::find(short).ok_or_else(|| crate::plugin::near::game_rule(name))?;
         let v = if crate::game::rules::RULES[i].1 {
             match value {

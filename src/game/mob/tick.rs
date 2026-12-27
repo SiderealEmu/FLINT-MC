@@ -11,7 +11,7 @@ use super::{Action, Cx, Difficulty, Mob, MobType, combat, motion};
 
 /// Tick a mob once. It may end up `removed` (despawned, died).
 pub fn tick(m: &mut Mob, cx: &mut Cx) {
-    if begin(m, cx) {
+    if wakes(m, cx) && begin(m, cx) {
         lives(m, cx);
     }
 }
@@ -32,9 +32,8 @@ pub fn grow_older(m: &mut Mob) {
     }
 }
 
-/// The first part of a tick, up to the look at what it wears (`LivingEntity.detectEquipmentUpdates`).
-/// Whether there is more to come (`lives`).
-pub fn begin(m: &mut Mob, cx: &mut Cx) -> bool {
+/// What comes before anything it does itself, or that its things do: whether it stays, and is a tick older.
+pub fn wakes(m: &mut Mob, cx: &mut Cx) -> bool {
     if m.removed {
         return false;
     }
@@ -48,12 +47,14 @@ pub fn begin(m: &mut Mob, cx: &mut Cx) -> bool {
     if m.removed {
         return false;
     }
-    let inert = super::decor::display::is_inert(m.ty, m.t.base);
     grow_older(m);
     // Displays, interactions and markers have an empty tick: they only grow older.
-    if inert {
-        return false;
-    }
+    !super::decor::display::is_inert(m.ty, m.t.base)
+}
+
+/// The first part of a tick (after `wakes`), up to the look at what it wears
+/// (`LivingEntity.detectEquipmentUpdates`). Whether there is more to come (`lives`).
+pub fn begin(m: &mut Mob, cx: &mut Cx) -> bool {
     let b = m.b;
     // Item frames, paintings and leash knots have a `tick` that never reaches
     // `Entity.baseTick`: they do not burn, float or use portals.

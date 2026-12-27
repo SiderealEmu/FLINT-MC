@@ -224,6 +224,16 @@ def share_of(of):
     return {"f32": "chance", "u32": "weight"}.get(of[2]) if fits else None
 
 
+def under_names(of: str, value) -> list[dict] | None:
+    """What has a name and more to it can stand under its name: `items={"ruby": {"texture": ...}}`."""
+    kind, fields = tables.types.get(of, ("", ()))
+    if kind != "record" or len(fields) < 3 or tuple(fields[0][:2]) != ("name", "string") or not isinstance(value, Mapping):
+        return None
+    if all(name in [field for field, *_ in fields] for name in value) or not all(isinstance(one, Mapping) for one in value.values()):
+        return None
+    return [{"id" if of in TITLED else "name": name, **one} for name, one in value.items()]
+
+
 def list_of(of):
     to = converter(of)
     share = share_of(of)
@@ -240,6 +250,8 @@ def list_of(of):
 
     def convert(value, where):
         if type(value) is not list:
+            if named and (under := under_names(of, value)):
+                return [to(one, None if where is None else f"{where}.{name}") for name, one in zip(value, under)]
             if pairs and isinstance(value, Mapping):
                 value = list(value.items())
             elif by_name and isinstance(value, Mapping) and not any(field in value for field in by_name):
@@ -350,6 +362,32 @@ def as_place(name: str, count: int):
     return convert
 
 
+def as_item(value: dict) -> dict:
+    """The `rarity` and `lore` of an item are some of its `traits`."""
+    traits = [field for field, *_ in tables.types["ItemTraits"][1]]
+    beside = {"description" if key == "lore" else key: own for key, own in value.items() if key == "lore" or key in traits}
+    if not beside:
+        return value
+    given = value.get("traits") or {}
+    if not isinstance(given, Mapping):
+        given = {field: getattr(given, field) for field in traits}
+    return {**{key: own for key, own in value.items() if key != "lore" and key not in traits}, "traits": {**given, **beside}}
+
+
+def as_recipe(value: dict) -> dict:
+    """A recipe as the game's files have it: `{"pattern": ..., "key": ..., "result": {"id": "ruby", "count": 2}}`."""
+    value = dict(value)
+    if "result" in value and "output" not in value:
+        value["output"] = value.pop("result")
+    if isinstance(made := value.get("output"), Mapping) and made and set(made) <= {"id", "count"}:
+        value |= {"output": made.get("id"), **({"count": made["count"]} if "count" in made else {})}
+    if "pattern" in value:
+        value["shaped"] = {"pattern": value.pop("pattern"), "key": value.pop("key", {})}
+    if "ingredients" in value:
+        value["shapeless"] = value.pop("ingredients")
+    return value
+
+
 TITLED = {"CustomItem", "CustomBlock", "CustomMob", "CustomEnchantment"}
 
 
@@ -364,6 +402,18 @@ also_takes = {
     # (An `Area` of the SDK.)
     "BlockArea": lambda value: value._whole() if hasattr(value, "_whole") else None,
 }
+
+
+# The items and blocks the plugin brings: their whole ids by their names. (_run.py puts them there.)
+things = {}
+
+
+def in_full(item):
+    """An item with its whole id, as the server tells of it: `minecraft:bread`."""
+    if ":" not in item.id:
+        item = copy(item)
+        item.id = things.get(item.id, f"minecraft:{item.id}")
+    return item
 
 
 def with_slots(menu: dict) -> dict:
@@ -408,6 +458,14 @@ def record(name: str, fields):
         if type(value) is not cls:
             given = value
             if isinstance(value, dict):
+                if name in TITLED and isinstance(value.get("id"), str):
+                    # `{"id": "ruby", "name": "Ruby"}`: the name is what players see then.
+                    title = {"display_name": value["name"]} if "name" in value else {}
+                    value = {**title, **{key: own for key, own in value.items() if key != "id"}, "name": value["id"]}
+                if name == "CustomItem":
+                    value = as_item(value)
+                if name == "CustomRecipe":
+                    value = as_recipe(value)
                 if short and short not in value and (said := next((key for key in value if key not in names and spelled(str(key)) in ways), None)):
                     # `{"food": ...}` of an item is its `behaviour`.
                     value = {short: {said: value[said]}, **{key: own for key, own in value.items() if key != said}}
@@ -481,7 +539,16 @@ def drops_named(value):
 
 
 # (`leaves="bowl"`)
-as_named = {"BlockDrops": drops_named, "ButtonPicture": lambda value: raw.ButtonPicture_Item(value) if isinstance(value, str) else None, "Leftover": lambda value: raw.Leftover_Item(value) if isinstance(value, str) else None}
+def ground_named(value):
+    """`ground="flat"` is a superflat world, `ground="overworld"` land like there."""
+    if not isinstance(value, str):
+        return None
+    if value == "flat":
+        return raw.WorldGround_Flat([raw.FlatLayer(block, height) for block, height in (("bedrock", 1), ("dirt", 2), ("grass_block", 1))])
+    return raw.WorldGround_Empty() if value in ("void", "nothing") else raw.WorldGround_Like("overworld" if value == "normal" else value)
+
+
+as_named = {"WorldGround": ground_named, "BlockDrops": drops_named, "ButtonPicture": lambda value: raw.ButtonPicture_Item(value) if isinstance(value, str) else None, "Leftover": lambda value: raw.Leftover_Item(value) if isinstance(value, str) else None}
 
 
 def variant(name: str, cases):
@@ -529,6 +596,10 @@ def variant(name: str, cases):
     return convert
 
 
+#: What the slots of armour and the hands are called elsewhere.
+WORN = {"hand": "MAIN_HAND", "mainhand": "MAIN_HAND", "offhand": "OFF_HAND", "helmet": "HEAD", "chestplate": "CHEST", "leggings": "LEGS", "boots": "FEET"}
+
+
 def enum(name: str, cases):
     cls = getattr(raw, name)
     known = {case: getattr(cls, case) for case in cases}
@@ -536,7 +607,7 @@ def enum(name: str, cases):
     def convert(value, where):
         if type(value) is cls:
             return value
-        if isinstance(value, str) and (found := known.get(spelled(value))) is not None:
+        if isinstance(value, str) and (found := known.get(spelled(value)) or known.get(WORN.get(value.lower()))) is not None:
             return found
         return wrong(where, f"one of {some(f'{name}.{case}' for case in cases)}", value)
 
@@ -595,12 +666,23 @@ def holder(value, where):
     return converter("string")(value.uuid if isinstance(value, raw.Entity) else value, where)
 
 
+def person(value, where):
+    """Somebody by their name or UUID, or the player themselves."""
+    return value.uuid if isinstance(value, raw.Player) else converter("string")(getattr(value, "uuid", value), where)
+
+
+def converter_of(name: str, param: str, type):
+    """What makes a value of a call into what it takes."""
+    return holder if param == "holder" else person if param in ("who", "uuid") and type == "string" and name != "ask" else converter(type)
+
+
 def convert_all(name: str, params, values) -> tuple:
     """All values of a call, one of which cannot be meant."""
     out = []
     for (param, type_, *_), value in zip(params, values):
         try:
-            out.append(convert(type_, value, f"{name}: {param}") if param != "holder" else holder(value, f"{name}: {param}"))
+            to = converter_of(name, param, type_)
+            out.append(convert(type_, value, f"{name}: {param}") if to not in (holder, person) else to(value, f"{name}: {param}"))
         except TypeError as error:
             # Which value belongs where, if it was one of the call's own.
             if len(params) > 1 and str(error).startswith((f"{name}: {param} is ", *([f"{name}: {param} "] if "nothing there: it can" in str(error) else []))):
