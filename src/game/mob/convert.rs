@@ -93,7 +93,10 @@ pub fn common(from: &Mob, to: &mut Mob, preserve_loot: bool) {
     to.data.set_bool(meta::ENTITY_CUSTOM_NAME_VISIBLE, from.data.bool(meta::ENTITY_CUSTOM_NAME_VISIBLE));
     to.set_shared_flag(super::data::flag::ON_FIRE, from.fire_ticks > 0 && !from.fire_immune());
     to.invulnerable = from.invulnerable;
-    to.invulnerable_time = from.invulnerable_time;
+    // (Not `damageCooldownTime`: the next blow hits a new one in full.)
+    if from.spared != 0 {
+        to.spared = from.spared;
+    }
     to.portal.cooldown = from.portal.cooldown;
     to.set_no_gravity(from.no_gravity);
     to.set_silent(from.silent);

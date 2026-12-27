@@ -905,8 +905,11 @@ fn what_it_turns_into_keeps_its_data_and_effects() {
     let about = "data:{x:1},active_effects:[{id:speed,duration:400,amplifier:1b}],last_hurt_by_player:[I;1,2,3,4],last_hurt_by_player_memory_time:60,Fire:90s";
     let slime = t.summon_nbt("slime", [0.5, -60.0, 0.5], &nbt(&format!("{{NoAI:1b,Size:3,{about}}}"))).unwrap();
     let piglin = t.summon_nbt("piglin", [5.5, -60.0, 0.5], &nbt(&format!("{{TimeInOverworld:300,FallFlying:1b,Rotation:[33f,0f],{about}}}"))).unwrap();
+    t.console_command("damage @e[type=piglin,limit=1] 1", false);
     run(&mut t, 2);
     assert!(!t.mobs.list.contains_key(&piglin));
+    let new = t.mobs.list.values().find(|m| m.t.name == "zombified_piglin").unwrap();
+    assert!(new.hurt_time > 0 && new.invulnerable_time == 0, "it still shows the blow, but the next one hits in full");
     t.console_command("kill @e[type=slime]", false);
     run(&mut t, 21);
     assert!(!t.mobs.list.contains_key(&slime));
@@ -973,6 +976,20 @@ fn what_it_turns_into_takes_its_seat() {
     assert!(t.passengers_of(cart).is_empty());
     let new = t.mobs.list.values().find(|m| m.t.name == "zombified_piglin").expect("it turned");
     assert!(new.leash.is_some_and(|l| l.holder().is_some()));
+    // One whose lead is too short gets off, too, and the lead lies where it stands then.
+    let cart = t.summon_nbt("minecart", [-9.5, -60.0, -9.5], &nbt("{Passengers:[{id:pig,NoAI:1b,Tags:[far],leash:[I;8,-60,8]}]}")).unwrap();
+    run(&mut t, 2);
+    assert!(t.passengers_of(cart).is_empty());
+    let pig = t.mobs.list.values().find(|m| m.tags.has("far")).unwrap();
+    assert!(pig.leash.is_none() && pig.pos != [-9.5, -60.0, -9.5]);
+    let lead = t.entities.values().find(|e| matches!(e.body, super::Body::Item { .. })).expect("the lead");
+    assert!((0..3).step_by(2).all(|a| (lead.pos[a] - pig.pos[a]).abs() < 0.3), "{:?} {:?}", lead.pos, pig.pos);
+    // The dying step down as well.
+    let cart = t.summon_nbt("minecart", [-9.5, -60.0, 5.5], &nbt("{Passengers:[{id:pig,NoAI:1b,Tags:[dying]}]}")).unwrap();
+    t.console_command("damage @e[tag=dying,limit=1] 100", false);
+    let dying = t.passengers_of(cart)[0];
+    t.stop_riding(dying);
+    assert!(t.mobs.list[&dying].dead && t.mobs.list[&dying].pos[1] == -60.0 && t.mobs.list[&dying].pos != [-9.5, -60.0, 5.5]);
     // Off a cube that falls apart one steps onto where its top was.
     let cube = nbt("{Size:3,NoAI:1b,Health:0f,Passengers:[{id:zombie,NoAI:1b,Tags:[z]}]}");
     t.summon_nbt("slime", [0.5, -60.0, 8.5], &cube).unwrap();

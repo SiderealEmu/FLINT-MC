@@ -411,7 +411,24 @@ impl Sim {
                     mob::kinds::happy_ghast::carries(m);
                 }
             }
-            Note::Dismount { mob } => self.stop_riding(mob),
+            Note::Dismount { mob } => self.tied_gets_off(mob),
+            Note::Snapped { mob } => {
+                self.tied_gets_off(mob);
+                if let Some(pos) = self.mobs.list.get(&mob).map(|m| m.pos) {
+                    self.mob_drops(pos, mob::leash::lead(), None);
+                }
+            }
+        }
+    }
+
+    /// `setLeashedTo` ends with `stopRiding`: one that has turned into another since steps down, too
+    /// (the other stands there).
+    fn tied_gets_off(&mut self, id: i32) {
+        let Some(m) = self.mobs.list.get_mut(&id) else { return };
+        let gone = std::mem::take(&mut m.removed);
+        self.stop_riding(id);
+        if gone && let Some(m) = self.mobs.list.get_mut(&id) {
+            m.removed = true;
         }
     }
 }

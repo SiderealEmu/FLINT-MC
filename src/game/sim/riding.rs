@@ -240,6 +240,10 @@ impl Sim {
         {
             mob::leash::attach(m, lead);
             self.stop_riding(id);
+            // (All that before anybody sees it.)
+            if let Some(m) = self.mobs.list.get_mut(&id) {
+                m.tracker.base = m.pos;
+            }
         }
     }
 
@@ -290,8 +294,8 @@ impl Sim {
             m.dry_below = None;
             m.data.set_riding(false);
             m.boarding_cooldown = BOARDING_COOLDOWN;
-            // Only the living step down: boats, carts and the like stay where they are.
-            m.removed || m.dead || !m.t.has(MobType::LIVING)
+            // Only the living step down (the dying, too): boats, carts and the like stay where they are.
+            m.removed || !m.t.has(MobType::LIVING)
         } else {
             // Nothing that is not living steps down: it stays where it is.
             self.light_off(id);
@@ -564,7 +568,7 @@ impl Sim {
         let (at, removed) = match (self.entities.get(&vehicle), self.mobs.list.get(&vehicle)) {
             (Some(e), _) => (e.pos, false),
             // (`ConversionType.SPLIT_ON_DEATH`: off a cube before it is gone.)
-            (_, Some(v)) => (v.pos, v.removed && !(v.dead && v.b.splits(v))),
+            (_, Some(v)) => (v.pos, v.removed && !(v.health <= 0.0 && v.b.splits(v))),
             _ => return None,
         };
         if let Some(beside) = self.off_the_seat(vehicle, passenger) {

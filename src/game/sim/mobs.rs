@@ -676,6 +676,14 @@ impl Sim {
         }
     }
 
+    /// An item that falls from a mob (`spawnAtLocation`).
+    pub(super) fn mob_drops(&mut self, pos: [f64; 3], stack: ItemStack, vel: Option<[f64; 3]>) {
+        if !stack.is_empty() && !self.mob_drop_waits(pos, &stack, false) {
+            let vel = vel.unwrap_or_else(|| [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1]);
+            self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
+        }
+    }
+
     /// Put a new mob into the world. Players in range see it at the end of the tick.
     pub(super) fn add_mob(&mut self, mut m: Mob) -> i32 {
         // A jockey chosen in finalizeSpawn: vanilla adds a new mount before its rider.
@@ -1864,12 +1872,7 @@ impl Sim {
                         more.retain(|a| !matches!(a, Action::DropItem { pos, stack, vel: None } if self.mob_drop_waits(*pos, stack, false)));
                     }
                 }
-                Action::DropItem { pos, stack, vel } => {
-                    if !stack.is_empty() && !self.mob_drop_waits(pos, &stack, false) {
-                        let vel = vel.unwrap_or_else(|| [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1]);
-                        self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
-                    }
-                }
+                Action::DropItem { pos, stack, vel } => self.mob_drops(pos, stack, vel),
                 Action::EffectsEnd(who, effects) => self.effects_end(who, &effects),
                 Action::Infested(l) => self.infested_out(l.into_iter().map(|m| *m.0).collect()),
                 Action::DropLasting { pos, stack } => {
@@ -2233,6 +2236,15 @@ impl Sim {
                     if !self.plugin_transform(from, &mut mob.0) {
                         self.take_seats(from, rider, mount);
                         continue;
+                    }
+                    // (Tied in this very tick, the old one has got off already: the new one stands there.)
+                    let mut mount = mount;
+                    if mount.is_some_and(|v| !self.riders(v).contains(&from))
+                        && let Some(old) = self.mobs.list.get(&from)
+                    {
+                        mount = None;
+                        mob.0.pos = old.pos;
+                        mob.0.old_pos = old.pos;
                     }
                     self.turned_villager_offers(from, &mut mob.0);
                     let curer = self.adv_curer(from, &mob.0);
