@@ -689,7 +689,8 @@ def enum(name: str, cases):
     def convert(value, where):
         if type(value) is cls:
             return value
-        if isinstance(value, str) and (found := known.get(spelled(value)) or known.get(WORN.get(value.lower()))) is not None:
+        # (`notched_10` is `NOTCHED10`.)
+        if isinstance(value, str) and (found := known.get(spelled(value)) or known.get(WORN.get(value.lower())) or known.get(spelled(value).replace("_", ""))) is not None:
             return found
         return wrong(where, f"one of {some(f'{name}.{case}' for case in cases)}", value)
 

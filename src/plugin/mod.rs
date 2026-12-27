@@ -89,6 +89,7 @@ mod holding;
 pub mod toasts;
 pub mod pack_files;
 pub mod repaint;
+mod repeats;
 pub mod perms;
 pub mod pictured;
 pub mod pictures;

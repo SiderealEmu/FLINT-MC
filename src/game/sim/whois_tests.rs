@@ -187,6 +187,11 @@ fn bedrock_players_are_let_in_by_name() {
     assert_eq!(s.cmd.admin.typed_name(notch, "Notch"), "bedrock:Notch");
     assert!(run(&mut s, "whitelist add bedrock:Notch").starts_with("Added Notch to the whitelist"));
     assert!(admit(&mut s, notch, "Notch") && !admit(&mut s, Uuid::parse_str(NOTCH).unwrap(), "Notch"));
+    // Nobody becomes an operator by having the name of somebody on Java.
+    assert_eq!(run(&mut s, "op steve1"), "Steve1 is a Bedrock player here. If you mean them, type bedrock:Steve1. A Java player of that name is java:Steve1");
+    assert_eq!(s.cmd.admin.level(steve, "Steve1"), 0);
+    assert!(run(&mut s, "op bedrock:Steve1").starts_with("Made Steve1 a server operator"));
+    assert_eq!(s.cmd.admin.level(steve, "Steve1"), 4);
     assert_eq!(run(&mut s, "whitelist add java:Notch"), "Added Notch to the whitelist");
     assert!(admit(&mut s, Uuid::parse_str(NOTCH).unwrap(), "Notch"));
     // Both are on the list now.

@@ -100,7 +100,7 @@ export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
    * `run`, and `given` has what was typed. Without them it takes any words, in `args`.
    *
    * As a text: `'give <to:player> [count:1..64]'`. What stands in `[ ]` may be left out. Behind the colon is
-   * what is to be typed there: a kind (`player`, `whole`, `block`, `yes-no`, `rest`...), the least and the most, or words to choose
+   * what is to be typed there: a kind (`player`, `whole`, `block`, `yes-no`, `duration`, `rest`...), the least and the most, or words to choose
    * from (`on|off`).
    */
   forms?: string | Array<string | Part[]>
@@ -385,6 +385,13 @@ export interface OpenMenu {
   click(): Promise<SlotClick | undefined>
   /** Every click until the menu is gone: `for await (const { slot } of shop) ...`. */
   [Symbol.asyncIterator](): AsyncIterator<SlotClick, void>
+  /**
+   * Puts something else into a slot, with what a click on it does, or empties it (`undefined`). The menu stays open. Once it is
+   * gone, nothing happens.
+   */
+  setItem(slot: number, item: Clickable | undefined): void
+  /** Another title, for the next page: `setMenuTitle` has the rest. */
+  setTitle(title: string, pictures?: string[]): void
   /** Takes it from the screen. */
   close(): void
 }
