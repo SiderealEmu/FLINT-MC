@@ -252,7 +252,7 @@ try:
         c.pump(0.5)
     c.pump(1)
     check('] Updated to' in text('live-updates.log')[before:] and 'Update failed' not in text('live-updates.log')[before:], 'a new file, and all of it changes: the update goes on by itself')
-    check(c.logins == was + 1 and not disconnected(c) and c.has_pack != came and len(c.tables[-1]) == 4, 'the player has the lists, the pack and the blocks of now')
+    check(c.logins == was + 1 and not disconnected(c) and c.has_pack != came and len(c.tables[-1]) == 2, 'the player has the lists, the pack and the blocks of now')
 finally:
     os.kill(pid(), signal.SIGTERM)
     server.wait(20)

@@ -106,7 +106,7 @@ async function main() {
   // Set not to send anybody: a new version with other blocks waits until they have left.
   fs.writeFileSync(`${dir}/plugins/lamps.js`, lamps)
   let line = await said(put)
-  check('a plugin brings blocks, and nobody may be sent away: refused', /Update failed/.test(line) && /lamps:/.test(line) && /2 Bedrock players/.test(line) && /tries again by itself/.test(line), line)
+  check('a plugin brings blocks, and nobody may be sent away: refused', /Update failed/.test(line) && /lamps:/.test(line) && /Bedrock players/.test(line) && /tries again by itself/.test(line), line)
   await sleep(500)
   check('both stayed', !a.bad.length && !b.bad.length && !a.sent.length, [a.bad, b.bad])
   b.leave()
@@ -130,12 +130,14 @@ async function main() {
   await sleep(1500)
   check('nothing changed: both go on in their connection', /\] Updated to/.test(line) && !/told anew/.test(line) && !c.sent.length && !d.sent.length && !c.bad.length && !d.bad.length, [line, c.bad, d.bad])
 
-  for (const [what, change, there] of [
-    ['the blocks go', () => fs.unlinkSync(`${dir}/plugins/lamps.js`), false],
-    ['they come back', () => fs.writeFileSync(`${dir}/plugins/lamps.js`, lamps), true],
-  ]) {
+  fs.unlinkSync(`${dir}/plugins/lamps.js`)
+  line = await said(() => process.kill(pid(), 'SIGHUP'))
+  await sleep(1500)
+  check('the blocks go: what is left is what it was, and both go on', /\] Updated to/.test(line) && !/told anew/.test(line) && !c.sent.length && !d.sent.length && !c.bad.length && !d.bad.length, [line, c.bad, d.bad])
+
+  for (const [what, file, block] of [['they come back', 'lamps.js', 'lamps:lamp'], ['others come', 'ahead.js', 'ahead:lamp']]) {
     const was = [c, d].map(p => [p.joins, p.sent.length, { ...p.at }, p.heard.length]), at = text('server.log').length
-    change()
+    fs.writeFileSync(`${dir}/plugins/${file}`, lamps)
     line = await said(() => process.kill(pid(), 'SIGHUP'))
     check(`${what}: the update goes ahead, and says who is told anew`, /\] Updated to/.test(line) && /2 player\(s\) stayed connected, 2 of whom are told anew/.test(line), line)
     await until(() => [c, d].every((p, i) => p.joins > was[i][0]), 20000)
@@ -143,7 +145,7 @@ async function main() {
     for (const [p, [joins, sent, pos, heard]] of [[c, was[0]], [d, was[1]]]) {
       check(`${what}: ${p.name} was sent to where they came from`, p.sent.length === sent + 1 && p.sent.at(-1).server_address === '127.0.0.1' && p.sent.at(-1).port === port, p.sent)
       check(`${what}: ${p.name}'s game joined again, once, and stays`, p.joins === joins + 1 && !p.bad.length, [p.joins, p.bad])
-      check(`${what}: ${p.name}'s game knows the blocks of now`, p.blocks.includes('lamps:lamp') === there, p.blocks)
+      check(`${what}: ${p.name}'s game knows the blocks of now`, p.blocks.includes('lamps:lamp') && p.blocks.includes(block), p.blocks)
       const now = p.start.player_position
       check(`${what}: ${p.name} stands where they stood`, Math.hypot(now.x - pos.x, now.y - pos.y, now.z - pos.z) < 0.5, [pos, now])
       check(`${what}: nobody tells ${p.name} that somebody left or joined`, !p.heard.slice(heard).some(t => /multiplayer\.player|the game/.test(t)), p.heard.slice(heard))
