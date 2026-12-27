@@ -486,9 +486,36 @@ test('how a command is written, as its help says it', async () => {
   } }`)
   pays.plugin.enable()
   assert.deepEqual(plain(pays.take()).map(([, spec]) => spec.forms.map(form => form.map(({ name, takes }) => `${name}:${takes.tag}`).join(' '))), [
-    ['to:player amount:whole', 'to:player amount:whole note:text'],
+    ['to:player amount:whole', 'to:player amount:whole note:rest'],
     ['how:choice many:whole'],
   ])
+  // As others say them, and what was typed by its name.
+  let given = []
+  const more = await run(`export default { commands: {
+    pay: {
+      args: { to: { type: 'player' }, amount: { type: 'integer', min: 1, default: 5 }, reason: { type: 'string', optional: true } },
+      run: ({ player, to, amount, reason }, ...told) => [player.name, to.name, amount, reason, told.length].join(),
+    },
+    tell: { permission: 'op', args: ['who:player', 'text'], run: ({ text, given }) => text + (given.text === text) },
+    set: { args: [{ name: 'how', choices: ['on', 'off'] }, { name: 'name', type: 'word', optional: true }], run: ({ how, name = 'none' }) => how + name },
+  } }`, { commandValues: () => given })
+  more.plugin.enable()
+  const specs = plain(more.take())
+  assert.deepEqual(specs.map(([, { opLevel, permission }]) => [opLevel, permission]), [[0, undefined], [2, undefined], [0, undefined]])
+  const ways = specs.map(([, spec]) => spec.forms.map(form => form.map(({ name, takes }) => `${name}:${takes.tag}`).join(' ')))
+  assert.deepEqual(ways, [['to:player', 'to:player amount:whole', 'to:player amount:whole reason:rest'], ['who:player text:rest'], ['how:choice', 'how:choice name:text']])
+  const typed = (name, ...values) => {
+    given = values.map(([name, tag, val]) => ({ name, value: { tag, val } }))
+    more.plugin.events.onCommand({ tag: 'player', val: player }, name, [])
+    return plain(more.take())[1]
+  }
+  const to = ['to', 'player', { ...player, name: 'Bo' }]
+  assert.deepEqual(typed('pay', to), ['reply', 'Steve,Bo,5,,2'])
+  assert.deepEqual(typed('pay', to, ['amount', 'whole', 7], ['reason', 'text', 'for you']), ['reply', 'Steve,Bo,7,for you,3'])
+  assert.deepEqual(typed('tell', to, ['text', 'text', '"a b"']), ['reply', 'a btrue'])
+  assert.deepEqual(typed('set', ['how', 'choice', 'on'], ['name', 'text', 'b']), ['reply', 'onb'])
+  assert.deepEqual(typed('set', ['how', 'choice', 'on']), ['reply', 'onnone'])
+  await assert.rejects(run(`export default { commands: { a: { args: { b: { type: 'whole', least: 1 } }, run() {} } } }`), /commands.a.args.b has "least", which means nothing there: it can have type, optional/)
   const wrongs = {
     '<a:hole>': /forms: "a" takes "hole", which is none of yes-no, .*, 1..64 or one\|other/, '[a] <b>': /<b> follows something that may be left out/, '<a': /a < stands alone in "<a"/,
     '<:player>': /needs a name/, 'on|off': /a name: <what:on\|off>/,

@@ -88,6 +88,17 @@ function readOf(run, pattern, name) {
   return isElse ? [] : found.filter(([, path]) => !sets.has(path.join('.')))
 }
 
+/** The names of a command's parts, as `args: { to: 'player' }` and `forms: 'give <to:player>'` say them. */
+function partsIn(node) {
+  const [names, text] = [[], one => typeof one?.value === 'string' && [...one.value.matchAll(/(?:^|[<[])([^:<>[\]?]+)/g)].forEach(([, name]) => names.push(name))]
+  text(node)
+  each(node, one => {
+    if (one.type === 'Property') names.push(named(one)?.replace(/\?$/, ''), ...(named(one) === 'name' && typeof one.value.value === 'string' ? [one.value.value] : []))
+    if (one.type === 'ArrayExpression') one.elements.forEach(text)
+  })
+  return names
+}
+
 /**
  * What the functions for events and for commands read of what they are told: `[position, what it is, its name, path, whether
  * it is called, the texts it is compared with]`. What it is: `['onJoin', 0]` for the first value of an event, `'Player'` for
@@ -103,7 +114,7 @@ export function readsIn(program) {
   const of = (command, typed) => {
     if (command?.type === 'ArrayExpression') return command.elements.forEach(one => of(one && bare(one)))
     if (command?.type === 'ObjectExpression') {
-      const says = command.properties.some(own => ['forms', 'args'].includes(named(own)))
+      const says = command.properties.filter(own => ['forms', 'args'].includes(named(own))).map(own => partsIn(bare(own.value)))[0]
       return command.properties.forEach(own => of(bare(own.value), says))
     }
     if (!isFunction(command)) return
@@ -117,7 +128,7 @@ export function readsIn(program) {
     if (!name) return
     for (const [at, [of, ...path], ...read] of readOf(command, param, name)) {
       if (of === 'player' && (path.length || read[1])) found.push([at, 'Player', `${name}.player`, path, ...read])
-      else if (of) found.push([at, 'CommandCall', name, [of], ...read])
+      else if (of && !typed?.includes(of)) found.push([at, 'CommandCall', name, [of], ...read])
     }
     each(command.body, node => {
       if (node.type !== 'BlockStatement') return

@@ -542,7 +542,7 @@ class Events(unittest.TestCase):
             @command("arena join")
             def join(call, name: str = "main"): return f"{call.player.name} {call.args} {name}"
 
-            @command("arena delete", aliases=["remove"], op_level=2)
+            @command("arena delete", aliases=["remove"], permission="op")
             def delete(call, name: str, count: Annotated[int, range(1, 9)] = 1): return f"{name} {count}"
 
             @command(description="Arenas")

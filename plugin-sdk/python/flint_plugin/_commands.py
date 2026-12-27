@@ -179,6 +179,9 @@ def call_name(run) -> str:
 class Command:
     def __init__(self, run, name=None, *, description=None, usage=None, aliases=(), op_level=0, permission=None, complete=None, forms=None):
         self.run = run
+        # (`permission="op"`: no permission is called so.)
+        if permission == "op" or type(permission) is int:
+            op_level, permission = op_level or (2 if permission == "op" else permission), None
         self.name = " ".join(name.split()) if name else run.__name__.strip("_").replace("_", "-")
         #: `home set` is the word `set` of `/home`: the words, and all ways to type them.
         root, *self.words = self.name.split(" ")

@@ -39,7 +39,7 @@ id, `minecraft:stone`, and its state, `minecraft:oak_log[axis=y]`).
 - Everything on this page that comes from `flint-plugin` (`server`, `sleep`, `ask`, `storage`, `db`, `settings`, ...) is there
   without an `import`, and with one too: the same file can become a plugin that is built.
 - A script can be in TypeScript as well: `welcome.ts` instead of `welcome.js`. Flint leaves the types out and does not check
-  them, your editor does. Types come from the package: `import type { Player } from 'flint-plugin'`. Decorators,
+  them, your editor does. The types, such as `Player`, are there without an `import`, too. Decorators,
   `import x = require()` and `export =` are not understood.
 - Pictures, sounds and more code go into a folder with the script's name, where the plugin's own files are as well:
   `import hat from './welcome/hat.png'`, `import { count } from './welcome/counting.js'`. Besides `.js` and `.ts` these can be `.json`,
@@ -258,7 +258,7 @@ After a wait the world has moved on: a player may have left. `server.getPlayer(p
 how they are now, or `undefined`.
 
 `after(20, f)` and `every('10m', f)` run something later or again and again, and `cancel(task)` ends it.
-`setTimeout` and `setInterval` are there too, in milliseconds, but nothing runs between two ticks.
+`setTimeout` and `setInterval` are there too, in milliseconds or as `'5m'`, but nothing runs between two ticks.
 
 ## Lines that stay open
 
@@ -443,7 +443,9 @@ What stands in `[ ]` may be left out, and words without any brackets are typed a
 kinds of parts](../guide/texts.md#commands-with-parts) (`player`, `players`, `whole`, `number`, `time`, `item`, `block`,
 `position`, `yes-no`...), the least and the most (`1..64`), or words to choose from (`<mode:on|off>`). A name alone is a word, or
 one of a kind that is called so (`<player>`), and `<reason...>` is the rest of the line. The same by names:
-`args: { to: 'player', amount: '1..1000', reason: 'rest?' }`, where a `?` says what may be left out.
+`args: { to: 'player', amount: '1..1000', reason: 'text?' }`, where a `?` says what may be left out and a text at the end takes all that is
+typed there. In more words it is `args: { amount: { type: 'whole', min: 1, max: 1000, default: 1 } }`. What was typed has these names in the call
+as well: `run({ player, to, amount })`.
 
 Several ways to write it are a list. Each can be a list of parts, too, and `given` has them all by name:
 

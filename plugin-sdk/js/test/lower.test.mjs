@@ -201,7 +201,7 @@ test('what is read of players and entities that is nowhere', async () => {
     'there is no mob.sendMessage: it has id, uuid, kind, location, health, maxHealth, name, item (onEntityDeath is told entity, killer)',
   ])
   // A command is given its call, and not the player.
-  assert.deepEqual([...new Set(odd("commands: { a: player => player.sendMessage('x' + player.location.x), b(call) { call.reply(call.args.length); call.other }, c: { run(p, args) { p.ask({}) } }, d: { forms: '<args>', run(call, args) {} } }"))], [
+  assert.deepEqual([...new Set(odd("commands: { a: player => player.sendMessage('x' + player.location.x), b(call) { call.reply(call.args.length); call.other }, c: { run(p, args) { p.ask({}) } }, d: { forms: '<args>', run(call, args) {} }, e: { args: { name: 'word' }, run(call) { call.name } }, f: { forms: 'a [name]', run(call) { call.name } } }"))], [
     'a command is given its call first, which has no sendMessage: `({ player }) => ...` takes the player out of it, and that has player.sendMessage',
     'a command is given its call first, which has no location: `({ player }) => ...` takes the player out of it, and that has player.location',
     'args is only the first word that was typed: `({ player, args }) => ...` takes all of them out of the call',
