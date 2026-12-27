@@ -4804,7 +4804,7 @@ impl pl::Host for Sim {
         };
         if v != self.rules.get(short) {
             // Through the command, which also tells clients about the rules they act on.
-            self.plug_command(&format!("gamerule {short} {value}"));
+            self.plug_quiet_command(&format!("gamerule {short} {value}"))?;
         }
         Ok(())
     }
