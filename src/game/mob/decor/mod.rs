@@ -452,6 +452,19 @@ pub fn moved_to(m: &mut Mob) {
     }
 }
 
+/// `positionRider`: put on its seat at `pos`, or, if it hangs, into the block that holds the seat.
+pub fn seated(m: &mut Mob, pos: [f64; 3]) {
+    m.pos = pos;
+    if let Some(h) = hang_mut(m) {
+        h.pos = pos.map(|v| v.floor() as i32);
+        snap(m);
+        let at = tracking_pos(m);
+        m.tracker.rides_at(at);
+    } else {
+        m.tracker.rides_at(pos);
+    }
+}
+
 /// `setDirection`: frames turn their face any of six ways, paintings only sideways.
 pub fn set_direction(m: &mut Mob, d: u8) {
     let d = if m.ty == id::PAINTING && !horizontal(d) { SOUTH } else { d };

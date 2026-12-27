@@ -17,6 +17,56 @@ fn count(s: &mut Sim, sel: &str) -> usize {
     if said == "Test failed" { 0 } else { said.strip_prefix("Test passed. Count: ").and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{said}")) }
 }
 
+/// `/tp` by steps tells an entity how far it goes, as vanilla does: the sum has the last digits of that.
+#[test]
+fn steps_are_counted_from_where_somebody_is() {
+    let mut s = sim("command-steps");
+    cmd(&mut s, "forceload add 0 0");
+    cmd(&mut s, "summon armor_stand 1.5 -60 2.5 {Tags:[a],NoGravity:1b}");
+    cmd(&mut s, "summon item 1.5 -60 2.5 {Tags:[a],Item:{id:stone},NoGravity:1b,PickupDelay:32767s}");
+    cmd(&mut s, "summon minecart 1.5 -60 2.5 {Tags:[a],NoGravity:1b,Passengers:[{id:marker,Tags:[b]}]}");
+    let all = |s: &mut Sim, what: &str| -> Vec<String> {
+        (0..4).map(|i| ["type=armor_stand", "type=item", "type=minecart", "tag=b"][i]).map(|t| cmd(s, &format!("data get entity @e[{t},limit=1] {what}"))).collect()
+    };
+    cmd(&mut s, "execute positioned 0.0 -60 0.0 run tp @e[tag=a] ~-.01 ~.25 ~-1");
+    let at = all(&mut s, "Pos[0]");
+    assert!(at.iter().all(|x| x.ends_with(": -0.010000000000000009d")), "{at:?}");
+    // From where they are, that is none.
+    cmd(&mut s, "execute as @e[tag=a] at @s run tp @s ~ ~ ~");
+    assert_eq!(all(&mut s, "Pos[0]"), at);
+    // A place is a place.
+    cmd(&mut s, "execute positioned 0.0 -60 0.0 run tp @e[tag=a] -.01 -59.75 ~1");
+    let at = all(&mut s, "Pos[0]");
+    assert!(at.iter().all(|x| x.ends_with(": -0.01d")), "{at:?}");
+}
+
+/// The flame of a cart with a furnace is lit by its next tick, not by data.
+#[test]
+fn a_furnace_cart_burns_with_its_next_tick() {
+    use crate::game::mob::types_gen::meta::MINECART_FURNACE_ID_FUEL as FUEL;
+    let mut s = sim("command-furnace-cart");
+    cmd(&mut s, "forceload add 0 0");
+    cmd(&mut s, "summon furnace_minecart 1.5 -60 2.5 {Tags:[a]}");
+    s.run_tick();
+    let id = s.mobs.list.values().find(|m| m.tags.has("a")).unwrap().id;
+    cmd(&mut s, "data merge entity @e[tag=a,limit=1] {Fuel:100s}");
+    assert!(!s.mobs.list[&id].data.bool(FUEL));
+    s.run_tick();
+    assert!(s.mobs.list[&id].data.bool(FUEL));
+}
+
+/// What a plugin shows only to some, or doesn't want kept, is known of an item with nothing else to it, too.
+#[test]
+fn an_item_only_some_see_stays_one() {
+    let mut s = sim("command-seen-item");
+    cmd(&mut s, "forceload add 0 0");
+    cmd(&mut s, "summon item 1.5 -60 2.5 {Item:{id:stone},\"flint:seen_by\":[[I;1,2,3,4]],\"flint:unsaved\":1b}");
+    let id = *s.entities.keys().next().unwrap();
+    assert_eq!((s.entities[&id].seen_by().map(|l| l.len()), s.unsaved(id)), (Some(1), true));
+    cmd(&mut s, "data merge entity @e[type=item,limit=1] {Age:5s}");
+    assert_eq!((s.entities[&id].seen_by().map(|l| l.len()), s.unsaved(id)), (Some(1), true));
+}
+
 #[test]
 fn tags_find_those_that_have_them() {
     let mut s = sim("command-tags");

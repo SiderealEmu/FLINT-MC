@@ -324,7 +324,7 @@ pub fn check(plugins: &[PathBuf]) -> i32 {
         eprintln!("{e}");
         return 1;
     }
-    let settings = crate::plugin::Settings { folder, code_folder: cache().join("plugins"), ..Default::default() };
+    let settings = crate::plugin::Settings { folder, code_folder: cache().join("plugins"), code_shared: true, ..Default::default() };
     let (lines, good) = crate::plugin::check_folder_and_packs(&settings, &scratch.0.join("world"));
     lines.iter().for_each(|l| println!("{l}"));
     !good as i32
@@ -389,6 +389,10 @@ pub fn test(args: Vec<String>, mut tell: impl FnMut(String)) -> Result<bool, Str
         tell("The game's data comes from Mojang, this once...".into());
     }
     crate::vanilla::ensure()?;
+    // (Flint's own tests have one folder for it.)
+    #[cfg(test)]
+    let code = crate::plugin::runtime_tests::code_folder();
+    #[cfg(not(test))]
     let code = cache.join("plugins");
     let scratch = Scratch(std::env::temp_dir().join(format!("flint-tests-{}", std::process::id())));
     let failed = |e: std::io::Error| format!("cannot make a server for the tests in {}: {e}", scratch.0.display());
@@ -404,7 +408,7 @@ pub fn test(args: Vec<String>, mut tell: impl FnMut(String)) -> Result<bool, Str
         put(p, &server.join("plugins")).map_err(failed)?;
     }
     let (lines, good) =
-        crate::plugin::check_folder(&crate::plugin::Settings { folder: server.join("plugins"), code_folder: code.clone(), ..Default::default() });
+        crate::plugin::check_folder(&crate::plugin::Settings { folder: server.join("plugins"), code_folder: code.clone(), code_shared: true, ..Default::default() });
     if !good {
         return Err(lines.join("\n"));
     }
