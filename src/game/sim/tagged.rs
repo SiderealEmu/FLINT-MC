@@ -169,6 +169,24 @@ impl Tagged {
         }
     }
 
+    /// The same for many, whose ids go up. (Often it is a tag that they had a moment ago, so they are still in its list,
+    /// one after the other.)
+    pub fn add_all(&mut self, ids: &[i32], tag: &str, has: &impl Fn(i32, &str) -> bool) {
+        let Some((&first, others)) = ids.split_first() else { return };
+        self.add(first, tag, has);
+        let list = &mut self.tags[self.last].1.list;
+        let mut at = 0;
+        for &id in others {
+            if list.get(at) != Some(&id) {
+                at += list[at..].partition_point(|&i| i < id);
+                if list.get(at) != Some(&id) {
+                    list.insert(at, id);
+                }
+            }
+            at += 1;
+        }
+    }
+
     /// Forgets the tags nobody has: there are packs that give everything they make a tag of its own.
     fn forget(&mut self, has: &impl Fn(i32, &str) -> bool) {
         self.tags.retain(|(tag, ids)| ids.list.iter().any(|&i| has(i, tag)));
@@ -232,6 +250,18 @@ mod tests {
         all.had("x", 2);
         all.note(21_000, &mut ["x"].into_iter().collect(), has);
         assert_eq!(all.with("x"), [3, 5, 21_000]);
+    }
+
+    #[test]
+    fn many_get_a_tag_at_once() {
+        let (mut all, mut each) = (Tagged::default(), Tagged::default());
+        let has = |_: i32, _: &str| true;
+        for ids in [&[][..], &[7], &[3, 5, 7, 9], &[3, 5, 7, 9], &[1, 4, 5, 10, 11], &[11, 12], &[0, 12, 13]] {
+            all.add_all(ids, "x", &has);
+            ids.iter().for_each(|&id| each.add(id, "x", &has));
+            assert_eq!(all.with("x"), each.with("x"), "{ids:?}");
+        }
+        assert_eq!(all.with("x"), [0, 1, 3, 4, 5, 7, 9, 10, 11, 12, 13]);
     }
 
     #[test]

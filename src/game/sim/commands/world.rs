@@ -94,7 +94,7 @@ impl Sim {
         let mut affected = self.set_block_flags(pos, state, flags);
         if let Some(nbt) = &b.nbt {
             let now = self.world.get_block(pos[0], pos[1], pos[2]);
-            if let Some(ty) = crate::data::block_entities::of_block(registry().block_of(now).name) {
+            if let Some(ty) = crate::data::block_entities::of(registry().block_index(now)) {
                 // Vanilla loads the block entity from the tag alone: what is missing takes its
                 // default (a vault only reads the parts that are there).
                 let heard = self.data_put_heard(pos, ty);
@@ -388,7 +388,7 @@ impl Sim {
         }
         for i in &list[n_solid..n_solid + n_be] {
             let now = self.world.get_block(i.pos[0], i.pos[1], i.pos[2]);
-            if let (Some(c), Some(ty)) = (&i.be, crate::data::block_entities::of_block(registry().block_of(now).name)) {
+            if let (Some(c), Some(ty)) = (&i.be, crate::data::block_entities::of(registry().block_index(now))) {
                 let mut c = c.clone();
                 for k in ["x", "y", "z", "id"] {
                     c.remove(k);

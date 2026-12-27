@@ -150,7 +150,7 @@ impl Sim {
     }
 
     fn bar_send(&self, bar: &Bar, op: BossOp) {
-        if !bar.visible {
+        if !bar.visible || bar.players.is_empty() {
             return;
         }
         let ev = Arc::new(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: bar.uuid, op })));
@@ -171,19 +171,25 @@ impl Sim {
 
     /// `execute store ... bossbar <id> value|max`.
     pub(in crate::game::sim) fn store_bossbar(&mut self, id: &str, max: bool, v: i32) {
-        let Some(i) = self.cmd.bars.bars.iter().position(|b| b.id == id) else { return };
-        let bar = &mut self.cmd.bars.bars[i];
+        if let Some(i) = self.cmd.bars.bars.iter().position(|b| b.id == id) {
+            self.bar_number(i, max, v);
+        }
+    }
+
+    /// Another value or maximum. False if it is the one it has.
+    fn bar_number(&mut self, i: usize, max: bool, v: i32) -> bool {
+        let bars = &mut self.cmd.bars;
+        let bar = &mut bars.bars[i];
         let before = bar.progress();
-        if max {
-            bar.max = v;
-        } else {
-            bar.value = v;
+        if std::mem::replace(if max { &mut bar.max } else { &mut bar.value }, v) == v {
+            return false;
         }
-        self.cmd.bars.dirty = true;
-        let bar = self.cmd.bars.bars[i].clone();
+        bars.dirty = true;
+        let bar = &self.cmd.bars.bars[i];
         if bar.progress() != before {
-            self.bar_send(&bar, BossOp::Progress(bar.progress()));
+            self.bar_send(bar, BossOp::Progress(bar.progress()));
         }
+        true
     }
 
     pub(super) fn bar_arg(&self, a: &Args) -> CResult<usize> {
@@ -227,25 +233,27 @@ impl Sim {
                 Ok(self.cmd.bars.bars.len() as i32)
             }
             "get" => {
-                let i = self.bar_arg(a)?;
-                let bar = self.cmd.bars.bars[i].clone();
-                let d = bar.display();
+                let bar = &self.cmd.bars.bars[self.bar_arg(a)?];
+                let d = if src.silent { Text::empty() } else { bar.display() };
                 match p.get(3).copied().unwrap_or("") {
                     "value" => {
-                        ok!(self, src, Text::tr("commands.bossbar.get.value", vec![d, t(bar.value)]), true);
-                        Ok(bar.value)
+                        let value = bar.value;
+                        ok!(self, src, Text::tr("commands.bossbar.get.value", vec![d, t(value)]), true);
+                        Ok(value)
                     }
                     "max" => {
-                        ok!(self, src, Text::tr("commands.bossbar.get.max", vec![d, t(bar.max)]), true);
-                        Ok(bar.max)
+                        let max = bar.max;
+                        ok!(self, src, Text::tr("commands.bossbar.get.max", vec![d, t(max)]), true);
+                        Ok(max)
                     }
                     "visible" => {
-                        let key = if bar.visible { "commands.bossbar.get.visible.visible" } else { "commands.bossbar.get.visible.hidden" };
+                        let visible = bar.visible;
+                        let key = if visible { "commands.bossbar.get.visible.visible" } else { "commands.bossbar.get.visible.hidden" };
                         ok!(self, src, Text::tr(key, vec![d]), true);
-                        Ok(bar.visible as i32)
+                        Ok(visible as i32)
                     }
                     _ => {
-                        let viewers = self.bar_viewers(&bar);
+                        let viewers = self.bar_viewers(bar);
                         if viewers.is_empty() {
                             ok!(self, src, Text::tr("commands.bossbar.get.players.none", vec![d]), true);
                         } else {
@@ -264,6 +272,16 @@ impl Sim {
     fn bossbar_set(&mut self, a: &Args, p: &[&str], src: &Source) -> CResult<i32> {
         let i = self.bar_arg(a)?;
         let what = p.get(3).copied().unwrap_or("");
+        if let "value" | "max" = what {
+            let v = a.int(what).unwrap_or(0);
+            let max = what == "max";
+            if !self.bar_number(i, max, v) {
+                return Err(CmdError::key(if max { "commands.bossbar.set.max.unchanged" } else { "commands.bossbar.set.value.unchanged" }));
+            }
+            let key = if max { "commands.bossbar.set.max.success" } else { "commands.bossbar.set.value.success" };
+            ok!(self, src, Text::tr(key, vec![self.cmd.bars.bars[i].display(), t(v)]), true);
+            return Ok(v);
+        }
         let bar = self.cmd.bars.bars[i].clone();
         let mut new = bar.clone();
         let (key, result) = match what {
@@ -290,28 +308,6 @@ impl Sim {
                 }
                 self.bar_send(&new, BossOp::Style { color: new.color, style: new.style });
                 ("commands.bossbar.set.style.success", 0)
-            }
-            "value" | "max" => {
-                let v = a.int(what).unwrap_or(0);
-                if what == "value" {
-                    if v == bar.value {
-                        return Err(CmdError::key("commands.bossbar.set.value.unchanged"));
-                    }
-                    new.value = v;
-                } else {
-                    if v == bar.max {
-                        return Err(CmdError::key("commands.bossbar.set.max.unchanged"));
-                    }
-                    new.max = v;
-                }
-                if new.progress() != bar.progress() {
-                    self.bar_send(&new, BossOp::Progress(new.progress()));
-                }
-                self.cmd.bars.bars[i] = new.clone();
-                self.cmd.bars.dirty = true;
-                let key = if what == "value" { "commands.bossbar.set.value.success" } else { "commands.bossbar.set.max.success" };
-                ok!(self, src, Text::tr(key, vec![new.display(), t(v)]), true);
-                return Ok(v);
             }
             "visible" => {
                 let v = a.bool("visible").unwrap_or(true);

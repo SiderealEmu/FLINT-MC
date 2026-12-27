@@ -190,7 +190,7 @@ impl Sim {
 
     /// The kind of a block that a hand puts things on and no hopper reaches, its items live.
     fn by_hand(&mut self, pos: [i32; 3]) -> Option<&'static str> {
-        let ty = crate::data::block_entities::of_block(registry().block_of(self.bs(pos)).name).filter(|t| matches!(*t, "campfire" | "lectern"))?;
+        let ty = crate::data::block_entities::of(registry().block_index(self.bs(pos))).filter(|t| matches!(*t, "campfire" | "lectern"))?;
         self.load_container(pos);
         Some(ty)
     }

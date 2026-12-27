@@ -210,7 +210,7 @@ fn applicator(stack: &ItemStack) -> Option<Applicator> {
 impl Sim {
     /// The sign's block entity type and saved data, if `pos` holds a sign.
     fn sign_entity(&self, pos: P) -> Option<(&'static str, Compound)> {
-        let ty = crate::data::block_entities::of_block(registry().block_of(self.bs(pos)).name)?;
+        let ty = crate::data::block_entities::of(registry().block_index(self.bs(pos)))?;
         matches!(ty, "sign" | "hanging_sign").then(|| (ty, self.world.block_entity(pos[0], pos[1], pos[2]).unwrap_or_default()))
     }
 
