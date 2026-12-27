@@ -296,10 +296,10 @@ pub trait JavaPut: Put {
     }
     /// Anonymous network NBT holding a plain string text component.
     fn text_nbt(&mut self, s: &str) {
-        self.u8(0x08);
-        let b = s.as_bytes();
-        self.u16_be(b.len() as u16);
-        self.bytes(b);
+        // (Not the text's own bytes: Java writes letters beyond U+FFFF in another way.)
+        let mut b = vec![0x08];
+        crate::nbt::put_str(&mut b, s);
+        self.bytes(&b);
     }
 }
 impl JavaPut for Vec<u8> {}
@@ -402,6 +402,18 @@ mod tests {
     fn offline_uuid_matches_uuid_crate() {
         // uuid v3 with a nil namespace is MD5(name) with version/variant bits, same as Java's nameUUIDFromBytes.
         assert_eq!(offline_uuid("Notch").to_string(), "b50ad385-829d-3141-a216-7e7d7539ba7f");
+    }
+    /// What a plugin says to all is written as Java reads it, also when it is long or has emoji.
+    #[test]
+    fn texts_are_as_java_writes_them() {
+        let nbt = |s: &str| {
+            let mut b = Vec::new();
+            b.text_nbt(s);
+            b
+        };
+        assert_eq!(nbt("é!"), [8, 0, 3, 0xc3, 0xa9, b'!']);
+        assert_eq!(nbt("\u{1f389}"), [8, 0, 6, 0xed, 0xa0, 0xbc, 0xed, 0xbe, 0x89]);
+        assert_eq!(nbt(&"x".repeat(70_000))[..4], [8, 0xff, 0xff, b'x']);
     }
     #[test]
     fn block_pos_roundtrip() {
