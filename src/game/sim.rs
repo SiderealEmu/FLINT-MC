@@ -1999,6 +1999,10 @@ impl Sim {
         if let Some(s) = crate::data::sounds::block_sounds(state) {
             self.block_sound(by, at, s.place, (s.volume + 1.0) / 2.0, s.pitch * 0.8);
         }
+        if by.is_none() && registry().block_of(state).name.ends_with("shulker_box") {
+            // (Mojang's Bedrock server is silent when a dispenser puts one down.)
+            return;
+        }
         // Bedrock names the block the item carries, whichever way the new one looks, and what
         // stands there where the item is a plain one (doors, signs, beds, and heads all the
         // same). Candles, pickles and a first layer of snow are items used on a block to it.

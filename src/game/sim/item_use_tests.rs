@@ -185,12 +185,13 @@ fn whose_turn_a_click_with_a_transformer_is() {
     };
     let of = |on: &str, above: &str, hand: &'static str| (on.to_string(), above.to_string(), hand);
     let axe = "[block_transformer=axe]";
-    for item in ["stick", "bucket", "glass_bottle", "oak_boat", "shears", "compass", "iron_hoe"] {
-        assert_eq!(clicked(&format!("{item}{axe}"), "oak_log"), of("stripped_oak_log", "air", item), "{item}");
+    // (`consume_on_use`: things that come in stacks are used up.)
+    for (item, left) in [("stick", "air"), ("bucket", "air"), ("glass_bottle", "air"), ("compass", "air"), ("oak_boat", "oak_boat"), ("shears", "shears"), ("iron_hoe", "iron_hoe")] {
+        assert_eq!(clicked(&format!("{item}{axe}"), "oak_log"), of("stripped_oak_log", "air", left), "{item}");
     }
     // A block is placed, and only where it cannot stand does it act as an axe.
     assert_eq!(clicked(&format!("stone{axe}"), "oak_log"), of("oak_log", "stone", "air"));
-    assert_eq!(clicked(&format!("wheat_seeds{axe}"), "oak_log"), of("stripped_oak_log", "air", "wheat_seeds"));
+    assert_eq!(clicked(&format!("wheat_seeds{axe}"), "oak_log"), of("stripped_oak_log", "air", "air"));
     // Honeycomb waxes whatever its data says; others with a use of their own do nothing here.
     assert_eq!(clicked(&format!("honeycomb{axe}"), "oak_log"), of("oak_log", "air", "honeycomb"));
     assert_eq!(clicked("honeycomb[!block_transformer]", "copper_block"), of("waxed_copper_block", "air", "air"));

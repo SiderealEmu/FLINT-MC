@@ -323,7 +323,7 @@ pub fn roll_trade(t: &Value, ctx: &loot::Ctx) -> Option<Offer> {
         let mut others: Vec<&Value> = others.iter().collect();
         while !others.is_empty() {
             let drawn = others.remove(ctx.random.below(others.len()));
-            if let Some(offer) = roll_trade(drawn, ctx) {
+            if let Some(offer) = roll_trade(drawn, ctx).filter(|o| !o.sell.is_empty()) {
                 return Some(offer);
             }
         }
@@ -728,11 +728,18 @@ mod tests {
         let mut offers = Vec::new();
         roll_group(&serde_json::json!({"trades": ["farmer/1/wheat_emerald"], "amount": 1}), &loot::Ctx::default(), &mut offers);
         assert_eq!(offers.len(), 1);
-        t["gives"] = serde_json::json!({"id": "enchanted_book", "components": {"stored_enchantments": {"mending": 1}, "additional_trade_cost": 5}});
-        for (doubled, price) in [(serde_json::json!(["sharpness", "minecraft:mending"]), 13), ("mending".into(), 13), ("#treasure".into(), 13), (serde_json::json!(["sharpness"]), 8)] {
+        t["gives"] = serde_json::json!({"id": "book"});
+        t["given_item_modifier"] = serde_json::json!({"type": "enchant_randomly", "options": "mending", "include_additional_cost_component": true});
+        let mut price = |doubled: Value| {
             t["double_trade_price_enchantments"] = doubled;
-            let o = roll_trade(&t, &loot::Ctx::default()).unwrap();
-            assert_eq!((o.buy.count, o.sell.component("additional_trade_cost")), (price, None));
+            let o = roll_trade(&t, &loot::Ctx { additional_cost: true, random: loot::Rand::seeded(3), ..Default::default() }).unwrap();
+            assert_eq!(o.sell.component("additional_trade_cost"), None);
+            o.buy.count
+        };
+        let added = price(serde_json::json!(["sharpness"])) - 3;
+        assert!((5..=19).contains(&added), "{added}");
+        for doubled in [serde_json::json!(["sharpness", "minecraft:mending"]), "mending".into(), "#treasure".into()] {
+            assert_eq!(price(doubled), 3 + 2 * added);
         }
     }
 

@@ -1,7 +1,7 @@
 //! Items that do what the components given to them say, and not what their item does.
 
 use super::environment_tests::join;
-use super::interact_tests::{Rx, block, click, drain, held, sounds, survival};
+use super::interact_tests::{Rx, block, click, drain, held, survival};
 use super::redstone_tests::{TestSim, sim, st, stack};
 use super::update::P;
 use super::*;
@@ -215,7 +215,7 @@ fn a_stick_can_be_a_spear() {
     s.spear_jab(id);
     assert!(s.mobs.list[&pig].health < 10.0);
     assert_eq!(s.mobs.list[&pig].vel[2], 0.0, "and does not push");
-    assert!(sounds(&drain(&mut rx)).contains(&"block.anvil.land"));
+    assert!(drain(&mut rx).iter().any(|e| matches!(**e, Event::MobSound { java: "block.anvil.land", source: PLAYERS, .. })));
     // And an iron spear can be none.
     hold(&mut s, id, "iron_spear[!piercing_weapon,!kinetic_weapon,!minimum_attack_charge]", 1);
     assert!(!spear::jabs(s.players[&id].inv.held()) && spear::kinetic_of(s.players[&id].inv.held()).is_none());
