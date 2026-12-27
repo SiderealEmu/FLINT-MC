@@ -57,7 +57,16 @@ export class LandChunk {
     if (kind) this.#layers = Math.max(this.#layers, (at >> 8) + 1)
   }
   fill(x, z, low, high, block) {
-    this.fillBox([x, low, z], [x, high, z], block)
+    const kind = this.#kind(block)
+    x = Math.floor(x)
+    z = Math.floor(z)
+    if (x >> 4 !== this.x || z >> 4 !== this.z) return
+    const first = Math.max(Math.floor(Math.min(low, high)) - this.minY, 0)
+    const last = Math.min(Math.floor(Math.max(low, high)) - this.minY, this.height - 1)
+    if (!(first <= last)) return
+    const [blocks, column] = [this.#blocks, (z & 15) * 16 + (x & 15)]
+    for (let at = first * 256 + column, end = last * 256 + column; at <= end; at += 256) blocks[at] = kind
+    if (kind && last >= this.#layers) this.#layers = last + 1
   }
   fillBox(from, to, block) {
     const kind = this.#kind(block)
@@ -119,46 +128,80 @@ function fold(seed) {
   return Number(whole & 0xffffffffn) ^ mix(Number(whole >> 32n))
 }
 
+// The twelve directions from the middle of a cube to its edges, four of them twice.
+const DIRECTIONS = Array.from({ length: 16 }, (_, h) => {
+  const [one, other] = [h & 1 ? -1 : 1, h & 2 ? -1 : 1]
+  if (h < 4) return [one, other, 0]
+  if (h < 8) return [one, 0, other]
+  return h === 12 || h === 14 ? [other, one, 0] : [0, one, other]
+})
+const ease = t => t * t * t * (t * (t * 6 - 15) + 10)
+
 /** Numbers between -1 and 1 that change smoothly from place to place (Perlin's noise). */
 export class Noise {
   #seeds
+  // The cubes of the noise that were asked for last, sixteen for each octave: where their corners point. Land is asked for
+  // block by block, and hundreds of them lie in the same cube.
+  #cubes
   constructor(seed, octaves = 1) {
     const first = fold(seed)
     this.#seeds = Array.from({ length: Math.max(octaves, 1) }, (_, o) => mix((first + Math.imul(o, 0x9e3779b9)) | 0))
+    this.#cubes = Array(this.#seeds.length * 16).fill(undefined)
+  }
+  // The x, y and z of what the corners point to: of the four below, or of all eight.
+  #cube(octave, x, y, z, corners) {
+    const at = octave * 16 + ((x + y * 2) & 3) + ((z + y) & 3) * 4
+    const known = this.#cubes[at]
+    if (known !== undefined && known.x === x && known.z === z && known.y === y && known.to.length >= corners * 3) return known.to
+    const to = []
+    for (let i = 0; i < corners; i++) to.push(...DIRECTIONS[hash(this.#seeds[octave], x + (i & 1), y + (i >> 2), z + ((i >> 1) & 1)) & 15])
+    this.#cubes[at] = { x, y, z, to }
+    return to
   }
   at(x, z) {
-    return this.at3(x, 0, z)
-  }
-  at3(x, y, z) {
-    let [sum, most, weight, fine] = [0, 0, 1, 1]
-    for (const seed of this.#seeds) {
-      sum += weight * perlin(seed, x * fine, y * fine, z * fine)
+    const octaves = this.#seeds.length
+    let sum = 0, most = 0, weight = 1, fine = 1
+    for (let octave = 0; octave < octaves; octave++) {
+      const px = x * fine, pz = z * fine
+      const ix = Math.floor(px), iz = Math.floor(pz)
+      const to = this.#cube(octave, ix, 0, iz, 4)
+      const fx = px - ix, fz = pz - iz, gx = fx - 1, gz = fz - 1
+      const u = ease(fx)
+      let near = to[0] * fx + to[2] * fz, far = to[6] * fx + to[8] * gz
+      near += (to[3] * gx + to[5] * fz - near) * u
+      far += (to[9] * gx + to[11] * gz - far) * u
+      sum += weight * (near + (far - near) * ease(fz))
       most += weight
       weight /= 2
       fine *= 2
     }
     return Math.min(Math.max(sum / most, -1), 1)
   }
-}
-
-function corner(seed, ix, iy, iz, x, y, z) {
-  // One of the twelve directions from the middle of a cube to its edges.
-  const h = hash(seed, ix, iy, iz) & 15
-  const u = h < 8 ? x : y
-  const v = h < 4 ? y : h === 12 || h === 14 ? x : z
-  return (h & 1 ? -u : u) + (h & 2 ? -v : v)
-}
-const ease = t => t * t * t * (t * (t * 6 - 15) + 10)
-const mid = (a, b, t) => a + (b - a) * t
-function perlin(seed, x, y, z) {
-  const [ix, iy, iz] = [Math.floor(x), Math.floor(y), Math.floor(z)]
-  const [fx, fy, fz] = [x - ix, y - iy, z - iz]
-  const [u, w] = [ease(fx), ease(fz)]
-  const floor = dy => {
-    const at = (dx, dz) => corner(seed, ix + dx, iy + dy, iz + dz, fx - dx, fy - dy, fz - dz)
-    return mid(mid(at(0, 0), at(1, 0), u), mid(at(0, 1), at(1, 1), u), w)
+  at3(x, y, z) {
+    const octaves = this.#seeds.length
+    let sum = 0, most = 0, weight = 1, fine = 1
+    for (let octave = 0; octave < octaves; octave++) {
+      const px = x * fine, py = y * fine, pz = z * fine
+      const ix = Math.floor(px), iy = Math.floor(py), iz = Math.floor(pz)
+      const fx = px - ix, fy = py - iy, fz = pz - iz, gx = fx - 1, gz = fz - 1
+      const to = this.#cube(octave, ix, iy, iz, fy === 0 ? 4 : 8)
+      const u = ease(fx), w = ease(fz)
+      const floor = (c, y) => {
+        let near = to[c] * fx + to[c + 1] * y + to[c + 2] * fz, far = to[c + 6] * fx + to[c + 7] * y + to[c + 8] * gz
+        near += (to[c + 3] * gx + to[c + 4] * y + to[c + 5] * fz - near) * u
+        far += (to[c + 9] * gx + to[c + 10] * y + to[c + 11] * gz - far) * u
+        return near + (far - near) * w
+      }
+      let value = floor(0, fy)
+      // (On a plane there is nothing above to go towards.)
+      if (fy !== 0) value += (floor(12, fy - 1) - value) * ease(fy)
+      sum += weight * value
+      most += weight
+      weight /= 2
+      fine *= 2
+    }
+    return Math.min(Math.max(sum / most, -1), 1)
   }
-  return fy === 0 ? floor(0) : mid(floor(0), floor(1), ease(fy))
 }
 
 /** Dice that fall the same way each time they are thrown in the same place of the same world. */

@@ -126,6 +126,12 @@ public class GroundPlugin extends Plugin {
         same(List.of(dice.roll(), dice.roll(), dice.roll()), List.of((int) 3_256_867_271L, 1_349_137_909, 1_475_694_183));
         same(Math.round(new Noise(1L << 40 | 99, 3).at(1.25, -7.5, 1000.125) * 1e12), -156_054_760_729L);
         same(new Noise(3, 1).at(4, -2, 9), 0.0);
+        // What the noise remembers of other places makes no difference.
+        var kept = new Noise(7, 3);
+        for (int i = 0; i < 1000; i++) {
+            double x = i * 37 % 101 / 7.0 - 5, y = i % 3 == 0 ? 0 : i % 29 / 5.0 - 2, z = i * 53 % 97 / 9.0;
+            same(kept.at(x, y, z), new Noise(7, 3).at(x, y, z));
+        }
 
         var a = new BlockArea(4, 1, 1);
         String[] row = {"oak_stairs[facing=east]", "oak_stairs[facing=west]", "minecraft:oak_planks", ""};

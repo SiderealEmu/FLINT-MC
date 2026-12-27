@@ -256,6 +256,22 @@ test('land of a plugin of its own', async () => {
           const dice = new Dice(-1n, 3, -4, 9)
           chunk.set(0, 0, 0, [dice.throw(), dice.throw(), dice.throw()].join())
         },
+        remembered(chunk) {
+          // Places near and far, on a plane and off it, in no order: what the noise remembers of others makes no difference.
+          const kept = new Noise(7n, 3)
+          for (let i = 0; i < 3000; i++) {
+            const [x, y, z] = [((i * 37) % 101) / 7 - 5, i % 3 ? (i % 29) / 5 - 2 : 0, ((i * 53) % 97) / 9]
+            const [a, b] = [kept.at3(x, y, z), new Noise(7n, 3).at3(x, y, z)]
+            if (a !== b || (y === 0 && a !== kept.at(x, z))) throw new Error('other noise at ' + [x, y, z])
+          }
+          // A column is a box one block wide.
+          chunk.fill(-9, 40, 80.5, -70, 'dirt')
+          for (let y = -64; y <= 80; y++) if (chunk.get(-9, y, 40) !== 'dirt') throw new Error('no dirt at ' + y)
+          chunk.fill(-9, 40, 500, 70, 'air')
+          chunk.fill(-8, 40, 400, 500, 'dirt')
+          chunk.fill(0, 40, 0, 5, 'dirt')
+          chunk.fill(-0.5, 40, 0, 5, 'dirt')
+        },
         async later() {},
         wrong(chunk) { chunk.set(0, 0, 0, 7) },
       },
@@ -267,9 +283,11 @@ test('land of a plugin of its own', async () => {
   assert.deepEqual([val.biomes.length, val.biomes[0], val.biomes[15], val.biomes[16], val.biomes[31]], [96 * 16, 2, 1, 0, 1])
   // The Rust SDK's tests have the same numbers.
   assert.deepEqual(make('numbers').val.palette.slice(1), ['-0.156054760729', '3256867271,1349137909,1475694183'])
+  const kept = make('remembered').val
+  assert.deepEqual([kept.palette, kept.blocks.length, kept.blocks.filter(b => b).length], [['minecraft:air', 'dirt'], 145 * 256, 134 + 6])
   assert.match(make('later').val, /cannot be `async`/)
   assert.match(make('wrong').val, /a block is a text such as 'stone', not 7/)
-  assert.match(make('sea').val, /there is no land.sea, only hills, numbers, later, wrong/)
+  assert.match(make('sea').val, /there is no land.sea, only hills, numbers, remembered, later, wrong/)
   assert.deepEqual((await run('export default {}')).plugin.events.makeChunk(wanted), { tag: 'unhandled' })
   assert.equal((await run('export default { land: chunk => chunk.set(-1, 0, 32, chunk.land) }')).plugin.events.makeChunk(wanted).val.palette[1], 'hills')
   await assert.rejects(run('export default { land: { a: 1 } }'), /land.a has to be a function/)

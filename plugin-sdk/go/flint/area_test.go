@@ -163,6 +163,8 @@ func TestLandGoesWhereItBelongs(t *testing.T) {
 	c.SetContents(-3, 9, 46, "{a:1}")
 	c.SetContents(-3, 9, 48, "{a:1}")
 	c.SetContents(-3, 300, 46, "{a:1}")
+	c.Fill(-9, 40, 500, 300, "minecraft:air")
+	c.Fill(16, 40, 0, 300, "dirt")
 	m := c.made()
 	equal(t, m.Palette, []string{"minecraft:air", "stone", "dirt", "grass_block", "bricks"})
 	equal(t, []any{len(m.Blocks), m.Blocks[15], m.Contents}, []any{(10 + 64 + 1) * 256, uint16(1), []Pair[uint32, string]{{(9+64)*256 + 14*16 + 13, "{a:1}"}}})
@@ -182,6 +184,14 @@ func TestNoiseAndDiceAreThoseOfTheOtherSDKs(t *testing.T) {
 	equal(t, NewNoise(3, 1).At3(4, -2, 9), 0.0)
 	n := NewNoise(-5, 4)
 	equal(t, n.At(1.3, 2.6), n.At3(1.3, 0, 2.6))
+	// What the noise remembers of other places makes no difference.
+	for i := range 3000 {
+		x, y, z := float64(i*37%101)/7-5, float64(i%29)/5-2, float64(i*53%97)/9
+		if i%3 == 0 {
+			y = 0
+		}
+		equal(t, n.At3(x, y, z), NewNoise(-5, 4).At3(x, y, z))
+	}
 	d := DiceAt(-1, 3, -4, 9)
 	equal(t, []uint32{d.Throw(), d.Throw(), d.Throw()}, []uint32{3_256_867_271, 1_349_137_909, 1_475_694_183})
 	for range 100 {
