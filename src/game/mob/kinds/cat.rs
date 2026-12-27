@@ -434,6 +434,7 @@ impl Behavior for Cat {
         if let Some(v) = c.str("sound_variant").and_then(|n| variant_id(SOUNDS, n)) {
             m.data.set_int(meta::CAT_SOUND_VARIANT, v);
         }
-        set_collar(m, c.int("CollarColor").map_or(DEFAULT_COLLAR, |v| (v as i32) & 15));
+        // (`DyeColor.byId`: a colour there is not is white.)
+        set_collar(m, c.byte("CollarColor").map_or(DEFAULT_COLLAR, |v| if (0..16).contains(&v) { v as i32 } else { 0 }));
     }
 }

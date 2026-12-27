@@ -218,6 +218,35 @@ impl Sim {
         true
     }
 
+    /// `ConversionType.SINGLE`: a mob that came in place of another gets on what that one rode, and
+    /// whoever sat first on the old one gets on the new one.
+    pub(super) fn take_seats(&mut self, id: i32, rider: Option<i32>, mount: Option<i32>) {
+        if let Some(rider) = rider {
+            if let Some(m) = self.mobs.list.get_mut(&rider) {
+                m.boarding_cooldown = 0;
+            }
+            self.start_riding(rider, id, false);
+        }
+        let Some(mount) = mount else { return };
+        let Some(m) = self.mobs.list.get_mut(&id) else { return };
+        // (Being led comes after it got on, and gets it off again: `setLeashedTo`.)
+        let lead = m.rare_mut().and_then(|r| r.leash.take());
+        if m.boarding_cooldown != 0 {
+            m.boarding_cooldown = 0;
+        }
+        self.get_on(id, mount, false, false);
+        if let Some(lead) = lead
+            && let Some(m) = self.mobs.list.get_mut(&id)
+        {
+            mob::leash::attach(m, lead);
+            self.stop_riding(id);
+            // (All that before anybody sees it.)
+            if let Some(m) = self.mobs.list.get_mut(&id) {
+                m.tracker.base = m.pos;
+            }
+        }
+    }
+
     /// Put what rides an entity (and what rides that) on its seat now.
     pub(crate) fn reseat_riders_of(&mut self, id: i32) {
         let mut stack = vec![id];
@@ -265,8 +294,8 @@ impl Sim {
             m.dry_below = None;
             m.data.set_riding(false);
             m.boarding_cooldown = BOARDING_COOLDOWN;
-            // Only the living step down: boats, carts and the like stay where they are.
-            m.removed || m.dead || !m.t.has(MobType::LIVING)
+            // Only the living step down (the dying, too): boats, carts and the like stay where they are.
+            m.removed || !m.t.has(MobType::LIVING)
         } else {
             // Nothing that is not living steps down: it stays where it is.
             self.light_off(id);
@@ -538,7 +567,8 @@ impl Sim {
         };
         let (at, removed) = match (self.entities.get(&vehicle), self.mobs.list.get(&vehicle)) {
             (Some(e), _) => (e.pos, false),
-            (_, Some(v)) => (v.pos, v.removed),
+            // (`ConversionType.SPLIT_ON_DEATH`: off a cube before it is gone.)
+            (_, Some(v)) => (v.pos, v.removed && !(v.health <= 0.0 && v.b.splits(v))),
             _ => return None,
         };
         if let Some(beside) = self.off_the_seat(vehicle, passenger) {

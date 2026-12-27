@@ -381,6 +381,20 @@ impl Sim {
         self.world.set_block_entity(p[0], p[1], p[2], "end_gateway", c);
     }
 
+    /// The gateway at `p` has read data (a command's, a template's).
+    pub(super) fn gateway_read(&mut self, p: P) {
+        if !is(self.bs(p), "end_gateway") || self.gateways.is_away() && self.knows().is_some_and(|s| s.no_gateways) {
+            return;
+        }
+        let key = (self.dim(), p);
+        if self.gateways.contains_key(&key)
+            && let Some(c) = self.world.block_entity(p[0], p[1], p[2])
+            && let Some(g) = self.gateways.get_mut(&key)
+        {
+            *g = Gateway { cooldown: g.cooldown, ..Gateway::load(&c) };
+        }
+    }
+
     /// Puts what a gateway holds by now into its saved data.
     pub(super) fn gateway_as_it_is(&self, p: P, c: &mut Compound) {
         if self.gateways.is_away() && self.knows().is_some_and(|s| s.no_gateways) {

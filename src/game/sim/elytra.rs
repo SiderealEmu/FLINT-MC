@@ -15,13 +15,32 @@ use crate::nbt::Tag;
 /// it has the `glider` component (elytra do unless it was removed), it is worn in its
 /// equippable slot, and the next point of wear won't break it.
 pub(crate) fn can_glide_using(s: &ItemStack, slot: usize) -> bool {
-    // `nextDamageWillBreak`.
-    let breaks = || s.is_damageable() && s.component("unbreakable").is_none() && s.damage() + 1 >= s.max_damage();
-    glider_slot(s) == Some(slot) && !breaks()
+    glider_slot(s) == Some(slot) && !breaks_next(s)
+}
+
+/// The same for any slot by its name (a mob's hands, body and saddle count, too).
+pub(crate) fn glides_in(s: &ItemStack, slot: &str) -> bool {
+    glider_place(s) == Some(slot) && !breaks_next(s)
+}
+
+/// `nextDamageWillBreak`.
+fn breaks_next(s: &ItemStack) -> bool {
+    s.is_damageable() && s.component("unbreakable").is_none() && s.damage() + 1 >= s.max_damage()
 }
 
 /// The armor slot in which a stack lets its wearer glide, broken or not.
 pub(crate) fn glider_slot(s: &ItemStack) -> Option<usize> {
+    match glider_place(s)? {
+        "feet" => Some(inventory::FEET),
+        "legs" => Some(inventory::LEGS),
+        "chest" => Some(inventory::CHEST),
+        "head" => Some(inventory::HEAD),
+        _ => None,
+    }
+}
+
+/// The name of the slot in which a stack lets its wearer glide.
+fn glider_place(s: &ItemStack) -> Option<&'static str> {
     if s.is_empty() {
         return None;
     }
@@ -30,22 +49,18 @@ pub(crate) fn glider_slot(s: &ItemStack) -> Option<usize> {
     if !glider {
         return None;
     }
-    let wants = match s.component("equippable") {
-        Some(Tag::Compound(c)) => match c.str("slot").map(|x| x.trim_start_matches("minecraft:")) {
-            Some("feet") => item_slot::FEET,
-            Some("legs") => item_slot::LEGS,
-            Some("chest") => item_slot::CHEST,
-            Some("head") => item_slot::HEAD,
-            _ => item_slot::NONE,
+    match s.component("equippable") {
+        Some(Tag::Compound(c)) => {
+            let slot = c.str("slot")?.trim_start_matches("minecraft:");
+            crate::game::mob::slot::NAMES.into_iter().find(|n| *n == slot)
+        }
+        _ => match s.info().equip_slot {
+            item_slot::FEET => Some("feet"),
+            item_slot::LEGS => Some("legs"),
+            item_slot::CHEST => Some("chest"),
+            item_slot::HEAD => Some("head"),
+            _ => None,
         },
-        _ => s.info().equip_slot,
-    };
-    match wants {
-        item_slot::FEET => Some(inventory::FEET),
-        item_slot::LEGS => Some(inventory::LEGS),
-        item_slot::CHEST => Some(inventory::CHEST),
-        item_slot::HEAD => Some(inventory::HEAD),
-        _ => None,
     }
 }
 

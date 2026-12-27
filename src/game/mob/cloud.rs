@@ -269,7 +269,8 @@ impl Behavior for CloudBehavior {
         k.owner = owner;
         k.owner_id = 0;
         k.custom_particle = c.get("custom_particle").and_then(read_particle);
-        let potion = c.get("potion_contents").cloned();
+        let potion = c.get("potion_contents").and_then(|p| crate::game::component_format::component("potion_contents", p).val);
+        let potion = potion.filter(|p| p.as_compound().is_none_or(|p| !p.0.is_empty()));
         set_potion(m, potion, f("potion_duration_scale", 1.0));
     }
 }

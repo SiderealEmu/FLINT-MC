@@ -730,6 +730,10 @@ pub trait Behavior: Sync + Send {
     }
     /// What `remove` does for a mob that died, as its body vanishes (slimes split).
     fn removed_dead(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// Whether it falls apart into smaller ones when it dies: who sits on it gets off first.
+    fn splits(&self, m: &Mob) -> bool {
+        false
+    }
     /// Whether `player_touch` matters for the type (players touch only these).
     fn touched_by_players(&self) -> bool {
         false
