@@ -49,7 +49,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.151.0";
+pub const API_VERSION: &str = "0.152.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -4157,6 +4157,17 @@ impl server::Host for State {
     fn hide_player(&mut self, player: i32, seen_by: Option<String>) {
         self.host().hide_player(player, seen_by);
         self.did(Deed::Hidden(player), true);
+    }
+
+    fn keep_out_of_view(&mut self, player: i32, of: Vec<String>) -> Result<(), String> {
+        let some = !of.is_empty();
+        self.lightly().keep_out_of_view(player, of)?;
+        self.did(Deed::OutOfView(player), some);
+        Ok(())
+    }
+
+    fn out_of_view_of(&mut self, player: i32) -> Vec<String> {
+        self.lightly().out_of_view_of(player)
     }
 
     fn show_player(&mut self, player: i32) {

@@ -2790,6 +2790,14 @@ impl pl::Host for Sim {
         self.plug_hide(id, Some(seen_by))
     }
 
+    fn keep_out_of_view(&mut self, id: i32, of: Vec<String>) -> Result<(), String> {
+        self.plug_keep_out_of_view(id, of)
+    }
+
+    fn out_of_view_of(&self, id: i32) -> Vec<String> {
+        self.players.get(&id).iter().flat_map(|p| &p.out_of_view_of).map(|u| u.to_string()).collect()
+    }
+
     fn show_own_body(&mut self, id: i32, shown: bool) {
         if let Some(p) = self.players.get(&id).filter(|_| pl::content::get().is_some_and(|c| c.own_body)) {
             p.send(Event::OwnBody { shown });
@@ -2944,7 +2952,8 @@ impl pl::Host for Sim {
     }
 
     fn can_see(&self, viewer: i32, id: i32) -> bool {
-        self.players.get(&viewer).is_none_or(|p| !p.cannot_see.contains(&id))
+        let Some(v) = self.players.get(&viewer) else { return true };
+        !v.cannot_see.contains(&id) && self.players.get(&id).is_none_or(|p| p.out_of_view_of.binary_search(&v.snap.uuid).is_err())
     }
 
     fn carried_over(&self, id: i32) -> bool {

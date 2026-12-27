@@ -386,7 +386,7 @@ impl Sim {
     /// Let only these players see an entity (None: everybody).
     pub(super) fn plug_set_seen_by(&mut self, id: i32, players: Option<Vec<String>>) -> Result<(), String> {
         if self.players.contains_key(&id) {
-            return Err("that is a player: hide-player is for those".into());
+            return Err("that is a player: hide-player and keep-out-of-view are for those".into());
         }
         let by = match players {
             None => None,

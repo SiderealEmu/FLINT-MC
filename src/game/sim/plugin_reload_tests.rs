@@ -264,9 +264,10 @@ fn what_one_did_to_players_ends_with_it_alone() {
         s.plug_player_time(id, Some(pl::PlayerTime { ticks: 18_000, moving: false }));
         s.plug_player_weather(id, Some(pl::Weather::Thunder));
         s.plug_hide(id, Some(None));
+        s.plug_keep_out_of_view(id, vec![uuid::Uuid::nil().to_string()]).unwrap();
         s.plug_list_name(id, Some("Somebody"));
         s.plug_unnoticed(id, pl::Onlookers::MOBS);
-        for deed in [Deed::Flight(id), Deed::Time(id), Deed::Weather(id), Deed::Hidden(id), Deed::ListName(id), Deed::Unnoticed(id)] {
+        for deed in [Deed::Flight(id), Deed::Time(id), Deed::Weather(id), Deed::Hidden(id), Deed::OutOfView(id), Deed::ListName(id), Deed::Unnoticed(id)] {
             s.plugin_did(by, deed, true);
         }
     };
@@ -278,6 +279,7 @@ fn what_one_did_to_players_ends_with_it_alone() {
             p.own_time.is_some(),
             p.own_weather.is_some(),
             p.hidden.is_some(),
+            !p.out_of_view_of.is_empty(),
             p.snap.list_name.is_some(),
             p.unnoticed_by != pl::Onlookers::empty(),
         ]
@@ -287,24 +289,24 @@ fn what_one_did_to_players_ends_with_it_alone() {
     // The last one to do something owns it.
     act(&mut s, "showcase", other);
     act(&mut s, "bank", other);
-    assert_eq!((state(&s, id), state(&s, other)), ([true; 7], [true; 7]));
+    assert_eq!((state(&s, id), state(&s, other)), ([true; 8], [true; 8]));
     asked(&mut s, &mut rx, id, "plugins reload showcase");
-    assert_eq!((state(&s, id), state(&s, other)), ([false; 7], [true; 7]));
+    assert_eq!((state(&s, id), state(&s, other)), ([false; 8], [true; 8]));
     asked(&mut s, &mut rx, id, "plugins reload bank");
-    assert_eq!(state(&s, other), [false; 7]);
+    assert_eq!(state(&s, other), [false; 8]);
 
     // One that is switched off, and one that stops by a mistake.
     act(&mut s, "showcase", id);
     act(&mut s, "bank", other);
     asked(&mut s, &mut rx, id, "plugins off showcase");
-    assert_eq!((state(&s, id), state(&s, other)), ([false; 7], [true; 7]));
+    assert_eq!((state(&s, id), state(&s, other)), ([false; 8], [true; 8]));
     s.plugins.fallen.push("bank".into());
     s.plugins_fell();
-    assert_eq!(state(&s, other), [false; 7]);
+    assert_eq!(state(&s, other), [false; 8]);
     // All of them at once.
     act(&mut s, "bank", id);
     asked(&mut s, &mut rx, id, "plugins reload");
-    assert_eq!(state(&s, id), [false; 7]);
+    assert_eq!(state(&s, id), [false; 8]);
     done(s, settings);
 }
 
