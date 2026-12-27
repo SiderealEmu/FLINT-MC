@@ -192,6 +192,11 @@ pub fn lives(m: &mut Mob, cx: &mut Cx) {
     if super::sleep::sleeping(m) {
         m.pitch = 0.0;
     }
+    if m.data.flag(meta::ENTITY_SHARED_FLAGS, super::data::flag::FALL_FLYING) {
+        m.glided += 1;
+    } else if m.glided != 0 {
+        m.glided = 0;
+    }
     if m.impulse.0 > 0 {
         m.impulse.0 -= 1;
     }
@@ -205,7 +210,8 @@ pub fn lives(m: &mut Mob, cx: &mut Cx) {
     if m.t.has(MobType::LIVING) && m.health > m.max_health() {
         m.set_health(m.max_health());
     }
-    if m.absorption > 0.0 && m.t.has(MobType::LIVING) {
+    // (More absorption than fits only goes where something was done to how much fits.)
+    if m.absorption > 0.0 && m.attrs.is_touched(super::types_gen::attr::MAX_ABSORPTION) {
         let most = m.attr(super::types_gen::attr::MAX_ABSORPTION) as f32;
         if m.absorption > most {
             super::combat::set_absorption(m, most);

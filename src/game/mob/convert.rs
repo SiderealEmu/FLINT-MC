@@ -45,14 +45,23 @@ pub fn single(from: &mut Mob, to_ty: u16, p: Params) -> Mob {
         from.equipment_dirty = true;
     }
     to.fall_distance = from.fall_distance;
-    to.last_hurt_by_player = from.last_hurt_by_player;
-    to.last_hurt_by_player_time = from.last_hurt_by_player_time;
+    // (Only for how long, not by whom.)
+    if from.last_hurt_by_player_time != 0 {
+        to.last_hurt_by_player_time = from.last_hurt_by_player_time;
+    }
+    let gliding = from.data.flag(meta::ENTITY_SHARED_FLAGS, super::data::flag::FALL_FLYING);
+    to.set_shared_flag(super::data::flag::FALL_FLYING, gliding);
     to.hurt_time = from.hurt_time;
     to.body_yaw = from.body_yaw;
-    to.head_yaw = from.head_yaw;
+    // (Vanilla forgets where it looked: a new body's head is turned anywhere.)
+    to.head_yaw = from.rng.float() * 360.0;
     to.on_ground = from.on_ground;
-    // `to.setLeashedTo(holder, true)`: a lead goes over only when its holder is known.
-    if let Some(l) = from.rare_mut().and_then(|r| r.leash.take()).filter(|l| l.holder().is_some()) {
+    if let Some(bed) = super::sleep::bed(from) {
+        to.data.set(meta::LIVING_ENTITY_SLEEPING_POS, super::data::Value::Pos(Some(bed)));
+    }
+    // `to.setLeashedTo(holder, true)`: a lead goes over only when its holder is known. (Vanilla has
+    // made the knot of one just loaded by now.)
+    if let Some(l) = from.rare_mut().and_then(|r| r.leash.take()).filter(|l| l.holder().is_some() || matches!(l, super::Leash::Knot(_))) {
         super::leash::attach(&mut to, l);
     }
     common(from, &mut to, p.preserve_loot);
@@ -82,6 +91,7 @@ pub fn common(from: &Mob, to: &mut Mob, preserve_loot: bool) {
     to.set_no_ai(from.no_ai);
     to.persistent |= from.persistent;
     to.data.set_bool(meta::ENTITY_CUSTOM_NAME_VISIBLE, from.data.bool(meta::ENTITY_CUSTOM_NAME_VISIBLE));
+    to.set_shared_flag(super::data::flag::ON_FIRE, from.fire_ticks > 0 && !from.fire_immune());
     to.invulnerable = from.invulnerable;
     to.invulnerable_time = from.invulnerable_time;
     to.portal.cooldown = from.portal.cooldown;
@@ -89,6 +99,9 @@ pub fn common(from: &Mob, to: &mut Mob, preserve_loot: bool) {
     to.set_silent(from.silent);
     to.tags = from.tags.clone();
     to.set_custom_name(from.custom_name.clone());
+    if from.custom_data.is_some() {
+        to.custom_data = from.custom_data.clone();
+    }
     if from.t.is_a(base::ZOMBIE) && to.t.is_a(base::ZOMBIE) && super::kinds::zombie::can_break_doors(from) {
         super::kinds::zombie::set_can_break_doors(to, true);
     }
@@ -101,6 +114,7 @@ pub fn may(m: &Mob, cx: &Cx) -> bool {
 
 /// `addFreshEntity` for the new mob (it joins `from`'s team) and `discard` of the old one.
 pub fn finish(from: &mut Mob, cx: &mut Cx, to: Mob) {
-    cx.push(Action::Converted { from: from.id, team: from.team.clone(), mob: Spawned(Box::new(to)) });
+    let (rider, mount) = (from.passengers.first().copied(), from.vehicle);
+    cx.push(Action::Converted { from: from.id, rider, mount, team: from.team.clone(), mob: Spawned(Box::new(to)) });
     from.removed = true;
 }

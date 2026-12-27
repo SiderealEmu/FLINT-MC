@@ -14,7 +14,19 @@ use crate::nbt::Tag;
 /// Whether a stack lets its wearer glide from an armor slot (`LivingEntity.canGlideUsing`):
 /// it has the `glider` component (elytra do unless it was removed), it is worn in its
 /// equippable slot, and the next point of wear won't break it.
-pub(crate) fn can_glide_using(s: &ItemStack, slot: usize) -> bool {
+fn can_glide_using(s: &ItemStack, slot: usize) -> bool {
+    let name = match slot {
+        inventory::FEET => "feet",
+        inventory::LEGS => "legs",
+        inventory::CHEST => "chest",
+        inventory::HEAD => "head",
+        _ => return false,
+    };
+    glides_in(s, name)
+}
+
+/// The same for any slot by its name (a mob's hands, body and saddle count, too).
+pub(crate) fn glides_in(s: &ItemStack, slot: &str) -> bool {
     if s.is_empty() {
         return false;
     }
@@ -24,25 +36,18 @@ pub(crate) fn can_glide_using(s: &ItemStack, slot: usize) -> bool {
         return false;
     }
     let wants = match s.component("equippable") {
-        Some(Tag::Compound(c)) => match c.str("slot").map(|x| x.trim_start_matches("minecraft:")) {
-            Some("feet") => item_slot::FEET,
-            Some("legs") => item_slot::LEGS,
-            Some("chest") => item_slot::CHEST,
-            Some("head") => item_slot::HEAD,
-            _ => item_slot::NONE,
+        Some(Tag::Compound(c)) => c.str("slot").unwrap_or(""),
+        _ => match s.info().equip_slot {
+            item_slot::FEET => "feet",
+            item_slot::LEGS => "legs",
+            item_slot::CHEST => "chest",
+            item_slot::HEAD => "head",
+            _ => "",
         },
-        _ => s.info().equip_slot,
-    };
-    let here = match slot {
-        inventory::FEET => item_slot::FEET,
-        inventory::LEGS => item_slot::LEGS,
-        inventory::CHEST => item_slot::CHEST,
-        inventory::HEAD => item_slot::HEAD,
-        _ => return false,
     };
     // `nextDamageWillBreak`.
     let breaks = s.is_damageable() && s.component("unbreakable").is_none() && s.damage() + 1 >= s.max_damage();
-    wants == here && !breaks
+    wants == slot && !breaks
 }
 
 /// The armor slots holding gliders that work.

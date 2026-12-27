@@ -2229,8 +2229,9 @@ impl Sim {
                     let how = if griefing { super::explosion::Interaction::Mob } else { super::explosion::Interaction::None };
                     self.explode(pos, power, fire, how, by, by);
                 }
-                Action::Converted { from, team, mut mob } => {
+                Action::Converted { from, rider, mount, team, mut mob } => {
                     if !self.plugin_transform(from, &mut mob.0) {
+                        self.take_seats(from, rider, mount);
                         continue;
                     }
                     self.turned_villager_offers(from, &mut mob.0);
@@ -2239,6 +2240,10 @@ impl Sim {
                         self.join_team(&mob.0.uuid.to_string(), &t);
                     }
                     let id = self.add_mob(*mob.0);
+                    if mount.is_some() {
+                        self.stop_riding(from);
+                    }
+                    self.take_seats(id, rider, mount);
                     if let Some(player) = curer {
                         self.adv_cured(player, from, id);
                     }

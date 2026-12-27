@@ -319,12 +319,7 @@ impl Sim {
                     }
                     let to = [dlo[0] + x - lo[0], dlo[1] + y - lo[1], dlo[2] + z - lo[2]];
                     let before = self.in_dim(into, |s| s.world.get_block(to[0], to[1], to[2]));
-                    let be = if registry().info(state).has(flag::BLOCK_ENTITY) {
-                        self.store_live_block(pos);
-                        self.world.block_entity(x, y, z)
-                    } else {
-                        None
-                    };
+                    let be = if registry().info(state).has(flag::BLOCK_ENTITY) { self.data_to_copy(pos) } else { None };
                     lay.add(pos, Laid { pos: to, state, be, before });
                 }
             }

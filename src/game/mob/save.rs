@@ -551,6 +551,7 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
     if old.has_rare() {
         (new.using, new.stabbed) = (old.using, std::mem::take(&mut old.stabbed));
         (new.in_boat, new.dry_below, new.steer) = (old.in_boat, old.dry_below, old.steer.take());
+        new.glided = old.glided;
         (new.forced_age_timer, new.age_lock_timer, new.jockey) = (old.forced_age_timer, old.age_lock_timer, old.jockey.take());
         (new.errand, new.hunt, new.lit) = (old.errand.take(), old.hunt.take(), old.lit.take());
         (new.stays_until, new.no_jumps_until, new.keeps_job_until) = (old.stays_until, old.no_jumps_until, old.keeps_job_until);

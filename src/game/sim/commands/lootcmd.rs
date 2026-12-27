@@ -232,7 +232,7 @@ impl Sim {
             if s.is_empty() {
                 break;
             }
-            let Some(c) = self.containers.get_mut(&pos).filter(|c| hopper::takes(c, i, &s)) else { continue };
+            let Some(c) = self.containers.get_mut(&pos).filter(|c| hopper::takes_by_command(c, i, &s)) else { continue };
             let cur = &mut c.items[i];
             if cur.is_empty() {
                 self.block_slot_set(pos, i as i32, s);
@@ -251,7 +251,7 @@ impl Sim {
 
     /// Put a stack in a container slot if the slot takes it (vanilla `canPlaceItem`).
     fn container_put(&mut self, pos: [i32; 3], slot: i32, s: ItemStack) -> Option<bool> {
-        let takes = self.containers.get(&pos).is_some_and(|c| hopper::takes(c, slot as usize, &s));
+        let takes = self.containers.get(&pos).is_some_and(|c| hopper::takes_by_command(c, slot as usize, &s));
         Some(takes && self.block_slot_set(pos, slot, s))
     }
 
@@ -264,7 +264,6 @@ impl Sim {
             "jukebox" => Some(crate::game::blockfx::tables::song_of(s).is_some()),
             "chiseled_bookshelf" if !crate::game::sim::bookshelf::is_book(s) => Some(false),
             "brewing_stand" if !crate::game::machine::is_potion_input(s) => Some(false),
-            "shulker_box" if s.info().name.ends_with("shulker_box") => Some(false),
             // A plugin's own.
             ty if blocks::holds(ty).is_some() => Some(false),
             _ => None,
