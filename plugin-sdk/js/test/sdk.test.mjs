@@ -549,6 +549,33 @@ test('waiting for ticks, forms and the web', async () => {
   assert.match(logged()[0], /^onWake failed: Error: nobody listens/)
 })
 
+test('menus and their clicks', async () => {
+  let menus = 0
+  const { plugin, take } = await run(
+    `import { openMenu } from 'flint-plugin'
+    export default {
+      async onJoin(player) {
+        const items = { 0: { id: 'bread', onClick: ({ slot, click, menu }) => console.log(slot, click, menu.number) }, 1: 'stone', 2: { id: 'stick', async onClick() { throw new Error('sold out') } } }
+        for await (const { slot, click } of openMenu(player, { title: 'Shop', rows: 1, items })) console.log(slot, click, 'waited for')
+        console.log('gone')
+        openMenu(player, { title: 'Shop', rows: 1, items: { slot: 3, item: { id: 'bread', onClick: () => console.log('one') } } })
+      },
+    }`,
+    { showMenu: () => ++menus },
+  )
+  const { events } = plugin
+  const calls = () => take().map(c => (c[0] === 'log' ? c[2].split('\n')[0] : c[0] === 'showMenu' ? c[2].items.map(i => [i.slot, i.item.id]) : c[0]))
+  plugin.enable()
+  events.onJoin(player)
+  assert.deepEqual(calls(), [[[0, 'bread'], [1, 'stone'], [2, 'stick']]])
+  for (const slot of [0, 1, 2, 1]) assert.equal(events.onMenuClick(player, 1, slot, 'primary'), 'allow')
+  assert.deepEqual(calls(), ['0 primary 1', '1 primary waited for', "the click on slot 2 failed: Error: sold out", '1 primary waited for'])
+  assert.equal(events.onMenuClose(player, 1, []), 'allow')
+  assert.deepEqual(calls(), ['gone', [[3, 'bread']]])
+  events.onMenuClick(player, 2, 3, 'shift')
+  assert.deepEqual(calls(), ['one'])
+})
+
 test('commands of the plugin object', async () => {
   const { plugin, take } = await run(`export default {
     commands: {
@@ -556,6 +583,8 @@ test('commands of the plugin object', async () => {
       later: async ({ reply }) => { await null; reply('now') },
       Shop: { aliases: ['Home', 'Buy'], run: ({ command }) => command },
       soon: async () => (await null, 'soon'),
+      go: ({ player }, place = 'home', ...more) => \`\${player.name} to \${place} \${more.length}\`,
+      late: async ({ player }) => (await null, player.name),
     },
   }`)
   plugin.enable()
@@ -564,6 +593,8 @@ test('commands of the plugin object', async () => {
     ['registerCommand', { name: 'later', description: '', usage: '/later', aliases: [], opLevel: 0, permission: undefined, forms: [] }],
     ['registerCommand', { name: 'Shop', description: '', usage: '/Shop', aliases: ['Home', 'Buy'], opLevel: 0, permission: undefined, forms: [] }],
     ['registerCommand', { name: 'soon', description: '', usage: '/soon', aliases: [], opLevel: 0, permission: undefined, forms: [] }],
+    ['registerCommand', { name: 'go', description: '', usage: '/go', aliases: [], opLevel: 0, permission: undefined, forms: [] }],
+    ['registerCommand', { name: 'late', description: '', usage: '/late', aliases: [], opLevel: 0, permission: undefined, forms: [] }],
   ])
   const { events } = plugin
   const steve = { tag: 'player', val: player }
@@ -578,6 +609,12 @@ test('commands of the plugin object', async () => {
   assert.deepEqual(take(), [['reply', 'shop'], ['reply', 'buy']])
   assert.equal(events.onCommand(steve, 'soon', []), 'allow')
   assert.deepEqual(take(), [['reply', 'soon']])
+  for (const words of [[], ['mine', 'now']]) events.onCommand(steve, 'go', words)
+  assert.deepEqual(take(), [['reply', 'Steve to home 0'], ['reply', 'Steve to mine 1']])
+  for (const name of ['go', 'late']) {
+    assert.equal(events.onCommand({ tag: 'console' }, name, []), 'allow')
+    assert.match(take()[0][2], new RegExp(`^/${name} failed: TypeError: .*no player ran /${name}`))
+  }
 })
 
 test('commands with parts', async () => {
@@ -595,7 +632,7 @@ test('commands with parts', async () => {
           ['warp', { name: 'place', takes: { name: 'places' } }, { how: { choice: ['fast', 'slow'] } }],
           [],
         ],
-        run: ({ given, reply }) => reply(JSON.stringify(given)),
+        run: ({ given, reply }, to, count) => reply(JSON.stringify([given, to, count])),
       },
     },
   }`, { commandValues })
@@ -617,7 +654,7 @@ test('commands with parts', async () => {
     ],
   ])
   assert.equal(plugin.events.onCommand({ tag: 'console' }, 'gems', ['give', '@a', '3']), 'allow')
-  assert.deepEqual(take().filter(([what]) => what !== 'commandValues'), [['reply', '{"give":"give","to":[{"name":"Steve"}],"count":3}']])
+  assert.deepEqual(take().filter(([what]) => what !== 'commandValues'), [['reply', '[{"give":"give","to":[{"name":"Steve"}],"count":3},[{"name":"Steve"}],3]']])
 })
 
 test('a plugin becomes a component, and its mistakes name its own lines', { timeout: 120_000 }, async () => {

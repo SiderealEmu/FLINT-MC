@@ -82,11 +82,13 @@ const partOf = part => {
 }
 const commands = new Map()
 for (const [name, command] of Object.entries(plugin.commands ?? {})) {
-  const { run, complete, forms, ...spec } = typeof command === 'function' ? { run: command } : command
+  const { run, complete, forms, ...more } = typeof command === 'function' ? { run: command } : command
   if (typeof run !== 'function') throw new TypeError(`commands.${name} has no \`run\``)
   // (The server knows how one with forms is used.)
-  const written = { usage: forms ? '' : `/${name}`, forms: forms?.map?.(form => (Array.isArray(form) ? form.map(partOf) : form)) ?? forms, ...spec, name }
-  commands.set(name, { run, complete, typed: Boolean(forms?.length), spec: convert('CommandSpec', written, `commands.${name}`) })
+  const written = { usage: forms ? '' : `/${name}`, forms: forms?.map?.(form => (Array.isArray(form) ? form.map(partOf) : form)) ?? forms, ...more, name }
+  const spec = convert('CommandSpec', written, `commands.${name}`)
+  const words = new Set(spec.forms.flat().filter(part => part.takes.tag === 'word').map(part => part.name))
+  commands.set(name, { run, complete, typed: Boolean(forms?.length), words, spec })
 }
 
 // The one somebody typed: a command's own name comes before another's alias.
@@ -162,12 +164,24 @@ function runCommand(sender, name, args) {
   }
   // A text that comes back is the answer.
   const heard = said => (typeof said === 'string' ? void reply(said) : said)
-  const given = command.typed ? Object.fromEntries(server.commandValues().map(({ name, value }) => [name, value.val])) : {}
+  const values = command.typed ? server.commandValues() : []
+  const given = Object.fromEntries(values.map(({ name, value }) => [name, value.val]))
+  // What follows the call: what was typed, without the words that are always the same.
+  const told = command.typed ? values.filter(({ name }) => !command.words.has(name)).map(({ value }) => value.val) : args
+  // Whoever wrote the command thought of players only.
+  const noPlayer = error => {
+    if (!player && error instanceof TypeError) error.message += ` (no player ran /${name}: \`player\` is undefined then)`
+    throw error
+  }
   let done
   try {
     done = call(`/${name}`, () => {
-      const said = command.run.call(plugin, { player, args, given, command: name, reply })
-      return typeof said?.then === 'function' ? said.then(heard) : heard(said)
+      try {
+        const said = command.run.call(plugin, { player, args, given, command: name, reply }, ...told)
+        return typeof said?.then === 'function' ? said.then(heard).catch(noPlayer) : heard(said)
+      } catch (error) {
+        noPlayer(error)
+      }
     })
   } finally {
     now = false
@@ -204,7 +218,7 @@ const first = {
     return 'allow'
   },
   onFormResponse: (player, form, response) => (arrived('form', form, formAnswer(response)) ? 'allow' : undefined),
-  onMenuClick: (player, menu, slot, click) => (clicked(menu, slot, click) ? 'allow' : undefined),
+  onMenuClick: (player, menu, slot, click) => tell(`the click on slot ${slot}`, clicked(menu, slot, click)),
   onMenuClose: (player, menu, items) => (closed(menu, items) ? 'allow' : undefined),
   onPlaceFound: (request, found) => (arrived('place', request, found) ? 'allow' : undefined),
   onHttpResponse: (request, response) => (answered(request, response) ? 'allow' : undefined),

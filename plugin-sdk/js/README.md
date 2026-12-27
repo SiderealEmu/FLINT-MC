@@ -188,7 +188,7 @@ its answer comes too late: decide before the first `await`, in a function that i
 | --- | --- |
 | `await sleep(20)`, `await sleep('10m')` | goes on a second later (20 ticks), or ten minutes |
 | `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `true` or `false`, or a list with what each field holds; `undefined` when they closed it or left |
-| `await shop.click()` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `const shop = openMenu(player, menu)` shows: its `slot` and `click`; `undefined` when it is closed |
+| `await shop.click()` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `const shop = openMenu(player, menu)` shows: its `slot` and `click`; `undefined` when it is closed. All of them: `for await (const { slot } of shop)`; one item's: `items: { 4: { id: 'bread', onClick: () => sell(player) } }` |
 | `await fetch(url, { method, headers, body })` | a [web request](../guide/data.md#web-requests), as in a browser, to the hosts the owner allows |
 | `await tcp.connect(host, port)` | [calls a service](#lines-that-stay-open) that speaks a protocol of its own |
 | `await findPlace(near, 'biome', 'minecraft:desert')` | the nearest [biome, structure or point of interest](../guide/players.md#records-borders-and-finding-places) |
@@ -351,7 +351,7 @@ commands: {
     description: 'Goes home',
     usage: '/home [name]',
     complete: ({ player }) => homesOf(player),        // the SDK leaves out what does not fit
-    run({ player, args: [name = 'home'], reply }) {
+    run({ player, reply }, name = 'home') {           // the words typed, which `args` has, too
       if (!player) return reply('Only for players.')  // the console, a command block
       if (!known(name)) return false                  // shows how it is used
       goHome(player, name)
@@ -364,7 +364,7 @@ commands: {
 
 With `forms` a command says how it is written. Both editions then show and complete its parts, only what fits
 one of the forms gets to `run`, and `given` has what was typed, worked out ([all kinds of
-parts](../guide/texts.md#commands-with-parts)):
+parts](../guide/texts.md#commands-with-parts); with only one form, `run({ player }, to, count)` is shorter):
 
 ```js
 commands: {

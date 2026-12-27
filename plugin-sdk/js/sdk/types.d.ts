@@ -37,9 +37,10 @@ export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
    * Runs it. A text it returns is the answer; returning `false` shows how it is used;
    * `server.refuse` says why it cannot be done.
    * `given`: what each part of a command with `forms` was given, by its name: a number, a player,
-   * a list of players, a place, an item... A part that was not typed is not there.
+   * a list of players, a place, an item... A part that was not typed is not there. The same values follow the
+   * call as well, and without `forms` the words of `args`: `run({ player }, name = 'home')`.
    */
-  run(call: CommandCall & { given: Record<string, any>; reply(message: string): void }): boolean | string | void | Promise<string | void>
+  run(call: CommandCall & { given: Record<string, any>; reply(message: string): void }, ...given: any[]): boolean | string | void | Promise<string | void>
   /** Words that could stand where the last of `args` is; the SDK leaves out those that do not fit. */
   complete?(call: CommandCall): string[] | void
 }
@@ -275,15 +276,27 @@ export interface OpenMenu {
    * The next click. `undefined`: the menu is gone from the screen, because they closed it or left, another
    * took its place, or of `close()`. Clicks that nobody waits for yet are kept.
    */
-  click(): Promise<{ slot: number; click: MenuClick } | undefined>
+  click(): Promise<SlotClick | undefined>
+  /** Every click until the menu is gone: `for await (const { slot } of shop) ...`. */
+  [Symbol.asyncIterator](): AsyncIterator<SlotClick, void>
   /** Takes it from the screen. */
   close(): void
 }
+export interface SlotClick {
+  slot: number
+  click: MenuClick
+}
+/** What lies in a slot, and what a click on it does. */
+export type Clickable = ItemLike | (Exclude<ItemLike, string> & { onClick?(click: SlotClick & { menu: OpenMenu }): unknown })
 /**
- * Shows an item menu, and waits for the clicks:
- * `for (let click; (click = await shop.click()); ) if (click.slot === 26) shop.close()`.
+ * Shows an item menu. What an item's `onClick` is given does what a click on it does; the other clicks can be
+ * waited for:
+ * `openMenu(player, { title: 'Shop', rows: 1, items: { 4: { id: 'bread', onClick: () => sell(player, 'bread') } } })`.
  */
-export function openMenu(player: HasId, menu: ItemMenu): OpenMenu
+export function openMenu(
+  player: HasId,
+  menu: Omit<ItemMenu, 'items'> & { items?: { slot: number; item: Clickable }[] | { slot: number; item: Clickable } | Record<number, Clickable> },
+): OpenMenu
 
 /** A job that is being done. `stop()` ends it: whoever waits for it gets `undefined`. */
 export interface RunningJob<T> extends Promise<T> {
