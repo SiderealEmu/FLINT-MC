@@ -126,8 +126,7 @@ impl Sim {
             if behavior::air(state) || registry().prop(state, "level").is_some() && fluid::of(state).source {
                 continue; // nothing there, or nothing but water or lava
             }
-            self.store_live_block(p);
-            let be = self.world.block_entity(p[0], p[1], p[2]);
+            let be = self.data_to_copy(p);
             if fluid::of(state).source && fluid::of(state).kind == behavior::WATER {
                 wet.push(p);
             }

@@ -676,6 +676,14 @@ impl Sim {
         }
     }
 
+    /// An item that falls from a mob (`spawnAtLocation`).
+    pub(super) fn mob_drops(&mut self, pos: [f64; 3], stack: ItemStack, vel: Option<[f64; 3]>) {
+        if !stack.is_empty() && !self.mob_drop_waits(pos, &stack, false) {
+            let vel = vel.unwrap_or_else(|| [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1]);
+            self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
+        }
+    }
+
     /// Put a new mob into the world. Players in range see it at the end of the tick.
     pub(super) fn add_mob(&mut self, mut m: Mob) -> i32 {
         // A jockey chosen in finalizeSpawn: vanilla adds a new mount before its rider.
@@ -1339,7 +1347,7 @@ impl Sim {
         c.remove("Passengers");
         let c = self.with_owner(&c).unwrap_or(c);
         let Some(old) = self.mobs.list.get(&id) else { return false };
-        let Some(mut m) = mob::save::load(&c, id) else { return false };
+        let Some(mut m) = mob::save::load_over(&c, old) else { return false };
         m.uuid = uuid;
         (m.vehicle, m.passengers, m.controller, m.controlled_by_mob, m.boarding_cooldown) =
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
@@ -1352,6 +1360,7 @@ impl Sim {
         }
         m.removed = old.removed;
         m.fitted = old.fitted;
+        let held = old.leash.and_then(|l| l.holder());
         // Displays stay shown and hear only what changed (their changes are animated).
         let inert = mob::decor::display::is_inert(old.ty, old.t.base);
         if inert {
@@ -1367,11 +1376,20 @@ impl Sim {
             self.anger_is_back(&mut m);
         }
         let (ty, removed) = (m.ty, m.removed);
+        let freed = held.filter(|_| m.leash.is_none());
+        let sleeper = m.age > 0 && mob::sleep::sleeping(&m);
         self.mobs.list.insert(id, Box::new(m));
         if removed {
             // Killed just now: only the commands that go on as it still see it.
             return true;
         }
+        if let Some(holder) = freed {
+            self.leash_freed(holder);
+        }
+        if sleeper {
+            self.sleeper_read(id);
+        }
+        self.boss_named(id);
         self.raider_entered(id);
         if inert {
             self.resolve_display_text(id);
@@ -1854,12 +1872,7 @@ impl Sim {
                         more.retain(|a| !matches!(a, Action::DropItem { pos, stack, vel: None } if self.mob_drop_waits(*pos, stack, false)));
                     }
                 }
-                Action::DropItem { pos, stack, vel } => {
-                    if !stack.is_empty() && !self.mob_drop_waits(pos, &stack, false) {
-                        let vel = vel.unwrap_or_else(|| [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1]);
-                        self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
-                    }
-                }
+                Action::DropItem { pos, stack, vel } => self.mob_drops(pos, stack, vel),
                 Action::EffectsEnd(who, effects) => self.effects_end(who, &effects),
                 Action::Infested(l) => self.infested_out(l.into_iter().map(|m| *m.0).collect()),
                 Action::DropLasting { pos, stack } => {
@@ -2219,9 +2232,19 @@ impl Sim {
                     let how = if griefing { super::explosion::Interaction::Mob } else { super::explosion::Interaction::None };
                     self.explode(pos, power, fire, how, by, by);
                 }
-                Action::Converted { from, team, mut mob } => {
+                Action::Converted { from, rider, mount, team, mut mob } => {
                     if !self.plugin_transform(from, &mut mob.0) {
+                        self.take_seats(from, rider, mount);
                         continue;
+                    }
+                    // (Tied in this very tick, the old one has got off already: the new one stands there.)
+                    let mut mount = mount;
+                    if mount.is_some_and(|v| !self.riders(v).contains(&from))
+                        && let Some(old) = self.mobs.list.get(&from)
+                    {
+                        mount = None;
+                        mob.0.pos = old.pos;
+                        mob.0.old_pos = old.pos;
                     }
                     self.turned_villager_offers(from, &mut mob.0);
                     let curer = self.adv_curer(from, &mob.0);
@@ -2229,6 +2252,10 @@ impl Sim {
                         self.join_team(&mob.0.uuid.to_string(), &t);
                     }
                     let id = self.add_mob(*mob.0);
+                    if mount.is_some() {
+                        self.stop_riding(from);
+                    }
+                    self.take_seats(id, rider, mount);
                     if let Some(player) = curer {
                         self.adv_cured(player, from, id);
                     }

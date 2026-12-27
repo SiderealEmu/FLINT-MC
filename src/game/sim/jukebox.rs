@@ -155,6 +155,20 @@ impl Sim {
         }
     }
 
+    /// `loadAdditional`: data typed for a jukebox that is there. The music of its disc goes on where the data
+    /// says nothing of it, and stops if another disc comes, or none.
+    pub(super) fn jukebox_read(&mut self, pos: P, c: &mut crate::nbt::Compound) {
+        let Some(had) = self.juke(pos).map(|c| c.items[0].clone()).filter(|s| !s.is_empty()) else { return };
+        let now = c.compound("RecordItem").map(ItemStack::from_nbt).unwrap_or_default();
+        if !had.stacks_with(&now) {
+            return self.jukebox_stop(pos, self.bs(pos));
+        }
+        let plays = self.juke_state(pos).filter(|j| j.song.is_some()).map(|j| j.ticks);
+        if let Some(ticks) = plays.filter(|_| c.get("ticks_since_song_started").is_none()) {
+            c.insert("ticks_since_song_started", crate::nbt::Tag::Long(ticks));
+        }
+    }
+
     /// `popOutTheItem`: the disc leaves the jukebox as an item above it.
     pub(super) fn jukebox_pop(&mut self, pos: P) {
         let Some(disc) = self.juke(pos).map(|c| c.items[0].clone()).filter(|s| !s.is_empty()) else { return };

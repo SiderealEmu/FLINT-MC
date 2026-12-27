@@ -1274,7 +1274,7 @@ impl Behavior for CartBehavior {
                 cmd.command = c.str("Command").unwrap_or("").to_string();
                 cmd.success_count = c.int("SuccessCount").unwrap_or(0) as i32;
                 cmd.track_output = flag("TrackOutput", true);
-                cmd.last_output = if cmd.track_output { c.get("LastOutput").cloned() } else { None };
+                cmd.last_output = c.get("LastOutput").filter(|_| cmd.track_output).and_then(|t| crate::game::component_format::text(t).val);
                 cmd.update_last_execution = flag("UpdateLastExecution", true);
                 cmd.last_execution = if cmd.update_last_execution { c.long("LastExecution").unwrap_or(-1) } else { -1 };
             }
@@ -1301,6 +1301,16 @@ impl Behavior for CartBehavior {
 
 /// `MinecartCommandBase.onUpdated`: the command and its last output as clients see them
 /// (the cart's screen shows both).
+/// Data was read into the command cart `old`, which made `new` of it. What clients are told of its answer is
+/// an empty text if there is none, and being told that makes it the cart's answer (`onSyncedDataUpdated`).
+pub fn command_read(old: &Mob, new: &mut Mob) {
+    let (Some(Cart { cargo: Cargo::Command(was), .. }), Some(Cart { cargo: Cargo::Command(cmd), .. })) = (cart(old), cart_mut(new)) else { return };
+    let empty = Tag::String(String::new());
+    if cmd.last_output.is_none() && was.last_output.as_ref().is_some_and(|t| *t != empty) {
+        cmd.last_output = Some(empty);
+    }
+}
+
 pub fn sync_command(m: &mut Mob, command: &str, output: Option<Tag>) {
     m.data.set(meta::MINECART_COMMAND_BLOCK_ID_COMMAND_NAME, super::super::data::Value::Str(command.into()));
     m.data.set(meta::MINECART_COMMAND_BLOCK_ID_LAST_OUTPUT, super::super::data::Value::Text(output.map(std::sync::Arc::new)));

@@ -701,6 +701,23 @@ impl Sim {
         m.ai.mind.set(mob::brain::Mem::LastWoken, mob::brain::Val::Long(now));
     }
 
+    /// A mob that is there already has read that it sleeps (`/data merge`): it lies where its bed is, or gets up
+    /// if there is none.
+    pub(super) fn sleeper_read(&mut self, id: i32) {
+        let Some(m) = self.mobs.list.get_mut(&id) else { return };
+        let Some(bed) = mob::sleep::bed(m) else { return };
+        if let Some(h) = mob::sleep::sleep_height(&mob::view::Region::new(&self.world), bed) {
+            m.pos = [bed[0] as f64 + 0.5, bed[1] as f64 + h + 0.125, bed[2] as f64 + 0.5];
+            return;
+        }
+        // (Its memories are read after that.)
+        let woken = m.ai.mind.get(mob::brain::Mem::LastWoken).cloned();
+        self.mob_stop_sleeping(id);
+        if let Some(m) = self.mobs.list.get_mut(&id) {
+            m.ai.mind.set_opt(mob::brain::Mem::LastWoken, woken);
+        }
+    }
+
     /// `AbstractBedBlock.kickVillagerOutOfBed`: a villager sleeping in the bed at `pos`
     /// (the first vanilla would find) gets up. False when none sleeps there.
     fn kick_villager_out_of_bed(&mut self, pos: P) -> bool {
