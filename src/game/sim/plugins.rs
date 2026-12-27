@@ -1317,7 +1317,12 @@ impl Sim {
         let block = state_string(state);
         let dim = self.dim();
         let asked_by = self.plugins.breaking_for.clone();
-        let ok = self.with_plugins(|rt, h| rt.on_block_break(h, &p, api_pos(pos, dim), &block, asked_by.as_deref())).unwrap_or(true);
+        let ok = self
+            .with_plugins(|rt, h| {
+                rt.on_block(Some(state));
+                rt.on_block_break(h, &p, api_pos(pos, dim), &block, asked_by.as_deref())
+            })
+            .unwrap_or(true);
         // (Nobody was digging what a plugin wanted broken.)
         if !ok && asked_by.is_none() {
             if let Some(pl) = self.players.get_mut(&id) {
@@ -1356,7 +1361,12 @@ impl Sim {
         }
         let Some(player) = self.api_player(id) else { return true };
         let (at, block) = (api_pos(pos, self.dim()), state_string(state));
-        let ok = self.with_plugins(|rt, h| rt.on_block_hit(h, &player, at, &block, api_direction(face))).unwrap_or(true);
+        let ok = self
+            .with_plugins(|rt, h| {
+                rt.on_block(Some(state));
+                rt.on_block_hit(h, &player, at, &block, api_direction(face))
+            })
+            .unwrap_or(true);
         if !ok {
             // (In creative mode the game has broken it already.)
             self.restore_blocks(id, &[pos]);
@@ -1385,7 +1395,13 @@ impl Sim {
         let item = api_stack(&p.inv.slots[slot]);
         let player = self.to_api(p);
         let dim = self.dim();
-        let ok = self.with_plugins(|rt, host| rt.on_interact(host, &player, api_hand(hand), item.as_ref(), block.map(|b| api_pos(b, dim)))).unwrap_or(true);
+        let state = block.map(|[x, y, z]| self.world.get_block(x, y, z));
+        let ok = self
+            .with_plugins(|rt, host| {
+                rt.on_block(state);
+                rt.on_interact(host, &player, api_hand(hand), item.as_ref(), block.map(|b| api_pos(b, dim)))
+            })
+            .unwrap_or(true);
         if !ok {
             if let Some(b) = block {
                 self.restore_blocks(id, &Self::around(b));

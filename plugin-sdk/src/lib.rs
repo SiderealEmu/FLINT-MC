@@ -208,6 +208,20 @@ pub mod server {
         crate::bindings::flint::plugin::server::hear_with(event, &items)
     }
 
+    /// Hear of an event only when it is about one of these blocks, from now on: ids
+    /// (`"minecraft:bell"`), tags (`"#minecraft:beds"`) and all blocks of a plugin's (`"gems:*"`). For
+    /// `on_interact` (clicks on no block are left out too), `on_block_hit` and `on_block_break`. With
+    /// [`hear_with`] for the same event it comes when the item or the block fits. An empty list takes
+    /// it back.
+    ///
+    /// ```ignore
+    /// server::hear_on("on_interact", &["gems:*"])?;
+    /// ```
+    pub fn hear_on(event: &str, blocks: &[&str]) -> Result<(), String> {
+        let blocks: Vec<String> = blocks.iter().map(|b| b.to_string()).collect();
+        crate::bindings::flint::plugin::server::hear_on(event, &blocks)
+    }
+
     /// Say which changes of blocks [`Plugin::on_block_change`](crate::Plugin::on_block_change) is to come for,
     /// from now on and instead of all of them. Whoever uses that event should do so in
     /// `on_enable`: a plugin that hears of every block holds the game up dozens of times a tick.
