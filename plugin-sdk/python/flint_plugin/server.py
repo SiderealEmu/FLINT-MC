@@ -82,5 +82,18 @@ def _info(said):
     return log
 
 
+def _each(wear):
+    def set_equipment(id, slot, *more, **named):
+        # (`server.set_equipment(mob, {"head": "iron_helmet", "hand": "bow"})`: all of it at once.)
+        if not isinstance(slot, dict):
+            return wear(id, slot, *more, **named)
+        for one, item in slot.items():
+            wear(id, one, item, *more, **named)
+
+    return set_equipment
+
+
 if "log" in globals():
     log = _info(globals()["log"])
+if "set_equipment" in globals():
+    set_equipment = _each(globals()["set_equipment"])

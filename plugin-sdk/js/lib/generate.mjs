@@ -371,7 +371,7 @@ export function declarations(api) {
     const [begins] = rest?.is === 'named' && known(api, rest).kind === 'record' ? known(api, rest).members : []
     const apart = begins && real(api, begins.type).is === 'string' ? `  ${camel(f.name)}(${[params(f.params.slice(0, -1), left, f.name).replaceAll('?: ', ': '), `${camel(f.params.some(p => p.name === begins.name) ? f.params.at(-1).name : begins.name)}: string`, `more: Omit<${nameOf(rest.name, true)}, '${camel(begins.name)}'>${rest.name === 'item-stack' ? ' | number' : ''}`].filter(Boolean).join(', ')})${back}` : ''
     // (`server.log('Ready')`)
-    const alone = f.name === 'log' ? `  log(message: string): void\n` : ''
+    const alone = { log: '  log(message: string): void\n', 'set-equipment': '  setEquipment(id: HasId, slots: { [slot in EquipmentSlot]?: ItemLike | null }, dropChance?: number): void\n' }[f.name] ?? ''
     return `${head}(${params(f.params, left, f.name)})${back}${more}${apart}${alone}`
   })
   parts.push(`/** Everything a plugin can ask the server for. */\nexport interface Server {\n${calls.join('')}}\n`)

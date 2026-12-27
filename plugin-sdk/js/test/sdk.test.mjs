@@ -72,6 +72,13 @@ test('what is left out is filled in', async () => {
     { tag: 'flat', val: [{ block: 'bedrock', height: 1 }, { block: 'dirt', height: 2 }, { block: 'grass_block', height: 1 }] }, { tag: 'empty' },
     { tag: 'like', val: { tag: 'overworld' } }, { tag: 'like', val: { tag: 'nether' } }, { tag: 'empty' }, { tag: 'like', val: { tag: 'the-end' } },
   ])
+  // All that a mob wears at once, and events where nobody calls them.
+  const dressed = await run(`import { server } from 'flint-plugin'
+  export default { enable() { server.setEquipment(5, { helmet: 'iron_helmet', hand: 'bow' }, 0); server.setEquipment(5, 'boots', null) }, onJoin(player) { server.spawnNpc(player, { name: 'Bob', onClick() {} }) } }`)
+  dressed.plugin.enable()
+  assert.deepEqual(plain(dressed.take()).map(([, id, slot, item, chance]) => [id, slot, item?.id, chance]), [[5, 'head', 'iron_helmet', 0], [5, 'main-hand', 'bow', 0], [5, 'feet', undefined, null]])
+  dressed.plugin.events.onJoin(player)
+  assert.match(plain(dressed.take())[0][2], /npc has a function "onClick", and nobody calls it there: .* such as onInteractEntity\(player, entity, hand\)/)
   // What they hear of themselves.
   const alive = await run(`import { server } from 'flint-plugin'
   export default {

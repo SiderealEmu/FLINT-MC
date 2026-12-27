@@ -866,6 +866,13 @@ class Keeping(unittest.TestCase):
         for name, given, said in (("heal", "call", "entity is None, not an entity or its id"), ("who", "it", "has no attribute 'name'")):
             self.assertRegex(run.command(name, None)[-1][2], f"/{name} failed: .*{said}.* \\(no player ran /{name}: `{given}.player` is None then\\)")
 
+    def test_all_that_a_mob_wears_at_once(self):
+        run = Run("from flint_plugin import *")
+        run.plugin.enable()
+        run.sdk.server.set_equipment(5, {"helmet": "iron_helmet", "hand": "bow"}, 0)
+        run.sdk.server.set_equipment(5, "boots", None)
+        self.assertEqual([(id, slot.name, item and item.id, chance) for _, id, slot, item, chance in run.take()], [(5, "HEAD", "iron_helmet", 0), (5, "MAIN_HAND", "bow", 0), (5, "FEET", None, None)])
+
     def test_a_line_alone_is_told_as_info(self):
         run = Run("from flint_plugin import *")
         run.plugin.enable()

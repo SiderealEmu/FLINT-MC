@@ -584,6 +584,10 @@ def variant(name: str, cases):
     return convert
 
 
+#: What the slots of armour and the hands are called elsewhere.
+WORN = {"hand": "MAIN_HAND", "mainhand": "MAIN_HAND", "offhand": "OFF_HAND", "helmet": "HEAD", "chestplate": "CHEST", "leggings": "LEGS", "boots": "FEET"}
+
+
 def enum(name: str, cases):
     cls = getattr(raw, name)
     known = {case: getattr(cls, case) for case in cases}
@@ -591,7 +595,7 @@ def enum(name: str, cases):
     def convert(value, where):
         if type(value) is cls:
             return value
-        if isinstance(value, str) and (found := known.get(spelled(value))) is not None:
+        if isinstance(value, str) and (found := known.get(spelled(value)) or known.get(WORN.get(value.lower()))) is not None:
             return found
         return wrong(where, f"one of {some(f'{name}.{case}' for case in cases)}", value)
 

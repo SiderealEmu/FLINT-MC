@@ -20,6 +20,14 @@ for (const name in functions) {
     return call(...given)
   }
 }
+// `server.setEquipment(mob, { head: 'iron_helmet', hand: 'bow' })`: all of it at once.
+const wear = server.setEquipment
+if (wear) {
+  server.setEquipment = (mob, slots, ...more) => {
+    if (slots === null || typeof slots !== 'object' || Object.hasOwn(slots, 'slot')) return wear(mob, slots, ...more)
+    for (const slot in slots) wear(mob, slot, slots[slot], ...more)
+  }
+}
 known.dimensions = () => (state.running ? server.dimensions() : [])
 // (What the file names is what the server's owner is told that the plugin may do: see lib/build.mjs.)
 for (const name of unnamed) {

@@ -47,8 +47,10 @@ const calledHere = (name, key) => {
   const [own, word] = [otherwise[name] ?? {}, key.toLowerCase().replace(/[-_]/g, '')]
   return Object.hasOwn(own, word) ? own[word] : undefined
 }
-const notThere = (where, key, fields, name) => {
+const notThere = (where, key, fields, name, value) => {
   if (where === null) throw again
+  // (`spawnNpc(at, { name: 'Bob', onClick() { ... } })`)
+  if (typeof value === 'function') throw new TypeError(`${where} has a function "${key}", and nobody calls it there: events stand beside the plugin's name, such as ${name === 'Npc' ? 'onInteractEntity(player, entity, hand)' : 'onJoin(player)'} { ... }`)
   const own = calledHere(name, key)
   // (Most of what an item can have is in its components.)
   if (isObject(own)) {
@@ -230,7 +232,7 @@ const kinds = {
       }
       if (short && value[short] === undefined) value = inFull(value, where)
       // (Who wrote `ticks` for `duration` is told of that, and not that `duration` is missing.)
-      if (strict && where !== null) for (const key in value) if (!Object.hasOwn(of, key) && value[key] !== undefined) notThere(where, key, of, name)
+      if (strict && where !== null) for (const key in value) if (!Object.hasOwn(of, key) && value[key] !== undefined) notThere(where, key, of, name, value[key])
       const out = {}
       for (const { field, left, to } of fields) {
         let own = value[field]
@@ -281,10 +283,13 @@ const kinds = {
     }
   },
   enum(name, cases) {
+    // (What the slots of armour and the hands are called elsewhere.)
+    const worn = { hand: 'main-hand', mainhand: 'main-hand', offhand: 'off-hand', helmet: 'head', chestplate: 'chest', leggings: 'legs', boots: 'feet' }
     return (value, where) => {
       if (cases.includes(value)) return value
       const meant = typeof value === 'string' ? spelled(value) : undefined
-      return cases.includes(meant) ? meant : wrong(where, `one of ${cases.join(', ')}`, value)
+      const also = Object.hasOwn(worn, meant ?? '') ? worn[meant] : meant
+      return cases.includes(meant) ? meant : cases.includes(also) ? also : wrong(where, `one of ${cases.join(', ')}`, value)
     }
   },
   flags(name, flags) {

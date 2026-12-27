@@ -380,6 +380,8 @@ class Stubs:
             if f.name == "log":
                 # (`server.log("Ready")`)
                 parts.append("@overload\ndef log(message: str, /) -> None: ...\n@overload")
+            if f.name == "set-equipment":
+                parts.append("@overload\ndef set_equipment(id: HasId, slot: Mapping[EquipmentSlotLike, ItemStackLike | str | None], /, *, drop_chance: float | None = None) -> None: ...\n@overload")
             parts.append(f"def {snake(f.name)}({self.params(f)}) -> {self.of(result, False)}:" + (f"\n{doc}    ...\n" if doc else " ...\n"))
         return self.with_types(parts)
 
