@@ -1,0 +1,28 @@
+name: Probe
+on:
+  push:
+    branches: ['claude/project-thread-y1p6e6']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/bedrock_diff/go.mod
+          cache-dependency-path: tools/bedrock_diff/go.sum
+      - uses: actions/cache/restore@v4
+        with:
+          path: tools/bedrock_diff/bds
+          key: bds-1.26.71.1
+      - working-directory: tools/bedrock_diff
+        run: |
+          go build -o bedrock_diff .
+          BDS_EULA=accept ./fetch_bds.sh bds
+          ./bedrock_diff run -bds bds -only reloadall -out out || true
+          find out -type f | head -30
+          grep -hE '"(Phase|phase)": ?"(reload|transfer|reload all)"' out/*Stayer*.jsonl | cut -c1-1500 | tail -80 || true
+          tail -60 out/*/server-output.txt || true
