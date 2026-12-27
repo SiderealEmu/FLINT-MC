@@ -119,7 +119,7 @@ impl Sim {
             Do::Reload(again) => {
                 let (what, then) = match &again {
                     Again::All => ("Restarting the plugins".to_string(), Do::List(0)),
-                    Again::Changed => ("Looking for what has changed".into(), Do::List(0)),
+                    Again::Changed | Again::Only(_) => ("Looking for what has changed".into(), Do::List(0)),
                     Again::One(plugin) => (format!("Restarting {plugin}"), Do::Show(plugin.clone())),
                 };
                 let begun = self.reload_begun(by, false, again);

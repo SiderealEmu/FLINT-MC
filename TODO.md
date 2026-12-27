@@ -681,6 +681,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   the log when one of them slows the game down
 - [x] A close look at one plugin for some seconds: which of its functions and which calls to the server
   take the time (`plugins times <plugin> 10`, on the console)
+- [x] A plugin that crashes or takes too long starts again by itself, up to three times in ten minutes; operators
+  hear of it, and nothing else changes with it. Tested with scripted clients.
 - [x] A plugin's impact on the server, a number from 1 to 10 from its author, with what `/plugins <plugin>` and
   `/plugins menu` say of it, also for plugins in JavaScript, Python, Java and Kotlin. Tested with scripted clients.
 - [x] Plugins and their newer versions from inside the game: `/plugins get`, `updates`, `update` and

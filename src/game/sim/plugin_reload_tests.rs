@@ -31,12 +31,14 @@ fn done(mut s: TestSim, settings: pl::Settings) {
 
 /// Until the player has heard all of these.
 fn hears(s: &mut Sim, rx: &mut Rx, mut words: Vec<&str>) {
+    let mut heard = Vec::new();
     for _ in 0..6000 {
         s.plugin_tick();
         while let Ok(e) = rx.try_recv() {
             if let Event::Message { text, .. } = &*e {
                 let text = text.to_plain();
                 words.retain(|w| !text.contains(w));
+                heard.push(text);
             }
         }
         if words.is_empty() {
@@ -44,7 +46,52 @@ fn hears(s: &mut Sim, rx: &mut Rx, mut words: Vec<&str>) {
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    panic!("never heard: {words:?}");
+    panic!("never heard: {words:?}, but {heard:?}");
+}
+
+/// A plugin that crashed starts again by itself a little later. Nothing else changes with it, whatever is in the
+/// folder by now.
+#[test]
+fn who_crashes_is_back_a_little_later() {
+    let Some((mut s, settings, id, mut rx)) = world("reload-crash", &["bakery", "bank", "misbehave", "showcase"]) else { return };
+    let rx = &mut rx;
+    s.plugin_settings.restarts = 2;
+    let runs = |s: &Sim, name: &str| s.plugins.list().iter().any(|(n, _, runs)| n.eq_ignore_ascii_case(name) && *runs);
+    let hold = format!("ask economy hold {} 30 a_cake", s.players[&id].snap.uuid);
+    assert_eq!(asked(&mut s, rx, id, &hold), ["economy: 70"]);
+    let coins = "You have 70 coins, and 30 are set aside";
+    // The bakery is new in the folder: somebody means to use it later on.
+    let (file, away) = (settings.folder.join("bakery.wasm"), settings.folder.join("bakery.txt"));
+    std::fs::rename(&file, &away).unwrap();
+    assert_eq!(asked(&mut s, rx, id, "plugins reload changed"), ["Stopped bakery. 3 others went on"]);
+    std::fs::rename(&away, &file).unwrap();
+
+    for again in ["starts again in 5 seconds", "starts again in 30 seconds"] {
+        s.player_command(id, "crash");
+        assert!(!runs(&s, "misbehave"));
+        hears(&mut s, rx, vec![again]);
+        assert!(s.plugins.reloading.is_none(), "it waits a while");
+        s.tick += 600;
+        hears(&mut s, rx, vec!["After it had stopped by itself: Started misbehave. 2 others went on"]);
+        assert!(runs(&s, "misbehave") && !runs(&s, "bakery"));
+        assert_eq!(asked(&mut s, rx, id, "bank"), [coins]);
+    }
+    s.player_command(id, "crash");
+    hears(&mut s, rx, vec!["stopped 3 times within ten minutes and stays off now"]);
+    s.tick += 6000;
+    s.plugin_tick();
+    assert!(s.plugins.reloading.is_none());
+    // By hand it comes back, with what is new, and all is forgiven.
+    assert_eq!(asked(&mut s, rx, id, "plugins reload misbehave"), ["Started bakery and misbehave. 2 others went on"]);
+
+    // It does not come back on its own where that would take away another one.
+    s.player_command(id, "crash");
+    hears(&mut s, rx, vec!["starts again in 5 seconds"]);
+    std::fs::rename(&file, &away).unwrap();
+    s.tick += 100;
+    hears(&mut s, rx, vec!["misbehave does not start again by itself: bakery, which runs, is not in the plugins folder any more"]);
+    assert!(!runs(&s, "misbehave") && runs(&s, "bakery"));
+    done(s, settings);
 }
 
 #[test]

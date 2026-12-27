@@ -14,6 +14,8 @@ pub enum Again {
     Changed,
     /// This one in any case, and what changed.
     One(String),
+    /// These, which stopped by themselves, and nothing else, whatever is in the folder by now.
+    Only(BTreeSet<String>),
 }
 
 /// What a reload does to the plugins there are.
@@ -65,11 +67,13 @@ impl Runtime {
         let now: Vec<_> = self.plugins.iter().filter(|p| p.enabled && !p.failed).collect();
         let next: Vec<_> = new.start.iter().map(|&i| new.plugins.at(i)).collect();
         let runs = |id: &str| now.iter().find(|p| p.info.id == id);
-        let same = |p: &Loaded| runs(&p.info.id).is_some_and(|n| n.info.version == p.info.version && n.modified == p.modified);
+        let only = matches!(again, Again::Only(_));
+        let same = |p: &Loaded| only || runs(&p.info.id).is_some_and(|n| n.info.version == p.info.version && n.modified == p.modified);
         let asked = |id: &str| match again {
             Again::All => true,
             Again::Changed => false,
             Again::One(one) => one == id,
+            Again::Only(these) => these.contains(id),
         };
         // Whoever comes, goes or starts again.
         let mut moved: Vec<(&PluginInfo, bool)> = Vec::new();
@@ -81,7 +85,7 @@ impl Runtime {
         let mut at = 0;
         while let Some(&(m, _)) = moved.get(at) {
             at += 1;
-            for p in &next {
+            for p in next.iter().filter(|p| !only || runs(&p.info.id).is_some()) {
                 let uses = p.info.needs.iter().any(|n| stands_for(m, &n.id) || runs(&m.id).is_some_and(|was| stands_for(&was.info, &n.id)));
                 if uses && !moved.iter().any(|(o, _)| o.id == p.info.id) {
                     along.insert(p.info.id.clone(), m.id.clone());
@@ -109,6 +113,34 @@ impl Runtime {
             stay: ids(&|id| !starts(id)).into_iter().collect(),
             along,
         }
+    }
+
+    /// Whether this plugin ran until it stopped by a mistake of its own.
+    pub fn has_fallen(&self, id: &str) -> bool {
+        self.plugins.iter().any(|p| p.info.id == id && p.enabled && p.failed)
+    }
+
+    /// Why these cannot start again out of `new`, what is in the folder by now, with nothing else changed.
+    pub fn cannot_return(&self, new: &Runtime, these: &BTreeSet<String>) -> Option<String> {
+        let there = |id: &str| new.start.iter().any(|&i| new.plugins.at(i).info.id == id);
+        if let Some(id) = these.iter().find(|id| !there(id)) {
+            return Some(format!("{id} is not in the plugins folder any more, or cannot start as it is there"));
+        }
+        let gone = self.plugins.iter().find(|p| p.enabled && !p.failed && !there(&p.info.id)).map(|p| p.info.id.clone());
+        gone.map(|id| format!("{id}, which runs, is not in the plugins folder any more"))
+    }
+
+    /// What did not start before, or is new in the folder, does not start with those that return.
+    pub fn leave_out_others(&mut self, old: &Runtime) {
+        for mut p in self.plugins.iter_mut().filter(|p| p.why.is_none() && !p.off) {
+            p.why = match old.plugins.iter().find(|o| o.info.id == p.info.id) {
+                None => Some("it is new in the folder: /plugins reload changed starts it".into()),
+                Some(was) if !was.enabled => was.why.clone(),
+                Some(_) => None,
+            };
+        }
+        let plugins = &self.plugins;
+        self.start.retain(|&i| plugins.at(i).why.is_none());
     }
 
     /// The plugins that `stay` go over from the runtime there was, which these take the place of,

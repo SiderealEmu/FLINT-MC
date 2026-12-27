@@ -96,6 +96,7 @@ mod pieces;
 pub mod player_moves;
 pub mod powers;
 mod prints;
+pub mod returns;
 pub mod recipes;
 pub mod room;
 mod runtime;
@@ -193,6 +194,8 @@ pub struct Settings {
     pub database_max_mb: u32,
     /// The hosts each plugin may send web requests to.
     pub network: Arc<net::Policy>,
+    /// How often in ten minutes a plugin that stopped by itself is started again.
+    pub restarts: u32,
     /// Load the plugins again by themselves when a file in the folder changes.
     pub watch: bool,
     /// Who may get plugins from the network (`/plugins get`, `update`).
@@ -226,6 +229,7 @@ impl Default for Settings {
             job_seconds: 60,
             database_max_mb: 256,
             network: Arc::default(),
+            restarts: 0,
             watch: false,
             downloads: Downloads::default(),
             preloaded: Preloaded::default(),
@@ -2215,7 +2219,7 @@ pub enum AskedBy {
     Player(i32),
     /// Someone else, such as the console, who reads the log.
     Console,
-    /// Nobody: a file in the folder changed (`[plugins] watch`).
+    /// Nobody: a file in the folder changed (`[plugins] watch`), or a plugin that stopped starts again.
     Folder,
 }
 
@@ -2273,6 +2277,8 @@ pub struct Plugins {
     alarms: bool,
     /// Plugins being made ready to take the place of these, and who asked for it.
     pub reloading: Option<Reloading>,
+    /// Those that stopped by themselves and start again.
+    pub returns: returns::Returns,
     /// Plugins being got from the network, or being asked about there.
     pub fetching: Option<updates::Fetching>,
     /// Plugins that are looked at closely (`plugins times <plugin> <seconds>`), and until when.
@@ -2697,7 +2703,7 @@ impl Plugins {
                         self.wanted.set(Ev::BlockChange, false);
                     }
                 }
-                self.timers = rt.has_timers() || self.reloading.is_some() || self.fetching.is_some() || !self.looks.is_empty();
+                self.timers = rt.has_timers() || self.reloading.is_some() || self.returns.waits() || self.fetching.is_some() || !self.looks.is_empty();
                 self.alarms = rt.has_alarms();
                 if let Some(list) = rt.take_commands() {
                     self.fallen.extend(rt.take_fallen());

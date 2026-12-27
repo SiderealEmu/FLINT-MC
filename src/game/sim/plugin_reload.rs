@@ -14,6 +14,10 @@ impl Sim {
     /// `/plugins reload`), and tell the player who asked for it and the log. Nobody asked
     /// when a file changed by itself: the owners who are here hear of it then.
     pub(super) fn reload_plugins(&mut self, mut made: Option<Fresh>, by: AskedBy, again: &Again) {
+        if let Again::Only(these) = again {
+            return self.let_return(made, these);
+        }
+        self.plugins.returns = Default::default();
         let ask: Vec<i32> = match by {
             AskedBy::Player(id) => vec![id],
             AskedBy::Console => Vec::new(),
@@ -56,7 +60,43 @@ impl Sim {
         if read.is_some() {
             self.plugin_packs_left_out();
         }
-        if std::mem::take(&mut self.plugins.commands_changed) || read.is_some() {
+        self.plugins_renewed(read.is_some());
+        log::info!("{said}");
+        tell(self, format!("§a{said}"));
+        for t in self.plugins.troubles() {
+            tell(self, format!("§c{t}"));
+        }
+        self.menu_done(by);
+    }
+
+    /// Plugins that stopped by themselves start again. Nothing else changes, whatever is in the folder by now:
+    /// nobody has asked for that yet.
+    fn let_return(&mut self, made: Option<Fresh>, these: &BTreeSet<String>) {
+        let names = these.iter().cloned().collect::<Vec<_>>().join(", ");
+        let cannot = match (&made, self.plugins.runtime()) {
+            (Some(made), Some(rt)) => rt.cannot_return(&made.rt, these),
+            _ => Some("there are no plugins in the folder any more".into()),
+        };
+        let said = match (made, self.plugins.runtime(), cannot) {
+            (Some(mut made), Some(rt), None) => {
+                let mut which = rt.renewal(&made.rt, &Again::Only(these.clone()));
+                made.rt.leave_out_others(rt);
+                self.renew_some(made, &which);
+                self.plugins_renewed(false);
+                // (Others that do not run are not worth a word here.)
+                let run: BTreeSet<String> = self.plugins.runtime().iter().flat_map(|r| r.standings()).filter(|p| p.runs).map(|p| p.info.id).collect();
+                which.stay.retain(|id| run.contains(id));
+                format!("§eAfter it had stopped by itself: {}", told(&which, true))
+            }
+            (.., why) => format!("§c{names} does not start again by itself: {}. /plugins reload says and does what is new", why.unwrap_or_default()),
+        };
+        self.tell_who_asked(AskedBy::Console, said.clone());
+        self.tell_plugin_owners(&said);
+    }
+
+    /// Other plugins run now: the game hears what it has to know of them, and they what there is.
+    fn plugins_renewed(&mut self, packs_read: bool) {
+        if std::mem::take(&mut self.plugins.commands_changed) || packs_read {
             self.plugin_commands_changed();
         }
         // To a plugin that just started, every chunk in play is new. (Those that went on may hear
@@ -68,12 +108,6 @@ impl Sim {
             self.plugin_contents_found(chunks.into_iter());
         }
         self.go_back(back);
-        log::info!("{said}");
-        tell(self, format!("§a{said}"));
-        for t in self.plugins.troubles() {
-            tell(self, format!("§c{t}"));
-        }
-        self.menu_done(by);
     }
 
     /// The plugins bring these data pack files now: they are read as `/reload` does it. None: there is nothing new in

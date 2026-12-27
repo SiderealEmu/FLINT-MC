@@ -2141,6 +2141,9 @@ impl Sim {
         if !self.plugins.unready.is_empty() {
             self.plugin_ready_late();
         }
+        if self.plugins.returns.waits() {
+            self.plugins_return();
+        }
         if self.plugins.has_work() {
             self.with_plugins(|rt, h| rt.tick(h));
             if let Some((ready, asked)) = self.plugins.reload_ready() {
