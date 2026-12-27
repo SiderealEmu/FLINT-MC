@@ -879,8 +879,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   Vibrant Visuals on Bedrock) and send settings to the companion mod's own shaders (Iris) on
   Java. Seen in the official Java game; Vibrant Visuals still to be tried on a real Bedrock game.
 - [x] The companion mod for NeoForge (one file for both loaders), and plugin blocks with their own
-  shapes for modded players: outlines and what one bumps into, where Java has nothing just like them
-  to lend. Joined from the real game on both loaders.
+  shapes for modded players: the edges one sees and aims at, where Java has nothing just like them to
+  lend. Joined from the real game on both loaders.
 - [x] Forms a plugin describes once for both editions (a menu of buttons, a yes-or-no
   question, fields to fill in): Bedrock forms and Java dialogs, with the same answer from
   both. Tested with scripted clients; the official games still to be tried.

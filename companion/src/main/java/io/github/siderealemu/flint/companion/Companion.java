@@ -113,12 +113,15 @@ public final class Companion {
 
     /** Take the shapes of those that have others than their carriers (they come after the table). */
     public static void take(ShapesPayload shapes) {
+        int count = 0;
         for (ShapesPayload.Entry e : shapes.blocks()) {
             BlockState carrier = Block.stateById(e.carrier());
             FlintBlock block = of(carrier);
             if (block != null) {
                 ((StateAccess) carrier).flint$setBlock(block.shaped(e.outline(), e.collision()));
+                count++;
             }
         }
+        LOG.info("{} of them have a shape of their own", count);
     }
 }

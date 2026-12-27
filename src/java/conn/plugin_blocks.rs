@@ -110,31 +110,38 @@ pub(super) fn companion_table() -> Option<Vec<u8>> {
     Some(b)
 }
 
+/// What one sees the edges of and aims at (its outline), and what one runs into, of a state by
+/// itself. (What a position does to a vanilla plant's outline, it does not to what the pack draws
+/// of a plugin's.) On the server a ladder, a fence and a wall have the form of what carries them,
+/// so that it agrees with a plain client on where a player can be: that stays so for what one runs
+/// into, but the edges are those of what the pack draws.
+fn companion_shape(state: u16) -> [&'static [[f32; 6]]; 2] {
+    use crate::data::blocks::{Shape, custom_of};
+    let r = registry();
+    let lent = custom_of(state).is_some_and(|c| matches!(c.body().shape, Shape::Ladder | Shape::Fence | Shape::Wall));
+    let seen = if lent { r.like(state).unwrap_or(state) } else { state };
+    [crate::data::outlines::unmoved(seen), &r.shapes[r.info(state).shape as usize]]
+}
+
 /// The body of the configuration custom payload that tells the companion mod which plugin blocks
-/// have another shape than what carries them: a ladder on a vine nobody bumps into, a fence on a
-/// wall, a lever on a sugar cane. (A plain client walks against its carrier's and aims at it.) None
-/// when there are none. The version, the shapes (the boxes of each, from corner to corner), and
-/// for each state the client is sent which of them is its outline and which one it is run into
-/// with. Channels of its own, as a mod that knows no shapes goes on reading the table.
+/// have another shape than what carries them: a ladder on a vine, a fence on a wall, a lever on a
+/// sugar cane. (A plain client aims at its carrier's.) None when there are none. The version, the
+/// shapes (the boxes of each, from corner to corner), and for each state the client is sent which of
+/// them is its outline and which one it is run into with. A channel of its own, as a mod that knows
+/// no shapes goes on reading the table.
 pub(super) fn companion_shapes() -> Option<Vec<u8>> {
     let r = registry();
-    let shape = |s: u16| {
-        // (By itself: what a position does to a vanilla plant's outline, it does not to what
-        // the pack draws of a plugin's.)
-        let outline: Vec<[f32; 6]> = crate::data::outlines::unmoved(s).to_vec();
-        [outline, r.shapes[r.info(s).shape as usize].to_vec()]
-    };
     let mut seen = std::collections::BTreeSet::new();
-    let mut shapes: Vec<Vec<[f32; 6]>> = Vec::new();
+    let mut shapes: Vec<&[[f32; 6]]> = Vec::new();
     let mut entries = Vec::new();
     for state in (r.vanilla_states as u16..r.state_count() as u16).filter(|&s| crate::data::java_blocks::is_known_by_look(s)) {
         let carrier = shown(state);
-        let own = shape(state);
-        if !seen.insert(carrier) || own == shape(carrier) {
+        let own = companion_shape(state);
+        if !seen.insert(carrier) || own == companion_shape(carrier) {
             continue;
         }
         let places = own.map(|boxes| {
-            shapes.iter().position(|s| *s == boxes).unwrap_or_else(|| {
+            shapes.iter().position(|&s| s == boxes).unwrap_or_else(|| {
                 shapes.push(boxes);
                 shapes.len() - 1
             })
@@ -544,7 +551,7 @@ mod tests {
             assert!(told.insert(carrier, places).is_none(), "each state once");
         }
         assert_eq!(rd.remaining(), 0);
-        let of = |s: u16| [crate::data::outlines::unmoved(s).to_vec(), r.shapes[r.info(s).shape as usize].to_vec()];
+        let of = |s: u16| companion_shape(s).map(<[_]>::to_vec);
         let mut other = std::collections::BTreeSet::new();
         let mut seen = std::collections::BTreeSet::new();
         for s in (r.vanilla_states as u16..r.state_count() as u16).filter(|&s| crate::data::java_blocks::is_known_by_look(s)) {
@@ -564,5 +571,13 @@ mod tests {
             assert!(other.contains(name), "{name}: {other:?}");
         }
         assert!(!other.contains(crate::data::blocks::TEST_STONE), "a cube on a cube");
+        // One aims at a ladder as thin as vanilla's, and runs into it no more than into the vine.
+        let north = |k: &str| match k {
+            "facing" => Some("north"),
+            _ => Some("false"),
+        };
+        let ladder = r.state(crate::data::blocks::TEST_LADDER, north).unwrap();
+        let [aimed, met] = told[&shown(ladder)].map(|p| &shapes[p]);
+        assert_eq!((aimed.as_slice(), met.len()), (&[[0.0, 0.0, 0.8125, 1.0, 1.0, 1.0]][..], 0));
     }
 }

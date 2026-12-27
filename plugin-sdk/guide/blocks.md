@@ -768,8 +768,8 @@ and the mod answers it. From then on that player's game knows which states are w
 blocks: it digs them itself at their real speed with the right tools
 (the server still checks the time a dig took, as for any block), plays their own step,
 hit, place and break sounds (those of their material), lights them itself, gives them their own
-shape where Java lends them a block of another (one bumps into a ladder, and aims at the lever, not at
-the sugar cane it is shown as), and lets no
+shape where Java lends them a block of another (one aims at the lever, not at the sugar
+cane it is shown as), and lets no
 leaves fall and no sparks fly from the ones light goes through. The plugin does nothing for this: the same block definition serves all three kinds of
 player. The mod changes nothing on other servers and adds nothing to the game's
 registries; it still shows the blocks through the pack, so a player with the mod who

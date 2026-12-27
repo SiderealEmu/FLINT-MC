@@ -10,9 +10,9 @@ plugins add, through the resource pack the server sends. With the mod, those blo
   for a note block, for leaves when light goes through it, for a lightning rod or a sculk
   sensor when it has one of their shapes, for a sugar cane, a sapling or a tripwire when it
   is a plant, for waxed copper when it is stairs or a slab, or for a wall when it is a fence);
-- they have their **own shape** where Java has nothing just like it to lend them: one bumps into a
-  plugin's ladder, a fence is as thin as it looks, and the edges one sees and aims at are those of
-  the lever or torch (without the mod they are those of the vine, wall or sugar cane it is shown as);
+- they have their **own shape** where Java has nothing just like it to lend them: the edges one sees
+  and aims at are those of the ladder, fence, lever or torch (without the mod they are those of the
+  vine, wall or sugar cane it is shown as);
 - they sound like themselves when walked on, hit, placed and broken (without the mod some
   of those sounds are the ones of the block the game takes it for);
 - glowing blocks are lit by the game itself (without the mod the server keeps sending
@@ -116,8 +116,9 @@ Right after the table comes `flint:shapes`, if any of the blocks has a shape tha
 not: the version (1), the number of shapes, and of each the number of its boxes and the boxes (six
 floats, in blocks: the low corner, then the high one); then the number of states, and for each the
 state (VarInt, the table's carrier) and which of the shapes are its outline and what one runs into
-(two VarInts). The mod gives them to the blocks it took from the table and answers nothing: the
-server goes by a block's own shape for every player anyway.
+(two VarInts). The mod gives them to the blocks it took from the table and answers nothing. What
+one runs into is what the server goes by for every player, so it is the wall's for a fence, a
+sixteenth of a block thicker than it looks, and nothing for a ladder.
 
 ### Animations
 
@@ -185,9 +186,11 @@ player leaves a server, to put the shaders back.
 
 It compiles against the 26.4.1 client, every hook is checked to exist there, and the
 server side is tested by a scripted client that plays the mod's part
-(`tools/plugin_bot.py`). It has been run in the official 26.4.1 game on Linux with Fabric Loader
-0.20.1, alone and with Iris 1.12.5 and Sodium 0.9.4: the game starts, joins, reads the block table
-and shows the look. That was drawn by the processor, so nothing is known yet about speed, and
-digging was only tried by the scripted client. No player has tried it so far.
+(`tools/plugin_bot.py`). It has been played in the official 26.4.1 game on Linux, with NeoForge
+26.4.1.7-beta and with Fabric Loader 0.20.1, alone and with Iris 1.12.5 and Sodium 0.9.4: on both the
+game joins, digs plugin blocks in the time they should take, draws their own edges, plays the
+animations and shows the look. A NeoForge without the mod joins and plays as a plain game does
+(its log says that it does not know the payloads). All that was drawn by the processor, so nothing
+is known yet about speed. No player has tried it so far.
 
 Unlike the server, the mod is under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your choice.
