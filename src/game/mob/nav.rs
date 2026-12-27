@@ -882,6 +882,12 @@ pub fn standard_move(m: &mut Mob, cx: &mut Cx) {
     }
 }
 
+/// `Entity.setXRot`. (`rotlerp` never answers with less than 0: whoever flies up a little and keeps its
+/// pitch, as angry bees do, looks straight down.)
+fn set_x_rot(m: &mut Mob, x: f32) {
+    m.pitch = (x % 360.0).clamp(-90.0, 90.0);
+}
+
 fn flying_move(m: &mut Mob, max_turn: i32, hovers: bool) {
     if m.ai.mover.op == Op::MoveTo {
         m.ai.mover.op = Op::Wait;
@@ -900,7 +906,7 @@ fn flying_move(m: &mut Mob, max_turn: i32, hovers: bool) {
         let sd = (xd * xd + zd * zd).sqrt();
         if yd.abs() > 1e-5 || sd.abs() > 1e-5 {
             let xr = -super::angle_of(yd, sd);
-            m.pitch = rotlerp(m.pitch, xr, max_turn as f32);
+            set_x_rot(m, rotlerp(m.pitch, xr, max_turn as f32));
             m.yya = if yd > 0.0 { speed } else { -speed };
         }
     } else {
@@ -1056,7 +1062,7 @@ pub fn look_tick(m: &mut Mob, cx: &mut Cx) {
                     m.head_yaw = rotate_towards(m.head_yaw, y + 20.0, l.y_speed);
                 }
                 if let Some(x) = x_rot_d(m, l.wanted) {
-                    m.pitch = rotate_towards(m.pitch, x + 10.0, l.x_max);
+                    set_x_rot(m, rotate_towards(m.pitch, x + 10.0, l.x_max));
                 }
             } else {
                 if m.ai.nav.done() {

@@ -860,7 +860,9 @@ fn being_made(files: &[PathBuf], n: usize) -> Option<String> {
 
 /// Remove the kept code of plugins that are not in the folder any more.
 pub(super) fn tidy_code(s: &Settings) {
-    compiled::tidy(&s.code_folder, &plugin_files(s));
+    if !s.code_shared {
+        compiled::tidy(&s.code_folder, &plugin_files(s));
+    }
 }
 
 /// The file that lists the plugins the owner switched off, in the plugins folder.

@@ -402,9 +402,18 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
     // What its kind keeps, if the data says nothing new of that.
     if !matches!(old.kind, super::kinds::Kind::None) {
         let said = save(new);
+        let version = super::vehicle::chest(new).map_or(0, |c| c.version);
         let read = std::mem::replace(&mut new.kind, old.kind.clone());
         if save(new) != said {
-            new.kind = read;
+            // Read into what is there, so that what data does not speak of stays (how far a creeper
+            // has swollen, whom a cloud has touched).
+            let mut there = new.clone();
+            new.b.load(&mut there, &said);
+            new.kind = if save(&there) == said { there.kind } else { read };
+            // (That there are other things in its chest by now was noted there.)
+            if let Some(chest) = super::vehicle::chest_mut(new) {
+                chest.version = version;
+            }
         }
     }
     let settled = super::kinds::villager::finalized(new);
@@ -462,7 +471,7 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
         new.body = old.body.take();
     }
     new.tracker = std::mem::take(&mut old.tracker);
-    new.tracker.equipment |= new.equipment != old.equipment;
+    // (Viewers hear of other gear with its next tick, `detectEquipmentUpdates`.)
     new.equipment_dirty = old.equipment_dirty || new.equipment != old.equipment;
     new.tracker.leash |= new.leash.as_ref().and_then(|l| l.holder()) != old.leash.as_ref().and_then(|l| l.holder());
     new.tracker.force = true;
@@ -492,9 +501,30 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
     if new.team != old.team {
         new.team = old.team.clone();
     }
-    // The goals it is busy with. (A brain is made anew from its memories in vanilla too, and
-    // other gear can mean other goals.)
-    if new.ai.brain.is_none() && new.equipment == old.equipment && new.ai.same_goals(&old.ai) {
+    // How it moved last, what it is in the middle of.
+    (new.last_known_pos, new.known_speed, new.old_look) = (old.last_known_pos, old.known_speed, [old.old_look[0], new.pitch]);
+    (new.on_ground_no_blocks, new.minor_h_collision, new.stuck) = (old.on_ground_no_blocks, old.minor_h_collision, old.stuck);
+    (new.crystal_intensity, new.last_crystal_tick, new.was_in_powder_snow) = (old.crystal_intensity, old.last_crystal_tick, old.was_in_powder_snow);
+    (new.swimming, new.sprinting, new.crouching) = (old.swimming, old.sprinting, old.crouching);
+    (new.extinguish_cooldown, new.stuck_things, new.portal.inside) = (old.extinguish_cooldown, old.stuck_things, old.portal.inside);
+    (new.fresh, new.unheard) = (old.fresh, old.unheard);
+    new.moves = std::mem::take(&mut old.moves);
+    // (Health does not bring back who has died.)
+    new.dead = old.dead;
+    if old.has_rare() {
+        (new.using, new.stabbed) = (old.using, std::mem::take(&mut old.stabbed));
+        (new.in_boat, new.dry_below, new.leash_spin, new.steer) = (old.in_boat, old.dry_below, old.leash_spin, old.steer.take());
+        (new.forced_age_timer, new.age_lock_timer, new.jockey) = (old.forced_age_timer, old.age_lock_timer, old.jockey.take());
+        (new.errand, new.hunt, new.lit) = (old.errand.take(), old.hunt.take(), old.lit.take());
+        (new.stays_until, new.no_jumps_until, new.keeps_job_until) = (old.stays_until, old.no_jumps_until, old.keeps_job_until);
+    }
+    // The goals it is busy with. (Other gear can mean other goals.)
+    if new.ai.brain.is_some() && old.ai.brain.is_some() {
+        // A brain is made anew from its memories in vanilla too, but not what moves the mob.
+        let (mind, brain) = (std::mem::take(&mut new.ai.mind), new.ai.brain.take());
+        new.ai = old.ai;
+        (new.ai.mind, new.ai.brain) = (mind, brain);
+    } else if new.ai.brain.is_none() && new.equipment == old.equipment && new.ai.same_goals(&old.ai) {
         (new.target, new.unfit_target) = (old.target, old.unfit_target);
         new.ai = old.ai;
     }
