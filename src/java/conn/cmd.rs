@@ -111,8 +111,9 @@ impl Play {
     /// Where the client's compass points: to the world spawn, or where a plugin wants it to.
     pub(super) fn compass_points(&mut self, world_spawn: crate::world::SpawnPoint) {
         let at = self.own_compass.unwrap_or(world_spawn);
+        let name = self.told_name(at.dim);
         self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
-            b.str(at.dim.key());
+            b.str(name);
             b.block_pos(at.pos[0], at.pos[1], at.pos[2]);
             b.f32_be(at.yaw);
             b.f32_be(at.pitch);

@@ -1547,6 +1547,13 @@ what it sends.
   ask what is worn, so the server tells each client in variables of its player, by `AnimateEntity`
   (again every five seconds, as the game may make the player anew). Java's game draws the player
   itself: the companion mod only lets it, and hides head and arms.
+  Where a plugin or data pack wants it, Java players walk into the Nether with no loading screen
+  (`dimension_crossing` files; `src/java/stay.rs`, `src/java/conn/stay.rs`). Every respawn packet puts that
+  screen up, so the plain game gets none: it stays in the Overworld as far as it knows, the Nether's chunks
+  are fitted into the Overworld's height as they are sent (four empty sections below, four above), and
+  biomes carry what the dimension type says about fog and light. The old land goes once the new land
+  around the player is ready. A game with mods needs the right name of the dimension: it changes as ever,
+  and the companion mod leaves the screen out. [`tools/stay_bot.py`](../tools/stay_bot.py) looks at every packet of it.
   For machines a plugin can follow a line to the first block or entity on it, put items
   into containers and take them out by the rules hoppers have, and show the cracks of a
   block it digs: a Java game is sent each of the ten steps, a Bedrock game moves the cracks
@@ -2796,6 +2803,12 @@ identity, so a login naming a player who is already on the console is taken as a
   thrown, shot, eaten and worn, and `-only events` to what falls, burns, explodes and dies by
   itself. `-only build` places every block of the creative inventory on both servers and compares
   what comes of it.
+- **Do plugins hear the same of both editions?**
+  [`tools/plugin_twins/twins.py`](../tools/plugin_twins/twins.py) has a Java player and a Bedrock player do the same
+  88 things, each on a flat world of their own (digging, building, eating, trading, riding, screens), while a plugin
+  that listens to every event writes down what it is told. What differs is printed;
+  [`expected.txt`](../tools/plugin_twins/expected.txt) says what has to, such as the sneak key that gets a Java player
+  off a horse. It takes under two minutes.
 - **Enchanting tables.** [`tools/parity/enchant_fuzz.py`](../tools/parity/enchant_fuzz.py) gives a
   player the same enchantment seed on both servers, then compares costs and hints for 34 random
   items among 0 to 15 bookshelves, and what one offer makes of the last.

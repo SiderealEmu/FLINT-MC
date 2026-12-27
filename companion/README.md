@@ -20,7 +20,9 @@ plugins add, through the resource pack the server sends. With the mod, those blo
   great sword or a roll, on others and on the player's own body and hand (without the mod the game
   shows the nearest movement it knows);
 - players who look down see **their own body**, with the armour on it, where a plugin has it so
-  (without the mod they see only their hand, as ever).
+  (without the mod they see only their hand, as ever);
+- where a plugin has it so, players walk into the Nether and back out with **no
+  loading screen** (with other mods but without this one they see it, as those need the real change).
 
 A server can also give the world a **look** of its own: sunlight with shadows, a sky and mist in
 its colours, water, metal that shines. That part needs [Iris](https://modrinth.com/mod/iris) (see
@@ -116,6 +118,12 @@ without head and arms and 0.3 blocks behind the eyes, so that one looks down one
 drawn while the player swims, crawls, glides, sleeps or watches, nor when the mod
 [First-person Model](https://modrinth.com/mod/first-person-model) is there, which does it its own way.
 What Bedrock players see is made to look the same (`plugin::own_body` on the server).
+
+### No loading screen on the way to the Nether
+
+`flint:walk_on`, with nothing in it, comes in play just before a respawn packet: the mod leaves out the
+loading screen that this packet would bring. The game changes its dimension as always, so shaders, maps
+and far land know where it is, and tells the server when the land is there (`java::stay` on the server).
 
 ## The server's look
 

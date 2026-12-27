@@ -3016,6 +3016,14 @@ impl Content {
         self.world_files.push(WorldFile { path: path.into(), contents: json.into(), mode: WorldFileMode::Merge });
         self
     }
+    /// Players walk into the Nether and back out with no loading screen, by any portal or teleport: on
+    /// Java those of the newest version without mods, or with Flint's companion mod. From the next start
+    /// of the server on. (`<plugin>/dimension_crossing/nether.json`; an older Flint takes no notice.)
+    pub fn no_nether_loading_screen(self, plugin: &str) -> Content {
+        let file = r#"{"between":["minecraft:overworld","minecraft:the_nether"],"loading_screen":false}"#;
+        self.world_file(&format!("{plugin}/dimension_crossing/nether.json"), file)
+    }
+
     /// A look that a biome can take on for a time ([`server::set_biome_looks`]), as the file
     /// `<plugin>/worldgen/biome_look/<name>.json`: `changes` is a JSON merge patch for the biome's
     /// own file, such as `{"temperature": 0.0, "effects": {"grass_color": "#90814d"}}`. Its whole
