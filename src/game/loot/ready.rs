@@ -881,6 +881,11 @@ impl Steps {
         Steps(steps.into())
     }
 
+    /// The one of a file.
+    pub(super) fn named(id: &str) -> Steps {
+        Steps(Box::new([Step::Named(id.into())]))
+    }
+
     fn read(m: &Value, steps: &mut Vec<Step>) {
         match m {
             Value::Null => {}

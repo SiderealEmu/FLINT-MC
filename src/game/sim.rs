@@ -1338,22 +1338,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     sim.recordings_end();
     sim.stop_plugins(&[]);
     sim.with_plugins(|rt, _| rt.close_databases());
-    // Like vanilla's PlayerList.removeAll on shutdown: everyone is told, players take their
-    // pearls in the air with them, riders their mounts.
-    let everyone: Vec<i32> = sim.players.all_ids().copied().collect();
-    let closed = Arc::new(Event::Kick(Arc::new(Text::key("multiplayer.disconnect.server_shutdown"))));
-    for id in everyone {
-        if let Some(p) = sim.players.get(&id) {
-            let _ = p.tx.send(closed.clone());
-        }
-        sim.leave_pearls_on_quit(id);
-    }
-    sim.each_level(|s| {
-        let riders: Vec<i32> = s.players.values().filter(|p| p.vehicle.is_some()).map(|p| p.snap.id).collect();
-        for id in riders {
-            s.leave_vehicle_on_quit(id);
-        }
-    });
+    sim.everyone_leaves();
     sim.finish_rising();
     sim.each_level(|s| s.save_mobs(true));
     sim.save_all_blocking();
@@ -1561,6 +1546,21 @@ impl Sim {
         self.history_rests();
         log::info!("Game saved and paused for the update ({} player(s) carried over)", players.len());
         super::Frozen { next_entity_id: self.next_id, players }
+    }
+
+    /// `PlayerList.removeAll`: the server stops, and everybody leaves as ever: out of their beds, with
+    /// their mounts and their pearls in the air; what was in their hands on a screen falls down.
+    fn everyone_leaves(&mut self) {
+        let closed = Arc::new(Event::Kick(Arc::new(Text::key("multiplayer.disconnect.server_shutdown"))));
+        let everyone: Vec<i32> = self.players.all_ids().copied().collect();
+        // (All are told first, and nothing after that.)
+        for p in self.players.all_mut() {
+            let _ = p.tx.send(closed.clone());
+            p.tx = super::post::post().0;
+        }
+        for id in everyone {
+            self.handle(ToGame::Leave { id });
+        }
     }
 
     /// This tick's player movement for Bedrock viewers, who get every move, in id order.
@@ -2353,7 +2353,7 @@ impl Sim {
         let [x, y, z] = pos;
         self.hopper_settles(&pos);
         if let Some(c) = self.containers.machine(&pos) {
-            let here = crate::data::block_entities::of_block(registry().block_of(self.world.get_block(x, y, z)).name);
+            let here = crate::data::block_entities::of(registry().block_index(self.world.get_block(x, y, z)));
             if c.unsaved() && here == Some(c.ty) {
                 c.saved = c.version;
                 c.machine_dirty = false;
@@ -3205,10 +3205,21 @@ impl Sim {
         self.leave_bed_on_quit(id);
         self.block_player_left(id);
         // Whatever is on the cursor or in a crafting grid stays behind (but for a restart that
-        // the player does not notice).
+        // the player does not notice). It falls where a rider steps down, who is saved in the seat.
+        let seat = self.players.get(&id).map(|p| p.snap.pos).zip(self.steps_down_to(id));
+        if let Some((_, [x, y, z])) = seat
+            && let Some(p) = self.players.get_mut(&id)
+        {
+            p.snap.pos = Pos { x, y, z, ..p.snap.pos };
+        }
         match self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java) && !self.parking {
             true => self.screens_go(id),
             false => self.close_screen(id, false),
+        }
+        if let Some((seat, _)) = seat
+            && let Some(p) = self.players.get_mut(&id)
+        {
+            p.snap.pos = seat;
         }
         self.guests_leave(id);
         self.debug.ask(id, 0);
@@ -4127,7 +4138,7 @@ impl Sim {
                 if self.tick_spawner_block(pos, state) {
                     continue;
                 }
-                if !crate::data::block_entities::of_block(registry().block_of(state).name).is_some_and(super::container::ticks) {
+                if !crate::data::block_entities::of(registry().block_index(state)).is_some_and(super::container::ticks) {
                     continue;
                 }
                 self.load_container(pos);

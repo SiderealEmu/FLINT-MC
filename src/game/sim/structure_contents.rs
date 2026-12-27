@@ -25,7 +25,7 @@ fn none_there([x, y, z]: [i32; 3]) -> String {
 
 /// The type of the block entity a block has, if it has one.
 fn kind_of(state: u16) -> Option<&'static str> {
-    block_entities::of_block(registry().block_of(state).name)
+    block_entities::of(registry().block_index(state))
 }
 
 /// What a block looks like with these things in it: a bookshelf shows its books.

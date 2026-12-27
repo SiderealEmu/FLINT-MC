@@ -12,7 +12,6 @@ use crate::game::item::ItemStack;
 use crate::game::mob::MobType;
 use crate::game::predicate::{Target, tag_json};
 use crate::game::{inventory, loot};
-use crate::nbt::Tag;
 use serde_json::Value;
 
 /// A slot holder: an entity or a container block (vanilla `SlotProvider`).
@@ -220,7 +219,7 @@ impl Sim {
         let slots = self.slot_arg(a, "slots")?;
         if op == "modify" {
             let modifier = self.item_modifier(a)?;
-            return self.item_modify(src, target_kind, &target, &slots, &modifier);
+            return self.item_modify(src, target_kind, &target, &slots, modifier);
         }
         let (items, known) = if path.contains(&"with") {
             let Some(Arg::Item(input)) = a.get("item") else { return Err(CmdError::key("argument.item.id.invalid")) };
@@ -233,7 +232,7 @@ impl Sim {
             let modifier = if a.has("modifier") { Some(self.item_modifier(a)?) } else { None };
             let mut items = self.item_source_items(&source, &source_slots.src, src)?;
             if let Some(m) = &modifier {
-                let (at, m) = (self.command_loot(src), loot::Modifier::of(m));
+                let at = self.command_loot(src);
                 items = self.with_loot(at, |ctx| items.into_iter().map(|s| limit_size(m.apply(ctx, s))).collect());
             }
             if op != "override" && items.is_empty() {
@@ -261,8 +260,8 @@ impl Sim {
         self.item_feedback(src, target_kind, &target, &tr, known.as_ref(), "replace")
     }
 
-    fn item_modify(&mut self, src: &Source, kind: &str, target: &[Holder], slots: &SlotArg, modifier: &Value) -> CResult<i32> {
-        let (at, modifier) = (self.command_loot(src), loot::Modifier::of(modifier));
+    fn item_modify(&mut self, src: &Source, kind: &str, target: &[Holder], slots: &SlotArg, modifier: Arc<loot::Modifier>) -> CResult<i32> {
+        let at = self.command_loot(src);
         let mut change = |sim: &mut Sim, s: ItemStack| sim.with_loot(at.clone(), |ctx| limit_size(modifier.apply(ctx, s)));
         let mut sel = Selector::default();
         let mut tr = Tracker::new();
@@ -332,12 +331,12 @@ impl Sim {
         }
     }
 
-    fn item_modifier(&self, a: &Args) -> CResult<Value> {
+    fn item_modifier(&self, a: &Args) -> CResult<Arc<loot::Modifier>> {
         Ok(match a.get("modifier") {
-            Some(Arg::Inline(IdOrInline::Inline(tag))) => tag_json(tag),
-            Some(Arg::Inline(IdOrInline::Id(id))) if loot::exists("item_modifier", id) => Value::String(id.clone()),
+            Some(Arg::Modifier(m)) => m.get(),
+            Some(Arg::Inline(IdOrInline::Id(id))) if loot::exists("item_modifier", id) => Arc::new(loot::Modifier::named(id)),
             Some(Arg::Inline(IdOrInline::Id(id))) => return Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(id), t("minecraft:item_modifier")])),
-            _ => Value::Null,
+            _ => Arc::new(loot::Modifier::of(&Value::Null)),
         })
     }
 
@@ -397,7 +396,7 @@ impl Sim {
         let mut lent = None;
         match (ctx.block, &ctx.block_entity) {
             (Some((state, pos)), Some(Some(be))) => {
-                if let Some(ty) = crate::data::block_entities::of_block(registry().block_of(state).name).filter(|ty| is_container(ty)) {
+                if let Some(ty) = crate::data::block_entities::of(registry().block_index(state)).filter(|ty| is_container(ty)) {
                     lent = Some((pos, self.containers.insert(pos, crate::game::container::BlockInv::load(Some(be.clone()), ty))));
                 }
             }
@@ -442,7 +441,7 @@ impl Sim {
     /// `getItem`/`setItem` do), or fail with "not a container".
     pub(super) fn item_block_open(&mut self, pos: [i32; 3], source: bool, blocks: &mut Vec<[i32; 3]>) -> CResult<()> {
         let [x, y, z] = pos;
-        let ty = crate::data::block_entities::of_block(registry().block_of(self.world.get_block(x, y, z)).name);
+        let ty = crate::data::block_entities::of(registry().block_index(self.world.get_block(x, y, z)));
         if !ty.is_some_and(is_container) {
             let key = if source { "commands.item.source.not_a_container" } else { "commands.item.target.not_a_container" };
             return Err(CmdError::tr(key, vec![t(x), t(y), t(z)]));

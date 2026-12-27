@@ -444,8 +444,7 @@ fn load_file(kind: &str, name: &str) -> Option<Arc<Value>> {
     {
         let p = packs().read();
         if !p.is_empty() {
-            let key = if name.contains(':') { format!("{kind}/{name}") } else { format!("{kind}/minecraft:{name}") };
-            if let Some(v) = p.get(&key) {
+            if let Some(v) = p.get(&pack_key(kind, name)) {
                 return v.as_ref().map(Held::get);
             }
         }
@@ -523,8 +522,69 @@ pub fn block_drops_by(state: u16, tool: Option<&ItemStack>, block_entity: Option
 
 /// Whether a data-pack file exists ("item_modifier", "loot_table"...).
 pub fn exists(kind: &str, name: &str) -> bool {
-    load(kind, name).is_some()
+    // (What packs brought lies packed up, and need not be read for this.)
+    let brought = {
+        let p = packs().read();
+        if p.is_empty() { None } else { p.get(&pack_key(kind, name)).map(Option::is_some) }
+    };
+    brought.unwrap_or_else(|| load(kind, name).is_some())
 }
+
+fn pack_key(kind: &str, name: &str) -> String {
+    [kind, if name.contains(':') { "/" } else { "/minecraft:" }, name].concat()
+}
+
+/// A loot table or an item modifier written out in a command. It is made ready when it is first used, and
+/// again only once the data packs were loaded anew: functions use the same one many times in every tick.
+pub struct Written<T> {
+    tag: Tag,
+    made: parking_lot::RwLock<Option<(Age, Arc<T>)>>,
+}
+
+impl<T> Written<T> {
+    pub fn new(tag: Tag) -> Arc<Written<T>> {
+        Arc::new(Written { tag, made: Default::default() })
+    }
+
+    fn ready(&self, read: fn(&Value) -> T) -> Arc<T> {
+        let age = Age::now();
+        if let Some((of, made)) = &*self.made.read()
+            && *of == age
+        {
+            return made.clone();
+        }
+        let made = Arc::new(read(&super::predicate::tag_json(&self.tag)));
+        *self.made.write() = Some((age, made.clone()));
+        made
+    }
+}
+
+impl Written<Modifier> {
+    pub fn get(&self) -> Arc<Modifier> {
+        self.ready(Modifier::of)
+    }
+}
+
+impl Written<Whole> {
+    pub fn roll(&self, ctx: &Ctx) -> Vec<ItemStack> {
+        self.ready(|v| Whole(Table::of(v))).0.roll(ctx)
+    }
+}
+
+impl<T> std::fmt::Debug for Written<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        self.tag.fmt(f)
+    }
+}
+
+impl<T> PartialEq for Written<T> {
+    fn eq(&self, other: &Written<T>) -> bool {
+        self.tag == other.tag
+    }
+}
+
+/// A loot table that no file holds.
+pub struct Whole(Table);
 
 /// An item modifier: one function, a list of them, or an `item_modifier` id.
 pub struct Modifier(Steps);
@@ -532,6 +592,11 @@ pub struct Modifier(Steps);
 impl Modifier {
     pub fn of(m: &Value) -> Modifier {
         Modifier(Steps::of(m))
+    }
+
+    /// The one of a file.
+    pub fn named(id: &str) -> Modifier {
+        Modifier(Steps::named(id))
     }
 
     /// What it makes of one stack, as `/item modify` does: nothing may be left (`discard`).

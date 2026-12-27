@@ -46,6 +46,11 @@ pub enum Filter {
 }
 
 impl Filter {
+    /// Whether a look at the entity tells.
+    pub fn is_quick(&self) -> bool {
+        self.cost() == 0
+    }
+
     /// Which takes longer to ask of an entity.
     fn cost(&self) -> u8 {
         match self {

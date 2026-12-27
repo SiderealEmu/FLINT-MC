@@ -169,7 +169,7 @@ impl Fight {
         if let Some(e) = self.exit {
             c.insert("exit_portal_location", Tag::IntArray(e.to_vec()));
         }
-        c.insert("gateways", Tag::IntArray(self.gateways.clone()));
+        c.insert("gateways", Tag::List(3, self.gateways.iter().map(|&g| Tag::Int(g)).collect()));
         if !self.respawn_crystals.is_empty() {
             c.insert("respawn_crystals", Tag::List(11, self.respawn_crystals.iter().map(|u| crate::game::mob::save::uuid_tag(*u)).collect()));
         }

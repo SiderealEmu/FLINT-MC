@@ -740,7 +740,7 @@ impl Sim {
                 }
             }
         }
-        if !place.items.is_empty() && crate::data::block_entities::of_block(registry().block_of(self.bs(p)).name).is_some() {
+        if !place.items.is_empty() && crate::data::block_entities::of(registry().block_index(self.bs(p))).is_some() {
             self.load_container(p);
             let state = self.bs(p);
             if let Some(c) = self.containers.get_mut(&p) {
