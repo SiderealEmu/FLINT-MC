@@ -12,6 +12,8 @@ from .wit import Api, Type, pascal, snake
 
 # What is an id of the game, whole.
 IDS = {("entity", "kind"), ("item-stack", "id"), ("effect", "id")}
+# What the call of a command has, and a player has not.
+OF_CALLS = {"player", "args", "given", "command", "sender", "reply", "refuse"}
 OF_PYTHON = {"string": str, "f32": float, "f64": float, "list": list, "bool": bool} | dict.fromkeys(("s32", "u32", "u8", "u16", "s64", "u64"), int)
 
 
@@ -42,6 +44,10 @@ def _of(run, event: str | None, params, calls, api: Api, reads, asked, block):
     # (`who: Player` of a command, and `call.player`.)
     things |= {one.arg: (Type("named", name="player"), one.arg, False) for one in args if isinstance(one.annotation, ast.Name) and one.annotation.id == "Player"}
     is_command = any("command" in ast.unparse(one).split("(")[0] for one in run.decorator_list)
+    # (`def heal(player)` means the player, too.)
+    by_name = is_command and bool(args) and args[0].arg == "player" and args[0].annotation is None
+    if by_name:
+        things["player"] = (Type("named", name="player"), "player", False)
     times = Counter(node.id for node in ast.walk(run) if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load))
     times.update(one.arg for inner in ast.walk(run) if inner is not run and hasattr(inner, "args") and isinstance(inner.args, ast.arguments) for one in [*inner.args.args, *inner.args.kwonlyargs])
     things = {name: of for name, of in things.items() if name not in times}
@@ -88,6 +94,9 @@ def _of(run, event: str | None, params, calls, api: Api, reads, asked, block):
     call = takes[0] if is_command and takes and takes[0] not in things and takes[0] not in times else None
     ofs = {snake(member.name) for member in api.types["player"].members}
     for node in ast.walk(run):
+        if by_name and "player" in things and isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "player" and node.attr in OF_CALLS:
+            yield node.lineno, f"player is who runs /{run.name}, and has no `{node.attr}`: `def {run.name}(call)` is given the call, which has it, and call.player"
+            continue
         if call and isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == call and (node.attr in ofs or asked("Player", call, node.attr) == ""):
             yield node.lineno, f"{call} is the call of /{run.name}, which has no `{node.attr}`: did you mean `def {run.name}({call}: Player)`, which is given the player?"
         if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and (of := type_of(node.value)):

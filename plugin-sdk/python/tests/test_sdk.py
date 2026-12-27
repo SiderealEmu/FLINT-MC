@@ -134,6 +134,7 @@ class Says(unittest.TestCase):
         self.assertEqual(said(lambda: world.set_block((0, 1, 2), "stone")), "NameError: there is no world: did you mean server.set_block?")  # noqa: F821
         self.assertEqual(said(lambda: storage["a"]), "NameError: there is no storage: write `from flint_plugin import storage` at the top")  # noqa: F821
         self.assertEqual(said(lambda: self.server.give_item(1, "diamond", 5, "D")), 'TypeError: give_item takes 2 values (player, item), not 4: ItemStack("diamond", 5) is one value')
+        self.assertEqual(said(lambda: self.run_.sdk._commands.command("pay", args={"to": "player"})), "TypeError: @command takes no args=...: what is typed behind /pay are the parameters of its function, such as `def pay(player, to: Player, amount: int = 1)`")
         self.assertEqual(said(lambda: self.server.set_boss_bar(1, "a", "Hello", 0.5, "red")), "TypeError: set_boss_bar takes 3 values (player, id, bar), not 5: bar is one value, BossBar(title=..., progress=..., color=..., style=...)")
         self.assertEqual(said(lambda: self.server.set_time_of_day("dawn")), "TypeError: set_time_of_day: ticks is 'dawn', not a whole number")
         self.assertEqual(said(lambda: self.server.teleport(1, 0, 64, 0)), "TypeError: teleport takes 2 values (entity, to), not 4: (0, 64, 0) is one value")
@@ -902,7 +903,7 @@ class Waiting(unittest.TestCase):
             from flint_plugin import *
 
             @command
-            def heal(player: Player, by: int = 20):
+            def heal(player, by: int = 20):
                 player.set_health(by)
 
             @command
@@ -914,7 +915,7 @@ class Waiting(unittest.TestCase):
                 player.open_menu(title="Shop", items=["bread"])
 
             @command
-            def wrong(player): player.set_health(20)
+            def wrong(who): who.set_health(20)
 
             @command
             def odd(call): call.playr

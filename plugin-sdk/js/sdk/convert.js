@@ -170,7 +170,7 @@ const loose = new Set(['BlockPos', 'Location', 'Vec3'])
 
 // A dimension can be given by its id, with `minecraft:` left out or not. (server.js says which there are.)
 const vanilla = { 'minecraft:overworld': 'overworld', 'minecraft:the_nether': 'nether', 'minecraft:the_end': 'the-end' }
-export const known = { dimensions: () => [], things: new Map() }
+export const known = { dimensions: () => [], things: new Map(), skins: undefined }
 /** An item with its whole id, as the server tells of it: `minecraft:bread`. (run.js puts the plugin's own things there.) */
 export const inFull = item => item && (item.id.includes(':') ? item : { ...item, id: known.things.get(item.id) ?? `minecraft:${item.id}` })
 const byId = {
@@ -187,6 +187,8 @@ const asNamed = {
   },
   ButtonPicture: value => (typeof value === 'string' ? { item: value } : value),
   Leftover: value => (typeof value === 'string' ? { item: value } : value),
+  // `skin: 'Steve'` is a player's, unless the plugin has one of that name.
+  NpcSkin: value => (typeof value === 'string' && known.skins ? { [value.includes(':') || known.skins.has(value) ? 'custom' : 'player']: value } : value),
   // `ground: 'flat'` is a superflat world, `ground: 'overworld'` land like there.
   WorldGround: value => {
     if (value === 'flat') return { flat: [{ block: 'bedrock', height: 1 }, { block: 'dirt', height: 2 }, { block: 'grass_block', height: 1 }] }
@@ -255,7 +257,7 @@ const kinds = {
   variant(name, cases) {
     const all = new Map(Object.entries(cases).map(([tag, type]) => [tag, type === null ? null : converter(type)]))
     const wanted = `one of ${some(Object.keys(cases))}${byId[name] ? ' or the id of a dimension there is' : ''}`
-    // `skin: 'Steve'` may be a player's or one of the plugin's own.
+    // `skin: 'Steve'` may be a player's or one of the plugin's own. (Where those are not known here.)
     const ofText = Object.keys(cases).filter(tag => cases[tag] === 'string')
     const hint = value => (typeof value === 'string' && ofText.length ? `${wanted}: did you mean ${ofText.map(tag => `{ ${tag}: ${shown(value)} }`).join(' or ')}?` : wanted)
     // `{ title, buttons }` can only be a form with buttons.
@@ -531,7 +533,11 @@ export function converterOfAll(name, params) {
   const [, lastType] = params.at(-1) ?? []
   const [kind, fields] = types[lastType?.[0] === 'option' ? lastType[1] : lastType] ?? []
   const [begins, [ofBegin] = []] = kind === 'record' ? Object.entries(fields)[0] : []
+  // (`spawnNpc({ name: 'Bob', location: [0, 64, 0] })`)
+  const placed = params.length === 2 && params[0][1] === 'Location' && kind === 'record'
   const asOneValue = values => {
+    const at = placed && values.length === 1 && isPlain(values[0]) && ['at', 'location', 'position', 'pos'].find(key => values[0][key] !== undefined && !Object.hasOwn(fields, key))
+    if (at) return (({ [at]: place, ...what }) => [place, what])(values[0])
     // (`addEffect(player, 'speed', '10s', 1)`)
     const [id, duration, amplifier, ...others] = lastType === 'Effect' ? values.slice(all.length - 1) : []
     if (typeof id === 'string' && duration !== undefined && !isObject(duration) && !others.length) return [...values.slice(0, all.length - 1), { id, duration, ...(amplifier !== undefined && { amplifier }) }]

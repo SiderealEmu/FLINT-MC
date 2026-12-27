@@ -23,7 +23,7 @@ const { calls: ends, times, data, 'said-otherwise': otherwise, 'read-otherwise':
 const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner', 'player', 'shooter', 'target', 'vehicle', 'viewer', 'who'])
 
 /** What stands for these as well. */
-const ALSO = { 'button-picture': '  | (string & {})\n', dimension: '  | `${string}:${string}`\n', 'block-drops': '  | BlockDrop | Array<BlockDrop | string> | (string & {})\n', leftover: '  | (string & {})\n', 'world-ground': "  | 'flat' | (string & {})\n" }
+const ALSO = { 'button-picture': '  | (string & {})\n', dimension: '  | `${string}:${string}`\n', 'block-drops': '  | BlockDrop | Array<BlockDrop | string> | (string & {})\n', leftover: '  | (string & {})\n', 'npc-skin': '  | (string & {})\n', 'world-ground': "  | 'flat' | (string & {})\n" }
 const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point', flight: 'boolean' }
 /** What scripts may leave out though the API wants it, and what it is then. */
 const titled = { 'display-name': "as its `name` says: 'Ruby Ore' for `ruby_ore`" }

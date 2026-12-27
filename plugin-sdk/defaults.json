@@ -9,7 +9,7 @@
   "block-seat": { "turned": 0 },
   "block-sounds": { "volume": 1, "pitch": 1 },
   "book": { "author": "" },
-  "border": { "warning-blocks": 5, "warning-ticks": 300, "safe-blocks": 5, "damage-per-block": 0.2 },
+  "border": { "center-x": 0, "center-z": 0, "warning-blocks": 5, "warning-ticks": 300, "safe-blocks": 5, "damage-per-block": 0.2 },
   "boss-bar": { "progress": 1, "color": "purple", "style": "solid" },
   "building": { "entities": [], "offset": [0, 0, 0], "name": "", "author": "", "unknown": [] },
   "button-form": { "body": "", "pictures": [] },

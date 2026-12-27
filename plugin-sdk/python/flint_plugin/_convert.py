@@ -406,6 +406,8 @@ also_takes = {
 
 # The items and blocks the plugin brings: their whole ids by their names. (_run.py puts them there.)
 things = {}
+# (And its skins.)
+skins = set()
 
 
 def in_full(item):
@@ -548,7 +550,14 @@ def ground_named(value):
     return raw.WorldGround_Empty() if value in ("void", "nothing") else raw.WorldGround_Like("overworld" if value == "normal" else value)
 
 
-as_named = {"WorldGround": ground_named, "BlockDrops": drops_named, "ButtonPicture": lambda value: raw.ButtonPicture_Item(value) if isinstance(value, str) else None, "Leftover": lambda value: raw.Leftover_Item(value) if isinstance(value, str) else None}
+def skin_named(value):
+    """`skin="Steve"` is a player's, unless the plugin has one of that name."""
+    if not isinstance(value, str):
+        return None
+    return raw.NpcSkin_Custom(value) if ":" in value or value in skins else raw.NpcSkin_Player(value)
+
+
+as_named = {"NpcSkin": skin_named, "WorldGround": ground_named, "BlockDrops": drops_named, "ButtonPicture": lambda value: raw.ButtonPicture_Item(value) if isinstance(value, str) else None, "Leftover": lambda value: raw.Leftover_Item(value) if isinstance(value, str) else None}
 
 
 def variant(name: str, cases):

@@ -123,6 +123,7 @@ const later = plugin.content?.later === true
 const [ours, ownEvents] = later ? [undefined, new Map()] : ownOf(contentGiven(), self.id, { kinds, told: toldOf }, at => server.getBlock(at))
 const withNames = adds => {
   for (const { name } of [...adds.items, ...adds.blocks]) spoken.things.set(name, `${self.id}:${name}`)
+  spoken.skins = new Set(adds.skins.map(skin => skin.name))
   return adds
 }
 const adds = later ? undefined : withNames(contentOf(ours))

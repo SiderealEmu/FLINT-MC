@@ -547,6 +547,7 @@ def disable(run: Callable[[], Any], /) -> Callable[..., Any]:
 LOOSE = {
     "block-drops": ["Sequence[BlockDropLike]", "str"],
     "leftover": ["str"],
+    "npc-skin": ["str"],
     "world-ground": ["str"],
     "block-area": ["Area"],
     "button-picture": ["str"],

@@ -12,6 +12,7 @@
 """
 
 from pathlib import Path as _Path
+from typing import Annotated, Literal
 
 from . import on, server
 from . import types as _types
@@ -41,8 +42,8 @@ def file(name: str) -> bytes:
 
 
 __all__ = [
-    "about", "after", "Area", "ask", "building_parts", "Command", "command", "CommandCall", "content", "Database", "db", "Dice",
-    "dimension_id", "every", "fetch", "file", "fill_in", "find_place", "item_data", "job", "JobError", "land", "LandChunk", "Later", "Noise", "on",
+    "about", "after", "Annotated", "Area", "ask", "building_parts", "Command", "command", "CommandCall", "content", "Database", "db", "Dice",
+    "dimension_id", "every", "fetch", "file", "fill_in", "find_place", "item_data", "job", "JobError", "land", "LandChunk", "Later", "Literal", "Noise", "on",
     "open_menu", "OpenMenu", "progress", "Refuse", "Response", "server", "ServerError", "Settings", "settings", "sleep", "SlotClick", "snbt",
     "Storage", "storage", "tcp", "TcpLine", "WebSocket", "websocket", "when_loaded", "word", "Work",
 ]

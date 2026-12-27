@@ -262,6 +262,9 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   assert.deepEqual(shop.items.map(({ slot, item }) => [slot, item.id]), [[0, 'diamond'], [8, 'bread']])
   assert.deepEqual(say('a time', (s, p) => s.sendTitle(p, 'Hi', '', '0.5s', '1m')), [['sendTitle', 7, 'Hi', '', 10, 1200, 20]])
   assert.deepEqual(say('a time inside', (s, p) => s.addEffect(p, { id: 'speed', duration: '10s' }))[0][2].duration, 200)
+  const bob = skin => say('a place and what is there', s => s.spawnNpc({ name: 'Bob', skin, location: [2, 64, 2] })).map(([call, at, npc]) => [call, at.x, npc.name, npc.skin])
+  assert.deepEqual(bob('Steve'), [['spawnNpc', 2, 'Bob', { tag: 'player', val: 'Steve' }]])
+  assert.deepEqual([bob('a:keeper')[0][3], bob('default')[0][3]], [{ tag: 'custom', val: 'a:keeper' }, { tag: 'default' }])
   assert.deepEqual(say('times of day', s => (s.setTimeOfDay('noon'), s.setTimeOfDay(5))), [['setTimeOfDay', 6000], ['setTimeOfDay', 5]])
   assert.deepEqual(say('an effect', (s, p) => s.addEffect(p, 'speed', '10s', 1))[0][2], { id: 'speed', amplifier: 1, duration: 200, particles: true })
   assert.deepEqual(say('other spellings', (s, p) => (s.setGameMode(p, 'Creative'), s.swingArm(p, 'MAIN_HAND'))).map(c => c[2]), ['creative', 'main-hand'])
@@ -662,7 +665,7 @@ test('what a call takes besides can be named', async () => {
       server.explode({ at: player, power: 2 })
       const wrongs = [
         () => server.sendTitle(player, 'Go!', { stay: '2s', fadein: 1 }), () => server.spawnParticle('crit', player, { amount: 5 }), () => server.setVelocity(player, 1),
-        () => server.setEquipment(player, 'head', { item: 'diamond', count: 2 }), () => server.spawnNpc(player, { name: 'Bo', skin: 'Steve' }),
+        () => server.setEquipment(player, 'head', { item: 'diamond', count: 2 }), () => server.spawnNpc(player, { name: 'Bo', skin: { name: 'Steve' } }),
       ]
       for (const wrong of wrongs) try { wrong(); console.log('no') } catch (error) { console.log(error.message) }
     },
@@ -683,7 +686,7 @@ test('what a call takes besides can be named', async () => {
     'spawnParticle takes no "amount": did you mean count? What can be named there is count, spread, speed, only',
     'setVelocity: velocity is 1, not an object with x, y, z (setVelocity takes id, velocity)',
     'setEquipment: item has "item", which means nothing there: did you mean id? It can have id, count, name, lore, enchantments, damage, components',
-    'spawnNpc: npc.skin is "Steve", not one of default, player, custom, textures: did you mean { player: "Steve" } or { custom: "Steve" }?',
+    'spawnNpc: npc.skin is { name }, not one of default, player, custom, textures',
   ])
 })
 

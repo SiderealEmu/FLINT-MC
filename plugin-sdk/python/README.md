@@ -180,8 +180,6 @@ A command is a function. Its name is the command's, the first line of its text i
 what comes after the command:
 
 ```python
-from typing import Annotated, Literal
-
 @command(op_level=2, aliases=["prize"])
 def reward(call, who: Player, count: Annotated[int, range(1, 65)] = 1, *, reason: str = "for being there"):
     """Gives somebody diamonds"""
@@ -230,8 +228,8 @@ def set_arena(player: Player, name: str):
 ```
 
 What comes first is the call. `call.reply(...)` answers whoever ran it, also after an `await`; `call.player` is the player,
-or `None` for the console and command blocks; `call.args` has the words as they were typed. A function that says it takes a
-`Player` first (`def go(player: Player)`) is given the player who runs it, and the console is told that only players can. Other completions for a `str` (Java only):
+or `None` for the console and command blocks; `call.args` has the words as they were typed. A function that takes a
+`player` first (`def go(player)`, or anything that is said to be a `Player`) is given the player who runs it, and the console is told that only players can. Other completions for a `str` (Java only):
 
 ```python
 @command
