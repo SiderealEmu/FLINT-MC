@@ -49,7 +49,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.149.0";
+pub const API_VERSION: &str = "0.150.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -4465,6 +4465,18 @@ impl server::Host for State {
         self.meeting(player).statistics(player)
     }
 
+    fn statistic_of(&mut self, uuid: String, kind: String, what: String) -> Result<i32, String> {
+        self.host().statistic_of(&uuid, &kind, &what)
+    }
+
+    fn top_statistic(&mut self, most: u32, kind: String, what: String) -> Result<Vec<Ranked>, String> {
+        self.host().top_statistic(most, &kind, &what)
+    }
+
+    fn has_played_before(&mut self, player: i32) -> bool {
+        self.meeting(player).has_played_before(player)
+    }
+
     fn set_statistic(&mut self, player: i32, kind: String, what: String, value: i32) -> Result<(), String> {
         self.host().set_statistic(player, &kind, &what, value)
     }
@@ -4577,8 +4589,16 @@ impl server::Host for State {
         self.meeting(player).set_ender_slot(player, slot, item.as_ref())
     }
 
+    fn set_ender_chest(&mut self, player: i32, items: Vec<Option<ItemStack>>) -> Result<(), String> {
+        self.meeting(player).set_ender_chest(player, &items)
+    }
+
     fn container(&mut self, pos: BlockPos) -> Option<Vec<Option<ItemStack>>> {
         self.beside(pos).container(pos)
+    }
+
+    fn set_container(&mut self, pos: BlockPos, items: Vec<Option<ItemStack>>) -> Result<(), String> {
+        self.changing(pos).set_container(pos, &items)
     }
 
     fn set_container_slot(&mut self, pos: BlockPos, slot: u32, item: Option<ItemStack>) -> Result<(), String> {

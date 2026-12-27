@@ -167,7 +167,8 @@ def nameless_in(text: str, given: list[str]) -> list[tuple[int, str]]:
     for scope in scopes:
         scopes += scope.get_children()
         for symbol in scope.get_symbols():
-            if scope is not scopes[0] and not symbol.is_global():
+            # (Python takes a function `top` for the whole file: `is_global` says yes to all that is in it.)
+            if scope is not scopes[0] and not symbol.is_declared_global() and (symbol.is_local() or symbol.is_free()):
                 continue
             if symbol.is_assigned() or symbol.is_imported() or symbol.is_namespace():
                 there.add(symbol.get_name())

@@ -28,7 +28,7 @@ const WORDS: &[(&str, &str)] = &[
     ("player.suffix", "the same with suffix"),
     ("player.value", "any other text of theirs or their group's: {player.value:title}"),
     ("player.score", "their score of an objective: {player.score:kills}"),
-    ("player.statistic", "one of their statistics, custom, mined, killed...: {player.statistic:custom/deaths}"),
+    ("player.statistic", "one of their statistics: {player.statistic:deaths}, {player.statistic:mined/stone}, {player.statistic:mined} for all of a kind"),
     ("server.online", "how many players are online"),
     ("server.max", "how many can be"),
     ("server.tps", "how many ticks a second the game does (20: all is well)"),
@@ -93,7 +93,7 @@ impl Sim {
             "player.team" => self.cmd.scores.team_of(&p.snap.name)?.name.clone(),
             "player.score" => Host::score(self, &p.snap.name, detail)?.to_string(),
             "player.statistic" => {
-                let (kind, what) = detail.split_once('/')?;
+                let (kind, what) = detail.split_once('/').unwrap_or((detail, ""));
                 Host::statistic(self, id, kind, what).ok()?.to_string()
             }
             _ => {

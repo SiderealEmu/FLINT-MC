@@ -102,8 +102,9 @@ export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
   /**
    * The same by the names of the parts, one behind the other: `{ to: 'player', amount: '1..1000', reason: 'text?' }`. What ends in a `?` may be
    * left out. `{ amount: { type: 'whole', min: 1, max: 1000, optional: true } }` says it in more words. A `text` at the end takes all that is typed there.
+   * A text is read as `forms` is: `'<to:player> [reason...]'`.
    */
-  args?: Record<string, string | string[] | CommandTakesLike | CommandArg> | Array<string | (CommandArg & { name: string })>
+  args?: string | Record<string, string | string[] | CommandTakesLike | CommandArg> | Array<string | (CommandArg & { name: string })>
   /**
    * How long each player waits until they can use it again: `'30s'`, `'1d'`. They are told how long that still is. It outlasts a restart, and
    * does not begin when `run` returns `false`, says `refuse(...)` or fails. The console never waits.
@@ -116,7 +117,7 @@ export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
    * a list of players, a place, an item... A part that was not typed is not there. The call has them by these names as well
    * (`run({ player, to, amount })`), and they follow it, without `forms` the words of `args`: `run({ player }, name = 'home')`.
    */
-  run?(call: CommandCall & { given: Record<string, any>; reply(message: string): void; refuse(why: string): void } & Record<string, any>, ...given: any[]): boolean | string | void | Promise<string | void>
+  run?(call: CommandCall & { given: Record<string, any>; reply(message: string): void; refuse(why: string): void } & Record<string, any>, ...given: any[]): boolean | string | string[] | void | Promise<boolean | string | string[] | void>
   /** Words that could stand where the last of `args` is; the SDK leaves out those that do not fit. */
   complete?(call: CommandCall): string[] | void
 }
@@ -125,7 +126,7 @@ export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
  * '<name>', run() {} } }` is `/home`, `/home set` and `/home delete <name>`. `args` has what follows these words.
  */
 export interface CommandWords {
-  [word: string]: Command | CommandWords | ((...of: Parameters<NonNullable<Command['run']>>) => boolean | string | string[] | void | Promise<string | void>) | CommandSpecLike[keyof CommandSpecLike] | Command['forms']
+  [word: string]: Command | CommandWords | ((...of: Parameters<NonNullable<Command['run']>>) => boolean | string | string[] | void | Promise<boolean | string | string[] | void>) | CommandSpecLike[keyof CommandSpecLike] | Command['forms']
 }
 
 export interface Word {

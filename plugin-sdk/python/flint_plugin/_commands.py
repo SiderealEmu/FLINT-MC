@@ -319,15 +319,24 @@ class Command:
             raise self._no_player(call, error)
         if inspect.iscoroutine(result):
             return self._waits(call, result)
-        # A text that comes back is the answer.
-        return call.reply(result) if isinstance(result, str) else result
+        return self._said(call, result)
+
+    @staticmethod
+    def _said(call: CommandCall, result):
+        # A text that comes back is the answer, and so are several, each a line.
+        lines = [result] if isinstance(result, str) else result
+        if not isinstance(lines, (list, tuple)) or not all(isinstance(line, str) for line in lines):
+            return result
+        for line in lines:
+            call.reply(line)
+        return None
 
     async def _waits(self, call: CommandCall, result):
         try:
             said = await result
             if said is False:
                 call._not_used()
-            return call.reply(said) if isinstance(said, str) else said
+            return self._said(call, said)
         except Refuse as refused:
             call.refuse(str(refused))
         except Exception as error:

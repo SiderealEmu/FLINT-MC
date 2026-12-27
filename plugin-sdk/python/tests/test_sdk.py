@@ -200,6 +200,11 @@ class Says(unittest.TestCase):
         for by in (7, uuid, "Steve"):
             self.server.get_player(by)
         self.assertEqual([tuple(asked) for asked in self.run_.take()], [("get_player", 7), ("player_by_uuid", uuid), ("find_player", "Steve")])
+        self.server.statistic(7, "play_time")
+        self.server.statistic_of(uuid, "mined")
+        self.assertEqual([tuple(asked) for asked in self.run_.take()], [("statistic", 7, "play_time", ""), ("statistic_of", uuid, "mined", "")])
+        with self.assertRaisesRegex(TypeError, r"server\.statistic_of\(uuid, \.\.\.\) says it"):
+            self.server.statistic(uuid, "mined")
 
     def test_what_an_item_does_beside_its_name(self):
         t, convert = self.t, self.run_.sdk._convert.convert
@@ -595,7 +600,7 @@ class Events(unittest.TestCase):
             def info(call): "Says it"; return "told"
 
             @command("plain set")
-            def set_it(call): return "set"
+            def set_it(call): return ["set", "twice"]
 
             @delete.complete
             def names(call): return [f"x{call.args}"]
@@ -619,7 +624,7 @@ class Events(unittest.TestCase):
         self.assertEqual(run.command("arena delete x", delete=V.Text("delete"), name=V.Text("x")), [("reply", "x 1")])
         self.assertEqual([asked for asked in run.command("arena admin info", steve) if asked[0] != "has_permission"], [("refuse", "You may not use /arena admin info")])
         self.assertEqual((run.command("plain"), run.answer), ([], t.Outcome.CANCEL))
-        self.assertEqual(run.command("plain set"), [("reply", "set")])
+        self.assertEqual(run.command("plain set"), [("reply", "set"), ("reply", "twice")])
         self.assertEqual(run.events.on_complete(t.CommandSender.CONSOLE, "arena", ["remove", "x"]), ["x['x']"])
 
     def test_settings(self):

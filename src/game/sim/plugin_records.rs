@@ -4,6 +4,7 @@
 
 use super::bed::Spawn;
 use super::commands::{border, locate, predicate::LootCtx};
+use super::plugin_tops::Asked;
 use super::plugins::{api_dim, api_stack, game_dim};
 use super::*;
 use crate::data::start_files::full;
@@ -13,10 +14,6 @@ use crate::plugin as pl;
 use crate::world::worldgen::structure;
 
 const GONE: &str = "that player is not online";
-
-fn stat(kind: &str, what: &str) -> Result<Stat, String> {
-    Stat::parse(kind, what).ok_or_else(|| format!("there is no statistic {kind} {what}"))
-}
 
 /// The points of interest a name or a tag stands for.
 fn points(what: &str) -> Result<Vec<Kind>, String> {
@@ -83,8 +80,8 @@ impl Sim {
     // ---------- statistics ----------
 
     pub(super) fn plug_statistic(&self, id: i32, kind: &str, what: &str) -> Result<i32, String> {
-        let stat = stat(kind, what)?;
-        self.players.get(&id).map(|p| p.stats.get(stat)).ok_or_else(|| GONE.into())
+        let asked = Asked::read(kind, what)?;
+        self.players.get(&id).map(|p| asked.of(&p.stats)).ok_or_else(|| GONE.into())
     }
 
     pub(super) fn plug_statistics(&self, id: i32) -> Vec<(String, String, i32)> {
@@ -94,7 +91,8 @@ impl Sim {
     }
 
     pub(super) fn plug_set_statistic(&mut self, id: i32, kind: &str, what: &str, value: i32) -> Result<(), String> {
-        let (stat, was) = (stat(kind, what)?, self.plug_statistic(id, kind, what)?);
+        let Asked::One(stat) = Asked::read(kind, what)? else { return Err(format!("which one of `{kind}`?")) };
+        let was = self.plug_statistic(id, kind, what)?;
         if value < 0 {
             return Err("a statistic is 0 or more".into());
         }

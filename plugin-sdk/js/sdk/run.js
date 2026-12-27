@@ -77,6 +77,9 @@ for (const [name, told] of Object.entries(toldOf)) {
   if (names.some((one, i) => one.length > 1 && told.includes(one) && one !== told[i])) odd.push(`${name}(${names.join(', ')}) is told other things, or in another order: ${name}(${told.join(', ')})`)
 }
 
+if (typeof plugin.onCommand === 'function' && plugin.commands && !code.includes('registerCommand'))
+  odd.push('`onCommand` hears nothing of what is in `commands`, which goes to its `run`: `onPlayerCommand(player, line)` hears of every command that a player types')
+
 if (wrong.length) throw new TypeError(wrong.join('\n  '))
 
 // ----- who it is and what it adds: made once, when the plugin is built -----
@@ -269,7 +272,9 @@ function runCommand(sender, name, args) {
   }
   const heard = said => {
     if (said === false) turn?.back()
-    return typeof said === 'string' ? void reply(said) : said
+    // (`return lines`: each is a line.)
+    const lines = typeof said === 'string' ? [said] : Array.isArray(said) && said.every(line => typeof line === 'string') ? said : undefined
+    return lines ? lines.forEach(reply) : said
   }
   // (The server asks for what the whole command needs.)
   if (words && player && !(part.permission ? server.hasPermission(player.id, part.permission) : player.opLevel >= part.opLevel)) {

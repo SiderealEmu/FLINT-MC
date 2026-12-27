@@ -289,12 +289,12 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
 - **One player at a time:** `set_flight` and `get_flight`, `boost_glide`, `hold_still`, `hide_player`, `show_player`,
   `can_see` and `set_unnoticed_by`, `set_player_time` and `set_player_weather`, `set_list_name`,
   `set_list_order`, `set_name_tag`,
-  `open_inventory`, `open_workstation`, `open_disposal`, and `known_players` and
+  `open_inventory`, `open_workstation`, `open_disposal`, `has_played_before`, and `known_players` and
   `get_away_player` for those who are not here: see [Looking after players](players.md#looking-after-players).
 - **Who may come in, and the server's settings:** `bans`, `add_ban`, `lift_ban`, `allow_list`,
   `set_allowed`, `operators`, `set_operator`, `player_address`, `server_setting` and
   `set_server_setting`: see [Running the server](server.md#running-the-server).
-- **What the game counts, and where things are:** `statistic` and `set_statistic`,
+- **What the game counts, and where things are:** `statistic` and `set_statistic`, `statistic_of` and `top_statistic`,
   `advancements`, `get_advancement`, `grant_advancement` and `revoke_advancement`,
   `respawn_point`, `player_border` and `set_player_border`; `find_place`, `points_of_interest`, `set_biome`, `light`,
   `roll_loot`, `get_border` and `set_border`: see [Records, borders and finding places](players.md#records-borders-and-finding-places).
@@ -387,7 +387,7 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
 - **Blocks:** `get_block` (air where the land is still to be made; `is_loaded` tells), `set_block`,
   `set_block_property`, `break_block` (with or without drops),
   `block_data` and `merge_block_data` (signs, spawners and other block entities),
-  `container` and `set_container_slot` (chests, barrels, hoppers, furnaces, jukeboxes,
+  `container`, `set_container_slot` and `set_container` (chests, barrels, hoppers, furnaces, jukeboxes,
   campfires, bookshelves, shelves, pots and lecterns, and blocks of your own that hold
   items),
   `insert_item` and `extract_item` (as a hopper does; see [machines](machines.md#machines)),

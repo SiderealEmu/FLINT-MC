@@ -134,6 +134,7 @@ class Unknown(unittest.TestCase):
             "def f(a, *b, c=1, **d):\n    def g():\n        nonlocal a\n        a = b, c, d, __file__, __name__\n    return lambda h: (h, g, [i for i in b])",
             "with open('x') as f: pass\nfor a, (b, *c) in f: a, b, c\nmatch a:\n    case {'x': d, **e} | [d, *e]: d, e\nif (n := 1): n\ntry: pass\nexcept OSError as err: err\ndel n",
             "class A:\n    x = 1\n    def f(self): return __class__, super().f(), A",
+            "def top(a, b=1):\n    global x\n    x = 1\n    return [c for c in (a, b)]\nprint(x)",
         ):
             self.assertEqual(self.odd(code), [], code)
 

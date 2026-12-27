@@ -59,6 +59,12 @@ fn statistics_can_be_read_and_set() {
     assert_eq!((s.statistic(id, "mined", "stone"), s.score(&name, "dug")), (Ok(3), Some(3)));
     s.award_custom(id, custom::JUMP, 2);
     assert_eq!(s.statistic(id, "custom", "jump"), Ok(2));
+    // One of `custom` by its name alone, and all of a kind together.
+    s.set_statistic(id, "mined", "dirt", 4).unwrap();
+    assert_eq!([s.statistic(id, "jump", ""), s.statistic(id, "mined", ""), s.statistic(id, "minecraft:crafted", "")], [Ok(2), Ok(7), Ok(0)]);
+    s.set_statistic(id, "jump", "", 5).unwrap();
+    assert_eq!(s.statistic(id, "custom", "minecraft:jump"), Ok(5));
+    assert!(s.set_statistic(id, "mined", "", 5).unwrap_err().contains("which one"));
     assert!(s.statistic(id, "mined", "cheese").is_err() && s.statistic(id, "eaten", "stone").is_err());
     assert!(s.set_statistic(id, "custom", "jump", -1).is_err() && s.statistic(999, "custom", "jump").is_err());
 }

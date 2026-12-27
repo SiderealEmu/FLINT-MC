@@ -54,6 +54,11 @@ function partsOf(command, name, where, names) {
   const cooldown = more.cooldown === undefined ? 0 : ticks(more.cooldown, `${where}.cooldown`)
   delete more.cooldown
   let [left, last] = [{}]
+  // (`args: '<to:player> <amount:1..64>'` says it as `forms` does.)
+  if (forms === undefined && typeof more.args === 'string') {
+    forms = more.args
+    delete more.args
+  }
   if (forms === undefined && more.args !== null && typeof more.args === 'object') {
     ;({ forms, left, last } = formsOfArgs(more.args, `${where}.args`))
     delete more.args

@@ -211,7 +211,7 @@ and complete it, and a line that does not fit never gets to the function:
 | `*, reason: str` | the rest of the line as one text |
 
 A parameter with a default may be left out. `raise Refuse("Not now")` tells them why not, in red, and the command has failed;
-a function that returns `False` shows how it is used, and a text it returns is the answer. A command with several ways to write it says them itself, and what was
+a function that returns `False` shows how it is used, and a text it returns is the answer (a list of texts: its lines). A command with several ways to write it says them itself, and what was
 not typed is `None` or the default:
 
 ```python
@@ -446,6 +446,9 @@ found = db.get("SELECT * FROM homes WHERE owner = ? AND name = ?", player.uuid, 
 ```
 
 The values can be one tuple or list as well (`(player.uuid, "home")`), or have names: `WHERE owner = :owner`, `{"owner": player.uuid}`.
+
+What the game counts itself needs no keeping: `player.statistic("deaths")`, `player.statistic("mined")` for all blocks, and
+`server.top_statistic(10, "play_time")` for a list of who has the most, online or not (`name`, `uuid`, `value`; a time is in ticks).
 
 On an item stands what its `components` say: `ItemStack("tripwire_hook", name="Key", components={"custom_data": {"door": 3}})`,
 and `item_data(item).get("door")` reads it ([what else an item has](../guide/items.md#what-else-an-item-has)).

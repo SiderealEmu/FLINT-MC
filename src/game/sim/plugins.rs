@@ -870,7 +870,7 @@ impl Sim {
     }
 
     /// The live inventory of a container block (its loot unpacked), if it is one.
-    fn plug_container(&mut self, pos: pl::BlockPos) -> Result<[i32; 3], String> {
+    pub(super) fn plug_container(&mut self, pos: pl::BlockPos) -> Result<[i32; 3], String> {
         let at = self.plug_block_itself(pos)?;
         let ty = crate::data::block_entities::of(registry().block_index(self.world.get_block(at[0], at[1], at[2])));
         if !ty.is_some_and(|t| commands::itemcmd::is_container(t) || matches!(t, "campfire" | "lectern")) {
@@ -3336,6 +3336,10 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn set_ender_chest(&mut self, id: i32, items: &[Option<pl::ItemStack>]) -> Result<(), String> {
+        self.plug_set_ender_chest(id, items)
+    }
+
     fn container(&mut self, pos: pl::BlockPos) -> Option<Vec<Option<pl::ItemStack>>> {
         let at = self.plug_container(pos).ok()?;
         self.containers.get(&at).map(|c| c.items.iter().map(api_stack).collect())
@@ -3347,6 +3351,10 @@ impl pl::Host for Sim {
         self.fill_slot(at, slot as usize, stack)?;
         self.send_block_changes();
         Ok(())
+    }
+
+    fn set_container(&mut self, pos: pl::BlockPos, items: &[Option<pl::ItemStack>]) -> Result<(), String> {
+        self.plug_set_container(pos, items)
     }
 
     fn insert_item(&mut self, pos: pl::BlockPos, item: &pl::ItemStack, side: Option<pl::Direction>) -> Result<Option<pl::ItemStack>, String> {
@@ -4755,6 +4763,18 @@ impl pl::Host for Sim {
 
     fn statistics(&self, id: i32) -> Vec<(String, String, i32)> {
         self.plug_statistics(id)
+    }
+
+    fn statistic_of(&mut self, uuid: &str, kind: &str, what: &str) -> Result<i32, String> {
+        self.plug_statistic_of(uuid, kind, what)
+    }
+
+    fn top_statistic(&mut self, most: u32, kind: &str, what: &str) -> Result<Vec<pl::Ranked>, String> {
+        self.plug_top_statistic(most, kind, what)
+    }
+
+    fn has_played_before(&self, id: i32) -> bool {
+        self.players.get(&id).is_some_and(|p| !p.newcomer)
     }
 
     fn set_statistic(&mut self, id: i32, kind: &str, what: &str, value: i32) -> Result<(), String> {

@@ -431,8 +431,8 @@ commands: {
 }
 ```
 
-`reply` answers whoever ran it, also after an `await`. A text that `run` returns is an answer as well: `ping: () => 'pong'`,
-and a command that always says the same can be just that: `rules: '§eBe nice.'`.
+`reply` answers whoever ran it, also after an `await`. A text that `run` returns is an answer as well: `ping: () => 'pong'`
+(a list of texts are its lines), and a command that always says the same can be just that: `rules: '§eBe nice.'`.
 `refuse('Not enough coins')` beside `reply` says it in red, and the command has failed.
 
 With `forms` a command says how it is written. Both editions then show and complete its parts, only what fits
@@ -574,6 +574,9 @@ const home = db.get('SELECT * FROM homes WHERE owner = ? AND name = ?', player.u
 ```
 
 The values can be one list as well (`[player.uuid, 'home']`), or have names: `WHERE owner = :owner`, `{ owner: player.uuid }`.
+
+What the game counts itself needs no keeping: `player.statistic('deaths')`, `player.statistic('mined')` for all blocks, and
+`server.topStatistic(10, 'play_time')` for a list of who has the most, online or not (`name`, `uuid`, `value`; a time is in ticks).
 
 ## What the plugin adds
 

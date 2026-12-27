@@ -324,7 +324,15 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   assert.deepEqual(say('a colour', (s, p) => s.fadeScreen(p, '#ff8800', 1, 2, 3))[0][2], 0xff8800)
   const uuid = '63e21151-f282-3ed8-b57c-75da3ac886a3'
   assert.deepEqual(say('a player by anything', (s, p) => (s.getPlayer(p), s.getPlayer('63e21151-f282-3ed8-b57c-75da3ac886a3'), s.getPlayer('Steve'))), [['getPlayer', 7], ['playerByUuid', uuid], ['findPlayer', 'Steve']])
+  assert.deepEqual(say('a statistic', (s, p) => (p.statistic('play_time'), s.statistic(p, 'mined', 'stone'), s.statisticOf({ uuid, name: 'Al' }, 'mined'), s.topStatistic(3, 'deaths'))), [
+    ['statistic', 7, 'play_time', ''],
+    ['statistic', 7, 'mined', 'stone'],
+    ['statisticOf', uuid, 'mined', ''],
+    ['topStatistic', 3, 'deaths', ''],
+  ])
   assert.deepEqual(errors, [])
+  say('', s => s.statistic(uuid, 'mined'))
+  assert.match(errors.pop(), /not a player or its id: server\.statisticOf\(uuid, \.\.\.\) says it/)
   say('', (s, p) => s.showForm(p, { title: 'Hi', fields: [{ type: 'colour', label: 'x' }] }))
   say('', (s, p) => s.showForm(p, { title: 'Hi', fields: [{ type: 'toggle', label: 'x', value: true }] }))
   assert.deepEqual(errors.splice(0).map(line => line.slice('onJoin failed: TypeError: '.length)), [
@@ -525,7 +533,7 @@ test('how a command is written, as its help says it', async () => {
     [['at', 'word'], ['where', 'position']],
   ])
   const { plugin, take } = await run(`import { sleep } from 'flint-plugin'
-  export default { commands: { rules: 'Be nice.', buy: async ({ refuse }) => { refuse('too poor'); await sleep(1); refuse('still') } } }`)
+  export default { commands: { rules: 'Be nice.', top: () => ['One', 'Two'], buy: async ({ refuse }) => { refuse('too poor'); await sleep(1); refuse('still') } } }`)
   plugin.enable()
   take()
   plugin.events.onCommand({ tag: 'player', val: player }, 'buy', [])
@@ -534,6 +542,8 @@ test('how a command is written, as its help says it', async () => {
   assert.deepEqual(plain(take()), [['sendMessage', 7, '§cstill']])
   plugin.events.onCommand({ tag: 'player', val: player }, 'rules', [])
   assert.deepEqual(plain(take())[0], ['reply', 'Be nice.'])
+  plugin.events.onCommand({ tag: 'player', val: player }, 'top', [])
+  assert.deepEqual(plain(take()).slice(-2), [['reply', 'One'], ['reply', 'Two']])
   assert.deepEqual(await forms('<name> <until:yes-no>'), [[['name', 'text'], ['until', 'yes-no']]])
   // The same by the names of the parts.
   const { plugin: named, take: taken } = await run(`export default { commands: {
@@ -544,11 +554,13 @@ test('how a command is written, as its help says it', async () => {
   const pays = await run(`export default { commands: {
     pay: { args: { to: 'player', amount: '1..1000', 'note?': 'text' }, run: ({ given, args }, to, amount, note) => [args.length, to.name, amount, note, given.amount].join() },
     mode: { args: { how: 'on|off', many: { whole: [1, 9] } }, run() {} },
+    jail: { args: '<who:player> [time:time]', run() {} },
   } }`)
   pays.plugin.enable()
   assert.deepEqual(plain(pays.take()).map(([, spec]) => spec.forms.map(form => form.map(({ name, takes }) => `${name}:${takes.tag}`).join(' '))), [
     ['to:player amount:whole', 'to:player amount:whole note:rest'],
     ['how:choice many:whole'],
+    ['who:player', 'who:player time:time'],
   ])
   // As others say them, and what was typed by its name.
   let given = []
@@ -684,6 +696,7 @@ test('events that are told something else than the plugin thinks', async () => {
   ])
   assert.deepEqual(await warned('onInteract: async (player, hand, held) => {}, onChat({ name }, message) {}, onJoin: function (p) {}, onQuit: () => {}'), [])
   assert.equal((await warned('onChat: async (message, player) => {}')).length, 1)
+  assert.match((await warned('onCommand(player, command) {}, commands: { hi: () => "Hi" }'))[0], /`onPlayerCommand\(player, line\)` hears of every command/)
   assert.deepEqual(await warned("depend: ['bank'], join() {}, start() {}, stop() {}, onQuit() { this.stop() }, helper() {}"), [
     "`depend` beside `enable` is the plugin's own and nothing to the server: did you mean needs?",
     "`join` beside `enable` is the plugin's own and nothing to the server: did you mean onJoin?",

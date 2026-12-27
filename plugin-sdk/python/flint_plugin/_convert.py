@@ -40,6 +40,8 @@ def someone(where, value) -> str:
     if not isinstance(value, str):
         return wanted
     uuid = len(value) == 36 and value.count("-") == 4
+    if uuid and where.startswith("statistic:"):
+        return f"{wanted}: server.statistic_of(uuid, ...) says it of anybody by their UUID"
     return f"{wanted}: ask server.{('player_by_uuid' if name in people else 'entity_by_uuid') if uuid else 'find_player'}(...) for it"
 
 
