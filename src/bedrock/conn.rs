@@ -3714,18 +3714,6 @@ impl Conn {
         self.prompt = false;
     }
 
-    fn text(&mut self, msg: &str) {
-        self.send(TEXT, |b| {
-            b.bool(false);
-            b.u8(0); // message only
-            b.u8(0); // raw
-            b.str(msg);
-            b.str(""); // xuid
-            b.str(""); // platform chat id
-            b.bool(false); // filtered message
-        });
-    }
-
     /// The player learned or forgot recipes.
     fn unlocked(&mut self, how: Unlock, list: &[u16]) {
         if !self.spawn_sent || self.recipes_due.is_some() {
@@ -3811,10 +3799,7 @@ impl Conn {
             Event::Book { window, book } => self.book_open(*window, book),
             Event::Cmd(ev) => self.cmd_event(ev),
             Event::Fx(fx) => self.fx_event(fx),
-            Event::Chat(line) => {
-                let line = line.clone();
-                self.text(&line);
-            }
+            Event::Chat(line) => self.typed_text(cmd::TEXT_RAW, line),
             Event::BlockChanged { x, y, z, state, layer } => self.block_changed([*x, *y, *z], *state, *layer),
             Event::BedrockFalls(list) => {
                 self.falls = list.iter().map(|f| (f.at, (f.id, f.landed))).collect();
