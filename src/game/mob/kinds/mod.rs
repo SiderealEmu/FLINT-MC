@@ -1049,11 +1049,6 @@ pub trait Behavior: Sync + Send {
     fn loot_this(&self, m: &Mob, t: &mut This) {}
 
     // ----- saving -----
-    /// Whether the mob is written to disk (vanilla `shouldBeSaved`: not dead, a type that
-    /// saves, and not a passenger saved with its vehicle).
-    fn saved(&self, m: &Mob) -> bool {
-        !m.removed && !m.dead && m.t.has(super::MobType::SAVE) && m.vehicle.is_none()
-    }
     fn save(&self, m: &Mob, c: &mut Compound) {}
     fn load(&self, m: &mut Mob, c: &Compound) {}
     /// The `data` field of the entity's spawn packet (a projectile's owner id).

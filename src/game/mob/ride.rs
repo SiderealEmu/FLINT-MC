@@ -30,7 +30,9 @@ pub fn rotate(p: [f64; 3], yaw: f32) -> [f64; 3] {
 /// attribute. The others' is the grown one's made smaller, or the top of their head.
 fn young_seat(m: &Mob) -> Option<[f64; 3]> {
     use super::types_gen::id as ty;
-    let h = m.t.height as f64;
+    let h = m.t.height;
+    // (Vanilla adds in floats and multiplies in doubles.)
+    let by = |v: f32, less: f32| v as f64 * less as f64;
     let (y, z) = match m.ty {
         ty::CAT | ty::OCELOT | ty::DOLPHIN => (0.3125, 0.0),
         ty::CHICKEN | ty::FOX => (0.375, 0.0),
@@ -43,11 +45,11 @@ fn young_seat(m: &Mob) -> Option<[f64; 3]> {
         ty::POLAR_BEAR => (0.625, 0.0),
         ty::STRIDER => (0.65625, 0.0),
         ty::WOLF => (0.4375, 0.0),
-        ty::TURTLE => (h * 0.3, -0.25 * 0.3),
-        ty::HORSE => ((h - 0.125) * 0.7, 0.0),
-        ty::SKELETON_HORSE | ty::ZOMBIE_HORSE => ((h - 0.25) * 0.7, 0.0),
-        ty::DONKEY | ty::MULE => ((h + 0.03125) * 0.5, -0.3125 * 0.5),
-        ty::LLAMA | ty::TRADER_LLAMA => ((h - 0.25) * 0.5, -0.3 * 0.5),
+        ty::TURTLE => (by(h, 0.3), by(-0.25, 0.3)),
+        ty::HORSE => (by(h - 0.125, 0.7), 0.0),
+        ty::SKELETON_HORSE | ty::ZOMBIE_HORSE => (by(h - 0.25, 0.7), 0.0),
+        ty::DONKEY | ty::MULE => (by(h + 0.03125, 0.5), by(-0.3125, 0.5)),
+        ty::LLAMA | ty::TRADER_LLAMA => (by(h - 0.25, 0.5), by(-0.3, 0.5)),
         _ => return None,
     };
     Some([0.0, y, z])
@@ -75,9 +77,9 @@ pub fn seat_at(m: &Mob, index: usize) -> [f64; 3] {
     }
     let seats = m.t.passenger;
     let grown = if seats.is_empty() { [0.0, m.t.height, 0.0] } else { seats[index.min(seats.len() - 1)] };
-    // (Vanilla has a mere height as a float, a point as doubles, none with more than four digits.)
+    // (Vanilla has a mere height as a float, a point as doubles, none with more than five digits.)
     let point = grown[0] != 0.0 || grown[2] != 0.0;
-    let grown = grown.map(|v| if point { (v as f64 * 1e4).round() / 1e4 } else { v as f64 });
+    let grown = grown.map(|v| if point { (v as f64 * 1e6).round() / 1e6 } else { v as f64 });
     // (A shulker's lid is no part of its size.)
     let h = m.b.dimensions(m).1;
     if h == m.t.height || m.ty == super::types_gen::id::SHULKER {
