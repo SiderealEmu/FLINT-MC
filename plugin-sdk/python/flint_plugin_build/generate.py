@@ -103,6 +103,27 @@ def compact_in(api: Api, defaults: dict, name: str, member):
     return ("option", ("time", kind[1])) if kind[0] == "option" else ("time", kind)
 
 
+def about_what(api: Api, event) -> dict[str, tuple[int, str]]:
+    """By which item, block or mob an event can be chosen (`@on.interact(item="stick")`): which of its values that is, and how."""
+    kinds = [api.real(p.type) for p in event.params]
+    kinds = [api.real(type.of[0]) if type.kind == "option" else type for type in kinds]
+    names = [type.name if type.kind == "named" else type.kind for type in kinds]
+    out = {}
+    if "item-stack" in names:
+        out["item"] = (names.index("item-stack"), "item")
+    elif names[:1] == ["player"]:
+        # (What a player does is done with what they hold.)
+        out["item"] = (0, "held")
+    called = {p.name: i for i, p in enumerate(event.params)}
+    if "block" in called and names[called["block"]] == "string":
+        out["block"] = (called["block"], "block")
+    elif event.name == "on-interact":
+        out["block"] = (called["block"], "place")
+    if "entity" in names:
+        out["mob"] = (names.index("entity"), "mob")
+    return out
+
+
 def tables(api: Api, defaults: dict, unnamed: Iterable[str] = ()) -> str:
     """The module `_flint_tables`, which the SDK imports inside a plugin. `unnamed`: the calls that
     this plugin's file does not name."""
@@ -127,7 +148,8 @@ def tables(api: Api, defaults: dict, unnamed: Iterable[str] = ()) -> str:
     events = {snake(e.name.removeprefix("on-")): (snake(e.name), [snake(p.name) for p in e.params], compact(api, e.result)) for e in api.events}
     # What else plugins may call an event, as other servers do.
     others = {snake(word): [snake(one.removeprefix("on-")) for one in meant] for word, meant in defaults.get("elsewhere", {}).items()}
-    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "others": others, "unnamed": frozenset(unnamed), "instead": instead_of(defaults), "otherwise": said_otherwise(api, defaults), "reads": read_otherwise(defaults), "speaks": {pascal(of): snake(field) for of, field in defaults.get("speaks-for", {}).items() if of in api.types}}
+    about = {snake(e.name.removeprefix("on-")): of for e in api.events if (of := about_what(api, e))}
+    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "about": about, "others": others, "unnamed": frozenset(unnamed), "instead": instead_of(defaults), "otherwise": said_otherwise(api, defaults), "reads": read_otherwise(defaults), "speaks": {pascal(of): snake(field) for of, field in defaults.get("speaks-for", {}).items() if of in api.types}}
     return "".join(f"{name} = {value!r}\n" for name, value in parts.items())
 
 
@@ -351,10 +373,13 @@ class Stubs:
         return text.replace("from .types import ...", f"from .types import ({', '.join(used)})", 1)
 
     def server(self) -> str:
-        parts = [HEAD, '"""Everything a plugin can ask the server for. What cannot be done raises a `ServerError` that says why."""\n\nfrom collections.abc import Mapping, Sequence\n\nfrom .types import ...\n\nclass ServerError(Exception):\n    """The server cannot do that; the text says why."""\n']
+        parts = [HEAD, '"""Everything a plugin can ask the server for. What cannot be done raises a `ServerError` that says why."""\n\nfrom collections.abc import Mapping, Sequence\nfrom typing import overload\n\nfrom .types import ...\n\nclass ServerError(Exception):\n    """The server cannot do that; the text says why."""\n']
         for f in self.api.functions:
             result = f.result.of[0] if f.result and f.result.kind == "result" else f.result
             doc = self.doc(f.doc, "    ")
+            if f.name == "log":
+                # (`server.log("Ready")`)
+                parts.append("@overload\ndef log(message: str, /) -> None: ...\n@overload")
             parts.append(f"def {snake(f.name)}({self.params(f)}) -> {self.of(result, False)}:" + (f"\n{doc}    ...\n" if doc else " ...\n"))
         return self.with_types(parts)
 
@@ -371,7 +396,11 @@ class Stubs:
             answer += " | Coroutine[Any, Any, Any]"
             # (A function can leave out what it does not need.)
             run = " | ".join(f"Callable[[{', '.join(told[:n])}], {answer}]" for n in range(len(told), -1, -1))
-            parts.append(f"def {snake(e.name.removeprefix('on-'))}(run: {run}, /) -> Callable[..., Any]:\n{self.doc(doc, '    ')}    ...\n")
+            name, about = snake(e.name.removeprefix("on-")), about_what(self.api, e)
+            if about:
+                # (`@on.interact(item="stick")`)
+                parts.append(f"@overload\ndef {name}(*, {', '.join(f'{one}: str | Sequence[str] | None = None' for one in about)}) -> Callable[[Callable[..., Any]], Callable[..., Any]]: ...\n@overload")
+            parts.append(f"def {name}(run: {run}, /) -> Callable[..., Any]:\n{self.doc(doc, '    ')}    ...\n")
         return self.with_types(parts)
 
 
@@ -420,7 +449,7 @@ Returning False stops what is about to happen, where the event can be cancelled;
 lets it happen. An `async` function cannot stop anything."""
 
 from collections.abc import Callable, Coroutine, Mapping, Sequence
-from typing import Any
+from typing import Any, overload
 
 from .types import ...
 
@@ -443,6 +472,7 @@ def disable(run: Callable[[], Any], /) -> Callable[..., Any]:
 LOOSE = {
     "block-drops": ["Sequence[BlockDropLike]", "str"],
     "leftover": ["str"],
+    "world-ground": ["str"],
     "block-area": ["Area"],
     "button-picture": ["str"],
     "dimension": ["str"],

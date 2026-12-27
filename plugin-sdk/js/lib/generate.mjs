@@ -4,6 +4,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { short as shortly, whereIn } from '../sdk/own.js'
 import { camel, pascal } from './wit.mjs'
 
 /** The plugin API: next to this SDK in Flint's repository, or inside it once packed. */
@@ -21,7 +22,7 @@ const { calls: ends, times, data, 'said-otherwise': otherwise, 'read-otherwise':
 const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner', 'player', 'shooter', 'target', 'vehicle', 'viewer', 'who'])
 
 /** What stands for these as well. */
-const ALSO = { 'button-picture': '  | (string & {})\n', dimension: '  | `${string}:${string}`\n', 'block-drops': '  | BlockDrop | Array<BlockDrop | string> | (string & {})\n', leftover: '  | (string & {})\n' }
+const ALSO = { 'button-picture': '  | (string & {})\n', dimension: '  | `${string}:${string}`\n', 'block-drops': '  | BlockDrop | Array<BlockDrop | string> | (string & {})\n', leftover: '  | (string & {})\n', 'world-ground': "  | 'flat' | (string & {})\n" }
 const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point', flight: 'boolean' }
 /** What scripts may leave out though the API wants it, and what it is then. */
 const titled = { 'display-name': "as its `name` says: 'Ruby Ore' for `ruby_ore`" }
@@ -252,6 +253,8 @@ export function declarations(api) {
         // (Items of a menu that say no slot lie in a row.)
         if (saying && inner === 'MenuItemLike') return `(ItemLike | (ItemStackLike & { slot?: number }) | MenuItemLike)[] | MenuItemLike | Record<number, ItemLike>`
         if (saying && it && !more.length && ['string', 'u32'].includes(real(api, name.type).is)) return `${list} | ${inner} | Record<${real(api, name.type).is === 'u32' ? 'number' : 'string'}, ${ts(it.type, saying)}>`
+        // What has a name and more to it can stand under its name.
+        if (saying && name?.name === 'name' && real(api, name.type).is === 'string') return `${list} | ${inner} | Record<string, Omit<${inner}, 'name'> & { name?: string }>`
         // One alone will do.
         if (saying && (['string', 'named'].includes(item.is) || share(item))) return `${list} | ${inner}`
         if (saying && item.is === 'list' && real(api, item.of).is === 'u8') return `${list} | Bytes`
@@ -311,6 +314,20 @@ export function declarations(api) {
     for (const one of short ? known(api, short.type).members.filter(one => one.type) : []) {
       fields.push(`${comment([`The same as \`${camel(short.name)}: { ${camel(one.name)} }\`.`], '  ')}  ${camel(one.name)}?: ${ts(one.type, true)}\n`)
     }
+    // (So do its traits: `asItem` in sdk/convert.js.)
+    for (const one of saying && name === 'custom-item' ? known(api, { is: 'named', name: 'item-traits' }).members : []) {
+      fields.push(`${comment([`The same as \`traits: { ${camel(one.name)} }\`.`], '  ')}  ${camel(one.name)}?: ${timed('item-traits', one, ts(one.type, true), true)}\n`)
+    }
+    // (What it hears of itself: sdk/own.js.)
+    const sort = saying && { 'custom-item': 'items', 'custom-block': 'blocks', 'custom-mob': 'mobs' }[name]
+    if (sort) {
+      const how = e => whereIn(sort, e.params.map(p => compact(api, p.type)), e.params.map(p => camel(p.name)))?.[1]
+      const those = api.events.filter(e => how(e) && (how(e) !== 'held' || /^on-(block-(break|hit|place)|interact-entity)$/.test(e.name))).map(e => camel(e.name))
+      for (const own of [...Object.keys(shortly[sort]), ...those.filter(event => !Object.hasOwn(shortly[sort], event))]) {
+        const event = shortly[sort][own] ?? own
+        fields.push(`${comment([`${event === own ? 'The event' : `The event \`${event}\``}, told of this ${sort.slice(0, -1)} only.`], '  ')}  ${own}?: Events['${event}']\n`)
+      }
+    }
     return `${head}export interface ${as} {\n${fields.join('')}}\n`
   }
 
@@ -353,7 +370,9 @@ export function declarations(api) {
     const rest = last?.is === 'option' ? real(api, last.of) : last
     const [begins] = rest?.is === 'named' && known(api, rest).kind === 'record' ? known(api, rest).members : []
     const apart = begins && real(api, begins.type).is === 'string' ? `  ${camel(f.name)}(${[params(f.params.slice(0, -1), left, f.name).replaceAll('?: ', ': '), `${camel(f.params.some(p => p.name === begins.name) ? f.params.at(-1).name : begins.name)}: string`, `more: Omit<${nameOf(rest.name, true)}, '${camel(begins.name)}'>${rest.name === 'item-stack' ? ' | number' : ''}`].filter(Boolean).join(', ')})${back}` : ''
-    return `${head}(${params(f.params, left, f.name)})${back}${more}${apart}`
+    // (`server.log('Ready')`)
+    const alone = f.name === 'log' ? `  log(message: string): void\n` : ''
+    return `${head}(${params(f.params, left, f.name)})${back}${more}${apart}${alone}`
   })
   parts.push(`/** Everything a plugin can ask the server for. */\nexport interface Server {\n${calls.join('')}}\n`)
   const events = api.events.map(e => {

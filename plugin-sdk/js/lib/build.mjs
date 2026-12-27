@@ -90,7 +90,7 @@ function origins(map, folder) {
 }
 
 /** Calls that the SDK has in it for all plugins, and what one uses of it that needs them. */
-const behind = { httpSend: ['fetch'], socketOpen: ['WebSocket'], tcpConnect: ['tcp'], tcpListen: ['tcp'] }
+const behind = { getBlock: ['onUse'], httpSend: ['fetch'], socketOpen: ['WebSocket'], tcpConnect: ['tcp'], tcpListen: ['tcp'] }
 
 /**
  * Whether a plugin made of these files calls something of the server, by the call's name in JavaScript: its file

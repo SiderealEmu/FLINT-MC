@@ -112,7 +112,7 @@ class Built:
 
 
 # Calls that the SDK has in it for all plugins (one only in what it says), and what one uses of it that needs them.
-BEHIND: dict[str, list[str]] = {"create_world": [], "http_send": ["fetch"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
+BEHIND: dict[str, list[str]] = {"create_world": [], "get_block": [], "http_send": ["fetch"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
 
 
 def named_in(folder: Path) -> Callable[[str], bool]:
@@ -129,6 +129,8 @@ def named_in(folder: Path) -> Callable[[str], bool]:
                 if re.search(r"\b(getattr|vars|dir)\(\s*server\b|\bserver\.__", text):
                     return lambda name: True
                 words.update(re.findall(r"\w+", text))
+                if re.search(r"\binteract\([^)]*\bblock\s*=", text):
+                    words.add("get_block")  # (Which block that is, is asked of the server: flint_plugin/on.py.)
     return lambda name: name in words or (any(word in words for word in BEHIND[name]) if name in BEHIND else name in own)
 
 

@@ -3,7 +3,7 @@
 import { loggedBefore, shuffle, trace } from './globals.js'
 import * as module from 'flint:user'
 import project from 'flint:project'
-import { events as known, others, told as toldOf, types } from 'flint:tables'
+import { events as known, kinds, others, told as toldOf, types } from 'flint:tables'
 import { commandsOf, functionsOf, partAt } from './commands.js'
 import { convert } from './convert.js'
 import { heard, over, pack, unpack } from './jobs.js'
@@ -12,6 +12,7 @@ import { socketNews, tcpNews } from './lines.js'
 import { clicked, closed } from './menus.js'
 import { close } from './names.js'
 import { runJobs } from './promise.js'
+import { ownOf } from './own.js'
 import { nowRunning, server } from './server.js'
 import { asWritten, known as settings, settingsOf } from './settings.js'
 import { dueTask } from './time.js'
@@ -60,8 +61,9 @@ for (const name of Object.keys(plugin)) {
     const meant = event ? [event] : eventsLike(name)
     wrong.push(`there is no event \`${name}\`${meant.length ? `: did you mean ${meant.join(', ')}?` : ''}`)
   }
-  if ((name === 'tags' || Object.hasOwn(types.Content[1], name)) && Array.isArray(plugin[name]) && typeof plugin[name][0] === 'object') {
-    odd.push(`nothing comes of \`${name}\` beside \`enable\`: what a plugin adds belongs in \`content: { ${name}: [...] }\``)
+  const theirs = (name === 'tags' || Object.hasOwn(types.Content[1], name)) && !code.includes(`.${name}`) && plugin[name] && Object.values(plugin[name])
+  if (theirs?.length && theirs.every(one => one && typeof one === 'object')) {
+    odd.push(`nothing comes of \`${name}\` beside \`enable\`: what a plugin adds belongs in \`content: { ${name}: ${Array.isArray(plugin[name]) ? '[...]' : '{ ... }'} }\``)
   }
 }
 
@@ -97,9 +99,11 @@ function contentOf({ tags = [], worldFiles = [], ...rest }) {
   }
   return convert('Content', { ...rest, worldFiles: [...worldFiles, ...files.values()] }, 'content')
 }
-const contentNow = () => contentOf((typeof plugin.content === 'function' ? plugin.content() : plugin.content) ?? {})
+const contentGiven = () => (typeof plugin.content === 'function' ? plugin.content() : plugin.content) ?? {}
 // (That of a pack is read when the server asks for it, and not kept here: see scripts/pack.js.)
-const adds = plugin.content?.later ? undefined : contentNow()
+const later = plugin.content?.later === true
+const [ours, ownEvents] = later ? [undefined, new Map()] : ownOf(contentGiven(), self.id, { kinds, told: toldOf }, at => server.getBlock(at))
+const adds = later ? undefined : contentOf(ours)
 
 const commands = commandsOf(plugin.commands ?? {})
 
@@ -289,14 +293,16 @@ const first = {
 
 export const events = Object.fromEntries(
   Object.keys(known).map(event => {
-    const [mine, theirs] = [first[event], plugin[event]]
+    const [mine, theirs, ofThings] = [first[event], plugin[event], ownEvents.get(event) ?? []]
     // An event nobody here wants is one Flint need not send again.
-    if (!mine && typeof theirs !== 'function') return [event, () => (event === 'onComplete' || event === 'onWord' ? undefined : convert(known[event], 'unhandled', event))]
+    if (!mine && typeof theirs !== 'function' && !ofThings.length) return [event, () => (event === 'onComplete' || event === 'onWord' ? undefined : convert(known[event], 'unhandled', event))]
     return [
       event,
       (...args) => {
         let result = mine?.(...args)
         if (event === 'onSettingsChange') args = [args[0].map(asWritten)]
+        // (What the item, the block or the mob says itself comes before what the plugin does.)
+        for (const { what, fits, run } of ofThings) if (result === undefined && fits(args)) result = call(what, () => run.apply(plugin, args), value => answeredLate(event, value))
         if (result === undefined && typeof theirs === 'function') result = call(event, () => theirs.apply(plugin, args), value => answeredLate(event, value))
         else if (mine) for (const reason of runJobs()) failed(event, reason)
         return answer(event, result)
@@ -346,7 +352,7 @@ events.makeChunk = wanted => {
 }
 
 export const info = () => self
-export const content = () => adds ?? contentNow()
+export const content = () => adds ?? contentOf(contentGiven())
 export function enable() {
   nowRunning()
   shuffle()

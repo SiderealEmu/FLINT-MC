@@ -152,16 +152,22 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 - What a call takes last can be named, and in any order: `server.sendTitle(player, 'Go!', { stay: '1m' })`,
   `server.spawnParticle('crit', player, { count: 50, spread: 1 })`.
 - What the last value begins with can stand before the rest of it: `server.giveItem(player, 'bow', { lore: 'Old' })`,
-  `server.createWorld('arena', { ground: 'empty' })`.
+  `server.createWorld('arena', { ground: 'empty' })`. (`ground` can be `'flat'` or a dimension whose land it is to be like, too:
+  `'overworld'`.)
 - What can only be one thing need not be named: `{ title: 'Shop', buttons: ['Buy', 'Sell'] }` is a form with buttons, as
   `{ buttons: { title: 'Shop', buttons: ['Buy', 'Sell'] } }` is. A button can have its picture beside it:
   `buttons: ['Bread', { text: 'Sword', picture: 'iron_sword' }]`.
 - What an item does, what a recipe takes and what lies in the land can stand beside the name:
   `{ name: 'bun', texture, food: { nutrition: 2, saturation: 0.4 } }`, `{ name: 'bun', shapeless: ['wheat', 'egg'], output: 'bun' }`.
+  So can its traits, `{ name: 'bun', texture, lore: 'Still warm', rarity: 'rare' }`, and a recipe can look as in the game's files:
+  `{ name: 'bun', pattern: ['WEW'], key: { W: 'wheat', E: 'egg' }, result: { id: 'bun', count: 2 } }`.
 - How likely an effect of a food is, or how often a sapling's tree is taken, can stand in it:
   `effects: [{ id: 'speed', duration: '10s', chance: 0.5 }]`, `trees: [{ feature: 'cherry', weight: 3 }]`. Left out, it is 1.
 - One thing alone will do for a list of one, and just its name for what needs no more than that: `lore: 'Very old'`,
   `needs: 'bank'`, `enchantments: ['power', 'flame']`, `cooking: 'beef'`.
+- What a plugin adds can stand under its name, as commands do: `items: { ruby: { texture: ruby } }`,
+  `recipes: { bun: { shapeless: ['wheat', 'egg'], output: 'bun' } }`. A `name` in it is what players see then, as it is
+  beside an `id`: `{ id: 'ruby', name: 'Big Ruby', texture: ruby }`.
 - What has a name or a number and one thing more can be an object: `enchantments: { sharpness: 5 }`,
   `openMenu(player, { title: 'Shop', rows: 1, items: { 0: 'diamond', 8: 'bread' } })`,
   `server.setInventory(player, { 0: 'iron_sword', 39: 'iron_helmet' })`.
@@ -192,6 +198,35 @@ Give the object a function with the event's name. What it returns decides:
   `onLogin: () => ({ deny: 'Closed today' })`, `onDamage: () => 'cancel'`.
 
 If the function throws, the error is logged and the event goes on.
+
+What has to do with one item, block or mob of yours can stand in it. It is told what the event is told, and only of that
+one:
+
+```js
+import { plugin, server } from 'flint-plugin'
+import wand from './wand.png'
+import altar from './altar.png'
+
+export default plugin({
+  content: {
+    items: {
+      wand: {
+        texture: wand,
+        onUse(player) { server.playSound('minecraft:entity.blaze.shoot', player) },
+        onHit: (player, blow) => { if (blow.target) server.setOnFire(blow.target, '3s') },
+      },
+    },
+    blocks: { altar: { texture: altar, onUse(player, hand, item, pos) { server.sendMessage(player, 'It hums.') } } },
+    mobs: { king: { madeLike: 'zombie', onDeath: () => server.broadcast('The king is dead!') } },
+  },
+})
+```
+
+- An item has `onUse`, `onHit`, `onEat`, `onDrink`, `onDrop`, `onPickup`, `onRelease` and `onBreak`; a block `onUse`, `onHit`,
+  `onBreak` and `onPlace`; a mob `onUse`, `onSpawn`, `onDamage` and `onDeath`.
+- Every other event that names an item, a block or a mob can stand there by its own name (`onCraft`, `onRedstone`,
+  `onTarget`), and so can what is done with the item in the hand: `onBlockBreak`, `onInteractEntity`.
+- It is asked before the plugin's own function for that event, which is not asked if this one returns something.
 
 An event cannot wait. An `async` function may do whatever it likes for as long as it likes, but what it returns
 after an `await` that had to wait comes too late (the log says so): decide before the first one.

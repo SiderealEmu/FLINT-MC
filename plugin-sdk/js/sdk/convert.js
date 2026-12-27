@@ -87,8 +87,36 @@ const asPlace = value => {
 }
 // What has no `displayName` is called as its `name` says: `ruby_ore` is a Ruby Ore.
 const titled = value => {
+  // `{ id: 'ruby', name: 'Ruby' }`: the name is what players see then.
+  if (isPlain(value) && typeof value.id === 'string') {
+    const { id, name, ...rest } = value
+    value = { displayName: name, ...rest, name: id }
+  }
   if (!isObject(value) || typeof value.name !== 'string' || value.displayName !== undefined) return value
   return { ...value, displayName: value.name.replaceAll('_', ' ').replace(/(^| )[a-z]/g, c => c.toUpperCase()) }
+}
+// (`rarity: 'rare'` and `lore` of an item are some of its `traits`.)
+const asItem = value => {
+  const item = titled(value)
+  const beside = isPlain(item) ? Object.keys(item).filter(key => key === 'lore' || Object.hasOwn(types.ItemTraits[1], key)) : []
+  if (!beside.length) return item
+  const rest = { ...item, traits: { ...item.traits } }
+  for (const key of beside) {
+    rest.traits[key === 'lore' ? 'description' : key] = item[key]
+    delete rest[key]
+  }
+  return rest
+}
+// A recipe as the game's files have it: `{ pattern, key, result: { id: 'ruby', count: 2 } }`, `{ ingredients, result }`.
+const asRecipe = value => {
+  if (!isPlain(value)) return value
+  const { pattern, key, ingredients, result, output = result, ...rest } = value
+  if (isPlain(output) && Object.keys(output).every(one => one === 'id' || one === 'count')) Object.assign(rest, { count: output.count ?? rest.count, output: output.id })
+  else rest.output = output
+  if (pattern !== undefined) rest.shaped = { pattern, key }
+  else if (key !== undefined) rest.key = key
+  if (ingredients !== undefined) rest.shapeless = ingredients
+  return rest
 }
 // A button can have its picture beside it: `{ text: 'Sword', picture: 'iron_sword' }`.
 const withPictures = (form, where) => {
@@ -123,7 +151,8 @@ const withSlots = menu => {
 const alsoTakes = {
   ItemMenu: withSlots,
   ButtonForm: withPictures,
-  CustomItem: titled, CustomBlock: titled, CustomMob: titled, CustomEnchantment: titled,
+  CustomItem: asItem, CustomBlock: titled, CustomMob: titled, CustomEnchantment: titled,
+  CustomRecipe: asRecipe,
   BlockPos: asPlace, Location: asPlace, Vec3: asPlace,
   // (`setFlight(player, true)`)
   Flight: value => (typeof value === 'boolean' ? { allowed: value } : value),
@@ -149,6 +178,12 @@ const asNamed = {
   },
   ButtonPicture: value => (typeof value === 'string' ? { item: value } : value),
   Leftover: value => (typeof value === 'string' ? { item: value } : value),
+  // `ground: 'flat'` is a superflat world, `ground: 'overworld'` land like there.
+  WorldGround: value => {
+    if (value === 'flat') return { flat: [{ block: 'bedrock', height: 1 }, { block: 'dirt', height: 2 }, { block: 'grass_block', height: 1 }] }
+    if (typeof value !== 'string') return value
+    return /^(void|nothing)$/.test(value) ? 'empty' : { like: value === 'normal' ? 'overworld' : value }
+  },
 }
 /** The id of a dimension: `minecraft:the_nether`. */
 export function dimensionId(of) {
@@ -229,7 +264,7 @@ const kinds = {
     }
     return (given, where) => {
       let value = given
-      if (typeof given === 'string' && !all.has(given)) value = all.get(spelled(given)) === null ? spelled(given) : ((byId[name] ?? asNamed[name])?.(given) ?? given)
+      if (typeof given === 'string' && all.get(given) !== null) value = all.get(spelled(given)) === null ? spelled(given) : ((byId[name] ?? asNamed[name])?.(given) ?? given)
       else if (isObject(given) && given.tag === undefined) value = asNamed[name]?.(given) ?? given
       let [tag, val] = [value, undefined]
       if (isObject(value)) {
@@ -285,10 +320,15 @@ const lists = {
     // Slots, some of them empty: `{ 0: 'iron_sword', 39: 'iron_helmet' }`, and `list[39] = 'iron_helmet'` has none before it.
     const slots = of[0] === 'option'
     const byNumber = value => slots && isPlain(value) && Object.keys(value).every(name => /^\d{1,3}$/.test(name))
+    // What has a name and more to it can stand under its name, as commands do: `items: { ruby: { texture } }`.
+    const isNamed = first?.[0] === 'name' && first[1][0] === 'string' && more.length > 0
+    const underNames = value =>
+      isNamed && isPlain(value) && typeof value.name !== 'string' && Object.keys(value).some(name => !Object.hasOwn(types[of][1], name)) && Object.values(value).every(isPlain)
     const nameOf = name => (first[1][0] === 'u32' && /^\d+$/.test(name) ? Number(name) : name)
     return (value, where) => {
       if (fits && value instanceof fits) return value
       if (byNumber(value)) value = Object.assign([], value)
+      if (underNames(value)) return Object.entries(value).map(([name, it]) => to({ [[titled, asItem].includes(alsoTakes[of]) ? 'id' : 'name']: name, ...it }, inside(where, name)))
       if (byName(value)) value = Object.entries(value).map(([name, it]) => [nameOf(name), it])
       if (pairs && !Array.isArray(value)) value = value instanceof Map ? [...value] : isPlain(value) ? Object.entries(value) : value
       if (of === 'bytes' && (value instanceof ArrayBuffer || ArrayBuffer.isView(value) || typeof value === 'string')) value = [value]
@@ -482,10 +522,12 @@ export function converterOfAll(name, params) {
   }
   return given => {
     const values = asOneValue(spread(given))
+    // (`server.log('Ready')`)
+    if (name === 'log' && values.length === 1) values.unshift('info')
     if (values.length > all.length) {
       const at = params.findIndex(([, type], i) => loose.has(type) && typeof values[i] === 'number')
       const one = params.find(([, type], i) => Object.hasOwn(asOne, type) && typeof values[i] === 'string')
-      const hint = at >= 0 ? `: a place is one value, such as [${values.slice(at, at + 3).map(shown).join(', ')}]` : one ? `: ${asOne[one[1]]} is one value` : ''
+      const hint = at >= 0 ? `: a place is one value, such as [${values.slice(at, at + 3).map(shown).join(', ')}]` : one ? `: ${asOne[one[1]]} is one value` : name === 'registerCommand' ? ": a command can stand beside the plugin's name, `commands: { heal: ({ player }) => { ... } }`" : ''
       throw new TypeError(`${name} takes ${all.length} value${all.length === 1 ? '' : 's'} (${names}), not ${values.length}${hint}`)
     }
     return all.map(({ param, to, left }, i) => {
@@ -501,6 +543,7 @@ export function converterOfAll(name, params) {
           const [about, unlike] = [`${name}: ${param} `, told.message.includes('nothing there: it can')]
           if ((told.message.startsWith(`${about}is `) || (unlike && told.message.startsWith(about))) && all.length > 1) told.message += ` (${name} takes ${names})`
           if (name === 'openInventory' && isPlain(value) && Object.hasOwn(value, 'items')) told.message += ': openMenu(player, { title, rows, items }) shows a chest of the plugin\'s own'
+          if (name === 'log' && param === 'level' && /\W/.test(value)) told.message += `: console.log(${shown(value)}, ...) takes whatever there is`
           if (name === 'schedule' && typeof value === 'function') told.message += ': after(20, () => ...) and every(20, () => ...) run a function'
           throw told
         }

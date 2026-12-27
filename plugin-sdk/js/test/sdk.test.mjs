@@ -53,6 +53,59 @@ test('what is left out is filled in', async () => {
   const { displayName, maxLevel, found, weight } = made.enchantments[0]
   assert.deepEqual([displayName, maxLevel, found, weight], ['Zap', 1, { table: true, loot: true, trades: true, gear: true }, 5])
   assert.deepEqual(made.loot[0].edits[0].val.entries, [{ item: 'ruby', weight: 1, minCount: 1, maxCount: 1 }])
+  // Under their names, as commands are, and with an id beside the name that players see.
+  const under = await run(`export default { content: {
+    items: { ruby: { texture: 'x', lore: 'Red', rarity: 'rare', traits: { burns: 5 } }, wand: { name: 'Fire Wand', texture: 'x', food: { nutrition: 1, saturation: 1 } } },
+    blocks: [{ id: 'ruby_ore', name: 'Ore', texture: 'x' }, { id: 'b', texture: 'x' }],
+    recipes: { ruby: { shapeless: ['a'], output: 'ruby' } },
+    enchantments: { name: 'zap', fits: 'bow' },
+  } }`)
+  const named = under.plugin.content()
+  assert.deepEqual([...named.items, ...named.blocks].map(one => [one.name, one.displayName]), [['ruby', 'Ruby'], ['wand', 'Fire Wand'], ['ruby_ore', 'Ore'], ['b', 'B']])
+  assert.deepEqual([named.items[0].traits.description, named.items[0].traits.rarity, named.items[0].traits.burns], [['Red'], 'rare', 5])
+  assert.deepEqual([named.items[1].behaviour.tag, named.recipes[0].name, named.enchantments[0].name], ['food', 'ruby', 'zap'])
+  await assert.rejects(run("import { server } from 'flint-plugin'\nexport default { enable() { server.log('Players:', 5) } }").then(({ plugin }) => plugin.enable()), /log: level is "Players:", not one of .*: console.log\("Players:", ...\) takes whatever there is/)
+  const grounds = await run(`import { server } from 'flint-plugin'
+  export default { enable() { for (const ground of ['flat', 'void', 'normal', 'minecraft:the_nether', 'empty', { like: 'the_end' }]) server.createWorld('a', { ground }) } }`)
+  grounds.plugin.enable()
+  assert.deepEqual(plain(grounds.take()).map(([, world]) => world.ground), [
+    { tag: 'flat', val: [{ block: 'bedrock', height: 1 }, { block: 'dirt', height: 2 }, { block: 'grass_block', height: 1 }] }, { tag: 'empty' },
+    { tag: 'like', val: { tag: 'overworld' } }, { tag: 'like', val: { tag: 'nether' } }, { tag: 'empty' }, { tag: 'like', val: { tag: 'the-end' } },
+  ])
+  // What they hear of themselves.
+  const alive = await run(`import { server } from 'flint-plugin'
+  export default {
+    content: {
+      items: { wand: { texture: 'x', onUse(player, hand, item) { server.log('wand ' + item.id + this.mark); return false }, onHit: player => server.log('hit'), onBlockBreak: () => false } },
+      blocks: [{ name: 'ore', texture: 'x', onBreak: async (player, pos, block) => { server.log(block) }, onUse: () => 'cancel' }],
+      mobs: { king: { madeLike: 'zombie', onDeath: (entity, killer) => { server.log('dead by ' + killer) } } },
+    },
+    mark: '!',
+    onInteract: () => server.log('all'),
+  }`, { getBlock: () => 'test:ore[lit=true]' })
+  const [ask, told] = [alive.plugin.events, () => plain(alive.take()).map(([call, ...more]) => (call === 'log' ? more[1] : call))]
+  const holder = { ...player, heldItem: { id: 'test:wand' } }
+  alive.plugin.enable()
+  assert.deepEqual([ask.onInteract(player, 'main-hand', { id: 'test:wand' }, undefined), told()], ['cancel', ['wand test:wand!']])
+  assert.deepEqual([ask.onInteract(player, 'main-hand', undefined, undefined), told()], ['allow', ['all']])
+  assert.deepEqual([ask.onInteract(player, 'main-hand', undefined, { x: 1, y: 2, z: 3 }), ask.onInteract(player, 'off-hand', undefined, { x: 1, y: 2, z: 3 })], ['cancel', 'allow'])
+  told()
+  assert.deepEqual([ask.onBlow(holder, {}), ask.onBlow(player, {}), told()], ['allow', 'allow', ['hit']])
+  assert.deepEqual([ask.onBlockBreak(holder, {}, 'stone'), ask.onBlockBreak(player, {}, 'test:ore'), ask.onBlockBreak(player, {}, 'test:ore2'), told()], ['cancel', 'allow', 'allow', ['test:ore']])
+  assert.deepEqual([ask.onEntityDeath({ kind: 'test:king' }, 5), ask.onEntityDeath({ kind: 'minecraft:zombie' }, 5), told()], ['allow', 'allow', ['dead by 5']])
+  await assert.rejects(run("export default { content: { blocks: { a: { texture: 'x', onJoin() {} } } } }"), /content.blocks: there is no onJoin of a: a block can have onUse, onHit, onBreak, onPlace and the events that name one/)
+  // Recipes as the game's files have them.
+  const cooked = await run(`export default { content: { recipes: [
+    { name: 'a', pattern: ['R', 'S'], key: { R: 'ruby', S: 'stick' }, result: 'wand' },
+    { name: 'b', ingredients: ['redstone', 'diamond'], result: { id: 'ruby', count: 2 } },
+    { name: 'c', shapeless: ['a'], output: 'b', count: 3 },
+  ] } }`)
+  assert.deepEqual(plain(cooked.plugin.content().recipes), [
+    { name: 'a', input: { tag: 'shaped', val: { pattern: ['R', 'S'], key: [['R', 'ruby'], ['S', 'stick']] } }, output: 'wand', count: 1 },
+    { name: 'b', input: { tag: 'shapeless', val: ['redstone', 'diamond'] }, output: 'ruby', count: 2 },
+    { name: 'c', input: { tag: 'shapeless', val: ['a'] }, output: 'b', count: 3 },
+  ])
+  await assert.rejects(run('export default { content: { items: { ruby: { texture: "x", glows: true } } } }').then(({ plugin }) => plugin.content()), /content\.items\.ruby has "glows"/)
   const text = file => Buffer.from(file.contents).toString()
   assert.deepEqual(worldFiles.map(f => [f.path, text(f), f.mode]), [
     ['a.json', '{"a":[1]}', 'replace'],
@@ -341,11 +394,12 @@ test('what an item does can stand beside its name', async () => {
   assert.deepEqual([land[0].part.tag, land[0].part.val.veins], ['ore', 6])
   const wrongs = [
     [{ items: [{ name: 'a', texture: 'x', durability: 5 }] }, 'content.items[0] has "durability", which means nothing there: did you mean held: {"durability":100,"speed":1}?'],
-    [{ items: [{ name: 'a', texture: 'x', lore: 'Old' }] }, 'content.items[0] has "lore", which means nothing there: did you mean traits: {"description":["Very old"]}?'],
+    [{ items: [{ name: 'a', texture: 'x', tooltip: 'Old' }] }, 'content.items[0] has "tooltip", which means nothing there: did you mean traits: {"description":["Very old"]}?'],
+    [{ items: [{ name: 'a', texture: 'x', rarity: 'odd' }] }, 'content.items[0].traits.rarity is "odd", not one of common, uncommon, rare, epic'],
     [{ items: [{ name: 'a', texture: 'x', food: { nutrition: 2, saturation: 1 }, held: {} }] }, 'content.items[0] has "food" and "held": only one of them can be its behaviour'],
     [{ items: [{ name: 'a', texture: 'art/a.png' }] }, 'content.items[0].texture is "art/a.png", the name of a file: what is in it comes with `import name from \'./art/a.png\'`'],
     [{ items: [{ name: 'a', texture: 'x', food: { nutrition: 1, saturation: 1, effects: ['speed'] } }] }, 'content.items[0].behaviour.food.effects[0] is "speed", not an object with id, amplifier, duration, particles'],
-    [{ recipes: [{ name: 'a', ingredients: ['stick'], result: 'stick' }] }, 'content.recipes[0] has "ingredients", which means nothing there: did you mean shapeless: ["ruby","stick"]?'],
+    [{ recipes: [{ name: 'a', from: ['stick'], output: 'stick' }] }, 'content.recipes[0] has "from", which means nothing there: did you mean shapeless: ["ruby","stick"]?'],
   ]
   for (const [content, why] of wrongs) await assert.rejects(of(content), error => error.message.startsWith(why) || assert.equal(error.message, why))
 })
@@ -630,6 +684,10 @@ test('answers to events', async () => {
   const { plugin: beside, take: told } = await run("export default { items: [{ name: 'ruby' }], enable() {} }")
   beside.enable()
   assert.match(told().find(([call]) => call === 'log')[2], /^nothing comes of `items` beside `enable`: what a plugin adds belongs in `content: \{ items: \[/)
+  const { plugin: under, take: heard } = await run('import { server } from "flint-plugin"\nexport default { blocks: { ruby: {} }, items: { a: { price: 5 } }, enable() { server.log(this.items.a.price + "") } }')
+  under.enable()
+  assert.deepEqual(plain(heard()), [['log', 'warn', 'nothing comes of `blocks` beside `enable`: what a plugin adds belongs in `content: { blocks: { ... } }`'], ['log', 'info', '5']])
+  await assert.rejects(run("import { server } from 'flint-plugin'\nexport default { enable() { server.registerCommand('a', () => {}) } }").then(({ plugin }) => plugin.enable()), /takes 1 value \(spec\), not 2: a command can stand beside/)
 })
 
 test('words that texts hold in braces', async () => {

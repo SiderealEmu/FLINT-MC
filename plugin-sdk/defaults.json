@@ -86,6 +86,7 @@
   "trade-offer": { "uses": 0, "villager-experience": 0, "price-multiplier": 0 },
   "world-file": { "mode": "replace" },
   "instead": {
+    "spawn-npc": "create-npc add-npc new-npc make-npc npc summon-npc",
     "copy-building place-building": "clone clone-blocks clone-region clone-area copy-blocks copy-region copy-area copy paste paste-blocks paste-region",
     "read-building place-building": "load-schematic paste-schematic schematic place-schematic read-schematic load-building",
     "save-template": "save-structure save-schematic create-structure save-region create-template",
@@ -152,7 +153,7 @@
     "set-team": "create-team add-team new-team register-team",
     "join-team": "add-to-team add-player-to-team set-player-team",
     "leave-team": "remove-from-team remove-player-from-team",
-    "a text in the air is an entity, {spawn-entity} of `text_display`, or something that {draw} shows": "hologram holograms create-hologram spawn-hologram add-hologram spawn-text floating-text create-floating-text add-floating-text",
+    "a text in the air is an entity, {spawn-entity} of `text_display`, or something that {draw} shows": "hologram holograms create-hologram spawn-hologram add-hologram spawn-text spawn-text-display text-display create-text-display floating-text create-floating-text add-floating-text",
     "show-menu": "gui open-gui show-gui create-gui create-inventory open-chest open-chest-menu create-menu menu new-inventory chest-menu",
     "show-form": "form forms open-form send-form create-form dialog show-dialog open-dialog simple-form modal-form custom-form",
     "set-time-of-day": "set-time set-world-time set-day set-night",
@@ -366,7 +367,7 @@
     },
     "custom-item": { "icon image picture": "texture", "stack-size max-stack-size max-count stack": "max-stack", "title label": "display-name", "id identifier": "name", "glow glowing enchanted": "glint",
       "durability max-damage uses": { "held": { "durability": 100, "speed": 1 } }, "damage attack-damage sword": { "tool": { "kind": "sword", "tier": "iron", "attackDamage": 7 } }, "edible nutrition": { "food": { "nutrition": 4, "saturation": 0.5 } }, "armor": "armour",
-      "lore description tooltip": { "traits": { "description": ["Very old"] } }, "rarity": { "traits": { "rarity": "epic" } }, "fuel burn-time burns": { "traits": { "burns": 200 } }
+      "tooltip": { "traits": { "description": ["Very old"] } }, "fuel burn-time": { "traits": { "burns": 200 } }
     },
     "custom-block": {
       "image picture textures icon": "texture",

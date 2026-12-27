@@ -72,3 +72,15 @@ def __getattr__(name):
 
 for _name, (_params, _fallible) in _tables.functions.items():
     globals()[_name] = _make(_name, _params, _fallible)
+
+
+def _info(said):
+    def log(level="info", message=None, *more):
+        # (`server.log("Ready")`)
+        return said("info", level) if message is None else said(level, message, *more)
+
+    return log
+
+
+if "log" in globals():
+    log = _info(globals()["log"])

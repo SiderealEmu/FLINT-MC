@@ -108,8 +108,11 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - Where ticks are asked for, a time will do: `Effect("speed", duration="10s")`.
 - One thing alone will do for a list of one, and just its name for what needs no more than that: `lore="Very old"`,
   `needs="bank"`, `enchantments=["power", "flame"]`.
+- What a plugin adds can stand under its name: `content(items={"ruby": {"texture": file("ruby.png")}})`. A `name` in it is
+  what players see then, as it is beside an `id`: `{"id": "ruby", "name": "Big Ruby", "texture": file("ruby.png")}`.
 - In a dict, what an item does, what a recipe takes and what lies in the land can stand beside the name:
-  `{"name": "bun", "shapeless": ["wheat", "egg"], "output": "bun"}`.
+  `{"name": "bun", "shapeless": ["wheat", "egg"], "output": "bun"}`. So can the traits of an item (`"lore": "Still warm"`,
+  `"rarity": "rare"`), and a recipe can look as in the game's files (`"pattern"`, `"key"`, `"ingredients"`, `"result"`).
 - How likely an effect of a food is, or how often a sapling's tree is taken, can stand in it:
   `effects=[{"id": "speed", "duration": "10s", "chance": 0.5}]`. Left out, it is 1.
 - What has a name or a number and one thing more can be a dict: `enchantments={"sharpness": 5}`,
@@ -140,6 +143,22 @@ event goes on.
 
 A function takes what it needs of what the event tells, by the names in the guide: `def x(player, attacker)` is enough for
 `on.damage`. With names of its own it gets the first ones.
+
+It can hear of one item, block or mob only (or of several, in a list), the game's or your own:
+
+```python
+@on.interact(item="wand")
+def cast(player):
+    server.play_sound("minecraft:entity.blaze.shoot", player)
+
+@on.block_break(block="wheat[age=7]")
+def ripe(player, pos): ...
+
+@on.entity_death(mob="king")
+def fallen(entity, killer): ...
+```
+
+What a player does is about the item in their hand: `@on.block_break(item="drill")`, `@on.blow(item="wand")`.
 
 An event cannot wait. An `async` function may do whatever it likes for as long as it likes, but what it returns after an
 `await` that had to wait comes too late (the log says so): decide before the first one.

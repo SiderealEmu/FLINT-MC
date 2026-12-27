@@ -426,6 +426,34 @@ class Events(unittest.TestCase):
         ruby = t.BlockDrop("ruby")
         self.assertEqual([block.drops for block in adds.blocks], [t.BlockDrops.Items(ruby), t.BlockDrops.Several([ruby, t.BlockDrop("stick", chance=0.5)]), t.BlockDrops.NOTHING])
         self.assertEqual([(file.path, file.contents) for file in adds.world_files], [("minecraft/tags/block/logs.json", b'{"values": ["test:log"]}')])
+        # Under their names, and with an id beside the name that players see.
+        adds = Run("""
+            from flint_plugin import *
+            content(items={"ruby": {"texture": "x", "lore": "Red", "rarity": "rare", "traits": ItemTraits(burns=5)}, "wand": {"name": "Fire Wand", "texture": "x"}}, recipes={"ruby": {"input": {"shapeless": ["a"]}, "output": "ruby"}})
+            content(items=[{"id": "opal", "name": "An Opal", "texture": "x"}, {"id": "jade", "texture": "x"}], enchantments={"name": "zap", "fits": "bow"})
+        """).plugin.content()
+        self.assertEqual([(item.name, item.display_name) for item in adds.items], [("ruby", "Ruby"), ("wand", "Fire Wand"), ("opal", "An Opal"), ("jade", "Jade")])
+        self.assertEqual((adds.recipes[0].name, adds.enchantments[0].name), ("ruby", "zap"))
+        traits = adds.items[0].traits
+        self.assertEqual((traits.description, traits.rarity.name, traits.burns), (["Red"], "RARE", 5))
+        # (What is left out of a mob is there all the same.)
+        king = Run("from flint_plugin import *\ncontent(mobs={'king': {'made_like': 'zombie'}})").plugin.content().mobs[0]
+        self.assertEqual((king.display_name, king.sounds.death, king.spawns), ("King", None, []))
+        grounds = Run("from flint_plugin import *")
+        grounds.plugin.enable()
+        for ground in ("flat", "void", "normal", "minecraft:the_nether"):
+            grounds.sdk.server.create_world({"name": "a", "ground": ground})
+        flat, void, like, nether = (world.ground for _, world in grounds.take())
+        self.assertEqual(([(layer.block, layer.height) for layer in flat.value], type(void).__name__), ([("bedrock", 1), ("dirt", 2), ("grass_block", 1)], "WorldGround_Empty"))
+        self.assertEqual([str(one.value) for one in (like, nether)], ["minecraft:overworld", "minecraft:the_nether"])
+        # Recipes as the game's files have them.
+        first, second = Run("""
+            from flint_plugin import *
+            content(recipes={"a": {"pattern": ["R", "S"], "key": {"R": "ruby", "S": "stick"}, "result": "wand"}})
+            content(recipes=[{"name": "b", "ingredients": ["redstone", "diamond"], "result": {"id": "ruby", "count": 2}}])
+        """).plugin.content().recipes
+        self.assertEqual((first.input.value.pattern, first.input.value.key, first.output, first.count), (["R", "S"], [("R", "ruby"), ("S", "stick")], "wand", 1))
+        self.assertEqual((second.input.value, second.output, second.count), (["redstone", "diamond"], "ruby", 2))
 
 
     def test_menus_have_the_rows_they_need(self):
@@ -837,6 +865,49 @@ class Keeping(unittest.TestCase):
         run.plugin.enable()
         for name, given, said in (("heal", "call", "entity is None, not an entity or its id"), ("who", "it", "has no attribute 'name'")):
             self.assertRegex(run.command(name, None)[-1][2], f"/{name} failed: .*{said}.* \\(no player ran /{name}: `{given}.player` is None then\\)")
+
+    def test_a_line_alone_is_told_as_info(self):
+        run = Run("from flint_plugin import *")
+        run.plugin.enable()
+        for said in (("Ready",), ("warn", "Low")):
+            run.sdk.server.log(*said)
+        self.assertEqual([(level.name, line) for _, level, line in run.take()], [("INFO", "Ready"), ("WARN", "Low")])
+
+    def test_events_of_one_thing_only(self):
+        run = Run("""
+            from flint_plugin import *
+            @on.interact(item=["stick", "gem"])
+            def use(player, item): server.log(f"used {item.id}"); return False
+            @on.interact(block="chest")
+            def open(player, block): server.log(f"clicked {block.x}")
+            @on.block_break(item="pick", block="wheat[age=7]")
+            def ripe(player, block): server.log(block)
+            @on.entity_death(mob="test:king")
+            def dead(entity): server.log("dead")
+            @on.join()
+            def hello(player): server.log("hello")
+        """, get_block=lambda pos: "minecraft:chest[facing=north]")
+        t, asks = run.types, run.events
+        run.plugin.enable()
+
+        def said(event, *args):
+            return getattr(asks, f"on_{event}")(*args).name, [call[-1] for call in run.take() if call[0] == "log"]
+
+        steve = run.player()
+        self.assertEqual(said("interact", steve, t.Hand.MAIN_HAND, t.ItemStack("minecraft:stick"), None), ("CANCEL", ["used minecraft:stick"]))
+        self.assertEqual(said("interact", steve, t.Hand.MAIN_HAND, t.ItemStack("test:gem"), None), ("CANCEL", ["used test:gem"]))
+        self.assertEqual(said("interact", steve, t.Hand.MAIN_HAND, t.ItemStack("other:gem"), None), ("ALLOW", []))
+        self.assertEqual(said("interact", steve, t.Hand.MAIN_HAND, None, t.BlockPos(4, 5, 6)), ("ALLOW", ["clicked 4"]))
+        self.assertEqual(said("interact", steve, t.Hand.OFF_HAND, None, t.BlockPos(4, 5, 6)), ("ALLOW", []))
+        self.assertEqual(said("block_break", steve, t.BlockPos(4, 5, 6), "minecraft:wheat[age=7]"), ("ALLOW", []))
+        steve.held_item = t.ItemStack("test:pick")
+        self.assertEqual(said("block_break", steve, t.BlockPos(4, 5, 6), "minecraft:wheat[age=7]"), ("ALLOW", ["minecraft:wheat[age=7]"]))
+        self.assertEqual(said("block_break", steve, t.BlockPos(4, 5, 6), "minecraft:wheat[age=6]"), ("ALLOW", []))
+        self.assertEqual(said("join", steve), ("ALLOW", ["hello"]))
+        with self.assertRaisesRegex(TypeError, r"on.join is told of everything: only item=... can say of which"):
+            run.sdk.on.join(block="stone")
+        with self.assertRaisesRegex(TypeError, r"the function below: @on.interact\(item='a'\)"):
+            run.sdk.on.interact(print, item="a")
 
     def test_storage_and_the_database(self):
         kept = {}
