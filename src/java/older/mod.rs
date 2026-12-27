@@ -186,6 +186,10 @@ impl Older {
         }))
     }
 
+    pub fn apart_table(&self) -> Option<&'static [bool]> {
+        self.t.apart.as_deref()
+    }
+
     pub fn protocol(&self) -> i32 {
         self.v
     }

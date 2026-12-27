@@ -407,6 +407,11 @@ impl Conn {
         self.wr.older.as_ref().map_or(super::PROTOCOL, |o| o.protocol())
     }
 
+    /// The states whose looks are entities to this client (`java_blocks::apart_table`).
+    fn apart_table(&self) -> Option<&'static [bool]> {
+        self.wr.older.as_ref().map_or_else(crate::data::java_blocks::apart_table, |o| o.apart_table())
+    }
+
     fn send(&mut self, id: i32, f: impl FnOnce(&mut Vec<u8>)) {
         f(self.wr.begin(id));
         self.wr.finish();

@@ -17,7 +17,8 @@ const WAS: &str = "flint:was";
 /// What finds its way back without that.
 const SIMPLE: &[&str] = &["damage", "enchantments", "stored_enchantments", "repair_cost", "unbreakable"];
 
-pub fn stack(t: &'static Tables, s: &ItemStack, b: &mut Vec<u8>) {
+/// `lies`: it can be in an inventory, from where it comes back.
+pub fn stack(t: &'static Tables, s: &ItemStack, lies: bool, b: &mut Vec<u8>) {
     b.bool(!s.is_empty());
     if s.is_empty() {
         return;
@@ -25,7 +26,7 @@ pub fn stack(t: &'static Tables, s: &ItemStack, b: &mut Vec<u8>) {
     let (id, like) = items::shown(t, s.id);
     b.var(id);
     b.u8(s.count);
-    match tag(t, s, id, like) {
+    match if lies { tag(t, s, id, like) } else { told(t, s, like) } {
         Some(c) => super::nbt(t, &Tag::Compound(c), b),
         None => b.u8(0),
     }

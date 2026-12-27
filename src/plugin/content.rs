@@ -35,6 +35,7 @@
 use super::cracks;
 use super::cuts;
 use super::doors;
+use super::earlier_pack;
 use super::fences;
 use super::fixed;
 use super::flats;
@@ -459,7 +460,7 @@ impl JavaPack {
     /// the same id.
     pub fn seal(about: &str, files: &[(String, Vec<u8>)]) -> JavaPack {
         let mut zip = Zip::new();
-        zip.file("pack.mcmeta", &java_meta(about));
+        zip.file("pack.mcmeta", &java_meta(about, None));
         for (name, data) in files {
             zip.file(name, data);
         }
@@ -475,50 +476,19 @@ impl JavaPack {
 }
 
 /// What a Java pack is, for every version that may join (`java::older`): those before 1.21.9
-/// ask for the two older fields.
-fn java_meta(about: &str) -> Vec<u8> {
+/// ask for the two older fields. `overlays`: its folders for some of them.
+fn java_meta(about: &str, overlays: Option<serde_json::Value>) -> Vec<u8> {
     let (oldest, newest) = (OLDEST_PACK_FORMAT, crate::java::RESOURCE_PACK_FORMAT);
     let formats = serde_json::json!({ "min_inclusive": oldest, "max_inclusive": newest });
-    json(serde_json::json!({ "pack": { "description": about, "min_format": oldest, "max_format": newest, "pack_format": oldest, "supported_formats": formats } }))
+    let mut meta = serde_json::json!({ "pack": { "description": about, "min_format": oldest, "max_format": newest, "pack_format": oldest, "supported_formats": formats } });
+    if let Some(overlays) = overlays {
+        meta["overlays"] = overlays;
+    }
+    json(meta)
 }
 
 /// The resource packs of Java 1.20.
 const OLDEST_PACK_FORMAT: u32 = 15;
-
-/// The looks of items for clients older than 1.21.4, which know nothing of item definitions:
-/// 1.21.2 shows the model of the name, and before that the carrier has a number that says
-/// which one it is (`look_number`). Later clients never open these files.
-fn java_looks_then(items: &[Item], art: &[Option<ItemArt>], looks: &[String], zip: &mut Zip) {
-    if items.is_empty() {
-        return;
-    }
-    // Vanilla's own needle: 32 pictures, the first for a sixty-fourth to either side.
-    let needle = |i: u32| if i % 32 == 16 { format!("item/{CARRIER}") } else { format!("item/{CARRIER}_{:02}", i % 32) };
-    let mut overrides = vec![serde_json::json!({ "predicate": { "angle": 0.0 }, "model": needle(16) })];
-    overrides.extend((1..=32).map(|i| serde_json::json!({ "predicate": { "angle": (2 * i - 1) as f32 / 64.0 }, "model": needle(16 + i) })));
-    for (i, (it, art)) in items.iter().zip(art).enumerate() {
-        let (ns, name) = split(&it.id);
-        if art.is_none() {
-            zip.file(&format!("assets/{ns}/models/item/{name}.json"), &json(serde_json::json!({ "parent": format!("{ns}:block/{name}") })));
-        }
-        overrides.push(serde_json::json!({ "predicate": { "custom_model_data": LOOKS_FROM + i as i32 }, "model": format!("{ns}:item/{name}") }));
-    }
-    for (i, look) in (items.len()..).zip(looks) {
-        let (ns, name) = split(look);
-        zip.file(&format!("assets/{ns}/models/item/{name}.json"), &json(serde_json::json!({ "parent": format!("{ns}:block/{}", &name[LOOKS.len()..]) })));
-        overrides.push(serde_json::json!({ "predicate": { "custom_model_data": LOOKS_FROM + i as i32 }, "model": format!("{ns}:item/{name}") }));
-    }
-    // The cracks on those (`Registry::cracks_apart`).
-    for (i, cracks) in (items.len() + looks.len()..).zip(cracks::models().filter(|_| !looks.is_empty())) {
-        zip.file(&format!("assets/flint/models/item/cracks/{}.json", i - items.len() - looks.len()), &json(serde_json::json!({ "parent": cracks })));
-        overrides.push(serde_json::json!({ "predicate": { "custom_model_data": LOOKS_FROM + i as i32 }, "model": cracks }));
-    }
-    let model = serde_json::json!({ "parent": "item/generated", "textures": { "layer0": format!("item/{CARRIER}_16") }, "overrides": overrides });
-    zip.file(&format!("assets/minecraft/models/item/{CARRIER}.json"), &json(model));
-}
-
-/// The first of the numbers that tell clients older than 1.21.2 which item it is.
-const LOOKS_FROM: i32 = 460_000;
 
 /// The resource pack Bedrock clients download.
 pub struct BedrockPack {
@@ -575,6 +545,8 @@ pub struct Registry {
     /// The tint of the cracks in each block that has such a look (`cracks::tint`), by its place in
     /// `blocks`.
     crack_tints: HashMap<usize, i32>,
+    /// The numbers all those looks and more have for older Java clients.
+    earlier: earlier_pack::Looks,
     /// The plugins' categories in Bedrock's creative inventory, by tab and then by name.
     pub categories: Vec<Category>,
     /// By id: the `k`th has the `k`th icon character.
@@ -2059,7 +2031,7 @@ impl Registry {
         if bare && views.is_empty() && item_looks.is_none() && extra.is_empty() {
             return None;
         }
-        let java = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, &menu_pictures, on_screen, toasts, leaves.as_deref(), plants.as_deref(), &translated, &extra.java);
+        let (java, earlier) = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, &menu_pictures, on_screen, toasts, leaves.as_deref(), plants.as_deref(), &translated, &extra.java);
         let views_on_bedrock = looks_of_players.is_some() && (super::helmet_view::any(&items) || !views.is_empty());
         let bedrock = bedrock_pack(own_body, leaves.as_deref(), plants.as_deref(), &items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &menu_pictures, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &views, &translated, &extra.bedrock);
         // The pictures and sounds are in the packs now, and nobody needs them a second time.
@@ -2079,6 +2051,7 @@ impl Registry {
             blocks,
             looks,
             crack_tints,
+            earlier,
             icons,
             menu_pictures,
             models,
@@ -2243,15 +2216,14 @@ impl Registry {
         self.by_id.get(id).map(|&i| &self.items[i])
     }
 
-    /// The number by which Java clients older than 1.21.2 know an item's look.
-    pub fn look_number(&self, id: &str) -> Option<i32> {
-        let apart = || self.looks.binary_search_by(|look| look.as_str().cmp(id)).ok().map(|k| self.items.len() + k);
-        let cracks = || cracks::stage_of(id).map(|k| self.items.len() + self.looks.len() + k);
-        self.by_id.get(id).copied().or_else(apart).or_else(cracks).map(|i| LOOKS_FROM + i as i32)
+    /// The number by which Java clients older than 1.21.4 know a look, by its `item_model`, and
+    /// whether they know it as that of something with a tint.
+    pub fn look_number(&self, id: &str) -> Option<(i32, bool)> {
+        self.earlier.number(id)
     }
 
     /// What an entity holds to be the look of a block in a state, and how far that is turned about
-    /// x, then about y (`java_blocks::is_apart`).
+    /// x, then about y (`java_blocks::is_held_apart`).
     pub fn look_apart(&self, state: u16) -> Option<(ItemStack, (u32, u32))> {
         let def = blocks::registry().block_of(state);
         let b = self.block(def.name)?;
@@ -2982,10 +2954,8 @@ fn java_pack(
     plants: Option<&Plants>,
     names: &Names,
     own_files: &BTreeMap<String, Vec<u8>>,
-) -> JavaPack {
-    let mut zip = Zip::new();
-    zip.file("pack.mcmeta", &java_meta("What this server's plugins add"));
-    java_looks_then(items, item_art, looks, &mut zip);
+) -> (JavaPack, earlier_pack::Looks) {
+    let mut zip = Zip::for_java();
     raised_spyglass(&mut zip);
     for (it, art) in items.iter().zip(item_art) {
         let (ns, name) = split(&it.id);
@@ -3357,11 +3327,28 @@ fn java_pack(
         joined.insert(worn::ATLAS.into(), worn::atlas(own_files.get(worn::ATLAS).map(Vec::as_slice)));
     }
     let in_there = |path: &str| joined.contains_key(path) || (!icons.is_empty() && FONTS.contains(&path));
-    for (path, data) in pack_files::beside("Java", own_files, zip.files(), in_there) {
-        zip.file(path, data);
-    }
+    let (last, rest): (Vec<_>, Vec<_>) =
+        pack_files::beside("Java", own_files, zip.files(), in_there).into_iter().partition(|(path, _)| earlier_pack::is_shared(path, CARRIER));
+    rest.into_iter().for_each(|(path, data)| zip.file(path, data));
     joined.iter().for_each(|(path, data)| zip.file(path, data));
-    JavaPack::of(zip)
+    // For older games, by all that is in there.
+    let mut earlier = zip.earlier.take().unwrap_or_default();
+    let (numbers, mut files) = earlier.looks(CARRIER, |path| zip.files().contains(path));
+    if java_blocks::any_rods(bodies(blocks)) {
+        files.extend(earlier.rods(HOLLOW));
+    }
+    for (path, v) in files {
+        // (In a folder for newer games, a plugin's own file says what these see.)
+        let own = last.iter().find(|(own, _)| path.strip_suffix(own.as_str()).is_some_and(|folder| folder.ends_with('/')));
+        zip.file(&path, &own.map_or_else(|| json(v), |(_, data)| data.to_vec()));
+    }
+    for (path, data) in last {
+        if !zip.files().contains(path) {
+            zip.file(path, data);
+        }
+    }
+    zip.file("pack.mcmeta", &java_meta("What this server's plugins add", earlier.overlays()));
+    (JavaPack::of(zip), numbers)
 }
 
 /// Java's fonts for all that is not said to be in another one.
@@ -4362,10 +4349,10 @@ pub mod tests {
             serde_json::json!({ "parent": "minecraft:item/generated", "textures": { "layer0": "gems:item/ruby" } })
         );
         assert_eq!(parsed(&java, "assets/gems/models/item/wand.json")["parent"], "minecraft:item/handheld");
-        // Clients older than 1.21.2 find the look by a number.
+        // Clients older than 1.21.4 find the look by a number.
         let looks = &parsed(&java, "assets/minecraft/models/item/recovery_compass.json")["overrides"];
         let ruby = looks.as_array().unwrap().iter().find(|o| o["model"] == "gems:item/ruby").unwrap();
-        assert_eq!(ruby["predicate"]["custom_model_data"].as_i64().map(|n| n as i32), reg.look_number("gems:ruby"));
+        assert_eq!(ruby["predicate"]["custom_model_data"].as_i64().map(|n| n as i32), reg.look_number("gems:ruby").map(|n| n.0));
         assert_eq!(file(&java, "assets/gems/textures/item/ruby.png"), png(16, [200, 30, 60, 255]));
         assert!(java.iter().any(|(n, _)| n == "assets/alpha/items/coin.json"));
         assert_eq!(reg.java.sha1.len(), 40);
@@ -4480,9 +4467,10 @@ pub mod tests {
 
         let java = super::super::zip::read(&reg.java.zip);
         assert_eq!(
-            parsed(&java, "assets/gems/equipment/mask.json"),
+            parsed(&java, "babies/assets/gems/equipment/mask.json"),
             serde_json::json!({ "layers": { "humanoid": [{ "texture": "gems:mask" }], "humanoid_baby": [{ "texture": "gems:mask" }] } })
         );
+        assert_eq!(parsed(&java, "assets/gems/equipment/mask.json"), serde_json::json!({ "layers": { "humanoid": [{ "texture": "gems:mask" }] } }), "older games");
         assert_eq!(parsed(&java, "assets/gems/equipment/jeans.json"), serde_json::json!({ "layers": { "humanoid_leggings": [{ "texture": "gems:jeans" }] } }));
         assert_eq!(file(&java, "assets/gems/textures/entity/equipment/humanoid/mask.png"), header(64, 32));
         assert_eq!(file(&java, "assets/gems/textures/entity/equipment/humanoid_baby/mask.png"), header(64, 64));
@@ -4791,7 +4779,11 @@ pub mod tests {
             parsed(&java, "assets/gems/items/ruby_block.json")["model"],
             serde_json::json!({ "type": "minecraft:model", "model": "gems:block/ruby_block" })
         );
-        assert_eq!(parsed(&java, "assets/gems/models/item/ruby_block.json"), serde_json::json!({ "parent": "gems:block/ruby_block" }), "for clients older than 1.21.4");
+        // Clients older than 1.21.4 find that by a number.
+        let number = reg.look_number("gems:ruby_block").unwrap().0;
+        let looks = &parsed(&java, "assets/minecraft/models/item/recovery_compass.json")["overrides"];
+        let look = looks.as_array().unwrap().iter().find(|o| o["predicate"]["custom_model_data"] == number);
+        assert_eq!(look.unwrap()["model"], "gems:block/ruby_block");
         let states = parsed(&java, "assets/minecraft/blockstates/note_block.json");
         let variants = states["variants"].as_object().unwrap();
         assert_eq!(variants.len(), 1350, "every note block state has a model");
@@ -4872,7 +4864,8 @@ pub mod tests {
         );
         assert_eq!(parsed(&java, "assets/flint_test/items/shaft.json")["model"]["model"], "flint_test:block/shaft");
         assert_eq!(parsed(&java, "assets/flint_test/models/block/shaft.json")["textures"]["all"], "flint_test:block/shaft");
-        assert_eq!(java.iter().filter(|(n, _)| n.starts_with("assets/minecraft/blockstates/")).count(), 26);
+        // (One is of the rods that older games are shown: `earlier_pack`.)
+        assert_eq!(java.iter().filter(|(n, _)| n.starts_with("assets/minecraft/blockstates/")).count(), 27);
 
         // Bedrock: the pictures in the block atlas, the sounds, the names.
         let bedrock = super::super::zip::read(&test.bedrock.zip);

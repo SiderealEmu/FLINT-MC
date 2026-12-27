@@ -72,6 +72,14 @@ def build(work, cache, things=0, seed=0):
     assert refused in text, 'convert.js refuses NaN in another way now'
     with open(convert, 'w') as f:
         f.write(text.replace(refused, ''))
+    # (And that says when the server was asked: a long list takes the plugin itself long to write down.)
+    calls = os.path.join(sdk, 'js/sdk/server.js')
+    with open(calls) as f:
+        text = f.read()
+    call = '    return call(...given)\n'
+    assert call in text, 'server.js calls the server in another way now'
+    with open(calls, 'w') as f:
+        f.write(text.replace(call, '    globalThis.asked = Date.now()\n' + call))
     mess = os.path.join(work, 'mess')
     shutil.copytree(HERE, mess, dirs_exist_ok=True, ignore=shutil.ignore_patterns('*.py', '*.md', '__pycache__'))
     with open(os.path.join(mess, 'words.json'), 'w') as f:
@@ -219,6 +227,23 @@ def player(port, end, out, busy):
             time.sleep(1)
 
 
+def weigh(pid, log):
+    """Says after which function the server has more memory than before it."""
+    was = 0
+    with open(log, encoding='utf-8', errors='replace') as f:
+        while True:
+            line = f.readline()
+            if not line.endswith('\n'):
+                time.sleep(0.02)
+                continue
+            if m := re.search(r'MANY (.*)', line):
+                with open(f'/proc/{pid}/status') as status:
+                    now = int(re.search(r'VmRSS:\s*(\d+)', status.read())[1]) // 1024
+                if now - was >= 10:
+                    print(f'{now - was:+5} MB, now {now}: {m[1][:200]}', flush=True)
+                was = now
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('flint')
@@ -233,6 +258,8 @@ def main():
     p.add_argument('--until', type=int, default=0, help='and of the last (0: none)')
     p.add_argument('--skip', default='', help='calls to leave out: explode,runCommandAs')
     p.add_argument('--only', default='', help='the only calls to make')
+    p.add_argument('--many', type=int, default=0, help='call each function so many times in a row, and say how much more memory the server has then')
+    p.add_argument('--long', type=int, default=0, help='only calls that take lists, one of them with so many things in it: 20000')
     p.add_argument('--part', default='', help='only a part of the functions, each of them more often: 1/12 to 12/12')
     p.add_argument('--answers', type=int, default=20, help='how many of a hundred events get a random answer')
     p.add_argument('--things', type=int, default=0, help='how many random items and blocks of its own the plugin brings')
@@ -241,6 +268,8 @@ def main():
     p.add_argument('--with', nargs='*', default=[], dest='others', help='other plugins (*.wasm) to have there too')
     p.add_argument('--alone', action='store_true', help='no player of its own: join it yourself')
     a = p.parse_args()
+    if a.many:  # (What else happens would start the plugin anew, and it at its first function.)
+        a.answers = 0
     os.makedirs(a.dir, exist_ok=True)
     build(a.dir, a.cache, a.things, a.seed)
     for left in ['world', 'plugins', 'permissions.json'][a.stay:]:
@@ -255,14 +284,18 @@ def main():
 
     def settings(seed):
         with open(os.path.join(a.dir, 'plugins/mess/config.toml'), 'w') as f:
-            f.write(f'seed = {seed}\nfrom = {a.first}\nuntil = {a.until}\neach = {a.each}\nskip = {lists["skip"]}\nonly = {lists["only"]}\npart = "{a.part}"\nanswers = {a.answers}\n')
+            f.write(f'seed = {seed}\nfrom = {a.first}\nuntil = {a.until}\neach = {a.each}\nskip = {lists["skip"]}\nonly = {lists["only"]}\npart = "{a.part}"\nlong = {a.long}\nmany = {a.many}\nanswers = {a.answers}\n')
     settings(a.seed)
     with open(os.path.join(a.dir, 'flint.toml'), 'w') as f:
         f.write(CONFIG.format(java=a.java, bedrock=a.bedrock))
+        if a.long or a.many:  # (It takes the plugin itself long to make all that.)
+            f.write('[plugins]\ntimeout_ms = 30000\nmax_memory_mb = 1024\n')
     log = os.path.join(a.dir, 'log.txt')
     with open(log, 'w') as out:
         flint = subprocess.Popen([os.path.abspath(a.flint)], cwd=a.dir, stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT)
     end = time.time() + a.secs
+    if a.many:
+        threading.Thread(target=weigh, args=(flint.pid, log), daemon=True).start()
     if not a.alone:
         time.sleep(3)
         threading.Thread(target=player, args=(a.java, end, a.dir, a.answers > 0), daemon=True).start()
