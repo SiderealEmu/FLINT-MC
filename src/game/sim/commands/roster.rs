@@ -55,6 +55,7 @@ struct Roster {
 struct Member {
     place: (i32, u32),
     id: i32,
+    player: bool,
     pos: [f64; 3],
     bb: Aabb,
 }
@@ -71,6 +72,10 @@ impl Sim {
     pub(super) fn find_kept(&mut self, look: &Look, every_dim: bool, found: &mut Vec<Hit>) -> bool {
         let sel = look.sel;
         if sel.whom == 0 || sel.current || !matches!(sel.target, Target::Selector(_)) || self.knows().is_some() {
+            return false;
+        }
+        // (If only players can have the scores that are asked for, a search is as quick.)
+        if !self.may_score(sel).1 && sel.filters.iter().any(|f| matches!(f, Filter::Scores(_))) {
             return false;
         }
         let (of, key) = ((self.tick, crate::data::items::overlay_load()), (sel.whom ^ every_dim as u64, self.dim()));
@@ -219,19 +224,32 @@ impl Sim {
     /// Add those a selector means from where it is asked now, in vanilla's order.
     fn pick_kept(&self, look: &Look, them: &[Member], found: &mut Vec<Hit>) {
         let sel = look.sel;
+        // Of many only those who have a score that is asked for.
+        let few: Vec<Member>;
+        let them = match if them.len() > 4 { self.few_scored(sel, them.len()) } else { None } {
+            Some(scored) => {
+                let mut ids: Vec<i32> = scored.iter().filter_map(|&u| self.mobs.list.by_uuid(u).or_else(|| self.entities.by_uuid(u))).collect();
+                ids.sort_unstable();
+                few = them.iter().filter(|m| m.player || ids.binary_search(&m.id).is_ok()).cloned().collect();
+                &few[..]
+            }
+            None => them,
+        };
         let near = |m: &Member| look.area.as_ref().is_none_or(|a| m.bb.intersects(a)) && sel.reaches(m.pos, look.pos);
         let hit = |m: &Member| Hit { id: m.id, dist: dist_sqr(m.pos, look.pos) };
-        let land = sel.include_entities;
         let more = look.tag.is_some() || sel.filters.iter().any(|f| !of_itself(f));
         let is = |m: &Member| {
             if !look.hidden.is_empty() && look.hidden.contains(&m.id) {
                 return false;
             }
-            if !more && !land {
+            if !m.player && !self.land_shown(look, m.pos) {
+                return false;
+            }
+            if !more {
                 return true;
             }
             let Some(e) = self.seen(m.id) else { return false };
-            look.tag.is_none_or(|t| e.has_tag(t)) && self.in_sight(look, e) && sel.filters.iter().all(|f| of_itself(f) || self.asks(look, e, f))
+            look.tag.is_none_or(|t| e.has_tag(t)) && sel.filters.iter().all(|f| of_itself(f) || self.asks(look, e, f))
         };
         if look.any {
             found.extend(them.iter().find(|m| near(m) && is(m)).map(hit));
@@ -287,7 +305,7 @@ impl Roster {
 impl Member {
     fn of(e: Seen, every_dim: bool) -> Member {
         let place = if let Seen::Player(p) = e && every_dim { p.online_place() } else { e.place() };
-        Member { place, id: e.id(), pos: e.pos(), bb: e.bb() }
+        Member { place, id: e.id(), player: matches!(e, Seen::Player(_)), pos: e.pos(), bb: e.bb() }
     }
 }
 

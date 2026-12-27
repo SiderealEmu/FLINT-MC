@@ -587,6 +587,35 @@ fn a_java_rider_hears_of_the_ride_in_order() {
     assert_eq!(heard(), ["effect 7 None", "riders []", "put"]);
 }
 
+/// Who sits down on what came in this very tick is told that it is new: their client hears of it
+/// only at the end of the tick (`java/conn/new_mount.rs`), and of a marker never.
+#[test]
+fn a_seat_that_only_just_came_is_told_as_new() {
+    let mut t = sim("riding-new-seat");
+    let (_me, mut rx) = join(&mut t, [2.5, -60.0, 0.5]);
+    t.run_tick();
+    let mut new = |t: &mut Sim| {
+        while rx.try_recv().is_ok() {}
+        t.console_command("ride @p mount @e[tag=seat,limit=1]", false);
+        let (mut new, mut told) = (false, false);
+        while let Ok(e) = rx.try_recv() {
+            new |= matches!(&*e, Event::SitsOnNew(_));
+            told |= matches!(&*e, Event::Riders { riders, .. } if !riders.is_empty());
+        }
+        assert!(told);
+        t.console_command("ride @p dismount", false);
+        new
+    };
+    for (kind, comes) in [("item_display", true), ("pig", true), ("marker", false)] {
+        t.console_command(&format!("summon {kind} 2 -60 2 {{Tags:[\"seat\"]}}"), false);
+        assert_eq!(new(&mut t), comes, "{kind}");
+        t.run_tick();
+        assert!(!new(&mut t), "{kind}");
+        t.console_command("kill @e[tag=seat]", false);
+        t.run_tick();
+    }
+}
+
 /// Who is put on something while they sneak is off again in the same tick, and others see
 /// them stand up beside it for that tick.
 #[test]

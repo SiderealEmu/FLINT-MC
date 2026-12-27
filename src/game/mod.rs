@@ -699,6 +699,8 @@ pub enum Event {
     /// Everyone who rides an item, orb, falling block or lit TNT, or what carries one: in
     /// place of who rode it before.
     Riders { vehicle: i32, riders: Vec<i32> },
+    /// The player sits on something that came in this very tick (`java/conn/new_mount.rs`).
+    SitsOnNew(i32),
     /// Where riders sit now that Bedrock clients cannot seat themselves (nothing rides an
     /// item there). Java clients seat everyone by `Riders`.
     SeatsMoved(Vec<(i32, [f64; 3])>),

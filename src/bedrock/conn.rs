@@ -4311,7 +4311,7 @@ impl Conn {
             Event::EntitiesMoved(moves) => self.entities_moved(moves),
             Event::ThingsGo { list, at } => self.things_go(list, Some(*at)),
             Event::SeatsMoved(seats) => self.seats_moved(seats),
-            Event::Riders { .. } => {} // `SeatsMoved` is what this edition gets
+            Event::Riders { .. } | Event::SitsOnNew(_) => {} // `SeatsMoved` is what this edition gets
             Event::MountEffect { .. } => {} // for Java
             Event::Explosion { center, radius, small, blast, silent, .. } => {
                 if self.loaded.contains(&ChunkPos::of_block(center[0].floor() as i32, center[2].floor() as i32)) {

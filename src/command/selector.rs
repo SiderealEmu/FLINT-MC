@@ -45,6 +45,21 @@ pub enum Filter {
     Predicate(String, bool),
 }
 
+impl Filter {
+    /// Which takes longer to ask of an entity.
+    fn cost(&self) -> u8 {
+        match self {
+            Filter::Gamemode(..) | Filter::Type(..) | Filter::TypeTag(..) | Filter::Tag(..) => 0,
+            Filter::Name(..) => 1,
+            Filter::Scores(_) => 2,
+            Filter::Team(..) => 3,
+            Filter::Advancements(_) => 4,
+            Filter::Nbt(..) => 5,
+            Filter::Predicate(..) => 6,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum AdvancementCheck {
     Done(bool),
@@ -130,8 +145,9 @@ impl Selector {
             whom: 0,
         }
     }
-    /// `whom`, now that all is read.
+    /// `whom`, now that all is read. What is quick to say no comes first.
     fn mark(&mut self) {
+        self.filters.sort_by_key(Filter::cost);
         use std::hash::{Hash, Hasher};
         let mut h = std::hash::DefaultHasher::new();
         let s = self.seldom();
