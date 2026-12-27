@@ -148,6 +148,80 @@ fn what_is_not_saved_is_gone_with_its_chunk() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Who is dying as its chunk is put away, or as the server stops, is saved like the others and goes on dying
+/// when it is read back: it drops nothing twice, and a slime still falls apart.
+#[test]
+fn the_dying_go_on_dying_when_they_come_back() {
+    let dir = std::env::temp_dir().join(format!("flint-dying-saved-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let there = |s: &Sim| s.mobs.list.values().filter(|m| !m.removed).count();
+    let dying = |s: &Sim| -> Vec<(&str, f32, bool)> {
+        let mut v: Vec<_> = s.mobs.list.values().filter(|m| !m.removed).map(|m| (m.t.name, m.health, m.death_time < -100)).collect();
+        v.sort_by_key(|d| d.0);
+        v
+    };
+    let both = [("pig", 0.0, true), ("slime", 0.0, true)];
+    {
+        let mut s = open(&dir);
+        let (p, _r) = join(&mut s, [0.5, -60.0, 0.5]);
+        until(&mut s, "the chunks come in", |s| s.entities_loaded((0, 0)));
+        cmd(&mut s, "summon pig 4.5 -60 12.5 {NoAI:1b}");
+        cmd(&mut s, "summon slime 12.5 -60 4.5 {NoAI:1b,Size:3}");
+        cmd(&mut s, "kill @e[type=!player]");
+        // (Slowly, so that the disk has its time.)
+        for m in s.mobs.list.values_mut() {
+            assert!(m.dead);
+            m.death_time = -10_000;
+        }
+        cmd(&mut s, "kill @e[type=item]");
+        s.players.get_mut(&p).unwrap().snap.pos.x = 5000.5;
+        until(&mut s, "they are put away", |s| there(s) == 0);
+        s.players.get_mut(&p).unwrap().snap.pos.x = 0.5;
+        until(&mut s, "they come back", |s| there(s) == 2);
+        assert_eq!(dying(&s), both);
+        s.save_mobs(true);
+        s.world.save_all();
+    }
+    let mut s = open(&dir);
+    let _p = join(&mut s, [0.5, -60.0, 0.5]);
+    until(&mut s, "they are read", |s| there(s) == 2);
+    assert_eq!(dying(&s), both);
+    for m in s.mobs.list.values_mut() {
+        m.death_time = 18;
+    }
+    for _ in 0..3 {
+        s.run_tick();
+    }
+    let left = dying(&s);
+    assert!((2..=4).contains(&left.len()) && left.iter().all(|m| m.0 == "slime" && m.1 > 0.0), "{left:?}");
+    assert!(s.entities.values().all(|e| !matches!(e.body, Body::Item { .. })), "nothing falls twice");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A `scale` in its data makes an entity larger with its first tick, and it moves to where it has room around its
+/// old middle; one of another size than its kind (young, sitting, a large salmon) is measured with it from the
+/// start, and who gets up from a bed stays where they are (heights as vanilla has them).
+#[test]
+fn who_comes_larger_looks_for_room() {
+    let dir = std::env::temp_dir().join(format!("flint-scaled-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut s = open(&dir);
+    let _p = join(&mut s, [0.5, -60.0, 0.5]);
+    until(&mut s, "the chunks come in", |s| s.entities_loaded((0, 0)));
+    let kinds = [("cow", "Age:0", -50.20999997854233), ("wolf", "Age:-20000", -50.0), ("salmon", "type:\"large\"", -50.0), ("villager", "sleeping_pos:[I;0,-60,0]", -50.0)];
+    for (i, (kind, own, _)) in kinds.iter().enumerate() {
+        cmd(&mut s, &format!("summon {kind} {}.5 -50 9.5 {{{own},NoAI:1b,NoGravity:1b,attributes:[{{id:scale,base:1.3}}]}}", i * 4));
+    }
+    for _ in 0..3 {
+        s.run_tick();
+    }
+    for (kind, _, y) in kinds {
+        let m = s.mobs.list.values().find(|m| m.t.name == kind).unwrap();
+        assert!((m.pos[1] - y).abs() < 1e-12, "{kind}: {}", m.pos[1]);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Nothing ages, falls or burns down where nobody is near.
 #[test]
 fn time_stands_still_away_from_players() {
