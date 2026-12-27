@@ -744,6 +744,7 @@ impl Sim {
                     let g = GAME_TYPES.iter().position(|x| *x == s).ok_or_else(|| bad(format!("Unknown element name: {s}")))? as u8;
                     log("game mode", &s);
                     self.s.gamemode = g;
+                    self.cmd.control.gamemode.store(g, std::sync::atomic::Ordering::Relaxed);
                     save("gamemode", &crate::config::toml_string(s));
                     if self.cmd.admin.settings.force_gamemode {
                         self.force_game_mode();

@@ -31,20 +31,43 @@ impl World {
                 let (z0, z1) = (lo[2].max(cz * 16), hi[2].min(cz * 16 + 15));
                 let live = self.loaded(ChunkPos { x: cx, z: cz });
                 let chunk = live.as_ref().map(|l| l.chunk.read());
-                for y in lo[1]..=hi[1] {
-                    let row = |z: i32| ((y - lo[1]) as usize * deep + (z - lo[2]) as usize) * wide + (x0 - lo[0]) as usize;
-                    let many = (x1 - x0 + 1) as usize;
+                let many = (x1 - x0 + 1) as usize;
+                let row = |y: i32, z: i32| ((y - lo[1]) as usize * deep + (z - lo[2]) as usize) * wide + (x0 - lo[0]) as usize;
+                for sy in lo[1] >> 4..=hi[1] >> 4 {
+                    let layers = lo[1].max(sy * 16)..=hi[1].min(sy * 16 + 15);
                     // (Beyond the world is air.)
-                    let Some(c) = chunk.as_ref().filter(|_| (low..high).contains(&y)) else {
-                        let what = if (low..high).contains(&y) { KEEP } else { crate::data::generated::AIR };
-                        (z0..=z1).for_each(|z| out[row(z)..][..many].fill(what));
+                    let inside = (low..high).contains(&(sy * 16));
+                    let Some(c) = chunk.as_ref().filter(|_| inside) else {
+                        let what = if inside { KEEP } else { crate::data::generated::AIR };
+                        layers.for_each(|y| (z0..=z1).for_each(|z| out[row(y, z)..][..many].fill(what)));
                         continue;
                     };
-                    let (mut room, mut one) = ([0; 320], 0);
-                    let (layer, palette) = c.sections[(y - min_y()) as usize >> 4].blocks.layer(y as usize & 15, &mut room, &mut one);
-                    for z in z0..=z1 {
-                        let from = &layer[(z as usize & 15) << 4 | x0 as usize & 15..][..many];
-                        out[row(z)..][..many].iter_mut().zip(from).for_each(|(o, &i)| *o = palette[i as usize]);
+                    let blocks = &c.sections[(sy * 16 - min_y()) as usize >> 4].blocks;
+                    if let Some((rows, palette)) = blocks.plain_rows() {
+                        // (As most sections are that somebody has just changed. Many rows are all air.)
+                        for y in layers {
+                            for z in z0..=z1 {
+                                let mut kinds = rows[(y as usize & 15) << 4 | z as usize & 15] >> ((x0 & 15) * 4);
+                                let out = &mut out[row(y, z)..][..many];
+                                if kinds << ((16 - many) * 4) == 0 {
+                                    out.fill(palette[0]);
+                                    continue;
+                                }
+                                for o in out {
+                                    *o = palette[kinds as usize & 15];
+                                    kinds >>= 4;
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    for y in layers {
+                        let (mut room, mut one) = ([0; 320], 0);
+                        let (layer, palette) = blocks.layer(y as usize & 15, &mut room, &mut one);
+                        for z in z0..=z1 {
+                            let from = &layer[(z as usize & 15) << 4 | x0 as usize & 15..][..many];
+                            out[row(y, z)..][..many].iter_mut().zip(from).for_each(|(o, &i)| *o = palette[i as usize]);
+                        }
                     }
                 }
             }

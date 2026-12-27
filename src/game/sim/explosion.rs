@@ -3,9 +3,10 @@
 //!
 //! `Sim::explode` is the shared entry point: TNT, creepers (the mob framework's
 //! `Action::Explode`), beds and respawn anchors all go through it. Rays (16×16×16 grid on the
-//! cube's faces) pick the blocks, a block cache keeps the ray walk cheap, entities are hurt
-//! by how much of them the blast can see, and the blocks break with explosion loot.
+//! cube's faces) pick the blocks, entities are hurt by how much of them the blast can see (both
+//! in blast.rs), and the blocks break with explosion loot.
 
+use super::blast::{self, Sight, rays, seen_percent, toll};
 use super::item_motion::{AIR_DRAG, Room};
 use super::update::*;
 use super::*;
@@ -162,7 +163,7 @@ impl Target {
 }
 
 /// `ExplosionDamageCalculator.getBlockExplosionResistance`: none for air without fluid.
-fn resistance(state: u16) -> Option<f32> {
+pub(super) fn resistance(state: u16) -> Option<f32> {
     let info = registry().info(state);
     let fl = crate::game::fluid::of(state);
     if info.has(flag::AIR) && fl.is_empty() {
@@ -244,8 +245,10 @@ impl Sim {
         let cache = Cache::new(&world, center, power);
         // An enchantment's blast that is to leave blocks alone finds none, not even to set
         // on fire (`SimpleExplosionDamageCalculator.shouldBlockExplode`).
-        let blocks = if matches!(blast, Blast::Own(..)) && interaction == Interaction::None { Vec::new() } else { exploded_positions(&cache, center, power, &special, &mut fastrand::Rng::new()) };
-        self.explosion_hurt_entities(&cache, center, power, mode, source, by, special.damage, blast, special.source_in_water);
+        let sight = Sight::around(&world, center, power);
+        let changes = world.block_changes();
+        let (blocks, empty) = if matches!(blast, Blast::Own(..)) && interaction == Interaction::None { (Vec::new(), None) } else { places_reached(&cache, sight.as_ref(), center, power, &special, &mut fastrand::Rng::new()) };
+        self.explosion_hurt_entities(&cache, sight, center, power, mode, source, by, special.damage, blast, special.source_in_water);
         drop(cache);
         if mode == Mode::TriggerBlock {
             // `canTriggerBlocks`: a breeze's charges need mob griefing.
@@ -257,7 +260,9 @@ impl Sim {
                 }
             }
         } else if mode != Mode::Keep {
-            self.explosion_break_blocks(&blocks, power, mode, source, by, special.damage, drives_bees_out);
+            // (As long as nobody has changed a block.)
+            let empty = empty.filter(|_| world.block_changes() == changes);
+            self.explosion_break_blocks(&blocks, empty.as_deref(), power, mode, source, by, special.damage, drives_bees_out);
         }
         if fire {
             for &p in &blocks {
@@ -300,7 +305,7 @@ impl Sim {
 
     /// `ServerExplosion.hurtEntities`.
     #[allow(clippy::too_many_arguments)]
-    fn explosion_hurt_entities(&mut self, cache: &Cache, center: [f64; 3], power: f32, mode: Mode, source: Option<i32>, by: Option<i32>, damage: Option<DamageKind>, blast: Blast, source_in_water: bool) {
+    fn explosion_hurt_entities(&mut self, cache: &Cache, sight: Option<Sight>, center: [f64; 3], power: f32, mode: Mode, source: Option<i32>, by: Option<i32>, damage: Option<DamageKind>, blast: Blast, source_in_water: bool) {
         if power < 1e-5 {
             return;
         }
@@ -317,22 +322,27 @@ impl Sim {
         let r2 = power as f64 * 2.0;
         let area = physics::Aabb { min: [(center[0] - r2 - 1.0).floor(), (center[1] - r2 - 1.0).floor(), (center[2] - r2 - 1.0).floor()], max: [(center[0] + r2 + 1.0).floor(), (center[1] + r2 + 1.0).floor(), (center[2] + r2 + 1.0).floor()] };
         let mut found: Vec<Target> = Vec::new();
+        // Around all of them.
+        let mut bodies = physics::Aabb { min: center, max: center };
+        let mut holds = |b: physics::Aabb| (0..3).for_each(|a| (bodies.min[a], bodies.max[a]) = (bodies.min[a].min(b.min[a]), bodies.max[a].max(b.max[a])));
         // `BlockAttachedEntity.ignoreExplosion`: item frames, paintings and leash knots sit out
         // blasts that leave block-like things alone and blasts whose source is in water.
         let spares_hanging = !blocklike || source_in_water || source.is_some_and(|s| self.entity_in_water(s));
-        for id in self.ents_near(&area, true) {
+        for id in self.ents_in_blast(&area, center, r2) {
             if Some(id) == source {
                 continue;
             }
             if let Some(p) = self.players.get(&id) {
                 if p.gamemode != 3 && !p.body_gone() {
                     found.push(Target::Player(id));
+                    holds(p.bb());
                 }
                 continue;
             }
             if let Some(e) = self.entities.get(&id) {
                 if blocklike || !matches!(e.body, Body::Item { .. }) {
                     found.push(Target::Simple(id));
+                    holds(e.bb());
                 }
                 continue;
             }
@@ -346,7 +356,12 @@ impl Sim {
                 continue;
             }
             found.push(Target::Mob(id));
+            holds(m.bb());
         }
+        if found.is_empty() {
+            return;
+        }
+        let sight = sight.unwrap_or_else(|| Sight::new(cache.view.world(), center, &bodies));
         let kind = blast_damage(damage, by).kind;
         for t in found {
             // Where it is by now: a boat that broke has let go of who sat in it. (Feet, box, and
@@ -378,7 +393,7 @@ impl Sim {
                 Target::Simple(id) => self.entities.get(&id).map(|e| e.who()),
                 Target::Mob(id) => self.mobs.list.get(&id).map(|m| Who::mob(m)),
             };
-            let exposure = seen_percent(cache, &who.unwrap_or(Who::NONE), center, &bb);
+            let exposure = seen_percent(cache, &sight, &who.unwrap_or(Who::NONE), center, &bb);
             // `getEntityDamageAmount`.
             let pw = (1.0 - dist) * exposure as f64;
             let damage = if damages { ((pw * pw + pw) / 2.0 * 7.0 * r2 + 1.0) as f32 } else { 0.0 };
@@ -448,16 +463,21 @@ impl Sim {
                     self.push_from_explosion(id, push);
                 }
                 Target::Simple(id) => {
-                    // (`entity_hurt` knows what takes harm: items and orbs, not TNT or falling blocks.)
-                    let is_item = matches!(self.entities.get(&id).map(|e| &e.body), Some(Body::Item { .. }));
-                    if damages && !(is_item && spares_things) {
+                    // (`entity_hurt` knows what takes harm: items and orbs, not falling blocks. Nor lit TNT,
+                    // of which there may be hundreds.)
+                    let harmed = damages && match self.entities.get(&id).map(|e| &e.body) {
+                        Some(Body::Item { .. }) => !spares_things,
+                        Some(Body::Tnt(_)) => false,
+                        _ => true,
+                    };
+                    if harmed {
                         self.entity_hurt(id, kind, damage, None);
                     }
                     let push = [dir[0] * push, dir[1] * push, dir[2] * push];
                     if !self.plugin_push(id, push, center) {
                         continue;
                     }
-                    let Some(e) = self.entities.get_mut(&id) else { continue };
+                    let Some(e) = self.entities.still_one(id) else { continue };
                     e.vel = [e.vel[0] + push[0], e.vel[1] + push[1], e.vel[2] + push[2]];
                     e.told.due = true;
                 }
@@ -491,20 +511,37 @@ impl Sim {
     }
 
     /// `ServerExplosion.interactWithBlocks`: in random order each block breaks with
-    /// explosion loot (merged into stacks of up to 16 per spot), TNT lights.
+    /// explosion loot (merged into stacks of up to 16 per spot), TNT lights. `empty` tells of each
+    /// place whether nothing is there, if that is known.
     #[allow(clippy::too_many_arguments)]
-    fn explosion_break_blocks(&mut self, blocks: &[P], power: f32, mode: Mode, source: Option<i32>, by: Option<i32>, damage: Option<DamageKind>, drives_bees_out: bool) {
+    fn explosion_break_blocks(&mut self, blocks: &[P], empty: Option<&[bool]>, power: f32, mode: Mode, source: Option<i32>, by: Option<i32>, damage: Option<DamageKind>, drives_bees_out: bool) {
         // Plugins may keep some of the blocks (they are asked here, once, before the drops).
+        let (all, mut changes) = (blocks.len(), self.world.block_changes());
         let (blocks, cause) = self.plugin_blast_blocks(blocks);
-        let mut order = blocks.to_vec();
+        let empty = empty.filter(|e| e.len() == all && blocks.len() == all && self.world.block_changes() == changes);
+        let mut order: Vec<(P, bool)> = blocks.iter().enumerate().map(|(i, &p)| (p, empty.is_some_and(|e| e[i]))).collect();
         fastrand::shuffle(&mut order);
+        // Places where something is that were empty. None: that is not known.
+        let mut filled = Some(Vec::new());
         let radius = (mode == Mode::DestroyWithDecay).then_some(power);
         let mut stacks: Vec<(P, ItemStack)> = Vec::new();
         // `getIndirectSourceEntity`: a player's own blast, TNT or shot brings experience out of ores. Crystals
         // and carts with TNT are nobody's.
         let nobodys = source.and_then(|s| self.mobs.list.get(&s)).is_some_and(|m| matches!(m.ty, ty::END_CRYSTAL | ty::TNT_MINECART));
         let players = !nobodys && by.is_some_and(|b| self.players.contains_key(&b));
-        for p in order {
+        for (p, was_empty) in order {
+            if was_empty {
+                // (Hardly ever does something come to where nothing was while the others break.)
+                let now = self.world.block_changes();
+                if now != changes {
+                    let new = self.world.blocks_changed_since(changes).map(|new| new.filter(|&p| self.bs(p) != ids::AIR).collect::<Vec<_>>());
+                    filled = filled.zip(new).map(|(filled, new)| [filled, new].concat());
+                    changes = now;
+                }
+                if filled.as_ref().is_some_and(|f| !f.contains(&p)) {
+                    continue;
+                }
+            }
             let p = self.first_place(p);
             let state = self.bs(p);
             if registry().info(state).has(flag::AIR) {
@@ -686,25 +723,6 @@ impl Sim {
     }
 }
 
-/// The steps of the 1,352 rays of a blast, in vanilla's order: from its middle to the outer places
-/// of a cube of 16 by 16 by 16, 0.3 blocks at a time.
-fn rays() -> &'static [[f64; 3]] {
-    static RAYS: std::sync::OnceLock<Vec<[f64; 3]>> = std::sync::OnceLock::new();
-    RAYS.get_or_init(|| {
-        let mut out = Vec::with_capacity(1352);
-        for n in 0..4096 {
-            let at = [n >> 8, n >> 4 & 15, n & 15];
-            if at.iter().all(|&c| c != 0 && c != 15) {
-                continue;
-            }
-            let d = at.map(|c| (c as f32 / 15.0 * 2.0 - 1.0) as f64);
-            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-            out.push(d.map(|c| c / len * 0.3f32 as f64));
-        }
-        out
-    })
-}
-
 /// What a block does to the rays of a blast.
 #[derive(Clone, Copy, Default)]
 struct Toll {
@@ -726,7 +744,22 @@ enum TollKind {
     Stays,
 }
 
-/// `ServerExplosion.calculateExplodedPositions`.
+/// `ServerExplosion.calculateExplodedPositions`, in no order that means something; and whether nothing
+/// is at each of them, if that is known. `sight`: what is around, if it has been looked at.
+fn places_reached(v: &Cache, sight: Option<&Sight>, center: [f64; 3], power: f32, special: &Special, dice: &mut fastrand::Rng) -> (Vec<P>, Option<Vec<bool>>) {
+    let &Special { water_at, blast, wither, rails_safe, portals_safe, .. } = special;
+    // (Nearly every blast: whatever is around counts as what it is.)
+    let plain = water_at.is_none() && !wither && !rails_safe && !portals_safe && blast.immune().is_none();
+    match sight.filter(|_| plain) {
+        Some(sight) => {
+            let found = blast::reached(v.view.world(), sight, center, power, dice);
+            (found.places, Some(found.empty))
+        }
+        None => (exploded_positions(v, center, power, special, dice), None),
+    }
+}
+
+/// The same block by block, for all kinds of blasts, in vanilla's order.
 fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, special: &Special, dice: &mut fastrand::Rng) -> Vec<P> {
     let &Special { water_at, wither, rails_safe, portals_safe, .. } = special;
     let is_rail = |s: u16| crate::game::mob::vehicle::minecart::rail(s).is_some();
@@ -755,7 +788,7 @@ fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, special: &Special
         } else {
             resistance(state)
         };
-        Toll { cost: r.map_or(0.0, |r| (r + 0.3) * 0.3), kind: if spared || portal { TollKind::Stays } else { TollKind::Goes } }
+        Toll { cost: toll(r), kind: if spared || portal { TollKind::Stays } else { TollKind::Goes } }
     };
     // (A ray starts with 1.3 times the power at most, and every 0.3 blocks take 0.225 of it.)
     let mut near: Cube<Toll> = Cube::new(center, power as f64 * 1.75 + 2.0);
@@ -790,40 +823,6 @@ fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, special: &Special
 fn floor(c: f64) -> i32 {
     let i = c as i32;
     i.wrapping_sub((c < i as f64) as i32)
-}
-
-/// `ServerExplosion.getSeenPercent`: the share of points on the box with a clear line to
-/// the centre.
-fn seen_percent<V: BlockView>(v: &V, who: &Who, center: [f64; 3], bb: &physics::Aabb) -> f32 {
-    let xs = 1.0 / ((bb.max[0] - bb.min[0]) * 2.0 + 1.0);
-    let ys = 1.0 / ((bb.max[1] - bb.min[1]) * 2.0 + 1.0);
-    let zs = 1.0 / ((bb.max[2] - bb.min[2]) * 2.0 + 1.0);
-    let xo = (1.0 - (1.0 / xs).floor() * xs) / 2.0;
-    let zo = (1.0 - (1.0 / zs).floor() * zs) / 2.0;
-    if xs < 0.0 || ys < 0.0 || zs < 0.0 {
-        return 0.0;
-    }
-    let (mut hits, mut count) = (0, 0);
-    let mut xx = 0.0;
-    while xx <= 1.0 {
-        let mut yy = 0.0;
-        while yy <= 1.0 {
-            let mut zz = 0.0;
-            while zz <= 1.0 {
-                let x = bb.min[0] + xx * (bb.max[0] - bb.min[0]);
-                let y = bb.min[1] + yy * (bb.max[1] - bb.min[1]);
-                let z = bb.min[2] + zz * (bb.max[2] - bb.min[2]);
-                if view::clip_for(v, who, [x + xo, y, z + zo], center, false).is_none() {
-                    hits += 1;
-                }
-                count += 1;
-                zz += zs;
-            }
-            yy += ys;
-        }
-        xx += xs;
-    }
-    hits as f32 / count as f32
 }
 
 #[cfg(test)]
@@ -884,6 +883,39 @@ mod tests {
         out
     }
 
+    /// `ServerExplosion.getSeenPercent` written down as vanilla has it.
+    fn plain_seen<V: BlockView>(v: &V, who: &Who, center: [f64; 3], bb: &physics::Aabb) -> f32 {
+        let xs = 1.0 / ((bb.max[0] - bb.min[0]) * 2.0 + 1.0);
+        let ys = 1.0 / ((bb.max[1] - bb.min[1]) * 2.0 + 1.0);
+        let zs = 1.0 / ((bb.max[2] - bb.min[2]) * 2.0 + 1.0);
+        let xo = (1.0 - (1.0 / xs).floor() * xs) / 2.0;
+        let zo = (1.0 - (1.0 / zs).floor() * zs) / 2.0;
+        if xs < 0.0 || ys < 0.0 || zs < 0.0 {
+            return 0.0;
+        }
+        let (mut hits, mut count) = (0, 0);
+        let mut xx = 0.0;
+        while xx <= 1.0 {
+            let mut yy = 0.0;
+            while yy <= 1.0 {
+                let mut zz = 0.0;
+                while zz <= 1.0 {
+                    let x = bb.min[0] + xx * (bb.max[0] - bb.min[0]);
+                    let y = bb.min[1] + yy * (bb.max[1] - bb.min[1]);
+                    let z = bb.min[2] + zz * (bb.max[2] - bb.min[2]);
+                    if view::clip_for(v, who, [x + xo, y, z + zo], center, false).is_none() {
+                        hits += 1;
+                    }
+                    count += 1;
+                    zz += zs;
+                }
+                yy += ys;
+            }
+            xx += xs;
+        }
+        hits as f32 / count as f32
+    }
+
     /// Random surroundings with blocks of every resistance, blasts of every size and kind: the
     /// blocks they reach, in the same order, and how much of a body they see.
     #[test]
@@ -891,8 +923,10 @@ mod tests {
         let s = sim("blast_rays");
         let mut rng = fastrand::Rng::with_seed(17);
         let names = ["air", "air", "air", "stone", "dirt", "obsidian", "water", "lava", "oak_slab", "oak_fence", "rail", "nether_portal", "bedrock", "glass", "end_stone", "powder_snow", "scaffolding", "tall_grass"];
-        let (mut reached, mut outside) = (0, 0);
+        let (mut reached, mut outside, mut seen) = (0, 0, [0; 3]);
         for round in 0..160 {
+            // (Half of them as on an older processor.)
+            blast::NARROW.set(round / 4 % 2 == 1);
             // (Also at the bottom and the top of the world, and across the corners of chunks.)
             let y = [-64, -60, 40, 315][round % 4];
             let mid = [rng.i32(-40..40), y, rng.i32(-40..40)];
@@ -908,19 +942,60 @@ mod tests {
             let special = Special { blast, wither: rng.bool(), rails_safe: rng.bool(), portals_safe: rng.bool(), water_at: rng.bool().then_some(mid), ..Special::default() };
             let seed = rng.u64(..);
             let world = s.world.clone();
+            // (Vanilla's walk loads the land it comes to, the others see nothing where none is.)
+            for n in 0..81 {
+                world.get_block(mid[0] + (n % 9 - 4) * 16, y, mid[2] + (n / 9 - 4) * 16);
+            }
             let cache = Cache::new(&world, center, power);
             let ours = exploded_positions(&cache, center, power, &special, &mut fastrand::Rng::with_seed(seed));
             let plain = plain_positions(&world, center, power, &special, &mut fastrand::Rng::with_seed(seed));
             assert!(ours == plain, "round {round}: power {power} at {center:?}, {special:?}: {} blocks, vanilla's walk has {}", ours.len(), plain.len());
+            // Most blasts are plain ones, whose rays go side by side: the same places, after as many dice.
+            for special in [special, Special::default()] {
+                let sorted = |mut l: Vec<P>| {
+                    l.sort_unstable();
+                    l
+                };
+                let (mut dice, mut plain_dice) = (fastrand::Rng::with_seed(seed), fastrand::Rng::with_seed(seed));
+                let (ours, empty) = places_reached(&cache, Sight::around(&world, center, power).as_ref(), center, power, &special, &mut dice);
+                assert!(empty.is_none_or(|e| ours.iter().map(|p| world.get_block(p[0], p[1], p[2]) == ids::AIR).eq(e)), "round {round}");
+                let ours = sorted(ours);
+                let plain = sorted(plain_positions(&world, center, power, &special, &mut plain_dice));
+                assert!(ours == plain, "round {round}: power {power} at {center:?}, {special:?}: {} blocks, vanilla's walk has {}", ours.len(), plain.len());
+                assert_eq!(dice.u64(..), plain_dice.u64(..), "round {round}");
+            }
             reached += ours.len();
             outside += ours.iter().filter(|p| (0..3).any(|i| (p[i] - mid[i]).abs() > 24)).count();
-            for _ in 0..10 {
-                let min = [0, 1, 2].map(|i| center[i] + (rng.f64() - 0.5) * power.min(12.0) as f64 * 4.0);
-                let bb = physics::Aabb { min, max: [min[0] + rng.f64() * 2.0, min[1] + rng.f64() * 3.0, min[2] + rng.f64() * 2.0] };
-                let region = view::Region::new(&world);
-                assert_eq!(seen_percent(&cache, &Who::NONE, center, &bb), seen_percent(&region, &Who::NONE, center, &bb), "round {round}: {bb:?} from {center:?}");
+            // Bodies all around: in the air, on the ground, against walls, as far away as they may be, and
+            // larger than anything there is.
+            let region = view::Region::new(&world);
+            let bodies: Vec<physics::Aabb> = (0..12)
+                .map(|n| {
+                    let mut min = [0, 1, 2].map(|i| center[i] + (rng.f64() - 0.5) * power.min(12.0) as f64 * 4.0);
+                    for c in &mut min {
+                        *c = if rng.bool() { c.floor() } else { *c };
+                    }
+                    let size = if n == 0 { [rng.f64() * 20.0, rng.f64() * 20.0] } else { [[TNT_SIZE; 2], [0.25; 2], [rng.f64() * 2.0, rng.f64() * 3.0]][rng.usize(0..3)] };
+                    physics::Aabb { min, max: [min[0] + size[0], min[1] + size[1], min[2] + size[0]] }
+                })
+                .collect();
+            // (From a corner of blocks as well.)
+            for center in [center, center.map(f64::floor), [center[0], center[1].floor() + TNT_SIZE * 0.0625, center[2].floor() + 0.5]] {
+                let mut all = physics::Aabb { min: center, max: center };
+                for b in &bodies[1..] {
+                    (0..3).for_each(|a| (all.min[a], all.max[a]) = (all.min[a].min(b.min[a]), all.max[a].max(b.max[a])));
+                }
+                // (The first one, or half of all, are not where it looked.)
+                for sight in [Sight::new(&world, center, &all), Sight::new(&world, center, &bodies[1])].into_iter().chain(Sight::around(&world, center, power)) {
+                    for bb in &bodies {
+                        let (ours, plain) = (seen_percent(&cache, &sight, &Who::NONE, center, bb), plain_seen(&region, &Who::NONE, center, bb));
+                        assert_eq!(ours, plain, "round {round}: {bb:?} from {center:?}");
+                        seen[(plain * 2.0).ceil() as usize] += 1;
+                    }
+                }
             }
         }
+        assert!(seen.iter().all(|&n| n > 500), "{seen:?} bodies hidden, half hidden, seen");
         assert!(reached > 100_000 && outside > 1_000, "{reached} blocks, {outside} of them far away");
     }
 }
