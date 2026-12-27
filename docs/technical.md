@@ -2003,7 +2003,8 @@ Java players' accounts are looked up at Mojang, as vanilla does, but the game go
 Nobody can be asked for Bedrock players' accounts, so a Bedrock player has to try to join once:
 the log then shows the line that lets them in. Names with a blank stand in quotes or not
 (`whitelist add "Two Words"`). When a Java and a Bedrock player have the same name, the command
-asks which one is meant: `java:Name` or `bedrock:Name` (a UUID works, too).
+asks which one is meant: `java:Name` or `bedrock:Name` (a UUID works, too). `op` always wants
+`bedrock:Name` for a Bedrock player whose name a Java player could have.
 
 In a terminal the line you type stays at the bottom while the log runs above it:
 

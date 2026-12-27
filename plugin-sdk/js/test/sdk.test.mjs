@@ -1291,6 +1291,40 @@ test('waiting for ticks, forms and the web', async () => {
   assert.match(logged()[0], /^onWake failed: Error: nobody listens/)
 })
 
+test('an open menu shows something else', async () => {
+  let menus = 0
+  const { plugin, take } = await run(
+    `import { openMenu } from 'flint-plugin'
+    let first
+    export default {
+      onJoin(player) {
+        first = player.openMenu({ title: 'One', items: { 4: { id: 'bread', onClick: () => console.log('old') }, 5: 'stick' }, onClick: ({ slot, item, menu }) => { console.log(slot, item?.id); menu.setTitle('Two') } })
+      },
+      onWake() {
+        first.setItem(4, 'apple')
+        first.setItem(5)
+        first.setItem(6, { id: 'stone', count: 3, onClick: ({ item, menu }) => { console.log('new', item.count); menu.setItem(6, undefined) } })
+      },
+      onQuit() { first.setItem(1, { item: 'bread' }) },
+    }`,
+    { showMenu: () => ++menus },
+  )
+  const { events } = plugin
+  plugin.enable()
+  events.onJoin(player)
+  take()
+  events.onWake(player)
+  assert.deepEqual(plain(take()).map(([call, who, slot, item]) => [call, who, slot, item ? [item.id, item.count] : 'empty']), [['setMenuItem', 7, 4, ['apple', 1]], ['setMenuItem', 7, 5, 'empty'], ['setMenuItem', 7, 6, ['stone', 3]]])
+  for (const slot of [4, 5, 6, 6]) events.onMenuClick(player, 1, slot, 'primary')
+  assert.deepEqual(plain(take()).map(([call, , what]) => (call === 'log' ? what : call)), ['4 minecraft:apple', 'setMenuTitle', '5 undefined', 'setMenuTitle', 'new 3', 'setMenuItem', '6 undefined', 'setMenuTitle'])
+  events.onQuit(player)
+  assert.match(plain(take())[0][2], /setItem: item/)
+  // Once another one is there, or it is closed, nothing is changed.
+  plugin.events.onMenuClose(player, 1, [])
+  events.onWake(player)
+  assert.deepEqual(plain(take()), [])
+})
+
 test('menus and their clicks', async () => {
   let menus = 0
   const { plugin, take } = await run(
@@ -1459,6 +1493,38 @@ test('commands that make players wait', async () => {
   }
   kept.set('cooldown:kit:u', String(Date.now() - 1))
   assert.deepEqual(await says([]), ['Here'])
+})
+
+test('a command with a length of time and a text at its end', async () => {
+  let given = []
+  const { plugin, take } = await run(`export default { commands: {
+    mute: { forms: ['<who:player> <time:duration> [reason:text]', 'all'], cooldown: '1m', run: ({ who, time, reason = 'none' }, ...told) => [who?.name, time, reason, told.length].join() },
+    jail: { args: { who: 'player', long: { type: 'duration', default: '10m' } }, run: ({ long }) => String(long) },
+    wait: { forms: [[{ at: 'position' }, { long: 'duration' }]], run() {} },
+    say: { args: 'to <words:string>', run: ({ words }) => words, complete: () => ['own'] },
+  } }`, { commandValues: () => given })
+  plugin.enable()
+  assert.deepEqual(plain(take()).map(([, spec]) => spec.forms.map(form => form.map(({ name, takes }) => `${name}:${takes.tag}`).join(' '))), [
+    ['who:player time:text', 'who:player time:text reason:rest', 'all:word'],
+    ['who:player', 'who:player long:text'],
+    ['at:position long:text'],
+    ['to:word words:rest'],
+  ])
+  const typed = (name, ...values) => {
+    given = values.map(([name, tag, val]) => ({ name, value: { tag, val } }))
+    plugin.events.onCommand({ tag: 'console' }, name, [])
+    return plain(take()).filter(([call]) => call !== 'commandValues')
+  }
+  const who = ['who', 'player', { ...player, name: 'Bo' }]
+  assert.deepEqual(typed('mute', who, ['time', 'text', '1h30m'], ['reason', 'text', 'too loud, "again"']), [['reply', 'Bo,108000,too loud, "again",3']])
+  assert.deepEqual(typed('mute', who, ['time', 'text', '7d']), [['reply', 'Bo,12096000,none,2']])
+  assert.deepEqual(typed('mute', who, ['time', 'text', 'soon']), [['refuse', 'time: "soon" is not a time such as 30s, 10m, 1h30m or 7d']])
+  assert.deepEqual([typed('jail', who), typed('jail', who, ['long', 'text', '1s'])], [[['reply', '12000']], [['reply', '20']]])
+  assert.deepEqual(typed('say', ['to', 'text', 'to'], ['words', 'text', '"a b"']), [['reply', 'a b']])
+  const complete = (name, ...args) => plugin.events.onComplete({ tag: 'console' }, name, args)
+  assert.deepEqual(complete('mute', 'Bo', ''), ['30s', '10m', '1h', '1d', '7d'])
+  assert.deepEqual([complete('mute', 'Bo', '1'), complete('mute', 'Bo', '1h')], [['1s', '1m', '1h', '1d'], ['1h']])
+  assert.deepEqual([complete('mute', 'B'), complete('mute', 'Bo', '1h', 'x'), complete('wait', '1', '2'), complete('say', 'to', 'o')], [undefined, undefined, undefined, ['own']])
 })
 
 test('commands with parts', async () => {

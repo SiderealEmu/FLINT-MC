@@ -1657,8 +1657,7 @@ impl Conn {
                 let ty = r.u8().map_err(derr)?;
                 if ty == 1 {
                     let _source = r.str(256).map_err(derr)?;
-                    let msg = r.str(512).map_err(derr)?;
-                    let msg = msg.trim();
+                    let msg = crate::game::chat::typed(r.str(512).map_err(derr)?);
                     if !msg.is_empty() {
                         self.game.send(ToGame::Chat { id: self.id, msg: msg.chars().take(256).collect(), signed: None });
                     }
@@ -1668,7 +1667,7 @@ impl Conn {
             (Stage::Spawning | Stage::Playing, COMMAND_REQUEST) => {
                 // The origin that follows only repeats who sent it.
                 let line = r.str(32767).map_err(derr)?;
-                let line = line.trim().trim_start_matches('/').to_string();
+                let line = crate::game::chat::typed(line).trim_start_matches('/').to_string();
                 if !line.is_empty() {
                     self.game.send(ToGame::Command { id: self.id, line, signed: None });
                 }

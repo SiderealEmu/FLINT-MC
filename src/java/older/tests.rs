@@ -1,5 +1,6 @@
 use super::*;
 use crate::java::packets::{JavaPut, cb, sb};
+use crate::nbt::Compound;
 use crate::net::buf::Put;
 use std::collections::BTreeMap;
 
@@ -502,5 +503,122 @@ fn a_client_starts_over() {
         let said: Vec<i32> = o.waiting.iter().map(|w| w.0).collect();
         assert_eq!(said, [sb::KEEP_ALIVE, sb::CONFIGURATION_ACKNOWLEDGED, sb::CFG_FINISH], "{protocol}");
         assert_eq!(o.inn, Phase::Play);
+    }
+}
+
+/// Whatever a client says, it is understood or refused, and soon: stacks with anything in
+/// their tags and components, and packets that end too early or go on for too long.
+#[test]
+fn anything_clients_say_is_taken_or_refused() {
+    struct Dice(u64);
+    impl Dice {
+        fn roll(&mut self, n: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 33) as usize % n
+        }
+        fn number(&mut self) -> f64 {
+            [0.0, 1.0, -1.0, 7.0, 255.0, 1e9, -1e9, 1e300, f64::NAN, f64::INFINITY, i64::MIN as f64][self.roll(11)]
+        }
+        fn text(&mut self) -> String {
+            let some = [
+                "", "stone", "minecraft:banner", "chest", "minecraft:zombie", "é", ":", "{", "[]", "stone[a=b]{c:1}", "é]a[b}ü{", "stone}{", "x]y[", "{\"text\":\"a\"}",
+                "{\"translate\":\"a\",\"with\":[1,{}]}", "\"", "§k", "minecraft:sharpness", "generic.armor", "dust 1 2 3 4 5 6 7", "item é{", "00000000-0000-0000-0000-000000000000",
+                "eyJ0ZXh0dXJlcyI6e319", "strong_healing", "mainhand", "\0", "💥💥",
+            ];
+            some[self.roll(some.len())].to_string()
+        }
+        fn tag(&mut self, deep: usize) -> Tag {
+            match self.roll(if deep == 0 { 10 } else { 16 }) {
+                0 => Tag::Byte(self.number() as i8),
+                1 => Tag::Short(self.number() as i16),
+                2 | 3 => Tag::Int(self.number() as i32),
+                4 => Tag::Long(self.number() as i64),
+                5 => Tag::Float(self.number() as f32),
+                6 => Tag::Double(self.number()),
+                7 => Tag::IntArray((0..self.roll(6)).map(|_| self.number() as i32).collect()),
+                8 | 9 => Tag::String(self.text()),
+                10 | 11 => crate::world::datafix::walk::list((0..self.roll(4)).map(|_| Tag::Compound(self.fields(deep - 1))).collect()),
+                12 => crate::world::datafix::walk::list((0..self.roll(4)).map(|_| Tag::String(self.text())).collect()),
+                _ => Tag::Compound(self.fields(deep - 1)),
+            }
+        }
+        /// Names that mean something in a stack's tag, with anything in them.
+        fn fields(&mut self, deep: usize) -> Compound {
+            const NAMES: &str = "id Count tag Slot display Name Lore color LocName MapColor Damage RepairCost Unbreakable HideFlags CustomModelData BlockStateTag \
+                EntityTag BlockEntityTag Items Enchantments StoredEnchantments lvl CanDestroy CanPlaceOn AttributeModifiers AttributeName UUID Amount Operation Trim \
+                Charged ChargedProjectiles map Decorations type x z rot pages filtered_pages title author generation resolved filtered_title effects DebugProperty \
+                instrument Recipes BucketVariantTag Variant LodestonePos LodestoneTracked LodestoneDimension Fireworks Explosions Flight Explosion Type Colors FadeColors \
+                Trail Flicker SkullOwner Id Name Properties textures Value Signature Potion CustomPotionColor custom_potion_effects amplifier duration Lock LootTable \
+                LootTableSeed note_block_sound bees sherds item patterns Pattern Color Base front_text messages SpawnData SpawnPotentials entity Command profile \
+                flint:is components count minecraft:custom_data minecraft:lore minecraft:profile";
+            let names: Vec<&str> = NAMES.split_whitespace().collect();
+            Compound::of((0..self.roll(9)).map(|_| (names[self.roll(names.len())].to_string(), self.tag(deep))).collect())
+        }
+    }
+    let of = |t: &'static Tables, d: &mut Dice, b: &mut Vec<u8>| {
+        if t.protocol < V1_20_5 {
+            b.bool(true);
+            b.var(d.roll(1400) as i32);
+            b.u8([1, 64, 127, 200][d.roll(4)]);
+            let from = b.len();
+            crate::nbt::write_network(&Tag::Compound(d.fields(5)), b);
+            if t.protocol < V1_20_2 {
+                b.splice(from + 1..from + 1, [0, 0]);
+            }
+            return;
+        }
+        b.var([1, 64, 99, 1000][d.roll(4)]);
+        b.var(d.roll(1500) as i32);
+        let n = d.roll(4) as i32;
+        b.var(n);
+        b.var(d.roll(2) as i32);
+        for _ in 0..n {
+            b.var(d.roll(100) as i32);
+            let mut one = Vec::new();
+            match d.roll(3) {
+                0 => (0..d.roll(20)).for_each(|_| one.push(d.roll(256) as u8)),
+                1 => (0..d.roll(20)).for_each(|_| one.push(d.roll(4) as u8)),
+                _ => crate::nbt::write_network(&d.tag(4), &mut one),
+            }
+            if t.protocol >= V1_21_5 && d.roll(2) == 0 {
+                b.var(one.len() as i32);
+            }
+            b.extend(one);
+        }
+    };
+    let rounds = std::env::var("FLINT_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(3000);
+    for t in protocols().filter_map(tables::of) {
+        let mut d = Dice(t.protocol as u64);
+        let mut o = Older::new(t.protocol).unwrap();
+        let (mut good, mut slowest) = (0, std::time::Duration::ZERO);
+        for _ in 0..rounds {
+            o.inn = [Phase::Play, Phase::Play, Phase::Play, Phase::Configuration][d.roll(4)];
+            let (mut b, mut id) = (Vec::new(), d.roll(90) as i32);
+            let named = |n| (0..90).find(|&i| t.incoming(Phase::Play, i) == Some(n)).unwrap();
+            match d.roll(4) {
+                0 => {
+                    (o.inn, id) = (Phase::Play, named(sb::SET_CREATIVE_MODE_SLOT));
+                    b.extend([0, 36]);
+                    of(t, &mut d, &mut b);
+                }
+                1 if t.protocol < V1_21_5 => {
+                    (o.inn, id) = (Phase::Play, named(sb::CONTAINER_CLICK));
+                    b.extend([0, 0, 0, 36, 0, 0, 1, 0, 36]);
+                    of(t, &mut d, &mut b);
+                    of(t, &mut d, &mut b);
+                }
+                2 => (0..d.roll(60)).for_each(|_| b.push(d.roll(256) as u8)),
+                _ => (0..d.roll(60)).for_each(|_| b.push(d.roll(5) as u8)),
+            }
+            if d.roll(10) == 0 {
+                b.truncate(d.roll(b.len() + 1));
+            }
+            let at = std::time::Instant::now();
+            good += o.incoming(id, &b).is_ok() as usize;
+            slowest = slowest.max(at.elapsed());
+            o.waiting.clear();
+        }
+        println!("{}: {good} of {rounds} taken, the slowest in {slowest:?}", t.protocol);
+        assert!(good > rounds / 10, "{}: {good}", t.protocol);
     }
 }

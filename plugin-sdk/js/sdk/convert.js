@@ -33,10 +33,10 @@ const wrong = (where, wanted, value) => {
   if (where === null) throw again
   throw new TypeError(value === undefined ? `${where} is missing: ${wanted} belongs there` : `${where} is ${shown(value)}, not ${wanted}`)
 }
-const aTime = "a time such as '30s', '10m' or '1h 30m'"
+export const aTime = "a time such as '30s', '10m' or '1h 30m'"
 const long = { t: 1, s: 20, m: 1200, h: 72000, d: 1728000, w: 12096000 }
 /** The ticks in `'1h 30m'`; undefined for what is no time. */
-const inTicks = time => {
+export const inTicks = time => {
   const parts = /^\s*(\d+(\.\d+)?\s*[tsmhdw]\s*)+$/.test(time) ? time.match(/\d+(\.\d+)?\s*[tsmhdw]/g) : undefined
   return parts && Math.round(parts.reduce((sum, part) => sum + parseFloat(part) * long[part.at(-1)], 0))
 }
@@ -321,7 +321,8 @@ const kinds = {
     return (value, where) => {
       if (cases.includes(value)) return value
       const meant = typeof value === 'string' ? spelled(value) : undefined
-      const also = Object.hasOwn(worn, meant ?? '') ? worn[meant] : meant
+      // (`notched_10` is `notched10`.)
+      const also = Object.hasOwn(worn, meant ?? '') ? worn[meant] : cases.find(name => name === meant?.replaceAll('-', ''))
       return cases.includes(meant) ? meant : cases.includes(also) ? also : wrong(where, `one of ${cases.join(', ')}`, value)
     }
   },

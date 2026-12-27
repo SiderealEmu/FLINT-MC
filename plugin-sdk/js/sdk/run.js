@@ -7,7 +7,7 @@ import { events as known, kinds, others, told as toldOf, types } from 'flint:tab
 import './ask.js'
 import { commandsOf, functionsOf, partAt } from './commands.js'
 import { turnOf } from './cooldown.js'
-import { convert, known as spoken, plain } from './convert.js'
+import { convert, inTicks, known as spoken, plain } from './convert.js'
 import { heard, over, pack, unpack } from './jobs.js'
 import { LandChunk } from './land.js'
 import { socketNews, tcpNews } from './lines.js'
@@ -290,7 +290,16 @@ function runCommand(sender, name, args) {
   }
   const values = part.typed ? server.commandValues().slice(words) : []
   // (A text at the end can be typed in quotes, as anywhere else.)
-  const said = values.map(({ name, value }) => [name, name === part.last ? value.val.replace(/^"([^"]*)"$/, '$1') : value.val])
+  const said = values.map(({ name, value }) => [name, part.last.includes(name) && typeof value.val === 'string' ? value.val.replace(/^"([^"]*)"$/, '$1') : value.val])
+  for (const one of said) {
+    if (!part.times.has(one[0])) continue
+    const [name, typed] = one
+    one[1] = inTicks(typed)
+    if (one[1] !== undefined) continue
+    turn?.back()
+    server.refuse(`${name}: "${typed}" is not a time such as 30s, 10m, 1h30m or 7d`)
+    return 'allow'
+  }
   said.push(...Object.entries(part.left).filter(([name]) => !said.some(([typed]) => typed === name)))
   const given = Object.fromEntries(said)
   // What follows the call: what was typed, without the words that are always the same.
@@ -318,11 +327,19 @@ function runCommand(sender, name, args) {
   }
   return done === false ? 'cancel' : 'allow'
 }
+/** What a `duration` could be: `5` is completed to `5s`, `5m`, `5h` and `5d`. */
+function timesFor({ times, forms }, args) {
+  const at = args.length - 1
+  if (!times.size || !forms.some(form => times.has(form[at]?.name) && !form.slice(0, at).some(({ takes }) => takes.tag.endsWith('position')))) return undefined
+  const typed = args[at] ?? ''
+  return /^\d+$/.test(typed) ? [...'smhd'].map(unit => typed + unit) : ['30s', '10m', '1h', '1d', '7d'].filter(time => time.startsWith(typed))
+}
 function completeCommand(sender, name, args) {
   const command = commandOf(name)
   const part = command && partAt(command, args.slice(0, -1))
-  if (!part?.complete) return undefined
+  if (!part) return undefined
   args = args.slice(part.words.length)
+  if (!part.complete) return timesFor(part, args)
   const player = sender.tag === 'player' ? sender.val : undefined
   const typed = (args.at(-1) ?? '').toLowerCase()
   const found = call(`the completion of /${name}`, () => part.complete.call(plugin, callWith({ player, args, command: name })))
