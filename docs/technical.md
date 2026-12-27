@@ -1643,8 +1643,9 @@ what it sends.
   own on Bedrock; the Java game shows toasts only for its own events, so there it is an
   advancement that is added, completed and removed again in two packets (the toast
   keeps what it shows). A book is a written book the Java player's hand is shown for
-  the length of the open-book packet, and its pages in a window on Bedrock, which opens
-  books only from the player's own hand. An icon is a private-use character (from
+  the length of the open-book packet. Bedrock opens books only from the player's own hand and on
+  a lectern, so that client is shown a lectern the way it is shown a menu's chest, with the book in what it is told of
+  the block; the page it turns to comes back to it the same way. An icon is a private-use character (from
   U+E300, the same on both editions) that the packs give a picture: a font provider on
   Java, a glyph sheet on Bedrock, so text with icons is the same text for everyone.
   Each plugin has a SQLite database of its own (built into the server), opened the first
@@ -3404,7 +3405,7 @@ identity, so a login naming a player who is already on the console is taken as a
   arrives as
   Bedrock's toast packet and as Java's advancement made and removed, a book as a
   written book in the hand that is opened and taken back (the player keeps what they
-  held and gets no book) and as a window of pages on Bedrock, and the gems plugin's
+  held and gets no book) and on a lectern that only that player has on Bedrock, whose pages turn, and the gems plugin's
   icon is in the Java pack's fonts, in the Bedrock pack's glyph sheet and in the chat
   line the plugin sends. The bank plugin keeps accounts in its database for players of
   both editions, a payment that cannot happen changes nothing, and each payment is posted

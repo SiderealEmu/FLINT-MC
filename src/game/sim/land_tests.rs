@@ -187,6 +187,13 @@ fn a_spawn_on_a_tree_is_brought_down() {
     let _in = rt.enter();
     let Some(mut t) = new_world("tree") else { return };
     let below = |t: &Sim, [x, y, z]: [i32; 3]| registry().block_of(t.worlds.overworld.get_block(x, y - 1, z)).name;
+    // Which of two chunks side by side gets its trees first is as it comes, and once (on Windows) this tree was not there.
+    for n in 0..5 {
+        if below(&t, t.world.spawn_as_set().pos).ends_with("_leaves") {
+            break;
+        }
+        t = new_world(&format!("tree{n}")).unwrap();
+    }
     let old = t.world.spawn_as_set();
     assert!(below(&t, old.pos).ends_with("_leaves"), "{old:?} on {}", below(&t, old.pos));
     t.world.search_spawn();

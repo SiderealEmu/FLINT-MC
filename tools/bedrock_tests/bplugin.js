@@ -684,30 +684,43 @@ async function notices(c, run) {
   const toasts = (c.got.toast_request || []).map(t => [t.title, t.message])
   const r = await run('/toast minecraft:nothing', 500)
   check('/toast shows a Bedrock player a toast with both lines', short(toasts) === short([['§6Kit ready', 'Type /kits to pick it']]) && (c.got.toast_request || []).length === 1
-    && r.includes('§cunknown item minecraft:nothing'), short(toasts) + ' ' + short(r))
+    && r.some(t => t.replace(/§r/g, '') === '§cunknown item minecraft:nothing'), short(toasts) + ' ' + short(r))
 
-  c.got.modal_form_request = []; c.got.inventory_slot = []; c.got.inventory_content = []
-  await run('/rules', 600)
-  const f = (c.got.modal_form_request || []).pop()
-  let form = {}
-  try { form = f ? JSON.parse(f.data) : {} } catch (e) { form = { broken: f.data } }
+  // A book lies on a lectern that only this player's game is told of, and its screen opens there. Nothing is given.
+  const clear = () => { for (const k of ['update_block', 'block_entity_data', 'container_open', 'container_close', 'inventory_content', 'inventory_slot']) c.got[k] = [] }
+  const air = blockHash('minecraft:air') | 0
+  const lectern = () => ((c.got.block_entity_data || []).filter(p => p.nbt.value.id && p.nbt.value.id.value === 'Lectern').pop())
+  const told = l => { try { const t = l.nbt.value.book.value.tag.value; return { page: l.nbt.value.page.value, pages: t.pages.value.value.map(p => p.text.value), title: t.title.value, author: t.author.value } } catch (e) { return {} } }
+  const lies = at => (c.got.update_block || []).filter(p => p.layer === 0 && short(p.position) === short(at)).map(p => p.block_runtime_id)
+  clear(); c.got.modal_form_request = []
+  await run('/rules', 900)
+  const l = lectern() || { nbt: { value: {} } }
+  const open = (c.got.container_open || [])[0] || {}
   const pages = ['§lRules§r\n\n1. Be kind.\n2. No griefing.\n3. Have fun.', 'Kits\n\n/kits hands out a starter kit.\n/leave-kit gives it back.', 'That is all.\n\n§2Close the book to play.']
   // Closing whatever screen was open may send empty slots again; no item may come.
   const given = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id !== 0).concat((c.got.inventory_content || []).filter(p => (p.input || []).some(i => i.network_id !== 0)))
-  check('/rules shows the pages one below the other, and gives nothing', f && f.form_id === 0 && form.type === 'form' && form.title === 'Server rules' && form.content === pages.join('\n\n')
-    && (form.buttons || []).length === 1 && !given.length, short(f) + ' ' + short(given))
-  // Closing it or pressing its button is nobody's answer.
-  c.got.text = []
-  c.queue('modal_form_response', { form_id: 0, has_response_data: true, data: '0', has_cancel_reason: false })
-  c.queue('modal_form_response', { form_id: 0, has_response_data: false, has_cancel_reason: true, cancel_reason: 'closed' })
-  await sleep(400)
-  const said = (c.got.text || []).map(t => t.message)
-  // A form that is open goes when the book comes, and its plugin hears that it closed.
+  check('/rules opens a book of three pages, and gives nothing', open.window_type === 'lectern' && short(open.coordinates) === short(l.position)
+    && short(told(l)) === short({ page: 0, pages, title: 'Server rules', author: 'Flint' }) && lies(l.position).some(b => b !== air) && !given.length && !c.got.modal_form_request.length, short(open) + ' ' + short(l) + ' ' + short(given))
+  c.got.block_entity_data = []
+  c.queue('lectern_update', { page: 2, page_count: 3, position: l.position })
+  await sleep(300)
+  check('its pages turn', short(told(lectern())) === short({ page: 2, pages, title: 'Server rules', author: 'Flint' }), short(c.got.block_entity_data))
+  clear(); c.got.text = []
+  c.queue('container_close', { window_id: open.window_id, window_type: 'lectern', server: false })
+  await sleep(500)
+  check('closed, the lectern is gone and nobody hears of it', short(lies(l.position)) === short([air]) && (c.got.container_close || []).some(p => p.window_id === open.window_id) && !(c.got.text || []).length,
+    short(c.got.update_block) + ' ' + short(c.got.container_close) + ' ' + short(c.got.text))
+  // A form that is open goes when the book comes, and its plugin hears that it closed. And the book goes when a form comes.
   await run('/kits', 500)
-  order.length = 0
-  const second = await run('/rules', 600)
-  check('answering the book is nobody\'s answer, and a book closes the form that was open', !said.length && short(order) === short(['clientbound_close_form', 'modal_form_request'])
-    && second.includes('§7Never mind then'), short(said) + ' ' + short(order) + ' ' + short(second))
+  order.length = 0; clear()
+  const second = await run('/rules', 900)
+  const again = (c.got.container_open || [])[0] || {}
+  check('a book closes the form that was open', short(order) === short(['clientbound_close_form']) && again.window_type === 'lectern' && second.includes('§7Never mind then'), short(order) + ' ' + short(second))
+  order.length = 0; c.got.container_close = []
+  await run('/kits', 900)
+  check('a form closes the book that was open', (c.got.container_close || []).some(p => p.window_id === again.window_id && p.server) && short(order) === short(['modal_form_request']), short(order) + ' ' + short(c.got.container_close))
+  c.queue('modal_form_response', { form_id: (c.got.modal_form_request || []).pop().form_id, has_response_data: false, has_cancel_reason: true, cancel_reason: 'closed' })
+  await sleep(300)
 }
 
 // The gems plugin's recipes: in the crafting data under the plugin items' own ids, and

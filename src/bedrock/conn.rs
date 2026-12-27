@@ -3808,13 +3808,7 @@ impl Conn {
                 b.str(title);
                 b.str(message);
             }),
-            Event::Book { title, pages } => {
-                // The game opens a book only from the player's own hand, so the pages
-                // are shown one below the other in a window. Nobody waits for its answer
-                // (form 0 is no plugin's).
-                let json = serde_json::json!({ "type": "form", "title": title, "content": pages.join("\n\n"), "buttons": [{ "text": "OK" }] });
-                self.form_open(0, json.to_string());
-            }
+            Event::Book { window, book } => self.book_open(*window, book),
             Event::Cmd(ev) => self.cmd_event(ev),
             Event::Fx(fx) => self.fx_event(fx),
             Event::Chat(line) => {

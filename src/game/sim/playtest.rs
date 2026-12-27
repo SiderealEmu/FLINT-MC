@@ -228,7 +228,7 @@ impl Guest {
             Event::Message { text, overlay } => see(if *overlay { Spot::ActionBar } else { Spot::Chat }, told(text)),
             Event::ChatLine(line) => see(Spot::Chat, told(&line.text())),
             Event::Toast { title, message, .. } => see(Spot::Toast, plain(&format!("{title}\n{message}"))),
-            Event::Book { title, pages } => see(Spot::Book, plain(&format!("{title}\n{}", pages.join("\n")))),
+            Event::Book { book, .. } => see(Spot::Book, plain(&pages(book).join("\n"))),
             // (Java opens the book in the player's hand.)
             Event::Inventory { slots, .. } => {
                 if let Some((_, book)) = slots.iter().find(|(_, s)| s.info().name == "written_book") {

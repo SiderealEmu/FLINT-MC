@@ -270,11 +270,12 @@ player.show_book(&book)?;
   "Advancement Made!" there. Nothing is added to the player's advancements.
 - A book opens on the player's screen and gives them nothing. Java opens a real
   written book: for the moment the game needs, the player's hand is shown the book,
-  then again what it holds. Bedrock can open a book only from the player's own hand,
-  so there the pages come one below the other in a window to scroll, under the book's
-  title.
+  then again what it holds. Bedrock's game opens a book by itself only from the player's own
+  hand or on a lectern, so that one player's game is told of a lectern above their head, and
+  shows its screen: two pages side by side, to turn like those of any book. (Checked with
+  scripted clients, not yet seen on a real Bedrock device.)
 - A book has 1 to 100 pages of at most 1024 characters, and a title of at most 32. A
-  page of a Java book holds about 14 short lines; `\n` starts a new line. Opening a
+  page holds about 14 short lines; `\n` starts a new line. Opening a
   book closes the form, chest or menu the player had open.
 - `show_toast` and `show_book` return an error that says what is wrong (an unknown
   item, too many pages, a player who is not online).

@@ -1901,8 +1901,7 @@ impl Player {
     pub fn show_toast(&self, toast: &Toast) -> Result<(), String> {
         server::show_toast(self.id, toast)
     }
-    /// Open a book on the player's screen. They are given nothing. Java shows a written
-    /// book; Bedrock shows the pages in a window to scroll.
+    /// Open a book on the player's screen, with pages to turn. They are given nothing.
     pub fn show_book(&self, book: &Book) -> Result<(), String> {
         server::show_book(self.id, book)
     }

@@ -193,9 +193,9 @@ pub(super) struct State {
     /// The pot that wobbled last: where, Bedrock's animation and the tick. The block sent
     /// again to the player who clicked it carries the wobble (pot.rs).
     pub pot_wobble: Option<(P, i8, u64)>,
-    /// Java lectern screens that are open: the reader, the window and the lectern
-    /// (lectern.rs). A handful at most; only ever searched by player or by position.
-    pub lectern_viewers: Vec<(i32, u8, P)>,
+    /// Lectern screens that are open: the reader, the window and the lectern (lectern.rs), or none, where a
+    /// Bedrock player reads a plugin's book. A handful at most; only ever searched by player or by position.
+    pub lectern_viewers: Vec<(i32, u8, Option<P>)>,
     /// Suspicious blocks being brushed (brush.rs). Only looked up by position.
     pub brushed: HashMap<P, super::brush::Brushed>,
     /// Bedrock players and the tick of their last brushing sound. A handful at most.

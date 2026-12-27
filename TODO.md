@@ -928,7 +928,7 @@ side ([guide](plugin-sdk/README.md), in chapters).
   (the example plugin `tour`)
   - [ ] Go on it with a phone, a console and Java's game, and repair what looks wrong there
 - [x] Pictures on a Bedrock player's screen (tested with scripted clients)
-- [ ] A true book screen on Bedrock (today a book's pages come in a window)
+- [x] A true book screen on Bedrock for the books that plugins open, with pages to turn. Checked with scripted clients only
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and
   web requests, only to the hosts the server's owner lists per plugin in flint.toml
 - [x] Web sockets for plugins, to the same hosts: a chat linked with another service (API 0.59)
