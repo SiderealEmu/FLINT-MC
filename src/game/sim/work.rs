@@ -42,6 +42,7 @@ impl Sim {
             match f {
                 Fx::FurnaceOutput => self.furnace_output_taken(id),
                 Fx::Trade(_) | Fx::TradeUpdated(_) => self.trade_fx(id, f),
+                Fx::Changed => self.tell_inventory(id),
                 Fx::Levels(n) => {
                     spent = n;
                     if let Some(p) = self.players.get_mut(&id) {

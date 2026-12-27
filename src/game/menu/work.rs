@@ -44,6 +44,8 @@ pub enum Fx {
     Levels(i32),
     /// Experience orbs at the block.
     Orbs(i32),
+    /// The inventory counts as changed now, before the rest of what the click does.
+    Changed,
     /// A sound at the block (Java and Bedrock names).
     Sound(&'static str, &'static str),
     /// A level event at the block (Java and Bedrock ids, 0 for none).

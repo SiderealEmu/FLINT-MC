@@ -270,6 +270,8 @@ class Side:
                     b.send(49, st(m[1]))
                 elif m[0] == "trade":
                     b.send(52, vi(m[1]))
+                elif m[0] == "creative":  # (Slot, item number, how many.)
+                    b.send(57, struct.pack(">h", m[1]) + (vi(m[3]) + vi(m[2]) + b"\0\0" if m[3] else b"\0"))
                 elif m[0] == "beacon":
                     b.send(53, b"".join(b"\0" if e is None else b"\1" + vi(e) for e in m[1:]))
                 else:

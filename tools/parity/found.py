@@ -207,10 +207,34 @@ def screens():
     pay = [["beacon", 3, 0], ["destroy", 1, ["beacon_payment", 27]]]  # (Haste, by the number each edition has for it.)
     yield from screen("a beacon's haste", ["fill -1 -61 1 1 -61 3 iron_block", *block("beacon")], 28, ["emerald 2"], [(0, 1, 0, ["beacon_payment", 27])], [("beacon", 2, None)], [pay], None, wait=85)
     yield from screen("out of a chest, all at once", block("chest{Items:[{Slot:3b,id:diamond,count:5}]}"), 54, [], [], [], [], (3, ["container", 3], 5), times=5)
+    only = lambda name, first, start, items, java, **k: screen(name + " (Java)", first, start, items, [], java, [], None, **k)  # noqa: E731
+    spread = lambda slots, button: [(-999, button, 5), *[(s, button + 1, 5) for s in slots], (-999, button + 2, 5)]  # noqa: E731
+    yield from only("spread out", [], 36, ["stone 9"], [(36, 0, 0), *spread((37, 38, 39), 0)])
+    yield from only("spread out one by one", [], 36, ["stone 9"], [(36, 0, 0), *spread((37, 38, 39), 4), (36, 0, 0)])
+    yield from only("collected", [], 36, ["stone 9", "stone 5", "stone 7"], [(36, 0, 0), (36, 0, 6), (36, 0, 0)])
+    yield from only("a grid left full", [], 36, ["oak_planks 4"], [(36, 0, 0), (1, 1, 0), (3, 1, 0)])
+    yield from only("a table left full", block("crafting_table"), 37, ["oak_planks 4"], [(37, 0, 0), (1, 1, 0), (4, 1, 0)])
+    yield from only("into a bundle", [], 36, ["stone 9", "bundle"], [(36, 0, 0), (37, 0, 0), (38, 0, 0)])
+    yield from only("a bundle over things", [], 36, ["stone 9", "bundle"], [(37, 0, 0), (36, 0, 0), (38, 0, 0)])
+    yield from only("out of a bundle", [], 36, ["bundle[bundle_contents=[{id:stone,count:3},{id:diamond}]]"], [(36, 1, 0), (38, 0, 0)])
+    yield from only("a map copied", block("cartography_table"), 30, ["filled_map[map_id=0]", "map 2"], [(30, 0, 1), (31, 0, 1), (2, 0, 1)])
+    yield from only("a map locked", block("cartography_table"), 30, ["filled_map[map_id=0]", "glass_pane"], [(30, 0, 1), (31, 0, 1), (2, 0, 0), (38, 0, 0)])
+    yield from only("a book taken off", ["setblock 0 -60 2 lectern[has_book=true]{Book:{id:written_book,components:{written_book_content:{title:x,author:y,pages:[a,b]}}}}"], 0, [], [("button", 2), ("rest", 0.1), ("button", 3)])
+    yield from only("a crafter filled", block("crafter"), 36, ["oak_planks 4"], [(36, 0, 0), (0, 1, 0), (3, 1, 0), (36, 0, 0)])
+    yield from only("saddled in the screen", ["summon horse 0.5 -60 2.5 {NoAI:1b,Silent:1b,Tame:1b}", ("sneak", 1)], 29, ["saddle", "iron_horse_armor"], [(29, 0, 1), (30, 0, 1)], touch=("touch", "horse"))
+    yield from only("more than fits", ["item replace entity Ann hotbar.8 with diamond 64", "setblock 0 -60 2 chest{Items:[{Slot:0b,id:diamond,count:9}]}"], 54, ["diamond 60"], [(0, 0, 1)])
+    yield from only("made in creative", ["gamemode creative Ann"], 36, ["stone 3"], [("creative", 37, 1, 5), ("creative", 37, 0, 0), (36, 2, 3), (38, 0, 0), ("creative", -1, 1, 5)])
+    yield from only("too dear", block("anvil"), 30, ["iron_sword"], [(30, 0, 1), ("name", "x"), (2, 0, 1)])
+    yield from only("a stack named", [rich, *block("anvil")], 30, ["stone 9"], [(30, 0, 1), ("name", "x"), (2, 0, 1)])
+    yield from only("a book enchants", [rich, *block("anvil")], 30, ["iron_sword", "enchanted_book[stored_enchantments={sharpness:3}]"], [(30, 0, 1), (31, 0, 1), (2, 0, 1)])
+    yield from only("ground, two in one", block("grindstone"), 30, ["iron_sword[damage=99]", "iron_sword[damage=88,enchantments={unbreaking:2}]"], [(30, 0, 1), (31, 0, 1), (2, 0, 1)])
     yield from screen("dropped from the pointer", [], 36, ["diamond 5"], [], [(36, 0, 0), (-999, 0, 0)], [[["take", 5, ["hotbar", 0], ["cursor", 0]]], [["drop", 5, ["cursor", 0]]]], None)
     yield from screen("swapped", [], 36, ["diamond 5", "stick"], [], [(37, 0, 2)], [[["swap", 0, ["hotbar", 1], ["hotbar", 0]]]], None)
     for kind, more in (("villager", "VillagerData:{profession:farmer,level:1,type:plains},"), ("wandering_trader", "")):
         yield from screen(f"bought of a {kind}", [f"summon {kind} 0.5 -60 2.5 {{NoAI:1b,Silent:1b,{more}Offers:{{Recipes:[{offers}]}}}}"], 30, ["emerald 5"], [(0, 2, 0, ["trade2_ingredient1", 4])], [("trade", 0)], [["trade", 0]], (2, None, 1), ("touch", kind))
+    yield from screen("bought, all at once", [f"summon villager 0.5 -60 2.5 {{NoAI:1b,Silent:1b,VillagerData:{{profession:farmer,level:1,type:plains}},Offers:{{Recipes:[{offers}]}}}}"], 30, ["emerald 7"], [(0, 6, 0, ["trade2_ingredient1", 4])], [("trade", 0)],
+                      [["trade", 0, 3]], (2, None, 3), ("touch", "villager"), times=3)
+    yield from screen("smithed at once", block("smithing_table"), 31, ["netherite_upgrade_smithing_template 2", "diamond_sword", "netherite_ingot 2"], smith(), [], [["craft", "netherite_sword_smithing"]], (3, None, 1), times=2)
     yield from screen("out of a chest", block("chest{Items:[{Slot:3b,id:diamond,count:5}]}"), 54, [], [], [], [], (3, ["container", 3], 5))
     yield from screen("into a chest", block("chest"), 54, ["diamond 5"], [(0, 5, 3, ["container", 3])], [], [], None)
     yield from screen("a chest of loot", block('chest{LootTable:"chests/simple_dungeon",LootTableSeed:5L}'), 54, [], [], [], [], None)
@@ -355,7 +379,10 @@ def compare(worlds):
     w = twin[0][0] if twin else v
     only, show = os.environ.get("FIELDS", "").split(), int(os.environ.get("SHOW", 2))
     looks, apart, often = 0, collections.defaultdict(list), collections.defaultdict(list)
-    for key in sorted(v.keys() | f.keys(), key=str):
+    # (What only a Java player does is left out where one of them has none.)
+    own = [k for k in v.keys() | f.keys() if "(Java)" in k[0]]
+    leave = set() if any(k in v for k in own) and any(k in f for k in own) else set(own)
+    for key in sorted((v.keys() | f.keys()) - leave, key=str):
         a, a2, b = v.get(key, []), w.get(key, []), f.get(key, [])
         if len(a) != len(b):
             if len(a) == len(a2):
@@ -387,6 +414,16 @@ def compare(worlds):
     print(f"looked {looks} times, {len({t for t, _ in apart})} kinds of moments differ, {len(often)} came another number of times")
 
 
+def every_mob(reports):
+    """Every living thing clicked twice with what players carry (`play … -m`; `-m baby` for the young)."""
+    items = "air shears red_dye wheat bucket water_bucket lead name_tag[custom_name=x] bone cod carrot wheat_seeds golden_apple golden_dandelion saddle chest brush honeycomb iron_axe iron_ingot flint_and_steel stone stick iron_helmet"
+    eggs = sorted(k.removeprefix("minecraft:").removesuffix("_spawn_egg") for k in json.load(open(f"{reports}/registries.json"))["minecraft:item"]["entries"] if k.endswith("_spawn_egg"))
+    young = "baby" in sys.argv
+    for kind in eggs:
+        for i in [*items.split(), f"{kind}_spawn_egg"]:
+            yield f"{i} to a {'young ' * young}{kind}", [MOB.format(kind, ",Age:-9999,IsBaby:1b" if young else ""), 1, HAND + i + " 3", ("touch", kind), 1, ("rest", 0.1), ("touch", kind), 2, ("close",)]
+
+
 def play(v, f, reports, only=()):
     """Both servers' Ann does all of it, in a game that stands still but for the ticks it is given."""
     import concurrent.futures as c
@@ -396,7 +433,9 @@ def play(v, f, reports, only=()):
         pp.tf.Bot.kinds[reg.removeprefix("minecraft:")] = {e["protocol_id"]: n for n, e in x["entries"].items()}
     pp.javabot.HOST = "127.0.0.1"
     todo = []
-    for name, acts in deeds():
+    for name, acts in every_mob(reports) if "-m" in sys.argv else deeds():
+        if name.endswith("(Java)") and (v + f).count(":") - (v != "-") - (f != "-"):
+            continue
         ways = ("1", "3", "creative") if any(isinstance(a, str) and "$" in a for a in acts) else ("",)
         todo += [(f"{name}, {w}".rstrip(", "), [a.replace("$", w if w == "3" else "1") if isinstance(a, str) else a for a in acts], w) for w in ways if not only or name in only]
 

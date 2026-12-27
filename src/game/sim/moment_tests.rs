@@ -15,7 +15,7 @@ struct Moments {
     _news: tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>,
 }
 
-const TOLD: [&str; 12] = [
+const TOLD: [&str; 13] = [
     "consume_item",
     "default_block_use",
     "effects_changed",
@@ -26,6 +26,7 @@ const TOLD: [&str; 12] = [
     "item_durability_changed",
     "killed_by_arrow",
     "player_hurt_entity",
+    "player_interacted_with_entity",
     "recipe_crafted",
     "villager_trade",
 ];
@@ -41,6 +42,7 @@ execute store result storage a:t now.dealt int 1 run scoreboard players get @s d
 execute store result storage a:t now.alive int 1 if entity @e[type=player]
 execute store result storage a:t now.others int 1 if entity @e[type=!player,type=!item]
 execute store result storage a:t now.items int 1 if entity @e[type=item]
+execute store result storage a:t now.levels int 1 run xp query @s levels
 execute store result storage a:t now.slabs int 1 run clear @s smooth_stone_slab 0
 execute store result storage a:t now.sticks int 1 run clear @s stick 0
 execute store result storage a:t now.orbs int 1 if entity @e[type=experience_orb]
@@ -59,7 +61,7 @@ impl Moments {
         s.run_tick();
         let mut files = Vec::new();
         for t in TOLD {
-            let of = if t == "recipe_crafted" { r#","conditions":{"recipe_id":"stick"}"# } else { "" };
+            let of = if t == "recipe_crafted" { r#","conditions":{"recipes":"stick"}"# } else { "" };
             files.push((format!("a/advancement/{t}.json"), format!(r#"{{"criteria": {{"x": {{"trigger": "{t}"{of}}}}}, "rewards": {{"function": "a:{t}"}}}}"#)));
             files.push((format!("a/function/{t}.mcfunction"), format!("advancement revoke @s only a:{t}\ndata modify storage a:t now set value {{what:\"{t}\"}}{LOOK}")));
         }
@@ -156,6 +158,30 @@ fn what_is_done_in_screens_counts_once() {
     assert_eq!(m.told(&["held", "items"]), ["inventory_changed held nothing items 1"]);
     run(&mut m.s, "kill @e[type=item]");
 
+    // A crafter has looked at the inventory before anybody listens, a chest has not.
+    m.s.set_block(1, -60, 1, st("crafter", &[]), false);
+    m.hold("stone");
+    m.s.use_item_on(p, 0, 1, -60, 1, 1, [0.5, 1.0, 0.5], false);
+    m.ticks(1);
+    assert_eq!(m.told(&[]), ["default_block_use"]);
+    m.s.close_screen(p, true);
+
+    // What an anvil gives is in the inventory before it is paid for, where it goes there at once.
+    m.s.set_block(1, -60, 1, st("anvil", &[]), false);
+    run(&mut m.s, "xp set p1000 5 levels");
+    m.hold("iron_sword");
+    m.s.use_item_on(p, 0, 1, -60, 1, 1, [0.5, 1.0, 0.5], false);
+    m.ticks(1);
+    click(&mut m, 30, 0, mode::QUICK_MOVE);
+    m.s.handle(ToGame::Rename { id: p, name: "x".into() });
+    m.told(&[]);
+    click(&mut m, 2, 0, mode::QUICK_MOVE);
+    assert_eq!(m.told(&["levels"]), ["inventory_changed levels 5"]);
+    assert_eq!(m.s.players[&p].xp_level, 4);
+    m.s.close_screen(p, true);
+    run(&mut m.s, "clear p1000");
+    m.ticks(1);
+
     // Everything cut at once: told of each, with what there is by then.
     m.s.set_block(1, -60, 1, st("stonecutter", &[]), false);
     m.hold("smooth_stone 3");
@@ -205,8 +231,25 @@ fn functions_find_things_in_the_middle_of_being_done() {
     run(&mut m.s, "summon cod 0.5 -60 2.5 {NoAI:1b}");
     let cod = m.mob("cod");
     m.s.interact_mob(p, cod, 0);
-    assert_eq!(m.told(&["held", "others"]), ["filled_bucket held cod_bucket others 1"]);
+    assert_eq!(m.told(&["held", "others"]), ["filled_bucket held cod_bucket others 1", "player_interacted_with_entity held cod_bucket others 0"]);
     m.ticks(2);
+    m.told(&[]);
+
+    // A sheep without wool, or with the color it is to have, is clicked in vain, but clicked.
+    m.hold("shears");
+    run(&mut m.s, "summon sheep 0.5 -60 2.5 {NoAI:1b,Color:14b}");
+    let sheep = m.mob("sheep");
+    m.s.interact_mob(p, sheep, 0);
+    assert_eq!(m.told(&["wear"]), ["item_durability_changed wear 0", "player_interacted_with_entity wear 1"]);
+    m.s.interact_mob(p, sheep, 0);
+    assert_eq!(m.told(&["wear"]), ["player_interacted_with_entity wear 1"]);
+    run(&mut m.s, "data modify entity @n[type=sheep] Sheared set value 0b");
+    m.hold("red_dye");
+    m.s.interact_mob(p, sheep, 0);
+    assert_eq!(m.told(&["held"]), ["player_interacted_with_entity held red_dye"]);
+    run(&mut m.s, "tp @e[type=sheep] ~ -300 ~");
+    run(&mut m.s, "kill @e[type=sheep]");
+    m.ticks(1);
     m.told(&[]);
 
     // A blow: told of before the sword wears and before the statistic counts it.

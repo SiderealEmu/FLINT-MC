@@ -233,10 +233,11 @@ fn what_screens_tell_of() {
     assert!(w.told().is_empty(), "a chest's screen has no slot for it");
     w.s.close_screen(w.p, true);
     assert_eq!(w.told(), ["egg"]);
-    // A crafter's screen has its result behind the player's own slots.
+    // A crafter's screen has its result behind the player's own slots, and has looked at these before
+    // anybody listens.
     w.s.set_block(3, -60, 0, st("crafter", &[]), false);
     w.click([3, -60, 0], 1);
-    assert_eq!(w.told(), ["stick"]);
+    assert!(w.told().is_empty());
     put(&mut w, 5, "egg");
     assert_eq!(w.told(), ["egg"]);
     w.s.close_screen(w.p, true);

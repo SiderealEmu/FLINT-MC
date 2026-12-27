@@ -9,7 +9,7 @@ const port = +process.argv[2], name = process.argv[3]
 const say = o => process.stdout.write(JSON.stringify(o, (k, x) => typeof x === 'bigint' ? Number(x) : x) + '\n')
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 // What Java calls otherwise.
-const KINDS = { villager: 'villager_v2', zombie_villager: 'zombie_villager_v2', oak_boat: 'boat', oak_chest_boat: 'chest_boat', end_crystal: 'ender_crystal', firework_rocket: 'fireworks_rocket' }
+const KINDS = { villager: 'villager_v2', zombie_villager: 'zombie_villager_v2', oak_boat: 'boat', oak_chest_boat: 'chest_boat', end_crystal: 'ender_crystal', firework_rocket: 'fireworks_rocket', interaction: 'armor_stand', furnace_minecart: 'minecart' }
 
 const c = bedrock.createClient({ host: '127.0.0.1', port, offline: true, username: name, raknetBackend: 'jsp-raknet', version: '1.26.70' })
 const EYE = 1.62001
@@ -83,7 +83,7 @@ function move([what, n, from, to], names) {
     case 'craft': return recipe('craft_recipe', 10, recipe_of(n), { times_crafted: from || 1 })
     case 'beacon': return { type_id: 'beacon_payment', legacy_type_id: 10, primary_effect: n, secondary_effect: from }
     case 'enchant': return recipe('craft_recipe', 10, offers[n] || 0)
-    case 'trade': return recipe('craft_recipe', 10, trades[n] || 0)
+    case 'trade': return recipe('craft_recipe', 10, trades[n] || 0, { times_crafted: from || 1 })
     case 'grind': return recipe('craft_grindstone_request', 16, 0, { cost: 0 })
     case 'name': names.push(n); return { type_id: 'optional', legacy_type_id: 15, recipe_network_id: 0, filtered_string_index: 0 }
     case 'loom': return { type_id: 'craft_loom_request', legacy_type_id: 17, pattern: n, times_crafted: 1 }

@@ -1406,6 +1406,10 @@ impl View<'_> {
         if stack.count == clicked.count {
             return ItemStack::EMPTY;
         }
+        // (`ItemCombinerMenu.slotsChanged`: its result slot tells of being emptied, before it is paid for.)
+        if is_result && matches!(self.menu.kind, MenuKind::Anvil | MenuKind::Smithing) {
+            self.fx.push(Fx::Changed);
+        }
         self.on_take(i, &clicked);
         // What did not fit: thrown for the crafting grid, the stonecutter and a plugin's menu,
         // lost for the other work blocks (their result is recomputed over it).
