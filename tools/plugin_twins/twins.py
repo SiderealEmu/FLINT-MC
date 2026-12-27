@@ -232,7 +232,7 @@ def play(kind, a, acts, events):
         time.sleep(0.5)
         for name, before, steps in acts:
             for line in (f'gamemode survival {ME}', f'execute as {ME} at @s run tp @s 8.5 -60 8.5 0 0', 'tp @e[type=!player] 8 -30 60', 'kill @e[type=!player]', f'clear {ME}', f'effect clear {ME}', f'xp set {ME} 0 levels',
-                         f'xp set {ME} 0 points', 'fill 0 -60 0 20 -45 20 air', 'fill 0 -61 0 20 -61 20 grass_block', 'fill 0 -63 0 20 -62 20 dirt', 'kill @e[type=!player]', f'effect give {ME} instant_health 1 5 true',
+                         f'xp set {ME} 0 points', f'xp set {ME} 0 levels', 'fill 0 -60 0 20 -45 20 air', 'fill 0 -61 0 20 -61 20 grass_block', 'fill 0 -63 0 20 -62 20 dirt', 'kill @e[type=!player]', f'effect give {ME} instant_health 1 5 true',
                          f'effect give {ME} saturation 1 5 true', 'time set noon'):
                 server.say(line)
             player.order('select', slot=0)

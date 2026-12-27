@@ -2803,6 +2803,12 @@ identity, so a login naming a player who is already on the console is taken as a
   thrown, shot, eaten and worn, and `-only events` to what falls, burns, explodes and dies by
   itself. `-only build` places every block of the creative inventory on both servers and compares
   what comes of it.
+- **Do plugins hear the same of both editions?**
+  [`tools/plugin_twins/twins.py`](../tools/plugin_twins/twins.py) has a Java player and a Bedrock player do the same
+  88 things, each on a flat world of their own (digging, building, eating, trading, riding, screens), while a plugin
+  that listens to every event writes down what it is told. What differs is printed;
+  [`expected.txt`](../tools/plugin_twins/expected.txt) says what has to, such as the sneak key that gets a Java player
+  off a horse. It takes under two minutes.
 - **Enchanting tables.** [`tools/parity/enchant_fuzz.py`](../tools/parity/enchant_fuzz.py) gives a
   player the same enchantment seed on both servers, then compares costs and hints for 34 random
   items among 0 to 15 bookshelves, and what one offer makes of the last.
