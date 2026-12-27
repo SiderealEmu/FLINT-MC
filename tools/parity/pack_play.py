@@ -174,6 +174,7 @@ class Side:
                   "gamerule natural_health_regeneration false", "gamerule spawn_phantoms false", "gamerule max_command_sequence_length 20000", "time set 18000", "weather clear 1000000", "difficulty normal", "setworldspawn 0 -60 0", "forceload add -16 -16 15 15"):
             self.r.cmd(c)
         self.game, self.seq = game, 0
+        self.hand = 0  # (1: clicks come from the other hand.)
         self.join()
         for n in names:
             self.r.cmd(f"op {n}")
@@ -234,14 +235,15 @@ class Side:
         what, *more = act
         if what == "rest":  # (Players' ticks go on in a frozen game.)
             time.sleep(more[0])
+            b.send(13)  # (`client_tick_end`: it stands still by now.)
         elif what == "hold":
             b.send(54, struct.pack(">h", more[0]))
         elif what == "use":
-            b.send(67, vi(0) + vi(self.seq) + struct.pack(">ff", 0.0, 30.0))
+            b.send(67, vi(self.hand) + vi(self.seq) + struct.pack(">ff", 0.0, 30.0))
         elif what == "release":
             b.send(41, vi(6) + pos_long(0, 0, 0) + b"\0" + vi(0))
         elif what == "click":
-            b.send(66, vi(0) + pos_long(*more[0]) + vi(more[1]) + struct.pack(">fff", 0.5, 1.0, 0.5) + b"\0\0" + vi(self.seq))
+            b.send(66, vi(self.hand) + pos_long(*more[0]) + vi(more[1]) + struct.pack(">fff", 0.5, 1.0, 0.5) + b"\0\0" + vi(self.seq))
         elif what == "dig":
             b.send(41, vi(0) + pos_long(*more[0]) + bytes([1]) + vi(self.seq))
         elif what == "drop":
@@ -258,7 +260,7 @@ class Side:
                 b.send(1, vi(e))
                 b.send(46)
             else:
-                b.send(26, vi(e) + vi(0) + b"\0\0")
+                b.send(26, vi(e) + vi(self.hand) + b"\0\0")
         elif what == "menu":  # (In a screen: clicks as (slot, button, mode), or a word and what goes with it; `bedrock_side.py` takes the second list.)
             for m in more[0]:
                 w = vi(b.window)

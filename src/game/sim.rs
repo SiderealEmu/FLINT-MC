@@ -1783,14 +1783,11 @@ impl Sim {
             p.menu.work.offers[3] = seed;
         }
         p.using = None;
-        // (A Bedrock client opens a chest screen on a chest only, so for a plugin's block it
-        // is shown one of its own: `plugin_menu.rs`.)
-        p.send(Event::OpenScreen { window, kind, block: (!plugins).then_some(block), title, entity: None });
-        self.screen_begins(id);
         if self.doer.is_some() {
-            self.players.get_mut(&id).unwrap().menu.unseen = true;
+            p.menu.unseen = true;
         } else if !spectator {
-            // Lids open: each chest half, the ender chest or shulker box itself.
+            // Lids open: each chest half, the ender chest or shulker box itself. (As the menu is made,
+            // before anybody hears of the screen.)
             let lids: Vec<[i32; 3]> = match kind {
                 MenuKind::EnderChest if blind => Vec::new(),
                 MenuKind::EnderChest => vec![block],
@@ -1800,6 +1797,12 @@ impl Sim {
                 self.lid(pos, 1, Some(id));
             }
         }
+        // (A Bedrock client opens a chest screen on a chest only, so for a plugin's block it
+        // is shown one of its own: `plugin_menu.rs`.)
+        if let Some(p) = self.players.get(&id) {
+            p.send(Event::OpenScreen { window, kind, block: (!plugins).then_some(block), title, entity: None });
+        }
+        self.screen_begins(id);
     }
 
     /// Make sure a block's inventory is live (read from its block entity on first use).
