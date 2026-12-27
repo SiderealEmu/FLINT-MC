@@ -199,7 +199,7 @@ server side is tested by a scripted client that plays the mod's part
 (`tools/plugin_bot.py`). It has been played in the official 26.4.1 game on Linux, with NeoForge
 26.4.1.7-beta and with Fabric Loader 0.20.1, alone and with Iris 1.12.5 and Sodium 0.9.4: on both the
 game joins, digs plugin blocks in the time they should take, draws their own edges, plays the
-animations and shows the look. A NeoForge without the mod joins and plays as a plain game does
+animations, shows the look and walks into the Nether and back without a loading screen. A NeoForge without the mod joins and plays as a plain game does
 (its log says that it does not know the payloads). All that was drawn by the processor, so nothing
 is known yet about speed. No player has tried it so far.
 
