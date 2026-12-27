@@ -387,6 +387,9 @@ pub struct Player {
     pub cannot_see: Vec<i32>,
     /// Whether they were online when a live update (or a backup) took the game's place.
     pub carried_over: bool,
+    /// Their game went through joining again for that (sim/returning.rs): the world is not on their
+    /// screen all along.
+    pub told_anew: bool,
     /// The blocks plugins show this player in place of the real ones, and since when it digs at
     /// one of them, and whether that takes it any time (sim/plugin_mirages.rs).
     pub mirages: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3]), u16>,
@@ -869,6 +872,7 @@ impl Player {
             has_menu: true,
             cannot_see: Vec::new(),
             carried_over: false,
+            told_anew: false,
             mirages: Default::default(),
             seas: Default::default(),
             storm_leaves: Default::default(),

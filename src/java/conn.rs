@@ -39,6 +39,7 @@ mod bossbars;
 mod cmd;
 mod farewell;
 mod held;
+mod lists_again;
 mod mod_told;
 mod new_mount;
 mod pack_again;
@@ -858,7 +859,10 @@ fn played_on(c: &Conn, brand: String) -> Arc<PlayedOn> {
 ///
 /// Who takes it ahead of time (conn/ahead.rs) is told all that does not depend on an answer in
 /// one go, and may still be saying its first words when this is done.
-async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared, game: &GameHandle, dialled: &Dialled, name: &str, uuid: Uuid) -> io::Result<Setup> {
+///
+/// `again`: it is the second time for a client that a live update brought here (conn/lists_again.rs).
+#[allow(clippy::too_many_arguments)]
+async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared, game: &GameHandle, dialled: &Dialled, name: &str, uuid: Uuid, again: Option<lists_again::Again>) -> io::Result<Setup> {
     let ahead = c.ahead;
     c.send(cb::CFG_CUSTOM_PAYLOAD, |b| {
         b.str("minecraft:brand");
@@ -866,7 +870,8 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
     });
     // For the optional companion mod (a plain client drops it unread).
     let mods = told_mods();
-    for told in &mods {
+    let taken_back = again.as_ref().map(|a| a.taken_back.as_slice()).unwrap_or_default();
+    for told in taken_back.iter().chain(&mods) {
         c.send(cb::CFG_CUSTOM_PAYLOAD, |b| b.bytes(told));
     }
     if let Some(link) = &shared.bug_report_link {
@@ -896,7 +901,11 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
             b.str(super::VERSION_NAME);
         }
     });
-    let mut said = Setup::unsaid();
+    let old_pack = again.as_ref().and_then(|a| a.old_pack);
+    // (What it was asked before the first time it is not asked now, and the packs it has it keeps.)
+    let first = again.is_none();
+    let plugin_pack = again.as_ref().map_or(content::get().is_some_and(|c| c.java_pack().is_some()), |a| a.new_pack);
+    let mut said = again.map_or_else(Setup::unsaid, |a| a.said);
     // The client said how it is set up, or has said so on an earlier visit.
     let mut settled = false;
     if ahead {
@@ -914,18 +923,18 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
     // Vanilla's configuration tasks after the registries: the code of conduct, then the
     // resource pack; the one running now, and a keep-alive waiting for its answer.
     let mut tasks: std::collections::VecDeque<CfgTask> = std::collections::VecDeque::new();
-    if !shared.code_of_conduct.is_empty() {
+    if first && !shared.code_of_conduct.is_empty() {
         tasks.push_back(CfgTask::CodeOfConduct);
     }
     // Bedrock's look comes first: what the server's own pack draws goes over it.
-    if crate::looks::java_pack().is_some() {
+    if first && crate::looks::java_pack().is_some() {
         tasks.push_back(CfgTask::LookPack);
     }
-    if shared.resource_pack.is_some() {
+    if first && shared.resource_pack.is_some() {
         tasks.push_back(CfgTask::ResourcePack);
     }
     // The pack built from plugin items, after the server's own.
-    if content::get().is_some_and(|c| c.java_pack().is_some()) {
+    if plugin_pack {
         tasks.push_back(CfgTask::PluginPack);
     }
     let mut current: Option<CfgTask> = None;
@@ -950,7 +959,7 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
                 };
                 said.menu = server_menu::configure(c, &what, shared.bug_report_link.is_some());
             }
-            current = run_task(c, tasks.pop_front(), cfg, shared, dialled, &said.locale);
+            current = run_task(c, tasks.pop_front(), cfg, shared, dialled, &said.locale, old_pack);
         }
         c.flush().await?;
         // The end of this state went out and nothing is missing: the rest of the answers is
@@ -1061,7 +1070,7 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
             _ => {}
         }
         if done {
-            current = run_task(c, tasks.pop_front(), cfg, shared, dialled, &said.locale);
+            current = run_task(c, tasks.pop_front(), cfg, shared, dialled, &said.locale, old_pack);
         }
     }
     c.stage = Stage::Play;
@@ -1092,7 +1101,8 @@ fn registries(c: &mut Conn, shared: &Shared) {
 }
 
 /// Begin the next thing the player has to answer before the game, or end the configuration.
-fn run_task(c: &mut Conn, task: Option<CfgTask>, cfg: &Config, shared: &Shared, dialled: &Dialled, locale: &str) -> Option<CfgTask> {
+/// `old_pack`: what the client has of plugins' looks already, which goes when the new one is here.
+fn run_task(c: &mut Conn, task: Option<CfgTask>, cfg: &Config, shared: &Shared, dialled: &Dialled, locale: &str, old_pack: Option<Uuid>) -> Option<CfgTask> {
     match task {
         Some(CfgTask::CodeOfConduct) => {
             // The player's language, else English, else any.
@@ -1113,7 +1123,12 @@ fn run_task(c: &mut Conn, task: Option<CfgTask>, cfg: &Config, shared: &Shared, 
             });
         }
         Some(CfgTask::PluginPack) => match content::get().map(|c| &c.java) {
-            Some(p) => pack_again::push_plugin_pack(c, cb::CFG_RESOURCE_PACK_PUSH, p, &plugin_pack_url(cfg, dialled, &p.sha1), cfg.plugins.require_pack),
+            Some(p) => {
+                pack_again::push_plugin_pack(c, cb::CFG_RESOURCE_PACK_PUSH, p, &plugin_pack_url(cfg, dialled, &p.sha1), cfg.plugins.require_pack);
+                if let Some(old) = old_pack {
+                    pack_again::pop_pack(c, cb::CFG_RESOURCE_PACK_POP, &old);
+                }
+            }
             None => c.finish_configuration(),
         },
         Some(CfgTask::LookPack) => {
@@ -1147,19 +1162,48 @@ async fn login(
         // `ServerLoginPacketListenerImpl.tick`: 600 ticks are enough to log in.
         let who = tokio::time::timeout(Duration::from_secs(30), log_in(&mut c, peer, &cfg, &game, &shared)).await;
         let who = who.unwrap_or_else(|_| Err(farewell::key("multiplayer.disconnect.slow_login")))?;
-        let setup = configure(&mut c, peer, &cfg, &shared, &game, &dialled, &who.name, who.uuid).await?;
+        let setup = configure(&mut c, peer, &cfg, &shared, &game, &dialled, &who.name, who.uuid, None).await?;
         Ok((who, setup))
     };
-    let (who, setup) = match entered.await {
-        Ok(entered) => entered,
+    match entered.await {
+        Ok((who, setup)) => {
+            let arrival = Arrival { listed: !dialled.transferred, pack: pack_again::PackTold::new(dialled), mod_channels: Vec::new(), resume: None };
+            enter(c, peer, cfg, game, shared, logging_in, who, setup, arrival).await
+        }
         Err(e) => {
             if c.ahead {
                 shared.ahead.went(peer.ip(), false);
             }
             c.ended(&e).await;
-            return Err(e);
+            Err(e)
         }
-    };
+    }
+}
+
+/// How somebody who has been told everything comes into the game.
+struct Arrival {
+    /// The client's server list hears of the server.
+    listed: bool,
+    pack: pack_again::PackTold,
+    /// The channels that its mods listen to, as far as they said so before.
+    mod_channels: Vec<String>,
+    /// It was in the game before the live update that made it hear everything again.
+    resume: Option<crate::game::Resume>,
+}
+
+/// The configuration is over: into the world.
+#[allow(clippy::too_many_arguments)]
+async fn enter(
+    mut c: Conn,
+    peer: SocketAddr,
+    cfg: Arc<Config>,
+    game: GameHandle,
+    shared: Arc<Shared>,
+    logging_in: crate::upgrade::LoginGuard,
+    who: Account,
+    setup: Setup,
+    arrival: Arrival,
+) -> io::Result<()> {
     let Account { name, uuid, properties } = who;
     let Setup { asked, particles, chat_mode, sim_view, allows_listing, worn, text_filter, locale, companion, animates, has_pack, brand, menu } = setup;
 
@@ -1171,7 +1215,7 @@ async fn login(
     let language = crate::vanilla::languages::named(&locale);
     game.send(ToGame::Speaks { uuid, language: language.clone() });
     game.send(ToGame::PlaysOn { uuid, game: played_on(&c, brand.clone()) });
-    let join = match game.join_as(uuid, name.clone().into(), Edition::Java, properties.clone(), None, skin.clone().flatten(), Some(peer.ip()), None, tx).await {
+    let join = match game.join_as(uuid, name.clone().into(), Edition::Java, properties.clone(), None, skin.clone().flatten(), Some(peer.ip()), arrival.resume, tx).await {
         Ok(j) => j,
         Err(reason) => return c.goodbye(&reason).await,
     };
@@ -1189,7 +1233,7 @@ async fn login(
     log::debug!("{name} plays on a {}: view distance {view}, asked for {}", tune.tuner.device.describe(), asked.map_or("the default".to_string(), |v| v.to_string()));
     let mut p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, tune, sim_view, allows_listing);
     p.chat_mode = chat_mode;
-    p.listed = (!dialled.transferred).then(|| {
+    p.listed = arrival.listed.then(|| {
         use base64::Engine;
         let entry = game.list_entry();
         let icon = entry.own.as_deref().and_then(|l| l.icon.as_deref()).or(shared.favicon.as_deref());
@@ -1205,7 +1249,9 @@ async fn login(
     p.companion = companion;
     p.animates = animates;
     p.reg.has_mod(companion > 0 || animates);
-    p.pack_told = Some(pack_again::PackTold::new(dialled));
+    p.pack_told = Some(arrival.pack);
+    p.mod_channels = arrival.mod_channels;
+    p.mods_listen();
     p.set_has_pack(has_pack);
     p.took_trip();
     if p.c.hears.is_some() {
@@ -1434,6 +1480,9 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
         c.send(cb::DISCONNECT, |b| b.text_nbt("The server was updated with new network settings. Please join again."));
         return c.flush().await;
     }
+    if resume_game.anew {
+        return lists_again::tell(c, rec, uuid, peer, cfg, game).await;
+    }
     let properties: Arc<[super::auth::Property]> = rec.properties.iter().map(|(n, v, s)| super::auth::Property { name: n.clone(), value: v.clone(), signature: s.clone() }).collect();
     resume_game.id = rec.entity_id;
     let (tx, rx) = crate::game::post::post();
@@ -1483,10 +1532,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     p.animates = rec.animates;
     p.reg.has_mod(rec.companion > 0 || rec.animates);
     p.mod_channels = rec.mod_channels.clone();
-    if !p.mod_channels.is_empty() {
-        // (The game starts anew, and a client says this only once.)
-        game.send(ToGame::FromMod { id: join.id, channel: mods::REGISTER.into(), data: mods::list(&p.mod_channels) });
-    }
+    p.mods_listen();
     p.pack_told = rec.pack.clone();
     p.set_has_pack(rec.has_pack);
     p.offer_pack_again(&cfg);
@@ -1827,6 +1873,7 @@ impl Play {
         if let Some(o) = &mut c.wr.older {
             o.grows_from(join.world.seed());
         }
+        let protocol = c.protocol();
         // Past the server's view distance there are only surface chunks, in worlds that have them.
         let far = join.world.far_options();
         let view = if far.is_some() { view } else { view.min(cfg.view_distance.max(2)) };
@@ -1924,7 +1971,7 @@ impl Play {
             full: Default::default(),
             objectives: HashSet::new(),
             teams: HashSet::new(),
-            reg: crate::upgrade::register(Edition::Java),
+            reg: crate::upgrade::register(crate::upgrade::Who::Java { protocol, has_mod: false }),
             parked: None,
             rate_limit: cfg.rate_limit,
         }

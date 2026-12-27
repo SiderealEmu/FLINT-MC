@@ -4,7 +4,7 @@ mod check;
 mod file;
 mod vanilla;
 
-pub use file::{save_setting, toml_string};
+pub use file::{keep_private, save_setting, toml_string};
 use serde::Deserialize;
 use std::path::Path;
 
@@ -433,13 +433,22 @@ impl LooksConfig {
 }
 
 /// Live updates: a new Flint binary takes over without disconnecting anyone.
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct UpgradeConfig {
     /// Update by itself when the binary on disk changes.
     pub watch: bool,
     /// The binary an update starts; empty: the file this server was started from.
     pub binary: String,
+    /// Bedrock games whose lists an update changes join again by themselves; false: the update
+    /// waits until they have left (bedrock/conn/come_back.rs).
+    pub bedrock_rejoin: bool,
+}
+
+impl Default for UpgradeConfig {
+    fn default() -> Self {
+        Self { watch: false, binary: String::new(), bedrock_rejoin: true }
+    }
 }
 
 /// Skins across editions (see `crate::skin`).
@@ -1279,6 +1288,11 @@ kick_after = 0
 watch = false
 # The binary an update starts; empty: the file this server was started from.
 binary = ""
+# Plugins and data packs that come, go or change with an update may change what a game is told as
+# it joins (its list of items, say). Java games are told again without leaving. A Bedrock game
+# has to join again, which Flint has it do by itself: the player sees a loading screen and is
+# back. false: such an update waits until those players have left.
+bedrock_rejoin = true
 
 # Backups of the world: `/backup now` takes one while everybody plays on, `/backup list` shows
 # them and `/backup restore <number>` takes the world back to one (docs/backups.md). Each is a
@@ -1340,6 +1354,11 @@ impl Config {
 
     pub fn difficulty_id(&self) -> u8 {
         DIFFICULTIES.iter().position(|n| n.eq_ignore_ascii_case(&self.difficulty)).unwrap_or(1) as u8
+    }
+
+    /// Whether the settings hold a password or a key.
+    pub fn holds_secrets(&self) -> bool {
+        [&self.rcon.password, &self.management_server_secret, &self.management_server_tls_keystore_password, &self.skins.mineskin_key, &self.text_filtering_config].iter().any(|s| !s.is_empty())
     }
 
     /// What a settings file says.

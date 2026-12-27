@@ -59,7 +59,21 @@ fn again(before: &Told, words: [Word; 5]) -> Vec<(&'static str, Vec<u8>)> {
         .collect()
 }
 
+/// What takes back what a client was told `before` and nothing is said of now. (All else is told
+/// whoever joins.)
+pub(super) fn taken_back(before: &Told) -> Vec<Vec<u8>> {
+    words().into_iter().filter(|(channel, said, _)| said.is_none() && before.contains_key(*channel)).filter_map(|w| w.2).collect()
+}
+
 impl Play {
+    /// The game hears which channels the mods of a client listen to that was in a game before
+    /// this one: it starts anew, and a client says this only once.
+    pub(super) fn mods_listen(&self) {
+        if !self.mod_channels.is_empty() {
+            self.game.send(ToGame::FromMod { id: self.id, channel: mods::REGISTER.into(), data: mods::list(&self.mod_channels) });
+        }
+    }
+
     /// Tell a client that a live update brought here what is not as the older process told it.
     pub(super) fn tell_mod_again(&mut self, before: &Told) {
         for (channel, said) in again(before, words()) {

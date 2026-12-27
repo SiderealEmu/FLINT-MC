@@ -117,7 +117,7 @@ fn digging_and_eating_go_on() {
     drop(s);
 
     let mut s = open(&dir, 1200);
-    let resume = crate::game::Resume { id, sprinting: false, sneaking: false, from: None, busy };
+    let resume = crate::game::Resume { id, sprinting: false, sneaking: false, from: None, busy, anew: false };
     let (id, mut rx) = join(&mut s, uuid, None, Some(resume));
     s.players.get_mut(&id).unwrap().gamemode = 0;
     assert!(s.players[&id].using.is_some());
@@ -169,7 +169,7 @@ fn bedrock_players_dig_on() {
     drop(s);
 
     let mut s = open(&dir, 1200);
-    let resume = crate::game::Resume { id, sprinting: false, sneaking: false, from: None, busy };
+    let resume = crate::game::Resume { id, sprinting: false, sneaking: false, from: None, busy, anew: false };
     let (id, _rx) = join_from(&mut s, Edition::Bedrock, uuid, None, Some(resume));
     s.players.get_mut(&id).unwrap().gamemode = 0;
     s.run_tick();
@@ -218,7 +218,7 @@ fn nobody_leaves() {
 
     let mut s = open(&dir, 1200);
     let quit = |s: &Sim, id: i32| s.players[&id].stats.get(crate::game::stats::Stat::custom(crate::game::stats::custom::LEAVE_GAME));
-    let resume = crate::game::Resume { id, sprinting: false, sneaking: false, from: None, busy };
+    let resume = crate::game::Resume { id, sprinting: false, sneaking: false, from: None, busy, anew: false };
     let (id, _rx) = join(&mut s, uuids[0], None, Some(resume));
     s.run_tick();
     assert!(s.carried_over(id) && quit(&s, id) == 0);
@@ -228,6 +228,69 @@ fn nobody_leaves() {
     assert!(lines(&mut rx).iter().any(|l| l.contains("left the game")));
     let (id, _rx) = join(&mut s, uuids[0], None, None);
     assert!(!s.carried_over(id) && !s.carried_over(other) && quit(&s, id) == 1);
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Lists that a game learns only as it joins are others now: a Java game goes through joining again,
+/// a Bedrock game comes back by itself. For everybody else they never left, unless they stay away.
+#[test]
+fn whoever_joins_anew_never_left() {
+    use crate::plugin::Host;
+    let threads = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let _here = threads.enter();
+    let dir = folder("anew");
+    let mut s = open(&dir, 0);
+    let uuids = [21, 22, 23, 24].map(Uuid::from_u128);
+    let (java, _a) = join_as(&mut s, "Ada", Edition::Java, uuids[0], None, None);
+    let (_, _b) = join_as(&mut s, "Bea", Edition::Bedrock, uuids[1], None, None);
+    s.handle(ToGame::SelectSlot { id: java, slot: 4 });
+    s.run_tick();
+    let at = s.players[&java].snap.pos;
+    s.freeze();
+    s.world.save_all();
+    drop(s);
+
+    let mut s = open(&dir, 1200);
+    s.s.max_players = 4;
+    let lines = |rx: &mut EventRx| told(rx).iter().filter_map(|e| if let Event::Message { text, .. } = &**e { Some(text.to_plain()) } else { None }).collect::<Vec<_>>();
+    let expect = |s: &mut Sim, i: usize, name: &str, seconds| s.handle(ToGame::ExpectBack { uuid: uuids[i], name: name.into(), patience: std::time::Duration::from_secs(seconds) });
+    let (_, mut watcher) = join_as(&mut s, "Wim", Edition::Java, uuids[2], None, None);
+    expect(&mut s, 0, "Ada", 60);
+    expect(&mut s, 1, "Bea", 60);
+    lines(&mut watcher);
+    // Their places are kept: one is left of four.
+    assert!(!s.full_for(uuids[3]));
+    s.s.max_players = 3;
+    assert!(s.full_for(uuids[3]) && !s.full_for(uuids[0]) && !s.full_for(uuids[1]));
+
+    let resume = crate::game::Resume { id: java, sprinting: false, sneaking: false, from: None, busy: Default::default(), anew: true };
+    // (Wim has the number that Ada had: her client is told of another one.)
+    let (java, mut rx) = join_as(&mut s, "Ada", Edition::Java, uuids[0], None, Some(resume));
+    assert_eq!((java == resume.id, s.players[&java].snap.pos), (false, at));
+    assert!(told(&mut rx).iter().any(|e| matches!(**e, Event::SelectSlot(4))), "a new world begins with the first slot in hand");
+    let (id, _rx) = join_as(&mut s, "Bea", Edition::Bedrock, uuids[1], None, None);
+    s.run_tick();
+    assert!(s.carried_over(java) && s.carried_over(id), "plugins can tell");
+    assert_eq!(lines(&mut watcher), Vec::<String>::new());
+    let quits = s.players[&java].stats.get(crate::game::stats::Stat::custom(crate::game::stats::custom::LEAVE_GAME));
+    assert_eq!(quits, 0);
+    // Later they leave and join like everybody else.
+    s.handle(ToGame::NotBack { uuid: uuids[0] });
+    assert_eq!(lines(&mut watcher), Vec::<String>::new(), "they are here");
+    s.handle(ToGame::Leave { id });
+    let (_, _rx) = join_as(&mut s, "Bea", Edition::Bedrock, uuids[1], None, None);
+    assert_eq!(lines(&mut watcher), ["Bea left the game", "Bea joined the game"]);
+
+    // Who stays away is gone when their connection says so, or when it takes too long.
+    expect(&mut s, 3, "Cid", 60);
+    s.not_back(None);
+    assert_eq!(lines(&mut watcher), Vec::<String>::new());
+    s.handle(ToGame::NotBack { uuid: uuids[3] });
+    expect(&mut s, 3, "Dan", 0);
+    s.not_back(None);
+    assert_eq!(lines(&mut watcher), ["Cid left the game", "Dan left the game"]);
+    assert!(!s.expects(uuids[3]));
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);
 }

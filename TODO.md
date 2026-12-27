@@ -1224,7 +1224,8 @@ What has been built since the list began, and the ideas that are left (see
 - [ ] Folia in the weekly benchmark (it joins by itself once it has a build for the version Flint
   supports; Canvas, which is made from it, is in)
 - [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
-  players stay connected ([how it works](docs/live-updates.md))
+  players stay connected ([how it works](docs/live-updates.md)), also when plugins bring other
+  enchantments, biomes, items or blocks
 - [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
   (`multi_core_ticking` in flint.toml turns it off)
 - [x] Multi-core ticking, second part: redstone, water and lava on every core, same results

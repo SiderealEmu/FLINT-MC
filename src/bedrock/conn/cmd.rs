@@ -737,13 +737,7 @@ impl Conn {
                     });
                 }
             }
-            CmdEvent::Transfer { host, port } => self.send(TRANSFER, |b| {
-                b.str(host);
-                b.extend_from_slice(&(*port as u16).to_le_bytes());
-                // Its world is not loaded again, it joins no gathering, and the screen on the way
-                // says what the game says by itself.
-                b.extend_from_slice(&[0; 3]);
-            }),
+            CmdEvent::Transfer { host, port } => self.transfer(host, *port as u16),
             CmdEvent::GameRule { rule, value } => {
                 // (How the day runs comes with the time: `Event::Time`.)
                 if let Some((name, value)) = rules::changed(rule, *value).filter(|r| r.0 != rules::DAY) {

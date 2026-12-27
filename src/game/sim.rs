@@ -40,6 +40,7 @@ mod apart_tests;
 mod at_rest_tests;
 mod blocks_ahead;
 mod away;
+mod returning;
 mod backups;
 mod biome_looks;
 mod history;
@@ -1145,6 +1146,8 @@ struct Sim {
     debug: debug_views::DebugViews,
     /// Players are being taken out for a live update, not leaving.
     parking: bool,
+    /// Those whom a live update has join anew (returning.rs).
+    returning: Vec<returning::Returning>,
     /// Those who wait for land that is not there yet (land.rs).
     land: land::Waiting,
 }
@@ -1341,6 +1344,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                 alarm.as_mut().reset(clock.next);
                 sim.cmd.control.begin();
                 sim.let_through();
+                sim.not_back(None);
                 if sim.count_empty_tick() || sprint { sim.run_tick() } else { sim.idle_tick() }
                 sim.plugin_sounds();
                 sim.players.ring(None);
@@ -1414,7 +1418,7 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: Option<commands::CmdState>, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: Option<super::map::Maps>) -> Sim {
         let world = worlds.overworld.clone();
-        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), games: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, lighting: Vec::new(), levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), repaint: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
+        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), games: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, lighting: Vec::new(), levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), repaint: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, returning: Vec::new(), land: Default::default(), blocks: Default::default(), helper: None }
     }
 }
 
@@ -2581,6 +2585,8 @@ impl Sim {
             ToGame::MenuPick { id, entry } => self.server_menu_pick(id, entry.as_deref()),
             ToGame::MenuPage { id } => self.server_menu_page(id),
             ToGame::PlaysOn { uuid, game } => self.plays_on(uuid, game),
+            ToGame::ExpectBack { uuid, name, patience } => self.expect_back(uuid, name, patience),
+            ToGame::NotBack { uuid } => self.not_back(Some(uuid)),
             ToGame::SkinLayers { id, parts, left_handed } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     let hat = |parts: u8| parts & 0x40 != 0;
@@ -3199,7 +3205,7 @@ impl Sim {
 
     /// Whether there is no room for this player.
     fn full_for(&self, uuid: Uuid) -> bool {
-        self.players.total() >= self.s.max_players && !self.players.all().any(|p| p.snap.uuid == uuid)
+        self.players.total() + self.returning.len() >= self.s.max_players && !self.expects(uuid) && !self.players.all().any(|p| p.snap.uuid == uuid)
     }
 
     /// `PlayerList.canPlayerLogin`: bans, the whitelist, the player limit.
@@ -3316,11 +3322,19 @@ impl Sim {
             self.cmd.control.notify().login_activity();
         }
         // Bans, the whitelist and the player limit (vanilla `PlayerList.canPlayerLogin`). A
-        // player a live update carried over was let in before.
+        // player a live update carried over was let in before, and the place of one whose game joins
+        // anew after it was kept.
         let full = resume.is_none() && self.full_for(uuid);
         let asked = self.plugins.wants(crate::plugin::Ev::Login);
         if resume.is_none()
             && let Some(reason) = self.login_refusal(uuid, &name, ip, full && !asked)
+        {
+            let _ = reply.send(Err(reason));
+            return;
+        }
+        // (Somebody banned them while their game heard everything anew.)
+        if resume.is_some_and(|r| r.anew)
+            && let Some(reason) = self.cmd.admin.ban_refusal(uuid, &name)
         {
             let _ = reply.send(Err(reason));
             return;
@@ -3363,12 +3377,18 @@ impl Sim {
                 self.next_id = self.next_id.max(r.id.wrapping_add(1).max(1));
                 r.id
             }
-            Some(_) => {
+            Some(r) if !r.anew => {
                 let _ = reply.send(Err("The server was updated. Please join again.".into()));
                 return;
             }
-            None => self.alloc_id(),
+            // (Something else may have got the number while a client heard everything anew. It is told
+            // of another one then, as of all the rest.)
+            _ => self.alloc_id(),
         };
+        // Whether they were here before the update, and never left as far as anybody knows; and
+        // whether their game joins anew for it.
+        let stays = resume.is_some() || self.expects(uuid);
+        let anew = resume.map_or(stays, |r| r.anew);
         // A player with no saved position appears somewhere around the world spawn (the
         // game rule `respawn_radius`).
         let world_spawn = self.world.spawn_as_set();
@@ -3391,14 +3411,14 @@ impl Sim {
             }
         }
         // In a world that was taken back to a backup they come from where their client is.
-        let home = resume.and_then(|r| r.from).map(|from| {
+        let home = resume.filter(|r| !r.anew).and_then(|r| r.from).map(|from| {
             let home = (p.snap.dim, p.snap.pos);
             let [x, y, z] = from.pos;
             (p.snap.dim, p.snap.pos) = (from.dim, Pos { x, y, z, yaw: from.yaw, pitch: from.pitch, on_ground: false });
             (home, from.dead)
         });
         // `calculateGameModeForNewPlayer`. (After a live update they are where they were.)
-        if self.cmd.admin.settings.force_gamemode && resume.is_none() {
+        if self.cmd.admin.settings.force_gamemode && !stays {
             p.gamemode = self.s.gamemode;
         }
         // `GameType.updatePlayerAbilities`.
@@ -3429,25 +3449,27 @@ impl Sim {
             p.sprinting = r.sprinting;
             p.env.sneaking = r.sneaking;
             p.go_on(&r.busy, self.tick);
-            p.carried_over = true;
         }
+        p.carried_over = stays;
+        p.told_anew = anew;
         // log-ips: the address in brackets, or "IP hidden", like vanilla.
         let addr = match ip {
             Some(ip) if self.cmd.admin.settings.log_ips => format!("/{ip}"),
             Some(_) => "IP hidden".into(),
             None => "local".into(),
         };
-        let verb = if resume.is_some() { "carried on" } else { "joined" };
+        let verb = if stays { "carried on" } else { "joined" };
         log::info!("{name}[{addr}] {verb} ({edition:?}, entity {id}, {}); {} online", p.snap.dim.key(), self.players.total() + 1);
         if reply.send(Ok(info)).is_err() {
             return;
         }
+        self.is_back(uuid);
         // Initial state, sent after the connection has its join reply.
         p.inv.begin();
         p.health_dirty = true;
         p.xp_dirty = true;
         // A resumed client may have picked another slot meanwhile: its own word comes next.
-        if resume.is_none() {
+        if anew || !stays {
             p.send(Event::SelectSlot(p.inv.selected as u8));
         }
         for e in &p.effects {
@@ -3485,9 +3507,9 @@ impl Sim {
         self.mobs.look_now = true;
         // `PlayerList.placeNewPlayer`: everyone already in the game hears of it, before they
         // see the player (a plugin may have the line otherwise, or hide the player).
-        let line = match resume {
-            Some(_) => None,
-            None => {
+        let line = match stays {
+            true => None,
+            false => {
                 let shown = self.profile_display_name(uuid, &name);
                 let msg = if known_as.eq_ignore_ascii_case(&name) { Text::tr("multiplayer.player.joined", vec![shown]) } else { Text::tr("multiplayer.player.joined.renamed", vec![shown, Text::plain(known_as)]) }.color("yellow");
                 self.plugin_announce(id, crate::plugin::Announcement::Join, msg)
@@ -3501,7 +3523,7 @@ impl Sim {
         if let Some(line) = line {
             self.message_except(Some(id), line);
         }
-        if resume.is_none() {
+        if !stays {
             self.cmd.control.notify().send("players/joined", || crate::management::player_json(uuid, &name));
             self.filter_joined(id);
         }
