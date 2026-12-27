@@ -72,6 +72,35 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   delete globalThis.did
 })
 
+test('a dimension is its id as well', async () => {
+  const dimensions = [
+    { dimension: { tag: 'overworld' }, id: 'minecraft:overworld' },
+    { dimension: { tag: 'other', val: 3 }, id: 'mypack:moon' },
+  ]
+  const { plugin, take } = await run(
+    `import { dimensionId, server } from 'flint-plugin'
+    export default {
+      onChat(player, dimension) { server.getBlock({ dimension, x: 1, y: 2, z: 3 }) },
+      onJoin(player) { console.log(['nether', player.location.dimension, { other: 3 }, 'mypack:moon'].map(dimensionId).join()) },
+      enable() {},
+    }`,
+    { getBlock: 'minecraft:stone', dimensions },
+  )
+  plugin.enable()
+  const placed = name => {
+    take()
+    plugin.events.onChat(player, name)
+    return take().filter(([call]) => call !== 'dimensions').map(([, at, text]) => at.dimension ?? text.split('\n')[0])
+  }
+  assert.deepEqual(['minecraft:the_nether', 'the_end', 'minecraft:overworld'].map(placed), [[{ tag: 'nether' }], [{ tag: 'the-end' }], [{ tag: 'overworld' }]])
+  assert.deepEqual(['mypack:moon', 'mypack:sun'].map(placed), [
+    [{ tag: 'other', val: 3 }],
+    ['onChat failed: TypeError: getBlock: pos.dimension is "mypack:sun", not one of overworld, nether, the-end, other or the id of a dimension there is'],
+  ])
+  plugin.events.onJoin(player)
+  assert.equal(take().find(([call]) => call === 'log')[2], 'minecraft:the_nether,minecraft:the_nether,mypack:moon,mypack:moon')
+})
+
 test('settings', async () => {
   const kept = { 'homes.most': { tag: 'whole', val: 3n }, wait: { tag: 'time', val: 60 }, prices: { tag: 'numbers', val: [['dirt', 0.5]] } }
   const { plugin, asked } = await run(

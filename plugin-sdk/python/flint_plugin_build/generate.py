@@ -336,6 +336,7 @@ LOOSE = {
     "item-stack": ["str"],
     "block-area": ["Area"],
     "plugin-need": ["str"],
+    "dimension": ["str"],
     "block-pos": ["Location", "tuple[float, float, float]", "tuple[float, float, float, DimensionLike]"],
     "chunk-pos": ["tuple[int, int]", "tuple[int, int, DimensionLike]"],
     "vec3": ["Location", "BlockPos", "tuple[float, float, float]"],

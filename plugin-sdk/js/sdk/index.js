@@ -5,6 +5,7 @@ import { waitFor } from './waiting.js'
 
 export { Area } from './area.js'
 export { buildingParts } from './building.js'
+export { dimensionId } from './convert.js'
 export { job } from './jobs.js'
 export { Dice, Noise } from './land.js'
 export { tcp } from './lines.js'

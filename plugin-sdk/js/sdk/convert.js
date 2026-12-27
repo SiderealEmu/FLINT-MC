@@ -44,6 +44,22 @@ const some = names => (names.length > 12 ? `${names.slice(0, 12).join(', ')}...`
 const itself = value => value
 const alsoTakes = { ItemStack: value => (typeof value === 'string' ? { id: value } : value) }
 const loose = new Set(['BlockPos', 'Location', 'Vec3'])
+
+// A dimension can be given by its id, with `minecraft:` left out or not. (server.js says which there are.)
+const vanilla = { 'minecraft:overworld': 'overworld', 'minecraft:the_nether': 'nether', 'minecraft:the_end': 'the-end' }
+export const known = { dimensions: () => [] }
+const byId = {
+  Dimension: name => {
+    const id = name.includes(':') ? name : `minecraft:${name}`
+    return vanilla[id] ?? known.dimensions().find(d => d.id === id)?.dimension
+  },
+}
+/** The id of a dimension: `minecraft:the_nether`. */
+export function dimensionId(of) {
+  const { tag, val } = convert('Dimension', of, 'dimensionId: dimension')
+  const own = Object.keys(vanilla).find(id => vanilla[id] === tag)
+  return own ?? known.dimensions().find(d => d.dimension.val === val)?.id ?? 'minecraft:overworld'
+}
 const floor = value => (typeof value === 'number' ? Math.floor(value) : value)
 
 const kinds = {
@@ -68,18 +84,20 @@ const kinds = {
   },
   variant(name, cases) {
     const all = new Map(Object.entries(cases).map(([tag, type]) => [tag, type === null ? null : converter(type)]))
-    return (value, where) => {
+    const wanted = `one of ${some(Object.keys(cases))}${byId[name] ? ' or the id of a dimension there is' : ''}`
+    return (given, where) => {
+      const value = typeof given === 'string' && !all.has(given) ? (byId[name]?.(given) ?? given) : given
       let [tag, val] = [value, undefined]
       if (isObject(value)) {
         ;({ tag, val } = value)
         if (tag === undefined) {
           const [key, ...more] = Object.keys(value)
-          if (key === undefined || more.length) wrong(where, `one of ${some(Object.keys(cases))}`, value)
+          if (key === undefined || more.length) wrong(where, wanted, value)
           ;[tag, val] = [key.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`), value[key]]
         }
       }
       const to = all.get(tag)
-      if (to === undefined) wrong(where, `one of ${some(Object.keys(cases))}`, value)
+      if (to === undefined) wrong(where, wanted, value)
       return to === null ? { tag } : { tag, val: to(val, inside(where, tag)) }
     }
   },

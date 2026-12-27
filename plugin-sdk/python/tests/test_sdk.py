@@ -1,6 +1,7 @@
 """The SDK as a plugin uses it, with a server that only writes down what it is asked."""
 
 import unittest
+from types import SimpleNamespace
 
 from harness import Run
 
@@ -13,7 +14,7 @@ class Says(unittest.TestCase):
     """What a plugin says becomes what the server takes."""
 
     def setUp(self):
-        self.run_ = Run("from flint_plugin import *")
+        self.run_ = Run("from flint_plugin import *", dimensions=[])
         self.run_.enable()
         self.server, self.t = self.run_.sdk.server, self.run_.types
 
@@ -40,6 +41,22 @@ class Says(unittest.TestCase):
         self.assertEqual(self.sent("read_chunk", (4, 5, "the-end")), [t.ChunkPos(4, 5, t.Dimension.THE_END)])
         self.assertEqual(self.sent("log", "warn", "x"), [t.LogLevel.WARN, "x"])
         self.assertEqual(self.sent("http_send", {"method": "GET", "url": "u", "headers": {"A": "b"}, "body": {"a": 1}})[0].headers, [("A", "b")])
+
+    def test_a_dimension_is_its_id_as_well(self):
+        t, info = self.t, lambda dimension, id: SimpleNamespace(dimension=dimension, id=id)
+        moon = t.Dimension.Other(3)
+        self.run_.answers["dimensions"] = [info(t.Dimension.OVERWORLD, "minecraft:overworld"), info(moon, "mypack:moon")]
+
+        def placed(name):
+            self.run_.take()
+            self.server.get_block((1, 64, 3, name))
+            return self.run_.take()[-1][1].dimension
+
+        self.assertEqual([placed(name) for name in ("minecraft:the_nether", "the_end", "nether")], [t.Dimension.NETHER, t.Dimension.THE_END, t.Dimension.NETHER])
+        self.assertEqual(placed("mypack:moon"), moon)
+        with self.assertRaisesRegex(TypeError, "get_block: pos.dimension is 'mypack:sun', not one of .* or the id of a dimension there is"):
+            placed("mypack:sun")
+        self.assertEqual([self.run_.sdk.dimension_id(one) for one in ("nether", moon, "mypack:moon")], ["minecraft:the_nether", "mypack:moon", "mypack:moon"])
 
     def test_a_record_alone_says_which_case_it_is(self):
         t = self.t
@@ -71,7 +88,7 @@ class Says(unittest.TestCase):
             self.server.send_mesage
         with self.assertRaisesRegex(AttributeError, "Dimension has no MOON: it has OVERWORLD"):
             t.Dimension.MOON
-        self.assertEqual(self.run_.take(), [])
+        self.assertEqual([one for one in self.run_.take() if one != ("dimensions",)], [])
 
     def test_what_the_server_cannot_do_raises(self):
         self.run_.answers["remove_world"] = self.t.Err("no such world")

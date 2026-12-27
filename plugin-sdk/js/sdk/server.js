@@ -1,7 +1,7 @@
 // The server's calls, as `server.sendMessage(player, 'hi')`.
 import * as host from 'flint:server'
 import { functions, unnamed } from 'flint:tables'
-import { converterOfAll } from './convert.js'
+import { converterOfAll, known } from './convert.js'
 
 const state = { running: false }
 
@@ -18,6 +18,7 @@ for (const name in functions) {
     return call(...given)
   }
 }
+known.dimensions = () => (state.running ? server.dimensions() : [])
 // (What the file names is what the server's owner is told that the plugin may do: see lib/build.mjs.)
 for (const name of unnamed) {
   server[name] = () => {
