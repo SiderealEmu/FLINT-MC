@@ -4,7 +4,7 @@ mod check;
 mod file;
 mod vanilla;
 
-pub use file::{save_setting, toml_string};
+pub use file::{keep_private, save_setting, toml_string};
 use serde::Deserialize;
 use std::path::Path;
 
@@ -1340,6 +1340,11 @@ impl Config {
 
     pub fn difficulty_id(&self) -> u8 {
         DIFFICULTIES.iter().position(|n| n.eq_ignore_ascii_case(&self.difficulty)).unwrap_or(1) as u8
+    }
+
+    /// Whether the settings hold a password or a key.
+    pub fn holds_secrets(&self) -> bool {
+        [&self.rcon.password, &self.management_server_secret, &self.management_server_tls_keystore_password, &self.skins.mineskin_key, &self.text_filtering_config].iter().any(|s| !s.is_empty())
     }
 
     /// What a settings file says.
