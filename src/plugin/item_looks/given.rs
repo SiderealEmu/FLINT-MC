@@ -104,6 +104,20 @@ pub fn pictures() -> BTreeSet<(Option<String>, String)> {
     out
 }
 
+/// The pictures that things in all files that were kept lay over the screen of who has them on (`equippable`, its `camera_overlay`).
+pub fn overlays() -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    each(|_, bytes| {
+        if names(bytes, &["camera_overlay"]) {
+            let text = String::from_utf8_lossy(bytes);
+            let named = text.match_indices("camera_overlay").filter_map(|(at, _)| value(&text[at..], "camera_overlay"));
+            let fine = named.filter(|name| !name.is_empty() && name.chars().all(is_id_char));
+            out.extend(fine.map(|name| if name.contains(':') { name.to_string() } else { format!("minecraft:{name}") }));
+        }
+    });
+    out
+}
+
 fn in_text(text: &str, out: &mut BTreeSet<(Option<String>, String)>) {
     for (at, _) in text.match_indices("sprite") {
         // The object that it is in, as far as nothing else stands in between.

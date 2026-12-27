@@ -355,6 +355,45 @@ fn bedrock_games_dig_obsidian_faster() {
     assert_eq!(all(&s), [132, 132, 50, 6, 0]);
 }
 
+/// A Bedrock game knows neither of tools that data packs make of other things nor of attributes. What gives way sooner than it
+/// believes breaks by itself, and what takes longer is there again.
+#[test]
+fn bedrock_players_dig_with_what_their_game_does_not_know() {
+    // How long a block takes whose digger never says that it is through, if it breaks at all.
+    let by_itself = |s: &mut Sim, id, block: &str| {
+        s.world.set_block(AT[0], AT[1], AT[2], st(block, &[]));
+        s.dig(id, Dig::Start, AT[0], AT[1], AT[2]);
+        let took = (0..60).find(|_| {
+            wait(s, id, 1);
+            s.world.get_block(AT[0], AT[1], AT[2]) == 0
+        });
+        s.dig(id, Dig::Abort, AT[0], AT[1], AT[2]);
+        took
+    };
+    let hammer = r##"stick[tool={rules:[{blocks:"#mineable/pickaxe",speed:8,correct_for_drops:true}]}]"##;
+    let (mut s, id, mut rx) = with("ways_hammer", hammer, 1);
+    assert_eq!(by_itself(&mut s, id, "stone"), None, "Java's game says so itself");
+    s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+    assert_eq!(by_itself(&mut s, id, "stone"), Some(4));
+    assert_eq!(by_itself(&mut s, id, "dirt"), None);
+    hold(&mut s, id, "diamond_pickaxe", 1);
+    assert_eq!(by_itself(&mut s, id, "stone"), None);
+    hold(&mut s, id, "diamond_pickaxe[enchantments={efficiency:3}]", 1);
+    assert_eq!(by_itself(&mut s, id, "deepslate"), None);
+    s.players.get_mut(&id).unwrap().inv.slots[inventory::HEAD] = stack("iron_helmet", 1);
+    s.console_command("attribute @a[limit=1] block_break_speed base set 3", false);
+    assert_eq!(by_itself(&mut s, id, "deepslate"), Some(0));
+    // One that takes longer than their game believes is told of again when they say that it is through.
+    s.console_command("attribute @a[limit=1] block_break_speed base set 0.2", false);
+    s.world.set_block(AT[0], AT[1], AT[2], st("obsidian", &[]));
+    drain(&mut rx);
+    s.dig(id, Dig::Start, AT[0], AT[1], AT[2]);
+    wait(&mut s, id, 60);
+    s.dig(id, Dig::Finish, AT[0], AT[1], AT[2]);
+    let there = |e: &std::sync::Arc<Event>| matches!(**e, Event::BlockChanged { x: 0, y: -60, z: 1, state, .. } if state == st("obsidian", &[]));
+    assert!(drain(&mut rx).iter().any(there));
+}
+
 /// A client answers a teleport with "in the air": it still digs as fast as who stands, for the
 /// server moves the player itself and knows.
 #[test]

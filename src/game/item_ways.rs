@@ -326,6 +326,11 @@ impl ItemStack {
         }
     }
 
+    /// The tool it is if nobody gave it another.
+    pub fn usual_tool(&self) -> Option<Tool<'_>> {
+        self.info().tool.map(Tool::Item)
+    }
+
     /// Whether a creative player holding it can break blocks (`Item.canDestroyBlock`): not
     /// with a sword, a trident, a mace or a spear.
     pub fn breaks_in_creative(&self) -> bool {

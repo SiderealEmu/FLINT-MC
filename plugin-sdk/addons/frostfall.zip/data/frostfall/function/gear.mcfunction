@@ -1,0 +1,3 @@
+# /function frostfall:gear: goggles, whose rim is all round the view of who puts them on, and a pick that digs snow, earth and stone alike.
+give @s glass_pane[item_model="frostfall:snow_goggles",item_name={translate:"item.frostfall.snow_goggles",fallback:"Snow Goggles"},max_stack_size=1,equippable={slot:"head",camera_overlay:"frostfall:misc/snow_goggles"}]
+give @s stone_pickaxe[item_name={translate:"item.frostfall.ice_pick",fallback:"Ice Pick"},tool={rules:[{blocks:"#minecraft:mineable/pickaxe",speed:12,correct_for_drops:true},{blocks:"#minecraft:mineable/shovel",speed:12,correct_for_drops:true}]}]

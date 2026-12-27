@@ -569,6 +569,8 @@ pub struct Registry {
     pub own_body_on_bedrock: bool,
     /// Whether Bedrock's pack shows what some helmets look like from inside (`plugin::helmet_view`).
     pub views_on_bedrock: bool,
+    /// The pictures of data packs' things among those, in their order there, after those of plugins' helmets.
+    pub views_of_packs: Vec<String>,
     /// Whether the Java pack has a heading for plugins' toasts (`plugin::toasts`).
     pub toasts: bool,
     /// By id.
@@ -1214,6 +1216,8 @@ pub struct Checked {
     plants: Option<Arc<Plants>>,
     /// What Mojang's file says of how players look on Bedrock, to add their own body to.
     looks_of_players: Option<serde_json::Value>,
+    /// What one sees through things of data packs, for Bedrock players.
+    views: Vec<super::helmet_view::OfPack>,
     sounds: Vec<Sound>,
     mobs: Vec<OwnMob>,
     mob_changes: Vec<mobs::Change>,
@@ -1444,8 +1448,9 @@ pub fn check(mut declared: Declared) -> Checked {
         }
     }
     let helmets = items.iter().any(|(_, it)| matches!(&it.behaviour, super::ItemBehaviour::Armour(a) if a.view.is_some()));
-    let looks_of_players = (declared.own_body || helmets).then(super::own_body::looks_of_players).flatten();
     let extra = pack_files::check(super::repaint::and_files(declared.picture_changes, declared.pack_files), declared.look);
+    let views = super::helmet_view::of_packs(&extra.java);
+    let looks_of_players = (declared.own_body || helmets || !views.is_empty()).then(super::own_body::looks_of_players).flatten();
     let moves = player_moves::check(declared.player_animations);
     let order = blocks.iter().map(|(id, _)| id.clone()).chain(items.iter().map(|(id, _)| id.clone())).collect();
     // (Nobody is offered the blocks that stand in for leaves in a storm: they are not in `order`.)
@@ -1539,7 +1544,7 @@ pub fn check(mut declared: Declared) -> Checked {
         m.wrong_cues(there).iter().for_each(|why| log::warn!("plugin {}: for players: {why}", split(&m.id).0));
     }
     let menu_pictures = menu_pictures::check(declared.menu_pictures, &mut left_out);
-    Checked { names: declared.names, order, items, blocks, icons, menu_pictures, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, leaves, plants, looks_of_players, sounds, mobs, mob_changes, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages).with(declared.words), left_out }
+    Checked { names: declared.names, order, items, blocks, icons, menu_pictures, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, leaves, plants, looks_of_players, views, sounds, mobs, mob_changes, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages).with(declared.words), left_out }
 }
 
 /// The plugins' categories in Bedrock's creative inventory: one for each plugin in each tab it
@@ -1599,6 +1604,12 @@ fn loot_name(id: &str) -> String {
 }
 
 impl Checked {
+    /// (For tests, which cannot ask for Mojang's file.)
+    #[cfg(test)]
+    pub fn sees_through(&mut self, views: Vec<super::helmet_view::OfPack>, looks_of_players: serde_json::Value) {
+        (self.views, self.looks_of_players) = (views, Some(looks_of_players));
+    }
+
     pub fn is_empty(&self) -> bool {
         self.adds_nothing() && self.mob_changes.is_empty() && !super::biome_looks::any()
     }
@@ -1762,11 +1773,11 @@ impl Registry {
         let bare = checked.is_empty();
         // (What data packs hand out may be worth a pack for Bedrock's players: heads, things that look like others, pictures in texts.)
         let in_texts = item_looks::given::pictures();
-        if bare && in_texts.is_empty() && !item_looks::given::has_heads() && !item_looks::any_given() {
+        if bare && in_texts.is_empty() && checked.views.is_empty() && !item_looks::given::has_heads() && !item_looks::any_given() {
             return None;
         }
         let only_biomes = checked.adds_nothing();
-        let Checked { names, order, items: plain, blocks: declared, icons: pictures, mut menu_pictures, mut models, pictures: on_screen, own_body, toasts, leaves, plants, looks_of_players, mut sounds, mut mobs, mob_changes, extra, moves, mut skins, mut paintings, mut particles, translated, .. } = checked;
+        let Checked { names, order, items: plain, blocks: declared, icons: pictures, mut menu_pictures, mut models, pictures: on_screen, own_body, toasts, leaves, plants, looks_of_players, views, mut sounds, mut mobs, mob_changes, extra, moves, mut skins, mut paintings, mut particles, translated, .. } = checked;
         let mut extra = extra;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
@@ -2019,14 +2030,14 @@ impl Registry {
         let crack_tints = crack_tints(&blocks, &block_textures, &models);
         let coats = coats::make(&mut extra);
         let fonts = fonts::make(&mut extra, FIRST_ICON..FIRST_ICON + icons.len() as u32, &in_texts, &item_looks::games());
-        let sent = !(items.is_empty() && icons.is_empty() && models.is_empty() && extra.bedrock.is_empty());
+        let sent = !(items.is_empty() && icons.is_empty() && models.is_empty() && views.is_empty() && extra.bedrock.is_empty());
         let item_looks = item_looks::make(&mut extra, &skins, first_bedrock_id as i32 + items.len() as i32, sent);
-        if bare && item_looks.is_none() && extra.is_empty() {
+        if bare && views.is_empty() && item_looks.is_none() && extra.is_empty() {
             return None;
         }
         let java = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, &menu_pictures, on_screen, toasts, leaves.as_deref(), plants.as_deref(), &translated, &extra.java);
-        let views_on_bedrock = looks_of_players.is_some() && super::helmet_view::any(&items);
-        let bedrock = bedrock_pack(own_body, leaves.as_deref(), plants.as_deref(), &items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &menu_pictures, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock);
+        let views_on_bedrock = looks_of_players.is_some() && (super::helmet_view::any(&items) || !views.is_empty());
+        let bedrock = bedrock_pack(own_body, leaves.as_deref(), plants.as_deref(), &items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &menu_pictures, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &views, &translated, &extra.bedrock);
         // The pictures and sounds are in the packs now, and nobody needs them a second time.
         models.iter_mut().for_each(|m| m.textures = Vec::new());
         sounds.iter_mut().for_each(Sound::packed);
@@ -2052,6 +2063,7 @@ impl Registry {
             toasts,
             own_body_on_bedrock: own_body && looks_of_players.is_some(),
             views_on_bedrock,
+            views_of_packs: views.into_iter().map(|v| v.name).collect(),
             sounds,
             mobs,
             mob_changes: mob_changes.into_iter().map(Usual::changed).collect(),
@@ -2109,7 +2121,7 @@ impl Registry {
     /// The pack Bedrock clients get: none when all that plugins add is for Java (pictures,
     /// skins).
     pub fn bedrock_pack(&self) -> Option<&BedrockPack> {
-        (!(self.items.is_empty() && self.icons.is_empty() && self.menu_pictures.is_empty() && self.models.is_empty() && self.sounds.is_empty() && self.extra.bedrock.is_empty() && self.moves.is_empty() && mobs::shapes_of(&self.mobs).next().is_none() && self.paintings.is_empty() && self.particles.is_empty() && !self.own_body_on_bedrock) || super::biome_looks::any()).then_some(&self.bedrock)
+        (!(self.items.is_empty() && self.icons.is_empty() && self.menu_pictures.is_empty() && self.models.is_empty() && self.sounds.is_empty() && self.extra.bedrock.is_empty() && self.moves.is_empty() && mobs::shapes_of(&self.mobs).next().is_none() && self.paintings.is_empty() && self.particles.is_empty() && !self.own_body_on_bedrock && !self.views_on_bedrock) || super::biome_looks::any()).then_some(&self.bedrock)
     }
 
     /// Whether a pack brings files that say how the forms of Bedrock's game look, or their buttons.
@@ -3061,7 +3073,7 @@ fn java_pack(
                 }
                 continue;
             }
-            let model = if let Some(m) = d.model {
+            let mut model = if let Some(m) = d.model {
                 // The model with the block's own picture for the bits that fly when it breaks.
                 let m = &models[m];
                 let mut v = serde_json::json!({ "parent": m.java_item_model() });
@@ -3161,6 +3173,11 @@ fn java_pack(
             } else {
                 serde_json::json!({ "parent": "minecraft:block/cube_bottom_top", "textures": { "side": side, "top": top, "bottom": bottom } })
             };
+            // (The least of all that look like this one, as they share the file.)
+            let light = b.drawn[i..].iter().filter(|o| o.looks_like(d)).map(|o| o.light).min().unwrap_or(0);
+            if b.shape == blocks::Shape::Cube && d.model.is_none() && matches!(b.look, blocks::Look::Solid) && light > 0 {
+                model["elements"] = models::java_glowing_cube(light);
+            }
             zip.file(&format!("assets/{ns}/models/block/{file}.json"), &json(model));
         }
         if b.look == blocks::Look::Unseen {
@@ -3387,6 +3404,7 @@ fn bedrock_pack(
     moves: &[Move],
     biomes: &[super::biome_looks::OwnBiome],
     looks_of_players: Option<&serde_json::Value>,
+    views: &[super::helmet_view::OfPack],
     names: &Names,
     own_files: &BTreeMap<String, Vec<u8>>,
 ) -> BedrockPack {
@@ -3621,8 +3639,8 @@ fn bedrock_pack(
         if own_body {
             super::own_body::bedrock_files(&mut looks, items, worn, &mut files);
         }
-        if super::helmet_view::any(items) {
-            super::helmet_view::bedrock_files(&mut looks, items, &mut files);
+        if super::helmet_view::any(items) || !views.is_empty() {
+            super::helmet_view::bedrock_files(&mut looks, items, views, &mut files);
         }
         files.push((super::own_body::LOOKS_FILE.into(), json(looks)));
     }
@@ -4521,7 +4539,7 @@ pub mod tests {
         assert!(looks["render_controllers"][1]["controller.render.flint_helmet_view"].as_str().unwrap().contains("v.is_first_person"));
         let (worn, bare) = (reg.stack(goggles, 1), ItemStack::new(items::item_id("stone").unwrap(), 1));
         let _content = with_content(reg);
-        assert_eq!([worn, bare, ItemStack::EMPTY].map(|s| super::super::helmet_view::seen_through(&s)), [2, 0, 0]);
+        assert_eq!([worn, bare, ItemStack::EMPTY].map(|s| super::super::helmet_view::seen_through(|_| &s, 0)), [2, 0, 0]);
     }
 
     #[test]
@@ -4857,6 +4875,26 @@ pub mod tests {
         let atlas = parsed(&bedrock, "textures/item_texture.json");
         assert_eq!(atlas["texture_data"].as_object().unwrap().len(), 1);
         assert_eq!(reg.items[ruby.item].icon, "");
+    }
+
+    /// A block that gives light is drawn as bright as it is, like the game's own: the note block that carries it gives
+    /// none. With two looks alike the darker one counts, as they share a model.
+    #[test]
+    fn blocks_that_give_light_look_lit_on_java() {
+        let lamp = CustomBlock { light: 12, top: Some(png(16, [250, 250, 90, 255])), ..block("lamp", "Lamp") };
+        let declared = Declared { blocks: vec![("gems".into(), lamp), ("gems".into(), block("stone", "Stone"))], ..Default::default() };
+        let reg = Registry::build(check(declared), 900).expect("content");
+        let java = super::super::zip::read(&reg.java.zip);
+        let model = parsed(&java, "assets/gems/models/block/lamp.json");
+        assert_eq!(model["parent"], "minecraft:block/cube_bottom_top");
+        let cube = &model["elements"][0];
+        assert_eq!((&cube["from"], &cube["to"]), (&serde_json::json!([0, 0, 0]), &serde_json::json!([16, 16, 16])));
+        assert_eq!(cube["light_emission"], 12);
+        let faces = cube["faces"].as_object().unwrap();
+        assert_eq!(faces.len(), 6);
+        // (Sides that nobody sees are left out, as with vanilla's own cube.)
+        assert!(faces.iter().all(|(side, f)| f["cullface"] == **side && f["texture"] == format!("#{side}")), "{faces:?}");
+        assert!(parsed(&java, "assets/gems/models/block/stone.json").get("elements").is_none());
     }
 
     /// Blocks drawn with a model of the plugin's, and blocks smaller than a cube.
@@ -5972,7 +6010,7 @@ pub mod tests {
             parsed(&java, "assets/gems/models/block/chest-1.json"),
             serde_json::json!({ "parent": "minecraft:block/cube", "textures": {
                 "particle": at(""), "up": at("_top"), "down": at(""), "north": at("-1-1_front"), "south": at("_back"), "east": at("-1-1_left"), "west": at("_right"),
-            } })
+            }, "elements": models::java_glowing_cube(9) })
         );
         assert_eq!(file(&java, "assets/gems/textures/block/chest-1-1_left.png"), color(25).unwrap());
         assert_eq!(chest.java_model(3), "chest-1", "lit it looks the same at every level");
