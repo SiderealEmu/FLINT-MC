@@ -42,13 +42,32 @@ export function close(name, all) {
     .map(([, one]) => one)
 }
 
+/**
+ * What to say to somebody who asks for `name` of the server's functions `all`: what it is called here (`table`, from
+ * `flint:tables`, knows other servers' names), or what is written like it. `undefined`: nothing comes to mind.
+ *
+ * @param {(one: string) => string} [call] How one of them is written.
+ */
+export function hint(name, all, table, call = one => `server.${one}`) {
+  const known = Object.entries(table ?? {})
+  const find = word => known.find(([, theirs]) => theirs.split(' ').includes(word))?.[0]
+  const word = name.toLowerCase().replaceAll('_', '')
+  const short = word.replace(/players?/, '')
+  const found = find(word) ?? all.find(one => one.toLowerCase() === short) ?? find(short)
+  if (found && !/^[\w ]+$/.test(found)) return found
+  const meant = found?.split(' ') ?? close(name, all)
+  return meant.length ? `did you mean ${meant.map(call).join(', ')}?` : undefined
+}
+
 /** What the SDK has that a plugin asks for things by name: `server`, `db`, `storage` and `console`. */
 export const things = {}
+/** What other servers call what `server` does. */
+export const elsewhere = { calls: {} }
 
 /** What scripts and plugins are written with, by name: the functions of `flint-plugin` among them. */
-const written = ['after', 'Area', 'ask', 'cancel', 'console', 'db', 'Dice', 'every', 'fetch', 'findPlace', 'job', 'Noise', 'openMenu', 'plugin', 'server', 'settings', 'sleep', 'storage', 'text']
+const written = ['after', 'Area', 'ask', 'cancel', 'console', 'db', 'Dice', 'every', 'fetch', 'findPlace', 'itemData', 'job', 'Noise', 'openMenu', 'plugin', 'server', 'settings', 'sleep', 'snbt', 'storage', 'text']
 
-const elsewhere = {
+const notHere = {
   module: 'a plugin says what it is with `export default plugin({ ... })`',
   require: "what another file has comes with `import name from './file.js'`, and what the server has is `server`",
   process: 'plugins run in the server and not in Node.js: `settings` are what can be set, `storage` and `db` keep things',
@@ -60,19 +79,42 @@ const same = { exports: 'module', document: 'window', fs: 'process', __dirname: 
 
 /** What to write in place of a name that stands alone and means nothing. */
 export function undefinedName(name) {
-  const why = elsewhere[same[name] ?? name]
+  const why = notHere[same[name] ?? name]
   if (why) return `there is no ${name} here: ${why}`
   const called = Object.keys(things.server).filter(one => apart(name.toLowerCase(), one.toLowerCase()) <= Math.floor(name.length / 5))
   const meant = [...called.map(one => `server.${one}`), ...close(name, written)].slice(0, 3)
-  return meant.length ? `there is no ${name}: did you mean ${meant.join(', ')}?` : undefined
+  const said = meant.length ? `did you mean ${meant.join(', ')}?` : hint(name, [], elsewhere.calls)
+  return said && `there is no ${name}: ${said}`
 }
 
 /** What is wrong with asking for `things[of][name]`, if there is no such thing. */
 export function missing(of, name) {
   if (!Object.hasOwn(things, of) || name in things[of]) return undefined
-  if (of === 'server' && /^(on|once|addListener|addEventListener|listen|subscribe)$/.test(name)) return `there is no server.${name}: events are functions of the plugin, such as onJoin(player) { ... } beside its name`
+  if (of === 'server' && /^(on|once|addListener|addEventListener|listen|subscribe|register(Events?|Listener))$/.test(name)) return `there is no server.${name}: events are functions of the plugin, such as onJoin(player) { ... } beside its name`
   if (of === 'server' && /^(command|addCommand)$/.test(name)) return `there is no server.${name}: commands belong to the plugin, such as commands: { heal: ({ player }) => { ... } } beside its name`
+  if (of === 'server' && written.includes(name)) return `there is no server.${name}: \`${name}\` stands by itself, without \`server\``
   const all = Object.keys(things[of])
-  const meant = close(name, all).map(one => `${of}.${one}`)
-  return `there is no ${of}.${name}${meant.length ? `: did you mean ${meant.join(', ')}?` : all.length < 9 ? `, but ${all.join(', ')}` : ''}`
+  const said = hint(name, all, of === 'server' && elsewhere.calls, one => `${of}.${one}`)
+  return `there is no ${of}.${name}${said ? `: ${said}` : all.length < 9 ? `, but ${all.join(', ')}` : ''}`
+}
+
+const changes = { health: 'setHealth', food: 'setFood', level: 'setExperience', gameMode: 'setGameMode', location: 'teleport', heldItem: 'setSlot', opLevel: 'setOperator' }
+
+/** What to write for `player.health = 20`, which changes nothing: it is only what the server said. */
+export function onlyTold(of, name) {
+  if (!Object.hasOwn(changes, name) || !/^(p|pl)$|player|entity|mob|victim|target|killer|attacker/i.test(of)) return undefined
+  return `${of}.${name} is only what the server said, and to set it changes nothing in the game: server.${changes[name]}(${of}, ...) does`
+}
+
+/** What `of.name` is not, if something of it was asked for (`event.player.name`). `undefined`: nothing comes to mind. */
+export function nothingAt(of, name, call) {
+  if (/^(event|evt|ev|e)$/.test(of)) return `there is no ${of}.${name}: an event is told of everything by itself, such as onJoin(player) { ... } and onBlockBreak(player, pos, block) { ... }`
+  return missing(of, name) ?? askedOf(of, name, call)
+}
+
+/** What to write for `player.heal()` and the like: whom it is about comes first. `undefined`: it may be the plugin's own. */
+export function askedOf(of, name, call) {
+  if (!/^(p|pl|e|who|sender|source|bukkit|mc)$|player|entity|mob|victim|target|killer|attacker|world|level/i.test(of)) return undefined
+  const said = hint(name, [], elsewhere.calls, call)
+  return said && `there is no ${of}.${name}: ${said}`
 }

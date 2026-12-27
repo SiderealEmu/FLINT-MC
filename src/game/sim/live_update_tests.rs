@@ -231,3 +231,52 @@ fn nobody_leaves() {
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The server stops: everybody leaves as ever, out of their beds, and what was on a cursor falls down.
+#[test]
+fn a_stop_is_a_leave() {
+    use super::bed_tests::{bed, night, right_click};
+    let threads = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let _here = threads.enter();
+    let dir = folder("stop");
+    let mut s = open(&dir, 0);
+    let (ada, mut rx) = join(&mut s, Uuid::from_u128(21), None, None);
+    let (bob, _rx) = join_as(&mut s, "Bob", Edition::Java, Uuid::from_u128(22), None, None);
+    s.run_tick();
+    s.enter(Dim::Overworld);
+    let p = &s.players[&ada].snap.pos;
+    let foot = [p.x.floor() as i32 + 1, p.y.floor() as i32, p.z.floor() as i32];
+    let head = bed(&mut s, "red_bed", foot, "south");
+    night(&mut s);
+    right_click(&mut s, ada, foot);
+    assert!(s.players[&ada].sleep.bed.is_some());
+    s.players.get_mut(&bob).unwrap().inv.cursor = ItemStack::new(items::item_id("egg").unwrap(), 3);
+    // (What Bob holds falls beside the horse he is on, but he is saved where he sits.)
+    let at = [foot[0] as f64 + 6.5, foot[1] as f64, foot[2] as f64 + 0.5];
+    let horse = super::riding_tests::mob_at(&mut s, "horse", at);
+    assert!(s.start_riding(bob, horse, true));
+    s.reseat_riders_of(horse);
+    told(&mut rx);
+    s.everyone_leaves();
+    assert!(matches!(told(&mut rx)[..], [ref e] if matches!(**e, Event::Kick(_))));
+    s.save_all_blocking();
+    crate::files::settle(true);
+    s.enter(Dim::Overworld);
+    assert_eq!((s.players.total(), registry().prop(s.world.get_block(head[0], head[1], head[2]), "occupied")), (0, Some("false")));
+    let fell: Vec<_> = s.entities.values().filter_map(|e| if let Body::Item { stack, .. } = &e.body { Some((stack.count, e.pos)) } else { None }).collect();
+    assert_eq!(fell.len(), 1);
+    let (count, to) = fell[0];
+    assert!(count == 3 && (to[0] - at[0]).hypot(to[2] - at[2]) > 0.8 && (to[1] - at[1] - 1.32).abs() < 0.01, "{to:?}");
+    drop(s);
+
+    let mut s = open(&dir, 1200);
+    let (ada, _rx) = join(&mut s, Uuid::from_u128(21), None, None);
+    let p = &s.players[&ada];
+    let quit = p.stats.get(crate::game::stats::Stat::custom(crate::game::stats::custom::LEAVE_GAME));
+    assert_eq!((quit, p.sleep.bed), (1, None));
+    let (bob, _rx) = join_as(&mut s, "Bob", Edition::Java, Uuid::from_u128(22), None, None);
+    let p = &s.players[&bob];
+    assert!(p.vehicle.is_some() && p.snap.pos.x == at[0] && p.snap.pos.y > at[1] + 0.5);
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}

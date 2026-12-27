@@ -30,7 +30,7 @@ fn letters(id: &str, whose: bool) -> Vec<u8> {
 /// Up to three of `all` that are but a few letters off, the nearest first.
 fn close(name: &str, all: impl IntoIterator<Item = String>) -> Vec<String> {
     // (`ruby` may be `gems:ruby`.)
-    let whose = name.contains(':');
+    let whose = name.contains(':') && !name.starts_with("minecraft:");
     let wanted = letters(name, whose);
     // (Nobody means a text of a thousand letters.)
     if wanted.is_empty() || wanted.len() > 100 {
@@ -67,6 +67,11 @@ pub fn item(id: &str) -> String {
 pub fn not_item(text: String, id: &str) -> String {
     let own = super::content::get().into_iter().flat_map(|c| &c.items).map(|i| i.id.clone());
     meant(text, id, crate::data::generated::ITEM_NAMES.iter().skip(1).map(full).chain(own))
+}
+
+/// The same where the items of plugins are only being gathered: `own` are their ids.
+pub fn not_among<'a>(text: String, id: &str, own: impl IntoIterator<Item = &'a String>) -> String {
+    meant(text, id, crate::data::generated::ITEM_NAMES.iter().skip(1).map(full).chain(own.into_iter().cloned()))
 }
 
 /// The same of a block.
@@ -111,6 +116,12 @@ pub fn attribute(name: &str) -> String {
     meant(format!("there is no attribute {name}"), name, registry("attribute"))
 }
 
+/// There is nothing of this name that an item can have.
+pub fn component(name: &str) -> String {
+    let all = crate::data::items::COMPONENT_TYPES.iter().filter(|n| crate::game::component_format::is_stored(n));
+    meant(format!("there is no item component {name}"), name, all.map(full))
+}
+
 pub fn game_rule(name: &str) -> String {
     meant(format!("unknown game rule {name}"), name, crate::game::rules::RULES.iter().map(|r| full(&r.0)))
 }
@@ -135,7 +146,10 @@ mod tests {
         assert_eq!(sound("block.bell.usee"), "there is no sound block.bell.usee: did you mean minecraft:block.bell.use?");
         assert_eq!(attribute("max_helth"), "there is no attribute max_helth: did you mean minecraft:max_health?");
         assert_eq!(of("biome", "plain", "worldgen/biome"), "there is no biome plain: did you mean minecraft:plains?");
+        assert_eq!(component("minecraft:unbreakble"), "there is no item component minecraft:unbreakble: did you mean minecraft:unbreakable?");
+        assert_eq!(component("customData"), "there is no item component customData: did you mean minecraft:custom_data?");
         assert_eq!(item(""), "unknown item ");
+        assert_eq!(not_among("no".into(), "minecraft:rubby", &["gems:ruby".to_string()]), "no: did you mean gems:ruby?");
         assert_eq!(item(&"x".repeat(5000)).len(), 5013);
     }
 

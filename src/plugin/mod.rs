@@ -96,6 +96,7 @@ mod pieces;
 pub mod player_moves;
 pub mod powers;
 mod prints;
+pub mod odd;
 pub mod returns;
 pub mod recipes;
 pub mod room;
@@ -1058,7 +1059,17 @@ pub trait Host {
     fn take_item(&mut self, id: i32, item: &str, count: u32) -> u32 {
         0
     }
+    fn count_items(&self, id: i32, item: &str) -> u32 {
+        0
+    }
+    fn room_for(&self, id: i32, item: &ItemStack) -> u32 {
+        0
+    }
     fn inventory(&self, id: i32) -> Vec<Option<ItemStack>>;
+    /// Everything a player carries, anew.
+    fn set_inventory(&mut self, id: i32, items: &[Option<ItemStack>]) -> Result<(), String> {
+        Err("no players here".into())
+    }
     fn set_slot(&mut self, id: i32, slot: u8, item: Option<&ItemStack>) -> Result<(), String>;
     /// What hangs on a player's mouse pointer.
     fn cursor_item(&self, id: i32) -> Option<ItemStack> {

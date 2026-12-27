@@ -127,14 +127,119 @@ class Says(unittest.TestCase):
         self.assertEqual(said(lambda: self.server.give_item(1, "diamond", 5)), 'TypeError: give_item takes 2 values (player, item), not 3: ItemStack("diamond", 5) is one value')
         self.assertEqual(said(lambda: self.server.teleport(1, 0, 64, 0)), "TypeError: teleport takes 2 values (entity, to), not 4: (0, 64, 0) is one value")
         self.assertIn("did you mean storage[\"visits\"] = 3", said(lambda: self.run_.sdk.storage.set("a", 1)))
-        self.assertEqual(said(lambda: self.server.sendMessage(steve, "Hi")), "AttributeError: the server has no `sendMessage`: did you mean send_message?")
+        self.assertEqual(said(lambda: self.server.sendMessage(steve, "Hi")), "AttributeError: the server has no `sendMessage`: did you mean server.send_message?")
+        self.assertIn('did you mean components={\'unbreakable\': {}}?', said(lambda: self.server.give_item(1, {"id": "stick", "unbreakable": True})))
+        self.assertIn("did you mean count?", said(lambda: self.server.give_item(1, {"id": "stick", "amount": 3})))
+        self.assertTrue(said(lambda: self.t.ItemStack("stick", glow=True)).endswith("'glow': did you mean components={'enchantment_glint_override': True}?"))
+        # What other servers call it.
+        self.assertEqual(said(lambda: self.server.ban_player("Steve")), "AttributeError: the server has no `ban_player`: did you mean server.add_ban?")
+        self.assertEqual(said(lambda: self.server.kick_player(steve)), "AttributeError: the server has no `kick_player`: did you mean server.kick?")
+        self.assertTrue(said(lambda: self.server.mute(steve)).endswith("a `on.chat` that returns false lets them say nothing"))
+        self.assertTrue(said(lambda: steve.heal()).endswith("did you mean server.set_health(entity, ...)?"))
+        self.assertTrue(said(lambda: steve.getMaxHealth()).endswith("a player has it, and so has an entity: `max_health`"))
+        self.assertEqual(said(lambda: Bukkit.broadcastMessage("Hi")), "NameError: there is no Bukkit: did you mean server.broadcast?")  # noqa: F821
         self.assertEqual(said(lambda: steve.nam), "AttributeError: 'types.SimpleNamespace' object has no attribute 'nam'. Did you mean: 'name'?")
         self.assertEqual(said(lambda: self.run_.sdk.after(5, 5)), "TypeError: after: what to do is missing. A function belongs there: after(20, tick)")
-        with self.assertRaisesRegex(AttributeError, "did you mean send_message"):
+        with self.assertRaisesRegex(AttributeError, "did you mean server.send_message"):
             self.server.send_mesage
         with self.assertRaisesRegex(AttributeError, "Dimension has no MOON: it has OVERWORLD"):
             t.Dimension.MOON
         self.assertEqual([one for one in self.run_.take() if one != ("dimensions",)], [])
+
+    def test_buttons_with_their_pictures(self):
+        t = self.t
+        self.server.show_form(3, {"title": "Shop", "buttons": ["Bread", {"text": "Sword", "picture": "iron_sword"}]})
+        form = self.run_.take()[-1][2].value
+        self.assertEqual((form.buttons, form.pictures), (["Bread", "Sword"], [None, t.ButtonPicture.Item("iron_sword")]))
+        self.server.show_form(3, t.ButtonForm("Shop", "", [{"text": "Gem", "picture": t.ButtonPicture.Icon("gem")}]))
+        self.assertEqual(self.run_.take()[-1][2].value.pictures, [t.ButtonPicture.Icon("gem")])
+        wrongs = {
+            "show_form: form.value has 'content', which means nothing there: did you mean body?": {"title": "Shop", "content": "Buy!", "buttons": ["Bread"]},
+            "show_form: form.value.buttons[0] has 'image', which means nothing there: it can have text, picture": {"title": "Shop", "buttons": [{"text": "Bread", "image": "x"}]},
+        }
+        for said, wrong in wrongs.items():
+            with self.assertRaises(TypeError) as caught:
+                self.server.show_form(3, wrong)
+            self.assertIn(said, str(caught.exception))
+
+    def test_what_an_item_does_beside_its_name(self):
+        t, convert = self.t, self.run_.sdk._convert.convert
+        item = convert("CustomItem", {"name": "bread", "texture": b"x", "food": {"nutrition": 2, "saturation": 1.0}}, "item")
+        self.assertEqual((type(item.behaviour), item.behaviour.value.nutrition), (t.ItemBehaviour.Food, 2))
+        recipe = convert("CustomRecipe", {"name": "a", "shapeless": ["bread", "stick"], "output": "bread"}, "recipe")
+        self.assertEqual(recipe.input, t.RecipeInput.Shapeless(["bread", "stick"]))
+        with self.assertRaisesRegex(TypeError, "item has 'durability', which means nothing there: did you mean behaviour?"):
+            convert("CustomItem", {"name": "a", "texture": b"x", "durability": 5}, "item")
+        # Whoever is on a team is a name or a UUID.
+        self.run_.take()
+        for who in (self.run_.player(), "Alex"):
+            self.server.join_team(who, "red")
+        self.assertEqual([call[1] for call in self.run_.take()], [self.run_.player().name, "Alex"])
+        # What needs only its name can be just that.
+        self.assertEqual(convert("CustomRecipe", {"name": "a", "cooking": "beef", "output": "b"}, "recipe").input.value.ingredient, "beef")
+        self.assertEqual([(it.id, it.level) for it in convert("ItemStack", {"id": "bow", "enchantments": ["power", {"id": "flame", "level": 2}]}, "item").enchantments], [("power", 1), ("flame", 2)])
+        self.assertEqual(convert("CustomSound", {"name": "ding", "files": b"12"}, "sound").files, [b"12"])
+        fed = lambda effects: convert("CustomItem", {"name": "a", "texture": b"x", "food": {"nutrition": 1, "saturation": 1, "effects": effects}}, "item").behaviour.value.effects
+        self.assertEqual([(effect.id, effect.duration, chance) for effect, chance in fed([{"id": "speed", "duration": "1s", "chance": 0.5}, ({"id": "haste", "duration": 5}, 0.25)])], [("speed", 20, 0.5), ("haste", 5, 0.25)])
+        self.assertEqual([(effect.id, chance) for effect, chance in fed({"id": "luck", "duration": 9})], [("luck", 1)])
+        with self.assertRaisesRegex(TypeError, r"items\[0\].texture is 'a.png', the name of a file: file\('a.png'\) is what is in it"):
+            convert("Content", {"items": [{"name": "a", "texture": "a.png"}]}, "content")
+
+    def test_words_of_a_command(self):
+        run = Run(
+            """
+            from flint_plugin import *
+
+            @command(forms=["list all", ["give", {"to": "player"}]])
+            def gems(call, list=None): ...
+
+            for wrong in ("give <to>", ["a", "[b]"]):
+                try:
+                    command("other", forms=wrong)(lambda call: None)
+                    print("no")
+                except TypeError as error:
+                    print(error)
+            """
+        )
+        *told, (_, spec) = run.enable()
+        self.assertEqual([[part.name for part in form] for form in spec.forms], [["list", "all"], ["give", "to"]])
+        self.assertIn("there is a < in 'give <to>'", told[0][2])
+
+    def test_some_slots_of_many(self):
+        ids = lambda: [item and item.id for item in self.run_.take()[-1][2]]  # noqa: E731
+        self.server.set_inventory(3, {1: "bread", 3: {"id": "iron_helmet", "damage": 5}})
+        self.assertEqual(ids(), [None, "bread", None, "iron_helmet"])
+        self.server.set_inventory(3, ["bread", None])
+        self.assertEqual(ids(), ["bread", None])
+        self.server.set_inventory(3)
+        self.assertEqual(ids(), [])
+        for wrong in ("bow", {"id": "bow"}, {5000: "bow"}):
+            with self.assertRaises(TypeError):
+                self.server.set_inventory(3, wrong)
+
+    def test_as_wide_each_way(self):
+        self.server.spawn_particle("crit", (0, 64, 0), count=5, spread=1)
+        self.assertEqual(self.run_.take()[-1][4], self.t.Vec3(1, 1, 1))
+        with self.assertRaises(TypeError):
+            self.server.set_velocity(3, 1)
+
+    def test_the_games_data(self):
+        sdk, steve = self.run_.sdk, SimpleNamespace(id=1, name="Steve")
+        own = {"custom_data": {"door": 3, "seen": True, "none": None, "big": 3 * 10**9, "at": [1, 2.5], "name": 'a "b"\n'}, "unbreakable": {}}
+        self.server.give_item(steve, {"id": "key", "components": own})
+        self.assertEqual(self.run_.take()[-1][2].components, '{"custom_data":{"door":3,"seen":1b,"big":3000000000L,"at":[1,2.5],"name":"a \\"b\\"\\n"},"unbreakable":{}}')
+        self.server.spawn_entity("pig", (0, 64, 0), {"NoAI": True})
+        self.assertEqual(self.run_.take()[-1][3], '{"NoAI":1b}')
+        data = """{NoAI:1b,Pos:[1.5d,-60.0d],"od d":'say "x"',Items:[{Slot:0b,id:"minecraft:stone"}],u:[I;1,-2],long:9223372036854775807L,e:1.0E7f, w : word , }"""
+        read = {"NoAI": 1, "Pos": [1.5, -60.0], "od d": 'say "x"', "Items": [{"Slot": 0, "id": "minecraft:stone"}], "u": [1, -2], "long": 9223372036854775807, "e": 1e7, "w": "word"}
+        self.assertEqual(sdk.snbt(data), read)
+        self.assertEqual(sdk.snbt(r'"\u00e9\x41\s\uzzzz"'), "éA \ufffd")
+        self.assertEqual(sdk.item_data(SimpleNamespace(components='{"minecraft:custom_data":{door:3}}')), {"door": 3})
+        self.assertEqual([sdk.item_data(None), sdk.item_data(self.t.ItemStack("stick"))], [{}, {}])
+        for wrong, said in {"{a:1": "a , or } belongs at 4", "{a}": "a : belongs at 2", "[1 2]": "a , or ] belongs at 3", '"a': 'a " belongs at 2', "{a:1}x": "nothing more belongs at 5", "": "a value belongs at 0"}.items():
+            with self.assertRaises(ValueError) as caught:
+                sdk.snbt(wrong)
+            self.assertIn(said, str(caught.exception))
 
     def test_what_the_server_cannot_do_raises(self):
         self.run_.answers["remove_world"] = self.t.Err("no such world")

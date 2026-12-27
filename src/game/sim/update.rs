@@ -747,7 +747,7 @@ impl Sim {
             }
             let [x, y, z] = p;
             let state = self.world.get_block(x, y, z);
-            let Some(ty) = crate::data::block_entities::of_block(registry().block_of(state).name) else { continue };
+            let Some(ty) = crate::data::block_entities::of(registry().block_index(state)) else { continue };
             if sent.contains(&p) && self.block_entity_event(p, state).is_some() {
                 continue;
             }

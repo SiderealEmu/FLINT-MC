@@ -239,6 +239,29 @@ fn read_snbt(s: &str) -> Result<Compound, String> {
     parse_compound(&mut Reader::new(s.trim())).map_err(|e| format!("bad data: {}", e.msg().to_plain()))
 }
 
+/// What an item has besides, as the game keeps it. The game cannot read some of it? The plugin hears of that, and it
+/// stays as it was given.
+fn read_components(s: &str) -> Result<Compound, String> {
+    use crate::game::component_format as format;
+    let read = |(k, v): (String, Tag)| {
+        if k.starts_with('!') {
+            return (k, v);
+        }
+        let k = namespaced(&k);
+        let known = k.strip_prefix("minecraft:").filter(|n| items::COMPONENT_TYPES.contains(n) && format::is_stored(n));
+        let Some(name) = known else {
+            crate::plugin::odd::say(crate::plugin::near::component(&k));
+            return (k, v);
+        };
+        let read = format::component(name, &v);
+        if let Some(why) = read.err {
+            crate::plugin::odd::say(format!("the item component {name} is not as the game knows it: {why}"));
+        }
+        (k, read.val.unwrap_or(v))
+    };
+    Ok(Compound::of(read_snbt(s)?.0.into_iter().map(read).collect()))
+}
+
 /// An item stack as plugins see it: the name, lore, enchantments and damage as fields,
 /// every other component as SNBT. A plugin item shows as its own id (`gems:ruby`), without
 /// the components that make it one.
@@ -326,8 +349,8 @@ pub(crate) fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
         }
     };
     if let Some(c) = &s.components {
-        let named = parse_snbt(c)?.0.into_iter().map(|(k, v)| (if k.starts_with('!') { k } else { namespaced(&k) }, v));
-        stack.add_components(Compound::of(named.collect()));
+        thread_local!(static KNOWN: RefCell<Known> = const { RefCell::new(Known(Vec::new())) });
+        stack.add_components(KNOWN.with_borrow_mut(|k| k.read(c, read_components))?);
     }
     if let Some(n) = &s.name {
         stack.set_component("custom_name", Tag::String(n.clone()));
@@ -646,7 +669,7 @@ impl Sim {
                 Queued::Respawn(id) => self.plugin_respawn(id),
                 Queued::EntityDeath(e, killer) => self.plugin_entity_dead(&e, killer),
                 Queued::ChangeDimension(id, from) => self.plugin_changed_dimension(id, from),
-                Queued::Command(Some(id), line) => self.player_command(id, &line),
+                Queued::Command(Some(id), line) => self.logged_command(id, &line),
                 Queued::FormAnswer(id, plugin, number, answer) => self.plugin_form_answered(id, &plugin, number, answer),
                 Queued::MenuClosed(id, plugin, number, items, theirs) => self.plugin_menu_closed(id, &plugin, number, items, theirs),
                 Queued::Command(None, line) => {
@@ -845,7 +868,7 @@ impl Sim {
     /// The live inventory of a container block (its loot unpacked), if it is one.
     fn plug_container(&mut self, pos: pl::BlockPos) -> Result<[i32; 3], String> {
         let at = self.plug_block_itself(pos)?;
-        let ty = crate::data::block_entities::of_block(registry().block_of(self.world.get_block(at[0], at[1], at[2])).name);
+        let ty = crate::data::block_entities::of(registry().block_index(self.world.get_block(at[0], at[1], at[2])));
         if !ty.is_some_and(|t| commands::itemcmd::is_container(t) || matches!(t, "campfire" | "lectern")) {
             return Err("that block holds no items".into());
         }
@@ -883,7 +906,7 @@ impl Sim {
         for &[x, y, z] in positions {
             let state = self.world.get_block(x, y, z);
             p.send(Event::BlockChanged { x, y, z, state, layer: true });
-            if let (Some(ty), Some(data)) = (crate::data::block_entities::of_block(registry().block_of(state).name), self.world.block_entity(x, y, z)) {
+            if let (Some(ty), Some(data)) = (crate::data::block_entities::of(registry().block_index(state)), self.world.block_entity(x, y, z)) {
                 p.send(Event::BlockEntityData { x, y, z, state, ty, data: Arc::new(data) });
             }
         }
@@ -3243,36 +3266,19 @@ impl pl::Host for Sim {
     }
 
     fn take_item(&mut self, id: i32, item: &str, count: u32) -> u32 {
-        // A plugin item is told by what it is; a vanilla id never takes plugin items
-        // (they are made of a vanilla one).
-        let content = content::get();
-        let custom = content.and_then(|c| c.item(item));
-        let want = match custom {
-            Some(_) => 0,
-            None => match items::item_id(item.strip_prefix("minecraft:").unwrap_or(item)).filter(|&i| i != 0) {
-                Some(i) => i,
-                None => return 0,
-            },
-        };
-        let Some(p) = self.players.get_mut(&id) else { return 0 };
-        let mut left = count;
-        for i in 0..=inventory::OFFHAND {
-            if left == 0 {
-                break;
-            }
-            let slot = &p.inv.slots[i];
-            let is = content.and_then(|c| c.of(slot));
-            let matches = match custom {
-                Some(it) => is.is_some_and(|x| std::ptr::eq(x, it)),
-                None => slot.id == want && is.is_none(),
-            };
-            if matches && !slot.is_empty() {
-                let n = (p.inv.slots[i].count as u32).min(left);
-                p.inv.remove(i, n as u8);
-                left -= n;
-            }
-        }
-        count - left
+        self.plug_take_item(id, item, count)
+    }
+
+    fn count_items(&self, id: i32, item: &str) -> u32 {
+        self.plug_count_items(id, item)
+    }
+
+    fn room_for(&self, id: i32, item: &pl::ItemStack) -> u32 {
+        self.plug_room_for(id, item)
+    }
+
+    fn set_inventory(&mut self, id: i32, items: &[Option<pl::ItemStack>]) -> Result<(), String> {
+        self.plug_set_inventory(id, items)
     }
 
     fn inventory(&self, id: i32) -> Vec<Option<pl::ItemStack>> {

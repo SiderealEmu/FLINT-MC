@@ -1688,6 +1688,14 @@ impl View<'_> {
         }
     }
 
+    /// Whether the player gets something back when the screen closes.
+    pub fn gives_back(&self) -> bool {
+        let lies = |o: usize| !self.menu.own[o].is_empty();
+        self.inv.in_hand()
+            || (self.menu.kind.is_work() || self.menu.kind == MenuKind::Crafting) && (0..self.menu.own.len()).any(lies)
+            || self.menu.slots.iter().any(|s| matches!((s.at, s.rule), (At::Own(o), Rule::Open(_)) if lies(o)))
+    }
+
     /// Screen closed: the cursor and any crafting grid go back into the inventory, or are
     /// thrown when there is no room.
     /// `gone`: with the player, who takes none of it back (`dropOrPlaceInInventory`).

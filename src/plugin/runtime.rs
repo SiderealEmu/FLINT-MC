@@ -49,7 +49,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.148.0";
+pub const API_VERSION: &str = "0.149.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -202,6 +202,8 @@ pub struct State {
     let_off: Duration,
     /// The time other plugins worked on their answers for it in this call.
     others: Duration,
+    /// What it was told of that is wrong with its things.
+    odd: super::odd::Told,
 }
 
 /// A plugin's store may hold this much (keys and values).
@@ -264,6 +266,7 @@ impl State {
             depth: 0,
             let_off: Duration::ZERO,
             others: Duration::ZERO,
+            odd: Default::default(),
             id: id.to_string(),
             script: None,
             errors: None,
@@ -3305,8 +3308,10 @@ fn call<R>(
         l.begins();
     }
     p.store.set_epoch_deadline(1);
+    let before = super::odd::begins();
     let r = f(&p.bindings, &mut p.store);
     let st = p.store.data_mut();
+    super::odd::ends(before, &mut st.odd, &st.id);
     st.host.get().has_looked();
     st.host.clear();
     st.used = None;
@@ -3787,7 +3792,10 @@ impl State {
     /// A permission this plugin may declare: well formed, and under its own id.
     fn own_node(&self, node: &str) -> Result<(), String> {
         if !super::perms::valid_node(node) || !node.starts_with(&format!("{}.", self.id)) {
-            return Err(format!("\"{node}\" is not a permission of this plugin: it starts with \"{}.\", then lowercase letters, digits, - and _ between dots", self.id));
+            // (`shop.sell` of a plugin whose file is called my-shop.)
+            let own = format!("{}.{}", self.id, node.split_once('.').map_or(node, |(_, rest)| rest));
+            let meant = if super::perms::valid_node(&own) { format!(": did you mean \"{own}\"?") } else { ".".to_string() };
+            return Err(format!("\"{node}\" is not a permission of this plugin{meant} It starts with \"{}.\", as its file is called, then lowercase letters, digits, - and _ between dots", self.id));
         }
         Ok(())
     }
@@ -4502,8 +4510,24 @@ impl server::Host for State {
         self.meeting(player).take_item(player, &id, count)
     }
 
+    fn count_items(&mut self, player: i32, id: String) -> u32 {
+        self.meeting(player).count_items(player, &id)
+    }
+
+    fn room_for(&mut self, player: i32, item: ItemStack) -> u32 {
+        self.meeting(player).room_for(player, &item)
+    }
+
     fn inventory(&mut self, player: i32) -> Vec<Option<ItemStack>> {
         self.meeting(player).inventory(player)
+    }
+
+    fn set_inventory(&mut self, player: i32, items: Vec<Option<ItemStack>>) -> Result<(), String> {
+        self.host().set_inventory(player, &items)
+    }
+
+    fn read_data(&mut self, data: Option<String>, path: String) -> Option<String> {
+        crate::game::sim::read_data(data.as_deref()?, &path)
     }
 
     fn learn_recipe(&mut self, player: i32, recipe: String) -> Result<bool, String> {

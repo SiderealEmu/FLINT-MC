@@ -5,9 +5,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { close } from '../sdk/names.js'
+import { hint, onlyTold } from '../sdk/names.js'
 import { readable } from '../sdk/places.js'
-import { declarations, tables, witPath } from './generate.mjs'
+import { declarations, insteadOf, tables, witPath } from './generate.mjs'
 import { camel, readWit, witOf } from './wit.mjs'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -117,15 +117,19 @@ export function namedIn(files) {
  * @param {string[]} all
  */
 export function unknownIn(files, all) {
-  const odd = []
+  const [odd, calls] = [[], insteadOf()]
   for (const file of files.filter(file => !file.startsWith(sdk) && /\.[cm]?[jt]sx?$/.test(file) && !/[\\/]node_modules[\\/]/.test(file))) {
     // (A comment stays as long as it is, in lines.)
     const text = readFileSync(file, 'utf8').replace(/\/\*[^]*?\*\/|(?<![:'"`\\])\/\/.*/g, comment => comment.replace(/[^\n]/g, ''))
+    for (const { 1: of, 2: name, index } of text.matchAll(/(?<![\w$.])(\w+)\.(\w+)\s*(?:[-+*/]?=(?![=>])|\+\+|--)/g)) {
+      const why = !new RegExp(`\\b(?:const|let|var)\\s+${of}\\s*=\\s*(?:\\{|new\\b)`).test(text) && onlyTold(of, name)
+      if (why) odd.push(`${file}:${text.slice(0, index).split('\n').length}: ${why}`)
+    }
     if (!/\bimport\s*(type\s*)?\{[^}]*\bserver\b(?!\s+as\b)[^}]*\}\s*from\s*['"]flint-plugin['"]/.test(text)) continue
     for (const { 1: name, index } of text.matchAll(/(?<![\w$.])server\.(\w+)\(/g)) {
       if (all.includes(name) || new RegExp(`(?<![\\w$.])server\\.${name}\\b(?!\\()`).test(text)) continue
-      const meant = close(name, all)
-      odd.push(`${file}:${text.slice(0, index).split('\n').length}: there is no server.${name}${meant.length ? `: did you mean ${meant.map(one => `server.${one}`).join(', ')}?` : ''}`)
+      const said = hint(name, all, calls)
+      odd.push(`${file}:${text.slice(0, index).split('\n').length}: there is no server.${name}${said ? `: ${said}` : ''}`)
     }
   }
   return odd

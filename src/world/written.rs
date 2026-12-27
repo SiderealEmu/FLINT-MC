@@ -249,14 +249,19 @@ impl Chunk {
         let mut all = [0; 4096];
         name(out, LIST, SECTIONS);
         out.push(COMPOUND);
-        size(out, dim.light_range().len());
         // As vanilla, without the sky light that whoever reads it works out: that of the lowest
         // layer above, 15 at the top. Most sections are open sky or dark rock.
         let left_out = |li: usize| {
             let above = self.sky.get(li + 1).map_or(Some(15), Light::lowest_layer);
             self.sky[li].uniform().is_some_and(|l| above == Some(l))
         };
-        for li in dim.light_range() {
+        // (As vanilla: beside the blocks only if there is light to keep.)
+        let kept = |li: usize| {
+            let (blocks, light) = (li.checked_sub(1).is_some_and(|si| dim.section_range().contains(&si)), self.block_light[li].uniform() != Some(0));
+            (blocks || light || dim.has_skylight() && !left_out(li)).then_some(li)
+        };
+        size(out, dim.light_range().filter_map(kept).count());
+        for li in dim.light_range().filter_map(kept) {
             name(out, BYTE, "Y");
             out.push((li as i32 - 1 + min_section()) as u8);
             if let Some(si) = li.checked_sub(1).filter(|si| dim.section_range().contains(si)) {
@@ -353,7 +358,8 @@ mod tests {
             }
             let tags = c.to_nbt(3, -4);
             let sections = tags.list("sections").unwrap();
-            assert_eq!(sections.len(), dim.light_range().len());
+            let lit = |s: &&Tag| s.as_compound().is_some_and(|s| s.0.len() > 1);
+            assert!(sections.iter().all(|s| lit(&s)) && dim.section_range().len() <= sections.len(), "round {round}");
             for (si, (blocks, biomes)) in dim.section_range().zip(&before) {
                 let s = sections.iter().filter_map(Tag::as_compound).find(|s| s.int("Y") == Some((si as i32 + min_section()) as i64)).unwrap();
                 let saved = values(s.compound("block_states").unwrap(), 4);
