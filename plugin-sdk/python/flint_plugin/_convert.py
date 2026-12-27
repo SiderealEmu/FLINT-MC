@@ -574,7 +574,7 @@ def convert_all(name: str, params, values) -> tuple:
             out.append(convert(type_, value, f"{name}: {param}") if param != "holder" else holder(value, f"{name}: {param}"))
         except TypeError as error:
             # Which value belongs where, if it was one of the call's own.
-            if len(params) > 1 and str(error).startswith(f"{name}: {param} is "):
+            if len(params) > 1 and str(error).startswith((f"{name}: {param} is ", *([f"{name}: {param} "] if "nothing there: it can" in str(error) else []))):
                 error.args = (f"{error} ({name} takes {', '.join(one[0] for one in params)})",)
             raise
     return tuple(out)

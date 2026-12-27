@@ -143,7 +143,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
     'removeEntity: id is "63e21151-f282-3ed8-b57c-75da3ac886a3", not an entity or its id: ask server.entityByUuid(...) for it',
     'playSound: sound is { id, name, uuid, opLevel, location }, not a text (playSound takes sound, at, volume, pitch, only)',
     'sendMessage: player is a list, not a player or its id (sendMessage takes player, message)',
-    'teleport: to has "world", which means nothing there: it can have dimension, x, y, z, yaw, pitch',
+    'teleport: to has "world", which means nothing there: it can have dimension, x, y, z, yaw, pitch (teleport takes entity, to)',
   ])
   delete globalThis.did
 })
@@ -283,6 +283,8 @@ test('what needs only its name can be just that', async () => {
       server.addEffect(player, 'speed', { duration: '1s' })
       try { server.giveItem(player, 'bow', { cuont: 2 }) } catch (error) { console.log(error.message) }
       try { server.giveItem(player, 'bow', 2) } catch (error) { console.log(error.message) }
+      try { server.setNameTag(player, '[VIP] ') } catch (error) { console.log(error.message) }
+      try { server.dropItem(player.location, 'bow') } catch (error) { console.log(error.message) }
       try { server.giveItem(player, { id: 'bow', enchantments: [5] }) } catch (error) { console.log(error.message) }
     },
   }`)
@@ -295,7 +297,9 @@ test('what needs only its name can be just that', async () => {
   assert.deepEqual([calls[1][2].id, calls[1][2].count, calls[1][2].lore, calls[2][2].id, calls[2][2].duration], ['bow', 2, ['Old'], 'speed', 20])
   assert.match(calls[3][2], /^giveItem: item has "cuont", which means nothing there: did you mean count\?/)
   assert.equal(calls[4][2], "giveItem takes 2 values (player, item), not 3: { id: 'diamond', count: 5 } is one value")
-  assert.equal(calls[5][2], 'giveItem: item.enchantments[0] is 5, not an object with id, level')
+  assert.equal(calls[5][2], 'setNameTag: tag is "[VIP] ", not an object with prefix, suffix, colour, hidden: did you mean { prefix: "[VIP] " }? (setNameTag takes player, tag)')
+  assert.match(calls[6][2], /^dropItem: item has "\w+", which means nothing there: .* \(dropItem takes item, /)
+  assert.equal(calls[7][2], 'giveItem: item.enchantments[0] is 5, not an object with id, level')
 })
 
 test('some slots of many', async () => {

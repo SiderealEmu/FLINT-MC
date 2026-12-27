@@ -161,7 +161,12 @@ const kinds = {
     }
     return (given, where) => {
       let value = typeof given === 'number' && isSpread(name, where) ? { x: given, y: given, z: given } : only && typeof given === 'string' ? { [only]: given } : first(given, where)
-      if (!isObject(value) || Array.isArray(value)) wrong(where, `an object with ${some(Object.keys(of))}`, value)
+      if (!isObject(value) || Array.isArray(value)) {
+        // (`setNameTag(player, '[VIP] ')`)
+        const [one, [ofOne] = []] = Object.entries(of)[0] ?? []
+        const meant = typeof value === 'string' && ofOne === 'string' ? `: did you mean { ${one}: ${shown(value)} }?` : ''
+        wrong(where, `an object with ${some(Object.keys(of))}${meant}`, value)
+      }
       if (short && value[short] === undefined) value = inFull(value, where)
       // (Who wrote `ticks` for `duration` is told of that, and not that `duration` is missing.)
       if (strict && where !== null) for (const key in value) if (!Object.hasOwn(of, key) && value[key] !== undefined) notThere(where, key, of, name)
@@ -462,7 +467,8 @@ export function converterOfAll(name, params) {
           return to(value, `${name}: ${param}`)
         } catch (told) {
           // Which value belongs where, if it was one of the call's own.
-          if (told.message.startsWith(`${name}: ${param} is `) && all.length > 1) told.message += ` (${name} takes ${names})`
+          const [about, unlike] = [`${name}: ${param} `, told.message.includes('nothing there: it can')]
+          if ((told.message.startsWith(`${about}is `) || (unlike && told.message.startsWith(about))) && all.length > 1) told.message += ` (${name} takes ${names})`
           if (name === 'openInventory' && isPlain(value) && Object.hasOwn(value, 'items')) told.message += ': openMenu(player, { title, rows, items }) shows a chest of the plugin\'s own'
           if (name === 'schedule' && typeof value === 'function') told.message += ': after(20, () => ...) and every(20, () => ...) run a function'
           throw told
