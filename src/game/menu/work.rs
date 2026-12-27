@@ -44,6 +44,8 @@ pub enum Fx {
     Levels(i32),
     /// Experience orbs at the block.
     Orbs(i32),
+    /// The inventory counts as changed now, before the rest of what the click does.
+    Changed,
     /// A sound at the block (Java and Bedrock names).
     Sound(&'static str, &'static str),
     /// A level event at the block (Java and Bedrock ids, 0 for none).
@@ -67,8 +69,8 @@ pub enum Fx {
     /// A potion (this potion id, if any) was taken out of a brewing stand.
     Brewed(crate::nbt::Tag),
     /// The result of this recipe was taken, made from these stacks
-    /// (`RecipeCraftingHolder.awardUsedRecipes`: the recipe_crafted trigger).
-    Crafted(u16, Vec<ItemStack>, ItemStack),
+    /// (`RecipeCraftingHolder.awardUsedRecipes`: the recipe_crafted trigger), so many times.
+    Crafted(u16, Vec<ItemStack>, ItemStack, u8),
 }
 
 /// A trading screen's side of the merchant (`MerchantContainer` and `MerchantMenu`): a copy
@@ -784,7 +786,7 @@ impl View<'_> {
                 let w = &self.menu.work;
                 if let Some(&r) = usize::try_from(w.selected).ok().and_then(|i| w.recipes.get(i)) {
                     let (made, _) = self.judged(vec![self.own(0)], stonecut(r), 0);
-                    self.fx.push(Fx::Crafted(r, vec![self.own(0)], made));
+                    self.fx.push(Fx::Crafted(r, vec![self.own(0)], made, 1));
                 }
                 let mut input = self.own(0);
                 input.shrink(1);
@@ -799,7 +801,7 @@ impl View<'_> {
                 let used = vec![self.own(0), self.own(1), self.own(2)];
                 if let Some((r, made)) = smithing(&used[0], &used[1], &used[2]) {
                     let (made, _) = self.judged(used.clone(), made, 0);
-                    self.fx.push(Fx::Crafted(r, used, made));
+                    self.fx.push(Fx::Crafted(r, used, made, 1));
                 }
                 for i in 0..3 {
                     let mut s = self.own(i);

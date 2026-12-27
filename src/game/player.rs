@@ -1303,7 +1303,7 @@ impl Player {
         let screen = if self.menu.kind == super::menu::MenuKind::Inventory { 0 } else { self.menu.window };
         // (Mostly at the end; a crafter has its result behind them.)
         let shown = screen == 0 || self.menu.slots.iter().rev().any(|s| matches!(s.at, super::menu::At::Inv(_)));
-        let news = self.inv.take_changed(screen, shown);
+        let news = self.inv.take_changed(screen, shown, self.menu.kind == super::menu::MenuKind::Crafter);
         if news == 0 {
             return 0;
         }
