@@ -220,6 +220,7 @@ pub mod tests {
             languages: Vec::new(),
             leaves_in_wind: None,
             plants_in_wind: None,
+            glowing_pictures: Vec::new(),
         }
     }
 

@@ -15,6 +15,9 @@ out vec2 uv;
 out vec2 lit;
 out vec4 tint;
 out mat3 tangents;
+#ifdef TERRAIN
+out vec3 place;
+#endif
 flat out int kind;
 
 void main() {
@@ -34,6 +37,9 @@ void main() {
     kind = KIND_CREATURE;
     #endif
     vec4 view = gl_ModelViewMatrix * gl_Vertex;
+    #ifdef TERRAIN
+    place = (gbufferModelViewInverse * view).xyz + cameraPosition;
+    #endif
     #if defined TERRAIN && WAVING == 1
     if (kind == KIND_LEAVES || kind == KIND_PLANT) {
         vec4 player = gbufferModelViewInverse * view;
@@ -53,6 +59,12 @@ void main() {
 }
 #else
 #include "/lib/material.glsl"
+#ifdef TERRAIN
+#include "/lib/lava.glsl"
+uniform float frameTimeCounter;
+uniform vec3 cameraPosition;
+in vec3 place;
+#endif
 uniform float alphaTestRef;
 uniform vec4 entityColor;
 in vec2 uv;
@@ -100,6 +112,13 @@ void main() {
     // (The corners' shade, which the game puts into the alpha of the colour.)
     l.shade *= tint.a;
     if (kind == KIND_PLANT) l.normal = normalize(l.normal * 0.25 + vec3(0, 1, 0));
+    #endif
+    #ifdef TERRAIN
+    if (kind == KIND_LAVA) {
+        Lava lava = lavaAt(place, way[2], c.rgb, length(place - cameraPosition), frameTimeCounter);
+        c.rgb = lava.color;
+        l = Look(normalize(way[2] + lava.slope), 1.0, vec4(0.25, 0.04, lava.glow, l.material.a));
+    }
     #endif
     #ifdef GLOWS
     l.material.b = 0.7;

@@ -22,6 +22,8 @@ void main() {
 #ifdef CLEAR
 #include "/lib/sky.glsl"
 #include "/lib/light.glsl"
+#else
+#include "/lib/lava.glsl"
 #endif
 #include "/lib/water.glsl"
 uniform float far;
@@ -73,7 +75,12 @@ void main() {
     return;
     #endif
     int kind = stuff == DH_BLOCK_LEAVES ? KIND_LEAVES : stuff == DH_BLOCK_LAVA ? KIND_LAVA : KIND_PLAIN;
-    float glow = stuff == DH_BLOCK_LAVA ? 0.8 : stuff == DH_BLOCK_ILLUMINATED ? 0.6 * smoothstep(0.35, 0.85, lit.x) : 0.0; // (an amethyst bud is no lamp)
+    float glow = stuff == DH_BLOCK_ILLUMINATED ? 0.6 * smoothstep(0.35, 0.85, lit.x) : 0.0; // (an amethyst bud is no lamp)
+    if (kind == KIND_LAVA) {
+        Lava lava = lavaAt(player + cameraPosition, n, tint.rgb, away, frameTimeCounter);
+        c = lava.color;
+        glow = lava.glow;
+    }
     color = vec4(c, 1.0);
     facing = vec4(packNormal(n), lit.y, lit.x);
     material = vec4(0.0, 0.0, glow, (float(kind) + 0.5) / 16.0);

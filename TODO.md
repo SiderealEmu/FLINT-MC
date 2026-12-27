@@ -925,6 +925,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Grass, flowers, saplings, bushes and crops bend in the wind on both editions with nothing installed, and so
   do the plants of plugins (`plants-in-wind`, API 0.145)
   - [ ] See on a real Bedrock device how they look, in the hand and the inventory too
+- [x] Lava and other pictures of the game's own blocks glow for Bedrock players with Vibrant Visuals where a plugin
+  wants it (`glowing-pictures`, API 0.147)
+  - [ ] See on a real Bedrock device how bright they are
 - [x] A tour for players with real devices, who are shown one thing after the other and say how it looks
   (the example plugin `tour`)
   - [ ] Go on it with a phone, a console and Java's game, and repair what looks wrong there

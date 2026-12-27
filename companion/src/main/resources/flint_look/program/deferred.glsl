@@ -117,6 +117,7 @@ void main() {
     // Real metal has no colour but in what it mirrors (composite.glsl adds that). Blocks of it would
     // often look black that way, so they keep a part of their own.
     vec3 body = s.albedo * (1.0 - 0.6 * s.metal);
+    if (kind == KIND_LAVA) { body *= 1.0 - s.glow; direct *= 1.0 - s.glow; }
     vec3 c = body * light * shade + direct;
     c += s.albedo * s.glow * LOOK_GLOW * (kind == KIND_LAVA ? 1.6 : 1.0);
     color = vec4(c, 1.0);
