@@ -6,6 +6,7 @@ import project from 'flint:project'
 import { events as known, kinds, others, told as toldOf, types } from 'flint:tables'
 import './ask.js'
 import { commandsOf, functionsOf, partAt } from './commands.js'
+import { turnOf } from './cooldown.js'
 import { convert, known as spoken, plain } from './convert.js'
 import { heard, over, pack, unpack } from './jobs.js'
 import { LandChunk } from './land.js'
@@ -261,12 +262,26 @@ function runCommand(sender, name, args) {
     else server.log('info', message)
   }
   // A text that comes back is the answer.
-  const refuse = why => (now ? server.refuse(why) : reply(`§c${why}`))
-  const heard = said => (typeof said === 'string' ? void reply(said) : said)
+  let turn
+  const refuse = why => {
+    turn?.back()
+    return now ? server.refuse(why) : reply(`§c${why}`)
+  }
+  const heard = said => {
+    if (said === false) turn?.back()
+    return typeof said === 'string' ? void reply(said) : said
+  }
   // (The server asks for what the whole command needs.)
   if (words && player && !(part.permission ? server.hasPermission(player.id, part.permission) : player.opLevel >= part.opLevel)) {
     server.refuse(`You may not use /${[name, ...part.words].join(' ')}`)
     return 'allow'
+  }
+  if (part.cooldown && player) {
+    turn = turnOf(player, [name, ...part.called].join(' '), part.cooldown)
+    if (turn.wait) {
+      server.refuse(turn.wait)
+      return 'allow'
+    }
   }
   const values = part.typed ? server.commandValues().slice(words) : []
   // (A text at the end can be typed in quotes, as anywhere else.)
@@ -277,6 +292,7 @@ function runCommand(sender, name, args) {
   const told = part.typed ? said.filter(([name]) => !part.fixed.has(name)).map(([, value]) => value) : args
   // Whoever wrote the command thought of players only.
   const noPlayer = error => {
+    turn?.back()
     if (!player && error instanceof TypeError && /undefined|: (player|entity|id|who|viewer|target) is /.test(error.message)) error.message += ` (no player ran /${name}: \`player\` is undefined then)`
     throw error
   }
@@ -358,6 +374,8 @@ export const events = Object.fromEntries(
         for (const { what, fits, run } of ofThings) if (result === undefined && fits(args)) result = call(what, () => run.apply(plugin, args), value => answeredLate(event, value))
         if (result === undefined && typeof theirs === 'function') result = call(event, () => theirs.apply(plugin, args), value => answeredLate(event, value))
         else if (mine) for (const reason of runJobs()) failed(event, reason)
+        // (`onChat: (player, message) => `[VIP] ${player.name}: ${message}``: that is the whole line, and not what they wrote.)
+        if (event === 'onChat' && typeof result === 'string' && result.includes(args[0].name) && !args[1].includes(args[0].name)) result = { format: result }
         return answer(event, result)
       },
     ]

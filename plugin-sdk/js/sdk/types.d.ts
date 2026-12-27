@@ -105,6 +105,11 @@ export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
    */
   args?: Record<string, string | string[] | CommandTakesLike | CommandArg> | Array<string | (CommandArg & { name: string })>
   /**
+   * How long each player waits until they can use it again: `'30s'`, `'1d'`. They are told how long that still is. It outlasts a restart, and
+   * does not begin when `run` returns `false`, says `refuse(...)` or fails. The console never waits.
+   */
+  cooldown?: Time
+  /**
    * Runs it. A text it returns is the answer; returning `false` shows how it is used;
    * `refuse` says in red why it cannot be done.
    * `given`: what each part of a command with `forms` was given, by its name: a number, a player,

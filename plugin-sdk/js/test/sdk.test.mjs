@@ -935,6 +935,10 @@ test('answers to events', async () => {
   assert.equal(events.onBlockPlace(player), 'allow', 'a mistake stops nothing')
   assert.match(take()[0][2], /^onBlockPlace failed: Error: oh/)
   assert.deepEqual(events.onChat(player, 'a'), { tag: 'rewrite', val: 'a!' })
+  // Who is named in it says the whole line.
+  assert.deepEqual(events.onChat(player, player.name), { tag: 'rewrite', val: `${player.name}!` })
+  const { plugin: line } = await run('export default { onChat: (player, text) => `[VIP] ${player.name}: ${text}` }')
+  assert.deepEqual(line.events.onChat({ ...player }, 'hi'), { tag: 'format', val: `[VIP] ${player.name}: hi` })
   assert.equal(events.onQuit(player), 'allow')
   assert.match(take()[0][2], /what onQuit returns is a text, and nobody reads it: `onAnnounce/)
   // What comes out of `player => list.push(player)` was not meant as an answer.
@@ -1338,6 +1342,38 @@ test('a list of commands', async () => {
   for (const [name, ...words] of [['start'], ['stop', 'now']]) plugin.events.onCommand({ tag: 'player', val: player }, name, words)
   assert.deepEqual(take(), [['reply', 'go Steve'], ['reply', 'at once']])
   await assert.rejects(run('export default { commands: [{ run() {} }] }'), /commands\[0\] has to have a name: \{ name: 'home'/)
+})
+
+test('commands that make players wait', async () => {
+  const kept = new Map()
+  const { plugin, take } = await run(`import { server } from 'flint-plugin'
+  export default { commands: {
+    kit: { cooldown: '1h 30m', aliases: ['k'], run: ({ args, refuse }) => (args[0] === 'no' ? false : args[0] === 'full' ? refuse('No room') : args[0] === 'oh' ? oh() : 'Here'),
+      vip: { cooldown: 100, aliases: 'v', run: async ({ args }) => args[0] !== 'no' && 'More' } },
+  } }`, { storageGet: key => kept.get(key), storageSet: (key, value) => void kept.set(key, value), storageDelete: key => kept.delete(key) })
+  const { events } = plugin
+  plugin.enable()
+  take()
+  const [player, console] = [{ tag: 'player', val: { id: 1, name: 'Steve', uuid: 'u', opLevel: 0 } }, { tag: 'console' }]
+  const says = async (args, sender = player) => {
+    events.onCommand(sender, 'kit', args)
+    await new Promise(setImmediate)
+    return take().flatMap(([call, one, two]) => (call.startsWith('storage') ? [] : [two ?? one]))
+  }
+  // Nothing came of it: no waiting.
+  assert.deepEqual(await says(['no']), [])
+  assert.deepEqual(await says(['full']), ['No room'])
+  assert.match((await says(['oh']))[0], /kit failed: /)
+  assert.deepEqual([await says([]), await says([])], [['Here'], ['You can use /kit again in 1 h 30 min']])
+  assert.deepEqual([await says(['vip', 'no']), await says(['vip']), await says(['v'])], [[], ['More'], ['You can use /kit vip again in 5 s']])
+  assert.deepEqual([...kept.keys()], ['cooldown:kit:u', 'cooldown:kit vip:u'])
+  assert.deepEqual([await says([], console), await says([], console)], [['Here'], ['Here']])
+  for (const [left, said] of [[86_400_000 * 2, '1 h 30 min'], [3_600_000, '1 h'], [300_500, '5 min 1 s'], [41_100, '42 s']]) {
+    kept.set('cooldown:kit:u', String(Date.now() + left))
+    assert.deepEqual(await says([]), [`You can use /kit again in ${said}`])
+  }
+  kept.set('cooldown:kit:u', String(Date.now() - 1))
+  assert.deepEqual(await says([]), ['Here'])
 })
 
 test('commands with parts', async () => {

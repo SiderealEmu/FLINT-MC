@@ -192,7 +192,9 @@ def _ask_all(event: str, *args):
     for run in on._handlers.get(event, ()):
         result = call(f"on.{event}", run, *args, late=lambda value: _answered_late(event, value))
         if result is not None and result is not True:
-            return result
+            # (`return f"[VIP] {player}: {message}"`: that is the whole line, and not what they wrote.)
+            whole = event == "chat" and isinstance(result, str) and args[0].name in result and args[0].name not in args[1]
+            return {"format": result} if whole else result
     return None
 
 
