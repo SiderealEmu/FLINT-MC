@@ -48,6 +48,12 @@ pub fn is_moving(m: &Mob) -> bool {
     m.data.bool(meta::GUARDIAN_ID_MOVING)
 }
 
+/// Whether its spines prick whatever living thing strikes it like that: they do while it rests,
+/// and even when it is dying.
+pub fn pricks(m: &Mob, kind: DamageKind) -> bool {
+    (m.ty == ty::GUARDIAN || is_elder(m)) && !is_moving(m) && !kind.avoids_guardian_thorns() && kind != DamageKind::Thorns
+}
+
 /// The entity its beam is on (0: none).
 pub fn beam_target(m: &Mob) -> i32 {
     m.data.int(meta::GUARDIAN_ID_ATTACK_TARGET)
@@ -249,20 +255,8 @@ impl Behavior for Guardian {
             m.home = Some((m.block_pos(), 16));
         }
     }
-    /// `hurtServer`: its spines prick whoever strikes it while it rests, and it swims off.
-    fn hurt_server(&self, m: &mut Mob, cx: &mut Cx, d: Damage, _amount: f32) -> Option<bool> {
-        if !is_moving(m) && !d.kind.avoids_guardian_thorns() && d.kind != DamageKind::Thorns {
-            if let Some(by) = d.direct.and_then(|id| cx.scene.get(id)).filter(|e| e.living()) {
-                cx.push(Action::Hurt {
-                    target: by.id,
-                    amount: 2.0,
-                    damage: Damage { kind: DamageKind::Thorns, attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos), breach: 0 },
-                    knockback: None,
-                    event_only: false,
-                    on_hit: OnHit::default(),
-                });
-            }
-        }
+    /// `hurtServer`: it swims off. (Its spines come first: `Sim::spines`.)
+    fn hurt_server(&self, m: &mut Mob, _cx: &mut Cx, _d: Damage, _amount: f32) -> Option<bool> {
         st(m).restless = true;
         None
     }

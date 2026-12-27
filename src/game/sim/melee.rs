@@ -553,12 +553,12 @@ impl Sim {
                 self.blow_ends(outer);
             }
         }
-        // Mobs: the map is in id order.
+        // Mobs: the map is in id order. (The dying count too: a guardian's spines still prick.)
         let mobs: Vec<(i32, u16)> = self
             .mobs
             .list
             .iter()
-            .filter(|(mid, m)| **mid != target && !m.removed && m.alive() && m.t.has(MobType::LIVING) && near(m.pos) && m.bb().intersects(&area))
+            .filter(|(mid, m)| **mid != target && !m.removed && m.t.has(MobType::LIVING) && near(m.pos) && m.bb().intersects(&area))
             .filter(|(_, m)| my_team.is_none() || m.team.as_deref() != my_team.as_deref())
             .map(|(mid, m)| (*mid, m.ty))
             .collect();

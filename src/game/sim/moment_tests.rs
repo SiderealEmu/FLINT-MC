@@ -52,6 +52,7 @@ execute store result storage a:t now.broken int 1 run scoreboard players get @s 
 data modify storage a:t now.block set value other
 execute if block 1 -60 1 oak_log run data modify storage a:t now.block set value log
 execute if block 1 -60 1 air run data modify storage a:t now.block set value air
+execute if block 1 -60 1 barrel[open=true] run data modify storage a:t now.block set value barrel
 data modify storage a:t log append from storage a:t now
 "#;
 
@@ -271,6 +272,19 @@ fn functions_find_things_in_the_middle_of_being_done() {
     run(&mut m.s, "kill @e[type=interaction]");
     m.ticks(25);
     m.told(&[]);
+    // A guardian's spines prick before it is harmed itself, and still do while it is dying.
+    run(&mut m.s, "summon guardian 0.5 -60 2.5 {NoAI:1b,Health:1f}");
+    let guardian = m.mob("guardian");
+    m.s.attack(p, guardian);
+    let told = m.told(&["others"]);
+    assert!(told[0] == "entity_hurt_player others 1" && told[1..].iter().all(|t| t.ends_with(" others 0")), "{told:?}");
+    m.ticks(1);
+    m.told(&[]);
+    m.s.attack(p, guardian);
+    assert_eq!(m.told(&["others"])[0], "entity_hurt_player others 0");
+    m.s.players.get_mut(&p).unwrap().health = 20.0;
+    m.ticks(25);
+    m.told(&[]);
 
     // A meal: before it fills.
     m.s.players.get_mut(&p).unwrap().food = 10;
@@ -306,6 +320,14 @@ fn functions_find_things_in_the_middle_of_being_done() {
     m.s.use_item_on(p, 0, 1, -60, 1, 1, [0.5, 1.0, 0.5], false);
     let told = m.told(&[]);
     assert!(told.len() > 2 && told[..told.len() - 1].iter().all(|t| t == "inventory_changed") && told[told.len() - 1] == "default_block_use", "{told:?}");
+    m.s.close_screen(p, true);
+    m.s.set_block(1, -60, 1, 0, false);
+
+    // A barrel is open by then.
+    m.s.set_block(1, -60, 1, st("barrel", &[]), false);
+    m.s.use_item_on(p, 0, 1, -60, 1, 1, [0.5, 1.0, 0.5], false);
+    let told = m.told(&["block"]);
+    assert!(told.len() > 2 && told.iter().all(|t| t.ends_with(" block barrel")), "{told:?}");
     m.s.close_screen(p, true);
     m.s.set_block(1, -60, 1, 0, false);
 
