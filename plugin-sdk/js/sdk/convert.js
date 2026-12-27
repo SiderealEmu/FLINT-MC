@@ -192,10 +192,24 @@ export function dimensionId(of) {
   const own = Object.keys(vanilla).find(id => vanilla[id] === tag)
   return own ?? known.dimensions().find(d => d.dimension.val === val)?.id ?? 'minecraft:overworld'
 }
+// What others call the rows of a form.
+const rows = {
+  FormField: { input: 'text', 'text-input': 'text', 'text-field': 'text', string: 'text', checkbox: 'toggle', switch: 'toggle', boolean: 'toggle', select: 'dropdown', choice: 'dropdown', number: 'slider', range: 'slider', paragraph: 'label', header: 'label' },
+}
+// (`default: 'Spam'` is one of the `options`.)
+const inRow = ({ default: initial, ...row }) => {
+  const at = Array.isArray(row.options) ? row.options.indexOf(initial) : -1
+  return initial === undefined ? row : { initial: at < 0 ? initial : at, ...row }
+}
 // (`spread: 1` is as wide each way.)
 const isSpread = (type, where) => type === 'Vec3' && where !== null && /\bspread$/.test(where)
 // A number that was typed somewhere is a text (`heal({ player }, amount)`). Before anybody says so, it may be another thing.
-const typed = (value, where) => (where !== null && typeof value === 'string' && /^\s*[-+]?(\d+\.?\d*|\.\d+)\s*$/.test(value) ? Number(value) : value)
+const typed = (value, where) => {
+  if (where === null || typeof value !== 'string') return value
+  // (`color: '#ff8800'`)
+  if (/^#[0-9a-f]{6}$/i.test(value) && /color$/i.test(where)) return parseInt(value.slice(1), 16)
+  return /^\s*[-+]?(\d+\.?\d*|\.\d+)\s*$/.test(value) ? Number(value) : value
+}
 const floor = (value, where) => ((value = typed(value, where)), typeof value === 'number' ? Math.floor(value) : value)
 
 /** `Creative` is `creative`, `mainHand` and `MAIN_HAND` are `main-hand`. */
@@ -214,6 +228,8 @@ const kinds = {
     // `food: { ... }` of an item is its `behaviour: { food: { ... } }`.
     const short = speaks[name]
     const cases = short ? types[of[short][0]][1] : {}
+    // `color` and `colour` are the same, whichever it is here.
+    const dyed = [['color', 'colour'], ['colour', 'color']].find(([own]) => Object.hasOwn(of, own))
     const inFull = (value, where) => {
       const [key, more] = Object.keys(value).filter(key => !Object.hasOwn(of, key) && Object.hasOwn(cases, key) && cases[key] !== null)
       if (key === undefined) return value
@@ -230,6 +246,10 @@ const kinds = {
         wrong(where, `an object with ${some(Object.keys(of))}${meant}`, value)
       }
       if (short && value[short] === undefined) value = inFull(value, where)
+      if (dyed && value[dyed[0]] === undefined && value[dyed[1]] !== undefined) {
+        const { [dyed[1]]: color, ...rest } = value
+        value = { ...rest, [dyed[0]]: color }
+      }
       // (Who wrote `ticks` for `duration` is told of that, and not that `duration` is missing.)
       if (strict && where !== null) for (const key in value) if (!Object.hasOwn(of, key) && value[key] !== undefined) notThere(where, key, of, name, value[key])
       const out = {}
@@ -245,6 +265,15 @@ const kinds = {
     }
   },
   variant(name, cases) {
+    // `{ type: 'dropdown', label: 'Why?', options: ['Spam'] }`: which of them it is stands beside what it has.
+    const byType = ({ type, ...rest }) => {
+      if (typeof type !== 'string') return undefined
+      const tag = all.has(spelled(type)) ? spelled(type) : rows[name]?.[spelled(type)]
+      if (tag === undefined) return undefined
+      if (types[cases[tag]]?.[0] === 'record') return { tag, val: name === 'FormField' ? inRow(rest) : rest }
+      const [only, ...more] = Object.values(rest)
+      return { tag, val: more.length ? rest : only }
+    }
     const all = new Map(Object.entries(cases).map(([tag, type]) => [tag, type === null ? null : converter(type)]))
     const wanted = `one of ${some(Object.keys(cases))}${byId[name] ? ' or the id of a dimension there is' : ''}`
     // `skin: 'Steve'` may be a player's or one of the plugin's own. (Where those are not known here.)
@@ -266,14 +295,14 @@ const kinds = {
     return (given, where) => {
       let value = given
       if (typeof given === 'string' && all.get(given) !== null) value = all.get(spelled(given)) === null ? spelled(given) : ((byId[name] ?? asNamed[name])?.(given) ?? given)
-      else if (isObject(given) && given.tag === undefined) value = asNamed[name]?.(given) ?? given
+      else if (isObject(given) && given.tag === undefined) value = asNamed[name]?.(given) ?? byType(given) ?? given
       let [tag, val] = [value, undefined]
       if (isObject(value)) {
         ;({ tag, val } = value)
         if (tag === undefined) {
           const [key, ...more] = Object.keys(value)
           if (key !== undefined && !more.length && all.has(spelled(key))) [tag, val] = [spelled(key), value[key]]
-          else ({ tag, val } = speaksFor(value) ?? mostLike(value) ?? wrong(where, wanted, value))
+          else ({ tag, val } = speaksFor(value) ?? mostLike(value) ?? (typeof value.type === 'string' ? wrong(inside(where, 'type'), wanted, value.type) : wrong(where, wanted, value)))
         }
       }
       const to = all.get(tag)

@@ -174,6 +174,32 @@ class Says(unittest.TestCase):
                 self.server.show_form(3, wrong)
             self.assertIn(said, str(caught.exception))
 
+    def test_rows_of_a_form_by_their_type(self):
+        t = self.t
+        rows = [{"type": "label", "text": "Hi"}, {"type": "text", "label": "Who?"}, {"type": "select", "label": "Why?", "options": ["Lag", "Spam"], "default": "Spam"}, {"type": "checkbox", "label": "Alone", "default": True}, {"type": "slider", "label": "How?", "min": 1, "max": 9}]
+        self.server.show_form(3, {"title": "Hi", "fields": rows})
+        fields = self.run_.take()[-1][2].value.fields
+        self.assertEqual(fields, [t.FormField.Label("Hi"), t.FormField.Text(t.TextField("Who?")), t.FormField.Dropdown(t.DropdownField("Why?", ["Lag", "Spam"], 1)), t.FormField.Toggle(t.ToggleField("Alone", True)), t.FormField.Slider(t.SliderField("How?", 1, 9, 1, 1))])
+        self.server.show_form(3, {"type": "confirm", "title": "Sure?"})
+        self.assertEqual(self.run_.take()[-1][2], t.Form.Confirm(t.ConfirmForm("Sure?")))
+        for wrong, said in ({"type": "colour", "label": "x"}, ".fields[0].type is 'colour', not one of FormField.Label(...)"), ({"type": "toggle", "label": "x", "value": True}, "has 'value', which means nothing there: did you mean initial?"):
+            with self.assertRaises(TypeError) as caught:
+                self.server.show_form(3, {"title": "Hi", "fields": [wrong]})
+            self.assertIn(said, str(caught.exception))
+
+    def test_colours(self):
+        self.server.set_team({"name": "red", "color": "red"})
+        self.server.set_boss_bar(3, "a", title="a", colour="red")
+        self.server.fade_screen(3, "#ff8800", 1, 2, 3)
+        team, bar, fade = self.run_.take()
+        self.assertEqual((team[1].colour.name, bar[3].color.name, fade[2]), ("RED", "RED", 0xFF8800))
+
+    def test_a_player_by_anything(self):
+        uuid = "63e21151-f282-3ed8-b57c-75da3ac886a3"
+        for by in (7, uuid, "Steve"):
+            self.server.get_player(by)
+        self.assertEqual([tuple(asked) for asked in self.run_.take()], [("get_player", 7), ("player_by_uuid", uuid), ("find_player", "Steve")])
+
     def test_what_an_item_does_beside_its_name(self):
         t, convert = self.t, self.run_.sdk._convert.convert
         item = convert("CustomItem", {"name": "bread", "texture": b"x", "food": {"nutrition": 2, "saturation": 1.0}}, "item")
@@ -927,7 +953,8 @@ class Waiting(unittest.TestCase):
 
             @command
             async def go(player: Player):
-                if await player.ask(ConfirmForm("Sure?")): player.kick("gone")
+                if await player.ask(title="Sure?", yes="Go"): player.kick("gone")
+                player.clear_inventory()
                 player.open_menu(title="Shop", items=["bread"])
 
             @command
@@ -950,7 +977,7 @@ class Waiting(unittest.TestCase):
         self.assertEqual([run.command("who", steve), run.command("who")], [[("reply", "Steve")], [("reply", "nobody")]])
         self.assertEqual([asked[0] for asked in run.command("go", steve)], ["show_form"])
         run.events.on_form_response(steve, 1, run.types.FormResponse.Confirmed(True))
-        self.assertEqual([asked[0] for asked in run.take()], ["kick", "show_menu"])
+        self.assertEqual([asked[0] for asked in run.take()], ["kick", "set_inventory", "show_menu"])
         for name, said in {
             "wrong": "a command is given its call first, which has no `set_health`: did you mean call.player.set_health? With `player: Player` there it is given the player",
             "odd": "a command's call has no `playr`, but player, args, ",

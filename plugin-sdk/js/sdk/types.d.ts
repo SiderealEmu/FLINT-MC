@@ -332,6 +332,8 @@ export interface Player {
   ask(form: { input: InputForm } | InputForm): Promise<(string | number | boolean | undefined)[] | undefined>
   /** Shows them an item menu: see `openMenu`. */
   openMenu(menu: Parameters<typeof openMenu>[1]): OpenMenu
+  /** Takes everything they have, what they wear too. */
+  clearInventory(): void
 }
 
 /** An item menu on a player's screen, whose clicks somebody waits for: see `openMenu`. */

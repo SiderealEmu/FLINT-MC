@@ -85,6 +85,9 @@ def whole(least: int, most: int, entity: bool = False):
         if type(value) is not int:
             if isinstance(value, int) and not isinstance(value, bool):
                 value = int(value)
+            # (`color="#ff8800"`)
+            elif isinstance(value, str) and re.fullmatch("#[0-9a-fA-F]{6}", value) and where is not None and where.endswith("color"):
+                value = int(value[1:], 16)
             elif isinstance(value, float) and value.is_integer():
                 value = int(value)
             # A player or an entity stands for its number.
@@ -499,6 +502,10 @@ def record(name: str, fields):
                     # `{"id": "ruby", "name": "Ruby"}`: the name is what players see then.
                     title = {"display_name": value["name"]} if "name" in value else {}
                     value = {**title, **{key: own for key, own in value.items() if key != "id"}, "name": value["id"]}
+                for own, same in (("color", "colour"), ("colour", "color")):
+                    # (They are the same, whichever it is here.)
+                    if own in names and own not in value and same in value:
+                        value = {own if key == same else key: one for key, one in value.items()}
                 if name == "CustomItem":
                     value = as_item(value)
                 if name == "CustomRecipe":
@@ -595,6 +602,16 @@ def skin_named(value):
 as_named = {"NpcSkin": skin_named, "WorldGround": ground_named, "BlockDrops": drops_named, "ButtonPicture": lambda value: raw.ButtonPicture_Item(value) if isinstance(value, str) else None, "Leftover": lambda value: raw.Leftover_Item(value) if isinstance(value, str) else None}
 
 
+#: What others call the rows of a form.
+ROWS = {
+    **dict.fromkeys(("INPUT", "TEXT_INPUT", "TEXT_FIELD", "STRING"), "TEXT"),
+    **dict.fromkeys(("CHECKBOX", "SWITCH", "BOOLEAN"), "TOGGLE"),
+    **dict.fromkeys(("SELECT", "CHOICE"), "DROPDOWN"),
+    **dict.fromkeys(("NUMBER", "RANGE"), "SLIDER"),
+    **dict.fromkeys(("PARAGRAPH", "HEADER"), "LABEL"),
+}
+
+
 def variant(name: str, cases):
     of_case = {case: getattr(raw, f"{name}_{of}", None) or getattr(raw, f"{name}_{of}_") for case, of, _ in cases}
     with_something = {of_case[case]: converter(type) for case, _, type in cases if type is not None}
@@ -605,6 +622,7 @@ def variant(name: str, cases):
     speaks_for = {getattr(raw, type): of_case[case] for case, _, type in cases if held.count(type) == 1}
     fields = {getattr(raw, type): {field for field, *_ in tables.types[type][1]} for type in held}
     ways = [f"{name}.{case}{'' if type is None else '(...)'}" for case, _, type in cases]
+    with_fields = {of_case[case] for case, _, type in cases if type in held}
     by_case = {spelled(case): of_case[case] for case, _, type in cases if type is not None}
     named = by_id.get(name, lambda value: None)
     wanted = f"one of {some(ways)}{' or the id of a dimension there is' if name in by_id else ''}"
@@ -619,6 +637,14 @@ def variant(name: str, cases):
         if of := speaks_for.get(kind):
             return convert(of(value), where)
         if isinstance(value, Mapping) and value:
+            # `{"type": "dropdown", "label": "Why?", "options": ["Spam"]}`: which of them it is stands beside what it has.
+            if isinstance(said := value.get("type"), str) and (of := by_case.get(ROWS.get(spelled(said), spelled(said)) if name == "FormField" else spelled(said))):
+                rest = {key: one for key, one in value.items() if key != "type"}
+                if name == "FormField" and of in with_fields and "default" in rest:
+                    # (`"default": "Spam"` is one of the `options`.)
+                    initial, options = rest.pop("default"), rest.get("options") or []
+                    rest = {"initial": options.index(initial) if initial in options else initial, **rest}
+                return convert(of(next(iter(rest.values())) if len(rest) == 1 and of not in with_fields else rest), where)
             # `{"food": ...}` is `ItemBehaviour.Food(...)`.
             if len(value) == 1 and (of := by_case.get(spelled(str(next(iter(value)))))):
                 return convert(of(next(iter(value.values()))), where)
@@ -635,6 +661,8 @@ def variant(name: str, cases):
             return found
         if name in as_named and (new := as_named[name](value)) is not None:
             return convert(new, where)
+        if isinstance(value, Mapping) and isinstance(value.get("type"), str):
+            return wrong(inside(where, "type"), wanted, value["type"])
         return wrong(where, wanted, value)
 
     return convert

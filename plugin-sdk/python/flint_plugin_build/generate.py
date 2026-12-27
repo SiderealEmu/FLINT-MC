@@ -275,6 +275,8 @@ class Stubs:
             return "Sequence[str | Mapping[str, str | ButtonPicture]]"
         if member.name == "spread" and "Vec3" in said:
             return f"float | {said}"
+        if member.name == "color" and said.startswith("int"):
+            return f"str | {said}"
         if member.name in self.defaults.get("data", {}).get(name, ()):
             return f"Mapping[str, object] | {said}"
         return f"str | {said}" if member.name in self.defaults.get("times", {}).get(name, ()) else said
@@ -396,6 +398,8 @@ class Stubs:
                 said = "HasId | None" if type.kind == "option" else "HasId"
             if p.name == "holder":
                 said = "Player | Entity | str"
+            if f.name == "get-player":
+                said += " | str"
             if f.name == "set-time-of-day":
                 said += ' | Literal["day", "noon", "sunset", "night", "midnight", "sunrise"]'
             if p.name in ("who", "uuid") and type.kind == "string" and f.name != "ask":
@@ -472,11 +476,14 @@ HEAD = "# Made by `flint-plugin types` from flint.wit: do not change it here.\n"
 WORN = ", ".join(f"{slot}: ItemStackLike | str | None = ..." for slot in ("hand", "off_hand", "head", "chest", "legs", "feet"))
 # What the SDK itself can do for a player.
 OF_PLAYERS = '''\
-    async def ask(self, form: FormLike) -> Any:
+    async def ask(self, form: FormLike | Mapping[str, Any] | None = None, **form_of: Any) -> Any:
         """Asks them something, and waits for the answer: see `ask`."""
         ...
     def open_menu(self, menu: ItemMenu | Mapping[str, Any] | None = None, **menu_of: Any) -> OpenMenu:
         """Shows them an item menu, whose clicks can be waited for: see `open_menu`."""
+        ...
+    def clear_inventory(self) -> None:
+        """Takes everything they have, what they wear too."""
         ...
 '''
 TYPES = '''"""The shapes the server and plugins share."""

@@ -109,6 +109,7 @@ test('what is left out is filled in', async () => {
   const asks = await run(`export default {
     enable() {},
     async onJoin(player) {
+      player.clearInventory()
       player.openMenu({ title: 'Shop', items: ['bread'] })
       if ((await player.ask({ title: 'Go?', buttons: ['Yes'] })) === 0) player.kick('gone')
     },
@@ -117,7 +118,7 @@ test('what is left out is filled in', async () => {
   asks.plugin.enable()
   asks.take()
   asks.plugin.events.onJoin({ ...player })
-  assert.deepEqual(plain(asks.take()).map(([name, id]) => [name, id]), [['showMenu', 7], ['showForm', 7]])
+  assert.deepEqual(plain(asks.take()).map(([name, id]) => [name, id]), [['setInventory', 7], ['showMenu', 7], ['showForm', 7]])
   asks.plugin.events.onFormResponse({ ...player }, 1, { tag: 'button', val: 0 })
   await new Promise(resolve => setTimeout(resolve))
   assert.deepEqual(plain(asks.take()), [['kick', 7, 'gone']])
@@ -286,7 +287,27 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   assert.deepEqual(say('an effect', (s, p) => s.addEffect(p, 'speed', '10s', 1))[0][2], { id: 'speed', amplifier: 1, duration: 200, particles: true })
   assert.deepEqual(say('other spellings', (s, p) => (s.setGameMode(p, 'Creative'), s.swingArm(p, 'MAIN_HAND'))).map(c => c[2]), ['creative', 'main-hand'])
   assert.deepEqual(say('a form', (s, p) => s.showForm(p, { title: 'Hi', buttons: ['a'] }))[0][2], { tag: 'buttons', val: { title: 'Hi', body: '', buttons: ['a'], pictures: [] } })
+  const rows = `[{ type: 'label', text: 'Hi' }, { type: 'text', label: 'Who?' }, { type: 'select', label: 'Why?', options: ['Lag', 'Spam'], default: 'Spam' }, { type: 'checkbox', label: 'Alone', default: true }, { type: 'slider', label: 'How?', min: 1, max: 9 }]`
+  assert.deepEqual(plain(say('rows of a form', eval(`(s, p) => s.showForm(p, { title: 'Hi', fields: ${rows} })`))[0][2].val.fields), [
+    { tag: 'label', val: 'Hi' },
+    { tag: 'text', val: { label: 'Who?', placeholder: '', initial: '', maxLength: 64 } },
+    { tag: 'dropdown', val: { label: 'Why?', options: ['Lag', 'Spam'], initial: 1 } },
+    { tag: 'toggle', val: { label: 'Alone', initial: true } },
+    { tag: 'slider', val: { label: 'How?', min: 1, max: 9, step: 1, initial: 1 } },
+  ])
+  assert.deepEqual(say('a question', (s, p) => s.showForm(p, { type: 'confirm', title: 'Sure?', body: '' }))[0][2].tag, 'confirm')
+  assert.deepEqual(say('a colour', (s, p) => s.setTeam({ name: 'red', color: 'red' }))[0][1].colour, 'red')
+  assert.deepEqual(say('a colour', (s, p) => s.setBossBar(p, 'a', { title: 'a', colour: 'red' }))[0][3].color, 'red')
+  assert.deepEqual(say('a colour', (s, p) => s.fadeScreen(p, '#ff8800', 1, 2, 3))[0][2], 0xff8800)
+  const uuid = '63e21151-f282-3ed8-b57c-75da3ac886a3'
+  assert.deepEqual(say('a player by anything', (s, p) => (s.getPlayer(p), s.getPlayer('63e21151-f282-3ed8-b57c-75da3ac886a3'), s.getPlayer('Steve'))), [['getPlayer', 7], ['playerByUuid', uuid], ['findPlayer', 'Steve']])
   assert.deepEqual(errors, [])
+  say('', (s, p) => s.showForm(p, { title: 'Hi', fields: [{ type: 'colour', label: 'x' }] }))
+  say('', (s, p) => s.showForm(p, { title: 'Hi', fields: [{ type: 'toggle', label: 'x', value: true }] }))
+  assert.deepEqual(errors.splice(0).map(line => line.slice('onJoin failed: TypeError: '.length)), [
+    'showForm: form.input.fields[0].type is "colour", not one of label, text, toggle, dropdown, slider',
+    'showForm: form.input.fields[0].toggle has "value", which means nothing there: did you mean initial? It can have label, initial',
+  ])
   say('', (s, p) => s.teleport(p, 0, 64, 0))
   say('', (s, p) => s.giveItem(p, 'diamond', 5, 0))
   say('', (s, p) => s.addEffect(p, { id: 'speed', duration: 'long' }))

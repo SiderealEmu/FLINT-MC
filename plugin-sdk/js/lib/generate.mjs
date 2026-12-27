@@ -293,6 +293,7 @@ export function declarations(api) {
     if (saying && name === 'button-form' && member.name === 'buttons') return 'Array<string | { text: string, picture?: ButtonPicture }>'
     if (saying && name === 'content' && member.name === 'recipes') return 'Recipe[] | Recipe | Record<string, Recipe>'
     if (saying && member.name === 'spread' && real(api, member.type).name === 'vec3') return `number | ${is}`
+    if (saying && member.name === 'color') return is.replace(/^number\b/, 'number | `#${string}`')
     if (saying && data[name]?.includes(member.name)) return is.replace(/\bstring\b/, 'string | GameData')
     return saying && times[name]?.includes(member.name) ? is.replace(/\bnumber\b/, 'Time') : is
   }
@@ -315,8 +316,10 @@ export function declarations(api) {
       })
       // A record that only one case has speaks for it: `{ title, buttons }` is a form with buttons.
       const held = members.map(m => (m.type?.is === 'named' && known(api, m.type).kind === 'record' ? ts(m.type, true) : undefined)).filter(Boolean)
-      const alone = saying ? held.filter(of => held.indexOf(of) === held.lastIndexOf(of) && !ALSO[name]?.includes(of)).map(of => `  | ${of}\n`) : []
-      return `${head}export type ${as} =\n${cases.join('')}${alone.join('')}${(saying && ALSO[name]) || ''}`
+      const alone = saying ? held.filter(of => held.indexOf(of) === held.lastIndexOf(of) && !ALSO[name]?.includes(of)).map(of => `  | ${of.replace(/ \| string$/, '')}\n`) : []
+      // (The rows of a form, as others say them: `byType` in sdk/convert.js.)
+      const typed = name === 'form-field' ? members.map(m => `  | { type: ${quoted(m.name)}${real(api, m.type).is === 'string' ? ', text: string }' : `, default?: ${{ toggle: 'boolean', dropdown: 'string | number', slider: 'number' }[m.name] ?? 'string'} } & ${ts(m.type, false)}`}\n`) : []
+      return `${head}export type ${as} =\n${cases.join('')}${alone.join('')}${typed.join('')}${(saying && ALSO[name]) || ''}`
     }
     const fields = members.map(m => {
       const left = saying ? whenLeftOut(api, name, m) : undefined
@@ -330,6 +333,8 @@ export function declarations(api) {
       const is = timed(name, m, none ? ts(real(api, m.type).of, saying) : ts(m.type, saying), saying)
       return `${comment(doc, '  ')}  ${camel(m.name)}${left !== undefined || none || spared || (saying && speaks[name] === m.name) ? '?' : ''}: ${is}\n`
     })
+    const colour = saying && members.find(m => m.name === 'colour')
+    if (colour) fields.push(`  /** The same as \`colour\`. */\n  color?: ${ts(real(api, colour.type).of ?? colour.type, true)}\n`)
     // `food: { ... }` of an item is its `behaviour: { food: { ... } }`.
     const short = saying && members.find(m => m.name === speaks[name])
     for (const one of short ? known(api, short.type).members.filter(one => one.type) : []) {
@@ -362,7 +367,8 @@ export function declarations(api) {
       const entity = saying && ENTITIES.has(p.name) && (type.is === 's32' || (type.is === 'option' && real(api, type.of).is === 's32'))
       let is = entity ? (type.is === 'option' ? 'HasId | undefined' : 'HasId') : ts(p.type, saying)
       if (optional) is = is.replace(/ \| undefined$/, '')
-      if (saying) is = p.name === 'holder' ? 'Player | Entity | string' : ['who', 'uuid'].includes(p.name) && type.is === 'string' && call !== 'ask' ? 'Player | string' : timed(call, p, is, saying)
+      if (call === 'get-player') is = `${is} | string`
+      else if (saying) is = p.name === 'holder' ? 'Player | Entity | string' : ['who', 'uuid'].includes(p.name) && type.is === 'string' && call !== 'ask' ? 'Player | string' : timed(call, p, is, saying)
       out.push(`${camel(p.name).replace(/^(new|default)$/, '$1_')}${optional ? '?' : ''}: ${is}`)
     }
     return out.join(', ')
@@ -383,7 +389,7 @@ export function declarations(api) {
     const result = f.result?.is === 'result' ? f.result.ok : f.result
     const left = whenLeftOff(api, f).filter((_, i) => isLeft(f.params[i]))
     const own = those.filter(p => ends[f.name]?.[p.name] !== undefined).map(p => `\`${camel(p.name)}\`: ${JSON.stringify(ends[f.name][p.name]).replaceAll('"', "'")}`)
-    const doc = [...f.doc, ...(own.length ? ['', `Left out: ${own.join(', ')}.`] : []), ...(f.result?.is === 'result' ? ['', '@throws An `Error` that says why it cannot be done.'] : [])]
+    const doc = [...f.doc, ...(f.name === 'get-player' ? ['Their UUID or their name will do as well.'] : []), ...(own.length ? ['', `Left out: ${own.join(', ')}.`] : []), ...(f.result?.is === 'result' ? ['', '@throws An `Error` that says why it cannot be done.'] : [])]
     const [head, back] = [`${comment(doc[0] === '' ? doc.slice(1) : doc, '  ')}  ${called}`, `: ${ts(result, false)}\n`]
     // (What may be left out can be named instead.)
     const first = left.findIndex(one => one !== undefined)

@@ -69,10 +69,13 @@ const ofSomebody = name => ['player', 'entity', 'mob'].includes(functions[name]?
 const isTheirs = name => Object.values(sorts).some(sort => Object.hasOwn(sort, name))
 const isSomebody = of => /(^|\.)(p|pl)$|player|entity|mob|victim|target|killer|attacker/i.test(of)
 /** How it is called for `of`: `player.ping()`, `server.sendMessage(id, ...)`. */
-const calledFor = (of, name) =>
-  isSomebody(of) && isTheirs(name)
+const calledFor = (of, called) => {
+  // (Whoever sets a player's team does not make one.)
+  const name = called === 'setTeam' && isSomebody(of) ? 'joinTeam' : called
+  return isSomebody(of) && isTheirs(name)
     ? `${of}.${briefly(name)}(${functions[name].length > 1 ? '...' : ''})`
     : `server.${name}${ofSomebody(name) ? `(${of}${functions[name].length > 1 ? ', ...' : ''})` : ''}`
+}
 /** What is written like `of.name` among what players and entities are asked. */
 function likeTheirs(of, name) {
   const all = Object.values(sorts).flatMap(sort => Object.getOwnPropertyNames(sort).filter(one => briefly(one) === one))

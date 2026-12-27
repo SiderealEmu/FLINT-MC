@@ -150,7 +150,7 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   `server.sendMessage(player, 'Hi')`, and `mob.setHealth(5)` is `server.setHealth(mob, 5)`. Whom it is about need not be said again:
   `mob.remove()` is `server.removeEntity(mob)`, `player.runCommand('spawn')` is `server.runCommandAs(player, 'spawn')`.
   `player.playSound('block.bell.use')` and `player.spawnParticle('heart', { count: 5 })` are for them alone, where they stand; those of a mob
-  for everybody near. `await player.ask(form)` and `player.openMenu(menu)` are `ask` and `openMenu`. What stands without brackets, such as `player.health`, is what the server said when it gave you the
+  for everybody near. `await player.ask(form)` and `player.openMenu(menu)` are `ask` and `openMenu`, and `player.clearInventory()` takes everything they have. What stands without brackets, such as `player.health`, is what the server said when it gave you the
   player, and stays as it was.
 - Where somebody's name or UUID is asked for, the player will do: `server.setOperator(player, 4)`, `player.addScore('kills')`.
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
@@ -246,7 +246,7 @@ after an `await` that had to wait comes too late (the log says so): decide befor
 | | |
 | --- | --- |
 | `await sleep(20)`, `await sleep('10m')` | goes on a second later (20 ticks), or ten minutes |
-| `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `true` or `false`, or a list with what each field holds; `undefined` when they closed it or left |
+| `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `true` or `false`, or a list with what each field holds (`{ title: 'Report', fields: [{ type: 'text', label: 'Who?' }, { type: 'dropdown', label: 'Why?', options: ['Cheating', 'Spam'] }] }`; `toggle`, `slider` and `label` are the others); `undefined` when they closed it or left |
 | `await shop.click()` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `const shop = openMenu(player, menu)` shows: its `slot` and `click`; `undefined` when it is closed. All of them: `for await (const { slot } of shop)`; one item's: `items: { 4: { id: 'bread', onClick: () => sell(player) } }`. `onClick: ({ player, slot, item }) => ...` beside the menu's `title` hears all others, and `onClose` the end |
 | `await fetch(url, { method, headers, body })` | a [web request](../guide/data.md#web-requests), as in a browser, to the hosts the owner allows |
 | `await tcp.connect(host, port)` | [calls a service](#lines-that-stay-open) that speaks a protocol of its own |
@@ -255,7 +255,7 @@ after an `await` that had to wait comes too late (the log says so): decide befor
 | `await job('count', input)` | has [work done on another core](#work-on-other-cores) |
 
 After a wait the world has moved on: a player may have left. `server.getPlayer(player.id)` says
-how they are now, or `undefined`.
+how they are now, or `undefined`. It finds them by their `uuid` and by their name as well.
 
 `after(20, f)` and `every('10m', f)` run something later or again and again, and `cancel(task)` ends it.
 `setTimeout` and `setInterval` are there too, in milliseconds or as `'5m'`, but nothing runs between two ticks.

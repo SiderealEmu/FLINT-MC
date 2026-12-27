@@ -1,6 +1,8 @@
 """Everything a plugin can ask the server for. (What editors read is `server.pyi`, which
 `flint-plugin` makes.)"""
 
+import re
+
 import _flint_tables as _tables
 import flint_server as _raw
 from componentize_py_types import Err as _Err
@@ -178,6 +180,18 @@ def _worn(worn):
     return equipment
 
 
+def _by_any(get):
+    # (`server.get_player(uuid)`, `server.get_player("Steve")`)
+    def get_player(id):
+        if not isinstance(id, str):
+            return get(id)
+        if re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}", id):
+            return player_by_uuid(id)
+        return find_player(id) or (get(int(id)) if re.fullmatch("[0-9]+", id) else None)
+
+    return get_player
+
+
 def _by_name(set_time):
     # (`server.set_time_of_day("noon")`: as `/time set` has them.)
     named = {"day": 1000, "noon": 6000, "sunset": 12000, "night": 13000, "midnight": 18000, "sunrise": 23000}
@@ -190,6 +204,8 @@ def _by_name(set_time):
 
 if "set_time_of_day" in globals():
     set_time_of_day = _by_name(globals()["set_time_of_day"])
+if "get_player" in globals():
+    get_player = _by_any(globals()["get_player"])
 if "log" in globals():
     log = _info(globals()["log"])
 if "set_equipment" in globals():
