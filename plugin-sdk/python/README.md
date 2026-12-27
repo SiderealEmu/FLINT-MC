@@ -189,7 +189,7 @@ The other options are `description`, `usage` and `permission`; `@command("name")
 | `await shop.click()`, `async for click in shop:` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `shop = open_menu(player, menu)` shows: its `slot` and `click`; `None` when it is closed |
 | `await fetch(url, method="POST", headers={...}, body={...})` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows: `.ok`, `.status`, `.headers`, `.text`, `.json()`, `.body` |
 | `await websocket(url)`, `await tcp.connect(host, port)` | [lines that stay open](#lines-that-stay-open) |
-| `await find_place(near, "biome", "minecraft:desert")` | the nearest [biome or structure](../guide/players.md#records-borders-and-finding-places) |
+| `await find_place(near, "biome", "minecraft:desert")` | the nearest [biome, structure or point of interest](../guide/players.md#records-borders-and-finding-places) |
 | `await count(x, z)` | has a `@job` [done on another core](#work-on-other-cores) |
 
 After a wait the world has moved on: a player may have left. `server.get_player(player.id)` says how they are now, or `None`.

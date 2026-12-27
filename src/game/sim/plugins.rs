@@ -2783,6 +2783,10 @@ impl pl::Host for Sim {
         self.plug_screen_effect(id, what)
     }
 
+    fn points_of_interest(&mut self, near: pl::BlockPos, radius: u32, what: &str) -> Result<Vec<pl::PointOfInterest>, String> {
+        self.plug_points_of_interest(near, radius, what)
+    }
+
     fn structures_at(&mut self, pos: pl::BlockPos) -> Vec<pl::StructureHere> {
         self.plug_structures_at(pos)
     }

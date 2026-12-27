@@ -260,6 +260,22 @@ A search asks what the world generator would build, so it finds land nobody has 
 `/locate` does. A plugin can have four under way. `pos.structures()` is the other way round:
 [which structures a place is in](land.md#land-as-it-was-the-first-time).
 
+**Points of interest** are what mobs look for: beds (`minecraft:home`), bells (`minecraft:meeting`),
+villagers' workstations (`minecraft:farmer`: a composter), hives, Nether portals, lodestones and
+lightning rods. The game keeps a list of them, so nobody has to go through the blocks:
+
+<!-- code: p: Player -->
+```rust
+let here = p.block_pos();
+let beds = here.points_of_interest(48, "minecraft:home")?; // up to 128 blocks, the nearest first
+let empty = beds.iter().filter(|b| b.free > 0).count();    // `taken`: the mobs that have it
+p.send_message(&format!("{} beds, {empty} of them empty", beds.len()));
+here.find_point_of_interest("minecraft:nether_portal")?;   // the nearest up to 256 blocks away
+```
+
+The list knows only what is loaded; the search also looks at land that is saved, and its answer comes
+to `on_place_found` too.
+
 **Showing the way:** `p.set_compass(Some(pos))` has a player's compass point to a place instead of
 the world spawn (`None`: there again), and [a mark on the locator bar](screens.md#marks-on-the-locator-bar)
 shows it without a compass. Compasses turn in circles in another dimension than the place's, and in

@@ -593,6 +593,13 @@ impl Plugin for Gems {
                     .food(FoodSpec::new(0, 0.0).drink().always_edible().effect(Effect::new("minecraft:haste", 60, 1), 1.0))
                     .leaves_eaten("minecraft:glass_bottle"),
             )
+            .item(
+                CustomItem::new("strong_ruby_tonic", "Strong Ruby Tonic", include_bytes!("../assets/ruby_tonic.png"))
+                    .max_stack(1)
+                    .glint()
+                    .food(FoodSpec::new(0, 0.0).drink().always_edible().effect(Effect::new("minecraft:haste", 60, 3), 1.0))
+                    .leaves_eaten("minecraft:glass_bottle"),
+            )
             // Like vanilla's ores: hardness 3, an iron pickaxe or better, and it drops
             // its gems rather than itself.
             .block(
@@ -961,6 +968,8 @@ impl Plugin for Gems {
             .recipe(CustomRecipe::smithing("ruby_pickaxe_upgrade", Some(RUBY_UPGRADE), "minecraft:diamond_pickaxe", Some(RUBY)).makes(RUBY_PICKAXE, 1))
             // The brewing stand: a ruby brewed into an awkward potion makes a ruby tonic.
             .recipe(CustomRecipe::brewing("ruby_tonic", "minecraft:potion", Some("minecraft:awkward"), RUBY).makes(RUBY_TONIC, 1))
+            // And glowstone brewed into the tonic a stronger one.
+            .recipe(CustomRecipe::brewing("strong_ruby_tonic", RUBY_TONIC, None, "minecraft:glowstone_dust").makes("gems:strong_ruby_tonic", 1))
             // Loot: a chest anywhere may hold a few rubies, buried treasure always holds a
             // block of ruby, and zombies a player kills drop rubies now and then instead of
             // rotten flesh.

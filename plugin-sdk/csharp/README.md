@@ -184,7 +184,7 @@ new Command("start").Run(async call =>
 | `while (await shop.Click() is { } click)` | the clicks in an [item menu](../guide/screens.md#menus-and-the-screen), which `var shop = Menus.Open(player, menu)` shows, until it is closed |
 | `await Http.Get(url)`, `Http.Send(request)` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows |
 | `await Jobs.Run(Count, input)` | long work [on another core](../guide/events.md#work-on-other-cores): a static method that makes bytes of bytes |
-| `await Places.Find(near, PlaceKind.Biome, "desert")` | the nearest [biome or structure](../guide/players.md#records-borders-and-finding-places) |
+| `await Places.Find(near, PlaceKind.Biome, "desert")` | the nearest [biome, structure or point of interest](../guide/players.md#records-borders-and-finding-places) |
 
 - After an `await` the world has moved on, and a player may have left.
 - Everything a plugin does happens on one thread, the game's, also after an `await`: no locks are needed.

@@ -1097,6 +1097,10 @@ side ([guide](plugin-sdk/README.md), in chapters).
   [guide](plugin-sdk/guide/sounds.md#other-pictures-for-the-games-own-things))
 - [x] Chestplates of plugins that glide, and wings with a picture of their own (API 0.144,
   [guide](plugin-sdk/guide/items.md#food-tools-armour-and-shields)). Looked at in Java's game, with a scripted client only on Bedrock
+- [x] What a plugin brewed is a bottle that more can be brewed into (API 0.146). Mojang's own server lets such bottles into the
+  stand; seen with scripted clients only
+- [x] Plugins find beds, bells, workstations, hives, portals and lodestones near a place, and know which are taken (API 0.146,
+  [guide](plugin-sdk/guide/players.md#records-borders-and-finding-places))
 - [x] Resource packs for Java (`.zip`) in the plugins folder, for players of both editions
   ([guide](plugin-sdk/guide/packs.md#resource-packs-for-java))
   - [x] Items with a look of their own (`item_model`, `custom_model_data`, models of boxes, armour), which Bedrock players

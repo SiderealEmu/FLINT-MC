@@ -30,7 +30,12 @@ test What there is to find, and what is not
   Alex runs /find biome minecraft:desert
   Alex sees "There is none near enough"
   Alex runs /find dragon here
-  Alex sees "Look for a structure or a biome"
+  Alex sees "Look for a structure, a biome or a point of interest"
+  Alex runs /find point minecraft:meeting
+  Alex sees "There is none near enough"
+  console runs /setblock 30 -60 0 minecraft:bell
+  Alex runs /find point #minecraft:village
+  Alex sees "minecraft:meeting is 30 blocks to the east"
 
 test A mark that goes along with somebody
   Steve joins

@@ -209,7 +209,7 @@ flint.Go(func() {
 | `for click := range shop.Clicks()` | the clicks in an [item menu](../guide/screens.md#menus-and-the-screen), which `shop, err := flint.OpenMenu(player, menu)` shows, until it is closed; `shop.Click()` is the next one |
 | `flint.Fetch(flint.NewHTTPRequest(url))` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows |
 | `flint.RunJob("count", input)` | long work [on another core](../guide/events.md#work-on-other-cores), which `flint.OnJob("count", func(input []byte) ([]byte, error) {...})` in an `init` says how to do |
-| `flint.FindNearest(near, flint.PlaceKindBiome, "minecraft:desert")` | the nearest [biome or structure](../guide/players.md#records-borders-and-finding-places) |
+| `flint.FindNearest(near, flint.PlaceKindBiome, "minecraft:desert")` | the nearest [biome, structure or point of interest](../guide/players.md#records-borders-and-finding-places) |
 
 - After a wait the world has moved on, and a player may have left.
 - Only one task runs at a time, and it is not interrupted until it waits: no mutexes are needed.

@@ -784,6 +784,9 @@ async function gemSmithBrewLoot(c, run) {
   const brew = (cd.potion_type_recipes || []).find(r => r.ingredient_id === rid('gems:ruby'))
   check('and its brewing recipe: an awkward potion and a ruby make a ruby tonic',
     brew && brew.input_item_id === potion && brew.input_item_meta === awkward && brew.output_item_id === rid('gems:ruby_tonic'), short(brew))
+  const strong = (cd.potion_type_recipes || []).filter(r => r.input_item_id === rid('gems:ruby_tonic'))
+  check('and the one that brews the tonic further, once: a bottle of a plugin\'s own',
+    strong.length === 1 && strong[0].input_item_meta === 0 && strong[0].ingredient_id === rid('minecraft:glowstone_dust') && strong[0].output_item_id === rid('gems:strong_ruby_tonic'), short(strong))
   await run('/clear')
   await run('/loot give BedPlug loot minecraft:chests/buried_treasure', 600)
   const r = await run('/clear BedPlug gems:ruby_block')

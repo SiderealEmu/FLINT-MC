@@ -7,6 +7,7 @@ use super::environment_tests::join;
 use super::redstone_tests::st;
 use super::*;
 use crate::game::mob::poi::{Kind, Occupancy, Poi};
+use crate::plugin::{BlockPos, Dimension, Host, PlaceKind};
 
 fn open(dir: &std::path::Path) -> Sim {
     let world = World::open(dir, 1, 256).unwrap();
@@ -21,6 +22,15 @@ fn open(dir: &std::path::Path) -> Sim {
         }
     }
     s
+}
+
+fn at(x: i32, y: i32, z: i32) -> BlockPos {
+    BlockPos { dimension: Dimension::Overworld, x, y, z }
+}
+
+/// What a plugin is told of the points of interest: their kind, x, how many have them and how many more may.
+fn told(s: &mut Sim, radius: u32, what: &str) -> Vec<(String, i32, u32, u32)> {
+    s.points_of_interest(at(0, -60, 0), radius, what).unwrap().into_iter().map(|p| (p.id, p.pos.x, p.taken, p.free)).collect()
 }
 
 /// Tick until the chunk's entities (and points of interest) are in.
@@ -61,6 +71,18 @@ fn points_of_interest_follow_blocks_and_survive_a_restart() {
         assert!(s.mobs.poi.acquire([6, -60, 3]));
         assert!(s.mobs.poi.acquire([1, -60, 6]));
         assert!(s.mobs.poi.is_village([0, -60, 0]));
+        let is = |id: &str, x, taken, free| (format!("minecraft:{id}"), x, taken, free);
+        assert_eq!(told(&mut s, 128, "#minecraft:village"), [is("librarian", 3, 0, 1), is("meeting", 1, 1, 31), is("home", 6, 1, 0)]);
+        assert_eq!(told(&mut s, 6, "#village"), [is("librarian", 3, 0, 1)], "a ball");
+        assert!(told(&mut s, u32::MAX, "minecraft:lodestone").is_empty());
+        for wrong in ["minecraft:cheese", "#minecraft:cheese", ""] {
+            assert!(s.points_of_interest(at(0, -60, 0), 9, wrong).is_err() && s.find_place(at(0, -60, 0), PlaceKind::PointOfInterest, wrong).is_err());
+        }
+        for far in [i32::MIN, i32::MAX] {
+            assert!(
+                s.points_of_interest(at(far, far, far), 128, "home").is_err() && s.find_place(at(far, 0, far), PlaceKind::PointOfInterest, "home").is_err()
+            );
+        }
         s.save_mobs(false);
         assert!(s.world.entities_dir().with_file_name("poi").join("r.0.0.mca").exists());
         // Broken while saved: the bell's record goes with it when the column is checked
@@ -104,11 +126,17 @@ fn points_of_interest_are_located() {
     let mut s = open(&dir);
     assert!(!s.world.is_loaded(ChunkPos { x: 10, z: 0 }));
     assert!(ask(&mut s).contains("[163, ~, 3]"));
+    // Plugins find it from another thread, and see near them only what is loaded.
+    let find = s.find_place(at(0, -60, 0), PlaceKind::PointOfInterest, "#minecraft:village").unwrap();
+    let found = std::thread::spawn(find).join().unwrap().unwrap();
+    assert_eq!((found.id.as_str(), found.pos.x, found.pos.y, found.pos.z), ("minecraft:meeting", 163, -60, 3));
+    assert!(told(&mut s, 128, "minecraft:meeting").is_empty());
     // A nearer one, in a chunk that is loaded; its points are not in memory yet.
     s.cmd.task = true;
     s.set_and_update([20, -60, 3], st("bell", &[]));
     s.cmd.task = false;
     assert!(ask(&mut s).contains("[20, ~, 3]"));
+    assert_eq!(told(&mut s, 128, "minecraft:meeting"), [("minecraft:meeting".to_string(), 20, 0, 32)]);
     let _p = join(&mut s, [0.5, -60.0, 0.5]);
     wait_for_column(&mut s, 0, 0);
     let both = |s: &mut Sim, rcon| {

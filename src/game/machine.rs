@@ -12,7 +12,7 @@ use super::item::ItemStack;
 use super::recipe::{recipes, Kind, Station};
 use crate::data::items::{self, tags};
 use crate::nbt::{Compound, Tag};
-use crate::plugin::Say;
+use crate::plugin::{Say, content};
 
 /// Vanilla `Container.MAX_STACK`: what a block container slot holds at most.
 const MAX_STACK: u8 = 99;
@@ -663,13 +663,27 @@ pub fn brewing_recipe(bottle: &ItemStack, reagent: &ItemStack) -> Option<u16> {
     })
 }
 
+/// Whether a plugin's item goes into any brewing recipe (as its bottle, or else as its reagent).
+fn brews(s: &ItemStack, bottle: bool) -> bool {
+    recipes().brewing.iter().any(|&i| match &recipes().get(i).kind {
+        Kind::Brewing { input, reagent, .. } => if bottle { &input.item } else { &reagent.item }.test(s),
+        _ => false,
+    })
+}
+
 /// `RecipePropertySet.BREWING_REAGENTS`.
 pub fn is_reagent(s: &ItemStack) -> bool {
+    if content::item_id_of(s).is_some() {
+        return brews(s, false);
+    }
     !s.is_empty() && recipes().brewing_reagents.binary_search(&s.id).is_ok()
 }
 
 /// `PotionIngredient.isPotionInput`: what a bottle slot takes.
 pub fn is_potion_input(s: &ItemStack) -> bool {
+    if content::item_id_of(s).is_some() {
+        return brews(s, true);
+    }
     !s.is_empty()
         && (recipes().brewing_inputs.binary_search(&s.id).is_ok() || tags().item("brewing_potion_inputs").is_some_and(|t| t.contains(s.id)))
 }
