@@ -444,6 +444,14 @@ fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String,
   Plants that plugins add (`CustomBlock::plant`) bend with them, unless they are drawn with a model or their
   pictures move in a way of their own (`moves`). They bend alike everywhere, in a storm too; only the shaders of the
   [companion mod](../../companion/README.md) bend them further then.
+- **Lava that glows** for Bedrock players with Vibrant Visuals. By itself its surface does not shine there.
+  Any of the game's own pictures of blocks can, by its name in Bedrock's pack; the brighter parts of the
+  picture shine more (here 40 of 255, as glowstone) than the darker ones (3):
+
+  ```rust
+  Content::new().glowing_picture("blocks/lava_still", 3, 40).glowing_picture("blocks/lava_flow", 3, 40)
+  ```
+
 - **Clicks** on them, with either button, do nothing to the world and come as
   `on_shown_block_click`, to all plugins: compare `pos` with your own.
 - **Entities** of any kind but players (`hide` is for those) can be shown to a list of players,

@@ -1173,6 +1173,8 @@ pub struct Declared {
     pub leaves: Option<(String, super::LeavesInWind)>,
     /// How small plants bend in it (`plugin::plants`), by the first plugin that says so.
     pub plants: Option<(String, super::PlantSway)>,
+    /// The game's own pictures that glow for Bedrock players (`plugin::glowing`).
+    pub glowing: Vec<(String, super::GlowingPicture)>,
     pub sounds: Vec<(String, super::CustomSound)>,
     pub mobs: Vec<(String, super::CustomMob)>,
     /// To the game's own mobs.
@@ -1448,7 +1450,7 @@ pub fn check(mut declared: Declared) -> Checked {
         }
     }
     let helmets = items.iter().any(|(_, it)| matches!(&it.behaviour, super::ItemBehaviour::Armour(a) if a.view.is_some()));
-    let extra = pack_files::check(super::repaint::and_files(declared.picture_changes, declared.pack_files), declared.look);
+    let extra = pack_files::check(super::glowing::and_files(declared.glowing, super::repaint::and_files(declared.picture_changes, declared.pack_files)), declared.look);
     let views = super::helmet_view::of_packs(&extra.java);
     let looks_of_players = (declared.own_body || helmets || !views.is_empty()).then(super::own_body::looks_of_players).flatten();
     let moves = player_moves::check(declared.player_animations);

@@ -37,3 +37,5 @@ nether.air = 0.16 0.045 0.022
 nether.mist = 0.011
 end.air = 0.075 0.055 0.105
 end.mist = 0.004
+lava.crust = 1.0
+lava.glow = 1.0
