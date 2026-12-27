@@ -48,21 +48,23 @@ pub fn equips_on_interact(item: &ItemStack) -> bool {
 
 /// `equippable.canBeSheared`, and the sound of the shears (Java, Bedrock).
 fn sheared_off(item: &ItemStack) -> Option<(&'static str, &'static str)> {
-    if component(item).is_some_and(|c| !matches!(c.get("can_be_sheared"), Some(Tag::Byte(1)))) {
+    let (own, name) = (component(item), item.info().name);
+    if own.is_some_and(|c| !matches!(c.get("can_be_sheared"), Some(Tag::Byte(1)))) {
         return None;
     }
-    let name = item.info().name;
     // (Bedrock's as BDS 1.26.71 plays them.)
-    Some(match name {
+    let usual = match name {
         "saddle" => ("item.saddle.unequip", "unsaddle"),
         "wolf_armor" => ("item.armor.unequip_wolf", "armor.unequip_wolf"),
         _ if name.ends_with("_horse_armor") => ("item.horse_armor.unequip", "armor.unequip_generic"),
         _ if name.ends_with("_nautilus_armor") => ("item.armor.unequip_nautilus", "armor.unequip_generic"),
         _ if name.ends_with("_harness") => ("entity.happy_ghast.unequip", "armor.unequip_generic"),
         _ if name.ends_with("_carpet") => ("item.llama_carpet.unequip", "unsaddle"),
-        _ if component(item).is_some() => ("item.shears.snip", "shear"),
+        _ if own.is_some() => ("", "shear"),
         _ => return None,
-    })
+    };
+    // What the data says it sounds like: nothing, if it does not say.
+    Some(own.map_or(usual, |c| (c.get("shearing_sound").and_then(crate::game::item_ways::heard).unwrap_or(""), usual.1)))
 }
 
 /// `setItemSlot` with `onEquipItem`: an item put where it is made for is heard (a saddle

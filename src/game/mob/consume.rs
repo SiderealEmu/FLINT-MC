@@ -106,9 +106,7 @@ pub fn run_effects(m: &mut Mob, cx: &mut Cx, list: Vec<Consume>) {
             }
             Consume::Teleport { diameter, directional } => teleport_randomly(m, cx, diameter as f64, directional),
             Consume::Sound(s) => {
-                if let Some(java) = crate::game::item_ways::kept_sound(s.strip_prefix("minecraft:").unwrap_or(&s)) {
-                    combat::mob_sound(m, cx, java, "", 1.0, 1.0);
-                }
+                combat::mob_sound(m, cx, s, "", 1.0, 1.0);
             }
         }
     }

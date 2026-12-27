@@ -252,16 +252,16 @@ impl Sim {
         self.swing(id);
     }
 
-    /// `ShearDispenseBehavior.tryShearEntity`, the leads part: shears from a dispenser cut
-    /// the leads of the first entity in the block in front that has any.
-    pub(super) fn dispenser_cuts_leads(&mut self, block: P) -> bool {
-        let area =
-            Aabb { min: [block[0] as f64, block[1] as f64, block[2] as f64], max: [block[0] as f64 + 1.0, block[1] as f64 + 1.0, block[2] as f64 + 1.0] };
+    /// Who has its box in block `block`, players too (but nobody who only looks on), in the order
+    /// vanilla finds them.
+    pub(super) fn all_in_block(&self, block: P) -> Vec<i32> {
+        let min = block.map(f64::from);
+        let area = Aabb { min, max: min.map(|a| a + 1.0) };
         let mobs = self.mobs.list.near(&area).into_iter().map(|m| (turn(&m.listed, m.pos), m.id));
         let players = self.players.values().filter(|p| p.gamemode != 3 && p.bb().intersects(&area)).map(|p| (turn(&p.listed, p.feet()), p.snap.id));
         let mut there: Vec<_> = mobs.chain(players).collect();
         there.sort_unstable();
-        there.into_iter().map(|t| t.1).any(|id| self.shear_off_leashes(id, None))
+        there.into_iter().map(|t| t.1).collect()
     }
 
     /// A click on an entity, as far as leads go: on a knot, on a mob (alive: a dead one

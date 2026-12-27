@@ -598,7 +598,7 @@ impl Behavior for Nautilus {
     fn save(&self, m: &Mob, c: &mut Compound) {
         if m.ty == ty::ZOMBIE_NAUTILUS {
             if let Some(n) = animal::variant_name(VARIANTS, m.data.int(meta::ZOMBIE_NAUTILUS_VARIANT)) {
-                c.insert("variant", Tag::String(format!("minecraft:{n}")));
+                c.insert("variant", Tag::String(crate::data::start_files::full(n)));
             }
         }
     }

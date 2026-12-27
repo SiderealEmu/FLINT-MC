@@ -331,8 +331,8 @@ fn shears_cut_every_lead() {
     s.mobs.list.get_mut(&a).unwrap().leash = Some(Leash::Knot(FENCE));
     step(s, 1);
     let knot = s.knot_at(FENCE).unwrap();
-    assert!(!s.dispenser_cuts_leads([20, -60, 20]), "nobody there");
-    assert!(s.dispenser_cuts_leads([10, -60, 8]));
+    assert!(!s.dispenser_shears([20, -60, 20], &ItemStack::EMPTY), "nobody there");
+    assert!(s.dispenser_shears([10, -60, 8], &ItemStack::EMPTY));
     assert_eq!((holder(s, a), there(s, knot), items(s, "lead")), (None, false, 3));
     // Shears on a knot cut everything tied to it.
     s.mobs.list.get_mut(&a).unwrap().leash = Some(Leash::Knot(FENCE));

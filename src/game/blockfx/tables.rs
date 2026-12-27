@@ -3,7 +3,6 @@
 
 use crate::data::interact_gen::{Bv, COMPOSTABLE, DISCS, POTTED};
 use crate::game::item::ItemStack;
-use crate::game::item_ways::kept_sound;
 use crate::data::items::{ITEMS, item_id};
 use crate::nbt::{Compound, Tag};
 use crate::data::blocks::registry;
@@ -131,11 +130,9 @@ impl Song {
     }
 }
 
-/// The sound a data pack's file names in `sound_event`, by its id or as a sound of its own
-/// (`{"sound_id": ...}`), without `minecraft:`.
-fn sound_event(file: &serde_json::Value) -> Option<&str> {
-    let sound = &file["sound_event"];
-    sound.as_str().or_else(|| sound["sound_id"].as_str()).map(|s| s.strip_prefix("minecraft:").unwrap_or(s))
+/// The sound a data pack's file names in `sound_event`.
+fn sound_event(file: &serde_json::Value) -> Option<&'static str> {
+    crate::game::item_ways::heard(&crate::game::predicate::json_tag(&file["sound_event"]))
 }
 
 fn kept(s: String) -> &'static str {
@@ -237,8 +234,8 @@ pub struct Horn {
 impl Horn {
     fn read(file: &serde_json::Value, title: Option<Text>) -> Horn {
         const CALLS: [&str; 8] = ["horn_call0", "horn_call1", "horn_call2", "horn_call3", "horn_call4", "horn_call5", "horn_call6", "horn_call7"];
-        let sound = sound_event(file).and_then(kept_sound).unwrap_or_default();
-        let number = sound.strip_prefix("item.goat_horn.sound.").and_then(|n| n.parse::<usize>().ok());
+        let sound = sound_event(file).unwrap_or_default();
+        let number = sound.trim_start_matches("minecraft:").strip_prefix("item.goat_horn.sound.").and_then(|n| n.parse::<usize>().ok());
         let num = |k: &str| file[k].as_f64().unwrap_or(0.0) as f32;
         Horn {
             sound,

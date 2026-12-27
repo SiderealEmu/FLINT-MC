@@ -1477,17 +1477,7 @@ fn block_age(s: u16, mossiness: f32, r: &mut Random) -> Option<u16> {
     None
 }
 
-/// `BlockState.withPropertiesOf`: copies the properties both blocks have.
-pub fn with_properties_of(target: u16, from: u16) -> u16 {
-    let r = registry();
-    let mut s = target;
-    for (k, v) in r.props(from) {
-        if has_prop(s, k) {
-            s = with_prop(s, k, v);
-        }
-    }
-    s
-}
+pub use crate::world::worldgen::feature::state::with_properties_of;
 
 fn blackstone(s: u16) -> Option<u16> {
     let to = match block_name(s) {

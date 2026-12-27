@@ -168,9 +168,9 @@ impl Sim {
         self.spawn_built(&found, m, 50.0);
     }
 
-    /// `WitherSkullBlock.canSpawnMob`: a wither waits for its last skull at `p`.
-    pub(super) fn can_spawn_wither(&self, p: P) -> bool {
-        p[1] >= self.dim().min_y() + 2 && self.s.difficulty != 0 && self.find_pattern(WITHER_BASE, Made::Wither, p).is_some()
+    /// `WitherSkullBlock.canSpawnMob`: a wither waits for its last skull at `p`, and the item is one.
+    pub(super) fn can_spawn_wither(&self, p: P, item: &ItemStack) -> bool {
+        item.info().name == "wither_skeleton_skull" && p[1] >= self.dim().min_y() + 2 && self.s.difficulty != 0 && self.find_pattern(WITHER_BASE, Made::Wither, p).is_some()
     }
 
     /// `spawnGolemInWorld`: the golem stands where its feet were, facing south. An iron golem

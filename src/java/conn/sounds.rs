@@ -8,10 +8,14 @@ pub(super) fn put_sound(b: &mut Vec<u8>, java: &str) {
     match crate::game::sound_id(java) {
         Some(id) => b.var(id + 1),
         None => {
-            b.var(0); // a direct sound event: identifier, no fixed range
+            b.var(0); // a direct sound event: identifier, and how far it carries if that is fixed
             // (That of a plugin's block may be a plugin's own.)
             if java.contains(':') { b.str(java) } else { b.str(&format!("minecraft:{java}")) }
-            b.bool(false);
+            let range = crate::game::enchant_fx::sound_range(java);
+            b.bool(range.is_some());
+            if let Some(r) = range {
+                b.f32_be(r);
+            }
         }
     }
 }

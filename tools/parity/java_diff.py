@@ -388,6 +388,15 @@ class Bot(javabot.Client):
                 v, j = rvi(d, j)
             elif t == 3:
                 v, j = f'{struct.unpack_from(">f", d, j)[0]:.4g}', j + 4
+            elif t in (11, 13):
+                n = 1 + d[j] * (8 if t == 11 else 16)
+                v, j = d[j + 1:j + n].hex(), j + n
+            elif t == 18:
+                # (A villager's kind, profession and level.)
+                v = []
+                for _ in range(3):
+                    n, j = rvi(d, j)
+                    v.append(n)
             elif t in (5, 6):
                 j += t == 6
                 v, j = text(d, j) if t == 5 or d[j - 1] else (None, j)
