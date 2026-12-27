@@ -848,6 +848,23 @@ impl Sim {
         self.seen_near(area, here, true, &Kinds::All, None, |_| true).iter().map(|e| e.id()).collect()
     }
 
+    /// `ents_near` for a blast that reaches `far` around `center`. Light entities it does not reach are
+    /// left out: they stay where they are while it hits the others.
+    pub(in crate::game::sim) fn ents_in_blast(&self, area: &Aabb, center: [f64; 3], far: f64) -> Vec<i32> {
+        let mut found: Vec<Seen> = self.players.values().filter(|p| p.bb().intersects(area)).map(Seen::Player).collect();
+        found.sort_unstable_by_key(|e| e.place());
+        let players = found.len();
+        // (A little further, for whoever looks closely to say no.)
+        found.extend(self.entities.near_within(area, center, far + 1.0e-3).into_iter().map(Seen::Light));
+        let lights = found.len() - players;
+        found.extend(self.mobs.list.near(area).into_iter().map(|m| Seen::Mob(m)));
+        // (Each kind by itself is in order, but for the players.)
+        if players > 0 || lights > 0 && lights < found.len() {
+            found.sort_by_cached_key(|e| e.turn());
+        }
+        found.iter().map(|e| e.id()).collect()
+    }
+
     /// Whether an entity is one a selector means.
     fn matches(&self, look: &Look, e: Seen) -> bool {
         let sel = look.sel;

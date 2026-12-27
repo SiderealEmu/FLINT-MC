@@ -471,6 +471,15 @@ impl Blocks {
             Seen::Cells(_) => std::array::from_fn(|n| self.get(i & !0x333 | (n & 0x30) << 4 | (n & 0xc) << 2 | n & 3)),
         }
     }
+    /// Its rows of sixteen blocks, four bits each, and what the numbers stand for, if that is how
+    /// they lie there.
+    #[inline]
+    pub(super) fn plain_rows(&self) -> Option<(&[u64; 256], &[u16])> {
+        match self.0.see() {
+            Seen::Plain(p) if p.idx.bits == 4 => Some((p.idx.data.as_array()?, &p.palette)),
+            _ => None,
+        }
+    }
     /// Layer `y` of a section: a number for each block, and what the numbers stand for (that in
     /// `one`, if there is only one).
     pub(super) fn layer<'a>(&'a self, y: usize, room: &'a mut [u16; 320], one: &'a mut u16) -> (&'a [u16; 256], &'a [u16]) {

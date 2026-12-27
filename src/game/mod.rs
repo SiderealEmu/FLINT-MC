@@ -1737,6 +1737,8 @@ pub struct Control {
     /// What a plugin has the server list say in place of these settings.
     pub listing: parking_lot::RwLock<Option<Arc<Listing>>>,
     pub max_players: std::sync::atomic::AtomicI32,
+    /// The game mode of newcomers, which Bedrock's lists show.
+    pub gamemode: std::sync::atomic::AtomicU8,
     pub enable_status: std::sync::atomic::AtomicBool,
     pub hide_online_players: std::sync::atomic::AtomicBool,
     pub accepts_transfers: std::sync::atomic::AtomicBool,
@@ -1764,6 +1766,7 @@ impl Default for Control {
             motd: parking_lot::RwLock::new(Arc::from("A Minecraft Server")),
             listing: Default::default(),
             max_players: std::sync::atomic::AtomicI32::new(20),
+            gamemode: Default::default(),
             enable_status: std::sync::atomic::AtomicBool::new(true),
             hide_online_players: Default::default(),
             accepts_transfers: Default::default(),
@@ -1841,6 +1844,7 @@ impl Control {
         use std::sync::atomic::Ordering::Relaxed;
         *self.motd.write() = Arc::from(cfg.motd.as_str());
         self.max_players.store(cfg.max_players.min(i32::MAX as usize) as i32, Relaxed);
+        self.gamemode.store(cfg.gamemode_id(), Relaxed);
         self.enable_status.store(cfg.enable_status, Relaxed);
         self.hide_online_players.store(cfg.hide_online_players, Relaxed);
         self.accepts_transfers.store(cfg.accepts_transfers, Relaxed);

@@ -142,6 +142,16 @@ macro_rules! logged {
                 rouse(e, &mut self.rest);
                 Some(e)
             }
+            /// The same, to change one in a way that moves it nowhere: a search still finds it where it was.
+            #[allow(dead_code)]
+            #[inline]
+            pub fn still_one(&mut self, id: i32) -> Option<&mut $of> {
+                self.touched.one(id);
+                let e = back(&mut self.map, &self.loans).get_mut(&id)?;
+                e.listed_mut().lent = self.sections.moment();
+                rouse(e, &mut self.rest);
+                Some(e)
+            }
             /// Brings one that was left out to where it would be, for those who only look at it.
             #[inline]
             pub fn wake(&mut self, id: i32) {
@@ -435,6 +445,24 @@ macro_rules! logged {
             #[allow(dead_code)]
             pub fn bodies_near(&self, area: &Aabb) -> Vec<&$of> {
                 self.found(area, false, |_| true)
+            }
+
+            /// Those of them that are no further from `p` than `far`, in the same order.
+            #[allow(dead_code)]
+            pub fn near_within(&self, area: &Aabb, p: [f64; 3], far: f64) -> Vec<&$of> {
+                let mut found = Vec::new();
+                let within = |e: &$of| (0..3).map(|a| (e.at()[a] - p[a]).powi(2)).sum::<f64>() <= far * far;
+                self.look_if(area, true, |e| e.dist_sqr(p) <= far * far, within, |e| {
+                    found.push(e);
+                    false
+                });
+                self.in_turn(&mut found);
+                #[cfg(test)]
+                {
+                    let ids = |l: &[&$of]| l.iter().map(|e| e.listed().id).collect::<Vec<_>>();
+                    assert_eq!(ids(&found), ids(&self.found(area, true, within)), "a search around a place found others than one in a box");
+                }
+                found
             }
 
             /// Calls `f` with those of them that `want` lets pass, in no order.

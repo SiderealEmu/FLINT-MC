@@ -525,15 +525,7 @@ fn visual(state: u16) -> Visual {
 }
 
 fn clip_shapes<V: BlockView + ?Sized>(v: &V, who: &Who, from: [f64; 3], to: [f64; 3], fluids: bool, shapes: Shapes) -> Option<([f64; 3], [i32; 3])> {
-    if from == to {
-        return None;
-    }
-    // Vanilla nudges both ends by -1e-7 (`Mth.lerp(-1.0E-7, ...)`).
-    let lerp = |t: f64, a: f64, b: f64| a + t * (b - a);
-    let (tx, ty, tz) = (lerp(-1.0e-7, to[0], from[0]), lerp(-1.0e-7, to[1], from[1]), lerp(-1.0e-7, to[2], from[2]));
-    let (fx, fy, fz) = (lerp(-1.0e-7, from[0], to[0]), lerp(-1.0e-7, from[1], to[1]), lerp(-1.0e-7, from[2], to[2]));
-    let (mut x, mut y, mut z) = (fx.below(), fy.below(), fz.below());
-    let test = |x: i32, y: i32, z: i32| -> Option<[f64; 3]> {
+    let test = |x: i32, y: i32, z: i32| -> Option<([f64; 3], [i32; 3])> {
         let s = v.block(x, y, z);
         let mut best: Option<(f64, [f64; 3])> = None;
         let mut try_box = |b: [f64; 6]| {
@@ -565,17 +557,33 @@ fn clip_shapes<V: BlockView + ?Sized>(v: &V, who: &Who, from: [f64; 3], to: [f64
                 try_box([0.0, 0.0, 0.0, 1.0, h, 1.0]);
             }
         }
-        best.map(|b| b.1)
+        best.map(|b| (b.1, [x, y, z]))
     };
-    if let Some(p) = test(x, y, z) {
-        return Some((p, [x, y, z]));
+    walk_ray(from, to, test)
+}
+
+/// The cells a line passes, one after another as `BlockGetter.traverseBlocks` visits them, until `f`
+/// finds something in one.
+#[inline(always)]
+fn walk_ray<T>(from: [f64; 3], to: [f64; 3], mut f: impl FnMut(i32, i32, i32) -> Option<T>) -> Option<T> {
+    if from == to {
+        return None;
+    }
+    // Vanilla nudges both ends by -1e-7 (`Mth.lerp(-1.0E-7, ...)`).
+    let lerp = |t: f64, a: f64, b: f64| a + t * (b - a);
+    let (tx, ty, tz) = (lerp(-1.0e-7, to[0], from[0]), lerp(-1.0e-7, to[1], from[1]), lerp(-1.0e-7, to[2], from[2]));
+    let (fx, fy, fz) = (lerp(-1.0e-7, from[0], to[0]), lerp(-1.0e-7, from[1], to[1]), lerp(-1.0e-7, from[2], to[2]));
+    let (mut x, mut y, mut z) = (fx.below(), fy.below(), fz.below());
+    if let Some(t) = f(x, y, z) {
+        return Some(t);
     }
     let (dx, dy, dz) = (tx - fx, ty - fy, tz - fz);
     let (sx, sy, sz) = (dx.signum() as i32, dy.signum() as i32, dz.signum() as i32);
     let ddx = if sx == 0 { f64::MAX } else { sx as f64 / dx };
     let ddy = if sy == 0 { f64::MAX } else { sy as f64 / dy };
     let ddz = if sz == 0 { f64::MAX } else { sz as f64 / dz };
-    let frac = |v: f64| v - v.floor();
+    // (The same as `v - v.floor()`, which is a call for every number on older processors.)
+    let frac = |v: f64| if v.abs() < 1.0e9 { v - v.below() as f64 } else { v - v.floor() };
     let mut tmx = ddx * if sx > 0 { 1.0 - frac(fx) } else { frac(fx) };
     let mut tmy = ddy * if sy > 0 { 1.0 - frac(fy) } else { frac(fy) };
     let mut tmz = ddz * if sz > 0 { 1.0 - frac(fz) } else { frac(fz) };
@@ -600,11 +608,33 @@ fn clip_shapes<V: BlockView + ?Sized>(v: &V, who: &Who, from: [f64; 3], to: [f64
             z += sz;
             tmz += ddz;
         }
-        if let Some(p) = test(x, y, z) {
-            return Some((p, [x, y, z]));
+        if let Some(t) = f(x, y, z) {
+            return Some(t);
         }
     }
     None
+}
+
+/// Whether something solid lies between two points (`clip_for` finds anything), for whoever knows of
+/// many places that nothing is in the way there: only the blocks of those cells are asked for of which
+/// `clear` does not say so.
+#[inline]
+pub fn is_blocked<V: BlockView + ?Sized>(v: &V, who: &Who, from: [f64; 3], to: [f64; 3], clear: impl Fn(i32, i32, i32) -> bool) -> bool {
+    walk_ray(from, to, |x, y, z| {
+        if clear(x, y, z) {
+            return None;
+        }
+        is_in_way(v.block(x, y, z), [x, y, z], who, from, to).then_some(())
+    })
+    .is_some()
+}
+
+/// Whether a line meets something solid of a block (it comes through its cell).
+#[inline]
+pub fn is_in_way(state: u16, p: [i32; 3], who: &Who, from: [f64; 3], to: [f64; 3]) -> bool {
+    let at = p.map(|c| c as f64);
+    let hit = |b: &[f32; 6]| ray_box(from, to, std::array::from_fn(|a| at[a] + b[a] as f64), std::array::from_fn(|a| at[a] + b[a + 3] as f64)).is_some();
+    collide::boxes(state, p, who).iter().any(hit)
 }
 
 /// Where along `from`..`to` (0..1) a segment enters a box, if it does. A segment that only

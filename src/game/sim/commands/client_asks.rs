@@ -347,6 +347,7 @@ mod tests {
         asks(&mut s, boss, rule("random_tick_speed", "x"));
         asks(&mut s, boss, ClientAsk::Operator { who: guest, op: true });
         assert_eq!((s.s.difficulty, s.s.gamemode, s.players[&boss].gamemode, s.rules.bool("keep_inventory")), (3, 2, 1, true));
+        assert_eq!(s.cmd.control.gamemode.load(std::sync::atomic::Ordering::Relaxed), s.s.gamemode, "the server lists say so");
         assert!(s.level_of(guest) >= 2 && s.players[&guest].snap.op);
         let got = drain(&mut rx);
         assert!(!got.iter().any(|e| matches!(&**e, Event::Message { .. })), "{got:?}");
