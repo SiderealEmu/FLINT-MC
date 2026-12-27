@@ -515,6 +515,14 @@ pub fn lags(shown: &Shown) -> Option<(i32, Lag)> {
 const STEP: f64 = 0.25;
 
 impl Shown {
+    /// Whether something held is as good as there, and turned like this: nobody sees less than a
+    /// hundredth of a block or a tenth of a degree. (Told of it once it is more.)
+    fn is_about_at(&self, pos: [f64; 3], turn: [f32; 4]) -> bool {
+        let (a, b) = (self.turn, turn);
+        let same = (0..4).map(|i| a[i] * b[i]).sum::<f32>().signum();
+        (0..3).all(|i| (self.pos[i] - pos[i]).abs() < 0.01) && (0..4).all(|i| (a[i] - b[i] * same).abs() < 8e-4)
+    }
+
     /// The block a display is to be drawn as by itself, from here on.
     fn stand_still(&mut self, id: i32, group: i32) {
         (self.second, self.group) = (false, if group == 0 { id } else { group });
@@ -3201,6 +3209,18 @@ pub fn askew(id: i32, shown: &Shown) -> Option<MobUpdate> {
     (!straight).then_some(MobUpdate::Piece { id, pos: shown.pos, turn })
 }
 
+/// Such a block comes into view held already: the packets for it. `None` if nothing can hold it.
+/// (Else each block of a ship under way would come twice, first as a falling block.)
+pub fn come_held(id: i32, shown: &mut Shown) -> Option<Vec<(u32, Vec<u8>)>> {
+    let Some(MobUpdate::Piece { turn, .. }) = askew(id, shown) else { return None };
+    let (data, mut out) = (shown.display.clone()?, Vec::new());
+    (shown.turn, shown.second) = (turn, true); // (`hold_piece` takes the other number)
+    hold_piece(id, &data, shown, &mut out);
+    shown.replaced = None;
+    shown.second = false;
+    (shown.form == Form::Held).then_some(out)
+}
+
 /// Have something hold a structure's block, turned as it is now (`Shown::turn`): that glides on
 /// the client, which a falling block does not. True if it was held already and still is. False
 /// too for what cannot be held, which goes on in steps.
@@ -3334,6 +3354,9 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
             }
         }
         MobUpdate::Piece { id, pos, turn } => {
+            if shown.form == Form::Held && shown.is_about_at(*pos, *turn) {
+                return;
+            }
             (shown.pos, shown.turn) = (*pos, *turn);
             let Some(data) = shown.display.clone() else { return };
             if hold_piece(*id, &data, shown, out) {
@@ -4170,6 +4193,26 @@ mod tests {
         assert!(askew(9, &Shown::of(&spawn(d.clone()), false)).is_none());
         d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.6, 0.0, 0.8]);
         assert!(matches!(askew(9, &Shown::of(&spawn(d.clone()), false)), Some(MobUpdate::Piece { turn: [0.0, 0.6, 0.0, 0.8], .. })));
+        // It is held from the start, under its own number.
+        let mut shown = Shown::of(&spawn(d.clone()), false);
+        let out = come_held(9, &mut shown).unwrap();
+        assert_eq!(kinds(&out)[..2], [ADD_ACTOR, MOB_EQUIPMENT]);
+        let mut r = crate::net::buf::Reader::new(&out[0].1);
+        assert_eq!((r.zz64().unwrap(), r.uvar64().unwrap(), r.str(64).unwrap()), (9, 9, "minecraft:fox"));
+        assert!(shown.form == Form::Held && shown.replaced.is_none() && actor(9, &shown) == 9 && lags(&shown).is_none());
+        // Moves too small to see are not told, until they are more together.
+        let at = shown.pos;
+        let mut go = |x: f64| {
+            let mut out = Vec::new();
+            update(&MobUpdate::Piece { id: 9, pos: [at[0] + x, at[1], at[2]], turn: [0.0, 0.6, 0.0, 0.8] }, &mut shown, &mut out);
+            kinds(&out)
+        };
+        assert!(go(0.004).is_empty() && go(0.008).is_empty());
+        assert_eq!(go(0.012), [MOVE_ACTOR_ABSOLUTE]);
+        // A door comes as a falling block.
+        d.vals[m::BLOCK_DISPLAY_BLOCK_STATE as usize] = Value::State(door);
+        let mut shown = Shown::of(&spawn(d.clone()), false);
+        assert!(come_held(9, &mut shown).is_none() && shown.form == Form::Own && actor(9, &shown) == 9);
         // (Nothing holds those of a very large structure.)
         d.piece = Some(Piece::Block { state: stone, at: [0.0; 3], tall: 0.0, many: true });
         assert!(askew(9, &Shown::of(&spawn(d), false)).is_none());
