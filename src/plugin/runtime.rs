@@ -762,11 +762,20 @@ fn no_sleep(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         fn resolution(&mut self) -> wasmtime::Result<Duration> {
             monotonic_clock::Host::resolution(&mut self.0)
         }
-        fn subscribe_instant(&mut self, _when: Instant) -> wasmtime::Result<wasmtime::component::Resource<wasmtime_wasi::p2::DynPollable>> {
+        fn subscribe_instant(&mut self, when: Instant) -> wasmtime::Result<wasmtime::component::Resource<wasmtime_wasi::p2::DynPollable>> {
+            let now = monotonic_clock::Host::now(&mut self.0)?;
+            slept(when.saturating_sub(now));
             monotonic_clock::Host::subscribe_duration(&mut self.0, 0)
         }
-        fn subscribe_duration(&mut self, _wait: Duration) -> wasmtime::Result<wasmtime::component::Resource<wasmtime_wasi::p2::DynPollable>> {
+        fn subscribe_duration(&mut self, wait: Duration) -> wasmtime::Result<wasmtime::component::Resource<wasmtime_wasi::p2::DynPollable>> {
+            slept(wait);
             monotonic_clock::Host::subscribe_duration(&mut self.0, 0)
+        }
+    }
+    // (A pause between two messages that is none is hard to understand.)
+    fn slept(nanoseconds: u64) {
+        if nanoseconds >= 1_000_000 {
+            super::odd::say("a plugin cannot sleep, or the whole game would wait with it: it goes on at once. What is to come later is for `schedule`, or for `await sleep(...)` where its language has that".into());
         }
     }
     linker.allow_shadowing(true);

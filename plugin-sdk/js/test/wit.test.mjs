@@ -84,6 +84,7 @@ test('names that are only elsewhere are told with what belongs in their place', 
     for (const name of ['broadcast', 'brodcast']) assert.equal(undefinedName(name), `there is no ${name}: did you mean server.broadcast?`)
     assert.match(undefinedName('module'), /there is no module here: .*`export default plugin/)
     assert.equal(undefinedName('xyzzy'), undefined)
+    assert.match(undefinedName('logger'), /`console.log\(\.\.\.\)` writes into the log/)
     assert.match(missing('server', 'on'), /there is no server.on: events are functions of the plugin/)
     assert.equal(missing('server', 'broadcast'), undefined)
     assert.match(nothingAt('event', 'player'), /^there is no event.player: an event is told of everything by itself, such as onJoin/)

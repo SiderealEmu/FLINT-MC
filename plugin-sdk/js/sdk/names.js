@@ -91,6 +91,7 @@ export function inPlaceOf(module) {
 
 /** What to write in place of a name that stands alone and means nothing. */
 export function undefinedName(name) {
+  if (/^_*(log|logger|logging|print|println)$/i.test(name)) return `there is no ${name}: \`console.log(...)\` writes into the log, and \`console.warn(...)\` a warning`
   const why = notHere[same[name] ?? name]
   if (why) return `there is no ${name} here: ${why}`
   const called = Object.keys(things.server).filter(one => apart(name.toLowerCase(), one.toLowerCase()) <= Math.floor(name.length / 5))
@@ -105,6 +106,7 @@ export function missing(of, name) {
   if (of === 'server' && /^(on|once|addListener|addEventListener|listen|subscribe|register(Events?|Listener))$/.test(name)) return `there is no server.${name}: events are functions of the plugin, such as onJoin(player) { ... } beside its name`
   if (of === 'server' && /^(command|addCommand)$/.test(name)) return `there is no server.${name}: commands belong to the plugin, such as commands: { heal: ({ player }) => { ... } } beside its name`
   if (of === 'server' && written.includes(name)) return `there is no server.${name}: \`${name}\` stands by itself, without \`server\``
+  if (of === 'db') return `there is no db.${name}: did you mean db.all(sql, ...) or db.get(sql, ...), which ask, or db.run(sql, ...), which changes something?`
   const all = Object.keys(things[of])
   const said = hint(name, all, of === 'server' && elsewhere.calls, one => `${of}.${one}`)
   return `there is no ${of}.${name}${said ? `: ${said}` : all.length < 9 ? `, but ${all.join(', ')}` : ''}`

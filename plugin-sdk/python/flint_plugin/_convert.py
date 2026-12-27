@@ -576,5 +576,9 @@ def convert_all(name: str, params, values) -> tuple:
             # Which value belongs where, if it was one of the call's own.
             if len(params) > 1 and str(error).startswith((f"{name}: {param} is ", *([f"{name}: {param} "] if "nothing there: it can" in str(error) else []))):
                 error.args = (f"{error} ({name} takes {', '.join(one[0] for one in params)})",)
+            if name == "open_inventory" and isinstance(value, dict) and "items" in value:
+                error.args = (f"{error}: `open_menu(player, title=..., rows=..., items=...)` shows a chest of the plugin's own",)
+            if name == "schedule" and callable(value):
+                error.args = (f"{error}: `after(20, run)` and `every(20, run)` run a function",)
             raise
     return tuple(out)

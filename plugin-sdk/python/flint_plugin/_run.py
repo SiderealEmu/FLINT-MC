@@ -130,10 +130,25 @@ def _answer(event: str, value):
         return _ALLOW[event]
 
 
+_too_late = set()
+
+
+def _answered_late(event: str, value):
+    """What an `async` function had to say after all, and nobody could wait for."""
+    if event in _too_late or value is None or value is True:
+        return
+    try:
+        _convert.convert(_flint_tables.events[event][2], "cancel" if value is False else value, event)
+    except Exception:
+        return  # (It never was an answer.)
+    _too_late.add(event)
+    server.log("warn", f"what on.{event} returned came too late: it had waited for something (`await`), and the event cannot wait. Decide before the first `await`")
+
+
 def _ask_all(event: str, *args):
     """Calls the functions for an event, until one has something to say to it but "let it happen"."""
     for run in on._handlers.get(event, ()):
-        result = call(f"on.{event}", run, *args)
+        result = call(f"on.{event}", run, *args, late=lambda value: _answered_late(event, value))
         if result is not None and result is not True:
             return result
     return None
@@ -292,7 +307,8 @@ class _Plugin:
             _words.register()
             _loop.start_early()
             for run in on._handlers.get("enable", ()):
-                result = run()
+                with _loop.running():
+                    result = run()
                 if hasattr(result, "__await__"):
                     # One that waits for something goes on later: from then on its errors are logged.
                     task = loop.create_task(result, name="on.enable")
@@ -300,7 +316,7 @@ class _Plugin:
                     if task.done():
                         task.result()
                 loop.run_ready()
-        except Exception as error:
+        except (Exception, SystemExit) as error:
             raise Err(trace(error)) from None
 
     def disable(self):

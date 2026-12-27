@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import ast
+import builtins
 import os
 import re
 import runpy
 import shutil
 import subprocess
+import symtable
 import sys
 import tempfile
 import tomllib
@@ -16,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .generate import Stubs, instead_of, read_defaults, tables
-from .wit import Api, read_wit, snake, wit_of
+from .wit import Api, pascal, read_wit, snake, wit_of
 
 HERE = Path(__file__).resolve().parent
 SDK = HERE.parent / "flint_plugin"
@@ -69,6 +71,9 @@ def entry_of(folder: Path, project: dict) -> str:
         path = folder.joinpath(*name.split("."))
         if path.with_suffix(".py").exists() or (path / "__init__.py").exists():
             return name
+    # (There is no choice.)
+    if not named and len(only := [path.stem for path in folder.glob("*.py") if path.stem.isidentifier()]) == 1:
+        return only[0]
     raise Problem(f"{folder} has no {named or 'plugin.py'}")
 
 
@@ -135,16 +140,55 @@ def own_files(folder: Path) -> list[Path]:
     return sorted(found)
 
 
+def names_given() -> list[str]:
+    """What `from flint_plugin import *` brings."""
+    code = (SDK / "__init__.py").read_text("utf-8")
+    return [*ast.literal_eval(re.search(r"^__all__ = (\[.*?^\])", code, re.M | re.S)[1]), "Ok", "Err", *map(pascal, api().types)]
+
+
+def nameless_in(text: str, given: list[str]) -> list[tuple[int, str]]:
+    """The names that a file asks for and nobody ever gave to anything, with the lines where they stand first.
+    Python itself says so only once it gets there."""
+    if re.search(r"\bNameError\b|\bglobals\(\)|\bexec\(", text):
+        return []  # (It knows what it does.)
+    there, asked, tree = {*dir(builtins), "__file__", "__path__"}, set(), ast.parse(text)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and any(name.name == "*" for name in node.names):
+            if node.module != "flint_plugin":
+                return []  # (Who knows what that brings.)
+            there.update(given)
+    scopes = [symtable.symtable(text, "", "exec")]
+    for scope in scopes:
+        scopes += scope.get_children()
+        for symbol in scope.get_symbols():
+            if scope is not scopes[0] and not symbol.is_global():
+                continue
+            if symbol.is_assigned() or symbol.is_imported() or symbol.is_namespace():
+                there.add(symbol.get_name())
+            elif symbol.is_referenced():
+                asked.add(symbol.get_name())
+    found = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in asked - there:
+            found[node.id] = min(found.get(node.id, node.lineno), node.lineno)
+    return [(line, name) for name, line in found.items()]
+
+
 def unknown_in(folder: Path, known: list[str]) -> list[str]:
-    """What the plugin's files call of `server` that is no call of it, each with its place. What they look for
-    first (`hasattr(server, "new_call")`) is left out."""
-    odd, calls, hint = [], instead_of(defaults()), runpy.run_path(str(SDK / "_meant.py"))["hint"]
+    """What the plugin's files name that there is not, and what they call of `server` that is no call of it, each with
+    its place. What they look for first (`hasattr(server, "new_call")`) is left out."""
+    odd, calls, meant = [], instead_of(defaults()), runpy.run_path(str(SDK / "_meant.py"))
+    given = names_given()
     for file in own_files(folder):
         text = file.read_text("utf-8", "replace")
         try:
             nodes = list(ast.walk(ast.parse(text)))
         except (SyntaxError, ValueError):
             continue  # (Told when it is run.)
+        lines = text.splitlines()
+        for line, name in nameless_in(text, given):
+            said = meant["nameless"](name, lines[line - 1], given, known, calls)
+            odd.append((file, line, f"there is no {name}" + (f": {said}" if said else "")))
         ours = {name.asname or name.name for node in nodes if isinstance(node, ast.ImportFrom) and node.module == "flint_plugin" for name in node.names}
         theirs = any(isinstance(node, ast.Name) and node.id == "server" and isinstance(node.ctx, ast.Store) or isinstance(node, ast.arg) and node.arg == "server" for node in nodes)
         if theirs or not ours & {"server", "*"}:
@@ -154,7 +198,7 @@ def unknown_in(folder: Path, known: list[str]) -> list[str]:
             if not isinstance(call, ast.Attribute) or not isinstance(call.value, ast.Name) or call.value.id != "server":
                 continue
             if call.attr not in known and not re.search(rf"[\"']{re.escape(call.attr)}[\"']", text):
-                said = hint(call.attr, known, calls)
+                said = meant["hint"](call.attr, known, calls)
                 odd.append((file, node.lineno, f"there is no server.{call.attr}" + (f": {said}" if said else "")))
     return [f"{file.relative_to(folder)}:{line}: {why}" for file, line, why in sorted(odd)]
 

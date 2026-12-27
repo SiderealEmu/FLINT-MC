@@ -15,10 +15,16 @@ import _flint_tables as _tables
 
 from . import server
 from ._convert import called_here
-from ._meant import hint
+from ._meant import hint, nameless
 
 _SOMEBODY = ("player", "entity", "mob")
 _WEB = ": `await fetch(url)` asks web pages"
+# What Python says of what a plugin cannot do, and what there is for it.
+_NOT_HERE = {
+    "can't start new thread": "a plugin has one thread: `async` functions wait side by side, and a `@job` works on another core",
+    "[Errno -4] Non-recoverable": "a plugin opens no connections by itself: `await fetch(url)` asks web pages, and there are `websocket` and `tcp`",
+    "wasi does not support processes": "a plugin cannot start other programs",
+}
 _ready = collections.deque()
 _tasks = {}  # what runs in a tick to come, by the number the server knows it by
 _early = []  # what was to start before there was a server
@@ -36,6 +42,7 @@ def trace(error: BaseException) -> str:
             said = f"{type(error).__name__}: {error}{_WEB if error.name in ('requests', 'httpx', 'aiohttp', 'urllib3') else ''}"
         else:
             said = "".join(traceback.format_exception_only(error)).rstrip()
+            said += next((f": {why}" for what, why in _NOT_HERE.items() if what in said), "")
         if isinstance(error, AttributeError):
             # (What the SDK says is enough, and Python knows nothing of what only the server has.)
             if error.obj is server or "did you mean" in str(error):
@@ -64,6 +71,11 @@ def _call(name) -> str:
 
 def _of_somebody(name, somebody) -> str | None:
     """What the server does with a player or a mob, for somebody who asked them for it: `player.send_message`."""
+    word, own = name.lower().replace("_", ""), _tables.reads.get(type(somebody).__name__, {})
+    if word in own:
+        return f"did you mean {own[word]}?"
+    if type(somebody) is int and (word in _tables.reads["Entity"] or name in ("uuid", "kind", "location", "health", "name")):
+        return "that number is the id of a player or another entity, and server.get_entity(id) says who that is"
     if name in server.__all__:
         return f"did you mean {_call(name)}?"
     if not hasattr(somebody, "id"):
@@ -80,16 +92,8 @@ def _instead_of(error: NameError) -> str | None:
     """What somebody meant who wrote a name that there is not: `broadcast(...)`, `world.set_block(...)`."""
     from . import __all__ as given
 
-    if error.name in given:
-        return f"write `from flint_plugin import {error.name}` at the top"
-    if called := [error.name] if error.name in server.__all__ else difflib.get_close_matches(error.name, server.__all__, 2, 0.88):
-        return f"did you mean {', '.join(f'server.{name}' for name in called)}?"
     line = next((frame.line or "" for frame in reversed(traceback.extract_tb(error.__traceback__, limit=-1))), "")
-    asked = re.findall(rf"\b{re.escape(error.name)}\.(\w+)", line)
-    close = [f"server.{name}" for name in asked if name in server.__all__] or difflib.get_close_matches(error.name, given, 3, 0.75)
-    if close:
-        return f"did you mean {', '.join(close)}?"
-    return next(filter(None, (hint(name, (), _tables.instead) for name in (*asked, error.name))), None)
+    return nameless(error.name, line, given, server.__all__, _tables.instead)
 
 
 def short(text: str) -> str:
@@ -119,14 +123,11 @@ class _Loop(asyncio.AbstractEventLoop):
         """Runs everything that need not wait any longer."""
         if not _ready:
             return
-        asyncio._set_running_loop(self)
-        try:
+        with running():
             while _ready:
                 handle = _ready.popleft()
                 if not handle._cancelled:
                     handle._run()
-        finally:
-            asyncio._set_running_loop(None)
 
     def call_soon(self, callback, *args, context=None):
         handle = asyncio.Handle(callback, args, self, context)
@@ -184,6 +185,19 @@ class _Loop(asyncio.AbstractEventLoop):
 loop = _Loop()
 
 
+class running:
+    """`with running():` what `asyncio` is asked in there finds the loop, as in `asyncio.create_task(...)`."""
+
+    __slots__ = ("before",)
+
+    def __enter__(self):
+        self.before = asyncio._get_running_loop()
+        asyncio._set_running_loop(loop)
+
+    def __exit__(self, *_):
+        asyncio._set_running_loop(self.before)
+
+
 class Later:
     """Something that runs later, or again and again. `cancel()` ends it."""
 
@@ -232,21 +246,46 @@ async def _watched(what: str, coroutine):
         return await coroutine
     except asyncio.CancelledError:
         pass
-    except Exception as error:
+    except (Exception, SystemExit) as error:
         failed(what, error)
 
 
-def call(what: str, run, *args):
-    """Runs a part of the plugin, and whatever need not wait any longer after it."""
-    result = None
+def _run_at_once(main, **_):
+    main.close()
+    raise RuntimeError("a plugin's `async` functions run by themselves, so there is no `asyncio.run`: `asyncio.create_task(...)` starts one, and those after `@on...`, `@command` and `@every` can be `async`")
+
+
+_slept, _sleep = [], time.sleep
+
+
+def _no_sleep(seconds):
+    if not server._state["running"]:
+        return _sleep(seconds)
+    if seconds > 0 and not _slept:
+        _slept.append(seconds)
+        at = next((f" (at {short(frame.filename)}:{frame.lineno})" for frame in reversed(traceback.extract_stack(limit=30)) if not frame.filename.startswith((_SDK, "<", "/python/"))), "")
+        server.log("warn", f"`time.sleep` does not wait here, or the whole game would wait with it: `await sleep(\"1s\")` in an `async` function does{at}")
+
+
+asyncio.run, time.sleep = _run_at_once, _no_sleep
+
+
+def call(what: str, run, *args, late=None):
+    """Runs a part of the plugin, and whatever need not wait any longer after it. An `async` function that did not
+    have to wait for anything has its answer by then; whoever else has one is heard by `late`."""
+    result = task = None
     try:
-        result = run(*args)
+        with running():
+            result = run(*args)
         if asyncio.iscoroutine(result):
-            loop.create_task(_watched(what, result), name=what)
-            result = None
-    except Exception as error:
+            task, result = loop.create_task(_watched(what, result), name=what), None
+    except (Exception, SystemExit) as error:
         failed(what, error)
     loop.run_ready()
+    if task and task.done():
+        return None if task.cancelled() else task.result()
+    if task and late:
+        task.add_done_callback(lambda task: None if task.cancelled() else late(task.result()))
     return result
 
 

@@ -18,3 +18,18 @@ def hint(name: str, known, table: dict, call=lambda one: f"server.{one}") -> str
         return found
     meant = found.split() if found else get_close_matches(name, known, 3)
     return f"did you mean {', '.join(map(call, meant))}?" if meant else None
+
+
+def nameless(name: str, line: str, given, known, table: dict) -> str | None:
+    """What somebody meant who wrote a name that there is not in that line: `broadcast(...)`, `world.set_block(...)`.
+    `given`: the names of this package."""
+    if name in given:
+        return f"write `from flint_plugin import {name}` at the top"
+    if name.lower().strip("_") in ("log", "logger", "logging", "console"):
+        return '`print(...)` writes into the log, and `server.log("warn", ...)` a warning'
+    if called := [name] if name in known else get_close_matches(name, known, 2, 0.88):
+        return f"did you mean {', '.join(f'server.{one}' for one in called)}?"
+    asked = re.findall(rf"\b{re.escape(name)}\.(\w+)", line)
+    if close := [f"server.{one}" for one in asked if one in known] or get_close_matches(name, given, 3, 0.75):
+        return f"did you mean {', '.join(close)}?"
+    return next(filter(None, (hint(one, (), table) for one in (*asked, name))), None)

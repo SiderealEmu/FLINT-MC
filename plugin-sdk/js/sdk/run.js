@@ -157,19 +157,23 @@ const early = loggedBefore()
 
 const failed = (what, error) => server.log('error', `${what} failed: ${trace(error)}`)
 
-/** Runs a part of the plugin, and what its promises have come to. */
-function call(what, run) {
+/** Runs a part of the plugin, and what its promises have come to. An `async` function that did not have to wait for
+ *  anything has its answer by then; whoever else has one is heard by `late`. */
+function call(what, run, late) {
   let result
+  let now = true
   try {
     result = run()
     if (typeof result?.then === 'function') {
-      result.then(undefined, error => failed(what, error))
+      const promise = result
       result = undefined
+      promise.then(value => void (now ? (result = value) : late?.(value)), error => failed(what, error))
     }
   } catch (error) {
     failed(what, error)
   }
   for (const reason of runJobs()) failed(what, reason)
+  now = false
   return result
 }
 
@@ -184,6 +188,31 @@ function answer(event, value) {
     failed(event, error)
     return convert(type, yes, event)
   }
+}
+
+/** What to say of `block === 'stone'` or `block === 'minecraft:grass_block'`: a block is its whole id, with its state. */
+function neverThat([place, of, block]) {
+  let whole
+  try {
+    whole = server.turnedBlock(block, 'none', 'none')
+  } catch {
+    return `${place}: there is no block '${block}'`
+  }
+  if (whole === block) return []
+  return `${place}: ${of} is never '${block}', but ${whole.includes('[') ? `with its state, such as '${whole}': ${of}.startsWith('${whole.split('[')[0]}[') asks for all of them` : `the whole id, '${whole}'`}`
+}
+
+const tooLate = new Set()
+/** What an `async` handler had to say after all, and nobody could wait for. */
+function answeredLate(event, value) {
+  if (tooLate.has(event) || value === undefined || value === true) return
+  try {
+    convert(known[event], value === false ? 'cancel' : value, event)
+  } catch {
+    return // (It never was an answer.)
+  }
+  tooLate.add(event)
+  server.log('warn', `what ${event} returned came too late: it had waited for something (\`await\`), and the event cannot wait. Decide before the first \`await\``)
 }
 
 // Commands that the plugin object holds.
@@ -278,7 +307,7 @@ export const events = Object.fromEntries(
       (...args) => {
         let result = mine?.(...args)
         if (event === 'onSettingsChange') args = [args[0].map(asWritten)]
-        if (result === undefined && typeof theirs === 'function') result = call(event, () => theirs.apply(plugin, args))
+        if (result === undefined && typeof theirs === 'function') result = call(event, () => theirs.apply(plugin, args), value => answeredLate(event, value))
         else if (mine) for (const reason of runJobs()) failed(event, reason)
         return answer(event, result)
       },
@@ -332,7 +361,7 @@ export function enable() {
   nowRunning()
   shuffle()
   for (const line of early) server.log('info', line)
-  for (const line of [...odd, ...(globalThis.__flint_odd ?? [])]) server.log('warn', line)
+  for (const line of [...odd, ...(globalThis.__flint_odd ?? []), ...(globalThis.__flint_blocks ?? []).flatMap(neverThat)]) server.log('warn', line)
   try {
     for (const { spec } of commands.values()) server.registerCommand(spec)
     for (const [name, { description }] of words) server.registerWord({ name, description })

@@ -238,8 +238,7 @@ class Command:
     async def _waits(self, call: CommandCall, result):
         try:
             said = await result
-            if isinstance(said, str):
-                call.reply(said)
+            return call.reply(said) if isinstance(said, str) else said
         except Refuse as refused:
             call.refuse(str(refused))
 

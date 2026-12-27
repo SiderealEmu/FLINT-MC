@@ -33,6 +33,8 @@ lowercase letters, digits, `-` and `_`; `version`, `description`, `needs` and th
 work on it, let the server take every change at once: `watch = true` under `[plugins]` in `flint.toml`. A mistake in it is told
 in the log, with its file, its line and the code there, and until it is mended the plugin does not run. A call that there
 is not is told as soon as the script is read: `welcome.js:4: there is no server.players: did you mean server.onlinePlayers?`
+So is what events and commands are told and is nowhere (`player.hp`) or never so (`block === 'stone'`: a block is its whole
+id, `minecraft:stone`, and its state, `minecraft:oak_log[axis=y]`).
 
 - Everything on this page that comes from `flint-plugin` (`server`, `sleep`, `ask`, `storage`, `db`, `settings`, ...) is there
   without an `import`, and with one too: the same file can become a plugin that is built.
@@ -191,8 +193,8 @@ Give the object a function with the event's name. What it returns decides:
 
 If the function throws, the error is logged and the event goes on.
 
-An event cannot wait. An `async` function may do whatever it likes for as long as it likes, but
-its answer comes too late: decide before the first `await`, in a function that is not `async`.
+An event cannot wait. An `async` function may do whatever it likes for as long as it likes, but what it returns
+after an `await` that had to wait comes too late (the log says so): decide before the first one.
 
 ## Waiting
 
@@ -491,6 +493,8 @@ db.run('INSERT OR REPLACE INTO homes VALUES (?, ?, ?, ?, ?)', player.uuid, 'home
 for (const { name, x } of db.all('SELECT * FROM homes WHERE owner = ?', player.uuid)) reply(`${name}: ${x}`)
 const home = db.get('SELECT * FROM homes WHERE owner = ? AND name = ?', player.uuid, 'home')   // or undefined
 ```
+
+The values can be one list as well (`[player.uuid, 'home']`), or have names: `WHERE owner = :owner`, `{ owner: player.uuid }`.
 
 ## What the plugin adds
 

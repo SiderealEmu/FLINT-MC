@@ -138,8 +138,11 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 stops. If `on.enable` raises something, the plugin does not run. If another function does, the error is logged and the
 event goes on.
 
-An event cannot wait. An `async` function may do whatever it likes for as long as it likes, but its answer comes too
-late: decide in a function that is not `async`.
+A function takes what it needs of what the event tells, by the names in the guide: `def x(player, attacker)` is enough for
+`on.damage`. With names of its own it gets the first ones.
+
+An event cannot wait. An `async` function may do whatever it likes for as long as it likes, but what it returns after an
+`await` that had to wait comes too late (the log says so): decide before the first one.
 
 ## Commands
 
@@ -383,6 +386,8 @@ db.run("INSERT OR REPLACE INTO homes VALUES (?, ?, ?, ?, ?)", player.uuid, "home
 for row in db.all("SELECT name, x FROM homes WHERE owner = ?", player.uuid): ...
 found = db.get("SELECT * FROM homes WHERE owner = ? AND name = ?", player.uuid, "home")  # a dict, or None
 ```
+
+The values can be one tuple or list as well (`(player.uuid, "home")`), or have names: `WHERE owner = :owner`, `{"owner": player.uuid}`.
 
 On an item stands what its `components` say: `ItemStack("tripwire_hook", name="Key", components={"custom_data": {"door": 3}})`,
 and `item_data(item).get("door")` reads it ([what else an item has](../guide/items.md#what-else-an-item-has)).

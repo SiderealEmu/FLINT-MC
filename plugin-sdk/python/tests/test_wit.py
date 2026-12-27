@@ -56,12 +56,33 @@ class Unknown(unittest.TestCase):
 
     def test_calls_that_there_are_not_are_told(self):
         self.assertEqual(
-            self.odd("from flint_plugin import *\n\nserver.sendMessage(a, b)\nserver.kick(a)\nserver.xyzzy()"),
+            self.odd("from flint_plugin import *\na = b = 1\nserver.sendMessage(a, b)\nserver.kick(a)\nserver.xyzzy()"),
             ["plugin.py:3: there is no server.sendMessage: did you mean server.send_message?", "plugin.py:5: there is no server.xyzzy"],
         )
-        for code in ('if hasattr(server, "new_call"): server.new_call()', "my.server.x()", "# server.x()", "def f(server): server.x()", "server = 1\nserver.x()", "a = ("):
+        for code in ('if hasattr(server, "new_call"): server.new_call()', "my = 1\nmy.server.x()", "# server.x()", "def f(server): server.x()", "server = 1\nserver.x()", "a = ("):
             self.assertEqual(self.odd(f"from flint_plugin import server\n{code}"), [], code)
         self.assertEqual(self.odd("from .mine import server\nserver.x()"), [])
+
+    def test_names_that_nobody_gave_to_anything_are_told(self):
+        self.assertEqual(
+            self.odd("from flint_plugin import *\nimport json\n\ndef a(player):\n    log.info(jsn)\n    brodcast(json, player, Player, a, B.c, print)\n\nclass B:\n    c = [d for d in 'x']\n    e: Playr = c"),
+            [
+                "plugin.py:5: there is no jsn",
+                'plugin.py:5: there is no log: `print(...)` writes into the log, and `server.log("warn", ...)` a warning',
+                "plugin.py:6: there is no brodcast: did you mean server.broadcast?",
+                "plugin.py:10: there is no Playr: did you mean Player?",
+            ],
+        )
+        self.assertEqual(self.odd("from flint_plugin import on\nserver.broadcast('x')"), ["plugin.py:2: there is no server: write `from flint_plugin import server` at the top"])
+        for code in (
+            "def f():\n    global x\n    x = 1\ndef g(): return x",
+            "from json import *\nloads(y)",
+            "try: tomllib\nexcept NameError: pass",
+            "def f(a, *b, c=1, **d):\n    def g():\n        nonlocal a\n        a = b, c, d, __file__, __name__\n    return lambda h: (h, g, [i for i in b])",
+            "with open('x') as f: pass\nfor a, (b, *c) in f: a, b, c\nmatch a:\n    case {'x': d, **e} | [d, *e]: d, e\nif (n := 1): n\ntry: pass\nexcept OSError as err: err\ndel n",
+            "class A:\n    x = 1\n    def f(self): return __class__, super().f(), A",
+        ):
+            self.assertEqual(self.odd(code), [], code)
 
 
 class Builds(unittest.TestCase):

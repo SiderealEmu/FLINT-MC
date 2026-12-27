@@ -54,7 +54,7 @@ function codeAt(place = '') {
 /** Whether a call of `server` is about a player or a mob, which it takes first. */
 const ofSomebody = name => ['player', 'entity', 'mob'].includes(functions[name]?.[0]?.[0])
 /** What a line of code asks of `server` and the like that they do not have, or of others that only the server has. */
-function asks(code = '', only) {
+export function asks(code = '', only) {
   const calls = [...code.matchAll(/(?<![\w$.])(\w+)\s*\.\s*(\w+)(\s*\()?/g)].filter(([, of]) => !only || of === only)
   const others = calls.filter(([, of]) => !Object.hasOwn(things, of))
   const [, of, name] = others.find(([, , name]) => Object.hasOwn(server, name)) ?? []

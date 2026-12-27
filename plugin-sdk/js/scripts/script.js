@@ -53,6 +53,7 @@ function loaded() {
   if (before === undefined) host.keep(JSON.stringify(script))
   found = script.found
   globalThis.__flint_odd = script.odd
+  globalThis.__flint_blocks = script.blocks
   // (Asked for again when something went wrong, so that nobody has to keep it.)
   let texts
   globalThis.__flint_text = file => (texts ??= JSON.parse(host.kept()).texts)[file]

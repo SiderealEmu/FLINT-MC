@@ -368,13 +368,15 @@ export const storage: {
 
 export type DbLike = string | number | bigint | boolean | null | undefined | Uint8Array
 /** The plugin's own database (SQLite). */
+/** What belongs to the `?` of a statement: one by one or as a list, or an object for places with names (`:owner`). */
+export type DbValues = DbLike[] | [DbLike[]] | [{ [name: string]: DbLike }]
 export const db: {
   /** Every row a query finds, as an object with its columns. */
-  all<T = Record<string, string | number | bigint | null | Uint8Array>>(sql: string, ...values: DbLike[]): T[]
+  all<T = Record<string, string | number | bigint | null | Uint8Array>>(sql: string, ...values: DbValues): T[]
   /** The first row a query finds. */
-  get<T = Record<string, string | number | bigint | null | Uint8Array>>(sql: string, ...values: DbLike[]): T | undefined
+  get<T = Record<string, string | number | bigint | null | Uint8Array>>(sql: string, ...values: DbValues): T | undefined
   /** Changes something; returns how many rows. */
-  run(sql: string, ...values: DbLike[]): number
+  run(sql: string, ...values: DbValues): number
   /** Several statements at once, such as those that make the tables. */
   batch(sql: string): void
 }

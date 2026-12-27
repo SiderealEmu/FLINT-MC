@@ -3,6 +3,7 @@
 // built into it: so `async`, `await`, `import` and `export` are written another way here. Every line
 // stays where it is, for the errors.
 import { getLineInfo, parse } from 'acorn'
+import { readsIn } from './reads.js'
 
 /** The names a pattern gives something to: `{ a, b: [c] }`. */
 function names(pattern) {
@@ -28,7 +29,7 @@ class Not extends SyntaxError {
  * What a module needs (`import ... from`), and the body of a function `($own, $import, $async, $each)` that
  * does what it does, on one line more. `$own` is told its exports. `calls`: what it calls of objects that it
  * does not name itself, `[line, 'server', 'getBlock']`, where it does not look first whether there is such a thing.
- * `sets`: the fields it sets of objects that it did not make, `[line, 'player', 'health']`.
+ * `reads`: what its functions for events and commands read of what they are told (see reads.js). `sets`: the fields it sets of objects that it did not make, `[line, 'player', 'health']`.
  */
 export function lowered(source) {
   const program = parse(source, { ecmaVersion: 'latest', sourceType: 'module', preserveParens: true, allowHashBang: true })
@@ -214,5 +215,6 @@ export function lowered(source) {
   if (source.startsWith('#!')) put(0, 2, '//')
   const getters = gives.map(([name, is]) => `get ${quoted(name)}() { return ${is} }`)
   const given = calls.filter(([, of, name]) => !own.has(of) && !looked.has(`${of}.${name}`))
-  return { needs: [...needs], calls: given, sets: sets.filter(([, of]) => !makes.has(of)), body: `$own({ ${getters.join(', ')} }); ${first.join(' ')}\n${rendered(0, source.length)}` }
+  const reads = readsIn(program).map(([at, ...read]) => [getLineInfo(source, at).line, ...read])
+  return { needs: [...needs], calls: given, reads, sets: sets.filter(([, of]) => !makes.has(of)), body: `$own({ ${getters.join(', ')} }); ${first.join(' ')}\n${rendered(0, source.length)}` }
 }

@@ -262,6 +262,30 @@ test('what an item does can stand beside its name', async () => {
   for (const [content, why] of wrongs) await assert.rejects(of(content), error => error.message.startsWith(why) || assert.equal(error.message, why))
 })
 
+test('what belongs to the places of a statement', async () => {
+  const { plugin, take } = await run(`import { db } from 'flint-plugin'
+  const calls = [() => db.run('? ?', 'a', 1), () => db.run('? ?', ['a', 1]), () => db.run("SELECT ':c' WHERE a = :b AND b = :a OR c = :b -- :d", { a: 1, b: null }), () => db.run(':a', { b: 1 }), () => db.run('? ?', { x: 1 }, 2)]
+  export default { onJoin() { for (const call of calls) try { call() } catch (error) { console.log(error.message) } } }`)
+  plugin.enable()
+  take()
+  plugin.events.onJoin(player)
+  const [first, second, third, fourth, fifth] = take()
+  const kinds = ([, , values]) => values.map(({ tag }) => tag)
+  assert.deepEqual([first, second, third].map(kinds), [['text', 'integer'], ['text', 'integer'], ['null', 'integer']])
+  assert.deepEqual([fourth[2], fifth[2].slice(0, 45)], ['the statement asks for :a, and there is only b', 'the database keeps texts, numbers, bytes and '])
+})
+
+test('an answer that need not wait is in time', async () => {
+  const { plugin, take } = await run(`import { sleep } from 'flint-plugin'
+  export default { async onChat(player, message) { if (message === 'bad') return false; await sleep(1); return message === 'late' ? false : 7 } }`)
+  plugin.enable()
+  const say = message => plugin.events.onChat(player, message).tag
+  assert.deepEqual(['bad', '7', 'late', 'late'].map(say), ['cancel', 'allow', 'allow', 'allow'])
+  take()
+  for (const task of [1, 2, 3]) plugin.events.onTimer(task)
+  assert.deepEqual(plain(take()).map(([call, level, line]) => [call, level, line.slice(0, 40)]), [['log', 'warn', 'what onChat returned came too late: it h']])
+})
+
 test('events that are told something else than the plugin thinks', async () => {
   const warned = async code => {
     const { plugin, take } = await run(`export default { ${code} }`)
@@ -493,7 +517,7 @@ test('answers to events', async () => {
   assert.deepEqual(events.onChat(player, 'a'), { tag: 'rewrite', val: 'a!' })
   assert.equal(events.onQuit(player), 'allow')
   assert.match(take()[0][2], /what onQuit returns is "nonsense", not one of/)
-  assert.equal(events.onDeath(player, ''), 'allow', 'nobody waits for a promise')
+  assert.equal(events.onDeath(player, ''), 'cancel', 'it was there at once')
   assert.equal(events.onSleep(player), 'unhandled', 'so that it is sent no more')
   assert.deepEqual([events.onLogin('a'), events.onComplete()], [{ tag: 'unhandled' }, undefined])
   await assert.rejects(run('export default { onJion() {} }'), /there is no event `onJion`: did you mean onJoin/)

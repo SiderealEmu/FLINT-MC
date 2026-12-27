@@ -58,6 +58,8 @@ class Says(unittest.TestCase):
         self.assertEqual(self.sent("spawn_particle", "flame", (1, 2, 3))[2:], [1, t.Vec3(0, 0, 0), 0.0, None])
         self.assertEqual(self.sent("raycast", (1, 2, 3), (0, 1, 0), 5)[3:], [t.RayStops.BLOCKS, None])
         self.assertEqual(self.sent("translate", "key"), ["key", [], "en_us"])
+        with self.assertRaisesRegex(TypeError, r"not a whole number.* \(schedule takes delay, period\): `after\(20, run\)`"):
+            self.sent("schedule", 20, print)
         self.assertEqual(self.sent("give_item", 1, {"id": "sword", "enchantments": {"sharpness": 5}})[1].enchantments, [t.Enchantment("sharpness", 5)])
         # What has a slot and an item, the same way.
         shop = self.sent("show_menu", 1, {"title": "Shop", "rows": 1, "items": {0: "diamond", 8: "bread"}})[1]
@@ -119,6 +121,10 @@ class Says(unittest.TestCase):
         steve = SimpleNamespace(id=1, name="Steve")
         self.assertEqual(said(lambda: steve.send_message("Hi")), "AttributeError: 'types.SimpleNamespace' object has no attribute 'send_message': did you mean server.send_message(player, ...)?")
         self.assertIn("server.give_item(player, ...)?", said(lambda: steve.give("diamond")))
+        real = self.run_.player()
+        for ask, meant in {(lambda: real.hp): "health", (lambda: real.x): "location.x", (lambda: real.is_sneaking): "sneaking", (lambda: t.ItemStack("bread").amount): "count"}.items():
+            self.assertRegex(said(ask), rf"^AttributeError: .* has no attribute '\w+': did you mean {meant}\?$")
+        self.assertRegex(said(lambda: (5).name), r"'int' object has no attribute 'name': that number is the id of .* server.get_entity\(id\)")
         self.assertEqual(said(lambda: broadcast("Hi")), "NameError: there is no broadcast: did you mean server.broadcast?")  # noqa: F821
         self.assertEqual(said(lambda: brodcast("Hi")), "NameError: there is no brodcast: did you mean server.broadcast?")  # noqa: F821
         self.assertEqual(said(lambda: importlib.import_module("nothing_like_it")), "ModuleNotFoundError: No module named 'nothing_like_it'")
@@ -283,13 +289,79 @@ class Events(unittest.TestCase):
         self.assertEqual(run.events.on_join(steve), t.Outcome.UNHANDLED, "an event it has nothing for")
         self.assertEqual(text(run.disable()), "bye")
 
+    def test_functions_take_what_they_name(self):
+        run = Run("""
+            from flint_plugin import *
+            for code in ("", "player", "attacker, player", "p, a", "who, attacker", "p, amount, c, a, me=9", "*all", "a, b=7", "attacker, more=8, *, cause"):
+                names = ", ".join(part.strip("* ").split("=")[0] for part in code.split(",") if part.strip(" *"))
+                exec(f"def x({code}): server.log('info', ' '.join(map(str, [{names}])))")
+                on.damage(x)
+        """)
+        run.enable()
+        run.events.on_damage("P", 1.5, "fire", 3)
+        self.assertEqual([line for _, _, line in run.take()], ["", "P", "3 P", "P 1.5", "P 3", "P 1.5 fire 3 9", "('P', 1.5, 'fire', 3)", "P 7", "3 8 fire"])
+
+    def test_an_answer_that_need_not_wait_is_in_time(self):
+        run = Run("""
+            from flint_plugin import *
+
+            @on.chat
+            async def chat(player, message):
+                if message == "bad": return False
+                await sleep(1)
+                if message == "late": return False
+                return 7
+        """)
+        run.enable()
+        allow, cancel = run.types.ChatOutcome.ALLOW, run.types.ChatOutcome.CANCEL
+        self.assertEqual([run.events.on_chat(run.player(), word) for word in ("bad", "7", "late", "late")], [cancel, allow, allow, allow])
+        run.take()
+        for number in (1, 2, 3):
+            run.events.on_timer(number)
+        self.assertEqual([line[:40] for _, _, line in run.take()], ["what on.chat returned came too late: it "])
+
+    def test_what_python_has_and_a_plugin_has_not(self):
+        run = Run("""
+            import asyncio, sys, threading, time
+            from flint_plugin import *
+
+            async def later():
+                server.log("info", "later")
+
+            @on.join
+            def hello(player):
+                asyncio.create_task(later())
+                time.sleep(1)
+                time.sleep(2)
+
+            @on.quit
+            def bye(player):
+                asyncio.run(later())
+
+            @on.death
+            def dead(player):
+                raise RuntimeError("can't start new thread")
+
+            @on.respawn
+            def back(player):
+                sys.exit(1)
+        """)
+        run.enable()
+        run.events.on_join(1)
+        self.assertEqual([line[:44] for _, _, line in run.take()], ["`time.sleep` does not wait here, or the whol", "later"])
+        for event, takes, why in [("quit", 1, "so there is no `asyncio.run`: "), ("death", 2, "new thread: a plugin has one thread"), ("respawn", 1, "on.respawn failed: SystemExit: 1")]:
+            getattr(run.events, f"on_{event}")(*[1] * takes)
+            self.assertIn(why, text(run.take()))
+
     def test_names_and_parameters_are_looked_at(self):
         for source, said in [
             ("@on.jion\ndef x(player): pass", "there is no event `on.jion`: did you mean join"),
             # (As other servers call them.)
             ("@on.player_leave\ndef x(player): pass", "there is no event `on.player_leave`: did you mean quit?"),
             ("@on.tick\ndef x(): pass", "there is no event `on.tick`: did you mean @every(1) before a function?"),
-            ("@on.join\ndef x(): pass", "`x` is for on.join, so it has to take (player)"),
+            ("@on.join\ndef x(player, message): pass", "`x` is for on.join, which tells it (player): it can take those of them that it needs"),
+            ("@on.damage\ndef x(event): pass", "`x` is for on.damage, which tells it (player, amount, cause, attacker): it can"),
+            ("@on.enable\ndef x(server): pass", "`x` is for on.enable, which tells it nothing: it cannot take anything"),
             ("content(itms=[])", "content() has no 'itms', only items, "),
             ("content(items=[CustomItem('a', 'A', b'', max_stack='many')])", "content.items[0].max_stack is 'many', not a whole number"),
             ("about(nam='x')", "about() knows no 'nam'"),
@@ -666,6 +738,17 @@ class Keeping(unittest.TestCase):
         self.assertEqual(db.all("SELECT", 1, "x", None, 2.5, b"y"), [{"name": "Steve", "points": 3}, {"name": None, "points": 0.5}])
         self.assertEqual(run.take(), [("db_query", "SELECT", [t.DbValue.Integer(1), t.DbValue.Text("x"), t.DbValue.NULL, t.DbValue.Real(2.5), t.DbValue.Blob(b"y")])])
         self.assertEqual(db.get("SELECT")["name"], "Steve")
+        # As Python's own sqlite3 has it.
+        self.assertEqual((db.get("SELECT")[0], db.get("SELECT")[-1]), ("Steve", 3))
+        run.take()
+        sent = lambda *values: (db.all(*values), run.take()[0][2])[1]
+        one, two = t.DbValue.Integer(1), t.DbValue.Integer(2)
+        self.assertEqual([sent("? ?", (1, 2)), sent("? ?", [1, 2]), sent("SELECT ':c' WHERE a = :b AND b = :a OR c = :b", {"a": 1, "b": 2})], [[one, two], [one, two], [two, one]])
+        for values, said in [((("a", 1), 2), "json.dumps"), (({"b": 1},), "the statement asks for :a, and there is only b")]:
+            with self.assertRaisesRegex(TypeError, said):
+                db.all("SELECT :a", *values)
+        with self.assertRaisesRegex(KeyError, "coins: the row has name, points"):
+            db.get("SELECT")["coins"]
 
 
 class Land(unittest.TestCase):
