@@ -13,7 +13,7 @@ import { clicked, closed } from './menus.js'
 import { close } from './names.js'
 import { runJobs } from './promise.js'
 import { ownOf } from './own.js'
-import { nowRunning, server } from './server.js'
+import { dresses, nowRunning, server } from './server.js'
 import { asWritten, known as settings, settingsOf } from './settings.js'
 import { dueTask } from './time.js'
 import { arrived, gone, landOf } from './waiting.js'
@@ -294,11 +294,13 @@ const first = {
 export const events = Object.fromEntries(
   Object.keys(known).map(event => {
     const [mine, theirs, ofThings] = [first[event], plugin[event], ownEvents.get(event) ?? []]
+    const dressed = (kinds[event] ?? []).map(dresses).flatMap((dress, i) => (dress ? [[i, dress]] : []))
     // An event nobody here wants is one Flint need not send again.
     if (!mine && typeof theirs !== 'function' && !ofThings.length) return [event, () => (event === 'onComplete' || event === 'onWord' ? undefined : convert(known[event], 'unhandled', event))]
     return [
       event,
       (...args) => {
+        for (const [i, dress] of dressed) if (args[i] !== undefined) dress(args[i])
         let result = mine?.(...args)
         if (event === 'onSettingsChange') args = [args[0].map(asWritten)]
         // (What the item, the block or the mob says itself comes before what the plugin does.)

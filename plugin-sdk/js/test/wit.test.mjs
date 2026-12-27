@@ -65,9 +65,9 @@ test('calls that there are not are told as a plugin is built', () => {
     assert.match(odd('/* one\n */ server.xyzzy()')[0], /^3: there is no server.xyzzy$/)
     for (const code of ['// server.players()', '/* server.players() */', 'if (server.newCall) server.newCall()', 'my.server.players()', 'server.onlinePlayers()']) assert.deepEqual(odd(code), [], code)
     assert.deepEqual(odd('player.health = 20\nif (player.health === 5) mob.health -= 2\np.food++'), [
-      '2: player.health is only what the server said, and to set it changes nothing in the game: server.setHealth(player, ...) does',
-      '3: mob.health is only what the server said, and to set it changes nothing in the game: server.setHealth(mob, ...) does',
-      '4: p.food is only what the server said, and to set it changes nothing in the game: server.setFood(p, ...) does',
+      '2: player.health is only what the server said, and to set it changes nothing in the game: player.setHealth(...) does',
+      '3: mob.health is only what the server said, and to set it changes nothing in the game: mob.setHealth(...) does',
+      '4: p.food is only what the server said, and to set it changes nothing in the game: p.setFood(...) does',
     ])
     assert.deepEqual(odd('const player = { health: 5 }\nplayer.health = 20; boss.health = 3; (player.health) => 1'), [])
     writeFileSync(file, "import { server } from './mine.js'\nserver.players()")

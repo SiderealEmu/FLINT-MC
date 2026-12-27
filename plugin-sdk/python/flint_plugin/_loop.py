@@ -64,14 +64,17 @@ def trace(error: BaseException) -> str:
     return "\n".join(lines[:-1] if lines[-1] == "because of:" else lines)
 
 
-def _call(name) -> str:
+def _call(name, of=None) -> str:
+    if brief := next((brief for brief, call in _tables.theirs.get(of, {}).items() if call == name), None):
+        return f"{of.lower()}.{brief}({'...' if len(_tables.functions[name][0]) > 1 else ''})"
     first = next((param for param, *_ in _tables.functions[name][0]), None)
     return f"server.{name}({first}, ...)" if first in _SOMEBODY else f"server.{name}"
 
 
 def _of_somebody(name, somebody) -> str | None:
     """What the server does with a player or a mob, for somebody who asked them for it: `player.send_message`."""
-    word, own = name.lower().replace("_", ""), _tables.reads.get(type(somebody).__name__, {})
+    of = type(somebody).__name__
+    word, own = name.lower().replace("_", ""), _tables.reads.get(of, {})
     if word in own:
         return f"did you mean {own[word]}?"
     if type(somebody) is int and (word in _tables.reads["Entity"] or name in ("uuid", "kind", "location", "health", "name")):
@@ -80,11 +83,11 @@ def _of_somebody(name, somebody) -> str | None:
         return f"did you mean {_call(name)}?"
     if not hasattr(somebody, "id"):
         return None
-    if said := hint(name, (), _tables.instead, _call):
+    if said := hint(name, (), _tables.instead, lambda one: _call(one, of)):
         return said
     theirs = [one for one, (params, _) in _tables.functions.items() if params and params[0][0] in _SOMEBODY]
     alike = [one for one in theirs if set(name.split("_")) <= set(one.split("_"))]
-    meant = [_call(one) for one in (alike or difflib.get_close_matches(name, theirs, 3, 0.75))[:3]]
+    meant = [_call(one, of) for one in (alike or difflib.get_close_matches(name, theirs, 3, 0.75))[:3]]
     return f"did you mean {' or '.join(meant)}?" if meant else None
 
 

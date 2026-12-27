@@ -1,6 +1,8 @@
 // What a script reads of players, entities and the like that is nowhere: `player.hp`, `entity.type`. To the engine that is
 // `undefined`, and nothing happens where something should.
 
+import { briefly } from '../sdk/asked.js'
+
 const isFunction = node => /Function/.test(node?.type)
 const named = node => (node?.computed ? undefined : (node?.key?.name ?? node?.key?.value))
 const bare = node => (node?.type === 'ParenthesizedExpression' || node?.type === 'ChainExpression' ? bare(node.expression) : node)
@@ -129,10 +131,10 @@ export function readsIn(program) {
     if (given) known.set(node.id.name, given)
   })
   // It is read there and then, by a name in its block, in a loop, or by what is done with each.
-  each(program, node => {
+  each(program, (node, parent) => {
     const [what, texts] = comparedIn(node)
     if (what && bare(what).type !== 'Identifier' && givenBy(what, known)) found.push([node.start, givenBy(what, known), 'what the server gave', [], false, texts])
-    if (node.type === 'MemberExpression' && !node.computed && bare(node.object).type !== 'Identifier' && givenBy(node.object, known)) found.push([node.start, givenBy(node.object, known), 'what the server gave', [node.property.name], false])
+    if (node.type === 'MemberExpression' && !node.computed && bare(node.object).type !== 'Identifier' && givenBy(node.object, known)) found.push([node.start, givenBy(node.object, known), 'what the server gave', [node.property.name], parent?.type === 'CallExpression' && parent.callee === node])
     if (node.type === 'BlockStatement' || node.type === 'Program')
       for (const { id, init } of node.body.flatMap(one => (one.type === 'VariableDeclaration' ? one.declarations : []))) follow({ params: [], body: node }, givenBy(init, known) && id, givenBy(init, known))
     if (node.type === 'ForOfStatement' && node.left.type === 'VariableDeclaration') follow({ params: [], body: node.body }, node.left.declarations[0].id, oneOf(givenBy(node.right, known)))
@@ -158,7 +160,7 @@ const ids = { Entity: 'kind', ItemStack: 'id', Effect: 'id' }
  * `asks(code)`: what somebody meant who wants something of a player that the server has; `block(name, text)`: hears of the
  * blocks that something is compared with.
  */
-export function nothingThere({ types, kinds, told, gives, reads }, asks, block, what, name, path, called, texts) {
+export function nothingThere({ types, kinds, told, gives, reads, theirs }, asks, block, what, name, path, called, texts) {
   const isEvent = Array.isArray(what)
   let kind = isEvent ? kinds[what[0]]?.[what[1]] : typeof what === 'string' ? what : gives[what.call]
   if (what.one) {
@@ -173,6 +175,10 @@ export function nothingThere({ types, kinds, told, gives, reads }, asks, block, 
     const [sort, members] = types[kind] ?? []
     if (sort === 'record') {
       if (field in {}) return undefined
+      // (`player.sendMessage('hi')`: what it answers is not looked at.)
+      if (!Object.hasOwn(members, field) && theirs[kind]?.some(name => name === field || briefly(name) === field)) {
+        return called && i === path.length - 1 ? undefined : `${of}.${field} is a function, and what it answers is ${of}.${field}(...)`
+      }
       if (!Object.hasOwn(members, field) && texts) return undefined // (It is told as something that is read.)
       if (!Object.hasOwn(members, field)) {
         const said = `there is no ${of}.${field}`

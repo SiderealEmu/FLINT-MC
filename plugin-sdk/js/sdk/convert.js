@@ -76,7 +76,9 @@ function numbered(where, value, least, most) {
   return `${wanted}: ask server.${uuid ? (player ? 'playerByUuid' : 'entityByUuid') : 'findPlayer'}(...) for it`
 }
 const isObject = value => value !== null && typeof value === 'object'
-const isPlain = value => isObject(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value))
+/** What an object inherits from that is nothing but its fields: players and entities have calls there (server.js). */
+export const plain = new Set([Object.prototype, null])
+const isPlain = value => isObject(value) && plain.has(Object.getPrototypeOf(value))
 const some = names => (names.length > 12 ? `${names.slice(0, 12).join(', ')}...` : names.join(', '))
 
 // Types that take more than their own fields: `'minecraft:diamond'` is one diamond, a place in the

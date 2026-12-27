@@ -72,6 +72,31 @@ test('what is left out is filled in', async () => {
     { tag: 'flat', val: [{ block: 'bedrock', height: 1 }, { block: 'dirt', height: 2 }, { block: 'grass_block', height: 1 }] }, { tag: 'empty' },
     { tag: 'like', val: { tag: 'overworld' } }, { tag: 'like', val: { tag: 'nether' } }, { tag: 'empty' }, { tag: 'like', val: { tag: 'the-end' } },
   ])
+  // Players and entities are asked themselves, wherever they come from. They stay records of what they are.
+  const asked = await run(`import { server } from 'flint-plugin'
+  export default {
+    enable() {},
+    onJoin(player) {
+      player.sendMessage('hi')
+      player.teleport({ x: 1, y: 2, z: 3 })
+      player.runCommand('spawn')
+      const [other] = server.onlinePlayers()
+      other.kick('bye')
+      player.sendMessage(Object.keys({ ...player }).length + ' ' + JSON.stringify(player).includes('sendMessage'))
+    },
+    onEntityDeath(mob, cause, attacker) { mob.remove(); mob.removeEntity(); server.killer(mob)?.setName('x') },
+    commands: { hp: ({ player }) => player.setHealth(player.maxHealth) },
+  }`, { onlinePlayers: () => [{ ...player, id: 9 }], getEntity: () => undefined })
+  asked.plugin.enable()
+  asked.take()
+  asked.plugin.events.onJoin({ ...player })
+  const calls = plain(asked.take())
+  assert.deepEqual(calls.map(([name, id]) => [name, id]), [['sendMessage', 7], ['teleport', 7], ['runCommandAs', 7], ['onlinePlayers', undefined], ['kick', 9], ['sendMessage', 7]])
+  assert.deepEqual([calls[1][2].y, calls[2][2], calls[4][2], calls[5][2]], [2, 'spawn', 'bye', '5 false'])
+  asked.plugin.events.onEntityDeath({ id: 4, uuid: 'm', kind: 'minecraft:pig' }, 'fall', undefined)
+  assert.deepEqual(plain(asked.take()), [['removeEntity', 4], ['removeEntity', 4], ['killer', 4]])
+  const said = command => (asked.plugin.events.onCommand({ tag: 'player', val: { ...player, maxHealth: 20 } }, command, []), plain(asked.take()).map(call => call.join(' '))[0])
+  assert.equal(said('hp'), 'setHealth 7 20')
   // All that a mob wears at once, and events where nobody calls them.
   const dressed = await run(`import { server } from 'flint-plugin'
   export default { enable() { server.setEquipment(5, { helmet: 'iron_helmet', hand: 'bow' }, 0); server.setEquipment(5, 'boots', null) }, onJoin(player) { server.spawnNpc(player, { name: 'Bob', onClick() {} }) } }`)

@@ -427,7 +427,8 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
 - **Lines:** `raycast(start, direction, distance, stops, ignore)` finds the first block or
   entity on a line, with the point where it meets it and the side of the block.
 - **World:** `time_of_day` and `set_time_of_day`, `game_time`, `get_weather` and
-  `set_weather`, `game_rule` and `set_game_rule`, `spawn_location` and `set_spawn_location`,
+  `set_weather`, `game_rule` and `set_game_rule` (`keepInventory` and the other names from before
+  1.21.11 do as well), `spawn_location` and `set_spawn_location`,
   `explode`, `strike_lightning`, `make_vibration` (a noise that only sculk and wardens hear), `play_sound`, `stop_sound`, `spawn_particle` (the game's, or
   [your own](sounds.md#particles-of-your-own)), `set_block_effects` ([blocks that smoke, spark and
   hum](sounds.md#blocks-that-smoke-spark-and-hum)).

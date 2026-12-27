@@ -23,7 +23,7 @@ export default {
   },
   async onJoin(player) {
     await sleep(20)
-    server.sendMessage(player, `§eWelcome, ${player.name}`)
+    player.sendMessage(`§eWelcome, ${player.name}`)
   },
 }
 ```
@@ -113,7 +113,7 @@ export default plugin({
   onJoin(player) {
     const visits = storage.get(player.uuid, 0) + 1
     storage.set(player.uuid, visits)
-    server.sendMessage(player, `§eWelcome, ${player.name}! Visit number ${visits}.`)
+    player.sendMessage(`§eWelcome, ${player.name}! Visit number ${visits}.`)
   },
   onBlockBreak: (player, pos, block) => block !== 'minecraft:gold_block',
 })
@@ -146,6 +146,10 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 | `i64`, `u64` | told to you as a `bigint` (`20n`); you may give a plain number |
 
 - Where a player or an entity is asked for, give the object or its `id`.
+- What the server does with a player or an entity, they can be asked themselves: `player.sendMessage('Hi')` is
+  `server.sendMessage(player, 'Hi')`, and `mob.setHealth(5)` is `server.setHealth(mob, 5)`. Whom it is about need not be said again:
+  `mob.remove()` is `server.removeEntity(mob)`, `player.runCommand('spawn')` is `server.runCommandAs(player, 'spawn')`. What stands without
+  brackets, such as `player.health`, is what the server said when it gave you the player, and stays as it was.
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
 - Where ticks are asked for, a time will do: `server.addEffect(player, { id: 'speed', duration: '10s' })`,
   `server.sendTitle(player, 'Go!', '', '0.5s', '1m')`.

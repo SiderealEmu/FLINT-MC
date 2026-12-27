@@ -866,6 +866,26 @@ class Keeping(unittest.TestCase):
         for name, given, said in (("heal", "call", "entity is None, not an entity or its id"), ("who", "it", "has no attribute 'name'")):
             self.assertRegex(run.command(name, None)[-1][2], f"/{name} failed: .*{said}.* \\(no player ran /{name}: `{given}.player` is None then\\)")
 
+    def test_players_and_entities_are_asked_themselves(self):
+        run = Run("from flint_plugin import *")
+        run.plugin.enable()
+        there = run.sdk.types.Location(0, 64, 0)
+        player = run.sdk.types.Player(7, "u", "Steve", "java", there, "survival", 20, 20, 20, 3, 0, None, False)
+        player.send_message("hi")
+        player.run_command("spawn")
+        player.set_health(player.max_health)
+        mob = run.sdk.types.Entity(4, "m", "minecraft:pig", there, 10, 10, None, None)
+        mob.remove()
+        mob.remove_entity()
+        self.assertEqual(run.take(), [("send_message", 7, "hi"), ("run_command_as", 7, "spawn"), ("set_health", 7, 20), ("remove_entity", 4), ("remove_entity", 4)])
+        for name, meant in {"heal": "did you mean player.set_health(...)?", "send_mesage": "did you mean player.send_message(...)?"}.items():
+            with self.assertRaises(AttributeError) as told:
+                getattr(player, name)
+            self.assertIn(meant, run.sdk._loop.trace(told.exception))
+        with self.assertRaises(AttributeError) as told:
+            player.id.send_message
+        self.assertIn("did you mean server.send_message(player, ...)?", run.sdk._loop.trace(told.exception))
+
     def test_all_that_a_mob_wears_at_once(self):
         run = Run("from flint_plugin import *")
         run.plugin.enable()

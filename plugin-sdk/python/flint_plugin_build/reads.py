@@ -7,6 +7,7 @@ import ast
 import re
 from collections import Counter
 from collections.abc import Callable, Iterator
+from difflib import get_close_matches
 
 from .wit import Api, Type, pascal, snake
 
@@ -15,9 +16,10 @@ IDS = {("entity", "kind"), ("item-stack", "id"), ("effect", "id")}
 OF_PYTHON = {"string": str, "f32": float, "f64": float, "list": list, "bool": bool} | dict.fromkeys(("s32", "u32", "u8", "u16", "s64", "u64"), int)
 
 
-def reads_in(tree: ast.AST, api: Api, reads: dict[str, dict[str, str]], block: Callable[[int, str, str], None]) -> Iterator[tuple[int, str]]:
-    """What to say of a file, with the lines. `reads`: what others call what there is to read. `block(line, name, text)`
-    hears of the blocks that something is compared with: only a server knows what is right for them."""
+def reads_in(tree: ast.AST, api: Api, reads: dict[str, dict[str, str]], theirs: dict[str, dict[str, str]], block: Callable[[int, str, str], None]) -> Iterator[tuple[int, str]]:
+    """What to say of a file, with the lines. `reads`: what others call what there is to read. `theirs`: what players
+    and entities are asked themselves. `block(line, name, text)` hears of the blocks that something is compared with: only
+    a server knows what is right for them."""
     events = {snake(event.name.removeprefix("on-")): event.params for event in api.events}
     calls = {snake(one.name): one.result for one in api.functions}
     inner = {id(one) for run in ast.walk(tree) if isinstance(run, (ast.FunctionDef, ast.AsyncFunctionDef)) for one in ast.walk(run) if one is not run}
@@ -26,10 +28,10 @@ def reads_in(tree: ast.AST, api: Api, reads: dict[str, dict[str, str]], block: C
             continue
         ons = [on.attr for on in run.decorator_list if isinstance(on, ast.Attribute) and isinstance(on.value, ast.Name) and on.value.id == "on" and on.attr in events]
         for event in ons or [None]:
-            yield from _of(run, event, events.get(event, ()), calls, api, reads, block)
+            yield from _of(run, event, events.get(event, ()), calls, api, reads, theirs, block)
 
 
-def _of(run, event: str | None, params, calls, api: Api, reads, block):
+def _of(run, event: str | None, params, calls, api: Api, reads, theirs, block):
     names = [snake(param.name) for param in params]
     args = [*run.args.posonlyargs, *run.args.args, *run.args.kwonlyargs]
     takes = [one.arg for one in args]
@@ -86,7 +88,7 @@ def _of(run, event: str | None, params, calls, api: Api, reads, block):
 
     for node in ast.walk(run):
         if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and (of := type_of(node.value)):
-            if said := _missing(api, reads, _whole(api, of[0]), of[1], node.attr):
+            if said := _missing(api, reads, theirs, _whole(api, of[0]), of[1], node.attr):
                 yield node.lineno, said + ("" if "did you mean" in said or not event or of[1].split(".")[0] not in given else told)
         for side, texts in _compared(node):
             if not (of := type_of(side)):
@@ -111,7 +113,7 @@ def _whole(api: Api, type: Type | None) -> Type | None:
     return type
 
 
-def _missing(api: Api, reads, type: Type | None, name: str, attr: str) -> str | None:
+def _missing(api: Api, reads, theirs, type: Type | None, name: str, attr: str) -> str | None:
     if not type or attr.startswith("__"):
         return None
     said = f"there is no {name}.{attr}"
@@ -127,10 +129,12 @@ def _missing(api: Api, reads, type: Type | None, name: str, attr: str) -> str | 
         return None
     if meant := reads.get(pascal(known.name), {}).get(attr.lower().replace("_", "")):
         return f"{said}: did you mean {name}.{meant}?"
-    if known.name in ("player", "entity") and any(snake(one.name) == attr and one.params and one.params[0].name in ("player", "entity") for one in api.functions):
-        return f"{said}: did you mean server.{attr}({name})?"
+    if attr in (asked := theirs.get(pascal(known.name), {})) or attr in asked.values():
+        return None
     if name in ("event", "evt", "ev"):
         return f"{said}: there is no event object, and each value stands by itself"
+    if close := get_close_matches(attr, asked, 3, 0.75):
+        return f"{said}: did you mean {' or '.join(f'{name}.{one}(...)' for one in close)}?"
     return f"{said}: it has {', '.join(fields)}"
 
 

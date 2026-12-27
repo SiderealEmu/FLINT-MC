@@ -112,12 +112,12 @@ export function missing(of, name) {
   return `there is no ${of}.${name}${said ? `: ${said}` : all.length < 9 ? `, but ${all.join(', ')}` : ''}`
 }
 
-const changes = { health: 'setHealth', food: 'setFood', level: 'setExperience', gameMode: 'setGameMode', location: 'teleport', heldItem: 'setSlot', opLevel: 'setOperator' }
+const changes = { health: 'setHealth', food: 'setFood', level: 'setExperience', gameMode: 'setGameMode', location: 'teleport', heldItem: 'setSlot' }
 
 /** What to write for `player.health = 20`, which changes nothing: it is only what the server said. */
 export function onlyTold(of, name) {
-  if (!Object.hasOwn(changes, name) || !/^(p|pl)$|player|entity|mob|victim|target|killer|attacker/i.test(of)) return undefined
-  return `${of}.${name} is only what the server said, and to set it changes nothing in the game: server.${changes[name]}(${of}, ...) does`
+  if (!(Object.hasOwn(changes, name) || name === 'opLevel') || !/^(p|pl)$|player|entity|mob|victim|target|killer|attacker/i.test(of)) return undefined
+  return `${of}.${name} is only what the server said, and to set it changes nothing in the game: ${name === 'opLevel' ? `server.setOperator(${of}.name, ...)` : `${of}.${changes[name]}(...)`} does`
 }
 
 /** What `of.name` is not, if something of it was asked for (`event.player.name`). `undefined`: nothing comes to mind. */

@@ -85,6 +85,10 @@
   "toast": { "message": "" },
   "trade-offer": { "uses": 0, "villager-experience": 0, "price-multiplier": 0 },
   "world-file": { "mode": "replace" },
+  "not-asked-of": {
+    "entity": "get-player get-entity draw-map set-map-markers drive-structure move-structure land-structure get-structure structure-blocks set-structure-clicks set-structure-solid set-structure-hoppers structure-standing structure-point",
+    "player": "spawn-reason set-touch-button touch-button remove-entity merge-entity-data get-mob set-owner set-sitting set-baby set-in-love set-lead set-thinks set-stays set-saddle set-body-gear walk-to find-way is-walking stop-walking attack-target set-attack-target set-task get-task set-fighter get-fighter set-entity-name set-item-entity pose-model spin-model villager-trades set-villager-trades get-npc set-npc"
+  },
   "instead": {
     "spawn-npc": "create-npc add-npc new-npc make-npc npc summon-npc",
     "copy-building place-building": "clone clone-blocks clone-region clone-area copy-blocks copy-region copy-area copy paste paste-blocks paste-region",
@@ -136,7 +140,8 @@
     "known-players get-known-player": "get-offline-player offline-players get-offline-players offline-player",
     "get-server-info server-setting": "max-players get-max-players get-version version get-server",
     "set-server-list": "set-motd motd set-server-name set-max-players",
-    "server-setting set-server-setting": "set-difficulty difficulty get-difficulty set-pvp pvp get-property set-property",
+    "{set-server-setting} sets it: the setting `difficulty` is `peaceful`, `easy`, `normal` or `hard`": "set-difficulty",
+    "server-setting set-server-setting": "difficulty get-difficulty set-pvp pvp get-property set-property",
     "broadcast": "broadcast-message broadcast-chat message-all send-all send-message-to-all send-to-all announce announce-all say-all tell-all say chat-all",
     "send-message broadcast": "chat send-chat tell tellraw msg message send-msg send-raw-message whisper print-chat send-text send-chat-message add-chat-message",
     "send-title": "title show-title subtitle send-subtitle show-subtitle set-title set-subtitle broadcast-title title-all",

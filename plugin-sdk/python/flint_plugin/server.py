@@ -97,3 +97,10 @@ if "log" in globals():
     log = _info(globals()["log"])
 if "set_equipment" in globals():
     set_equipment = _each(globals()["set_equipment"])
+
+# Players and entities are asked themselves: `player.send_message("hi")` is `server.send_message(player, "hi")`.
+for _of, _calls in _tables.theirs.items():
+    for _brief, _name in _calls.items():
+        for _one in (_name, _brief):
+            if not hasattr(getattr(_types, _of), _one):
+                setattr(getattr(_types, _of), _one, globals()[_name])

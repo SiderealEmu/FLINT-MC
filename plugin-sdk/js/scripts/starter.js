@@ -18,6 +18,6 @@ export default plugin({
   onJoin(player) {
     // (They were here all along when the server has only been updated.)
     if (server.carriedOver(player)) return
-    server.sendMessage(player, `§eWelcome, ${player.name}`)
+    player.sendMessage(`§eWelcome, ${player.name}`)
   },
 })

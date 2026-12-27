@@ -1,7 +1,8 @@
 // The server's calls, as `server.sendMessage(player, 'hi')`.
 import * as host from 'flint:server'
-import { functions, instead, unnamed } from 'flint:tables'
-import { converterOfAll, known } from './convert.js'
+import { functions, gives, instead, theirs, types, unnamed } from 'flint:tables'
+import { dresser } from './asked.js'
+import { converterOfAll, known, plain } from './convert.js'
 import { elsewhere, things } from './names.js'
 
 const state = { running: false }
@@ -12,12 +13,18 @@ export const isRunning = () => state.running
 
 export const server = (things.server = {})
 elsewhere.calls = instead
+const { sorts, dresses } = dresser({ types, theirs }, server)
+for (const sort of Object.values(sorts)) plain.add(sort)
+export { dresses, sorts }
 for (const name in functions) {
-  const [call, convertAll] = [host[name], converterOfAll(name, functions[name])]
+  const [call, convertAll, dress] = [host[name], converterOfAll(name, functions[name]), gives[name] && dresses(gives[name])]
   server[name] = (...values) => {
     const given = convertAll(values)
     if (!state.running) throw new Error(`server.${name} was called before the plugin runs. Nothing can be before \`enable\`: call it there or in an event`)
-    return call(...given)
+    if (!dress) return call(...given)
+    const answer = call(...given)
+    if (answer !== undefined) dress(answer)
+    return answer
   }
 }
 // `server.setEquipment(mob, { head: 'iron_helmet', hand: 'bow' })`: all of it at once.

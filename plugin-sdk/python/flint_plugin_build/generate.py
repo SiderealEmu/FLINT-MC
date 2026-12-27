@@ -124,6 +124,23 @@ def about_what(api: Api, event) -> dict[str, tuple[int, str]]:
     return out
 
 
+def briefly(name: str) -> str:
+    """Whom it is about need not be said again: `mob.remove()` is `server.remove_entity(mob)`. (`player_address` stays
+    as it is: it is a word for what a plugin may do.)"""
+    return name if name == "player_address" else re.sub(r"(?<=[a-z])_(player|entity|as)(?=_|$)|^(player|entity)_", "", name)
+
+
+def asked_of_them(api: Api, defaults: dict) -> dict[str, dict]:
+    """What a player and what an entity is asked itself: `player.send_message("hi")` is `server.send_message(player, "hi")`.
+    These are the calls that take whom it is about first, by the names they have there."""
+    no = {of: names.split() for of, names in defaults.get("not-asked-of", {"entity": "", "player": ""}).items()}
+    about = lambda *names: [f for f in api.functions if f.params and f.params[0].name in names and api.real(f.params[0].type).kind == "s32" and f.name not in no["entity"]]
+    of_all = about("id", "entity", "shooter")
+    all = {"Player": [*about("player", "viewer"), *(f for f in of_all if f.name not in no["player"])], "Entity": of_all}
+    fields = {of: {snake(member.name) for member in api.types[of.lower()].members} for of in all if of.lower() in api.types}
+    return {of: {brief: f for f in calls if (brief := briefly(snake(f.name))) not in fields.get(of, ())} for of, calls in all.items()}
+
+
 def tables(api: Api, defaults: dict, unnamed: Iterable[str] = ()) -> str:
     """The module `_flint_tables`, which the SDK imports inside a plugin. `unnamed`: the calls that
     this plugin's file does not name."""
@@ -149,7 +166,8 @@ def tables(api: Api, defaults: dict, unnamed: Iterable[str] = ()) -> str:
     # What else plugins may call an event, as other servers do.
     others = {snake(word): [snake(one.removeprefix("on-")) for one in meant] for word, meant in defaults.get("elsewhere", {}).items()}
     about = {snake(e.name.removeprefix("on-")): of for e in api.events if (of := about_what(api, e))}
-    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "about": about, "others": others, "unnamed": frozenset(unnamed), "instead": instead_of(defaults), "otherwise": said_otherwise(api, defaults), "reads": read_otherwise(defaults), "speaks": {pascal(of): snake(field) for of, field in defaults.get("speaks-for", {}).items() if of in api.types}}
+    theirs = {of: {brief: snake(f.name) for brief, f in calls.items()} for of, calls in asked_of_them(api, defaults).items()}
+    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "about": about, "theirs": theirs, "others": others, "unnamed": frozenset(unnamed), "instead": instead_of(defaults), "otherwise": said_otherwise(api, defaults), "reads": read_otherwise(defaults), "speaks": {pascal(of): snake(field) for of, field in defaults.get("speaks-for", {}).items() if of in api.types}}
     return "".join(f"{name} = {value!r}\n" for name, value in parts.items())
 
 
@@ -311,6 +329,7 @@ class Stubs:
             for m in named.members:
                 out += f"    {snake(m.name)}: {self.of(m.type, False)}\n{self.doc(m.doc, '    ')}"
             out += self.init(named)
+            out += self.asked(name)
             if all(self.api.real(m.type).kind not in ("list", "option") for m in named.members):
                 out += "    def __hash__(self) -> int: ...\n"
         if self.is_looser(named):
@@ -321,6 +340,18 @@ class Stubs:
             if named.kind == "flags":
                 ways[-1:] = [f"Collection[{ways[-1]}]"]
             out += f"\n{name}Like: TypeAlias = {' | '.join(ways)}\n"
+        return out
+
+    def asked(self, name: str) -> str:
+        """What players and entities are asked themselves: see `asked_of_them`."""
+        out = ""
+        for brief, f in asked_of_them(self.api, self.defaults).get(name, {}).items():
+            result = f.result.of[0] if f.result and f.result.kind == "result" else f.result
+            params = self.params(f).partition(", ")[2]
+            doc = self.doc(f.doc, "        ")
+            if brief == "set_equipment":
+                out += "    @overload\n    def set_equipment(self, slot: Mapping[EquipmentSlotLike, ItemStackLike | str | None], /, *, drop_chance: float | None = None) -> None: ...\n    @overload\n"
+            out += f"    def {brief}(self{', ' if params else ''}{params}) -> {self.of(result, False)}:" + (f"\n{doc}        ...\n" if doc else " ...\n")
         return out
 
     def init(self, named: Named) -> str:
@@ -413,7 +444,7 @@ __all__ = []
 
 from collections.abc import Collection, Mapping, Sequence
 from enum import Enum, Flag
-from typing import Any, ClassVar, Generic, Literal, Protocol, TypeAlias, TypeVar
+from typing import Any, ClassVar, Generic, Literal, Protocol, TypeAlias, TypeVar, overload
 
 from ._area import Area
 
@@ -491,7 +522,8 @@ def stray_defaults(api: Api, defaults: dict) -> list[str]:
     all = {t.name: {m.name for m in t.members} for t in api.types.values() if t.kind == "record"}
     timed = {t.name: [m.name for m in t.members] for t in api.types.values()} | {f.name: [p.name for p in f.params] for f in api.functions}
     stray = [f"{name}.{one}" for name, own in [*defaults.get("times", {}).items(), *defaults.get("data", {}).items()] for one in own if one not in timed.get(name, ())]
-    stray += [f"{type}.{field}" for type, fields in defaults.items() if type not in ("calls", "times", "data", "elsewhere", "instead", "said-otherwise", "read-otherwise", "speaks-for") for field in fields if field not in all.get(type, ())]
+    stray += [f"{type}.{field}" for type, fields in defaults.items() if type not in ("calls", "times", "data", "elsewhere", "instead", "not-asked-of", "said-otherwise", "read-otherwise", "speaks-for") for field in fields if field not in all.get(type, ())]
+    stray += [f"not-asked-of {name}" for names in defaults.get("not-asked-of", {}).values() for name in names.split() if name not in {f.name for f in api.functions}]
     for of, fields in defaults.get("said-otherwise", {}).items():
         own = timed.get(of, ())
         if of in (speaks := defaults.get("speaks-for", {})):

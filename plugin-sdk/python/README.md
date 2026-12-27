@@ -62,7 +62,7 @@ async def ruby(call):
 def welcome(player):
     visits = storage.get(player.uuid, 0) + 1
     storage[player.uuid] = visits
-    server.send_message(player, f"§eWelcome, {player.name}! Visit number {visits}.")
+    player.send_message(f"§eWelcome, {player.name}! Visit number {visits}.")
 
 
 @on.block_break
@@ -97,6 +97,11 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 | `Result<T, String>` | the `T`; what cannot be done raises a `ServerError` that says why |
 
 - Where a player or an entity is asked for, give the object or its `id`.
+- What the server does with a player or an entity, they can be asked themselves: `player.send_message("Hi")` is
+  `server.send_message(player, "Hi")`, and `mob.set_health(5)` is `server.set_health(mob, 5)`. Whom it is about need not be
+  said again: `mob.remove()` is `server.remove_entity(mob)`, `player.run_command("spawn")` is
+  `server.run_command_as(player, "spawn")`. What stands without brackets, such as `player.health`, is what the server said when it
+  gave you the player, and stays as it was.
 - Where an item stack is asked for, `"minecraft:diamond"` is one diamond.
 - Where a place is asked for, any place will do: `server.get_block(player.location)`, `server.get_block((1, 64, 3))` or
   `(1, 64, 3, "nether")`, and whoever is there: `server.spawn_entity("minecraft:pig", player)`. Without a dimension it is the overworld, and in the classes the dimension comes last:

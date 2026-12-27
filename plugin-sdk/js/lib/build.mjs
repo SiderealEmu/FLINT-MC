@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { briefly } from '../sdk/asked.js'
 import { hint, onlyTold } from '../sdk/names.js'
 import { readable } from '../sdk/places.js'
 import { declarations, insteadOf, tables, witPath } from './generate.mjs'
@@ -99,14 +100,18 @@ const behind = { getBlock: ['onUse'], httpSend: ['fetch'], socketOpen: ['WebSock
  * @param {string[]} files
  */
 export function namedIn(files) {
-  const [words, own] = [new Set(), new Set()]
+  const [words, own, asked] = [new Set(), new Set(), new Set()]
   for (const file of files) {
     const text = readFileSync(file, 'utf8')
     if (file.startsWith(sdk)) for (const [, name] of text.matchAll(/\bserver\.(\w+)\(/g)) own.add(name)
     else if (/\bserver\s*(\?\.\s*)?\[|\bin\s+server\b|\.\.\.\s*server\b|\b(Reflect|Object)\s*\.\s*\w+\s*\(\s*server\b/.test(text)) return () => true
-    else for (const [word] of text.matchAll(/[\w$]+/g)) words.add(word)
+    else {
+      for (const [word] of text.matchAll(/[\w$]+/g)) words.add(word)
+      // (`mob.remove()` is `server.removeEntity(mob)`.)
+      for (const [, name] of text.matchAll(/\.\s*(\w+)\s*(?:\?\.\s*)?\(/g)) asked.add(name)
+    }
   }
-  return name => words.has(name) || (behind[name]?.some(word => words.has(word)) ?? own.has(name))
+  return name => words.has(name) || (briefly(name) !== name && asked.has(briefly(name))) || (behind[name]?.some(word => words.has(word)) ?? own.has(name))
 }
 
 /**
