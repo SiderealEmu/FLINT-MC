@@ -15,7 +15,7 @@ fn class(s: u16) -> &'static str {
 }
 
 fn water_tick(l: &mut Region, p: P, s: u16) {
-    if prop_bool(s, "waterlogged") {
+    if !facts().fluid(s).is_empty() && prop_bool(s, "waterlogged") {
         l.schedule_fluid_tick(p, blocks().s_water, WATER_DELAY);
     }
 }

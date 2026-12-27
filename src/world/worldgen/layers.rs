@@ -325,6 +325,24 @@ impl<T: Copy + PartialEq> Layers<T> {
         &mut self.each[at].as_chunks_mut::<256>().0[layer % 16]
     }
 
+    /// The section with that number as an array, if it is one.
+    #[inline]
+    pub fn plain(&mut self, section: usize) -> Option<&mut [T; PART]> {
+        match self.parts[section] {
+            Part::Each(at) => Some(&mut self.each[at]),
+            _ => None,
+        }
+    }
+
+    /// One layer, if its section is an array.
+    #[inline]
+    pub fn plain_layer(&self, layer: usize) -> Option<&[T; 256]> {
+        match self.parts[layer / 16] {
+            Part::Each(at) => Some(&self.each[at].as_chunks::<256>().0[layer % 16]),
+            _ => None,
+        }
+    }
+
     /// All of the section with that number.
     pub fn fill_section(&mut self, i: usize, v: T) {
         match self.parts[i] {

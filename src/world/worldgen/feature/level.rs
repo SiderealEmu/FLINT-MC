@@ -7,6 +7,7 @@ use super::super::rand::Random;
 use super::super::structure::FINALIZE;
 use super::super::layers::Values;
 use super::super::terrain::Proto;
+use crate::data::generated::AIR;
 use crate::data::reloaded::Reloaded;
 use crate::world::chunk::{HM_MOTION_BLOCKING, HM_MOTION_BLOCKING_NO_LEAVES, HM_OCEAN_FLOOR, HM_WORLD_SURFACE, hm_test, not_air};
 use crate::data::blocks::{flag, registry};
@@ -404,6 +405,13 @@ pub fn blocks() -> &'static Blocks {
     })
 }
 
+/// What there is outside the build range.
+#[cold]
+#[inline(never)]
+fn void_air() -> u16 {
+    blocks().s_void_air
+}
+
 /// Fast property access: a property's position in a block's state numbering.
 pub fn prop_value(s: u16, name: &str) -> Option<&'static str> {
     registry().prop(s, name)
@@ -561,6 +569,7 @@ impl Proto {
     }
 
     /// `LevelChunkSection.setBlockState` straight on the section (ores): no heightmaps.
+    #[inline]
     pub fn set_raw(&mut self, x: i32, y: i32, z: i32, s: u16) {
         let sec = ((y - self.min_y) >> 4) as usize;
         let i = self.idx(x, y, z);
@@ -573,17 +582,73 @@ impl Proto {
         }
     }
 
+    /// `set_raw` for the blocks of a column from `low` up to `high`, all in the chunk. `to` says what one becomes,
+    /// if anything, and how many blocks more that is not air. How many there are that became something.
+    pub fn replace_up(&mut self, x: i32, z: i32, low: i32, high: i32, mut to: impl FnMut(u16) -> Option<(u16, i16)>) -> usize {
+        let (mut y, mut n) = (low, 0);
+        while y <= high {
+            let (from, section) = (self.idx(x, y, z), ((y - self.min_y) >> 4) as usize);
+            let here = (high - y + 1).min(16 - ((y - self.min_y) & 15)) as usize;
+            let mut more = 0;
+            if let Some(blocks) = self.blocks.plain(section) {
+                for b in blocks[from % 4096..].iter_mut().step_by(256).take(here) {
+                    if let Some((new, m)) = to(*b) {
+                        *b = new;
+                        more += m;
+                        n += 1;
+                    }
+                }
+            } else {
+                for i in (from..).step_by(256).take(here) {
+                    if let Some((new, m)) = to(self.blocks[i]) {
+                        self.blocks.set(i, new);
+                        more += m;
+                        n += 1;
+                    }
+                }
+            }
+            if more != 0 {
+                let there = &mut self.extra.non_air[section];
+                *there = there.wrapping_add_signed(more);
+            }
+            y += here as i32;
+        }
+        n
+    }
+
     /// `ProtoChunk.getBlockState`: void air outside the build range, air in sections with
-    /// nothing but air.
+    /// nothing but air (which can be of other kinds).
     #[inline]
     pub fn block(&self, x: i32, y: i32, z: i32) -> u16 {
-        if y < self.min_y || y >= self.min_y + self.height {
-            return blocks().s_void_air;
+        let up = y.wrapping_sub(self.min_y);
+        if up as u32 >= self.height as u32 {
+            return void_air();
         }
-        if self.extra.non_air.get(((y - self.min_y) >> 4) as usize) == Some(&0) {
-            return blocks().s_air;
+        let s = self.blocks[((up * 16 + z) * 16 + x) as usize];
+        if s != AIR && self.extra.non_air.get((up >> 4) as usize) == Some(&0) { AIR } else { s }
+    }
+
+    /// The 27 blocks around one that is not at the chunk's edge: `Region::around`.
+    fn around(&self, x: i32, y: i32, z: i32) -> [u16; 27] {
+        let mut out = [0; 27];
+        for dy in 0..3 {
+            let up = y + dy as i32 - 1 - self.min_y;
+            let some = self.extra.non_air.get((up >> 4) as usize) != Some(&0);
+            if let Some(layer) = self.blocks.plain_layer(up as usize).filter(|_| some) {
+                for dz in 0..3 {
+                    let from = ((z - 1) * 16 + x - 1) as usize + dz * 16;
+                    let row: &[u16; 3] = layer[from..from + 3].try_into().unwrap();
+                    for dx in 0..3 {
+                        out[dx * 9 + dy * 3 + dz] = row[dx];
+                    }
+                }
+            } else {
+                for i in 0..9 {
+                    out[i / 3 * 9 + dy * 3 + i % 3] = self.block(x + i as i32 / 3 - 1, y + dy as i32 - 1, z + i as i32 % 3 - 1);
+                }
+            }
         }
-        self.blocks[self.idx(x, y, z)]
+        out
     }
 
     /// Fills `extra.palette` from the block biomes and each section's first noise biome.
@@ -719,6 +784,25 @@ impl<'a> Region<'a> {
             None => blocks().s_air,
         }
     }
+    /// The 27 blocks around `p` and at it: that at `p.offset(dx, dy, dz)` is number `(dx + 1) * 9 + (dy + 1) * 3 + dz + 1`.
+    pub fn around(&self, p: P) -> [u16; 27] {
+        let (x, z, up) = (p.x & 15, p.z & 15, p.y - self.min_y);
+        if self.shift == 0
+            && (1..15).contains(&x)
+            && (1..15).contains(&z)
+            && up >= 1
+            && up < self.height - 1
+            && let Some(c) = self.near(p.x, p.z)
+        {
+            return c.around(x, p.y, z);
+        }
+        let mut out = [0; 27];
+        for (i, s) in out.iter_mut().enumerate() {
+            let i = i as i32;
+            *s = self.get(p.offset(i / 9 - 1, i / 3 % 3 - 1, i % 3 - 1));
+        }
+        out
+    }
     #[inline]
     pub fn fluid(&self, p: P) -> Fluid {
         facts().fluid(self.get(p))
@@ -782,6 +866,24 @@ impl<'a> Region<'a> {
         let within = |v: i32, c: i32| v.clamp(((c >> s) - self.r) << (4 + s), (((c >> s) + self.r + 1) << (4 + s)) - 1);
         let (x, z) = (within(p.x, self.cx), within(p.z, self.cz));
         self.chunk(x, z).biome(self.col(x), p.y, self.col(z))
+    }
+    /// Whether the biome of a block is one of these. Mostly all the biomes of its chunk are, or none, and
+    /// nobody has to find out which one it is.
+    pub fn biome_in(&self, p: P, set: &[u64; 4]) -> bool {
+        let s = self.shift;
+        let within = |v: i32, c: i32| v.clamp(((c >> s) - self.r) << (4 + s), (((c >> s) + self.r + 1) << (4 + s)) - 1);
+        let there = &self.chunk(within(p.x, self.cx), within(p.z, self.cz)).extra.palette;
+        let any = |of: [u64; 4]| of != [0; 4];
+        let (mut inside, mut outside) = ([0; 4], [0; 4]);
+        for i in 0..4 {
+            (inside[i], outside[i]) = (there[i] & set[i], there[i] & !set[i]);
+        }
+        // (Nobody wrote down which biomes there are in the chunks of a live world.)
+        if any(inside) != any(outside) {
+            return any(inside);
+        }
+        let b = self.biome(p) as usize;
+        set[b / 64] >> (b % 64) & 1 != 0
     }
     pub fn can_write(&self, p: P) -> bool {
         ((p.x >> 4) - self.cx).abs() <= self.r && ((p.z >> 4) - self.cz).abs() <= self.r
@@ -1044,7 +1146,7 @@ pub fn java_hash(p: P) -> i32 {
 #[derive(Clone, Default)]
 pub struct JSet {
     buckets: Vec<Bin>,
-    members: std::collections::HashSet<P>,
+    members: rustc_hash::FxHashSet<P>,
 }
 
 #[derive(Clone)]
@@ -1295,13 +1397,20 @@ impl JSet {
         let cap = old_cap * 2;
         let old = std::mem::replace(&mut self.buckets, (0..cap).map(|_| Bin::List(Vec::new())).collect());
         for (j, bin) in old.into_iter().enumerate() {
-            let (lo, hi): (Vec<P>, Vec<P>) = bin.to_vec().into_iter().partition(|p| Self::spread(*p) & old_cap == 0);
+            let half = |p: &P| Self::spread(*p) & old_cap == 0;
             match bin {
-                Bin::List(_) => {
+                // (Most have none or one.)
+                Bin::List(all) if all.len() <= 1 => {
+                    let to = if all.first().is_none_or(half) { j } else { j + old_cap };
+                    self.buckets[to] = Bin::List(all);
+                }
+                Bin::List(all) => {
+                    let (lo, hi) = all.into_iter().partition(half);
                     self.buckets[j] = Bin::List(lo);
                     self.buckets[j + old_cap] = Bin::List(hi);
                 }
                 Bin::Tree(t) => {
+                    let (lo, hi): (Vec<P>, Vec<P>) = t.points().partition(half);
                     let place = |half: Vec<P>, other_empty: bool, t: &TreeBin| {
                         if half.len() <= 6 {
                             Bin::List(half)
@@ -1477,6 +1586,160 @@ mod tests {
         w.set_block_entity(far, Compound::default());
         w.add_entity(Compound::of(vec![("Pos".into(), Tag::List(6, [32.5, 10.0, 5.5].map(Tag::Double).to_vec()))]));
         assert!(!w.has_block_tick(far, block_of(default_state("chest"))) && !w.has_block_entity_at(far));
+    }
+
+    /// What `Region::around`, `Proto::block` and `Proto::replace_up` say is what one finds block by block: within a
+    /// chunk, at its edges, above and below the land, and in sections with nothing but some kind of air.
+    #[test]
+    fn many_blocks_at_once_are_the_same_as_one_by_one() {
+        let mut protos = protos();
+        let mut w = region(&mut protos);
+        let mut r = Random::xoroshiro(5);
+        let kinds = ["stone", "air", "cave_air", "water", "sculk_vein", "deepslate"].map(default_state);
+        // (Two of the four sections have blocks. One of the others is cave air, which counts as none.)
+        for _ in 0..4000 {
+            let p = P::new(r.next_int_bound(48) - 16, r.next_int_bound(32), r.next_int_bound(48) - 16);
+            w.set2(p, kinds[r.next_int_bound(6) as usize]);
+        }
+        for ch in &mut w.chunks {
+            for i in 48 * 256..49 * 256 {
+                ch.blocks.set(i, kinds[2]);
+            }
+        }
+        for _ in 0..4000 {
+            let p = P::new(r.next_int_bound(52) - 18, r.next_int_bound(70) - 3, r.next_int_bound(52) - 18);
+            let around = w.around(p);
+            for i in 0..27 {
+                let q = p.offset(i / 9 - 1, i / 3 % 3 - 1, i % 3 - 1);
+                let there = w.get(q);
+                assert_eq!(around[i as usize], there, "{q:?}");
+                if w.is_outside_build_height(q.y) {
+                    assert_eq!(there, blocks().s_void_air);
+                } else if q.y >= 32 {
+                    assert_eq!(there, blocks().s_air);
+                }
+            }
+        }
+        let [stone, air, _, water, ..] = kinds;
+        for _ in 0..200 {
+            let (x, z, low) = (r.next_int_bound(16), r.next_int_bound(16), r.next_int_bound(60));
+            let high = low + r.next_int_bound(64 - low);
+            let ch = &mut *w.chunks[4];
+            let (mut blocks, mut non_air) = (ch.blocks.clone(), ch.extra.non_air.clone());
+            let to = |s: u16| if s == stone { Some(air) } else if s == water || is_air(s) && low % 2 == 0 { Some(stone) } else { None };
+            let mut n = 0;
+            for y in low..=high {
+                let i = ch.idx(x, y, z);
+                if let Some(new) = to(blocks[i]) {
+                    let there = &mut non_air[(y / 16) as usize];
+                    *there = *there + is_air(blocks[i]) as u16 - is_air(new) as u16;
+                    blocks.set(i, new);
+                    n += 1;
+                }
+            }
+            assert_eq!(ch.replace_up(x, z, low, high, |s| to(s).map(|new| (new, is_air(s) as i16 - is_air(new) as i16))), n);
+            assert!(ch.blocks == blocks && ch.extra.non_air == non_air);
+        }
+    }
+
+    /// A search up or down that asks about a kind of block once finds what one that asks at each step does.
+    #[test]
+    fn a_search_asks_once_for_each_kind() {
+        use super::super::placement::{scan, scan_by_steps};
+        use super::super::predicate::BlockPred;
+        use serde_json::json;
+        let of = |v: serde_json::Value| BlockPred::parse(&v).unwrap();
+        let air = json!({"type": "matching_block_tag", "tag": "minecraft:air"});
+        let (any, solid) = (json!({"type": "true"}), json!({"type": "solid"}));
+        let ways = [
+            (air.clone(), solid.clone()),
+            (any.clone(), json!({"type": "not", "predicate": air})),
+            (any, json!({"type": "any_of", "predicates": [{"type": "has_sturdy_face", "direction": "down"}, {"type": "matching_fluids", "fluids": "minecraft:water"}]})),
+            (json!({"type": "replaceable"}), solid),
+        ]
+        .map(|(allowed, target)| (of(allowed), of(target)));
+        assert!(!of(json!({"type": "solid", "offset": [0, 1, 0]})).is_of_state() && !of(json!({"type": "inside_world_bounds"})).is_of_state());
+        let mut protos = protos();
+        let mut w = region(&mut protos);
+        let mut r = Random::xoroshiro(6);
+        for _ in 0..6000 {
+            let p = P::new(r.next_int_bound(16), r.next_int_bound(64), r.next_int_bound(16));
+            w.set2(p, default_state(["stone", "air", "water", "short_grass", "oak_slab"][r.next_int_bound(5) as usize]));
+        }
+        let mut found = 0;
+        for _ in 0..4000 {
+            let p = P::new(r.next_int_bound(16), r.next_int_bound(68) - 2, r.next_int_bound(16));
+            let (dir, max) = (Dir::VERTICAL[r.next_int_bound(2) as usize], r.next_int_bound(33));
+            for (allowed, target) in &ways {
+                assert!(allowed.is_of_state() && target.is_of_state());
+                let at = scan(&w, p, dir, target, allowed, max);
+                assert_eq!(at, scan_by_steps(&w, p, dir, target, allowed, max), "{p:?} {dir:?} {max}");
+                found += at.is_some() as usize;
+            }
+        }
+        assert!((2000..15000).contains(&found), "{found}");
+    }
+
+    /// `Multiface::spread_all` spreads as vanilla does: from each face towards each side, to the first of three places
+    /// where there is room (`spread_target`).
+    #[test]
+    fn veins_spread_as_one_by_one() {
+        use super::super::cave::Multiface;
+        let mut r = Random::xoroshiro(9);
+        let veins = || Multiface { block: block_of(default_state("sculk_vein")), sculk: true };
+        let lichen = || Multiface { block: block_of(default_state("glow_lichen")), sculk: false };
+        let wet = |b: &str| with_prop(default_state(b), "waterlogged", "true");
+        let kinds = [
+            "air", "cave_air", "air", "stone", "deepslate", "sculk", "sculk_catalyst", "water", "lava", "short_grass", "fire", "oak_fence", "moss_carpet", "azalea", "chest", "snow",
+        ];
+        let mut spread = 0;
+        for round in 0..3000 {
+            let mf = if round % 3 == 0 { lichen() } else { veins() };
+            let (mut one, mut two) = (protos(), protos());
+            let (mut one, mut two) = (region(&mut one), region(&mut two));
+            // (Now and then at the edge of a chunk.)
+            let p = P::new([5, 0, 15][r.next_int_bound(3) as usize], 9, 7);
+            let few = 2 + r.next_int_bound(kinds.len() as i32 - 2);
+            let own = with_prop(if mf.sculk { default_state("sculk_vein") } else { default_state("glow_lichen") }, Dir::ALL[r.next_int_bound(6) as usize].name(), "true");
+            for i in 0..27 {
+                let s = match r.next_int_bound(8) {
+                    0 => own,
+                    1 => wet(if mf.sculk { "sculk_vein" } else { "glow_lichen" }),
+                    2 => wet("oak_slab"),
+                    _ => default_state(kinds[r.next_int_bound(few) as usize]),
+                };
+                let q = p.offset(i / 9 - 1, i / 3 % 3 - 1, i % 3 - 1);
+                one.set2(q, s);
+                two.set2(q, s);
+            }
+            let from = if round % 2 == 0 { own } else { one.get(p) };
+            let same_only = mf.sculk && round % 5 == 0;
+            let mut n = 0;
+            for face in Dir::ALL {
+                if !(mf.other_valid_source(from) || super::super::cave::has_face(from, face)) {
+                    continue;
+                }
+                for toward in Dir::ALL {
+                    let target = if same_only {
+                        (toward.axis() != face.axis() && (mf.other_valid_source(from) || !super::super::cave::has_face(from, toward)) && mf.can_spread_into(&one, p, p, toward)).then_some((p, toward))
+                    } else {
+                        mf.spread_target(&one, from, p, face, toward)
+                    };
+                    let Some((q, face)) = target else { continue };
+                    let old = one.get(q);
+                    if let Some(s) = mf.state_for_placement(&one, old, q, face) {
+                        one.mark_post(q);
+                        n += one.set(q, s, 2) as u32;
+                    }
+                }
+            }
+            assert_eq!(mf.spread_all(&mut two, from, p, true, same_only), n, "{round}");
+            spread += n;
+            for (a, b) in one.chunks.iter().zip(&two.chunks) {
+                assert!(a.blocks == b.blocks && a.post == b.post, "{round}");
+            }
+        }
+        assert!(spread > 3000, "{spread}");
     }
 
     /// Land that is being made has no light, so wheat does not hold (in the farms of mansions), while

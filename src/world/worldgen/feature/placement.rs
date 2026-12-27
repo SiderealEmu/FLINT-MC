@@ -6,6 +6,7 @@ use super::super::providers::{HeightP, IntP};
 use super::super::rand::Random;
 use super::level::*;
 use super::predicate::*;
+use super::survive::Only;
 use super::{Feature, Features};
 use serde_json::Value;
 use std::sync::Arc;
@@ -158,15 +159,14 @@ impl Modifier {
                 };
                 #[cfg(test)]
                 if super::super::rand::TRACE_RNG.with(|t| t.get()) {
-                    eprintln!("BIOME {} {} {} {} {}", p.x, p.y, p.z, crate::data::blocks::registry().biomes[l.biome(p) as usize].0, f.biome_has(l.biome(p), top));
+                    eprintln!("BIOME {} {} {} {} {}", p.x, p.y, p.z, crate::data::blocks::registry().biomes[l.biome(p) as usize].0, l.biome_in(p, &f.biomes_with(top)));
                 }
-                if f.biome_has(l.biome(p), top) {
+                if l.biome_in(p, &f.biomes_with(top)) {
                     out.push(p);
                 }
             }
             Modifier::In(set) => {
-                let b = l.biome(p) as usize;
-                if set[b / 64] >> (b % 64) & 1 != 0 {
+                if l.biome_in(p, set) {
                     out.push(p);
                 }
             }
@@ -199,26 +199,8 @@ impl Modifier {
                 }
             }
             Modifier::Scan { dir, target, allowed, max } => {
-                let mut q = p;
-                if !allowed.test(l, q) {
-                    return;
-                }
-                for _ in 0..*max {
-                    if target.test(l, q) {
-                        out.push(q);
-                        return;
-                    }
-                    q = q.rel(*dir);
-                    if l.is_outside_build_height(q.y) {
-                        return;
-                    }
-                    if !allowed.test(l, q) {
-                        break;
-                    }
-                }
-                if target.test(l, q) {
-                    out.push(q);
-                }
+                let scan = if target.is_of_state() && allowed.is_of_state() { scan } else { scan_by_steps };
+                out.extend(scan(l, p, *dir, target, allowed, *max));
             }
             Modifier::EveryLayer(c) => {
                 let mut layer = 0;
@@ -296,6 +278,63 @@ impl Modifier {
             }
         }
     }
+}
+
+/// `EnvironmentScanPlacement`: the first place in a direction that is what is looked for.
+pub(super) fn scan_by_steps(l: &Region, p: P, dir: Dir, target: &BlockPred, allowed: &BlockPred, max: i32) -> Option<P> {
+    let mut q = p;
+    if !allowed.test(l, q) {
+        return None;
+    }
+    for _ in 0..max {
+        if target.test(l, q) {
+            return Some(q);
+        }
+        q = q.rel(dir);
+        if l.is_outside_build_height(q.y) {
+            return None;
+        }
+        if !allowed.test(l, q) {
+            break;
+        }
+    }
+    target.test(l, q).then_some(q)
+}
+
+/// `scan_by_steps` for conditions that ask only what block there is: nearly all of a way is through one kind,
+/// so each is asked about a block only where that is another one than the one before.
+pub(super) fn scan(l: &Region, p: P, dir: Dir, target: &BlockPred, allowed: &BlockPred, max: i32) -> Option<P> {
+    let mut last = None;
+    let mut look = |q: P| {
+        let s = l.get(q);
+        match last {
+            Some((of, says)) if of == s => says,
+            _ => {
+                let says = (allowed.test(&Only(s), q), target.test(&Only(s), q));
+                last = Some((s, says));
+                says
+            }
+        }
+    };
+    let mut q = p;
+    let (mut goes_on, mut found) = look(q);
+    if !goes_on {
+        return None;
+    }
+    for _ in 0..max {
+        if found {
+            return Some(q);
+        }
+        q = q.rel(dir);
+        if l.is_outside_build_height(q.y) {
+            return None;
+        }
+        (goes_on, found) = look(q);
+        if !goes_on {
+            break;
+        }
+    }
+    found.then_some(q)
 }
 
 /// `CountOnEveryLayerPlacement.findOnGroundYPosition`.
