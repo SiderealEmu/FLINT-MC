@@ -328,6 +328,9 @@ belongs to an item, so Flint tells Bedrock players of one more item for each loo
   own elytra only, so while a player there wears such a thing on the chest, their own game shows them elytra in that slot, by the name of what it is,
   and on their own back. Everybody else sees the chestplate, and the wings that a pack draws for it. What glides from the head,
   the legs or the feet glides for Java players only.
+- **What one looks through** (`camera_overlay` of an `equippable`: a diving helmet, a pail over the head, a scope in the hand) covers a
+  Bedrock player's screen too. What is half see-through on Java is a pattern of small dots there. Of several at once the first counts, from the
+  head down.
 - **Tools with a pace of their own** (`tool`: a pickaxe that also digs dirt, a hammer made of a stick; the attribute `block_break_speed`) dig
   as fast for Bedrock players. Their game goes on believing the old pace, so the server breaks the block when it is through.
 - **Bottles in a colour of their own** (`custom_color`, or `custom_effects` the game has no potion of) have a look of their own as well.

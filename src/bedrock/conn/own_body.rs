@@ -52,8 +52,13 @@ impl Default for OwnBody {
 pub(super) struct HelmetView {
     pub due: Option<Instant>,
     pub told: Told<usize>,
+    /// What is on the head, and all else that may have a picture (`WATCHED`) where packs have some.
     worn: ItemStack,
+    others: [ItemStack; 5],
 }
+
+/// Where else things may be that one looks through, besides the head and the hand.
+const WATCHED: [usize; 4] = [inventory::CHEST, inventory::LEGS, inventory::FEET, inventory::OFFHAND];
 
 impl Conn {
     pub(super) fn own_body_turn(&mut self) {
@@ -85,17 +90,21 @@ impl Conn {
 
     /// The same for what the player's helmet looks like from inside (`plugin::helmet_view`).
     pub(super) fn helmet_view_turn(&mut self) {
-        if self.stage != Stage::Playing || !crate::plugin::content::get().is_some_and(|c| c.views_on_bedrock) {
-            return;
-        }
+        let Some(c) = crate::plugin::content::get().filter(|c| self.stage == Stage::Playing && c.views_on_bedrock) else { return };
+        let hand = self.hotbar as usize;
         let head = &self.inv[inventory::HEAD].0;
+        let others = WATCHED.into_iter().chain([hand]).map(|i| &self.inv[i].0);
+        let same = *head == self.helmet_view.worn && (c.views_of_packs.is_empty() || others.clone().eq(&self.helmet_view.others));
         let now = Instant::now();
-        if *head == self.helmet_view.worn && self.helmet_view.due.is_some_and(|due| due > now) {
+        if same && self.helmet_view.due.is_some_and(|due| due > now) {
             return;
         }
         self.helmet_view.due = Some(now + AGAIN);
         self.helmet_view.worn = head.clone();
-        let view = helmet_view::seen_through(&self.helmet_view.worn);
+        if !c.views_of_packs.is_empty() {
+            self.helmet_view.others = std::array::from_fn(|n| self.inv[WATCHED.get(n).copied().unwrap_or(hand)].0.clone());
+        }
+        let view = helmet_view::seen_through(|i| &self.inv[i].0, hand);
         let mut b = Vec::with_capacity(16);
         b.uvar64(self.id as u64);
         b.uvar(1);

@@ -12,11 +12,17 @@
 //!
 //! The plate is as big as the screen is at an ordinary field of view. Beyond it the picture's edges
 //! go on, for wider screens and views.
+//!
+//! Things of data packs may have such a picture too, wherever they are worn or held: packs for Java have it, and
+//! `of_packs` makes those for Bedrock's players of them.
 
 use super::content::Item;
+use super::item_looks::given;
 use super::own_body::{EYES, latest};
-use crate::game::ItemStack;
+use crate::game::{ItemStack, inventory};
+use crate::skin::image::Image;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 const SETTER: &str = "animation.flint.helmet_view.set";
 /// What a client plays to be told of its player's helmet (the animation, and a controller).
@@ -42,6 +48,9 @@ const HALF_HIGH: f64 = 1.91;
 const HALF_WIDE: f64 = HALF_HIGH * 16.0 / 9.0;
 /// How far the edges go on to each side: enough for 110 degrees on the widest screens.
 const BEYOND: f64 = 10.0;
+/// The pictures of packs are made this large if they are half seen through somewhere, and no more than so many are taken.
+const PATTERN: [u32; 2] = [640, 360];
+const MOST: usize = 64;
 /// The size the plate's model takes the picture to have. (Whatever it has is stretched to that.)
 const PICTURE: [f64; 2] = [320.0, 180.0];
 
@@ -72,14 +81,74 @@ pub fn any(items: &[Item]) -> bool {
     helmets(items).next().is_some()
 }
 
-/// What a player with this on their head looks through: 0 for nothing, else the picture's place
-/// from 1 on.
-pub fn seen_through(head: &ItemStack) -> usize {
-    let at = super::content::get().and_then(|c| {
-        let worn = c.of(head)?;
-        helmets(&c.items).position(|it| it.id == worn.id)
-    });
-    at.map_or(0, |at| at + 1)
+/// A picture that a pack for Java's game lays over the screen of who wears or holds a thing.
+pub struct OfPack {
+    /// What `camera_overlay` calls it.
+    pub name: String,
+    /// As Bedrock's game can draw it.
+    png: Vec<u8>,
+}
+
+/// Those that data packs name (`equippable`, its `camera_overlay`), out of the packs' files for Java's game or that game itself.
+pub fn of_packs(java: &BTreeMap<String, Vec<u8>>) -> Vec<OfPack> {
+    let named = given::overlays();
+    if named.is_empty() {
+        return Vec::new();
+    }
+    let games = super::item_looks::games();
+    let of = |name: String| {
+        let (ns, path) = name.split_once(':')?;
+        let own = java.get(&format!("assets/{ns}/textures/{path}.png")).cloned();
+        let png = for_bedrock(&own.or_else(|| (ns == "minecraft").then(|| games(path)).flatten())?)?;
+        Some(OfPack { name, png })
+    };
+    named.into_iter().filter_map(of).take(MOST).collect()
+}
+
+/// A picture without anything in it that is half seen through, which Bedrock's game does not draw: there it is a pattern of dots.
+fn for_bedrock(png: &[u8]) -> Option<Vec<u8>> {
+    /// From which share of 16 on a dot is there, by its place among four by four.
+    const FROM: [[u32; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+    let from = Image::decode_png_within(png, 4096).ok()?;
+    let half = |p: [u8; 4]| (8..=247).contains(&p[3]);
+    let [w, h] = if from.w > PATTERN[0] || from.h > PATTERN[1] || (0..from.w * from.h).any(|i| half(from.get(i % from.w, i / from.w))) {
+        PATTERN
+    } else {
+        [from.w, from.h]
+    };
+    let mut out = Image::new(w, h);
+    for (x, y) in (0..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
+        let [r, g, b, a] = from.get(x * from.w / w, y * from.h / h);
+        if (a as u32 * 16 + 127) / 255 > FROM[(y % 4) as usize][(x % 4) as usize] {
+            out.set(x, y, [r, g, b, 255]);
+        }
+    }
+    Some(out.encode_png())
+}
+
+fn path_of_pack(n: usize) -> String {
+    format!("textures/flint/view/of_a_pack_{n}")
+}
+
+/// Where a thing may be worn or held, with what `equippable` calls it.
+const PLACES: [(&str, usize); 5] =
+    [("head", inventory::HEAD), ("chest", inventory::CHEST), ("legs", inventory::LEGS), ("feet", inventory::FEET), ("offhand", inventory::OFFHAND)];
+
+/// What a player looks through who has this in these slots, and this one in the hand: 0 for nothing, else the picture's place
+/// from 1 on. (Java's game would lay several over one another.)
+pub fn seen_through<'a>(slot: impl Fn(usize) -> &'a ItemStack, selected: usize) -> usize {
+    let Some(c) = super::content::get() else { return 0 };
+    let worn = c.of(slot(inventory::HEAD));
+    if let Some(at) = worn.and_then(|worn| helmets(&c.items).position(|it| it.id == worn.id)) {
+        return at + 1;
+    }
+    let of_pack = |(place, i): (&str, usize)| {
+        let is = slot(i).own_equippable().ok()?;
+        let name = is.str("camera_overlay").filter(|_| is.str("slot") == Some(place))?;
+        c.views_of_packs.iter().position(|v| v.strip_prefix("minecraft:").unwrap_or(v) == name.strip_prefix("minecraft:").unwrap_or(name))
+    };
+    let places = PLACES.into_iter().chain([("mainhand", selected)]);
+    if c.views_of_packs.is_empty() { None } else { places.into_iter().find_map(of_pack) }.map_or(0, |at| helmets(&c.items).count() + at + 1)
 }
 
 /// The expression that tells a client of it, the `nth` one it gets.
@@ -106,8 +175,8 @@ fn plate() -> Vec<Value> {
     out
 }
 
-/// What Bedrock's pack needs for it besides the pictures. `looks` is `own_body::looks_of_players`.
-pub fn bedrock_files(looks: &mut Value, items: &[Item], files: &mut Vec<(String, Vec<u8>)>) {
+/// What Bedrock's pack needs for it besides the pictures of plugins' helmets. `looks` is `own_body::looks_of_players`.
+pub fn bedrock_files(looks: &mut Value, items: &[Item], of_packs: &[OfPack], files: &mut Vec<(String, Vec<u8>)>) {
     let file = |v: Value| v.to_string().into_bytes();
     files.push((
         "models/entity/flint_helmet_view.geo.json".into(),
@@ -127,7 +196,8 @@ pub fn bedrock_files(looks: &mut Value, items: &[Item], files: &mut Vec<(String,
         file(json!({ "format_version": "1.8.0", "animations": { SETTER: { "loop": false, "animation_length": 0.05 } } })),
     ));
     let view = format!("({NUMBER_READ} > 0 ? {NUMBER_READ} - 1 : (v.flint_view ?? 0))");
-    let paths: Vec<String> = helmets(items).map(bedrock_path).collect();
+    files.extend(of_packs.iter().enumerate().map(|(n, view)| (format!("{}.png", path_of_pack(n)), view.png.clone())));
+    let paths: Vec<String> = helmets(items).map(bedrock_path).chain((0..of_packs.len()).map(path_of_pack)).collect();
     for path in &paths {
         let picture = path.rsplit('/').next().unwrap_or(path);
         let made = json!({ "format_version": "1.21.30", "minecraft:texture_set": { "color": picture, "metalness_emissive_roughness_subsurface": MADE_OF } });
@@ -160,7 +230,9 @@ pub fn bedrock_files(looks: &mut Value, items: &[Item], files: &mut Vec<(String,
 
 #[cfg(test)]
 mod tests {
+    use super::super::content::{Declared, Registry, check, get, tests::with_content};
     use super::*;
+    use crate::game::sim::commands::start_packs::own_process;
 
     /// The place in the picture (0 to 1, from its left and top) seen at a place on the screen
     /// (-1 to 1 from its middle, to the right and up), at a field of view and a screen's shape.
@@ -175,6 +247,61 @@ mod tests {
         let c = c.expect("the plate covers the screen");
         let (from, size, uv, part) = (at(&c["origin"]), at(&c["size"]), at(&c["uv"]["north"]["uv"]), at(&c["uv"]["north"]["uv_size"]));
         ((uv[0] + (x - from[0]) / size[0] * part[0]) / PICTURE[0], (uv[1] + (1.0 - (y - from[1]) / size[1]) * part[1]) / PICTURE[1])
+    }
+
+    #[test]
+    fn what_is_half_seen_through_is_a_pattern() {
+        // A frame, glass in it that is seen through by three quarters, and a hole.
+        let mut img = Image::new(16, 16);
+        for (x, y) in (0..16).flat_map(|y| (0..16).map(move |x| (x, y))) {
+            let edge = x.min(y).min(15 - x).min(15 - y);
+            img.set(x, y, [10, 20, 30, [255, 64, 64, 0, 0, 0, 0, 0][edge as usize]]);
+        }
+        let made = Image::decode_png(&for_bedrock(&img.encode_png()).unwrap()).unwrap();
+        assert_eq!([made.w, made.h], PATTERN);
+        let share = |x: u32, y: u32| (0..256).filter(|i| made.get(x + i % 16, y + i / 16)[3] == 255).count();
+        assert_eq!([share(0, 0), share(48, 48), share(320, 180)], [256, 64, 0]);
+        // One that knows only full and nothing stays as it is.
+        img.rgba.chunks_mut(4).for_each(|p| p[3] = if p[3] == 255 { 255 } else { 0 });
+        let made = Image::decode_png(&for_bedrock(&img.encode_png()).unwrap()).unwrap();
+        assert!((made.w, made.h) == (16, 16) && made.rgba.iter().skip(3).step_by(4).eq(img.rgba.iter().skip(3).step_by(4)));
+        assert!(for_bedrock(b"no picture").is_none());
+    }
+
+    #[test]
+    fn a_scope_and_a_diving_helmet_of_packs() {
+        // (What was seen of the packs counts for the whole process.)
+        let Some(_) = own_process(module_path!(), "a_scope_and_a_diving_helmet_of_packs") else { return };
+        given::want();
+        given::seen(
+            "function/scope.mcfunction",
+            br#"item modify entity @s weapon.mainhand {components:{"minecraft:equippable":{"camera_overlay":"cool:misc/scope","slot":"mainhand"}}}"#,
+        );
+        given::seen("recipe/helmet.json", br#"{"result":{"id":"stone","components":{"equippable":{"slot":"head","camera_overlay" : "cool:misc/diving"}}}}"#);
+        given::seen("recipe/other.json", br#"{"result":{"id":"stone","components":{"equippable":{"slot":"head","camera_overlay":"cool:misc/nowhere"}}}}"#);
+        let png = Image::new(16, 9).encode_png();
+        let java = ["scope", "diving"].map(|n| (format!("assets/cool/textures/misc/{n}.png"), png.clone())).into_iter().collect();
+        let mut checked = check(Declared::default());
+        checked.sees_through(of_packs(&java), json!({ "minecraft:client_entity": { "description": { "textures": {}, "render_controllers": [] } } }));
+        let _content = with_content(Registry::build(checked, 900).expect("views"));
+        let c = get().unwrap();
+        assert_eq!(c.views_of_packs, ["cool:misc/diving", "cool:misc/scope"]);
+        let pack = super::super::zip::read(&c.bedrock_pack().expect("a pack for them alone").zip);
+        let text = |path: &str| String::from_utf8(pack.iter().find(|(n, _)| n == path).unwrap().1.clone()).unwrap();
+        assert!(text("entity/player.entity.json").contains(r#""flint_view_1":"textures/flint/view/of_a_pack_1""#));
+        assert!(pack.iter().any(|(n, _)| n == "textures/flint/view/of_a_pack_1.png") && c.java_pack().is_none());
+        // It is seen where the thing says that it is worn, and nowhere else.
+        let none = ItemStack::EMPTY;
+        let stack = |s: &str| crate::command::args::item_stack(s).unwrap();
+        let (helmet, scope) = (
+            stack(r#"stone[equippable={slot:"head",camera_overlay:"cool:misc/diving"}]"#),
+            stack(r#"stick[equippable={slot:"mainhand",camera_overlay:"cool:misc/scope"}]"#),
+        );
+        let has = |at: usize, s: &ItemStack, selected| seen_through(|i| if i == at { s } else { &none }, selected);
+        assert_eq!(
+            [has(inventory::HEAD, &helmet, 0), has(inventory::CHEST, &helmet, 0), has(3, &scope, 3), has(3, &scope, 4), has(3, &helmet, 3)],
+            [1, 0, 2, 0, 0]
+        );
     }
 
     #[test]
