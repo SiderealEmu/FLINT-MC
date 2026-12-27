@@ -410,7 +410,14 @@ func (g *maker) record(n *named, name string, out *strings.Builder) {
 			needed = append(needed, m)
 			fmt.Fprintf(&start, "\t\t%s: %s,\n", field, camel(m.name))
 		} else if same, ok := left.(map[string]any); ok && same["same-as"] != nil {
-			fmt.Fprintf(&start, "\t\t%s: %s,\n", field, camel(same["same-as"].(string)))
+			other := same["same-as"].(string)
+			value := camel(other)
+			for _, one := range n.members {
+				if one.name == other && g.fieldType(one) != kind {
+					value = kind + "(" + value + ")"
+				}
+			}
+			fmt.Fprintf(&start, "\t\t%s: %s,\n", field, value)
 		} else if own := g.said(m.typ, left); own != "" {
 			fmt.Fprintf(&start, "\t\t%s: %s,\n", field, own)
 		}
