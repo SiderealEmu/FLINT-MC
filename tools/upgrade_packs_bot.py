@@ -105,6 +105,12 @@ def update(bot=None):
     print('   ', *said, sep='\n    ')
     return said[-1] if said else ''
 
+def put(more=b''):
+    """The program in place in one step, as an installer does it; with `more` at its end it is another one."""
+    shutil.copy(FLINT, f'{DIR}/flint.new')
+    open(f'{DIR}/flint.new', 'ab').write(more)
+    os.rename(f'{DIR}/flint.new', f'{DIR}/flint')
+
 def pack(sharpness):
     """A data pack in the world that changes how good Sharpness can be."""
     p = f'{DIR}/world/datapacks/p'
@@ -185,10 +191,12 @@ try:
     # An update that Flint started by itself goes on when nobody stands in its way any more.
     open(f'{DIR}/flint.toml', 'a').write('[upgrade]\nwatch = true\n')
     check('Updated to' in update(c), 'from here on Flint looks at its file by itself')
+    now, before = pid(), len(text('live-updates.log'))
+    put()
+    c.pump(8)
+    check(pid() == now and text('live-updates.log')[before:] == '' and 'is what runs here already' in text('server.log'), 'the same program written again is no update')
     os.remove(f'{DIR}/plugins/runes.wasm')
-    before = len(text('live-updates.log'))
-    shutil.copy(FLINT, f'{DIR}/flint.new')
-    os.rename(f'{DIR}/flint.new', f'{DIR}/flint')
+    put(b'\0')
     c.pump(12)
     said = text('live-updates.log')[before:]
     check(said.count('Update failed') == 1 and 'tries again by itself' in said, 'a new file, and a player who cannot go on: refused once, and said what comes')

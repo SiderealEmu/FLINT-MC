@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # A live update for real: the server watches for a new binary, finds one, and hands the
 # listening sockets and the three connected bots to a new process. The bots count a dropped
-# connection as a failure. While that update runs the file changes once more, which the new
-# process has to notice and to update to as well (not on Windows).
+# connection as a failure. While that update runs another binary takes its place (on Linux), which
+# the new process has to notice and to update to as well. The same one written again is no update
+# (not on Windows, where a program that runs cannot be written).
 #   .github/scripts/live_update.sh <name of the server binary in target/release>
 set -eo pipefail
 mkdir -p update/next && cd update
@@ -30,13 +31,22 @@ sleep 6
 cp ../target/release/$1 next/incoming && mv next/incoming next/$1
 updates=1
 if [[ $1 != *.exe ]]; then
-  updates=2
   for i in $(seq 1 150); do grep -q "Updating to\|Update failed" flint.log && break; sleep 0.1; done
-  touch next/$1
+  if [[ $OSTYPE == linux* ]]; then
+    updates=2
+    cp next/$1 next/incoming && echo >> next/incoming && mv next/incoming next/$1
+  else
+    touch next/$1
+  fi
 fi
 for i in $(seq 1 150); do [ "$(grep -c "stayed connected" flint.log)" -ge $updates ] || grep -q "Update failed" flint.log && break; sleep 0.2; done
+if [[ $1 != *.exe ]]; then
+  if [[ $OSTYPE == linux* ]]; then touch next/$1; fi
+  for i in $(seq 1 100); do grep -q "is what runs here already" flint.log && break; sleep 0.2; done
+fi
 wait $BOTS || true
 cat flint.log result.json
 [ "$(grep -c "3 player(s) stayed connected" flint.log)" = $updates ]
 [ "$(grep -c "Flint took over" flint.log)" = $updates ]
+[[ $1 == *.exe ]] || grep -q "is what runs here already" flint.log
 grep -q '"joined":3,"failed":0' result.json
