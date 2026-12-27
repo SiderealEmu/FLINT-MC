@@ -199,3 +199,61 @@ fn files_are_read_and_written() {
     assert_eq!((s.players[&id].snap.pos.x, s.players[&id].inv.slots[0].count), (100.5, 3));
     assert!(s.aways.written.is_empty());
 }
+
+#[test]
+fn everybody_who_was_here_is_ranked() {
+    let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let _in = rt.enter();
+    let mut s = sim("away-tops");
+    fn top(s: &mut Sim, what: &str, most: u32) -> Vec<(String, i32)> {
+        s.top_statistic(most, "mined", what).unwrap().into_iter().map(|r| (r.name, r.value)).collect()
+    }
+    let named = |all: &[(&str, i32)]| all.iter().map(|&(n, v)| (n.to_string(), v)).collect::<Vec<_>>();
+    let mut here = Vec::new();
+    for (name, stone, dirt) in [("Ann", 5, 0), ("Bob", 9, 0), ("Cid", 9, 4), ("Dan", 0, 0), ("Eve", 2, 30)] {
+        let (id, r) = log_in(&mut s, name, None);
+        assert!(!s.has_played_before(id));
+        s.set_statistic(id, "mined", "stone", stone).unwrap();
+        s.set_statistic(id, "mined", "dirt", dirt).unwrap();
+        here.push((id, r));
+    }
+    let id = |i: usize| here[i].0;
+    s.handle(ToGame::Leave { id: id(1) });
+    s.handle(ToGame::Leave { id: id(4) });
+
+    // Those who are away have it in their files, and who has as much as another comes by name.
+    assert_eq!(top(&mut s, "stone", 10), named(&[("Bob", 9), ("Cid", 9), ("Ann", 5), ("Eve", 2)]));
+    assert_eq!(top(&mut s, "", 2), named(&[("Eve", 32), ("Cid", 13)]));
+    assert_eq!(top(&mut s, "stone", 0), []);
+    assert_eq!(s.aways.tops.away.len(), 2);
+    let who = |name: &str| uuid(name).to_string();
+    assert_eq!([s.statistic_of(&who("Eve"), "mined", ""), s.statistic_of(&who("Ann"), "mined", "stone")], [Ok(32), Ok(5)]);
+
+    // Who digs on and leaves has more of it, and so does who is here.
+    s.set_statistic(id(0), "mined", "stone", 11).unwrap();
+    s.handle(ToGame::Leave { id: id(0) });
+    s.set_statistic(id(2), "mined", "stone", 12).unwrap();
+    assert_eq!(top(&mut s, "stone", 3), named(&[("Cid", 12), ("Ann", 11), ("Bob", 9)]));
+
+    // Bob is back.
+    let (bob, _r) = log_in(&mut s, "Bob", None);
+    assert!(s.has_played_before(bob) && !s.has_played_before(9999));
+    s.set_statistic(bob, "mined", "stone", 20).unwrap();
+    assert_eq!(top(&mut s, "stone", 1), named(&[("Bob", 20)]));
+    s.set_statistic(bob, "mined", "stone", 1).unwrap();
+
+    // Nobody asks any more: the files are what there is.
+    s.tick = s.tick / 20 * 20 + 13_000;
+    s.tick_aways();
+    assert!(s.aways.tops.away.is_empty());
+    assert_eq!([s.statistic_of(&who("Ann"), "mined", "stone"), s.statistic_of(&who("Ann"), "leave_game", "")], [Ok(11), Ok(1)]);
+    assert!(s.aways.tops.away.is_empty());
+    assert_eq!(top(&mut s, "stone", 2), named(&[("Cid", 12), ("Ann", 11)]));
+
+    let why = s.statistic_of(&who("Zoe"), "mined", "stone").unwrap_err();
+    assert!(why.contains("was here"), "{why}");
+    let why = s.top_statistic(3, "custom", "").unwrap_err();
+    assert!(why.contains("play_time"), "{why}");
+    let why = s.top_statistic(3, "eaten", "").unwrap_err();
+    assert!(why.contains("`mined`"), "{why}");
+}

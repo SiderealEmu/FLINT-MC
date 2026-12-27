@@ -71,6 +71,7 @@ impl Sim {
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         p.stats.unsaved = false;
+        self.aways.tops.left(p.snap.uuid, &p.stats);
         stats::write_file(&stats::path(&self.world.dir, &p.snap.uuid), (*p.stats).clone());
     }
 

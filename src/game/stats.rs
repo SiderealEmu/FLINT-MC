@@ -287,6 +287,11 @@ pub fn criteria_name(c: &str) -> Result<String, Option<String>> {
     Stat::parse(&ty, &id(stat)?).and_then(Stat::criterion).ok_or(None)
 }
 
+/// Many counters as one, which stops at the largest int as they do.
+pub fn together(counts: impl Iterator<Item = i32>) -> i32 {
+    counts.map(i64::from).sum::<i64>().clamp(i32::MIN as i64, i32::MAX as i64) as i32
+}
+
 /// A player's counters. Custom stats (the ones that change every tick) are a plain array.
 #[derive(Clone, Debug)]
 pub struct Stats {
@@ -353,6 +358,11 @@ impl Stats {
         }
         self.custom_dirty = 0;
         out
+    }
+
+    /// All of a kind together.
+    pub fn sum(&self, ty: u8) -> i32 {
+        together(self.other.range(Stat { ty, id: 0 }..=Stat { ty, id: u32::MAX }).map(|(_, v)| *v))
     }
 
     /// Every stat that was ever set, in order.

@@ -211,7 +211,7 @@ test('what is left out is filled in', async () => {
   const unnamed = await run("export default { content: { recipes: [{ result: 'my:ruby', cooking: { ingredient: 'dirt' } }, { ingredients: ['dirt'], result: { id: 'ruby', count: 2 } }, { name: 'ruby_3', shapeless: ['a'], output: 'b' }, { shapeless: ['b'], output: 'ruby' }] } }")
   assert.deepEqual(unnamed.plugin.content().recipes.map(({ name, output }) => [name, output]), [['ruby', 'my:ruby'], ['ruby_2', 'ruby'], ['ruby_3', 'b'], ['ruby_4', 'ruby']])
   const typed = await run(`export default { content: { recipes: [
-    { type: 'minecraft:crafting_shaped', pattern: ['#'], key: { '#': { item: 'stick' } }, result: { item: 'a', count: 2 }, group: 'x' },
+    { type: 'minecraft:crafting_shaped', shape: ['#'], key: { '#': { item: 'stick' } }, result: { item: 'a', count: 2 }, group: 'x' },
     { type: 'shapeless', ingredients: [{ tag: 'planks' }, 'stick'], result: 'a' },
     { shaped: ['#'], key: { '#': 'stick' }, output: 'a' },
     { type: 'blasting', ingredient: 'a', result: 'b', cookingtime: 100, experience: 0.5 },
@@ -228,7 +228,7 @@ test('what is left out is filled in', async () => {
   ])
   await assert.rejects(run("export default { content: { recipes: [{ type: 'crafting_special_x', result: 'b' }] } }"), /"crafting_special_x" is none of shaped, shapeless/)
   const cooked = await run(`export default { content: { recipes: [
-    { name: 'a', pattern: ['R', 'S'], key: { R: 'ruby', S: 'stick' }, result: 'wand' },
+    { name: 'a', shape: ['R', 'S'], key: { R: 'ruby', S: 'stick' }, output: 'wand' },
     { name: 'b', ingredients: ['redstone', 'diamond'], result: { id: 'ruby', count: 2 } },
     { name: 'c', shapeless: ['a'], output: 'b', count: 3 },
   ] } }`)
@@ -324,7 +324,15 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   assert.deepEqual(say('a colour', (s, p) => s.fadeScreen(p, '#ff8800', 1, 2, 3))[0][2], 0xff8800)
   const uuid = '63e21151-f282-3ed8-b57c-75da3ac886a3'
   assert.deepEqual(say('a player by anything', (s, p) => (s.getPlayer(p), s.getPlayer('63e21151-f282-3ed8-b57c-75da3ac886a3'), s.getPlayer('Steve'))), [['getPlayer', 7], ['playerByUuid', uuid], ['findPlayer', 'Steve']])
+  assert.deepEqual(say('a statistic', (s, p) => (p.statistic('play_time'), s.statistic(p, 'mined', 'stone'), s.statisticOf({ uuid, name: 'Al' }, 'mined'), s.topStatistic(3, 'deaths'))), [
+    ['statistic', 7, 'play_time', ''],
+    ['statistic', 7, 'mined', 'stone'],
+    ['statisticOf', uuid, 'mined', ''],
+    ['topStatistic', 3, 'deaths', ''],
+  ])
   assert.deepEqual(errors, [])
+  say('', s => s.statistic(uuid, 'mined'))
+  assert.match(errors.pop(), /not a player or its id: server\.statisticOf\(uuid, \.\.\.\) says it/)
   say('', (s, p) => s.showForm(p, { title: 'Hi', fields: [{ type: 'colour', label: 'x' }] }))
   say('', (s, p) => s.showForm(p, { title: 'Hi', fields: [{ type: 'toggle', label: 'x', value: true }] }))
   assert.deepEqual(errors.splice(0).map(line => line.slice('onJoin failed: TypeError: '.length)), [
@@ -525,7 +533,7 @@ test('how a command is written, as its help says it', async () => {
     [['at', 'word'], ['where', 'position']],
   ])
   const { plugin, take } = await run(`import { sleep } from 'flint-plugin'
-  export default { commands: { rules: 'Be nice.', buy: async ({ refuse }) => { refuse('too poor'); await sleep(1); refuse('still') } } }`)
+  export default { commands: { rules: 'Be nice.', top: () => ['One', 'Two'], buy: async ({ refuse }) => { refuse('too poor'); await sleep(1); refuse('still') } } }`)
   plugin.enable()
   take()
   plugin.events.onCommand({ tag: 'player', val: player }, 'buy', [])
@@ -534,6 +542,8 @@ test('how a command is written, as its help says it', async () => {
   assert.deepEqual(plain(take()), [['sendMessage', 7, '§cstill']])
   plugin.events.onCommand({ tag: 'player', val: player }, 'rules', [])
   assert.deepEqual(plain(take())[0], ['reply', 'Be nice.'])
+  plugin.events.onCommand({ tag: 'player', val: player }, 'top', [])
+  assert.deepEqual(plain(take()).slice(-2), [['reply', 'One'], ['reply', 'Two']])
   assert.deepEqual(await forms('<name> <until:yes-no>'), [[['name', 'text'], ['until', 'yes-no']]])
   // The same by the names of the parts.
   const { plugin: named, take: taken } = await run(`export default { commands: {
@@ -544,11 +554,13 @@ test('how a command is written, as its help says it', async () => {
   const pays = await run(`export default { commands: {
     pay: { args: { to: 'player', amount: '1..1000', 'note?': 'text' }, run: ({ given, args }, to, amount, note) => [args.length, to.name, amount, note, given.amount].join() },
     mode: { args: { how: 'on|off', many: { whole: [1, 9] } }, run() {} },
+    jail: { args: '<who:player> [time:time]', run() {} },
   } }`)
   pays.plugin.enable()
   assert.deepEqual(plain(pays.take()).map(([, spec]) => spec.forms.map(form => form.map(({ name, takes }) => `${name}:${takes.tag}`).join(' '))), [
     ['to:player amount:whole', 'to:player amount:whole note:rest'],
     ['how:choice many:whole'],
+    ['who:player', 'who:player time:time'],
   ])
   // As others say them, and what was typed by its name.
   let given = []
@@ -684,6 +696,7 @@ test('events that are told something else than the plugin thinks', async () => {
   ])
   assert.deepEqual(await warned('onInteract: async (player, hand, held) => {}, onChat({ name }, message) {}, onJoin: function (p) {}, onQuit: () => {}'), [])
   assert.equal((await warned('onChat: async (message, player) => {}')).length, 1)
+  assert.match((await warned('onCommand(player, command) {}, commands: { hi: () => "Hi" }'))[0], /`onPlayerCommand\(player, line\)` hears of every command/)
   assert.deepEqual(await warned("depend: ['bank'], join() {}, start() {}, stop() {}, onQuit() { this.stop() }, helper() {}"), [
     "`depend` beside `enable` is the plugin's own and nothing to the server: did you mean needs?",
     "`join` beside `enable` is the plugin's own and nothing to the server: did you mean onJoin?",
@@ -935,6 +948,10 @@ test('answers to events', async () => {
   assert.equal(events.onBlockPlace(player), 'allow', 'a mistake stops nothing')
   assert.match(take()[0][2], /^onBlockPlace failed: Error: oh/)
   assert.deepEqual(events.onChat(player, 'a'), { tag: 'rewrite', val: 'a!' })
+  // Who is named in it says the whole line.
+  assert.deepEqual(events.onChat(player, player.name), { tag: 'rewrite', val: `${player.name}!` })
+  const { plugin: line } = await run('export default { onChat: (player, text) => `[VIP] ${player.name}: ${text}` }')
+  assert.deepEqual(line.events.onChat({ ...player }, 'hi'), { tag: 'format', val: `[VIP] ${player.name}: hi` })
   assert.equal(events.onQuit(player), 'allow')
   assert.match(take()[0][2], /what onQuit returns is a text, and nobody reads it: `onAnnounce/)
   // What comes out of `player => list.push(player)` was not meant as an answer.
@@ -1338,6 +1355,38 @@ test('a list of commands', async () => {
   for (const [name, ...words] of [['start'], ['stop', 'now']]) plugin.events.onCommand({ tag: 'player', val: player }, name, words)
   assert.deepEqual(take(), [['reply', 'go Steve'], ['reply', 'at once']])
   await assert.rejects(run('export default { commands: [{ run() {} }] }'), /commands\[0\] has to have a name: \{ name: 'home'/)
+})
+
+test('commands that make players wait', async () => {
+  const kept = new Map()
+  const { plugin, take } = await run(`import { server } from 'flint-plugin'
+  export default { commands: {
+    kit: { cooldown: '1h 30m', aliases: ['k'], run: ({ args, refuse }) => (args[0] === 'no' ? false : args[0] === 'full' ? refuse('No room') : args[0] === 'oh' ? oh() : 'Here'),
+      vip: { cooldown: 100, aliases: 'v', run: async ({ args }) => args[0] !== 'no' && 'More' } },
+  } }`, { storageGet: key => kept.get(key), storageSet: (key, value) => void kept.set(key, value), storageDelete: key => kept.delete(key) })
+  const { events } = plugin
+  plugin.enable()
+  take()
+  const [player, console] = [{ tag: 'player', val: { id: 1, name: 'Steve', uuid: 'u', opLevel: 0 } }, { tag: 'console' }]
+  const says = async (args, sender = player) => {
+    events.onCommand(sender, 'kit', args)
+    await new Promise(setImmediate)
+    return take().flatMap(([call, one, two]) => (call.startsWith('storage') ? [] : [two ?? one]))
+  }
+  // Nothing came of it: no waiting.
+  assert.deepEqual(await says(['no']), [])
+  assert.deepEqual(await says(['full']), ['No room'])
+  assert.match((await says(['oh']))[0], /kit failed: /)
+  assert.deepEqual([await says([]), await says([])], [['Here'], ['You can use /kit again in 1 h 30 min']])
+  assert.deepEqual([await says(['vip', 'no']), await says(['vip']), await says(['v'])], [[], ['More'], ['You can use /kit vip again in 5 s']])
+  assert.deepEqual([...kept.keys()], ['cooldown:kit:u', 'cooldown:kit vip:u'])
+  assert.deepEqual([await says([], console), await says([], console)], [['Here'], ['Here']])
+  for (const [left, said] of [[86_400_000 * 2, '1 h 30 min'], [3_600_000, '1 h'], [300_500, '5 min 1 s'], [41_100, '42 s']]) {
+    kept.set('cooldown:kit:u', String(Date.now() + left))
+    assert.deepEqual(await says([]), [`You can use /kit again in ${said}`])
+  }
+  kept.set('cooldown:kit:u', String(Date.now() - 1))
+  assert.deepEqual(await says([]), ['Here'])
 })
 
 test('commands with parts', async () => {

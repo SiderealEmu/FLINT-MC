@@ -213,6 +213,7 @@ Give the object a function with the event's name. What it returns decides:
 - for those that take more, what they take: `onChat: (player, text) => ({ rewrite: text.toUpperCase() })`,
   `onLogin: () => ({ deny: 'Closed today' })`, `onDamage: (player, amount) => ({ change: amount / 2 })`. The value alone will do
   where it can mean only that: `onDamage: (player, amount) => amount / 2`, `onChat: (player, text) => text.trim()`.
+  A text for `onChat` that names the player is the whole line: ``onChat: (player, text) => `[VIP] ${player.name}: ${text}` ``.
 
 If the function throws, the error is logged and the event goes on.
 
@@ -409,8 +410,9 @@ for (const { at, what } of buildingParts(corner, castle, { turn: 'right' })) {
 
 ## Commands
 
-Each has its name, a `run` and, if you like, `description`, `usage`, `aliases`, `opLevel`, `permission`
-and `complete`:
+Each has its name, a `run` and, if you like, `description`, `usage`, `aliases`, `opLevel`, `permission`,
+`cooldown` and `complete`. `cooldown: '1d'` is how long each player waits until they can use it again: they are told how long that
+still is. It outlasts a restart, and does not begin when `run` returns `false`, says `refuse('No room')` or fails.
 
 <!-- code: function homesOf(who: Player): string[] { return [] } function known(name: string): boolean { return true }
   function goHome(who: Player, name: string) {} -->
@@ -429,8 +431,8 @@ commands: {
 }
 ```
 
-`reply` answers whoever ran it, also after an `await`. A text that `run` returns is an answer as well: `ping: () => 'pong'`,
-and a command that always says the same can be just that: `rules: '§eBe nice.'`.
+`reply` answers whoever ran it, also after an `await`. A text that `run` returns is an answer as well: `ping: () => 'pong'`
+(a list of texts are its lines), and a command that always says the same can be just that: `rules: '§eBe nice.'`.
 `refuse('Not enough coins')` beside `reply` says it in red, and the command has failed.
 
 With `forms` a command says how it is written. Both editions then show and complete its parts, only what fits
@@ -572,6 +574,9 @@ const home = db.get('SELECT * FROM homes WHERE owner = ? AND name = ?', player.u
 ```
 
 The values can be one list as well (`[player.uuid, 'home']`), or have names: `WHERE owner = :owner`, `{ owner: player.uuid }`.
+
+What the game counts itself needs no keeping: `player.statistic('deaths')`, `player.statistic('mined')` for all blocks, and
+`server.topStatistic(10, 'play_time')` for a list of who has the most, online or not (`name`, `uuid`, `value`; a time is in ticks).
 
 ## What the plugin adds
 

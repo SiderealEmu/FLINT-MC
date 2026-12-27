@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.149.0;
+package flint:plugin@0.150.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -4013,6 +4013,15 @@ interface types {
         cancel,
     }
 
+    /// Somebody who has much of a statistic (`top-statistic`), online or not.
+    record ranked {
+        uuid: string,
+        /// As in `known-player`.
+        name: string,
+        /// How much of it.
+        value: s32,
+    }
+
     /// What a player who is away was like when they left (`get-away-player`).
     record away-player {
         uuid: string,
@@ -5025,7 +5034,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{body-pose, spawn-group, spawning, found-way, dragon-state, biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, point-of-interest, advancement, advancement-progress, known-command};
+    use types.{body-pose, spawn-group, spawning, found-way, dragon-state, biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, ranked, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, point-of-interest, advancement, advancement-progress, known-command};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -5120,6 +5129,9 @@ interface server {
     /// For how many seconds a player has done nothing: no step, no click, no word, no look around.
     /// (Of the game's time: twenty ticks are one.)
     idle-time: func(player: s32) -> u32;
+    /// Whether somebody was on this server before they joined this time. False for whoever is here
+    /// for the first time, as long as they stay, and for whom there is not.
+    has-played-before: func(player: s32) -> bool;
     /// A text by its key in a language: the plugin's own (`content.languages`), or else the
     /// game's (`death.attack.fall`, `container.chest`). `%s` in it is the next of `args`,
     /// `%2$s` the second one. None if neither has such a key. What there is not in this
@@ -5781,8 +5793,15 @@ interface server {
     /// One of a player's statistics, as vanilla counts them: `kind` is `mined` (blocks),
     /// `crafted`, `used`, `broken`, `picked_up`, `dropped` (items), `killed`, `killed_by`
     /// (kinds of entity) or `custom` (`play_time`, `jump`, `walk_one_cm`, `deaths`...), and
-    /// `what` the block, item, entity or name.
+    /// `what` the block, item, entity or name. Without a `what` (an empty text) `kind` is one of
+    /// the `custom` ones (`play_time`), or all of a kind together (`mined`: every block they dug).
     statistic: func(player: s32, kind: string, what: string) -> result<s32, string>;
+    /// The same of somebody by their UUID, online or not. Fails when nobody with it was here.
+    statistic-of: func(uuid: string, kind: string, what: string) -> result<s32, string>;
+    /// Who has the most of a statistic, the first one first: `most` of them at the most, of everybody
+    /// in `known-players`, online or not, but for those who have none of it. For the first such call the
+    /// server reads what all of them have, and then keeps it while plugins go on asking.
+    top-statistic: func(most: u32, kind: string, what: string) -> result<list<ranked>, string>;
     /// All that are not 0: kind, what, count.
     statistics: func(player: s32) -> list<tuple<string, string, s32>>;
     set-statistic: func(player: s32, kind: string, what: string, value: s32) -> result<_, string>;
@@ -5851,6 +5870,9 @@ interface server {
     /// The 27 slots of the player's ender chest.
     ender-chest: func(player: s32) -> list<option<item-stack>>;
     set-ender-slot: func(player: s32, slot: u8, item: option<item-stack>) -> result<_, string>;
+    /// All that is in their ender chest, anew. A slot with none, and those the list does not reach,
+    /// are empty then. Fails, and changes nothing, when there is no such player or item.
+    set-ender-chest: func(player: s32, items: list<option<item-stack>>) -> result<_, string>;
     /// The slots of a chest, barrel, hopper, furnace or other block that holds items
     /// (one half of a double chest). Jukeboxes, decorated pots and lecterns have one, shelves
     /// three, campfires four and chiseled bookshelves six. None when the block holds none.
@@ -5859,6 +5881,10 @@ interface server {
     /// disc plays, food on a campfire starts to cook, a bookshelf shows its books, a furnace
     /// starts over with something new to smelt. Fails for what does not go in there.
     set-container-slot: func(pos: block-pos, slot: u32, item: option<item-stack>) -> result<_, string>;
+    /// All of those slots, anew, as `container` counts them. A slot with none, and those the list does
+    /// not reach, are empty then: an empty list empties it. Fails, and changes nothing, when it holds
+    /// fewer stacks than that (a chest and each half of a double one 27), or for an unknown item.
+    set-container: func(pos: block-pos, items: list<option<item-stack>>) -> result<_, string>;
     /// Put items into the block at `pos` the way a hopper does: only where they belong
     /// (fuel under a furnace's fire, nothing into its result), joining stacks that are
     /// there, into both halves of a double chest. `side` is the side of that block they
@@ -5977,7 +6003,8 @@ interface server {
     /// and anything that is not alive.
     set-equipment: func(id: s32, slot: equipment-slot, item: option<item-stack>, drop-chance: option<f32>) -> result<_, string>;
     /// Spawn an entity (`minecraft:zombie`, or a plugin's own mob, `gems:ruby_knight`), with
-    /// vanilla entity data as SNBT if wanted (`{NoAI:1b,CustomName:"Bob"}`). Returns its id.
+    /// vanilla entity data as SNBT if wanted (`{NoAI:1b,CustomName:"Bob"}`), or in plain words
+    /// (`{name:"Bob",health:40,ai:false}`: the guide has them all). Returns its id.
     spawn-entity: func(kind: string, at: location, data: option<string>) -> result<s32, string>;
     /// Drop an item stack into the world. Returns the item entity's id.
     drop-item: func(item: item-stack, at: location) -> result<s32, string>;
@@ -5988,7 +6015,8 @@ interface server {
     damage: func(entity: s32, amount: f32, attacker: option<s32>) -> bool;
     /// An entity's saved data as SNBT (what `/data get entity` shows).
     entity-data: func(id: s32) -> option<string>;
-    /// Merge SNBT into an entity's data (what `/data merge entity` does). Not for players.
+    /// Merge SNBT into an entity's data (what `/data merge entity` does), or the plain words of
+    /// `spawn-entity`. Not for players.
     merge-entity-data: func(id: s32, data: string) -> result<_, string>;
 
     // ----- whose a mob is, and what it is like -----

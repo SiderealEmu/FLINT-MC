@@ -29,7 +29,7 @@ export function asRecipe(recipe) {
   const short = type === undefined && Object.keys(ways).find(kind => (kind === 'shaped' ? Array.isArray(rest.shaped) : Object.hasOwn(cooking, kind) && Object.hasOwn(rest, kind)))
   const { [short || '']: own, ...others } = rest
   const said = short ? { ...others, ...(short === 'shaped' ? { pattern: own } : isObject(own) && !own.item && !own.tag ? own : { ingredient: own }) } : rest
-  const kind = short || (type === undefined ? (Array.isArray(rest.pattern) ? 'shaped' : Array.isArray(rest.ingredients) ? 'shapeless' : undefined) : String(type).replace(/^minecraft:/, '').replace(/^crafting_(?=shap)|_transform$/, ''))
+  const kind = short || (type === undefined ? (Array.isArray(rest.pattern ?? rest.shape) ? 'shaped' : Array.isArray(rest.ingredients) ? 'shapeless' : undefined) : String(type).replace(/^minecraft:/, '').replace(/^crafting_(?=shap)|_transform$/, ''))
   const makes = result === undefined ? {} : isObject(result) && Object.keys(result).every(key => ['id', 'item', 'count'].includes(key)) ? { output: result.id ?? result.item, ...(result.count !== undefined && { count: result.count }) } : { output: result }
   if (kind === undefined) return { ...rest, ...makes }
   if (!Object.hasOwn(ways, kind)) throw new TypeError(`content.recipes: "${type}" is none of ${Object.keys(ways).join(', ')}, which a recipe's type can be`)
