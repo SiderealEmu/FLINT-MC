@@ -324,6 +324,7 @@ class Side:
             r(c)
         self.step(2)
         for n in self.names:
+            r(f"clear {n}")  # (What falls from somebody far away may be out of sight before it is taken away.)
             r(f"kill {n}")  # (A new body.)
         time.sleep(0.1)
         self.back()
