@@ -3395,7 +3395,6 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         p.inv.set(slot, cb.clone());
         let Some(s) = self.shooter(id) else { return };
-        self.award_item_stat(id, crate::game::stats::USED, cb.id, 1);
         let power = if loaded.iter().any(|x| x.info().name == "firework_rocket") { 1.6 } else { 3.15 };
         self.shoot_drawn(id, slot, &s, loaded, |shot, s, angle| {
             if shot.ty != ty::FIREWORK_ROCKET {
@@ -3406,6 +3405,7 @@ impl Sim {
         // `ShotCrossbowTrigger` with the crossbow as the shots left it.
         let now = self.players.get(&id).map(|p| p.inv.slots[slot].clone()).unwrap_or_default();
         self.adv_item(id, crate::game::sim::commands::triggers::kind::SHOT_CROSSBOW, &now);
+        self.award_item_stat(id, crate::game::stats::USED, cb.id, 1);
     }
 
     // ---------- item cooldowns ----------

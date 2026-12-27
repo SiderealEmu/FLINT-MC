@@ -421,6 +421,39 @@ mod tests {
         assert_eq!(s.score_of(&name, "deaths"), Some(2));
     }
 
+    /// Which uses of an item on a block count as uses of it (`Stats.ITEM_USED`), once each.
+    #[test]
+    fn items_used_on_blocks_are_counted() {
+        use super::super::interact_tests::{give, survival};
+        use super::super::redstone_tests::st;
+        let mut s = sim("stats-used");
+        s.run_tick();
+        let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        survival(&mut s, id);
+        for (block, props, item, face, n) in [
+            ("composter", &[][..], "wheat_seeds", 1, 1),
+            ("decorated_pot", &[], "stick", 1, 1),
+            ("chiseled_bookshelf", &[("facing", "north")], "book", 2, 1),
+            ("oak_sign", &[], "honeycomb", 1, 1),
+            ("oak_log", &[], "iron_axe", 1, 1),
+            ("pumpkin", &[], "shears", 1, 1),
+            ("beehive", &[("honey_level", "5")], "shears", 1, 1),
+            ("tnt", &[], "flint_and_steel", 1, 1),
+            ("campfire", &[("lit", "false")], "flint_and_steel", 1, 1),
+            ("campfire", &[("lit", "true")], "iron_shovel", 1, 0),
+        ] {
+            let used = Stat::parse("used", item).unwrap();
+            s.set_block(0, -60, 2, 0, false);
+            s.set_block(0, -60, 2, st(block, props), false);
+            give(&mut s, id, item, 1);
+            let before = (s.bs([0, -60, 2]), s.players[&id].stats.get(used));
+            s.use_item_on(id, 0, 0, -60, 2, face, [0.5, 0.9, 0.0], false);
+            let held = s.players[&id].inv.held();
+            assert!(s.bs([0, -60, 2]) != before.0 || held.count == 0 || held.damage() > 0, "{item} on {block} does something");
+            assert_eq!(s.players[&id].stats.get(used) - before.1, n, "{item} on {block}");
+        }
+    }
+
     #[test]
     fn a_request_sends_what_changed_and_the_file_is_read_back() {
         let mut s = sim("stats-request");

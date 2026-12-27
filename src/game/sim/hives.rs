@@ -382,14 +382,10 @@ impl Sim {
             "shears" => {
                 self.drop_honeycomb(p, state, &stack, Some(id));
                 self.sound_at(at, "block.beehive.shear", "block.beehive.shear", 1.0, 1.0);
-                self.used_stat(id, slot);
-                if let Some(pl) = self.players.get_mut(&id).filter(|pl| pl.survival_like()) {
-                    damage_item(pl, slot, 1);
-                }
+                self.tool_wears(id, slot, 1);
                 self.game_event_at(GameEvent::Shear, p, GameCtx::by(id));
             }
             "glass_bottle" => {
-                self.used_stat(id, slot);
                 self.broadcast_near_except(Some(id), at, 16.0, Event::Sound { java: "item.bottle.fill", bedrock: "", pos: at, volume: 1.0, pitch: 1.0 });
                 self.sound_at(at, "", "bucket.fill.water", 1.0, 1.0);
                 // (In creative mode too.)
@@ -403,6 +399,7 @@ impl Sim {
             }
             _ => return Use::Pass,
         }
+        self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
         if self.smokey_pos(p) {
             self.set_honey(p, state);
         } else {

@@ -27,6 +27,7 @@ impl Sim {
         if !held.is_empty() && (inside.is_empty() || inside.stacks_with(&held) && inside.count < inside.max_stack()) {
             let new = if inside.is_empty() { held.with_count(1) } else { inside.with_count(inside.count + 1) };
             let bend = new.count as f32 / new.max_stack() as f32;
+            self.award_item_stat(id, crate::game::stats::USED, held.id, 1);
             self.consume_one(id, slot);
             if let Some(c) = self.containers.get_mut(&pos) {
                 c.items[0] = new;

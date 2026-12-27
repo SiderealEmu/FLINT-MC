@@ -231,11 +231,9 @@ impl Sim {
         self.broadcast_near(pos_f(pos), 16.0, Event::Sound { java: "", bedrock: "extinguish.fire", pos: pos_f(pos), volume: 0.5, pitch: 2.6 });
         self.set_block(x, y, z, registry().with_prop(state, "lit", "false"), true);
         self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by_block(Some(id), self.bs(pos)));
-        self.used_stat(id, slot);
-        if let Some(p) = self.players.get_mut(&id) {
-            if p.survival_like() && p.inv.slots[slot].is_damageable() {
-                damage_item(p, slot, 1);
-            }
+        // (`CampfireBlock.useItemOn`: this one use of a shovel is counted nowhere.)
+        if self.players.get(&id).is_some_and(|p| p.inv.slots[slot].is_damageable()) {
+            self.tool_wears(id, slot, 1);
         }
         self.swing(id);
     }
@@ -263,18 +261,12 @@ impl Sim {
                 }
                 self.set_block(x, y, z, r.with_prop(state, "lit", "true"), true);
                 self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by(id));
-                self.used_stat(id, slot);
-                if let Some(p) = self.players.get_mut(&id) {
-                    if p.survival_like() {
-                        if class == "FlintAndSteelItem" {
-                            damage_item(p, slot, 1);
-                        } else {
-                            let mut s = stack;
-                            s.shrink(1);
-                            p.inv.set(slot, s);
-                        }
-                    }
+                if class == "FlintAndSteelItem" {
+                    self.tool_wears(id, slot, 1);
+                } else {
+                    self.consume_one(id, slot);
                 }
+                self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
                 self.swing(id);
                 Some(true)
             }
@@ -289,18 +281,12 @@ impl Sim {
                     if flint {
                         self.adv_block_used(id, commands::triggers::kind::PLACED_BLOCK, at, &stack);
                     }
-                    self.used_stat(id, slot);
-                    if let Some(p) = self.players.get_mut(&id) {
-                        if p.survival_like() {
-                            if flint {
-                                damage_item(p, slot, 1);
-                            } else {
-                                let mut s = stack;
-                                s.shrink(1);
-                                p.inv.set(slot, s);
-                            }
-                        }
+                    if flint {
+                        self.tool_wears(id, slot, 1);
+                    } else {
+                        self.consume_one(id, slot);
                     }
+                    self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
                     self.swing(id);
                 }
                 Some(lit)

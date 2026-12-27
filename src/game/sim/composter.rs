@@ -48,6 +48,7 @@ impl Sim {
         if fill < 8 && let Some(compost) = stack.compost() {
             if fill < 7 {
                 self.composter_add(pos, state, compost, Some(id));
+                self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
                 self.consume_one(id, slot);
             }
             self.swing(id);

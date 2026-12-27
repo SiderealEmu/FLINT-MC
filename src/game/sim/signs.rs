@@ -398,8 +398,9 @@ impl Sim {
             if !self.sign_other_editor(id, pos) && (matches!(a, Applicator::Honeycomb) || text.has_message(filter)) && self.sign_apply(pos, ty, &be, front, text.clone(), a) {
                 let be = self.world.block_entity(pos[0], pos[1], pos[2]).unwrap_or_default();
                 self.sign_click_commands(id, pos, &be, front);
-                self.consume_one(id, slot);
+                self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
                 self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by_block(Some(id), state));
+                self.consume_one(id, slot);
                 self.swing(id);
                 return Use::Done;
             }

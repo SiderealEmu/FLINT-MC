@@ -5154,25 +5154,6 @@ impl Sim {
         let block = reg.block_index(state);
         let harvest = !reg.info(state).has(flag::REQUIRES_TOOL) || tool.tool().is_some_and(|t| t.correct_for_drops(block));
         let hardness = reg.info(state).hardness;
-        if survival {
-            // (`Block.playerDestroy`: only what is broken with the right tool.)
-            if harvest {
-                p.add_exhaustion(0.005);
-            }
-            // (`ShearsItem.mineBlock`: shears wear on flowers and vines too.)
-            let blunts = if tool.info().class == "ShearsItem" { !items::tags().block("fire").is_some_and(|t| t.contains(block)) } else { hardness != 0.0 };
-            if blunts {
-                let wear = tool.tool().map_or(0, |t| t.damage_per_block());
-                if wear > 0 {
-                    let sel = p.inv.selected;
-                    damage_item(p, sel, wear);
-                }
-            }
-        }
-        if survival {
-            // Statistics: the tool used and, if it could harvest the block, the block mined.
-            self.mined_stats(id, block, harvest, tool.tool().is_some().then_some(tool.id));
-        }
         // A creative player breaking a piston head takes the piston too (no drops).
         if !survival && kind::of(state) == Kind::PistonHead {
             self.head_player_will_destroy(state, [x, y, z]);
@@ -5252,6 +5233,21 @@ impl Sim {
                     self.hive_creative_drop([x, y, z], state, be);
                 }
                 self.spill_block_entity([x, y, z], state, be);
+            }
+        }
+        if survival {
+            // `ItemStack.mineBlock`, once the block is gone and before it drops anything. (`ShearsItem.mineBlock`:
+            // shears wear on flowers and vines too.)
+            let blunts = if tool.info().class == "ShearsItem" { !items::tags().block("fire").is_some_and(|t| t.contains(block)) } else { hardness != 0.0 };
+            let wear = tool.tool().map_or(0, |t| t.damage_per_block());
+            if let Some(sel) = self.players.get(&id).map(|p| p.inv.selected).filter(|_| blunts && wear > 0) {
+                self.tool_wears(id, sel, wear);
+            }
+            // Statistics: the tool used and, if it could harvest the block, the block mined.
+            self.mined_stats(id, block, harvest && changed, tool.tool().is_some().then_some(tool.id));
+            // (`Block.playerDestroy`: only what is broken with the right tool.)
+            if let Some(p) = self.players.get_mut(&id).filter(|_| harvest && changed) {
+                p.add_exhaustion(0.005);
             }
         }
         if survival && !harvest && changed && !tall_plant {
@@ -6383,9 +6379,11 @@ impl Sim {
         if kind.damages_helmet() && !p.inv.slots[inventory::HEAD].is_empty() {
             if amount > 0.0 && enchant_fx::wears_when_hurt(&p.inv.slots[inventory::HEAD], kind) {
                 damage_item(p, inventory::HEAD, ((amount / 4.0) as u16).max(1));
+                self.adv_worn(id);
             }
             amount *= 0.75;
         }
+        let Some(p) = self.players.get_mut(&id) else { return false };
         let mut dealt;
         let full;
         if p.rests() && !kind.bypasses_cooldown() {
@@ -7391,6 +7389,17 @@ fn progress_of(world: &World, p: &Player, state: u16, pace: Pace) -> f32 {
     speed / hardness / if correct { 30.0 } else { 100.0 }
 }
 
+impl Sim {
+    /// `ItemStack.hurtAndBreak` for what `id` works with: worn, and told of at once, before
+    /// anything else that the use does. Never in creative mode.
+    fn tool_wears(&mut self, id: i32, slot: usize, amount: u16) {
+        if let Some(p) = self.players.get_mut(&id).filter(|p| p.survival_like()) {
+            damage_item(p, slot, amount);
+            self.adv_worn(id);
+        }
+    }
+}
+
 /// Wear an item down (with Unbreaking's chance to skip), breaking it when worn out.
 fn damage_item(p: &mut Player, slot: usize, amount: u16) {
     wear_item(p, slot, amount as i32);
@@ -7415,7 +7424,6 @@ fn wear_by(p: &mut Player, slot: usize, n: i32) {
     if d >= s.max_damage() {
         p.inv.set(slot, ItemStack::EMPTY);
         p.forget_worn(slot);
-        p.stat_later(super::stats::Stat::item(super::stats::BROKEN, s.id), 1);
         let which = match slot {
             inventory::OFFHAND => 1,
             inventory::FEET => 2,
