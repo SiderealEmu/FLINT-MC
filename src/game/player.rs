@@ -330,6 +330,8 @@ pub struct Player {
     /// Items worn down since the last look: the slot, the stack before and its new damage (for
     /// the item_durability_changed advancement trigger; sim/commands/triggers.rs).
     pub wear_later: Vec<(usize, super::item::ItemStack, u16)>,
+    /// Where they began to fall, to levitate and the like, for advancements (sim/commands/triggers.rs).
+    pub(in crate::game) began: super::sim::Began,
     /// Whether plugins have a say in how things wear, and what waits for them: the slot, what was
     /// in it and by how much (sim/plugin_makes.rs).
     pub wear_asks: bool,
@@ -829,6 +831,7 @@ impl Player {
             counted: Default::default(),
             carried: None,
             wear_later: Vec::new(),
+            began: Default::default(),
             wear_asks: false,
             wear_asked: Vec::new(),
             broke_later: Vec::new(),

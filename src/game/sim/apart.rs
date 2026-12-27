@@ -448,6 +448,8 @@ pub(super) struct Away {
     pub id: i32,
     /// Their advancements.
     pub got: Option<Arc<commands::advcmd::Got>>,
+    /// Their client has not heard all of those.
+    pub adv_news: bool,
     uuid: Uuid,
     name: Arc<str>,
     team: Option<Arc<str>>,
@@ -616,7 +618,7 @@ impl Sim {
             sides: self.cmd.scores.sides.clone(),
             now,
         };
-        let away = Arc::new(self.players.all().map(|p| Away { id: p.snap.id, got: self.cmd.adv.got(p.snap.id).cloned(), uuid: p.snap.uuid, name: p.snap.name.clone(), team: p.team.clone(), dead: p.dead && !p.portal.won_game, gone: p.body_gone() }).collect::<Vec<_>>());
+        let away = Arc::new(self.players.all().map(|p| Away { id: p.snap.id, got: self.cmd.adv.got(p.snap.id).cloned(), adv_news: self.cmd.adv.has_news(p.snap.id), uuid: p.snap.uuid, name: p.snap.name.clone(), team: p.team.clone(), dead: p.dead && !p.portal.won_game, gone: p.body_gone() }).collect::<Vec<_>>());
         let mut slow: Vec<f32> = Vec::new();
         let sims: Vec<Box<Sim>> = (0..parts.len())
             .map(|i| {

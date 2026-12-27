@@ -802,6 +802,7 @@ pub struct Settings {
 
 pub use commands::CmdSettings;
 pub(in crate::game) use commands::predicate::{provided_float, provided_int};
+pub(in crate::game) use commands::triggers::Began;
 use commands::predicate::LootCtx;
 use commands::whois::Job;
 use areas::{Deal, Levels};

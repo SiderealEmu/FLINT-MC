@@ -8,6 +8,7 @@ use super::interact_tests::click_at;
 use super::redstone_tests::{TestSim, sim, stack, st};
 use super::*;
 use crate::data::sounds::block_sounds;
+use crate::game::command_out::CmdEvent;
 use crate::game::damage::DamageKind;
 use crate::game::gameevent::{self, GameEvent};
 use crate::game::mob::blocks::{self, PathType};
@@ -333,6 +334,39 @@ fn every_tick_comes_before_a_players_own_turn() {
     }
     let mut had = |who: &str| run(&mut s, &format!("scoreboard players get {who} o")).split("has ").nth(1).map(|n| n.split(' ').next().unwrap().to_string());
     assert_eq!([had("#tick"), had("#every")], [Some("20".into()), Some("20".into())]);
+}
+
+/// What a player earns in their own turn is told in the next tick, after the advancements that ask every
+/// tick: a function of theirs may have taken it back by then, and nobody hears of it (vanilla's
+/// `ServerPlayer.tick`; data packs that watch what players do work like this).
+#[test]
+fn what_is_taken_back_is_not_told() {
+    let Some(_) = own_process(module_path!(), "what_is_taken_back_is_not_told") else { return };
+    let mut s = sim("taken-back");
+    s.run_tick();
+    write_pack(&s, "p", &[
+        ("a/advancement/here.json", r#"{"criteria": {"x": {"trigger": "location"}}, "rewards": {"function": "a:here"}}"#),
+        ("a/advancement/every.json", r#"{"criteria": {"x": {"trigger": "tick"}}, "rewards": {"function": "a:every"}}"#),
+        ("a/advancement/stays.json", r#"{"criteria": {"x": {"trigger": "impossible"}}}"#),
+        ("a/function/here.mcfunction", "scoreboard players add #here o 1\n"),
+        ("a/function/every.mcfunction", "advancement revoke @s only a:here\nadvancement revoke @s only a:every\n"),
+    ]);
+    run(&mut s, "scoreboard objectives add o dummy");
+    run(&mut s, "datapack list");
+    run(&mut s, "datapack enable \"file/p\"");
+    let (p, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.run_tick();
+    s.adv_join(p);
+    let mut told = |s: &mut TestSim, ticks: usize| {
+        while rx.try_recv().is_ok() {}
+        (0..ticks).for_each(|_| s.run_tick());
+        std::iter::from_fn(|| rx.try_recv().ok()).filter(|e| matches!(&**e, Event::Cmd(c) if matches!(**c, CmdEvent::Advancements { .. }))).count()
+    };
+    assert_eq!(told(&mut s, 1), 1, "all there is, at first");
+    assert_eq!(told(&mut s, 60), 0);
+    assert!(run(&mut s, "scoreboard players get #here o").contains("has 3 ") || run(&mut s, "scoreboard players get #here o").contains("has 4 "));
+    run(&mut s, "advancement grant @a only a:stays");
+    assert_eq!(told(&mut s, 1), 1, "what stays is told with the next tick");
 }
 
 /// They are asked among the entities of their level: what a function of theirs summons there waits
