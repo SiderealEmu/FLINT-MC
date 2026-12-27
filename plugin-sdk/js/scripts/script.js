@@ -51,6 +51,10 @@ function loaded() {
   const script = before === undefined ? { found: (found = {}), ...made([main], pathOf, given) } : JSON.parse(before)
   if (before === undefined) host.keep(JSON.stringify(script))
   found = script.found
+  globalThis.__flint_odd = script.odd
+  // (Asked for again when something went wrong, so that nobody has to keep it.)
+  let texts
+  globalThis.__flint_text = file => (texts ??= JSON.parse(host.kept()).texts)[file]
   const modules = path => (path === 'flint-plugin' ? sdk : undefined)
   return used(script, pathOf, modules, Object.values(sdk))(main)
 }

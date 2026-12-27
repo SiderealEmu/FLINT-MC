@@ -327,6 +327,16 @@ impl Script {
         })
     }
 
+    /// What it calls that there is not, each with its place: `shop.js:12: there is no server.players: did you mean
+    /// server.onlinePlayers?`
+    pub fn odd(&self) -> Vec<String> {
+        #[derive(serde::Deserialize)]
+        struct Made {
+            odd: Vec<String>,
+        }
+        self.made.get().filter(|_| !self.is_pack()).and_then(|m| serde_json::from_str::<Made>(m).ok()).map(|m| m.odd).unwrap_or_default()
+    }
+
     /// When the newest of its files was written, of those it has read.
     pub fn modified(&self) -> Option<SystemTime> {
         if self.is_pack() {
@@ -441,6 +451,7 @@ pub mod tests {
             ("named.js", "export default { id: 'other' }", "a script's id is the name of its file, named. It calls itself other"),
             ("empty.js", "", "the script exports nothing"),
             ("event.js", "export default { onJion() {} }", "there is no event `onJion`"),
+            ("calls.js", "export default {\n  enable() { server.players() }\n}", "calls 0.1.0 "),
             ("Big.js", "export default {}", "lowercase"),
             (
                 "typed.ts",
@@ -465,6 +476,8 @@ pub mod tests {
             let line = lines.iter().find(|l| l.starts_with(&format!("{file}: "))).unwrap_or_else(|| panic!("nothing about {file} in {lines:#?}"));
             assert!(line.contains(why), "{line}");
         }
+        let odd = lines.iter().find(|l| l.contains("calls.js:2: ")).unwrap_or_else(|| panic!("nothing about calls.js:2 in {lines:#?}"));
+        assert!(odd.contains("there is no server.players: did you mean ") && odd.contains("server.onlinePlayers"), "{odd}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

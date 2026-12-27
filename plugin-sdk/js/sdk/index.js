@@ -1,5 +1,6 @@
 // What a plugin imports: `import { server, after } from 'flint-plugin'`.
 import { version } from 'flint:tables'
+import { things } from './names.js'
 import { server } from './server.js'
 import { waitFor } from './waiting.js'
 
@@ -70,4 +71,5 @@ export const db = {
   /** Several statements at once, such as those that make the tables. */
   batch: sql => server.dbBatch(sql),
 }
+Object.assign(things, { storage, db })
 

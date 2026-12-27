@@ -1,5 +1,6 @@
 // Runs JavaScript that comes as text: a script and all that it imports.
 import * as host from 'flint:script/source'
+import { missing } from '../sdk/names.js'
 import { text as textOf } from '../sdk/text.js'
 import { lowered } from './lower.js'
 import { typeless } from './typeless.js'
@@ -12,24 +13,29 @@ const isCode = path => ['js', 'ts'].includes(endingOf(path))
 
 /**
  * Text that the engine can run, for a script and all that it imports, and where its lines are from. `pathOf(from, needed)`: which
- * file something is that another one imports. `given`: names that are there without an import.
+ * file something is that another one imports. `given`: names that are there without an import. With it come the
+ * files' own `texts`, and what they call that there is not (`odd`).
  */
 export function made(mains, pathOf, given = []) {
   const parts = []
-  const lines = []
+  const [lines, texts, odd] = [[], {}, []]
   let line = 2
   const known = new Set(mains)
   for (const file of known) {
     let module
     try {
-      const text = textOf(host.read(file))
+      const text = (texts[file] = textOf(host.read(file)))
       module = lowered(endingOf(file) === 'ts' ? typeless(text) : text)
     } catch (error) {
       if (!error.loc) throw error
       const { line, column } = error.loc
       throw new SyntaxError(`${file}:${line}:${column + 1}: ${error.message.replace(/ \(\d+:\d+\)$/, '')}`)
     }
-    const { needs, body } = module
+    const { needs, calls, body } = module
+    for (const [line, of, name] of calls) {
+      const why = missing(of, name)
+      if (why) odd.push(`${file}:${line}: ${why}`)
+    }
     for (const needed of needs) {
       const path = pathOf(file, needed)
       if (isCode(path)) known.add(path)
@@ -39,7 +45,7 @@ export function made(mains, pathOf, given = []) {
     lines.push([line, '', 0], [line + 1, file, 1])
     line += body.split('\n').length + 1
   }
-  return { code: `(function (${['$async', '$each', ...given].join(', ')}) { 'use strict'; return {\n${parts.join('\n')}\n} })`, lines }
+  return { code: `(function (${['$async', '$each', ...given].join(', ')}) { 'use strict'; return {\n${parts.join('\n')}\n} })`, lines, texts, odd }
 }
 
 /** What an `async` function does, with a `yield` for every `await`. */

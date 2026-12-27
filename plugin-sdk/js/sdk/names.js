@@ -1,0 +1,44 @@
+// What somebody may have meant who wrote a name that there is not.
+
+/** How many letters have to change, come or go (two that changed places are one) to make `b` of `a`. */
+function apart(a, b) {
+  let [before, last] = [[], Array.from({ length: b.length + 1 }, (_, i) => i)]
+  for (let i = 1; i <= a.length; i++) {
+    const now = [i]
+    for (let j = 1; j <= b.length; j++) {
+      now[j] = Math.min(last[j] + 1, now[j - 1] + 1, last[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) now[j] = Math.min(now[j], before[j - 2] + 1)
+    }
+    ;[before, last] = [last, now]
+  }
+  return last[b.length]
+}
+
+/** Up to three of `all` that are most like `name`: a few letters off, or with it in them. */
+export function close(name, all) {
+  const wanted = name.toLowerCase()
+  const most = Math.max(1, Math.floor(wanted.length / 4))
+  return all
+    .map(one => {
+      const own = one.toLowerCase()
+      const far = apart(wanted, own)
+      if (far <= most) return [far, one]
+      const holds = wanted.length > 3 && own.includes(wanted) || own.length > 3 && wanted.includes(own)
+      return [holds ? 10 + Math.abs(own.length - wanted.length) : Infinity, one]
+    })
+    .filter(([far]) => far < Infinity)
+    .sort(([a], [b]) => a - b)
+    .slice(0, 3)
+    .map(([, one]) => one)
+}
+
+/** What the SDK has that a plugin asks for things by name: `server`, `db`, `storage` and `console`. */
+export const things = {}
+
+/** What is wrong with asking for `things[of][name]`, if there is no such thing. */
+export function missing(of, name) {
+  if (!Object.hasOwn(things, of) || name in things[of]) return undefined
+  const all = Object.keys(things[of])
+  const meant = close(name, all).map(one => `${of}.${one}`)
+  return `there is no ${of}.${name}${meant.length ? `: did you mean ${meant.join(', ')}?` : all.length < 9 ? `, but ${all.join(', ')}` : ''}`
+}

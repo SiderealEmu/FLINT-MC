@@ -259,6 +259,7 @@ export function enable() {
   nowRunning()
   shuffle()
   for (const line of early) server.log('info', line)
+  for (const line of globalThis.__flint_odd ?? []) server.log('warn', line)
   try {
     for (const { spec } of commands.values()) server.registerCommand(spec)
     for (const [name, { description }] of words) server.registerWord({ name, description })

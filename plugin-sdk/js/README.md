@@ -31,7 +31,8 @@ export default {
 That is a whole plugin: `/plugins` lists it, and it can do all that others can. Its id is the file's name, so that is
 lowercase letters, digits, `-` and `_`; `version`, `description`, `needs` and the like can stand in the object. While you
 work on it, let the server take every change at once: `watch = true` under `[plugins]` in `flint.toml`. A mistake in it is told
-in the log, with its file and line, and until it is mended the plugin does not run.
+in the log, with its file, its line and the code there, and until it is mended the plugin does not run. A call that there
+is not is told as soon as the script is read: `welcome.js:4: there is no server.players: did you mean server.onlinePlayers?`
 
 - Everything on this page that comes from `flint-plugin` (`server`, `sleep`, `ask`, `storage`, `db`, `settings`, ...) is there
   without an `import`, and with one too: the same file can become a plugin that is built.
@@ -151,7 +152,8 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 - Write the names of calls out, as in `server.addBan(...)`: the plugin's file then asks for these calls only, and
   [the owner sees](../README.md#what-a-plugin-may-do) that it cannot do more. With `server[name]` it asks for all.
 - A name the API does not have, or a value it cannot take, is an error in the log that says
-  what is wrong and in which line of your file. Nothing else stops because of it.
+  what is wrong and in which line of your file. Nothing else stops because of it. `flint-plugin build` and
+  `/plugins check` name calls of `server` that there are not beforehand.
 
 ## Events
 

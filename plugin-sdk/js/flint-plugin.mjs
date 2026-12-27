@@ -29,7 +29,8 @@ function newPlugin(folder, ts) {
 
 async function buildPlugin(folder, out) {
   const started = Date.now()
-  const { wasm, id, folder: where, version } = await build(folder)
+  const { wasm, id, folder: where, version, odd } = await build(folder)
+  for (const line of odd) console.warn(line.startsWith(where) ? relative(where, line) : line)
   const path = resolve(out ?? join(where, `${id}.wasm`))
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, wasm)
