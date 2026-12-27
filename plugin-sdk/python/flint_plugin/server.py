@@ -22,21 +22,13 @@ def _too_early(name):
     raise RuntimeError(f"server.{name} was called while the plugin was being built. Nothing runs before `on.enable`: call it there or in an event")
 
 
-def _spare(type):
-    """What stands for "nothing" at the end of a call."""
-    return {"option": "None", "list": "()"}.get(type[0]) if isinstance(type, tuple) else "False" if type == "bool" else None
-
-
 def _make(name, params, fallible):
-    known = {"call": getattr(_raw, name), "state": _state, "too_early": _too_early, "Again": _convert.Again, "Err": _Err, "ServerError": ServerError, "convert": _convert.convert}
-    said, given, again, optional = [], [], [], True
-    for i, (param, type) in reversed(list(enumerate(params))):
-        left = _spare(type) if optional else None
-        optional = left is not None
-        said.insert(0, f"{param}={left}" if optional else param)
-        known[f"to_{i}"], known[f"type_{i}"] = _convert.converter(type), type
-        given.insert(0, f"to_{i}({param}, None)")
-        again.insert(0, f"convert(type_{i}, {param}, {f'{name}: {param}'!r})")
+    known = {"call": getattr(_raw, name), "state": _state, "too_early": _too_early, "Again": _convert.Again, "Err": _Err, "ServerError": ServerError, "convert_all": _convert.convert_all, "params": params}
+    said, given = [], []
+    for i, (param, type, *left) in enumerate(params):
+        said.append(f"{param}={left[0]!r}" if left else param)
+        known[f"to_{i}"] = _convert.converter(type)
+        given.append(f"to_{i}({param}, None)")
     lines = [
         f"def {name}({', '.join(said)}):",
         "    try:",
@@ -44,7 +36,7 @@ def _make(name, params, fallible):
         "    except Again:",
         "        given = None",
         "    if given is None:",
-        f"        given = ({''.join(f'{one}, ' for one in again)})",
+        f"        given = convert_all({name!r}, params, ({''.join(f'{param}, ' for param, *_ in params)}))",
         "    if not state['running']:",
         f"        too_early({name!r})",
     ]

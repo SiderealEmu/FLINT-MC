@@ -125,6 +125,7 @@ description where your editor shows it.
 | `Result<T, String>` | the `T`; what cannot be done throws a `ServerError` that says why |
 
 - Where a player or an entity is asked for, a `Player` and an `Entity` both do.
+- What is as usual can be left out at the end of a call: `player.sendTitle("Go!")`. The Javadoc says what it is then.
 - A list can be given as such or one after another: `withItems(ruby, sapphire)`.
 - Records are equal if what is in them is, so they can be keys of a map. A `Player` says how they were when it was made: keep
   `player.uuid()` or `player.id()` rather than the object, and ask `Server.getPlayer(id)` how they are now (null if they left).

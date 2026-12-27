@@ -25,6 +25,23 @@ def shown(value) -> str:
     return text if len(text) <= 60 else f"{text[:60]}..."
 
 
+# A number that stands for a player or another entity, as the names of these say.
+people = ("player", "viewer", "only")
+entities = ("attacker", "entity", "id", "ignore", "owner", "shooter", "target", "vehicle", "who")
+
+
+def someone(where, value) -> str:
+    """What belongs where a number does: `give_item: player` is a player."""
+    name = (where or "").rpartition(" ")[2]
+    if name not in people and name not in entities:
+        return "a whole number"
+    wanted = "a player or its id" if name in people else "an entity or its id"
+    if not isinstance(value, str):
+        return wanted
+    uuid = len(value) == 36 and value.count("-") == 4
+    return f"{wanted}: ask server.{('player_by_uuid' if name in people else 'entity_by_uuid') if uuid else 'find_player'}(...) for it"
+
+
 def wrong(where, wanted: str, value):
     if where is None:
         raise Again
@@ -59,7 +76,7 @@ def whole(least: int, most: int, entity: bool = False):
             elif entity and type(getattr(value, "id", None)) is int:
                 value = value.id
             else:
-                wrong(where, "a player or its id" if entity and where and where.endswith("player") else "a whole number", value)
+                wrong(where, someone(where, value) if entity else "a whole number", value)
         if not least <= value <= most:
             wrong(where, f"a whole number from {least} to {most}", value)
         return value
@@ -209,6 +226,9 @@ def in_block(value):
 
 def as_place(name: str, count: int):
     def convert(value):
+        # (A player or an entity is where it was seen.)
+        if count == 3 and not hasattr(value, "x"):
+            value = getattr(value, "location", value)
         elsewhere = getattr(value, "dimension", None)
         # (`(1, 64, 3, "nether")` says where as well.)
         if isinstance(value, tuple) and len(value) == count + 1 and name != "Vec3":
@@ -381,3 +401,17 @@ def convert(type_, value, where: str):
     except Again:
         pass
     return to(value, where)
+
+
+def convert_all(name: str, params, values) -> tuple:
+    """All values of a call, one of which cannot be meant."""
+    out = []
+    for (param, type_, *_), value in zip(params, values):
+        try:
+            out.append(convert(type_, value, f"{name}: {param}"))
+        except TypeError as error:
+            # Which value belongs where, if it was one of the call's own.
+            if len(params) > 1 and str(error).startswith(f"{name}: {param} is "):
+                error.args = (f"{error} ({name} takes {', '.join(one[0] for one in params)})",)
+            raise
+    return tuple(out)

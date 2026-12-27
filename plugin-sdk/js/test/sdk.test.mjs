@@ -61,14 +61,37 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   say('', s => s.log('info', 'a', 'b'))
   say('', s => s.schedule(-1, 0))
   assert.deepEqual(errors, [
-    'onJoin failed: TypeError: sendMessage: message is missing: a text belongs there',
+    'onJoin failed: TypeError: sendMessage: message is missing: a text belongs there (sendMessage takes player, message)',
     'onJoin failed: TypeError: getBlock: pos.z is missing: a whole number from -2147483648 to 2147483647 belongs there',
     'onJoin failed: TypeError: giveItem: item has "cout", which means nothing there: it can have id, count, name, lore, enchantments, damage, components',
-    'onJoin failed: TypeError: setWeather: weather is "sunny", not one of clear, rain, thunder',
+    'onJoin failed: TypeError: setWeather: weather is "sunny", not one of clear, rain, thunder (setWeather takes weather, duration)',
     'onJoin failed: TypeError: log takes 2 values (level, message), not 3',
-    'onJoin failed: TypeError: schedule: delay is -1, not a whole number from 0 to 4294967295',
+    'onJoin failed: TypeError: schedule: delay is -1, not a whole number from 0 to 4294967295 (schedule takes delay, period)',
   ])
   assert.equal(asked.length, 0)
+  errors.length = 0
+  const nether = { tag: 'nether' }
+  assert.deepEqual(say('whoever is there', (s, p) => s.getBlock(p)), [['getBlock', { dimension: nether, x: 1, y: 64, z: -1 }]])
+  assert.deepEqual(say('a list', s => (s.getBlock([1.5, 2, 3]), s.getBlock([1, 2, 3, 'nether']))).map(c => c[1]), [
+    { dimension: { tag: 'overworld' }, x: 1, y: 2, z: 3 },
+    { dimension: nether, x: 1, y: 2, z: 3 },
+  ])
+  assert.deepEqual(say('what is usual', (s, p) => s.sendTitle(p, 'Hi')), [['sendTitle', 7, 'Hi', '', 10, 70, 20]])
+  assert.deepEqual(say('some of it', (s, p) => s.sendTitle(p, 'Hi', undefined, 0)), [['sendTitle', 7, 'Hi', '', 0, 70, 20]])
+  assert.deepEqual(say('one particle', (s, p) => s.spawnParticle('flame', p))[0].slice(3), [1, { x: 0, y: 0, z: 0 }, 0, undefined])
+  assert.deepEqual(errors, [])
+  say('', s => s.giveItem('Holder', 'stone'))
+  say('', s => s.removeEntity('63e21151-f282-3ed8-b57c-75da3ac886a3'))
+  say('', (s, p) => s.playSound(p, 'chime'))
+  say('', (s, p) => s.sendMessage([p], 'x'))
+  say('', (s, p) => s.teleport(p, { x: 1, y: 2, z: 3, world: 'nether' }))
+  assert.deepEqual(errors.map(line => line.slice('onJoin failed: TypeError: '.length)), [
+    'giveItem: player is "Holder", not a player or its id: ask server.findPlayer(...) for it (giveItem takes player, item)',
+    'removeEntity: id is "63e21151-f282-3ed8-b57c-75da3ac886a3", not an entity or its id: ask server.entityByUuid(...) for it',
+    'playSound: sound is { id, name, uuid, opLevel, location }, not a text (playSound takes sound, at, volume, pitch, only)',
+    'sendMessage: player is a list, not a player or its id (sendMessage takes player, message)',
+    'teleport: to has "world", which means nothing there: it can have dimension, x, y, z, yaw, pitch',
+  ])
   delete globalThis.did
 })
 

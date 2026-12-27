@@ -105,6 +105,7 @@ your editor shows it.
 - Where a player or an entity is asked for, a `Player`, an `Entity` and an `EntityId` all do.
 - A `Player` says how they were when it was made. Keep `player.Uuid` or `player.Id`, and ask `Server.GetPlayer(id)` how they are
   now (`null` if they left).
+- What is as usual can be left out at the end of a call: `player.SendTitle("Go!")`. Your editor shows what it is then.
 - `new Location(8, 64, -3)` and `new BlockPos(8, 64, -3)` are places in the overworld, `... { Dimension = Dimension.Named("the_nether")! }`
   one elsewhere. They have `Offset`, `Next`, `Center`, `Block` and `Distance`.
 

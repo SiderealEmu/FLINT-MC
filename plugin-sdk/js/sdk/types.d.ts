@@ -6,6 +6,10 @@ export type Bytes = Uint8Array | ArrayBuffer | string | object
 export type HasId = number | { id: number }
 /** A stack of items, or the id of one: `'minecraft:diamond'`. */
 export type ItemLike = string | ItemStackLike
+/** A place in the world as a list, or whoever is there: a player or an entity is where it was seen. */
+export type Somewhere = [x: number, y: number, z: number, dimension?: DimensionLike] | { location: Location }
+/** The same where no world belongs to it. */
+export type Point = [x: number, y: number, z: number] | { location: Location }
 
 /** Everything the server can be asked. Calls that cannot be done throw an `Error` that says why. */
 export const server: Server

@@ -767,7 +767,8 @@ If you change the API in Flint itself:
    `@older: stone`, or `@older: from plant.picture` for one that was elsewhere before. In the
    comment of a new case that plugins are told, name the one that older plugins see:
    `@older: arrow`. What a number or a choice is when a new plugin leaves it out goes into
-   [`defaults.json`](defaults.json), for the SDKs of the other languages.
+   [`defaults.json`](defaults.json), for the SDKs of the other languages, and so does what the last
+   values of a call are most of the time (`calls`).
 4. `FLINT_KEEP_API=1 cargo test this_version_is_kept` writes the new version into
    [`older/`](older), where it stays. Commit that file too.
 5. `cargo test plugin::older` makes a plugin of every version since 0.51 that uses all there was

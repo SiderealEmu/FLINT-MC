@@ -14,7 +14,17 @@ function apart(a, b) {
   return last[b.length]
 }
 
-/** Up to three of `all` that are most like `name`: a few letters off, or with it in them. */
+// What is done says less than what it is done with.
+const deeds = new Set(['add', 'clear', 'get', 'give', 'has', 'hide', 'is', 'play', 'remove', 'send', 'set', 'show', 'stop', 'take', 'with', 'from', 'all'])
+const words = name => name.split(/(?=[A-Z])/).map(word => word.toLowerCase().replace(/s$/, ''))
+/** How far apart the words of two names are, if they are about the same thing: `giveEffect` and `addEffect`. */
+function unlike(a, b) {
+  const [ours, theirs] = [words(a), words(b)]
+  const same = ours.filter(word => theirs.includes(word))
+  return same.some(word => !deeds.has(word)) ? ours.length + theirs.length - 2 * same.length : Infinity
+}
+
+/** Up to three of `all` that are most like `name`: a few letters off, with it in them, or about the same thing. */
 export function close(name, all) {
   const wanted = name.toLowerCase()
   const most = Math.max(1, Math.floor(wanted.length / 4))
@@ -24,7 +34,7 @@ export function close(name, all) {
       const far = apart(wanted, own)
       if (far <= most) return [far, one]
       const holds = wanted.length > 3 && own.includes(wanted) || own.length > 3 && wanted.includes(own)
-      return [holds ? 10 + Math.abs(own.length - wanted.length) : Infinity, one]
+      return [holds ? 10 + Math.abs(own.length - wanted.length) : 100 + unlike(name, one), one]
     })
     .filter(([far]) => far < Infinity)
     .sort(([a], [b]) => a - b)

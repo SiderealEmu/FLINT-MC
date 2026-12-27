@@ -83,5 +83,30 @@
   "text-field": { "placeholder": "", "initial": "", "max-length": 64 },
   "toast": { "message": "" },
   "trade-offer": { "uses": 0, "villager-experience": 0, "price-multiplier": 0 },
-  "world-file": { "mode": "replace" }
+  "world-file": { "mode": "replace" },
+  "calls": {
+    "add-score": { "by": 1 },
+    "ask": { "details": "" },
+    "kick": { "reason": "Kicked by an operator" },
+    "name-of": { "language": "en_us" },
+    "open-disposal": { "rows": 3 },
+    "play-sound": { "volume": 1, "pitch": 1 },
+    "play-sound-as": { "volume": 1, "pitch": 1 },
+    "raycast": { "stops": ["blocks"] },
+    "roll-loot": { "luck": 0 },
+    "schedule": { "period": 0 },
+    "send-title": { "subtitle": "", "fade-in": 10, "stay": 70, "fade-out": 20 },
+    "set-experience": { "progress": 0 },
+    "set-tab-list": { "footer": "" },
+    "sit-down": { "seat": 0 },
+    "socket-close": { "code": 1000, "reason": "" },
+    "spawn-particle": { "count": 1, "spread": { "x": 0, "y": 0, "z": 0 }, "speed": 0 },
+    "spawn-particle-far": { "count": 1, "spread": { "x": 0, "y": 0, "z": 0 }, "speed": 0 },
+    "stack-name": { "language": "en_us" },
+    "start-raid": { "omen": 1 },
+    "take-item": { "count": 1 },
+    "translate": { "args": [], "language": "en_us" },
+    "walk-to": { "speed": 1 },
+    "wear-item": { "amount": 1 }
+  }
 }

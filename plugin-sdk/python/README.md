@@ -99,15 +99,17 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - Where a player or an entity is asked for, give the object or its `id`.
 - Where an item stack is asked for, `"minecraft:diamond"` is one diamond.
 - Where a place is asked for, any place will do: `server.get_block(player.location)`, `server.get_block((1, 64, 3))` or
-  `(1, 64, 3, "nether")`. Without a dimension it is the overworld, and in the classes the dimension comes last:
+  `(1, 64, 3, "nether")`, and whoever is there: `server.spawn_entity("minecraft:pig", player)`. Without a dimension it is the overworld, and in the classes the dimension comes last:
   `BlockPos(1, 64, 3, "nether")`. The id of a dimension will do too, `(1, 64, 3, "mypack:moon")`, and
   `dimension_id(player.location.dimension)` is the one to write down or to compare.
 - Write the names of calls out, as in `server.add_ban(...)`: the plugin's file then asks for these calls only, and
   [the owner sees](../README.md#what-a-plugin-may-do) that it cannot do more. With `getattr(server, name)` it asks
   for all.
+- What is as usual can be left out at the end of a call: `server.send_title(player, "Go!")`,
+  `server.play_sound("minecraft:block.bell.use", player)`. `server.pyi` says what it is then.
 - A record can also be written as a dict: `{"id": "minecraft:bread", "count": 3}`.
-- A name the API does not have, or a value it cannot take, is an error in the log that says what is wrong and in which
-  line of your file. Nothing else stops because of it. `flint-plugin build` names calls of
+- A name the API does not have, or a value it cannot take, is an error in the log that says what is wrong, what the
+  call takes and in which line of your file. Nothing else stops because of it. `flint-plugin build` names calls of
   `server` that there are not beforehand.
 
 ## Events
