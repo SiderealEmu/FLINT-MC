@@ -81,6 +81,16 @@ what it sends.
   new land: 266 MB at the peak before, 244 MB now. All cubes of a chunk lie in one block of memory
   that its copies share ([`src/world/bricks.rs`](../src/world/bricks.rs)): as some thirty blocks
   of all sizes they left gaps between them.
+- **What the rock near players is made of is packed.** Two thirds of what the blocks of such a chunk take in
+  memory say which rock is where: a lump of granite here, a vein of iron there. Hardly anybody asks. The searches
+  for places for mobs, random ticks and lava read these sections all the time, but they want to know where there is
+  rock, not which. So once nothing in a chunk has changed for 50 seconds, its shape and its rock lie apart: the
+  shape in cubes, as if all rock were of one kind, and packed beside it which rock each block is
+  ([`src/world/veil.rs`](../src/world/veil.rs)). Whoever needs the block itself, such as a player who digs, gets
+  the one that is there: the section is unpacked for them. The pieces are smaller now and would leave gaps, so
+  chunks that stay are copied close together as well. Thirty players far apart in explored land, after three
+  minutes: 212 MB of data before, 196 MB now, and 241 and 217 MB if they see 16 chunks far. Packing costs
+  CPU time once, 2 to 3% of what those three minutes take. For players who fly nothing changes.
 - **Biomes are kept as what they were made from.** The game chooses a biome for every 4x4x4 blocks and
   then frays the borders, block by block, by a chance that follows from the world's seed. Saved chunks have
   the frayed outcome, up to the top of the sky, and it was a quarter of all that a chunk took in memory. Flint
@@ -142,7 +152,8 @@ what it sends.
   long enough, whatever its size and whichever thread asks, and pages of the system in which
   nothing is left go back to it within a second or two. 100 players in a normal world: 150 MB of
   data before, 123 MB now, and 91 MB in place of 115 after they left, with the same CPU time
-  ([`src/memory/shelf.rs`](../src/memory/shelf.rs)).
+  ([`src/memory/shelf.rs`](../src/memory/shelf.rs)). A row of its own takes the chunks that stay near
+  players, one behind the other.
 - **Small blocks lie on trays of 4 KB that all threads share.** mimalloc's pages are 64 KB, and
   a single small thing left on one keeps all of it: a loot table read while the first players
   joined, or the biomes of a chunk. With 30 players far apart such pages were half empty, some 80 MB. On
