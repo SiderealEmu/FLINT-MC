@@ -503,7 +503,7 @@ impl Sim {
         for d in levels {
             self.enter(d);
             // (The chunk asked for last was another level's.)
-            look.land.set(None);
+            look.land.set(NOWHERE);
             self.find(&look, src, false, &mut found);
             if found.len() >= look.limit {
                 break;
@@ -621,8 +621,10 @@ impl Sim {
     fn look_for<'a>(&self, sel: &'a Selector, src: &Source) -> Look<'a> {
         let pos = sel_pos(sel, src);
         let blind = !sel.current && src.entity.and_then(|id| self.players.get(&id)).is_some_and(|p| !p.cannot_see.is_empty());
+        let quick = sel.filters.iter().take_while(|f| f.is_quick()).count();
         let mut l = Look {
             sel,
+            slow: &sel.filters[quick..],
             any: false,
             tag: None,
             predicates: Default::default(),
@@ -635,7 +637,7 @@ impl Sim {
             tags: Vec::new(),
             names: Default::default(),
             hidden: if blind { self.players.all().map(|p| p.snap.id).filter(|&id| self.out_of_reach(src, id)).collect() } else { Vec::new() },
-            land: Default::default(),
+            land: std::cell::Cell::new(NOWHERE),
         };
         if let Target::Uuid(_) = sel.target {
             l.limit = 1;
@@ -937,7 +939,7 @@ impl Sim {
             return false;
         }
         // The quick questions first: one no is enough.
-        self.is_kind_asked(look, e) && (sel.current || self.in_sight(look, e)) && sel.filters.iter().all(|f| self.asks(look, e, f))
+        self.is_kind_asked(look, e) && (sel.current || self.in_sight(look, e)) && look.slow.iter().all(|f| self.asks(look, e, f))
     }
 
     /// Whether it is one a selector can mean, whoever asks from wherever.
@@ -952,15 +954,16 @@ impl Sim {
             return false;
         }
         let player = if let Seen::Player(p) = e { Some(p) } else { None };
-        let seldom = sel.seldom();
-        if let Some(range) = &seldom.level
-            && !player.is_some_and(|p| in_range(range, p.xp_level as i64))
-        {
-            return false;
-        }
-        let rot = e.rot();
-        if !turned_to(&seldom.rot_x, rot[1]) || !turned_to(&seldom.rot_y, rot[0]) {
-            return false;
+        if let Some(seldom) = &sel.seldom {
+            if let Some(range) = &seldom.level
+                && !player.is_some_and(|p| in_range(range, p.xp_level as i64))
+            {
+                return false;
+            }
+            let rot = e.rot();
+            if !turned_to(&seldom.rot_x, rot[1]) || !turned_to(&seldom.rot_y, rot[0]) {
+                return false;
+            }
         }
         let mut tags = look.tags.iter();
         sel.filters.iter().all(|f| match f {
@@ -979,17 +982,15 @@ impl Sim {
     }
 
     pub(super) fn land_shown(&self, look: &Look, pos: [f64; 3]) -> bool {
-        // (Rounded down here and now: this is asked of everybody.)
-        let chunk = |v: f64| (v as i32).saturating_sub((f64::from(v as i32) > v) as i32) >> 4;
-        let c = (chunk(pos[0]), chunk(pos[2]));
-        match look.land.get() {
-            Some((last, there)) if last == c => there,
-            _ => {
-                let there = self.chunk_shown(ChunkPos { x: c.0, z: c.1 });
-                look.land.set(Some((c, there)));
-                there
-            }
+        // (This is asked of everybody, and many stand in the same chunk as the one before.)
+        let ([x, z], there) = look.land.get();
+        if (x..x + 16.0).contains(&pos[0]) && (z..z + 16.0).contains(&pos[2]) {
+            return there;
         }
+        let [x, z] = [pos[0], pos[2]].map(|v| v.floor() as i32 >> 4);
+        let there = self.chunk_shown(ChunkPos { x, z });
+        look.land.set(([x, z].map(|c| f64::from(c) * 16.0), there));
+        there
     }
 
     /// The options of a selector that take longer to look at.
@@ -1362,6 +1363,8 @@ pub(super) enum Kinds {
 /// A selector as it is used by one source: whom to look at, and what to ask.
 pub(super) struct Look<'a> {
     pub sel: &'a Selector,
+    /// Its options from the first on that takes longer to look at.
+    slow: &'a [Filter],
     /// It only matters whether there is anybody.
     pub any: bool,
     /// Only those that have this scoreboard tag besides are wanted.
@@ -1383,9 +1386,12 @@ pub(super) struct Look<'a> {
     names: std::cell::RefCell<Vec<(u16, bool)>>,
     /// Players whom the one who gives the command is not to find.
     pub hidden: Vec<i32>,
-    /// The chunk asked for last, and whether entities can be seen there.
-    land: std::cell::Cell<Option<((i32, i32), bool)>>,
+    /// Where the chunk asked for last begins, and whether entities can be seen there.
+    land: std::cell::Cell<([f64; 2], bool)>,
 }
+
+/// (No place is in it.)
+const NOWHERE: ([f64; 2], bool) = ([f64::NAN; 2], false);
 
 impl<'a> Look<'a> {
     /// The scoreboard tags whoever is meant must have.

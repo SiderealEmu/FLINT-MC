@@ -2351,7 +2351,7 @@ impl Sim {
         let [x, y, z] = pos;
         self.hopper_settles(&pos);
         if let Some(c) = self.containers.machine(&pos) {
-            let here = crate::data::block_entities::of_block(registry().block_of(self.world.get_block(x, y, z)).name);
+            let here = crate::data::block_entities::of(registry().block_index(self.world.get_block(x, y, z)));
             if c.unsaved() && here == Some(c.ty) {
                 c.saved = c.version;
                 c.machine_dirty = false;
@@ -4136,7 +4136,7 @@ impl Sim {
                 if self.tick_spawner_block(pos, state) {
                     continue;
                 }
-                if !crate::data::block_entities::of_block(registry().block_of(state).name).is_some_and(super::container::ticks) {
+                if !crate::data::block_entities::of(registry().block_index(state)).is_some_and(super::container::ticks) {
                     continue;
                 }
                 self.load_container(pos);

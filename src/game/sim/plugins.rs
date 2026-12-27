@@ -845,7 +845,7 @@ impl Sim {
     /// The live inventory of a container block (its loot unpacked), if it is one.
     fn plug_container(&mut self, pos: pl::BlockPos) -> Result<[i32; 3], String> {
         let at = self.plug_block_itself(pos)?;
-        let ty = crate::data::block_entities::of_block(registry().block_of(self.world.get_block(at[0], at[1], at[2])).name);
+        let ty = crate::data::block_entities::of(registry().block_index(self.world.get_block(at[0], at[1], at[2])));
         if !ty.is_some_and(|t| commands::itemcmd::is_container(t) || matches!(t, "campfire" | "lectern")) {
             return Err("that block holds no items".into());
         }
@@ -883,7 +883,7 @@ impl Sim {
         for &[x, y, z] in positions {
             let state = self.world.get_block(x, y, z);
             p.send(Event::BlockChanged { x, y, z, state, layer: true });
-            if let (Some(ty), Some(data)) = (crate::data::block_entities::of_block(registry().block_of(state).name), self.world.block_entity(x, y, z)) {
+            if let (Some(ty), Some(data)) = (crate::data::block_entities::of(registry().block_index(state)), self.world.block_entity(x, y, z)) {
                 p.send(Event::BlockEntityData { x, y, z, state, ty, data: Arc::new(data) });
             }
         }
