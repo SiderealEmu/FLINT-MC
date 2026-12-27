@@ -373,8 +373,11 @@ The last one makes a key of a tripwire hook, and nobody can make one themselves:
 let key = ItemStack::new("tripwire_hook", 1).named("§6Key").components("{custom_data:{door:3}}");
 ```
 
-Told back, the names are whole: `{"minecraft:custom_data":{door:3}}`. In JavaScript and Python components are said as an
-object or a dict, and `itemData(item).door` and `item_data(item)["door"]` read what is yours. A component the game does not
+`key.component("custom_data.door")` is `Some("3")` then: a text comes as it is, a number as digits, and more than that as
+JSON. `server::read_data` reads any data of the game's so, a mob's (`Health`) or a sign's (`front_text.messages[0]`).
+In JavaScript and Python components are said as an object or a dict, and `itemData(item).door` and
+`item_data(item)["door"]` read what is yours. Told back as a whole, the names in it are whole:
+`{"minecraft:custom_data":{door:3}}`. A component the game does not
 know, or one with a value that it cannot read, does nothing: the log says so once, and what may have been meant.
 
 ## Enchanting and repairing

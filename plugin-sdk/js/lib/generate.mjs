@@ -222,6 +222,8 @@ export function declarations(api) {
         if (saying && it && !more.length && ['string', 'u32'].includes(real(api, name.type).is)) return `${list} | ${inner} | Record<${real(api, name.type).is === 'u32' ? 'number' : 'string'}, ${ts(it.type, saying)}>`
         // One alone will do.
         if (saying && ['string', 'named'].includes(item.is)) return `${list} | ${inner}`
+        // Some of many slots.
+        if (saying && item.is === 'option') return `${list} | Record<number, ${inner}>`
         // Pairs can be written as an object.
         if (saying && item.is === 'tuple' && item.of.length === 2 && ['string', 'char'].includes(item.of[0].is)) return `${list} | Record<string, ${ts(item.of[1], saying)}>`
         return list

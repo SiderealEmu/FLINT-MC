@@ -178,6 +178,9 @@ class Stubs:
             if len(fields) == 2 and (first := self.api.real(fields[0].type).kind) in ("string", "u32"):
                 # What has a name or a number and one thing more can be written as a dict, too.
                 return f"{words} | {self.of(inner, True)} | Mapping[{'str' if first == 'string' else 'int'}, {self.of(fields[1].type, True)}]"
+            if inner.kind == "option":
+                # Some of many slots.
+                return f"{words} | Mapping[int, {self.of(inner, True)}]"
             if inner.kind == "named":
                 # One alone will do.
                 return f"{words} | {self.of(inner, True)}"

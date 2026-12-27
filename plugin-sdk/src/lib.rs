@@ -5932,6 +5932,11 @@ impl ItemStack {
         self.components = Some(snbt.to_string());
         self
     }
+    /// One thing out of its components, as [`server::read_data`] reads it:
+    /// `item.component("custom_data.door")`, `item.component("potion_contents.potion")`.
+    pub fn component(&self, path: &str) -> Option<String> {
+        server::read_data(self.components.as_deref(), path)
+    }
     /// What players read as its name in a language: the one it was given, or its item's.
     pub fn name_in(&self, language: &str) -> String {
         server::stack_name(self, language)

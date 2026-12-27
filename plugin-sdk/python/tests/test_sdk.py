@@ -146,6 +146,38 @@ class Says(unittest.TestCase):
             t.Dimension.MOON
         self.assertEqual([one for one in self.run_.take() if one != ("dimensions",)], [])
 
+    def test_words_of_a_command(self):
+        run = Run(
+            """
+            from flint_plugin import *
+
+            @command(forms=["list all", ["give", {"to": "player"}]])
+            def gems(call, list=None): ...
+
+            for wrong in ("give <to>", ["a", "[b]"]):
+                try:
+                    command("other", forms=wrong)(lambda call: None)
+                    print("no")
+                except TypeError as error:
+                    print(error)
+            """
+        )
+        *told, (_, spec) = run.enable()
+        self.assertEqual([[part.name for part in form] for form in spec.forms], [["list", "all"], ["give", "to"]])
+        self.assertIn("there is a < in 'give <to>'", told[0][2])
+
+    def test_some_slots_of_many(self):
+        ids = lambda: [item and item.id for item in self.run_.take()[-1][2]]  # noqa: E731
+        self.server.set_inventory(3, {1: "bread", 3: {"id": "iron_helmet", "damage": 5}})
+        self.assertEqual(ids(), [None, "bread", None, "iron_helmet"])
+        self.server.set_inventory(3, ["bread", None])
+        self.assertEqual(ids(), ["bread", None])
+        self.server.set_inventory(3)
+        self.assertEqual(ids(), [])
+        for wrong in ("bow", {"id": "bow"}, {5000: "bow"}):
+            with self.assertRaises(TypeError):
+                self.server.set_inventory(3, wrong)
+
     def test_as_wide_each_way(self):
         self.server.spawn_particle("crit", (0, 64, 0), count=5, spread=1)
         self.assertEqual(self.run_.take()[-1][4], self.t.Vec3(1, 1, 1))

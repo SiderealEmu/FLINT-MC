@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.148.0;
+package flint:plugin@0.149.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -5818,8 +5818,19 @@ interface server {
     /// Take up to `count` items with this id out of the player's inventory; returns how
     /// many were taken.
     take-item: func(player: s32, id: string, count: u32) -> u32;
+    /// How many items with this id a player has: as many as `take-item` could take.
+    count-items: func(player: s32, id: string) -> u32;
+    /// How many of an item a player has room for, whatever its `count` says (`give-item` drops
+    /// what does not fit).
+    room-for: func(player: s32, item: item-stack) -> u32;
     /// Every inventory slot: hotbar 0-8, main 9-35, armor feet..head 36-39, offhand 40.
     inventory: func(player: s32) -> list<option<item-stack>>;
+    /// All that a player has, anew: the slots as `inventory` counts them. A slot with none, and
+    /// those the list does not reach, are empty then: an empty list takes everything. What they
+    /// hold on the mouse pointer or left in a crafting grid is gone, too (a screen that would
+    /// give them something back is closed). What `inventory` said can so be kept for later and
+    /// given back. Fails, and changes nothing, when there is no such player or item.
+    set-inventory: func(player: s32, items: list<option<item-stack>>) -> result<_, string>;
     /// Teach a player a recipe by its id (`minecraft:stick`, `gems:wand`), as the game's
     /// `/recipe give` does: it joins the recipe book of a player on Java, with the toast for
     /// new recipes. True when they did not know it. Fails when there is no such recipe, or it
@@ -6359,6 +6370,12 @@ interface server {
     block-data: func(pos: block-pos) -> option<string>;
     /// Merge SNBT into a block entity's data (what `/data merge block` does).
     merge-block-data: func(pos: block-pos, data: string) -> result<_, string>;
+    /// One thing out of the game's data (SNBT) that you were told: an item's `components`, an
+    /// `entity-data`, a `block-data`. `path` says where it is, as in `/data get`: `Health`,
+    /// `Items[0].id`, `custom_data.door` (a `minecraft:` in front may be left out). A text comes
+    /// as it is, a number as digits (`true` is 1), and anything else, or all that a path with
+    /// `[]` finds, as JSON; an empty path is all of it. None: there is nothing.
+    read-data: func(data: option<string>, path: string) -> option<string>;
     /// The y of the highest block that is not air in a column; none where not loaded.
     highest-block: func(dimension: dimension, x: s32, z: s32) -> option<s32>;
     /// The redstone power reaching a position from the blocks around it, 0 to 15:

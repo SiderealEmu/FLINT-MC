@@ -198,6 +198,8 @@ def list_of(of):
     # What has a name or a number and one thing more can be a dict: `{"sharpness": 5}`, `{0: "diamond"}`.
     fields = tables.types[of][1] if named and tables.types[of][0] == "record" else ()
     by_name = [field for field, *_ in fields] if len(fields) == 2 and fields[0][1] in ("string", "u32") else None
+    # Slots, some of them empty: `{0: "iron_sword", 39: "iron_helmet"}`.
+    slots = type(of) is tuple and of[0] == "option"
 
     def convert(value, where):
         if type(value) is not list:
@@ -205,6 +207,8 @@ def list_of(of):
                 value = list(value.items())
             elif by_name and isinstance(value, Mapping) and not any(field in value for field in by_name):
                 value = list(value.items())
+            elif slots and isinstance(value, Mapping) and all(type(slot) is int and 0 <= slot < 1000 for slot in value):
+                value = [value.get(slot) for slot in range(max(value, default=-1) + 1)]
             elif isinstance(value, alone):
                 value = [value]
             elif isinstance(value, (str, bytes, Mapping)):

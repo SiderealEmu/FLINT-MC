@@ -5,6 +5,7 @@ import * as module from 'flint:user'
 import project from 'flint:project'
 import { events as known, others, types } from 'flint:tables'
 import { convert } from './convert.js'
+import { formsOf } from './forms.js'
 import { heard, over, pack, unpack } from './jobs.js'
 import { LandChunk } from './land.js'
 import { socketNews, tcpNews } from './lines.js'
@@ -80,15 +81,21 @@ const partOf = part => {
   const [[name, takes] = [], ...more] = Object.entries(part)
   return name === undefined || more.length ? part : { name, takes }
 }
+/** The ways to write a command: lists of parts, or texts such as `give <to:player> [count:1..64]`. */
+const waysOf = (forms, where) => {
+  if (typeof forms === 'string') return formsOf(forms, where)
+  if (!Array.isArray(forms)) return forms
+  return forms.flatMap((form, i) => (typeof form === 'string' ? formsOf(form, `${where}[${i}]`) : [Array.isArray(form) ? form.map(partOf) : form]))
+}
 const commands = new Map()
 for (const [name, command] of Object.entries(plugin.commands ?? {})) {
   const { run, complete, forms, ...more } = typeof command === 'function' ? { run: command } : command
   if (typeof run !== 'function') throw new TypeError(`commands.${name} has no \`run\``)
   // (The server knows how one with forms is used.)
-  const written = { usage: forms ? '' : `/${name}`, forms: forms?.map?.(form => (Array.isArray(form) ? form.map(partOf) : form)) ?? forms, ...more, name }
+  const written = { usage: forms ? '' : `/${name}`, forms: waysOf(forms, `commands.${name}.forms`), ...more, name }
   const spec = convert('CommandSpec', written, `commands.${name}`)
   const words = new Set(spec.forms.flat().filter(part => part.takes.tag === 'word').map(part => part.name))
-  commands.set(name, { run, complete, typed: Boolean(forms?.length), words, spec })
+  commands.set(name, { run, complete, typed: Boolean(spec.forms.length), words, spec })
 }
 
 // The one somebody typed: a command's own name comes before another's alias.
@@ -163,6 +170,7 @@ function runCommand(sender, name, args) {
     else server.log('info', message)
   }
   // A text that comes back is the answer.
+  const refuse = why => (now ? server.refuse(why) : reply(`§c${why}`))
   const heard = said => (typeof said === 'string' ? void reply(said) : said)
   const values = command.typed ? server.commandValues() : []
   const given = Object.fromEntries(values.map(({ name, value }) => [name, value.val]))
@@ -177,7 +185,7 @@ function runCommand(sender, name, args) {
   try {
     done = call(`/${name}`, () => {
       try {
-        const said = command.run.call(plugin, { player, args, given, command: name, reply }, ...told)
+        const said = command.run.call(plugin, { player, args, given, command: name, reply, refuse }, ...told)
         return typeof said?.then === 'function' ? said.then(heard).catch(noPlayer) : heard(said)
       } catch (error) {
         noPlayer(error)

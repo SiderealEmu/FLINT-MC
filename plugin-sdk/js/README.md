@@ -153,7 +153,8 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   `{ buttons: { title: 'Shop', buttons: ['Buy', 'Sell'] } }` is.
 - One thing alone will do for a list of one: `lore: 'Very old'`, `needs: { id: 'bank' }`.
 - What has a name or a number and one thing more can be an object: `enchantments: { sharpness: 5 }`,
-  `openMenu(player, { title: 'Shop', rows: 1, items: { 0: 'diamond', 8: 'bread' } })`.
+  `openMenu(player, { title: 'Shop', rows: 1, items: { 0: 'diamond', 8: 'bread' } })`,
+  `server.setInventory(player, { 0: 'iron_sword', 39: 'iron_helmet' })`.
 - The game's data ([what else an item has](../guide/items.md#what-else-an-item-has), a mob's or a chest's) is an object when
   you say it, `components: { unbreakable: {} }`, `server.spawnEntity('pig', at, { NoAI: true })`, and a text when you are told it:
   `snbt(server.entityData(mob)).Health` reads one, and `itemData(item).door` what you keep on an item.
@@ -366,10 +367,29 @@ commands: {
 ```
 
 `reply` answers whoever ran it, also after an `await`. A text that `run` returns is an answer as well: `ping: () => 'pong'`.
+`refuse('Not enough coins')` beside `reply` says it in red, and the command has failed.
 
 With `forms` a command says how it is written. Both editions then show and complete its parts, only what fits
-one of the forms gets to `run`, and `given` has what was typed, worked out ([all kinds of
-parts](../guide/texts.md#commands-with-parts); with only one form, `run({ player }, to, count)` is shorter):
+gets to `run`, and what was typed comes behind the call, worked out: `to` is a player here, `amount` a number.
+
+```js
+commands: {
+  pay: {
+    forms: '<to:player> <amount:1..1000> [reason...]',
+    run({ player, reply }, to, amount, reason = 'no reason') {
+      server.sendMessage(to, `${player.name} gave you ${amount} coins: ${reason}`)
+      reply(`${to.name} has your ${amount} coins`)
+    },
+  },
+}
+```
+
+What stands in `[ ]` may be left out, and words without any brackets are typed as they are. Behind the colon stands one of [the
+kinds of parts](../guide/texts.md#commands-with-parts) (`player`, `players`, `whole`, `number`, `time`, `item`, `block`,
+`position`, `yes-no`...), the least and the most (`1..64`), or words to choose from (`<mode:on|off>`). A name alone is a word, or
+one of a kind that is called so (`<player>`), and `<reason...>` is the rest of the line.
+
+Several ways to write it are a list. Each can be a list of parts, too, and `given` has them all by name:
 
 ```js
 commands: {
@@ -377,12 +397,11 @@ commands: {
     description: 'Hands out gems',
     opLevel: 2,
     forms: [
-      ['give', { to: 'players' }],                                  // /gems give @a
-      ['give', { to: 'players' }, { count: { whole: [1, 64] } }],   // /gems give Steve 5
-      ['warp', { place: { name: 'places' } }],                      // completed from a list of yours
+      'give <to:players> [count:1..64]',        // /gems give @a, /gems give Steve 5
+      ['warp', { place: { name: 'places' } }],  // completed from a list of yours
     ],
-    run({ given: { to, count = 1, place }, reply }) {
-      if (place) return server.refuse(`There is no ${place}`)       // in red, and the command has failed
+    run({ given: { to, count = 1, place }, reply, refuse }) {
+      if (place) return refuse(`There is no ${place}`)       // in red, and the command has failed
       for (const player of to) server.giveItem(player, { id: 'gems:ruby', count })
       reply(`${to.length} players have ${count} gems`)
     },

@@ -177,6 +177,61 @@ test('a dimension is its id as well', async () => {
   assert.equal(take().find(([call]) => call === 'log')[2], 'minecraft:the_nether,minecraft:the_nether,mypack:moon,mypack:moon')
 })
 
+test('how a command is written, as its help says it', async () => {
+  const forms = async said => {
+    const { plugin, take } = await run(`export default { commands: { pay: { forms: ${JSON.stringify(said)}, run({ given }, ...all) { console.log(JSON.stringify([given, all])) } } } }`)
+    plugin.enable()
+    return plain(take())[0][1].forms.map(form => form.map(({ name, takes }) => [name, takes.tag, ...(takes.val ? [takes.val] : [])]))
+  }
+  assert.deepEqual(await forms('/pay <to:player> <amount:1..1000> [reason...]'), [
+    [['to', 'player'], ['amount', 'whole', [1, 1000]]],
+    [['to', 'player'], ['amount', 'whole', [1, 1000]], ['reason', 'rest']],
+  ])
+  assert.deepEqual(await forms(['list all', 'set <mode: on | off> <by:-0.5..2> [player] [many:int]', ['at', { where: 'position' }]]), [
+    [['list', 'word'], ['all', 'word']],
+    [['set', 'word'], ['mode', 'choice', ['on', 'off']], ['by', 'number', [-0.5, 2]]],
+    [['set', 'word'], ['mode', 'choice', ['on', 'off']], ['by', 'number', [-0.5, 2]], ['player', 'player']],
+    [['set', 'word'], ['mode', 'choice', ['on', 'off']], ['by', 'number', [-0.5, 2]], ['player', 'player'], ['many', 'whole', [-2147483648, 2147483647]]],
+    [['at', 'word'], ['where', 'position']],
+  ])
+  const { plugin, take } = await run(`import { sleep } from 'flint-plugin'
+  export default { commands: { buy: async ({ refuse }) => { refuse('too poor'); await sleep(1); refuse('still') } } }`)
+  plugin.enable()
+  take()
+  plugin.events.onCommand({ tag: 'player', val: player }, 'buy', [])
+  assert.deepEqual(plain(take())[0], ['refuse', 'too poor'])
+  plugin.events.onTimer(1)
+  assert.deepEqual(plain(take()), [['sendMessage', 7, '§cstill']])
+  assert.deepEqual(await forms('<name> <until:yes-no>'), [[['name', 'text'], ['until', 'yes-no']]])
+  const wrongs = {
+    '<a:hole>': /forms: "a" takes "hole", which is none of yes-no, .*, 1..64 or one\|other/, '[a] <b>': /<b> follows something that may be left out/, '<a': /a < stands alone in "<a"/,
+    '<:player>': /needs a name/, 'on|off': /a name: <what:on\|off>/,
+  }
+  for (const [said, why] of Object.entries(wrongs)) await assert.rejects(forms(said), why)
+})
+
+test('some slots of many', async () => {
+  const { plugin, take } = await run(`import { server } from 'flint-plugin'
+  export default {
+    onJoin(player) {
+      server.setInventory(player, { 1: 'bread', 3: { id: 'iron_helmet', damage: 5 } })
+      const kit = ['bread']
+      kit[2] = 'bow'
+      server.setInventory(player, kit)
+      server.setInventory(player, [null, 'bow'])
+      server.setInventory(player)
+      for (const wrong of ['bow', { id: 'bow' }, { 5000: 'bow' }]) try { server.setInventory(player, wrong); console.log('no') } catch (error) { console.log(error.message) }
+    },
+  }`)
+  plugin.enable()
+  plugin.events.onJoin(player)
+  const calls = plain(take())
+  const ids = calls.slice(0, 4).map(([, , items]) => items.map(item => item?.id ?? null))
+  assert.deepEqual(ids, [[null, 'bread', null, 'iron_helmet'], ['bread', null, 'bow'], [null, 'bow'], []])
+  assert.equal(calls[0][2][3].damage, 5)
+  assert.deepEqual(calls.slice(4).map(call => call[2].split(',')[0]), ['setInventory: items is "bow"', 'setInventory: items is { id }', 'setInventory: items is { 5000 }'])
+})
+
 test('what a call takes besides can be named', async () => {
   const { plugin, take } = await run(`import { server } from 'flint-plugin'
   export default {

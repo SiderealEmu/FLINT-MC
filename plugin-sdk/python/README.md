@@ -108,7 +108,8 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - Where ticks are asked for, a time will do: `Effect("speed", duration="10s")`.
 - One thing alone will do for a list of one: `lore="Very old"`.
 - What has a name or a number and one thing more can be a dict: `enchantments={"sharpness": 5}`,
-  `open_menu(player, title="Shop", rows=1, items={0: "diamond", 8: "bread"})`.
+  `open_menu(player, title="Shop", rows=1, items={0: "diamond", 8: "bread"})`,
+  `server.set_inventory(player, {0: "iron_sword", 39: "iron_helmet"})`.
 - What a block drops, or a chest holds, can be just named: `drops="ruby"`,
   `drops=["ruby", BlockDrop("stick", chance=0.5)]`.
 - What is as usual can be left out at the end of a call: `server.send_title(player, "Go!")`,
@@ -170,7 +171,7 @@ a function that returns `False` shows how it is used, and a text it returns is t
 not typed is `None` or the default:
 
 ```python
-@command(forms=[["give", {"to": "players"}, {"count": {"whole": (1, 64)}}], ["list"]])
+@command(forms=[["give", {"to": "players"}, {"count": {"whole": (1, 64)}}], "list"])
 def gems(call, give=None, to=(), count=1, list=None): ...
 ```
 

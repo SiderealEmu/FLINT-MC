@@ -31,16 +31,20 @@ export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
   /**
    * The ways to write it. Both editions show and complete them, only what fits one of them gets to
    * `run`, and `given` has what was typed. Without them it takes any words, in `args`.
+   *
+   * As a text: `'give <to:player> [count:1..64]'`. What stands in `[ ]` may be left out. Behind the colon is
+   * what is to be typed there: a kind (`player`, `whole`, `block`, `yes-no`, `rest`...), the least and the most, or words to choose
+   * from (`on|off`).
    */
-  forms?: Part[][]
+  forms?: string | Array<string | Part[]>
   /**
    * Runs it. A text it returns is the answer; returning `false` shows how it is used;
-   * `server.refuse` says why it cannot be done.
+   * `refuse` says in red why it cannot be done.
    * `given`: what each part of a command with `forms` was given, by its name: a number, a player,
    * a list of players, a place, an item... A part that was not typed is not there. The same values follow the
    * call as well, and without `forms` the words of `args`: `run({ player }, name = 'home')`.
    */
-  run(call: CommandCall & { given: Record<string, any>; reply(message: string): void }, ...given: any[]): boolean | string | void | Promise<string | void>
+  run(call: CommandCall & { given: Record<string, any>; reply(message: string): void; refuse(why: string): void }, ...given: any[]): boolean | string | void | Promise<string | void>
   /** Words that could stand where the last of `args` is; the SDK leaves out those that do not fit. */
   complete?(call: CommandCall): string[] | void
 }

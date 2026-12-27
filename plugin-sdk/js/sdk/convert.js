@@ -209,14 +209,19 @@ const lists = {
     const [first, second, ...more] = types[of]?.[0] === 'record' ? Object.entries(types[of][1]) : []
     const named = second && !more.length && ['string', 'u32'].includes(first[1][0])
     const byName = value => named && isPlain(value) && !Object.hasOwn(value, first[0]) && !Object.hasOwn(value, second[0])
+    // Slots, some of them empty: `{ 0: 'iron_sword', 39: 'iron_helmet' }`, and `list[39] = 'iron_helmet'` has none before it.
+    const slots = of[0] === 'option'
+    const byNumber = value => slots && isPlain(value) && Object.keys(value).every(name => /^\d{1,3}$/.test(name))
     const nameOf = name => (first[1][0] === 'u32' && /^\d+$/.test(name) ? Number(name) : name)
     return (value, where) => {
       if (fits && value instanceof fits) return value
+      if (byNumber(value)) value = Object.assign([], value)
       if (byName(value)) value = Object.entries(value).map(([name, it]) => [nameOf(name), it])
       if (pairs && !Array.isArray(value)) value = value instanceof Map ? [...value] : isPlain(value) ? Object.entries(value) : value
       if (ArrayBuffer.isView(value) || value instanceof Set) value = [...value]
       else if (alone(value)) value = [value]
       if (!Array.isArray(value)) wrong(where, 'a list', value)
+      if (slots) value = Array.from(value)
       return value.map((item, i) => to(named && Array.isArray(item) && item.length === 2 ? { [first[0]]: item[0], [second[0]]: item[1] } : item, nth(where, i)))
     }
   },

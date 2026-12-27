@@ -3266,36 +3266,19 @@ impl pl::Host for Sim {
     }
 
     fn take_item(&mut self, id: i32, item: &str, count: u32) -> u32 {
-        // A plugin item is told by what it is; a vanilla id never takes plugin items
-        // (they are made of a vanilla one).
-        let content = content::get();
-        let custom = content.and_then(|c| c.item(item));
-        let want = match custom {
-            Some(_) => 0,
-            None => match items::item_id(item.strip_prefix("minecraft:").unwrap_or(item)).filter(|&i| i != 0) {
-                Some(i) => i,
-                None => return 0,
-            },
-        };
-        let Some(p) = self.players.get_mut(&id) else { return 0 };
-        let mut left = count;
-        for i in 0..=inventory::OFFHAND {
-            if left == 0 {
-                break;
-            }
-            let slot = &p.inv.slots[i];
-            let is = content.and_then(|c| c.of(slot));
-            let matches = match custom {
-                Some(it) => is.is_some_and(|x| std::ptr::eq(x, it)),
-                None => slot.id == want && is.is_none(),
-            };
-            if matches && !slot.is_empty() {
-                let n = (p.inv.slots[i].count as u32).min(left);
-                p.inv.remove(i, n as u8);
-                left -= n;
-            }
-        }
-        count - left
+        self.plug_take_item(id, item, count)
+    }
+
+    fn count_items(&self, id: i32, item: &str) -> u32 {
+        self.plug_count_items(id, item)
+    }
+
+    fn room_for(&self, id: i32, item: &pl::ItemStack) -> u32 {
+        self.plug_room_for(id, item)
+    }
+
+    fn set_inventory(&mut self, id: i32, items: &[Option<pl::ItemStack>]) -> Result<(), String> {
+        self.plug_set_inventory(id, items)
     }
 
     fn inventory(&self, id: i32) -> Vec<Option<pl::ItemStack>> {

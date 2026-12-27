@@ -314,8 +314,9 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   `remove_mark`: see [Marks on the locator bar](screens.md#marks-on-the-locator-bar). `move_camera`, `release_camera` and
   `fade_screen`: see [Scenes: the camera and the dark](screens.md#scenes-the-camera-and-the-dark). `icon`
   gives the text that shows a picture of the plugin's own: see "Icons in text".
-- **Items:** `give_item`, `take_item`, `inventory` and `set_slot` (hotbar 0-8, main 9-35,
-  armor 36-39, offhand 40), `held_slot` and `set_held_slot` (which of the hotbar's nine is in the hand), `ender_chest` and `set_ender_slot`, `drop_item` (an item lying
+- **Items:** `give_item`, `take_item`, `count_items` and `room_for` (whether they have enough, and whether more fits),
+  `inventory` and `set_slot` (hotbar 0-8, main 9-35,
+  armor 36-39, offhand 40), `set_inventory` (all of it at once: `inventory` before a game, and what it said after it), `held_slot` and `set_held_slot` (which of the hotbar's nine is in the hand), `ender_chest` and `set_ender_slot`, `drop_item` (an item lying
   in the world), `learn_recipe`, `forget_recipe` and `knows_recipe` (the recipe book). An `ItemStack` carries a custom name, lore, enchantments and damage, and
   every other data component as text, so a plugin can [keep its own data on an item](items.md#what-else-an-item-has).
   `item_in_use`, `wear_item`, `set_item_cooldown` and `item_cooldown` are about using

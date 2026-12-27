@@ -49,7 +49,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.148.0";
+pub const API_VERSION: &str = "0.149.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -4507,8 +4507,24 @@ impl server::Host for State {
         self.meeting(player).take_item(player, &id, count)
     }
 
+    fn count_items(&mut self, player: i32, id: String) -> u32 {
+        self.meeting(player).count_items(player, &id)
+    }
+
+    fn room_for(&mut self, player: i32, item: ItemStack) -> u32 {
+        self.meeting(player).room_for(player, &item)
+    }
+
     fn inventory(&mut self, player: i32) -> Vec<Option<ItemStack>> {
         self.meeting(player).inventory(player)
+    }
+
+    fn set_inventory(&mut self, player: i32, items: Vec<Option<ItemStack>>) -> Result<(), String> {
+        self.host().set_inventory(player, &items)
+    }
+
+    fn read_data(&mut self, data: Option<String>, path: String) -> Option<String> {
+        crate::game::sim::read_data(data.as_deref()?, &path)
     }
 
     fn learn_recipe(&mut self, player: i32, recipe: String) -> Result<bool, String> {
