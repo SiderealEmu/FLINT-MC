@@ -32,6 +32,37 @@ fn save_to(path: &Path, key: &str, value: &str) -> Result<(), String> {
     replace(path, new.as_bytes()).map_err(|e| e.to_string())
 }
 
+/// flint.toml has a password or a key in it: from now on only its owner and group may read it, not
+/// everybody with an account on this machine.
+pub fn keep_private() {
+    if let Some(path) = READ.get() {
+        match close_to_others(path) {
+            Ok(true) => log::info!("{} holds a password or a key, so other accounts on this machine can no longer read it", path.display()),
+            Ok(false) => {}
+            Err(e) => log::warn!("{} holds a password or a key, and every account on this machine can read it: {e}", path.display()),
+        }
+    }
+}
+
+/// Whether that changed anything. (On Windows a file is for those its folder is for.)
+fn close_to_others(path: &Path) -> std::io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = match std::fs::metadata(path) {
+            Ok(m) => m.permissions().mode(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        if mode & 0o007 != 0 {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o7770))?;
+            return Ok(true);
+        }
+    }
+    let _ = path;
+    Ok(false)
+}
+
 /// Put new content into a file in one go: whatever happens on the way (a full disk, a crash),
 /// either the old or the new content is there, whole. It keeps its owner and who may read it.
 pub fn replace(path: &Path, content: &[u8]) -> std::io::Result<()> {
@@ -163,6 +194,26 @@ mod tests {
         assert_eq!(set_top_level("\"white_list\"=false# on Sundays\r\nmotd = \"#1\"", "white_list", "true"), "white_list = true# on Sundays\r\nmotd = \"#1\"\r\n");
         assert_eq!(set_top_level("motd = \"a \\\" # b\" # c\n", "motd", "'d'"), "motd = 'd' # c\n");
         assert_eq!(set_top_level("white_list_of = 1\n", "white_list", "true"), "white_list_of = 1\nwhite_list = true\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_with_a_password_is_not_for_everybody() {
+        use std::os::unix::fs::PermissionsExt;
+        let file = std::env::temp_dir().join(format!("flint-private-{}.toml", std::process::id()));
+        let mode = |file: &Path| std::fs::metadata(file).unwrap().permissions().mode() & 0o777;
+        std::fs::write(&file, DEFAULT_FILE).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(close_to_others(&file).unwrap());
+        assert_eq!(mode(&file), 0o640);
+        assert!(!close_to_others(&file).unwrap());
+        // It stays so when a setting is saved.
+        save_to(&file, "white_list", "true").unwrap();
+        assert_eq!(mode(&file), 0o640);
+        std::fs::remove_file(&file).unwrap();
+        assert!(!close_to_others(&file).unwrap(), "no file, no harm");
+        assert!(!Config::parse(DEFAULT_FILE).unwrap().holds_secrets());
+        assert!(Config::parse("[rcon]\npassword = \"a\"").unwrap().holds_secrets());
     }
 
     #[test]

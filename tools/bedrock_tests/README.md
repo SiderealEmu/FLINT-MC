@@ -26,5 +26,6 @@ server in offline mode and print PASS/FAIL lines.
     node bhead.js 19132 <rcon port> <skin port>   # heads with a skin of their own: their stand-ins on the floor and on walls, other profiles, far away, the Nether, a hall full of them (creative; serves the skins itself, see its first lines)
     node bwatch.js 19132 45   # watcher for a mixed run while tools/survival_bot.py drives Java players
     node bupgrade.js 19132 <server log> [enc]   # two bots stay connected through two live updates (see docs/live-updates.md)
+    node brejoin.js <flint> <cache folder> <new folder> 19132   # live updates that change the list of blocks: the players join again by themselves (starts Flint itself)
 
 Run the server with `online_mode = false`.
