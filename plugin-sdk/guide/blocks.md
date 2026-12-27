@@ -761,13 +761,15 @@ What follows from that on Java, for a game with nothing installed:
 ### The optional companion mod
 
 Java players who want plugin blocks to feel like real
-blocks can install the Flint companion, a small Fabric mod (`companion/` in Flint's
-repository; it needs Fabric Loader and nothing else). The server sends every Java player
+blocks can install the Flint companion, a small mod for Fabric and NeoForge (`companion/` in Flint's
+repository; it needs one of the two and nothing else). The server sends every Java player
 a table of its plugin blocks while they join; a game without the mod drops it unread,
 and the mod answers it. From then on that player's game knows which states are which plugin
 blocks: it digs them itself at their real speed with the right tools
 (the server still checks the time a dig took, as for any block), plays their own step,
-hit, place and break sounds (those of their material), lights them itself, and lets no
+hit, place and break sounds (those of their material), lights them itself, gives them their own
+shape where Java lends them a block of another (one bumps into a ladder, and aims at the lever, not at
+the sugar cane it is shown as), and lets no
 leaves fall and no sparks fly from the ones light goes through. The plugin does nothing for this: the same block definition serves all three kinds of
 player. The mod changes nothing on other servers and adds nothing to the game's
 registries; it still shows the blocks through the pack, so a player with the mod who

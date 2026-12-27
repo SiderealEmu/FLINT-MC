@@ -15,7 +15,7 @@
     "LevelExtractorMixin",
     "MinecraftMixin",
     "PayloadCodecMixin",
-    "PlayPacketsMixin"
+    "PayloadsMixin"
   ],
   "injectors": {
     "defaultRequire": 1

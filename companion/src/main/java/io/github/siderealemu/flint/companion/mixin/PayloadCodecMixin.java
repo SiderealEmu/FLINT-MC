@@ -1,6 +1,6 @@
 package io.github.siderealemu.flint.companion.mixin;
 
-import io.github.siderealemu.flint.companion.Companion;
+import io.github.siderealemu.flint.companion.Payloads;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.resources.Identifier;
 import org.spongepowered.asm.mixin.Mixin;
@@ -18,7 +18,7 @@ public abstract class PayloadCodecMixin {
     @SuppressWarnings({"rawtypes", "unchecked"})
     @Inject(method = "findCodec(Lnet/minecraft/resources/Identifier;)Lnet/minecraft/network/codec/StreamCodec;", at = @At("HEAD"), cancellable = true)
     private void flint$codec(Identifier id, CallbackInfoReturnable cir) {
-        StreamCodec<?, ?> codec = Companion.codec(id);
+        StreamCodec<?, ?> codec = Payloads.codec(id);
         if (codec != null) {
             cir.setReturnValue(codec);
         }

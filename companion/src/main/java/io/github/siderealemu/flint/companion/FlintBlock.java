@@ -8,6 +8,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.Tool;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
  * A block a plugin on the Flint server adds, as the server described it. The game is shown
@@ -23,8 +24,16 @@ import net.minecraft.world.level.block.state.BlockState;
  *                     ({@code needs_stone_tool}, {@code incorrect_for_wooden_tool} and the
  *                     like), or null when any tool will do
  * @param requiresTool whether only the right tool gets its drops (and digs at full speed)
+ * @param outline      what one aims at and sees the edges of, or null when it is its carrier's
+ * @param collision    what one runs into and stands on, or null when it is its carrier's
  */
-public record FlintBlock(String id, BlockState template, float hardness, int light, String tool, BlockState witness, boolean requiresTool) {
+public record FlintBlock(String id, BlockState template, float hardness, int light, String tool, BlockState witness, boolean requiresTool,
+    VoxelShape outline, VoxelShape collision) {
+
+    /** The same block with a shape of its own. */
+    FlintBlock shaped(VoxelShape outline, VoxelShape collision) {
+        return new FlintBlock(id, template, hardness, light, tool, witness, requiresTool, outline, collision);
+    }
 
     /**
      * Whether the block is in a set of blocks that a tool's rule names. As on the server, a

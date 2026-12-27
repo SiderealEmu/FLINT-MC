@@ -1,6 +1,6 @@
 # Flint companion (optional Java mod)
 
-A small, optional Fabric mod for Minecraft Java Edition 26.4.1. Nobody needs it to play on
+A small, optional mod for Minecraft Java Edition 26.4.1, for Fabric and NeoForge alike. Nobody needs it to play on
 a Flint server: a Java game with nothing installed already sees the blocks that Flint's
 plugins add, through the resource pack the server sends. With the mod, those blocks also
 **behave** like real blocks in the player's own game:
@@ -10,6 +10,9 @@ plugins add, through the resource pack the server sends. With the mod, those blo
   for a note block, for leaves when light goes through it, for a lightning rod or a sculk
   sensor when it has one of their shapes, for a sugar cane, a sapling or a tripwire when it
   is a plant, for waxed copper when it is stairs or a slab, or for a wall when it is a fence);
+- they have their **own shape** where Java has nothing just like it to lend them: one bumps into a
+  plugin's ladder, a fence is as thin as it looks, and the edges one sees and aims at are those of
+  the lever or torch (without the mod they are those of the vine, wall or sugar cane it is shown as);
 - they sound like themselves when walked on, hit, placed and broken (without the mod some
   of those sounds are the ones of the block the game takes it for);
 - glowing blocks are lit by the game itself (without the mod the server keeps sending
@@ -33,12 +36,13 @@ game what that state really is.
 
 ## Installing
 
-1. Install [Fabric Loader](https://fabricmc.net/use/) 0.18.4 or newer for Minecraft
-   26.4.1. Fabric API is not needed.
-2. Put `flint-companion-<version>.jar` into the game's `mods` folder.
+1. Install one of the two for Minecraft 26.4.1:
+   - [Fabric Loader](https://fabricmc.net/use/) 0.18.4 or newer (Fabric API is not needed), or
+   - [NeoForge](https://neoforged.net/) 26.4.
+2. Put `flint-companion-<version>.jar` into the game's `mods` folder. It is the same file for both.
 3. For the server's look, put [Iris](https://modrinth.com/mod/iris) and
-   [Sodium](https://modrinth.com/mod/sodium) for 26.4 there too. Iris 1.12.5 needs Fabric Loader
-   0.19 or newer.
+   [Sodium](https://modrinth.com/mod/sodium) for 26.4 there too, in their versions for the loader
+   you chose. On Fabric, Iris 1.12.5 needs Fabric Loader 0.19 or newer.
 
 To check that it works, join a Flint server whose plugins add blocks: the game's log
 says `The server has N plugin blocks`, and the server's log (at debug level) says the
@@ -56,10 +60,20 @@ java Build.java
 The jar lands in `companion/build/`. The build downloads the 26.4.1 client and server jars
 from Mojang and Mixin and MixinExtras from Maven Central (all checked against their
 SHA-1), compiles the mod straight against the client (Minecraft 26.x has Mojang's own
-names, and Fabric runs it that way, so there is nothing to remap), checks that every
+names, and both Fabric and NeoForge run it that way, so there is nothing to remap), checks that every
 method the mod hooks into exists in that client with the same signature, and writes the
 same jar from the same sources every time. CI builds it on every change to this folder
 (the `companion` workflow keeps the jar as an artifact).
+
+NeoForge changes the game's own classes before a mod sees them. To check the hooks against its
+version of the game as well (CI does), add a word:
+
+```
+java Build.java neoforge
+```
+
+This also downloads NeoForge's installer and lets it make its game in `companion/build/neoforge`,
+which stays on your computer: like Mojang's jar, it is nobody's to pass on.
 
 ## How it works
 
@@ -95,6 +109,15 @@ Those of them past what Java has room for look like vanilla's and are not
 in the table: the server does the digging of those for every player. A table of a newer version than the mod
 knows is skipped and not answered, so an old mod on a newer server just leaves the player
 with the no-mod behaviour.
+
+### Shapes
+
+Right after the table comes `flint:shapes`, if any of the blocks has a shape that its carrier does
+not: the version (1), the number of shapes, and of each the number of its boxes and the boxes (six
+floats, in blocks: the low corner, then the high one); then the number of states, and for each the
+state (VarInt, the table's carrier) and which of the shapes are its outline and what one runs into
+(two VarInts). The mod gives them to the blocks it took from the table and answers nothing: the
+server goes by a block's own shape for every player anyway.
 
 ### Animations
 
@@ -148,9 +171,11 @@ there are, and each one's name and value as two strings. The mod has shaders of 
 ## The hooks
 
 The hooks (all in `src/main/java/.../mixin`): the codec every custom payload goes through
-(to read and write the payloads), the configuration packet listener (to take the
-table and answer it, and to forget the last server's blocks when a new connection
-starts), a block state's hardness, tool need, light and sounds, an item's digging
+(to read and write the payloads), the packet listener that joining and playing share (to take
+them as they come in, before NeoForge does: it throws a player out for a payload that two
+NeoForges did not agree on; the answers go straight to the connection for the same reason), the
+configuration packet listener (to forget the last server's blocks when a new connection
+starts), a block state's hardness, tool need, light, sounds and shape, an item's digging
 speed and right-tool check for a plugin block, and the small things a block does by itself
 near the player (falling leaves, rain dripping through, sparks on a rod). Others have the game draw the
 player's own body, and leave out its head and arms. One more tells when the

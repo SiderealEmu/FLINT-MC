@@ -842,14 +842,14 @@ fn played_on(c: &Conn, brand: String) -> Arc<PlayedOn> {
     Arc::new(PlayedOn { version: super::older::called(c.protocol()).into(), brand, ..Default::default() })
 }
 
-/// What the companion mod is told of plugins before it plays: their blocks, how they want the
+/// What the companion mod is told of plugins before it plays: their blocks and shapes, how they want the
 /// world to look, and how players' bodies may move.
 pub fn told_mods() -> Vec<Vec<u8>> {
     let content = content::get();
     let look = content.and_then(|c| c.look_payload());
     let moves = content.and_then(|c| crate::plugin::player_moves::payload(c.moves()));
     let own_body = content.filter(|c| c.own_body).map(|_| crate::plugin::own_body::payload(true));
-    [plugin_blocks::companion_table(), look, moves, own_body].into_iter().flatten().collect()
+    [plugin_blocks::companion_table(), plugin_blocks::companion_shapes(), look, moves, own_body].into_iter().flatten().collect()
 }
 
 /// The configuration state: registries, packs, and what the client says about itself.
