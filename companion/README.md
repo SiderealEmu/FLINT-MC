@@ -174,6 +174,8 @@ there are, and each one's name and value as two strings. The mod has shaders of 
   game's -8 is the usual, -4 twice as murky. (The game itself moves the fog's end for eyes new to the water.)
 - Leaves, small plants and their shadows sway (`lib/wind.glsl`): gently all the time, more in rain and thunder.
   Plants stay where their roots are, and those two blocks high bend in one piece.
+- Lava has plates of dark crust that drift, with glowing cracks between them (`lib/lava.glsl`). They go by the place in the
+  world, not by the block; the game's picture shows in them. `lava.crust` and `lava.glow` set how much.
 - With [Distant Horizons](https://modrinth.com/mod/distanthorizons) the land it shows far away gets the
   same light, water and mist (`program/far.glsl`, `lib/depth.glsl`). It has a depth of its own, so whatever
   asks how far away something is has to ask `inFront` or `behindClear`.

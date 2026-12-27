@@ -1541,6 +1541,9 @@ what it sends.
   the plants point at these pictures, so that items and flower pots keep the still ones. No blocks stand in
   for them in a storm: Java pushes each plant aside by its place and its kind of block, so one in place of
   another would jump, and the states to spare are what plants of plugins are made of.
+  Pictures of the game's own blocks can be made to glow in Bedrock's Vibrant Visuals (`content.glowing-pictures`,
+  `src/plugin/glowing.rs`), as Mojang's maps for lava say it does not. A pack's texture set can only name pictures of the
+  same pack, so the picture goes in as well, made at the start from Mojang's own.
   Lines, boxes, circles and words that a plugin draws for one player (`draw`) are taken apart into straight
   lines of up to 32 blocks for both editions (`src/game/drawing.rs`). A Bedrock client has lines of its own
   (PrimitiveShapes). For Java each is a block display, stretched and turned, whose entity stands above the

@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.146.0;
+package flint:plugin@0.147.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -3217,6 +3217,23 @@ interface types {
         /// pictures move, the first plugin's word counts, and where Flint cannot read the game's
         /// pictures its plants stay still.
         plants-in-wind: option<plant-sway>,
+        /// Pictures of the game's own blocks that glow for Bedrock players with Vibrant Visuals, where Mojang
+        /// left that out, as with lava. They look as before, but shine by themselves, the brighter parts more
+        /// than the darker ones. They light nothing around them. A picture that a plugin brings itself
+        /// (`picture-changes`, `pack-files`) is left as that has it. Without Vibrant Visuals nothing changes,
+        /// and neither does anything for Java players.
+        glowing-pictures: list<glowing-picture>,
+    }
+
+    /// One of the game's own pictures that glows for Bedrock players with Vibrant Visuals.
+    record glowing-picture {
+        /// Its name in Bedrock's resource pack, below `textures/` and without the ending:
+        /// `blocks/lava_still`.
+        picture: string,
+        /// How much its darkest parts glow, and how much its brightest, from 0 to 255. Mojang's own maps give
+        /// magma blocks 6, and glowstone and sea lanterns about 40.
+        dark: u8,
+        bright: u8,
     }
 
     /// How small plants bend in the wind.

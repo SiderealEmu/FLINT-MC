@@ -76,7 +76,7 @@ pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, AmountOutcome, AreaPlacing, ArmMotion, ArmMotionKind, AttributeChange, AvoidTask, Ban, BedBlock, BlockArea, BlockClick,
     BlockSounds, Blow, BoltCause, Border, BorderMove, Breath, Building, BuildingEntity, BuildingFormat, CameraShot, Click, CreativeTab, CustomEnchantment,
     DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, DyingOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentAttribute, EnchantmentFound,
-    ExperienceOutcome, FightWay, Fighter, FireCause, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FollowTask, FoundPlace, HealCause,
+    ExperienceOutcome, FightWay, Fighter, FireCause, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FollowTask, FoundPlace, GlowingPicture, HealCause,
     HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnockbackCause, KnockbackOutcome, KnownCommand, KnownPlayer, KnownTrade,
     LanguageTexts, LayeredOre, LeadEnd, LeafSway, LeavesInWind, Leftover, LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark,
     MarkPlace, MenuKeeping, MessagePart, MobState, MobTask, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, Operator, OreBed,
@@ -2922,6 +2922,7 @@ impl Content {
             languages: Vec::new(),
             leaves_in_wind: None,
             plants_in_wind: None,
+            glowing_pictures: Vec::new(),
         }
     }
     /// A file in the resource pack of Java players, by its path below `assets/`
@@ -2968,6 +2969,13 @@ impl Content {
     /// round takes (8 is), with one gust in it.
     pub fn plants_in_wind(mut self, reach: f32, seconds: f32) -> Content {
         self.plants_in_wind = Some(PlantSway { reach, seconds });
+        self
+    }
+    /// One of the game's own pictures glows for Bedrock players with Vibrant Visuals, where Mojang left that
+    /// out, and looks as before otherwise: `blocks/lava_still`. `dark` and `bright` say how much its darkest and
+    /// its brightest parts do (Mojang's maps give magma blocks 6 and glowstone 40, of 255).
+    pub fn glowing_picture(mut self, picture: &str, dark: u8, bright: u8) -> Content {
+        self.glowing_pictures.push(GlowingPicture { picture: picture.into(), dark, bright });
         self
     }
     /// A skin for people ([`Npc`]): a player's skin as a PNG (`include_bytes!`), by which name

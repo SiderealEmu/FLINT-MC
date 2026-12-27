@@ -77,6 +77,7 @@ pub mod net;
 pub mod sockets;
 pub mod tcp;
 mod older;
+pub mod glowing;
 pub mod helmet_view;
 pub mod leaves;
 pub mod plants;
