@@ -41,6 +41,8 @@ struct Way {
     /// Levels stay in their areas between two ticks, as they do in the game. (Else they are put
     /// together each time.)
     stays: bool,
+    /// An advancement asks about everybody every tick.
+    asks: bool,
 }
 
 /// All of a level becomes the active one, or only the area that has a place.
@@ -140,6 +142,10 @@ fn picture(s: &mut Sim, places: &[Place], way: Way, tick: usize, heard: &mut [Rx
     for (i, rx) in heard.iter_mut().enumerate() {
         while let Ok(e) = rx.try_recv() {
             let mut e = without_uuids(&format!("{e:?}"));
+            if e.starts_with("Cmd(Advancements") {
+                // (The time of day at which something was earned.)
+                e.truncate(e.find(", progress: ").unwrap_or(e.len()));
+            }
             if let Some((at, _)) = e.char_indices().nth(160) {
                 e.truncate(at);
             }
@@ -182,6 +188,15 @@ fn places(places: &[Place], name: &str, seed: u64, way: Way, plugins: &[&str]) -
     s.land.looks_up_at_once = true;
     // (Players have numbers from 1000 on here.)
     s.next_id = 5000;
+    if way.asks {
+        s.run_tick();
+        let every = r#"{"criteria": {"x": {"trigger": "tick"}}, "rewards": {"function": "a:again"}}"#;
+        let again = "advancement revoke @s only a:every\nscoreboard players add @s asked 1\nexecute as @e[type=pig,distance=..9] run effect give @s speed 1\n";
+        super::tag_tests::write_pack(&s, "p", &[("a/advancement/every.json", every), ("a/function/again.mcfunction", again)]);
+        for line in ["scoreboard objectives add asked dummy", "datapack list", "datapack enable \"file/p\""] {
+            s.console_command(line, false);
+        }
+    }
     s.sides.restless = true;
     s.blocks.never = alone;
     s.s.simulation_distance = 3;
@@ -242,6 +257,9 @@ fn places(places: &[Place], name: &str, seed: u64, way: Way, plugins: &[&str]) -
         }
         players.push((id, p.snap.uuid));
         heard.push(rx);
+        if way.asks {
+            s.adv_join(id);
+        }
     }
     let who = players.len() as i32;
     for &(d, [mx, mz]) in places {
@@ -490,9 +508,9 @@ fn same(seed: u64, a: &[String], b: &[String]) {
     panic!("seed {seed}, {tick}:\n{}\nagainst\n{}", a[at..].iter().take(4).cloned().collect::<Vec<_>>().join("\n"), b[at..].iter().take(4).cloned().collect::<Vec<_>>().join("\n"));
 }
 
-const ONE: Way = Way { alone: true, stays: false };
-const MANY: Way = Way { alone: false, stays: false };
-const STAYS: Way = Way { alone: false, stays: true };
+const ONE: Way = Way { alone: true, stays: false, asks: false };
+const MANY: Way = Way { alone: false, stays: false, asks: false };
+const STAYS: Way = Way { alone: false, stays: true, asks: false };
 
 /// Three levels ticked by one thread and by many are the same three levels, and everybody hears
 /// the same in the same order.
@@ -532,6 +550,20 @@ fn areas_side_by_side_come_to_the_same_as_on_one_thread() {
     }
     assert!(ticks > 60, "only {ticks} ticks went side by side");
     assert!(areas > 3, "at most {areas} areas in a level");
+}
+
+/// And when an advancement asks every tick: its function has its turn between those of the levels and
+/// those of the players, which then have theirs on one thread.
+#[test]
+fn areas_whose_players_are_asked_every_tick_come_to_the_same() {
+    let Some(_) = super::commands::start_packs::own_process(module_path!(), "areas_whose_players_are_asked_every_tick_come_to_the_same") else { return };
+    for (name, places_) in [("levels", LEVELS), ("areas", AREAS)] {
+        let one = places(places_, &format!("asked-{name}-one"), 3, Way { asks: true, ..ONE }, &[]).unwrap();
+        let many = places(places_, &format!("asked-{name}-many"), 3, Way { asks: true, ..STAYS }, &[]).unwrap();
+        same(3, &one.lines, &many.lines);
+        eprintln!("{name}: {} of {TICKS} ticks side by side, {} areas, {} lines", many.ticks, many.areas, many.lines.len());
+        assert!(many.ticks > 30, "only {} ticks went side by side", many.ticks);
+    }
 }
 
 /// The same with plugins, which every level can only have in its turn.

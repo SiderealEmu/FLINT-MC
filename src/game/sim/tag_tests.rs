@@ -305,6 +305,71 @@ fn a_players_first_ticks_are_as_vanillas() {
     assert_eq!(at("ages"), [0; 0]);
 }
 
+/// And before what the tick brings the player: an effect that ends in it is still there for "every
+/// tick", as it was for the `#tick` functions.
+#[test]
+fn every_tick_comes_before_a_players_own_turn() {
+    let Some(_) = own_process(module_path!(), "every_tick_comes_before_a_players_own_turn") else { return };
+    let mut s = sim("before-their-turn");
+    s.run_tick();
+    let fast = r#"{"type": "entity_properties", "entity": "this", "predicate": {"effects": {"minecraft:speed": {}}}}"#;
+    let every = format!(r#"{{"criteria": {{"x": {{"trigger": "tick", "conditions": {{"player": {fast}}}}}}}, "rewards": {{"function": "a:seen"}}}}"#);
+    write_pack(&s, "p", &[
+        ("a/advancement/fast.json", &every),
+        ("a/predicate/fast.json", fast),
+        ("a/function/seen.mcfunction", "advancement revoke @s only a:fast\nscoreboard players add #every o 1\n"),
+        ("a/function/tick.mcfunction", "execute as @a if predicate a:fast run scoreboard players add #tick o 1\n"),
+        ("minecraft/tags/function/tick.json", r#"{"values": ["a:tick"]}"#),
+    ]);
+    run(&mut s, "scoreboard objectives add o dummy");
+    run(&mut s, "datapack list");
+    run(&mut s, "datapack enable \"file/p\"");
+    let (p, _rx) = join(&mut s, [8.5, -60.0, 0.5]);
+    s.adv_join(p);
+    s.run_tick();
+    run(&mut s, "effect give @a speed 1");
+    for _ in 0..25 {
+        s.run_tick();
+    }
+    let mut had = |who: &str| run(&mut s, &format!("scoreboard players get {who} o")).split("has ").nth(1).map(|n| n.split(' ').next().unwrap().to_string());
+    assert_eq!([had("#tick"), had("#every")], [Some("20".into()), Some("20".into())]);
+}
+
+/// They are asked among the entities of their level: what a function of theirs summons there waits
+/// for the next tick, in a level that comes later it has a turn in this one.
+#[test]
+fn players_are_asked_among_the_entities() {
+    let Some(_) = own_process(module_path!(), "players_are_asked_among_the_entities") else { return };
+    let mut s = sim("asked-among-them");
+    s.run_tick();
+    write_pack(&s, "p", &[
+        ("a/advancement/once.json", r#"{"criteria": {"x": {"trigger": "tick"}}, "rewards": {"function": "a:once"}}"#),
+        ("a/function/once.mcfunction", "summon tnt 8.5 -50 0.5 {fuse:30}\nexecute in the_nether run summon tnt 8.5 200 0.5 {fuse:30}\n"),
+    ]);
+    run(&mut s, "datapack list");
+    run(&mut s, "datapack enable \"file/p\"");
+    // (Entities have turns where the land around them is there too, and what was in it.)
+    run(&mut s, "execute in the_nether run forceload add -16 -16 31 31");
+    run(&mut s, "execute in the_nether run summon tnt 8.5 100 0.5 {fuse:9000}");
+    for _ in 0..4000 {
+        s.run_tick();
+        if run(&mut s, "execute in the_nether if entity @e[type=tnt,nbt={fuse:8990s}]").starts_with("Test passed") {
+            break;
+        }
+        run(&mut s, "execute in the_nether unless entity @e[type=tnt] run summon tnt 8.5 100 0.5 {fuse:9000}");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    run(&mut s, "execute in the_nether as @e[type=tnt] run kill @s");
+    let (p, _rx) = join(&mut s, [8.5, -60.0, 0.5]);
+    s.run_tick();
+    s.adv_join(p);
+    s.run_tick();
+    let fuse = |s: &mut TestSim, d: &str| run(s, &format!("execute in {d} positioned 8 -50 0 run data get entity @e[type=tnt,distance=0..,limit=1] fuse")).split(": ").nth(1).map(str::to_string);
+    assert_eq!([fuse(&mut s, "overworld"), fuse(&mut s, "the_nether")], [Some("30s".into()), Some("29s".into())]);
+    s.run_tick();
+    assert_eq!([fuse(&mut s, "overworld"), fuse(&mut s, "the_nether")], [Some("29s".into()), Some("28s".into())]);
+}
+
 /// A function whose text is the same stays as it is, unless something else in the packs is new:
 /// its lines may name that.
 #[test]

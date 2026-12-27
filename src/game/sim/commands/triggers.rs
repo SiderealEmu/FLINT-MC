@@ -458,7 +458,8 @@ impl Sim {
         let list = trig.get(t);
         // Packs that count what one has collected ask for finished advancements every tick, some of
         // them thousands. The answers stay the same until the player's advancements change.
-        let again = [kind::TICK, kind::LOCATION].iter().position(|&k| k == t).is_some_and(|slot| {
+        let known = self.without_cmd().is_none();
+        let again = [kind::TICK, kind::LOCATION].iter().position(|&k| k == t).filter(|_| known).is_some_and(|slot| {
             let now = self.cmd.adv.changes(id);
             self.cmd.adv.track(id).is_some_and(|track| std::mem::replace(&mut track.asked[slot], now) == now)
         });
@@ -527,13 +528,31 @@ impl Sim {
         self.fire(id, t, None, |_, _| true);
     }
 
-    /// Every tick (`ServerPlayer.tick` and `doTick`): inventory_changed, tick, levitation, location every 20
+    /// The players' place among the entities of their level (`ServerPlayer.tick`): inventory_changed
+    /// for what is new, and tick. So their functions come before the mobs' turns, those of the levels
+    /// after this one, and what the tick brings the players themselves (`doTick`); what they summon has its
+    /// first turn in the next tick. (Side by side with other levels all of this waits for the others
+    /// only once there is something to award.)
+    pub(in crate::game::sim) fn players_are_asked(&mut self) {
+        // (As they came into the level.)
+        let mut here: Vec<_> = self.players.values().filter(|p| !p.body_gone()).map(|p| (p.level_place(), p.snap.id)).collect();
+        here.sort_unstable();
+        let back = self.place();
+        for (_, id) in here {
+            // (A function may have taken them elsewhere.)
+            if self.players.get_here(&id).is_some() && self.has_land(id) {
+                self.tell_inventory(id);
+                self.adv_player(id, kind::TICK);
+                self.go_back(back);
+            }
+        }
+    }
+
+    /// Every tick (`ServerPlayer.tick` and `doTick`): levitation, location every 20
     /// ticks of the player's life, the blocks the player is inside, and what changed since
     /// the last tick (dimension, effects, falls, lava rides, recipes learned).
     pub(super) fn adv_player_tick(&mut self, id: i32) {
         self.adv_worn(id);
-        self.tell_inventory(id);
-        self.adv_player(id, kind::TICK);
         self.adv_watch(id);
         let Some(age) = self.players.get(&id).map(|p| p.age) else { return };
         if age % 20 == 0 {
@@ -638,7 +657,7 @@ impl Sim {
     /// `InventoryChangeTrigger`, once for each changed slot of the player's inventory
     /// (bits of `mask`: main, armor and offhand slots).
     pub(in crate::game::sim) fn adv_inventory_changed(&mut self, id: i32, mask: u64) {
-        let trig = self.cmd.adv.trig.clone();
+        let trig = self.adv_known(id).1.clone();
         if trig.get(kind::INVENTORY_CHANGED).is_empty() {
             return;
         }

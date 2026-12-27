@@ -3763,8 +3763,6 @@ impl Sim {
         self.looks.in_level = false;
         self.ask_of_new();
         self.enter_lightly(Dim::Overworld);
-        // (In vanilla at each player's turn among the entities: the time has gone on, the player is a tick older,
-        // and what the functions of an advancement summon has its first turn in the next tick.)
         self.tick_advancements();
         self.tick_history();
         // Spam counters and the idle kick.
