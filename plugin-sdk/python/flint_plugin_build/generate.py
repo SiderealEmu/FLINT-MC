@@ -412,6 +412,8 @@ class Stubs:
                 said += ' | Literal["day", "noon", "sunset", "night", "midnight", "sunrise"]'
             if p.name in ("who", "uuid") and type.kind == "string" and f.name != "ask":
                 said = "Player | str"
+            if p.name in ("of", "players") and inner.kind == "list" and self.api.real(inner.of[0]).kind == "string":
+                said = "Sequence[Player | str] | Player | str" + (" | None" if type.kind == "option" else "")
             if type.kind == "named" and self.api.known(type).kind == "flags" and left is not MISSING:
                 shown = " | ".join(f"{pascal(type.name)}.{capitals(flag)}" for flag in left)
             else:

@@ -419,6 +419,10 @@ test('shorter ways to say it, and mistakes told in words', async () => {
     'addEffect: entity is "all", not an entity or its id: for (const player of server.onlinePlayers()) ... goes through all of them (addEffect takes entity, effect)',
     'sendMessage: player is "@p[distance=..5]", not a player or its id: server.select("@p[distance=..5]", at) says whom it means (sendMessage takes player, message)',
   ])
+  // Who may see something: players, their UUIDs, one of them alone.
+  const seers = [s => s.setSeenBy(3, [{ id: 7, uuid: 'u-7' }, 'u-8']), s => s.setSeenBy(3, { id: 7, uuid: 'u-7' }), s => s.setSeenBy(3), s => s.keepOutOfView(3, [{ id: 7, uuid: 'u-7' }]), s => s.keepOutOfView(3)]
+  assert.deepEqual(seers.map(f => say('', f)[0]?.at(-1)), [['u-7', 'u-8'], ['u-7'], undefined, ['u-7'], []])
+  assert.deepEqual(errors, [])
   // A block's state beside its name.
   const placed = [
     say('', s => s.setBlock([1, 2, 3], 'oak_stairs', { facing: 'east', waterlogged: true })),

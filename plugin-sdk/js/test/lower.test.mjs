@@ -172,7 +172,7 @@ test('what is read of players and entities that is nowhere', async () => {
     const { reads } = lowered(`export default { ${code} }`)
     return reads.flatMap(([line, ...read]) => {
       const said = []
-      const why = nothingThere(tables, code => (code.startsWith('player.heal(') ? 'there is player.setHealth' : code === 'player.boom(' && 'there is no player.boom: did you mean server.explode?'), (of, block) => said.push(`${of}: ${block}`), ...read)
+      const why = nothingThere(tables, code => (code.startsWith('player.heal(') ? 'there is player.setHealth' : code === 'entity.heal(' ? 'there is no entity.heal: did you mean entity.setHealth(...)?' : code === 'player.boom(' && 'there is no player.boom: did you mean server.explode?'), (of, block) => said.push(`${of}: ${block}`), ...read)
       return why ? [why] : said
     })
   }
@@ -186,6 +186,12 @@ test('what is read of players and entities that is nowhere', async () => {
   const [more, name] = odd('onDamage(player, amount, cause, attacker) { cause.type; attacker?.name; attacker + 1; amount.toFixed(2) }')
   assert.match(name, /^there is no attacker.name: attacker is a number, the id of an entity: server.getEntity\(attacker\) says/)
   assert.equal(more, 'there is no cause.type: cause is a text (onDamage is told player, amount, cause, attacker)')
+  assert.deepEqual([...new Set(odd("onDamage(player, amount, cause, attacker) { attacker.heal(3); attacker?.itemInHand?.id; player.data.coins }, onJoin(player) { server.spawnEntity('pig', player).heal(3) }"))], [
+    'there is no attacker.heal: did you mean attacker.setHealth(...)?',
+    'there is no attacker.itemInHand: attacker is a number, the id of an entity: server.getPlayer(attacker) is the player, if it is one, and has heldItem (onDamage is told player, amount, cause, attacker)',
+    "player.data is a function, and keeps nothing: what a plugin keeps of each player is a table, storage.table('coins', 0)",
+    'there is no server.spawnEntity(...).heal: did you mean server.spawnEntity(...).setHealth(...)?',
+  ])
   assert.match(odd('commands: { a: ({ player }) => player.foo, b: { c: { run({ player: who }) { who.opLevel.x } } } }').join(), /^there is no player.foo: it has id, uuid, .*,there is no who.opLevel.x: who.opLevel is a number$/)
   assert.deepEqual(odd("commands: { a: call => call.player.hp + call.args.x, b(c) { const { player } = c, who = c.player; player.uid; who.heldItem.amount; c.player.heal('x') }, c(call) { call = {}; call.player.hp }, d(call) { call.name } }").map(why => why.split(': ')[0].split(' was')[0]), ['there is no call.player.hp', 'there is no player.uid', 'there is no who.heldItem.amount', 'there is no c.player.heal', 'a command is given its call first, which has no name'])
   assert.equal(odd('onJoin(player) { player.world.boom(player.location, 4) }')[0], 'there is no player.world: did you mean server.explode?')

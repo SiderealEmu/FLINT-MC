@@ -59,6 +59,14 @@ class Says(unittest.TestCase):
                 self.sent(*wrong)
         self.assertEqual(self.sent("walk_to", 3, steve)[1:], [t.Vec3(at.x, at.y, at.z), 1.0])
 
+    def test_who_may_see_something_are_players_or_their_uuids(self):
+        steve = self.run_.player()
+        self.assertEqual(self.sent("set_seen_by", 3, [steve, "u-8"])[1], [steve.uuid, "u-8"])
+        self.assertEqual(self.sent("set_seen_by", 3, steve)[1], [steve.uuid])
+        self.assertIsNone(self.sent("set_seen_by", 3)[1])
+        self.assertEqual(self.sent("keep_out_of_view", 3, (steve,))[1], [steve.uuid])
+        self.assertEqual(self.sent("keep_out_of_view", 3)[1], [])
+
     def test_a_blocks_state_can_stand_beside_it(self):
         at = (1, 2, 3)
         for values, named, block in [

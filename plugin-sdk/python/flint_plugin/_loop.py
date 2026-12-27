@@ -88,6 +88,8 @@ def _of_somebody(name, somebody) -> str | None:
     if name in ("set_data", "get_data", "data_keys"):
         # (`player.set_data("coins", 5)`: only mobs and blocks can keep something.)
         name = "set_metadata"
+    if name == "raycast":
+        name = "target_block"  # (It begins at their eyes.)
     if name in server.__all__:
         return f"did you mean {_call(name)}?"
     if not hasattr(somebody, "id"):

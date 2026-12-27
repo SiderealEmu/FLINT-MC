@@ -398,7 +398,7 @@ export function declarations(api) {
       // (Whoever has only the id of somebody asks the same: `askedByIds` in sdk/asked.js.)
       if (!saying && /^(attacker|by|entity|killer|shooter|source|thrower)$/.test(p.name)) is = ofIds(is)
       if (call === 'get-player') is = `${is} | string`
-      else if (saying) is = p.name === 'holder' ? 'Player | Entity | string' : ['who', 'uuid'].includes(p.name) && type.is === 'string' && call !== 'ask' ? 'Player | string' : timed(call, p, is, saying)
+      else if (saying) is = p.name === 'holder' ? 'Player | Entity | string' : ['who', 'uuid'].includes(p.name) && type.is === 'string' && call !== 'ask' ? 'Player | string' : ['of', 'players'].includes(p.name) && is.includes('string') ? `Array<Player | string> | Player | string${optional || !is.endsWith('undefined') ? '' : ' | undefined'}` : timed(call, p, is, saying)
       out.push(`${camel(p.name).replace(/^(new|default)$/, '$1_')}${optional ? '?' : ''}: ${is}`)
     }
     return out.join(', ')

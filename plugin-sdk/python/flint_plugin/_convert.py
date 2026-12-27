@@ -824,8 +824,17 @@ def person(value, where):
     return value.uuid if isinstance(value, raw.Player) else converter("string")(getattr(value, "uuid", value), where)
 
 
+def persons(value, where):
+    """Those who may see something, by their UUIDs or as players: several of them, or one alone. (None: everybody.)"""
+    if value is None:
+        return None
+    return [person(one, where and f"{where}[{i}]") for i, one in enumerate(value if isinstance(value, (list, tuple, set)) else [value])]
+
+
 def converter_of(name: str, param: str, type):
     """What makes a value of a call into what it takes."""
+    if param in ("of", "players") and type in (("list", "string"), ("option", ("list", "string"))):
+        return persons
     return holder if param == "holder" else person if param in ("who", "uuid") and type == "string" and name != "ask" else converter(type)
 
 
@@ -849,7 +858,7 @@ def convert_all(name: str, params, values) -> tuple:
     for (param, type_, *_), value in zip(params, values):
         try:
             to = converter_of(name, param, type_)
-            out.append(convert(type_, value, f"{name}: {param}") if to not in (holder, person) else to(value, f"{name}: {param}"))
+            out.append(convert(type_, value, f"{name}: {param}") if to not in (holder, person, persons) else to(value, f"{name}: {param}"))
         except TypeError as error:
             # Which value belongs where, if it was one of the call's own.
             if len(params) > 1 and str(error).startswith((f"{name}: {param} is ", *([f"{name}: {param} "] if "nothing there: it can" in str(error) else []))):

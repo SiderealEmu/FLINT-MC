@@ -20,7 +20,7 @@ def hint(name: str, known, table: dict, call=lambda one: f"server.{one}") -> str
     def find(word):
         return next((meant for meant, theirs in table.items() if word in theirs.split()), None)
 
-    found = find(word) or next((one for one in known if one.replace("_", "") == short), None) or find(short)
+    found = find(word) or next((one for one in known if one.replace("_", "") == short), None) or find(short) or find(f"get{word}")
     if found and not re.fullmatch(r"[\w ]+", found):
         return found
     meant = found.split() if found else get_close_matches(name, known, 3)

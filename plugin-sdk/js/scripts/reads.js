@@ -251,6 +251,8 @@ export function nothingThere({ types, kinds, told, gives, reads, theirs, there }
       if (field in {}) return undefined
       // (`player.sendMessage('hi')`: what it answers is not looked at.)
       if (!Object.hasOwn(members, field) && isAsked(theirs, there, kind, field)) {
+        // (`player.data.coins = 5`)
+        if (field === 'data' && kind === 'Player' && !called) return `${of}.data is a function, and keeps nothing: what a plugin keeps of each player is a table, storage.table('coins', 0)`
         return called && i === path.length - 1 ? undefined : `${of}.${field} is a function, and what it answers is ${of}.${field}(...)`
       }
       if (!Object.hasOwn(members, field) && texts) return undefined // (It is told as something that is read.)
@@ -263,7 +265,8 @@ export function nothingThere({ types, kinds, told, gives, reads, theirs, there }
         const word = field.toLowerCase()
         const meant = reads[kind]?.[word] ?? (Object.hasOwn(places, kind) && Object.hasOwn(otherwise, word) ? otherwise[word] : undefined)
         if (meant) return `${said}: did you mean ${of}.${meant}?`
-        return (i === 0 && asks(`${of}.${field}${called && path.length === 1 ? '(' : ''}`)) || `${said}: it has ${Object.keys(members).join(', ')}${all}`
+        const isLast = path.length === 1
+        return (i === 0 && asks(`${of}.${field}${called && isLast ? '(' : ''}`, undefined, isLast)) || `${said}: it has ${Object.keys(members).join(', ')}${all}`
       }
       id = field === 'block' || ids[kind] === field
       if (ids[kind] === field) id = 'id'
@@ -273,10 +276,17 @@ export function nothingThere({ types, kinds, told, gives, reads, theirs, there }
       if (!own || texts || field in own.prototype) return undefined
       // (`server.spawnEntity('zombie', at).addEffect('speed')`: whoever has only the id asks the same.)
       if (kind === 's32' && called && i === path.length - 1 && ['Entity', 'Player'].some(sort => isAsked(theirs, there, sort, field))) return undefined
-      const isId = kind === 's32' && (i === 0 || /^(id|owner|target|vehicle|shooter)$/.test(path[i - 1])) && (Object.hasOwn(types.Entity[1], field) || reads.Entity[field.toLowerCase()])
+      // (`attacker.heal(4)`, `server.spawnEntity('pig', at).addPassenger(player)`)
+      const meant = kind === 's32' && called && i === path.length - 1 && asks(`entity.${field}(`, undefined, true)
+      if (meant) return meant.replace(/\bentity\.(?=\w)/g, `${of}.`)
+      const mayBe = kind === 's32' && (i === 0 || /^(id|owner|target|vehicle|shooter)$/.test(path[i - 1]))
+      const isId = mayBe && (Object.hasOwn(types.Entity[1], field) || reads.Entity[field.toLowerCase()])
+      // (`killer.heldItem`: only players have one.)
+      const players = mayBe && !isId && (Object.hasOwn(types.Player[1], field) ? field : reads.Player[field.toLowerCase()])
+      const who = isId ? `, the id of an entity: server.getEntity(${of}) says who that is` : players ? `, the id of an entity: server.getPlayer(${of}) is the player, if it is one, and has ${players}` : ''
       // (`onDeath(player, killer)`)
-      const asked = isEvent && !isId && i === 0 && [name, field].find(one => told[what[0]][0] === 'player' && one !== 'player' && isAsked(theirs, there, 'Player', one))
-      return `there is no ${of}.${field}: ${of} is ${is}${isId ? `, the id of an entity: server.getEntity(${of}) says who that is` : ''}${all}${asked ? `, and player.${asked}() says that` : ''}`
+      const asked = isEvent && !who && i === 0 && [name, field].find(one => told[what[0]][0] === 'player' && one !== 'player' && isAsked(theirs, there, 'Player', one))
+      return `there is no ${of}.${field}: ${of} is ${is}${who}${all}${asked ? `, and player.${asked}() says that` : ''}`
     }
     of += `.${field}`
   }

@@ -32,6 +32,17 @@ fn plain_words_are_the_games() {
         ("item_display", "{item:'diamond'}", "{item:{id:'minecraft:diamond',count:1}}"),
         ("zombie", "{equipment:{hand:'iron_sword',helmet:{id:'stone'}}}", "{equipment:{mainhand:{id:'minecraft:iron_sword',count:1},head:{id:'stone'}}}"),
         ("zombie", "{ai:false,glowing:true,effects:[{id:'speed'}]}", "{NoAI:1b,Glowing:1b,active_effects:[{id:'speed'}]}"),
+        (
+            "firework_rocket",
+            "{colors:['red','#ffcc00',5],fade:'white',shape:'star',trail:true,twinkle:false,power:2,silent:1b}",
+            "{Silent:1b,FireworksItem:{id:'minecraft:firework_rocket',count:1,components:{'minecraft:fireworks':{flight_duration:2b,explosions:[{colors:[I;11743532,16763904,5],fade_colors:[I;15790320],shape:'star',has_trail:1b,has_twinkle:0b}]}}},LifeTime:35}",
+        ),
+        (
+            "firework_rocket",
+            "{explosions:[{color:'light_blue',shape:'BALL_LARGE'},{}],flight:0}",
+            "{FireworksItem:{id:'minecraft:firework_rocket',count:1,components:{'minecraft:fireworks':{flight_duration:0b,explosions:[{colors:[I;6719955],shape:'large_ball'},{shape:'small_ball',colors:[I;15790320]}]}}},LifeTime:0}",
+        ),
+        ("firework_rocket", "{LifeTime:20}", "{LifeTime:20}"),
         // What is the game's own stays, and so does what nobody knows.
         ("creeper", "{Fuse:5s,powered:1b,Health:3f,data:{name:'x'}}", "{Fuse:5s,powered:1b,Health:3f,data:{name:'x'}}"),
         ("tnt", "{fuse:60s}", "{fuse:60s}"),
@@ -45,6 +56,15 @@ fn plain_words_are_the_games() {
     assert_eq!(early, parse_snbt("{Silent:1b,equipment:{mainhand:'gems:crown'},attributes:[{id:'minecraft:scale',base:2.0d}]}").unwrap());
     let mut wrong = parse_snbt("{equipment:{hand:'iron_swrod'}}").unwrap();
     assert!(super::plugin_mob_words::in_the_games_words("zombie", &mut wrong).is_err_and(|e| e.contains("iron_sword")));
+    for (data, says) in [
+        ("{colors:['rde']}", "is not a colour"),
+        ("{explosions:[{colour:'red',size:3}]}", "size means nothing"),
+        ("{shape:'heart'}", "small_ball, large_ball"),
+        ("{explosions:3}", "is a list"),
+    ] {
+        let mut wrong = parse_snbt(data).unwrap();
+        assert!(super::plugin_mob_words::in_the_games_words("firework_rocket", &mut wrong).is_err_and(|e| e.contains(says)), "{data}");
+    }
 }
 
 #[test]
