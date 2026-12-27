@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.143.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.144.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), one for
 [Go](go/README.md), one for [C#](csharp/README.md), and example plugins.
@@ -491,6 +491,7 @@ server does. The [example plugins](examples) have tests to look at.
 | `Alex walks to 5 -60 5` | over what is one block high, but not around things |
 | `Alex looks at 2 -60 0` | or at somebody: `Alex looks at @e[type=cow]` |
 | `Alex sneaks`, `Alex stands up`, `Alex jumps` | |
+| `Alex glides` | from a jump, if they stand, with what they wear for it |
 | `Alex selects minecraft:stick` | takes it into the hand, from the hotbar; also `slot 3` |
 | `Alex uses` | what is in the hand; `Alex releases` lets go of it (a bow) |
 | `Alex uses 2 -60 0 on the west` | a side of a block (its `top`, if none is named), with whatever is in the hand |

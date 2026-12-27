@@ -71,6 +71,12 @@ pub struct Uses {
     pub view: Option<String>,
     /// Whether it keeps the sun off an undead mob that wears it on its head.
     pub shades: bool,
+    /// Whether its wearer glides with it.
+    pub glides: bool,
+    /// Something with wings on the back: its name, as with `own_look`.
+    pub wings: Option<String>,
+    /// Those are all that is seen of it.
+    pub only_wings: bool,
     /// The vanilla tool, armour piece or shield it works like (0: it is none).
     pub acts_as: u16,
     /// The vanilla item whose enchantments it takes (0: it takes none).
@@ -175,7 +181,7 @@ pub fn problem(b: &ItemBehaviour) -> Option<String> {
             } else if a.knockback_resistance.is_some_and(|k| bad(k, 0.0, 1.0)) {
                 Some("its knockback resistance must be 0.0 to 1.0".into())
             } else {
-                a.worn.as_ref().and_then(worn_problem).or_else(|| view_problem(a))
+                worn_problem(a).or_else(|| view_problem(a))
             }
         }
         ItemBehaviour::Held(h) => {
@@ -228,8 +234,12 @@ fn vanilla_item(id: &str) -> Option<u16> {
     items::item_id(id.strip_prefix("minecraft:")?).filter(|&i| i != 0)
 }
 
-/// What is wrong with a worn look, if anything.
-fn worn_problem(w: &WornLook) -> Option<String> {
+/// What is wrong with how a piece looks when it is worn, or with its wings, if anything.
+fn worn_problem(a: &ArmourSpec) -> Option<String> {
+    let winged = a.glides || a.wings.is_some();
+    if winged && a.piece != ArmourPiece::Chestplate {
+        return Some(format!("{}, but it is no chestplate", if a.glides { "it glides" } else { "it has wings" }));
+    }
     let shape = |what: &str, png: &[u8], wide: u32| {
         if png.len() > content::MAX_TEXTURE_BYTES {
             return Some(format!("its {what} is larger than {} KiB", content::MAX_TEXTURE_BYTES / 1024));
@@ -242,7 +252,12 @@ fn worn_problem(w: &WornLook) -> Option<String> {
             Some(_) => None,
         }
     };
-    shape("worn picture", &w.texture, 2).or_else(|| w.baby.as_deref().and_then(|b| shape("worn picture for babies", b, 1)))
+    let worn = |w: &WornLook| {
+        // (Without a picture, only its wings are seen.)
+        let itself = (!winged || !w.texture.is_empty()).then(|| shape("worn picture", &w.texture, 2)).flatten();
+        itself.or_else(|| w.baby.as_deref().and_then(|b| shape("worn picture for babies", b, 1)))
+    };
+    a.worn.as_ref().and_then(worn).or_else(|| a.wings.as_deref().and_then(|w| shape("picture of its wings", w, 2)))
 }
 
 /// What is wrong with what a helmet looks like from inside, if anything.
@@ -272,10 +287,10 @@ pub fn describe(it: &CustomItem) -> String {
 
 fn behaviour_text(b: &ItemBehaviour) -> String {
     match b {
-        ItemBehaviour::Armour(a) if a.worn.is_some() || a.view.is_some() => {
-            let own = [(a.worn.is_some(), ", a look of its own"), (a.view.is_some(), ", a view of its own")];
+        ItemBehaviour::Armour(a) if a.worn.is_some() || a.view.is_some() || a.wings.is_some() => {
+            let own = [(a.worn.is_some(), ", a look of its own"), (a.view.is_some(), ", a view of its own"), (a.wings.is_some(), ", wings of its own")];
             let own: String = own.iter().filter(|o| o.0).map(|o| o.1).collect();
-            format!("{:?}{own}", ArmourSpec { worn: None, view: None, ..a.clone() })
+            format!("{:?}{own}", ArmourSpec { worn: None, view: None, wings: None, ..a.clone() })
         }
         ItemBehaviour::Held(h) => {
             let stages = h.stages.iter().map(|s| HeldStage { after: s.after, texture: Vec::new() }).collect();
@@ -418,6 +433,12 @@ pub fn build(id: &str, it: &CustomItem, carrier: u16) -> Option<Uses> {
         ItemBehaviour::Armour(a) => (a.worn.is_some().then(|| id.to_string()), a.shades),
         _ => (None, true),
     };
+    let (glides, wings, only_wings) = match b {
+        ItemBehaviour::Armour(a) => {
+            (a.glides, (a.glides || a.wings.is_some()).then(|| id.to_string()), a.worn.as_ref().is_some_and(|w| w.texture.is_empty()))
+        }
+        _ => (false, None, false),
+    };
     let view = match b {
         ItemBehaviour::Armour(a) => a.view.is_some().then(|| super::helmet_view::java_name(id)),
         _ => None,
@@ -426,7 +447,7 @@ pub fn build(id: &str, it: &CustomItem, carrier: u16) -> Option<Uses> {
         ItemBehaviour::Tool(t) => t.swing.as_ref().map(motion),
         _ => None,
     };
-    Some(Uses { kind, swing, info, java: OnceLock::new(), own_look, view, shades, acts_as, enchants_as, traits })
+    Some(Uses { kind, swing, info, java: OnceLock::new(), own_look, view, shades, glides, wings, only_wings, acts_as, enchants_as, traits })
 }
 
 /// The same for the item of a plugin's block, which does nothing but place it.
@@ -434,7 +455,7 @@ pub fn build_of_block(t: &ItemTraits, carrier: u16) -> Uses {
     let mut info = items::item(carrier).clone();
     let traits = traits::Traits::of(Some(t), &mut info);
     let info = Box::leak(Box::new(info));
-    Uses { kind: Kind::Plain, swing: None, info, java: OnceLock::new(), own_look: None, view: None, shades: true, acts_as: 0, enchants_as: 0, traits }
+    Uses { kind: Kind::Plain, swing: None, info, java: OnceLock::new(), own_look: None, view: None, shades: true, glides: false, wings: None, only_wings: false, acts_as: 0, enchants_as: 0, traits }
 }
 
 impl Uses {
@@ -443,7 +464,11 @@ impl Uses {
     /// are read after the plugins.
     pub fn java(&self) -> &[(u16, Vec<u8>)] {
         self.java.get_or_init(|| {
-            let mut out = java_components(self.kind, self.info, self.own_look.as_deref(), self.view.as_deref(), self.swing);
+            let own_look = self.own_look.as_deref().or(self.wings.as_deref());
+            let mut out = java_components(self.kind, self.info, own_look, self.view.as_deref(), self.swing);
+            if self.glides {
+                out.extend(coded("glider", &Tag::Compound(Compound::new())).map(|b| (component("glider"), b)));
+            }
             out.extend(self.traits.java(self.info).into_iter().filter_map(|(name, v)| Some((component(name), coded(name, &v)?))));
             out
         })
@@ -749,7 +774,7 @@ pub fn worn_as(stack: &crate::game::ItemStack) -> Option<(ArmourPiece, String)> 
 }
 
 /// The equipment asset (worn look) and equip sound of an armour look.
-fn armour_asset(l: ArmourLook) -> (&'static str, &'static str) {
+pub fn armour_asset(l: ArmourLook) -> (&'static str, &'static str) {
     match l {
         ArmourLook::Leather => ("minecraft:leather", "minecraft:item.armor.equip_leather"),
         ArmourLook::Chainmail => ("minecraft:chainmail", "minecraft:item.armor.equip_chain"),
@@ -857,7 +882,7 @@ pub(super) fn of_the_games(w: &Ways) -> Option<Uses> {
     };
     let enchants_as = if base.enchantable > 0 || w.wear > 0 { w.base } else { 0 };
     let info: &'static ItemInfo = Box::leak(Box::new(info));
-    Some(Uses { kind, info, swing: None, java: OnceLock::new(), own_look: None, view: None, shades: true, acts_as: 0, enchants_as, traits: traits::Traits::default() })
+    Some(Uses { kind, info, swing: None, java: OnceLock::new(), own_look: None, view: None, shades: true, glides: false, wings: None, only_wings: false, acts_as: 0, enchants_as, traits: traits::Traits::default() })
 }
 
 // ---------- Bedrock ----------
@@ -1102,6 +1127,11 @@ pub fn shades(s: &crate::game::ItemStack) -> bool {
     !super::content::get().and_then(|c| c.of(s)).and_then(|it| it.uses.as_ref()).is_some_and(|u| !u.shades)
 }
 
+/// Whether a stack is something of a plugin's that lets its wearer glide.
+pub fn glides(s: &crate::game::ItemStack) -> bool {
+    super::content::get().and_then(|c| c.of(s)).and_then(|it| it.uses.as_ref()).is_some_and(|u| u.glides)
+}
+
 /// Whether a stack is a plugin weapon, which breaks no block in creative mode (vanilla's
 /// `can_destroy_blocks_in_creative`).
 pub fn spares_blocks_in_creative(s: &crate::game::ItemStack) -> bool {
@@ -1211,6 +1241,8 @@ mod tests {
                 worn: None,
                 view: None,
                 shades: true,
+                glides: false,
+                wings: None,
             }),
             carrier,
         )
@@ -1233,6 +1265,8 @@ mod tests {
                 worn: None,
                 view: None,
                 shades: true,
+                glides: false,
+                wings: None,
             }),
             carrier,
         )
@@ -1354,7 +1388,7 @@ mod tests {
             [ArmourLook::Leather, ArmourLook::Chainmail, ArmourLook::Copper, ArmourLook::Iron, ArmourLook::Gold, ArmourLook::Diamond, ArmourLook::Netherite]
         {
             for piece in [ArmourPiece::Helmet, ArmourPiece::Chestplate, ArmourPiece::Leggings, ArmourPiece::Boots] {
-                let b = ItemBehaviour::Armour(ArmourSpec { piece, look, protection: None, toughness: None, knockback_resistance: None, durability: None, worn: None, view: None, shades: true });
+                let b = ItemBehaviour::Armour(ArmourSpec { piece, look, protection: None, toughness: None, knockback_resistance: None, durability: None, worn: None, view: None, shades: true, glides: false, wings: None });
                 assert!(template(&b).is_some(), "{piece:?} {look:?}");
             }
         }

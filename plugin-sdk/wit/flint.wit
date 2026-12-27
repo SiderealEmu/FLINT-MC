@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.143.0;
+package flint:plugin@0.144.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1536,6 +1536,15 @@ interface types {
         /// helmet. False for a mask or a hairstyle: the mob burns as if its head were
         /// bare. Means nothing for the other pieces.
         shades: bool,
+        /// For a chestplate: its wearer glides with it as with elytra, which wears it down by one
+        /// a second. It has the wings of the game's own elytra on the back, or `wings`. (Bedrock's
+        /// game glides with its own elytra only, so a Bedrock player sees those in the slot and on
+        /// their own back while they wear it; everybody else sees what is really worn.)
+        glides: bool,
+        /// For a chestplate: wings on the back, whether it glides or not. They fold and spread
+        /// as elytra do. A PNG laid out as `textures/entity/equipment/wings/elytra.png`, 64x32 (or
+        /// 128x64, 256x128, 512x256): one wing, which is mirrored for the other.
+        wings: option<list<u8>>,
     }
 
     /// How an armour piece looks when worn, drawn the way the game's own armour is: the
@@ -1546,7 +1555,8 @@ interface types {
         /// it is tall, 64x32 (or 128x64, 256x128, 512x256 for finer pictures). A helmet,
         /// chestplate or boots use the layout of
         /// `textures/entity/equipment/humanoid/iron.png`, leggings the layout of
-        /// `humanoid_leggings/iron.png`. Only the part the piece covers is shown.
+        /// `humanoid_leggings/iron.png`. Only the part the piece covers is shown. An empty one
+        /// for a piece with wings: nothing but those is seen.
         texture: list<u8>,
         /// The picture for baby mobs, whose body has another shape on Java: a square PNG,
         /// 64x64 (or 128x128 and so on), laid out as `humanoid_baby/iron.png`. Without one

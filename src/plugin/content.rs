@@ -1800,9 +1800,9 @@ impl Registry {
             .map(|(i, (id, src))| {
                 match src {
                     Src::Item(it) => {
-                        let mut art = ItemArt { icon: &it.texture, worn: None, view: None, held: None, shield: None, in_hand: it.in_hand.as_ref() };
+                        let mut art = ItemArt { icon: &it.texture, worn: None, wings: None, view: None, held: None, shield: None, in_hand: it.in_hand.as_ref() };
                         match &it.behaviour {
-                            super::ItemBehaviour::Armour(a) => (art.worn, art.view) = (a.worn.as_ref(), a.view.as_deref()),
+                            super::ItemBehaviour::Armour(a) => (art.worn, art.wings, art.view) = (a.worn.as_ref(), a.wings.as_deref(), a.view.as_deref()),
                             super::ItemBehaviour::Held(h) => art.held = Some(h),
                             super::ItemBehaviour::Shield(s) => art.shield = Some(&s.texture),
                             _ => {}
@@ -1830,7 +1830,7 @@ impl Registry {
                         item_of_block[*k] = i;
                         let b = &declared[*k].1;
                         let flat = flat[*k].as_deref();
-                        item_art.push(flat.map(|icon| ItemArt { icon, worn: None, view: None, held: None, shield: None, in_hand: None }));
+                        item_art.push(flat.map(|icon| ItemArt { icon, worn: None, wings: None, view: None, held: None, shield: None, in_hand: None }));
                         let uses = b.item_traits.as_ref().map(|t| super::item_uses::build_of_block(t, carrier));
                         // (Bedrock's game knows nothing of an item it makes from a block.)
                         let own = flat.is_some() || uses.as_ref().is_some_and(|u| u.traits.need_an_entry(u.info));
@@ -2868,6 +2868,8 @@ struct ItemArt<'a> {
     icon: &'a [u8],
     /// Its worn look, for armour that has one of its own.
     worn: Option<&'a super::WornLook>,
+    /// The wings on its wearer's back, for a chestplate with some of its own.
+    wings: Option<&'a [u8]>,
     /// What its wearer sees round them, for a helmet that says so.
     view: Option<&'a [u8]>,
     /// How it is held in use, for an item that is: its pose and the pictures it goes through.
@@ -3024,22 +3026,7 @@ fn java_pack(
         if let Some(png) = art.view {
             zip.file(&super::helmet_view::java_path(&it.id), png);
         }
-        if let (Some(worn), Some(super::item_uses::Kind::Armour(piece, _))) = (art.worn, it.uses.as_ref().map(|u| u.kind)) {
-            // The equipment asset the stack's `equippable` names, as vanilla writes its own:
-            // a picture for each body shape, found in a folder of the shape's name.
-            let layer = if piece == super::ArmourPiece::Leggings { "humanoid_leggings" } else { "humanoid" };
-            let mut layers = serde_json::Map::new();
-            for (layer, png) in [(layer, Some(&worn.texture)), ("humanoid_baby", worn.baby.as_ref())] {
-                if let Some(png) = png {
-                    layers.insert(layer.into(), serde_json::json!([{ "texture": it.id }]));
-                    zip.file(&format!("assets/{ns}/textures/entity/equipment/{layer}/{name}.png"), png);
-                }
-            }
-            // (The second is where clients looked before 1.21.4.)
-            for folder in ["equipment", "models/equipment"] {
-                zip.file(&format!("assets/{ns}/{folder}/{name}.json"), &json(serde_json::json!({ "layers": layers })));
-            }
-        }
+        super::wings::java_files(it, art.worn, art.wings, &mut zip);
     }
     // The looks that entities hold in pieces, and the shapes of those blocks.
     let mut in_pieces: HashMap<String, serde_json::Value> = HashMap::new();
@@ -3284,7 +3271,7 @@ fn java_pack(
         let (ns, name) = split(id);
         zip.picture(&format!("assets/{ns}/textures/item/slot/{name}.png"), png);
     }
-    let own_looks = items.iter().zip(item_art).filter_map(|(it, art)| Some((it, art.as_ref()?.worn?.texture.as_slice())));
+    let own_looks = items.iter().zip(item_art).filter_map(|(it, art)| Some((it, art.as_ref()?.worn?.texture.as_slice()))).filter(|(_, png)| !png.is_empty());
     mobs::java_files(own_mobs, own_looks, &mut zip);
     skins::java_files(own_skins, &mut zip);
     arts::java_files(paintings, &mut zip);
@@ -3404,10 +3391,6 @@ fn bedrock_pack(
         let key = super::languages::key(if it.block.is_some() && !it.bucket { "block" } else { "item" }, &it.id);
         lang.push((format!("item.{}.name", it.id), Line::Thing(key), it.display.clone()));
         files.push((format!("textures/items/{ns}/{name}.png"), art.icon.to_vec()));
-        let worn = art.worn.map(|w| (format!("textures/models/armor/{}", it.icon), w));
-        if let Some((path, w)) = &worn {
-            files.push((format!("{path}.png"), w.texture.clone()));
-        }
         if let Some(png) = art.view {
             files.push((format!("{}.png", super::helmet_view::bedrock_path(it)), png.to_vec()));
         }
@@ -3435,18 +3418,7 @@ fn bedrock_pack(
                 &mut files,
             );
         }
-        if let Some(super::item_uses::Kind::Armour(piece, look)) = it.uses.as_ref().map(|u| u.kind)
-        {
-            files.push((
-                format!("attachables/{}.json", it.icon),
-                json(super::wings::attachable(
-                    &it.id,
-                    piece,
-                    Some(worn.as_ref().map_or(&super::item_uses::bedrock_picture(piece, look), |(path, _)| path)),
-                    None,
-                )),
-            ));
-        }
+        super::wings::bedrock_files(it, art.worn, art.wings, &mut files);
     }
     for (id, png) in slots.iter().map(|(id, png)| (*id, png.as_slice())) {
         let (ns, name) = split(id);
@@ -3628,7 +3600,7 @@ fn bedrock_pack(
     sounds::bedrock_files(added_sounds, &mut files);
     player_moves::bedrock_files(moves, &mut files);
     if let Some(mut looks) = looks_of_players.cloned() {
-        let worn = |it: &Item| items.iter().zip(item_art).any(|(i, art)| i.id == it.id && art.as_ref().is_some_and(|a| a.worn.is_some()));
+        let worn = |it: &Item| items.iter().zip(item_art).any(|(i, art)| i.id == it.id && art.as_ref().is_some_and(|a| a.worn.is_some_and(|w| !w.texture.is_empty())));
         if own_body {
             super::own_body::bedrock_files(&mut looks, items, worn, &mut files);
         }
@@ -4425,6 +4397,8 @@ pub mod tests {
                 worn: Some(WornLook { texture, baby }),
                 view: None,
                 shades,
+                glides: false,
+                wings: None,
             }),
             ..item(name, name)
         };
@@ -4491,6 +4465,8 @@ pub mod tests {
                 worn: None,
                 view: Some(view),
                 shades: true,
+                glides: false,
+                wings: None,
             }),
             ..item(name, name)
         };

@@ -28,3 +28,14 @@ test Anything one can think of
   Steve sees "That minecraft:sheep is Alex"
   Alex runs /mask off
   Alex sees "You are yourself again"
+
+test Paper wings carry whoever wears them, until they are worn out
+  console runs /give Alex masks:paper_wings
+  Alex selects masks:paper_wings
+  Alex uses
+  check items entity Alex armor.chest masks:paper_wings
+  console runs /execute as Alex at @s run tp @s ~ ~40 ~
+  Alex glides
+  wait 1 seconds
+  check entity @a[name=Alex,nbt={FallFlying:1b}]
+  check items entity Alex armor.chest masks:paper_wings[damage=1]

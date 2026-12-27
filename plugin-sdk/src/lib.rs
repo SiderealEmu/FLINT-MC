@@ -5240,7 +5240,7 @@ impl ArmourSpec {
     /// An armour piece worn where `piece` says, with the look and numbers of vanilla's
     /// piece of that `look`.
     pub fn new(piece: ArmourPiece, look: ArmourLook) -> ArmourSpec {
-        ArmourSpec { piece, look, protection: None, toughness: None, knockback_resistance: None, durability: None, worn: None, view: None, shades: true }
+        ArmourSpec { piece, look, protection: None, toughness: None, knockback_resistance: None, durability: None, worn: None, view: None, shades: true, glides: false, wings: None }
     }
     /// Armour points (0 to 30).
     pub fn protection(mut self, points: u8) -> ArmourSpec {
@@ -5288,6 +5288,18 @@ impl ArmourSpec {
     /// still burns in daylight.
     pub fn no_shade(mut self) -> ArmourSpec {
         self.shades = false;
+        self
+    }
+    /// For a chestplate: its wearer glides with it as with elytra, whose wings it has on the back
+    /// unless [`wings`](Self::wings) says otherwise.
+    pub fn glides(mut self) -> ArmourSpec {
+        self.glides = true;
+        self
+    }
+    /// For a chestplate: wings on the wearer's back, a PNG laid out as the game's elytra are
+    /// (64x32). With an empty picture for [`worn`](Self::worn) they are all that is seen of it.
+    pub fn wings(mut self, picture: &[u8]) -> ArmourSpec {
+        self.wings = Some(picture.to_vec());
         self
     }
 }

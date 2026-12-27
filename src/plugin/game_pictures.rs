@@ -41,6 +41,7 @@ fn each(c: &mut Content, see: &mut dyn FnMut(&mut Vec<u8>, Kind)) {
         match &mut it.behaviour {
             ItemBehaviour::Armour(a) => {
                 some([&mut a.view], Laid(640, 360), see);
+                some([&mut a.wings], Laid(64, 32), see);
                 if let Some(worn) = &mut a.worn {
                     see(&mut worn.texture, Laid(64, 32));
                     some([&mut worn.baby], Laid(64, 64), see);
@@ -166,7 +167,7 @@ mod tests {
             "world-file.contents",
         ];
         let pictures = [
-            "armour-spec.view",
+            "armour-spec.view wings",
             "block-value.texture top bottom front back left right",
             "custom-block.texture top bottom front back left right item-texture",
             "custom-icon.texture",

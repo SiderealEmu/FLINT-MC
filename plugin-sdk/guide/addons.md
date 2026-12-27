@@ -324,6 +324,10 @@ belongs to an item, so Flint tells Bedrock players of one more item for each loo
   blaze rod that is used like a wand (`consumable`, held as its `animation` says for as long as it takes), a key that can be eaten, a stone
   that is worn as a hat (`equippable`), a clock that wears out (`max_damage`). Bedrock players get a small pack for it, with those
   that the packs were found to give out.
+- **What lets its wearer glide** (`glider`: a chestplate with wings, a cape) does so for Bedrock players too. Bedrock's game glides with its
+  own elytra only, so while a player there wears such a thing on the chest, their own game shows them elytra in that slot, by the name of what it is,
+  and on their own back. Everybody else sees the chestplate, and the wings that a pack draws for it. What glides from the head,
+  the legs or the feet glides for Java players only.
 - **Bottles in a colour of their own** (`custom_color`, or `custom_effects` the game has no potion of) have a look of their own as well.
   Bedrock's game would draw a bottle of water. A plugin can fill any colour while it runs: then the nearest there is stands for it. A pack for
   Bedrock players is not made for bottles alone. (What the effects are is written below the name, with or without a pack.)
@@ -332,7 +336,7 @@ belongs to an item, so Flint tells Bedrock players of one more item for each loo
   out it fetches then, for four seconds at most. Any other one that a Bedrock player was sent it writes down for the next start, and until
   then it is a plain head to them. Set down in the world a head has its skin right away.
 - **A Bedrock player's crafting grid** does not take it for what it was made of.
-- **Some keep the look the game gives them:** shields, crossbows, tridents, spears, spyglasses, elytra, brushes, bundles, maps and books, since
+- **Some keep the look the game gives them:** shields, crossbows, tridents, spears, spyglasses, brushes, bundles, maps and books, since
   Bedrock's game does what they do by their name.
 
 ### Signs in texts

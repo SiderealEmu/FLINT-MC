@@ -984,7 +984,7 @@ impl<'a> Found<'a> {
                     let attachable = wings::attachable(&own_id, piece, armour.as_deref(), on_back.as_deref());
                     files_of_it.push((format!("attachables/{name}.json"), attachable.to_string().into_bytes()));
                     if armour.is_some() && on_back.is_some() {
-                        files_of_it.push((wings::CONTROLLER_FILE.into(), wings::controller().to_string().into_bytes()));
+                        files_of_it.push((wings::LOOKS_CONTROLLER_FILE.into(), wings::controller().to_string().into_bytes()));
                     }
                 }
                 None => {

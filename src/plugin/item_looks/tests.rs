@@ -166,7 +166,7 @@ fn an_item_keeps_its_ways() {
     assert_eq!(drawn(8), (vec![back.clone()], vec![own("1_3")], 1));
     assert_eq!(drawn(9), (vec![back], vec![wings::ELYTRA.to_string()], 1));
     assert_eq!(drawn(10).1, ["textures/models/armor/chain_2"]);
-    assert!(files.contains_key(wings::CONTROLLER_FILE) && files.contains_key("textures/models/armor/flint_1_3.png"));
+    assert!(files.contains_key(wings::LOOKS_CONTROLLER_FILE) && files.contains_key("textures/models/armor/flint_1_3.png"));
     let ids: BTreeSet<i16> = looks.items.iter().map(|it| it.bedrock_id).collect();
     assert_eq!((ids.len(), ids.first()), (looks.items.len(), Some(&900)));
 }

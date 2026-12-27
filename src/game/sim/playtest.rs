@@ -748,6 +748,17 @@ impl Play<'_> {
                     self.guests[i].speed[1] = 0.42;
                 }
             }
+            Act::Glide => {
+                if self.guests[i].on_ground {
+                    self.guests[i].speed[1] = 0.42;
+                }
+                self.until(|s| Ok((!s.player(i)?.on_ground()).then_some(())))?;
+                self.send(ToGame::Glide { id, on: true });
+                self.tick();
+                if !self.player(i)?.fall_flying {
+                    return Err(format!("{name} does not glide: nothing they wear lets them, or a plugin says no"));
+                }
+            }
             Act::Select(pick) => {
                 let slot = match pick {
                     Pick::Slot(n) if *n < 9 => *n as u8,

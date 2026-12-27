@@ -37,7 +37,19 @@ fn held(name: &str, durability: Option<u16>) -> pl::CustomItem {
 }
 
 fn armour(name: &str, piece: pl::ArmourPiece, look: pl::ArmourLook) -> pl::CustomItem {
-    let spec = pl::ArmourSpec { piece, look, protection: None, toughness: None, knockback_resistance: None, durability: None, worn: None, view: None, shades: true };
+    let spec = pl::ArmourSpec {
+        piece,
+        look,
+        protection: None,
+        toughness: None,
+        knockback_resistance: None,
+        durability: None,
+        worn: None,
+        view: None,
+        shades: true,
+        glides: false,
+        wings: None,
+    };
     item(name, ItemBehaviour::Armour(spec))
 }
 

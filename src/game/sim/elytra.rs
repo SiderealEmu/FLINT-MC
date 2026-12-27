@@ -26,7 +26,7 @@ pub(crate) fn glider_slot(s: &ItemStack) -> Option<usize> {
         return None;
     }
     let removed = s.components.as_ref().is_some_and(|c| c.get("!minecraft:glider").is_some());
-    let glider = s.component("glider").is_some() || s.info().name == "elytra" && !removed;
+    let glider = s.component("glider").is_some() || s.info().name == "elytra" && !removed || crate::plugin::item_uses::glides(s);
     if !glider {
         return None;
     }

@@ -415,6 +415,15 @@ needs masks
 see Put the mask on, and look at yourself from outside. (Java: F5. Bedrock: the camera in the settings.) A fox is there, or you wear a fox's mask.
 see Take it off, and you are yourself again.
 
+stop Paper wings
+needs masks
+/summon minecraft:armor_stand ~ ~ ~4 {Tags:["tour","tour_wings"]}
+/item replace entity @e[tag=tour_wings,distance=..12] armor.chest with masks:paper_wings
+/give @s masks:paper_wings
+/give @s minecraft:firework_rocket 8
+see The stand ahead of you turns its back. It has two wings of folded paper with a purple edge, and no chestplate that goes with them.
+see Put the other pair on. Jump, jump again in the air, and use a rocket: you fly as with elytra. (On Bedrock you see grey elytra on yourself; everybody else sees the paper.)
+
 stop Skins
 needs wardrobe
 types /skin
