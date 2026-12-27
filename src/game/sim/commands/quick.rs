@@ -104,10 +104,12 @@ impl Sim {
             && let Some(at) = self.plain_objective(objective)
             && let Some(Some(by)) = self.score_named(by, from, src)
             && let Some(who) = self.sure(who, src)
-            && let Some(s) = self.cmd.scores.objectives[at].scores.get_mut(&*who)
-            && let Some(value) = reckon(*op, s.value, by)
+            && let Some(Some((value, changed))) = self.cmd.scores.objectives[at].scores.change(&who, |s| {
+                let value = reckon(*op, s.value, by)?;
+                Some((value, std::mem::replace(&mut s.value, value) != value))
+            })
         {
-            if std::mem::replace(&mut s.value, value) != value {
+            if changed {
                 self.score_changed(at, &who);
             }
             return Ok(value);

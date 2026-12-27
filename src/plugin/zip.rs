@@ -5,11 +5,9 @@
 //! using the copy they already downloaded.
 
 use super::earlier_pack::Earlier;
+use crate::net::deflate::Deflater;
 use crate::skin::image::Image;
-use flate2::Compression;
-use flate2::write::DeflateEncoder;
 use std::borrow::Cow;
-use std::io::Write;
 
 /// 1980-01-01 00:00:00, the earliest time a zip can name.
 const DOS_TIME: u16 = 0;
@@ -38,6 +36,8 @@ pub struct Zip {
     /// For a pack that older Java clients read as well.
     pub earlier: Option<Earlier>,
     means: u64,
+    /// One for all files: such a thing takes 300 KB.
+    deflater: Option<Deflater>,
 }
 
 impl Zip {
@@ -80,11 +80,11 @@ impl Zip {
                 self.entry(dir, &[], &[], 0, 0x10);
             }
         }
-        let mut enc = DeflateEncoder::new(Vec::new(), Compression::new(9));
-        let packed = enc.write_all(data).ok().and_then(|_| enc.finish().ok()).filter(|p| p.len() < data.len());
-        match packed {
-            Some(p) => self.entry(name, data, &p, 8, 0),
-            None => self.entry(name, data, data, 0, 0),
+        let mut packed = Vec::new();
+        self.deflater.get_or_insert_with(|| Deflater::new(9)).raw(data, &mut packed);
+        match packed.len() < data.len() {
+            true => self.entry(name, data, &packed, 8, 0),
+            false => self.entry(name, data, data, 0, 0),
         }
     }
 

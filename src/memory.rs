@@ -14,7 +14,8 @@
 //! What is large gets pages of its own ([`Alloc`]). mimalloc packs blocks of 84 to 512 KiB into
 //! pages of 4 MiB, eight and more to each. World generation and chunk encoding work in buffers
 //! of that size, and a single list that happened to land between them (recipes, a compressor)
-//! kept 4 MiB in memory after they were gone. A few of them stay for a moment for the next who needs one ([`spare`]).
+//! kept 4 MiB in memory after they were gone. So they come straight from the system, and a few of them stay for a
+//! moment for the next who needs one ([`spare`]).
 //!
 //! What is of middle size, from 2 to 64 KiB, does not come from mimalloc at all ([`shelf`]), nor
 //! does what is small ([`trays`]). What they give out while the server starts lies in a file, for
@@ -98,16 +99,9 @@ fn tidy(_now: Instant) {
             *last = Some(_now);
             shelf::tidy(false);
             trays::tidy(false);
-            spares(false);
+            spare::tidy(false);
         }
     }
-}
-
-/// Large blocks that nobody took for a while, or `all` that lie ready, go back.
-#[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
-fn spares(all: bool) {
-    // SAFETY: these are mimalloc's, and nobody has them.
-    spare::tidy(all, |p| unsafe { libmimalloc_sys::mi_free(p.cast()) });
 }
 
 /// Large blocks that this thread takes in there may be ones it, or another one in here, had before ([`spare`]).
@@ -201,7 +195,7 @@ pub fn release() {
         trays::rest();
         shelf::tidy(true);
         trays::tidy(true);
-        spares(true);
+        spare::tidy(true);
     }
 }
 
@@ -212,38 +206,15 @@ pub struct Alloc;
 #[cfg(feature = "mimalloc")]
 impl Alloc {
     /// Sizes that get pages of their own. (Above it mimalloc does so by itself.)
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
     const LARGE: std::ops::RangeInclusive<usize> = 64 * 1024 + 1..=512 * 1024;
 
-    #[inline]
-    fn is_large(size: usize) -> bool {
-        cfg!(target_os = "linux") && Self::LARGE.contains(&size)
-    }
-
-    /// What to ask mimalloc for. A block aligned to more than 64 KiB is alone in its page, as
-    /// large as it has to be, and gone when it is freed.
-    #[inline]
-    fn ask(l: Layout) -> Layout {
-        if !Self::is_large(l.size()) {
-            return l;
-        }
-        // (Whole steps, so that the next may have it who needs a little more. What nobody writes to
-        // takes no memory.)
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let size = spare::whole(l.size());
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let size = l.size();
-        // SAFETY: a power of two, and the size is far from the greatest there may be.
-        unsafe { Layout::from_size_align_unchecked(size, l.align().max(Self::APART)) }
-    }
-
-    /// Where blocks that are alone in their pages begin.
-    const APART: usize = 128 * 1024;
-
-    /// Whether it may be one of those that lie ready, or become one.
+    /// Whether it comes straight from the system. That has to stay as it is: a block goes back to where it came from.
     #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
     #[inline]
-    fn is_spare(l: Layout) -> bool {
-        Self::is_large(l.size()) && l.align() <= Self::APART && AGAIN.get() && shelf::is_there()
+    fn is_large(l: Layout) -> bool {
+        // (The smallest page there is.)
+        Self::LARGE.contains(&l.size()) && l.align() <= 4096 && shelf::is_there()
     }
 }
 
@@ -267,12 +238,10 @@ unsafe impl GlobalAlloc for Alloc {
             return p;
         }
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        if Self::is_spare(l)
-            && let Some(p) = spare::take(l.size())
-        {
-            return p;
+        if Self::is_large(l) {
+            return AGAIN.get().then(|| spare::take(l.size())).flatten().unwrap_or_else(|| spare::new(l.size()));
         }
-        unsafe { mimalloc::MiMalloc.alloc(Self::ask(l)) }
+        unsafe { mimalloc::MiMalloc.alloc(l) }
     }
     #[inline]
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
@@ -296,14 +265,13 @@ unsafe impl GlobalAlloc for Alloc {
             return p;
         }
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        if Self::is_spare(l)
-            && let Some(p) = spare::take(l.size())
-        {
+        if Self::is_large(l) {
+            let Some(p) = AGAIN.get().then(|| spare::take(l.size())).flatten() else { return spare::new(l.size()) };
             // SAFETY: the block is this long.
             unsafe { p.write_bytes(0, l.size()) };
             return p;
         }
-        unsafe { mimalloc::MiMalloc.alloc_zeroed(Self::ask(l)) }
+        unsafe { mimalloc::MiMalloc.alloc_zeroed(l) }
     }
     #[inline]
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
@@ -318,7 +286,11 @@ unsafe impl GlobalAlloc for Alloc {
             return unsafe { shelf::give(p, l.size()) };
         }
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        if Self::is_spare(l) && spare::give(p, l.size()) {
+        if Self::is_large(l) {
+            if !AGAIN.get() || !spare::give(p, l.size()) {
+                // SAFETY: it was taken with this size.
+                unsafe { spare::gone(p, l.size()) };
+            }
             return;
         }
         unsafe { mimalloc::MiMalloc.dealloc(p, l) }
@@ -332,7 +304,9 @@ unsafe impl GlobalAlloc for Alloc {
             return p;
         }
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let (is, will) = (shelf::fits(l) || trays::fits(l), shelf::fits(to) || trays::fits(to));
+        let (large, larger) = (Self::is_large(l), Self::is_large(to));
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        let (is, will) = (large || shelf::fits(l) || trays::fits(l), larger || shelf::fits(to) || trays::fits(to));
         #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
         let (is, will) = (false, false);
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
@@ -340,10 +314,17 @@ unsafe impl GlobalAlloc for Alloc {
             return p;
         }
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        if Self::is_large(l.size()) && Self::is_large(size) && spare::whole(l.size()) == spare::whole(size) {
-            return p;
+        if large && larger {
+            if spare::whole(l.size()) == spare::whole(size) {
+                return p;
+            }
+            // (Where such work goes on and on, one that lies ready costs less than to ask the system.)
+            // SAFETY: it was taken with this size.
+            if !AGAIN.get() && let Some(p) = unsafe { spare::resized(p, l.size(), size) } {
+                return p;
+            }
         }
-        if !is && !will && !Self::is_large(size) && !Self::is_large(l.size()) {
+        if !is && !will {
             return unsafe { mimalloc::MiMalloc.realloc(p, l, size) };
         }
         // SAFETY: as above.

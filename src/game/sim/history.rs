@@ -27,7 +27,8 @@ const A_TICK: usize = 1000;
 /// It waits this long for a chunk to load.
 const PATIENCE: u32 = 600;
 /// How long the console waits for an answer (a player gets it when it is there).
-const AT_ONCE: std::time::Duration = std::time::Duration::from_millis(250);
+/// (Tests read what is said, however slow the disk is.)
+const AT_ONCE: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 30_000 } else { 250 });
 
 /// Whose doing it is what happens right now.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -47,6 +48,8 @@ pub(super) struct Scribe {
     /// Players who are told about the blocks they click instead of changing them.
     asking: HashSet<i32>,
     answers: (mpsc::Sender<Answer>, mpsc::Receiver<Answer>),
+    /// A rollback was asked for, and what it takes is not worked out yet.
+    planning: bool,
     /// Rollbacks on their way.
     mends: VecDeque<Mend>,
     /// What was noted in a level that ticks beside others, until they have all ticked
@@ -56,7 +59,7 @@ pub(super) struct Scribe {
 
 enum Answer {
     Say(Option<Uuid>, Vec<Text>),
-    Mend(Option<Uuid>, Plan),
+    Mend(Option<Uuid>, Result<Plan, String>),
 }
 
 struct Mend {
@@ -186,7 +189,7 @@ impl Scribe {
     }
 
     pub(super) fn new(pen: Pen) -> Self {
-        Scribe { pen, by: By::Nobody, with: "", asking: HashSet::new(), answers: mpsc::channel(), mends: VecDeque::new(), aside: None }
+        Scribe { pen, by: By::Nobody, with: "", asking: HashSet::new(), answers: mpsc::channel(), planning: false, mends: VecDeque::new(), aside: None }
     }
 
     /// For a level that ticks beside others.
@@ -208,7 +211,7 @@ impl Scribe {
     }
 
     pub(super) fn busy(&self) -> bool {
-        !self.mends.is_empty()
+        self.planning || !self.mends.is_empty()
     }
 }
 
@@ -546,10 +549,11 @@ impl Sim {
             ["undo"] => None,
             _ => return Err(format!("{}{HOW}", if player.is_some() { "/" } else { "" })),
         };
-        let l = self.log.as_deref().ok_or("")?;
+        let l = self.log.as_deref_mut().ok_or("")?;
         if l.busy() {
             return Err("Another rollback is on its way. Try again in a moment.".into());
         }
+        l.planning = true;
         let to = l.answers.0.clone();
         let (who, by) = me.unzip();
         l.pen.ask(move |log| {
@@ -567,10 +571,7 @@ impl Sim {
                     Err(e) => Err(format!("The history cannot be read: {e}")),
                 },
             };
-            let _ = to.send(match plan {
-                Ok(p) => Answer::Mend(who, p),
-                Err(e) => Answer::Say(who, vec![red(e)]),
-            });
+            let _ = to.send(Answer::Mend(who, plan));
         });
         Ok(None)
     }
@@ -583,9 +584,17 @@ impl Sim {
                 }
             }
             Answer::Mend(who, plan) => {
-                self.say_to(who, here, Text::plain(format!("Taking back what happened at {}...", places(plan.places))).color("gray"));
                 if let Some(l) = self.log.as_deref_mut() {
-                    l.mends.push_back(Mend { who, plan, waited: 0, done: 0, failed: 0 });
+                    l.planning = false;
+                }
+                match plan {
+                    Ok(plan) => {
+                        self.say_to(who, here, Text::plain(format!("Taking back what happened at {}...", places(plan.places))).color("gray"));
+                        if let Some(l) = self.log.as_deref_mut() {
+                            l.mends.push_back(Mend { who, plan, waited: 0, done: 0, failed: 0 });
+                        }
+                    }
+                    Err(e) => self.say_to(who, here, red(e)),
                 }
             }
         }
@@ -637,7 +646,7 @@ impl Sim {
             self.answered(a, None);
         }
         // (While the log is out of its place, what is done here is noted by nobody else.)
-        let Some(mut l) = self.log.take_if(|l| l.busy()) else { return };
+        let Some(mut l) = self.log.take_if(|l| !l.mends.is_empty()) else { return };
         let mut m = l.mends.pop_front().expect("there is one");
         let mut left = A_TICK;
         let was = self.dim();

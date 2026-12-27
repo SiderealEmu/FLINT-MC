@@ -535,7 +535,8 @@ pub fn java_elements(elements: &[Element], keys: &[impl AsRef<str>]) -> Json {
         }
         out
     };
-    elements.iter().map(one).collect()
+    // (A game that meets a box without any side draws none of the model.)
+    elements.iter().filter(|e| !e.faces.is_empty()).map(one).collect()
 }
 
 /// The elements of a whole block that gives light, for a model below vanilla's `block/cube`. A block of the game itself
@@ -1143,6 +1144,9 @@ mod tests {
         let c = &block_geometry("geometry.x", &slab, |_| None)["minecraft:geometry"][0]["bones"][0]["cubes"][0];
         assert_eq!(c["uv"]["east"], json!({ "uv": [0.0, 8.0], "uv_size": [16.0, 8.0] }));
         assert_eq!(java_elements(&slab, &BOX_KEYS)[0]["faces"]["north"], json!({ "texture": "#front", "uv": [0.0, 8.0, 16.0, 16.0] }));
+        // One box without a side would keep Java's game from drawing the others.
+        let bare = Element { from: [0.0; 3], to: [1.0; 3], rotation: None, faces: Vec::new() };
+        assert_eq!(java_elements(&[vec![bare], slab.clone()].concat(), &BOX_KEYS), java_elements(&slab, &BOX_KEYS));
     }
 
     #[test]

@@ -257,13 +257,18 @@ pub fn check_def(j: &Value) -> Result<(), String> {
 /// Whether a data pack's structure set can be used.
 pub fn check_set(j: &Value) -> Result<(), String> {
     let known = |reg: &str, id: &str| datapack_json(&format!("worldgen/{reg}/{}", strip(id))).is_some();
+    let mut together = 0;
     for e in j.get("structures").and_then(|s| s.as_array()).ok_or("No key structures")? {
         let id = e.get("structure").and_then(|s| s.as_str()).ok_or("a structure without a name")?;
         if !known("structure", id) {
             return Err(format!("unknown structure {id}"));
         }
-        if e.get("weight").and_then(|w| w.whole()).is_none_or(|w| w < 1) {
+        let Some(weight) = e.get("weight").and_then(|w| w.whole()).filter(|&w| w >= 1) else {
             return Err(format!("structure {id} has no weight"));
+        };
+        together += weight.min(1 << 32);
+        if together > i32::MAX as i64 {
+            return Err("the weights of the structures are too much together".into());
         }
     }
     let p = j.get("placement").ok_or("No key placement")?;
@@ -1612,6 +1617,18 @@ pub(crate) mod tests {
         let mut none = Compound::new();
         none.insert("minecraft:igloo", Tag::Compound(Compound::of(vec![("id".into(), Tag::String("INVALID".into()))])));
         assert!(saved_starts(&g, &none, u32::MAX).is_empty());
+    }
+
+    /// A choice by weights needs a sum that is a number.
+    #[test]
+    fn weights_have_an_end() {
+        let set = |weights: &[i64]| {
+            let all: Vec<_> = weights.iter().map(|w| serde_json::json!({"structure": "minecraft:igloo", "weight": w})).collect();
+            check_set(&serde_json::json!({"structures": all, "placement": {"type": "minecraft:random_spread", "salt": 1, "spacing": 32, "separation": 8}}))
+        };
+        assert_eq!(set(&[1, 5]), Ok(()));
+        assert_eq!(set(&[i32::MAX as i64 - 1, 1]), Ok(()));
+        assert!([&[i32::MAX as i64, 1][..], &[i64::MAX, i64::MAX], &[0]].iter().all(|w| set(w).is_err()));
     }
 
     /// Stronghold ring positions against GenDump rings.
