@@ -525,6 +525,13 @@ class Land(unittest.TestCase):
     def test_the_same_numbers_as_in_rust(self):
         self.assertEqual(f"{self.sdk.Noise(1 << 40 | 99, 3).at3(1.25, -7.5, 1000.125):.12f}", "-0.156054760729")
         self.assertEqual(self.sdk.Noise(3, 1).at3(4.0, -2.0, 9.0), 0.0)
+        # What the noise remembers of other places makes no difference.
+        kept = self.sdk.Noise(7, 3)
+        for i in range(3000):
+            x, y, z = i * 37 % 101 / 7 - 5, i % 29 / 5 - 2 if i % 3 else 0.0, i * 53 % 97 / 9
+            self.assertEqual(kept.at3(x, y, z), self.sdk.Noise(7, 3).at3(x, y, z))
+            if y == 0:
+                self.assertEqual(kept.at(x, z), kept.at3(x, y, z))
         dice = self.sdk.Dice(-1, 3, -4, 9)
         self.assertEqual([dice.throw() for _ in range(3)], [3_256_867_271, 1_349_137_909, 1_475_694_183])
         self.assertTrue(all(-2 <= dice.between(-2, 2) <= 2 for _ in range(100)) and not dice.chance(0.0) and dice.chance(1.0))

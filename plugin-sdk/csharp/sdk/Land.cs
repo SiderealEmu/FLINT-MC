@@ -22,14 +22,17 @@ public sealed class LandChunk
     private readonly List<string> palette = [Air];
     private readonly Dictionary<string, ushort> kinds = new() { [Air] = 0, ["air"] = 0 };
     private readonly List<(int, string)> contents = [];
+    // Of the whole height, once there is one that is not air. (What grows bit by bit is copied each time.)
     private ushort[] blocks = [];
+    // How many of them count: up to the highest layer with something in it.
+    private int used;
     private byte[] biomes = [];
     private bool dressed;
 
     public LandChunk(WantedChunk wanted) => this.wanted = wanted;
 
     /// <summary>What <see cref="Events.MakeChunk"/> answers.</summary>
-    public MadeChunk Made() => new(blocks, biomes) { Palette = palette, Contents = contents, Dressed = dressed };
+    public MadeChunk Made() => new(used == blocks.Length ? blocks : blocks[..used], biomes) { Palette = palette, Contents = contents, Dressed = dressed };
 
     /// <summary>The id of the world it is for: <c>mazes:hedge</c>.</summary>
     public string World => wanted.World;
@@ -84,7 +87,8 @@ public sealed class LandChunk
     /// <summary>Room for the blocks of so many layers.</summary>
     private void UpTo(int layers)
     {
-        if (layers * 256 > blocks.Length) Array.Resize(ref blocks, layers * 256);
+        if (blocks.Length == 0) blocks = new ushort[Height * 256];
+        used = Math.Max(used, layers * 256);
     }
 
     /// <summary>A block somewhere in the world, as <see cref="Server.SetBlock"/> takes it (<c>oak_stairs[facing=east]</c>).</summary>
@@ -94,11 +98,19 @@ public sealed class LandChunk
         if (at < 0) return;
         ushort kind = Kind(block);
         if (kind != 0) UpTo(at / 256 + 1);
-        if (at < blocks.Length) blocks[at] = kind;
+        if (at < used) blocks[at] = kind;
     }
 
     /// <summary>Fills a column, from one y to another, both included.</summary>
-    public void Fill(int x, int z, int from, int to, string block) => FillBox(x, from, z, x, to, z, block);
+    public void Fill(int x, int z, int from, int to, string block)
+    {
+        int low = Math.Max(Math.Min(from, to), MinY), high = Math.Min(Math.Max(from, to), MinY + Height - 1);
+        int at = Place(x, low, z);
+        if (low > high || at < 0) return;
+        ushort kind = Kind(block);
+        if (kind != 0) UpTo(high - MinY + 1);
+        for (int end = Math.Min(at + (high - low) * 256 + 1, used); at < end; at += 256) blocks[at] = kind;
+    }
 
     /// <summary>Fills all from one corner to the other, both included.</summary>
     public void FillBox(int x1, int y1, int z1, int x2, int y2, int z2, string block)
@@ -114,7 +126,7 @@ public sealed class LandChunk
             for (int z = back; z <= front; z++)
             {
                 int at = Place(left, y, z);
-                if (at < blocks.Length) blocks.AsSpan(at, right - left + 1).Fill(kind);
+                if (at < used) blocks.AsSpan(at, right - left + 1).Fill(kind);
             }
         }
     }
@@ -123,14 +135,14 @@ public sealed class LandChunk
     public string? Get(int x, int y, int z)
     {
         int at = Place(x, y, z);
-        return at < 0 ? null : at < blocks.Length ? palette[blocks[at]] : Air;
+        return at < 0 ? null : at < used ? palette[blocks[at]] : Air;
     }
 
     /// <summary>The highest block of a column that is not air; null: there is none, or it is in another chunk.</summary>
     public int? Top(int x, int z)
     {
         int column = Place(x, MinY, z);
-        for (int layer = blocks.Length / 256 - 1; layer >= 0 && column >= 0; layer--)
+        for (int layer = used / 256 - 1; layer >= 0 && column >= 0; layer--)
         {
             if (blocks[layer * 256 + column] != 0) return MinY + layer;
         }
@@ -144,7 +156,7 @@ public sealed class LandChunk
     public void SetContents(int x, int y, int z, string data)
     {
         int at = Place(x, y, z);
-        if (at >= 0 && at < blocks.Length) contents.Add((at, data));
+        if (at >= 0 && at < used) contents.Add((at, data));
     }
 
     private static int Cell(int x, int z) => ((z & 15) >> 2) * 4 + ((x & 15) >> 2);
@@ -227,7 +239,30 @@ public sealed class Dice
 /// </summary>
 public sealed class Noise
 {
+    // The twelve directions from the middle of a cube to its edges, four of them twice.
+    private static readonly double[] Directions =
+    [
+        1, 1, 0, -1, 1, 0, 1, -1, 0, -1, -1, 0, 1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, -1,
+        0, 1, 1, 0, -1, 1, 0, 1, -1, 0, -1, -1, 1, 1, 0, 0, -1, 1, -1, 1, 0, 0, -1, -1,
+    ];
+
+    // A cube of the noise, from one whole number to the next: where its eight corners point.
+    private struct Cube
+    {
+        public int X, Y, Z;
+
+        // How many corners are known: none, the four below, or all eight.
+        public int Known;
+
+        // Four bits for each, by dy * 4 + dz * 2 + dx: which of the directions.
+        public int Corners;
+    }
+
     private readonly int[] seeds;
+
+    // The cubes that were asked for last, sixteen for each octave. (Land is asked for block by block, and hundreds of them
+    // lie in the same cube.)
+    private readonly Cube[] cubes;
 
     /// <summary>
     /// <paramref name="octaves"/> is how fine it gets: each next one is twice as fine as the one before and counts half as
@@ -237,6 +272,7 @@ public sealed class Noise
     {
         seeds = new int[Math.Max(octaves, 1)];
         for (int i = 0; i < seeds.Length; i++) seeds[i] = unchecked(Mix(Fold(seed) + i * (int)0x9e3779b9));
+        cubes = new Cube[seeds.Length * 16];
     }
 
     /// <summary>On a plane. From one whole number to the next is about half a hill.</summary>
@@ -246,9 +282,9 @@ public sealed class Noise
     public double At(double x, double y, double z)
     {
         double sum = 0, most = 0, weight = 1, fine = 1;
-        foreach (int seed in seeds)
+        for (int i = 0; i < seeds.Length; i++)
         {
-            sum += weight * Perlin(seed, x * fine, y * fine, z * fine);
+            sum += weight * Perlin(i, x * fine, y * fine, z * fine);
             most += weight;
             weight /= 2;
             fine *= 2;
@@ -272,32 +308,41 @@ public sealed class Noise
 
     internal static int Fold(long seed) => unchecked((int)seed ^ Mix((int)(seed >> 32)));
 
-    private static double Perlin(int seed, double x, double y, double z)
+    private double Perlin(int octave, double x, double y, double z)
     {
         double x0 = Math.Floor(x), y0 = Math.Floor(y), z0 = Math.Floor(z);
         int ix = unchecked((int)(long)x0), iy = unchecked((int)(long)y0), iz = unchecked((int)(long)z0);
         x -= x0;
         y -= y0;
         z -= z0;
-        double u = Ease(x), v = Ease(y), w = Ease(z);
-        double low = Floor(seed, ix, iy, iz, 0, x, y, z, u, w);
         // (On a plane there is nothing above to go towards.)
-        return y == 0 ? low : Between(low, Floor(seed, ix, iy, iz, 1, x, y, z, u, w), v);
+        int known = y == 0 ? 4 : 8;
+        ref Cube cube = ref cubes[octave * 16 + (unchecked(ix + iy * 2) & 3) + (unchecked(iz + iy) & 3) * 4];
+        if (cube.X != ix || cube.Z != iz || cube.Y != iy || cube.Known < known) cube = Look(seeds[octave], ix, iy, iz, known);
+        double u = Ease(x), w = Ease(z);
+        double low = Floor(cube.Corners, x, y, z, u, w);
+        return known == 4 ? low : Between(low, Floor(cube.Corners >>> 16, x, y - 1, z, u, w), Ease(y));
     }
 
-    private static double Floor(int seed, int ix, int iy, int iz, int up, double x, double y, double z, double u, double w)
+    /// <summary>A cube of which so many corners are known.</summary>
+    private static Cube Look(int seed, int x, int y, int z, int known)
     {
-        double near = Between(Corner(seed, ix, iy + up, iz, x, y - up, z), Corner(seed, ix + 1, iy + up, iz, x - 1, y - up, z), u);
-        double far = Between(Corner(seed, ix, iy + up, iz + 1, x, y - up, z - 1), Corner(seed, ix + 1, iy + up, iz + 1, x - 1, y - up, z - 1), u);
+        int corners = 0;
+        for (int i = 0; i < known; i++) corners |= (Hash(seed, unchecked(x + (i & 1)), unchecked(y + (i >> 2)), unchecked(z + (i >> 1 & 1))) & 15) << i * 4;
+        return new Cube { X = x, Y = y, Z = z, Known = known, Corners = corners };
+    }
+
+    private static double Floor(int corners, double x, double y, double z, double u, double w)
+    {
+        double near = Between(Corner(corners, x, y, z), Corner(corners >> 4, x - 1, y, z), u);
+        double far = Between(Corner(corners >> 8, x, y, z - 1), Corner(corners >> 12, x - 1, y, z - 1), u);
         return Between(near, far, w);
     }
 
-    /// <summary>One of the twelve directions from the middle of a cube to its edges.</summary>
-    private static double Corner(int seed, int ix, int iy, int iz, double x, double y, double z)
+    private static double Corner(int direction, double x, double y, double z)
     {
-        int h = Hash(seed, ix, iy, iz) & 15;
-        double u = h < 8 ? x : y, v = h < 4 ? y : h is 12 or 14 ? x : z;
-        return ((h & 1) == 0 ? u : -u) + ((h & 2) == 0 ? v : -v);
+        int to = (direction & 15) * 3;
+        return Directions[to] * x + Directions[to + 1] * y + Directions[to + 2] * z;
     }
 
     private static double Ease(double t) => t * t * t * (t * (t * 6 - 15) + 10);

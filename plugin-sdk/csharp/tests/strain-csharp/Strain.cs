@@ -227,6 +227,15 @@ public sealed class Strain : Plugin
     /// <summary>A world of its own land, and a piece of it taken along in every way there is.</summary>
     private static async Task MakeLand(CommandCall call)
     {
+        // What the noise remembers of other places makes no difference.
+        var kept = new Noise(7, 3);
+        for (int i = 0; i < 300; i++)
+        {
+            double x = i * 37 % 101 / 7.0 - 5, y = i % 3 == 0 ? 0 : i % 29 / 5.0 - 2, z = i * 53 % 97 / 9.0;
+            if (kept.At(x, y, z) != new Noise(7, 3).At(x, y, z)) throw new InvalidOperationException($"other noise at {x} {y} {z}");
+        }
+        if (Math.Round(new Noise(1L << 40 | 99, 3).At(1.25, -7.5, 1000.125) * 1e12) != -156_054_760_729) throw new InvalidOperationException("not the noise of the other SDKs");
+
         var world = Server.CreateWorld(new NewWorld("hills", new OwnLand("gentle") { Biomes = ["meadow"] }));
         BlockPos At(int x, int y, int z) => new(x, y, z) { Dimension = world };
         Server.HoldChunks([.. Enumerable.Range(0, 36).Select(i => new ChunkPos(i % 6 - 3, i / 6 - 3) { Dimension = world })]);
