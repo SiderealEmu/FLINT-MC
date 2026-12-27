@@ -2157,7 +2157,7 @@ attack_indicator = "auto" # where Bedrock players see Java's: auto | crosshair |
 [rcon]                    # remote console; stays off without a password
 enabled = false
 bind = "0.0.0.0:25575"
-password = ""
+password = ""             # with one set, other accounts on the machine cannot read this file
 
 [replays]                 # /replay and /watch, see replays.md
 folder = "replays"

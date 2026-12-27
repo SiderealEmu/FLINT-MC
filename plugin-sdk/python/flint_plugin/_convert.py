@@ -145,6 +145,59 @@ def called_here(name: str, key: str) -> str | None:
     return own if own is None or isinstance(own, str) else f"components={own!r}"
 
 
+def _as_sample(sample, value):
+    """`value` where an item's component is written like `sample`: `0xFF0000`, `{"potion": "strength"}`. None: it is something else."""
+    number = lambda one: isinstance(one, (int, float)) and not isinstance(one, bool)
+    alike = lambda one: type(value) is type(one) or number(value) and number(one)
+    if isinstance(sample, (list, tuple)):
+        return value if isinstance(value, (list, tuple)) else [value] if alike(sample[0]) and not isinstance(value, Mapping) else None
+    if not isinstance(sample, Mapping):
+        if type(sample) is int and isinstance(value, str) and re.fullmatch("#[0-9a-fA-F]{6}", value):
+            return int(value[1:], 16)
+        return value if alike(sample) else None
+    if isinstance(value, Mapping):
+        return value
+    if not sample:
+        return {} if value is True else None
+    ((only, inner), *more) = sample.items()
+    own = None if more else _as_sample(inner, value)
+    return None if own is None else {only: own}
+
+
+def component_of(key: str, value):
+    """What `unbreakable=True` of an item is among its components, where most of what it can have is: a dict. None: it is something else."""
+    word = key.lower().replace("_", "").replace("-", "")
+    sample = tables.otherwise.get("ItemStack", {}).get(word)
+    if sample is None or isinstance(sample, str):
+        return None
+    ((component, like),) = sample.items()
+    if component == "unbreakable" and value is False:
+        return {}
+    # (Data of its own has names. What other servers call flags and textures is something else here.)
+    if not isinstance(value, Mapping) if component == "custom_data" else isinstance(like, Mapping) and "hidden_components" in like or word == "texture":
+        return None
+    own = _as_sample(like, value)
+    return None if own is None else {f"minecraft:{component}": own}
+
+
+def with_components(has, own: dict):
+    """The components of an item, and more of them."""
+    if not own:
+        return has
+    if isinstance(has, str):
+        return f"{{{','.join(filter(None, (has.strip()[1:-1], in_data(own)[1:-1])))}}}"
+    return {**(has or {}), **own}
+
+
+def as_item_stack(value: dict, names) -> dict:
+    """`{"id": "leather_boots", "color": "#ff0000", "unbreakable": True}`: components can stand beside the rest."""
+    own = {key: found for key, one in value.items() if key not in names and (found := component_of(str(key), one)) is not None}
+    if not own:
+        return value
+    all = {name: one for found in own.values() for name, one in found.items()}
+    return {**{key: one for key, one in value.items() if key not in own}, "components": with_components(value.get("components"), all)}
+
+
 def with_pictures(form, where):
     """A button can have its picture beside it: `{"text": "Sword", "picture": "iron_sword"}`."""
     has = form if isinstance(form, dict) else vars(form)
@@ -444,6 +497,7 @@ also_takes = {
     "ChunkPos": as_place("ChunkPos", 2),
     # (`set_flight(player, True)`)
     "Flight": lambda value: raw.Flight(value, False, 1) if isinstance(value, bool) else None,
+    "OpenSlot": lambda value: raw.OpenSlot(value, raw.SlotUse.PUT_AND_TAKE, [], 0) if type(value) is int else None,
     # (An `Area` of the SDK.)
     "BlockArea": lambda value: value._whole() if hasattr(value, "_whole") else None,
 }
@@ -480,12 +534,15 @@ def with_slots(menu: dict) -> dict:
     if isinstance(items, (list, tuple)):
         items = [placed(i, one) for i, one in enumerate(items) if one is not None]
         menu = {**menu, "items": items}
-    if "rows" in menu:
+    if "rows" in menu and menu.get("open") is not True:
         return menu
     slots = list(items) if isinstance(items, Mapping) and "item" not in items else [items] if isinstance(items, Mapping) else items or ()
-    open = menu.get("open", ())
+    open = menu.get("open", ()) if menu.get("open") is not True else ()
     slots = [one.get("slot") if isinstance(one, Mapping) else getattr(one, "slot", one[0] if isinstance(one, tuple) and one else one) for one in [*slots, *(open if isinstance(open, (list, tuple)) else [open])]]
-    return {**menu, "rows": max((slot for slot in slots if type(slot) is int), default=0) // 9 + 1}
+    rows = menu.get("rows", max((slot for slot in slots if type(slot) is int), default=0) // 9 + 1)
+    # (`open=True`: all that hold none of its items.)
+    all = {"open": [slot for slot in range(rows * 9 if rows in range(1, 7) else 0) if slot not in slots]} if menu.get("open") is True else {}
+    return {**menu, "rows": rows, **all}
 
 
 def record(name: str, fields):
@@ -518,6 +575,8 @@ def record(name: str, fields):
                         value = {own if key == same else key: one for key, one in value.items()}
                 if name == "CustomItem":
                     value = as_item(value)
+                if name == "ItemStack":
+                    value = as_item_stack(value, names)
                 if name == "CustomRecipe":
                     value = as_recipe(value)
                 if short and short not in value and (said := next((key for key in value if key not in names and spelled(str(key)) in ways), None)):
