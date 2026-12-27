@@ -167,6 +167,9 @@ class Events(unittest.TestCase):
     def test_names_and_parameters_are_looked_at(self):
         for source, said in [
             ("@on.jion\ndef x(player): pass", "there is no event `on.jion`: did you mean join"),
+            # (As other servers call them.)
+            ("@on.player_leave\ndef x(player): pass", "there is no event `on.player_leave`: did you mean quit?"),
+            ("@on.tick\ndef x(): pass", "there is no event `on.tick`: did you mean @every(1) before a function?"),
             ("@on.join\ndef x(): pass", "`x` is for on.join, so it has to take (player)"),
             ("content(itms=[])", "content() has no 'itms', only items, "),
             ("content(items=[CustomItem('a', 'A', b'', max_stack='many')])", "content.items[0].max_stack is 'many', not a whole number"),

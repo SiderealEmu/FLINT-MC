@@ -45,9 +45,32 @@ export function close(name, all) {
 /** What the SDK has that a plugin asks for things by name: `server`, `db`, `storage` and `console`. */
 export const things = {}
 
+/** What scripts and plugins are written with, by name: the functions of `flint-plugin` among them. */
+const written = ['after', 'Area', 'ask', 'cancel', 'console', 'db', 'Dice', 'every', 'fetch', 'findPlace', 'job', 'Noise', 'openMenu', 'plugin', 'server', 'settings', 'sleep', 'storage', 'text']
+
+const elsewhere = {
+  module: 'a plugin says what it is with `export default plugin({ ... })`',
+  require: "what another file has comes with `import name from './file.js'`, and what the server has is `server`",
+  process: 'plugins run in the server and not in Node.js: `settings` are what can be set, `storage` and `db` keep things',
+  window: 'plugins run in the server and not in a web page',
+  Buffer: 'bytes are a Uint8Array: `utf8(text)` makes them of a text, `text(bytes)` the other way',
+  XMLHttpRequest: '`await fetch(address)` asks a web page',
+}
+const same = { exports: 'module', document: 'window', fs: 'process', __dirname: 'process' }
+
+/** What to write in place of a name that stands alone and means nothing. */
+export function undefinedName(name) {
+  const why = elsewhere[same[name] ?? name]
+  if (why) return `there is no ${name} here: ${why}`
+  const meant = [...(name in things.server ? [`server.${name}`] : []), ...close(name, written)]
+  return meant.length ? `there is no ${name}: did you mean ${meant.join(', ')}?` : undefined
+}
+
 /** What is wrong with asking for `things[of][name]`, if there is no such thing. */
 export function missing(of, name) {
   if (!Object.hasOwn(things, of) || name in things[of]) return undefined
+  if (of === 'server' && /^(on|once|addListener|addEventListener|listen|subscribe)$/.test(name)) return `there is no server.${name}: events are functions of the plugin, such as onJoin(player) { ... } beside its name`
+  if (of === 'server' && /^(command|addCommand)$/.test(name)) return `there is no server.${name}: commands belong to the plugin, such as commands: { heal: ({ player }) => { ... } } beside its name`
   const all = Object.keys(things[of])
   const meant = close(name, all).map(one => `${of}.${one}`)
   return `there is no ${of}.${name}${meant.length ? `: did you mean ${meant.join(', ')}?` : all.length < 9 ? `, but ${all.join(', ')}` : ''}`

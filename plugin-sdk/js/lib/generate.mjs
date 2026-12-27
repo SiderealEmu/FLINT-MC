@@ -15,7 +15,7 @@ export const witPath = join(api, 'wit', 'flint.wit')
 // from too. A list, a flag and an optional field are not there: they are empty, false and none
 // unless that file says otherwise. Whatever else is missing in it has to be given. (`calls`: the
 // same of what calls take at their end.)
-const { calls: ends, times, ...defaults } = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
+const { calls: ends, times, elsewhere, ...defaults } = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
 
 /** The numbers of players and other entities: these take the player or the entity as well. */
 const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner', 'player', 'shooter', 'target', 'vehicle', 'viewer', 'who'])
@@ -113,7 +113,9 @@ export function tables(api, unnamed = []) {
     }),
   )
   const events = Object.fromEntries(api.events.map(e => [camel(e.name), compact(api, e.result)]))
-  const out = { version: api.version, types, functions, events, unnamed }
+  // What else plugins may call an event, as other servers do.
+  const others = Object.fromEntries(Object.entries(elsewhere).map(([word, meant]) => [camel(word), meant.map(camel)]))
+  const out = { version: api.version, types, functions, events, others, unnamed }
   return Object.entries(out).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)}\n`).join('')
 }
 
@@ -299,8 +301,10 @@ export function strayDefaults(api) {
   const all = new Map([...api.types.values()].filter(t => t.kind === 'record').map(t => [t.name, new Set(t.members.map(m => m.name))]))
   const has = (name, member) => (api.types.get(name)?.members ?? api.functions.find(f => f.name === name)?.params ?? []).some(m => m.name === member)
   const strayTimes = Object.entries(times).flatMap(([name, own]) => own.filter(member => !has(name, member)).map(member => `${name}.${member}`))
+  const told = new Set([...api.events.map(e => e.name), 'enable', 'disable', 'every'])
+  const strayWords = Object.entries(elsewhere).flatMap(([word, meant]) => meant.filter(one => !told.has(one) || told.has(`on-${word}`)).map(one => `${word}: ${one}`))
   const stray = Object.entries(defaults).flatMap(([type, fields]) => Object.keys(fields).filter(field => !all.get(type)?.has(field)).map(field => `${type}.${field}`))
   // (Only the last values of a call can be left out.)
   const last = new Map(api.functions.map(f => [f.name, new Set(f.params.filter((_, i, left = whenLeftOff(api, f)) => left[i] !== undefined).map(p => p.name))]))
-  return [...stray, ...strayTimes, ...Object.entries(ends).flatMap(([call, values]) => Object.keys(values).filter(value => !last.get(call)?.has(value)).map(value => `${call}(${value})`))]
+  return [...stray, ...strayTimes, ...strayWords, ...Object.entries(ends).flatMap(([call, values]) => Object.keys(values).filter(value => !last.get(call)?.has(value)).map(value => `${call}(${value})`))]
 }

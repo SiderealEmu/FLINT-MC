@@ -3,7 +3,7 @@
 import { loggedBefore, shuffle, trace } from './globals.js'
 import * as module from 'flint:user'
 import project from 'flint:project'
-import { events as known, types } from 'flint:tables'
+import { events as known, others, types } from 'flint:tables'
 import { convert } from './convert.js'
 import { heard, over, pack, unpack } from './jobs.js'
 import { LandChunk } from './land.js'
@@ -24,16 +24,27 @@ if (plugin === null || typeof plugin !== 'object') throw new TypeError('the plug
 
 const about = ['id', 'name', 'version', 'description', 'authors', 'needs', 'clashes', 'offers', 'asked', 'updates']
 const odd = []
+const written = { enable: 'enable() { ... }', disable: 'disable() { ... }', every: "every(1, () => { ... }) in enable" }
+/** The events somebody may have meant by `name`, of which there is none. */
+function eventsLike(name) {
+  const word = name.slice(2).replace(/^Player(?=[A-Z])/, '')
+  const [short, whole] = [word, name.slice(2)].map(one => one[0].toLowerCase() + one.slice(1))
+  if (`on${word}` in known) return [`on${word}`]
+  return (others[whole] ?? others[short])?.map(one => written[one] ?? one) ?? close(name, Object.keys(known))
+}
+const wrong = []
 for (const name of Object.keys(plugin)) {
   const event = Object.keys(known).find(event => event.toLowerCase() === name.toLowerCase())
   if (event !== name && (event || /^on[A-Z]/.test(name)) && !(name in known)) {
-    const meant = event ? [event] : close(name, Object.keys(known))
-    throw new TypeError(`there is no event \`${name}\`${meant.length ? `: did you mean ${meant.join(', ')}?` : ''}`)
+    const meant = event ? [event] : eventsLike(name)
+    wrong.push(`there is no event \`${name}\`${meant.length ? `: did you mean ${meant.join(', ')}?` : ''}`)
   }
   if ((name === 'tags' || Object.hasOwn(types.Content[1], name)) && Array.isArray(plugin[name]) && typeof plugin[name][0] === 'object') {
     odd.push(`nothing comes of \`${name}\` beside \`enable\`: what a plugin adds belongs in \`content: { ${name}: [...] }\``)
   }
 }
+
+if (wrong.length) throw new TypeError(wrong.join('\n  '))
 
 // ----- who it is and what it adds: made once, when the plugin is built -----
 

@@ -30,7 +30,14 @@ def _make(name, params):
 def __getattr__(name):
     from difflib import get_close_matches
 
-    close = get_close_matches(name.removeprefix("on_"), __all__, 3) or [event for event in __all__ if name in event][:4]
+    whole = name.removeprefix("on_")
+    short = whole.removeprefix("player_")
+    if short in _known:
+        close = [short]
+    elif others := _tables.others.get(whole) or _tables.others.get(short):
+        close = ['@every(1) before a function' if one == "every" else one for one in others]
+    else:
+        close = get_close_matches(whole, __all__, 3) or [event for event in __all__ if whole in event][:4]
     raise AttributeError(f"there is no event `on.{name}`{f': did you mean {', '.join(close)}?' if close else ''}")
 
 

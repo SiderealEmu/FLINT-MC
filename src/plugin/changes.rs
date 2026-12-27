@@ -401,7 +401,7 @@ mod tests {
     #[test]
     fn what_there_is_none_of_is_said() {
         let wrong = |r: ChangeRule| Rules::read(vec![r]).err().unwrap();
-        assert_eq!(wrong(ChangeRule { before: names(&["minecraft:stonk"]), ..any() }), "there is no block minecraft:stonk");
+        assert_eq!(wrong(ChangeRule { before: names(&["minecraft:stonk"]), ..any() }), "there is no block minecraft:stonk: did you mean minecraft:stone?");
         assert_eq!(wrong(ChangeRule { after: names(&["#minecraft:bedz"]), ..any() }), "there is no block tag #minecraft:bedz");
         assert_eq!(wrong(ChangeRule { after: names(&["nobody:*"]), ..any() }), "there are no blocks nobody:*");
         let mut two = range(Dimension::Nether, [0; 3], [1; 3]);

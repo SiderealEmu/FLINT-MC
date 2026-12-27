@@ -249,7 +249,9 @@ test('answers to events', async () => {
   assert.deepEqual([events.onLogin('a'), events.onComplete()], [{ tag: 'unhandled' }, undefined])
   await assert.rejects(run('export default { onJion() {} }'), /there is no event `onJion`: did you mean onJoin/)
   await assert.rejects(run('export default { onjoin() {} }'), /there is no event `onjoin`: did you mean onJoin\?/)
-  await assert.rejects(run('export default { onPlayerJoin() {} }'), /there is no event `onPlayerJoin`: did you mean onJoin/)
+  await assert.rejects(run('export default { onPlayerJoin() {} }'), /there is no event `onPlayerJoin`: did you mean onJoin\?/)
+  // As other servers call them, and all of them at once.
+  await assert.rejects(run('export default { onPlayerLeave() {}, onTick() {} }'), /`onPlayerLeave`: did you mean onQuit\?\n.*`onTick`: did you mean every\(1, /)
   const { plugin: beside, take: told } = await run("export default { items: [{ name: 'ruby' }], enable() {} }")
   beside.enable()
   assert.match(told().find(([call]) => call === 'log')[2], /^nothing comes of `items` beside `enable`: what a plugin adds belongs in `content: \{ items: \[/)
