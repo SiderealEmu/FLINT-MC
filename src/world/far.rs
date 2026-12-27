@@ -242,7 +242,7 @@ impl Far {
         let (mut n, mut hard) = (0, 0);
         for f in all {
             n += f.chunk.stow() as usize;
-            let rested = f.chunk.rested();
+            let rested = f.chunk.rests() == super::stow::RESTED;
             if now.saturating_sub(f.sent.load(Ordering::Relaxed)) >= idle {
                 f.java.write().take();
                 f.bedrock.write().take();

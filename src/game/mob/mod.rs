@@ -2174,14 +2174,22 @@ impl Mob {
         let scaled = |v: f32| (v as f64 * s) as f32 as f64;
         (scaled(w), scaled(h), scaled(e))
     }
+    /// It has the size it has now where it stands, and does not look for room (`refit`).
+    pub fn fits(&mut self) {
+        let (w, h, _) = self.dims();
+        self.fitted = [w as f32, h as f32];
+    }
     /// `Entity.refreshDimensions`: one that has grown moves to where it has room, if there is any.
     pub fn refit(&mut self, v: &dyn BlockView) {
         let (w, h, _) = self.dims();
         let now = [w as f32, h as f32];
         if self.fitted == [0.0; 2] {
-            // It comes without its scale, which only its first tick gives it.
-            let s = if self.pose() == data::pose::SLEEPING { 1.0 } else { self.scale() / self.b.age_scale(self) };
-            self.fitted = [(w / s) as f32, (h / s) as f32];
+            // It comes without its scale, which only its first tick gives it. (But what makes it another size than
+            // its kind, such as being young, has it measured anew with its scale before that.)
+            let (w, h, _) = self.b.dimensions(self);
+            let small = if self.ty == types_gen::id::PUFFERFISH { 0.5 } else { 1.0 };
+            let usual = !self.is_baby() && [w, h] == [self.t.width * small, self.t.height * small];
+            self.fitted = if usual && self.pose() != data::pose::SLEEPING { [w, h] } else { now };
         }
         let was = std::mem::replace(&mut self.fitted, now);
         let grown = now[0] > was[0] || now[1] > was[1];
