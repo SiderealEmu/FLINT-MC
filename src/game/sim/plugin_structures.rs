@@ -80,31 +80,28 @@ impl Sim {
     }
 
     /// Structures whose blocks were changed: players see what they are now. Where other blocks
-    /// can be seen than before, clients get new entities for all of them.
+    /// can be seen than before, clients get new entities for those that are new.
     pub(super) fn settle_structures(&mut self) {
         let world = self.world.clone();
         for id in self.mobs.moving.keys().copied().collect::<Vec<i32>>() {
             let Some(m) = self.mobs.list.get_mut(&id).filter(|m| !m.removed) else { continue };
-            if !moving::settle(m) {
-                continue;
-            }
+            let Some(news) = moving::settle(m) else { continue };
             moving::relight(m, |p| light_at(&world, p));
-            let n = moving::parts(m);
             self.reach(None);
-            let first = self.next_id;
-            for _ in 0..n {
-                self.alloc_id();
-            }
-            let was = self.mobs.moving.insert(id, first..first + n);
+            let new: Vec<i32> = news.new.iter().map(|_| self.alloc_id()).collect();
             let mut now = Vec::new();
             if let Some(m) = self.mobs.list.get_mut(&id) {
-                moving::renumber(m, first);
-                moving::show_parts(m, &mut now);
+                moving::number(m, &news.new, new);
+                moving::show_some(m, &news.new, &mut now);
+                self.mobs.moving.insert(id, moving::ids(m));
             }
-            let gone: Vec<i32> = was.into_iter().flatten().collect();
             for p in self.players.values().filter(|p| self.mobs.seen.get(&p.snap.id).is_some_and(|s| s.binary_search(&id).is_ok())) {
-                p.send(Event::MobsHidden(gone.clone()));
-                p.send(Event::MobsShown(now.clone()));
+                if !news.gone.is_empty() {
+                    p.send(Event::MobsHidden(news.gone.clone()));
+                }
+                if !now.is_empty() {
+                    p.send(Event::MobsShown(now.clone()));
+                }
             }
         }
     }

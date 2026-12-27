@@ -91,6 +91,12 @@ const EYE_ABED: f64 = 0.2;
 const SETTLES: u8 = 3;
 /// When the animations of a fox that holds a display are played a second time.
 const REPLAY: Duration = Duration::from_millis(1000);
+/// So often they are played to it again, as long as it has the entity. Without them a block is tiny
+/// and beside its place, and an Xbox (1.26.71) showed whole ships like that that had come into view
+/// far away, many blocks at once. (Why it missed them there is a guess: too far away to be drawn yet.)
+const REPLAY_ALL: Duration = Duration::from_secs(5);
+/// For how many entities at a time.
+const REPLAY_AT_ONCE: usize = 100;
 /// Emotes that come faster than this are left out: everybody near is sent each.
 const EMOTE_EVERY: Duration = Duration::from_millis(500);
 /// A batch that others' compressed parts go into has its own packets as they are up to this size.
@@ -424,6 +430,8 @@ struct Conn {
     delayed_links: Vec<(Instant, i32, Vec<u8>)>,
     /// Displays whose animations are played again, and when (`flush_replays`).
     replays: Vec<(Instant, i32)>,
+    /// All those there are: when the next round of them starts, and who is left of this one.
+    replay_round: (Instant, Vec<i32>),
     /// Blocks that moved.
     steps: steps::Steps,
     /// The illusioners in view, and their copies.
@@ -803,6 +811,7 @@ impl Conn {
             my_shoulders: [None; 2],
             delayed_links: Vec::new(),
             replays: Vec::new(),
+            replay_round: (Instant::now() + REPLAY_ALL, Vec::new()),
             steps: Default::default(),
             mirrors: HashMap::new(),
             heads: Default::default(),
@@ -1596,9 +1605,7 @@ impl Conn {
                 }
                 let mut mobs: Vec<crate::game::mob::track::MobSpawn> = std::mem::take(&mut self.pending_mobs).into_values().collect();
                 mobs.sort_by_key(|m| m.id);
-                for m in &mobs {
-                    self.show_mob(m);
-                }
+                self.show_mobs(&mobs);
                 self.seat_shown(&mobs);
                 self.retie(&mobs);
             }
@@ -2459,10 +2466,24 @@ impl Conn {
     /// Play the animations of foxes that hold displays once more, a moment after they came:
     /// an actor the client has not set up yet may miss them.
     fn flush_replays(&mut self) {
+        let now = Instant::now();
+        if now >= self.replay_round.0 && self.replay_round.1.is_empty() {
+            let mut all: Vec<i32> = self.mobs.iter().filter(|(_, m)| m.held.is_some()).map(|(id, _)| id).collect();
+            // (Those of a ship one after the other: what they are told is the same.)
+            all.sort_unstable_by_key(|id| std::cmp::Reverse(*id));
+            self.replay_round = (now + REPLAY_ALL, all);
+        }
+        let round = &mut self.replay_round.1;
+        if !round.is_empty() {
+            let these = round.split_off(round.len().saturating_sub(REPLAY_AT_ONCE));
+            let again = |id: &i32| self.mobs.get(id).and_then(|m| Some(m.held.as_ref()?.again(super::mobs::actor(*id, m)).collect::<Vec<_>>())).unwrap_or_default();
+            let mut list = these.iter().rev().flat_map(again).collect();
+            super::held::together(&mut list);
+            self.send_all(list);
+        }
         if self.replays.is_empty() {
             return;
         }
-        let now = Instant::now();
         let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.replays).into_iter().partition(|d| d.0 <= now);
         self.replays = wait;
         let play = |id: i32| self.mobs.get(&id).and_then(|m| Some(m.held.as_ref()?.play(super::mobs::actor(id, m)))).unwrap_or_default();
@@ -2471,8 +2492,19 @@ impl Conn {
         self.send_all(list);
     }
 
-    /// Spawn a mob on this client (types Bedrock cannot show are skipped).
-    fn show_mob(&mut self, m: &crate::game::mob::track::MobSpawn) {
+    /// Mobs that this client comes to see at once.
+    fn show_mobs<'a>(&mut self, list: impl IntoIterator<Item = &'a crate::game::mob::track::MobSpawn>) {
+        let mut poses = Vec::new();
+        for m in list {
+            self.show_mob(m, &mut poses);
+        }
+        super::held::together(&mut poses);
+        self.send_all(poses);
+    }
+
+    /// Spawn a mob on this client (types Bedrock cannot show are skipped). The animations of what
+    /// holds a display go to `poses`: the blocks of a ship have the same ones.
+    fn show_mob(&mut self, m: &crate::game::mob::track::MobSpawn, poses: &mut Vec<(u32, Vec<u8>)>) {
         if crate::game::mob::types::get(m.ty).bedrock.is_empty() && m.data.shape.is_none() || super::mobs::not_shown(m) || self.mobs.contains_key(&m.id) {
             return;
         }
@@ -2487,24 +2519,22 @@ impl Conn {
             self.rowing.push(m.id);
         }
         let mannequin = m.ty == crate::game::mob::types_gen::id::MANNEQUIN;
-        let mut body = match shown.form {
-            Form::Hidden => Vec::new(),
-            _ if mannequin => super::mobs::add_mannequin(m),
-            _ => super::mobs::add_actor(m, shown.in_hand()),
-        };
-        body.extend(super::mobs::dress(m.id, &m.data, &shown));
+        let mut body = super::mobs::come_held(m.id, &mut shown).unwrap_or_else(|| {
+            let mut body = match shown.form {
+                Form::Hidden => Vec::new(),
+                _ if mannequin => super::mobs::add_mannequin(m),
+                _ => super::mobs::add_actor(m, shown.in_hand()),
+            };
+            body.extend(super::mobs::dress(m.id, &m.data, &shown));
+            body
+        });
         if shown.held.is_some() {
             self.replays.push((Instant::now() + REPLAY, m.id));
+            poses.extend(body.extract_if(.., |p| p.0 == ANIMATE_ENTITY));
         }
         self.mobs.insert(m.id, shown);
         for (pid, body) in body {
             self.send(pid, |b| b.extend_from_slice(&body));
-        }
-        // (A structure's block that stands askew.)
-        if let Some(turned) = self.mobs.get(&m.id).and_then(|shown| super::mobs::askew(m.id, shown)) {
-            let mut out = Vec::new();
-            self.apply_mob_update(&turned, &mut out, &mut Vec::new());
-            self.send_all(out);
         }
         if mannequin {
             self.mannequins.remove(&m.id);
@@ -4307,16 +4337,12 @@ impl Conn {
                 });
             }
             Event::MobsShown(list) => {
-                for m in list {
-                    if self.stage == Stage::Playing {
-                        self.show_mob(m);
-                    } else {
-                        self.pending_mobs.insert(m.id, m.clone());
-                    }
-                }
                 if self.stage == Stage::Playing {
+                    self.show_mobs(list);
                     self.seat_shown(list);
                     self.retie(list);
+                } else {
+                    self.pending_mobs.extend(list.iter().map(|m| (m.id, m.clone())));
                 }
             }
             Event::MobsHidden(list) => {
