@@ -29,6 +29,7 @@ use crate::data::blocks::registry;
 use level::*;
 use placement::Placed;
 use predicate::*;
+use rustc_hash::FxHashMap;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -244,8 +245,8 @@ pub fn pick_weighted<'a, T>(list: &'a [(T, i32)], r: &mut Random) -> Option<&'a 
 pub struct Features {
     /// Per biome, per step: placed feature ids.
     pub steps: Vec<Vec<Vec<u32>>>,
-    /// Per biome: every placed feature id it has (`hasFeature`).
-    pub sets: Vec<HashSet<u32>>,
+    /// By placed feature id: the biomes that have it (`hasFeature`), a bit for each.
+    pub having: FxHashMap<u32, [u64; 4]>,
     /// Parsed placed features by id.
     pub placed: HashMap<u32, Arc<Placed>>,
 }
@@ -256,11 +257,9 @@ impl Features {
         F.get_or_init(|| {
             let data = super::biome::data();
             let mut steps = Vec::new();
-            let mut sets = Vec::new();
             let mut placed = HashMap::new();
             for (b, d) in data.iter().enumerate() {
                 let mut biome_steps = Vec::new();
-                let mut set = HashSet::new();
                 for step in &d.features {
                     let mut ids = Vec::new();
                     for name in step {
@@ -272,14 +271,12 @@ impl Features {
                             Err(e) => log::warn!("biome {}: {e}", registry().biomes.get(b).map(|x| x.0).unwrap_or("?")),
                         }
                         ids.push(id);
-                        set.insert(id);
                     }
                     biome_steps.push(ids);
                 }
                 steps.push(biome_steps);
-                sets.push(set);
             }
-            Features { steps, sets, placed }
+            Features { having: Self::having(&steps), steps, placed }
         })
     }
 
@@ -293,7 +290,7 @@ impl Features {
         const SURFACE_STRUCTURES: usize = 4;
         const TOP_LAYER_MODIFICATION: usize = 10;
         let g = Features::get();
-        let (mut steps, mut sets, mut placed) = (g.steps.clone(), g.sets.clone(), g.placed.clone());
+        let (mut steps, mut placed) = (g.steps.clone(), g.placed.clone());
         let mut list: Vec<Vec<u32>> = vec![Vec::new(); TOP_LAYER_MODIFICATION + 1];
         let mut add = |list: &mut Vec<Vec<u32>>, step: usize, id: u32| {
             if !list[step].contains(&id) {
@@ -331,21 +328,32 @@ impl Features {
             list.pop();
         }
         if let Some(b) = steps.get_mut(biome as usize) {
-            sets[biome as usize] = list.iter().flatten().copied().collect();
             *b = list;
         }
-        Features { steps, sets, placed }
+        Features { having: Self::having(&steps), steps, placed }
+    }
+
+    /// Which biomes have which features in these lists.
+    fn having(steps: &[Vec<Vec<u32>>]) -> FxHashMap<u32, [u64; 4]> {
+        let mut having: FxHashMap<u32, [u64; 4]> = FxHashMap::default();
+        for (b, steps) in steps.iter().enumerate() {
+            for id in steps.iter().flatten() {
+                having.entry(*id).or_default()[b / 64] |= 1 << (b % 64);
+            }
+        }
+        having
     }
 
     /// Nothing grows or lies anywhere: land with structures only.
     pub fn none() -> Features {
         let g = Features::get();
-        Features { steps: vec![Vec::new(); g.steps.len()], sets: vec![HashSet::new(); g.sets.len()], placed: g.placed.clone() }
+        Features { steps: vec![Vec::new(); g.steps.len()], having: FxHashMap::default(), placed: g.placed.clone() }
     }
 
+    /// The biomes that have a placed feature.
     #[inline]
-    pub fn biome_has(&self, b: BiomeId, id: u32) -> bool {
-        self.sets.get(b as usize).is_some_and(|s| s.contains(&id))
+    pub fn biomes_with(&self, id: u32) -> [u64; 4] {
+        self.having.get(&id).copied().unwrap_or_default()
     }
 }
 
