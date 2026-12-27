@@ -269,6 +269,33 @@ def record(name: str, fields):
     return convert
 
 
+# A dimension can be given by its id, with `minecraft:` left out or not.
+VANILLA = {"minecraft:overworld": "OVERWORLD", "minecraft:the_nether": "NETHER", "minecraft:the_end": "THE_END"}
+
+
+def dimensions():
+    from . import server  # (It needs all of this first.)
+
+    return server.dimensions() if server._state["running"] else ()
+
+
+def dimension_named(name: str):
+    id = name if ":" in name else f"minecraft:{name}"
+    if id in VANILLA:
+        return convert("Dimension", VANILLA[id], "dimension")
+    return next((one.dimension for one in dimensions() if one.id == id), None)
+
+
+def dimension_id(of) -> str:
+    """The id of a dimension: `minecraft:the_nether`, `mypack:moon`. This is what to write down and to compare."""
+    of = convert("Dimension", of, "dimension_id: dimension")
+    own = (id for id, case in VANILLA.items() if of == convert("Dimension", case, "dimension"))
+    return next(own, None) or next((one.id for one in dimensions() if one.dimension == of), "minecraft:overworld")
+
+
+by_id = {"Dimension": dimension_named}
+
+
 def variant(name: str, cases):
     of_case = {case: getattr(raw, f"{name}_{of}", None) or getattr(raw, f"{name}_{of}_") for case, of, _ in cases}
     with_something = {of_case[case]: converter(type) for case, _, type in cases if type is not None}
@@ -278,6 +305,8 @@ def variant(name: str, cases):
     held = [type for _, _, type in cases if type in tables.types and tables.types[type][0] == "record"]
     speaks_for = {getattr(raw, type): of_case[case] for case, _, type in cases if held.count(type) == 1}
     ways = [f"{name}.{case}{'' if type is None else '(...)'}" for case, _, type in cases]
+    named = by_id.get(name, lambda value: None)
+    wanted = f"one of {some(ways)}{' or the id of a dimension there is' if name in by_id else ''}"
 
     def convert(value, where):
         kind = type(value)
@@ -288,9 +317,9 @@ def variant(name: str, cases):
             return value if new is value.value else kind(new)
         if of := speaks_for.get(kind):
             return convert(of(value), where)
-        if isinstance(value, str) and (found := plain.get(spelled(value))) is not None:
+        if isinstance(value, str) and (found := plain.get(spelled(value)) or named(value)) is not None:
             return found
-        return wrong(where, f"one of {some(ways)}", value)
+        return wrong(where, wanted, value)
 
     return convert
 

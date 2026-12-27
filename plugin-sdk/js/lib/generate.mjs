@@ -19,6 +19,9 @@ const defaults = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
 /** The numbers of players and other entities: these take the player or the entity as well. */
 const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner', 'player', 'shooter', 'target', 'vehicle', 'viewer', 'who'])
 
+/** What stands for these as well. */
+const ALSO = { dimension: '  | `${string}:${string}`\n' }
+
 const known = (api, type) => {
   const found = api.types.get(type.name)
   if (!found) throw new Error(`flint.wit has no type "${type.name}"`)
@@ -195,7 +198,7 @@ export function declarations(api) {
         const said = saying && (val ? ` | { ${/-/.test(m.name) ? quoted(m.name) : m.name}: ${val} }` : ` | ${quoted(m.name)}`)
         return `${comment(m.doc, '  ')}  | { tag: ${quoted(m.name)}${val ? `, val: ${val}` : ''} }${said || ''}\n`
       })
-      return `${head}export type ${as} =\n${cases.join('')}`
+      return `${head}export type ${as} =\n${cases.join('')}${(saying && ALSO[name]) || ''}`
     }
     const fields = members.map(m => {
       const left = saying ? whenLeftOut(api, name, m) : undefined

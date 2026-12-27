@@ -146,6 +146,8 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
 - Where the position of a block is asked for, any place in the world will do: `server.getBlock(player.location)`.
   Without a `dimension` it is the overworld.
+- Where a dimension is asked for, its id will do: `{ dimension: 'mypack:moon', x: 1, y: 64, z: 3 }`. To write one down
+  or to compare it, `dimensionId(player.location.dimension)` gives the id back.
 - Write the names of calls out, as in `server.addBan(...)`: the plugin's file then asks for these calls only, and
   [the owner sees](../README.md#what-a-plugin-may-do) that it cannot do more. With `server[name]` it asks for all.
 - A name the API does not have, or a value it cannot take, is an error in the log that says

@@ -100,7 +100,8 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - Where an item stack is asked for, `"minecraft:diamond"` is one diamond.
 - Where a place is asked for, any place will do: `server.get_block(player.location)`, `server.get_block((1, 64, 3))` or
   `(1, 64, 3, "nether")`. Without a dimension it is the overworld, and in the classes the dimension comes last:
-  `BlockPos(1, 64, 3, "nether")`.
+  `BlockPos(1, 64, 3, "nether")`. The id of a dimension will do too, `(1, 64, 3, "mypack:moon")`, and
+  `dimension_id(player.location.dimension)` is the one to write down or to compare.
 - Write the names of calls out, as in `server.add_ban(...)`: the plugin's file then asks for these calls only, and
   [the owner sees](../README.md#what-a-plugin-may-do) that it cannot do more. With `getattr(server, name)` it asks
   for all.

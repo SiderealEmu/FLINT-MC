@@ -1,6 +1,7 @@
 // A script: a museum of everything the plugins of this server bring. Put this file into the server's plugins folder;
 // `/museum` lists the plugins, and leads into a hall with the blocks, items and mobs of one of them. Whoever looks at a
 // piece reads its name and id, and in creative mode a click on one takes a copy along. `/museum leave` goes back home.
+const WORLD = 'museum:halls'
 const HALL = 48 // From one hall to the next: each has a strip of the museum's world for itself.
 const AISLES = [-7, -5, -3, 3, 5, 7] // Where blocks stand, to both sides of the way through the middle.
 const KINDS = [['block', 'blocks'], ['item', 'items'], ['entity_type', 'mobs']]
@@ -12,7 +13,7 @@ const reading = new Map() // What a player looks at, by their id.
 let world, floor
 
 const key = ({ x, y, z }) => [x, y, z].map(Math.floor).join()
-const inside = place => JSON.stringify(place.dimension) === JSON.stringify(world)
+const inside = place => dimensionId(place.dimension) === WORLD
 const halls = () => storage.get('halls', {})
 
 // Everything a plugin brings, by kind: ids begin with its own. (A block's item is not shown twice.)
@@ -169,9 +170,9 @@ export default plugin({
     },
   },
   enable() {
-    world = (server.dimensions().find(d => d.id === 'museum:halls') ?? {}).dimension
+    world = (server.dimensions().find(d => d.id === WORLD) ?? {}).dimension
       ?? server.createWorld({ name: 'halls', ground: { flat: [{ block: 'minecraft:bedrock', height: 1 }, { block: 'minecraft:smooth_quartz', height: 2 }] }, biome: 'minecraft:the_void' })
-    floor = server.dimensions().find(d => JSON.stringify(d.dimension) === JSON.stringify(world)).lowest + 2
+    floor = server.dimensions().find(d => d.id === WORLD).lowest + 2
     const all = collections()
     for (const [id, { hall }] of Object.entries(halls())) {
       const collection = all.find(c => c.id === id)
