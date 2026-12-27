@@ -285,7 +285,7 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   `set_frozen_ticks`, `breath`, `set_breath`, `absorption` (golden hearts), `set_absorption`,
   `rest_after_hurt`, `set_rest_after_hurt`, `attack_strength` ([fights](players.md#fights); all of them for mobs too), `ping`, `language` (see [Several languages](texts.md#several-languages)).
   `Player::looking_at(range)`, `target_block` and `target_entity` tell what they point
-  at, `Player::client` what they play with, `Player::idle` for how long they have done nothing.
+  at (in JavaScript and Python `player.targetBlock(20)`, `player.target_entity(20)`), `Player::client` what they play with, `Player::idle` for how long they have done nothing.
 - **One player at a time:** `set_flight` and `get_flight`, `boost_glide`, `hold_still`, `hide_player`, `show_player`,
   `keep_out_of_view`, `can_see` and `set_unnoticed_by`, `set_player_time` and `set_player_weather`, `set_list_name`,
   `set_list_order`, `set_name_tag`,

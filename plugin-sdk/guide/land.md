@@ -315,6 +315,8 @@ template::place("market:stall", at, TemplatePlacing::default().integrity(0.4))?;
 template::show(&player, "market:stall", at, TemplatePlacing::default())?; // only they see it
 ```
 
+In JavaScript and Python a turn may be so many degrees clockwise: `server.placeTemplate('market:stall', at, { turn: 90 })`.
+
 - `at` is where the corner with the smallest x, y and z goes. A turned template lies round that
   corner, as with `/place template`, so a quarter to the right reaches to the west of it.
   `template::blocks` says what would go where: look there first if something is in the way.

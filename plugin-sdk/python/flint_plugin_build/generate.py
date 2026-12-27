@@ -209,10 +209,10 @@ def instead_of(defaults: dict) -> dict[str, str]:
 
     def name(found):
         what, one = found.groups()
-        return snake(one) if what == "." else f"on.{snake(one)}" if what else f"server.{snake(one)}"
+        return snake(one) if what in (".", "+") else f"on.{snake(one)}" if what else f"server.{snake(one)}"
 
     def say(meant):
-        return snake(meant) if re.fullmatch("[a-z- ]+", meant) else re.sub(r"\{([.!]?)([a-z-]+)\}", name, meant)
+        return snake(meant) if re.fullmatch("[a-z- ]+", meant) else re.sub(r"\{([.!+]?)([a-z-]+)\}", name, meant)
 
     return {say(meant): theirs.replace("-", "") for meant, theirs in defaults.get("instead", {}).items()}
 
@@ -277,6 +277,8 @@ class Stubs:
             return f"float | {said}"
         if member.name == "color" and said.startswith("int"):
             return f"str | {said}"
+        if name == "template-placing" and member.name == "turn":
+            return f"{said} | Literal[0, 90, 180, 270]"
         if member.name in self.defaults.get("data", {}).get(name, ()):
             return f"Mapping[str, object] | {said}"
         return f"str | {said}" if member.name in self.defaults.get("times", {}).get(name, ()) else said
@@ -350,7 +352,7 @@ class Stubs:
             if words:
                 ways.append(f"Literal[{', '.join(repr(word) for word in words)}]")
             if named.kind == "flags":
-                ways[-1:] = [f"Collection[{ways[-1]}]"]
+                ways.append(f"Collection[{ways[-1]}]")
             out += f"\n{name}Like: TypeAlias = {' | '.join(ways)}\n"
         return out
 
@@ -391,6 +393,8 @@ class Stubs:
             params.append(said if left is MISSING else f"{said} = {self.default(m.type, left)}")
         if named.name == "item-stack":
             params += [*([] if starred else ["*"]), *(f"{name}: {type} = ..." for name, type in BESIDE_AN_ITEM.items())]
+        if beside := {"camera-shot": "look_at: LocationLike = ...", "border": "center: LocationLike | tuple[float, float] = ..."}.get(named.name):
+            params += [*([] if starred else ["*"]), beside]
         return f"    def __init__({', '.join(params)}) -> None: ...\n"
 
     def params(self, f, without: Collection[str] = ()) -> str:
@@ -429,6 +433,11 @@ class Stubs:
         # (`server.set_block(pos, "oak_stairs", facing="east")`)
         if len(f.params) > 1 and f.params[-1].name == "block" and last.kind == "string":
             out.append("**state: str | int | bool")
+        # (`server.spawn_entity("zombie", at, name="Bob", health=40)`)
+        if len(f.params) > 1 and f.params[-1].name in self.defaults.get("data", {}).get(f.name, ()):
+            if " = " not in out[-1]:
+                out[-1] += " = ..."
+            out.append("**rest: Any")
         return ", ".join(out)
 
     def types(self) -> str:
@@ -544,14 +553,23 @@ OF_PLACES = {
 ''',
 }
 OF_PLAYERS = '''\
-    async def ask(self, form: FormLike | Mapping[str, Any] | None = None, **form_of: Any) -> Any:
-        """Asks them something, and waits for the answer: see `ask`."""
+    async def ask(self, form: FormLike | Mapping[str, Any] | str | None = None, buttons: Sequence[str | Mapping[str, Any]] | None = None, **form_of: Any) -> Any:
+        """Asks them something, and waits for the answer: `await player.ask("Sure?")`, see `ask`."""
         ...
-    def open_menu(self, menu: ItemMenu | Mapping[str, Any] | None = None, **menu_of: Any) -> OpenMenu:
-        """Shows them an item menu, whose clicks can be waited for: see `open_menu`."""
+    def open_menu(self, menu: ItemMenu | Mapping[str, Any] | str | None = None, *more: Any, **menu_of: Any) -> OpenMenu:
+        """Shows them an item menu, whose clicks can be waited for: `player.open_menu("Shop", ["bread"])`, see `open_menu`."""
         ...
     def clear_inventory(self) -> None:
         """Takes everything they have, what they wear too."""
+        ...
+    def looking_at(self, range: float = 5) -> RayHit | None:
+        """What they look at, up to `range` blocks away (a player reaches 4.5): a block or an entity, whichever is nearer."""
+        ...
+    def target_block(self, range: float = 5) -> RayBlock | None:
+        """The block they look at, through whoever stands in between."""
+        ...
+    def target_entity(self, range: float = 5) -> Entity | None:
+        """The player, mob or whatever else they look at, unless a block is in the way."""
         ...
 '''
 TYPES = '''"""The shapes the server and plugins share."""

@@ -64,10 +64,25 @@ const notThere = (where, key, fields, name, value) => {
   const [meant] = own ? [own] : close(key, Object.keys(fields))
   throw new TypeError(`${where} has "${key}", which means nothing there: ${meant ? `did you mean ${meant}? It` : 'it'} can have ${Object.keys(fields).join(', ')}`)
 }
+// Colours by their names: those of the chat, and the dyes' for what the chat does not have.
+const colours = {
+  black: 0x000000, darkblue: 0x0000aa, darkgreen: 0x00aa00, darkaqua: 0x00aaaa, darkred: 0xaa0000, darkpurple: 0xaa00aa, gold: 0xffaa00, gray: 0xaaaaaa, darkgray: 0x555555,
+  blue: 0x5555ff, green: 0x55ff55, aqua: 0x55ffff, red: 0xff5555, lightpurple: 0xff55ff, yellow: 0xffff55, white: 0xffffff,
+  orange: 0xf9801d, magenta: 0xc74ebd, lightblue: 0x3ab3da, lime: 0x80c71f, pink: 0xf38baa, lightgray: 0x9d9d97, cyan: 0x169c9c, purple: 0x8932b8, brown: 0x835432,
+}
+// What is dyed is as red as that dye.
+const dyes = { black: 0x1d1d21, blue: 0x3c44aa, green: 0x5e7c16, red: 0xb02e26, yellow: 0xfed83d, white: 0xf9fffe, gray: 0x474f52 }
+/** `'#ff8800'`, `'gold'` and `'light blue'` as the number of that colour. Undefined: it is none. */
+function colourOf(value, first = {}) {
+  if (typeof value !== 'string') return undefined
+  if (/^#[0-9a-f]{6}$/i.test(value)) return parseInt(value.slice(1), 16)
+  const name = value.toLowerCase().replace(/[-_ ]/g, '').replace('grey', 'gray')
+  return [first, colours].find(all => Object.hasOwn(all, name))?.[name]
+}
 /** `value` where an item's component is written like `sample`: `0xff0000`, `{ potion: 'strength' }`. Undefined: it is something else. */
 function asSample(sample, value) {
   if (Array.isArray(sample)) return Array.isArray(value) ? value : isObject(value) || isObject(sample[0]) ? undefined : [value]
-  if (!isObject(sample)) return typeof sample === 'number' && /^#[0-9a-f]{6}$/i.test(value) ? parseInt(value.slice(1), 16) : typeof value === typeof sample ? value : undefined
+  if (!isObject(sample)) return typeof sample === 'number' && /^#[0-9a-f]{6}$/i.test(value) ? colourOf(value) : typeof value === typeof sample ? value : undefined
   if (isPlain(value)) return value
   const [[only, inner] = [], ...more] = Object.entries(sample)
   if (only === undefined) return value === true ? {} : undefined
@@ -83,7 +98,7 @@ function withComponents(item, of) {
     const [[component, like]] = Object.entries(sample)
     // (Data of its own has names. What other servers call flags and textures is something else here.)
     const other = component === 'custom_data' ? !isPlain(value) : (isObject(like) && 'hidden_components' in like) || key === 'texture'
-    const is = other ? undefined : asSample(like, value)
+    const is = other ? undefined : asSample(like, component === 'dyed_color' ? (colourOf(value, dyes) ?? value) : value)
     if (is === undefined && !(component === 'unbreakable' && value === false)) continue
     if (out === item) out = { ...item }
     delete out[key]
@@ -188,6 +203,13 @@ const withSlots = menu => {
   const open = menu.open === true ? { open: Array.from({ length: rows > 0 && rows <= 6 ? rows * 9 : 0 }, (_, i) => i).filter(i => !slots.includes(i)) } : {}
   return { ...menu, items, rows, ...open }
 }
+/** Where a camera at `at` looks if it looks at `to`: `{ at: [0, 80, 0], lookAt: player }`. */
+function towards(at, to) {
+  const [from, there] = [asPlace(at), asPlace(to)]
+  if (![from?.x, from?.y, from?.z, there?.x, there?.y, there?.z].every(n => typeof n === 'number')) return at
+  const [dx, dy, dz] = [there.x - from.x, there.y - from.y, there.z - from.z]
+  return { ...from, dimension: from.dimension ?? there.dimension, yaw: (Math.atan2(-dx, dz) * 180) / Math.PI, pitch: (Math.atan2(-dy, Math.hypot(dx, dz)) * 180) / Math.PI }
+}
 const alsoTakes = {
   ItemMenu: withSlots,
   OpenSlot: value => (typeof value === 'number' ? { slot: value } : value),
@@ -197,6 +219,18 @@ const alsoTakes = {
   BlockPos: asPlace, Location: asPlace, Vec3: asPlace,
   // (`setFlight(player, true)`)
   Flight: value => (typeof value === 'boolean' ? { allowed: value } : value),
+  CameraShot: value => {
+    if (!isPlain(value) || value.lookAt === undefined) return value
+    const { lookAt, ...shot } = value
+    return { ...shot, at: towards(shot.at, lookAt) }
+  },
+  // `center: [0, 0]`, or a place.
+  Border: value => {
+    if (!isPlain(value) || value.center === undefined) return value
+    const { center, ...border } = value
+    const { x, z } = Array.isArray(center) ? { x: center[0], z: center.at(-1) } : (asPlace(center) ?? {})
+    return typeof x === 'number' && typeof z === 'number' ? { centerX: x, centerZ: z, ...border } : value
+  },
   // (It is drawn in the dimension its place is in.)
   Drawing: value => (isObject(value) && value.dimension === undefined ? { ...value, dimension: asPlace(value.at)?.dimension ?? 'overworld' } : value),
 }
@@ -210,7 +244,11 @@ export const inFull = item => item && (item.id.includes(':') ? item : { ...item,
 const byId = {
   Dimension: name => {
     const id = name.includes(':') ? name : `minecraft:${name}`
-    return vanilla[id] ?? known.dimensions().find(d => d.id === id)?.dimension
+    if (vanilla[id]) return vanilla[id]
+    const all = known.dimensions()
+    // `'arena'` is `mygame:arena`, if no other is called so.
+    const [own, ...more] = all.filter(d => d.id.endsWith(`:${name}`))
+    return (all.find(d => d.id === id) ?? (more.length ? undefined : own))?.dimension
   },
 }
 // What a block drops, and what is left of an item, can be named as it is: `drops: 'ruby'`, `leaves: 'bowl'`.
@@ -248,10 +286,11 @@ const inRow = ({ default: initial, ...row }) => {
 // (`spread: 1` is as wide each way.)
 const isSpread = (type, where) => type === 'Vec3' && where !== null && /\bspread$/.test(where)
 // A number that was typed somewhere is a text (`heal({ player }, amount)`). Before anybody says so, it may be another thing.
+const isColour = where => /color$/i.test(where ?? '')
 const typed = (value, where) => {
   if (where === null || typeof value !== 'string') return value
-  // (`color: '#ff8800'`)
-  if (/^#[0-9a-f]{6}$/i.test(value) && /color$/i.test(where)) return parseInt(value.slice(1), 16)
+  // (`color: '#ff8800'`, `color: 'gold'`)
+  if (isColour(where)) return colourOf(value) ?? value
   return /^\s*[-+]?(\d+\.?\d*|\.\d+)\s*$/.test(value) ? Number(value) : value
 }
 const floor = (value, where) => ((value = typed(value, where)), typeof value === 'number' ? Math.floor(value) : value)
@@ -358,8 +397,11 @@ const kinds = {
   enum(name, cases) {
     // (What the slots of armour and the hands are called elsewhere.)
     const worn = { hand: 'main-hand', mainhand: 'main-hand', offhand: 'off-hand', helmet: 'head', chestplate: 'chest', leggings: 'legs', boots: 'feet' }
+    // (`turn: 90`: so many degrees clockwise.)
+    const turned = name === 'TemplateTurn' ? value => (/^-?\d+$/.test(value) ? ['none', 'right', 'around', 'left'][(((value / 90) % 4) + 4) % 4] : undefined) : () => undefined
     return (value, where) => {
       if (cases.includes(value)) return value
+      if (turned(value)) return turned(value)
       const meant = typeof value === 'string' ? spelled(value) : undefined
       // (`notched_10` is `notched10`.)
       const also = Object.hasOwn(worn, meant ?? '') ? worn[meant] : cases.find(name => name === meant?.replaceAll('-', ''))
@@ -368,7 +410,7 @@ const kinds = {
   },
   flags(name, flags) {
     return (value, where) => {
-      const set = Array.isArray(value) ? Object.fromEntries(value.map(flag => [flag, true])) : value
+      const set = Array.isArray(value) || typeof value === 'string' ? Object.fromEntries([value].flat().map(flag => [flag, true])) : value
       if (!isObject(set)) wrong(where, `a list of ${flags.join(', ')}`, value)
       for (const key in set) if (!flags.includes(key)) wrong(where, `one of ${flags.join(', ')}`, key)
       return Object.fromEntries(flags.map(flag => [flag, Boolean(set[flag])]))
@@ -479,7 +521,7 @@ const simple = {
           if (typeof value === 'bigint') value = Number(value)
           if (type !== 's32' || !isWho(where)) value = typed(value, where)
         }
-        if (!Number.isInteger(value) || value < least || value > most) wrong(where, type === 's32' ? numbered(where, value, least, most) : `a whole number from ${least} to ${most}${where === 'setSlot: slot' ? slots : ''}`, value)
+        if (!Number.isInteger(value) || value < least || value > most) wrong(where, type === 's32' ? numbered(where, value, least, most) : isColour(where) ? "a colour: 'red', '#ff8800' or 0xff8800" : `a whole number from ${least} to ${most}${where === 'setSlot: slot' ? slots : ''}`, value)
         return value
       },
     ]),

@@ -33,6 +33,10 @@ export interface BlockPos extends Place {
 }
 /** A place in the world as a list, or whoever is there: a player or an entity is where it was seen. */
 export type Somewhere = [x: number, y: number, z: number, dimension?: DimensionLike] | { location: Location }
+/** A colour by its name: those of the chat, and the dyes' for what the chat does not have. Leather is as red as red dye. */
+export type ColorName =
+  | 'black' | 'dark_blue' | 'dark_green' | 'dark_aqua' | 'dark_red' | 'dark_purple' | 'gold' | 'gray' | 'dark_gray' | 'blue' | 'green' | 'aqua' | 'red' | 'light_purple' | 'yellow' | 'white'
+  | 'orange' | 'magenta' | 'light_blue' | 'lime' | 'pink' | 'light_gray' | 'cyan' | 'purple' | 'brown'
 /** The same where no world belongs to it. */
 export type Point = [x: number, y: number, z: number] | { location: Location }
 
@@ -356,6 +360,10 @@ export const settings: Record<string, any>
 export function ask(player: HasId, form: { buttons: ButtonForm } | ButtonForm): Promise<number | undefined>
 /** Asks yes or no. `undefined`: they left. */
 export function ask(player: HasId, form: { confirm: ConfirmForm } | ConfirmForm): Promise<boolean | undefined>
+/** The same with no more than a question: `await ask(player, 'Sure?')`. */
+export function ask(player: HasId, title: string, more?: Omit<ConfirmForm, 'title'>): Promise<boolean | undefined>
+/** Which button, with no more than a question: `await ask(player, 'Where to?', ['Home', 'Spawn'])`. */
+export function ask(player: HasId, title: string, buttons: ButtonForm['buttons'] | Omit<ButtonForm, 'title'>): Promise<number | undefined>
 /** Asks for texts, numbers and choices: one value for each field. `undefined`: they closed the form or left. */
 export function ask(player: HasId, form: { input: InputForm } | InputForm): Promise<(string | number | boolean | undefined)[] | undefined>
 
@@ -364,12 +372,27 @@ export interface Player {
   ask(form: { buttons: ButtonForm } | ButtonForm): Promise<number | undefined>
   /** Asks yes or no. `undefined`: they left. */
   ask(form: { confirm: ConfirmForm } | ConfirmForm): Promise<boolean | undefined>
+  /** The same with no more than a question: `await player.ask('Sure?')`. */
+  ask(title: string, more?: Omit<ConfirmForm, 'title'>): Promise<boolean | undefined>
+  /** Which button, with no more than a question: `await player.ask('Where to?', ['Home', 'Spawn'])`. */
+  ask(title: string, buttons: ButtonForm['buttons'] | Omit<ButtonForm, 'title'>): Promise<number | undefined>
   /** Asks for texts, numbers and choices: one value for each field. `undefined`: they closed the form or left. */
   ask(form: { input: InputForm } | InputForm): Promise<(string | number | boolean | undefined)[] | undefined>
   /** Shows them an item menu: see `openMenu`. */
-  openMenu(menu: Parameters<typeof openMenu>[1]): OpenMenu
+  openMenu(menu: Omit<ItemMenu, 'items'> & { onClick?: OnClick; onClose?: (gone: { player: Player; items: MenuItem[]; menu: OpenMenu }) => unknown; items?: MenuItems }): OpenMenu
+  openMenu(title: string, items: MenuItems, onClick?: OnClick): OpenMenu
   /** Takes everything they have, what they wear too. */
   clearInventory(): void
+  /**
+   * What they look at, up to `range` blocks away: a block or an entity, whichever is nearer.
+   *
+   * @default range 5 (a player reaches 4.5)
+   */
+  lookingAt(range?: number): RayHit | undefined
+  /** The block they look at, through whoever stands in between: `player.targetBlock(20)?.pos`. */
+  targetBlock(range?: number): RayBlock | undefined
+  /** The player, mob or whatever else they look at, unless a block is in the way. */
+  targetEntity(range?: number): Entity | undefined
 }
 
 /** An item menu on a player's screen, whose clicks somebody waits for: see `openMenu`. */
@@ -416,8 +439,12 @@ type OnClick = (click: SlotClick & {
  */
 export function openMenu(
   player: HasId,
-  menu: Omit<ItemMenu, 'items'> & { onClick?: OnClick; onClose?: (gone: { player: Player; items: MenuItem[]; menu: OpenMenu }) => unknown; items?: (Clickable | (Exclude<Clickable, string> & { slot?: number }) | { slot?: number; item: Clickable; onClick?: OnClick } | undefined)[] | Record<number, Clickable> },
+  menu: Omit<ItemMenu, 'items'> & { onClick?: OnClick; onClose?: (gone: { player: Player; items: MenuItem[]; menu: OpenMenu }) => unknown; items?: MenuItems },
 ): OpenMenu
+/** The same with no more than a title and what is in it: `openMenu(player, 'Shop', ['bread', 'apple'], ({ slot }) => sell(slot))`. */
+export function openMenu(player: HasId, title: string, items: MenuItems, onClick?: OnClick): OpenMenu
+/** What a menu shows: a list, or by the slots. */
+export type MenuItems = (Clickable | (Exclude<Clickable, string> & { slot?: number }) | { slot?: number; item: Clickable; onClick?: OnClick } | undefined)[] | Record<number, Clickable>
 
 /** A job that is being done. `stop()` ends it: whoever waits for it gets `undefined`. */
 export interface RunningJob<T> extends Promise<T> {

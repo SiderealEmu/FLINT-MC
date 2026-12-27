@@ -260,6 +260,9 @@ p.set_border(Some(ring))?;                                                      
 p.set_border(None)?;
 ```
 
+In JavaScript and Python the middle may be a place or whoever is there: `server.setBorder('overworld', { center: [0, 0], size: 2000 })`,
+`player.set_border({"center": player, "size": 200})`.
+
 Bedrock's own game has no world border: Flint shows its players a wall that they cannot walk
 through either. A player's own border holds in the dimension they were in when they got it, is
 what they see, are stopped and harmed by, and cannot build past, and ends when they leave or

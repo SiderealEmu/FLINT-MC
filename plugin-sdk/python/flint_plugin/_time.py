@@ -1,11 +1,11 @@
 """Doing things later, and waiting for answers. A tick is a twentieth of a second."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import TypeVar, overload
 
 from . import _convert, server
 from ._loop import Later, call, land_of, later, loop, wait_for
-from .types import ChunkPos, EntityId, FormResponse, Player
+from .types import ChunkPos, ConfirmForm, EntityId, FormResponse, Player, RayTarget
 
 F = TypeVar("F", bound=Callable)
 
@@ -71,18 +71,44 @@ async def sleep(time: int | str) -> None:
         task.cancel()
 
 
-async def ask(player, form=None, **form_of):
-    """Asks a player something, and waits for the answer: `if await ask(player, ConfirmForm("Sure?")): ...`,
-    `await ask(player, title="Where to?", buttons=["Home", "Spawn"])`.
+async def ask(player, form=None, buttons=None, **form_of):
+    """Asks a player something, and waits for the answer: `if await ask(player, "Sure?"): ...`,
+    `await ask(player, "Where to?", ["Home", "Spawn"])`, `await ask(player, InputForm("What?", [...]))`.
 
     It is the number of the button for a `ButtonForm`, True or False for a `ConfirmForm`, and a list with
     what each field holds for an `InputForm`. None: they closed the form or left.
     """
+    if buttons is not None:
+        form_of["buttons"] = buttons
+    if isinstance(form, str):
+        # (No more than that is asked with yes or no.)
+        form = {"title": form, **form_of} if form_of.keys() - {"body"} else ConfirmForm(form, **form_of)
+    elif form is not None and form_of:
+        form, form_of = None, {**(form if isinstance(form, Mapping) else vars(form)), **form_of}
     match await wait_for("form", server.show_form(player, form_of if form is None else form), getattr(player, "id", player)):
         case FormResponse.Values(values):
             return [getattr(one, "value", None) for one in values]
         case FormResponse.Button(value) | FormResponse.Confirmed(value):
             return value
+
+
+def _look(player, range, stops):
+    eyes = server.eye_location(player)
+    return eyes and server.raycast(eyes, eyes.direction(), range, stops, player)
+
+
+def _looking_at(player, range=5):
+    return _look(player, range, ("blocks", "entities"))
+
+
+def _target_block(player, range=5):
+    hit = _look(player, range, "blocks")
+    return hit and hit.target.value
+
+
+def _target_entity(player, range=5):
+    hit = _looking_at(player, range)
+    return hit.target.value if hit and isinstance(hit.target, RayTarget.Entity) else None
 
 
 def _clear_inventory(player):
@@ -91,6 +117,9 @@ def _clear_inventory(player):
 
 Player.ask = EntityId.ask = ask
 Player.clear_inventory = EntityId.clear_inventory = _clear_inventory
+Player.looking_at = EntityId.looking_at = _looking_at
+Player.target_block = EntityId.target_block = _target_block
+Player.target_entity = EntityId.target_entity = _target_entity
 
 
 async def find_place(near, kind, what: str):

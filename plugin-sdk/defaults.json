@@ -195,7 +195,7 @@
     "fill-blocks": "fill fill-area fill-region set-region set-area fill-cube set-cuboid replace-blocks",
     "highest-block": "get-highest-block get-highest-block-at get-highest-block-y-at get-top-block get-height ground-level surface",
     "entities-near": "nearby-entities get-nearby-entities get-entities-near get-entities-in-radius entities-in-radius entities-around nearby-players get-nearby-players players-near players-in-radius get-players-near get-nearby-mobs nearby-mobs get-entities-around find-entities get-entities-in-range",
-    "{raycast} from their {eye-location} finds it": "target-block get-target-block get-target-block-exact get-target-entity target-entity looking-at get-looking-at ray-trace ray-trace-blocks ray-trace-entities line-of-sight get-line-of-sight block-in-sight get-block-from-view-direction get-cursor-block",
+    "`player.{+target-block}(5)` is the block they look at, `player.{+target-entity}(20)` the mob, and {raycast} finds what else is on a line": "target-block get-target-block get-target-block-exact get-target-entity target-entity looking-at get-looking-at ray-trace ray-trace-blocks ray-trace-entities line-of-sight get-line-of-sight block-in-sight get-block-from-view-direction get-cursor-block",
     "add-effect": "give-effect apply-effect add-potion-effect give-potion-effect apply-potion-effect set-effect potion-effect effect",
     "{add-effect} of `glowing` does it, and of `invisibility`": "set-glowing glow glowing set-invisible invisible make-invisible",
     "remove-effect": "remove-potion-effect take-effect clear-effect",
@@ -250,6 +250,8 @@
   },
   "elsewhere": {
     "attack": ["on-blow", "on-entity-damage", "on-damage"],
+    "attack-block": ["on-block-hit"],
+    "block-damage": ["on-block-hit"],
     "break": ["on-block-break"],
     "click": ["on-interact", "on-interact-entity", "on-menu-click"],
     "click-entity": ["on-interact-entity"],
@@ -320,7 +322,7 @@
       "x": "location.x", "y": "location.y", "z": "location.z", "position pos": "location", "world dimension level-name": "location.dimension",
       "hp": "health", "hunger food-level": "food", "display-name username nick nickname": "name", "gamemode mode": "game-mode", "is-op op": "op-level",
       "hand item item-in-hand main-hand held": "held-item", "is-sneaking crouching is-crouching": "sneaking", "xp exp experience experience-level": "level",
-      "platform client": "edition", "entity-id": "id", "unique-id": "uuid"
+      "platform": "edition", "entity-id": "id", "unique-id": "uuid"
     },
     "entity": {
       "type type-id entity-type mob-type": "kind", "x": "location.x", "y": "location.y", "z": "location.z", "position pos": "location",
@@ -435,6 +437,10 @@
     "http-request": { "data content": "body", "timeout": "timeout-ms", "address uri": "url" },
     "spawn-particle": { "amount number": "count", "offset delta radius": "spread", "player viewer": "only" },
     "send-title": { "in": "fade-in", "out": "fade-out", "duration time": "stay" },
+    "fade-screen": { "in": "fade-in", "out": "fade-out", "hold duration time": "stay" },
+    "camera-shot": { "position pos location from": "at", "duration time in": "ticks", "easing": "ease", "hold wait delay": "stay" },
+    "template-placing": { "rotation rotate rotated angle degrees": "turn", "flip mirrored": "mirror" },
+    "border": { "diameter width": "size", "damage": "damage-per-block", "warning": "warning-blocks", "buffer": "safe-blocks" },
     "play-sound": { "player viewer": "only", "loudness": "volume" },
     "objective": { "display-name title label": "display", "id identifier": "name", "criterion type kind": "criteria", "render-type": "hearts" }
   },

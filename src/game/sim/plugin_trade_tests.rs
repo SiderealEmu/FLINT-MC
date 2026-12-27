@@ -9,7 +9,7 @@ use crate::game::inventory::{ReqSlot, StackAction, mode};
 use crate::game::menu::WorkReq;
 use crate::game::mob::types_gen::id as ty;
 use crate::game::trade;
-use crate::plugin::{self as pl, Host, News, content::tests::with_test_blocks};
+use crate::plugin::{self as pl, Host, News, content::tests::with_test_blocks, own_names};
 
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
 
@@ -250,6 +250,14 @@ fn a_box_is_kept_as_a_template_and_put_down_turned() {
         assert!(s.save_template("shop", name, at(0, -60, 0), at(1, -60, 1), false).is_err(), "{name:?}");
     }
     assert!(s.save_template("shop", "large", at(0, -60, 0), at(48, -60, 0), false).is_err());
+    // Whoever made it need not say whose it is, and hears of it who looks for it among the structures.
+    let before = own_names::asks(own_names::whose("shop"));
+    s.place_template("stall/small", at(-30, -60, 12), how).unwrap();
+    let said = s.place_structure("stall/small", at(-30, -60, 5));
+    own_names::asks(before);
+    assert_eq!(s.world.get_block(-30, -60, 12), st("gold_block", &[]));
+    assert_eq!(said, Err("stall/small is a template and not a structure: `place-template` places it".into()));
+    assert!(s.place_template("stall/small", at(-30, -60, 12), how).is_err());
     // It is a file of the world's, and gone when it is thrown away. Another's is not theirs.
     assert_eq!((s.remove_template("other", "stall/small"), s.remove_template("shop", "stall/small")), (Ok(false), Ok(true)));
     assert!(s.template_size(id).is_err() && !s.templates().contains(&id.to_string()));
