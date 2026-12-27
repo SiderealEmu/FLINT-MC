@@ -703,9 +703,12 @@ pub enum Action {
     },
     /// Roll a loot table that asks for more than the mob knows (drops.rs).
     Roll(Box<drops::Roll>),
-    /// A mob turned into another type (convert.rs): add the new one, on the old one's team.
+    /// A mob turned into another type (convert.rs): add the new one, on the old one's team, with
+    /// who sat on the old one (`rider`) on what that sat on (`mount`).
     Converted {
         from: i32,
+        rider: Option<i32>,
+        mount: Option<i32>,
         team: Option<Arc<str>>,
         mob: Spawned,
     },
@@ -1609,6 +1612,8 @@ pub struct Rare {
     pub leash: Option<Leash>,
     /// How fast the lead is turning it (`LeashData.angularMomentum`), in degrees a tick.
     pub leash_spin: f64,
+    /// For how many ticks it has been gliding (`fallFlyTicks`).
+    pub glided: i32,
     /// Set while a player steers this living mount (`mob::steer`).
     pub steer: Option<Box<steer::Steer>>,
     /// `boardingCooldown`: ticks before it may get on something again after getting off.
@@ -1649,7 +1654,7 @@ pub struct Rare {
 crate::clone_fields!(Rare {
     body, missing_own, errand, duty, hunt, stays_until, no_jumps_until, keeps_job_until, last_hurt_by_uuid, last_hurt_by_player, last_hurt_by_player_time, last_hurt_mob,
     last_hurt_mob_time, last_damage, last_damage_tick, fx, lit, equipment, drop_chances, swing, death_loot, spared, impulse, locator_icon,
-    custom_data, team, unfit_target, home, leash, leash_spin, steer, boarding_cooldown, controlled, jockey, using, stabbed, in_boat, dry_below, came_as,
+    custom_data, team, unfit_target, home, leash, leash_spin, glided, steer, boarding_cooldown, controlled, jockey, using, stabbed, in_boat, dry_below, came_as,
     seen_by, forced_age, forced_age_timer, age_lock_timer, in_love, love_cause, owner, vibration, angry_at,
 });
 
@@ -1728,7 +1733,7 @@ macro_rules! usual_fields {
 usual_fields!(Rare {
     body, missing_own, errand, duty, hunt, stays_until, no_jumps_until, keeps_job_until, last_hurt_by_uuid, last_hurt_by_player, last_hurt_by_player_time, last_hurt_mob,
     last_hurt_mob_time, last_damage, last_damage_tick, fx, lit, equipment, drop_chances, swing, death_loot, spared, impulse, locator_icon,
-    custom_data, team, unfit_target, home, leash, leash_spin, steer, boarding_cooldown, controlled, jockey, using, stabbed, in_boat, dry_below, came_as,
+    custom_data, team, unfit_target, home, leash, leash_spin, glided, steer, boarding_cooldown, controlled, jockey, using, stabbed, in_boat, dry_below, came_as,
     seen_by, forced_age, forced_age_timer, age_lock_timer, in_love, love_cause, owner, vibration, angry_at,
 });
 
@@ -1764,6 +1769,7 @@ impl Rare {
         home: None,
         leash: None,
         leash_spin: 0.0,
+        glided: 0,
         steer: None,
         boarding_cooldown: 0,
         controlled: None,

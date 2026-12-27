@@ -1998,7 +1998,9 @@ pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
         let eye_block = state_at(cx.view, [eye[0].below(), eye[1].below(), eye[2].below()]);
         let max_air = m.b.max_air(m);
         if m.water.eyes && block_name(eye_block) != "bubble_column" {
-            let can_drown = !m.b.can_breathe_underwater(m) && !m.has_effect(effect::WATER_BREATHING) && !m.has_effect(effect::CONDUIT_POWER);
+            let helped = m.has_effect(effect::WATER_BREATHING) || m.has_effect(effect::CONDUIT_POWER);
+            let held = m.has_effect(effect::BREATH_OF_THE_NAUTILUS);
+            let can_drown = !m.b.can_breathe_underwater(m) && !helped && !held;
             if can_drown {
                 m.attrs.touch(attr::OXYGEN_BONUS);
                 let bonus = m.attr(attr::OXYGEN_BONUS);
@@ -2011,7 +2013,7 @@ pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
                     cx.push(super::Action::EntityEvent { id: m.id, event: 67 });
                     combat::hurt(m, cx, Damage::of(DamageKind::Drown), 2.0);
                 }
-            } else if m.air < max_air && (m.has_effect(effect::WATER_BREATHING) || m.has_effect(effect::CONDUIT_POWER)) {
+            } else if m.air < max_air && (helped || !held) {
                 set_air(m, m.b.increase_air(m, m.air));
             }
             if m.vehicle.and_then(|v| cx.scene.get(v)).is_some_and(|v| super::types::is(v.ty, "dismounts_underwater")) {
@@ -2087,10 +2089,35 @@ pub fn in_wall(m: &Mob, v: &dyn BlockView) -> bool {
 
 /// `LivingEntity.canGlide`: in the air, on nothing and with wings where they are worn.
 fn can_glide(m: &Mob) -> bool {
-    use super::slot;
-    use crate::game::inventory;
-    let worn = [(slot::FEET, inventory::FEET), (slot::LEGS, inventory::LEGS), (slot::CHEST, inventory::CHEST), (slot::HEAD, inventory::HEAD)];
-    !m.on_ground && m.vehicle.is_none() && !m.has_effect(effect::LEVITATION) && worn.iter().any(|&(s, i)| crate::game::sim::elytra::can_glide_using(&m.equipment[s], i))
+    !m.on_ground && m.vehicle.is_none() && !m.has_effect(effect::LEVITATION) && gliders(m).next().is_some()
+}
+
+/// The slots with something in them that lets it glide.
+fn gliders(m: &Mob) -> impl Iterator<Item = usize> {
+    (0..super::slot::COUNT).filter(|&s| crate::game::sim::elytra::glides_in(&m.equipment[s], super::slot::NAMES[s]))
+}
+
+/// `updateFallFlying`: whoever cannot glide any more stops, and what carries it wears down.
+/// (Mobs only glide because data says so.)
+fn update_fall_flying(m: &mut Mob, cx: &mut Cx) {
+    if m.vel[1] > -0.5 && m.fall_distance > 1.0 {
+        m.fall_distance = 1.0;
+    }
+    if !can_glide(m) {
+        m.set_shared_flag(super::data::flag::FALL_FLYING, false);
+        return;
+    }
+    let ticks = m.glided + 1;
+    if ticks % 10 == 0 {
+        if ticks % 20 == 0 {
+            let n = m.rng.int(gliders(m).count() as i32);
+            let slot = gliders(m).nth(n as usize);
+            if let Some(slot) = slot {
+                combat::damage_item(m, cx, slot, 1);
+            }
+        }
+        cx.push(super::Action::GameEvent { event: crate::game::gameevent::GameEvent::ElytraGlide, pos: m.pos, by: Some(m.id), state: None });
+    }
 }
 
 /// `LivingEntity.aiStep` (`serverAiStep` passed in as `ai`, since only `Mob` has goals).
@@ -2134,9 +2161,8 @@ pub fn ai_step(m: &mut Mob, cx: &mut Cx, ai: impl FnOnce(&mut Mob, &mut Cx)) {
     } else {
         m.no_jump_delay = 0;
     }
-    // `updateFallFlying`: whoever cannot glide any more stops. (Mobs only do because data says so.)
-    if m.data.flag(super::types_gen::meta::ENTITY_SHARED_FLAGS, super::data::flag::FALL_FLYING) && !can_glide(m) {
-        m.set_shared_flag(super::data::flag::FALL_FLYING, false);
+    if m.data.flag(super::types_gen::meta::ENTITY_SHARED_FLAGS, super::data::flag::FALL_FLYING) {
+        update_fall_flying(m, cx);
     }
     let input = [m.xxa as f64, m.yya as f64, m.zza as f64];
     if m.has_effect(effect::SLOW_FALLING) || m.has_effect(effect::LEVITATION) {
@@ -2253,6 +2279,31 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
     let cram = cx.max_cramming;
     if cram > 0 && count > (cram - 1) as usize && m.rng.int(4) == 0 && free > (cram - 1) as usize {
         combat::hurt(m, cx, Damage::of(DamageKind::Cramming), 6.0);
+    }
+    if m.removed {
+        shove_successor(m, cx);
+    }
+}
+
+/// One that turned into something else in its own turn still ends that turn: it goes a step
+/// on, and shoves the new one, which stands where it stood.
+fn shove_successor(m: &Mob, cx: &mut Cx) {
+    let view = cx.view;
+    let new = cx.out.iter_mut().rev().find_map(|a| match a {
+        super::Action::Converted { from, mob, .. } if *from == m.id => Some(&mut mob.0),
+        _ => None,
+    });
+    if let Some(new) = new
+        && m.passengers.is_empty()
+        && m.vehicle.is_none()
+        && !m.no_physics
+        && new.b.pushable(new)
+        && !on_climbable(new, view)
+        && m.bb().intersects(&new.bb())
+        && cx.scene.teams().may_push(&None, &m.team)
+        && let Some([x, z]) = shove(new.pos, m.pos)
+    {
+        nudge(new, [x, z]);
     }
 }
 

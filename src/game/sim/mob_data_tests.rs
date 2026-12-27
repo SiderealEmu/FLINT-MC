@@ -629,6 +629,161 @@ fn only_what_is_asked_for() {
     assert!(told("execute if entity @a[nbt={XpLevel:4,SelectedItem:{id:\"minecraft:stick\"}}]").contains("failed"));
 }
 
+/// A child that data makes grow up walks as the grown-up ones do.
+#[test]
+fn data_makes_a_child_grow_up() {
+    use crate::game::mob::types_gen::attr::MOVEMENT_SPEED;
+    let mut t = sim("mob-data-child");
+    calm(&mut t);
+    let (_p, _rx) = join(&mut t, [20.5, -60.0, 20.5]);
+    for kind in ["zombie", "husk", "drowned", "zombie_villager", "zombified_piglin", "piglin"] {
+        let id = t.summon_nbt(kind, [0.5, -60.0, 0.5], &nbt("{IsBaby:1b,NoAI:1b}")).unwrap();
+        run(&mut t, 1);
+        let mut c = t.mob_nbt(id).unwrap();
+        let speeds: Vec<f64> = [None, Some(0), Some(1)]
+            .into_iter()
+            .map(|baby| {
+                if let Some(baby) = baby {
+                    c.insert("IsBaby", Tag::Byte(baby));
+                    assert!(t.load_mob_nbt(id, &c));
+                }
+                t.mobs.list[&id].attrs.get(MOVEMENT_SPEED)
+            })
+            .collect();
+        assert!(speeds[1] < speeds[0] && speeds[2] == speeds[0], "{kind}: {speeds:?}");
+    }
+}
+
+/// Growing up through data is growing up, and a phantom of another size bites as hard as that size does.
+#[test]
+fn data_grows_one_up_as_time_does() {
+    use crate::game::mob::types_gen::attr::ATTACK_DAMAGE;
+    let mut t = sim("mob-data-age");
+    calm(&mut t);
+    let (_p, _rx) = join(&mut t, [20.5, -60.0, 20.5]);
+    let write = |t: &mut TestSim, id: i32, key: &str, to: i64| {
+        let mut c = t.mob_nbt(id).unwrap();
+        c.insert(key, Tag::Int(to as i32));
+        assert!(t.load_mob_nbt(id, &c));
+    };
+    let bite = |t: &TestSim, id: i32| t.mobs.list[&id].attrs.base(ATTACK_DAMAGE);
+    for (kind, small, big) in [("goat", 1.0, 2.0), ("hoglin", 0.5, 6.0)] {
+        let id = t.summon_nbt(kind, [0.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
+        run(&mut t, 1);
+        write(&mut t, id, "Age", -500);
+        assert_eq!(bite(&t, id), small, "{kind}");
+        write(&mut t, id, "Age", 0);
+        assert_eq!(bite(&t, id), big, "{kind}");
+    }
+    let cube = t.summon_nbt("sulfur_cube", [4.5, -60.0, 0.5], &nbt("{NoAI:1b,Age:-500}")).unwrap();
+    run(&mut t, 1);
+    write(&mut t, cube, "Age", 0);
+    let c = t.mob_nbt(cube).unwrap();
+    assert_eq!((c.int("Size"), c.float("Health")), (Some(1), Some(8.0)), "it is as big as they get, and well");
+
+    let phantom = t.summon_nbt("phantom", [0.5, -50.0, 0.5], &nbt("{NoAI:1b,size:8}")).unwrap();
+    run(&mut t, 1);
+    write(&mut t, phantom, "size", 0);
+    assert_eq!(bite(&t, phantom), 6.0);
+    write(&mut t, phantom, "size", 3);
+    assert_eq!(bite(&t, phantom), 9.0);
+}
+
+/// Absorption out of data stays until something is done to how much of it there may be, or it takes a blow.
+#[test]
+fn data_gives_absorption_that_does_not_fit() {
+    let mut t = sim("mob-data-absorption");
+    calm(&mut t);
+    let (_p, _rx) = join(&mut t, [20.5, -60.0, 20.5]);
+    let pig = t.summon_nbt("pig", [0.5, -60.0, 0.5], &nbt("{NoAI:1b,AbsorptionAmount:4f}")).unwrap();
+    run(&mut t, 2);
+    assert_eq!(t.mobs.list[&pig].absorption, 4.0);
+    t.mobs.list.get_mut(&pig).unwrap().attrs.set_base(crate::game::mob::types_gen::attr::MAX_ABSORPTION, 3.0);
+    run(&mut t, 1);
+    assert_eq!(t.mobs.list[&pig].absorption, 3.0);
+}
+
+/// Fields that count around, and what data never takes back.
+#[test]
+fn data_is_read_as_the_smallest_numbers() {
+    let mut t = sim("mob-data-fields");
+    calm(&mut t);
+    let (_p, _rx) = join(&mut t, [20.5, -60.0, 20.5]);
+    for (kind, given, key, is) in [
+        ("wolf", "{CollarColor:300}", "CollarColor", 0),
+        ("cat", "{CollarColor:260}", "CollarColor", 4),
+        ("text_display", "{text_opacity:300}", "text_opacity", 44),
+        ("shulker", "{AttachFace:8b}", "AttachFace", 2),
+    ] {
+        let id = t.summon_nbt(kind, [0.5, -60.0, 0.5], &nbt(given)).unwrap();
+        assert_eq!(t.mob_nbt(id).unwrap().int(key), Some(is), "{kind}{given}");
+    }
+    let cloud = t.summon_nbt("area_effect_cloud", [0.5, -60.0, 0.5], &nbt("{potion_contents:{custom_effects:[]}}")).unwrap();
+    assert!(t.mob_nbt(cloud).unwrap().get("potion_contents").is_none(), "nothing in it is no potion");
+    let creeper = t.summon_nbt("creeper", [0.5, -60.0, 0.5], &nbt("{NoAI:1b,ignited:1b}")).unwrap();
+    let mut c = t.mob_nbt(creeper).unwrap();
+    c.insert("ignited", Tag::Byte(0));
+    assert!(t.load_mob_nbt(creeper, &c));
+    assert!(t.mob_nbt(creeper).unwrap().flag("ignited"), "lit once, lit for good");
+    let cart = t.summon_nbt("spawner_minecart", [0.5, -60.0, 0.5], &nbt("{SpawnData:{entity:{id:\"minecraft:pig\"}}}")).unwrap();
+    let mut c = t.mob_nbt(cart).unwrap();
+    c.remove("SpawnData");
+    assert!(t.load_mob_nbt(cart, &c));
+    assert_eq!(t.mob_nbt(cart).unwrap().compound("SpawnData"), Some(&nbt("{entity:{id:\"minecraft:pig\"}}")));
+}
+
+/// Who is there already and reads that it sleeps lies in its bed at once, or gets up if there is none.
+#[test]
+fn data_puts_nobody_to_sleep_without_a_bed() {
+    use crate::game::mob;
+    let mut t = sim("mob-data-bed");
+    calm(&mut t);
+    let (_p, _rx) = join(&mut t, [20.5, -60.0, 20.5]);
+    t.console_command("setblock 3 -60 3 red_bed[part=head]", false);
+    let cat = t.summon_nbt("cat", [0.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
+    run(&mut t, 1);
+    let state = |t: &TestSim| {
+        let m = &t.mobs.list[&cat];
+        (m.pose(), mob::sleep::bed(m), m.pos)
+    };
+    let was = state(&t);
+    t.console_command("data merge entity @e[type=cat,limit=1] {sleeping_pos:[I;0,-60,3]}", false);
+    assert_eq!(state(&t), was);
+    t.console_command("data merge entity @e[type=cat,limit=1] {sleeping_pos:[I;3,-60,3]}", false);
+    let there = (mob::data::pose::SLEEPING, Some([3, -60, 3]), [3.5, -59.3125, 3.5]);
+    assert_eq!(state(&t), there);
+    // Without the bed in its data it lies there still.
+    t.console_command("data remove entity @e[type=cat,limit=1] sleeping_pos", false);
+    assert_eq!(state(&t), (there.0, None, there.2));
+}
+
+/// Data that keeps the lead of a mob is no news to those who see it; data that takes it away is, and its knot goes.
+#[test]
+fn data_leaves_the_lead_on() {
+    use crate::game::mob::track::MobUpdate;
+    let mut t = sim("mob-data-lead");
+    calm(&mut t);
+    let (_p, mut rx) = join(&mut t, [5.5, -60.0, 5.5]);
+    t.console_command("setblock 2 -60 0 oak_fence", false);
+    let pig = t.summon_nbt("pig", [0.5, -60.0, 0.5], &nbt("{NoAI:1b,leash:[I;2,-60,0]}")).unwrap();
+    run(&mut t, 4);
+    let mut leads = |t: &mut TestSim| {
+        run(t, 4);
+        let mut out = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            if let crate::game::Event::MobUpdates(l) = &*e {
+                out.extend(l.iter().filter_map(|u| if let MobUpdate::Leash { id, holder } = u { (*id == pig).then_some(holder.is_some()) } else { None }));
+            }
+        }
+        (out, t.mobs.list.values().filter(|m| m.ty == crate::game::mob::types_gen::id::LEASH_KNOT && !m.removed).count())
+    };
+    leads(&mut t);
+    t.console_command("data merge entity @e[type=pig,limit=1] {Silent:1b}", false);
+    assert_eq!(leads(&mut t), (vec![true], 1));
+    t.console_command("data remove entity @e[type=pig,limit=1] leash", false);
+    assert_eq!(leads(&mut t), (vec![false], 0));
+}
+
 /// Data that says nothing new of a mob (`/data merge entity @s {data:{..}}`, as packs do it every tick)
 /// leaves it at what it was doing: whatever it does not save stays, too.
 #[test]
@@ -647,7 +802,7 @@ fn data_leaves_a_mob_at_what_it_does() {
             xp_reward, spawn_reason, unheard, unsaved, baby_age, stuck_things, sitting, anger_end, data, viewers, removed, fresh, kind, raider, boots_at,
             errand, duty, hunt, stays_until, no_jumps_until, keeps_job_until, last_hurt_by_uuid, last_hurt_by_player, last_hurt_by_player_time, last_hurt_mob,
             last_hurt_mob_time, last_damage, last_damage_tick, drop_chances, swing, death_loot, spared, impulse, locator_icon, team, unfit_target, home,
-            leash, leash_spin, boarding_cooldown, using, stabbed, in_boat, dry_below, came_as, seen_by, forced_age, forced_age_timer, age_lock_timer,
+            leash, glided, boarding_cooldown, using, stabbed, in_boat, dry_below, came_as, seen_by, forced_age, forced_age_timer, age_lock_timer,
             in_love, love_cause, owner, vibration, angry_at)
     };
     // What reading changes in vanilla, too: it faces ahead, with nothing before this place, its target and
@@ -739,4 +894,106 @@ fn data_brings_nobody_back() {
     assert!(found(&mut t));
     run(&mut t, 10);
     assert!(!t.mobs.list.contains_key(&cow));
+}
+
+/// What a mob turns into, and what a cube falls apart into, has more of the old one than its name.
+#[test]
+fn what_it_turns_into_keeps_its_data_and_effects() {
+    let mut t = sim("mob-data-turned");
+    calm(&mut t);
+    let (_p, _rx) = join(&mut t, [20.5, -60.0, 20.5]);
+    let about = "data:{x:1},active_effects:[{id:speed,duration:400,amplifier:1b}],last_hurt_by_player:[I;1,2,3,4],last_hurt_by_player_memory_time:60,Fire:90s";
+    let slime = t.summon_nbt("slime", [0.5, -60.0, 0.5], &nbt(&format!("{{NoAI:1b,Size:3,{about}}}"))).unwrap();
+    let piglin = t.summon_nbt("piglin", [5.5, -60.0, 0.5], &nbt(&format!("{{TimeInOverworld:300,FallFlying:1b,Rotation:[33f,0f],{about}}}"))).unwrap();
+    t.console_command("damage @e[type=piglin,limit=1] 1", false);
+    run(&mut t, 2);
+    assert!(!t.mobs.list.contains_key(&piglin));
+    let new = t.mobs.list.values().find(|m| m.t.name == "zombified_piglin").unwrap();
+    assert!(new.hurt_time > 0 && new.invulnerable_time == 0, "it still shows the blow, but the next one hits in full");
+    t.console_command("kill @e[type=slime]", false);
+    run(&mut t, 21);
+    assert!(!t.mobs.list.contains_key(&slime));
+    let mut seen = [0, 0];
+    for m in t.mobs.list.values().filter(|m| matches!(m.t.name, "slime" | "zombified_piglin")) {
+        let c = crate::game::mob::save::save(m);
+        assert_eq!(c.compound("data"), Some(&nbt("{x:1}")), "{}", m.t.name);
+        assert!(m.has_effect(effect::SPEED) && m.attr(attr::MOVEMENT_SPEED) > m.attrs.base(attr::MOVEMENT_SPEED), "{}", m.t.name);
+        assert!(m.last_hurt_by_player.is_none(), "nobody knows by whom");
+        seen[(m.t.name == "slime") as usize] += 1;
+    }
+    assert!(seen[0] == 1 && (2..=4).contains(&seen[1]), "{seen:?}");
+}
+
+/// Who breathes under water gets its breath back there.
+#[test]
+fn zombies_breathe_under_water() {
+    let mut t = sim("mob-data-breath");
+    calm(&mut t);
+    let (_p, _rx) = join(&mut t, [20.5, -60.0, 20.5]);
+    for c in ["fill 0 -60 0 8 -58 8 water"] {
+        t.console_command(c, false);
+    }
+    let zombie = t.summon_nbt("zombie", [2.5, -60.0, 2.5], &nbt("{NoAI:1b,Air:100s}")).unwrap();
+    let held = t.summon_nbt("zombie", [5.5, -60.0, 2.5], &nbt("{NoAI:1b,Air:100s,active_effects:[{id:breath_of_the_nautilus,duration:900}]}")).unwrap();
+    let pig = t.summon_nbt("pig", [2.5, -60.0, 5.5], &nbt("{NoAI:1b,Air:100s,active_effects:[{id:breath_of_the_nautilus,duration:900}]}")).unwrap();
+    run(&mut t, 5);
+    assert_eq!([zombie, held, pig].map(|id| t.mobs.list[&id].air), [120, 100, 100]);
+}
+
+/// A mob that data makes glide falls from no height, and wears its elytra down.
+#[test]
+fn a_gliding_mob_wears_its_elytra_down() {
+    let mut t = sim("mob-data-glide");
+    calm(&mut t);
+    let (_p, _rx) = join(&mut t, [20.5, -60.0, 20.5]);
+    let given = nbt("{NoAI:1b,NoGravity:1b,FallFlying:1b,fall_distance:9d,equipment:{chest:{id:elytra}}}");
+    let zombie = t.summon_nbt("zombie", [2.5, -40.0, 2.5], &given).unwrap();
+    run(&mut t, 1);
+    assert_eq!(t.mobs.list[&zombie].fall_distance, 1.0);
+    run(&mut t, 41);
+    let m = &t.mobs.list[&zombie];
+    assert_eq!((m.equipment[crate::game::mob::slot::CHEST].damage(), m.glided), (2, 42));
+}
+
+/// Whoever is cured, drowns or is struck by lightning in a cart goes on riding in it, with who sat on it.
+#[test]
+fn what_it_turns_into_takes_its_seat() {
+    let mut t = sim("mob-data-seats");
+    calm(&mut t);
+    let (_p, _rx) = join(&mut t, [20.5, -60.0, 20.5]);
+    let cart = nbt("{Passengers:[{id:zombie_villager,ConversionTime:3,Passengers:[{id:chicken,NoAI:1b},{id:pig,NoAI:1b}]}]}");
+    let cart = t.summon_nbt("minecart", [0.5, -60.0, 0.5], &cart).unwrap();
+    run(&mut t, 6);
+    let villager = t.passengers_of(cart)[0];
+    assert_eq!(t.mobs.list[&villager].t.name, "villager");
+    let on: Vec<_> = t.passengers_of(villager).iter().map(|id| t.mobs.list[id].t.name).collect();
+    assert_eq!(on, ["chicken"], "only the first goes over");
+    // One that is led gets off.
+    t.console_command("setblock 8 -60 8 oak_fence", false);
+    let cart = nbt("{Passengers:[{id:piglin,TimeInOverworld:290,leash:[I;8,-60,8]}]}");
+    let cart = t.summon_nbt("minecart", [5.5, -60.0, 5.5], &cart).unwrap();
+    run(&mut t, 15);
+    assert!(t.passengers_of(cart).is_empty());
+    let new = t.mobs.list.values().find(|m| m.t.name == "zombified_piglin").expect("it turned");
+    assert!(new.leash.is_some_and(|l| l.holder().is_some()));
+    // One whose lead is too short gets off, too, and the lead lies where it stands then.
+    let cart = t.summon_nbt("minecart", [-9.5, -60.0, -9.5], &nbt("{Passengers:[{id:pig,NoAI:1b,Tags:[far],leash:[I;8,-60,8]}]}")).unwrap();
+    run(&mut t, 2);
+    assert!(t.passengers_of(cart).is_empty());
+    let pig = t.mobs.list.values().find(|m| m.tags.has("far")).unwrap();
+    assert!(pig.leash.is_none() && pig.pos != [-9.5, -60.0, -9.5]);
+    let lead = t.entities.values().find(|e| matches!(e.body, super::Body::Item { .. })).expect("the lead");
+    assert!((0..3).step_by(2).all(|a| (lead.pos[a] - pig.pos[a]).abs() < 0.3), "{:?} {:?}", lead.pos, pig.pos);
+    // The dying step down as well.
+    let cart = t.summon_nbt("minecart", [-9.5, -60.0, 5.5], &nbt("{Passengers:[{id:pig,NoAI:1b,Tags:[dying]}]}")).unwrap();
+    t.console_command("damage @e[tag=dying,limit=1] 100", false);
+    let dying = t.passengers_of(cart)[0];
+    t.stop_riding(dying);
+    assert!(t.mobs.list[&dying].dead && t.mobs.list[&dying].pos[1] == -60.0 && t.mobs.list[&dying].pos != [-9.5, -60.0, 5.5]);
+    // Off a cube that falls apart one steps onto where its top was.
+    let cube = nbt("{Size:3,NoAI:1b,Health:0f,Passengers:[{id:zombie,NoAI:1b,Tags:[z]}]}");
+    t.summon_nbt("slime", [0.5, -60.0, 8.5], &cube).unwrap();
+    run(&mut t, 25);
+    let zombie = t.mobs.list.values().find(|m| m.tags.has("z")).unwrap();
+    assert!(zombie.vehicle.is_none() && (zombie.pos[1] - (-60.0 + 4.0 * 0.52)).abs() < 1e-4, "{}", zombie.pos[1]);
 }

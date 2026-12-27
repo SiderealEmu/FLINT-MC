@@ -276,6 +276,10 @@ fn known_keys(ty: &str) -> Option<&'static [&'static [&'static str]]> {
         "trial_spawner" => &[&["registered_players", "current_mobs", "cooldown_ends_at", "next_mob_spawns_at", "total_mobs_spawned", "spawn_data", "ejecting_loot_table"], &["normal_config", "ominous_config", "target_cooldown_length", "required_player_range"]],
         "vault" => &[&["config", "shared_data", "server_data"]],
         "end_gateway" => &[&["Age", "exit_portal", "ExactTeleport"]],
+        "structure_block" => &[
+            &["name", "author", "metadata", "posX", "posY", "posZ", "sizeX", "sizeY", "sizeZ", "rotation", "mirror", "mode"],
+            &["ignoreEntities", "strict", "powered", "showair", "showboundingbox", "integrity", "seed"],
+        ],
         "conduit" => &[&["Target"]],
         "sculk_catalyst" => &[&["cursors"]],
         "test_block" => &[&["mode", "message", "powered"]],
@@ -301,6 +305,17 @@ pub fn settle_items(ty: &'static str, c: &mut Compound) {
     }
     if ty == "command_block" {
         settle_as("custom_name", "LastOutput", c);
+    }
+    // (No pattern at all is written for neither.)
+    for (block, key) in [("banner", "patterns"), ("decorated_pot", "sherds")] {
+        let none = match c.get(key) {
+            Some(Tag::List(_, l)) => l.is_empty(),
+            Some(Tag::Compound(l)) => l.0.is_empty(),
+            _ => false,
+        };
+        if ty == block && none {
+            c.remove(key);
+        }
     }
     // Spawners and vaults: nothing that is as it always is, ranges and names in full.
     let own = match ty {
@@ -377,8 +392,14 @@ pub fn settle_items(ty: &'static str, c: &mut Compound) {
         }
         return;
     }
-    let Some(given) = given else { return };
-    let stack = item(given).map(|c| ItemStack::from_nbt(&c)).unwrap_or_default();
+    let stack = given.and_then(item).map(|c| ItemStack::from_nbt(&c)).unwrap_or_default();
+    if one == "RecordItem" {
+        // `setSongWithoutPlaying`: only a disc whose song is not over by then plays.
+        let song = super::blockfx::tables::song_of(&stack).and_then(super::blockfx::tables::song);
+        if !song.is_some_and(|s| c.long("ticks_since_song_started").is_some_and(|t| !s.finished(t))) {
+            c.remove("ticks_since_song_started");
+        }
+    }
     if !stack.is_empty() {
         c.insert(one, Tag::Compound(stack.to_nbt()));
     }

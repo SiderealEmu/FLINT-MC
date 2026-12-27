@@ -2913,12 +2913,18 @@ identity, so a login naming a player who is already on the console is taken as a
   [`rush_fuzz.py`](../tools/parity/rush_fuzz.py) sends what games on slow connections send: several
   things in one go, and clicks in screens that have just closed or whose block is gone (`WITH=mobs`: the same with traders,
   donkeys, and carts and boats with chests).
+  The lists of [`still`](../tools/parity/still) let `told_fuzz.py` play in a game that stands still but for single ticks:
+  chance goes away, and thousands of commands about frames, items, carts, 60 kinds of mobs, mobs that turn into others or
+  45 kinds of blocks can be compared to the last packet.
   [`brew_fuzz.py`](../tools/parity/brew_fuzz.py) puts effects on players and mobs in every way there is:
   commands, potions, arrows, clouds, food, milk, totems.
   [`herd_fuzz.py`](../tools/parity/herd_fuzz.py) lets two players feed, tame, dye, saddle, leash, ride and hit
   mobs that have anything written into them (`KIND=wolf,cat` picks kinds).
   [`guess_fuzz.py`](../tools/parity/guess_fuzz.py) clicks in screens as the real game does, which
   tells the server what it thinks each click has changed.
+- **What does data do to what it is written into?** [`data_sweep.py`](../tools/parity/data_sweep.py) takes away every field
+  of every kind of block, entity and item data and writes it wrongly in a dozen ways, and asks vanilla and Flint after
+  each command for all there is: some 47,000 questions in five minutes.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
   small scenes (crops, saplings, vines, copper, ice, dripstone, coral, bone meal, rain and snow)
   a few hundred times over on both servers, gives them their random ticks and compares how often

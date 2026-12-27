@@ -1116,6 +1116,18 @@ impl Sim {
         self.store_listener(pos);
     }
 
+    /// The data of a block for another one that is to have the same.
+    pub(in crate::game::sim) fn data_to_copy(&mut self, pos: [i32; 3]) -> Option<Compound> {
+        self.store_live_block(pos);
+        let mut c = self.world.block_entity(pos[0], pos[1], pos[2])?;
+        // (A new jigsaw's joint turns, one whose data says nothing of it goes by its block.)
+        super::structblock::data_defaults(&mut c, self.bs(pos));
+        if c.str("id") == Some("minecraft:end_gateway") {
+            self.gateway_as_it_is(pos, &mut c);
+        }
+        Some(c)
+    }
+
     /// The same without writing anything back first: what a reader that may not change
     /// the world sees (an `nbt` text component). A running spawner shows what was last stored.
     pub(in crate::game::sim) fn block_entity_view(&self, pos: [i32; 3]) -> Option<Compound> {
@@ -1201,6 +1213,7 @@ impl Sim {
                 crate::game::be_data::keep_unread(ty, || self.world.block_entity(x, y, z), &mut c);
                 crate::game::container::settle_items(ty, &mut c);
                 match ty {
+                    "jukebox" => self.jukebox_read(*pos, &mut c),
                     "lectern" => self.lectern_loaded(*pos, &mut c),
                     "sign" | "hanging_sign" => self.sign_loaded(*pos, &mut c),
                     _ => {}

@@ -459,8 +459,11 @@ impl Behavior for Cube {
             self.deal_damage(m, cx, player);
         }
     }
+    fn splits(&self, m: &Mob) -> bool {
+        size(m) > 1
+    }
     fn removed_dead(&self, m: &mut Mob, cx: &mut Cx) {
-        if size(m) > 1 {
+        if self.splits(m) {
             let count = 2 + m.rng.int(3);
             split(m, cx, count, |_| {});
         }
@@ -523,14 +526,13 @@ pub(super) fn split(m: &mut Mob, cx: &mut Cx, count: i32, set_up: fn(&mut Mob)) 
         to.old_pos = to.pos;
         to.yaw = m.rng.float() * 360.0;
         to.old_yaw = to.yaw;
-        to.head_yaw = to.yaw;
-        to.body_yaw = to.yaw;
+        to.head_yaw = m.rng.float() * 360.0;
         to.pitch = 0.0;
         set_up(&mut to);
         if cx.ask_splits {
             young.push(Spawned(Box::new(to)));
         } else {
-            cx.push(Action::Converted { from: m.id, team: m.team.clone(), mob: Spawned(Box::new(to)) });
+            cx.push(Action::Converted { from: m.id, rider: None, mount: None, team: m.team.clone(), mob: Spawned(Box::new(to)) });
         }
     }
     if cx.ask_splits {

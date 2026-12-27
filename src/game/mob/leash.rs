@@ -57,6 +57,9 @@ pub enum Note {
     Carried { holder: i32 },
     /// A leashed entity does not ride (`setLeashedTo` ends with `stopRiding`).
     Dismount { mob: i32 },
+    /// The same, but the lead was too short for where it sits and fell off at once: it lies where
+    /// the entity got off.
+    Snapped { mob: i32 },
 }
 
 pub fn lead() -> ItemStack {
@@ -160,18 +163,22 @@ pub fn drop(m: &mut Mob, cx: &mut Cx, drop_lead: bool) {
 }
 
 /// The same inside `tick`, where a knot that is only about to be made counts as there
-/// (vanilla has made it by now): the lead goes, and no holder needs to hear of it.
-fn let_go(m: &mut Mob, cx: &mut Cx, drop_lead: bool) {
+/// (vanilla has made it by now): the lead goes, and no holder needs to hear of it. `gets_off`: it
+/// was tied in this tick and leaves its seat for that.
+fn let_go(m: &mut Mob, cx: &mut Cx, gets_off: bool, drop_lead: bool) {
+    match (drop_lead, gets_off) {
+        (true, true) => cx.push(Action::Leash(Note::Snapped { mob: m.id })),
+        (true, false) => cx.push(Action::DropItem { pos: m.pos, stack: lead(), vel: None }),
+        (false, true) => cx.push(Action::Leash(Note::Dismount { mob: m.id })),
+        (false, false) => {}
+    }
     if !matches!(m.leash, Some(Leash::Knot(_))) {
-        return drop(m, cx, drop_lead);
+        return drop(m, cx, false);
     }
     m.leash = None;
     m.leash_spin = 0.0;
     if m.t.is_a(base::MOB) {
         m.home = None;
-    }
-    if drop_lead {
-        cx.push(Action::DropItem { pos: m.pos, stack: lead(), vel: None });
     }
 }
 
@@ -271,12 +278,14 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     let Some(leash) = m.leash else { return };
     let scene = cx.scene;
     let me_ok = is_alive(m);
+    // Whoever is tied now gets off what it rides.
+    let mut gets_off = false;
     // restoreLeashFromSave, then the holder as it is now.
     let holder = match leash {
         Leash::Uuid(u) => match scene.by_uuid(u) {
             Some(e) => {
-                let (_, riding) = attach(m, Leash::Entity(e.id, u));
-                if riding {
+                gets_off = attach(m, Leash::Entity(e.id, u)).1;
+                if gets_off {
                     cx.push(Action::Leash(Note::Dismount { mob: m.id }));
                 }
                 Some(e)
@@ -294,25 +303,22 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
         Leash::Knot(p) => {
             match knot_in_scene(cx, p) {
                 Some(k) => {
-                    let (_, riding) = attach(m, Leash::Tied(k, p));
-                    if riding {
+                    gets_off = attach(m, Leash::Tied(k, p)).1;
+                    if gets_off {
                         cx.push(Action::Leash(Note::Dismount { mob: m.id }));
                     }
                     scene.get(k)
                 }
                 None if !me_ok => {
                     // Dead on arrival: no knot is made for it.
-                    if cx.entity_drops {
-                        cx.push(Action::DropItem { pos: m.pos, stack: lead(), vel: None });
-                    }
-                    m.leash = None;
-                    m.leash_spin = 0.0;
+                    let_go(m, cx, m.vehicle.is_some(), cx.entity_drops);
                     return;
                 }
                 None => {
                     // The simulation makes the knot after this pass; until then the
                     // fence block stands in for it.
                     cx.push(Action::Leash(Note::Tie { mob: m.id, pos: p }));
+                    gets_off = m.vehicle.is_some();
                     None
                 }
             }
@@ -324,7 +330,7 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
         (_, Some(e)) if me_ok && interacts(e) => Holder::of(e, cx),
         _ => {
             // Either end is gone: the lead comes off, as an item where things drop.
-            drop(m, cx, cx.entity_drops);
+            let_go(m, cx, gets_off, cx.entity_drops);
             return;
         }
     };
@@ -352,7 +358,7 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
             block: 0,
         });
         // leashTooFarBehaviour
-        let_go(m, cx, true);
+        let_go(m, cx, gets_off, true);
         if m.t.is_a(base::MOB) {
             m.ai.goals.set_flag(flag::MOVE, false);
         }
