@@ -381,7 +381,7 @@ fn legacy_chain(chain: &[String]) -> Result<Identity, String> {
         skin_note: None,
         platform: -1,
         device_id: String::new(),
-            came_by: String::new(),
+        came_by: String::new(),
         verified: false,
         playfab_id: String::new(),
         primary_playfab_id: None,
