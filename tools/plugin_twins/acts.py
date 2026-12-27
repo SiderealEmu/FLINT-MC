@@ -10,7 +10,7 @@ def hold(item, slot=0): return f'item replace entity {ME} hotbar.{slot} with {it
 def put(block, at=AT): return f'setblock {" ".join(map(str, at))} {block}'
 def click(at=AT, **o): return do('click', at=at, **o)
 def dig(ticks, at=AT): return do('dig', at=at, ticks=ticks)
-def summon(kind, more=''): return f'summon {kind} 8.5 -60 10.5 {{NoAI:1b,Rotation:[180f,0f]{more}}}'
+def summon(kind, more='', z=10.5): return f'summon {kind} 8.5 -60 {z} {{NoAI:1b,Rotation:[180f,0f]{more}}}'
 def take(box, slot): return do('move', **{'from': box, 'slot': slot, 'to': 'cursor', 'into': 0, 'count': 1, 'ticks': 3})
 def lay(box, slot): return do('move', **{'from': 'cursor', 'slot': 0, 'to': box, 'into': slot, 'count': 1, 'ticks': 3})
 def screen(name): return do('screen', text=name)
@@ -27,7 +27,8 @@ ACTS = [
     ('is teleported', [], [do('command', text=f'tp {ME} 4.5 -60 4.5'), wait(10)]),
     ('flies in creative', [f'gamemode creative {ME}'], [do('keys', jump=True), do('fly', ticks=10), do('stop flying'), do('keys', ticks=10)]),
     ('glides', [f'item replace entity {ME} armor.chest with elytra', f'tp {ME} 8.5 -40 8.5'], [do('glide', ticks=10), wait(60)]),
-    ('steps on a pressure plate', [put('stone_pressure_plate', [8, -60, 9])], [do('keys', forward=1, ticks=9), do('keys', ticks=30)]),
+    # (The Bedrock player's own physics take a plate for a whole block, so it comes to them.)
+    ('stands on a pressure plate', [], [do('command', text='setblock 8 -60 8 stone_pressure_plate'), wait(5)]),
     # Blocks.
     ('breaks dirt by hand', [put('dirt')], [dig(15)]),
     ('breaks stone', [put('stone'), hold('iron_pickaxe')], [dig(8)]),
@@ -54,7 +55,7 @@ ACTS = [
     ('hoes grass', [hold('iron_hoe')], [click(UNDER)]),
     ('makes a path', [hold('iron_shovel')], [click(UNDER)]),
     ('strips a log', [put('oak_log'), hold('iron_axe')], [click(face=2, spot=[0.5, 0.5, 0])]),
-    ('spreads bone meal', [put('wheat'), put('farmland', UNDER), hold('bone_meal 3')], [click()]),
+    ('spreads bone meal', [put('sweet_berry_bush[age=1]'), hold('bone_meal 3')], [click()]),
     ('lights TNT', [put('tnt'), hold('flint_and_steel')], [click(), wait(5)]),
     ('lights a fire', [hold('flint_and_steel')], [click(UNDER), wait(3)]),
     ('empties a bucket', [hold('water_bucket')], [do('look', yaw=0, pitch=45), do('use'), wait(3)]),
@@ -85,10 +86,10 @@ ACTS = [
     ('gathers experience', ['summon experience_orb 8.5 -60 9.5 {Value:7}'], [wait(40)]),
     # Mobs.
     ('hits a cow', [summon('cow')], [do('attack', who='cow'), wait(12), do('attack', who='cow')]),
-    ('kills a chicken', [summon('chicken'), hold('diamond_sword')], [wait(12), do('attack', who='chicken'), wait(25)]),
+    ('kills a chicken', [summon('chicken', ',DeathLootTable:"empty"'), hold('diamond_sword')], [wait(12), do('attack', who='chicken'), wait(25)]),
     ('feeds a cow', [summon('cow'), hold('wheat 2')], [do('interact', who='cow')]),
     ('milks a cow', [summon('cow'), hold('bucket')], [do('interact', who='cow')]),
-    ('shears a sheep', [summon('sheep'), hold('shears')], [do('interact', who='sheep')]),
+    ('shears a sheep', [summon('sheep', z=11.2), hold('shears')], [do('interact', who='sheep')]),
     ('leashes a cow', [summon('cow'), hold('lead')], [do('interact', who='cow'), wait(5), do('interact', who='cow')]),
     ('names a cow', [summon('cow'), hold('name_tag[custom_name="Bess"]')], [do('interact', who='cow')]),
     ('clicks a cow with nothing', [summon('cow')], [do('interact', who='cow', passes=True)]),

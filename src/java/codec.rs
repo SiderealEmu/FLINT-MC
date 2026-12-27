@@ -131,11 +131,13 @@ pub struct FrameWriter {
     tmp: Vec<u8>,
     /// The client is of an older version: what goes to it (and what comes) is turned.
     pub older: Option<Box<super::older::Older>>,
+    /// The client takes its dimension for another one, and hears of the land in its terms.
+    pub fit: Option<super::stay::Fit>,
 }
 
 impl FrameWriter {
     pub fn new(level: u32) -> Self {
-        Self { out: Vec::with_capacity(4 * 1024), cipher: None, threshold: None, level, body: Vec::with_capacity(256), tmp: Vec::new(), older: None }
+        Self { out: Vec::with_capacity(4 * 1024), cipher: None, threshold: None, level, body: Vec::with_capacity(256), tmp: Vec::new(), older: None, fit: None }
     }
 
     pub fn enable_encryption(&mut self, key: &[u8; 16], iv: &[u8; 16]) {
@@ -197,10 +199,23 @@ impl FrameWriter {
     /// Frame a complete packet body (id + payload).
     #[inline]
     pub fn frame(&mut self, body: &[u8]) {
+        if let Some(fit) = self.fit
+            && super::stay::Fit::turns(body)
+        {
+            return self.fitted(fit, body);
+        }
         if self.older.is_some() {
             return self.turned(body);
         }
         self.put(body);
+    }
+
+    #[cold]
+    fn fitted(&mut self, fit: super::stay::Fit, body: &[u8]) {
+        match fit.turn(body) {
+            Ok(b) => self.put(&b),
+            Err(e) => log::warn!("a packet about land cannot be told in terms of another dimension: {e:?}"),
+        }
     }
 
     /// The same for a client of an older version, which may get another packet, or several.
@@ -249,15 +264,15 @@ impl FrameWriter {
     /// Frame a packet whose body is `head ++ tail`, where `tail` is shared and
     /// precompressed. No compression work happens here.
     pub fn frame_spliced(&mut self, head: &[u8], tail_raw: &[u8], tail: &SplicedTail) {
-        if self.older.is_some() {
+        if self.older.is_some() || self.fit.is_some() {
             let mut body = head.to_vec();
             if tail_raw.len() == tail.len {
                 body.extend_from_slice(tail_raw);
             } else if !tail.unpack(&mut body) {
-                log::warn!("a shared packet could not be unpacked for a client of an older version");
+                log::warn!("a shared packet could not be unpacked to be told in another way");
                 return;
             }
-            return self.turned(&body);
+            return self.frame(&body);
         }
         let total = head.len() + tail.len;
         debug_assert!(tail_raw.len() == tail.len || total >= self.threshold.unwrap_or(usize::MAX));
