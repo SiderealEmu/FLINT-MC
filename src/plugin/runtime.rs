@@ -49,7 +49,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.146.0";
+pub const API_VERSION: &str = "0.147.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -1247,6 +1247,7 @@ impl Runtime {
                 if out.plants.is_none() {
                     out.plants = c.plants_in_wind.map(|s| (p.info.id.clone(), s));
                 }
+                out.glowing.extend(c.glowing_pictures.into_iter().map(|g| (p.info.id.clone(), g)));
                 if !c.enchantments.is_empty() {
                     enchantments.push((p.info.clone(), c.enchantments, !p.off && p.why.is_none()));
                 }
