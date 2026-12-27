@@ -54,6 +54,7 @@ const SDK_APACHE: &str = include_str!("../../plugin-sdk/LICENSE-APACHE");
 const HELLO: &str = include_str!("../../plugin-sdk/examples/hello/src/lib.rs");
 /// And its tests (`flint --test-plugin`).
 const HELLO_TESTS: &str = include_str!("../../plugin-sdk/examples/hello/tests/hello.test");
+const AGENTS: &str = include_str!("starter/agents.md");
 /// Where the SDK is in the plugin's folder.
 const SDK: &str = "flint-plugin";
 /// Where the pages are that the guide links to.
@@ -279,6 +280,20 @@ impl Language {
         }
     }
 
+    /// How a call of the API is spelled in it, and what the SDK's own page is about.
+    fn says(self) -> (&'static str, &'static str) {
+        match self {
+            Language::Rust => ("`set_health`", "the guide: how plugins are written, and what they can do."),
+            Language::Java => ("`setHealth`", "how plugins are written in Java."),
+            Language::Kotlin => ("`setHealth`", "how plugins are written in Java and Kotlin."),
+            Language::JavaScript => ("`setHealth`", "how plugins are written in JavaScript."),
+            Language::TypeScript => ("`setHealth`", "how plugins are written in JavaScript and TypeScript."),
+            Language::Python => ("`set_health`", "how plugins are written in Python."),
+            Language::Go => ("`SetHealth`", "how plugins are written in Go."),
+            Language::CSharp => ("`SetHealth`", "how plugins are written in C#."),
+        }
+    }
+
     /// What to type to build a plugin, what that makes, and where the tools for it are from.
     fn build(self, id: &str) -> (&'static str, String, &'static str) {
         match self {
@@ -305,6 +320,25 @@ impl Language {
             }
         }
     }
+}
+
+/// `AGENTS.md`, for whoever works on the plugin and has not seen Flint before, coding agents above all.
+fn agents(language: Language, id: &str, code: &str) -> String {
+    let ((build, made, tools), (spelled, page)) = (language.build(id), language.says());
+    let build: Vec<&str> = build.lines().map(str::trim).collect();
+    let guide = if language == Language::Rust { "README.md" } else { "GUIDE.md" };
+    let parts = [
+        ("{build}", build.join("\n")),
+        ("{made}", made),
+        ("{tools}", tools.to_string()),
+        ("{spelled}", spelled.to_string()),
+        ("{page}", page.to_string()),
+        ("{guide}", guide.to_string()),
+        ("{code}", code.to_string()),
+        ("{sdk}", SDK.to_string()),
+        ("{id}", id.to_string()),
+    ];
+    parts.into_iter().fold(text(AGENTS), |t, (from, to)| t.replace(from, &to))
 }
 
 /// Make the folder, or renew the SDK in one that was made before. Says what was done and what
@@ -348,6 +382,9 @@ pub fn make(folder: &Path, language: Option<&str>) -> Result<String, String> {
     let mut files = language.plugin(&id);
     files.push(github::workflow(language, &id));
     let code = files.iter().find(|f| f.0.starts_with("src/")).or(files.first()).map_or("", |f| &f.0).to_string();
+    files.push(("AGENTS.md".into(), agents(language, &id, &code)));
+    // (Claude Code reads this one.)
+    files.push(("CLAUDE.md".into(), "@AGENTS.md\n".into()));
     let bytes = language.bytes()?;
     write(files)?;
     write(language.sdk())?;
@@ -514,6 +551,7 @@ mod tests {
                 assert_eq!(config["compilerOptions"]["checkJs"].as_bool(), (code == "plugin.js").then_some(true));
             }
             assert!(!crate::playtest::script::Script::read(&read("tests/hello.test")).unwrap().tests.is_empty());
+            assert!(read("AGENTS.md").contains(&format!("The code is in `{code}`, and the build makes `ruby-shop.wasm`.")) && read("CLAUDE.md") == "@AGENTS.md\n");
 
             std::fs::write(folder.join(code), "mine").unwrap();
             std::fs::write(folder.join("flint-plugin/wit/flint.wit"), "package flint:plugin@0.60.0;\n").unwrap();
@@ -522,6 +560,28 @@ mod tests {
             assert!(read(code) == "mine" && read("flint-plugin/wit/flint.wit").contains(API_VERSION));
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What coding agents read first is there for every language, and leads to pages and parts of them that there are.
+    #[test]
+    fn agents_are_told_where_things_are() {
+        use Language::*;
+        for language in [Rust, Java, Kotlin, JavaScript, TypeScript, Python, Go, CSharp] {
+            let (files, page) = (language.sdk(), agents(language, "ruby-shop", "the/code"));
+            let read = |name: &str| files.iter().find(|f| f.0 == name).map(|f| f.1.clone());
+            assert!(!page.contains(['{', '}']) && page.starts_with("# ruby-shop, ") && page.contains("`the/code`"), "{page}");
+            let mut links = 0;
+            for link in page.split("](").skip(1).filter_map(|l| l.split(')').next()) {
+                let (file, part) = link.split_once('#').unwrap_or((link, ""));
+                let there = read(file).unwrap_or_else(|| panic!("no {file}"));
+                assert!(part.is_empty() || there.lines().any(|l| l.starts_with('#') && anchor(l.trim_start_matches('#').trim()) == part), "{link}");
+                links += 1;
+            }
+            assert_eq!(links, 3);
+            for name in ["wit/flint.wit", "guide/events.md", "guide/data.md"] {
+                assert!(page.contains(&format!("`{SDK}/{name}`")) && read(&format!("{SDK}/{name}")).is_some());
+            }
+        }
     }
 
     #[test]
