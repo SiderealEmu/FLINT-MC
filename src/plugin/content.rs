@@ -431,6 +431,8 @@ pub struct JavaPack {
     /// SHA-1 of the zip, as 40 hex digits: how the client knows a copy it already has.
     pub sha1: String,
     pub id: Uuid,
+    /// What its numbers stand for (`Zip::means`): another number, another meaning.
+    pub means: u64,
 }
 
 impl JavaPack {
@@ -446,9 +448,10 @@ impl JavaPack {
     }
 
     fn of(zip: Zip) -> JavaPack {
+        let means = zip.means();
         let zip = zip.finish();
         let hash = Sha1::digest(&zip);
-        JavaPack { sha1: crate::skin::hex(&hash), id: uuid_of(&hash), zip: zip.into() }
+        JavaPack { sha1: crate::skin::hex(&hash), id: uuid_of(&hash), zip: zip.into(), means }
     }
 }
 

@@ -14,6 +14,18 @@ use std::io::Write;
 const DOS_TIME: u16 = 0;
 const DOS_DATE: u16 = 0x21;
 
+/// What one file adds to `Zip::means`.
+fn meaning(name: &str, data: &[u8]) -> u64 {
+    let mut path = name.strip_prefix("assets/").unwrap_or_default().split('/');
+    let data = match path.nth(1) {
+        Some("blockstates" | "font" | "sounds.json") => data,
+        Some("items" | "equipment") => &[],
+        _ => return 0,
+    };
+    let fold = |h: u64, bytes: &[u8]| bytes.iter().fold(h, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    fold(fold(fold(0xcbf2_9ce4_8422_2325, name.as_bytes()), &[0]), data)
+}
+
 #[derive(Default)]
 pub struct Zip {
     out: Vec<u8>,
@@ -22,6 +34,7 @@ pub struct Zip {
     /// Folders already written (packs name the folders of their files, as zip tools do).
     dirs: Vec<String>,
     files: std::collections::BTreeSet<String>,
+    means: u64,
 }
 
 impl Zip {
@@ -42,6 +55,7 @@ impl Zip {
             debug_assert!(false, "a pack has two files {name}");
             return;
         }
+        self.means = self.means.wrapping_add(meaning(name, data));
         let mut at = 0;
         while let Some(i) = name[at..].find('/') {
             at += i + 1;
@@ -57,6 +71,13 @@ impl Zip {
             Some(p) => self.entry(name, data, &p, 8, 0),
             None => self.entry(name, data, data, 0, 0),
         }
+    }
+
+    /// What it says that a game cannot see for itself: which states are which blocks and which
+    /// characters which pictures, what sounds there are, and the names of the items. (Not what
+    /// any of that looks like.) The order of the files does not matter.
+    pub fn means(&self) -> u64 {
+        self.means
     }
 
     /// The paths of the files in it so far.

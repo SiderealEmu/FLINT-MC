@@ -113,6 +113,11 @@ in the table: the server does the digging of those for every player. A table of 
 knows is skipped and not answered, so an old mod on a newer server just leaves the player
 with the no-mod behaviour.
 
+After a [live update](../docs/live-updates.md) that brought other plugins the server sends the
+table again in play, on the same channel and with the shapes after it, and then every chunk; a
+table without blocks takes back what was there. The mod goes by the newest and answers as before.
+The same goes for the animations below.
+
 ### Shapes
 
 Right after the table comes `flint:shapes`, if any of the blocks has a shape that its carrier does

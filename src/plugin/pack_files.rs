@@ -17,7 +17,7 @@ const MAX_SETTINGS: usize = 1024;
 const MAX_SETTING_NAME: usize = 64;
 const MAX_SETTING_VALUE: usize = 256;
 /// The channel the companion mod is sent the look settings on, and their layout's version.
-const LOOK_CHANNEL: &str = "flint:look";
+pub const LOOK_CHANNEL: &str = "flint:look";
 const LOOK_VERSION: i32 = 1;
 
 /// The plugins' own files for the two packs, by their full path in them, and the look

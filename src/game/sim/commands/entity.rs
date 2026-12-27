@@ -172,6 +172,7 @@ impl Sim {
     /// Newcomers play in this mode from now on; how many were put into it (`force-gamemode`).
     pub(super) fn default_gamemode(&mut self, g: u8) -> i32 {
         self.s.gamemode = g;
+        self.cmd.control.gamemode.store(g, std::sync::atomic::Ordering::Relaxed);
         self.broadcast_all(Event::Cmd(Arc::new(crate::game::command_out::CmdEvent::DefaultGameMode(g))));
         let mut n = 0;
         if self.cmd.admin.settings.force_gamemode {

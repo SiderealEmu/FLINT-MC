@@ -39,6 +39,9 @@ mod bossbars;
 mod cmd;
 mod farewell;
 mod held;
+mod mod_told;
+mod pack_again;
+pub use mod_told::told_mods;
 mod shown;
 mod full_picture;
 mod plugin_blocks;
@@ -589,6 +592,8 @@ fn url_decode(s: &str) -> Option<String> {
 
 /// The address a client dialled to reach this server (from its handshake), and the one
 /// its connection arrived at.
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
 struct Dialled {
     host: String,
     port: u16,
@@ -841,16 +846,6 @@ struct Setup {
 /// What a player plays with, as far as the game tells.
 fn played_on(c: &Conn, brand: String) -> Arc<PlayedOn> {
     Arc::new(PlayedOn { version: super::older::called(c.protocol()).into(), brand, ..Default::default() })
-}
-
-/// What the companion mod is told of plugins before it plays: their blocks and shapes, how they want the
-/// world to look, and how players' bodies may move.
-pub fn told_mods() -> Vec<Vec<u8>> {
-    let content = content::get();
-    let look = content.and_then(|c| c.look_payload());
-    let moves = content.and_then(|c| crate::plugin::player_moves::payload(c.moves()));
-    let own_body = content.filter(|c| c.own_body).map(|_| crate::plugin::own_body::payload(true));
-    [plugin_blocks::companion_table(), plugin_blocks::companion_shapes(), look, moves, own_body].into_iter().flatten().collect()
 }
 
 /// The configuration state: registries, packs, and what the client says about itself.
@@ -1112,18 +1107,7 @@ fn run_task(c: &mut Conn, task: Option<CfgTask>, cfg: &Config, shared: &Shared, 
             });
         }
         Some(CfgTask::PluginPack) => match content::get().map(|c| &c.java) {
-            Some(p) => {
-                let url = plugin_pack_url(cfg, dialled, &p.sha1);
-                let required = cfg.plugins.require_pack;
-                c.send(cb::CFG_RESOURCE_PACK_PUSH, |b| {
-                    b.uuid(&p.id);
-                    b.str(&url);
-                    b.str(&p.sha1);
-                    b.bool(required);
-                    b.bool(true); // with a line for the question
-                    b.text_nbt("It holds the look of the items this server's plugins add.");
-                });
-            }
+            Some(p) => pack_again::push_plugin_pack(c, cb::CFG_RESOURCE_PACK_PUSH, p, &plugin_pack_url(cfg, dialled, &p.sha1), cfg.plugins.require_pack),
             None => c.finish_configuration(),
         },
         Some(CfgTask::LookPack) => {
@@ -1215,6 +1199,7 @@ async fn login(
     p.companion = companion;
     p.animates = animates;
     p.reg.has_mod(companion > 0 || animates);
+    p.pack_told = Some(pack_again::PackTold::new(dialled));
     p.set_has_pack(has_pack);
     p.took_trip();
     if p.c.hears.is_some() {
@@ -1301,8 +1286,12 @@ pub struct Record {
     animates: bool,
     /// The channels that mods in the client listen to (`plugin::mods`).
     mod_channels: Vec<String>,
+    /// What the companion mod was told of plugins, if there is one (None: not recorded).
+    mod_told: Option<mod_told::Told>,
     /// The client loaded the pack built from what plugins add.
     has_pack: bool,
+    /// Which one it was offered (None: not recorded).
+    pack: Option<pack_again::PackTold>,
     /// Which tags the client has (`tags_told`; 0: not recorded).
     tags: u64,
     /// Every entity the client was shown.
@@ -1492,7 +1481,9 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
         // (The game starts anew, and a client says this only once.)
         game.send(ToGame::FromMod { id: join.id, channel: mods::REGISTER.into(), data: mods::list(&p.mod_channels) });
     }
+    p.pack_told = rec.pack.clone();
     p.set_has_pack(rec.has_pack);
+    p.offer_pack_again(&cfg);
     play(p, peer, rx, join, Some(rec)).await
 }
 
@@ -1724,6 +1715,9 @@ struct Play {
     mod_channels: Vec<String>,
     /// The client loaded the pack built from what plugins add.
     has_pack: bool,
+    /// Which one it was offered (None: an older Flint did not say), and whether it has to take it.
+    pack_told: Option<pack_again::PackTold>,
+    pack_required: bool,
     /// Its spyglasses are another item to it, and the one in this slot is looked through
     /// (`Event::Spyglass`).
     spyglass: (bool, Option<u8>),
@@ -1880,6 +1874,8 @@ impl Play {
             animates: false,
             mod_channels: Vec::new(),
             has_pack: false,
+            pack_told: None,
+            pack_required: false,
             spyglass: (false, None),
             menu_pictures: None,
             ride_keys: 0,
@@ -1955,8 +1951,10 @@ impl Play {
             teleport_id: self.teleport_id,
             companion: self.companion,
             animates: self.animates,
+            mod_told: Some(mod_told::here().clone()),
             mod_channels: self.mod_channels.clone(),
             has_pack: self.has_pack,
+            pack: self.pack_told.clone(),
             tags: tags_told(&data::java_tags_or_vanilla()),
             entities,
             chunks: sorted(self.loaded.iter().map(|p| [p.x, p.z])),
@@ -2431,6 +2429,9 @@ impl Play {
             b.bool(locked);
         });
         self.abilities();
+        if let Some(told) = &rec.mod_told {
+            self.tell_mod_again(told);
+        }
         // (Before the recipes, which may name them.)
         let tags = data::java_tags_or_vanilla();
         if rec.tags != tags_told(&tags) {
@@ -3644,10 +3645,14 @@ impl Play {
                 if let Some(known) = mods::listens(&self.mod_channels, channel, r.peek_rest()) {
                     self.mod_channels = known;
                 }
+                if self.mod_answers(data) {
+                    return Ok(());
+                }
                 if mods::heard(channel) {
                     self.game.send(ToGame::FromMod { id: me, channel: channel.to_string(), data: r.rest().to_vec() });
                 }
             }
+            sb::PLAY_RESOURCE_PACK => self.pack_answer(&mut r)?,
             sb::PLAYER_LOADED => {
                 self.game.send(ToGame::Loaded { id: me });
             }

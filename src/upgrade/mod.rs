@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use told::{Online, Told};
+use told::{InTheWay, Online, Told};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -104,6 +104,10 @@ struct Global {
     /// The file that the last update took: the one this process was started from by an older one,
     /// then the one it hands over to.
     taken: Mutex<Option<OnDisk>>,
+    /// Flint looks at its own file by itself (`watch_binary`).
+    watches: AtomicBool,
+    /// An update to that file goes on when these players have left.
+    waits: Mutex<Option<Online>>,
     ctx: Mutex<Option<Ctx>>,
     /// The older process this one took over from: it relays the sessions it still holds.
     upstream: Mutex<Option<Arc<Mux>>>,
@@ -142,6 +146,8 @@ fn g() -> &'static Global {
         inherited: Default::default(),
         busy: AtomicBool::new(false),
         taken: Default::default(),
+        watches: AtomicBool::new(false),
+        waits: Default::default(),
         ctx: Default::default(),
         upstream: Default::default(),
         legacy: Default::default(),
@@ -783,6 +789,7 @@ pub async fn run_with(exe: Option<PathBuf>, rewind: Option<Rewind>) -> Result<St
     let none = if rewind.is_none() { Some(crate::backup::hold_off().await) } else { None };
     let exe = exe.unwrap_or_else(|| ctx.exe.clone());
     *g.taken.lock() = OnDisk::look(&exe);
+    *g.waits.lock() = None;
     let r = run_inner(&ctx, exe, rewind).await;
     if r.is_err() {
         crate::terminal::shared(false);
@@ -907,10 +914,10 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
         // (Asked now as well, so that a hopeless update stops nobody.)
         Ok((s, told, edits)) => match in_the_way(&check, told.as_ref()) {
             None => Ok((s, told, edits)),
-            Some(why) => {
+            Some(w) => {
                 // (Ended before it hears that nobody talks to it any more, and complains.)
                 let _ = starting.child.kill();
-                Err((why, Some(&mut starting.child)))
+                Err((put_off(ctx, &exe, rewind.is_some(), w), Some(&mut starting.child)))
             }
         },
         Err(e) => Err(e),
@@ -943,7 +950,7 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let paused = Instant::now();
-    let why = stopping().or_else(|| in_the_way(&check, told.as_ref()));
+    let why = stopping().or_else(|| in_the_way(&check, told.as_ref()).map(|w| put_off(ctx, &exe, rewind.is_some(), w)));
     if let Some(why) = why {
         let _ = child.kill();
         let _ = child.wait();
@@ -1140,21 +1147,36 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
 
 /// Whether the players who are online now (those whose games the new version speaks with) could
 /// not go on with it, and why. `told`: what it tells players who join.
-fn in_the_way(check: &Check, told: Option<&Told>) -> Option<String> {
-    let mut online = Online::default();
-    for c in g().conns.lock().values() {
-        match c.edition {
-            Edition::Java => {
-                online.java |= check.java;
-                online.java_mod |= check.java && c.has_mod;
-            }
-            Edition::Bedrock => online.bedrock |= check.bedrock,
-        }
-    }
+fn in_the_way(check: &Check, told: Option<&Told>) -> Option<InTheWay> {
+    let online = online(check.java, check.bedrock);
     if !(online.java || online.bedrock) {
         return None;
     }
     Told::here().stands_in_the_way(told?, online)
+}
+
+/// Who is online now, of the editions asked for.
+fn online(java: bool, bedrock: bool) -> Online {
+    let mut online = Online::default();
+    for c in g().conns.lock().values() {
+        match c.edition {
+            Edition::Java => {
+                online.java |= java;
+                online.java_mod |= java && c.has_mod;
+            }
+            Edition::Bedrock => online.bedrock |= bedrock,
+        }
+    }
+    online
+}
+
+/// What is said of an update that players stand in the way of: `watch_binary` goes on with it
+/// when they have left, if it is one to the file that it looks at.
+fn put_off(ctx: &Ctx, exe: &std::path::Path, rewinds: bool, w: InTheWay) -> String {
+    let by_itself = g().watches.load(Ordering::Acquire) && !rewinds && exe == ctx.exe;
+    *g().waits.lock() = by_itself.then_some(w.who);
+    let then = if by_itself { "Flint tries again by itself when they have left" } else { "ask for the update again when they have left, or restart the server" };
+    format!("{}; {then}", w.why)
 }
 
 /// How a new version that ended says why, after ": " (nothing if it did not).
@@ -1285,6 +1307,7 @@ pub async fn watch_binary() {
     let from = g().taken.lock().clone().filter(|f| f.path == OnDisk::name(&exe));
     let mut current = from.or_else(|| OnDisk::look(&exe));
     let mut seen = current.clone();
+    g().watches.store(true, Ordering::Release);
     loop {
         tokio::time::sleep(Duration::from_secs(2)).await;
         if is_handed_over() {
@@ -1292,6 +1315,13 @@ pub async fn watch_binary() {
         }
         let now = OnDisk::look(&exe);
         if now.is_none() || now == current {
+            let gone = now.is_some() && now == *g().taken.lock() && g().waits.lock().is_some_and(|who| !who.meets(online(true, true)));
+            if gone && !g().busy.load(Ordering::Acquire) {
+                log::info!("The players whom the update to {} waited for have left: updating", exe.display());
+                if run(None).await.is_ok() {
+                    return;
+                }
+            }
             seen = now;
             continue;
         }

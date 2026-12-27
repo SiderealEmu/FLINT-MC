@@ -126,6 +126,10 @@ impl Older {
             }
         }
         match id {
+            sb::PLAY_RESOURCE_PACK => {
+                self.pack_answer(id, r.rest());
+                return Ok(());
+            }
             sb::INTERACT if v < V26_1 => return self.interact(r),
             // Arms were swung by the client for whatever it did; the other hand only ever moved
             // for a use, which the server shows by itself.

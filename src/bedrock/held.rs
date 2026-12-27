@@ -75,6 +75,10 @@ const OFTEN: Duration = Duration::from_millis(700);
 /// The numbers of an actor that lead its fox: their keys, how an expression reads them, and what
 /// the body's angles are when they are 0, as for a client that has not got them.
 const LED: [(u32, &str, f64); 3] = [(43, "q.mark_variant", 90.0), (104, "q.skin_id", 0.0), (2, "q.variant", -180.0)];
+/// After so many rounds of repeats beside its player a client is taken to have the animations, and
+/// hears of them in one round of so many (`Told::is_due`).
+const SURE: u8 = 12;
+const SELDOM: u32 = 12;
 /// How many of them are a degree.
 const FINE: f64 = 100.0;
 /// A turn of less than this (in hundredths of a degree) waits for more: a ship on the waves turns
@@ -829,6 +833,8 @@ pub struct Told {
     was_led: bool,
     /// When it last got an expression.
     at: Instant,
+    /// How many rounds of repeats it has had with the player beside it (`is_due`).
+    beside: u8,
     pub item: ItemStack,
 }
 
@@ -839,7 +845,7 @@ pub fn glides(wait: f64, time: f64) -> bool {
 
 impl Told {
     pub fn new(drawn: &Drawn, pose: Pose) -> Told {
-        Told { from: pose.clone(), glided: false, nth: 0, pose, glide: None, led: None, was_led: false, at: Instant::now(), item: drawn.item.clone() }
+        Told { from: pose.clone(), glided: false, nth: 0, pose, glide: None, led: None, was_led: false, at: Instant::now(), beside: 0, item: drawn.item.clone() }
     }
 
     /// A block of a structure, whose fox stands in the middle of it, turned as it is by its left
@@ -959,6 +965,21 @@ impl Told {
             all.insert(PLAYING.len(), numbers);
         }
         all
+    }
+
+    /// The client got the fox anew.
+    pub fn came(&mut self) {
+        self.beside = 0;
+    }
+
+    /// Whether it is played its animations again in this round. A client that has had it beside its
+    /// player for long has them, and hundreds of displays with looks of their own share no packets.
+    pub fn is_due(&mut self, beside: bool, round: u32) -> bool {
+        if self.beside < SURE {
+            self.beside += u8::from(beside);
+            return true;
+        }
+        round.is_multiple_of(SELDOM)
     }
 
     /// What of that a client may have missed: it keeps an actor's numbers, but no animations of
@@ -1476,6 +1497,16 @@ pub(super) mod tests {
         assert_eq!(list, same);
     }
 
+    /// Animations are repeated until the client is sure to have them, and seldom from then on.
+    #[test]
+    fn repeats_get_seldom() {
+        let mut told = Told::piece(&standing(blocks::registry().block("stone").unwrap().default, turn(1, 0.0)).unwrap());
+        assert!((0..100).all(|n| told.is_due(false, n)) && (0..12).all(|n| told.is_due(true, n)));
+        assert_eq!((0..24).filter(|&n| told.is_due(true, n)).count(), 2);
+        told.came();
+        assert!((1..12).all(|n| told.is_due(true, n)));
+    }
+
     /// A block of a structure is drawn round the middle of its bottom, however it is turned.
     #[test]
     fn a_structures_block_is_drawn_where_it_stands() {
@@ -1498,7 +1529,6 @@ pub(super) mod tests {
             near(drawn_at(state("ladder", &[("facing", "east")]), q, [0.0, 0.5, 0.0]), add([0.0, 0.5, 0.0], apply(&m, [-0.46, 0.5, 0.0])), 2e-3);
             near(drawn_at(state("rail", &[("shape", "north_south")]), q, [0.0; 3]), add([0.0, 0.5, 0.0], apply(&m, [0.0, -0.46875, 0.0])), 2e-3);
         }
-        // An open trap door stands on the side it hangs from: its lower side goes there.
         // A little turn waits until it is worth telling, and is told whole then.
         let mut told = Told::piece(&standing(state("stone", &[]), turn(1, 0.0)).unwrap());
         let mut tell = |deg: f32| {
@@ -1510,6 +1540,7 @@ pub(super) mod tests {
         assert_eq!([0.04, 0.08].map(|d| tell(d)), [(0, first); 2]);
         let (n, now) = tell(0.12);
         assert!(n == 1 && matches!((now - first).rem_euclid(36000), 11..=13 | 35987..=35989), "{n}: {first} to {now}");
+        // An open trap door stands on the side it hangs from: its lower side goes there.
         let hinge = drawn_at(state("oak_trapdoor", &[("facing", "north"), ("half", "bottom"), ("open", "true")]), turn(1, 0.0), [0.0, -0.5, 0.0]);
         near(hinge, [0.0, 0.5, 0.5], 2e-3);
         // A slab on a slab is a whole block; torches on a wall have an item too.

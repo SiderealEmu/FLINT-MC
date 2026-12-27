@@ -681,6 +681,17 @@ impl Shown {
         }
     }
 
+    /// Where it stands and how it is turned, as its moves say it (`move_absolute`).
+    fn stands(&self) -> ([[f64; 3]; 2], [f32; 3], bool) {
+        ([self.pos, self.shift], [self.yaw, self.pitch, self.head_yaw], self.on_ground)
+    }
+
+    /// Whether a move brought nothing new to a client that had it there already (`was`). Java's
+    /// clients are told of who stands still every three seconds, as the way they hear of moves is less sure.
+    fn stayed(&self, u: &MobUpdate, was: ([[f64; 3]; 2], [f32; 3], bool)) -> bool {
+        matches!(u, MobUpdate::Move { sync, near, .. } if !*sync || *near) && self.stands() == was
+    }
+
     /// Whether the client has it as it is, not shifted, in a bed or in somebody's hand.
     pub fn is_plain(&self) -> bool {
         !own_way(self.ty) && self.display.is_none() && self.tag.is_none() && self.sleep.is_none() && self.held.is_none() && self.hand.is_none() && self.lift == 0.0 && self.shift == [0.0; 3]
@@ -3002,6 +3013,7 @@ fn form_of(d: &Synced, turn: [f32; 2], carries: bool) -> Form {
 
 fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
     let Some(old) = shown.display.clone() else { return };
+    let was = shown.stands();
     let turned = (shown.yaw, shown.pitch);
     let (id, data, dirty) = match u {
         MobUpdate::Data { id, data, dirty, .. } => (*id, data.clone(), *dirty),
@@ -3094,7 +3106,7 @@ fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)
             }
         }
     }
-    if moved && shown.still.is_none() {
+    if moved && shown.still.is_none() && !shown.stayed(u, was) {
         // (A hand goes at once where Java's display does; what it holds glides by itself.)
         let at_once = shown.hand.is_some() && (jumps || data.get(m::DISPLAY_POS_ROT_INTERPOLATION_DURATION).as_int() == 0);
         out.push(move_absolute(id, shown, at_once || matches!(u, MobUpdate::Move { sync: true, .. })));
@@ -3310,6 +3322,7 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
         // (Who is shown in another way hears of each move.)
         MobUpdate::Far { .. } => {}
         MobUpdate::Move { id, to, pos, rot, sync, yaw, pitch, head_yaw, on_ground, .. } => {
+            let was = shown.stands();
             if *pos || *sync {
                 shown.pos = shown_pos(shown.ty, *to);
             }
@@ -3323,7 +3336,9 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
                 shown.head_yaw = *head_yaw;
             }
             shown.on_ground = *on_ground;
-            out.push(move_absolute(*id, shown, *sync));
+            if !shown.stayed(u, was) {
+                out.push(move_absolute(*id, shown, *sync));
+            }
         }
         MobUpdate::Head { head_yaw, .. } if shown.faces(*head_yaw) => {}
         MobUpdate::Head { id, head_yaw, .. } => {
@@ -4319,6 +4334,29 @@ mod tests {
         d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(ItemStack::EMPTY);
         assert_eq!(change(&mut shown, &d, 0), [REMOVE_ACTOR]);
         assert!(gone(9, &shown).is_empty());
+    }
+
+    /// The game says every three seconds where things are that stand still.
+    #[test]
+    fn who_stands_still_is_not_told_of_again() {
+        let mut held = Synced::new(ty::ITEM_DISPLAY);
+        held.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(ItemStack::new(crate::data::items::item_id("apple").unwrap(), 1));
+        for d in [held, Synced::new(ty::ARMOR_STAND)] {
+            let s = spawn(d);
+            let mut shown = Shown::of(&s, false);
+            let mut told = |to: [f64; 3], yaw: f32, sync: bool, near: bool| {
+                let u = MobUpdate::Move { id: 9, ty: s.ty, from: s.pos, to, pos: true, rot: true, sync, near, yaw, pitch: 0.0, head_yaw: yaw, on_ground: true, path: Default::default() };
+                let mut out = Vec::new();
+                update(&u, &mut shown, &mut out);
+                kinds(&out)
+            };
+            assert!(told(s.pos, 0.0, true, true).is_empty(), "{}", types::get(s.ty).name);
+            assert!(told([9.5, 64.0, 8.5], 0.0, false, false).contains(&MOVE_ACTOR_ABSOLUTE));
+            assert!(told([9.5, 64.0, 8.5], 0.0, true, true).is_empty());
+            assert!(told([9.5, 64.0, 8.5], 90.0, true, true).contains(&MOVE_ACTOR_ABSOLUTE));
+            // Set down somewhere, even where it was: a client may have it on the way there.
+            assert!(told([9.5, 64.0, 8.5], 90.0, true, false).contains(&MOVE_ACTOR_ABSOLUTE));
+        }
     }
 
     /// The same for a client that has a hand of Flint's own: one packet a change, and a body that

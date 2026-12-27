@@ -357,14 +357,16 @@ fn signal(hub: &Arc<Hub>, text: &str, peer: u64, from: SocketAddr, answered: &mu
 /// The world card the LAN list shows.
 fn server_data(hub: &Hub) -> Vec<u8> {
     let cfg = &hub.cfg;
+    let entry = hub.game.list_entry();
+    let (name, level) = entry.lines();
     let mut b = Vec::with_capacity(96);
     b.push(DATA_VERSION);
-    put_str(&mut b, &cfg.motd);
+    put_str(&mut b, name);
     put_varint(&mut b, crate::bedrock::PROTOCOL);
     put_str(&mut b, crate::bedrock::VERSION_NAME);
-    put_str(&mut b, crate::bedrock::LEVEL_NAME);
-    put_varint(&mut b, hub.game.online() as i32);
-    put_varint(&mut b, cfg.max_players as i32);
+    put_str(&mut b, level.unwrap_or(crate::bedrock::LEVEL_NAME));
+    put_varint(&mut b, entry.online as i32);
+    put_varint(&mut b, entry.max_players as i32);
     put_varint(&mut b, hub.game_type());
     b.push(0); // editor world
     b.push(0); // hardcore

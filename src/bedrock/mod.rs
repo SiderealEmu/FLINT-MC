@@ -174,10 +174,19 @@ const MANY: usize = 64;
 const LAN_EACH: usize = 8;
 const LAN_ALL: usize = 64;
 
+/// What the reply to a ping says to the server list.
+fn listed(entry: &crate::game::ListEntry, game_type: i32, guid: impl std::fmt::Display, port: u16) -> String {
+    let (name, level) = entry.lines();
+    let mode = ["Survival", "Creative", "Adventure"][game_type as usize];
+    let (name, level) = (name.replace(';', ""), level.unwrap_or(LEVEL_NAME).replace(';', ""));
+    // (The 1: devices that may only play with their own kind may join too.)
+    format!("MCPE;{name};{PROTOCOL};{VERSION_NAME};{};{};{guid};{level};{mode};1;{port};{port};0;", entry.online, entry.max_players)
+}
+
 impl Hub {
     /// Default game mode for server lists: 0 survival, 1 creative, 2 adventure.
     pub fn game_type(&self) -> i32 {
-        match self.cfg.gamemode_id() {
+        match self.game.control.gamemode.load(std::sync::atomic::Ordering::Relaxed) {
             1 => 1,
             2 => 2,
             _ => 0,
@@ -366,22 +375,7 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
                 if n == 0 || hub.deliver(peer, data) || !open {
                     continue;
                 }
-                let motd = || {
-                    let entry = game.list_entry();
-                    let (name, second) = entry.lines();
-                    format!(
-                        "MCPE;{};{};{};{};{};{};{};Creative;1;{};{};0;",
-                        name.replace(';', ""),
-                        PROTOCOL,
-                        VERSION_NAME,
-                        entry.online,
-                        entry.max_players,
-                        guid,
-                        second.unwrap_or(LEVEL_NAME).replace(';', ""),
-                        addr.port(),
-                        addr.port()
-                    )
-                };
+                let motd = || listed(&game.list_entry(), hub.game_type(), guid, addr.port());
                 if let Some((reply, mtu)) = raknet::offline(data, &peer, guid, &cookies, hub.door.waiting() > MANY, motd) {
                     if let Some(mtu) = mtu {
                         // (Asked again: the answer was lost.)
@@ -416,3 +410,16 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
     Ok(addr)
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_list_is_told_the_servers_game_mode() {
+        let entry = |motd: &str| crate::game::ListEntry { motd: motd.into(), online: 3, max_players: 20, own: None };
+        assert_eq!(listed(&entry("Our; server\nHome"), 0, 7, 19132), format!("MCPE;Our server;{PROTOCOL};{VERSION_NAME};3;20;7;Home;Survival;1;19132;19132;0;"));
+        assert!(listed(&entry("A"), 1, 7, 1).contains(";Flint;Creative;1;"));
+        assert!(listed(&entry("A"), 2, 7, 1).contains(";Flint;Adventure;1;"));
+    }
+}
