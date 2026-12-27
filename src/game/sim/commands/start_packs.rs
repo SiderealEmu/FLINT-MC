@@ -369,7 +369,7 @@ fn tell_passed(passed: Vec<crate::data::entry_check::Wrong>) {
 /// For a test that changes what holds for the whole process: it runs in one of its own. This
 /// starts that (None), and in there gives the test a folder for its world.
 #[cfg(test)]
-pub(in crate::game::sim) fn own_process(module: &str, test: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn own_process(module: &str, test: &str) -> Option<std::path::PathBuf> {
     const DIR: &str = "FLINT_PACK_TEST_WORLD";
     if let Some(d) = std::env::var_os(DIR) {
         return Some(d.into());

@@ -175,6 +175,8 @@ pub struct Settings {
     pub folder: std::path::PathBuf,
     /// Folder of the server's own for the plugins' machine code (see `compiled`).
     pub code_folder: std::path::PathBuf,
+    /// Others keep the code of other plugins there too, so what is not for these stays.
+    pub code_shared: bool,
     pub max_memory_mb: u32,
     pub timeout_ms: u32,
     /// How many of the plugins' jobs run at once (0: half as many as the machine has cores), and
@@ -213,6 +215,7 @@ impl Default for Settings {
             enabled: true,
             folder: "plugins".into(),
             code_folder: "cache/plugins".into(),
+            code_shared: false,
             max_memory_mb: 64,
             timeout_ms: 1000,
             job_threads: 0,

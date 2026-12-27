@@ -47,39 +47,27 @@ permissions:
   contents: read
 
 jobs:
-  tests:
-    name: ${{ matrix.name }} tests
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON((github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && '[{"name":"linux-x86_64","os":"ubuntu-latest"},{"name":"linux-arm64","os":"ubuntu-24.04-arm"},{"name":"windows-x86_64","os":"windows-latest"}]' || '[{"name":"linux-x86_64","os":"ubuntu-latest"}]') }}
+  # The tests on Linux x86_64 are three jobs, so that a branch does not wait for one thing after the
+  # other: the example plugins and the tests are built side by side, then the tests run.
+  example-plugins:
+    name: linux-x86_64 example plugins
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-wasip2
-      # Compiled dependencies, one cache per profile and system. The server job of a branch
-      # builds with the same profile, so it uses this job's cache too (see the last step).
       - uses: Swatinem/rust-cache@v2
-        id: dependencies
         with:
-          shared-key: ci
-          workspaces: |
-            .
-            plugin-sdk
+          shared-key: example-plugins
+          workspaces: plugin-sdk
           # Branch runs reuse main's cache; only main saves, so branches don't evict it.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Vanilla data Flint reads from Mojang's server jar (downloaded on the first test run)
-      - uses: actions/cache@v4
-        with:
-          path: cache
-          key: vanilla-26.4.1-v3
       # Plugins that were built for a version of the plugin API go on running, so what such a
       # version was does not change once it is on main: a change takes the next number.
       - name: Versions of the plugin API on main are unchanged
-        if: github.ref != 'refs/heads/main' && runner.os == 'Linux'
+        if: github.ref != 'refs/heads/main'
         run: |
           git fetch --quiet --depth=1 origin main
           git diff --exit-code --diff-filter=M FETCH_HEAD HEAD -- plugin-sdk/older || {
@@ -87,20 +75,24 @@ jobs:
             exit 1
           }
       # The plugin runtime's tests run these example plugins (hello, showcase, warden, gems, menus, bank, atlas, staff, flood, herald, treasure, afk, arena, bridge, misbehave).
-      - name: Build example plugins
+      - &rust-examples
+        name: Build example plugins
         run: cargo build --release --locked --target wasm32-wasip2 --workspace
         working-directory: plugin-sdk
       # Plugins in JavaScript: the SDK's own tests, its example (fortune) and ground-js for the tests below, and what
       # runs scripts, which goes into Flint (build.rs).
-      - name: JavaScript plugin SDK
+      - &js-sdk
+        name: JavaScript plugin SDK
         run: npm ci --no-audit --no-fund && npm test && npm run examples && npm run scripts
         shell: bash
         working-directory: plugin-sdk/js
       # Plugins in Python: the same (quiz, ground-python). mypy looks whether the example goes by the types.
-      - uses: actions/setup-python@v5
+      - &setup-python
+        uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Python plugin SDK
+      - &python-sdk
+        name: Python plugin SDK
         run: |
           pip install --disable-pip-version-check --quiet . mypy==2.5.0
           python -m unittest discover -s tests
@@ -110,14 +102,17 @@ jobs:
         working-directory: plugin-sdk/python
       # Plugins in Java and Kotlin: their examples (contest, homes, hello-java, hello-kotlin), and ground, for the tests below.
       # (Not Temurin: its servers were shut on December 24, 2026, and Arm machines come without it.)
-      - uses: actions/setup-java@v4
+      - &setup-java
+        uses: actions/setup-java@v4
         with:
           distribution: corretto
           java-version: '21'
-      - uses: gradle/actions/setup-gradle@v4
+      - &setup-gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.9.4'
-      - name: Java plugin SDK
+      - &java-sdk
+        name: Java plugin SDK
         run: |
           for plugin in examples/contest examples/homes examples/hello-java examples/hello-kotlin tests/ground; do
             gradle --console=plain -p "$plugin" build
@@ -127,11 +122,13 @@ jobs:
         working-directory: plugin-sdk/java
       # Plugins in Go: the same (course, hello-go, and strain for what is hard), and where the compiler puts
       # what Flint hands over.
-      - uses: actions/setup-go@v5
+      - &setup-go
+        uses: actions/setup-go@v5
         with:
           go-version: '1.24'
           cache: false
-      - name: Go plugin SDK
+      - &go-sdk
+        name: Go plugin SDK
         run: |
           for plugin in examples/course examples/hello-go tests/strain; do
             go run ./flint-plugin build "$plugin" --out "../target/wasm32-wasip2/release/${plugin#*/}.wasm"
@@ -143,11 +140,14 @@ jobs:
         working-directory: plugin-sdk/go
       # Plugins in C#: their examples (auction, hello-csharp), strain-csharp for what is hard, and what they run on, which
       # goes into Flint as well (build.rs).
-      - uses: actions/setup-dotnet@v4
+      - &setup-dotnet
+        uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - uses: ./.github/actions/csharp-runner
-      - name: C# plugin SDK
+      - &csharp-runner
+        uses: ./.github/actions/csharp-runner
+      - &csharp-sdk
+        name: C# plugin SDK
         run: |
           for plugin in examples/auction examples/hello-csharp tests/strain-csharp; do
             dotnet build --nologo "$plugin"
@@ -157,35 +157,145 @@ jobs:
         working-directory: plugin-sdk/csharp
       # The code that the guides show, in all these languages.
       - name: Code in the plugin guides
-        if: matrix.name == 'linux-x86_64'
         # (The Python that has mypy: `python3` is the system's own again by now.)
         run: $pythonLocation/bin/python tools/guide_code/check.py
-      # (On one system also with the checks that only debug builds have.)
+      # The SCTP library has Flint's own way of sending (vendor/sctp-proto/FLINT.md).
+      - name: Test the SCTP library
+        run: cargo test --locked --manifest-path vendor/sctp-proto/Cargo.toml
+      # Main puts them next to its published servers; a new library without one is told here.
+      - name: Licenses of the libraries
+        run: .github/scripts/library_licenses.py | tail -c 200
+        shell: bash
+      # (With where each language's compiler puts what Flint hands over: the tests look at that too.)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: example-plugins
+          path: |
+            plugin-sdk/target/wasm32-wasip2/release/*.wasm
+            plugin-sdk/java/sdk/build/generated/sources/flint/layout.txt
+            plugin-sdk/go/flint/layout.txt
+            plugin-sdk/csharp/sdk/made/layout.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  build-tests:
+    name: linux-x86_64 tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # Compiled dependencies, one cache per profile and system. The server job of a branch
+      # builds with the same profile, so it uses this job's cache too (see the last step).
+      - uses: Swatinem/rust-cache@v2
+        id: dependencies
+        with:
+          shared-key: ci
+          workspaces: |
+            .
+            plugin-sdk
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # What runs plugins that are one file of JavaScript: it goes into Flint (build.rs).
+      - &scripts
+        name: What runs scripts
+        run: npm ci --no-audit --no-fund && npm run scripts
+        shell: bash
+        working-directory: plugin-sdk/js
+      # And what `flint --new-plugin <folder> csharp` puts there.
+      - *csharp-runner
+      # (Here also with the checks that only debug builds have.)
       - name: Build tests
-        run: cargo test --profile ci --locked --no-run ${{ matrix.name == 'linux-x86_64' && '--config .github/tests-with-checks.toml' || '' }}
+        shell: bash
+        run: |
+          cargo test --profile ci --locked --no-run --config .github/tests-with-checks.toml --message-format json-render-diagnostics > built.json
+          mkdir tests-built
+          cp "$(jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.name == "flint") | .executable' built.json)" tests-built/flint-tests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tests-linux-x86_64
+          path: tests-built/flint-tests
+          if-no-files-found: error
+          retention-days: 1
+      # The server stops on a panic and tests cannot, so its dependencies are compiled apart
+      # from theirs. When a new cache is about to be saved, make them too: branches need both.
+      - name: Compile the quick server's dependencies for the cache
+        if: github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
+        run: cargo build --profile ci --locked
+
+  tests:
+    name: linux-x86_64 tests
+    needs: [example-plugins, build-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # Vanilla data Flint reads from Mojang's server jar (downloaded on the first test run)
+      - &vanilla
+        uses: actions/cache@v4
+        with:
+          path: cache
+          key: vanilla-26.4.1-v3
+      - uses: actions/download-artifact@v4
+        with:
+          name: example-plugins
+          path: plugin-sdk
+      - uses: actions/download-artifact@v4
+        with:
+          name: tests-linux-x86_64
+          path: tests-built
+      # (They were built in a folder of the same name, where they look for the files they need.)
       - name: Test
-        run: cargo test --profile ci --locked ${{ matrix.name == 'linux-x86_64' && '--config .github/tests-with-checks.toml' || '' }}
-        env:
+        run: chmod +x tests-built/flint-tests && tests-built/flint-tests
+        env: &with-all-plugins
           FLINT_REQUIRE_PLUGIN_TESTS: 1
           FLINT_REQUIRE_JS_PLUGIN: 1
           FLINT_REQUIRE_PYTHON_PLUGIN: 1
           FLINT_REQUIRE_JAVA_PLUGIN: 1
           FLINT_REQUIRE_GO_PLUGIN: 1
           FLINT_REQUIRE_CSHARP_PLUGIN: 1
-      # The SCTP library has Flint's own way of sending (vendor/sctp-proto/FLINT.md).
-      - name: Test the SCTP library
-        if: matrix.name == 'linux-x86_64'
-        run: cargo test --locked --manifest-path vendor/sctp-proto/Cargo.toml
-      # Main puts them next to its published servers; a new library without one is told here.
-      - name: Licenses of the libraries
-        if: matrix.name == 'linux-x86_64'
-        run: .github/scripts/library_licenses.py | tail -c 200
-        shell: bash
-      # The server stops on a panic and tests cannot, so its dependencies are compiled apart
-      # from theirs. When a new cache is about to be saved, make them too: branches need both.
-      - name: Compile the quick server's dependencies for the cache
-        if: github.ref == 'refs/heads/main' && matrix.name == 'linux-x86_64' && steps.dependencies.outputs.cache-hit != 'true'
-        run: cargo build --profile ci --locked
+
+  # The same for ARM and Windows, on main only, each in one job.
+  tests-elsewhere:
+    name: ${{ matrix.name }} tests
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-arm64, os: ubuntu-24.04-arm }
+          - { name: windows-x86_64, os: windows-latest }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci
+          workspaces: |
+            .
+            plugin-sdk
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - *vanilla
+      - *rust-examples
+      - *js-sdk
+      - *setup-python
+      - *python-sdk
+      - *setup-java
+      - *setup-gradle
+      - *java-sdk
+      - *setup-go
+      - *go-sdk
+      - *setup-dotnet
+      - *csharp-runner
+      - *csharp-sdk
+      - name: Build tests
+        run: cargo test --profile ci --locked --no-run
+      - name: Test
+        run: cargo test --profile ci --locked
+        env: *with-all-plugins
 
   # Only the build, so that everything that needs the server can start as soon as it exists.
   # Main's server is built on the oldest Ubuntu GitHub has, since a program asks for at least the
@@ -206,15 +316,8 @@ jobs:
             .
             plugin-sdk
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # What runs plugins that are one file of JavaScript: it goes into the server (build.rs).
-      - &scripts
-        name: What runs scripts
-        run: npm ci --no-audit --no-fund && npm run scripts
-        shell: bash
-        working-directory: plugin-sdk/js
-      # And what `flint --new-plugin <folder> csharp` puts there.
-      - &csharp-runner
-        uses: ./.github/actions/csharp-runner
+      - *scripts
+      - *csharp-runner
       - name: Build
         run: cargo build --profile "$PROFILE" --locked
       - uses: actions/upload-artifact@v4
@@ -514,10 +617,11 @@ jobs:
     # so at the macOS tries that were dropped or not needed.)
     if: >-
       always() && github.ref == 'refs/heads/main' && github.event_name == 'push' &&
-      needs.tests.result == 'success' && needs.server.result == 'success' &&
+      needs.tests.result == 'success' && needs.tests-elsewhere.result == 'success' &&
+      needs.server.result == 'success' &&
       needs.starts.result == 'success' && needs.bedrock.result == 'success' &&
       needs.build.result == 'success' && needs.macos-result.result == 'success'
-    needs: [tests, server, starts, bedrock, build, macos-result]
+    needs: [tests, tests-elsewhere, server, starts, bedrock, build, macos-result]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

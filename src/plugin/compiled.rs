@@ -201,6 +201,7 @@ pub fn tidy(folder: &Path, plugins: &[PathBuf]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugin::Settings;
 
     #[test]
     fn a_plugins_code_is_kept_and_used_again() {
@@ -252,6 +253,10 @@ mod tests {
         let more = dir.join("more.wasm");
         std::fs::write(&more, &empty).unwrap();
         component(&engine, &more, &folder, || ()).unwrap();
+        assert_eq!(names().len(), 2);
+        // (Those of a test server are not gone: others play tests with them beside it.)
+        let nothing = Settings { folder: dir.join("empty"), code_folder: folder.clone(), code_shared: true, ..Default::default() };
+        crate::plugin::runtime::tidy_code(&nothing);
         assert_eq!(names().len(), 2);
         tidy(&folder, std::slice::from_ref(&more));
         assert!(names().len() == 1 && names()[0].starts_with("more."));
