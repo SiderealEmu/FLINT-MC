@@ -12,7 +12,7 @@ import { clicked, closed } from './menus.js'
 import { close } from './names.js'
 import { runJobs } from './promise.js'
 import { nowRunning, server } from './server.js'
-import { known as settings, settingsOf } from './settings.js'
+import { asWritten, known as settings, settingsOf } from './settings.js'
 import { dueTask } from './time.js'
 import { arrived, gone } from './waiting.js'
 import { answered } from './web.js'
@@ -227,6 +227,7 @@ export const events = Object.fromEntries(
       event,
       (...args) => {
         let result = mine?.(...args)
+        if (event === 'onSettingsChange') args = [args[0].map(asWritten)]
         if (result === undefined && typeof theirs === 'function') result = call(event, () => theirs.apply(plugin, args))
         else if (mine) for (const reason of runJobs()) failed(event, reason)
         return answer(event, result)

@@ -174,7 +174,7 @@ test('a dimension is its id as well', async () => {
 })
 
 test('settings', async () => {
-  const kept = { 'homes.most': { tag: 'whole', val: 3n }, wait: { tag: 'time', val: 60 }, prices: { tag: 'numbers', val: [['dirt', 0.5]] } }
+  const kept = { 'homes.most': { tag: 'whole', val: 3n }, wait: { tag: 'time', val: 60 }, prices: { tag: 'numbers', val: [['dirt', 0.5]] }, 'kit-wait': { tag: 'time', val: 5 } }
   const { plugin, asked } = await run(
     `import { settings } from 'flint-plugin'
     export default {
@@ -185,11 +185,13 @@ test('settings', async () => {
         mode: { choice: ['easy', 'hard'] },
         token: { secret: true },
         wait: { time: '1m 1.5s' },
-        rewards: { texts: ['say hi'] },
+        rewards: ['say hi'],
         prices: { numbers: { dirt: 0.5 } },
         servers: { words: {} },
+        kitWait: { time: 5 },
       },
       enable() { did(settings) },
+      onSettingsChange(names) { did(names) },
     }`,
     { getSetting: name => kept[name] },
   )
@@ -204,25 +206,30 @@ test('settings', async () => {
     ['rewards', ['say hi'], false],
     ['prices', [['dirt', 0.5]], false],
     ['servers', [], false],
+    ['kit-wait', 5, false],
   ])
   assert.equal(named[0].about, 'Greet players who join.')
   globalThis.did = settings => {
-    assert.deepEqual([settings['homes.most'], settings.wait, settings.prices], [3, 60, { dirt: 0.5 }])
+    assert.deepEqual([settings['homes.most'], settings.wait, settings.prices, settings.kitWait, 'kitWait' in settings], [3, 60, { dirt: 0.5 }, 5, true])
     assert.throws(() => settings.welcom, /names no setting "welcom", only welcome, homes.most/)
     asked.length = 0
     settings['homes.most'] = 5
     settings.mode = 'hard'
     settings.wait = '2s'
     settings.servers = { lobby: 'a:1' }
+    settings.kitWait = 7
     assert.throws(() => (settings.welcome = 'yes'), /setSetting: value.toggle is "yes", not true or false/)
   }
   plugin.enable()
+  globalThis.did = names => assert.deepEqual(names, ['wait', 'kitWait'])
+  plugin.events.onSettingsChange(['wait', 'kit-wait'])
   delete globalThis.did
   assert.deepEqual(asked.map(a => a.slice(1)), [
     ['homes.most', { tag: 'whole', val: 5n }],
     ['mode', { tag: 'text', val: 'hard' }],
     ['wait', { tag: 'time', val: 40 }],
     ['servers', { tag: 'words', val: [['lobby', 'a:1']] }],
+    ['kit-wait', { tag: 'time', val: 7 }],
   ])
   for (const [spec, said] of [
     [`{ whole: 3, last: 1 }`, /settings\['a'\] has "last", which means nothing there: it can have whole, about, least, most/],

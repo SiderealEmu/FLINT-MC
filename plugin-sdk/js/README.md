@@ -399,7 +399,7 @@ export default plugin({
     welcome: { toggle: true, about: 'Greet players who join.' },
     'homes.most': { whole: 3, least: 1, most: 20, about: 'How many homes a player may have.' },
     'homes.wait': { time: '3s', about: 'How long to stand still before going home.' },
-    greeting: 'Welcome!',       // short for { text: 'Welcome!' }, as `true`, `5` and `0.5` are for theirs
+    greeting: 'Welcome!',       // short for { text: 'Welcome!' }, as `true`, `5`, `0.5` and `['a', 'b']` are for theirs
   },
   onJoin(player) {
     if (settings.welcome) server.sendMessage(player, `${settings.greeting} You may have ${settings['homes.most']} homes.`)
@@ -418,7 +418,7 @@ export default plugin({
 | `{ texts: ['give @s diamond'] }` | a list |
 | `{ numbers: { 'minecraft:dirt': 0.5 } }`, `{ words: { lobby: 'play.example.org' } }` | an object: `settings.prices['minecraft:dirt']` |
 
-`settings.welcome = false` changes one, in the owner's file, too.
+`settings.welcome = false` changes one, in the owner's file, too. One that you call `kitWait` is `kit-wait` in that file.
 
 ## Words in texts
 
@@ -446,7 +446,8 @@ export default plugin({
 
 ## Keeping things
 
-`storage.get(name, otherwise)` and `storage.set(name, value)` keep whatever JSON can say. For more,
+`storage.get(name, otherwise)` and `storage.set(name, value)` keep whatever JSON can say (`storage.has`, `delete` and
+`keys(beginning)` are there, too). For more,
 there is the [database](../guide/data.md#a-database):
 
 <!-- code: function reply(line: string) {} -->

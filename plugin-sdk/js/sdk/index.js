@@ -43,6 +43,7 @@ const store = {
     }
   },
   set: (key, value) => server.storageSet(key, JSON.stringify(value)),
+  has: key => server.storageGet(key) !== undefined,
   delete: key => server.storageDelete(key),
   keys: (prefix = '') => server.storageKeys(prefix),
 }

@@ -108,7 +108,7 @@ export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors' | 'settin
    *
    * `true`, `5`, `0.5` and `'Hello'` are short for a toggle, a whole number, a number and a text.
    */
-  settings?: Record<string, PluginSetting | boolean | number | string>
+  settings?: Record<string, PluginSetting | boolean | number | string | string[]>
   /** Work for other cores, by its name: `job` has it done, in a copy of the plugin that knows nothing of what this one keeps. */
   jobs?: Record<string, Job>
   /**
@@ -340,6 +340,7 @@ export const storage: {
   get<T = unknown>(key: string): T | undefined
   get<T>(key: string, otherwise: T): T
   set(key: string, value: unknown): void
+  has(key: string): boolean
   delete(key: string): void
   keys(prefix?: string): string[]
 }
