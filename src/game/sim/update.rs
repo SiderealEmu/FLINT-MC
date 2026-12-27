@@ -1054,6 +1054,13 @@ impl Sim {
         near && self.world.is_loaded(cp) && self.surrounded(cp)
     }
 
+    /// The other levels have no time of their own (`DerivedLevelData`): what the functions of the
+    /// overworld's tick do in them counts from the new one, and it goes on where nobody is.
+    pub(super) fn others_follow(&self, now: u64) {
+        use crate::world::dim::Dim;
+        Dim::all().filter(|&d| d != Dim::Overworld).filter_map(|d| self.worlds.opened(d)).for_each(|w| w.set_game_time(now));
+    }
+
     /// One game tick of scheduled block ticks, fluid ticks and block events (vanilla
     /// `ServerLevel.tick`, the parts before entities).
     pub(super) fn tick_level(&mut self) {
@@ -1061,6 +1068,9 @@ impl Sim {
         let own = self.dim() == crate::world::dim::Dim::Overworld;
         let now = if let Some(s) = self.knows() { s.now } else if own { self.world.game_time() + 1 } else { self.worlds.overworld.game_time() };
         self.world.set_game_time(now);
+        if own && self.knows().is_none() {
+            self.others_follow(now);
+        }
         // `ServerLevel.tickTime`: scheduled functions run once the game time has moved on, so
         // that what they do to blocks has its tick in the next tick, not in this one.
         // (With levels side by side there is none to run.)

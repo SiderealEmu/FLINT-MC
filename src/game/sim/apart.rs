@@ -602,6 +602,7 @@ impl Sim {
         sides.sims.resize_with(parts.len().max(sides.sims.len()), || None);
         self.waypoints_before_levels();
         let now = self.world.game_time() + 1;
+        self.others_follow(now);
         let seen = Seen {
             chain_limit: self.cmd.admin.settings.max_chained_neighbor_updates,
             demo_over: self.demo_is_over(now),
