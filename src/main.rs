@@ -225,7 +225,7 @@ fn main() {
     memory::begin();
     let mut plugins = plugin_settings(&cfg);
     if let Some((_, code)) = &test {
-        plugins.code_folder = code.clone();
+        (plugins.code_folder, plugins.code_shared) = (code.clone(), true);
     }
     plugin::web::configure(&cfg.plugins.web);
     bedrock::hand::configure(cfg.bedrock.display_entity);
