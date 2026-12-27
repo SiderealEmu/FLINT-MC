@@ -352,7 +352,7 @@ commands: {
 }
 ```
 
-`reply` answers whoever ran it, also after an `await`.
+`reply` answers whoever ran it, also after an `await`. A text that `run` returns is an answer as well: `ping: () => 'pong'`.
 
 With `forms` a command says how it is written. Both editions then show and complete its parts, only what fits
 one of the forms gets to `run`, and `given` has what was typed, worked out ([all kinds of
@@ -391,9 +391,10 @@ export default plugin({
     welcome: { toggle: true, about: 'Greet players who join.' },
     'homes.most': { whole: 3, least: 1, most: 20, about: 'How many homes a player may have.' },
     'homes.wait': { time: '3s', about: 'How long to stand still before going home.' },
+    greeting: 'Welcome!',       // short for { text: 'Welcome!' }, as `true`, `5` and `0.5` are for theirs
   },
   onJoin(player) {
-    if (settings.welcome) server.sendMessage(player, `Welcome! You may have ${settings['homes.most']} homes.`)
+    if (settings.welcome) server.sendMessage(player, `${settings.greeting} You may have ${settings['homes.most']} homes.`)
   },
   onSettingsChange(names) {},   // only if something has to be done about it
 })

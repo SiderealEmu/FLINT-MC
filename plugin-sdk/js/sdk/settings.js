@@ -27,12 +27,15 @@ const kinds = {
   words: [[], initial => ({ words: initial })],
 }
 
+/** `true`, `5`, `0.5` and `'Hello'` say by themselves which kind of setting they begin. */
+const plain = { boolean: () => 'toggle', number: value => (Number.isInteger(value) ? 'whole' : 'number'), string: () => 'text' }
+
 /** The settings of a plugin object as the server takes them. */
 export function settingsOf(named) {
   if (Array.isArray(named)) return named
   return Object.entries(named).map(([name, spec]) => {
     const where = `settings['${name}']`
-    const { about = '', ...rest } = spec ?? {}
+    const { about = '', ...rest } = Object.hasOwn(plain, typeof spec) ? { [plain[typeof spec](spec)]: spec } : (spec ?? {})
     const [kind, ...more] = Object.keys(rest).filter(key => Object.hasOwn(kinds, key))
     if (!kind || more.length) throw new TypeError(`${where} has to have one of ${Object.keys(kinds).join(', ')}`)
     const [also, takes] = kinds[kind]

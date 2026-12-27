@@ -91,6 +91,8 @@ export default plugin({
     welcome: { toggle: true, about: 'Greet players who join.' },
     most: { whole: 3, least: 1, most: 20 },
     wait: { time: '30s' },
+    price: 0.5,
+    greeting: 'Hello',
     prices: { numbers: { dirt: 0.5 } },
     // @ts-expect-error a number, not a text
     rate: { number: 'much' },

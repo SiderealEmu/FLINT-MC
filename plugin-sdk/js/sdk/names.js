@@ -15,7 +15,7 @@ function apart(a, b) {
 }
 
 // What is done says less than what it is done with.
-const deeds = new Set(['add', 'clear', 'get', 'give', 'has', 'hide', 'is', 'play', 'remove', 'send', 'set', 'show', 'stop', 'take', 'with', 'from', 'all'])
+const deeds = new Set(['add', 'clear', 'get', 'give', 'has', 'hide', 'is', 'on', 'play', 'remove', 'send', 'set', 'show', 'stop', 'take', 'with', 'from', 'all'])
 const words = name => name.split(/(?=[A-Z])/).map(word => word.toLowerCase().replace(/s$/, ''))
 /** How far apart the words of two names are, if they are about the same thing: `giveEffect` and `addEffect`. */
 function unlike(a, b) {

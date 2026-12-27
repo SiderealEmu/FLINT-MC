@@ -160,7 +160,7 @@ and complete it, and a line that does not fit never gets to the function:
 | `*, reason: str` | the rest of the line as one text |
 
 A parameter with a default may be left out. `raise Refuse("Not now")` tells them why not, in red, and the command has failed;
-a function that returns `False` shows how it is used. A command with several ways to write it says them itself, and what was
+a function that returns `False` shows how it is used, and a text it returns is the answer. A command with several ways to write it says them itself, and what was
 not typed is `None` or the default:
 
 ```python

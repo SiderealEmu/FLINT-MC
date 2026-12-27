@@ -272,6 +272,7 @@ export function converterOfAll(name, params) {
         } catch (told) {
           // Which value belongs where, if it was one of the call's own.
           if (told.message.startsWith(`${name}: ${param} is `) && all.length > 1) told.message += ` (${name} takes ${names})`
+          if (name === 'schedule' && typeof value === 'function') told.message += ': after(20, () => ...) and every(20, () => ...) run a function'
           throw told
         }
       }

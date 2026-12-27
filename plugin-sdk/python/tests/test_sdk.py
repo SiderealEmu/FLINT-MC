@@ -261,7 +261,7 @@ class Commands(unittest.TestCase):
             @command("sum")
             async def add(call, *numbers: float):
                 await sleep(1)
-                call.reply(sum(numbers))
+                return str(sum(numbers))
 
             @command
             def go(call, warp: Annotated[str, "places"], at: Location | None = None, who: list[Player] = ()):
@@ -272,7 +272,7 @@ class Commands(unittest.TestCase):
                 call.reply(f"{give} {len(to)} {count} {list}")
 
             @command
-            def note(call, title, mode: Literal["a b", "c"] = "c"): call.reply(f"{title} {mode}")
+            def note(call, title, mode: Literal["a b", "c"] = "c"): return f"{title} {mode}"
 
             @note.complete
             def words(call): return ["on", "off", "out"]
