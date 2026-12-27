@@ -1292,7 +1292,7 @@ impl Sim {
     fn plugin_ready_late(&mut self) {
         for id in self.plugins.unready.clone() {
             match self.players.get(&id) {
-                Some(p) if p.carried_over || p.snap.edition == Edition::Java && p.spawn_protection == 0 => self.plugin_ready(id),
+                Some(p) if p.carried_over && !p.told_anew || p.snap.edition == Edition::Java && p.spawn_protection == 0 => self.plugin_ready(id),
                 Some(_) => {}
                 None => self.plugins.unready.retain(|p| *p != id),
             }
