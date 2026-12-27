@@ -39,6 +39,11 @@ pub trait BlockView {
     fn may_have(&self, _min: [i32; 3], _max: [i32; 3], _f: &dyn Fn(u16) -> bool) -> bool {
         true
     }
+    /// From which height on there is nothing but air over the columns between two (x and z, both
+    /// included), if the view knows.
+    fn above_all(&self, _min: [i32; 2], _max: [i32; 2]) -> Option<i32> {
+        None
+    }
     /// The world's border (none in views without one).
     fn border(&self) -> Edges {
         Edges::NONE
@@ -240,6 +245,9 @@ impl BlockView for Region<'_> {
             (min[2] >> 4..=max[2] >> 4).any(|cz| self.with(cx, cz, |c| c.is_some_and(|c| (y0..=y1).any(|s| c.sections[s as usize].blocks.may_have(f)))))
         })
     }
+    fn above_all(&self, min: [i32; 2], max: [i32; 2]) -> Option<i32> {
+        (min[0]..=max[0]).flat_map(|x| (min[1]..=max[1]).map(move |z| (x, z))).map(|(x, z)| self.height(HM_WORLD_SURFACE, x, z)).max()
+    }
     fn border(&self) -> Edges {
         self.world.border()
     }
@@ -325,6 +333,52 @@ fn filled_parts<V: BlockView + ?Sized>(v: &V, lo: [i32; 3], hi: [i32; 3], f: &mu
             !v.may_have(from, to.map(|c| c - 1), &filled) || f(from, to)
         })
     })
+}
+
+/// Which sections of the chunks in a vast box may hold a block that counts, for whoever goes through
+/// it block by block in an order that matters.
+pub struct Worth {
+    lo: [i32; 3],
+    n: [i32; 3],
+    some: Vec<bool>,
+}
+
+impl Worth {
+    /// None: the box from `lo` to `hi` (corners included) is not so large that it is worth it.
+    #[inline]
+    pub fn of<V: BlockView + ?Sized>(v: &V, lo: [i32; 3], hi: [i32; 3], counts: &dyn Fn(u16) -> bool) -> Option<Worth> {
+        is_vast(lo, hi).then(|| Worth::look(v, lo, hi, counts)).flatten()
+    }
+
+    #[cold]
+    fn look<V: BlockView + ?Sized>(v: &V, lo: [i32; 3], hi: [i32; 3], counts: &dyn Fn(u16) -> bool) -> Option<Worth> {
+        let (lo, hi) = (lo.map(|c| c >> 4), hi.map(|c| c >> 4));
+        let n: [i32; 3] = std::array::from_fn(|a| hi[a] - lo[a] + 1);
+        if n.iter().any(|&n| n > 64) {
+            return None;
+        }
+        let mut some = Vec::with_capacity((n[0] * n[1] * n[2]) as usize);
+        for x in lo[0]..=hi[0] {
+            for y in lo[1]..=hi[1] {
+                for z in lo[2]..=hi[2] {
+                    let from = [x << 4, y << 4, z << 4];
+                    some.push(v.may_have(from, from.map(|c| c + 15), counts));
+                }
+            }
+        }
+        Some(Worth { lo, n, some })
+    }
+
+    /// How many blocks from `p` on, up or down `axis`, lie in a section without anything.
+    #[inline]
+    pub fn idle(&self, p: [i32; 3], axis: usize, up: bool) -> i32 {
+        let at: [i32; 3] = std::array::from_fn(|a| (p[a] >> 4) - self.lo[a]);
+        if self.some[((at[0] * self.n[1] + at[1]) * self.n[2] + at[2]) as usize] {
+            return 0;
+        }
+        let within = p[axis] & 15;
+        if up { 16 - within } else { within + 1 }
+    }
 }
 
 /// Collision boxes `who` meets of the blocks a box touches.

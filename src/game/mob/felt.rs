@@ -18,7 +18,7 @@
 use super::data::flag;
 use super::track::MobUpdate;
 use super::types_gen::{id, meta};
-use super::view::BlockView;
+use super::view::{BlockView, Worth};
 use super::{Mob, MobType, fluid};
 use crate::game::physics::Aabb;
 use crate::game::place::full_cube;
@@ -97,12 +97,18 @@ pub fn by_the_edge(m: &Mob, bb: &Aabb, v: &dyn BlockView) -> bool {
     if !wet && !v.may_have(lo, hi, &|b| fluid::of(b).is_water()) {
         return false;
     }
+    let counts = |b: u16| fluid::of(b).is_water() != wet && !(wet && full_cube(b));
+    let worth = Worth::of(v, lo, hi, &counts);
     (lo[1]..=hi[1]).any(|y| {
         (lo[0]..=hi[0]).any(|x| {
-            (lo[2]..=hi[2]).any(|z| {
-                let b = v.block(x, y, z);
-                fluid::of(b).is_water() != wet && !(wet && full_cube(b))
-            })
+            let mut z = lo[2];
+            while z <= hi[2] {
+                match worth.as_ref().map_or(0, |w| w.idle([x, y, z], 2, true)) {
+                    0 if counts(v.block(x, y, z)) => return true,
+                    idle => z += idle.max(1),
+                }
+            }
+            false
         })
     })
 }

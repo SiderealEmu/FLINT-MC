@@ -293,7 +293,13 @@ pub struct Finder<'a> {
     eh: i32,
     ed: i32,
     mob_pos: [i32; 3],
+    /// How many blocks were looked at.
+    looked: i64,
 }
+
+/// A search ends once it has looked at this many blocks, as it does after so many places. Nobody of
+/// vanilla's size comes near: something sixteen times as large takes thousands for every place.
+const MOST_LOOKED: i64 = 1 << 20;
 
 impl<'a> Finder<'a> {
     pub fn new(v: &'a dyn BlockView, m: &'a PathMob, eval: Eval) -> Finder<'a> {
@@ -315,6 +321,7 @@ impl<'a> Finder<'a> {
             eh,
             ed: ew,
             mob_pos: m.block_pos(),
+            looked: 0,
         }
     }
 
@@ -437,6 +444,7 @@ impl<'a> Finder<'a> {
             return c;
         }
         let c = view::has_collision_for(self.v, &self.who, bb);
+        self.looked += self.takes();
         self.collisions.insert(k, c);
         c
     }
@@ -508,14 +516,28 @@ impl<'a> Finder<'a> {
     }
 
     /// `getPathTypeOfMob`: the worst type over the blocks the mob's box covers.
-    fn type_of_mob(&self, x: i32, y: i32, z: i32) -> PathType {
+    fn type_of_mob(&mut self, x: i32, y: i32, z: i32) -> PathType {
+        let takes = self.takes();
         if let Eval::Swim { .. } = self.eval {
+            self.looked += takes;
             return self.swim_type_of_mob(x, y, z);
         }
         let mut set = 0u32;
         let mob = self.mob_pos;
+        // Most of what a giant fills is air over all that stands there, and that is open to all.
+        let mut high = self.eh;
+        if takes > 512
+            && self.m.home.is_none()
+            && let Some(top) = self.v.above_all([x - 1, z - 1], [x + self.ew, z + self.ed])
+        {
+            high = (top + 1).saturating_sub(y).clamp(0, self.eh);
+            if high < self.eh {
+                set |= 1 << PathType::Open as u32;
+            }
+        }
+        self.looked += self.ew as i64 * (high as i64 + 1) * self.ed as i64;
         for dx in 0..self.ew {
-            for dy in 0..self.eh {
+            for dy in 0..high {
                 for dz in 0..self.ed {
                     let (xx, yy, zz) = (x + dx, y + dy, z + dz);
                     let mut t = self.path_type(xx, yy, zz);
@@ -592,6 +614,11 @@ impl<'a> Finder<'a> {
         // Vanilla checks the last position the loop visited.
         let s = self.state(last.0, last.1, last.2);
         if blocks::pathfindable_water(s) { PathType::Water } else { PathType::Blocked }
+    }
+
+    /// How many blocks it fills.
+    fn takes(&self) -> i64 {
+        self.ew as i64 * self.eh as i64 * self.ed as i64
     }
 
     fn cached_type(&mut self, x: i32, y: i32, z: i32) -> PathType {
@@ -1113,7 +1140,7 @@ impl<'a> Finder<'a> {
         let mut looked_at = Vec::new();
         while !self.heap.is_empty() {
             count += 1;
-            if count >= max_visited {
+            if count >= max_visited || self.looked >= MOST_LOOKED {
                 break;
             }
             let cur = self.heap_pop();
@@ -1293,6 +1320,20 @@ mod tests {
             flat: false,
             askew: false,
         }
+    }
+
+    /// (Sixteen times as large, and with a plugin's or a command's view of 2048 blocks: vanilla looks at
+    /// a hundred million blocks then.)
+    #[test]
+    fn a_giant_gives_up_sooner() {
+        let mut v = TestView::new();
+        v.floor(63, 60, "stone");
+        let m = PathMob { width: 9.6, height: 31.2, ..walker([0.5, 64.0, 0.5]) };
+        let p = Finder::new(&v, &m, Eval::Walk).find(&[[90, 64, 20]], 2048.0, 1, 2048 * 16).unwrap();
+        assert!(!p.reached && p.nodes.last().unwrap().x > 5, "it goes where it came nearest");
+        // One of vanilla's size finds out that there is no way.
+        let p = Finder::new(&v, &walker([0.5, 64.0, 0.5]), Eval::Walk).find(&[[90, 64, 20]], 2048.0, 1, 2048 * 16).unwrap();
+        assert!(!p.reached && p.nodes.last().unwrap().x > 58);
     }
 
     #[test]

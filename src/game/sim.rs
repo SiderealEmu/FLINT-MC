@@ -569,6 +569,8 @@ mod leash_tests;
 #[cfg(test)]
 mod felt_tests;
 #[cfg(test)]
+mod giants_tests;
+#[cfg(test)]
 mod horse_tests;
 #[cfg(test)]
 mod steer_tests;
