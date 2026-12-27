@@ -1,8 +1,13 @@
 """Doing things later, and waiting for answers. A tick is a twentieth of a second."""
 
+from collections.abc import Callable
+from typing import TypeVar, overload
+
 from . import _convert, server
 from ._loop import Later, call, later, loop, wait_for
 from .types import FormResponse
+
+F = TypeVar("F", bound=Callable)
 
 
 def ticks(time: str | int, what: str) -> int:
@@ -20,12 +25,29 @@ def _run(run, args, name):
     return lambda: call(getattr(run, "__name__", "a task"), run, *args)
 
 
-def after(time: int | str, run, *args) -> Later:
-    """Runs something once, this many ticks (or `"30s"`, `"10m"`, `"1h 30m"`) from now. `.cancel()` calls it off."""
-    return later(ticks(time, "after: the time"), 0, _run(run, args, "after"))
+@overload
+def after(time: int | str, run: Callable, *args) -> Later: ...
+@overload
+def after(time: int | str) -> Callable[[F], F]: ...
+def after(time, run=None, *args):
+    """Runs something once, this many ticks (or `"30s"`, `"10m"`, `"1h 30m"`) from now: `@after(20)` before a function,
+    or `fuse = after(20, bang)`, which `fuse.cancel()` calls off."""
+    wait = ticks(time, "after: the time")
+    if run is not None:
+        return later(wait, 0, _run(run, args, "after"))
+
+    def decorated(run):
+        later(wait, 0, _run(run, (), "after"))
+        return run
+
+    return decorated
 
 
-def every(time: int | str, run=None, *args):
+@overload
+def every(time: int | str, run: Callable, *args) -> Later: ...
+@overload
+def every(time: int | str) -> Callable[[F], F]: ...
+def every(time, run=None, *args):
     """Runs something again and again, every so many ticks (or `"30s"`, `"10m"`, `"1h 30m"`): `@every(20)` before a
     function, or `clock = every(20, tick)`, which `clock.cancel()` ends."""
     each = max(1, ticks(time, "every: the time"))

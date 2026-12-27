@@ -196,15 +196,19 @@ const lists = {
     const pairs = of[0] === 'tuple' && of.length === 3
     // One alone is a list of one: `lore: 'Shiny'`.
     const alone = value => (of === 'string' || Object.hasOwn(types, of)) && (typeof value === 'string' || isPlain(value))
+    // What has a name or a number and one thing more can be an object, too: `{ sharpness: 5 }`, `{ 0: 'diamond' }`.
+    const [first, second, ...more] = types[of]?.[0] === 'record' ? Object.entries(types[of][1]) : []
+    const named = second && !more.length && ['string', 'u32'].includes(first[1][0])
+    const byName = value => named && isPlain(value) && !Object.hasOwn(value, first[0]) && !Object.hasOwn(value, second[0])
+    const nameOf = name => (first[1][0] === 'u32' && /^\d+$/.test(name) ? Number(name) : name)
     return (value, where) => {
       if (fits && value instanceof fits) return value
-      // `{ sharpness: 5 }`
-      if (of === 'Enchantment' && isPlain(value)) value = Object.entries(value).map(([id, level]) => ({ id, level }))
+      if (byName(value)) value = Object.entries(value).map(([name, it]) => [nameOf(name), it])
       if (pairs && !Array.isArray(value)) value = value instanceof Map ? [...value] : isPlain(value) ? Object.entries(value) : value
       if (ArrayBuffer.isView(value) || value instanceof Set) value = [...value]
       else if (alone(value)) value = [value]
       if (!Array.isArray(value)) wrong(where, 'a list', value)
-      return value.map((item, i) => to(item, nth(where, i)))
+      return value.map((item, i) => to(named && Array.isArray(item) && item.length === 2 ? { [first[0]]: item[0], [second[0]]: item[1] } : item, nth(where, i)))
     }
   },
   time([, of]) {
@@ -312,6 +316,8 @@ function converter(type) {
  */
 export const convert = (type, value, where) => converter(type)(value, where)
 
+const asOne = { ItemStack: "{ id: 'diamond', count: 5 }", Effect: "{ id: 'speed', duration: '10s' }" }
+
 /** Makes all values of a call into what the call is said to take. */
 export function converterOfAll(name, params) {
   const all = params.map(([param, type, left]) => ({ param, to: converter(type), left: left ?? undefined }))
@@ -319,8 +325,9 @@ export function converterOfAll(name, params) {
   return values => {
     if (values.length > all.length) {
       const at = params.findIndex(([, type], i) => loose.has(type) && typeof values[i] === 'number')
-      const place = at < 0 ? '' : `: a place is one value, such as [${values.slice(at, at + 3).map(shown).join(', ')}]`
-      throw new TypeError(`${name} takes ${all.length} value${all.length === 1 ? '' : 's'} (${names}), not ${values.length}${place}`)
+      const one = params.find(([, type], i) => Object.hasOwn(asOne, type) && typeof values[i] === 'string')
+      const hint = at >= 0 ? `: a place is one value, such as [${values.slice(at, at + 3).map(shown).join(', ')}]` : one ? `: ${asOne[one[1]]} is one value` : ''
+      throw new TypeError(`${name} takes ${all.length} value${all.length === 1 ? '' : 's'} (${names}), not ${values.length}${hint}`)
     }
     return all.map(({ param, to, left }, i) => {
       const value = values[i] === undefined ? left : values[i]

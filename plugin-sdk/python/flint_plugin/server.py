@@ -22,15 +22,26 @@ def _too_early(name):
     raise RuntimeError(f"server.{name} was called while the plugin was being built. Nothing runs before `on.enable`: call it there or in an event")
 
 
+# What is one value and not several: `give_item(player, ItemStack("diamond", 5))`.
+_as_one = {"BlockPos": "(0, 64, 0)", "Location": "(0, 64, 0)", "Vec3": "(0, 64, 0)", "ItemStack": 'ItemStack("diamond", 5)', "Effect": 'Effect("speed", duration="10s")'}
+
+
+def _too_many(name, params, values):
+    names = ", ".join(param for param, *_ in params)
+    one = next((_as_one[type] for (_, type, *_), value in zip(params, values) if isinstance(type, str) and type in _as_one and isinstance(value, (int, float, str))), None)
+    raise TypeError(f"{name} takes {len(params)} value{'' if len(params) == 1 else 's'} ({names}), not {len(values)}" + (f": {one} is one value" if one else ""))
+
+
 def _make(name, params, fallible):
-    known = {"call": getattr(_raw, name), "state": _state, "too_early": _too_early, "Again": _convert.Again, "Err": _Err, "ServerError": ServerError, "convert_all": _convert.convert_all, "params": params}
+    known = {"too_many": _too_many, "call": getattr(_raw, name), "state": _state, "too_early": _too_early, "Again": _convert.Again, "Err": _Err, "ServerError": ServerError, "convert_all": _convert.convert_all, "params": params}
     said, given = [], []
     for i, (param, type, *left) in enumerate(params):
         said.append(f"{param}={left[0]!r}" if left else param)
         known[f"to_{i}"] = _convert.converter(type)
         given.append(f"to_{i}({param}, None)")
     lines = [
-        f"def {name}({', '.join(said)}):",
+        f"def {name}({', '.join([*said, '*more'])}):",
+        f"    if more: too_many({name!r}, params, [{''.join(f'{param}, ' for param, *_ in params)}*more])",
         "    try:",
         f"        given = ({''.join(f'{one}, ' for one in given)})",
         "    except Again:",

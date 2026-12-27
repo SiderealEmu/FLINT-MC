@@ -107,6 +107,8 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
   for all.
 - Where ticks are asked for, a time will do: `Effect("speed", duration="10s")`.
 - One thing alone will do for a list of one: `lore="Very old"`.
+- What has a name or a number and one thing more can be a dict: `enchantments={"sharpness": 5}`,
+  `open_menu(player, title="Shop", rows=1, items={0: "diamond", 8: "bread"})`.
 - What a block drops, or a chest holds, can be just named: `drops="ruby"`,
   `drops=["ruby", BlockDrop("stick", chance=0.5)]`.
 - What is as usual can be left out at the end of a call: `server.send_title(player, "Go!")`,
@@ -203,7 +205,7 @@ The other options are `description`, `usage` and `permission`; `@command("name")
 After a wait the world has moved on: a player may have left. `server.get_player(player.id)` says how they are now, or `None`.
 
 `after(20, f)` runs something later, `every("10m", f)` again and again, and `.cancel()` on what they return ends it.
-`@every(20)` before a function does the same from the start of the plugin on.
+`@after(20)` or `@every(20)` before a function does the same, from the start of the plugin on where it stands by itself.
 
 This is Python's own `asyncio`, turned by the server's ticks: `asyncio.create_task`, `gather`, `timeout`, `Queue`, `Event` and
 the like all work (`asyncio.sleep` counts seconds). What does not is whatever wants the network or a thread of its own;

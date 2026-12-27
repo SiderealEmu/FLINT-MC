@@ -205,8 +205,10 @@ export function declarations(api) {
         const numbers = { u16: 'Uint16Array', u32: 'Uint32Array', s32: 'Int32Array', f32: 'Float32Array', f64: 'Float64Array' }[item.is]
         if (numbers) return saying ? `ArrayLike<number>` : numbers
         const inner = ts(of, saying)
-        if (saying && item.name === 'enchantment') return `${inner}[] | Record<string, number>`
         const list = /[|{]/.test(inner) ? `Array<${inner}>` : `${inner}[]`
+        // What has a name or a number and one thing more can be written as an object, too.
+        const [name, it, ...more] = (item.is === 'named' && api.types.get(item.name).kind === 'record' && api.types.get(item.name).members) || []
+        if (saying && it && !more.length && ['string', 'u32'].includes(real(api, name.type).is)) return `${list} | ${inner} | Record<${real(api, name.type).is === 'u32' ? 'number' : 'string'}, ${ts(it.type, saying)}>`
         // One alone will do.
         if (saying && ['string', 'named'].includes(item.is)) return `${list} | ${inner}`
         // Pairs can be written as an object.

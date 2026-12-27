@@ -62,7 +62,8 @@ const same = { exports: 'module', document: 'window', fs: 'process', __dirname: 
 export function undefinedName(name) {
   const why = elsewhere[same[name] ?? name]
   if (why) return `there is no ${name} here: ${why}`
-  const meant = [...(name in things.server ? [`server.${name}`] : []), ...close(name, written)]
+  const called = Object.keys(things.server).filter(one => apart(name.toLowerCase(), one.toLowerCase()) <= Math.floor(name.length / 5))
+  const meant = [...called.map(one => `server.${one}`), ...close(name, written)].slice(0, 3)
   return meant.length ? `there is no ${name}: did you mean ${meant.join(', ')}?` : undefined
 }
 

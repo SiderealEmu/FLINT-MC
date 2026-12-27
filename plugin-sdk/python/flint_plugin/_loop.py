@@ -3,6 +3,7 @@ the server, and the game goes on meanwhile."""
 
 import asyncio
 import collections
+import difflib
 import linecache
 import math
 import os
@@ -10,8 +11,12 @@ import re
 import time
 import traceback
 
+import _flint_tables as _tables
+
 from . import server
 
+_SOMEBODY = ("player", "entity", "mob")
+_WEB = ": `await fetch(url)` asks web pages"
 _ready = collections.deque()
 _tasks = {}  # what runs in a tick to come, by the number the server knows it by
 _early = []  # what was to start before there was a server
@@ -24,13 +29,19 @@ def trace(error: BaseException) -> str:
     lines, seen = [], set()
     while error is not None and id(error) not in seen:
         seen.add(id(error))
-        said = "".join(traceback.format_exception_only(error)).rstrip()
+        if isinstance(error, ImportError):
+            # (Python would look for the reason in a module that a plugin has not.)
+            said = f"{type(error).__name__}: {error}{_WEB if error.name in ('requests', 'httpx', 'aiohttp', 'urllib3') else ''}"
+        else:
+            said = "".join(traceback.format_exception_only(error)).rstrip()
         if isinstance(error, AttributeError):
             # (What the SDK says is enough, and Python knows nothing of what only the server has.)
             if "did you mean" in str(error):
                 said = f"AttributeError: {error}"
-            elif error.name in server.__all__ and error.obj is not server:
-                said = f"AttributeError: {error}: did you mean server.{error.name}?"
+            elif error.obj is not server and (meant := _of_somebody(error.name, error.obj)):
+                said = f"AttributeError: {error}: did you mean {' or '.join(meant)}?"
+        elif isinstance(error, NameError) and error.name and (meant := _instead_of(error)):
+            said = f"NameError: there is no {error.name}: {meant}"
         lines.append(short(re.sub(r"^flint_plugin\.\w+\.", "", said)))
         for frame in reversed(traceback.extract_tb(error.__traceback__, limit=-30)):
             if not frame.filename.startswith((_SDK, "<", "/python/")):
@@ -40,6 +51,32 @@ def trace(error: BaseException) -> str:
         if error is not None:
             lines.append("because of:")
     return "\n".join(lines[:-1] if lines[-1] == "because of:" else lines)
+
+
+def _of_somebody(name, somebody) -> list[str]:
+    """What the server does with a player or a mob, for somebody who asked them for it: `player.send_message`."""
+    if name in server.__all__:
+        first = next((param for param, *_ in _tables.functions[name][0]), None)
+        return [f"server.{name}({first}, ...)" if first in _SOMEBODY else f"server.{name}"]
+    if len(name) < 3 or not hasattr(somebody, "id"):
+        return []
+    theirs = [one for one, (params, _) in _tables.functions.items() if params and params[0][0] in _SOMEBODY]
+    alike = [one for one in theirs if set(name.split("_")) <= set(one.split("_"))]
+    return [f"server.{one}({_tables.functions[one][0][0][0]}, ...)" for one in (alike or difflib.get_close_matches(name, theirs, 3, 0.75))[:3]]
+
+
+def _instead_of(error: NameError) -> str | None:
+    """What somebody meant who wrote a name that there is not: `broadcast(...)`, `world.set_block(...)`."""
+    from . import __all__ as given
+
+    if error.name in given:
+        return f"write `from flint_plugin import {error.name}` at the top"
+    if called := [error.name] if error.name in server.__all__ else difflib.get_close_matches(error.name, server.__all__, 2, 0.88):
+        return f"did you mean {', '.join(f'server.{name}' for name in called)}?"
+    line = next((frame.line or "" for frame in reversed(traceback.extract_tb(error.__traceback__, limit=-1))), "")
+    asked = [name for name in re.findall(rf"\b{re.escape(error.name)}\.(\w+)", line) if name in server.__all__]
+    close = [f"server.{name}" for name in asked] or difflib.get_close_matches(error.name, given, 3, 0.75)
+    return f"did you mean {', '.join(close)}?" if close else None
 
 
 def short(text: str) -> str:

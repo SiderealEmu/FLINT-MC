@@ -171,14 +171,16 @@ def list_of(of):
     # One alone is a list of one: `lore="Shiny"`.
     named = type(of) is str and of in tables.types
     alone = (str, Mapping, getattr(raw, of)) if named else str if of == "string" else ()
+    # What has a name or a number and one thing more can be a dict: `{"sharpness": 5}`, `{0: "diamond"}`.
+    fields = tables.types[of][1] if named and tables.types[of][0] == "record" else ()
+    by_name = [field for field, *_ in fields] if len(fields) == 2 and fields[0][1] in ("string", "u32") else None
 
     def convert(value, where):
         if type(value) is not list:
             if pairs and isinstance(value, Mapping):
                 value = list(value.items())
-            # `{"sharpness": 5}`
-            elif of == "Enchantment" and isinstance(value, Mapping):
-                value = [{"id": id, "level": level} for id, level in value.items()]
+            elif by_name and isinstance(value, Mapping) and not any(field in value for field in by_name):
+                value = list(value.items())
             elif isinstance(value, alone):
                 value = [value]
             elif isinstance(value, (str, bytes, Mapping)):
@@ -188,6 +190,8 @@ def list_of(of):
                     value = list(value)
                 except TypeError:
                     wrong(where, "a list", value)
+        if by_name:
+            value = [dict(zip(by_name, one)) if type(one) is tuple and len(one) == 2 else one for one in value]
         # (Many numbers are looked at all at once.)
         if least <= most and value and set(map(type, value)) == {int} and min(value) >= least and max(value) <= most:
             return value

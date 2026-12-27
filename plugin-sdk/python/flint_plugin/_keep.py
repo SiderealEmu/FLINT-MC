@@ -46,6 +46,9 @@ class Storage(MutableMapping):
     def __repr__(self) -> str:
         return "storage"
 
+    def __getattr__(self, name):
+        raise AttributeError(f"storage has no `{name}`: it is like a dict, so did you mean storage[\"visits\"] = 3, storage.get(\"visits\", 0) or del storage[\"visits\"]?")
+
 
 def _to_db(value):
     if value is None:
@@ -81,6 +84,9 @@ class Database:
     def batch(self, sql: str) -> None:
         """Several statements at once, such as those that make the tables."""
         server.db_batch(sql)
+
+    def __getattr__(self, name):
+        raise AttributeError(f"db has no `{name}`: did you mean db.all(sql, ...) or db.get(sql, ...), which ask, or db.run(sql, ...), which changes something?")
 
 
 storage = Storage()

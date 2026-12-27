@@ -1,5 +1,6 @@
 """The SDK as a plugin uses it, with a server that only writes down what it is asked."""
 
+import importlib
 import unittest
 from types import SimpleNamespace
 
@@ -58,6 +59,10 @@ class Says(unittest.TestCase):
         self.assertEqual(self.sent("raycast", (1, 2, 3), (0, 1, 0), 5)[3:], [t.RayStops.BLOCKS, None])
         self.assertEqual(self.sent("translate", "key"), ["key", [], "en_us"])
         self.assertEqual(self.sent("give_item", 1, {"id": "sword", "enchantments": {"sharpness": 5}})[1].enchantments, [t.Enchantment("sharpness", 5)])
+        # What has a slot and an item, the same way.
+        shop = self.sent("show_menu", 1, {"title": "Shop", "rows": 1, "items": {0: "diamond", 8: "bread"}})[1]
+        self.assertEqual(shop.items, self.sent("show_menu", 1, {"title": "Shop", "rows": 1, "items": [(0, "diamond"), (8, "bread")]})[1].items)
+        self.assertEqual([(one.slot, one.item.id) for one in shop.items], [(0, "diamond"), (8, "bread")])
         self.assertEqual(self.sent("send_title", 1, "Hi", "", "0.5s", "1m")[3:], [10, 1200, 20])
         self.assertEqual(self.sent("add_effect", 1, t.Effect("speed", duration="10s"))[1].duration, 200)
         self.assertEqual(self.sent("show_form", 1, {"title": "Hi", "buttons": ["a"]})[1], t.Form.Buttons(t.ButtonForm("Hi", buttons=["a"])))
@@ -111,8 +116,17 @@ class Says(unittest.TestCase):
             except Exception as error:
                 return self.run_.sdk._loop.trace(error).splitlines()[0]
 
-        steve = SimpleNamespace(name="Steve")
-        self.assertEqual(said(lambda: steve.send_message("Hi")), "AttributeError: 'types.SimpleNamespace' object has no attribute 'send_message': did you mean server.send_message?")
+        steve = SimpleNamespace(id=1, name="Steve")
+        self.assertEqual(said(lambda: steve.send_message("Hi")), "AttributeError: 'types.SimpleNamespace' object has no attribute 'send_message': did you mean server.send_message(player, ...)?")
+        self.assertIn("server.give_item(player, ...)?", said(lambda: steve.give("diamond")))
+        self.assertEqual(said(lambda: broadcast("Hi")), "NameError: there is no broadcast: did you mean server.broadcast?")  # noqa: F821
+        self.assertEqual(said(lambda: brodcast("Hi")), "NameError: there is no brodcast: did you mean server.broadcast?")  # noqa: F821
+        self.assertEqual(said(lambda: importlib.import_module("nothing_like_it")), "ModuleNotFoundError: No module named 'nothing_like_it'")
+        self.assertEqual(said(lambda: world.set_block((0, 1, 2), "stone")), "NameError: there is no world: did you mean server.set_block?")  # noqa: F821
+        self.assertEqual(said(lambda: storage["a"]), "NameError: there is no storage: write `from flint_plugin import storage` at the top")  # noqa: F821
+        self.assertEqual(said(lambda: self.server.give_item(1, "diamond", 5)), 'TypeError: give_item takes 2 values (player, item), not 3: ItemStack("diamond", 5) is one value')
+        self.assertEqual(said(lambda: self.server.teleport(1, 0, 64, 0)), "TypeError: teleport takes 2 values (entity, to), not 4: (0, 64, 0) is one value")
+        self.assertIn("did you mean storage[\"visits\"] = 3", said(lambda: self.run_.sdk.storage.set("a", 1)))
         self.assertEqual(said(lambda: self.server.sendMessage(steve, "Hi")), "AttributeError: the server has no `sendMessage`: did you mean send_message?")
         self.assertEqual(said(lambda: steve.nam), "AttributeError: 'types.SimpleNamespace' object has no attribute 'nam'. Did you mean: 'name'?")
         self.assertEqual(said(lambda: self.run_.sdk.after(5, 5)), "TypeError: after: what to do is missing. A function belongs there: after(20, tick)")

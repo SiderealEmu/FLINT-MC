@@ -158,8 +158,10 @@ class Stubs:
             words = f"Sequence[{self.of(inner, True)}]"
             # Pairs can be written as a dict.
             pairs = inner.kind == "tuple" and len(inner.of) == 2 and inner.of[0].kind in ("string", "char")
-            if inner.kind == "named" and inner.name == "enchantment":
-                return f"Mapping[str, int] | {words}"
+            fields = self.api.types[inner.name].members if inner.kind == "named" and self.api.types[inner.name].kind == "record" else ()
+            if len(fields) == 2 and (first := self.api.real(fields[0].type).kind) in ("string", "u32"):
+                # What has a name or a number and one thing more can be written as a dict, too.
+                return f"{words} | {self.of(inner, True)} | Mapping[{'str' if first == 'string' else 'int'}, {self.of(fields[1].type, True)}]"
             if inner.kind == "named":
                 # One alone will do.
                 return f"{words} | {self.of(inner, True)}"
