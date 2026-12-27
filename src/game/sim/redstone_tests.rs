@@ -701,20 +701,21 @@ fn crafter_crafts_into_the_chest_in_front() {
         s.tick_crafter([0, -60, 0]);
     }
     assert_eq!(s.prop([0, -60, 0], "crafting"), "false");
-    // Unpowered and powered again: no chest now, so the planks fly out.
+    // Unpowered and powered again: no chest now (what it held falls out), so the planks fly out.
     s.put([0, -60, 1], ids::AIR);
     s.put([1, -60, 0], ids::AIR);
+    assert_eq!(s.entities.len(), 1);
     s.run(1);
     s.put([0, -60, 1], st("redstone_block", &[]));
     s.run(5);
     assert_eq!(s.count_of([0, -60, 0], "oak_log"), 0);
-    assert_eq!(s.entities.len(), 1);
+    assert_eq!(s.entities.len(), 2);
     // An empty grid makes nothing.
     s.put([0, -60, 1], ids::AIR);
     s.run(1);
     s.put([0, -60, 1], st("redstone_block", &[]));
     s.run(5);
-    assert_eq!(s.entities.len(), 1);
+    assert_eq!(s.entities.len(), 2);
 }
 
 /// `minecraft:name[k=v,...]` with properties sorted by name, like the vanilla driver prints.

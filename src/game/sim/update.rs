@@ -24,6 +24,8 @@ pub mod fl {
     pub const SKIP_SHAPE_ON_WIRE: u32 = 128;
     pub const SKIP_BE_SIDE_EFFECTS: u32 = 256;
     pub const SKIP_ON_PLACE: u32 = 512;
+    /// (Not vanilla's.) Whoever changes the block sees to what it held by themselves.
+    pub const HELD_IS_OUT: u32 = 1 << 16;
     pub const ALL: u32 = NEIGHBORS | CLIENTS;
     pub const ALL_IMMEDIATE: u32 = ALL | IMMEDIATE;
 }
@@ -386,12 +388,27 @@ impl Sim {
         self.set_block_limit(p, state, flags, UPDATE_LIMIT)
     }
 
+    /// The data of a block that holds something and that `new` is about to take the place of
+    /// (whoever looks into it sees it close); None if there is no such, or it stays with `new`.
+    #[inline]
+    fn held_before(&mut self, p: P, new: u16) -> Option<crate::nbt::Compound> {
+        let (old, r) = (self.bs(p), registry());
+        if !r.info(old).has(flag::BLOCK_ENTITY) || kind::block(old) == kind::block(new) || self.helper.is_some() {
+            return None;
+        }
+        if crate::game::container::keeps_block_entity(r.block_of(old).name, r.block_of(new).name) {
+            return None;
+        }
+        self.take_block_entity(p)
+    }
+
     pub(super) fn set_block_limit(&mut self, p: P, state: u16, flags: u32, limit: i32) -> bool {
         if self.plugins.wants(crate::plugin::Ev::BlockChange) && !self.plugin_block_change(p, state) {
             return false;
         }
         let [x, y, z] = p;
         let noted = self.before_change(p, state);
+        let held = if flags & (fl::SKIP_BE_SIDE_EFFECTS | fl::HELD_IS_OUT) == 0 { self.held_before(p, state) } else { None };
         // LevelChunk.setBlockState.
         let Some(prev) = self.world.set_block(x, y, z, state) else { return false };
         self.world.wrote_near(&self.near, p, state);
@@ -410,13 +427,16 @@ impl Sim {
             }
         }
         let r = registry();
+        if let Some(mut held) = held {
+            // `preRemoveSideEffects`: whatever takes a chest's place, what it held falls out.
+            self.spill_block_entity(p, prev, &mut held);
+        }
         if super::interact::ib(prev) != super::interact::Ib::None {
-            // What the block kept leaves with it: a jukebox's disc pops out and its music
-            // stops, a pot or a shelf spills (interact.rs).
+            // A jukebox's music stops, a lectern's book closes (interact.rs).
             self.block_replaced(p, prev, state, flags);
         }
         if self.containers.contains_key(&p) && !crate::game::container::keeps_block_entity(r.block_of(prev).name, r.block_of(state).name) {
-            // Replaced without breaking: the inventory goes with the block.
+            // Nobody was to hear of it: the inventory goes with the block.
             self.containers.remove(&p);
         }
         let block_changed = kind::block(prev) != kind::block(state);
@@ -526,15 +546,10 @@ impl Sim {
             self.drop_block_resources_by(state, p, by);
         }
         self.block_leaving(state, p);
-        // The `setBlock` inside `destroyBlock` runs the block entity's parting effects
-        // (`preRemoveSideEffects`): a container spills, whatever `drop` says.
-        let mut be = if registry().info(state).has(flag::BLOCK_ENTITY) { self.take_block_entity(p) } else { None };
+        // (What a container holds falls out, whatever `drop` says.)
         let rest = super::super::fluid::legacy_block(state);
         let done = self.set_block_limit(p, rest, fl::ALL, limit);
         if done {
-            if let Some(be) = &mut be {
-                self.spill_block_entity(p, state, be);
-            }
             self.game_event_at(GameEvent::BlockDestroy, p, GameCtx::by_block(by, state));
         }
         done

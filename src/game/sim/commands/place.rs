@@ -545,6 +545,62 @@ mod tests {
         template::forget("flint:heard");
     }
 
+    /// What a block holds falls out when a template takes its place, whether somebody looked into it before or not;
+    /// a strict one and `/setblock` lose it, as vanilla does, and `/setblock ... destroy` lets it fall once.
+    #[test]
+    fn what_a_replaced_block_holds_falls_out() {
+        use crate::nbt::Tag;
+        use crate::world::worldgen::structure::template::{self, Template};
+        let mut s = sim("place-over-held");
+        run(&mut s, "forceload add 0 0 15 15");
+        let Ok(Tag::Compound(c)) = crate::command::snbt::parse_str(r#"{size:[1,1,1],entities:[],palette:[{id:"minecraft:stone"}],blocks:[{pos:[0,0,0],state:0}]}"#) else { panic!() };
+        template::store("flint:over_held", Template::from_nbt(&c));
+        let dirt = |slot: i32| format!(r#"{{Items:[{{Slot:{slot}b,id:"dirt",count:3}}]}}"#);
+        let blocks = [
+            (format!("chest{}", dirt(20)), "dirt"),
+            (format!("waxed_copper_chest{}", dirt(1)), "dirt"),
+            (format!("barrel{}", dirt(1)), "dirt"),
+            (format!("hopper[enabled=false]{}", dirt(1)), "dirt"),
+            (format!("dispenser{}", dirt(1)), "dirt"),
+            (format!("brewing_stand{}", dirt(1)), "dirt"),
+            (format!("furnace{}", dirt(1)), "dirt"),
+            (format!("campfire[lit=false]{}", dirt(1)), "dirt"),
+            (format!("chiseled_bookshelf[slot_1_occupied=true]{}", dirt(1)), "dirt"),
+            (format!("oak_shelf{}", dirt(1)), "dirt"),
+            ("decorated_pot{item:{id:\"dirt\",count:3}}".into(), "dirt"),
+            ("jukebox[has_record=true]{RecordItem:{id:\"music_disc_cat\",count:1}}".into(), "music_disc_cat"),
+            ("lectern[has_book=true]{Book:{id:\"written_book\",count:1}}".into(), "written_book"),
+            // (The box keeps what is in it, and what lies in suspicious sand is gone with it.)
+            (format!("red_shulker_box{}", dirt(1)), ""),
+            ("suspicious_sand{LootTable:\"minecraft:archaeology/desert_well\"}".into(), ""),
+        ];
+        for (block, item) in &blocks {
+            for (looked, how, falls) in [
+                (false, "place template flint:over_held 5 -50 5", true),
+                (true, "place template flint:over_held 5 -50 5", true),
+                (true, "place template flint:over_held 5 -50 5 none none 1 1 strict", false),
+                (false, "setblock 5 -50 5 stone", false),
+                (true, "setblock 5 -50 5 stone", false),
+                (true, "setblock 5 -50 5 stone destroy", true),
+            ] {
+                run(&mut s, &format!("setblock 5 -50 5 {block} strict"));
+                if looked {
+                    s.load_container([5, -50, 5]);
+                }
+                run(&mut s, how);
+                assert_eq!(run(&mut s, "execute if block 5 -50 5 stone"), "Test passed", "{block} {how}");
+                // (The block itself may drop by breaking.)
+                let out = run(&mut s, "execute if entity @e[type=item,nbt=!{Item:{id:\"minecraft:red_shulker_box\"}}]");
+                let held = run(&mut s, &format!("execute if entity @e[type=item,nbt={{Item:{{id:\"minecraft:{item}\"}}}}]"));
+                let once = if falls && !item.is_empty() { "Test passed. Count: 1" } else { "Test failed" };
+                assert_eq!(held, once, "{block} {how} (looked into: {looked})");
+                assert!(!item.is_empty() || out == "Test failed", "{block} {how} (looked into: {looked}): {out}");
+                run(&mut s, "kill @e");
+            }
+        }
+        template::forget("flint:over_held");
+    }
+
     /// Frames of a template that is turned or mirrored look the new way, at the yaw vanilla leaves them with
     /// (seen on a vanilla server). Who rode an entity of the template does not come along.
     #[test]
