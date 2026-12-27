@@ -510,6 +510,15 @@ what it sends.
   its speed at every lost packet: on Wi-Fi that loses 1% it gets a few percent of the line.
   Flint's copy of the library ([`vendor/sctp-proto`](../vendor/sctp-proto/FLINT.md)) measures what
   the line carries and sends that, evenly paced, and finds lost packets by time.
+- **A lone lost packet holds nobody up for seconds.** What is lost in a stream of packets is noticed by the ones after it.
+  A login is a conversation of single small packets, and in a quiet place a game is too: there only a timer notices, and each
+  time the same packet is lost again, the usual timer waits twice as long. So while a Bedrock player joins, small
+  messages go out again after 15, 90 and 250 ms until an answer comes, at most 24 kB in all
+  ([`nethernet/again.rs`](../src/bedrock/nethernet/again.rs)); DTLS throws away what it has seen already. The encryption
+  handshake is repeated after a quarter of a second instead of a whole one, and where little is under way the first six
+  waits are equally long. For Java players Flint asks Linux for the same (`TCP_THIN_LINEAR_TIMEOUTS`, made for games).
+  Of 160 joins on a mobile line that loses 2%, the slowest tenth sees the first land after 1.9 seconds instead of 2.5, the slowest twentieth
+  after 2.4 instead of 3.4; a good line carries 0.4% more.
 - **The world keeps one time.** In vanilla every mob tells of its moves every third tick, counted from
   when it came into the world, so with a few mobs around a player each of the 20 ticks a second has a
   message, and on Bedrock the wrapping of a message weighs more than what a quiet place has to say.

@@ -22,6 +22,13 @@ The bytes on the wire are ordinary SCTP; only when what is sent has changed.
   that were not lost after all are not sent twice.
 - **Timeouts.** At least 400 ms (was 1 s), and 1 s before anything was measured (was 3 s), as
   in Chrome's dcSCTP.
+- **Few packets under way.** Lost packets are found by later ones that arrive; where there are none, only
+  the timeout is left, and the original doubles it each time. With less than four packets' worth under way
+  the first six timeouts are equally long here (Linux's `tcp_thin_linear_timeouts`), and so are the first two of the
+  setup (INIT and COOKIE ECHO), which wait half a second. The cookie's way there and back is
+  the first measured round trip, so that the first data does not wait a whole second. Twelve questions and
+  answers over a line that loses 10% in pairs (`lost_words_are_soon_said_again`): 2.2 s on average
+  instead of 3.1, 7.0 s instead of 18.9 in the slowest hundredth.
 - **Acknowledgements** travel in the packet of the next message (RFC 9260 asks for it, dcSCTP does
   it; the original sends each in a packet of its own). Up to one packet's worth of small messages
   waits for that, at most 200 ms; the original answers every second message, however small.
