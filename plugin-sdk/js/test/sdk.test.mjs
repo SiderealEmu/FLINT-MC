@@ -195,13 +195,15 @@ test('how a command is written, as its help says it', async () => {
     [['at', 'word'], ['where', 'position']],
   ])
   const { plugin, take } = await run(`import { sleep } from 'flint-plugin'
-  export default { commands: { buy: async ({ refuse }) => { refuse('too poor'); await sleep(1); refuse('still') } } }`)
+  export default { commands: { rules: 'Be nice.', buy: async ({ refuse }) => { refuse('too poor'); await sleep(1); refuse('still') } } }`)
   plugin.enable()
   take()
   plugin.events.onCommand({ tag: 'player', val: player }, 'buy', [])
   assert.deepEqual(plain(take())[0], ['refuse', 'too poor'])
   plugin.events.onTimer(1)
   assert.deepEqual(plain(take()), [['sendMessage', 7, '§cstill']])
+  plugin.events.onCommand({ tag: 'player', val: player }, 'rules', [])
+  assert.deepEqual(plain(take())[0], ['reply', 'Be nice.'])
   assert.deepEqual(await forms('<name> <until:yes-no>'), [[['name', 'text'], ['until', 'yes-no']]])
   const wrongs = {
     '<a:hole>': /forms: "a" takes "hole", which is none of yes-no, .*, 1..64 or one\|other/, '[a] <b>': /<b> follows something that may be left out/, '<a': /a < stands alone in "<a"/,
@@ -271,6 +273,11 @@ test('events that are told something else than the plugin thinks', async () => {
   ])
   assert.deepEqual(await warned('onInteract: async (player, hand, held) => {}, onChat({ name }, message) {}, onJoin: function (p) {}, onQuit: () => {}'), [])
   assert.equal((await warned('onChat: async (message, player) => {}')).length, 1)
+  assert.deepEqual(await warned("depend: ['bank'], join() {}, start() {}, stop() {}, onQuit() { this.stop() }, helper() {}"), [
+    "`depend` beside `enable` is the plugin's own and nothing to the server: did you mean needs?",
+    "`join` beside `enable` is the plugin's own and nothing to the server: did you mean onJoin?",
+    "`start` beside `enable` is the plugin's own and nothing to the server: did you mean enable() { ... }?",
+  ])
 })
 
 test('what needs only its name can be just that', async () => {

@@ -7,7 +7,7 @@ import { namedIn, unknownIn, writeTypes } from '../lib/build.mjs'
 import { strayDefaults, witPath } from '../lib/generate.mjs'
 import { camel, readWit, witOf } from '../lib/wit.mjs'
 import { scriptTypes } from '../scripts/types.mjs'
-import { missing, nothingAt, things, undefinedName } from '../sdk/names.js'
+import { inPlaceOf, missing, nothingAt, things, undefinedName } from '../sdk/names.js'
 import { api, root } from './run.mjs'
 
 test('flint.wit is read whole', () => {
@@ -88,6 +88,7 @@ test('names that are only elsewhere are told with what belongs in their place', 
     assert.equal(missing('server', 'broadcast'), undefined)
     assert.match(nothingAt('event', 'player'), /^there is no event.player: an event is told of everything by itself, such as onJoin/)
     assert.equal(nothingAt('shop', 'data'), undefined)
+    for (const [module, why] of [['@minecraft/server', /`server` here/], ['@minecraft/server-ui', /ask\(player/], ['node:fs', /not in Node.js: `settings`/], ['axios', /await fetch/], ['better-sqlite3', /`db` is a database/], ['express', /from npm/]]) assert.match(inPlaceOf(module), why)
   } finally {
     delete things.server
   }

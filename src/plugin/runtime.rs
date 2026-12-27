@@ -5913,7 +5913,16 @@ impl server::Host for State {
 
     fn run_command(&mut self, line: String) -> Vec<String> {
         match self.may(Power::Commands) {
-            Ok(()) => self.build(|h| h.run_command(&line)),
+            Ok(()) => {
+                let out = self.build(|h| h.run_command(&line));
+                // (Few look at what came back, and a command that is none is always a mistake.)
+                if let [why, .., at] = &out[..]
+                    && at.ends_with("<--[HERE]")
+                {
+                    super::odd::say(format!("the command `{line}` cannot be run: {why} {at}"));
+                }
+                out
+            }
             Err(why) => vec![why],
         }
     }

@@ -101,8 +101,8 @@ export interface Adds extends Partial<Content> {
 export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors' | 'settings'>>, Events {
   authors?: string[]
   content?: Adds | (() => Adds)
-  /** Commands by their names. */
-  commands?: Record<string, Command | Command['run']>
+  /** Commands by their names. One that always says the same can be just the text. */
+  commands?: Record<string, Command | Command['run'] | string>
   /**
    * Words that anybody's texts can hold in braces, by what stands behind the plugin's id and a dot:
    * in a plugin `bank`, `words: { balance: player => coins(player) }` is what `{bank.balance}`

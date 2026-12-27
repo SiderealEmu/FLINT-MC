@@ -77,6 +77,18 @@ const notHere = {
 }
 const same = { exports: 'module', document: 'window', fs: 'process', __dirname: 'process' }
 
+/** What there is in place of a module that a script cannot import. */
+export function inPlaceOf(module) {
+  const [name] = module.replace(/^node:/, '').split('/')
+  if (/^@minecraft\/server-ui/.test(module)) return '`await ask(player, { title, body, buttons })` asks with a form'
+  if (name === '@minecraft') return 'what the game does is `server` here, and events are functions of the plugin, such as onJoin(player) { ... }'
+  if (/^(fs|path|os|process|child_process|worker_threads)$/.test(name)) return notHere.process
+  if (/^(https?|axios|node-fetch|undici|request|got)$/.test(name)) return notHere.XMLHttpRequest
+  if (/sqlite|^(mysql2?|pg|mongodb|mongoose|knex|sequelize|lowdb)$/.test(name)) return '`db` is a database of the plugin\'s own, and `storage` keeps things by their names'
+  if (/^(util|events|buffer|crypto|timers|assert|url|stream|net|ws)$/.test(name)) return 'plugins run in the server and not in Node.js'
+  return 'a package from npm needs a plugin that is built (`flint-plugin build`)'
+}
+
 /** What to write in place of a name that stands alone and means nothing. */
 export function undefinedName(name) {
   const why = notHere[same[name] ?? name]

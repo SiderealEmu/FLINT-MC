@@ -33,7 +33,27 @@ function eventsLike(name) {
   if (`on${word}` in known) return [`on${word}`]
   return (others[whole] ?? others[short])?.map(one => written[one] ?? one) ?? close(name, Object.keys(known))
 }
+// What a plugin has by other names elsewhere.
+const besides = {
+  authors: ['author'],
+  needs: ['depend', 'depends', 'dependencies', 'requires', 'softDepend', 'softdepend', 'loadAfter'],
+  clashes: ['conflicts', 'incompatible'],
+  commands: ['command'],
+  settings: ['config', 'configuration', 'setting', 'defaultConfig'],
+  content: ['contents'],
+  'enable() { ... }': ['init', 'initialize', 'start', 'setup', 'load', 'main', 'enabled', 'ready'],
+  'disable() { ... }': ['stop', 'unload', 'shutdown', 'disabled'],
+  'onJoin(player) { ... } and the other events, each beside `enable`': ['events', 'event', 'listeners', 'handlers', 'listen'],
+}
 const wrong = []
+// (What the plugin calls itself, `this.start()`, is its own business.)
+const code = [...Object.values(plugin), ...Object.values(plugin.commands ?? {}).flatMap(one => [one, one?.run])].filter(one => typeof one === 'function').join('\n')
+for (const name of Object.keys(plugin).filter(name => !code.includes(`.${name}`))) {
+  const [ours] = Object.entries(besides).find(([, theirs]) => theirs.includes(name)) ?? []
+  const event = `on${name[0]?.toUpperCase()}${name.slice(1)}`
+  const meant = ours ?? (typeof plugin[name] === 'function' && Object.hasOwn(known, event) ? event : undefined)
+  if (meant) odd.push(`\`${name}\` beside \`enable\` is the plugin's own and nothing to the server: did you mean ${meant}?`)
+}
 for (const name of Object.keys(plugin)) {
   const event = Object.keys(known).find(event => event.toLowerCase() === name.toLowerCase())
   if (event !== name && (event || /^on[A-Z]/.test(name)) && !(name in known)) {
@@ -96,7 +116,8 @@ const waysOf = (forms, where) => {
 }
 const commands = new Map()
 for (const [name, command] of Object.entries(plugin.commands ?? {})) {
-  const { run, complete, forms, ...more } = typeof command === 'function' ? { run: command } : command
+  // (A command that only ever says the same is its text: `rules: 'Be nice.'`.)
+  const { run, complete, forms, ...more } = typeof command === 'function' ? { run: command } : typeof command === 'string' ? { run: () => command } : (command ?? {})
   if (typeof run !== 'function') throw new TypeError(`commands.${name} has no \`run\``)
   // (The server knows how one with forms is used.)
   const written = { usage: forms ? '' : `/${name}`, forms: waysOf(forms, `commands.${name}.forms`), ...more, name }

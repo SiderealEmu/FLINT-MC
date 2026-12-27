@@ -40,7 +40,9 @@ export function trace(error) {
   // (The engine does not say what it is that is no function.)
   const [, nothing] = (error instanceof ReferenceError && /^'?([\w$]+)'? is not defined$/.exec(error.message)) || []
   const why = (error.message === 'not a function' ? asks(code) : nothing && (undefinedName(nothing) ?? asks(code, nothing))) ?? error.message
-  const lacks = unread(code, /^cannot read property '?([\w$]+)'? of (?:undefined|null)/.exec(error.message)?.[1])
+  // (`for (const player of server.onlinePlayers)`)
+  const unasked = /not iterable|not a function/.test(error.message) && [...(code ?? '').matchAll(/(?<![\w$.])server\.(\w+)(?!\w|\s*\()/g)].map(([, name]) => name).find(name => typeof things.server?.[name] === 'function')
+  const lacks = unasked ? `server.${unasked} is a function, and what it answers is server.${unasked}()` : unread(code, /^cannot read property '?([\w$]+)'? of (?:undefined|null)/.exec(error.message)?.[1])
   if (code) stack[0] += `  ${code.length > 120 ? `${code.slice(0, 120)}...` : code}`
   return [`${error.name}: ${why}${lacks ? `: ${lacks}` : ''}`, ...stack].join('\n') + cause
 }

@@ -374,7 +374,8 @@ commands: {
 }
 ```
 
-`reply` answers whoever ran it, also after an `await`. A text that `run` returns is an answer as well: `ping: () => 'pong'`.
+`reply` answers whoever ran it, also after an `await`. A text that `run` returns is an answer as well: `ping: () => 'pong'`,
+and a command that always says the same can be just that: `rules: '§eBe nice.'`.
 `refuse('Not enough coins')` beside `reply` says it in red, and the command has failed.
 
 With `forms` a command says how it is written. Both editions then show and complete its parts, only what fits
