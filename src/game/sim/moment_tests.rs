@@ -279,6 +279,7 @@ fn functions_find_things_in_the_middle_of_being_done() {
     let told = m.told(&["others"]);
     assert!(told[0] == "entity_hurt_player others 1" && told[1..].iter().all(|t| t.ends_with(" others 0")), "{told:?}");
     m.ticks(1);
+    m.told(&[]);
     m.s.attack(p, guardian);
     assert_eq!(m.told(&["others"])[0], "entity_hurt_player others 0");
     m.s.players.get_mut(&p).unwrap().health = 20.0;

@@ -5,7 +5,8 @@
     found.py play <vanilla game>:<rcon> <flint game>:<rcon> REPORTS [-d "DEED;..."]
     found.py play <flint game>:<rcon> <another flint's game>:<rcon>:<bedrock port> REPORTS    (there Ann plays on Bedrock)
                                                                     (a "-" for a server: only the other one)
-                                                                    (-m [baby]: every living thing is clicked instead, -b: every block, -i: every item used, -k: every living thing hit and killed)
+                                                                    (-m [baby]: every living thing is clicked instead, -b: every block, -i: every item used, -k: every living thing hit and killed;
+                                                                    -o with one of these: items and clicks of the other hand)
     found.py compare <vanilla world> <flint world> [second vanilla world]    (after `save-all flush` on all)
 
 Data packs run functions in the middle of things: an advancement's reward as its trigger is told, an
@@ -247,7 +248,7 @@ def screens():
 def about(acts):
     """What lies in the hand, the block in front and who is there, for COUNTED."""
     last = lambda pattern, other: ([m for a in acts if isinstance(a, str) for m in re.findall(pattern, a)] or [other])[-1]  # noqa: E731
-    return {"held": last(r"weapon\.mainhand with (?!air)(\w+)", "stone"), "block": last(r"^setblock 0 -60 2 (\w+)", "stone"), "mob": last(r"^summon (?!item )(\w+)", "zombie")}
+    return {"held": last(r"weapon\.(?:main|off)hand with (?!air)(\w+)", "stone"), "block": last(r"^setblock 0 -60 2 (\w+)", "stone"), "mob": last(r"^summon (?!item )(\w+)", "zombie")}
 
 
 def pack(jar, folder, *only):
@@ -462,6 +463,8 @@ def play(v, f, reports, only=()):
     for name, acts in {"-m": every_mob, "-b": every_block, "-i": every_item, "-k": every_fight}.get(next((a for a in sys.argv if a in ("-m", "-b", "-i", "-k")), ""), lambda _: deeds())(reports):
         if name.endswith("(Java)") and (v + f).count(":") - (v != "-") - (f != "-"):
             continue
+        if "-o" in sys.argv:
+            name, acts = f"{name}, other hand", [a.replace("weapon.mainhand", "weapon.offhand") if isinstance(a, str) else a for a in acts]
         ways = ("1", "3", "creative") if any(isinstance(a, str) and "$" in a for a in acts) else ("",)
         todo += [(f"{name}, {w}".rstrip(", "), [a.replace("$", w if w == "3" else "1") if isinstance(a, str) else a for a in acts], w) for w in ways if not only or name in only]
 
@@ -472,6 +475,7 @@ def play(v, f, reports, only=()):
             s = BedrockSide("bedrock", int(rcon), int(game), int(bedrock[0]), None, ("Ann", "Bob"))
         else:
             s = pp.Side(("vanilla", "flint")[i], int(rcon), int(game), None, ("Ann", "Bob"))
+            s.hand = int("-o" in sys.argv)
         s.r.cmd("data modify storage f:f ann set from entity Ann UUID")
         s.r.cmd('data modify storage f:f deed set value ""')
         for name, acts, way in todo:
