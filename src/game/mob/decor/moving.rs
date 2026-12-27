@@ -4,8 +4,8 @@
 //! The server has one entity for the whole group, however many blocks it is made of: a block
 //! display that shows nothing itself and keeps the blocks (`Kind::Moving`), saved with the
 //! world under `flint:structure`. Its position is the middle of the block the structure
-//! turns round. Players' clients have an entity for each block they can see, numbered after
-//! the structure's own id (`parts`), which exist nowhere but in what is sent:
+//! turns round. Players' clients have an entity for each block they can see, with
+//! numbers of their own (`ids`), which exist nowhere but in what is sent:
 //!
 //! - Java: block displays riding the structure's own, so that one packet moves them all.
 //!   Turning is a transformation for each. Clients are told where the structure will be a
@@ -38,7 +38,6 @@ use crate::nbt::{Compound, Tag};
 use crate::world::chunk::{state_of, state_tag};
 use crate::world::missing;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Range;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -141,8 +140,8 @@ pub struct Moving {
     drawn: Vec<u16>,
     /// What players were told those are: they have an entity for each, in this order.
     shown: Vec<([i32; 3], u16)>,
-    /// The number of the first of those entities (0: they follow the structure's own).
-    first: i32,
+    /// The numbers of those entities (none: they follow the structure's own).
+    ids: Vec<i32>,
     /// Parts came, went or changed since `drawn` was worked out.
     changed: bool,
     /// Where Java clients are told it is going to be, and in how many ticks they are told
@@ -208,7 +207,7 @@ pub fn become_structure(m: &mut Mob, parts: Vec<Part>, turn: Quat, motion: Motio
         shown: drawn.iter().map(|&i| (parts[i as usize].at, parts[i as usize].state)).collect(),
         places: parts.iter().enumerate().map(|(i, p)| (p.at, i as u16)).collect(),
         room: room(&parts),
-        first: 0,
+        ids: Vec::new(),
         changed: false,
         all_click: false,
         solid: None,
@@ -262,31 +261,58 @@ pub fn put(m: &mut Mob, pos: [f64; 3], turn: Quat) {
     }
 }
 
-/// Look again at which blocks players can see, after blocks came, went or changed. True when
-/// those are others than before: players then need new entities for them.
-pub fn settle(m: &mut Mob) -> bool {
-    let Some(s) = of_mut(m).filter(|s| s.changed) else { return false };
+/// What of a structure players see that they did not, after its blocks changed.
+#[derive(Debug, PartialEq)]
+pub struct Settled {
+    /// The client entities whose blocks are gone.
+    pub gone: Vec<i32>,
+    /// Which of the drawn parts have none yet (`number`, `show_parts`).
+    pub new: Vec<usize>,
+}
+
+/// Look again at which blocks players can see, after blocks came, went or changed. Where those
+/// are others than before: which entities go, and which parts need new ones. (The others stay as
+/// they are: a hole shot in a ship is not to build all of her anew on every client.)
+pub fn settle(m: &mut Mob) -> Option<Settled> {
+    let had = ids(m);
+    let s = of_mut(m).filter(|s| s.changed)?;
     s.changed = false;
     (s.drawn, s.room) = (visible(&s.parts), room(&s.parts));
     s.solid = s.solid.is_some().then(|| s.shape());
     let now: Vec<([i32; 3], u16)> = s.drawn.iter().map(|&i| &s.parts[i as usize]).map(|p| (p.at, p.state)).collect();
     let was = std::mem::replace(&mut s.shown, now);
-    let same = |(a, b): (&([i32; 3], u16), &([i32; 3], u16))| a.0 == b.0 && is_apart(a.1) == is_apart(b.1);
-    if was.len() == s.shown.len() && was.iter().zip(&s.shown).all(same) {
-        s.restated.extend((0..was.len()).filter(|&n| was[n].1 != s.shown[n].1).map(|n| n as u16));
-        s.restated.sort_unstable();
-        s.restated.dedup();
-        return false;
+    // Bedrock clients are shown the blocks of a very large structure in another way.
+    let other_way = (was.len() > HELD_MOST) != (s.shown.len() > HELD_MOST);
+    let mut left: BTreeMap<[i32; 3], usize> = was.iter().enumerate().map(|(n, p)| (p.0, n)).collect();
+    let (light, relit, restated) = (std::mem::take(&mut s.light), std::mem::take(&mut s.relit), std::mem::take(&mut s.restated));
+    let mut new = Vec::new();
+    s.ids = Vec::with_capacity(s.shown.len());
+    for (n, (at, state)) in s.shown.iter().enumerate() {
+        let old = left.get(at).copied().filter(|&o| !other_way && is_apart(was[o].1) == is_apart(*state));
+        let Some(old) = old else {
+            new.push(n);
+            s.ids.push(0);
+            s.light.push(-1);
+            continue;
+        };
+        left.remove(at);
+        s.ids.push(had[old]);
+        s.light.push(light[old]);
+        if relit.contains(&(old as u16)) {
+            s.relit.push(n as u16);
+        }
+        if was[old].1 != *state || restated.contains(&(old as u16)) {
+            s.restated.push(n as u16);
+        }
     }
-    s.light = vec![-1; s.drawn.len()];
-    (s.relit, s.restated) = (Vec::new(), Vec::new());
-    true
+    let gone: Vec<i32> = left.into_values().map(|n| had[n]).collect();
+    (!gone.is_empty() || !new.is_empty()).then_some(Settled { gone, new })
 }
 
-/// Its blocks are entities from number `first` on for players from now on.
-pub fn renumber(m: &mut Mob, first: i32) {
+/// The numbers of the entities for the parts that had none.
+pub fn number(m: &mut Mob, new: &[usize], ids: impl IntoIterator<Item = i32>) {
     if let Some(s) = of_mut(m) {
-        s.first = first;
+        new.iter().zip(ids).for_each(|(&n, id)| s.ids[n] = id);
     }
 }
 
@@ -601,31 +627,39 @@ pub fn relight(m: &mut Mob, light: impl Fn([i32; 3]) -> i32) {
 
 /// The place of the block that one of a structure's client entities shows.
 pub fn block_shown(m: &Mob, entity: i32) -> Option<[i32; 3]> {
-    let (s, ids) = (of(m)?, ids(m));
-    ids.contains(&entity).then(|| s.shown.get((entity - ids.start) as usize).map(|p| p.0))?
+    let s = of(m)?;
+    let n = if s.ids.is_empty() { entity.checked_sub(m.id + 1)? as usize } else { s.ids.iter().position(|&id| id == entity)? };
+    s.shown.get(n).map(|p| p.0)
 }
 
-/// The ids of a structure's client entities.
-pub fn ids(m: &Mob) -> Range<i32> {
-    let first = of(m).map_or(0, |s| s.first);
-    let first = if first == 0 { m.id + 1 } else { first };
-    first..first + parts(m)
+/// The ids of a structure's client entities, in the order of its drawn parts.
+pub fn ids(m: &Mob) -> Vec<i32> {
+    match of(m) {
+        Some(s) if !s.ids.is_empty() => s.ids.clone(),
+        _ => (m.id + 1..m.id + 1 + parts(m)).collect(),
+    }
 }
 
 /// Its passengers as Java clients have them: its riders, then its blocks.
 fn riders(m: &Mob) -> Vec<i32> {
-    m.passengers.iter().copied().chain(ids(m)).collect()
+    [&m.passengers[..], &ids(m)].concat()
 }
 
 /// The spawns of a structure's blocks for a new viewer (after the structure's own).
 pub fn show_parts(m: &Mob, out: &mut Vec<MobSpawn>) {
+    let all: Vec<usize> = (0..parts(m) as usize).collect();
+    show_some(m, &all, out);
+}
+
+/// The spawns of these of its drawn parts.
+pub fn show_some(m: &Mob, which: &[usize], out: &mut Vec<MobSpawn>) {
     let Some(s) = of(m) else { return };
-    let (last, first) = (s.drawn.len().wrapping_sub(1), ids(m).start);
-    for n in 0..s.drawn.len() {
+    let ids = ids(m);
+    for &n in which {
         out.push(MobSpawn {
-            id: first + n as i32,
+            id: ids[n],
             // Made from the structure's own, so that no two entities share one.
-            uuid: Uuid::from_u128(m.uuid.as_u128() ^ (n as u128 + 1) << 64),
+            uuid: Uuid::from_u128(m.uuid.as_u128() ^ (ids[n] as u32 as u128) << 64),
             ty: m.ty,
             // (See `mob::body::show`.)
             pos: m.pos,
@@ -643,7 +677,7 @@ pub fn show_parts(m: &Mob, out: &mut Vec<MobSpawn>) {
             passengers: Vec::new(),
             seats: Vec::new(),
             // (Told once, with the last of them.)
-            vehicle_passengers: if n == last { riders(m).into() } else { Default::default() },
+            vehicle_passengers: if which.last() == Some(&n) { riders(m).into() } else { Default::default() },
             vehicle_seats: Default::default(),
             health: 0.0,
             max_health: 0.0,
@@ -673,7 +707,7 @@ const STATE: u64 = 1 << meta::BLOCK_DISPLAY_BLOCK_STATE;
 
 /// What the viewers of a structure's blocks need to hear this tick.
 pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
-    let (first, pos) = (ids(m).start, m.pos);
+    let (ids, pos) = (ids(m), m.pos);
     let Some(s) = of_mut(m) else { return };
     let (turned, relit, restated) = (std::mem::take(&mut s.turned), std::mem::take(&mut s.relit), std::mem::take(&mut s.restated));
     if turned || !relit.is_empty() || !restated.is_empty() {
@@ -683,7 +717,7 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
         let state = if s.motion == Motion::Still { STATE } else { STATE | TURN };
         restated.iter().for_each(|&n| dirty[n as usize] |= state);
         for (n, dirty) in dirty.into_iter().enumerate().filter(|(_, d)| *d != 0) {
-            out.push(MobUpdate::Data { id: first + n as i32, data: s.data(n), dirty, health: 0.0, max_health: 0.0 });
+            out.push(MobUpdate::Data { id: ids[n], data: s.data(n), dirty, health: 0.0, max_health: 0.0 });
         }
     }
     // (What players stand on goes with them.)
@@ -693,7 +727,7 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
         let held = s.drawn.len() <= HELD_MOST;
         let turn = s.turn.map(|v| v as f32);
         for n in 0..s.drawn.len() {
-            let (id, p) = (first + n as i32, s.bottom(&s.parts[s.drawn[n] as usize], s.turn));
+            let (id, p) = (ids[n], s.bottom(&s.parts[s.drawn[n] as usize], s.turn));
             let pos = [0, 1, 2].map(|i| pos[i] + p[i]);
             out.push(if held { MobUpdate::Piece { id, pos, turn } } else { MobUpdate::Flight { id, pos, yaw: 0.0, pitch: 0.0 } });
         }
@@ -838,7 +872,7 @@ mod tests {
             }
         }
         let m = structure(parts.clone());
-        assert_eq!((super::parts(&m), ids(&m)), (26, 101..127));
+        assert_eq!((super::parts(&m), ids(&m)), (26, (101..127).collect()));
         parts.iter_mut().find(|p| p.at == [0, 1, 0]).unwrap().state = block("glass");
         assert_eq!(super::parts(&structure(parts)), 27, "seen through the glass");
         assert_eq!(super::parts(&Mob::new(id::BLOCK_DISPLAY, 5, [0.0; 3], SpawnReason::Command)), 0);
@@ -957,6 +991,10 @@ mod tests {
             all.extend(changes(&mut m));
         }
         assert!(all.iter().any(|u| matches!(u, MobUpdate::Flight { .. })) && !all.iter().any(|u| matches!(u, MobUpdate::Piece { .. })));
+        // With one less, Bedrock clients see each of them in another way.
+        assert!(of_mut(&mut m).unwrap().take_part([4, 0, 0]));
+        let news = settle(&mut m).unwrap();
+        assert_eq!((news.gone.len(), news.new.len()), (HELD_MOST + 1, HELD_MOST));
     }
 
     #[test]
@@ -1017,7 +1055,7 @@ mod tests {
         let mut m = structure(vec![part([0, 0, 0], "stone"), part([1, 0, 0], "lever"), part([0, 1, 0], "stone")]);
         let on = crate::data::blocks::registry().block("lever").unwrap().default + 1;
         of_mut(&mut m).unwrap().set_part([1, 0, 0], on);
-        assert!(!settle(&mut m), "the same blocks to see");
+        assert_eq!(settle(&mut m), None, "the same blocks to see");
         let told = changes(&mut m);
         assert!(
             matches!(&told[..], [MobUpdate::Data { id: 102, data, .. }] if matches!(data.get(meta::BLOCK_DISPLAY_BLOCK_STATE), Value::State(b) if *b == on)),
@@ -1030,10 +1068,19 @@ mod tests {
         let places: BTreeSet<[i32; 3]> = s.parts.iter().map(|p| p.at).collect();
         assert_eq!(places, [[0, 1, 0], [0, 2, 0], [1, 0, 0]].into());
         assert!(places.iter().all(|&at| s.part(at).is_some_and(|p| p.at == at)), "each is where it is looked for");
-        assert!(settle(&mut m));
-        renumber(&mut m, 500);
-        assert_eq!((super::ids(&m), super::passengers(&m)), (500..503, vec![500, 501, 502]));
-        assert!(!settle(&mut m), "once");
+        // The stone at the bottom is gone, the dirt on top is new, and the others are who they were.
+        let news = settle(&mut m).unwrap();
+        assert_eq!((news.gone, news.new.len()), (vec![101], 1));
+        number(&mut m, &news.new, [500]);
+        let mut shown = Vec::new();
+        show_some(&m, &news.new, &mut shown);
+        assert_eq!((shown.len(), shown[0].id, &shown[0].vehicle_passengers[..]), (1, 500, &super::passengers(&m)[..]));
+        for (id, at) in [(500, [0, 2, 0]), (102, [1, 0, 0]), (103, [0, 1, 0])] {
+            assert_eq!(block_shown(&m, id), Some(at));
+        }
+        assert_eq!((block_shown(&m, 101), super::ids(&m).len()), (None, 3));
+        assert!(changes(&mut m).iter().all(|u| u.id() == 100), "nobody is told of those that stay");
+        assert_eq!(settle(&mut m), None, "once");
         // Which ones take clicks, also for one that is added to all of them.
         let s = of_mut(&mut m).unwrap();
         assert!(!s.takes_clicks());
@@ -1063,7 +1110,7 @@ mod tests {
             let back = super::super::super::save::load(&c, 7).unwrap();
             let (a, b) = (of(&m).unwrap(), of(&back).unwrap());
             assert_eq!((&a.parts, a.turn, a.motion), (&b.parts, b.turn, b.motion));
-            assert_eq!(super::ids(&back), 8..10);
+            assert_eq!(super::ids(&back), [8, 9]);
         }
     }
 }

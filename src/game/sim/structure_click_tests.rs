@@ -222,7 +222,7 @@ fn clicks_on_a_structure_that_moves_and_turns() {
 }
 
 /// Blocks change, come and go on the way: players are told of another state, and get all of
-/// the blocks anew when others can be seen.
+/// a block that can be seen now, and are rid of one that is gone.
 #[test]
 fn blocks_of_a_structure_change() {
     let blocks = [block(0, 0, 0, "stone"), block(0, 1, 0, "lever[face=floor,facing=east,powered=false]")];
@@ -241,13 +241,14 @@ fn blocks_of_a_structure_change() {
     let lever = super::redstone_tests::st("lever", &[("face", "floor"), ("facing", "east"), ("powered", "true")]);
     assert!(matches!(now[1].data.get(meta::BLOCK_DISPLAY_BLOCK_STATE), Value::State(b) if *b == lever));
 
-    // A new block, and one gone: all of them anew, under other numbers.
+    // A new block, and one gone: the third stays as it is.
     Host::set_structure_block(&mut *s, pos(1, 0, 0), Some("minecraft:chest")).unwrap();
     Host::set_structure_block(&mut *s, pos(0, 1, 0), None).unwrap();
     let told = tick(&mut s, &mut rx);
-    assert_eq!(told.hidden, [id + 1, id + 2]);
-    assert_eq!(told.shown.len(), 2);
-    assert!(told.shown[0].0 > id + 2);
+    assert_eq!(told.hidden, [id + 2]);
+    assert_eq!(told.shown.len(), 1);
+    let chest = told.shown[0].0;
+    assert!(chest > id + 2);
     assert_eq!(s.structure(id).unwrap().blocks, 2);
     assert!(Host::set_structure_block(&mut *s, pos(0, 1, 0), Some("minecraft:air")).unwrap_err().contains("no block at 0 1 0"));
     assert!(Host::set_structure_block(&mut *s, pos(0, 1, 0), Some("minecraft:nope")).unwrap_err().contains("unknown block"));
@@ -262,11 +263,12 @@ fn blocks_of_a_structure_change() {
     Host::set_structure_block(&mut *s, pos(1, 0, 0), Some("minecraft:barrel")).unwrap();
     assert!(s.structure_container(pos(1, 0, 0)).unwrap().iter().all(|i| i.is_none()));
     // They go when it goes.
-    let shown = tick(&mut s, &mut rx).shown;
+    let told = tick(&mut s, &mut rx);
+    assert_eq!((told.hidden, told.shown.len()), (vec![id + 1], 0), "the barrel has the chest's number");
     assert!(s.remove_entity(id));
     let mut gone = tick(&mut s, &mut rx).hidden;
     gone.sort_unstable();
-    assert_eq!(gone, [id, shown[0].0]);
+    assert_eq!(gone, [id, chest]);
     let _ = p;
 }
 
