@@ -260,12 +260,29 @@ test('what an item does can stand beside its name', async () => {
   for (const [content, why] of wrongs) await assert.rejects(of(content), error => error.message.startsWith(why) || assert.equal(error.message, why))
 })
 
+test('events that are told something else than the plugin thinks', async () => {
+  const warned = async code => {
+    const { plugin, take } = await run(`export default { ${code} }`)
+    plugin.enable()
+    return plain(take()).filter(([call]) => call === 'log').map(([, , line]) => line)
+  }
+  assert.deepEqual(await warned('onInteract(player, item, block) {}, onJoin(someone) {}, onChat: (player, message) => {}'), [
+    'onInteract(player, item, block) is told other things, or in another order: onInteract(player, hand, item, block)',
+  ])
+  assert.deepEqual(await warned('onInteract: async (player, hand, held) => {}, onChat({ name }, message) {}, onJoin: function (p) {}, onQuit: () => {}'), [])
+  assert.equal((await warned('onChat: async (message, player) => {}')).length, 1)
+})
+
 test('what needs only its name can be just that', async () => {
   const { plugin, take } = await run(`import { server } from 'flint-plugin'
   export default {
     content: { recipes: { name: 'a', cooking: 'beef', output: 'bone' }, sounds: { name: 'ding', files: new Uint8Array([1, 2]) } },
     onJoin(player) {
       server.giveItem(player, { id: 'bow', enchantments: ['power', { id: 'flame', level: 2 }] })
+      server.giveItem(player, 'bow', { count: 2, lore: 'Old' })
+      server.addEffect(player, 'speed', { duration: '1s' })
+      try { server.giveItem(player, 'bow', { cuont: 2 }) } catch (error) { console.log(error.message) }
+      try { server.giveItem(player, 'bow', 2) } catch (error) { console.log(error.message) }
       try { server.giveItem(player, { id: 'bow', enchantments: [5] }) } catch (error) { console.log(error.message) }
     },
   }`)
@@ -275,7 +292,10 @@ test('what needs only its name can be just that', async () => {
   plugin.events.onJoin(player)
   const calls = plain(take())
   assert.deepEqual(calls[0][2].enchantments, [{ id: 'power', level: 1 }, { id: 'flame', level: 2 }])
-  assert.equal(calls[1][2], 'giveItem: item.enchantments[0] is 5, not an object with id, level')
+  assert.deepEqual([calls[1][2].id, calls[1][2].count, calls[1][2].lore, calls[2][2].id, calls[2][2].duration], ['bow', 2, ['Old'], 'speed', 20])
+  assert.match(calls[3][2], /^giveItem: item has "cuont", which means nothing there: did you mean count\?/)
+  assert.equal(calls[4][2], "giveItem takes 2 values (player, item), not 3: { id: 'diamond', count: 5 } is one value")
+  assert.equal(calls[5][2], 'giveItem: item.enchantments[0] is 5, not an object with id, level')
 })
 
 test('some slots of many', async () => {
@@ -384,6 +404,8 @@ test('settings', async () => {
         rewards: ['say hi'],
         prices: { numbers: { dirt: 0.5 } },
         servers: { words: {} },
+        lobby: { x: 0, y: 70.5, z: 0 },
+        homes: { a: 'b' },
         kitWait: { time: 5 },
       },
       enable() { did(settings) },
@@ -402,6 +424,8 @@ test('settings', async () => {
     ['rewards', ['say hi'], false],
     ['prices', [['dirt', 0.5]], false],
     ['servers', [], false],
+    ['lobby', [['x', 0], ['y', 70.5], ['z', 0]], false],
+    ['homes', [['a', 'b']], false],
     ['kit-wait', 5, false],
   ])
   assert.equal(named[0].about, 'Greet players who join.')
@@ -429,7 +453,12 @@ test('settings', async () => {
   ])
   for (const [spec, said] of [
     [`{ whole: 3, last: 1 }`, /settings\['a'\] has "last", which means nothing there: it can have whole, about, least, most/],
-    [`{ about: 'x' }`, /settings\['a'\] has to have one of toggle, whole/],
+    [`{ about: 'x' }`, /settings\['a'\] has to have one of toggle, whole.*words$/],
+    [`{ default: 5, min: 1 }`, /words: did you mean { whole: 5 }\?$/],
+    [`{ type: 'number', default: 0.5 }`, /did you mean { number: 0.5 }\?$/],
+    [`{ whole: 5, min: 1 }`, /has "min", which means nothing there: did you mean least\? It can have whole, about/],
+    [`{ time: '5s', to: { x: 1, y: 2 } }`, /has "to", which means nothing there: it can have time, about$/],
+    [`{ length: 5, title: 'x' }`, /\(Several settings under one name are written 'a.length': ...\)$/],
     [`{ time: 'soon' }`, /settings\['a'\] is "soon", not a time such as '30s'/],
   ]) await assert.rejects(run(`export default { settings: { a: ${spec} } }`), said)
 })

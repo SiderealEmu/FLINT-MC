@@ -7,7 +7,7 @@ import { namedIn, unknownIn, writeTypes } from '../lib/build.mjs'
 import { strayDefaults, witPath } from '../lib/generate.mjs'
 import { camel, readWit, witOf } from '../lib/wit.mjs'
 import { scriptTypes } from '../scripts/types.mjs'
-import { missing, things, undefinedName } from '../sdk/names.js'
+import { missing, nothingAt, things, undefinedName } from '../sdk/names.js'
 import { api, root } from './run.mjs'
 
 test('flint.wit is read whole', () => {
@@ -64,6 +64,12 @@ test('calls that there are not are told as a plugin is built', () => {
     assert.match(odd('server.clearInventory(a)')[0], /server.setSlot without an item empties a slot$/)
     assert.match(odd('/* one\n */ server.xyzzy()')[0], /^3: there is no server.xyzzy$/)
     for (const code of ['// server.players()', '/* server.players() */', 'if (server.newCall) server.newCall()', 'my.server.players()', 'server.onlinePlayers()']) assert.deepEqual(odd(code), [], code)
+    assert.deepEqual(odd('player.health = 20\nif (player.health === 5) mob.health -= 2\np.food++'), [
+      '2: player.health is only what the server said, and to set it changes nothing in the game: server.setHealth(player, ...) does',
+      '3: mob.health is only what the server said, and to set it changes nothing in the game: server.setHealth(mob, ...) does',
+      '4: p.food is only what the server said, and to set it changes nothing in the game: server.setFood(p, ...) does',
+    ])
+    assert.deepEqual(odd('const player = { health: 5 }\nplayer.health = 20; boss.health = 3; (player.health) => 1'), [])
     writeFileSync(file, "import { server } from './mine.js'\nserver.players()")
     assert.deepEqual(unknownIn([file], []), [])
   } finally {
@@ -80,6 +86,8 @@ test('names that are only elsewhere are told with what belongs in their place', 
     assert.equal(undefinedName('xyzzy'), undefined)
     assert.match(missing('server', 'on'), /there is no server.on: events are functions of the plugin/)
     assert.equal(missing('server', 'broadcast'), undefined)
+    assert.match(nothingAt('event', 'player'), /^there is no event.player: an event is told of everything by itself, such as onJoin/)
+    assert.equal(nothingAt('shop', 'data'), undefined)
   } finally {
     delete things.server
   }
@@ -114,6 +122,8 @@ export default plugin({
     price: 0.5,
     greeting: 'Hello',
     prices: { numbers: { dirt: 0.5 } },
+    lobby: { x: 0, y: 70, z: 0 },
+    servers: { lobby: 'a:1' },
     // @ts-expect-error a number, not a text
     rate: { number: 'much' },
     // @ts-expect-error it takes nothing
@@ -126,6 +136,10 @@ export default plugin({
     server.sendMessage(player.id, 'hi')
     server.giveItem(player, 'minecraft:stone')
     server.giveItem(player, { id: 'minecraft:stone', count: 3 })
+    server.giveItem(player, 'stone', { count: 3, enchantments: ['power'] })
+    // @ts-expect-error no such field
+    server.giveItem(player, 'stone', { cout: 3 })
+    server.joinTeam(player, 'red')
     server.setBlock(at, 'minecraft:stone')
     server.setBlock({ x: 1, y: 2, z: 3, dimension: 'nether' }, 'minecraft:stone')
     server.setBlock([1, 2, 3, 'nether'], 'minecraft:stone')

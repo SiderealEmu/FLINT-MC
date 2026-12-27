@@ -123,7 +123,9 @@ export function tables(api, unnamed = []) {
   const events = Object.fromEntries(api.events.map(e => [camel(e.name), compact(api, e.result)]))
   // What else plugins may call an event, as other servers do.
   const others = Object.fromEntries(Object.entries(elsewhere).map(([word, meant]) => [camel(word), meant.map(camel)]))
-  const out = { version: api.version, types, functions, events, others, unnamed, instead: insteadOf(), otherwise: saidOtherwise(api), speaks: Object.fromEntries(Object.entries(speaks).map(([of, field]) => [pascal(of), camel(field)])) }
+  // What each is told, by the names in flint.wit.
+  const told = Object.fromEntries(api.events.map(e => [camel(e.name), e.params.map(p => camel(p.name))]))
+  const out = { version: api.version, types, functions, events, told, others, unnamed, instead: insteadOf(), otherwise: saidOtherwise(api), speaks: Object.fromEntries(Object.entries(speaks).map(([of, field]) => [pascal(of), camel(field)])) }
   return Object.entries(out).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)}\n`).join('')
 }
 
@@ -309,7 +311,7 @@ export function declarations(api) {
       const entity = saying && ENTITIES.has(p.name) && (type.is === 's32' || (type.is === 'option' && real(api, type.of).is === 's32'))
       let is = entity ? (type.is === 'option' ? 'HasId | undefined' : 'HasId') : ts(p.type, saying)
       if (optional) is = is.replace(/ \| undefined$/, '')
-      if (saying) is = timed(call, p, is, saying)
+      if (saying) is = p.name === 'holder' ? 'Player | Entity | string' : timed(call, p, is, saying)
       out.push(`${camel(p.name).replace(/^(new|default)$/, '$1_')}${optional ? '?' : ''}: ${is}`)
     }
     return out.join(', ')
@@ -333,7 +335,12 @@ export function declarations(api) {
     const named = first >= 0 && first < left.length - 1 && !data[f.name] && real(api, f.params[first].type).is !== 'list'
     const besides = named ? params(f.params.slice(first), left.slice(first), f.name) : ''
     const more = named ? `  ${camel(f.name)}(${[params(f.params.slice(0, first), left, f.name), `more: { ${besides.replaceAll(/, (?=\w+\?: )/g, '; ')} }`].filter(Boolean).join(', ')})${back}` : ''
-    return `${head}(${params(f.params, left, f.name)})${back}${more}`
+    // (What the last value begins with can stand before the rest of it: `asOneValue` in sdk/convert.js.)
+    const last = f.params.length ? real(api, f.params.at(-1).type) : undefined
+    const rest = last?.is === 'option' ? real(api, last.of) : last
+    const [begins] = rest?.is === 'named' && known(api, rest).kind === 'record' ? known(api, rest).members : []
+    const apart = begins && real(api, begins.type).is === 'string' ? `  ${camel(f.name)}(${[params(f.params.slice(0, -1), left, f.name).replaceAll('?: ', ': '), `${camel(f.params.some(p => p.name === begins.name) ? f.params.at(-1).name : begins.name)}: string`, `more: Omit<${nameOf(rest.name, true)}, '${camel(begins.name)}'>`].filter(Boolean).join(', ')})${back}` : ''
+    return `${head}(${params(f.params, left, f.name)})${back}${more}${apart}`
   })
   parts.push(`/** Everything a plugin can ask the server for. */\nexport interface Server {\n${calls.join('')}}\n`)
   const events = api.events.map(e => {

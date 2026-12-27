@@ -416,6 +416,9 @@ function namedFrom(params, at) {
   return names.some(name => Object.hasOwn(own, name)) ? undefined : { names, own, only: names.length > 1 && type !== 'string' && !types[type] }
 }
 
+/** Whoever has a score or is on a team: a player by their name, other entities by their UUID, or any word. */
+const holder = (value, where) => converter('string')(isObject(value) ? (Object.hasOwn(value, 'edition') ? value.name : value.uuid) ?? value : value, where)
+
 /** Makes all values of a call into what the call is said to take. */
 export function converterOfAll(name, params) {
   const later = params.map((_, at) => namedFrom(params, at))
@@ -431,10 +434,18 @@ export function converterOfAll(name, params) {
     }
     return [...values.slice(0, at), ...names.map(one => last[one])]
   }
-  const all = params.map(([param, type, left]) => ({ param, to: converter(type), left: left ?? undefined }))
+  const all = params.map(([param, type, left]) => ({ param, to: param === 'holder' ? holder : converter(type), left: left ?? undefined }))
   const names = params.map(p => p[0]).join(', ')
+  // What the last value begins with can stand before the rest of it: `giveItem(player, 'bow', { count: 1, lore: 'Old' })`.
+  const [, lastType] = params.at(-1) ?? []
+  const [kind, fields] = types[lastType?.[0] === 'option' ? lastType[1] : lastType] ?? []
+  const [begins, [ofBegin] = []] = kind === 'record' ? Object.entries(fields)[0] : []
+  const asOneValue = values => {
+    const [first, rest] = values.slice(-2)
+    return values.length === all.length + 1 && ofBegin === 'string' && typeof first === 'string' && isPlain(rest) ? [...values.slice(0, -2), { [begins]: first, ...rest }] : values
+  }
   return given => {
-    const values = spread(given)
+    const values = asOneValue(spread(given))
     if (values.length > all.length) {
       const at = params.findIndex(([, type], i) => loose.has(type) && typeof values[i] === 'number')
       const one = params.find(([, type], i) => Object.hasOwn(asOne, type) && typeof values[i] === 'string')
@@ -452,6 +463,7 @@ export function converterOfAll(name, params) {
         } catch (told) {
           // Which value belongs where, if it was one of the call's own.
           if (told.message.startsWith(`${name}: ${param} is `) && all.length > 1) told.message += ` (${name} takes ${names})`
+          if (name === 'openInventory' && isPlain(value) && Object.hasOwn(value, 'items')) told.message += ': openMenu(player, { title, rows, items }) shows a chest of the plugin\'s own'
           if (name === 'schedule' && typeof value === 'function') told.message += ': after(20, () => ...) and every(20, () => ...) run a function'
           throw told
         }

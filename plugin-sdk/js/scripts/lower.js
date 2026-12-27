@@ -28,6 +28,7 @@ class Not extends SyntaxError {
  * What a module needs (`import ... from`), and the body of a function `($own, $import, $async, $each)` that
  * does what it does, on one line more. `$own` is told its exports. `calls`: what it calls of objects that it
  * does not name itself, `[line, 'server', 'getBlock']`, where it does not look first whether there is such a thing.
+ * `sets`: the fields it sets of objects that it did not make, `[line, 'player', 'health']`.
  */
 export function lowered(source) {
   const program = parse(source, { ecmaVersion: 'latest', sourceType: 'module', preserveParens: true, allowHashBang: true })
@@ -66,7 +67,7 @@ export function lowered(source) {
   const statements = new Set()
   // Whether what is looked at now is in an `async` function.
   let waits = false
-  const calls = []
+  const [calls, sets, makes] = [[], [], new Set()]
   const looked = new Set()
   const own = new Set()
 
@@ -86,6 +87,9 @@ export function lowered(source) {
     } else into(node, parent, inner)
   }
   function note(node, parent) {
+    const set = node.type === 'AssignmentExpression' ? node.left : node.type === 'UpdateExpression' ? node.argument : undefined
+    if (set?.type === 'MemberExpression' && set.object.type === 'Identifier' && !set.computed) sets.push([getLineInfo(source, node.start).line, set.object.name, set.property.name])
+    if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && ['ObjectExpression', 'NewExpression'].includes(node.init?.type)) makes.add(node.id.name)
     if (node.type === 'MemberExpression' && node.object.type === 'Identifier' && !node.computed) {
       const [of, name] = [node.object.name, node.property.name]
       if (parent.type === 'CallExpression' && parent.callee === node && !parent.optional) calls.push([getLineInfo(source, node.start).line, of, name])
@@ -210,5 +214,5 @@ export function lowered(source) {
   if (source.startsWith('#!')) put(0, 2, '//')
   const getters = gives.map(([name, is]) => `get ${quoted(name)}() { return ${is} }`)
   const given = calls.filter(([, of, name]) => !own.has(of) && !looked.has(`${of}.${name}`))
-  return { needs: [...needs], calls: given, body: `$own({ ${getters.join(', ')} }); ${first.join(' ')}\n${rendered(0, source.length)}` }
+  return { needs: [...needs], calls: given, sets: sets.filter(([, of]) => !makes.has(of)), body: `$own({ ${getters.join(', ')} }); ${first.join(' ')}\n${rendered(0, source.length)}` }
 }

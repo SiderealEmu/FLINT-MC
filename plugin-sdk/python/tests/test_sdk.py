@@ -170,6 +170,11 @@ class Says(unittest.TestCase):
         self.assertEqual(recipe.input, t.RecipeInput.Shapeless(["bread", "stick"]))
         with self.assertRaisesRegex(TypeError, "item has 'durability', which means nothing there: did you mean behaviour?"):
             convert("CustomItem", {"name": "a", "texture": b"x", "durability": 5}, "item")
+        # Whoever is on a team is a name or a UUID.
+        self.run_.take()
+        for who in (self.run_.player(), "Alex"):
+            self.server.join_team(who, "red")
+        self.assertEqual([call[1] for call in self.run_.take()], [self.run_.player().name, "Alex"])
         # What needs only its name can be just that.
         self.assertEqual(convert("CustomRecipe", {"name": "a", "cooking": "beef", "output": "b"}, "recipe").input.value.ingredient, "beef")
         self.assertEqual([(it.id, it.level) for it in convert("ItemStack", {"id": "bow", "enchantments": ["power", {"id": "flame", "level": 2}]}, "item").enchantments], [("power", 1), ("flame", 2)])

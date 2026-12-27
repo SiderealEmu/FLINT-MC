@@ -3792,7 +3792,10 @@ impl State {
     /// A permission this plugin may declare: well formed, and under its own id.
     fn own_node(&self, node: &str) -> Result<(), String> {
         if !super::perms::valid_node(node) || !node.starts_with(&format!("{}.", self.id)) {
-            return Err(format!("\"{node}\" is not a permission of this plugin: it starts with \"{}.\", then lowercase letters, digits, - and _ between dots", self.id));
+            // (`shop.sell` of a plugin whose file is called my-shop.)
+            let own = format!("{}.{}", self.id, node.split_once('.').map_or(node, |(_, rest)| rest));
+            let meant = if super::perms::valid_node(&own) { format!(": did you mean \"{own}\"?") } else { ".".to_string() };
+            return Err(format!("\"{node}\" is not a permission of this plugin{meant} It starts with \"{}.\", as its file is called, then lowercase letters, digits, - and _ between dots", self.id));
         }
         Ok(())
     }

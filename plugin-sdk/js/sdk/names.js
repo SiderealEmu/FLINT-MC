@@ -98,6 +98,20 @@ export function missing(of, name) {
   return `there is no ${of}.${name}${said ? `: ${said}` : all.length < 9 ? `, but ${all.join(', ')}` : ''}`
 }
 
+const changes = { health: 'setHealth', food: 'setFood', level: 'setExperience', gameMode: 'setGameMode', location: 'teleport', heldItem: 'setSlot', opLevel: 'setOperator' }
+
+/** What to write for `player.health = 20`, which changes nothing: it is only what the server said. */
+export function onlyTold(of, name) {
+  if (!Object.hasOwn(changes, name) || !/^(p|pl)$|player|entity|mob|victim|target|killer|attacker/i.test(of)) return undefined
+  return `${of}.${name} is only what the server said, and to set it changes nothing in the game: server.${changes[name]}(${of}, ...) does`
+}
+
+/** What `of.name` is not, if something of it was asked for (`event.player.name`). `undefined`: nothing comes to mind. */
+export function nothingAt(of, name, call) {
+  if (/^(event|evt|ev|e)$/.test(of)) return `there is no ${of}.${name}: an event is told of everything by itself, such as onJoin(player) { ... } and onBlockBreak(player, pos, block) { ... }`
+  return missing(of, name) ?? askedOf(of, name, call)
+}
+
 /** What to write for `player.heal()` and the like: whom it is about comes first. `undefined`: it may be the plugin's own. */
 export function askedOf(of, name, call) {
   if (!/^(p|pl|e|who|sender|source|bukkit|mc)$|player|entity|mob|victim|target|killer|attacker|world|level/i.test(of)) return undefined

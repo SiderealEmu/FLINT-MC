@@ -3,7 +3,7 @@
 import { loggedBefore, shuffle, trace } from './globals.js'
 import * as module from 'flint:user'
 import project from 'flint:project'
-import { events as known, others, types } from 'flint:tables'
+import { events as known, others, told as toldOf, types } from 'flint:tables'
 import { convert } from './convert.js'
 import { formsOf } from './forms.js'
 import { heard, over, pack, unpack } from './jobs.js'
@@ -43,6 +43,13 @@ for (const name of Object.keys(plugin)) {
   if ((name === 'tags' || Object.hasOwn(types.Content[1], name)) && Array.isArray(plugin[name]) && typeof plugin[name][0] === 'object') {
     odd.push(`nothing comes of \`${name}\` beside \`enable\`: what a plugin adds belongs in \`content: { ${name}: [...] }\``)
   }
+}
+
+// `onInteract(player, item)`: what comes second is the hand.
+for (const [name, told] of Object.entries(toldOf)) {
+  const [, takes] = (typeof plugin[name] === 'function' && /^[\w$*\s]*\(([\w$,\s]*)\)/.exec(plugin[name])) || []
+  const names = takes?.split(',').map(one => one.trim()) ?? []
+  if (names.some((one, i) => one.length > 1 && told.includes(one) && one !== told[i])) odd.push(`${name}(${names.join(', ')}) is told other things, or in another order: ${name}(${told.join(', ')})`)
 }
 
 if (wrong.length) throw new TypeError(wrong.join('\n  '))

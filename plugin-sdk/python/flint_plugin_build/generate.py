@@ -322,6 +322,8 @@ class Stubs:
             said = self.timed(f.name, p)
             if p.name in ENTITIES and inner.kind == "s32":
                 said = "HasId | None" if type.kind == "option" else "HasId"
+            if p.name == "holder":
+                said = "Player | Entity | str"
             if type.kind == "named" and self.api.known(type).kind == "flags" and left is not MISSING:
                 shown = " | ".join(f"{pascal(type.name)}.{capitals(flag)}" for flag in left)
             else:

@@ -149,6 +149,8 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   `server.sendTitle(player, 'Go!', '', '0.5s', '1m')`.
 - What a call takes last can be named, and in any order: `server.sendTitle(player, 'Go!', { stay: '1m' })`,
   `server.spawnParticle('crit', player, { count: 50, spread: 1 })`.
+- What the last value begins with can stand before the rest of it: `server.giveItem(player, 'bow', { lore: 'Old' })`,
+  `server.createWorld('arena', { ground: 'empty' })`.
 - What can only be one thing need not be named: `{ title: 'Shop', buttons: ['Buy', 'Sell'] }` is a form with buttons, as
   `{ buttons: { title: 'Shop', buttons: ['Buy', 'Sell'] } }` is. A button can have its picture beside it:
   `buttons: ['Bread', { text: 'Sword', picture: 'iron_sword' }]`.
@@ -447,6 +449,7 @@ export default plugin({
 | `{ time: '30s' }`, also `'1h 30m'` | ticks, for `sleep` and `after` |
 | `{ texts: ['give @s diamond'] }` | a list |
 | `{ numbers: { 'minecraft:dirt': 0.5 } }`, `{ words: { lobby: 'play.example.org' } }` | an object: `settings.prices['minecraft:dirt']` |
+| `{ x: 0, y: 70, z: 0 }`, or any other names that all have a number, or all a text | the same, for `server.teleport(player, settings.lobby)` |
 
 `settings.welcome = false` changes one, in the owner's file, too. One that you call `kitWait` is `kit-wait` in that file.
 

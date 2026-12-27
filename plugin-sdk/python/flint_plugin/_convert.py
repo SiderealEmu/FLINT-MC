@@ -559,12 +559,19 @@ def convert(type_, value, where: str):
     return to(value, where)
 
 
+def holder(value, where):
+    """Whoever has a score or is on a team: a player by their name, other entities by their UUID, or any word."""
+    if isinstance(value, raw.Player):
+        return value.name
+    return converter("string")(value.uuid if isinstance(value, raw.Entity) else value, where)
+
+
 def convert_all(name: str, params, values) -> tuple:
     """All values of a call, one of which cannot be meant."""
     out = []
     for (param, type_, *_), value in zip(params, values):
         try:
-            out.append(convert(type_, value, f"{name}: {param}"))
+            out.append(convert(type_, value, f"{name}: {param}") if param != "holder" else holder(value, f"{name}: {param}"))
         except TypeError as error:
             # Which value belongs where, if it was one of the call's own.
             if len(params) > 1 and str(error).startswith(f"{name}: {param} is "):

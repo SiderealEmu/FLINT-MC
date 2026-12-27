@@ -1,6 +1,6 @@
 // Runs JavaScript that comes as text: a script and all that it imports.
 import * as host from 'flint:script/source'
-import { missing } from '../sdk/names.js'
+import { missing, onlyTold } from '../sdk/names.js'
 import { text as textOf } from '../sdk/text.js'
 import { lowered } from './lower.js'
 import { typeless } from './typeless.js'
@@ -31,9 +31,13 @@ export function made(mains, pathOf, given = []) {
       const { line, column } = error.loc
       throw new SyntaxError(`${file}:${line}:${column + 1}: ${error.message.replace(/ \(\d+:\d+\)$/, '')}`)
     }
-    const { needs, calls, body } = module
+    const { needs, calls, sets, body } = module
     for (const [line, of, name] of calls) {
       const why = missing(of, name)
+      if (why) odd.push(`${file}:${line}: ${why}`)
+    }
+    for (const [line, of, name] of sets) {
+      const why = onlyTold(of, name)
       if (why) odd.push(`${file}:${line}: ${why}`)
     }
     for (const needed of needs) {

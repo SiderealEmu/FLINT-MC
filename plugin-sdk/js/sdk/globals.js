@@ -2,7 +2,7 @@
 import { readable } from './places.js'
 import { WebSocket } from './lines.js'
 import { functions } from 'flint:tables'
-import { askedOf, missing, things, undefinedName } from './names.js'
+import { askedOf, missing, nothingAt, things, undefinedName } from './names.js'
 import { later, Promise } from './promise.js'
 import { isRunning, server } from './server.js'
 import { text, utf8 } from './text.js'
@@ -40,8 +40,9 @@ export function trace(error) {
   // (The engine does not say what it is that is no function.)
   const [, nothing] = (error instanceof ReferenceError && /^'?([\w$]+)'? is not defined$/.exec(error.message)) || []
   const why = (error.message === 'not a function' ? asks(code) : nothing && (undefinedName(nothing) ?? asks(code, nothing))) ?? error.message
+  const lacks = unread(code, /^cannot read property '?([\w$]+)'? of (?:undefined|null)/.exec(error.message)?.[1])
   if (code) stack[0] += `  ${code.length > 120 ? `${code.slice(0, 120)}...` : code}`
-  return [`${error.name}: ${why}`, ...stack].join('\n') + cause
+  return [`${error.name}: ${why}${lacks ? `: ${lacks}` : ''}`, ...stack].join('\n') + cause
 }
 /** The line of a script's own file that a line of a stack names. */
 function codeAt(place = '') {
@@ -60,6 +61,13 @@ function asks(code = '', only) {
     calls.map(([, of, name]) => missing(of, name)).find(Boolean) ??
     (of ? `there is no ${of}.${name}: did you mean ${written(of, name)}?` : others.map(([, of, name, called]) => called && askedOf(of, name, one => written(of, one))).find(Boolean))
   )
+}
+/** Why nothing is there of which a line of code wants to know `property`: `player.data.kills`. */
+function unread(code = '', property) {
+  const [, of, name] = [...code.matchAll(/(?<![\w$.])(\w+)\s*\??\.\s*(\w+)\s*\??\.\s*(\w+)/g)].find(([, , , asked]) => asked === property) ?? []
+  if (!of) return undefined
+  const called = `server.${name}${ofSomebody(name) ? `(${of}, ...)` : ''}`
+  return Object.hasOwn(server, name) && !Object.hasOwn(things, of) ? `there is no ${of}.${name}: did you mean ${called}?` : nothingAt(of, name, one => `server.${one}${ofSomebody(one) ? `(${of}, ...)` : ''}`)
 }
 /** (A stack that a script puts into a text says where it was in the script's own files as well.) */
 const placed = text => (text.includes('(<input>:') ? readable(text, [], globalThis.__flint_script).join('\n') : text)
