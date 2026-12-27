@@ -89,7 +89,7 @@ pub fn make(packs: &mut Extra) -> Coats {
         }
     }
     let pictures = |id: &str| crate::vanilla::client::find(id, true).ok().flatten();
-    of_these(&brought, packs, &super::addons::game_file, &pictures)
+    of_these(&brought, packs, &super::samples::game_file, &pictures)
 }
 
 /// What a data pack says of an entry of a registry, if that is not what the game itself says in these.

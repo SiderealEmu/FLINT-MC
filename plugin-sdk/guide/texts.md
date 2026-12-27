@@ -204,7 +204,7 @@ player.set_sidebar("§6Bank", &[&format!("§f{coin} §e12")]);
   (see "Items of your own") keeps such players out.
 - Up to 1,024 icons on a server. Like items, they are fixed until the server restarts.
 - Fonts of your own (`font/icons.json` among a plugin's [files for Java's pack](sounds.md#any-other-file)) are seen on both
-  editions too, as [those of resource packs](addons.md#signs-in-texts) are.
+  editions too, as [those of resource packs](packs.md#signs-in-texts) are.
 - Checked so far by reading both packs back (the font entry and file for Java, the
   glyph sheet for Bedrock), and seen in the real Java game. Not yet looked at in a real Bedrock game.
 

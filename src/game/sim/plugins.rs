@@ -4746,14 +4746,6 @@ impl pl::Host for Sim {
         Sim::set_clock(self, wt::OVERWORLD, total + ahead);
     }
 
-    fn clock(&self) -> i64 {
-        self.clock_ticks(wt::OVERWORLD)
-    }
-
-    fn set_clock(&mut self, ticks: i64) {
-        Sim::set_clock(self, wt::OVERWORLD, ticks);
-    }
-
     fn game_time(&self) -> u64 {
         self.worlds.overworld.game_time()
     }

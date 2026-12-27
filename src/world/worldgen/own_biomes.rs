@@ -21,7 +21,6 @@
 //! features that grow there.
 
 use super::biome::BiomeId;
-use super::feature::addon;
 use super::feature::predicate::{R, parse_biomes, strip};
 use super::noise::{NoiseStack, Perlin};
 use super::rand::Random;
@@ -42,8 +41,6 @@ const DEEPEST: usize = 8;
 struct Stand {
     takes: Vec<Take>,
     ground: Option<Value>,
-    /// Blocks in it that there are not.
-    unknown: Vec<String>,
 }
 
 struct Take {
@@ -72,38 +69,7 @@ impl Stand {
             let dim = start_files::full(t.get("dimension").and_then(Value::as_str).unwrap_or("overworld"));
             takes.push(Take { dim, from, share: share as f32, size });
         }
-        let mut ground = v.get("ground").cloned();
-        let mut unknown = Vec::new();
-        if let Some(ground) = &mut ground {
-            javas_blocks(ground, &mut unknown);
-        }
-        Ok(Some(Stand { takes, ground, unknown }))
-    }
-}
-
-/// Blocks that an add-on's ground is of, in Java's words: `{"name": "minecraft:dirt", "states": {"dirt_type": "coarse"}}`. Stone is
-/// in the place of one that nobody knows: an add-on may be made for a newer game.
-fn javas_blocks(rule: &mut Value, unknown: &mut Vec<String>) {
-    match rule {
-        Value::Object(o) => {
-            for (k, v) in o {
-                if k != "result_state" || v.get("name").is_none() {
-                    javas_blocks(v, unknown);
-                    continue;
-                }
-                *v = addon::block(v).map_or_else(
-                    |why| {
-                        if !unknown.contains(&why) {
-                            unknown.push(why);
-                        }
-                        json!({"id": "minecraft:stone"})
-                    },
-                    addon::told,
-                );
-            }
-        }
-        Value::Array(l) => l.iter_mut().for_each(|v| javas_blocks(v, unknown)),
-        _ => {}
+        Ok(Some(Stand { takes, ground: v.get("ground").cloned() }))
     }
 }
 
@@ -119,7 +85,6 @@ fn stands() -> &'static [(BiomeId, String, Stand)] {
 /// Whether what a biome's file says of its place can be used.
 pub fn check(v: &Value) -> R<()> {
     let Some(stand) = Stand::parse(v)? else { return Ok(()) };
-    stand.unknown.iter().for_each(|why| log::warn!("The ground of a biome: {why}, stone is there instead"));
     let Some(ground) = stand.ground else { return Ok(()) };
     // (The game's own land always can be made: what is wrong is the biome's.)
     let g = super::terrain::Generator::new("overworld", super::biome::Source::Fixed(0), 0, -64, 384)?;
@@ -465,21 +430,10 @@ mod tests {
         assert_eq!(wrong(json!({"takes": [{"from": "nowhere", "share": 0.2}]})), "unknown biome nowhere");
         assert_eq!(wrong(json!({"ground": {"type": "block", "result_state": "nothing"}})), "unknown block nothing");
         assert!(check(&json!({ LAND: {"takes": [{"from": "#is_forest", "share": 0.2}], "ground": {"type": "block", "result_state": "stone"}} })).is_ok());
-        let coarse = json!({ LAND: {"ground": {"type": "block", "result_state": {"name": "minecraft:dirt", "states": {"dirt_type": "coarse"}}}} });
-        assert_eq!(Stand::parse(&coarse).unwrap().unwrap().ground.unwrap()["result_state"]["id"], "minecraft:coarse_dirt");
-        check(&coarse).unwrap();
         // Bedrock is laid before any of that.
         let laid = |name: &str| (bedrock_first(json!(name)).0, bedrock_first(json!(name)).1.len() > 1);
         assert_eq!(laid("minecraft:nether"), (vec![json!("minecraft:bedrock_floor"), json!("minecraft:bedrock_roof")], true));
         assert_eq!(laid("overworld"), (vec![json!("minecraft:bedrock_floor")], true));
         assert_eq!(bedrock_first(json!("end")), (vec![], vec![json!("end")]));
-        // A block of a newer game: stone, and it is told.
-        let newer = json!({ LAND: {"ground": {"type": "block", "result_state": {"name": "minecraft:soap"}}} });
-        let stand = Stand::parse(&newer).unwrap().unwrap();
-        assert_eq!(
-            (stand.ground.unwrap()["result_state"]["id"].as_str(), stand.unknown),
-            (Some("minecraft:stone"), vec!["there is no block minecraft:soap".to_string()])
-        );
-        check(&newer).unwrap();
     }
 }

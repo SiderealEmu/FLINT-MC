@@ -469,7 +469,7 @@ fn plugins_change_the_games_own_mobs() {
 /// Where the game's own mobs turn up is as plugins say, in the biomes they name; of two that name one, the later counts.
 #[test]
 fn plugins_say_where_the_games_mobs_turn_up() {
-    use crate::game::mob::spawn::{biome_settings, games_own};
+    use crate::game::mob::spawn::biome_settings;
     use crate::game::mob::types::Category;
     let _s = sim("where_mobs_are");
     let place = |biomes: &[&str], weight, min, max| pl::MobSpawn { biomes: biomes.iter().map(|b| b.to_string()).collect(), weight, min, max };
@@ -505,12 +505,6 @@ fn plugins_say_where_the_games_mobs_turn_up() {
         assert_eq!(find(&told, biome, c, mob), find(&usual, biome, c, mob));
     }
     assert!(find(&told, "minecraft:desert", Category::Misc, "minecraft:villager").is_empty());
-    // What the game has itself, as add-ons are told.
-    let own = games_own();
-    let line = |mob: &str, biome: &str| own.iter().find(|l| l.0 == mob && l.1 == biome).map(|l| (l.2, l.3, l.4));
-    assert_eq!(line("minecraft:zombie", "minecraft:plains"), Some((90, 4, 4)));
-    assert_eq!(line("minecraft:enderman", "minecraft:plains"), Some((10, 1, 4)));
-    assert_eq!(line("minecraft:villager", "minecraft:plains"), None);
 }
 
 /// Nothing of it stays with the mobs of a world: without the plugin they are as before, and those

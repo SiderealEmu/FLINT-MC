@@ -1813,9 +1813,8 @@ what it sends.
   its own outside the API (`src/plugin/impact.rs`).
   `/plugins find`, `get`, `updates` and `update` (`src/plugin/updates.rs`) ask GitHub or a web
   site on a thread of their own, and load, check and compile the file there; the game only moves
-  files and keeps the version before. `find` asks GitHub for projects with the topic `flint-mc-plugin`, and
-  Modrinth for data packs (`src/plugin/updates/modrinth.rs`). Packs are read by a second Flint before they are
-  installed (`updates/packs.rs`), since land that cannot be read stops the next start. Addresses a plugin or a list names lead out into the internet
+  files and keeps the version before. `find` asks GitHub for projects with the topic `flint-mc-plugin`.
+  Packs are read by a second Flint before they are installed (`updates/starts.rs`), since land that cannot be read stops the next start. Addresses a plugin or a list names lead out into the internet
   by https and nowhere else.
   What a plugin may ask for beyond the game itself (commands, bans, operators, settings) is read from
   the calls its file imports, and `/plugins forbid` refuses it at the call (`src/plugin/powers.rs`). The builders
@@ -1882,18 +1881,12 @@ what it sends.
   JavaScript engine and the SDK (`plugin-sdk/js/scripts`), whose machine code all scripts share. The first instance of a
   script asks for its text, rewrites what the engine does not have by itself (`import`, `await`, TypeScript's types) without moving a line, and
   hands the result back to be kept, so that the others and the next start of the server begin with that.
-  A Bedrock add-on in the plugins folder (`.mcaddon`, `.mcpack`) is run by the same component, which makes a plugin of its files
-  (`plugin-sdk/js/scripts/addon`): its JSON becomes what a plugin's `content` is made of, with geometry as the boxes of a Java
-  block model. `src/plugin/addons.rs` unpacks it, turns its pictures into what both editions take, and knows Java's names of
-  Bedrock's items, blocks of all versions and sounds. All of it is read once, as the server starts, and let go of then.
-  Its trade tables become the `trade_set` and `villager_trade` files of a data pack (`addon/trades.js`), with a few words of Flint's
-  own where Java's format has none (`src/game/trade.rs`).
-  The add-on's scripts run in the same instance: `addon/api` is Mojang's `@minecraft/server` and `@minecraft/server-ui`, written with
-  the SDK. What an add-on names and does not bring is the game's own (`addon/game.js`): those files come from Mojang's samples, one by
-  one, and stay in the cache (`vanilla::bedrock::file`). A resource pack for Java's game (`.zip`) goes the same way in, but its files
-  never pass through the component: `src/plugin/java_pack.rs` makes those for Bedrock of them, with the table of names in
-  `src/plugin/repaint.rs`. A data pack in the same file (`data/`) goes to the files that plugins bring (`src/game/plugin_packs.rs`), and the
-  words of such a pack to `plugin::languages`, where `Text` finds them for whoever's game does not know them. Commands in Bedrock's words become Java's, or, where there is no such command, a call of the add-on's own that does it.
+  A pack for Java's game in the plugins folder (`.zip`) is run by the same component, which only says what it is called
+  (`plugin-sdk/js/scripts/pack.js`). Its files never pass through that: `src/plugin/packs.rs` unpacks them, and
+  `src/plugin/java_pack.rs` makes those for Bedrock of them, with the table of names in `src/plugin/repaint.rs`. What the game
+  itself has at such a place comes from Mojang's samples, one file by one, and stays in the cache (`vanilla::bedrock::file`). A data
+  pack in the same file (`data/`) goes to the files that plugins bring (`src/game/plugin_packs.rs`), and the
+  words of such a pack to `plugin::languages`, where `Text` finds them for whoever's game does not know them.
   Where a plugin names one of the game's own pictures, it is put in as soon as the plugin's content is there
   (`src/plugin/game_pictures.rs`), so nothing after that has to know. A picture that moves is cut to its first one at the same
   place, and that PNG carries the whole column along in a chunk of its own, which only what writes the packs looks for

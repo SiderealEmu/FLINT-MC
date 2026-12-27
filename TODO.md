@@ -686,14 +686,13 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Plugins and their newer versions from inside the game: `/plugins get`, `updates`, `update` and
   `back`, from releases on GitHub or any web site, only when somebody asks (API 0.86)
 - [x] Who moves here from Paper or a server with mods hears of each file in the plugins folder that Flint cannot run, and
-  what does the same here; `/perm import` takes over groups, ranks and players from LuckPerms
+  what does the same here
 - [x] What `flint --new-plugin` makes lets GitHub build the plugin, play its tests on both editions and publish a
   version when its tag is pushed; its steps are tried for every language with scripts, not yet on GitHub itself
 - [x] New plugins are found from inside the game: `/plugins find <words>` lists the projects on GitHub that say they have
   some, and which plugins are in one; the same on buttons in `/plugins menu`. Tested with scripted clients.
-- [x] Data packs and resource packs from Modrinth: `/plugins find <words>` lists them, `/plugins get modrinth:<name>` installs one with
-  what it needs, and `/plugins updates` and `update` look after it. One this Flint cannot read is not installed.
-  `/plugins remove` takes a pack or plugin out of the folder again, and `/plugins back` undoes that.
+- [x] `/plugins remove` takes a pack or plugin out of the folder again, and `/plugins back` undoes that. A pack this Flint cannot
+  read is not installed.
 - [x] Functions, recipes, loot and advancements of data packs in the plugins folder change without a restart: `/reload` reads changed
   files again, `/plugins reload` finds new packs too
 - [x] Looking after plugins with buttons, for operators on phones and consoles: `/plugins menu` on both
@@ -1085,58 +1084,36 @@ side ([guide](plugin-sdk/README.md), in chapters).
   clients of both editions.
 - [x] Scripts: a plugin can be one `.js` or `.ts` file in the `plugins` folder, which runs as it is, with nothing to install or
   build ([page](plugin-sdk/js/README.md#scripts)). Tested with scripted clients of both editions.
-- [x] Bedrock add-ons as plugins: a `.mcaddon` file in the `plugins` folder gives players of both editions its items, food,
-  tools, armour, blocks, plants, recipes, mobs, ores, sounds and texts ([guide](plugin-sdk/guide/addons.md)). Seen in the real
-  Java game; on Bedrock tested with a scripted client that reads strictly.
-  - [x] Their scripts (`@minecraft/server` and `@minecraft/server-ui`, versions 1 and 2) and functions, for players of both
-    editions ([what does nothing here](plugin-sdk/guide/addons.md#scripts-and-functions)). Tested with scripted clients.
-  - [x] Pictures of blocks that move, and larger ones in models
-  - [x] Particles of their own, with what their scripts tell them
-  - [x] Particles and sounds that animations of their mobs give off
-  - [x] What their rules put into new land: trees, plants, structures, with Bedrock's own formulas
-    ([what is taken](plugin-sdk/guide/addons.md#what-grows-and-stands-in-new-land))
-  - [x] Structures out of many pieces (`worldgen/`: jigsaw structures, sets, pools, processors), measured against Mojang's Bedrock
-    server ([guide](plugin-sdk/guide/addons.md#structures-out-of-many-pieces))
-  - [x] Their own biomes, on a part of the game's land ([guide](plugin-sdk/guide/addons.md#biomes-of-an-add-on)); any plugin and data
-    pack can bring one in the same way ([guide](plugin-sdk/guide/land.md#a-biome-among-the-games-own))
-  - [x] What they change of the game's own mobs, of what those drop and of what its chests hold
-    ([guide](plugin-sdk/guide/addons.md#changes-to-the-games-own-mobs-and-loot))
-  - [x] What they change of the game's own pictures, sounds and texts, and Bedrock texture packs (`.mcpack`) for players of both
-    editions ([guide](plugin-sdk/guide/addons.md#texture-packs-and-what-an-add-on-changes-of-the-games-looks))
-  - [x] Mobs that trade, and what they change of what the game's own villagers and wandering traders sell
-    ([guide](plugin-sdk/guide/addons.md#traders-and-what-villagers-sell)). Tested with scripted clients
-  - [x] What they change of the game's own biomes: climate, colours, fog, sounds and music, for Java players too
-  - [ ] What they change of the game's own items and blocks
+- [x] Biomes that a plugin or a data pack puts on a part of the game's land ([guide](plugin-sdk/guide/land.md#a-biome-among-the-games-own))
 - [x] Mobs of plugins that trade, with Java's own files for trades, in which plugins' items stand by their ids
   ([guide](plugin-sdk/guide/mobs.md#mobs-that-trade))
 - [x] The game's own mobs with other health, speed, strength, size and sounds, for players of both editions (API 0.141,
   [guide](plugin-sdk/guide/mobs.md#changing-the-games-own-mobs))
-- [x] The game's own mobs turn up in other biomes, more often, more at once or not at all, by a plugin or by an add-on's
-  `spawn_rules` (API 0.143, [guide](plugin-sdk/guide/mobs.md#changing-the-games-own-mobs))
+- [x] The game's own mobs turn up in other biomes, more often, more at once or not at all, by a plugin (API 0.143, [guide](plugin-sdk/guide/mobs.md#changing-the-games-own-mobs))
 - [x] Another picture for one of the game's own blocks, items or mobs: one PNG for players of both editions (API 0.142,
   [guide](plugin-sdk/guide/sounds.md#other-pictures-for-the-games-own-things))
 - [x] Chestplates of plugins that glide, and wings with a picture of their own (API 0.144,
   [guide](plugin-sdk/guide/items.md#food-tools-armour-and-shields)). Looked at in Java's game, with a scripted client only on Bedrock
 - [x] Resource packs for Java (`.zip`) in the plugins folder, for players of both editions
-  ([guide](plugin-sdk/guide/addons.md#resource-packs-for-java))
+  ([guide](plugin-sdk/guide/packs.md#resource-packs-for-java))
   - [x] Items with a look of their own (`item_model`, `custom_model_data`, models of boxes, armour), which Bedrock players
-    are told of as items ([guide](plugin-sdk/guide/addons.md#items-with-a-look-of-their-own))
+    are told of as items ([guide](plugin-sdk/guide/packs.md#items-with-a-look-of-their-own))
   - [x] Things that data packs make of the game's own items alone: one that looks like another, that is eaten, worn or used like a wand,
     or that lets its wearer glide. Checked with scripted clients only
-  - [x] A data pack in the same file, or alone ([guide](plugin-sdk/guide/addons.md#data-packs-and-packs-that-are-both)), and the pack's
+  - [x] A data pack in the same file, or alone ([guide](plugin-sdk/guide/packs.md#data-packs-and-packs-that-are-both)), and the pack's
     own words in every player's language
   - [x] Bottles in the colour of what is in them, for potions the game does not have
   - [x] Paintings, songs and kinds of cats, wolves, frogs, pigs, cows and chickens that a data pack brings
   - [x] A data pack among the plugins that is too old or broken is left out alone, the others count, and
     `flint --check-plugins` tells of it before an update, also for the packs of the world
-  - [x] Signs and pictures in texts from fonts of the pack's own ([guide](plugin-sdk/guide/addons.md#signs-in-texts)), as large as on
+  - [x] Signs and pictures in texts from fonts of the pack's own ([guide](plugin-sdk/guide/packs.md#signs-in-texts)), as large as on
     Java, and plugins' icons too. Checked with scripted clients; no real Bedrock game has been looked at yet
   - [x] Dialogs of data packs (texts, buttons and fields) as Bedrock forms, those of Java's pause screen in `/menu`
-    ([guide](plugin-sdk/guide/addons.md#dialogs-of-data-packs)). Checked with scripted clients only
+    ([guide](plugin-sdk/guide/packs.md#dialogs-of-data-packs)). Checked with scripted clients only
   - [x] Words to click on in the chat as buttons for Bedrock players
-    ([guide](plugin-sdk/guide/addons.md#menus-in-the-chat)). Checked with scripted clients only
+    ([guide](plugin-sdk/guide/packs.md#menus-in-the-chat)). Checked with scripted clients only
   - [x] Java's screens of advancements and statistics as forms for Bedrock players, and the pop-ups
-    ([guide](plugin-sdk/guide/addons.md#advancements-of-data-packs)). Checked with scripted clients only
+    ([guide](plugin-sdk/guide/packs.md#advancements-of-data-packs)). Checked with scripted clients only
   - [ ] Blocks with a look of their own (`blockstates/note_block.json` and the like)
 - [x] Potions with effects of their own and changed attributes are written on the item for Bedrock players, as Java's tooltip has them
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or

@@ -53,7 +53,7 @@ function contentOf({ tags = [], worldFiles = [], ...rest }) {
   return convert('Content', { ...rest, worldFiles: [...worldFiles, ...files.values()] }, 'content')
 }
 const contentNow = () => contentOf((typeof plugin.content === 'function' ? plugin.content() : plugin.content) ?? {})
-// (That of an add-on is read when the server asks for it, and not kept here: see scripts/addon.)
+// (That of a pack is read when the server asks for it, and not kept here: see scripts/pack.js.)
 const adds = plugin.content?.later ? undefined : contentNow()
 
 // A part of a command: `'give'` is that word, `{ count: { whole: [1, 64] } }` has a name and what it takes.

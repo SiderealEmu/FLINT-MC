@@ -18,9 +18,9 @@ fn look(folder: &Path) -> Look {
     // none that are scripts.)
     let own: Vec<PathBuf> = plugins.iter().filter(|f| super::scripts::is_one(f)).map(|f| f.with_extension("")).collect();
     own.iter().for_each(|folder| scripts_in(folder, 4, &mut plugins));
-    // (An add-on that is not packed is all that is in its folder.)
-    let open: Vec<PathBuf> = plugins.iter().filter(|f| super::addons::is_one(f) && f.is_dir()).cloned().collect();
-    open.iter().for_each(|folder| plugins.extend(super::addons::files_of(folder)));
+    // (A pack that is not packed is all that is in its folder.)
+    let open: Vec<PathBuf> = plugins.iter().filter(|f| super::packs::is_one(f) && f.is_dir()).cloned().collect();
+    open.iter().for_each(|folder| plugins.extend(super::packs::files_of(folder)));
     looks(plugins)
 }
 

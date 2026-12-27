@@ -24,10 +24,10 @@ Flint's official plugins are in their own repository,
 ## Running plugins
 
 (A plugin can also be a single file of JavaScript, which the server runs as it is, with nothing to
-install or build: see [Scripts](js/README.md#scripts). And a Bedrock add-on is one, as it was downloaded: put the `.mcaddon`
-file into `plugins/`, and Java players have its items, blocks and mobs too, and its scripts run: see [Bedrock add-ons](guide/addons.md).
-So is a texture pack of either game, `.mcpack` or `.zip`, and [players of both see it](guide/addons.md#resource-packs-for-java). A `.zip`
-can hold a [data pack as well](guide/addons.md#data-packs-and-packs-that-are-both).)
+install or build: see [Scripts](js/README.md#scripts). A resource pack for Java's game, a `.zip` file, can lie there too, and
+[players of both editions see it](guide/packs.md#resource-packs-for-java). It can hold a
+[data pack as well](guide/packs.md#data-packs-and-packs-that-are-both). Flint runs what is made for its own API: plugins for Paper or
+Fabric and add-ons for Bedrock are none, and `/plugins` says so if one lies there.)
 
 Put the files into `plugins/` and restart the server, or type `/plugins reload changed`
 (operator level 4, or the console). There is no load order to work out: every plugin says which others
@@ -93,7 +93,7 @@ which ones it was: `Restarted bank and bakery (it uses bank). 25 others went on`
   is over. What others did stays.
 - `/plugins check` says beforehand what all of this would do.
 - Items, blocks and the like that a new file brings are there from the next start of the server on, and
-  you are told so. Functions, recipes and loot in [data packs](guide/addons.md#data-packs-and-packs-that-are-both) are there at once.
+  you are told so. Functions, recipes and loot in [data packs](guide/packs.md#data-packs-and-packs-that-are-both) are there at once.
 
 ### Settings
 
@@ -121,7 +121,7 @@ commands do not.)
 
 `/plugins get` takes the address of a project on GitHub, `github:owner/name`, whose newest
 release has the plugin's file, or the web address of a plugin's file (`.wasm`, `.js` or `.ts` for a
-[script](js/README.md#scripts), or `.mcaddon` for a [Bedrock add-on](guide/addons.md)). Where several plugins live in one place, name the one you want after it:
+[script](js/README.md#scripts), or `.zip` for a [pack](guide/packs.md)). Where several plugins live in one place, name the one you want after it:
 
 ```
 plugins get github:someone/shop
@@ -139,23 +139,6 @@ plugins find github:someone/many-plugins
 
 In the game a click on a line goes on from there, and `/plugins menu` has the same on buttons. Anybody can put a
 project there, and nobody has looked at them for you: get plugins from people you trust.
-
-**Data packs and resource packs from [Modrinth](https://modrinth.com)** are got the same way, by their name in the address of
-their page there. They work for [players of both editions](guide/addons.md#data-packs-and-packs-that-are-both):
-
-```
-plugins find caves
-plugins get modrinth:terralith
-```
-
-- It is the newest finished version for the game's version that this Flint is for. If there is none, it is the newest there is, and you are told so.
-- What the pack cannot do without comes with it: other packs, and a resource pack that its author put beside it. One that is only
-  nice to have you are told about.
-- Flint reads the pack first. Is there something in it that would keep the server from starting, it is not installed, and you are told what it is.
-- Mods and plugins for other servers (`.jar`) are on Modrinth too. Those Flint cannot run, and says so.
-- A pack of functions, recipes, loot and the like counts at once. One with something that the game only reads at the start, such as land,
-  dimensions or enchantments, counts from the next start of the server on, and so does what players see and hear of a pack. You are told so.
-  One that shapes the land belongs there before the world is made.
 
 `plugins/sources.txt` keeps where each plugin came from, a line with its id and the address, and
 that is where `/plugins updates` and `/plugins update` look. You can write lines there for plugins
@@ -704,7 +687,7 @@ names (`minecraft:oak_stairs[facing=east]`, `minecraft:zombie`,
 | [The server and its owner](guide/server.md) | [Settings for the server's owner](guide/server.md#settings-for-the-servers-owner), [Permissions](guide/server.md#permissions), [Running the server](guide/server.md#running-the-server) |
 | [Data, other plugins and the network](guide/data.md) | [A database](guide/data.md#a-database), [Asking another plugin](guide/data.md#asking-another-plugin), [Web requests](guide/data.md#web-requests), [A web site](guide/data.md#a-web-site), [Web sockets](guide/data.md#web-sockets), [TCP lines](guide/data.md#tcp-lines) |
 | [Ready to read and to copy](guide/examples.md) | [Examples](guide/examples.md), and what each of them shows; [a tour of your own plugin](guide/examples.md#a-tour-of-your-own-plugin) for people with real devices |
-| [Bedrock add-ons as plugins](guide/addons.md) | [What Flint takes from an add-on](guide/addons.md#what-flint-takes-from-an-add-on), [Resource packs for Java](guide/addons.md#resource-packs-for-java), [data packs](guide/addons.md#data-packs-and-packs-that-are-both) and [items with a look of their own](guide/addons.md#items-with-a-look-of-their-own), [What is different, and what is left out](guide/addons.md#what-is-different-and-what-is-left-out), [Scripts and functions](guide/addons.md#scripts-and-functions), [Names, and two add-ons at once](guide/addons.md#names-and-two-add-ons-at-once), [Making an add-on for Flint](guide/addons.md#making-an-add-on-for-flint) |
+| [Data packs and resource packs](guide/packs.md) | [Resource packs for Java](guide/packs.md#resource-packs-for-java), [data packs, and packs that are both](guide/packs.md#data-packs-and-packs-that-are-both), [dialogs](guide/packs.md#dialogs-of-data-packs), [menus in the chat](guide/packs.md#menus-in-the-chat) and [advancements](guide/packs.md#advancements-of-data-packs) for Bedrock players, [items with a look of their own](guide/packs.md#items-with-a-look-of-their-own), [signs in texts](guide/packs.md#signs-in-texts) |
 | [Coming from Paper](guide/paper.md) | for who knows Bukkit's plugins: [What is different](guide/paper.md#what-is-different), [Where the well-known plugins' work is](guide/paper.md#where-the-well-known-plugins-work-is), [Events by their names there](guide/paper.md#events-by-their-names-there), [Calls by their names there](guide/paper.md#calls-by-their-names-there) |
 
 ## Not in the API yet

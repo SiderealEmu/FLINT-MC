@@ -171,9 +171,9 @@ pub fn plan(found: &[Found], broken: &[(String, String)], off: &BTreeSet<String>
             let than = if older.info.version == newer.info.version { "the same version" } else { "an older version" };
             let mut why =
                 format!("it is {than} of {id} ({}) as {} ({}), which is the one in use. You can delete it", older.info.version, newer.file, newer.info.version);
-            if super::addons::is_one(older.file.as_ref()) {
-                // (Many add-ons call their things `custom:...`.)
-                why += &format!(". Or, if it is another add-on, give it a name of its own: rename the file to another_name={}", older.file);
+            if super::packs::is_one(older.file.as_ref()) {
+                // (A pack is called what its file is.)
+                why += &format!(". Or, if it is another pack, give it a name of its own: rename the file to another_name={}", older.file);
             }
             fit.held.insert(i, Held::Copy(why));
         }
@@ -396,8 +396,8 @@ mod tests {
         assert_eq!((ids.len(), p.start[0]), (1, 1));
         assert_eq!(held["gems-1.9.wasm"], "it is an older version of gems (1.9) as gems.wasm (1.10), which is the one in use. You can delete it");
         assert!(held.contains_key("gems-old.wasm"));
-        let two = [found("gems.mcaddon", "2", |_| ()), found("gems-b.mcaddon", "1", |_| ())];
-        assert!(told(&two, &[], &[]).1["gems-b.mcaddon"].ends_with("rename the file to another_name=gems-b.mcaddon"));
+        let two = [found("gems.zip", "2", |_| ()), found("gems-b.zip", "1", |_| ())];
+        assert!(told(&two, &[], &[]).1["gems-b.zip"].ends_with("rename the file to another_name=gems-b.zip"));
         // The same version twice: the file that was written last.
         let at = |s| Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(s));
         let twice = [Found { modified: at(5), ..found("gems.wasm", "1", |_| ()) }, Found { modified: at(9), ..found("gems-new.wasm", "1", |_| ()) }];

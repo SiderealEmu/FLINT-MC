@@ -6,7 +6,6 @@
 //! modifiers (`placement.rs`). Both come from the datapack and are parsed once.
 
 pub mod added;
-pub(super) mod addon;
 pub mod basic;
 pub mod beds;
 pub mod cave;
@@ -54,9 +53,6 @@ impl Place for Unported {
 
 /// The feature of a type that there is.
 fn known(t: &str, v: &Value) -> R<Option<Arc<Feature>>> {
-    if let Some(f) = addon::parse(t, v)? {
-        return Ok(Some(f));
-    }
     if let Some(f) = basic::parse(t, v)? {
         return Ok(Some(f));
     }

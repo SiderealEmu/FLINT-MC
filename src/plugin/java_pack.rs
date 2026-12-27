@@ -1,13 +1,12 @@
 //! A resource pack for Java's game as a plugin (`plugins/cool.zip`): Java players get it as it is, and Bedrock players what
-//! their game can show of it too, under its own names: pictures of the game's own things, sounds, names, signs in texts. It
-//! goes the way of Bedrock's texture packs (plugin-sdk/js/scripts/addon/game-looks.js), the other way round.
+//! their game can show of it too, under its own names: pictures of the game's own things, sounds, names, signs in texts.
 //!
 //! A data pack can be in the same file (`data/`), as many are that bring looks of their own, or alone. The server has it like
 //! one in the world's `datapacks` folder, among the files that plugins bring (`game::plugin_packs`).
 
-use super::addons::game_file;
 use super::languages::Texts;
 use super::repaint::{self, Bedrocks, FLIPBOOKS};
+use super::samples::game_file;
 use super::{PackEdition, PackFile, PictureMoves, WorldFile, WorldFileMode};
 use crate::game::sim::packmeta;
 use crate::skin::image::Image;

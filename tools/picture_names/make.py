@@ -9,7 +9,7 @@ the file but names. Needs numpy and Pillow.
 
 A line is `<Java's name> [<Bedrock's name>] [how]`: names have no ending but `.tga`, where Bedrock's picture is one of
 those, and of the second name only the ending is there where the rest follows from the first (`block/stone` is
-`blocks/stone`). With `-` for the other's name stands a picture that only one of them has. How a picture of Bedrock's
+`blocks/stone`). With `-` for Bedrock's name stands a picture that only Java has. How a picture of Bedrock's
 becomes Java's stands in `HOW` below (`at:x,y,w,h`: it lies there on a sheet, in blocks of 16 pixels), and `~` is behind what then is not the same pixel for pixel, but has the same
 things at the same places.
 """
@@ -297,8 +297,6 @@ def main():
             file.write(" ".join(filter(None, [name, ending if other == usual(name) else other + ending, how, "~" if far else ""])) + "\n")
         for name in sorted(set(java) - set(table)):
             file.write(f"{name} -\n")
-        for other in sorted(set(bedrock) - {other for other, *_ in table.values()}):
-            file.write(f"- {other}{'.tga' if other in targa else ''}\n")
     print(f"{len(table)} of {len(java)} pictures, {sum(not far for *_, far in table.values())} of them the same")
     print("least alike:", *(f"{name} ({far:.0f})" for name, (_, _, far) in sorted(table.items(), key=lambda t: -t[1][2])[:30]), sep="\n  ")
 
