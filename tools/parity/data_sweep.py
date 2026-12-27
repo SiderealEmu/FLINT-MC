@@ -269,7 +269,7 @@ class Sweep:
         kinds.update({k: ([v], True) for k, v in mobs.K.items()})
         for m in (mobs, things):
             m.R.seed(self.rng.random())
-        wrong = WRONG + ['[I;1,2,3,4]', '1e30d', '"minecraft:stone"', '[{text:"a"},"b"]', '{text:"a"}']
+        wrong = WRONG + ['[I;1,2,3,4]', '1e30d', '"minecraft:stone"', '"air"', '[{text:"a"},"b"]', '{text:"a"}']
         shared = set(re.findall(r'(\w+):', without(ANY + ',' + LIVING, 2)))
         for kind, (made, living) in kinds.items():
             if only and kind not in only:

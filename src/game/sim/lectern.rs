@@ -352,20 +352,14 @@ impl Sim {
         self.spawn_entity(at, vel, Body::Item { stack: book, pickup_delay: 10 });
     }
 
-    /// The lectern was replaced by another block: its book drops unless the change skips
-    /// such effects, and open screens close.
-    pub(super) fn lectern_replaced(&mut self, pos: P, old: u16, flags: u32) {
-        if let Some(mut c) = self.containers.remove(&pos) {
-            if flags & super::update::fl::SKIP_BE_SIDE_EFFECTS == 0 && has_book(old) {
-                self.lectern_drop(pos, old, std::mem::take(&mut c.items[0]));
-            }
-        }
+    /// The lectern was replaced by another block: open screens close.
+    pub(super) fn lectern_replaced(&mut self, pos: P) {
+        self.containers.remove(&pos);
         self.hopper_used.remove(&pos);
         self.lectern_close_viewers(pos);
     }
 
-    /// What a broken lectern's saved data leaves behind, for the ways of breaking that take
-    /// the block entity before the block goes (a player's break, an explosion).
+    /// What the saved data of a lectern that goes away leaves behind.
     pub(super) fn lectern_spill(&mut self, pos: P, state: u16, be: &Compound) {
         if has_book(state) {
             let mut c = BlockInv::load(Some(be.clone()), "lectern");
