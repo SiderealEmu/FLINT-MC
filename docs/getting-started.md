@@ -294,7 +294,7 @@ More: [History and rollbacks](rollbacks.md).
 
 Plugins add things to your server, and they work for Java and Bedrock players alike. Nobody has to install
 anything in their game. Flint has its own kind of plugins, files that end in `.wasm`. Plugins for Paper, Spigot or
-Bukkit (`.jar` files) don't work. If there are some in the folder, `plugins` in the console says what they are, and what does the
+Bukkit (`.jar` files) and Bedrock add-ons don't work. If there are `.jar` files in the folder, `plugins` in the console says what they are, and what does the
 same in Flint where that is built in.
 
 1. Put the `.wasm` file into the `plugins` folder.
@@ -308,13 +308,6 @@ plugins get github:someone/shop
 ```
 
 `plugins find shop` looks for plugins on GitHub, and `plugins find github:someone/shop` tells which ones are there.
-
-It finds data packs on [Modrinth](https://modrinth.com) too, and gets them with what they need. Java and Bedrock players both have them.
-New land, dimensions and pictures come with the next start of the server, and Flint tells you when a pack needs one:
-
-```
-plugins get modrinth:terralith
-```
 
 To switch a plugin off, type `plugins off shop`. To remove it, type `plugins remove shop`.
 
