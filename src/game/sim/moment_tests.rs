@@ -39,6 +39,11 @@ execute store result storage a:t now.dealt int 1 run scoreboard players get @s d
 execute store result storage a:t now.alive int 1 if entity @e[type=player]
 execute store result storage a:t now.others int 1 if entity @e[type=!player,type=!item]
 execute store result storage a:t now.items int 1 if entity @e[type=item]
+execute store result storage a:t now.used int 1 run scoreboard players get @s used
+execute store result storage a:t now.broken int 1 run scoreboard players get @s broken
+data modify storage a:t now.block set value other
+execute if block 1 -60 1 oak_log run data modify storage a:t now.block set value log
+execute if block 1 -60 1 air run data modify storage a:t now.block set value air
 data modify storage a:t log append from storage a:t now
 "#;
 
@@ -53,6 +58,8 @@ impl Moments {
         }
         write_pack(&s, "p", &files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect::<Vec<_>>());
         run(&mut s, "scoreboard objectives add dealt minecraft.custom:minecraft.damage_dealt");
+        run(&mut s, "scoreboard objectives add used minecraft.used:minecraft.iron_axe");
+        run(&mut s, "scoreboard objectives add broken minecraft.broken:minecraft.iron_axe");
         for rule in ["spawn_monsters false", "fire_spread_radius_around_player 0", "spawn_mobs false", "natural_health_regeneration false", "entity_drops false", "mob_drops false"] {
             run(&mut s, &format!("gamerule {rule}"));
         }
@@ -129,6 +136,12 @@ fn functions_find_things_in_the_middle_of_being_done() {
     assert_eq!(m.s.players[&p].inv.held().damage(), 1);
     run(&mut m.s, "tp @e[type=pig] ~ -300 ~");
     run(&mut m.s, "kill @e[type=pig]");
+    // So does a blow at an interaction entity, which nothing harms.
+    run(&mut m.s, "summon interaction 0.5 -60 2.5");
+    let target = m.mob("interaction");
+    m.s.attack(p, target);
+    assert_eq!(m.told(&["wear", "others"]), ["player_hurt_entity wear 1 others 1"]);
+    run(&mut m.s, "kill @e[type=interaction]");
     m.ticks(25);
     m.told(&[]);
 
@@ -168,6 +181,25 @@ fn functions_find_things_in_the_middle_of_being_done() {
     assert!(told.len() > 2 && told[..told.len() - 1].iter().all(|t| t == "inventory_changed") && told[told.len() - 1] == "default_block_use", "{told:?}");
     m.s.close_screen(p, true);
     m.s.set_block(1, -60, 1, 0, false);
+
+    // A tool pays before the block it works on changes, and before the use is counted.
+    m.s.set_block(1, -60, 1, st("oak_log", &[]), false);
+    m.hold("iron_axe");
+    m.s.use_item_on(p, 0, 1, -60, 1, 1, [0.5, 1.0, 0.5], false);
+    assert_eq!(m.told(&["block", "used"]), ["item_durability_changed block log used 0"]);
+    assert_eq!(registry().block_of(m.s.bs([1, -60, 1])).name, "stripped_oak_log");
+    // What is dug is gone by then, but leaves nothing yet (ice its water). What breaks is counted at once.
+    run(&mut m.s, "scoreboard players set p1000 used 0");
+    m.s.set_block(1, -60, 1, st("ice", &[]), false);
+    m.hold("iron_axe[damage=249]");
+    m.s.destroy_block(p, 1, -60, 1);
+    assert_eq!(m.told(&["block", "used", "broken"])[0], "item_durability_changed block air used 0 broken 0");
+    assert_eq!(registry().block_of(m.s.bs([1, -60, 1])).name, "water");
+    m.ticks(1);
+    assert_eq!(m.told(&["used", "broken"]), ["inventory_changed used 1 broken 1"]);
+    m.s.set_block(1, -60, 1, 0, false);
+    m.ticks(3);
+    m.told(&[]);
 
     // An arrow that kills is there until its shooter was told.
     run(&mut m.s, "summon chicken 0.5 -60 6.5 {NoAI:1b}");

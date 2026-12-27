@@ -1623,9 +1623,7 @@ impl Sim {
         let list = self.may_learn(id, list);
         let Some(p) = self.players.get_mut(&id) else { return };
         let new = p.book.add(&list);
-        if !new.is_empty() {
-            p.send(Event::RecipesUnlocked(new));
-        }
+        self.recipe_book_changed(id, new, true);
     }
 
     /// A player is running a command: false when a plugin cancelled it.

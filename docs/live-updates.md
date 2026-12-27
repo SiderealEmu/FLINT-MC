@@ -16,8 +16,8 @@ a moment (a tick or two), then carries on in the new version.
      the new file a few seconds after it stops changing and updates by itself. (The program that
      runs already, written once more, is no update. `upgrade` switches to that one as well.)
 
-`upgrade <path>` starts a binary somewhere else, and `[upgrade] binary = "<path>"` makes
-that the default (and the file `watch` looks at).
+`upgrade <path>`, in the console only, starts a binary somewhere else, and
+`[upgrade] binary = "<path>"` makes that the default (and the file `watch` looks at).
 
 The console then shows something like:
 
