@@ -293,7 +293,7 @@ fn a_heart_broken_by_something_else_drops_its_creaking_at_once() {
     let (mut t, p, mut rx, c) = haunted("creaking-setblock");
     stand_by(&mut t, p, c);
     drain(&mut rx);
-    t.command_setblock(HEART, "stone");
+    t.set_and_update(HEART, super::ids::STONE);
     run(&mut t, 1);
     assert!(!t.mobs.list.contains_key(&c));
     assert_eq!(heard(&drain(&mut rx), "entity.creaking.death"), 1);
