@@ -433,7 +433,7 @@ impl Sim {
         }
         if super::interact::ib(prev) != super::interact::Ib::None {
             // A jukebox's music stops, a lectern's book closes (interact.rs).
-            self.block_replaced(p, prev, state);
+            self.block_replaced(p, prev, state, flags);
         }
         if self.containers.contains_key(&p) && !crate::game::container::keeps_block_entity(r.block_of(prev).name, r.block_of(state).name) {
             // Nobody was to hear of it: the inventory goes with the block.

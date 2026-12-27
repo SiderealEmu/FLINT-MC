@@ -303,6 +303,26 @@ fn a_heart_broken_by_something_else_drops_its_creaking_at_once() {
     assert_eq!(at(&t, stray).health, 0.0);
 }
 
+/// `/setblock`, `/fill` and strict templates tell nobody what they do to a heart.
+#[test]
+fn a_creaking_dies_of_a_heart_that_went_quietly() {
+    use super::update::fl;
+    let (mut t, p, mut rx, c) = haunted("creaking-quiet");
+    stand_by(&mut t, p, c);
+    drain(&mut rx);
+    t.set_block_flags(HEART, super::ids::STONE, fl::CLIENTS | fl::SKIP_BE_SIDE_EFFECTS);
+    assert_eq!(at(&t, c).health, 1.0);
+    run(&mut t, 1);
+    let m = at(&t, c);
+    assert!(m.health == 0.0 && !m.data.get(meta::CREAKING_IS_TEARING_DOWN).as_bool());
+    // (As others die: its body lies there for a second.)
+    run(&mut t, 18);
+    assert!(t.mobs.list.contains_key(&c));
+    run(&mut t, 2);
+    assert!(!t.mobs.list.contains_key(&c));
+    assert_eq!(heard(&drain(&mut rx), "entity.creaking.death"), 0);
+}
+
 #[test]
 fn a_blown_up_heart_makes_its_creaking_twitch() {
     let (mut t, p, mut rx, c) = haunted("creaking-tnt");

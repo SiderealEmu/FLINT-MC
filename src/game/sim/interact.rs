@@ -427,7 +427,7 @@ impl Sim {
     /// block is in the world already, and what the old one held has fallen out). Comparators
     /// look again (`Containers.updateNeighboursAfterDestroy`).
     #[inline]
-    pub(super) fn block_replaced(&mut self, pos: P, old: u16, new: u16) {
+    pub(super) fn block_replaced(&mut self, pos: P, old: u16, new: u16, flags: u32) {
         let k = ib(old);
         if k == Ib::Jukebox {
             self.jukebox_replaced(pos, old, new);
@@ -445,7 +445,7 @@ impl Sim {
             }
         } else if k == Ib::CreakingHeart {
             if kind::block(old) != kind::block(new) {
-                self.creaking_heart_replaced(pos, old);
+                self.creaking_heart_replaced(pos, old, flags & super::update::fl::SKIP_BE_SIDE_EFFECTS != 0);
             }
         } else if k == Ib::Spring {
             if kind::block(old) != kind::block(new) {
