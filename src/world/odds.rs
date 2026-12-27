@@ -212,7 +212,9 @@ impl LiveChunk {
         let mut known = self.odds.comparing.load(Ordering::Acquire);
         if known == UNKNOWN {
             let c = self.read();
-            let compares = |s: &Section| s.blocks.may_have(|b| kind::of(b) == Kind::Comparator);
+            let is = |b| kind::of(b) == Kind::Comparator;
+            // (The palette may still name one that is gone.)
+            let compares = |s: &Section| s.blocks.may_have(is) && s.blocks.which(is, 0..16).is_some_and(|rows| rows.iter().flatten().any(|&r| r != 0));
             known = c.sections.iter().enumerate().filter(|(_, s)| compares(s)).fold(0, |all, (i, _)| all | 1 << i.min(63));
             self.odds.comparing.store(known, Ordering::Release);
         }
@@ -300,6 +302,9 @@ impl LiveChunk {
         if kind::of(state) == Kind::Comparator {
             // (All bits, if they are not known.)
             self.odds.comparing.fetch_or(1 << (y as usize / 16).min(63), Ordering::AcqRel);
+        } else if kind::of(prev) == Kind::Comparator {
+            // (It may have been the last one.)
+            self.odds.comparing.store(UNKNOWN, Ordering::Release);
         }
         let (ticked, ticks) = (random_ticks(prev), random_ticks(state));
         if ticked != ticks {
@@ -718,6 +723,13 @@ mod tests {
             }
         }
         assert!(none * 2 > asked, "{none} of {asked}");
+        // Once they are gone nobody looks for them any more.
+        let all = stand.clone();
+        for [x, y, z] in stand {
+            w.set_block(x, y, z, stone);
+        }
+        let near = Near::default();
+        assert!(all.iter().all(|&p| !w.comparator_near(&near, p)));
         drop(w);
         let _ = std::fs::remove_dir_all(&dir);
     }
