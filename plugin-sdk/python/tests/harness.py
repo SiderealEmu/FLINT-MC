@@ -43,9 +43,9 @@ class Run:
             run = importlib.import_module("flint_plugin._run")
         finally:
             sys.path[:], sys.stdout, sys.stderr = path, out, err
+        self.types = sys.modules["flint_plugin.types"]
         self.events, self.plugin, self.stdout = run._Events(), run._Plugin(), run._Writes("info")
         sys.modules["flint_plugin._loop"].short = lambda text: text.replace(os.path.join(self.folder.name, ""), "")
-        self.types = sys.modules["flint_plugin.types"]
         self.sdk = sys.modules["flint_plugin"]
 
     def _asked(self, name):
@@ -54,9 +54,18 @@ class Run:
             answer = self.answers.get(name)
             if isinstance(answer, Exception):
                 raise answer
-            return answer(*values) if callable(answer) else answer
+            return self._anew(answer(*values) if callable(answer) else answer)
 
         return ask
+
+    def _anew(self, told):
+        """Whom the server tells of is told of anew each time: all of it, in its order."""
+        if isinstance(told, list):
+            return [self._anew(one) for one in told]
+        if type(told) not in (self.types.Player, self.types.Entity):
+            return told
+        said = {**vars(told), **vars(told).get("_last", {})}
+        return type(told)(*[said[field] for field in told.__dataclass_fields__])
 
     def _schedule(self, first, again):
         self.tasks += 1
@@ -80,7 +89,7 @@ class Run:
         """Runs a command as somebody typed it, whose parts were given that; what the server was asked meanwhile."""
         self.answers["command_values"] = [self.types.CommandGiven(name, value) for name, value in given.items()]
         name, *args = words.split(" ")
-        sender = self.types.CommandSender.Player(player) if player else self.types.CommandSender.CONSOLE
+        sender = self.types.CommandSender.Player(self._anew(player)) if player else self.types.CommandSender.CONSOLE
         self.answer = self.events.on_command(sender, name, args)
         return [asked for asked in self.take() if asked[0] != "command_values"]
 
@@ -88,4 +97,5 @@ class Run:
         t = self.types
         values = {field: None for field in t.Player.__dataclass_fields__}
         values.update(id=id, name=name, uuid=f"{id:08}-0000", op_level=0, location=t.Location(0.5, 64.0, -3.5, 0.0, 0.0))
-        return t.Player(**{**values, **more})
+        # (As the server says it: all of it, in its order.)
+        return t.Player(*{**values, **more}.values())

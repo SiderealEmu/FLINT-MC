@@ -1,4 +1,5 @@
 // What players and entities are asked themselves: `player.sendMessage('hi')` is `server.sendMessage(player, 'hi')`.
+import { Everybody } from './people.js'
 
 /** Whom it is about need not be said again: `mob.remove()` is `server.removeEntity(mob)`. (`playerAddress` stays as it is:
  *  a script that may see those is known by that word.) */
@@ -34,11 +35,12 @@ const named = Object.create(Object.prototype, { toString: { value() { return thi
 
 /** What sets what the server said of somebody. */
 export const changes = { health: 'setHealth', food: 'setFood', level: 'setExperience', gameMode: 'setGameMode', location: 'teleport', heldItem: 'setSlot' }
+const onlySaid = name => `is only what the server said, and to set it changes nothing in the game${changes[name] ? `: ${changes[name]}(...) does` : ''}`
 
 /**
- * What puts the calls to the players and entities in a value of the server's: `dresses(type)` is a function for values
- * of this type, or undefined if there are none in them. The records stay what they are: the calls are in what they
- * inherit from, where neither `{ ...player }` nor JSON finds them.
+ * What puts the calls to the players and entities in a value of the server's: `dresses(type)` is a function that gives
+ * a value of this type with them, or undefined if there are none in them. The calls are in what the records inherit
+ * from, where neither `{ ...player }` nor JSON finds them.
  *
  * @param tables `flint:tables`
  * @param server What has the calls.
@@ -66,16 +68,26 @@ export function dresser({ types, theirs, functions }, server, places) {
 
   const known = new Map()
   const inside = parts => parts.filter(([, dress]) => dress)
+  const within = (value, parts) => {
+    for (const [name, dress] of parts) value[name] = dress(value[name])
+    return value
+  }
+  const asks = { Player: id => server.getPlayer(id), Entity: id => server.getEntity(id) }
+  const isSomebody = type => Object.hasOwn(asks, type)
   function dresses(type) {
     if (Array.isArray(type)) {
       const [is, ...of] = type
       if (is === 'tuple') {
         const parts = inside(of.map((one, i) => [i, dresses(one)]))
-        return parts.length ? value => parts.forEach(([i, dress]) => dress(value[i])) : undefined
+        return parts.length ? value => within(value, parts) : undefined
       }
       const dress = is === 'result' ? undefined : dresses(of[0])
       if (!dress) return undefined
-      return is === 'list' ? values => values.forEach(value => dress(value)) : value => void (value !== undefined && value !== null && dress(value))
+      if (is !== 'list') return value => (value === undefined || value === null ? value : dress(value))
+      return values => {
+        for (let i = 0; i < values.length; i++) values[i] = dress(values[i])
+        return values
+      }
     }
     if (known.has(type)) return known.get(type)
     known.set(type, undefined)
@@ -84,16 +96,22 @@ export function dresser({ types, theirs, functions }, server, places) {
       const parts = inside(Object.entries(members).map(([name, [of]]) => [name, dresses(of)]))
       const own = Object.hasOwn(sorts, type) ? sorts[type] : undefined
       if (own) {
+        const everybody = isSomebody(type) && new Everybody({ sort: own, members: Object.keys(members), ask: asks[type], stays: type === 'Player', refuse: name => `${name} ${onlySaid(name)}` })
         known.set(type, value => {
-          Object.setPrototypeOf(value, own)
-          for (const [name, dress] of parts) if (value[name]) dress(value[name])
+          for (const [name, dress] of parts) if (value[name]) value[name] = dress(value[name])
+          return everybody ? everybody.meet(value) : Object.setPrototypeOf(value, own)
         })
-      } else if (parts.length) known.set(type, value => parts.forEach(([name, dress]) => dress(value[name])))
+      } else if (parts.length) known.set(type, value => within(value, parts))
     } else if (sort === 'variant') {
       const cases = Object.fromEntries(inside(Object.entries(members).map(([name, of]) => [name, of && dresses(of)])))
       // (`${location.dimension}` is its id.)
-      if (Object.hasOwn(sorts, type)) known.set(type, value => void Object.setPrototypeOf(value, sorts[type]))
-      else if (Object.keys(cases).length) known.set(type, value => cases[value.tag]?.(value.val))
+      if (Object.hasOwn(sorts, type)) known.set(type, value => Object.setPrototypeOf(value, sorts[type]))
+      else if (Object.keys(cases).length) {
+        known.set(type, value => {
+          if (cases[value.tag]) value.val = cases[value.tag](value.val)
+          return value
+        })
+      }
     }
     return known.get(type)
   }
@@ -123,7 +141,7 @@ export function dresser({ types, theirs, functions }, server, places) {
           return name === 'id' ? Number(this) : now(Number(this))?.[name]
         },
         set() {
-          throw new Error(`${name} is only what the server said, and to set it changes nothing in the game${changes[name] ? `: ${changes[name]}(...) does` : ''}`)
+          throw new Error(`${name} ${onlySaid(name)}`)
         },
         configurable: true,
       })

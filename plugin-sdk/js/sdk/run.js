@@ -17,6 +17,7 @@ import { besideMain, close, notOfCall } from './names.js'
 import { runJobs } from './promise.js'
 import { ownOf } from './own.js'
 import { areWords, clickable } from './parts.js'
+import { begin, end } from './people.js'
 import { recipesOf } from './recipes.js'
 import { dresses, nowRunning, server, sorts } from './server.js'
 import { plain } from './shapes.js'
@@ -431,6 +432,8 @@ const first = {
   onHttpResponse: (request, response) => (answered(request, response) ? 'allow' : undefined),
   onSocket: (socket, event) => tell('what listens to a web socket', socketNews(socket, event)),
   onTcp: (line, event) => tell('what listens to a TCP line', tcpNews(line, event)),
+  // (Whoever is back has another id: what is said of them is enough, see people.js.)
+  onJoin: () => undefined,
   onQuit: player => void gone(player.id),
   onJobDone: (job, name, end) => (over(job, end) ? 'allow' : undefined),
   onJobProgress: (job, name, part) => {
@@ -448,7 +451,8 @@ export const events = Object.fromEntries(
     return [
       event,
       (...args) => {
-        for (const [i, dress] of dressed) if (args[i] !== undefined) dress(args[i])
+        begin()
+        for (const [i, dress] of dressed) if (args[i] !== undefined) args[i] = dress(args[i])
         let result = mine?.(...args)
         if (event === 'onSettingsChange') args = [args[0].map(asWritten)]
         // (What the item, the block or the mob says itself comes before what the plugin does.)
@@ -457,6 +461,7 @@ export const events = Object.fromEntries(
         else if (mine) for (const reason of runJobs()) failed(event, reason)
         // (`onChat: (player, message) => `[VIP] ${player.name}: ${message}``: that is the whole line, and not what they wrote.)
         if (event === 'onChat' && typeof result === 'string' && result.includes(args[0].name) && !args[1].includes(args[0].name)) result = { format: result }
+        end()
         return answer(event, result)
       },
     ]
@@ -547,6 +552,7 @@ export function enable() {
   }
 }
 export function disable() {
+  begin()
   call('disable', () => (plugin.disable ?? plugin.onDisable)?.call(plugin))
   call('keeping what is in the storage', lookAtAll)
 }

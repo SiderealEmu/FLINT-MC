@@ -1,9 +1,10 @@
 // The server's calls, as `server.sendMessage(player, 'hi')`.
 import * as host from 'flint:server'
-import { functions, gives, instead, theirs, types, unnamed } from 'flint:tables'
+import { changesThem, functions, gives, instead, theirs, types, unnamed } from 'flint:tables'
 import { dresser } from './asked.js'
 import { asPlace, convert, converterOfAll, dimensionId, known } from './convert.js'
 import { asParts, clickable } from './parts.js'
+import { changed } from './people.js'
 import { plain } from './shapes.js'
 import { elsewhere, things } from './names.js'
 import { spotsWith } from './spots.js'
@@ -23,15 +24,16 @@ const { sorts, dresses, askedByIds } = dresser({ types, theirs, functions }, ser
 })
 for (const sort of Object.values(sorts)) plain.add(sort)
 export { askedByIds, dresses, sorts }
+const changing = new Set(changesThem)
 for (const name in functions) {
   const [call, convertAll, dress] = [host[name], converterOfAll(name, functions[name]), gives[name] && dresses(gives[name])]
   server[name] = (...values) => {
     const given = convertAll(values)
     if (!state.running) throw new Error(`${/^storage[A-Z]/.test(name) ? `storage.${name[7].toLowerCase()}${name.slice(8)}` : `server.${name}`} was called before the plugin runs. Nothing can be before \`enable\`: call it there or in an event${name === 'storageGet' ? ". (A table can stand at the top: `const homes = storage.table('homes')`)" : ''}`)
+    if (changing.has(name)) return changed(values[0], call, given)
     if (!dress) return call(...given)
     const answer = call(...given)
-    if (answer !== undefined) dress(answer)
-    return answer
+    return answer === undefined ? answer : dress(answer)
   }
 }
 // (`server.setTimeOfDay('noon')`: as `/time set` has them.)

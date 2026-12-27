@@ -803,7 +803,7 @@ class Events(unittest.TestCase):
         self.assertEqual((told("bad"), text(run.take())), (t.Outcome.ALLOW, 'on.block_break failed: ValueError: oh no\n  at plugin.py:14, in second: if block == "bad": raise ValueError("oh no")'))
         self.assertEqual(run.events.on_chat(steve, "hi"), t.ChatOutcome.Rewrite("HI"))
         self.assertEqual((run.events.on_chat(steve, "?"), text(run.take())[:60]), (t.ChatOutcome.ALLOW, "on.chat failed: TypeError: what is returned for on.chat is 5"))
-        self.assertEqual(run.events.on_join(steve), t.Outcome.UNHANDLED, "an event it has nothing for")
+        self.assertEqual(run.events.on_respawn(steve), t.Outcome.UNHANDLED, "an event it has nothing for")
         self.assertEqual(text(run.disable()), "bye")
 
     def test_functions_take_what_they_name(self):
@@ -1102,7 +1102,7 @@ class Events(unittest.TestCase):
         forms = lambda spec: [" ".join(part.name if part.takes == t.CommandTakes.WORD else f"<{part.name}>" for part in form) for form in spec.forms]
         self.assertEqual(forms(arena), ["", "<more>", "join", "join <name>", "delete <name>", "delete <name> <count>", "remove <name>", "remove <name> <count>", "admin info"])
         self.assertEqual((arena.name, arena.description, plain.name, forms(plain)), ("arena", "Arenas", "plain", ["", "set"]))
-        steve, chief = run.player(), run.player(op_level=2)
+        steve, chief = run.player(), run.player("Chief", 2, op_level=2)
         self.assertEqual(run.command("arena", steve), [("reply", "arena ()")])
         self.assertEqual(run.command("arena a b", steve, more=V.Text("a b")), [("reply", "arena ('a', 'b')")])
         self.assertEqual(run.command("arena join", steve, join=V.Text("join")), [("reply", "Steve [] main")])
@@ -1121,7 +1121,7 @@ class Events(unittest.TestCase):
             from flint_plugin import *
             settings.toggle("welcome", True, "Greet players who join.")
             settings.whole("homes.most", 3, least=1, most=20)
-            settings.number("rate", 1.5)
+            settings.number("rate", default=1.5, description="How much")
             settings.choice("mode", ["easy", "hard"])
             settings.secret("token")
             settings.time("wait", "1m 1.5s")
@@ -1133,7 +1133,7 @@ class Events(unittest.TestCase):
         self.assertEqual([(s.name, s.about, s.takes, s.secret) for s in run.plugin.info().settings], [
             ("welcome", "Greet players who join.", t.SettingTakes.Toggle(True), False),
             ("homes.most", "", t.SettingTakes.Whole(t.WholeSetting(3, 1, 20)), False),
-            ("rate", "", t.SettingTakes.Number(t.NumberSetting(1.5, None, None)), False),
+            ("rate", "How much", t.SettingTakes.Number(t.NumberSetting(1.5, None, None)), False),
             ("mode", "", t.SettingTakes.Choice(t.ChoiceSetting("easy", ["easy", "hard"])), False),
             ("token", "", t.SettingTakes.Text(""), True),
             ("wait", "", t.SettingTakes.Time(1230), False),
@@ -1234,6 +1234,8 @@ class Events(unittest.TestCase):
         self.assertEqual(run.take()[-1][1:], ("max_homes", t.SettingValue.Whole(5)))
         with self.assertRaisesRegex(AttributeError, "there is no setting 'homes', only welcome, max_homes, "):
             settings.homes
+        with self.assertRaisesRegex(AttributeError, r"there is no setting 'integer': did you mean settings.whole\(name, ...\)\?"):
+            settings.integer("a", 1)
         with self.assertRaisesRegex(AttributeError, "there is no setting 'homes': `settings.text"):
             settings.homes = 1
         with self.assertRaises(RuntimeError) as caught:
@@ -1700,6 +1702,99 @@ class Keeping(unittest.TestCase):
         for name, given, said in (("heal", "call", "entity is None, not an entity or its id"), ("who", "it", "has no attribute 'name'")):
             self.assertRegex(run.command(name, None)[-1][2], f"/{name} failed: .*{said}.* \\(no player ran /{name}: `{given}.player` is None then\\)")
 
+    def test_a_player_is_one_thing_and_tells_how_they_are_now(self):
+        run = Run(
+            """
+            from flint_plugin import *
+
+            playing, wins, mobs, first = set(), {}, [], None
+
+            @on.join
+            def joined(player):
+                global first
+                first = first or player
+                playing.add(player)
+                wins[player] = wins.get(player, 0) + 1
+                player.mined = getattr(player, "mined", 0)
+
+            @on.chat
+            def said(player, message):
+                server.log(player is first, player in playing, wins[player], player == server.get_player(player.id), player.id == first, len(playing))
+
+            @on.block_break
+            def broke(player):
+                player.mined += 1
+                server.log(player.mined)
+
+            @on.respawn
+            def back(player):
+                server.log(*[f"{one} {one.location.x} {one.health}" for one in sorted(playing, key=str)])
+
+            @on.death
+            def died(player):
+                player.set_health(5)
+                server.log(player.health)
+                server.run_command("tp a 9 9 9")
+                server.log(player.location.x, first.location.x)
+                storage["last"] = {"who": first}
+
+            @on.entity_death
+            def gone(mob, killer):
+                mobs.append(mob)
+                server.log(killer == first, killer in playing, mob == mob.id, mob in {mob.id})
+
+            @on.entity_spawn
+            def came(mob):
+                server.log([mob.health for mob in mobs], mob in mobs, mobs[0].id, copy(mobs[0]).health)
+
+            from copy import copy
+            """,
+            get_player=lambda id: here.get(id),
+            get_entity=lambda id: here.get(id),
+            set_health=lambda id, health: setattr(here[id], "health", health),
+            run_command=lambda line: setattr(here[7], "location", t.Location(9, 64, 0)) or [],
+        )
+        t, here = run.types, {}
+        # (As the tests keep them: nobody whom the SDK knows.)
+        at = lambda id, name, x, health=20.0: t.Player(**{**{field: None for field in t.Player.__dataclass_fields__}, "id": id, "uuid": name, "name": name, "location": t.Location(x, 64, 0), "health": health})
+        pig = lambda id, health: t.Entity(id=id, uuid=f"pig{id}", kind="minecraft:pig", location=t.Location(1, 64, 0), health=health, max_health=10, name=None, item=None)
+
+        def told(event, one, *more):
+            here[one.id] = one
+            getattr(run.events, f"on_{event}")(run._anew(one), *more)
+            return text(run.take()).split("\n")
+
+        run.enable()
+        told("join", at(7, "a", 1))
+        told("join", at(8, "b", 2))
+        self.assertEqual(told("chat", at(7, "a", 3), "hi"), ["True True 1 True True 2"])
+        self.assertEqual(told("chat", at(8, "b", 3), "hi"), ["False True 1 True False 2"])
+        place = t.BlockPos(1, 2, 3)
+        self.assertEqual([told("block_break", at(id, name, 3), place, "stone") for id, name in ((8, "b"), (8, "b"), (7, "a"))], [["1"], ["2"], ["1"]])
+        # Whoever is kept is asked for again, once a turn and only if somebody wants to know.
+        here[7] = at(7, "a", 50, 1.0)
+        run.events.on_respawn(run._anew(at(8, "b", 61)))
+        asked = run.take()
+        self.assertEqual(([call for call, *_ in asked], text(asked)), (["get_player", "log"], "a 50 1.0 b 61 20.0"))
+        # What the plugin does to them counts at once.
+        self.assertEqual(told("death", at(8, "b", 5), "died"), ["5.0", "5 9"])
+        # What is in the storage is how they were.
+        here[7] = at(7, "a", 10)
+        run.events.on_respawn(run._anew(at(8, "b", 61)))
+        self.assertFalse([one for one in run.take() if one[0] == "storage_set"])
+        # Who is gone stays as they were last, and whoever comes back is the same with another id.
+        here.clear()
+        self.assertEqual(told("respawn", at(8, "b", 5)), ["a 10 20.0 b 5 20.0"])
+        told("join", at(12, "b", 70))
+        self.assertEqual(told("chat", at(12, "b", 71), "hi"), ["False True 2 True False 2"])
+        self.assertEqual(told("block_break", at(12, "b", 71), place, "stone"), ["3"])
+        # Mobs as well, and whoever has only the id of somebody.
+        self.assertEqual(told("entity_death", pig(3, 4.0), 7), ["True True True True"])
+        self.assertEqual(told("entity_death", pig(4, 5.0), None), ["False False True True"])
+        here[3] = pig(3, 2.0)
+        del here[4]
+        self.assertEqual(told("entity_spawn", pig(4, 7.0)), ["[2.0, 7.0] True 3 2.0"])
+
     def test_players_and_entities_are_asked_themselves(self):
         run = Run("from flint_plugin import *")
         run.plugin.enable()
@@ -1711,7 +1806,8 @@ class Keeping(unittest.TestCase):
         mob = run.sdk.types.Entity(4, "m", "minecraft:pig", there, 10, 10, None, None)
         mob.remove()
         mob.remove_entity()
-        self.assertEqual(run.take(), [("send_message", 7, "hi"), ("run_command_as", 7, "spawn"), ("set_health", 7, 20), ("remove_entity", 4), ("remove_entity", 4)])
+        # (What they did may have changed them.)
+        self.assertEqual(run.take(), [("send_message", 7, "hi"), ("run_command_as", 7, "spawn"), ("get_player", 7), ("set_health", 7, 20), ("remove_entity", 4), ("remove_entity", 4)])
         player.play_sound("a")
         player.play_sound("b", 2, pitch=0.5)
         mob.play_sound("c")
@@ -1720,7 +1816,7 @@ class Keeping(unittest.TestCase):
         player.play_sound("f", at=(7, 0, 0))
         mob.play_sound("g", (6, 0, 0))
         heard = [("a", 0, 1, 1, 7), ("b", 0, 2, 0.5, 7), ("c", 0, 1, 1, None), ("d", 9, 3, 1, 7), ("e", 8, 1, 1, 7), ("f", 7, 1, 1, 7), ("g", 6, 1, 1, None)]
-        self.assertEqual([(what, at.x, *rest) for _, what, at, *rest in run.take()], heard)
+        self.assertEqual([(what, at.x, *rest) for _, what, at, *rest in (one for one in run.take() if one[0] == "play_sound")], heard)
         player.play_sound_as("music", "h", (5, 0, 0))
         self.assertEqual([(call, sort.name, what, at.x) for call, sort, what, at, *_ in run.take()], [("play_sound_as", "MUSIC", "h", 5)])
         for name, meant in {"heal": "did you mean player.set_health(...)?", "send_mesage": "did you mean player.send_message(...)?"}.items():

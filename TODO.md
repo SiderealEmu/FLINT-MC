@@ -1116,6 +1116,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
   [guide](plugin-sdk/guide/players.md#scores-and-teams))
 - [x] What an item can have stands beside its name in JavaScript and Python: `{ id: 'leather_boots', color: '#ff0000' }`
   ([guide](plugin-sdk/guide/items.md#what-else-an-item-has))
+- [x] A player or mob is one thing in JavaScript and Python, however often the server tells of them, and says how they are now:
+  `killer === player`, a `Map` by player, `player.kills++`; in Java, C# and Rust two of the same one are equal
+  ([guide](plugin-sdk/js/README.md#how-things-are-named-and-written))
 - [x] An error that a plugin tells of again and again is written three times and then counted
 - [x] Leaderboards of everybody who was ever on the server, online or not, with one call (`top-statistic`, API 0.150,
   [guide](plugin-sdk/guide/players.md#records-borders-and-finding-places))

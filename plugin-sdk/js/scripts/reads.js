@@ -6,11 +6,11 @@ import { otherwise, spotsWith } from '../sdk/spots.js'
 import { notOfCall } from '../sdk/names.js'
 
 const isEventName = name => /^(event|evt|ev|e)$/.test(name)
-const isFunction = node => /Function/.test(node?.type)
-const named = node => (node?.computed ? undefined : (node?.key?.name ?? node?.key?.value))
-const bare = node => (node?.type === 'ParenthesizedExpression' || node?.type === 'ChainExpression' ? bare(node.expression) : node)
+export const isFunction = node => /Function/.test(node?.type)
+export const named = node => (node?.computed ? undefined : (node?.key?.name ?? node?.key?.value))
+export const bare = node => (node?.type === 'ParenthesizedExpression' || node?.type === 'ChainExpression' ? bare(node.expression) : node)
 
-function each(node, look, parent) {
+export function each(node, look, parent) {
   if (Array.isArray(node)) return node.forEach(one => each(one, look, parent))
   if (typeof node?.type !== 'string') return
   look(node, parent)
@@ -27,7 +27,7 @@ const namesIn = pattern => {
 }
 
 /** What a node reads: `player.location.dimension` as `['player', ['location', 'dimension']]`. */
-function pathOf(node) {
+export function pathOf(node) {
   const path = []
   let of = bare(node)
   for (; of?.type === 'MemberExpression' && !of.computed && of.property.type === 'Identifier'; of = bare(of.object)) path.unshift(of.property.name)

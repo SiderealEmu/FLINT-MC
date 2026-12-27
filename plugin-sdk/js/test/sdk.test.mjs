@@ -92,22 +92,22 @@ test('what is left out is filled in', async () => {
       player.playSound([8, 0, 0], 'f')
       player.spawnParticle('g', { id: 5, location: { ...player.location, x: 7 } }, { count: 4 })
       player.playSoundAs('music', 'h', { x: 6, y: 0, z: 0 })
-      player.sendMessage(Object.keys({ ...player }).length + ' ' + JSON.stringify(player).includes('sendMessage'))
+      player.sendMessage(['name', 'kick'].map(key => key in { ...player }) + ' ' + JSON.stringify(player).includes('sendMessage'))
     },
     onEntityDeath(mob, cause, attacker) { mob.remove(); mob.removeEntity(); server.killer(mob)?.setName('x'); mob.playSound('a', 2) },
     commands: { hp: ({ player }) => player.setHealth(player.maxHealth) },
-  }`, { onlinePlayers: () => [{ ...player, id: 9 }], getEntity: () => undefined })
+  }`, { onlinePlayers: () => [{ ...player, id: 9, uuid: 'n' }], getEntity: () => undefined })
   asked.plugin.enable()
   asked.take()
   asked.plugin.events.onJoin({ ...player })
-  const all = plain(asked.take())
+  const all = plain(asked.take()).filter(([name]) => name !== 'getPlayer')
   const [calls, heard] = [false, true].map(is => all.filter(([name]) => /^(play|spawn)/.test(name) === is))
   assert.deepEqual(heard.map(([, what, at, ...rest]) => [what, at.x, ...rest]), [['a', 1.5, 1, 1, 7], ['b', 1.5, 2, 1, 7], ['c', 1.5, 1, 2, 7], ['d', 1.5, 5, { x: 1, y: 0, z: 1 }, 0, 7],
     ['e', 9, 3, 1, 7], ['f', 8, 1, 1, 7], ['g', 7, 4, { x: 0, y: 0, z: 0 }, 0, 7], ['music', undefined, { x: 6, y: 0, z: 0, yaw: 0, pitch: 0, dimension: { tag: 'overworld' } }, 1, 1, 7]])
   assert.deepEqual(calls.map(([name, id]) => [name, id]), [['sendMessage', 7], ['teleport', 7], ['runCommandAs', 7], ['onlinePlayers', undefined], ['kick', 9], ['sendMessage', 7]])
-  assert.deepEqual([calls[1][2].y, calls[2][2], calls[4][2], calls[5][2]], [2, 'spawn', 'bye', '5 false'])
+  assert.deepEqual([calls[1][2].y, calls[2][2], calls[4][2], calls[5][2]], [2, 'spawn', 'bye', 'true,false false'])
   asked.plugin.events.onEntityDeath({ id: 4, uuid: 'm', kind: 'minecraft:pig', location: player.location }, undefined)
-  assert.deepEqual(plain(asked.take()), [['removeEntity', 4], ['removeEntity', 4], ['killer', 4], ['playSound', 'a', player.location, 2, 1, null]])
+  assert.deepEqual(plain(asked.take().filter(([name]) => name !== 'getEntity')), [['removeEntity', 4], ['removeEntity', 4], ['killer', 4], ['playSound', 'a', player.location, 2, 1, null]])
   const said = command => (asked.plugin.events.onCommand({ tag: 'player', val: { ...player, maxHealth: 20 } }, command, []), plain(asked.take()).map(call => call.join(' '))[0])
   assert.equal(said('hp'), 'setHealth 7 20')
   // Whoever has only the id of somebody asks the same.
@@ -680,7 +680,7 @@ test('how a command is written, as its help says it', async () => {
     more.plugin.events.onCommand({ tag: 'player', val: player }, name, [])
     return plain(more.take())[1]
   }
-  const to = ['to', 'player', { ...player, name: 'Bo' }]
+  const to = ['to', 'player', { ...player, uuid: 'b', name: 'Bo' }]
   assert.deepEqual(typed('pay', to), ['reply', 'Steve,Bo,5,,2'])
   assert.deepEqual(typed('pay', to, ['amount', 'whole', 7], ['reason', 'text', 'for you']), ['reply', 'Steve,Bo,7,for you,3'])
   assert.deepEqual(typed('tell', to, ['text', 'text', '"a b"']), ['reply', 'a btrue'])
@@ -903,7 +903,7 @@ test('what needs only its name can be just that', async () => {
   assert.deepEqual(plain(plugin.content().sounds[0].files).length, 1)
   plugin.enable()
   plugin.events.onJoin(player)
-  const calls = plain(take())
+  const calls = plain(take()).filter(([call]) => call !== 'getPlayer')
   assert.deepEqual(calls[0][2].enchantments, [{ id: 'power', level: 1 }, { id: 'flame', level: 2 }])
   assert.deepEqual([calls[1][2].id, calls[1][2].count, calls[1][2].lore, calls[2][2].id, calls[2][2].duration], ['bow', 2, ['Old'], 'speed', 20])
   assert.match(calls[3][2], /^giveItem: item has "cuont", which means nothing there: did you mean count\?/)
@@ -956,7 +956,7 @@ test('what a call takes besides can be named', async () => {
   }`)
   plugin.enable()
   plugin.events.onJoin(player)
-  const calls = plain(take())
+  const calls = plain(take()).filter(([call]) => call !== 'getPlayer')
   const [at, wide] = [{ ...player.location }, w => ({ x: w, y: w, z: w })]
   assert.deepEqual(calls.slice(0, 5), [
     ['sendTitle', 7, 'Go!', '', 10, 40, 20],
@@ -991,7 +991,7 @@ test("the game's data", async () => {
   }`)
   plugin.enable()
   plugin.events.onJoin(player)
-  const calls = take()
+  const calls = take().filter(([call]) => call !== 'getPlayer')
   assert.equal(calls[0][2].components, '{"custom_data":{"door":3,"seen":true,"big":3000000000L,"at":[1,2.5],"name":"a \\"b\\"\\n"},"unbreakable":{}}')
   assert.deepEqual([calls[1][3], calls[2][2]], ['{"NoAI":true}', '{Silent:1b}'])
   plugin.events.onRespawn(player)
@@ -2238,4 +2238,71 @@ test('a plugin that exports nothing is told so', async () => {
   const { plugin, take } = await run(`export const commands = {}\nexport function onQuit() {}\nexport function helper() {}\nexport function onJoin() {}\nexport default { onJoin }`)
   plugin.enable()
   assert.deepEqual(plain(take()).map(([, , text]) => text), ['commands', 'onQuit'].map(name => `\`${name}\` is nothing to the server where it stands: with an \`export default { ... }\` it belongs in there`))
+})
+
+test('a player is one thing, and tells how they are now', async () => {
+  const here = new Map()
+  const at = (id, uuid, x, more) => ({ ...player, id, uuid, name: uuid, location: { ...player.location, x }, health: 20, maxHealth: 20, gameMode: 'survival', food: 20, level: 0, heldItem: undefined, sneaking: false, ...more })
+  const pig = (id, health) => ({ id, uuid: 'pig' + id, kind: 'minecraft:pig', location: player.location, health, maxHealth: 10, name: undefined, item: undefined })
+  const { plugin, take } = await run(
+    `import { server } from 'flint-plugin'
+    const playing = new Set(), wins = new Map(), mobs = []
+    let first
+    const tell = (...all) => console.log(all.join())
+    export default {
+      enable() {},
+      onJoin(player) {
+        first ??= player
+        playing.add(player)
+        wins.set(player, (wins.get(player) ?? 0) + 1)
+        player.mined = player.mined ?? 0
+      },
+      onChat(player) { tell(player === first, playing.has(player), wins.get(player), [first].includes(player), player === server.getPlayer(player.id), playing.size) },
+      onBlockBreak(player) { tell(++player.mined) },
+      onRespawn() { tell(...[...playing].flatMap(p => [p.name, p.location.x, p.health])) },
+      onDeath(player) { player.setHealth(5); tell(player.health); server.runCommand('tp a 9 9 9'); tell(player.location.x, first.location.x) },
+      onQuit(player) { tell(Object.keys(player).join(), JSON.parse(JSON.stringify(first)).health, { ...first }.location.x, 'health' in first, first.edition) },
+      onEntityDeath(mob) { mobs.push(mob) },
+      onEntitySpawn(mob) { tell(mobs.map(mob => mob.health), mobs.includes(mob), mobs[0].id) },
+      onToggleSneak() { first.health = 3 },
+    }`,
+    {
+      getPlayer: id => here.get(id),
+      getEntity: id => here.get(id),
+      setHealth: (id, health) => void (here.get(id).health = health),
+      runCommand: () => ((here.get(7).location = { ...player.location, x: 9 }), []),
+    },
+  )
+  const told = (event, one, ...more) => {
+    if (one) here.set(one.id, one)
+    plugin.events[event](one, ...more)
+    return take().filter(([call]) => call === 'log').map(call => call[2])
+  }
+  plugin.enable()
+  told('onJoin', at(7, 'a', 1))
+  told('onJoin', at(8, 'b', 2))
+  assert.deepEqual(told('onChat', at(7, 'a', 3), 'hi'), ['true,true,1,true,true,2'])
+  assert.deepEqual(told('onChat', at(8, 'b', 3), 'hi'), ['false,true,1,false,true,2'])
+  assert.deepEqual([told('onBlockBreak', at(8, 'b', 3)), told('onBlockBreak', at(8, 'b', 3)), told('onBlockBreak', at(7, 'a', 3))].flat(), ['1', '2', '1'])
+  // Whoever is kept is asked for again, once a turn and only if somebody wants to know.
+  here.set(7, at(7, 'a', 50, { health: 1 }))
+  here.set(8, at(8, 'b', 60))
+  plugin.events.onRespawn(at(8, 'b', 61))
+  assert.deepEqual(take(), [['getPlayer', 7], ['log', 'info', 'a,50,1,b,61,20']])
+  // What the plugin does to them counts at once.
+  assert.deepEqual(told('onDeath', at(8, 'b', 5)), ['5', '5,9'])
+  assert.deepEqual(told('onQuit', at(8, 'b', 5)), [`${Object.keys(at(8, 'b', 5))},mined,1,9,true,`])
+  // Who is gone stays as they were last, and whoever comes back is the same with another id.
+  here.clear()
+  assert.deepEqual(told('onRespawn'), ['a,9,1,b,5,20'])
+  told('onJoin', at(12, 'b', 70))
+  assert.deepEqual(told('onChat', at(12, 'b', 71), 'hi'), ['false,true,2,false,true,2'])
+  assert.deepEqual(told('onBlockBreak', at(12, 'b', 71)), ['3'])
+  // Mobs as well.
+  told('onEntityDeath', pig(3, 4))
+  told('onEntityDeath', pig(4, 5))
+  here.set(3, pig(3, 2))
+  here.delete(4)
+  assert.deepEqual(told('onEntitySpawn', pig(4, 7)), ['2,7,true,3'])
+  assert.match(told('onToggleSneak')[0], /health is only what the server said, and to set it changes nothing in the game: setHealth\(\.\.\.\) does/)
 })

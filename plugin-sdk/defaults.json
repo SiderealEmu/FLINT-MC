@@ -323,6 +323,7 @@
     "spawn-entity": ["data"]
   },
   "gives-ids": { "of-entities": ["attack-target", "boost-glide", "drop-item", "killer", "passengers", "shoot", "spawn-entity", "spawn-model", "spawn-npc", "structure-standing", "vehicle"] },
+  "changes-them": { "calls": ["add-effect", "clear-effects", "damage", "dismount", "explode", "give-experience", "give-item", "kick", "merge-entity-data", "mount", "remove-effect", "remove-entity", "run-command", "run-command-as", "run-quietly", "set-attribute", "set-entity-name", "set-equipment", "set-experience", "set-food", "set-game-mode", "set-health", "set-held-slot", "set-inventory", "set-item-entity", "set-operator", "set-slot", "sit-at", "sit-down", "take-item", "teleport", "wear-item"] },
   "speaks-for": { "custom-item": "behaviour", "item-menu": "keeping", "custom-recipe": "input", "land-addition": "part" },
   "read-otherwise": {
     "player": {

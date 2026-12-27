@@ -177,7 +177,7 @@ def tables(api: Api, defaults: dict, unnamed: Iterable[str] = ()) -> str:
     about = {snake(e.name.removeprefix("on-")): of for e in api.events if (of := about_what(api, e))}
     theirs = {of: {brief: snake(f.name) for brief, f in calls.items()} for of, calls in asked_of_them(api, defaults).items()}
     there = [snake(f.name) for f in api.functions if is_there(f)]
-    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "about": about, "theirs": theirs, "there": there, "ids": [snake(name) for name in defaults.get("gives-ids", {}).get("of-entities", ())], "others": others, "unnamed": frozenset(unnamed), "instead": instead_of(defaults), "otherwise": said_otherwise(api, defaults), "reads": read_otherwise(defaults), "speaks": {pascal(of): snake(field) for of, field in defaults.get("speaks-for", {}).items() if of in api.types}}
+    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "about": about, "theirs": theirs, "there": there, "ids": [snake(name) for name in defaults.get("gives-ids", {}).get("of-entities", ())], "changes_them": frozenset(snake(name) for name in defaults.get("changes-them", {}).get("calls", ())), "others": others, "unnamed": frozenset(unnamed), "instead": instead_of(defaults), "otherwise": said_otherwise(api, defaults), "reads": read_otherwise(defaults), "speaks": {pascal(of): snake(field) for of, field in defaults.get("speaks-for", {}).items() if of in api.types}}
     return "".join(f"{name} = {value!r}\n" for name, value in parts.items())
 
 
@@ -324,7 +324,8 @@ class Stubs:
         return f'{indent}"""{text[0]}\n' + "".join(f"{indent}{line}\n" if line else "\n" for line in text[1:]) + f'{indent}"""\n'
 
     def named(self, named: Named) -> str:
-        name, doc = pascal(named.name), self.doc(named.doc, "    ")
+        # (Here they are asked for again whenever they are looked at later: `_people.py`.)
+        name, doc = pascal(named.name), self.doc([re.sub(", as (they were|it was) when the call was made", "", line) for line in named.doc], "    ")
         out = ""
         if named.kind == "enum":
             out = f"class {name}(Enum):\n{doc}"
@@ -352,7 +353,9 @@ class Stubs:
                 out += f"    {snake(m.name)}: {self.of(m.type, False)}\n{self.doc(m.doc, '    ')}"
             out += self.init(named)
             out += self.asked(name)
-            if all(self.api.real(m.type).kind not in ("list", "option") for m in named.members):
+            if name in ("Player", "Entity"):
+                out += "    def __eq__(self, other: object) -> bool:\n        \"\"\"Whether it is the same one, or their id.\"\"\"\n        ...\n"
+            if name in ("Player", "Entity") or all(self.api.real(m.type).kind not in ("list", "option") for m in named.members):
                 out += "    def __hash__(self) -> int: ...\n"
         if self.is_looser(named):
             words = [m.name for m in named.members if m.type is None] if named.kind in ("enum", "variant", "flags") else []
@@ -681,8 +684,9 @@ def stray_defaults(api: Api, defaults: dict) -> list[str]:
     all = {t.name: {m.name for m in t.members} for t in api.types.values() if t.kind == "record"}
     timed = {t.name: [m.name for m in t.members] for t in api.types.values()} | {f.name: [p.name for p in f.params] for f in api.functions}
     stray = [f"{name}.{one}" for name, own in [*defaults.get("times", {}).items(), *defaults.get("data", {}).items()] for one in own if one not in timed.get(name, ())]
-    stray += [f"{type}.{field}" for type, fields in defaults.items() if type not in ("calls", "times", "data", "elsewhere", "instead", "not-asked-of", "said-otherwise", "read-otherwise", "speaks-for", "gives-ids") for field in fields if field not in all.get(type, ())]
+    stray += [f"{type}.{field}" for type, fields in defaults.items() if type not in ("calls", "times", "data", "elsewhere", "instead", "not-asked-of", "said-otherwise", "read-otherwise", "speaks-for", "gives-ids", "changes-them") for field in fields if field not in all.get(type, ())]
     stray += [f"gives-ids {name}" for names in defaults.get("gives-ids", {}).values() for name in names if name not in {f.name for f in api.functions}]
+    stray += [f"changes-them {name}" for name in defaults.get("changes-them", {}).get("calls", ()) if name not in {f.name for f in api.functions}]
     stray += [f"not-asked-of {name}" for names in defaults.get("not-asked-of", {}).values() for name in names.split() if name not in {f.name for f in api.functions}]
     for of, fields in defaults.get("said-otherwise", {}).items():
         own = timed.get(of, ())

@@ -205,7 +205,13 @@ sealed partial class Generate
             foreach (var (_, own, taken) in needed) made.Append($"        {own} = {taken};\n");
             made.Append("    }\n\n");
         }
-        if (named.Name is "player" or "entity") Methods(named, made);
+        if (named.Name is "player" or "entity")
+        {
+            Methods(named, made);
+            // (However they were when each of the two was made: `playing.Contains(player)`.)
+            made.Append($"    /// <summary>Whether it is the same {named.Name}, however they were when each was made.</summary>\n    public bool Equals({name}? other) => other is not null && other.Uuid == Uuid;\n\n");
+            made.Append("    public override int GetHashCode() => Uuid.GetHashCode();\n\n");
+        }
         made.Length--;
     }
 

@@ -32,6 +32,7 @@ const FILES: &[(&str, &str)] = files! {
     "sdk/names.js"
     "sdk/own.js"
     "sdk/parts.js"
+    "sdk/people.js"
     "sdk/places.js"
     "sdk/promise.js"
     "sdk/recipes.js"

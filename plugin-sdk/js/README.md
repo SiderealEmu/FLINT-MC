@@ -153,11 +153,15 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   `mob.remove()` is `server.removeEntity(mob)`, `player.runCommand('spawn')` is `server.runCommandAs(player, 'spawn')`.
   `player.playSound('block.bell.use')` and `player.spawnParticle('heart', { count: 5 })` are for them alone, where they stand or at the place
   that comes second (`player.playSound('block.chest.open', pos)`); those of a mob for everybody near. `await player.ask(form)` and `player.openMenu(menu)` are `ask` and `openMenu`, `player.clearInventory()` takes everything they have,
-  and `player.targetBlock(20)?.pos` and `player.targetEntity(20)` are what they look at. What stands without brackets, such as `player.health`, is what the server said when it gave you the
-  player, and stays as it was.
+  and `player.targetBlock(20)?.pos` and `player.targetEntity(20)` are what they look at. What stands without brackets, such as `player.health`, is what they are like:
+  whom you keep for later, or have when an `await` is over, is asked for again as soon as you look. `{ ...player }` is how they were.
+- A player is one object as long as your plugin runs, and a mob as long as you keep it: `player === last`, `playing.has(player)` in a
+  `Set` and `wins.get(player)` in a `Map` say what you expect, also of a player who left and came back. What you write on them,
+  `player.streak = 3`, is there the next time, until the server stops (`storage` keeps things for longer). Who is gone stays as they were last.
 - What is spawned is given back as a number, its `id`, and so is the `killer` or the `attacker` of an event. Those can be asked the same:
   `const boss = server.spawnEntity('zombie', at)`, `boss.addEffect('strength', '5m')`, `killer?.giveItem('diamond')`. What they are
   like is asked for each time, `boss.health`, `killer?.name`, `boss.location`, and is `undefined` once they are gone.
+  A number is never the player or the mob itself: `killer === player.id`, `mobs.has(mob.id)`. A script that forgets it is told.
 - Where somebody's name or UUID is asked for, the player will do: `server.setOperator(player, 4)`, `player.addScore('kills')`.
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
 - Where ticks are asked for, a time will do: `server.addEffect(player, { id: 'speed', duration: '10s' })` (or `'infinite'`),

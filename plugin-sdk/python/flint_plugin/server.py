@@ -8,7 +8,7 @@ import _flint_tables as _tables
 import flint_server as _raw
 from componentize_py_types import Err as _Err
 
-from . import _convert, _parts, types as _types
+from . import _convert, _parts, _people, types as _types
 from ._meant import belongs as _belongs, hint as _hint
 
 __all__ = list(_tables.functions)
@@ -114,7 +114,7 @@ def _make(name, params, fallible):
     whole = _whole(params)
     stands = len(params) > 1 and params[-1][:2] == ("block", "string")
     likes = len(params) > 1 and params[-1][1] in ("snbt", ("option", "snbt"))
-    known = {"in_state": _in_state, "in_data": _in_data, "too_many": _too_many, "together": _together, "whole": whole, "nothing": _nothing, "call": getattr(_raw, name), "state": _state, "too_early": _too_early, "Again": _convert.Again, "Err": _Err, "ServerError": ServerError, "convert_all": _convert.convert_all, "params": params}
+    known = {"in_state": _in_state, "in_data": _in_data, "too_many": _too_many, "together": _together, "whole": whole, "nothing": _nothing, "call": _people.changing(getattr(_raw, name)) if name in _tables.changes_them else getattr(_raw, name), "state": _state, "too_early": _too_early, "Again": _convert.Again, "Err": _Err, "ServerError": ServerError, "convert_all": _convert.convert_all, "params": params}
     said, given = [], []
     for i, (param, type, *left) in enumerate(params):
         said.append(f"{param}={left[0]!r}" if left else f"{param}=nothing" if (whole or likes) and i == len(params) - 1 else param)
@@ -159,6 +159,7 @@ def __getattr__(name):
 
 for _name, (_params, _fallible) in _tables.functions.items():
     globals()[_name] = _make(_name, _params, _fallible)
+_people.everybody["Player"].ask, _people.everybody["Entity"].ask = get_player, get_entity  # noqa: F821
 
 
 _levels = {"trace": "trace", "debug": "debug", "info": "info", "warn": "warn", "warning": "warn", "error": "error", "err": "error", "severe": "error", "fatal": "error"}

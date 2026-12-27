@@ -6,6 +6,7 @@ import { missing, onlyTold, undefinedName } from '../sdk/names.js'
 import { text as textOf } from '../sdk/text.js'
 import { lowered } from './lower.js'
 import { nothingThere } from './reads.js'
+import { neverTheSame } from './same.js'
 import { typeless } from './typeless.js'
 
 // What a script can import besides others: the same files as a plugin that is built.
@@ -34,7 +35,7 @@ export function made(mains, pathOf, given = []) {
       const { line, column } = error.loc
       throw new SyntaxError(`${file}:${line}:${column + 1}: ${error.message.replace(/ \(\d+:\d+\)$/, '')}`)
     }
-    const { needs, calls, idle, reads, sets, forms, body } = module
+    const { needs, calls, idle, reads, same, sets, forms, body } = module
     for (const [line, name, hasMain] of idle) {
       if (name === 'commands' || Object.hasOwn(tables.told, name)) odd.push(`${file}:${line}: \`${name}\` is nothing to the server: ${hasMain ? 'it belongs in `export default { ... }`' : 'it lacks an `export` before it'}`)
     }
@@ -49,6 +50,7 @@ export function made(mains, pathOf, given = []) {
       const isTold = one => one.startsWith(`${file}:${line}: ${why.split(':')[0]}`) || (/^there is no event object/.test(why) && one.startsWith(`${file}:`) && one.endsWith(`: ${why}`))
       if (why && !odd.some(isTold)) odd.push(`${file}:${line}: ${why}`)
     }
+    for (const [line, why] of neverTheSame(tables, same)) odd.push(`${file}:${line}: ${why}`)
     for (const [line, of, name] of sets) {
       const why = onlyTold(of, name)
       if (why) odd.push(`${file}:${line}: ${why}`)

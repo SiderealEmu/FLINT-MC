@@ -38,11 +38,14 @@ function copied(value, made) {
   if (whyNot(value)) throw new TypeError(whyNot(value))
   if (typeof value !== 'object') return value
   if (typeof value.toJSON === 'function') return copied(value.toJSON())
+  // (A player is kept as they are now, and not followed.)
+  if (made && isSomebody(value)) return copied(value)
   const out = Array.isArray(value) ? Array.from(value, one => copied(one, made)) : {}
   if (!Array.isArray(value)) for (const key of Object.keys(value)) out[key] = copied(value[key], made)
   made?.(value, out)
   return Array.isArray(out) ? out : placed(out)
 }
+const isSomebody = one => [sorts.Player, sorts.Entity].includes(Object.getPrototypeOf(one))
 /** Where in `value` something is: `.list[0]`. */
 function pathTo(value, isIt, path = '') {
   if (isIt(value)) return path
@@ -105,7 +108,7 @@ function letGo(one) {
   one.kept = undefined
 }
 /** Whether two parts of what was given and of its copy are the same. */
-const isAs = (one, copy) => one === copy || (isObject(one) && (originOf(copy) === one || (isObject(copy) && !origins.has(copy) && JSON.stringify(one) === JSON.stringify(copy))))
+const isAs = (one, copy) => one === copy || (isObject(one) && (isSomebody(one) ? one.uuid === copy?.uuid : originOf(copy) === one || (isObject(copy) && !origins.has(copy) && JSON.stringify(one) === JSON.stringify(copy))))
 
 /** Takes over what was changed in what `one` was made of. How much there was to look at, or nothing once nobody has it any more. */
 function follow(one) {

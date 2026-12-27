@@ -4,6 +4,7 @@
 // stays where it is, for the errors.
 import { getLineInfo, parse } from 'acorn'
 import { readsIn } from './reads.js'
+import { comparedIn } from './same.js'
 
 /** The names a pattern gives something to: `{ a, b: [c] }`. */
 function names(pattern) {
@@ -220,11 +221,13 @@ export function lowered(source) {
   const getters = gives.map(([name, is]) => `get ${quoted(name)}() { return ${is} }`)
   const given = calls.filter(([, of, name]) => !own.has(of) && !looked.has(`${of}.${name}`))
   const reads = readsIn(program).map(([at, ...read]) => [getLineInfo(source, at).line, ...read])
+  const same = comparedIn(program)
+  same.compared = same.compared.map(([at, ...one]) => [getLineInfo(source, at).line, ...one])
   // (`function onJoin(player) { ... }`, without an `export` before it.)
   const isOnce = name => source.split(new RegExp(`(?<![\\w$])${name}(?![\\w$])`)).length === 2
   const idle = program.body
     .flatMap(node => node.declarations ?? (node.type === 'FunctionDeclaration' ? [node] : []))
     .filter(({ id, init, body }) => (id.type === 'Identifier' && (/^on[A-Z]\w+$/.test(id.name) ? body || /Function/.test(init?.type) : id.name === 'commands' && init?.type === 'ObjectExpression')) && isOnce(id.name))
     .map(({ id }) => [getLineInfo(source, id.start).line, id.name, gives.some(([name]) => name === 'default')])
-  return { needs: [...needs], calls: given, idle, reads, sets: sets.filter(([, of]) => !makes.has(of)), forms, body: `$own({ ${getters.join(', ')} }); ${first.join(' ')}\n${rendered(0, source.length)}` }
+  return { needs: [...needs], calls: given, idle, reads, same, sets: sets.filter(([, of]) => !makes.has(of)), forms, body: `$own({ ${getters.join(', ')} }); ${first.join(' ')}\n${rendered(0, source.length)}` }
 }
