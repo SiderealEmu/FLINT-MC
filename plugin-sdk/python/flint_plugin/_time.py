@@ -5,7 +5,7 @@ from typing import TypeVar, overload
 
 from . import _convert, server
 from ._loop import Later, call, land_of, later, loop, wait_for
-from .types import ChunkPos, FormResponse
+from .types import ChunkPos, FormResponse, Player
 
 F = TypeVar("F", bound=Callable)
 
@@ -82,6 +82,9 @@ async def ask(player, form):
             return [getattr(one, "value", None) for one in values]
         case FormResponse.Button(value) | FormResponse.Confirmed(value):
             return value
+
+
+Player.ask = ask
 
 
 async def find_place(near, kind, what: str):

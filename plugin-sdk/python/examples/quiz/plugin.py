@@ -76,7 +76,7 @@ def won(player, how):
     )
     server.broadcast(f"§6{player.name}§r {how}")
     for prize in settings["prizes"]:
-        server.give_item(player, prize)
+        player.give_item(prize)
 
 
 async def knowledge(heard):
@@ -122,9 +122,9 @@ async def add(player):
     question, answers = await ask(player, form) or ("", "")
     answers = [answer.strip().lower() for answer in answers.split(",") if answer.strip()]
     if not question or not answers:
-        return server.send_message(player, "§7Then not.")
+        return player.send_message("§7Then not.")
     storage["added"] = [*storage.get("added", []), [question, *answers]]
-    server.send_message(player, "§aIt will be asked.")
+    player.send_message("§aIt will be asked.")
 
 
 @command

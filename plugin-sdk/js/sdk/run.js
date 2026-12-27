@@ -4,16 +4,17 @@ import { loggedBefore, shuffle, trace } from './globals.js'
 import * as module from 'flint:user'
 import project from 'flint:project'
 import { events as known, kinds, others, told as toldOf, types } from 'flint:tables'
+import './ask.js'
 import { commandsOf, functionsOf, partAt } from './commands.js'
-import { convert } from './convert.js'
+import { convert, plain } from './convert.js'
 import { heard, over, pack, unpack } from './jobs.js'
 import { LandChunk } from './land.js'
 import { socketNews, tcpNews } from './lines.js'
 import { clicked, closed } from './menus.js'
-import { close } from './names.js'
+import { close, notOfCall } from './names.js'
 import { runJobs } from './promise.js'
 import { ownOf } from './own.js'
-import { dresses, nowRunning, server } from './server.js'
+import { dresses, nowRunning, server, sorts } from './server.js'
 import { asWritten, known as settings, settingsOf } from './settings.js'
 import { dueTask } from './time.js'
 import { arrived, gone, landOf } from './waiting.js'
@@ -158,6 +159,18 @@ function call(what, run, late) {
   return result
 }
 
+const numbers = ['f32', 'f64', 'u8', 'u16', 'u32', 'u64', 's32', 's64']
+/** `onDamage: (player, amount) => amount / 2` and `onChat: (player, text) => text.trim()`: the first way to answer that takes such a value. */
+function inItsCase(type, value) {
+  const [kind, cases] = types[type] ?? []
+  if (kind !== 'variant' || (typeof value === 'string' && (value.toLowerCase() in cases || /^(allow|cancel|deny)$/i.test(value)))) return value
+  const of = takes => Object.keys(cases).find(name => cases[name] && takes(cases[name]))
+  const [text, number] = ['string', 'number'].map(is => typeof value === is)
+  // (One line of a sign or one item is a list as well.)
+  const name = number ? of(type => numbers.includes(type)) : ((text && of(type => type === 'string')) || ((text || Array.isArray(value)) && of(([is]) => is === 'list'))) || undefined
+  return name ? { [name]: value } : value
+}
+
 /** What a handler returned, as the answer the event wants. Nothing: let it happen. */
 function answer(event, value) {
   const type = known[event]
@@ -166,7 +179,7 @@ function answer(event, value) {
   try {
     if (typeof value === 'string' && ['onJoin', 'onQuit', 'onDeath'].includes(event) && !['allow', 'cancel', 'unhandled'].includes(value))
       throw new TypeError(`what ${event} returns is a text, and nobody reads it: \`onAnnounce(player, kind, message)\` can return { rewrite: '...' } for what all read of it`)
-    return convert(type, value === undefined || value === true ? yes : value === false ? 'cancel' : value, `what ${event} returns`)
+    return convert(type, value === undefined || value === true ? yes : value === false ? 'cancel' : inItsCase(type, value), `what ${event} returns`)
   } catch (error) {
     failed(event, error)
     return convert(type, yes, event)
@@ -190,13 +203,34 @@ const tooLate = new Set()
 function answeredLate(event, value) {
   if (tooLate.has(event) || value === undefined || value === true) return
   try {
-    convert(known[event], value === false ? 'cancel' : value, event)
+    convert(known[event], value === false ? 'cancel' : inItsCase(known[event], value), event)
   } catch {
     return // (It never was an answer.)
   }
   tooLate.add(event)
   server.log('warn', `what ${event} returned came too late: it had waited for something (\`await\`), and the event cannot wait. Decide before the first \`await\``)
 }
+
+// What a command's call says to whoever has just the player in mind.
+const callOfPlayer = Object.create(
+  Object.prototype,
+  Object.fromEntries(
+    [...Object.keys(types.Player[1]), ...Object.getOwnPropertyNames(sorts.Player)].map(name => [
+      name,
+      {
+        configurable: true,
+        get() {
+          throw new TypeError(notOfCall(name))
+        },
+        set(value) {
+          Object.defineProperty(this, name, { value, writable: true, enumerable: true, configurable: true })
+        },
+      },
+    ]),
+  ),
+)
+plain.add(callOfPlayer)
+const callWith = own => Object.assign(Object.create(callOfPlayer), own)
 
 // Commands that the plugin object holds.
 function runCommand(sender, name, args) {
@@ -233,7 +267,7 @@ function runCommand(sender, name, args) {
   try {
     done = call(`/${name}`, () => {
       try {
-        const said = part.run?.call(plugin, { player, args, given, command: name, reply, refuse }, ...told)
+        const said = part.run?.call(plugin, callWith({ player, args, given, command: name, reply, refuse }), ...told)
         return typeof said?.then === 'function' ? said.then(heard).catch(noPlayer) : part.run ? heard(said) : false
       } catch (error) {
         noPlayer(error)
@@ -251,7 +285,7 @@ function completeCommand(sender, name, args) {
   args = args.slice(part.words.length)
   const player = sender.tag === 'player' ? sender.val : undefined
   const typed = (args.at(-1) ?? '').toLowerCase()
-  const found = call(`the completion of /${name}`, () => part.complete.call(plugin, { player, args, command: name }))
+  const found = call(`the completion of /${name}`, () => part.complete.call(plugin, callWith({ player, args, command: name })))
   return (found ?? []).map(String).filter(word => word.toLowerCase().startsWith(typed))
 }
 

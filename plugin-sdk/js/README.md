@@ -104,7 +104,7 @@ export default plugin({
       description: 'A ruby for whoever dares',
       async run({ player, reply }) {
         if (!player) return reply('Only for players.')
-        if (!(await ask(player, { confirm: { title: 'Do you dare?' } }))) return reply('No ruby, then.')
+        if (!(await player.ask({ confirm: { title: 'Do you dare?' } }))) return reply('No ruby, then.')
         await sleep(40)
         server.giveItem(player, 'my-plugin:ruby')
       },
@@ -150,8 +150,9 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   `server.sendMessage(player, 'Hi')`, and `mob.setHealth(5)` is `server.setHealth(mob, 5)`. Whom it is about need not be said again:
   `mob.remove()` is `server.removeEntity(mob)`, `player.runCommand('spawn')` is `server.runCommandAs(player, 'spawn')`.
   `player.playSound('block.bell.use')` and `player.spawnParticle('heart', { count: 5 })` are for them alone, where they stand; those of a mob
-  for everybody near. What stands without brackets, such as `player.health`, is what the server said when it gave you the
+  for everybody near. `await player.ask(form)` and `player.openMenu(menu)` are `ask` and `openMenu`. What stands without brackets, such as `player.health`, is what the server said when it gave you the
   player, and stays as it was.
+- Where somebody's name or UUID is asked for, the player will do: `server.setOperator(player, 4)`, `player.addScore('kills')`.
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
 - Where ticks are asked for, a time will do: `server.addEffect(player, { id: 'speed', duration: '10s' })`,
   `server.sendTitle(player, 'Go!', '', '0.5s', '1m')`.
@@ -201,7 +202,8 @@ Give the object a function with the event's name. What it returns decides:
 - nothing: it happens, as if the plugin were not there;
 - `false`: it does not, where the event can be cancelled;
 - for those that take more, what they take: `onChat: (player, text) => ({ rewrite: text.toUpperCase() })`,
-  `onLogin: () => ({ deny: 'Closed today' })`, `onDamage: () => 'cancel'`.
+  `onLogin: () => ({ deny: 'Closed today' })`, `onDamage: (player, amount) => ({ change: amount / 2 })`. The value alone will do
+  where it can mean only that: `onDamage: (player, amount) => amount / 2`, `onChat: (player, text) => text.trim()`.
 
 If the function throws, the error is logged and the event goes on.
 
@@ -440,7 +442,8 @@ commands: {
 What stands in `[ ]` may be left out, and words without any brackets are typed as they are. Behind the colon stands one of [the
 kinds of parts](../guide/texts.md#commands-with-parts) (`player`, `players`, `whole`, `number`, `time`, `item`, `block`,
 `position`, `yes-no`...), the least and the most (`1..64`), or words to choose from (`<mode:on|off>`). A name alone is a word, or
-one of a kind that is called so (`<player>`), and `<reason...>` is the rest of the line.
+one of a kind that is called so (`<player>`), and `<reason...>` is the rest of the line. The same by names:
+`args: { to: 'player', amount: '1..1000', reason: 'rest?' }`, where a `?` says what may be left out.
 
 Several ways to write it are a list. Each can be a list of parts, too, and `given` has them all by name:
 

@@ -34,7 +34,7 @@ export function made(mains, pathOf, given = []) {
       const { line, column } = error.loc
       throw new SyntaxError(`${file}:${line}:${column + 1}: ${error.message.replace(/ \(\d+:\d+\)$/, '')}`)
     }
-    const { needs, calls, reads, sets, body } = module
+    const { needs, calls, reads, sets, forms, body } = module
     for (const [line, of, name] of calls) {
       const why = missing(of, name)
       if (why) odd.push(`${file}:${line}: ${why}`)
@@ -46,6 +46,10 @@ export function made(mains, pathOf, given = []) {
     for (const [line, of, name] of sets) {
       const why = onlyTold(of, name)
       if (why) odd.push(`${file}:${line}: ${why}`)
+    }
+    for (const [line, of] of forms) {
+      const [shown, asked] = of === 'server' ? ['server.showForm(player, ...)', 'ask(player, ...)'] : [`${of ?? 'player'}.showForm(...)`, `${of ?? 'player'}.ask(...)`]
+      odd.push(`${file}:${line}: await ${shown} waits for nothing, and gives the number of the form: await ${asked} waits for the answer`)
     }
     for (const needed of needs) {
       const path = pathOf(file, needed)

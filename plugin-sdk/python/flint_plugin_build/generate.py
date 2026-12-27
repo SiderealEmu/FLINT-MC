@@ -67,8 +67,10 @@ def when_left_off(api: Api, defaults: dict, f) -> list:
         own = defaults.get("calls", {}).get(f.name, {}).get(p.name, nothing)
         if own is MISSING:
             break
-        # (Nobody can change what a call begins with. A point is its three numbers.)
-        out.insert(0, tuple(own.values() if isinstance(own, dict) else own) if isinstance(own, (dict, list)) else own)
+        # (Nobody can change what a call begins with. A point is its three numbers, and other records say what is in them.)
+        if isinstance(own, dict) and set(own) == {"x", "y", "z"}:
+            own = list(own.values())
+        out.insert(0, tuple(own) if isinstance(own, list) else in_python(own))
     return [MISSING] * (len(f.params) - len(out)) + out
 
 
@@ -136,7 +138,9 @@ def asked_of_them(api: Api, defaults: dict) -> dict[str, dict]:
     no = {of: names.split() for of, names in defaults.get("not-asked-of", {"entity": "", "player": ""}).items()}
     about = lambda *names: [f for f in api.functions if f.params and f.params[0].name in names and api.real(f.params[0].type).kind == "s32" and f.name not in no["entity"]]
     of_all = about("id", "entity", "shooter")
-    all = {"Player": [*about("player", "viewer"), *(f for f in of_all if f.name not in no["player"])], "Entity": of_all}
+    # (By their name or their UUID: `player.add_score("kills", 1)`.)
+    holders, people = ([f for f in api.functions if f.params and f.params[0].name in names and api.real(f.params[0].type).kind == "string"] for names in (("holder",), ("who", "uuid")))
+    all = {"Player": [*about("player", "viewer"), *(f for f in (*of_all, *holders, *people) if f.name not in no["player"])], "Entity": [*of_all, *holders]}
     fields = {of: {snake(member.name) for member in api.types[of.lower()].members} for of in all if of.lower() in api.types}
     return {of: {brief: f for f in calls if (brief := briefly(snake(f.name))) not in fields.get(of, ())} for of, calls in all.items()}
 
@@ -359,7 +363,7 @@ class Stubs:
             if brief == "set_equipment":
                 out += "    @overload\n    def set_equipment(self, slot: Mapping[EquipmentSlotLike, ItemStackLike | str | None], /, *, drop_chance: float | None = None) -> None: ...\n    @overload\n"
             out += f"    def {brief}(self{', ' if params else ''}{params}) -> {self.of(result, False)}:" + (f"\n{doc}        ...\n" if doc else " ...\n")
-        return out
+        return out + (OF_PLAYERS if name == "Player" else "")
 
     def init(self, named: Named) -> str:
         fields = [(m, when_left_out(self.api, self.defaults, named, m)) for m in named.members]
@@ -391,10 +395,12 @@ class Stubs:
                 said = "HasId | None" if type.kind == "option" else "HasId"
             if p.name == "holder":
                 said = "Player | Entity | str"
+            if p.name in ("who", "uuid") and type.kind == "string" and f.name != "ask":
+                said = "Player | str"
             if type.kind == "named" and self.api.known(type).kind == "flags" and left is not MISSING:
                 shown = " | ".join(f"{pascal(type.name)}.{capitals(flag)}" for flag in left)
             else:
-                shown = repr(left)
+                shown = "..." if isinstance(left, dict) else repr(left)
             out.append(f"{snake(p.name)}: {said}{'' if left is MISSING else f' = {shown}'}")
         return ", ".join(out)
 
@@ -431,7 +437,11 @@ class Stubs:
             told = [self.of(p.type, False) for p in e.params]
             names = ", ".join(snake(p.name) for p in e.params)
             answer = self.of(e.result, True)
-            if self.api.real(e.result).kind == "named":
+            if (is_ := self.api.real(e.result)).kind == "named":
+                # (What a case takes says by itself that it is meant: `return amount / 2`.)
+                cases = [m.type for m in self.api.known(is_).members if m.type is not None] if self.api.known(is_).kind == "variant" else []
+                for sort in (r"[fsu]\d+", "string", "list"):
+                    answer += next((f" | {self.of(type, True)}" for type in cases if re.fullmatch(sort, self.api.real(type).kind)), "")
                 answer += " | bool"
             answer = answer.removesuffix(" | None") + " | None"
             doc = [f"`def ...({names})`", "", *(self.doc(e.doc, "").strip().strip('"').strip().split("\n"))]
@@ -447,6 +457,15 @@ class Stubs:
 
 
 HEAD = "# Made by `flint-plugin types` from flint.wit: do not change it here.\n"
+# What the SDK itself can do for a player.
+OF_PLAYERS = '''\
+    async def ask(self, form: FormLike) -> Any:
+        """Asks them something, and waits for the answer: see `ask`."""
+        ...
+    def open_menu(self, menu: ItemMenu | Mapping[str, Any] | None = None, **menu_of: Any) -> OpenMenu:
+        """Shows them an item menu, whose clicks can be waited for: see `open_menu`."""
+        ...
+'''
 TYPES = '''"""The shapes the server and plugins share."""
 
 __all__ = []
@@ -456,6 +475,7 @@ from enum import Enum, Flag
 from typing import Any, ClassVar, Generic, Literal, Protocol, TypeAlias, TypeVar, overload
 
 from ._area import Area
+from ._menus import OpenMenu
 
 T = TypeVar("T")
 

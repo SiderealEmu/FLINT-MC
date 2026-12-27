@@ -30,9 +30,9 @@ async function write(player) {
     },
   })
   const [fortune, signed] = answer ?? []
-  if (!fortune) return server.sendMessage(player, '§7The paper stays empty.')
+  if (!fortune) return player.sendMessage('§7The paper stays empty.')
   storage.set('written', [...written(), signed ? `${fortune} (${player.name})` : fortune])
-  server.sendMessage(player, '§6Somebody will find it in a cookie.')
+  player.sendMessage('§6Somebody will find it in a cookie.')
 }
 
 /**
@@ -96,7 +96,7 @@ export default plugin({
         }
         if (what !== undefined) return false
         if (player.opLevel < 2) return reply('§cBake them: wheat, cocoa beans and paper.')
-        server.giveItem(player, { id: 'fortune:cookie', count: 4 })
+        player.giveItem({ id: 'fortune:cookie', count: 4 })
       },
     },
   },
@@ -111,8 +111,8 @@ export default plugin({
       player.uuid,
       player.name,
     )
-    server.sendActionBar(player, '§7There is a paper in it...')
+    player.sendActionBar('§7There is a paper in it...')
     await sleep(settings.suspense)
-    server.sendMessage(player, `§o"${pick([...known, ...written()])}"`)
+    player.sendMessage(`§o"${pick([...known, ...written()])}"`)
   },
 })

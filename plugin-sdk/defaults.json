@@ -87,7 +87,7 @@
   "world-file": { "mode": "replace" },
   "not-asked-of": {
     "entity": "get-player get-entity draw-map set-map-markers drive-structure move-structure land-structure get-structure structure-blocks set-structure-clicks set-structure-solid set-structure-hoppers structure-standing structure-point",
-    "player": "spawn-reason set-touch-button touch-button remove-entity merge-entity-data get-mob set-owner set-sitting set-baby set-in-love set-lead set-thinks set-stays set-saddle set-body-gear walk-to find-way is-walking stop-walking attack-target set-attack-target set-task get-task set-fighter get-fighter set-entity-name set-item-entity pose-model spin-model villager-trades set-villager-trades get-npc set-npc"
+    "player": "spawn-reason set-touch-button touch-button remove-entity merge-entity-data get-mob set-owner set-sitting set-baby set-in-love set-lead set-thinks set-stays set-saddle set-body-gear walk-to find-way is-walking stop-walking attack-target set-attack-target set-task get-task set-fighter get-fighter set-entity-name set-item-entity pose-model spin-model villager-trades set-villager-trades get-npc set-npc entity-by-uuid player-by-uuid get-known-player get-away-player away-items set-away-slot move-away-player get-ban lift-ban member-has-permission ask"
   },
   "instead": {
     "spawn-npc": "create-npc add-npc new-npc make-npc npc summon-npc",
@@ -117,7 +117,7 @@
     "a player has it: `{.held-item}`": "get-item-in-hand get-item-in-main-hand get-held-item item-in-hand get-hand main-hand get-main-hand",
     "{set-slot} puts it there: slots 36 to 39 are feet to head, 40 is the other hand": "set-armor set-armour set-armor-contents set-helmet set-chestplate set-leggings set-boots set-offhand set-item-in-off-hand get-armor get-armor-contents get-helmet get-chestplate",
     "set-slot": "set-item set-inventory-item put-item set-item-in-hand set-item-in-main-hand set-held-item set-hotbar",
-    "{set-inventory} without any items takes everything they have, and {set-slot} without an item empties a slot": "clear-inventory clear-items clear-inv empty-inventory reset-inventory",
+    "{set-inventory} with an empty list ([]) takes everything they have, and {set-slot} without an item empties a slot": "clear-inventory clear-items clear-inv empty-inventory reset-inventory",
     "inventory": "get-inventory get-items get-contents",
     "count-items": "has-item has-items count-item contains-item get-item-count item-count amount-of-item get-item-amount",
     "room-for": "has-room has-space has-inventory-space can-fit can-hold inventory-full is-inventory-full first-empty has-free-slot",
@@ -448,12 +448,15 @@
     "kick": { "reason": "Kicked by an operator" },
     "name-of": { "language": "en_us" },
     "open-disposal": { "rows": 3 },
+    "place-building": { "how": { "turn": "none", "mirror": "none", "updates": false } },
+    "place-template": { "how": { "turn": "none", "mirror": "none", "integrity": 1, "entities": true } },
     "play-sound": { "volume": 1, "pitch": 1 },
     "play-sound-as": { "volume": 1, "pitch": 1 },
     "raycast": { "stops": ["blocks"] },
     "roll-loot": { "luck": 0 },
     "schedule": { "period": 0 },
     "send-title": { "subtitle": "", "fade-in": 10, "stay": 70, "fade-out": 20 },
+    "set-blocks": { "how": { "turn": "none", "mirror": "none", "updates": false } },
     "set-experience": { "progress": 0 },
     "set-tab-list": { "footer": "" },
     "sit-down": { "seat": 0 },

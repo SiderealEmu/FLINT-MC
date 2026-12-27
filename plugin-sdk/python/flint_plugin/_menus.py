@@ -5,7 +5,7 @@ from typing import NamedTuple
 
 from . import server
 from ._loop import loop
-from .types import MenuClick
+from .types import MenuClick, Player
 
 
 class SlotClick(NamedTuple):
@@ -66,6 +66,9 @@ def open_menu(player, menu=None, **menu_of) -> OpenMenu:
             if click.slot == 11: ...
     """
     return OpenMenu(player, menu_of if menu is None else menu)
+
+
+Player.open_menu = open_menu
 
 
 def clicked(number: int, slot: int, click) -> bool:

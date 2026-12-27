@@ -2,6 +2,7 @@
 // `undefined`, and nothing happens where something should.
 
 import { briefly } from '../sdk/asked.js'
+import { notOfCall } from '../sdk/names.js'
 
 const isFunction = node => /Function/.test(node?.type)
 const named = node => (node?.computed ? undefined : (node?.key?.name ?? node?.key?.value))
@@ -99,16 +100,24 @@ export function readsIn(program) {
     if (name && what) for (const [at, ...read] of readOf(run, pattern, name)) found.push([at, what, name, ...read])
   }
   // Commands, and the words behind them.
-  const of = command => {
-    if (command?.type === 'ObjectExpression') return command.properties.forEach(own => of(bare(own.value)))
+  const of = (command, typed) => {
+    if (command?.type === 'ObjectExpression') {
+      const says = command.properties.some(own => ['forms', 'args'].includes(named(own)))
+      return command.properties.forEach(own => of(bare(own.value), says))
+    }
     if (!isFunction(command)) return
+    // (`run(player, args)`, as others have it.)
+    if (!typed && /^(args|argv|params)$/.test(command.params[1]?.name)) found.push([command.params[1].start, 'CommandArgs', command.params[1].name, []])
     const playerIn = pattern => pattern?.type === 'ObjectPattern' && pattern.properties.find(own => named(own) === 'player')?.value
     const param = command.params[0]
     if (playerIn(param)) return follow(command, playerIn(param), 'Player')
     // `(call) => ...`: `call.player`, and names made of that.
     const name = param?.type === 'Identifier' && param.name
     if (!name) return
-    for (const [at, [of, ...path], ...read] of readOf(command, param, name)) if (of === 'player' && (path.length || read[1])) found.push([at, 'Player', `${name}.player`, path, ...read])
+    for (const [at, [of, ...path], ...read] of readOf(command, param, name)) {
+      if (of === 'player' && (path.length || read[1])) found.push([at, 'Player', `${name}.player`, path, ...read])
+      else if (of) found.push([at, 'CommandCall', name, [of], ...read])
+    }
     each(command.body, node => {
       if (node.type !== 'BlockStatement') return
       for (const { id, init } of node.body.flatMap(one => (one.type === 'VariableDeclaration' ? one.declarations : []))) {
@@ -152,6 +161,10 @@ export function readsIn(program) {
   return found.sort(([a], [b]) => a - b)
 }
 
+/** Whether a `kind` is asked for `field` itself: `player.kick(...)`. */
+const isAsked = (theirs, there, kind, field) =>
+  Object.hasOwn(theirs, kind) && (theirs[kind].some(name => name === field || briefly(name) === field) || there.includes(field) || (kind === 'Player' && ['ask', 'openMenu'].includes(field)))
+
 /** What is an id of the game, whole. */
 const ids = { Entity: 'kind', ItemStack: 'id', Effect: 'id' }
 
@@ -161,6 +174,8 @@ const ids = { Entity: 'kind', ItemStack: 'id', Effect: 'id' }
  * blocks that something is compared with.
  */
 export function nothingThere({ types, kinds, told, gives, reads, theirs, there }, asks, block, what, name, path, called, texts) {
+  if (what === 'CommandCall') return Object.hasOwn(types.Player[1], path[0]) || isAsked(theirs, there, 'Player', path[0]) ? notOfCall(path[0]) : undefined
+  if (what === 'CommandArgs') return `${name} is only the first word that was typed: \`({ player, args }) => ...\` takes all of them out of the call`
   const isEvent = Array.isArray(what)
   let kind = isEvent ? kinds[what[0]]?.[what[1]] : typeof what === 'string' ? what : gives[what.call]
   if (what.one) {
@@ -176,7 +191,7 @@ export function nothingThere({ types, kinds, told, gives, reads, theirs, there }
     if (sort === 'record') {
       if (field in {}) return undefined
       // (`player.sendMessage('hi')`: what it answers is not looked at.)
-      if (!Object.hasOwn(members, field) && theirs[kind]?.some(name => name === field || briefly(name) === field || there.includes(field))) {
+      if (!Object.hasOwn(members, field) && isAsked(theirs, there, kind, field)) {
         return called && i === path.length - 1 ? undefined : `${of}.${field} is a function, and what it answers is ${of}.${field}(...)`
       }
       if (!Object.hasOwn(members, field) && texts) return undefined // (It is told as something that is read.)

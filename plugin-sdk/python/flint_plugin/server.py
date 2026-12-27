@@ -38,7 +38,7 @@ def _make(name, params, fallible):
     said, given = [], []
     for i, (param, type, *left) in enumerate(params):
         said.append(f"{param}={left[0]!r}" if left else param)
-        known[f"to_{i}"] = _convert.holder if param == "holder" else _convert.converter(type)
+        known[f"to_{i}"] = _convert.converter_of(name, param, type)
         given.append(f"to_{i}({param}, None)")
     lines = [
         f"def {name}({', '.join([*said, '*more'])}):",
@@ -100,21 +100,43 @@ def _there(call, only):
     return there_as if call.__name__.endswith("_as") else there
 
 
+def _slot_of(player, slot) -> int:
+    """What players wear is in their slots."""
+    return {"FEET": 36, "LEGS": 37, "CHEST": 38, "HEAD": 39, "OFF_HAND": 40}.get(slot.name) or held_slot(player)
+
+
 def _each(wear):
+    def put(id, slot, item=None, *more, **named):
+        if not isinstance(id, _types.Player):
+            return wear(id, slot, item, *more, **named)
+        set_slot(id, _slot_of(id, _convert.convert("EquipmentSlot", slot, "set_equipment: slot")), item)
+
     def set_equipment(id, slot, *more, **named):
         # (`server.set_equipment(mob, {"head": "iron_helmet", "hand": "bow"})`: all of it at once.)
         if not isinstance(slot, dict):
-            return wear(id, slot, *more, **named)
+            return put(id, slot, *more, **named)
         for one, item in slot.items():
-            wear(id, one, item, *more, **named)
+            put(id, one, item, *more, **named)
 
     return set_equipment
+
+
+def _worn(worn):
+    def equipment(id):
+        if not isinstance(id, _types.Player):
+            return worn(id)
+        all = inventory(id)
+        return [all[_slot_of(id, slot)] for slot in _types.EquipmentSlot]
+
+    return equipment
 
 
 if "log" in globals():
     log = _info(globals()["log"])
 if "set_equipment" in globals():
     set_equipment = _each(globals()["set_equipment"])
+if "equipment" in globals():
+    equipment = _worn(globals()["equipment"])
 
 # Players and entities are asked themselves: `player.send_message("hi")` is `server.send_message(player, "hi")`.
 for _of, _calls in _tables.theirs.items():

@@ -187,12 +187,19 @@ test('what is read of players and entities that is nowhere', async () => {
   assert.match(name, /^there is no attacker.name: attacker is a number, the id of an entity: server.getEntity\(attacker\) says/)
   assert.equal(more, 'there is no cause.type: cause is a text (onDamage is told player, amount, cause, attacker)')
   assert.match(odd('commands: { a: ({ player }) => player.foo, b: { c: { run({ player: who }) { who.opLevel.x } } } }').join(), /^there is no player.foo: it has id, uuid, .*,there is no who.opLevel.x: who.opLevel is a number$/)
-  assert.deepEqual(odd("commands: { a: call => call.player.hp + call.args.x, b(c) { const { player } = c, who = c.player; player.uid; who.heldItem.amount; c.player.heal('x') }, c(call) { call = {}; call.player.hp }, d(player) { player.name } }").map(why => why.split(': ')[0].split(' was')[0]), ['there is no call.player.hp', 'there is no player.uid', 'there is no who.heldItem.amount', 'there is no c.player.heal'])
+  assert.deepEqual(odd("commands: { a: call => call.player.hp + call.args.x, b(c) { const { player } = c, who = c.player; player.uid; who.heldItem.amount; c.player.heal('x') }, c(call) { call = {}; call.player.hp }, d(player) { player.name } }").map(why => why.split(': ')[0].split(' was')[0]), ['there is no call.player.hp', 'there is no player.uid', 'there is no who.heldItem.amount', 'there is no c.player.heal', 'a command is given its call first, which has no name'])
   assert.equal(odd('onChat(event) { event.message }')[0], 'there is no event.message: there is no event object, and each value stands by itself (onChat is told player, message)')
   // Players and entities are asked themselves.
   assert.deepEqual([...new Set(odd("onJoin(player) { player.sendMessage('hi'); player.inventory()[0]; server.onlinePlayers()[0]?.hide(player); player.inventory.length }, onEntityDeath(mob) { mob.remove(); mob.sendMessage }"))], [
     'player.inventory is a function, and what it answers is player.inventory(...)',
     'there is no mob.sendMessage: it has id, uuid, kind, location, health, maxHealth, name, item (onEntityDeath is told entity, killer)',
+  ])
+  // A command is given its call, and not the player.
+  assert.deepEqual([...new Set(odd("commands: { a: player => player.sendMessage('x' + player.location.x), b(call) { call.reply(call.args.length); call.other }, c: { run(p, args) { p.ask({}) } }, d: { forms: '<args>', run(call, args) {} } }"))], [
+    'a command is given its call first, which has no sendMessage: `({ player }) => ...` takes the player out of it, and that has player.sendMessage',
+    'a command is given its call first, which has no location: `({ player }) => ...` takes the player out of it, and that has player.location',
+    'args is only the first word that was typed: `({ player, args }) => ...` takes all of them out of the call',
+    'a command is given its call first, which has no ask: `({ player }) => ...` takes the player out of it, and that has player.ask',
   ])
   // What it is compared with.
   assert.deepEqual(odd("onBlockBreak(player, pos, block) { if (block === 'stone' || 'dirt' != block) return; switch (block) { case 'a': case 'b': } if (['c', 'd'].includes(block)) f(block === other, block.includes('ore')) }"), ['block: stone', 'block: dirt', 'block: a', 'block: b', 'block: c', 'block: d'])

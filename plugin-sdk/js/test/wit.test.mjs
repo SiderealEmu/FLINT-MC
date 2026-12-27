@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { namedIn, unknownIn, writeTypes } from '../lib/build.mjs'
@@ -22,7 +22,7 @@ test('flint.wit is read whole', () => {
 
 test('a plugin asks for what it names', () => {
   const folder = mkdtempSync(join(root, 'test', 'names-'))
-  const sdk = ['server.js', 'web.js', 'lines.js', 'run.js'].map(file => join(root, 'sdk', file))
+  const sdk = readdirSync(join(root, 'sdk')).filter(file => file.endsWith('.js')).map(file => join(root, 'sdk', file))
   const asked = code => {
     writeFileSync(join(folder, 'plugin.js'), code)
     const named = namedIn([...sdk, join(folder, 'plugin.js')])
@@ -33,6 +33,9 @@ test('a plugin asks for what it names', () => {
   try {
     const little = asked("server.addBan('Eve')")
     assert.ok(little.includes('add-ban') && little.includes('log') && !little.includes('http-send') && !little.includes('kick') && little.length < 80, String(little))
+    // (What the SDK only speaks of is no call.)
+    for (const name of ['set-operator', 'remove-entity', 'show-form']) assert.ok(!little.includes(name), name)
+    assert.ok(asked('onJoin(player) { player.ask({}) }').includes('show-form'))
     assert.ok(asked('const { kick: out } = server').includes('kick'))
     assert.ok(asked("fetch('https://a.org')").includes('http-send'))
     assert.ok(asked("new WebSocket('wss://a.org')").includes('socket-open'))

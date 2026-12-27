@@ -784,6 +784,51 @@ class Waiting(unittest.TestCase):
         run.events.on_quit(steve)
         self.assertEqual(run.take()[0], ("send_message", 1, "None"), "whoever leaves answers no more")
 
+    def test_who_runs_a_command(self):
+        run = Run(
+            '''
+            from flint_plugin import *
+
+            @command
+            def heal(player: Player, by: int = 20):
+                player.set_health(by)
+
+            @command
+            def who(player: Player | None): return player.name if player else "nobody"
+
+            @command
+            async def go(player: Player):
+                if await player.ask(ConfirmForm("Sure?")): player.kick("gone")
+                player.open_menu(title="Shop", items=["bread"])
+
+            @command
+            def wrong(player): player.set_health(20)
+
+            @command
+            def odd(call): call.playr
+
+            @command
+            async def waits(call): await call.player.show_form(ConfirmForm("Sure?"))
+            ''',
+            show_form=lambda player, form: 1,
+            show_menu=lambda player, menu: 1,
+        )
+        run.enable()
+        V, steve = run.types.CommandValue, run.player()
+        self.assertEqual(run.command("heal", steve), [("set_health", 1, 20)])
+        self.assertEqual(run.command("heal 5", steve, by=V.Whole(5)), [("set_health", 1, 5)])
+        self.assertEqual(run.command("heal"), [("refuse", "A player is required to run this command here")])
+        self.assertEqual([run.command("who", steve), run.command("who")], [[("reply", "Steve")], [("reply", "nobody")]])
+        self.assertEqual([asked[0] for asked in run.command("go", steve)], ["show_form"])
+        run.events.on_form_response(steve, 1, run.types.FormResponse.Confirmed(True))
+        self.assertEqual([asked[0] for asked in run.take()], ["kick", "show_menu"])
+        for name, said in {
+            "wrong": "a command is given its call first, which has no `set_health`: did you mean call.player.set_health? With `player: Player` there it is given the player",
+            "odd": "a command's call has no `playr`, but player, args, ",
+            "waits": "'await' expression: the server answers at once, without `await`. What takes its time is `await ask(player, form)`",
+        }.items():
+            self.assertIn(said, text(run.command(name, steve), "log"))
+
     def test_the_web(self):
         run = Run(
             """
@@ -896,6 +941,53 @@ class Keeping(unittest.TestCase):
         run.sdk.server.set_equipment(5, {"helmet": "iron_helmet", "hand": "bow"}, 0)
         run.sdk.server.set_equipment(5, "boots", None)
         self.assertEqual([(id, slot.name, item and item.id, chance) for _, id, slot, item, chance in run.take()], [(5, "HEAD", "iron_helmet", 0), (5, "MAIN_HAND", "bow", 0), (5, "FEET", None, None)])
+
+    def test_what_players_wear_is_in_their_slots(self):
+        run = Run("from flint_plugin import *", held_slot=3, inventory=[*range(41)])
+        run.plugin.enable()
+        player = run.player()
+        player.set_equipment({"helmet": "iron_helmet", "hand": "bow"})
+        player.set_equipment("off_hand", None)
+        self.assertEqual([(slot, item and item.id) for name, _, slot, item in filter(lambda asked: asked[0] == "set_slot", run.take())], [(39, "iron_helmet"), (3, "bow"), (40, None)])
+        self.assertEqual(player.equipment(), [3, 40, 36, 37, 38, 39])
+
+    def test_somebody_by_name_or_uuid(self):
+        run = Run("from flint_plugin import *")
+        run.plugin.enable()
+        player = run.player()
+        player.add_score("kills")
+        player.set_operator(4)
+        run.sdk.server.set_value(player, "coins", "5")
+        run.sdk.server.add_ban("Eve")
+        self.assertEqual([asked[:3] for asked in run.take()], [("add_score", "Steve", "kills"), ("set_operator", player.uuid, 4), ("set_value", player.uuid, "coins"), ("add_ban", "Eve", None)])
+        run.sdk.server.place_template("a", (0, 64, 0))
+        ((_, _, _, how),) = run.take()
+        self.assertEqual((how.turn.name, how.mirror.name, how.integrity, how.entities), ("NONE", "NONE", 1, True))
+
+    def test_a_number_and_a_text_answer_as_well(self):
+        run = Run(
+            '''
+            from flint_plugin import *
+
+            @on.damage
+            def half(amount): return amount / 2
+
+            @on.chat
+            def quiet(message): return "cancel" if message == "x" else message.lower()
+
+            @on.login
+            def closed(): return "Closed today"
+
+            @on.sign_change
+            def lines(front): return ["a"] if front else "b"
+            '''
+        )
+        run.enable()
+        t, steve = run.types, run.player()
+        self.assertEqual(run.events.on_damage(steve, 4.0, "fall", None), t.DamageOutcome.Change(2.0))
+        self.assertEqual([run.events.on_chat(steve, "HI"), run.events.on_chat(steve, "x")], [t.ChatOutcome.Rewrite("hi"), t.ChatOutcome.CANCEL])
+        self.assertEqual(run.events.on_login("Steve", "u", t.Edition.JAVA, None), t.LoginOutcome.Deny("Closed today"))
+        self.assertEqual([run.events.on_sign_change(steve, t.BlockPos(0, 0, 0), front, []) for front in (True, False)], [t.SignOutcome.Rewrite([said]) for said in "ab"])
 
     def test_a_line_alone_is_told_as_info(self):
         run = Run("from flint_plugin import *")

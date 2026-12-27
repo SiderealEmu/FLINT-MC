@@ -38,6 +38,8 @@ export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
    * from (`on|off`).
    */
   forms?: string | Array<string | Part[]>
+  /** The same by the names of the parts, one behind the other: `{ to: 'player', amount: '1..1000', reason: 'text?' }`. What ends in a `?` may be left out. */
+  args?: Record<string, string | CommandTakesLike>
   /**
    * Runs it. A text it returns is the answer; returning `false` shows how it is used;
    * `refuse` says in red why it cannot be done.
@@ -281,6 +283,17 @@ export function ask(player: HasId, form: { buttons: ButtonForm } | ButtonForm): 
 export function ask(player: HasId, form: { confirm: ConfirmForm } | ConfirmForm): Promise<boolean | undefined>
 /** Asks for texts, numbers and choices: one value for each field. `undefined`: they closed the form or left. */
 export function ask(player: HasId, form: { input: InputForm } | InputForm): Promise<(string | number | boolean | undefined)[] | undefined>
+
+export interface Player {
+  /** Asks them which button: its number, from 0. `undefined`: they closed the form or left. */
+  ask(form: { buttons: ButtonForm } | ButtonForm): Promise<number | undefined>
+  /** Asks yes or no. `undefined`: they left. */
+  ask(form: { confirm: ConfirmForm } | ConfirmForm): Promise<boolean | undefined>
+  /** Asks for texts, numbers and choices: one value for each field. `undefined`: they closed the form or left. */
+  ask(form: { input: InputForm } | InputForm): Promise<(string | number | boolean | undefined)[] | undefined>
+  /** Shows them an item menu: see `openMenu`. */
+  openMenu(menu: Parameters<typeof openMenu>[1]): OpenMenu
+}
 
 /** An item menu on a player's screen, whose clicks somebody waits for: see `openMenu`. */
 export interface OpenMenu {

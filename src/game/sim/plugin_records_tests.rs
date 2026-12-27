@@ -83,6 +83,7 @@ fn advancements_can_be_given_and_taken() {
     // (Any one of the fish is enough for this one.)
     assert!(p.done && p.has == steps[..1] && p.lacks == steps[1..]);
     assert_eq!(s.set_advancement(id, ride, None, true), Ok(false), "they have it");
+    assert_eq!(s.set_advancement(id, ride.trim_start_matches("minecraft:"), None, true), Ok(false), "by its short name");
     assert_eq!(s.set_advancement(id, ride, None, false), Ok(true));
     let p = s.advancement(id, ride).unwrap();
     assert!(!p.done && p.has.is_empty());

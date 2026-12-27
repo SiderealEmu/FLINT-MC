@@ -85,7 +85,11 @@ def _of(run, event: str | None, params, calls, api: Api, reads, asked, block):
         elif isinstance(node, (ast.For, ast.comprehension)):
             stands_for(node.target, one_of(node.iter, ""))
 
+    call = takes[0] if is_command and takes and takes[0] not in things and takes[0] not in times else None
+    ofs = {snake(member.name) for member in api.types["player"].members}
     for node in ast.walk(run):
+        if call and isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == call and (node.attr in ofs or asked("Player", call, node.attr) == ""):
+            yield node.lineno, f"{call} is the call of /{run.name}, which has no `{node.attr}`: did you mean `def {run.name}({call}: Player)`, which is given the player?"
         if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and (of := type_of(node.value)):
             if said := _missing(api, reads, asked, _whole(api, of[0]), of[1], node.attr):
                 yield node.lineno, said + ("" if "did you mean" in said or not event or of[1].split(".")[0] not in given else told)

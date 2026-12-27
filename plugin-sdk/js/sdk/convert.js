@@ -499,6 +499,9 @@ function namedFrom(params, at) {
 /** Whoever has a score or is on a team: a player by their name, other entities by their UUID, or any word. */
 const holder = (value, where) => converter('string')(isObject(value) ? (Object.hasOwn(value, 'edition') ? value.name : value.uuid) ?? value : value, where)
 
+/** Somebody by their name or UUID, or the player themselves. */
+const person = (value, where) => converter('string')((isObject(value) && value.uuid) || value, where)
+
 /** The levels of the log, and what else they are called. */
 const levels = { trace: 'trace', debug: 'debug', info: 'info', warn: 'warn', warning: 'warn', error: 'error', err: 'error', severe: 'error', fatal: 'error' }
 
@@ -517,7 +520,7 @@ export function converterOfAll(name, params) {
     }
     return [...values.slice(0, at), ...names.map(one => last[one])]
   }
-  const all = params.map(([param, type, left]) => ({ param, to: param === 'holder' ? holder : converter(type), left: left ?? undefined }))
+  const all = params.map(([param, type, left]) => ({ param, to: param === 'holder' ? holder : ['who', 'uuid'].includes(param) && type === 'string' && name !== 'ask' ? person : converter(type), left: left ?? undefined }))
   const names = params.map(p => p[0]).join(', ')
   // What the last value begins with can stand before the rest of it: `giveItem(player, 'bow', { count: 1, lore: 'Old' })`.
   const [, lastType] = params.at(-1) ?? []

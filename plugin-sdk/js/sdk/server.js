@@ -2,7 +2,7 @@
 import * as host from 'flint:server'
 import { functions, gives, instead, theirs, types, unnamed } from 'flint:tables'
 import { dresser } from './asked.js'
-import { converterOfAll, known, plain } from './convert.js'
+import { convert, converterOfAll, known, plain } from './convert.js'
 import { elsewhere, things } from './names.js'
 
 const state = { running: false }
@@ -27,12 +27,23 @@ for (const name in functions) {
     return answer
   }
 }
+// What players wear is in their slots.
+const slotOf = (player, slot) => ({ feet: 36, legs: 37, chest: 38, head: 39, 'off-hand': 40 })[slot] ?? server.heldSlot(player)
+const isPlayer = of => typeof of === 'object' && of !== null && 'edition' in of
 // `server.setEquipment(mob, { head: 'iron_helmet', hand: 'bow' })`: all of it at once.
-const wear = server.setEquipment
-if (wear) {
-  server.setEquipment = (mob, slots, ...more) => {
-    if (slots === null || typeof slots !== 'object' || Object.hasOwn(slots, 'slot')) return wear(mob, slots, ...more)
-    for (const slot in slots) wear(mob, slot, slots[slot], ...more)
+const { equipment, setEquipment } = server
+if (setEquipment) {
+  const wear = (of, slot, item, ...more) => (isPlayer(of) ? server.setSlot(of, slotOf(of, convert('EquipmentSlot', slot, 'setEquipment: slot')), item) : setEquipment(of, slot, item, ...more))
+  server.setEquipment = (of, slots, ...more) => {
+    if (slots === null || typeof slots !== 'object' || Object.hasOwn(slots, 'slot')) return wear(of, slots, ...more)
+    for (const slot in slots) wear(of, slot, slots[slot], ...more)
+  }
+}
+if (equipment) {
+  server.equipment = of => {
+    if (!isPlayer(of)) return equipment(of)
+    const all = server.inventory(of)
+    return types.EquipmentSlot[1].map(slot => all[slotOf(of, slot)])
   }
 }
 known.dimensions = () => (state.running ? server.dimensions() : [])

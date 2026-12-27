@@ -42,20 +42,18 @@ say in plain words what players do and see
 This is what `plugin.py` can look like:
 
 ```python
-from flint_plugin import ConfirmForm, CustomItem, ItemTraits, ask, command, content, file, on, server, sleep, storage
+from flint_plugin import ConfirmForm, CustomItem, ItemTraits, Player, command, content, file, on, server, sleep, storage
 
 content(items=[CustomItem("ruby", "Ruby", file("ruby.png"), traits=ItemTraits(rarity="rare"))])
 
 
 @command
-async def ruby(call):
+async def ruby(player: Player):
     """A ruby for whoever dares"""
-    if not call.player:
-        return call.reply("Only for players.")
-    if not await ask(call.player, ConfirmForm("Do you dare?")):
-        return call.reply("No ruby, then.")
+    if not await player.ask(ConfirmForm("Do you dare?")):
+        return "No ruby, then."
     await sleep(40)
-    server.give_item(call.player, "my-plugin:ruby")
+    player.give_item("my-plugin:ruby")
 
 
 @on.join
@@ -142,6 +140,7 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - nothing (or `True`): it happens, as if the plugin were not there;
 - `False`: it does not, where the event can be cancelled;
 - for those that take more, what they take: `return ChatOutcome.Rewrite(message.upper())`, `return LoginOutcome.Deny("Closed today")`.
+  The value alone will do where it can mean only that: `return amount / 2` for `on.damage`, `return message.strip()` for `on.chat`.
 
 `@on.enable` is for what is to happen when the server starts (or the plugin is loaded again), `@on.disable` for when it
 stops. If `on.enable` raises something, the plugin does not run. If another function does, the error is logged and the
@@ -221,16 +220,17 @@ have, and `/arena` alone shows how it is used unless there is a function for tha
 arenas: dict[str, Location] = {}
 
 @command("arena go")
-def go(call, name: str = "main"):
-    server.teleport(call.player, arenas[name])
+def go(player: Player, name: str = "main"):
+    player.teleport(arenas[name])
 
 @command("arena set", op_level=2)
-def set_arena(call, name: str):
-    arenas[name] = call.player.location
+def set_arena(player: Player, name: str):
+    arenas[name] = player.location
 ```
 
-`call.reply(...)` answers whoever ran it, also after an `await`; `call.player` is the player, or `None` for the console
-and command blocks. Other completions for a `str` (Java only):
+What comes first is the call. `call.reply(...)` answers whoever ran it, also after an `await`; `call.player` is the player,
+or `None` for the console and command blocks; `call.args` has the words as they were typed. A function that says it takes a
+`Player` first (`def go(player: Player)`) is given the player who runs it, and the console is told that only players can. Other completions for a `str` (Java only):
 
 ```python
 @command

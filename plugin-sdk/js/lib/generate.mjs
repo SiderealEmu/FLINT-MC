@@ -107,7 +107,9 @@ export function askedOfThem(api) {
   const not = Object.fromEntries(Object.entries(notAskedOf).map(([of, names]) => [of, new Set(names.split(' '))]))
   const about = (f, names) => names.includes(f.params[0]?.name) && real(api, f.params[0].type).is === 's32' && !not.entity.has(f.name)
   const [ofPlayers, ofAll] = [['player', 'viewer'], ['id', 'entity', 'shooter']].map(names => api.functions.filter(f => about(f, names)))
-  return { Player: [...ofPlayers, ...ofAll.filter(f => !not.player.has(f.name))], Entity: ofAll }
+  // (By their name or their UUID: `player.addScore('kills', 1)`.)
+  const [holders, people] = [['holder'], ['who', 'uuid']].map(names => api.functions.filter(f => names.includes(f.params[0]?.name) && real(api, f.params[0].type).is === 'string'))
+  return { Player: [...ofPlayers, ...[...ofAll, ...holders, ...people].filter(f => !not.player.has(f.name))], Entity: [...ofAll, ...holders] }
 }
 
 /** The module `flint:tables`, which the SDK imports. `unnamed`: the calls that this plugin's file does not name. */
@@ -355,7 +357,7 @@ export function declarations(api) {
       const entity = saying && ENTITIES.has(p.name) && (type.is === 's32' || (type.is === 'option' && real(api, type.of).is === 's32'))
       let is = entity ? (type.is === 'option' ? 'HasId | undefined' : 'HasId') : ts(p.type, saying)
       if (optional) is = is.replace(/ \| undefined$/, '')
-      if (saying) is = p.name === 'holder' ? 'Player | Entity | string' : timed(call, p, is, saying)
+      if (saying) is = p.name === 'holder' ? 'Player | Entity | string' : ['who', 'uuid'].includes(p.name) && type.is === 'string' && call !== 'ask' ? 'Player | string' : timed(call, p, is, saying)
       out.push(`${camel(p.name).replace(/^(new|default)$/, '$1_')}${optional ? '?' : ''}: ${is}`)
     }
     return out.join(', ')
@@ -402,7 +404,13 @@ export function declarations(api) {
   }
   const events = api.events.map(e => {
     const answer = ts(e.result, true)
-    const all = `${answer}${real(api, e.result).is === 'named' ? ' | boolean' : ''} | void`
+    // (What a case takes says by itself that it is meant: `onDamage: () => 2`.)
+    const [is, cases] = [real(api, e.result), []]
+    if (is.is === 'named' && known(api, is).kind === 'variant') {
+      const of = known(api, is).members.map(m => m.type).filter(Boolean)
+      for (const sort of [/^[fsu]\d/, /^string$/, /^list$/]) cases.push(...of.filter(type => sort.test(real(api, type).is)).slice(0, 1))
+    }
+    const all = `${answer}${cases.map(type => ` | ${ts(type, true)}`).join('')}${is.is === 'named' ? ' | boolean' : ''} | void`
     return `${comment(e.doc, '  ')}  ${camel(e.name)}?(${params(e.params)}): ${all} | Promise<${all}>\n`
   })
   parts.push(`/** What a plugin can be told of. */\nexport interface Events {\n${events.join('')}}\n`)

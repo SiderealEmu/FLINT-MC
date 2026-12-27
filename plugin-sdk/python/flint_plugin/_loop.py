@@ -51,6 +51,8 @@ def trace(error: BaseException) -> str:
                 said = f"AttributeError: {error}: {meant}"
         elif found := re.search(r"(\w+)\.__init__\(\) got an unexpected keyword argument '(\w+)'", said):
             said += f": did you mean {meant}?" if (meant := called_here(*found.groups())) else ""
+        elif "in 'await' expression" in said or "can't be awaited" in said:
+            said += ": the server answers at once, without `await`. What takes its time is `await ask(player, form)`, `await sleep(20)`, `await fetch(url)`"
         elif isinstance(error, NameError) and error.name and (meant := _instead_of(error)):
             said = f"NameError: there is no {error.name}: {meant}"
         lines.append(short(re.sub(r"^flint_plugin\.\w+\.", "", said)))

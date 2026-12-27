@@ -112,7 +112,7 @@ class Built:
 
 
 # Calls that the SDK has in it for all plugins (one only in what it says), and what one uses of it that needs them.
-BEHIND: dict[str, list[str]] = {"create_world": [], "get_block": [], "http_send": ["fetch"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
+BEHIND: dict[str, list[str]] = {"create_world": [], "get_block": [], "http_send": ["fetch"], "inventory": ["equipment"], "set_slot": ["set_equipment"], "show_form": ["ask"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
 
 
 def named_in(folder: Path) -> Callable[[str], bool]:
@@ -192,7 +192,7 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
     def asked(sort, name, what):
         if (own := theirs.get(sort)) is None:
             return None
-        if what in own or what in own.values() or what in there:
+        if what in own or what in own.values() or what in there or (sort == "Player" and what in ("ask", "open_menu")):
             return ""
         briefs = {call: brief for brief, call in own.items()} | {brief: brief for brief in own}
         return meant["hint"](what, own, calls, lambda one: f"{name}.{briefs[one]}(...)" if one in briefs else f"server.{one}")

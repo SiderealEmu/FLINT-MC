@@ -6,6 +6,7 @@ import { server } from './server.js'
 import { landOf, waitFor } from './waiting.js'
 
 export { Area } from './area.js'
+export { ask } from './ask.js'
 export { buildingParts } from './building.js'
 export { dimensionId } from './convert.js'
 export { itemData, snbt } from './data.js'
@@ -22,14 +23,6 @@ export const apiVersion = version
 
 /** Nothing but its argument: it is there for editors, which then know what belongs in it. */
 export const plugin = is => is
-
-/**
- * Asks a player something and waits for the answer: `await ask(player, { confirm: { title: 'Sure?' } })`.
- * It is `undefined` when they closed the form or left; the number of the button; true or false;
- * or a list with what each field holds.
- */
-export const ask = (player, form) =>
-  waitFor('form', server.showForm(player, form), typeof player === 'number' ? player : player.id)
 
 /** Looks for the nearest biome or structure of a kind and waits for it. `undefined`: there is none. */
 export const findPlace = (near, kind, what) => waitFor('place', server.findPlace(near, kind, what))

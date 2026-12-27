@@ -105,6 +105,55 @@ test('what is left out is filled in', async () => {
   assert.deepEqual(plain(asked.take()), [['removeEntity', 4], ['removeEntity', 4], ['killer', 4], ['playSound', 'a', player.location, 2, 1, null]])
   const said = command => (asked.plugin.events.onCommand({ tag: 'player', val: { ...player, maxHealth: 20 } }, command, []), plain(asked.take()).map(call => call.join(' '))[0])
   assert.equal(said('hp'), 'setHealth 7 20')
+  // What the SDK does for a player, without an import too. A command is given its call, and not the player.
+  const asks = await run(`export default {
+    enable() {},
+    async onJoin(player) {
+      player.openMenu({ title: 'Shop', items: ['bread'] })
+      if ((await player.ask({ title: 'Go?', buttons: ['Yes'] })) === 0) player.kick('gone')
+    },
+    commands: { heal(player) { player.setHealth(20) }, who(call) { call.name = 'x'; return call.name + call.location } },
+  }`, { showForm: () => 1, showMenu: () => 1 })
+  asks.plugin.enable()
+  asks.take()
+  asks.plugin.events.onJoin({ ...player })
+  assert.deepEqual(plain(asks.take()).map(([name, id]) => [name, id]), [['showMenu', 7], ['showForm', 7]])
+  asks.plugin.events.onFormResponse({ ...player }, 1, { tag: 'button', val: 0 })
+  await new Promise(resolve => setTimeout(resolve))
+  assert.deepEqual(plain(asks.take()), [['kick', 7, 'gone']])
+  for (const [command, name] of [['heal', 'setHealth'], ['who', 'location']]) {
+    asks.plugin.events.onCommand({ tag: 'player', val: { ...player } }, command, [])
+    assert.match(plain(asks.take())[0].join(), new RegExp(`a command is given its call first, which has no ${name}: .* that has player.${name}`))
+  }
+  // What players wear is in their slots, somebody is known by name or UUID, and a number and a text answer as well.
+  const wears = await run(`import { server } from 'flint-plugin'
+  export default {
+    enable() {},
+    onJoin(player) {
+      player.setEquipment({ helmet: 'iron_helmet', hand: 'bow' })
+      player.setEquipment('off-hand', null)
+      console.log(player.equipment())
+      player.addScore('kills')
+      player.setOperator(4)
+      server.setValue(player, 'coins', '5')
+      server.addBan('Eve')
+    },
+    onDamage: (player, amount) => amount / 2,
+    onChat: (player, message) => (message === 'x' ? 'cancel' : message.toLowerCase()),
+    onLogin: () => 'Closed today',
+    onSignChange: (player, pos, front) => (front ? ['a'] : 'b'),
+  }`, { heldSlot: () => 3, inventory: () => Array.from({ length: 41 }, (_, i) => i) })
+  wears.plugin.enable()
+  wears.take()
+  wears.plugin.events.onJoin({ ...player, edition: 'java' })
+  assert.deepEqual(plain(wears.take()).filter(([name]) => !/^(heldSlot|inventory)$/.test(name)).map(([name, who, what, item]) => [name, who, what, item?.id ?? item]), [
+    ['setSlot', 7, 39, 'iron_helmet'], ['setSlot', 7, 3, 'bow'], ['setSlot', 7, 40, null], ['log', 'info', '[3,40,36,37,38,39]', undefined],
+    ['addScore', player.name, 'kills', 1], ['setOperator', player.uuid, 4, undefined], ['setValue', player.uuid, 'coins', '5'], ['addBan', 'Eve', null, null],
+  ])
+  const { onDamage, onChat, onLogin, onSignChange } = wears.plugin.events
+  assert.deepEqual(plain([onDamage(player, 4, 'fall'), onChat(player, 'HI'), onChat(player, 'x'), onLogin('Steve', 'u', 'java'), onSignChange(player, [0, 0, 0], true, []), onSignChange(player, [0, 0, 0], false, [])]), [
+    { tag: 'change', val: 2 }, { tag: 'rewrite', val: 'hi' }, { tag: 'cancel' }, { tag: 'deny', val: 'Closed today' }, { tag: 'rewrite', val: ['a'] }, { tag: 'rewrite', val: ['b'] },
+  ])
   // All that a mob wears at once, and events where nobody calls them.
   const dressed = await run(`import { server } from 'flint-plugin'
   export default { enable() { server.setEquipment(5, { helmet: 'iron_helmet', hand: 'bow' }, 0); server.setEquipment(5, 'boots', null) }, onJoin(player) { server.spawnNpc(player, { name: 'Bob', onClick() {} }) } }`)
@@ -386,6 +435,21 @@ test('how a command is written, as its help says it', async () => {
   plugin.events.onCommand({ tag: 'player', val: player }, 'rules', [])
   assert.deepEqual(plain(take())[0], ['reply', 'Be nice.'])
   assert.deepEqual(await forms('<name> <until:yes-no>'), [[['name', 'text'], ['until', 'yes-no']]])
+  // The same by the names of the parts.
+  const { plugin: named, take: taken } = await run(`export default { commands: {
+    pay: { args: { to: 'player', amount: '1..1000', note: 'text?' }, run({ given, args }, to, amount, note) { return [args.length, amount, note, given.amount].join() } },
+    mode: { args: { how: 'on|off', 'at?': 'position', many: { whole: [1, 9] }, }, run() {} },
+  } }`).catch(e => ({ plugin: e.message }))
+  assert.match(named, /commands.mode.args: "many" follows something that may be left out/)
+  const pays = await run(`export default { commands: {
+    pay: { args: { to: 'player', amount: '1..1000', 'note?': 'text' }, run: ({ given, args }, to, amount, note) => [args.length, to.name, amount, note, given.amount].join() },
+    mode: { args: { how: 'on|off', many: { whole: [1, 9] } }, run() {} },
+  } }`)
+  pays.plugin.enable()
+  assert.deepEqual(plain(pays.take()).map(([, spec]) => spec.forms.map(form => form.map(({ name, takes }) => `${name}:${takes.tag}`).join(' '))), [
+    ['to:player amount:whole', 'to:player amount:whole note:text'],
+    ['how:choice many:whole'],
+  ])
   const wrongs = {
     '<a:hole>': /forms: "a" takes "hole", which is none of yes-no, .*, 1..64 or one\|other/, '[a] <b>': /<b> follows something that may be left out/, '<a': /a < stands alone in "<a"/,
     '<:player>': /needs a name/, 'on|off': /a name: <what:on\|off>/,

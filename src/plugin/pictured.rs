@@ -93,7 +93,7 @@ fn part(entries: Vec<(&str, Tag)>, colour: Option<&str>) -> Tag {
 impl From<super::ButtonPicture> for Picture {
     fn from(p: super::ButtonPicture) -> Picture {
         match p {
-            super::ButtonPicture::Item(id) => Picture::Item(id),
+            super::ButtonPicture::Item(id) => Picture::Item(super::recipes::full_id(&id)),
             super::ButtonPicture::Icon(id) => Picture::Icon(id),
         }
     }
@@ -194,6 +194,8 @@ mod tests {
     #[test]
     fn a_picture_of_what_nobody_has_is_refused() {
         assert_eq!(item("minecraft:stone").check(), Ok(()));
+        // (`diamond` will do, as everywhere.)
+        assert_eq!(Picture::from(super::super::ButtonPicture::Item("diamond".into())), item("minecraft:diamond"));
         for id in ["minecraft:nothing", "minecraft:air", "stone", "gems:nothing", ""] {
             assert_eq!(item(id).check().unwrap_err(), format!("a button cannot show \"{id}\": there is no such item"));
         }

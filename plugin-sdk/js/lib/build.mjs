@@ -91,7 +91,7 @@ function origins(map, folder) {
 }
 
 /** Calls that the SDK has in it for all plugins, and what one uses of it that needs them. */
-const behind = { getBlock: ['onUse'], httpSend: ['fetch'], socketOpen: ['WebSocket'], tcpConnect: ['tcp'], tcpListen: ['tcp'] }
+const behind = { getBlock: ['onUse'], httpSend: ['fetch'], inventory: ['equipment'], setSlot: ['setEquipment'], showForm: ['ask'], socketOpen: ['WebSocket'], tcpConnect: ['tcp'], tcpListen: ['tcp'] }
 
 /**
  * Whether a plugin made of these files calls something of the server, by the call's name in JavaScript: its file
@@ -103,8 +103,11 @@ export function namedIn(files) {
   const [words, own, asked] = [new Set(), new Set(), new Set()]
   for (const file of files) {
     const text = readFileSync(file, 'utf8')
-    if (file.startsWith(sdk)) for (const [, name] of text.matchAll(/\bserver\.(\w+)\(/g)) own.add(name)
-    else if (/\bserver\s*(\?\.\s*)?\[|\bin\s+server\b|\.\.\.\s*server\b|\b(Reflect|Object)\s*\.\s*\w+\s*\(\s*server\b/.test(text)) return () => true
+    if (file.startsWith(sdk)) {
+      // (Comments and names.js only speak of calls.)
+      const calls = file.endsWith('names.js') ? '' : text.replace(/^\s*(\/\/|\/?\*).*$/gm, '')
+      for (const [, name] of calls.matchAll(/\bserver\.(\w+)\(/g)) own.add(name)
+    } else if (/\bserver\s*(\?\.\s*)?\[|\bin\s+server\b|\.\.\.\s*server\b|\b(Reflect|Object)\s*\.\s*\w+\s*\(\s*server\b/.test(text)) return () => true
     else {
       for (const [word] of text.matchAll(/[\w$]+/g)) words.add(word)
       // (`mob.remove()` is `server.removeEntity(mob)`.)

@@ -126,6 +126,9 @@ export function nothingAt(of, name, call) {
   return missing(of, name) ?? askedOf(of, name, call)
 }
 
+/** What to write for `heal(player) { player.setHealth(20) }`, where `player` is the command's call. */
+export const notOfCall = name => `a command is given its call first, which has no ${name}: \`({ player }) => ...\` takes the player out of it, and that has player.${name}`
+
 /** What to write for `player.heal()` and the like: whom it is about comes first. `undefined`: it may be the plugin's own. */
 export function askedOf(of, name, call) {
   if (!/^(p|pl|e|who|sender|source|bukkit|mc)$|player|entity|mob|victim|target|killer|attacker|world|level/i.test(of)) return undefined

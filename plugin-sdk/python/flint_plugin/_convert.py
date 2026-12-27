@@ -654,12 +654,23 @@ def holder(value, where):
     return converter("string")(value.uuid if isinstance(value, raw.Entity) else value, where)
 
 
+def person(value, where):
+    """Somebody by their name or UUID, or the player themselves."""
+    return value.uuid if isinstance(value, raw.Player) else converter("string")(getattr(value, "uuid", value), where)
+
+
+def converter_of(name: str, param: str, type):
+    """What makes a value of a call into what it takes."""
+    return holder if param == "holder" else person if param in ("who", "uuid") and type == "string" and name != "ask" else converter(type)
+
+
 def convert_all(name: str, params, values) -> tuple:
     """All values of a call, one of which cannot be meant."""
     out = []
     for (param, type_, *_), value in zip(params, values):
         try:
-            out.append(convert(type_, value, f"{name}: {param}") if param != "holder" else holder(value, f"{name}: {param}"))
+            to = converter_of(name, param, type_)
+            out.append(convert(type_, value, f"{name}: {param}") if to not in (holder, person) else to(value, f"{name}: {param}"))
         except TypeError as error:
             # Which value belongs where, if it was one of the call's own.
             if len(params) > 1 and str(error).startswith((f"{name}: {param} is ", *([f"{name}: {param} "] if "nothing there: it can" in str(error) else []))):
