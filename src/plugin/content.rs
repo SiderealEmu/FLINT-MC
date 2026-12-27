@@ -3064,7 +3064,7 @@ fn java_pack(
                 }
                 continue;
             }
-            let model = if let Some(m) = d.model {
+            let mut model = if let Some(m) = d.model {
                 // The model with the block's own picture for the bits that fly when it breaks.
                 let m = &models[m];
                 let mut v = serde_json::json!({ "parent": m.java_item_model() });
@@ -3164,6 +3164,11 @@ fn java_pack(
             } else {
                 serde_json::json!({ "parent": "minecraft:block/cube_bottom_top", "textures": { "side": side, "top": top, "bottom": bottom } })
             };
+            // (The least of all that look like this one, as they share the file.)
+            let light = b.drawn[i..].iter().filter(|o| o.looks_like(d)).map(|o| o.light).min().unwrap_or(0);
+            if b.shape == blocks::Shape::Cube && d.model.is_none() && matches!(b.look, blocks::Look::Solid) && light > 0 {
+                model["elements"] = models::java_glowing_cube(light);
+            }
             zip.file(&format!("assets/{ns}/models/block/{file}.json"), &json(model));
         }
         if b.look == blocks::Look::Unseen {
@@ -4864,6 +4869,26 @@ pub mod tests {
         let atlas = parsed(&bedrock, "textures/item_texture.json");
         assert_eq!(atlas["texture_data"].as_object().unwrap().len(), 1);
         assert_eq!(reg.items[ruby.item].icon, "");
+    }
+
+    /// A block that gives light is drawn as bright as it is, like the game's own: the note block that carries it gives
+    /// none. With two looks alike the darker one counts, as they share a model.
+    #[test]
+    fn blocks_that_give_light_look_lit_on_java() {
+        let lamp = CustomBlock { light: 12, top: Some(png(16, [250, 250, 90, 255])), ..block("lamp", "Lamp") };
+        let declared = Declared { blocks: vec![("gems".into(), lamp), ("gems".into(), block("stone", "Stone"))], ..Default::default() };
+        let reg = Registry::build(check(declared), 900).expect("content");
+        let java = super::super::zip::read(&reg.java.zip);
+        let model = parsed(&java, "assets/gems/models/block/lamp.json");
+        assert_eq!(model["parent"], "minecraft:block/cube_bottom_top");
+        let cube = &model["elements"][0];
+        assert_eq!((&cube["from"], &cube["to"]), (&serde_json::json!([0, 0, 0]), &serde_json::json!([16, 16, 16])));
+        assert_eq!(cube["light_emission"], 12);
+        let faces = cube["faces"].as_object().unwrap();
+        assert_eq!(faces.len(), 6);
+        // (Sides that nobody sees are left out, as with vanilla's own cube.)
+        assert!(faces.iter().all(|(side, f)| f["cullface"] == **side && f["texture"] == format!("#{side}")), "{faces:?}");
+        assert!(parsed(&java, "assets/gems/models/block/stone.json").get("elements").is_none());
     }
 
     /// Blocks drawn with a model of the plugin's, and blocks smaller than a cube.
