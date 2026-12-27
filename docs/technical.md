@@ -2943,6 +2943,8 @@ identity, so a login naming a player who is already on the console is taken as a
 - **What does data do to what it is written into?** [`data_sweep.py`](../tools/parity/data_sweep.py) takes away every field
   of every kind of block, entity and item data and writes it wrongly in a dozen ways, and asks vanilla and Flint after
   each command for all there is: some 47,000 questions in five minutes.
+  [`replace_sweep.py`](../tools/parity/replace_sweep.py) puts other blocks in the place of every block that holds something,
+  in 18 ways (templates, `/setblock`, `/fill`, `/clone`), and compares what falls out and what is there after.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
   small scenes (crops, saplings, vines, copper, ice, dripstone, coral, bone meal, rain and snow)
   a few hundred times over on both servers, gives them their random ticks and compares how often

@@ -424,17 +424,16 @@ impl Sim {
     }
 
     /// A block of these features was replaced by another block (from `set_block`: the new
-    /// block is in the world already). Vanilla `preRemoveSideEffects` spills what the block
-    /// kept unless the change skips such effects, then comparators look again
-    /// (`Containers.updateNeighboursAfterDestroy`).
+    /// block is in the world already, and what the old one held has fallen out). Comparators
+    /// look again (`Containers.updateNeighboursAfterDestroy`).
     #[inline]
     pub(super) fn block_replaced(&mut self, pos: P, old: u16, new: u16, flags: u32) {
         let k = ib(old);
         if k == Ib::Jukebox {
-            self.jukebox_replaced(pos, old, new, flags);
+            self.jukebox_replaced(pos, old, new);
         } else if k == Ib::Lectern {
             if kind::block(old) != kind::block(new) {
-                self.lectern_replaced(pos, old, flags);
+                self.lectern_replaced(pos);
             }
         } else if k == Ib::Brushable {
             if kind::block(old) != kind::block(new) {
@@ -446,7 +445,7 @@ impl Sim {
             }
         } else if k == Ib::CreakingHeart {
             if kind::block(old) != kind::block(new) {
-                self.creaking_heart_replaced(pos, old);
+                self.creaking_heart_replaced(pos, old, flags & super::update::fl::SKIP_BE_SIDE_EFFECTS != 0);
             }
         } else if k == Ib::Spring {
             if kind::block(old) != kind::block(new) {
@@ -467,11 +466,7 @@ impl Sim {
                 self.bx.sign_editors.remove(&pos);
             }
         } else if k.stores() && kind::block(old) != kind::block(new) {
-            if let Some(c) = self.containers.remove(&pos) {
-                if flags & super::update::fl::SKIP_BE_SIDE_EFFECTS == 0 {
-                    self.drop_contents(pos, c.items);
-                }
-            }
+            self.containers.remove(&pos);
             if k != Ib::Shelf {
                 self.update_neighbour_for_output_signal(pos, kind::block(old));
             }

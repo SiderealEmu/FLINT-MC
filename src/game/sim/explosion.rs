@@ -585,7 +585,7 @@ impl Sim {
             {
                 self.empty_broken_hive(p, state, be, None);
             }
-            self.set_and_update(p, ids::AIR);
+            self.set_block_flags(p, ids::AIR, fl::ALL | fl::HELD_IS_OUT);
             if super::hives::is_hive(state) {
                 self.anger_nearby_bees(p);
             }

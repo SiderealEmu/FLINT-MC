@@ -393,24 +393,14 @@ impl Sim {
     }
 
     /// A jukebox's block was replaced by another block (from `set_block`, the new block is
-    /// in the world already): `preRemoveSideEffects` pops the disc out unless the change
-    /// skips such effects, and `setRemoved` stops the music for everyone near.
-    pub(super) fn jukebox_replaced(&mut self, pos: P, old: u16, new: u16, flags: u32) {
-        if kind::block(old) == kind::block(new) {
-            return;
+    /// in the world already): `setRemoved` stops the music for everyone near.
+    pub(super) fn jukebox_replaced(&mut self, pos: P, old: u16, new: u16) {
+        if kind::block(old) != kind::block(new) {
+            self.jukebox_silence(pos, old, None);
         }
-        if flags & fl::SKIP_BE_SIDE_EFFECTS == 0 {
-            if let Some(c) = self.containers.get_mut(&pos).filter(|c| c.ty == "jukebox") {
-                let disc = std::mem::take(&mut c.items[0]);
-                let plays = playing(c);
-                self.jukebox_left(pos, old, disc, plays);
-            }
-        }
-        self.jukebox_silence(pos, old, None);
     }
 
-    /// What a broken jukebox's saved data leaves behind, for the ways of breaking that take
-    /// the block entity before the block goes (a player's break, an explosion).
+    /// What the saved data of a jukebox that goes away leaves behind (`preRemoveSideEffects`).
     pub(super) fn jukebox_spill(&mut self, pos: P, state: u16, be: &Compound) {
         let mut inv = BlockInv::load(Some(be.clone()), "jukebox");
         let plays = playing(&inv);
