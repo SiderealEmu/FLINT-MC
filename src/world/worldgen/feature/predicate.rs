@@ -244,6 +244,17 @@ impl BlockPred {
         })
     }
 
+    /// Whether it asks only what block there is at the place itself (`Only` can answer it).
+    pub fn is_of_state(&self) -> bool {
+        match self {
+            BlockPred::True => true,
+            BlockPred::Not(q) => q.is_of_state(),
+            BlockPred::AllOf(v) | BlockPred::AnyOf(v) => v.iter().all(BlockPred::is_of_state),
+            BlockPred::Blocks(o, _) | BlockPred::Fluids { off: o, .. } | BlockPred::Sturdy(o, _) | BlockPred::Solid(o) | BlockPred::Replaceable(o) => *o == P::default(),
+            _ => false,
+        }
+    }
+
     pub fn test(&self, l: &impl View, p: P) -> bool {
         match self {
             BlockPred::True => true,

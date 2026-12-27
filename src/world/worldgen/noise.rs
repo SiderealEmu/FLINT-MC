@@ -818,11 +818,15 @@ pub struct ColumnNoise {
     octaves: Vec<ColumnOctave>,
 }
 
+/// How many heights `ColumnNoise::run` works out at a time.
+const MANY: usize = 32;
+
 /// One octave of a `ColumnNoise`. Corners are in the order of `lerp3`: along X first, then Y,
 /// then Z.
 #[derive(Clone)]
 struct ColumnOctave {
-    fx: i32,
+    /// What the permutations say to the cube's lower X and to the higher one.
+    across: [i32; 2],
     fz: i32,
     rx: f32,
     rz: f32,
@@ -859,10 +863,37 @@ impl ColumnNoise {
             }
             return;
         }
+        // (So few are quicker one by one.)
+        if out.len() < 4 {
+            for (v, y) in out.iter_mut().zip(low..) {
+                *v = self.get(of, x, y, z);
+            }
+            return;
+        }
         self.go_to(of, x, z);
-        out.fill(0.0);
-        for ((n, f, a), o) in of.layers.iter().zip(&mut self.octaves) {
-            o.add_run(n, *f, *a, low, out);
+        #[cfg(target_arch = "x86_64")]
+        if is_x86_feature_detected!("avx2") {
+            // SAFETY: the processor has it.
+            return unsafe { self.add_wide(of, low, out) };
+        }
+        self.add(of, low, out);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn add_wide(&mut self, of: &NoiseStack, low: i32, out: &mut [f32]) {
+        self.add(of, low, out);
+    }
+
+    #[inline(always)]
+    fn add(&mut self, of: &NoiseStack, low: i32, out: &mut [f32]) {
+        for (out, low) in out.chunks_mut(MANY).zip((low..).step_by(MANY)) {
+            // (Of what is above the last one, nobody asks for the noise.)
+            let mut sums = [0f32; MANY];
+            for ((n, f, a), o) in of.layers.iter().zip(&mut self.octaves) {
+                o.add_many(n, *f, *a, low, out.len(), &mut sums);
+            }
+            out.copy_from_slice(&sums[..out.len()]);
         }
     }
 
@@ -874,7 +905,7 @@ impl ColumnNoise {
                 let (x, z) = (wrap(x as f64 * f) + n.ox, wrap(z as f64 * f) + n.oz);
                 let (fx, fz) = (floor(x), floor(z));
                 let (rx, rz) = ((x - fx as f64) as f32, (z - fz as f64) as f32);
-                ColumnOctave { fx, fz, rx, rz, ax: smoothstep(rx), az: smoothstep(rz), fy: None, dx: [0.0; 8], gy: [0.0; 8], dz: [0.0; 8] }
+                ColumnOctave { across: [n.p(fx), n.p(fx.wrapping_add(1))], fz, rx, rz, ax: smoothstep(rx), az: smoothstep(rz), fy: None, dx: [0.0; 8], gy: [0.0; 8], dz: [0.0; 8] }
             }));
         }
     }
@@ -888,53 +919,95 @@ impl ColumnOctave {
         self.at((y - fy as f64) as f32)
     }
 
-    /// `amplitude` times the noise added to `out`, for the blocks from `low` up: eight at a time
-    /// where these are in one noise cube.
-    fn add_run(&mut self, n: &Perlin, scale: f64, amplitude: f32, low: i32, out: &mut [f32]) {
-        const MANY: usize = 8;
-        let place = |y: i32| {
-            let y = wrap(y as f64 * scale) + n.oy;
-            let fy = floor(y);
-            (fy, (y - fy as f64) as f32)
-        };
-        for (out, low) in out.chunks_mut(MANY).zip((low..).step_by(MANY)) {
-            let (mut cubes, mut within) = ([0i32; MANY], [0f32; MANY]);
-            for i in 0..out.len() {
-                (cubes[i], within[i]) = place(low + i as i32);
+    /// `amplitude` times the noise added to `sums`, for `many` blocks from `low` up, eight at a time.
+    #[inline(always)]
+    fn add_many(&mut self, n: &Perlin, scale: f64, amplitude: f32, low: i32, many: usize, sums: &mut [f32; MANY]) {
+        // First the places of all: what was written in halves a moment ago is slow to read as a whole.
+        let (mut cubes, mut within) = ([0i32; MANY], [0f32; MANY]);
+        // No coordinate is one that has to be wrapped.
+        let near = (low as f64 * scale).abs().max((low as f64 + MANY as f64) * scale.abs()) < FAR;
+        if near {
+            for i in 0..many.next_multiple_of(8).min(MANY) {
+                let y = (low + i as i32) as f64 * scale + n.oy;
+                // SAFETY: a number below `FAR` and one below 256 (`Perlin::with_offset`).
+                let fy = unsafe { y.to_int_unchecked::<i32>() };
+                let fy = fy - (y < fy as f64) as i32;
+                (cubes[i], within[i]) = (fy, (y - fy as f64) as f32);
             }
-            // (Heights only rise.)
-            if out.len() == MANY && cubes[0] == cubes[MANY - 1] {
-                self.enter(n, cubes[0]);
-                let mut v = [0f32; MANY];
-                for i in 0..MANY {
-                    v[i] = self.at(within[i]);
-                }
-                for i in 0..MANY {
-                    out[i] += amplitude * v[i];
-                }
-            } else {
-                for i in 0..out.len() {
-                    self.enter(n, cubes[i]);
-                    out[i] += amplitude * self.at(within[i]);
-                }
+        } else {
+            for i in 0..many {
+                let y = wrap((low + i as i32) as f64 * scale) + n.oy;
+                let fy = floor(y);
+                (cubes[i], within[i]) = (fy, (y - fy as f64) as f32);
             }
+        }
+        let mut i = 0;
+        while i < many {
+            // An eight for each cube that has some of it.
+            let (cube, eight) = (cubes[i], i / 8);
+            self.enter(n, cube);
+            self.blend(&within.as_chunks::<8>().0[eight], &cubes.as_chunks::<8>().0[eight], cube, amplitude, &mut sums.as_chunks_mut::<8>().0[eight]);
+            i += 1;
+            while i % 8 != 0 && cubes[i] == cube {
+                i += 1;
+            }
+        }
+    }
+
+    /// `amplitude` times the noise at eight heights, added to `sums` where these are in the cube it is in.
+    #[inline(always)]
+    fn blend(&self, heights: &[f32; 8], cubes: &[i32; 8], cube: i32, amplitude: f32, sums: &mut [f32; 8]) {
+        let (dx, gy, dz, ax, az) = (self.dx, self.gy, self.dz, self.ax, self.az);
+        // (One loop with all there is to do: see `mix`.)
+        for i in 0..8 {
+            let ry = heights[i];
+            let below = ry - 1.0;
+            // (Added in the order of `grad_dot`: another one rounds differently.)
+            let corner = |c: usize, y: f32| dx[c] + gy[c] * y + dz[c];
+            let v = lerp3(
+                ax,
+                smoothstep(ry),
+                az,
+                corner(0, ry),
+                corner(1, ry),
+                corner(2, below),
+                corner(3, below),
+                corner(4, ry),
+                corner(5, ry),
+                corner(6, below),
+                corner(7, below),
+            );
+            sums[i] = if cubes[i] == cube { sums[i] + amplitude * v } else { sums[i] };
         }
     }
 
     /// Goes to the noise cube at a height.
     #[inline(always)]
     fn enter(&mut self, n: &Perlin, fy: i32) {
-        if self.fy != Some(fy) {
-            self.fy = Some(fy);
-            for i in 0..8 {
-                let (cx, cy, cz) = (i & 1, i >> 1 & 1, i >> 2);
-                let across = n.p(self.fx.wrapping_add(cx));
-                let up = n.p(across.wrapping_add(fy).wrapping_add(cy));
-                let g = &GRADIENT_F[(n.p(up.wrapping_add(self.fz).wrapping_add(cz)) & 15) as usize];
-                let i = i as usize;
-                self.dx[i] = g[0] * if cx == 0 { self.rx } else { self.rx - 1.0 };
-                self.gy[i] = g[1];
-                self.dz[i] = g[2] * if cz == 0 { self.rz } else { self.rz - 1.0 };
+        if self.fy == Some(fy) {
+            return;
+        }
+        // The corners at the bottom are those that were at the top of the cube below.
+        if self.fy == Some(fy.wrapping_sub(1)) {
+            for of in [&mut self.dx, &mut self.gy, &mut self.dz] {
+                [of[0], of[1], of[4], of[5]] = [of[2], of[3], of[6], of[7]];
+            }
+        } else {
+            self.corners(n, 0, fy);
+        }
+        self.corners(n, 2, fy.wrapping_add(1));
+        self.fy = Some(fy);
+    }
+
+    /// Four corners of the cube: at the bottom (0) or at the top (2), which is at `y`.
+    #[inline(always)]
+    fn corners(&mut self, n: &Perlin, side: usize, y: i32) {
+        for (cx, rx) in [self.rx, self.rx - 1.0].into_iter().enumerate() {
+            let up = n.p(self.across[cx].wrapping_add(y)).wrapping_add(self.fz);
+            for (cz, rz) in [self.rz, self.rz - 1.0].into_iter().enumerate() {
+                let g = &GRADIENT_F[(n.p(up.wrapping_add(cz as i32)) & 15) as usize];
+                let i = cx + side + cz * 4;
+                (self.dx[i], self.gy[i], self.dz[i]) = (g[0] * rx, g[1], g[2] * rz);
             }
         }
     }

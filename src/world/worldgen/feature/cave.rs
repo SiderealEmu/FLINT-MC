@@ -216,6 +216,40 @@ pub fn has_face(s: u16, d: Dir) -> bool {
     faces[s as usize] >> d as u8 & 1 != 0
 }
 
+/// Of each state: what can grow on its sides (`holds_face`, a bit for each direction), which of them are sturdy (the next six), and these.
+fn kinds() -> &'static [u32] {
+    static KINDS: OnceLock<Vec<u32>> = OnceLock::new();
+    KINDS.get_or_init(|| {
+        let no_veins = ["sculk", "sculk_catalyst", "moving_piston"].map(block_index);
+        let states = 0..facts().states() as u16;
+        states
+            .map(|s| {
+                let f = facts().fluid(s);
+                let sides = Dir::ALL.iter().map(|&d| (holds_face(s, d) as u32) << d as u32 | (facts().sturdy(s, d) as u32) << (6 + d as u32));
+                let water = f.is_source_of(FLUID_WATER);
+                let others = [
+                    (AIR_THERE, is_air(s)),
+                    (WATER_THERE, block_of(s) == blocks().water && f.source),
+                    (REPLACEABLE, replaceable(s)),
+                    (OTHER_FLUID, !f.is_empty() && !water),
+                    (NO_VEINS, no_veins.contains(&block_of(s))),
+                ];
+                sides.chain(others.into_iter().map(|(bit, yes)| if yes { bit } else { 0 })).fold(0, |all, k| all | k)
+            })
+            .collect()
+    })
+}
+
+const AIR_THERE: u32 = 1 << 12;
+const WATER_THERE: u32 = 1 << 13;
+const REPLACEABLE: u32 = 1 << 14;
+/// Some fluid, but no source of water.
+const OTHER_FLUID: u32 = 1 << 15;
+const NO_VEINS: u32 = 1 << 16;
+/// What `Multiface::kind` adds: it makes room for what grows, and which faces of that it has already (from here on up).
+const FREE: u32 = 1 << 17;
+const TAKEN: u32 = 18;
+
 /// `MultifaceBlock` placement and `MultifaceSpreader` for glow lichen and sculk veins.
 pub struct Multiface {
     pub block: u16,
@@ -314,17 +348,22 @@ impl Multiface {
     /// returns how many spreads happened. `same_only` limits it to the same position (the
     /// sculk vein's same-space spreader).
     pub fn spread_all(&self, l: &mut Region, s: u16, p: P, post: bool, same_only: bool) -> u32 {
-        let mut n = 0;
-        // Everything it looks at lies in the 27 blocks around, and most of it is looked at several times: what is there,
-        // and whether it makes room, is found out when first asked for.
         const HERE: usize = 13;
         const fn step(d: Dir) -> isize {
             [-3, 3, -1, 1, -9, 9][d as usize]
         }
-        let place = |i: usize| p.offset(i as i32 / 9 - 1, i as i32 / 3 % 3 - 1, i as i32 % 3 - 1);
-        let (mut around, mut known, mut room) = ([0u16; 27], 0u32, 0u32);
         let faces = Dir::ALL.map(|d| has_face(s, d));
         let from_all = self.other_valid_source(s);
+        if !from_all && faces == [false; 6] {
+            return 0;
+        }
+        // Everything it looks at lies in the 27 blocks around: what there is to know of each is a few bits.
+        let mut n = 0;
+        let mut near = l.around(p);
+        let mut of = [0u32; 27];
+        for (of, &s) in of.iter_mut().zip(&near) {
+            *of = self.kind(s);
+        }
         for from in Dir::ALL {
             if !(from_all || faces[from as usize]) {
                 continue;
@@ -336,38 +375,56 @@ impl Multiface {
                 let beside = HERE.wrapping_add_signed(step(toward));
                 let below = HERE.wrapping_add_signed(step(from));
                 let corner = beside.wrapping_add_signed(step(from));
-                // Where to, on which side there, what it holds on to there, and what is behind it.
-                let ways = [(HERE, toward, beside, None), (beside, from, corner, None), (corner, toward.opposite(), below, Some(beside))];
-                let mut look = |i: usize| {
-                    if known >> i & 1 == 0 {
-                        around[i] = l.get(place(i));
-                        known |= 1 << i;
-                        room = room & !(1 << i) | (self.makes_room(around[i]) as u32) << i;
-                    }
-                    (around[i], room >> i & 1 != 0)
+                // Into a block, on which side there, and what it holds on to there.
+                let grows = |to: usize, face: Dir, on: usize| of[to] & FREE != 0 && of[to] >> (TAKEN + face as u32) & 1 == 0 && of[on] >> face as u32 & 1 != 0;
+                let back = toward.opposite();
+                let (to, face) = if grows(HERE, toward, beside) {
+                    (HERE, toward)
+                } else if same_only {
+                    continue;
+                } else if grows(beside, from, corner) {
+                    (beside, from)
+                } else if grows(corner, back, below) && !(self.sculk && of[beside] >> (6 + back as u32) & 1 != 0) {
+                    // (Round a corner: not where what is beside it closes the way.)
+                    (corner, back)
+                } else {
+                    continue;
                 };
-                let target = ways[..if same_only { 1 } else { 3 }].iter().find(|&&(to, face, on, behind)| {
-                    let (there, makes_room) = look(to);
-                    makes_room && {
-                        let on = look(on).0;
-                        self.grows_into(on, || behind.map(|b| look(b).0), face, there)
+                let q = p.offset(to as i32 / 9 - 1, to as i32 / 3 % 3 - 1, to as i32 % 3 - 1);
+                if let Some(ns) = self.state_for_placement(l, near[to], q, face) {
+                    if post {
+                        l.mark_post(q);
                     }
-                });
-                if let Some(&(to, face, ..)) = target {
-                    let (old, q) = (around[to], place(to));
-                    known &= !(1 << to);
-                    if let Some(ns) = self.state_for_placement(l, old, q, face) {
-                        if post {
-                            l.mark_post(q);
-                        }
-                        if l.set(q, ns, 2) {
-                            n += 1;
-                        }
+                    if l.set(q, ns, 2) {
+                        n += 1;
                     }
+                    near[to] = l.get(q);
+                    of[to] = self.kind(near[to]);
                 }
             }
         }
         n
+    }
+
+    /// What `spread_all` has to know of a block: `kinds`, as far as it matters to what grows here, and what that finds there.
+    #[inline(always)]
+    fn kind(&self, s: u16) -> u32 {
+        let mut k = kinds()[s as usize];
+        let own = block_of(s) == self.block;
+        let mut free = own || k & (AIR_THERE | WATER_THERE) != 0;
+        if self.sculk {
+            // `stateCanBeReplaced` of sculk veins, but for the side it comes from.
+            free = k & AIR_THERE != 0 || (free || k & REPLACEABLE != 0) && k & OTHER_FLUID == 0 && !in_tag(s, tag("fire"));
+            if k & NO_VEINS != 0 {
+                k &= !0x3f;
+            }
+        }
+        if own {
+            for d in Dir::ALL {
+                k |= (has_face(s, d) as u32) << (TAKEN + d as u32);
+            }
+        }
+        if free { k | FREE } else { k }
     }
 
     /// `spreadFromFaceTowardRandomDirection`.
@@ -452,14 +509,12 @@ impl Place for MultifaceGrowth {
         for &search in &dirs {
             let mut placement: Vec<Dir> = self.valid_dirs().into_iter().filter(|&d| d != search.opposite()).collect();
             shuffle(&mut placement, r);
-            for _ in 0..self.search_range {
-                // vanilla offsets from the origin every time
+            // Vanilla looks for `search_range` steps, but takes each from the origin: what the first finds is what all
+            // the others would (`try_place` changes nothing and draws no number unless it places something).
+            if self.search_range > 0 {
                 let p = o.rel(search);
                 let s = l.get(p);
-                if !air_or_water(s) && block_of(s) != self.block {
-                    break;
-                }
-                if self.try_place(&mf, l, p, s, r, &placement) {
+                if (air_or_water(s) || block_of(s) == self.block) && self.try_place(&mf, l, p, s, r, &placement) {
                     return true;
                 }
             }
@@ -726,8 +781,29 @@ impl Place for Geode {
         let cannot = &self.cannot_replace;
         let can = |s: u16| !cannot.contains(s);
         let air = blocks().s_air;
-        for p in between_closed(o.offset(self.min_off, self.min_off, self.min_off), o.offset(self.max_off, self.max_off, self.max_off)) {
-            let off = noise.get(p.x as f64, p.y as f64, p.z as f64) as f64 * self.noise_mult;
+        // The noise is worked out a layer across Z at a time, column by column. It moves a shell by no more than `most` (and what
+        // is rounded away): rows along X that are further outside than that, by the places in them next to each point, are left out.
+        let ends = (self.min_off.min(self.max_off), self.min_off.max(self.max_off));
+        let (low, side) = (o.offset(ends.0, ends.0, ends.0), (ends.1 - ends.0 + 1) as usize);
+        let mut noises = vec![0f32; side * side];
+        let mut column = super::super::noise::ColumnNoise::default();
+        let most = points.len() as f64 * noise.bound().max.max(-noise.bound().min) as f64 * self.noise_mult.abs() + 1e-6;
+        let (mut row, mut outside) = (None, false);
+        for p in between_closed(low, o.offset(ends.1, ends.1, ends.1)) {
+            if p.x == low.x && p.y == low.y {
+                for (x, out) in noises.chunks_exact_mut(side).enumerate() {
+                    column.run(&noise, low.x + x as i32, low.y, p.z, out);
+                }
+            }
+            if row != Some((p.y, p.z)) {
+                row = Some((p.y, p.z));
+                let nearest: f64 = points.iter().map(|(q, po)| 1.0 / (P::new(q.x, p.y, p.z).dist_sqr(*q) + *po as f64).sqrt()).sum();
+                outside = nearest + most < outer_crust;
+            }
+            if outside {
+                continue;
+            }
+            let off = noises[(p.x - low.x) as usize * side + (p.y - low.y) as usize] as f64 * self.noise_mult;
             let mut shell = 0.0;
             for (q, po) in &points {
                 shell += 1.0 / (p.dist_sqr(*q) + *po as f64).sqrt() + off;
