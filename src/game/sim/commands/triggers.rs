@@ -380,18 +380,22 @@ fn parse_crit(place: usize, trigger: &str, asked: Option<&serde_json::Value>) ->
 
 // ---------------------------------------------------------------- watching
 
-/// What the triggers that compare the player with the last tick remember (vanilla keeps
-/// these in `ServerPlayer`: `levitationStartPos`, `startingToFallPosition`,
-/// `enteredLavaOnVehiclePosition`).
+/// Where something began that triggers ask of a player later on (vanilla keeps these in
+/// `ServerPlayer`: `levitationStartPos`, `startingToFallPosition`, `enteredLavaOnVehiclePosition`).
+#[derive(Default)]
+pub(in crate::game) struct Began {
+    levitation: Option<([f64; 3], u32)>,
+    fall: Option<[f64; 3]>,
+    lava: Option<[f64; 3]>,
+    /// `currentExplosionImpactPos`: the last blast that hit the player, until a fall starts.
+    explosion: Option<Box<Impact>>,
+}
+
+/// What the triggers remember of the last look at a player.
 #[derive(Default)]
 pub(in crate::game::sim) struct Track {
     /// The recipes the player knew at the last look (recipe_unlocked fires for new ones).
     pub recipes: std::collections::HashSet<u16>,
-    levitation: Option<([f64; 3], u32)>,
-    fall_start: Option<[f64; 3]>,
-    lava_start: Option<[f64; 3]>,
-    /// `currentExplosionImpactPos`: the last blast that hit the player, until a fall starts.
-    explosion: Option<Impact>,
     /// How far the player's advancements were when the criteria of a trigger that comes over and
     /// over (`tick`, `location`) were last asked (`Advancements::changes`).
     pub asked: [Option<u64>; 2],
@@ -458,7 +462,8 @@ impl Sim {
         let list = trig.get(t);
         // Packs that count what one has collected ask for finished advancements every tick, some of
         // them thousands. The answers stay the same until the player's advancements change.
-        let again = [kind::TICK, kind::LOCATION].iter().position(|&k| k == t).is_some_and(|slot| {
+        let known = self.without_cmd().is_none();
+        let again = [kind::TICK, kind::LOCATION].iter().position(|&k| k == t).filter(|_| known).is_some_and(|slot| {
             let now = self.cmd.adv.changes(id);
             self.cmd.adv.track(id).is_some_and(|track| std::mem::replace(&mut track.asked[slot], now) == now)
         });
@@ -527,14 +532,36 @@ impl Sim {
         self.fire(id, t, None, |_, _| true);
     }
 
-    /// Every tick (`ServerPlayer.tick` and `doTick`): inventory_changed, tick, levitation, location every 20
-    /// ticks of the player's life, the blocks the player is inside, and what changed since
-    /// the last tick (dimension, effects, falls, lava rides, recipes learned).
+    /// The players' place among the entities of their level (`ServerPlayer.tick`): inventory_changed
+    /// for what is new, tick, levitation, the start of a fall, a ride through lava, and then the news of
+    /// their advancements for the client. So their functions come before the mobs' turns, those of the levels
+    /// after this one, and what the tick brings the players themselves (`doTick`); what they summon has its
+    /// first turn in the next tick. What is earned later on is told in the next tick, and not at all when
+    /// a function that asks every tick takes it back. (Side by side with other levels all of this waits for the
+    /// others only once there is something to award or to tell.)
+    pub(in crate::game::sim) fn players_are_asked(&mut self) {
+        // (As they came into the level.)
+        let mut here: Vec<_> = self.players.values().filter(|p| !p.body_gone()).map(|p| (p.level_place(), p.snap.id)).collect();
+        here.sort_unstable();
+        let back = self.place();
+        for (_, id) in here {
+            // (A function may have taken them elsewhere.)
+            if self.players.get_here(&id).is_some() && self.has_land(id) {
+                self.adv_landed(id);
+                self.tell_inventory(id);
+                self.adv_player(id, kind::TICK);
+                self.in_ent_level(id, |s| s.adv_goes_on(id));
+                self.adv_news(id);
+                self.go_back(back);
+            }
+        }
+    }
+
+    /// After the player's own turn (`doTick`): what was worn, the end of a fall, location every 20
+    /// ticks of the player's life, recipes learned.
     pub(super) fn adv_player_tick(&mut self, id: i32) {
         self.adv_worn(id);
-        self.tell_inventory(id);
-        self.adv_player(id, kind::TICK);
-        self.adv_watch(id);
+        self.adv_landed(id);
         let Some(age) = self.players.get(&id).map(|p| p.age) else { return };
         if age % 20 == 0 {
             self.adv_player(id, kind::LOCATION);
@@ -564,54 +591,43 @@ impl Sim {
         }
     }
 
-    /// Compare the player with the last tick and fire what changed.
-    fn adv_watch(&mut self, id: i32) {
+    /// `ServerPlayer.resetFallDistance`: a fall is over.
+    fn adv_landed(&mut self, id: i32) {
         let Some(p) = self.players.get_mut(&id) else { return };
-        let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-        let fell = p.fell.take().or((p.fall_distance <= 0.0).then_some(0.0));
-        let (age, health, fall, vehicle) = (p.age, p.health, p.fall_distance, p.vehicle);
-        let vehicle_in_lava = vehicle.is_some_and(|v| self.mob_in_lava(v));
-        let Some(t) = self.cmd.adv.track(id) else { return };
-        let levitation = t.levitation;
-        // `trackStartFallingPosition` / `resetFallDistance`.
-        let mut landed = None;
-        let mut fell_after = None;
-        if fell.is_some() {
-            landed = t.fall_start.take().filter(|_| health > 0.0);
+        let Some(fell) = p.fell.take().or((p.fall_distance <= 0.0).then_some(0.0)) else { return };
+        let health = p.health;
+        let Some(start) = p.began.fall.take().filter(|_| health > 0.0) else { return };
+        // (Told before the fall is forgotten.)
+        let now = std::mem::replace(&mut p.fall_distance, fell);
+        self.adv_distance(id, kind::FALL_FROM_HEIGHT, start);
+        if let Some(p) = self.players.get_mut(&id) {
+            p.fall_distance = now;
         }
-        if fall > 0.0 && t.fall_start.is_none() {
-            t.fall_start = Some(pos);
-            fell_after = Some(t.explosion.take());
+    }
+
+    /// What goes on or begins: levitation, a fall (`trackStartFallingPosition`), a ride through lava
+    /// (`trackEnteredOrExitedLavaOnVehicle`).
+    pub(super) fn adv_goes_on(&mut self, id: i32) {
+        let at = |s: &Sim| s.players.get(&id).map(|p| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]);
+        if let Some((p, (start, since))) = self.players.get(&id).and_then(|p| Some((p, p.began.levitation?))) {
+            let ticks = p.age.wrapping_sub(since) as i32;
+            self.adv_levitation(id, start, ticks);
         }
-        // `trackEnteredOrExitedLavaOnVehicle`.
-        let mut lava_ride = None;
-        if vehicle_in_lava {
-            match t.lava_start {
-                None => t.lava_start = Some(pos),
-                Some(start) => lava_ride = Some(start),
-            }
-        } else {
-            t.lava_start = None;
-        }
-        if let Some((start, since)) = levitation {
-            self.adv_levitation(id, start, age.wrapping_sub(since) as i32);
-        }
-        if let Some(known) = fell_after {
-            let saved = self.players.get_mut(&id).and_then(|p| kept(p, IMPACT));
-            let blast = known.or_else(|| saved.map(|at| Impact { at, trig: self.cmd.adv.trig.clone(), causes: Vec::new() }));
+        let Some(pos) = at(self) else { return };
+        if let Some(p) = self.players.get_mut(&id).filter(|p| p.fall_distance > 0.0 && p.began.fall.is_none()) {
+            p.began.fall = Some(pos);
+            let (known, saved) = (p.began.explosion.take(), kept(p, IMPACT));
+            let blast = known.or_else(|| saved.map(|at| Box::new(Impact { at, trig: self.adv_known(id).1.clone(), causes: Vec::new() })));
             if let Some(b) = blast.filter(|b| b.at[1] <= pos[1]) {
                 self.adv_fall_after_explosion(id, &b);
             }
         }
-        if let Some(start) = landed {
-            // (Told before the fall is forgotten.)
-            let now = self.players.get_mut(&id).map_or(0.0, |p| std::mem::replace(&mut p.fall_distance, fell.unwrap_or(0.0)));
-            self.adv_distance(id, kind::FALL_FROM_HEIGHT, start);
-            if let Some(p) = self.players.get_mut(&id) {
-                p.fall_distance = now;
-            }
-        }
-        if let Some(start) = lava_ride {
+        let vehicle = self.players.get(&id).and_then(|p| p.vehicle);
+        let in_lava = vehicle.is_some_and(|v| self.mob_in_lava(v));
+        let (pos, Some(p)) = (at(self), self.players.get_mut(&id)) else { return };
+        let since = std::mem::replace(&mut p.began.lava, None).filter(|_| in_lava);
+        p.began.lava = since.or(pos.filter(|_| in_lava));
+        if let Some(start) = since {
             self.adv_distance(id, kind::RIDE_ENTITY_IN_LAVA, start);
         }
     }
@@ -638,7 +654,7 @@ impl Sim {
     /// `InventoryChangeTrigger`, once for each changed slot of the player's inventory
     /// (bits of `mask`: main, armor and offhand slots).
     pub(in crate::game::sim) fn adv_inventory_changed(&mut self, id: i32, mask: u64) {
-        let trig = self.cmd.adv.trig.clone();
+        let trig = self.adv_known(id).1.clone();
         if trig.get(kind::INVENTORY_CHANGED).is_empty() {
             return;
         }
@@ -1048,8 +1064,8 @@ impl Sim {
     /// `onEffectAdded` and `onEffectsRemoved` for levitation: where and when it began.
     pub(in crate::game::sim) fn adv_levitates(&mut self, id: i32, on: bool) {
         let began = self.players.get(&id).filter(|_| on).map(|p| ([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], p.age));
-        if let Some(t) = self.cmd.adv.track(id) {
-            t.levitation = began;
+        if let Some(p) = self.players.get_mut(&id) {
+            p.began.levitation = began;
         }
     }
 
@@ -1181,7 +1197,7 @@ impl Sim {
     }
 
     fn adv_explosion_hit(&mut self, id: i32, at: [f64; 3], cause: Option<i32>) {
-        let trig = self.cmd.adv.trig.clone();
+        let trig = self.adv_known(id).1.clone();
         let causes = match cause {
             None => Vec::new(),
             Some(_) => self.in_ent_level(id, |s| {
@@ -1190,18 +1206,16 @@ impl Sim {
                 (0..list.len()).filter(|&i| list[i].cond("cause").is_some_and(|c| s.adv_entity_ok(Some(c), pos, cause))).collect()
             }),
         };
-        if let Some(t) = self.cmd.adv.track(id) {
-            t.explosion = Some(Impact { at, trig, causes });
-        }
         // (`last_explosion_impact_pos` is saved with the player; what caused it is not.)
         if let Some(p) = self.players.get_mut(&id) {
+            p.began.explosion = Some(Box::new(Impact { at, trig, causes }));
             p.extra.insert(IMPACT, position(at));
         }
     }
 
     /// `FallAfterExplosionTrigger`: a fall that starts at or above where a blast hit.
     fn adv_fall_after_explosion(&mut self, id: i32, b: &Impact) {
-        let same = Arc::ptr_eq(&b.trig, &self.cmd.adv.trig);
+        let same = Arc::ptr_eq(&b.trig, self.adv_known(id).1);
         let list = b.trig.get(kind::FALL_AFTER_EXPLOSION);
         self.fire(id, kind::FALL_AFTER_EXPLOSION, None, |s, e| {
             e.crit.location("start_position").is_none_or(|l| s.location_matches(l, b.at))
@@ -1221,6 +1235,12 @@ mod tests {
     use super::*;
     use crate::game::sim::environment_tests::join;
     use crate::game::sim::redstone_tests::sim;
+
+    /// What a tick asks of falls.
+    fn looks(s: &mut Sim, p: i32) {
+        s.adv_landed(p);
+        s.adv_goes_on(p);
+    }
 
     fn done(s: &Sim, id: i32, adv: &str) -> bool {
         let i = s.cmd.adv.tree.get(adv).unwrap_or_else(|| panic!("no advancement {adv}"));
@@ -1407,19 +1427,19 @@ mod tests {
         assert!(!done(&s, p, "minecraft:story/deflect_arrow"));
         s.adv_player_hurt(p, &arrow, 5.0, 0.0, true);
         assert!(done(&s, p, "minecraft:story/deflect_arrow"));
-        s.tick_advancements();
+        looks(&mut s, p);
         {
             let pl = s.players.get_mut(&p).unwrap();
             pl.snap.pos.y = 320.0;
             pl.fall_distance = 0.5;
         }
-        s.tick_advancements();
+        looks(&mut s, p);
         {
             let pl = s.players.get_mut(&p).unwrap();
             pl.snap.pos.y = -60.0;
             pl.fall_distance = 0.0;
         }
-        s.tick_advancements();
+        looks(&mut s, p);
         assert!(done(&s, p, "minecraft:adventure/fall_from_world_height"));
     }
 
@@ -1534,12 +1554,12 @@ mod tests {
         let mut s = sim("adv-fall-blast");
         let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
         s.adv_join(p);
-        s.adv_player_tick(p);
+        looks(&mut s, p);
         let at = |s: &mut Sim, y: f64, fall: f64| {
             let pl = s.players.get_mut(&p).unwrap();
             pl.snap.pos.y = y;
             pl.fall_distance = fall;
-            s.adv_player_tick(p);
+            looks(s, p);
         };
         let burst = |s: &mut Sim, cause: Option<i32>| {
             at(s, -60.0, 0.0);

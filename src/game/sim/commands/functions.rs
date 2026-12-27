@@ -1722,6 +1722,21 @@ mod tests {
         assert_eq!(there(&s), "air");
     }
 
+    /// All levels have the overworld's time, also those that have not ticked yet, or do not tick.
+    #[test]
+    fn all_levels_have_one_time() {
+        let times = "execute store result score here s run time query gametime\nexecute in the_nether store result score there s run time query gametime\n";
+        let mut s = with_functions("one-time", &[("t:a", times), ("t:b", "execute in the_nether run schedule function t:a 2t\n")]);
+        s.console_command("execute in the_nether run time query gametime", false);
+        s.run_tick();
+        let now = s.world.game_time() as i32;
+        s.console_command("schedule function t:b 2t", false);
+        for (tick, want) in [(1, None), (2, None), (3, None), (4, Some(now + 4)), (5, Some(now + 4))] {
+            s.run_tick();
+            assert_eq!([score(&mut s, "here"), score(&mut s, "there")], [want; 2], "after {tick} ticks");
+        }
+    }
+
     /// `append` twice for the same time is one call, as in vanilla's table of them.
     #[test]
     fn scheduled_twice_for_one_time_runs_once() {
