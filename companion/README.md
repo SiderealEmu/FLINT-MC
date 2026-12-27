@@ -23,7 +23,9 @@ plugins add, through the resource pack the server sends. With the mod, those blo
   great sword or a roll, on others and on the player's own body and hand (without the mod the game
   shows the nearest movement it knows);
 - players who look down see **their own body**, with the armour on it, where a plugin has it so
-  (without the mod they see only their hand, as ever).
+  (without the mod they see only their hand, as ever);
+- where a plugin has it so, players walk into the Nether and back out with **no
+  loading screen** (with other mods but without this one they see it, as those need the real change).
 
 A server can also give the world a **look** of its own: sunlight with shadows, a sky and mist in
 its colours, water, metal that shines. That part needs [Iris](https://modrinth.com/mod/iris) (see
@@ -61,7 +63,8 @@ The jar lands in `companion/build/`. The build downloads the 26.4.1 client and s
 from Mojang and Mixin and MixinExtras from Maven Central (all checked against their
 SHA-1), compiles the mod straight against the client (Minecraft 26.x has Mojang's own
 names, and both Fabric and NeoForge run it that way, so there is nothing to remap), checks that every
-method the mod hooks into exists in that client with the same signature, and writes the
+method the mod hooks into exists in that client with the same signature and makes the call the hook
+goes in at, and writes the
 same jar from the same sources every time. CI builds it on every change to this folder
 (the `companion` workflow keeps the jar as an artifact).
 
@@ -141,6 +144,12 @@ drawn while the player swims, crawls, glides, sleeps or watches, nor when the mo
 [First-person Model](https://modrinth.com/mod/first-person-model) is there, which does it its own way.
 What Bedrock players see is made to look the same (`plugin::own_body` on the server).
 
+### No loading screen on the way to the Nether
+
+`flint:walk_on`, with nothing in it, comes in play just before a respawn packet: the mod leaves out the
+loading screen that this packet would bring. The game changes its dimension as always, so shaders, maps
+and far land know where it is, and tells the server when the land is there (`java::stay` on the server).
+
 ## The server's look
 
 When a plugin sets a look (`Content::look`, see the
@@ -180,7 +189,7 @@ configuration packet listener (to forget the last server's blocks when a new con
 starts), a block state's hardness, tool need, light, sounds and shape, an item's digging
 speed and right-tool check for a plugin block, and the small things a block does by itself
 near the player (falling leaves, rain dripping through, sparks on a rod). Others have the game draw the
-player's own body, and leave out its head and arms. One more tells when the
+player's own body, and leave out its head and arms, and one leaves out the loading screen. One more tells when the
 player leaves a server, to put the shaders back.
 
 ## Status

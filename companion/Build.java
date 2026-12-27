@@ -18,7 +18,7 @@
 //    both at run time, so the jar holds only the mod's own classes.
 //
 // Before writing the jar it checks that every method the mod hooks into exists in the client
-// with the same signature, so a Minecraft update that moves one fails here, not in the game.
+// with the same signature, and still makes the call that a hook goes in at, so a Minecraft update that moves one fails here, not in the game.
 // `java Build.java neoforge` checks the game as NeoForge changes it as well: it has NeoForge's
 // installer make that one (in build/neoforge, with what it downloads from NeoForge's Maven).
 
@@ -42,8 +42,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.TreeSet;
+import java.util.TreeMap;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -209,6 +208,8 @@ public class Build {
         Pattern target = Pattern.compile("org\\.spongepowered\\.asm\\.mixin\\.Mixin\\(\\s*(?:value=\\[class L([\\w/$]+);\\]|targets=\\[\"([\\w.$]+)\"\\])");
         // (Several, when one hook goes into more than one method.)
         Pattern hook = Pattern.compile("method=\\[\"([^\\]]+)\"\\]");
+        // A hook that goes in at a call says which one, before its annotation ends.
+        Pattern call = Pattern.compile("^\\s*target=\"L([^;\"]+);([^\"]+)\"", Pattern.MULTILINE);
         int checked = 0;
         List<String> missing = new ArrayList<>();
         for (Path mixin : mixins) {
@@ -218,13 +219,27 @@ public class Build {
                 fail("No @Mixin target found in " + mixin);
             }
             String owner = t.group(1) != null ? t.group(1).replace('/', '.') : t.group(2);
-            Set<String> methods = members(owner, client, game);
+            Map<String, String> methods = members(owner, client, game);
             Matcher h = hook.matcher(dump);
             while (h.find()) {
+                StringBuilder code = new StringBuilder();
                 for (String method : h.group(1).split("\",\"")) {
                     checked++;
-                    if (!methods.contains(method)) {
+                    // (With a star at its end it is any of that name.)
+                    List<String> found = methods.keySet().stream().filter(m -> method.endsWith("*") ? m.startsWith(method.replace('*', '(')) : m.equals(method)).toList();
+                    if (found.isEmpty()) {
                         missing.add(owner + "." + method + " (" + mixin.getFileName() + ")");
+                    }
+                    found.forEach(m -> code.append(methods.get(m)));
+                }
+                int end = dump.indexOf("\n        )", h.end());
+                Matcher c = call.matcher(dump.substring(h.end(), end < 0 ? dump.length() : end));
+                while (c.find()) {
+                    String called = c.group(2).replaceFirst("[(]", ":(");
+                    // (javap leaves the class out where a class calls a method of its own.)
+                    if (!code.toString().contains("Method " + c.group(1) + "." + called + "\n")
+                        && !(c.group(1).equals(owner.replace('.', '/')) && code.toString().contains("Method " + called + "\n"))) {
+                        missing.add(owner + "." + h.group(1) + " that calls " + c.group(1) + "." + c.group(2) + " (" + mixin.getFileName() + ")");
                     }
                 }
             }
@@ -238,17 +253,21 @@ public class Build {
         System.out.println("All " + checked + " hooks find their methods in " + game);
     }
 
-    /** A class's methods as name plus descriptor, constructors as {@code <init>}. */
-    static Set<String> members(String owner, Path client, String game) {
-        String dump = javap("-p", "-s", "-cp", client.toString(), owner);
-        Set<String> out = new TreeSet<>();
+    /** A class's methods as name plus descriptor, constructors as {@code <init>}, each with its code. */
+    static Map<String, String> members(String owner, Path client, String game) {
+        String dump = javap("-p", "-s", "-c", "-cp", client.toString(), owner);
+        Map<String, String> out = new TreeMap<>();
         String name = null;
+        String in = null;
         for (String line : dump.split("\\R")) {
             String l = line.trim();
             int paren = l.indexOf('(');
-            if (l.startsWith("descriptor:")) {
+            if (in != null && l.contains("// ")) {
+                out.merge(in, l + "\n", String::concat);
+            } else if (l.startsWith("descriptor:")) {
                 if (name != null) {
-                    out.add(name + l.substring("descriptor:".length()).trim());
+                    in = name + l.substring("descriptor:".length()).trim();
+                    out.put(in, "");
                 }
                 name = null;
             } else if (paren > 0 && l.endsWith(";")) {

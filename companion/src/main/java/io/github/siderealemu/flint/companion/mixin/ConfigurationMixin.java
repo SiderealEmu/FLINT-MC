@@ -3,6 +3,7 @@ package io.github.siderealemu.flint.companion.mixin;
 import io.github.siderealemu.flint.companion.Companion;
 import io.github.siderealemu.flint.companion.Moves;
 import io.github.siderealemu.flint.companion.OwnBody;
+import io.github.siderealemu.flint.companion.WalkOn;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientConfigurationPacketListenerImpl;
 import net.minecraft.client.multiplayer.CommonListenerCookie;
@@ -22,5 +23,6 @@ public abstract class ConfigurationMixin {
         Companion.forget();
         Moves.forget();
         OwnBody.forget();
+        WalkOn.forget();
     }
 }

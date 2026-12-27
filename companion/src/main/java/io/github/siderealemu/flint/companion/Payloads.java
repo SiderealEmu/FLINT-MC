@@ -34,6 +34,9 @@ public final class Payloads {
         if (id.equals(OwnBodyPayload.TYPE.id())) {
             return OwnBodyPayload.CODEC;
         }
+        if (id.equals(WalkOnPayload.TYPE.id())) {
+            return WalkOnPayload.CODEC;
+        }
         if (id.equals(MovePayload.TYPE.id())) {
             return MovePayload.CODEC;
         }
@@ -43,7 +46,7 @@ public final class Payloads {
     /** Whether a payload is one of them. */
     public static boolean isOurs(CustomPacketPayload payload) {
         return payload instanceof BlocksPayload || payload instanceof ShapesPayload || payload instanceof LookPayload || payload instanceof MovesPayload
-            || payload instanceof OwnBodyPayload || payload instanceof MovePayload;
+            || payload instanceof OwnBodyPayload || payload instanceof WalkOnPayload || payload instanceof MovePayload;
     }
 
     /** Take one from the server, and answer it if it wants an answer. */
@@ -62,6 +65,7 @@ public final class Payloads {
                 }
             }
             case OwnBodyPayload body -> OwnBody.take(body);
+            case WalkOnPayload walk -> WalkOn.take();
             case MovePayload play -> Moves.play(play);
             default -> {
             }

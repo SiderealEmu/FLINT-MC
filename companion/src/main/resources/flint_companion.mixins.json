@@ -13,6 +13,7 @@
     "HumanoidModelMixin",
     "ItemStackMixin",
     "LevelExtractorMixin",
+    "LoadingScreenMixin",
     "MinecraftMixin",
     "PayloadCodecMixin",
     "PayloadsMixin"

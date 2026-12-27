@@ -3,3 +3,16 @@
 
 # A Bedrock player raises a shield by sneaking, a Java player with the use button.
 blocks an arrow: Java onInteract, Bedrock onToggleSneak
+
+# A Java game asks in turn for the block with the main hand, for the item in it and for the other hand, as long as nothing
+# came of it. A Bedrock game says once what was clicked.
+puts a block where they stand: Java onInteract
+clicks stone with nothing: Java onInteract
+clicks stone with a stick: Java onInteract
+
+# A Java player gets off with the sneak key. A Bedrock game says that they get off.
+rides a pig: Java onToggleSneak
+rides a minecart: Java onToggleSneak
+
+# How much there is in a chicken is a matter of luck.
+kills a chicken: Java onEntityDrops, Java onExperience, Bedrock onEntityDrops, Bedrock onExperience
