@@ -123,6 +123,9 @@ impl Play {
     /// A system message: not for a client that hides chat in its settings, unless it goes
     /// above the hotbar (vanilla `acceptsSystemMessages`).
     pub(super) fn system_chat(&mut self, text: &Text, overlay: bool) {
+        if overlay {
+            self.above_hotbar(text);
+        }
         if self.chat_mode != 2 || overlay {
             self.raw_system_chat(text, overlay);
         }
@@ -406,6 +409,9 @@ impl Play {
                     TitleKind::Subtitle => cb::SET_SUBTITLE_TEXT,
                     TitleKind::ActionBar => cb::SET_ACTION_BAR_TEXT,
                 };
+                if let TitleKind::ActionBar = kind {
+                    self.above_hotbar(text);
+                }
                 self.c.send(id, |b| put_text(b, text));
             }
             CmdEvent::TitleTimes { fade_in, stay, fade_out } => {

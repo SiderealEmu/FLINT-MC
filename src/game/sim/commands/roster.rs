@@ -55,6 +55,7 @@ struct Roster {
 struct Member {
     place: (i32, u32),
     id: i32,
+    player: bool,
     pos: [f64; 3],
     bb: Aabb,
 }
@@ -71,6 +72,10 @@ impl Sim {
     pub(super) fn find_kept(&mut self, look: &Look, every_dim: bool, found: &mut Vec<Hit>) -> bool {
         let sel = look.sel;
         if sel.whom == 0 || sel.current || !matches!(sel.target, Target::Selector(_)) || self.knows().is_some() {
+            return false;
+        }
+        // (If only players can have the scores that are asked for, a search is as quick.)
+        if !self.may_score(sel).1 && sel.filters.iter().any(|f| matches!(f, Filter::Scores(_))) {
             return false;
         }
         let (of, key) = ((self.tick, crate::data::items::overlay_load()), (sel.whom ^ every_dim as u64, self.dim()));
@@ -219,19 +224,32 @@ impl Sim {
     /// Add those a selector means from where it is asked now, in vanilla's order.
     fn pick_kept(&self, look: &Look, them: &[Member], found: &mut Vec<Hit>) {
         let sel = look.sel;
+        // Of many only those who have a score that is asked for.
+        let few: Vec<Member>;
+        let them = match if them.len() > 4 { self.few_scored(sel, them.len()) } else { None } {
+            Some(scored) => {
+                let mut ids: Vec<i32> = scored.iter().filter_map(|&u| self.mobs.list.by_uuid(u).or_else(|| self.entities.by_uuid(u))).collect();
+                ids.sort_unstable();
+                few = them.iter().filter(|m| m.player || ids.binary_search(&m.id).is_ok()).cloned().collect();
+                &few[..]
+            }
+            None => them,
+        };
         let near = |m: &Member| look.area.as_ref().is_none_or(|a| m.bb.intersects(a)) && sel.reaches(m.pos, look.pos);
         let hit = |m: &Member| Hit { id: m.id, dist: dist_sqr(m.pos, look.pos) };
-        let land = sel.include_entities;
         let more = look.tag.is_some() || sel.filters.iter().any(|f| !of_itself(f));
         let is = |m: &Member| {
             if !look.hidden.is_empty() && look.hidden.contains(&m.id) {
                 return false;
             }
-            if !more && !land {
+            if !m.player && !self.land_shown(look, m.pos) {
+                return false;
+            }
+            if !more {
                 return true;
             }
             let Some(e) = self.seen(m.id) else { return false };
-            look.tag.is_none_or(|t| e.has_tag(t)) && self.in_sight(look, e) && sel.filters.iter().all(|f| of_itself(f) || self.asks(look, e, f))
+            look.tag.is_none_or(|t| e.has_tag(t)) && sel.filters.iter().all(|f| of_itself(f) || self.asks(look, e, f))
         };
         if look.any {
             found.extend(them.iter().find(|m| near(m) && is(m)).map(hit));
@@ -287,7 +305,7 @@ impl Roster {
 impl Member {
     fn of(e: Seen, every_dim: bool) -> Member {
         let place = if let Seen::Player(p) = e && every_dim { p.online_place() } else { e.place() };
-        Member { place, id: e.id(), pos: e.pos(), bb: e.bb() }
+        Member { place, id: e.id(), player: matches!(e, Seen::Player(_)), pos: e.pos(), bb: e.bb() }
     }
 }
 
@@ -309,6 +327,7 @@ mod tests {
         let mut dice = fastrand::Rng::with_seed(7);
         let ids: Vec<i32> = (0..4).map(|i| join(&mut t, [i as f64 * 2.0 + 0.5, -60.0, 0.5]).0).collect();
         t.console_command("scoreboard objectives add n dummy", false);
+        t.console_command("scoreboard objectives add m dummy", false);
         t.console_command("team add red", false);
         for kind in ["cow", "marker", "item", "armor_stand"] {
             for i in 0..6 {
@@ -320,13 +339,15 @@ mod tests {
             "@a[scores={n=1..}]", "@a[team=red]", "@a[x_rotation=..0]", "@a[name=p1001]", "@e", "@n", "@n[tag=t1]", "@e[tag=t0,distance=..9]", "@e[type=cow]", "@e[type=cow,limit=1]",
             "@e[type=!cow,distance=..7]", "@e[type=item,sort=nearest]", "@n[type=marker,tag=t2]", "@e[type=player,distance=..4]", "@e[dx=6,dy=3,dz=6]", "@e[tag=t1,scores={n=2}]", "@e[tag=]",
             "@e[nbt={OnGround:1b}]", "@n[distance=1..]", "@e[x=0,y=-60,z=0,distance=..3,limit=2]", "@e[type=#skeletons]", "@e[tag=t0,tag=t1]", "@e[sort=random,type=cow]", "@e[team=!red,tag=t2]",
+            "@e[scores={n=2..}]", "@e[scores={n=..0},type=cow]", "@e[scores={n=1..,m=..3},distance=..8]", "@n[scores={m=4..}]", "@e[type=!cow,scores={m=0..9},limit=2]", "@a[scores={m=5..}]",
+            "@e[tag=t9]", "@a[tag=t9,distance=..9]", "@e[scores={gone=1}]", "@e[scores={m=1..},tag=!t0,sort=furthest]", "@e[predicate=nobody:knows,scores={n=1..}]",
         ];
         let mut kept = 0;
         for _ in 0..400 {
             let who = asked[dice.usize(..asked.len())];
             let other = asked[dice.usize(..asked.len())];
             let (x, z, n) = (dice.i32(-9..9), dice.i32(-9..9), dice.i32(0..3));
-            let change = match dice.u8(..16) {
+            let change = match dice.u8(..21) {
                 0 => format!("tag @e[sort=random,limit=2] add t{n}"),
                 1 => format!("tag @e[sort=random,limit=2] remove t{n}"),
                 2 => format!("tp @e[sort=random,limit=1] {x} -60 {z}"),
@@ -340,6 +361,11 @@ mod tests {
                 10 => format!("execute in overworld run tp @r {x} -60 {z}"),
                 11 => format!("data merge entity @e[type=!player,sort=random,limit=1] {{Tags:[\"t{n}\"]}}"),
                 12 => format!("summon item {x} -60 {z} {{Item:{{id:dirt}},Tags:[\"t{n}\"]}}"),
+                13 => format!("scoreboard players add @e[sort=random,limit=9] m {n}"),
+                14 => format!("scoreboard players reset @e[sort=random,limit=5] {}", ["n", "m", ""][dice.usize(..3)]),
+                15 => format!("scoreboard players operation @e[sort=random,limit=4] m -= @r n"),
+                16 => format!("tag @e[sort=random,limit=1] {} t9", ["add", "remove"][dice.usize(..2)]),
+                17 => format!("scoreboard players set #sign m {}", x * 9),
                 _ => "say nothing".to_string(),
             };
             let lines = [

@@ -35,6 +35,12 @@ CASES = {
     'nearest': (['execute positioned 8 -60 8 as @e[type=marker,distance=..6,limit=1,sort=nearest] run scoreboard players add #n speed 1',
                  'execute positioned 8 -60 8 if entity @e[type=pig,distance=..3] run scoreboard players add #n speed 1'], 10),
     'scored': (['execute as @e[scores={speed=1..},tag=speed_m] run scoreboard players set @s speed 1'], 5),
+    # (Most lines that packs run every tick are for somebody who is not there.)
+    'idle_scores': (['execute as @e[scores={speed_t=5000..}] run scoreboard players add #x speed 1', 'execute as @a[scores={speed_t=5000..}] run scoreboard players add #x speed 1',
+                     'execute at @e[type=pig,scores={speed_t=5000..}] run scoreboard players add #x speed 1', 'execute if entity @e[tag=speed_m,scores={speed_t=5000..}] run scoreboard players add #x speed 1'], 5),
+    'idle_tags': (['execute as @e[tag=speed_none] run scoreboard players add #x speed 1', 'execute as @a[tag=speed_none] at @s run scoreboard players add #x speed 1',
+                   'execute if entity @e[type=marker,tag=speed_none,distance=..5] run scoreboard players add #x speed 1'], 5),
+    'timers': (['scoreboard players add @e[tag=speed_m] speed_t 1', 'execute as @e[scores={speed_t=100..}] run scoreboard players set @s speed_t 0'], 2),
     'nbt': (['execute as @e[type=pig,nbt={NoAI:1b}] run scoreboard players add @s speed 1'], 1),
     'entity_data': (['execute as @e[type=marker,limit=20] run data modify entity @s data.n set value 3',
                      'execute as @e[type=marker,limit=20] store result score @s speed run data get entity @s data.n'], 2),
@@ -108,7 +114,8 @@ SETUP = ['scoreboard objectives add speed dummy', 'scoreboard players set #a spe
         [f'summon marker {x} -60 {z} {{Tags:["speed_m"],data:{{n:1}}}}' for x in range(0, 16) for z in range(0, 16)] + \
         [f'summon pig {x} -60 {z} {{NoAI:1b,Tags:["speed_p"],Silent:1b}}' for x in range(1, 16, 2) for z in range(1, 16, 2)] + \
         ['summon marker 3 -60 3 {Tags:["speed_m","speed_one"]}', 'summon pig 6 -60 6 {NoAI:1b,Tags:["speed_p","speed_two"],Silent:1b}',
-         'summon marker 7 -60 7 {UUID:[I;0,0,0,119],Tags:["speed_m"]}', 'summon text_display 8 -60 9 {Tags:["speed_m"],text:"x"}', 'team add speed', 'bossbar add speed:bar "bar"']
+         'summon marker 7 -60 7 {UUID:[I;0,0,0,119],Tags:["speed_m"]}', 'summon text_display 8 -60 9 {Tags:["speed_m"],text:"x"}', 'team add speed', 'bossbar add speed:bar "bar"',
+         'scoreboard objectives add speed_t dummy', 'execute as @e[tag=speed_m] store result score @s speed_t run random value 1..99']
 
 
 def write(world):
