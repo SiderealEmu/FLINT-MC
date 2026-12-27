@@ -466,7 +466,7 @@ impl Sim {
                 self.contents_changed(pos);
             }
             if !self.ticking.contains(&pos) {
-                self.hopper_used.insert(pos, self.tick);
+                self.containers.used(&pos, self.tick);
             }
             if !unseen {
                 self.store_container(pos, false);

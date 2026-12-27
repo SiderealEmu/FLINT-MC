@@ -1990,8 +1990,22 @@ impl Sim {
         if registry().is_custom(state) {
             self.plugin_contents_changed(p);
         }
+        if !self.world.comparator_near(&self.near, p) {
+            #[cfg(test)]
+            assert!(!self.comparator_beside(p), "a comparator beside {p:?} was not noted");
+            return;
+        }
         if behavior::analog_output(state) || self.comparator_beside(p) {
             self.update_neighbour_for_output_signal(p, kind::block(state));
+        }
+    }
+
+    /// The same for a container of this type. (Mostly nobody asks what one holds, and then the land
+    /// there need not be looked at.)
+    #[inline]
+    pub(super) fn stacks_changed(&mut self, p: P, ty: &str) {
+        if self.world.comparator_near(&self.near, p) || crate::data::block_entities::of_plugin(ty) {
+            self.contents_changed(p);
         }
     }
 

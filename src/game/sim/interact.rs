@@ -385,7 +385,7 @@ impl Sim {
             self.load_container(pos);
         }
         self.unpack_loot(pos, None);
-        self.hopper_used.insert(pos, self.tick);
+        self.containers.used(&pos, self.tick);
         self.containers.get_mut(&pos)
     }
 
@@ -467,7 +467,6 @@ impl Sim {
             }
         } else if k.stores() && kind::block(old) != kind::block(new) {
             self.containers.remove(&pos);
-            self.hopper_used.remove(&pos);
             if k != Ib::Shelf {
                 self.update_neighbour_for_output_signal(pos, kind::block(old));
             }

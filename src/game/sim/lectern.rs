@@ -355,7 +355,6 @@ impl Sim {
     /// The lectern was replaced by another block: open screens close.
     pub(super) fn lectern_replaced(&mut self, pos: P) {
         self.containers.remove(&pos);
-        self.hopper_used.remove(&pos);
         self.lectern_close_viewers(pos);
     }
 

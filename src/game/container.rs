@@ -42,6 +42,9 @@ pub struct BlockInv {
     pub saved: u32,
     /// The version when it was last looked at for whether to write it (`Sim::store_containers`).
     pub looked: u32,
+    /// The tick a hopper or something like it last reached into it. 0: nobody has since it is here, or
+    /// it is not let go for that (`Sim::store_containers`).
+    pub used: u64,
     /// The block entity's other saved fields (CustomName, Lock, LootTable...), kept as is.
     pub rest: Compound,
     /// A furnace's or brewing stand's working state.
@@ -82,7 +85,7 @@ impl BlockInv {
         if let Some(m) = &mut machine {
             m.loaded(&items);
         }
-        BlockInv { items, ty, version: 0, watched: false, saved: 0, looked: 0, rest, machine, machine_dirty: false }
+        BlockInv { items, ty, version: 0, watched: false, saved: 0, looked: 0, used: 0, rest, machine, machine_dirty: false }
     }
 
     /// The block entity as saved (without id and position, which the world adds).
