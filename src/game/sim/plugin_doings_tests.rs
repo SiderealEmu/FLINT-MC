@@ -139,7 +139,7 @@ fn plugins_hear_of_orbs_and_shots() {
         s.players.get_mut(&id).unwrap().xp_delay = 0;
         let at = s.players[&id].snap.pos;
         s.spawn_entity([at.x, at.y, at.z], [0.0; 3], Body::Xp { value: 5, count: 1 });
-        s.pickups();
+        s.pickups(None);
     };
     orb(&mut s);
     assert_eq!((told(&mut s, &mut rx), s.players[&id].xp_total), (vec!["p1000 learns 5".to_string()], 5));

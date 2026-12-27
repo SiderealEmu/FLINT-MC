@@ -321,32 +321,30 @@ impl Sim {
     /// saw, so a new objective fills in at the next change, and a respawned player (a new
     /// player in vanilla) writes them all again.
     pub(in crate::game::sim) fn update_stat_scores(&mut self) {
-        let mut stats: Vec<(i32, bool, [i32; 6])> = self
-            .players
-            .all()
-            .map(|p| {
-                let armor = p.attr_values[crate::game::attribute::ARMOR as usize].floor() as i32;
-                // (The health as it is: from 20 to 19.5 is a change that writes 20.)
-                (p.snap.id, p.dead || p.portal.won_game, [(p.health + p.absorption).to_bits() as i32, p.food as i32, p.env.air, armor, p.xp_total, p.xp_level])
-            })
-            .collect();
-        stats.sort_unstable_by_key(|s| s.0);
-        for (id, gone, v) in stats {
-            let c = self.cmd.conns.entry(id).or_default();
-            if c.gone && !gone {
-                c.scores = [i32::MIN; 6];
-            }
-            c.gone = gone;
-            let last = std::mem::replace(&mut c.scores, v);
-            if last == v || self.cmd.scores.objectives.is_empty() {
-                continue;
-            }
-            let holder = self.score_name(id);
-            for i in (0..6).filter(|&i| v[i] != last[i]) {
-                let value = if i == 0 { f32::from_bits(v[0] as u32).ceil() as i32 } else { v[i] };
-                for at in self.cmd.scores.with_criterion(READ_ONLY[i]).to_vec() {
-                    self.change_score(at, &holder, |_| value);
-                }
+        let mut ids: Vec<i32> = self.players.all().filter(|p| p.turn_ended != self.tick).map(|p| p.snap.id).collect();
+        ids.sort_unstable();
+        ids.into_iter().for_each(|id| self.follow_player(id));
+    }
+
+    /// The same for one player.
+    pub(in crate::game::sim) fn follow_player(&mut self, id: i32) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let gone = p.dead || p.portal.won_game;
+        if std::mem::replace(&mut p.scores_of_dead, gone) && !gone {
+            p.scores_seen = [i32::MIN; 6];
+        }
+        let armor = p.attr_values[crate::game::attribute::ARMOR as usize].floor() as i32;
+        // (The health as it is: from 20 to 19.5 is a change that writes 20.)
+        let v = [(p.health + p.absorption).to_bits() as i32, p.food as i32, p.env.air, armor, p.xp_total, p.xp_level];
+        let last = std::mem::replace(&mut p.scores_seen, v);
+        if last == v || !self.knows().map_or_else(|| self.cmd.scores.follows_players(), |s| s.player_objectives) {
+            return;
+        }
+        let holder = self.score_name(id);
+        for i in (0..6).filter(|&i| v[i] != last[i]) {
+            let value = if i == 0 { f32::from_bits(v[0] as u32).ceil() as i32 } else { v[i] };
+            for at in self.cmd.scores.with_criterion(READ_ONLY[i]).to_vec() {
+                self.change_score(at, &holder, |_| value);
             }
         }
     }

@@ -323,7 +323,7 @@ fn the_first_to_join_takes_what_all_can_reach() {
     for round in 0..4 {
         t.spawn_entity([0.5, -60.0, 0.5], [0.0; 3], Body::Xp { value: 3, count: 1 });
         t.players.values_mut().for_each(|p| p.xp_delay = 0);
-        t.pickups();
+        t.pickups(None);
         let score = |id: &i32| t.players[id].score;
         assert_eq!(ids.iter().map(score).collect::<Vec<_>>()[..3], [3 * (round + 1), 0, 0]);
     }

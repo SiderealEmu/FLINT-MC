@@ -284,8 +284,6 @@ impl Sim {
         const NOT: ([f64; 3], bool) = ([0.0; 3], false);
         let Some(p) = self.players.get_mut(&id) else { return NOT };
         p.melee.slid = [0.0; 3];
-        // `Player.tick`: a spectator never stands.
-        p.melee.grounded &= p.gamemode != 3;
         // (`Entity.move` of a body that was taken out of the world makes no sound.)
         if p.body_gone() {
             return NOT;
@@ -305,7 +303,6 @@ impl Sim {
             return NOT;
         }
         if p.vehicle.is_some() {
-            p.melee.grounded = false;
             let g = p.pull();
             let Some(p) = self.players.get(&id) else { return NOT };
             // (`rideTick` stopped it; who bumped into it since counts.)

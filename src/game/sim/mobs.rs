@@ -1584,7 +1584,7 @@ impl Sim {
         self.entities_come_and_go();
         self.entities_have_their_turns(super::turns::Who::Mobs);
         if !self.turns_due {
-            self.projectile_pickups();
+            self.projectile_pickups(None);
             self.players_meet_others();
         }
         self.after_the_turns();
