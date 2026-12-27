@@ -5,6 +5,8 @@
     found.py play <vanilla game>:<rcon> <flint game>:<rcon> REPORTS [-d "DEED;..."]
     found.py play <flint game>:<rcon> <another flint's game>:<rcon>:<bedrock port> REPORTS    (there Ann plays on Bedrock)
                                                                     (a "-" for a server: only the other one)
+                                                                    (-m [baby]: every living thing is clicked instead, -b: every block, -i: every item used, -k: every living thing hit and killed;
+                                                                    -o with one of these: items and clicks of the other hand)
     found.py compare <vanilla world> <flint world> [second vanilla world]    (after `save-all flush` on all)
 
 Data packs run functions in the middle of things: an advancement's reward as its trigger is told, an
@@ -246,7 +248,7 @@ def screens():
 def about(acts):
     """What lies in the hand, the block in front and who is there, for COUNTED."""
     last = lambda pattern, other: ([m for a in acts if isinstance(a, str) for m in re.findall(pattern, a)] or [other])[-1]  # noqa: E731
-    return {"held": last(r"weapon\.mainhand with (?!air)(\w+)", "stone"), "block": last(r"^setblock 0 -60 2 (\w+)", "stone"), "mob": last(r"^summon (?!item )(\w+)", "zombie")}
+    return {"held": last(r"weapon\.(?:main|off)hand with (?!air)(\w+)", "stone"), "block": last(r"^setblock 0 -60 2 (\w+)", "stone"), "mob": last(r"^summon (?!item )(\w+)", "zombie")}
 
 
 def pack(jar, folder, *only):
@@ -425,6 +427,30 @@ def every_mob(reports):
             yield f"{i} to a {'young ' * young}{kind}", [MOB.format(kind, ",Age:-9999,IsBaby:1b" if young else ""), 1, HAND + i + ("" if i in single else " 3"), ("touch", kind), 1, ("rest", 0.1), ("touch", kind), 2, ("close",)]
 
 
+def every_block(reports):
+    """Every block clicked with an empty hand, a stick and a block (`play … -b`)."""
+    not_there = "air cave_air void_air water lava moving_piston end_portal end_gateway nether_portal".split()
+    for block in sorted(k.removeprefix("minecraft:") for k in json.load(open(f"{reports}/registries.json"))["minecraft:block"]["entries"]):
+        for i in () if block in not_there else ("air", "stick", "stone 3"):
+            yield f"{i} at a {block}", [f"setblock 0 -60 2 {block}", 1, HAND + i, UP, 1, ("rest", 0.1), FACE, 2, ("close",)]
+
+
+def every_item(reports):
+    """Every item used on the ground and into the air (`play … -i`)."""
+    for i in sorted(k.removeprefix("minecraft:") for k in json.load(open(f"{reports}/registries.json"))["minecraft:item"]["entries"] if k != "minecraft:air"):
+        yield f"{i} at a stone", [HAND + i, CLICK, 1, ("rest", 0.1), HAND + i, ("use",), 1, ("release",), 2, ("close",)]
+
+
+def every_fight(reports):
+    """Every living thing hit and killed with a sword, an arrow and a snowball (`play … -k`)."""
+    sword, arrow = HAND + "iron_sword", ["summon arrow 0.5 -59.8 1.2 {Motion:[0.0,0.0,1.5],Tags:[shot]}", "data modify entity @n[type=arrow] Owner set from entity Ann UUID", 25]
+    for kind in sorted(k.removeprefix("minecraft:").removesuffix("_spawn_egg") for k in json.load(open(f"{reports}/registries.json"))["minecraft:item"]["entries"] if k.endswith("_spawn_egg")):
+        for state, more in (("", ""), ("dying ", ",Health:1f")):
+            yield f"iron_sword at a {state}{kind}", ["time set midnight", MOB.format(kind, more), 1, sword, ("rest", 0.4), ("hit", kind), 1, ("rest", 0.4), ("hit", kind), 25]
+            yield f"arrow at a {state}{kind}", ["time set midnight", MOB.format(kind, more), 1, sword, *arrow]
+        yield f"snowball at a {kind}", ["time set midnight", MOB.format(kind, ""), 1, HAND + "snowball 3", ("walk", 0.5, -60, 0.6), ("rest", 0.1), ("use",), 10]
+
+
 def play(v, f, reports, only=()):
     """Both servers' Ann does all of it, in a game that stands still but for the ticks it is given."""
     import concurrent.futures as c
@@ -434,9 +460,11 @@ def play(v, f, reports, only=()):
         pp.tf.Bot.kinds[reg.removeprefix("minecraft:")] = {e["protocol_id"]: n for n, e in x["entries"].items()}
     pp.javabot.HOST = "127.0.0.1"
     todo = []
-    for name, acts in every_mob(reports) if "-m" in sys.argv else deeds():
+    for name, acts in {"-m": every_mob, "-b": every_block, "-i": every_item, "-k": every_fight}.get(next((a for a in sys.argv if a in ("-m", "-b", "-i", "-k")), ""), lambda _: deeds())(reports):
         if name.endswith("(Java)") and (v + f).count(":") - (v != "-") - (f != "-"):
             continue
+        if "-o" in sys.argv:
+            name, acts = f"{name}, other hand", [a.replace("weapon.mainhand", "weapon.offhand") if isinstance(a, str) else a for a in acts]
         ways = ("1", "3", "creative") if any(isinstance(a, str) and "$" in a for a in acts) else ("",)
         todo += [(f"{name}, {w}".rstrip(", "), [a.replace("$", w if w == "3" else "1") if isinstance(a, str) else a for a in acts], w) for w in ways if not only or name in only]
 
@@ -447,6 +475,7 @@ def play(v, f, reports, only=()):
             s = BedrockSide("bedrock", int(rcon), int(game), int(bedrock[0]), None, ("Ann", "Bob"))
         else:
             s = pp.Side(("vanilla", "flint")[i], int(rcon), int(game), None, ("Ann", "Bob"))
+            s.hand = int("-o" in sys.argv)
         s.r.cmd("data modify storage f:f ann set from entity Ann UUID")
         s.r.cmd('data modify storage f:f deed set value ""')
         for name, acts, way in todo:
