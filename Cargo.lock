@@ -960,6 +960,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "ctr 0.9.2",
+ "dimpl",
  "fastrand",
  "flate2",
  "futures-util",
