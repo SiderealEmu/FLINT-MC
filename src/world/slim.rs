@@ -1,4 +1,4 @@
-//! A number, something in a box, or cubes (`Bricks`): in the room of one pointer.
+//! A number, something in a box, cubes (`Bricks`) or a `Veil`: in the room of one pointer.
 //!
 //! A chunk has a hundred places for blocks, biomes and light, and in most of them is one number:
 //! the air, the open sky, the dark of the rock. As an `enum` each of them took as much as the
@@ -6,6 +6,7 @@
 //! Pointers have bits to spare at their lower end, and those say here what is meant.
 
 use super::bricks::Bricks;
+use super::veil::Veil;
 use std::marker::PhantomData;
 use std::mem::ManuallyDrop;
 use std::ptr::NonNull;
@@ -16,10 +17,12 @@ const CUBES: usize = 0;
 const PLAIN: usize = 1;
 const NUMBER: usize = 2;
 const CELLS: usize = 3;
+/// With `NUMBER`: it is none, but the place of a box with a `Veil`. (That of a number is not set.)
+const VEIL: usize = 4;
 
-pub struct Slim<T>(NonNull<u8>, PhantomData<(Box<T>, Bricks)>);
+pub struct Slim<T>(NonNull<u8>, PhantomData<(Box<T>, Bricks, Box<Veil>)>);
 
-/// SAFETY: it is one of the four, and is as they are.
+/// SAFETY: it is one of the five, and is as they are.
 unsafe impl<T: Send> Send for Slim<T> {}
 unsafe impl<T: Sync> Sync for Slim<T> {}
 
@@ -30,6 +33,7 @@ pub enum Seen<'a, T> {
     Cubes(&'a Bricks),
     /// What `zoomed::lay` wrote.
     Cells(&'a [u16]),
+    Veiled(&'a Veil),
 }
 
 impl<T> Slim<T> {
@@ -59,6 +63,25 @@ impl<T> Slim<T> {
         s
     }
 
+    pub fn veiled(v: Box<Veil>) -> Self {
+        const { assert!(align_of::<Veil>() > (TAG | VEIL), "the tag needs these bits") };
+        let p = Box::into_raw(v).cast::<u8>();
+        // SAFETY: a box is never null.
+        Slim(unsafe { NonNull::new_unchecked(p.map_addr(|a| a | NUMBER | VEIL)) }, PhantomData)
+    }
+
+    /// The box with a `Veil`, if there is one.
+    #[inline(always)]
+    fn veil(&self) -> Option<*mut Veil> {
+        let p = self.0.as_ptr();
+        (p.addr() & (TAG | VEIL) == NUMBER | VEIL).then(|| p.map_addr(|a| a & !(TAG | VEIL)).cast())
+    }
+
+    pub fn veil_mut(&mut self) -> Option<&mut Veil> {
+        // SAFETY: `veiled` got it from a box, which this owns, and nobody else has it while this is borrowed.
+        self.veil().map(|v| unsafe { &mut *v })
+    }
+
     /// The place in memory of `cells`.
     fn place(&self) -> ManuallyDrop<Bricks> {
         debug_assert_eq!(self.tag(), CELLS);
@@ -86,7 +109,11 @@ impl<T> Slim<T> {
             PLAIN => Seen::Plain(unsafe { &*self.boxed() }),
             // SAFETY: it stays there for as long as this does.
             CELLS => Seen::Cells(unsafe { &*(self.place().raw() as *const [u16]) }),
-            _ => Seen::Number((self.0.as_ptr().addr() >> 8) as u16),
+            _ => match self.veil() {
+                None => Seen::Number((self.0.as_ptr().addr() >> 8) as u16),
+                // SAFETY: `veiled` got it from a box, which this owns.
+                Some(v) => Seen::Veiled(unsafe { &*v }),
+            },
         }
     }
 
@@ -106,7 +133,11 @@ impl<T> Drop for Slim<T> {
             CUBES => unsafe { (&raw mut *self).cast::<Bricks>().drop_in_place() },
             PLAIN => drop(unsafe { Box::from_raw(self.boxed()) }),
             CELLS => drop(ManuallyDrop::into_inner(self.place())),
-            _ => {}
+            _ => {
+                if let Some(v) = self.veil() {
+                    drop(unsafe { Box::from_raw(v) });
+                }
+            }
         }
     }
 }
@@ -118,6 +149,7 @@ impl<T: Clone> Clone for Slim<T> {
             Seen::Plain(v) => Self::plain(v.clone()),
             Seen::Cubes(b) => Self::cubes(b.clone()),
             Seen::Cells(_) => Self::cells(Bricks::clone(&self.place())),
+            Seen::Veiled(v) => Self::veiled(Box::new(v.clone())),
         }
     }
 }

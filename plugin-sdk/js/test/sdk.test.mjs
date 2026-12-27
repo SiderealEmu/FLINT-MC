@@ -1376,7 +1376,7 @@ test('what an item can have stands beside its name', async () => {
       gives({ id: 'stone', color: 5, components: ' {"minecraft:lore":[]} ' })
       gives({ id: 'stone', color: 5, components: '{}' })
       gives({ id: 'player_head', owner: 'Steve', attributes: [{ type: 'armor' }], rarity: 'rare' })
-      for (const odd of [{ color: 'red' }, { flags: ['HIDE_ENCHANTS'] }, { data: 5 }, { texture: 'ruby.png' }, { attributes: { armor: 5 } }, { colours: 1 }]) gives({ id: 'stone', ...odd })
+      for (const odd of [{ color: 'rouge' }, { flags: ['HIDE_ENCHANTS'] }, { data: 5 }, { texture: 'ruby.png' }, { attributes: { armor: 5 } }, { colours: 1 }]) gives({ id: 'stone', ...odd })
     },
   }`)
   plugin.enable()
@@ -1394,6 +1394,89 @@ test('what an item can have stands beside its name', async () => {
   const hints = ['components: {"dyed_color"', 'components: {"tooltip_display"', 'components: {"custom_data"', 'components: {"item_model"', 'components: {"attribute_modifiers"', '"colours", which means nothing']
   assert.equal(said.length, hints.length)
   hints.forEach((hint, i) => assert.ok(said[i].includes(hint), said[i]))
+})
+
+test('colours by their names, what a camera looks at, the middle of a border', async () => {
+  const { plugin, take } = await run(`import { server } from 'flint-plugin'
+  export default {
+    onJoin(player) {
+      const says = call => { try { call() } catch (error) { console.log(error.message) } }
+      player.fadeScreen('black', 1, 2, 3)
+      player.fadeScreen('Light Blue', 1, 2, 3)
+      player.fadeScreen('#ff8800', 1, 2, 3)
+      says(() => player.fadeScreen('rouge', 1, 2, 3))
+      player.giveItem({ id: 'leather_boots', color: 'red' })
+      player.giveItem({ id: 'leather_boots', color: 'dark_red' })
+      player.moveCamera([{ at: [0, 64, 0], lookAt: [0, 64, 10] }, { at: { x: 1, y: 80, z: 2 }, lookAt: player, ticks: '1s' }])
+      says(() => player.moveCamera([{ position: [0, 64, 0] }]))
+      server.setBorder('overworld', { center: [10, -20], size: 100 })
+      server.setBorder('overworld', { center: player, size: 100 })
+      says(() => server.placeTemplate('house', [0, 64, 0], { rotation: 90 }))
+      for (const turn of [90, -90, '180', 360, 'left']) server.placeTemplate('house', [0, 64, 0], { turn })
+      says(() => server.placeTemplate('house', [0, 64, 0], { turn: 45 }))
+    },
+  }`)
+  plugin.enable()
+  plugin.events.onJoin({ ...player, location: { dimension: { tag: 'nether' }, x: 1, y: 70, z: 2, yaw: 0, pitch: 0 } })
+  const all = plain(take())
+  const of = wanted => all.filter(([call]) => call === wanted).map(([, ...values]) => values)
+  assert.deepEqual(of('fadeScreen').map(([, color]) => color), [0, 0x3ab3da, 0xff8800])
+  assert.deepEqual(of('giveItem').map(([, { components }]) => components), ['{"minecraft:dyed_color":11546150}', '{"minecraft:dyed_color":11141120}'])
+  const [[, [first, second]]] = of('moveCamera')
+  assert.deepEqual([first.at.yaw, first.at.pitch], [0, 0])
+  assert.deepEqual([second.at.dimension, second.at.pitch, second.ticks], [{ tag: 'nether' }, 90, 20])
+  assert.deepEqual(of('setBorder').map(([, { centerX, centerZ, size }]) => [centerX, centerZ, size]), [[10, -20, 100], [1, 2, 100]])
+  assert.deepEqual(of('placeTemplate').map(values => values.at(-1).turn), ['right', 'left', 'around', 'none', 'left'])
+  const said = of('log').map(([, line]) => line)
+  const hints = [`fadeScreen: color is "rouge", not a colour: 'red', '#ff8800' or 0xff8800`, 'did you mean at?', 'did you mean turn?', 'one of none, right, around, left']
+  assert.equal(said.length, hints.length, said.join('\n'))
+  hints.forEach((hint, i) => assert.ok(said[i].includes(hint), said[i]))
+})
+
+test('a question and a menu with no more than a title and what is in them', async () => {
+  const { plugin, take } = await run(`import { ask, openMenu } from 'flint-plugin'
+  export default {
+    onJoin(player) {
+      player.ask('Sure?')
+      player.ask('Sure?', { yes: 'Join', no: 'No' })
+      ask(player, 'Where to?', ['Home', 'Spawn'])
+      player.ask('Sure?', { body: 'It costs 5' })
+      player.openMenu('Shop', ['bread', 'apple'])
+      player.openMenu('Shop', { 13: 'bread' }, () => {})
+      openMenu(player, 'Shop', 2, ['bread'])
+      openMenu(player, 'Shop', { rows: 3, items: ['bread'] })
+    },
+  }`, { showForm: () => 1, showMenu: () => 1 })
+  plugin.enable()
+  plugin.events.onJoin(player)
+  const all = plain(take())
+  assert.deepEqual(all.filter(([call]) => call === 'showForm').map(([, , { tag, val }]) => [tag, val.title, val.body, val.yes ?? val.buttons, val.no]), [
+    ['confirm', 'Sure?', '', 'Yes', 'No'], ['confirm', 'Sure?', '', 'Join', 'No'], ['buttons', 'Where to?', '', ['Home', 'Spawn'], undefined], ['confirm', 'Sure?', 'It costs 5', 'Yes', 'No'],
+  ])
+  assert.deepEqual(all.filter(([call]) => call === 'showMenu').map(([, , { title, rows, items }]) => [title, rows, items.map(({ slot, item }) => [slot, item.id])]), [
+    ['Shop', 1, [[0, 'bread'], [1, 'apple']]], ['Shop', 2, [[13, 'bread']]], ['Shop', 2, [[0, 'bread']]], ['Shop', 3, [[0, 'bread']]],
+  ])
+})
+
+test('what a player looks at', async () => {
+  const eyes = { dimension: { tag: 'overworld' }, x: 0, y: 65.62, z: 0, yaw: 0, pitch: 0 }
+  const hit = target => ({ target, x: 0, y: 65, z: 3, distance: 3 })
+  const stone = { tag: 'block', val: { pos: { dimension: { tag: 'overworld' }, x: 0, y: 65, z: 3 }, block: 'minecraft:stone', face: 'north' } }
+  const cow = { tag: 'entity', val: { id: 9, kind: 'minecraft:cow' } }
+  const { plugin, take } = await run(`export default {
+    onJoin(player) {
+      console.log(player.targetBlock()?.block, player.targetBlock(20).pos.z, player.targetEntity(20)?.kind, player.lookingAt(3).distance)
+    },
+    onWake(player) { console.log(player.targetBlock(), player.targetEntity(), player.lookingAt()) },
+  }`, { eyeLocation: () => eyes, raycast: (start, way, far, stops) => (far === 5 && stops.entities ? undefined : hit(stops.entities ? cow : stone)) })
+  plugin.enable()
+  plugin.events.onJoin(player)
+  const all = plain(take())
+  assert.deepEqual(all.filter(([call]) => call === 'raycast').map(([, , way, far, , who]) => [Math.round(way.z), far, who]), [[1, 5, 7], [1, 20, 7], [1, 20, 7], [1, 3, 7]])
+  assert.deepEqual(all.at(-1), ['log', 'info', 'minecraft:stone 3 minecraft:cow 3'])
+  // (Five blocks away there is nobody.)
+  plugin.events.onWake(player)
+  assert.match(plain(take()).at(-1)[2], /minecraft:stone.* undefined undefined$/)
 })
 
 test('the tags of a player', async () => {

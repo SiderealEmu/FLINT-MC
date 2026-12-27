@@ -53,10 +53,12 @@ export function hint(name, all, table, call = one => `server.${one}`) {
   const find = word => known.find(([, theirs]) => theirs.split(' ').includes(word))?.[0]
   const word = name.toLowerCase().replaceAll('_', '')
   const short = word.replace(/players?/, '')
-  // (`player.device`: others get it with `getDevice()`.)
-  const found = find(word) ?? all.find(one => one.toLowerCase() === short) ?? find(short) ?? find(`get${word}`)
+  // (`player.device`: others get it with `getDevice()`. `player.client()`: so does the server.)
+  const found = find(word) ?? all.find(one => [short, `get${word}`].includes(one.toLowerCase())) ?? find(short) ?? find(`get${word}`)
   if (found && !/^[\w ]+$/.test(found)) return found
-  const meant = found?.split(' ') ?? close(name, all)
+  // (`server.border`: they may want to read it or to set it.)
+  const read = all.find(one => one.toLowerCase() === `get${word}`)
+  const meant = found ? [...new Set([...(read ? [read] : []), ...found.split(' ')])] : close(name, all)
   return meant.length ? `did you mean ${meant.map(call).join(', ')}?` : undefined
 }
 

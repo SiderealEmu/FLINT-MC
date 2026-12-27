@@ -112,7 +112,8 @@ class Built:
 
 
 # Calls that the SDK has in it for all plugins (one only in what it says), and what one uses of it that needs them.
-BEHIND: dict[str, list[str]] = {"create_world": [], "get_block": [], "http_send": ["fetch"], "inventory": ["equipment"], "player_by_uuid": ["get_player"], "set_inventory": ["clear_inventory"], "set_slot": ["set_equipment"], "show_form": ["ask"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
+LOOKS = ["looking_at", "target_block", "target_entity"]
+BEHIND: dict[str, list[str]] = {"create_world": [], "eye_location": LOOKS, "get_block": [], "http_send": ["fetch"], "inventory": ["equipment"], "player_by_uuid": ["get_player"], "raycast": LOOKS, "set_inventory": ["clear_inventory"], "set_slot": ["set_equipment"], "show_form": ["ask"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
 
 
 def named_in(folder: Path) -> Callable[[str], bool]:
@@ -203,7 +204,7 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
             return "" if hasattr(places[sort], what) else meant_by and f"did you mean {name}.{meant_by}?"
         if (own := theirs.get(sort)) is None:
             return None
-        if what in own or what in own.values() or what in there or (sort == "Player" and what in ("ask", "open_menu", "clear_inventory")):
+        if what in own or what in own.values() or what in there or (sort == "Player" and what in ("ask", "open_menu", "clear_inventory", *LOOKS)):
             return ""
         briefs = {call: brief for brief, call in own.items()} | {brief: brief for brief in own}
         return meant["hint"](what, own, calls, lambda one: f"{name}.{briefs[one]}(...)" if one in briefs else f"server.{one}")

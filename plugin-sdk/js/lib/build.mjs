@@ -90,8 +90,9 @@ function origins(map, folder) {
   return jumps
 }
 
+const looks = ['lookingAt', 'targetBlock', 'targetEntity']
 /** Calls that the SDK has in it for all plugins, and what one uses of it that needs them. */
-const behind = { findPlayer: ['getPlayer'], getBlock: ['onUse'], httpSend: ['fetch'], inventory: ['equipment'], playerByUuid: ['getPlayer'], setInventory: ['clearInventory'], setSlot: ['setEquipment'], showForm: ['ask'], socketOpen: ['WebSocket'], tcpConnect: ['tcp'], tcpListen: ['tcp'] }
+const behind = { eyeLocation: looks, findPlayer: ['getPlayer'], getBlock: ['onUse'], httpSend: ['fetch'], inventory: ['equipment'], playerByUuid: ['getPlayer'], raycast: looks, setInventory: ['clearInventory'], setSlot: ['setEquipment'], showForm: ['ask'], socketOpen: ['WebSocket'], tcpConnect: ['tcp'], tcpListen: ['tcp'] }
 
 /**
  * Whether a plugin made of these files calls something of the server, by the call's name in JavaScript: its file

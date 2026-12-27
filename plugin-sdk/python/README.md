@@ -131,6 +131,11 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
   `open_menu(player, title="Shop", rows=1, items={0: "diamond", 8: "bread"})`,
   `server.set_inventory(player, {0: "iron_sword", 39: "iron_helmet"})`.
 - A button of a form can have its picture beside it: `buttons=["Bread", {"text": "Sword", "picture": "iron_sword"}]`.
+- With no more than a title a question and a menu are shorter still: `await player.ask("Sure?")`,
+  `await player.ask("Where to?", ["Home", "Spawn"])`, `player.open_menu("Shop", ["bread", "apple"], sell)`.
+- A colour is a name of the chat's or a dye's, `"#ff8800"` or `0xFF8800`: `player.fade_screen("black", 10, 20, 10)`,
+  `{"id": "leather_boots", "color": "red"}`.
+- `player.target_block(20)` and `player.target_entity(20)` are what they look at, or `None`.
 - What a block drops, or a chest holds, can be just named: `drops="ruby"`,
   `drops=["ruby", BlockDrop("stick", chance=0.5)]`.
 - What is as usual can be left out at the end of a call: `server.send_title(player, "Go!")`,

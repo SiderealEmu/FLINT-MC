@@ -122,7 +122,16 @@ class OpenMenu {
   }
 }
 
-export const openMenu = (player, menu) => new OpenMenu(player, menu)
+/** `openMenu(player, 'Shop', ['bread', 'apple'], onClick)`: a title, and what else there is by what it is. */
+function titled(title, more) {
+  const parts = more.map(one => {
+    if (typeof one === 'number') return { rows: one }
+    if (typeof one === 'function') return { onClick: one }
+    return Array.isArray(one) || one instanceof Map || !['items', 'rows', 'open', 'onClick', 'onClose', 'stash'].some(name => name in Object(one)) ? { items: one } : one
+  })
+  return Object.assign({ title }, ...parts)
+}
+export const openMenu = (player, menu, ...more) => new OpenMenu(player, typeof menu === 'string' ? titled(menu, more) : menu)
 
 /** What is to be done for a click. `undefined`: the menu is not one of these. */
 export const clicked = (player, number, slot, click) => shown.get(number)?.told(player, { slot, click })

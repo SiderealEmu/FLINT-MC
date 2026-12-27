@@ -204,7 +204,7 @@ const places = spotsWith()
 /** Whether a `kind` is asked for `field` itself: `player.kick(...)`. */
 const isAsked = (theirs, there, kind, field) =>
   (Object.hasOwn(places, kind) && Object.hasOwn(places[kind], field)) ||
-  (Object.hasOwn(theirs, kind) && (theirs[kind].some(name => name === field || briefly(name) === field) || there.includes(field) || (kind === 'Player' && ['ask', 'openMenu', 'clearInventory'].includes(field))))
+  (Object.hasOwn(theirs, kind) && (theirs[kind].some(name => name === field || briefly(name) === field) || there.includes(field) || (kind === 'Player' && ['ask', 'openMenu', 'clearInventory', 'lookingAt', 'targetBlock', 'targetEntity'].includes(field))))
 
 /** What is an id of the game, whole. */
 const ids = { Entity: 'kind', ItemStack: 'id', Effect: 'id' }

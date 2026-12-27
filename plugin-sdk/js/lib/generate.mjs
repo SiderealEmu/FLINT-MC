@@ -25,8 +25,8 @@ const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner',
 /** What stands among an item's components, and can be said beside the rest. */
 const BESIDE_AN_ITEM = `  /** This and what follows are among its \`components\`, where most of what an item can have is. */
   unbreakable?: boolean
-  /** Of leather armour: \`0xff0000\`, \`'#ff0000'\`. */
-  color?: number | \`#\${string}\`
+  /** Of leather armour: \`'red'\`, \`'#ff0000'\`, \`0xff0000\`. */
+  color?: number | ColorName | \`#\${string}\`
   /** It shimmers as if it were enchanted, or never does. */
   glow?: boolean
   rarity?: 'common' | 'uncommon' | 'rare' | 'epic'
@@ -46,6 +46,11 @@ const BESIDE_AN_ITEM = `  /** This and what follows are among its \`components\`
   customData?: GameData
 `
 
+/** What else can be said in these, for what they have. */
+const BESIDE = {
+  'camera-shot': '  /** What it looks at from there: a place, a player or a mob. */\n  lookAt?: LocationLike | Somewhere\n',
+  border: '  /** Its middle: `[0, 0]`, a place, a player. */\n  center?: LocationLike | Somewhere | [x: number, z: number]\n',
+}
 /** What stands for these as well. */
 const ALSO = { 'button-picture': '  | (string & {})\n', dimension: '  | `${string}:${string}`\n', 'block-drops': '  | BlockDrop | Array<BlockDrop | string> | (string & {})\n', leftover: '  | (string & {})\n', 'npc-skin': '  | (string & {})\n', 'world-ground': "  | 'flat' | (string & {})\n" }
 const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point', flight: 'boolean', 'open-slot': 'number' }
@@ -190,11 +195,11 @@ function saidOtherwise(api) {
 
 /**
  * What does here what other servers' functions do: names of functions with spaces between them, or a sentence (which
- * names functions as `{set-slot}`, fields as `{.op-level}` and events as `{!chat}`). With each the others' names for it,
+ * names functions as `{set-slot}`, those of the SDKs as `{+target-block}`, fields as `{.op-level}` and events as `{!chat}`). With each the others' names for it,
  * in small letters.
  */
 export function insteadOf() {
-  const say = text => (/^[a-z- ]+$/.test(text) ? text.split(' ').map(camel).join(' ') : text.replace(/\{([.!]?)([a-z-]+)\}/g, (_, what, name) => (what === '.' ? camel(name) : what ? camel(`on-${name}`) : `server.${camel(name)}`)))
+  const say = text => (/^[a-z- ]+$/.test(text) ? text.split(' ').map(camel).join(' ') : text.replace(/\{([.!+]?)([a-z-]+)\}/g, (_, what, name) => (what === '.' || what === '+' ? camel(name) : what ? camel(`on-${name}`) : `server.${camel(name)}`)))
   return Object.fromEntries(Object.entries(instead).map(([meant, theirs]) => [say(meant), theirs.replaceAll('-', '')]))
 }
 
@@ -317,7 +322,8 @@ export function declarations(api) {
     if (saying && name === 'button-form' && member.name === 'buttons') return 'Array<string | { text: string, picture?: ButtonPicture }>'
     if (saying && name === 'content' && member.name === 'recipes') return 'Recipe[] | Recipe | Record<string, Recipe>'
     if (saying && member.name === 'spread' && real(api, member.type).name === 'vec3') return `number | ${is}`
-    if (saying && member.name === 'color') return is.replace(/^number\b/, 'number | `#${string}`')
+    if (saying && member.name === 'color') return is.replace(/^number\b/, 'number | ColorName | `#${string}`')
+    if (saying && name === 'template-placing' && member.name === 'turn') return `${is} | 0 | 90 | 180 | 270`
     if (saying && data[name]?.includes(member.name)) return is.replace(/\bstring\b/, /^(custom-mob|disguise|spawn-entity|merge-entity-data)$/.test(name) ? 'string | EntityData' : 'string | GameData')
     return saying && times[name]?.includes(member.name) ? is.replace(/\bnumber\b/, 'Time') : is
   }
@@ -329,7 +335,8 @@ export function declarations(api) {
     if (kind === 'enum') return `${head}export type ${as} = ${members.map(m => quoted(m.name)).join(' | ')}\n`
     if (kind === 'flags') {
       const fields = members.map(m => `${comment(m.doc, '  ')}  ${camel(m.name)}${saying ? '?' : ''}: boolean\n`).join('')
-      return `${head}export ${saying ? 'type' : 'interface'} ${as} ${saying ? '= ' : ''}{\n${fields}}${saying ? ` | Array<${members.map(m => quoted(camel(m.name))).join(' | ')}>` : ''}\n`
+      const words = members.map(m => quoted(camel(m.name))).join(' | ')
+      return `${head}export ${saying ? 'type' : 'interface'} ${as} ${saying ? '= ' : ''}{\n${fields}}${saying ? ` | ${words} | Array<${words}>` : ''}\n`
     }
     if (kind === 'variant') {
       const cases = members.map(m => {
@@ -361,6 +368,7 @@ export function declarations(api) {
     if (colour) fields.push(`  /** The same as \`colour\`. */\n  color?: ${ts(real(api, colour.type).of ?? colour.type, true)}\n`)
     // (`withComponents` in sdk/convert.js.)
     if (saying && name === 'item-stack') fields.push(BESIDE_AN_ITEM)
+    if (saying && BESIDE[name]) fields.push(BESIDE[name])
     // `food: { ... }` of an item is its `behaviour: { food: { ... } }`.
     const short = saying && members.find(m => m.name === speaks[name])
     for (const one of short ? known(api, short.type).members.filter(one => one.type) : []) {

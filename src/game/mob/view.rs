@@ -19,6 +19,10 @@ use std::sync::Arc;
 /// Read access to blocks for mobs. Unloaded chunks read as air and are reported by `loaded`.
 pub trait BlockView {
     fn block(&self, x: i32, y: i32, z: i32) -> u16;
+    /// What `f` says of a block. It may be asked about others too: `Chunk::tell`.
+    fn tell(&self, x: i32, y: i32, z: i32, f: &dyn Fn(u16) -> bool) -> bool {
+        f(self.block(x, y, z))
+    }
     fn loaded(&self, x: i32, z: i32) -> bool;
     /// (sky light, block light) at a position.
     fn light(&self, x: i32, y: i32, z: i32) -> (u8, u8);
@@ -205,6 +209,9 @@ impl BlockView for Region<'_> {
             return ids::AIR;
         }
         self.with(x >> 4, z >> 4, |c| c.map_or(ids::AIR, |c| c.at(x, y, z)))
+    }
+    fn tell(&self, x: i32, y: i32, z: i32, f: &dyn Fn(u16) -> bool) -> bool {
+        self.with(x >> 4, z >> 4, |c| c.map_or_else(|| f(ids::AIR), |c| c.tell(x, y, z, f)))
     }
     fn loaded(&self, x: i32, z: i32) -> bool {
         self.with(x >> 4, z >> 4, |c| c.is_some())

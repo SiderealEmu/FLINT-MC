@@ -21,7 +21,7 @@ class Says(unittest.TestCase):
         self.run_.enable()
         self.server, self.t = self.run_.sdk.server, self.run_.types
 
-    def sent(self, name, *values, **named):
+    def sent(self, name, /, *values, **named):
         getattr(self.server, name)(*values, **named)
         ((what, *given),) = self.run_.take()
         self.assertEqual(what, name)
@@ -76,6 +76,100 @@ class Says(unittest.TestCase):
         ]:
             self.assertEqual(self.sent("fill_blocks" if len(named) == 1 and "age" in named else "set_block", *values, **named)[-1], block)
 
+    def test_what_a_mob_is_like_can_be_named(self):
+        at = (1, 2, 3)
+        self.assertEqual(self.sent("spawn_entity", "zombie", at, name="Bob", health=40)[-1], '{"name":"Bob","health":40}')
+        self.assertEqual(self.sent("spawn_entity", "zombie", at, {"name": "Bob"}, health=40)[-1], '{"name":"Bob","health":40}')
+        self.assertEqual([self.sent("spawn_entity", "zombie", at)[-1], self.sent("merge_entity_data", 3, ai=False)[-1]], [None, '{"ai":0b}'])
+        for wrong, said in [((at, "{NoAI:1b}"), "health.: that belongs in the data, which is"), ((at, None, 5), "takes 3 values")]:
+            with self.assertRaisesRegex(TypeError, said):
+                self.sent("spawn_entity", "zombie", *wrong, health=5)
+        with self.assertRaisesRegex(TypeError, "^merge_entity_data takes data as well: id, data"):
+            self.sent("merge_entity_data", 3)
+
+    def test_colours_have_names(self):
+        for said, is_ in [("black", 0), ("Light Blue", 0x3AB3DA), ("#ff8800", 0xFF8800), (0xFF, 0xFF)]:
+            self.assertEqual(self.sent("fade_screen", 1, said, 1, 2, 3)[1], is_)
+        with self.assertRaisesRegex(TypeError, "^fade_screen: color is 'rouge', not a colour: 'red', '#ff8800' or 0xFF8800"):
+            self.sent("fade_screen", 1, "rouge", 1, 2, 3)
+        # Leather is as red as red dye.
+        self.assertEqual(self.sent("give_item", 1, {"id": "leather_boots", "color": "red"})[1].components, '{"minecraft:dyed_color":11546150}')
+        self.assertEqual(self.sent("give_item", 1, self.t.ItemStack("leather_boots", color="dark_red"))[1].components, '{"minecraft:dyed_color":11141120}')
+
+    def test_what_a_camera_looks_at_and_the_middle_of_a_border(self):
+        t, steve = self.t, self.run_.player()
+        ahead, down = self.sent("move_camera", 1, [t.CameraShot((0, 64, 0), look_at=(0, 64, 10)), {"at": (1, 90, 2), "look_at": (1, 64, 2), "ticks": "1s"}])[1]
+        self.assertEqual([(shot.at.y, shot.at.yaw, shot.at.pitch, shot.ticks) for shot in (ahead, down)], [(64, 0, 0, 0), (90, 0, 90, 20)])
+        self.assertEqual(t.CameraShot((0, 64, 0), look_at=steve).at.y, 64)
+        with self.assertRaisesRegex(TypeError, "did you mean at?"):
+            self.sent("move_camera", 1, [{"position": (0, 64, 0)}])
+        with self.assertRaisesRegex(TypeError, "unexpected keyword argument 'look'"):
+            t.CameraShot((0, 64, 0), look=steve)
+        for border in ({"center": (10, -20), "size": 100}, t.Border(size=100, center=(10, -20)), t.Border(size=100, center=t.Location(10, 64, -20))):
+            to = self.sent("set_border", "overworld", border)[1]
+            self.assertEqual((to.center_x, to.center_z, to.size), (10, -20, 100))
+
+    def test_a_building_is_turned_by_degrees(self):
+        turned = lambda turn: self.sent("place_template", "house", (0, 64, 0), {"turn": turn})[-1].turn.name
+        self.assertEqual([turned(by) for by in (90, -90, "180", 360, "left")], ["RIGHT", "LEFT", "AROUND", "NONE", "LEFT"])
+        for wrong, said in [({"turn": 45}, "turn is 45, not one of"), ({"rotation": 90}, "did you mean turn?")]:
+            with self.assertRaisesRegex(TypeError, said):
+                self.sent("place_template", "house", (0, 64, 0), wrong)
+
+    def test_a_question_and_a_menu_with_no_more_than_a_title_and_what_is_in_them(self):
+        run = Run(
+            '''
+            from flint_plugin import *
+
+            @command
+            async def asks(player: Player):
+                await player.ask("Sure?")
+            @command
+            async def joins(player: Player):
+                await player.ask("Sure?", yes="Join")
+            @command
+            async def goes(player: Player):
+                await ask(player, "Where to?", ["Home", "Spawn"])
+            @command
+            async def pays(player: Player):
+                await ask(player, {"title": "Sure?", "body": "It costs 5"}, no="Never")
+            @command
+            async def costs(player: Player):
+                await ask(player, "Sure?", body="5")
+            @command
+            def shows(player: Player):
+                player.open_menu("Shop", ["bread", "apple"])
+                player.open_menu("Shop", {13: "bread"}, lambda: None)
+                open_menu(player, "Shop", 2, ["bread"])
+                open_menu(player, ItemMenu("Shop", 3, items=["bread"]), on_click=lambda: None)
+            ''',
+            show_form=lambda player, form: 1,
+            show_menu=lambda player, menu: 1,
+        )
+        run.enable()
+        steve, F = run.player(), run.types.Form
+        forms = [run.command(name, steve)[0][2] for name in ("asks", "joins", "goes", "pays")]
+        self.assertEqual([type(form) for form in forms], [F.Confirm, F.Confirm, F.Buttons, F.Confirm])
+        self.assertEqual([(form.value.title, form.value.body) for form in forms], [("Sure?", ""), ("Sure?", ""), ("Where to?", ""), ("Sure?", "It costs 5")])
+        self.assertEqual(run.command("costs", steve)[0][2], F.Confirm(run.types.ConfirmForm("Sure?", "5")))
+        self.assertEqual((forms[1].value.yes, forms[2].value.buttons, forms[3].value.no), ("Join", ["Home", "Spawn"], "Never"))
+        menus = [call[2] for call in run.command("shows", steve)]
+        self.assertEqual([(menu.title, menu.rows, [(one.slot, one.item.id) for one in menu.items]) for menu in menus], [
+            ("Shop", 1, [(0, "bread"), (1, "apple")]), ("Shop", 2, [(13, "bread")]), ("Shop", 2, [(0, "bread")]), ("Shop", 3, [(0, "bread")]),
+        ])  # fmt: skip
+
+    def test_what_a_player_looks_at(self):
+        t, steve = self.t, self.run_.player()
+        at = t.BlockPos(0, 65, 3)
+        self.run_.answers |= {"eye_location": t.Location(0, 65.62, 0), "raycast": t.RayHit(t.RayTarget.Block(t.RayBlock(at, "minecraft:stone", t.Direction.NORTH)), 0, 65, 3, 3)}
+        self.run_.take()
+        self.assertEqual((steve.target_block().pos, steve.target_entity(20), steve.looking_at(3).distance), (at, None, 3))
+        self.assertEqual([(round(call[2].z), call[3], call[4], call[5]) for call in self.run_.take() if call[0] == "raycast"], [
+            (1, 5, t.RayStops.BLOCKS, steve.id), (1, 20, t.RayStops.BLOCKS | t.RayStops.ENTITIES, steve.id), (1, 3, t.RayStops.BLOCKS | t.RayStops.ENTITIES, steve.id),
+        ])  # fmt: skip
+        self.run_.answers["raycast"] = None
+        self.assertEqual((steve.target_block(), steve.target_entity(), steve.looking_at()), (None, None, None))
+
     def test_what_is_usual_can_be_left_out(self):
         t = self.t
         self.assertEqual(self.sent("send_title", 1, "Hi"), [1, "Hi", "", 10, 70, 20])
@@ -103,6 +197,7 @@ class Says(unittest.TestCase):
         t, info = self.t, lambda dimension, id: SimpleNamespace(dimension=dimension, id=id)
         moon = t.Dimension.Other(3)
         self.run_.answers["dimensions"] = [info(t.Dimension.OVERWORLD, "minecraft:overworld"), info(moon, "mypack:moon")]
+        self.assertEqual(self.run_.sdk._convert.dimension_named("moon"), moon)
 
         def placed(name):
             self.run_.take()
@@ -1401,7 +1496,7 @@ class Keeping(unittest.TestCase):
                 gives(ItemStack("stone", color=5, components=' {"minecraft:lore":[]} '))
                 gives({"id": "stone", "color": 5, "components": "{}"})
                 gives({"id": "player_head", "owner": "Steve", "attributes": [{"type": "armor"}], "rarity": "rare"})
-                for odd in ({"color": "red"}, {"flags": ["HIDE_ENCHANTS"]}, {"data": 5}, {"texture": "ruby.png"}, {"attributes": {"armor": 5}}, {"colours": 1}):
+                for odd in ({"color": "rouge"}, {"flags": ["HIDE_ENCHANTS"]}, {"data": 5}, {"texture": "ruby.png"}, {"attributes": {"armor": 5}}, {"colours": 1}):
                     gives({"id": "stone", **odd})
                     gives(lambda: ItemStack("stone", **odd))
         ''')

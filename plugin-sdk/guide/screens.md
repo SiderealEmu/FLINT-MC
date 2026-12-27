@@ -569,6 +569,9 @@ player.fade_screen(0x000000, 10, 20, 10);   // black in half a second, for a sec
   `Ease` says how it gathers speed: `CameraShot::fly` starts and ends slowly (`Smooth`), and flights
   that go on into one another without a stop are `Linear`. After the last shot the camera stays
   until `release_camera`; a second `move_camera` sends it on from where it is.
+- In JavaScript and Python a shot says what it looks at: `player.moveCamera([{ at: [0, 90, 0], lookAt: player, ticks: '4s' }])`,
+  `player.move_camera([CameraShot((0, 90, 0), look_at=player, ticks="4s")])`. Colours have names there, those of the chat and of
+  the dyes: `player.fadeScreen('black', 10, 20, 10)`.
 - Meanwhile the player's body stands where it stood: it does not walk, hit, use or drop anything,
   and their hotbar, hearts and hand are off the screen. Chat, titles, the line above the hotbar, boss
   bars and the sidebar stay, so a scene can speak. `on_toggle_sneak` and `server::held_keys` still

@@ -90,6 +90,26 @@ def spelled(name: str) -> str:
 # ----- numbers, texts, files -----
 
 
+# Colours by their names: those of the chat, and the dyes' for what the chat does not have.
+COLOURS = {
+    "black": 0x000000, "darkblue": 0x0000AA, "darkgreen": 0x00AA00, "darkaqua": 0x00AAAA, "darkred": 0xAA0000, "darkpurple": 0xAA00AA, "gold": 0xFFAA00, "gray": 0xAAAAAA, "darkgray": 0x555555,
+    "blue": 0x5555FF, "green": 0x55FF55, "aqua": 0x55FFFF, "red": 0xFF5555, "lightpurple": 0xFF55FF, "yellow": 0xFFFF55, "white": 0xFFFFFF,
+    "orange": 0xF9801D, "magenta": 0xC74EBD, "lightblue": 0x3AB3DA, "lime": 0x80C71F, "pink": 0xF38BAA, "lightgray": 0x9D9D97, "cyan": 0x169C9C, "purple": 0x8932B8, "brown": 0x835432,
+}  # fmt: skip
+# What is dyed is as red as that dye.
+DYES = {**COLOURS, "black": 0x1D1D21, "blue": 0x3C44AA, "green": 0x5E7C16, "red": 0xB02E26, "yellow": 0xFED83D, "white": 0xF9FFFE, "gray": 0x474F52}
+A_COLOUR = "a colour: 'red', '#ff8800' or 0xFF8800"
+
+
+def colour_of(value, named=COLOURS) -> int | None:
+    """`"#ff8800"`, `"gold"` and `"light blue"` as the number of that colour. None: it is none."""
+    if not isinstance(value, str):
+        return None
+    if re.fullmatch("#[0-9a-fA-F]{6}", value):
+        return int(value[1:], 16)
+    return named.get(re.sub("[-_ ]", "", value.lower()).replace("grey", "gray"))
+
+
 SLOTS = ": 0 to 8 are the hotbar (server.held_slot(player) is in the hand), 9 to 35 the rest, 36 to 39 the armor from the feet to the head, 40 the other hand"
 
 
@@ -98,9 +118,11 @@ def whole(least: int, most: int, entity: bool = False):
         if type(value) is not int:
             if isinstance(value, int) and not isinstance(value, bool):
                 value = int(value)
-            # (`color="#ff8800"`)
-            elif isinstance(value, str) and re.fullmatch("#[0-9a-fA-F]{6}", value) and where is not None and where.endswith("color"):
-                value = int(value[1:], 16)
+            # (`color="#ff8800"`, `color="gold"`)
+            elif isinstance(value, str) and where is not None and where.endswith("color"):
+                given, value = value, colour_of(value)
+                if value is None:
+                    wrong(where, A_COLOUR, given)
             elif isinstance(value, float) and value.is_integer():
                 value = int(value)
             # A player or an entity stands for its number.
@@ -187,7 +209,7 @@ def component_of(key: str, value):
     # (Data of its own has names. What other servers call flags and textures is something else here.)
     if not isinstance(value, Mapping) if component == "custom_data" else isinstance(like, Mapping) and "hidden_components" in like or word == "texture":
         return None
-    own = _as_sample(like, value)
+    own = _as_sample(like, value if component != "dyed_color" or (dyed := colour_of(value, DYES)) is None else dyed)
     return None if own is None else {f"minecraft:{component}": own}
 
 
@@ -432,6 +454,33 @@ def as_place(name: str, count: int):
     return convert
 
 
+def towards(at, to):
+    """Where a camera at `at` looks if it looks at `to`: `CameraShot((0, 80, 0), look_at=player)`."""
+    at, to = (convert("Location", one, f"CameraShot: {name}") for name, one in (("at", at), ("look_at", to)))
+    return at.facing(to)
+
+
+def center_of(value) -> tuple:
+    """`center=(0, 0)` of a border, or a place, as its two numbers."""
+    if isinstance(value, (tuple, list)) and len(value) == 2:
+        return tuple(value)
+    at = convert("Location", value, "Border: center")
+    return at.x, at.z
+
+
+def as_shot(value: dict) -> dict:
+    if "look_at" not in value or "at" not in value:
+        return value
+    return {**{key: own for key, own in value.items() if key != "look_at"}, "at": towards(value["at"], value["look_at"])}
+
+
+def as_border(value: dict) -> dict:
+    if "center" not in value:
+        return value
+    x, z = center_of(value["center"])
+    return {"center_x": x, "center_z": z, **{key: own for key, own in value.items() if key != "center"}}
+
+
 def as_item(value: dict) -> dict:
     """The `rarity` and `lore` of an item are some of its `traits`."""
     traits = [field for field, *_ in tables.types["ItemTraits"][1]]
@@ -590,6 +639,10 @@ def record(name: str, fields):
                     value = as_item_stack(value, names)
                 if name == "CustomRecipe":
                     value = as_recipe(value)
+                if name == "CameraShot":
+                    value = as_shot(value)
+                if name == "Border":
+                    value = as_border(value)
                 if short and short not in value and (said := next((key for key in value if key not in names and spelled(str(key)) in ways), None)):
                     # `{"food": ...}` of an item is its `behaviour`.
                     value = {short: {said: value[said]}, **{key: own for key, own in value.items() if key != said}}
@@ -642,7 +695,10 @@ def dimension_named(name: str):
     id = name if ":" in name else f"minecraft:{name}"
     if id in VANILLA:
         return convert("Dimension", VANILLA[id], "dimension")
-    return next((one.dimension for one in dimensions() if one.id == id), None)
+    there = {one.id: one.dimension for one in dimensions()}
+    # `"arena"` is `mygame:arena`, if no other is called so.
+    own = [of for one, of in there.items() if one.endswith(f":{name}")]
+    return there.get(id) or (own[0] if len(own) == 1 else None)
 
 
 def dimension_id(of) -> str:
@@ -762,6 +818,9 @@ def enum(name: str, cases):
         # (`notched_10` is `NOTCHED10`.)
         if isinstance(value, str) and (found := known.get(spelled(value)) or known.get(WORN.get(value.lower())) or known.get(spelled(value).replace("_", ""))) is not None:
             return found
+        # (`turn=90`: so many degrees clockwise.)
+        if name == "TemplateTurn" and re.fullmatch(r"-?\d+", str(value)) and int(value) % 90 == 0:
+            return (cls.NONE, cls.RIGHT, cls.AROUND, cls.LEFT)[int(value) // 90 % 4]
         return wrong(where, f"one of {some(f'{name}.{case}' for case in cases)}", value)
 
     return convert
@@ -774,10 +833,11 @@ def flags(name: str, cases):
     def convert(value, where):
         if type(value) is cls:
             return value
-        if value is None or isinstance(value, (str, bytes)):
+        if value is None or isinstance(value, bytes):
             wrong(where, f"some of {some(f'{name}.{case}' for case in cases)}", value)
         out = cls(0)
-        for one in value:
+        # (One alone is itself.)
+        for one in (value,) if isinstance(value, str) else value:
             out |= one_of(one, where)
         return out
 

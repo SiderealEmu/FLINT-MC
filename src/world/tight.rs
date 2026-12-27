@@ -15,7 +15,8 @@
 
 use super::bricks::{Bricks, Yard};
 use super::chunk::{Packed, light_sections};
-use super::stow::{BRICKS, CELLS};
+use super::stow::{BRICKS, CELLS, VEILED};
+use super::veil::Veil;
 use crate::memory::Kept;
 use crate::net::deflate::{inflate, keep_buffer, take_buffer, with_deflater};
 
@@ -214,7 +215,7 @@ impl Teller for Reader<'_> {
 const KINDS: usize = 64;
 
 /// 4096 numbers below 64, one byte each.
-type Values = [u8; 4096];
+pub type Values = [u8; 4096];
 
 /// Where cube `n` begins, and block `i` of it from there.
 #[inline(always)]
@@ -563,6 +564,25 @@ pub fn pack(raw: &[u8], sections: usize, most: usize) -> Box<[u8]> {
     body
 }
 
+/// One section by itself: numbers below `kinds` (`Veil`).
+pub fn pack_rocks(rocks: &Values, kinds: usize) -> Vec<u8> {
+    let mut tools = tools();
+    let (mut said, mut out) = (std::mem::take(&mut tools.said), Vec::new());
+    write_section(&mut said, &mut tools.planes, kinds, rocks);
+    said.finish(&mut out);
+    tools.said = said;
+    TOOLS.put(tools);
+    out
+}
+
+/// What `pack_rocks` was given.
+pub fn unpack_rocks(body: &[u8], kinds: usize) -> Values {
+    let (mut tools, mut rocks) = (tools(), [0; 4096]);
+    read_section(&mut Reader::new(body), &mut tools.planes, kinds, &mut rocks);
+    TOOLS.put(tools);
+    rocks
+}
+
 /// The level of deflate for the rest: the next ones take up to twice the time for another twentieth.
 const HARD: u32 = 3;
 
@@ -600,6 +620,24 @@ fn split(raw: &[u8], sections: usize, t: &mut impl Teller, tools: &mut Tools, re
                 0 => {
                     rest.push(kind);
                     rest.extend(r.take(2));
+                }
+                VEILED => {
+                    // (That is told in less this way, and comes out as it was.)
+                    let kinds = r.take(8);
+                    let mut piece = || {
+                        let n = r.u16() as usize;
+                        room -= Yard::room(n) as u32;
+                        one(r.take(n * 2))
+                    };
+                    let pieces = [piece(), piece()];
+                    let bricks = Veil::from_parts(u64::from_le_bytes(*kinds.as_array().expect("eight")), pieces).glance();
+                    let (palette, bits) = bricks.palette();
+                    rest.push(kind);
+                    rest.extend(kinds);
+                    rest.extend([palette.len() as u8, bits]);
+                    palette.iter().for_each(|v| rest.extend(v.to_le_bytes()));
+                    bricks.unpack(values);
+                    section(t, values, palette.len());
                 }
                 BRICKS | CELLS => {
                     let (there, n) = (r.left, r.u16());
@@ -702,6 +740,23 @@ fn join(rest: &[u8], sections: usize, t: &mut impl Teller, tools: &mut Tools) ->
                 0 => {
                     raw.push(kind);
                     raw.extend(r.take(2));
+                }
+                VEILED => {
+                    raw.push(kind);
+                    let rock = r.take(8);
+                    raw.extend(rock);
+                    let (kinds, bits) = (r.u8() as usize, r.u8());
+                    let palette = r.numbers(kinds);
+                    read_section(t, planes, kinds, &mut v);
+                    let laid = if bits > 4 { Bricks::lay_bytes(&v, usize::MAX, cubes) } else { Bricks::lay_rows(&four_bits(&v), usize::MAX, cubes) };
+                    assert!(laid, "they were in cubes");
+                    Bricks::with_palette(&palette, bits, cubes);
+                    let bricks = Yard::new(Yard::room(cubes.len())).put(cubes.drain(..));
+                    let veil = Veil::of(&bricks, u64::from_le_bytes(*rock.as_array().expect("eight"))).expect("it was worth it before");
+                    for piece in veil.parts().1 {
+                        cubes.extend(piece.raw());
+                        put(cubes, &mut raw);
+                    }
                 }
                 BRICKS | CELLS => {
                     raw.push(kind);
