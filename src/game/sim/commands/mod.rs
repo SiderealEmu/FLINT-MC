@@ -605,12 +605,17 @@ impl Sim {
 
     /// A player typed a command.
     pub(super) fn player_command(&mut self, id: i32, line: &str) {
-        // Only for this command, not for ones that plugins run on the way.
-        let signed = self.cmd.signed.take();
-        let Some(src) = self.player_source(id) else { return };
         if let Some(p) = self.players.get(&id) {
             log::info!("{} issued server command: /{}", p.snap.name, self.config_unseen(line));
         }
+        self.logged_command(id, line);
+    }
+
+    /// The same of a command the log has already: one that had to wait until a plugin was through.
+    pub(super) fn logged_command(&mut self, id: i32, line: &str) {
+        // Only for this command, not for ones that plugins run on the way.
+        let signed = self.cmd.signed.take();
+        let Some(src) = self.player_source(id) else { return };
         if !self.plugin_player_command(id, line) {
             return;
         }

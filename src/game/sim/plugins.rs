@@ -669,7 +669,7 @@ impl Sim {
                 Queued::Respawn(id) => self.plugin_respawn(id),
                 Queued::EntityDeath(e, killer) => self.plugin_entity_dead(&e, killer),
                 Queued::ChangeDimension(id, from) => self.plugin_changed_dimension(id, from),
-                Queued::Command(Some(id), line) => self.player_command(id, &line),
+                Queued::Command(Some(id), line) => self.logged_command(id, &line),
                 Queued::FormAnswer(id, plugin, number, answer) => self.plugin_form_answered(id, &plugin, number, answer),
                 Queued::MenuClosed(id, plugin, number, items, theirs) => self.plugin_menu_closed(id, &plugin, number, items, theirs),
                 Queued::Command(None, line) => {
