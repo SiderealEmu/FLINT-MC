@@ -1228,6 +1228,14 @@ what it sends.
   where Java has the seat, not where the actor stands that shows it (`Shown::seat`). The maths is held
   to the published formulas by unit tests that run the animations' expressions, and the packets
   to what `/playanimation` sends on Mojang's server (script `display` of `tools/bedrock_diff`).
+  A ship is hundreds of such foxes, each with six animations to work out on every frame, which is too
+  much for a console. To be tried (`hull_entity = true` under `[bedrock]`, off by default because nobody
+  has seen it on a real Bedrock client yet): for clients with the pack of what plugins add, plates of the
+  same block (`mob/decor/plates.rs`: up to six by six, one thick, laid once and changed only where the
+  structure is) are one entity of Flint's own each (`flint:hull`, `bedrock/hull.rs`), drawn with the
+  pictures the game has for its blocks and turned by the same three numbers. Only plain cubes go so
+  (`assets/hull_cubes.txt`, and those of plugins). To be stood on and hit, their blocks have the foxes
+  still, unseen and empty, but only within six blocks of the player (`bedrock/mobs/under.rs`).
   Another way is there to be tried (`display_entity = true` under `[bedrock]`, off by default
   because nobody has seen it on a real Bedrock client yet): an entity type of Flint's own
   (`flint:hand`, `bedrock/hand.rs`) in the packs Flint sends (Java's look and what plugins add),
@@ -2097,6 +2105,7 @@ quick_join = true             # send the land around a player who joins before t
 lan_visibility = true         # answer LAN discovery (UDP 7551) to appear under LAN games
 split_screen = true           # let a console's extra split-screen players join
 display_entity = false        # item displays by an entity of Flint's own (not seen on a device yet)
+hull_entity = false           # ships and the like in whole pieces, not block by block (not seen on a device yet)
 client_cache = false          # send only the land that a player's game has not kept from before (not seen on a device yet)
 public_address = ""           # IPs to offer NetherNet clients (comma-separated); empty = the
                               # address the client reached plus the local address

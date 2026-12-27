@@ -27,6 +27,7 @@ use super::super::kinds::Kind;
 use super::super::track::{MobSpawn, MobUpdate};
 use super::super::types_gen::{id, meta};
 use super::super::{Mob, slot};
+use super::plates::{self, Plate};
 use super::solid::Shape;
 use crate::data::blocks::{flag, registry};
 use crate::data::java_blocks::is_apart;
@@ -37,7 +38,7 @@ use crate::game::turn::{self, NO_TURN, Quarter, Quat};
 use crate::nbt::{Compound, Tag};
 use crate::world::chunk::{state_of, state_tag};
 use crate::world::missing;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -98,6 +99,19 @@ pub enum Motion {
     },
 }
 
+/// How a block goes together with others like it, for the clients that draw them so
+/// (`bedrock::hull`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Joined {
+    #[default]
+    Not,
+    /// A part of a plate, whose first block says what is to be drawn.
+    Under,
+    /// The first block (the lowest each way) of a plate that goes so far along the axes.
+    First([u8; 3]),
+}
+
 /// How Bedrock shows an entity of a structure (`Synced::piece`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -113,6 +127,8 @@ pub enum Piece {
         tall: f32,
         #[serde(default)]
         many: bool,
+        #[serde(default)]
+        joined: Joined,
     },
     /// The same once something holds it for a client (`bedrock::mobs`), which has been told
     /// where that stands.
@@ -142,6 +158,11 @@ pub struct Moving {
     shown: Vec<([i32; 3], u16)>,
     /// The numbers of those entities (none: they follow the structure's own).
     ids: Vec<i32>,
+    /// Which of the drawn parts Bedrock clients can be shown together, if any are, and for each
+    /// of these parts what it is of a plate.
+    joins: bool,
+    plates: Vec<Plate>,
+    joined: Vec<Joined>,
     /// Parts came, went or changed since `drawn` was worked out.
     changed: bool,
     /// Where Java clients are told it is going to be, and in how many ticks they are told
@@ -208,6 +229,9 @@ pub fn become_structure(m: &mut Mob, parts: Vec<Part>, turn: Quat, motion: Motio
         places: parts.iter().enumerate().map(|(i, p)| (p.at, i as u16)).collect(),
         room: room(&parts),
         ids: Vec::new(),
+        joins: false,
+        plates: Vec::new(),
+        joined: vec![Joined::Not; drawn.len()],
         changed: false,
         all_click: false,
         solid: None,
@@ -226,6 +250,17 @@ pub fn become_structure(m: &mut Mob, parts: Vec<Part>, turn: Quat, motion: Motio
         restated: Vec::new(),
         flown: false,
     }));
+    if crate::bedrock::hull::offered() {
+        join(m);
+    }
+}
+
+/// Let Bedrock clients be shown its blocks in whole plates, where they can be.
+fn join(m: &mut Mob) {
+    if let Some(s) = of_mut(m) {
+        s.joins = true;
+        s.lay_plates();
+    }
 }
 
 fn room(parts: &[Part]) -> [[i32; 3]; 2] {
@@ -279,6 +314,8 @@ pub fn settle(m: &mut Mob) -> Option<Settled> {
     s.changed = false;
     (s.drawn, s.room) = (visible(&s.parts), room(&s.parts));
     s.solid = s.solid.is_some().then(|| s.shape());
+    let joined = std::mem::take(&mut s.joined);
+    s.lay_plates();
     let now: Vec<([i32; 3], u16)> = s.drawn.iter().map(|&i| &s.parts[i as usize]).map(|p| (p.at, p.state)).collect();
     let was = std::mem::replace(&mut s.shown, now);
     // Bedrock clients are shown the blocks of a very large structure in another way.
@@ -301,7 +338,7 @@ pub fn settle(m: &mut Mob) -> Option<Settled> {
         if relit.contains(&(old as u16)) {
             s.relit.push(n as u16);
         }
-        if was[old].1 != *state || restated.contains(&(old as u16)) {
+        if was[old].1 != *state || joined[old] != s.joined[n] || restated.contains(&(old as u16)) {
             s.restated.push(n as u16);
         }
     }
@@ -380,6 +417,20 @@ impl Moving {
     fn shape(&self) -> Arc<Shape> {
         // (What is shut in by other blocks is nothing to run into.)
         Arc::new(Shape::new(self.drawn.iter().map(|&i| &self.parts[i as usize]).map(|p| (p.at, p.state))))
+    }
+
+    /// Work out which of the drawn blocks go together. The plates that are still whole stay: what
+    /// is hit of a ship is not to change all of her.
+    fn lay_plates(&mut self) {
+        let joins = self.joins && self.drawn.len() <= HELD_MOST;
+        let blocks = self.drawn.iter().map(|&i| &self.parts[i as usize]).filter(|p| joins && crate::bedrock::hull::cube(p.state).is_some());
+        let mut left: HashMap<[i32; 3], u16> = blocks.map(|p| (p.at, p.state)).collect();
+        self.plates.retain(|p| p.cells().all(|c| left.get(&c) == Some(&p.state)));
+        self.plates.iter().flat_map(Plate::cells).for_each(|c| _ = left.remove(&c));
+        self.plates.extend(plates::lay(left));
+        let mut all: HashMap<[i32; 3], Joined> = self.plates.iter().flat_map(Plate::cells).map(|c| (c, Joined::Under)).collect();
+        all.extend(self.plates.iter().map(|p| (p.from, Joined::First(p.size))));
+        self.joined = self.drawn.iter().map(|&i| all.get(&self.parts[i as usize].at).copied().unwrap_or_default()).collect();
     }
 
     /// It was made in this tick or so: players may not have it yet.
@@ -528,7 +579,7 @@ impl Moving {
         d.set_float(meta::DISPLAY_VIEW_RANGE, VIEW_RANGE);
         let state = turn::turn_state(p.state, Quarter::nearest(self.lead_turn));
         let tall = self.solid.as_ref().map_or(0.0, |s| s.tall(p.at));
-        d.set_piece(Piece::Block { state, at: self.bottom(p, self.lead_turn).map(|v| v as f32), tall, many: self.drawn.len() > HELD_MOST });
+        d.set_piece(Piece::Block { state, at: self.bottom(p, self.lead_turn).map(|v| v as f32), tall, many: self.drawn.len() > HELD_MOST, joined: self.joined[n] });
         d.snapshot()
     }
 
@@ -891,7 +942,7 @@ mod tests {
         assert!(list[0].uuid != list[1].uuid && list[0].uuid != m.uuid);
         let d = &list[1].data;
         assert_eq!(vec3(d, meta::DISPLAY_TRANSLATION), [1.5, -0.5, -0.5]);
-        assert_eq!(d.piece, Some(Piece::Block { state: block("oak_log"), at: [2.0, -0.5, 0.0], tall: 0.0, many: false }));
+        assert_eq!(d.piece, Some(Piece::Block { state: block("oak_log"), at: [2.0, -0.5, 0.0], tall: 0.0, many: false, joined: Joined::Not }));
     }
 
     /// Java clients are told once every few ticks where it will be; Bedrock ones every other
@@ -995,6 +1046,32 @@ mod tests {
         assert!(of_mut(&mut m).unwrap().take_part([4, 0, 0]));
         let news = settle(&mut m).unwrap();
         assert_eq!((news.gone.len(), news.new.len()), (HELD_MOST + 1, HELD_MOST));
+    }
+
+    /// Same blocks side by side are one plate, and a block that goes changes only the plate it was in.
+    #[test]
+    fn plates_stay_where_nothing_changes() {
+        let deck = |z: i32, name: &str| (0..6).map(|x| part([x, 0, z], name)).collect::<Vec<_>>();
+        let mut m = structure([deck(0, "stone"), deck(1, "stone"), deck(2, "oak_planks"), vec![part([0, 1, 0], "chest")]].concat());
+        assert!(of(&m).unwrap().joined.iter().all(|j| *j == Joined::Not), "only where the server's owner wants it");
+        join(&mut m);
+        let said = |m: &Mob| -> BTreeMap<[i32; 3], Joined> {
+            let s = of(m).unwrap();
+            s.drawn.iter().zip(&s.joined).map(|(&i, j)| (s.parts[i as usize].at, *j)).collect()
+        };
+        let all = said(&m);
+        assert_eq!((all[&[0, 0, 0]], all[&[0, 0, 2]]), (Joined::First([6, 1, 2]), Joined::First([6, 1, 1])));
+        assert_eq!((all[&[5, 0, 1]], all[&[0, 1, 0]]), (Joined::Under, Joined::Not));
+        changes(&mut m);
+        assert!(of_mut(&mut m).unwrap().take_part([5, 0, 1]));
+        let news = settle(&mut m).unwrap();
+        assert!(news.gone.len() == 1 && news.new.is_empty());
+        let now = said(&m);
+        assert_eq!(now[&[0, 0, 0]], Joined::First([5, 1, 2]));
+        assert_eq!((now[&[5, 0, 0]], now[&[0, 0, 2]]), (Joined::First([1; 3]), Joined::First([6, 1, 1])));
+        // Clients hear of the two that are something else now.
+        let told: Vec<i32> = changes(&mut m).iter().filter(|u| matches!(u, MobUpdate::Data { .. })).map(|u| u.id()).collect();
+        assert_eq!(told.len(), 2, "{told:?}");
     }
 
     #[test]

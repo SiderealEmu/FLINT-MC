@@ -320,6 +320,10 @@ struct Conn {
     look_parts: crate::looks::bedrock::Parts,
     /// The client has a pack with Flint's own hand for displays (`hand`).
     own_hand: bool,
+    /// And one with whole pieces of moving structures (`hull`); where the player was when the
+    /// blocks near them were last looked for.
+    own_hull: bool,
+    looked_from: Option<[f64; 3]>,
     /// A plugin has the camera (`scene`).
     in_scene: bool,
     /// Its angle of view is not its own (`/camera`, or a plugin brought nearer what it sees).
@@ -745,6 +749,8 @@ impl Conn {
             look_pack: None,
             look_parts: Default::default(),
             own_hand: false,
+            own_hull: false,
+            looked_from: None,
             plugins_sent: false,
             in_scene: false,
             other_angle: false,
@@ -1421,6 +1427,7 @@ impl Conn {
         // (Both of these packs have it.)
         let plugins = content::get().and_then(|c| c.bedrock_pack()).is_some_and(|p| taken(p, "plugins_on_bedrock", self.plugins_sent));
         self.own_hand = super::hand::offered() && (plugins || look == Some(true));
+        self.own_hull = super::hull::offered() && plugins;
     }
 
     /// ResourcePackStack: the packs the client applies, in order, which ends the pack
@@ -2018,6 +2025,9 @@ impl Conn {
         if self.own_hand {
             self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&super::hand::property_definitions(None), b));
         }
+        if self.own_hull {
+            self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&super::hull::property_definitions(), b));
+        }
         let looks = crate::plugin::item_looks::things();
         if looks > 0 {
             self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&super::hand::property_definitions(Some(looks)), b));
@@ -2039,8 +2049,12 @@ impl Conn {
         // What armour can be trimmed with (the smithing table, and trims worn by anyone).
         self.send(TRIM_DATA, super::item::trim_data);
         // Mojang's list of entity types, with those of plugins' models and mobs added.
-        let own: Vec<(&str, i32)> =
-            [self.own_hand.then_some((super::hand::ACTOR, super::hand::RID)), (looks > 0).then_some((super::hand::LOOK, super::hand::LOOK_RID))].into_iter().flatten().collect();
+        let own = [
+            self.own_hand.then_some((super::hand::ACTOR, super::hand::RID)),
+            (looks > 0).then_some((super::hand::LOOK, super::hand::LOOK_RID)),
+            self.own_hull.then_some((super::hull::ACTOR, super::hull::RID)),
+        ];
+        let own: Vec<(&str, i32)> = own.into_iter().flatten().collect();
         self.send(AVAILABLE_ACTOR_IDENTIFIERS, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::actor_identifiers(&own, models, shapes(), paintings), b));
         self.send(CAMERA_PRESETS, super::camera::presets);
         self.send(CAMERA_AIM_ASSIST_PRESETS, super::camera::aim_assist);
@@ -2492,6 +2506,22 @@ impl Conn {
         self.send_all(list);
     }
 
+    /// The blocks near the player are there for them, where whole pieces of a structure are seen.
+    fn flush_near(&mut self) {
+        if !self.own_hull {
+            return;
+        }
+        let eye = [self.pos.x, self.pos.y, self.pos.z];
+        let was = self.looked_from.replace(eye).unwrap_or(eye);
+        // (Who falls is to land on something: where they are some ticks on counts too.)
+        let fall = ((was[1] - eye[1]) * 8.0).clamp(0.0, 24.0);
+        let turned: Vec<(i32, bool)> = self.mobs.iter().filter_map(|(id, m)| Some((id, m.comes_near(eye, fall)?))).collect();
+        for (id, near) in turned {
+            let list = self.mobs.get_mut(&id).map(|m| super::mobs::set_near(id, m, near)).unwrap_or_default();
+            self.send_all(list);
+        }
+    }
+
     /// Mobs that this client comes to see at once.
     fn show_mobs<'a>(&mut self, list: impl IntoIterator<Item = &'a crate::game::mob::track::MobSpawn>) {
         let mut poses = Vec::new();
@@ -2514,6 +2544,7 @@ impl Conn {
         }
         let mut shown = super::mobs::Shown::of(m, self.own_hand);
         shown.dim = self.dim.bedrock_id();
+        shown.own_hull = self.own_hull;
         shown.any_pose = self.java_look && self.look_parts.stands;
         if shown.paddles != [false; 2] && !self.rowing.contains(&m.id) {
             self.rowing.push(m.id);
@@ -3078,6 +3109,7 @@ impl Conn {
     fn auth_input(&mut self, r: &mut Reader) -> DResult<()> {
         self.flush_delayed_links();
         self.flush_replays();
+        self.flush_near();
         self.flush_shield_turns();
         self.flush_mannequin_skins();
         if self.stage == Stage::Playing {
@@ -3376,6 +3408,7 @@ impl Conn {
             if m.form != Form::Hidden {
                 gone.push(super::mobs::actor(i, m) as i64);
             }
+            gone.extend(m.plate(i).map(|p| p as i64));
             if m.tag.is_some() {
                 gone.push(super::mobs::tag_actor(i) as i64);
             }
