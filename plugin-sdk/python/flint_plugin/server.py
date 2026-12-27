@@ -74,12 +74,30 @@ for _name, (_params, _fallible) in _tables.functions.items():
     globals()[_name] = _make(_name, _params, _fallible)
 
 
+_levels = {"trace": "trace", "debug": "debug", "info": "info", "warn": "warn", "warning": "warn", "error": "error", "err": "error", "severe": "error", "fatal": "error"}
+
+
 def _info(said):
     def log(level="info", message=None, *more):
-        # (`server.log("Ready")`)
-        return said("info", level) if message is None else said(level, message, *more)
+        # (`server.log("Ready")`, `server.log("Players:", 5)`: as `print` does.)
+        if message is None:
+            return said("info", level)
+        known = _levels.get(str(level).lower())
+        if known and not more:
+            return said(known, message)
+        return said(known or "info", " ".join(map(str, (message, *more) if known else (level, message, *more))))
 
     return log
+
+
+def _there(call, only):
+    def there(self, *values, **named):
+        return call(values[0], self, *values[1:], **named, **({"only": self} if only else {}))
+
+    def there_as(self, *values, **named):
+        return call(*values[:2], self, *values[2:], **named, **({"only": self} if only else {}))
+
+    return there_as if call.__name__.endswith("_as") else there
 
 
 def _each(wear):
@@ -104,3 +122,6 @@ for _of, _calls in _tables.theirs.items():
         for _one in (_name, _brief):
             if not hasattr(getattr(_types, _of), _one):
                 setattr(getattr(_types, _of), _one, globals()[_name])
+    # (`player.play_sound("block.bell.use")` is heard where they are, and by them alone; that of a mob by everybody near.)
+    for _name in _tables.there:
+        setattr(getattr(_types, _of), _name, _there(globals()[_name], _of == "Player"))

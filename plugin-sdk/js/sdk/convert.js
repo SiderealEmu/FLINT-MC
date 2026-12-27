@@ -499,6 +499,9 @@ function namedFrom(params, at) {
 /** Whoever has a score or is on a team: a player by their name, other entities by their UUID, or any word. */
 const holder = (value, where) => converter('string')(isObject(value) ? (Object.hasOwn(value, 'edition') ? value.name : value.uuid) ?? value : value, where)
 
+/** The levels of the log, and what else they are called. */
+const levels = { trace: 'trace', debug: 'debug', info: 'info', warn: 'warn', warning: 'warn', error: 'error', err: 'error', severe: 'error', fatal: 'error' }
+
 /** Makes all values of a call into what the call is said to take. */
 export function converterOfAll(name, params) {
   const later = params.map((_, at) => namedFrom(params, at))
@@ -529,8 +532,12 @@ export function converterOfAll(name, params) {
   }
   return given => {
     const values = asOneValue(spread(given))
-    // (`server.log('Ready')`)
-    if (name === 'log' && values.length === 1) values.unshift('info')
+    // (`server.log('Ready')`, `server.log('Players:', 5)`: as `console.log` does.)
+    if (name === 'log' && values.length) {
+      const level = values.length > 1 && typeof values[0] === 'string' ? levels[values[0].toLowerCase()] : undefined
+      if (!level || values.length > 2) values.splice(0, Infinity, level ?? 'info', values.slice(level ? 1 : 0).map(value => known.told?.(value) ?? String(value)).join(' '))
+      else values[0] = level
+    }
     if (values.length > all.length) {
       const at = params.findIndex(([, type], i) => loose.has(type) && typeof values[i] === 'number')
       const one = params.find(([, type], i) => Object.hasOwn(asOne, type) && typeof values[i] === 'string')
@@ -550,7 +557,6 @@ export function converterOfAll(name, params) {
           const [about, unlike] = [`${name}: ${param} `, told.message.includes('nothing there: it can')]
           if ((told.message.startsWith(`${about}is `) || (unlike && told.message.startsWith(about))) && all.length > 1) told.message += ` (${name} takes ${names})`
           if (name === 'openInventory' && isPlain(value) && Object.hasOwn(value, 'items')) told.message += ': openMenu(player, { title, rows, items }) shows a chest of the plugin\'s own'
-          if (name === 'log' && param === 'level' && /\W/.test(value)) told.message += `: console.log(${shown(value)}, ...) takes whatever there is`
           if (name === 'schedule' && typeof value === 'function') told.message += ': after(20, () => ...) and every(20, () => ...) run a function'
           throw told
         }

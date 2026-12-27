@@ -160,7 +160,7 @@ const ids = { Entity: 'kind', ItemStack: 'id', Effect: 'id' }
  * `asks(code)`: what somebody meant who wants something of a player that the server has; `block(name, text)`: hears of the
  * blocks that something is compared with.
  */
-export function nothingThere({ types, kinds, told, gives, reads, theirs }, asks, block, what, name, path, called, texts) {
+export function nothingThere({ types, kinds, told, gives, reads, theirs, there }, asks, block, what, name, path, called, texts) {
   const isEvent = Array.isArray(what)
   let kind = isEvent ? kinds[what[0]]?.[what[1]] : typeof what === 'string' ? what : gives[what.call]
   if (what.one) {
@@ -176,7 +176,7 @@ export function nothingThere({ types, kinds, told, gives, reads, theirs }, asks,
     if (sort === 'record') {
       if (field in {}) return undefined
       // (`player.sendMessage('hi')`: what it answers is not looked at.)
-      if (!Object.hasOwn(members, field) && theirs[kind]?.some(name => name === field || briefly(name) === field)) {
+      if (!Object.hasOwn(members, field) && theirs[kind]?.some(name => name === field || briefly(name) === field || there.includes(field))) {
         return called && i === path.length - 1 ? undefined : `${of}.${field} is a function, and what it answers is ${of}.${field}(...)`
       }
       if (!Object.hasOwn(members, field) && texts) return undefined // (It is told as something that is read.)

@@ -156,7 +156,7 @@ export default plugin({
     server.setBlock([1, 2], 'minecraft:stone')
     if (player.location.dimension.tag === 'other') server.log('info', String(player.location.dimension.val))
     // @ts-expect-error no such level
-    server.log('loud', 'x')
+    server.setWeather('sunny')
     // @ts-expect-error no such field
     server.giveItem(player, { id: 'minecraft:stone', cout: 3 })
     // @ts-expect-error a picture is needed

@@ -13,7 +13,7 @@ export const isRunning = () => state.running
 
 export const server = (things.server = {})
 elsewhere.calls = instead
-const { sorts, dresses } = dresser({ types, theirs }, server)
+const { sorts, dresses } = dresser({ types, theirs, functions }, server)
 for (const sort of Object.values(sorts)) plain.add(sort)
 export { dresses, sorts }
 for (const name in functions) {

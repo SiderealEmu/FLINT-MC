@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 
 from .wit import Api, Member, Named, Type, capitals, pascal, snake
 
@@ -141,6 +141,11 @@ def asked_of_them(api: Api, defaults: dict) -> dict[str, dict]:
     return {of: {brief: f for f in calls if (brief := briefly(snake(f.name))) not in fields.get(of, ())} for of, calls in all.items()}
 
 
+def is_there(f) -> bool:
+    """A call for a place that one player alone can hear or see: `player.play_sound("block.bell.use")`."""
+    return {"at", "only"} <= {p.name for p in f.params}
+
+
 def tables(api: Api, defaults: dict, unnamed: Iterable[str] = ()) -> str:
     """The module `_flint_tables`, which the SDK imports inside a plugin. `unnamed`: the calls that
     this plugin's file does not name."""
@@ -167,7 +172,8 @@ def tables(api: Api, defaults: dict, unnamed: Iterable[str] = ()) -> str:
     others = {snake(word): [snake(one.removeprefix("on-")) for one in meant] for word, meant in defaults.get("elsewhere", {}).items()}
     about = {snake(e.name.removeprefix("on-")): of for e in api.events if (of := about_what(api, e))}
     theirs = {of: {brief: snake(f.name) for brief, f in calls.items()} for of, calls in asked_of_them(api, defaults).items()}
-    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "about": about, "theirs": theirs, "others": others, "unnamed": frozenset(unnamed), "instead": instead_of(defaults), "otherwise": said_otherwise(api, defaults), "reads": read_otherwise(defaults), "speaks": {pascal(of): snake(field) for of, field in defaults.get("speaks-for", {}).items() if of in api.types}}
+    there = [snake(f.name) for f in api.functions if is_there(f)]
+    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "about": about, "theirs": theirs, "there": there, "others": others, "unnamed": frozenset(unnamed), "instead": instead_of(defaults), "otherwise": said_otherwise(api, defaults), "reads": read_otherwise(defaults), "speaks": {pascal(of): snake(field) for of, field in defaults.get("speaks-for", {}).items() if of in api.types}}
     return "".join(f"{name} = {value!r}\n" for name, value in parts.items())
 
 
@@ -345,9 +351,10 @@ class Stubs:
     def asked(self, name: str) -> str:
         """What players and entities are asked themselves: see `asked_of_them`."""
         out = ""
-        for brief, f in asked_of_them(self.api, self.defaults).get(name, {}).items():
+        those = asked_of_them(self.api, self.defaults)
+        for brief, f in [*those.get(name, {}).items(), *((snake(f.name), f) for f in self.api.functions if name in those and is_there(f))]:
             result = f.result.of[0] if f.result and f.result.kind == "result" else f.result
-            params = self.params(f).partition(", ")[2]
+            params = self.params(f, ("at", "only") if is_there(f) else (f.params[0].name,))
             doc = self.doc(f.doc, "        ")
             if brief == "set_equipment":
                 out += "    @overload\n    def set_equipment(self, slot: Mapping[EquipmentSlotLike, ItemStackLike | str | None], /, *, drop_chance: float | None = None) -> None: ...\n    @overload\n"
@@ -371,10 +378,12 @@ class Stubs:
             params.append(said if left is MISSING else f"{said} = {self.default(m.type, left)}")
         return f"    def __init__({', '.join(params)}) -> None: ...\n"
 
-    def params(self, f) -> str:
+    def params(self, f, without: Collection[str] = ()) -> str:
         """What a call takes: whatever is empty, false, none or as usual at its end can be left out."""
         out = []
         for p, left in zip(f.params, when_left_off(self.api, self.defaults, f)):
+            if p.name in without:
+                continue
             type = self.api.real(p.type)
             inner = self.api.real(type.of[0]) if type.kind == "option" else type
             said = self.timed(f.name, p)
@@ -410,7 +419,7 @@ class Stubs:
             doc = self.doc(f.doc, "    ")
             if f.name == "log":
                 # (`server.log("Ready")`)
-                parts.append("@overload\ndef log(message: str, /) -> None: ...\n@overload")
+                parts.append("@overload\ndef log(*what: object) -> None: ...\n@overload")
             if f.name == "set-equipment":
                 parts.append("@overload\ndef set_equipment(id: HasId, slot: Mapping[EquipmentSlotLike, ItemStackLike | str | None], /, *, drop_chance: float | None = None) -> None: ...\n@overload")
             parts.append(f"def {snake(f.name)}({self.params(f)}) -> {self.of(result, False)}:" + (f"\n{doc}    ...\n" if doc else " ...\n"))

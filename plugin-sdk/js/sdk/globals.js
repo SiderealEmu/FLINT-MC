@@ -3,6 +3,7 @@ import { readable } from './places.js'
 import { WebSocket } from './lines.js'
 import { functions } from 'flint:tables'
 import { briefly } from './asked.js'
+import { known } from './convert.js'
 import { askedOf, close, missing, nothingAt, things, undefinedName } from './names.js'
 import { later, Promise } from './promise.js'
 import { isRunning, server, sorts } from './server.js'
@@ -146,3 +147,4 @@ Object.assign(globalThis, {
   },
 })
 things.console = console
+known.told = told

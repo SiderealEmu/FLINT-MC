@@ -64,7 +64,9 @@ test('what is left out is filled in', async () => {
   assert.deepEqual([...named.items, ...named.blocks].map(one => [one.name, one.displayName]), [['ruby', 'Ruby'], ['wand', 'Fire Wand'], ['ruby_ore', 'Ore'], ['b', 'B']])
   assert.deepEqual([named.items[0].traits.description, named.items[0].traits.rarity, named.items[0].traits.burns], [['Red'], 'rare', 5])
   assert.deepEqual([named.items[1].behaviour.tag, named.recipes[0].name, named.enchantments[0].name], ['food', 'ruby', 'zap'])
-  await assert.rejects(run("import { server } from 'flint-plugin'\nexport default { enable() { server.log('Players:', 5) } }").then(({ plugin }) => plugin.enable()), /log: level is "Players:", not one of .*: console.log\("Players:", ...\) takes whatever there is/)
+  const logged = await run("import { server } from 'flint-plugin'\nexport default { enable() { server.log('Players:', 5, { a: [1] }); server.log('Warning', 'x'); server.log('warn'); server.log('error', new Error('no').message, 2) } }")
+  logged.plugin.enable()
+  assert.deepEqual(plain(logged.take()), [['log', 'info', 'Players: 5 {"a":[1]}'], ['log', 'warn', 'x'], ['log', 'info', 'warn'], ['log', 'error', 'no 2']])
   const grounds = await run(`import { server } from 'flint-plugin'
   export default { enable() { for (const ground of ['flat', 'void', 'normal', 'minecraft:the_nether', 'empty', { like: 'the_end' }]) server.createWorld('a', { ground }) } }`)
   grounds.plugin.enable()
@@ -82,19 +84,25 @@ test('what is left out is filled in', async () => {
       player.runCommand('spawn')
       const [other] = server.onlinePlayers()
       other.kick('bye')
+      player.playSound('a')
+      player.playSound('b', 2)
+      player.playSound('c', { pitch: 2 })
+      player.spawnParticle('d', 5, { x: 1, y: 0, z: 1 })
       player.sendMessage(Object.keys({ ...player }).length + ' ' + JSON.stringify(player).includes('sendMessage'))
     },
-    onEntityDeath(mob, cause, attacker) { mob.remove(); mob.removeEntity(); server.killer(mob)?.setName('x') },
+    onEntityDeath(mob, cause, attacker) { mob.remove(); mob.removeEntity(); server.killer(mob)?.setName('x'); mob.playSound('a', 2) },
     commands: { hp: ({ player }) => player.setHealth(player.maxHealth) },
   }`, { onlinePlayers: () => [{ ...player, id: 9 }], getEntity: () => undefined })
   asked.plugin.enable()
   asked.take()
   asked.plugin.events.onJoin({ ...player })
-  const calls = plain(asked.take())
+  const all = plain(asked.take())
+  const [calls, heard] = [false, true].map(is => all.filter(([name]) => /^(play|spawn)/.test(name) === is))
+  assert.deepEqual(heard.map(([, what, at, ...rest]) => [what, at.x, ...rest]), [['a', 1.5, 1, 1, 7], ['b', 1.5, 2, 1, 7], ['c', 1.5, 1, 2, 7], ['d', 1.5, 5, { x: 1, y: 0, z: 1 }, 0, 7]])
   assert.deepEqual(calls.map(([name, id]) => [name, id]), [['sendMessage', 7], ['teleport', 7], ['runCommandAs', 7], ['onlinePlayers', undefined], ['kick', 9], ['sendMessage', 7]])
   assert.deepEqual([calls[1][2].y, calls[2][2], calls[4][2], calls[5][2]], [2, 'spawn', 'bye', '5 false'])
-  asked.plugin.events.onEntityDeath({ id: 4, uuid: 'm', kind: 'minecraft:pig' }, 'fall', undefined)
-  assert.deepEqual(plain(asked.take()), [['removeEntity', 4], ['removeEntity', 4], ['killer', 4]])
+  asked.plugin.events.onEntityDeath({ id: 4, uuid: 'm', kind: 'minecraft:pig', location: player.location }, undefined)
+  assert.deepEqual(plain(asked.take()), [['removeEntity', 4], ['removeEntity', 4], ['killer', 4], ['playSound', 'a', player.location, 2, 1, null]])
   const said = command => (asked.plugin.events.onCommand({ tag: 'player', val: { ...player, maxHealth: 20 } }, command, []), plain(asked.take()).map(call => call.join(' '))[0])
   assert.equal(said('hp'), 'setHealth 7 20')
   // All that a mob wears at once, and events where nobody calls them.
@@ -173,7 +181,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   say('', (s, p) => s.giveItem(p, { id: 'a', unbreakable: true }))
   say('', (s, p) => s.giveItem(p, { id: 'a', amount: 3 }))
   say('', s => s.setWeather('sunny'))
-  say('', s => s.log('info', 'a', 'b'))
+  say('', s => s.broadcast('a', 'b'))
   say('', s => s.schedule(-1, 0))
   assert.deepEqual(errors, [
     'onJoin failed: TypeError: sendMessage: message is missing: a text belongs there (sendMessage takes player, message)',
@@ -182,7 +190,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
     'onJoin failed: TypeError: giveItem: item has "unbreakable", which means nothing there: did you mean components: {"unbreakable":{}}?',
     'onJoin failed: TypeError: giveItem: item has "amount", which means nothing there: did you mean count? It can have id, count, name, lore, enchantments, damage, components',
     'onJoin failed: TypeError: setWeather: weather is "sunny", not one of clear, rain, thunder (setWeather takes weather, duration)',
-    'onJoin failed: TypeError: log takes 2 values (level, message), not 3',
+    'onJoin failed: TypeError: broadcast takes 1 value (message), not 2',
     'onJoin failed: TypeError: schedule: delay is -1, not a whole number from 0 to 4294967295 (schedule takes delay, period)',
   ])
   assert.equal(asked.length, 0)

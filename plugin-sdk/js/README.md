@@ -148,8 +148,10 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 - Where a player or an entity is asked for, give the object or its `id`.
 - What the server does with a player or an entity, they can be asked themselves: `player.sendMessage('Hi')` is
   `server.sendMessage(player, 'Hi')`, and `mob.setHealth(5)` is `server.setHealth(mob, 5)`. Whom it is about need not be said again:
-  `mob.remove()` is `server.removeEntity(mob)`, `player.runCommand('spawn')` is `server.runCommandAs(player, 'spawn')`. What stands without
-  brackets, such as `player.health`, is what the server said when it gave you the player, and stays as it was.
+  `mob.remove()` is `server.removeEntity(mob)`, `player.runCommand('spawn')` is `server.runCommandAs(player, 'spawn')`.
+  `player.playSound('block.bell.use')` and `player.spawnParticle('heart', { count: 5 })` are for them alone, where they stand; those of a mob
+  for everybody near. What stands without brackets, such as `player.health`, is what the server said when it gave you the
+  player, and stays as it was.
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
 - Where ticks are asked for, a time will do: `server.addEffect(player, { id: 'speed', duration: '10s' })`,
   `server.sendTitle(player, 'Go!', '', '0.5s', '1m')`.

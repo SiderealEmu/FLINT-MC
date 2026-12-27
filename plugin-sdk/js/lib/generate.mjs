@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { briefly } from '../sdk/asked.js'
+import { briefly, whereTheyAre } from '../sdk/asked.js'
 import { short as shortly, whereIn } from '../sdk/own.js'
 import { camel, pascal } from './wit.mjs'
 
@@ -150,7 +150,8 @@ export function tables(api, unnamed = []) {
   // What else people call what they read of a player, an item...
   const readAs = Object.fromEntries(Object.entries(reads).map(([of, own]) => [pascal(of), Object.fromEntries(Object.entries(own).flatMap(([names, is]) => names.replaceAll('-', '').split(' ').map(one => [one, camel(is)])))]))
   const theirs = Object.fromEntries(Object.entries(askedOfThem(api)).map(([of, all]) => [of, all.map(f => camel(f.name))]))
-  const out = { version: api.version, types, functions, events, told, kinds, gives, theirs, reads: readAs, others, unnamed, instead: insteadOf(), otherwise: saidOtherwise(api), speaks: Object.fromEntries(Object.entries(speaks).map(([of, field]) => [pascal(of), camel(field)])) }
+  const there = api.functions.filter(f => whereTheyAre(f.params.map(p => p.name)).length).map(f => camel(f.name))
+  const out = { version: api.version, types, functions, events, told, kinds, gives, theirs, there, reads: readAs, others, unnamed, instead: insteadOf(), otherwise: saidOtherwise(api), speaks: Object.fromEntries(Object.entries(speaks).map(([of, field]) => [pascal(of), camel(field)])) }
   return Object.entries(out).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)}\n`).join('')
 }
 
@@ -368,11 +369,12 @@ export function declarations(api) {
     if (out) parts.push(declare(type, false))
   }
   // (`asked`: as a player or an entity is asked, who then need not be said.)
-  const callOf = (f, asked) => {
+  const callOf = (f, asked, without = [f.params[0]?.name]) => {
     const called = asked ? briefly(camel(f.name)) : camel(f.name)
-    const those = asked ? f.params.slice(1) : f.params
+    const isLeft = p => !asked || !without.includes(p.name)
+    const those = f.params.filter(isLeft)
     const result = f.result?.is === 'result' ? f.result.ok : f.result
-    const left = whenLeftOff(api, f).slice(asked ? 1 : 0)
+    const left = whenLeftOff(api, f).filter((_, i) => isLeft(f.params[i]))
     const own = those.filter(p => ends[f.name]?.[p.name] !== undefined).map(p => `\`${camel(p.name)}\`: ${JSON.stringify(ends[f.name][p.name]).replaceAll('"', "'")}`)
     const doc = [...f.doc, ...(own.length ? ['', `Left out: ${own.join(', ')}.`] : []), ...(f.result?.is === 'result' ? ['', '@throws An `Error` that says why it cannot be done.'] : [])]
     const [head, back] = [`${comment(doc[0] === '' ? doc.slice(1) : doc, '  ')}  ${called}`, `: ${ts(result, false)}\n`]
@@ -387,7 +389,7 @@ export function declarations(api) {
     const [begins] = rest?.is === 'named' && known(api, rest).kind === 'record' ? known(api, rest).members : []
     const apart = begins && real(api, begins.type).is === 'string' ? `  ${called}(${[params(those.slice(0, -1), left, f.name).replaceAll('?: ', ': '), `${camel(those.some(p => p.name === begins.name) ? those.at(-1).name : begins.name)}: string`, `more: Omit<${nameOf(rest.name, true)}, '${camel(begins.name)}'>${rest.name === 'item-stack' ? ' | number' : ''}`].filter(Boolean).join(', ')})${back}` : ''
     // (`server.log('Ready')`)
-    const alone = { log: '  log(message: string): void\n', 'set-equipment': `  setEquipment(${asked ? '' : 'id: HasId, '}slots: { [slot in EquipmentSlot]?: ItemLike | null }, dropChance?: number): void\n` }[f.name] ?? ''
+    const alone = { log: '  log(...what: unknown[]): void\n', 'set-equipment': `  setEquipment(${asked ? '' : 'id: HasId, '}slots: { [slot in EquipmentSlot]?: ItemLike | null }, dropChance?: number): void\n` }[f.name] ?? ''
     return `${head}(${params(those, left, f.name)})${back}${more}${apart}${alone}`
   }
   const calls = api.functions.map(f => callOf(f, false))
@@ -395,7 +397,8 @@ export function declarations(api) {
   // `player.sendMessage('hi')`: see sdk/asked.js.
   for (const [of, all] of Object.entries(askedOfThem(api))) {
     const fields = api.types.get(of.toLowerCase()).members.map(m => camel(m.name))
-    parts.push(`export interface ${of} {\n${all.filter(f => !fields.includes(briefly(camel(f.name)))).map(f => callOf(f, true)).join('')}}\n`)
+    const there = api.functions.filter(f => whereTheyAre(f.params.map(p => p.name)).length).map(f => callOf(f, true, ['at', 'only']))
+    parts.push(`export interface ${of} {\n${[...all.filter(f => !fields.includes(briefly(camel(f.name)))).map(f => callOf(f, true)), ...there].join('')}}\n`)
   }
   const events = api.events.map(e => {
     const answer = ts(e.result, true)

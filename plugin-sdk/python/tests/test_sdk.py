@@ -108,7 +108,7 @@ class Says(unittest.TestCase):
             (lambda: self.server.get_block((1, 2, "x")), "get_block: pos.z is 'x', not a whole number"),
             (lambda: self.server.get_block((1, 2, 3, "moon")), r"get_block: pos.dimension is 'moon', not one of Dimension.OVERWORLD, "),
             (lambda: self.server.give_item(1, {"id": "a", "cuont": 2}), "give_item: item has 'cuont', which means nothing there"),
-            (lambda: self.server.log("loud", "hi"), "log: level is 'loud', not one of LogLevel.TRACE"),
+            (lambda: self.server.set_weather("sunny"), "set_weather: weather is 'sunny', not one of Weather.CLEAR"),
             (lambda: t.CustomItem("a", "A", b"", max_stak=3), "unexpected keyword argument 'max_stak'"),
         ]:  # fmt: skip
             with self.assertRaises(TypeError) as caught:
@@ -878,6 +878,10 @@ class Keeping(unittest.TestCase):
         mob.remove()
         mob.remove_entity()
         self.assertEqual(run.take(), [("send_message", 7, "hi"), ("run_command_as", 7, "spawn"), ("set_health", 7, 20), ("remove_entity", 4), ("remove_entity", 4)])
+        player.play_sound("a")
+        player.play_sound("b", 2, pitch=0.5)
+        mob.play_sound("c")
+        self.assertEqual([(what, at.x, *rest) for _, what, at, *rest in run.take()], [("a", 0, 1, 1, 7), ("b", 0, 2, 0.5, 7), ("c", 0, 1, 1, None)])
         for name, meant in {"heal": "did you mean player.set_health(...)?", "send_mesage": "did you mean player.send_message(...)?"}.items():
             with self.assertRaises(AttributeError) as told:
                 getattr(player, name)
@@ -896,9 +900,9 @@ class Keeping(unittest.TestCase):
     def test_a_line_alone_is_told_as_info(self):
         run = Run("from flint_plugin import *")
         run.plugin.enable()
-        for said in (("Ready",), ("warn", "Low")):
+        for said in (("Ready",), ("warn", "Low"), ("Players:", 5, [1]), ("warning", 5), (run.sdk.types.LogLevel.ERROR, "x")):
             run.sdk.server.log(*said)
-        self.assertEqual([(level.name, line) for _, level, line in run.take()], [("INFO", "Ready"), ("WARN", "Low")])
+        self.assertEqual([(level.name, line) for _, level, line in run.take()], [("INFO", "Ready"), ("WARN", "Low"), ("INFO", "Players: 5 [1]"), ("WARN", "5"), ("ERROR", "x")])
 
     def test_events_of_one_thing_only(self):
         run = Run("""
