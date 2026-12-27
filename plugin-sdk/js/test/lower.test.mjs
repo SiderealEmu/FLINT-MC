@@ -190,6 +190,18 @@ test('what is read of players and entities that is nowhere', async () => {
   assert.deepEqual(odd("commands: { a: call => call.player.hp + call.args.x, b(c) { const { player } = c, who = c.player; player.uid; who.heldItem.amount; c.player.heal('x') }, c(call) { call = {}; call.player.hp }, d(call) { call.name } }").map(why => why.split(': ')[0].split(' was')[0]), ['there is no call.player.hp', 'there is no player.uid', 'there is no who.heldItem.amount', 'there is no c.player.heal', 'a command is given its call first, which has no name'])
   assert.equal(odd('onJoin(player) { player.world.boom(player.location, 4) }')[0], 'there is no player.world: did you mean server.explode?')
   assert.equal(odd('onChat(event) { event.message }')[0], 'there is no event.message: there is no event object, and each value stands by itself (onChat is told player, message)')
+  // Taken apart, and what has another name than it is.
+  assert.deepEqual(odd('onDeath(player, { killer }) {}, onChat({ player, message }) {}, onJoin: ({ name, uuid: who, hp, ...rest }) => name, onQuit({ location: { x } }) {}, onRespawn: ({ sendMessage }) => 1'), [
+    'there is no message.killer: message is a text (onDeath is told player, message), and player.killer() says that',
+    'onChat({ player }) finds nothing: there is no event object, and each value stands by itself, onChat(player, message)',
+    'onChat({ message }) finds nothing: there is no event object, and each value stands by itself, onChat(player, message)',
+    'there is no player.hp: did you mean player.health?',
+    'player.sendMessage is a function, and what it answers is player.sendMessage(...)',
+  ])
+  assert.deepEqual(odd("onDeath(player, killer) { killer.giveItem('diamond') }"), ['there is no killer.giveItem: killer is a text (onDeath is told player, message), and player.killer() says that'])
+  assert.deepEqual(odd("commands: { a: ({ player, sender }) => 1, b: { args: { to: 'player' }, run({ to, amount }) {} }, c: { forms, run({ who }) {} }, 'd <who>': ({ who, reply }) => 1, e: { forms: ['x <y>', ['z', { q: 'whole' }]], run: ({ x, y, q }) => 1 }, f: { ...more, run({ g }) {} } }").map(why => why.split(':')[0]), [
+    "there is no sender in a command's call", "there is no amount in a command's call"])
+  assert.deepEqual(odd('onClick({ player }) {}, onClose: ({ items }) => 1'), [])
   // Rows of a table, by who they belong to.
   const inTables = lowered(`const homes = storage.table('homes', {})
     export default { onJoin(player) { homes[player].a = homes[player.uuid]; homes.get(player.uuid) }, onQuit: () => { for (const player in homes) homes[player].b(); homes.forEach(print); homes.hasOwnProperty('a') },
@@ -242,6 +254,6 @@ test('what is read of players and entities that is nowhere', async () => {
     "player.location.dimension is no text, and never 'nether': dimensionId(player.location.dimension) is one, such as 'minecraft:overworld'",
   ])
   // What may be something else.
-  for (const code of ['onJoin(player) { player = {}; player.hp }', 'onJoin(player) { for (const player of all) player.hp }', 'onJoin(player) { player.hp = 5; return player.hp }', 'onJoin(player) { this.player.hp; player[hp] }', 'onOdd(player) { player.hp }', 'enable(player) { player.hp }', 'onJoin(player) { all.map(player => player.hp) }', 'onJoin({ hp }) { hp.x }'])
+  for (const code of ['onJoin(player) { player = {}; player.hp }', 'onJoin(player) { for (const player of all) player.hp }', 'onJoin(player) { player.hp = 5; return player.hp }', 'onJoin(player) { this.player.hp; player[hp] }', 'onOdd(player) { player.hp }', 'enable(player) { player.hp }', 'onJoin(player) { all.map(player => player.hp) }', 'onJoin({ name }) { name.x }'])
     assert.deepEqual(odd(code), [], code)
 })

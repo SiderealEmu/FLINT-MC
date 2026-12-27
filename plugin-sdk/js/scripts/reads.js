@@ -90,9 +90,12 @@ function readOf(run, pattern, name, tables) {
   return isElse ? [] : found.filter(([, path]) => !sets.has(path.join('.')))
 }
 
+/** What a command's call has besides what was typed by name. */
+const inCall = ['player', 'args', 'given', 'command', 'reply', 'refuse', 'sendMessage', 'isPlayer']
+
 /** The names of a command's parts, as `args: { to: 'player' }` and `forms: 'give <to:player>'` say them. */
 function partsIn(node) {
-  const [names, text] = [[], one => typeof one?.value === 'string' && [...one.value.matchAll(/(?:^|[<[])([^:<>[\]?]+)/g)].forEach(([, name]) => names.push(name))]
+  const [names, text] = [[], one => typeof one?.value === 'string' && [...one.value.matchAll(/(?:^|[<[])([^:<>[\]?]+)/g)].forEach(([, name]) => names.push(...name.trim().split(/\s+/)))]
   text(node)
   each(node, one => {
     if (one.type === 'Property') names.push(named(one)?.replace(/\?$/, ''), ...(named(one) === 'name' && typeof one.value.value === 'string' ? [one.value.value] : []))
@@ -118,19 +121,29 @@ export function readsIn(program) {
   })
   const follow = (run, param, what, pattern = param) => {
     const name = param?.type === 'AssignmentPattern' ? param.left.name : param?.name
+    // (`onDeath(player, { killer })`)
+    const apart = param?.type === 'AssignmentPattern' ? param.left : param
+    if (what && apart?.type === 'ObjectPattern') for (const own of apart.properties) if (named(own) !== undefined) found.push([own.start, what, undefined, [named(own)], false])
     if (name && what) for (const [at, ...read] of readOf(run, pattern, name, tables)) found.push([at, what, name, ...read])
   }
   // Commands, and the words behind them.
+  const isSaid = node => !node || typeof node.value === 'string' || (node.type === 'ArrayExpression' ? node.elements.every(isSaid) : node.type === 'ObjectExpression' && node.properties.every(own => own.type === 'Property' && !own.computed && (typeof own.value.value !== 'undefined' || isSaid(own.value))))
   const of = (command, typed) => {
     if (command?.type === 'ArrayExpression') return command.elements.forEach(one => of(one && bare(one)))
     if (command?.type === 'ObjectExpression') {
-      const says = command.properties.filter(own => ['forms', 'args'].includes(named(own))).map(own => partsIn(bare(own.value)))[0]
+      const ways = command.properties.find(own => ['forms', 'args'].includes(named(own)))
+      const isKnown = command.properties.every(own => own.type === 'Property') && isSaid(ways && bare(ways.value))
+      const says = isKnown ? ways && partsIn(bare(ways.value)) : ['...', ...(ways ? partsIn(bare(ways.value)) : [])]
       // (`'trust <friend:player>': ...`)
       return command.properties.forEach(own => of(bare(own.value), /[<[]/.test(named(own)) ? partsIn(own.key) : says))
     }
     if (!isFunction(command)) return
     const playerIn = pattern => pattern?.type === 'ObjectPattern' && pattern.properties.find(own => named(own) === 'player')?.value
     const param = command.params[0]
+    // (`({ player, target }) => ...`, and nothing says that a target is typed)
+    if (param?.type === 'ObjectPattern' && !typed?.includes('...')) {
+      for (const own of param.properties) if (named(own) !== undefined && !inCall.includes(named(own)) && !typed?.includes(named(own))) found.push([own.start, 'CommandCall', undefined, [named(own)], false])
+    }
     if (playerIn(param)) return follow(command, playerIn(param), 'Player')
     // `heal(player) { ... }` is given the player. `(call) => ...`: `call.player`, and names made of that.
     const name = param?.type === 'Identifier' && param.name
@@ -207,12 +220,24 @@ export function nothingThere({ types, kinds, told, gives, reads, theirs, there }
     const ways = { get: `${name}[key]`, set: `${name}[key] = value`, has: `key in ${name}`, delete: `delete ${name}[key]`, keys: `Object.keys(${name})`, entries: `Object.entries(${name})` }
     return `there is no ${name}.${path[0]}(...): a table is used like an object, ${ways[path[0]] ?? `and Object.values(${name}) are its rows`}`
   }
+  if (what === 'CommandCall' && name === undefined) {
+    return `there is no ${path[0]} in a command's call: it has player, args, reply and refuse, and by name what its forms name, as in 'trust <${/^\w+$/.test(path[0]) ? path[0] : 'who'}:player>'`
+  }
   if (what === 'CommandCall') return Object.hasOwn(types.Player[1], path[0]) || isAsked(theirs, there, 'Player', path[0]) ? notOfCall(path[0]) : undefined
   const isEvent = Array.isArray(what)
   let kind = isEvent ? kinds[what[0]]?.[what[1]] : typeof what === 'string' ? what : gives[what.call]
   if (what.one) {
     while (Array.isArray(kind) && kind[0] === 'option') kind = kind[1]
     kind = Array.isArray(kind) && kind[0] === 'list' ? kind[1] : undefined
+  }
+  const has = (types[Array.isArray(kind) && kind[0] === 'option' ? kind[1] : kind] ?? [])[1] ?? {}
+  if (name === undefined) {
+    // (`onClick({ player })` of a menu, which is no event.)
+    if (isEvent && !told[what[0]]) return undefined
+    if (isEvent && what[1] === 0 && !Object.hasOwn(has, path[0]) && (told[what[0]]?.includes(path[0]) || path[0] === 'player')) {
+      return `${what[0]}({ ${path[0]} }) finds nothing: there is no event object, and each value stands by itself, ${what[0]}(${told[what[0]]?.join(', ')})`
+    }
+    name = isEvent ? told[what[0]]?.[what[1]] : typeof what === 'string' ? what.toLowerCase() : 'what the server gave'
   }
   if (table && kind === 'Player') return `${table}[${name}] goes by their name, which can change: did you mean ${table}[${name}.uuid]?`
   if (table) return kind === 'Entity' ? `${table}[${name}] is the same row for all of them: did you mean ${table}[${name}.uuid]?` : undefined
@@ -249,7 +274,9 @@ export function nothingThere({ types, kinds, told, gives, reads, theirs, there }
       // (`server.spawnEntity('zombie', at).addEffect('speed')`: whoever has only the id asks the same.)
       if (kind === 's32' && called && i === path.length - 1 && ['Entity', 'Player'].some(sort => isAsked(theirs, there, sort, field))) return undefined
       const isId = kind === 's32' && (i === 0 || /^(id|owner|target|vehicle|shooter)$/.test(path[i - 1])) && (Object.hasOwn(types.Entity[1], field) || reads.Entity[field.toLowerCase()])
-      return `there is no ${of}.${field}: ${of} is ${is}${isId ? `, the id of an entity: server.getEntity(${of}) says who that is` : ''}${all}`
+      // (`onDeath(player, killer)`)
+      const asked = isEvent && !isId && i === 0 && [name, field].find(one => told[what[0]][0] === 'player' && one !== 'player' && isAsked(theirs, there, 'Player', one))
+      return `there is no ${of}.${field}: ${of} is ${is}${isId ? `, the id of an entity: server.getEntity(${of}) says who that is` : ''}${all}${asked ? `, and player.${asked}() says that` : ''}`
     }
     of += `.${field}`
   }
