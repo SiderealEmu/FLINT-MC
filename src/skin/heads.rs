@@ -37,7 +37,9 @@ pub struct Known {
 
 /// The profile of a stack that is a player's head with one.
 pub fn profile(s: &ItemStack) -> Option<Lookup> {
-    let profile = s.component("profile").filter(|_| s.info().name == "player_head")?;
+    // (Whatever has the look of one shows the head of whom it names.)
+    let looks_like_one = || s.component("item_model").and_then(crate::nbt::Tag::as_str).is_some_and(|m| matches!(m, "minecraft:player_head" | "player_head"));
+    let profile = s.component("profile").filter(|_| s.info().name == "player_head" || looks_like_one())?;
     Some(mannequin::lookup(&*read_profile(profile)?, u8::MAX))
 }
 
