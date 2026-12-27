@@ -319,6 +319,8 @@ fn blocks_tick_one_chunk_further_than_entities() {
         s.set_block(c * 16 + 8, -60, 12, st("hopper", &[]), true);
     }
     for _ in 0..25 {
+        // (Blocks wait for what the disk says of a chunk's entities.)
+        s.mob_store().wait_read();
         s.run_tick();
     }
     let block = |s: &Sim, c: i32| s.world.get_block(c * 16 + 8, 100, 8) == st("gravel", &[]);

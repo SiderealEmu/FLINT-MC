@@ -421,7 +421,7 @@ fn a_players_turn_is_over_before_the_next_ones() {
 fn a_mob_grows_older_before_its_things_act() {
     let Some(dir) = own_process(module_path!(), "a_mob_grows_older_before_its_things_act") else { return };
     let cost = serde_json::json!({"base": 1, "per_level_above_first": 1});
-    let seventh = serde_json::json!({"condition": "entity_properties", "entity": "this", "predicate": {"periodic_tick": 7}});
+    let seventh = serde_json::json!({"type": "entity_properties", "entity": "this", "predicate": {"periodic_tick": 7}});
     let zap = serde_json::json!({"description": "", "supported_items": "#enchantable/armor", "weight": 1, "max_level": 1, "min_cost": cost, "max_cost": cost, "anvil_cost": 1, "slots": ["armor"],
         "effects": {"tick": [{"requirements": seventh, "effect": {"type": "run_function", "function": "a:seventh"}}]}});
     let root = dir.join("datapacks/z");
