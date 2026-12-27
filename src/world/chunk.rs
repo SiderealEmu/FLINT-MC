@@ -14,6 +14,7 @@ use super::extra::Extra;
 use super::heights::Heights;
 use super::lanes;
 use super::slim::{Seen, Slim};
+use super::veil::Veil;
 use super::missing::{self, Missing};
 use super::read;
 use crate::nbt::{Compound, NbtError, Tag};
@@ -418,14 +419,33 @@ impl Blocks {
                 let (palette, bits) = z.palette();
                 Inside::Many(palette, Indices { bits, form: Form::Cells(z) })
             }
+            Seen::Veiled(v) => {
+                let b = v.open();
+                let (palette, bits) = b.palette();
+                Inside::Many(palette, Indices::cubes(bits, b))
+            }
         }
+    }
+    #[cfg(test)]
+    pub(super) fn veil_mut(&mut self) -> Option<&mut Veil> {
+        self.0.veil_mut()
     }
     /// The cubes, if it is laid out so.
     pub fn bricks(&self) -> Option<&Bricks> {
         match self.0.see() {
             Seen::Cubes(b) => Some(b),
+            Seen::Veiled(v) => Some(v.open()),
             _ => None,
         }
+    }
+    pub fn veil(&self) -> Option<&Veil> {
+        match self.0.see() {
+            Seen::Veiled(v) => Some(v),
+            _ => None,
+        }
+    }
+    pub fn behind(v: Veil) -> Self {
+        Blocks(Slim::veiled(Box::new(v)))
     }
     /// The cells they come from, if that is what is kept.
     pub fn zoomed(&self) -> Option<Zoomed<'_>> {
@@ -436,6 +456,9 @@ impl Blocks {
     }
     /// All values there may be: the palette may still hold some no block uses any more.
     fn kinds<R>(&self, f: impl FnOnce(&[u16]) -> R) -> R {
+        if let Seen::Veiled(v) = self.0.see() {
+            return f(v.palette());
+        }
         match self.look() {
             Inside::One(v) => f(&[v]),
             Inside::Many(palette, _) => f(palette),
@@ -451,6 +474,16 @@ impl Blocks {
                 let z = Zoomed::new(raw);
                 z.palette().0[z.get(i) as usize]
             }
+            Seen::Veiled(v) => v.get(i),
+        }
+    }
+    /// What `f` says of block `i`. It may be asked about others too, and should not take long: this is
+    /// how to find out whether a block is of some sort where nobody needs to know which rock it is (`Veil`).
+    #[inline]
+    pub fn tell<R: PartialEq>(&self, i: usize, f: impl Fn(u16) -> R) -> R {
+        match self.0.see() {
+            Seen::Veiled(v) => v.tell(i, f),
+            _ => f(self.get(i)),
         }
     }
     /// The 4 x 4 x 4 blocks that block `i` is among.
@@ -468,6 +501,10 @@ impl Blocks {
                     Err(all) => all.map(|v| palette[v as usize]),
                 }
             }
+            Seen::Veiled(v) => match (v.palette(), v.cube(i)) {
+                (palette, Ok(one)) => [palette[one as usize]; 64],
+                (palette, Err(all)) => all.map(|v| palette[v as usize]),
+            },
             Seen::Cells(_) => std::array::from_fn(|n| self.get(i & !0x333 | (n & 0x30) << 4 | (n & 0xc) << 2 | n & 3)),
         }
     }
@@ -503,8 +540,8 @@ impl Blocks {
     /// other layers nothing is said.) None if no block is.
     pub fn which(&self, is: impl Fn(u16) -> bool, layers: std::ops::Range<usize>) -> Option<[[u64; 4]; 16]> {
         let mut rows = [0; 256];
-        if let Inside::Many(palette, idx) = self.look()
-            && let Form::Longs(_) = idx.form
+        if let Seen::Plain(_) = self.0.see()
+            && let Inside::Many(palette, idx) = self.look()
             && layers.len() <= 4
         {
             // (Few are looked at one by one.)
@@ -561,6 +598,15 @@ impl Blocks {
     /// `of`: which cubes are asked for (`Bricks::which`); `two`: that only two rows of each layer are,
     /// from this one on.
     fn which_of(&self, is: impl Fn(u16) -> bool, of: u64, two: Option<usize>, rows: &mut lanes::Rows) -> Option<bool> {
+        if let Seen::Veiled(v) = self.0.see() {
+            let palette = v.palette();
+            let such = palette.iter().rev().fold(0u64, |all, &v| all << 1 | is(v) as u64);
+            if such == 0 || such.count_ones() as usize == palette.len() {
+                return Some(such != 0);
+            }
+            v.for_such(such).which(such, of, rows);
+            return None;
+        }
         let (palette, idx) = match self.look() {
             Inside::One(v) => return Some(is(v)),
             Inside::Many(palette, idx) => (palette, idx),
@@ -751,7 +797,7 @@ impl Light {
             Seen::Number(v) => Lit::One(v as u8),
             Seen::Plain(a) => Lit::Array(&a.0),
             Seen::Cubes(b) => Lit::Bricks(b),
-            Seen::Cells(_) => unreachable!("light has no cells"),
+            Seen::Cells(_) | Seen::Veiled(_) => unreachable!("light has no cells and no rock"),
         }
     }
     #[inline]
@@ -1039,24 +1085,31 @@ enum Laid<'a> {
     Biomes(&'a mut Blocks, i32),
     Light(&'a mut Light),
     Heights(&'a mut Heights),
+    /// One of the two of a `Veil`.
+    Piece(&'a mut Bricks),
 }
 
 impl Laid<'_> {
     /// What it is in the yard, if it lies there, and whether that is the cells of biomes.
     fn raw(&self) -> Option<(&[u16], bool)> {
-        let bricks = match self {
-            Laid::Blocks(b) => b.bricks(),
-            Laid::Biomes(b, _) => match b.zoomed() {
-                Some(z) => return Some((z.raw(), true)),
-                None => b.bricks(),
-            },
+        if let Laid::Biomes(b, _) = self
+            && let Some(z) = b.zoomed()
+        {
+            return Some((z.raw(), true));
+        }
+        self.bricks().map(|b| (b.raw(), false))
+    }
+    /// The cubes, or bytes of heights, if it lies in the yard.
+    fn bricks(&self) -> Option<&Bricks> {
+        match self {
+            Laid::Blocks(b) | Laid::Biomes(b, _) => b.bricks(),
             Laid::Light(l) => match l.look() {
                 Lit::Bricks(b) => Some(b),
                 _ => None,
             },
             Laid::Heights(h) => h.small(),
-        };
-        bricks.map(|b| (b.raw(), false))
+            Laid::Piece(b) => Some(&**b),
+        }
     }
     /// Writes them behind `out` as they will lie in the yard (`Yard::put`), unless they are
     /// smaller as they are. `at`: where the chunk is, if that is known. Whether what is there now is
@@ -1086,6 +1139,7 @@ impl Laid<'_> {
                 Bricks::lay_rows(&std::array::from_fn(|r| u64::from_le_bytes(eight[r])), 2047, out);
             }
             Laid::Heights(h) => h.lay(out),
+            Laid::Piece(_) => unreachable!("it lies there"),
         }
         false
     }
@@ -1095,6 +1149,7 @@ impl Laid<'_> {
             Laid::Blocks(b) | Laid::Biomes(b, _) => *b = Blocks::cubes(new),
             Laid::Light(l) => *l = Light::cubes(new),
             Laid::Heights(h) => *h = Heights::Small(new),
+            Laid::Piece(b) => *b = new,
         }
     }
 }
@@ -1106,10 +1161,66 @@ impl Chunk {
     /// as the cells they come from.
     pub fn settle(&mut self, at: Option<Spot>) {
         self.extra.settle();
-        if !self.values().any(|v| v.raw().is_none()) {
-            return;
+        if self.values().any(|v| v.raw().is_none()) {
+            self.move_together(at, Yard::new);
         }
-        // All of them move together, as they lie in one block.
+    }
+
+    /// Of a chunk around which the game goes on, but in which nobody has changed anything for a while:
+    /// what its rock is made of goes behind a `Veil`. Nothing about the chunk is another for it.
+    pub fn veil(&mut self, at: Spot) {
+        let mut new = false;
+        for s in self.sections.iter_mut() {
+            if let Seen::Cubes(b) = s.blocks.0.see()
+                && let Some(v) = Veil::new(b)
+            {
+                s.blocks = Blocks::behind(v);
+                new = true;
+            }
+        }
+        if new {
+            self.move_together(Some(at), Yard::close_by);
+        }
+    }
+
+    /// The same chunk without any `Veil`, for who goes over all of it once: the chunk itself stays as it is.
+    pub fn unveiled(self: Arc<Self>) -> Arc<Self> {
+        if !self.sections.iter().any(|s| s.blocks.veil().is_some()) {
+            return self;
+        }
+        let mut c = Arc::unwrap_or_clone(self);
+        for s in c.sections.iter_mut() {
+            if let Some(v) = s.blocks.veil() {
+                s.blocks = Blocks::cubes(v.glance());
+            }
+        }
+        Arc::new(c)
+    }
+
+    /// Which rock somebody had to know is only packed again, if nobody has asked for it since the last time.
+    pub fn close_veils(&mut self) {
+        self.sections.iter_mut().filter_map(|s| s.blocks.0.veil_mut()).for_each(Veil::close);
+    }
+
+    /// Of a chunk that has been as it is for a while, and will most likely stay so: if much of the memory around
+    /// it is not used, it is copied to where all of it is. Whether it was.
+    pub fn close_up(&mut self) -> bool {
+        // (All of it lies in one block, or it was not settled.)
+        let loose = self.values().find_map(|v| v.bricks().map(Bricks::lies_loosely)) == Some(true);
+        if loose {
+            self.move_together(None, Yard::close_by);
+        }
+        loose
+    }
+
+    /// `close_up` wherever it lies.
+    #[cfg(test)]
+    pub fn move_close(&mut self) {
+        self.move_together(None, Yard::close_by);
+    }
+
+    /// Lay all that can be laid out in cubes into one block of memory, a `new` one, whether it lay in one before or not.
+    fn move_together(&mut self, at: Option<Spot>, new: impl FnOnce(usize) -> Yard) {
         thread_local!(static ROOM: RefCell<(Vec<u16>, Vec<(Range<usize>, bool)>)> = const { RefCell::new((Vec::new(), Vec::new())) });
         ROOM.with_borrow_mut(|(out, places)| {
             out.clear();
@@ -1120,14 +1231,14 @@ impl Chunk {
                 let cells = v.lay(at, out);
                 // (Nothing of it: it is smaller as it is.) The light of the sections of a hill, and
                 // their biomes, are often the same.
-                let new = &out[from..];
-                let place = match places.iter().find(|(p, c)| *c == cells && p.len() == new.len() && out[p.start..p.end] == *new).cloned() {
+                let now = &out[from..];
+                let place = match places.iter().find(|(p, c)| *c == cells && p.len() == now.len() && out[p.start..p.end] == *now).cloned() {
                     Some(same) => {
                         out.truncate(from);
                         same
                     }
                     None => {
-                        room += if new.is_empty() { 0 } else { Yard::room(new.len()) };
+                        room += if now.is_empty() { 0 } else { Yard::room(now.len()) };
                         (from..out.len(), cells)
                     }
                 };
@@ -1136,7 +1247,7 @@ impl Chunk {
             if out.is_empty() {
                 return;
             }
-            let mut yard = Yard::new(room);
+            let mut yard = new(room);
             let mut done: Vec<(usize, Bricks)> = Vec::with_capacity(places.len());
             for (v, (place, cells)) in self.values().zip(places.iter()).filter(|(_, (p, _))| !p.is_empty()) {
                 let bricks = match done.iter().find(|(at, _)| *at == place.start) {
@@ -1155,7 +1266,15 @@ impl Chunk {
     /// All there is of a chunk that can be laid out in cubes, or is.
     fn values(&mut self) -> impl Iterator<Item = Laid<'_>> {
         let many = |v: &Laid| !matches!(v, Laid::Blocks(b) | Laid::Biomes(b, _) if matches!(b.look(), Inside::One(_)));
-        let blocks_and_biomes = self.sections.iter_mut().zip(0..).flat_map(|(s, i)| [Laid::Blocks(&mut s.blocks), Laid::Biomes(&mut s.biomes, i)]).filter(many);
+        let blocks_and_biomes = self.sections.iter_mut().zip(0..).flat_map(|(s, i)| {
+            let blocks = if matches!(s.blocks.0.see(), Seen::Veiled(_)) {
+                s.blocks.0.veil_mut().expect("it is one").pieces().map(|b| Some(Laid::Piece(b)))
+            } else {
+                [Some(Laid::Blocks(&mut s.blocks)), None]
+            };
+            blocks.into_iter().flatten().chain([Laid::Biomes(&mut s.biomes, i)])
+        });
+        let blocks_and_biomes = blocks_and_biomes.filter(many);
         let light = self.sky.iter_mut().chain(self.block_light.iter_mut()).filter(|l| l.uniform().is_none());
         blocks_and_biomes.chain(light.map(Laid::Light)).chain([Laid::Heights(&mut self.heightmaps)])
     }
@@ -1189,6 +1308,16 @@ impl Chunk {
     #[inline]
     pub fn get(&self, x: i32, y: i32, z: i32) -> u16 {
         self.sections[(y >> 4) as usize].blocks.get(((y as usize & 15) << 8) | (((z & 15) as usize) << 4) | (x & 15) as usize)
+    }
+
+    /// What `f` says of the block at height `y` (`Blocks::tell`).
+    #[inline]
+    pub fn tell<R: PartialEq>(&self, x: i32, y: i32, z: i32, f: impl Fn(u16) -> R) -> R {
+        let y = y - super::min_y();
+        if !(0..super::height()).contains(&y) {
+            return f(ids::AIR);
+        }
+        self.sections[(y >> 4) as usize].blocks.tell(((y as usize & 15) << 8) | (((z & 15) as usize) << 4) | (x & 15) as usize, f)
     }
 
     /// The 4 x 4 x 4 blocks this one is among (in the order of `Bricks::cube`).

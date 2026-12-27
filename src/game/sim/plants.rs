@@ -354,11 +354,11 @@ impl Turn {
         if kind::of(state) == Kind::Liquid {
             let c = chunk.read();
             let (from, upto) = (crate::world::min_y(), crate::world::min_y() + crate::world::height());
-            return super::fire::lava_rests(p, &mut self.dice_of(p, draws), |q| {
+            return super::fire::lava_rests(p, &mut self.dice_of(p, draws), |q, is| {
                 if q[1] < from || q[1] >= upto {
                     return Some(None);
                 }
-                (ChunkPos::of_block(q[0], q[2]) == ChunkPos::of_block(p[0], p[2])).then(|| Some(c.at(q[0], q[1], q[2])))
+                (ChunkPos::of_block(q[0], q[2]) == ChunkPos::of_block(p[0], p[2])).then(|| Some(c.tell(q[0], q[1], q[2], is)))
             });
         }
         if registry().is_custom(state) || behavior::fluid(state).0 == LAVA {
@@ -373,7 +373,7 @@ impl Turn {
                 let c = chunk.read();
                 let at = |q: P| c.at(q[0], q[1], q[2]);
                 can_stay_alive(state, at(rel(p, UP)), true)
-                    && spreads_to(p, &mut self.dice_of(p, draws)).iter().all(|&t| ChunkPos::of_block(t[0], t[2]) == ChunkPos::of_block(p[0], p[2]) && (kind::block(at(t)) != names().dirt || !takes(state, at(rel(t, UP)))))
+                    && spreads_to(p, &mut self.dice_of(p, draws)).iter().all(|&t| ChunkPos::of_block(t[0], t[2]) == ChunkPos::of_block(p[0], p[2]) && (!c.tell(t[0], t[1], t[2], |s| kind::block(s) == names().dirt) || !takes(state, at(rel(t, UP)))))
             }
             _ => false,
         }
