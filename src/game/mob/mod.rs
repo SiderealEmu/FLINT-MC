@@ -2241,8 +2241,9 @@ impl Mob {
 
     // ----- state -----
 
+    /// (`dead` says nothing here: who died and has health again by data is found until it is gone.)
     pub fn alive(&self) -> bool {
-        !self.removed && self.health > 0.0 && !self.dead
+        !self.removed && self.health > 0.0
     }
     pub fn is_baby(&self) -> bool {
         self.baby_age < 0

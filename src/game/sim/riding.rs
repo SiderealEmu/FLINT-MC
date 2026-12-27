@@ -230,9 +230,8 @@ impl Sim {
             for p in self.passengers_of(v) {
                 let Some(pos) = self.seat_position(v, p) else { continue };
                 if let Some(m) = self.mobs.list.get_mut(&p) {
-                    m.pos = pos;
-                    m.tracker.rides_at(pos);
-                    m.old_pos = pos;
+                    mob::decor::seated(m, pos);
+                    m.old_pos = m.pos;
                 } else if let Some(e) = self.entities.get_mut(&p) {
                     e.pos = pos;
                 } else {
@@ -688,8 +687,7 @@ impl Sim {
         } else if let Some(e) = self.entities.get_mut(&passenger) {
             e.pos = pos;
         } else if let Some(m) = self.mobs.list.get_mut(&passenger) {
-            m.pos = pos;
-            m.tracker.rides_at(pos);
+            mob::decor::seated(m, pos);
             if m.t.has(mob::MobType::LIVING) {
                 m.fall_distance = 0.0;
             }

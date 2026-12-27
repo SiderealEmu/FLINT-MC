@@ -330,6 +330,30 @@ fn moving_knocks_them_off() {
 }
 
 /// Blasts knock them off, except the blast of something standing in water.
+/// What hangs takes the block it is carried to, and has to hang there: as `/ride` a frame on a painting does
+/// on vanilla 26.4.1.
+#[test]
+fn a_frame_on_a_painting_hangs_where_that_is() {
+    let mut t = world("decor-carried");
+    for x in -9..9 {
+        for y in GROUND..GROUND + 6 {
+            t.set_block(x, y, 8, st("stone", &[]), false);
+        }
+    }
+    let frame = hang(&mut t, "item_frame", [-7, GROUND + 2, 7], r#"{Facing:2b}"#);
+    let painting = hang(&mut t, "painting", [1, GROUND + 4, 7], r#"{facing:2b,variant:skull_and_roses}"#);
+    step(&mut t, 5);
+    assert!(t.start_riding(frame, painting, true));
+    step(&mut t, 1);
+    let m = &t.mobs.list[&frame];
+    assert_eq!(decor::hang(m).unwrap().pos, [1, GROUND + 5, 7]);
+    assert!(near(m.pos, [1.5, GROUND as f64 + 5.5, 7.96875]), "{:?}", m.pos);
+    // Two that face the same way have no room for each other: the painting looks first, and falls.
+    step(&mut t, 150);
+    assert!(!there(&t, painting) && there(&t, frame));
+    assert_eq!(t.mobs.list[&frame].vehicle, None);
+}
+
 #[test]
 fn blasts_and_water() {
     let mut t = world("decor_blast");

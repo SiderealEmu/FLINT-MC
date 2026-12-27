@@ -77,6 +77,7 @@ pub(super) enum Hold {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Trip {
     pub dim: Dim,
+    /// Where to; of the coordinates in `near` by how much from where it is.
     pub pos: [f64; 3],
     pub yaw: Turn,
     pub pitch: Turn,
@@ -85,8 +86,8 @@ pub(super) struct Trip {
     /// The speed turns with it (`Relative.ROTATE_DELTA`).
     pub swing: bool,
     pub hold: Hold,
-    /// The coordinates a player's own client works out from where it is (`Relative.X`, `Y`,
-    /// `Z`; `pos` is where they end up all the same).
+    /// The coordinates that count from where it is (`Relative.X`, `Y`, `Z`): a player's own
+    /// client works those out.
     pub near: [bool; 3],
     /// Players hear the portal (`PLAY_PORTAL_SOUND`).
     pub sound: bool,
@@ -116,9 +117,14 @@ impl Trip {
         [x, y, z, self.yaw.is_by(), self.pitch.is_by(), dx, dy, dz, self.swing].iter().enumerate().fold(0, |n, (i, &b)| n | (b as u16) << i)
     }
 
+    /// Where it ends for something at `at`.
+    fn end(&self, at: [f64; 3]) -> [f64; 3] {
+        std::array::from_fn(|a| if self.near[a] { at[a] + self.pos[a] } else { self.pos[a] })
+    }
+
     /// `calculatePassengerTransition`: a rider keeps its place and angle beside the vehicle.
     fn for_rider(&self, vehicle: Place, rider: Place) -> Trip {
-        let pos = std::array::from_fn(|a| self.pos[a] + (rider.pos[a] - vehicle.pos[a]));
+        let pos = std::array::from_fn(|a| if self.near[a] { self.pos[a] } else { self.pos[a] + (rider.pos[a] - vehicle.pos[a]) });
         Trip { pos, yaw: self.yaw.rider(rider.yaw - vehicle.yaw), pitch: self.pitch.rider(rider.pitch - vehicle.pitch), ..*self }
     }
 
@@ -163,17 +169,12 @@ impl Sim {
         if mob::kinds::villager::trading(m).is_some() {
             self.stop_trading(id);
         }
-        let sat = self.place_of(id);
+        // (Steps from where it is count from where it got off.)
         if !as_rider {
             self.stop_riding(id);
         }
         if trip.dim == self.dim() {
-            // Steps from where it is count from where it got off.
-            let mut trip = *trip;
-            if let (Some(sat), Some(now)) = (sat, self.place_of(id)) {
-                (0..3).filter(|&a| trip.near[a]).for_each(|a| trip.pos[a] += now.pos[a] - sat.pos[a]);
-            }
-            self.travel_here(id, &trip, as_rider);
+            self.travel_here(id, trip, as_rider);
             return Some(id);
         }
         self.travel_away(id, trip)
@@ -203,20 +204,21 @@ impl Sim {
         let known = self.known_motion(id);
         let Some(p) = self.players.get_mut(&id) else { return false };
         let (yaw, pitch, vel) = trip.arrive(at.yaw, at.pitch, known);
+        let end = trip.end(at.pos);
         p.melee.server_vel = vel;
         let bedrock = p.snap.edition == Edition::Bedrock;
         let back = self.dim();
         if trip.dim != back {
             // `ServerPlayer.teleport` gets a sleeper up first.
             self.wake_up(id);
-            let pos = Pos { x: trip.pos[0], y: trip.pos[1], z: trip.pos[2], yaw, pitch, on_ground: false };
+            let pos = Pos { x: end[0], y: end[1], z: end[2], yaw, pitch, on_ground: false };
             let by = Pos { yaw: trip.yaw.angle(), pitch: trip.pitch.angle(), ..pos };
             self.change_dimension_by(id, trip.dim, pos, (by, trip.relative() & !7), Crossing::Journey);
             self.watchers_along(id, trip);
         } else if as_rider && bedrock {
             // The vehicle's seat has them; their client moves with it.
             if let Some(p) = self.players.get_mut(&id) {
-                (p.snap.pos.x, p.snap.pos.y, p.snap.pos.z) = (trip.pos[0], trip.pos[1], trip.pos[2]);
+                (p.snap.pos.x, p.snap.pos.y, p.snap.pos.z) = (end[0], end[1], end[2]);
                 p.end_fall();
                 p.moved = true;
                 self.any_moved = true;
@@ -224,10 +226,9 @@ impl Sim {
         } else {
             // (Riders too: what a Java client says of its mount is stale until it has heard of this.)
             self.wake_up(id);
-            let d: [f64; 3] = std::array::from_fn(|a| if trip.near[a] { trip.pos[a] - at.pos[a] } else { trip.pos[a] });
-            let by = Pos { x: d[0], y: d[1], z: d[2], yaw: trip.yaw.angle(), pitch: trip.pitch.angle(), on_ground: false };
+            let by = Pos { x: trip.pos[0], y: trip.pos[1], z: trip.pos[2], yaw: trip.yaw.angle(), pitch: trip.pitch.angle(), on_ground: false };
             if let Some(p) = self.players.get_mut(&id) {
-                p.snap.pos = Pos { x: trip.pos[0], y: trip.pos[1], z: trip.pos[2], yaw, pitch, on_ground: p.snap.pos.on_ground };
+                p.snap.pos = Pos { x: end[0], y: end[1], z: end[2], yaw, pitch, on_ground: p.snap.pos.on_ground };
                 p.moved = true;
                 p.send(Event::TeleportBy { pos: p.snap.pos, by, rel: trip.relative() });
                 self.any_moved = true;
@@ -237,7 +238,7 @@ impl Sim {
             p.send(Event::PortalTravel);
         }
         self.enter(trip.dim);
-        self.hold(trip, trip.pos);
+        self.hold(trip, end);
         self.enter(back);
         true
     }
@@ -391,7 +392,8 @@ impl Sim {
         let e = self.entities.get_mut(&id)?;
         let (yaw, pitch, vel) = trip.arrive(e.rot[0], e.rot[1], e.vel);
         e.rot = [yaw, pitch];
-        e.pos = trip.pos;
+        let end = trip.end(e.pos);
+        e.pos = end;
         e.vel = vel;
         e.moves.clear();
         // (Vanilla makes it anew in the other dimension from what is saved of it.)
@@ -429,7 +431,7 @@ impl Sim {
                 self.light_teleported(id);
             }
         }
-        self.hold(trip, trip.pos);
+        self.hold(trip, end);
         // `ItemEntity.teleport`: it joins the stacks lying where it arrives.
         let mut gone = Vec::new();
         if self.entities.get(&new).is_some_and(|e| e.is_item()) {
@@ -602,8 +604,8 @@ pub(super) fn seen_credits(p: &Player) -> bool {
 /// `Entity.teleportSetPosition`.
 fn arrive(m: &mut Mob, trip: &Trip) {
     let (yaw, pitch, vel) = trip.arrive(m.yaw, m.pitch, m.vel);
-    m.pos = trip.pos;
-    m.old_pos = trip.pos;
+    m.pos = trip.end(m.pos);
+    m.old_pos = m.pos;
     (m.yaw, m.old_yaw, m.head_yaw, m.pitch, m.vel) = (yaw, yaw, yaw, pitch, vel);
     m.moves.clear();
     mob::kinds::shulker::placed(m);

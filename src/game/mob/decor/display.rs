@@ -415,7 +415,9 @@ pub fn carry_over(old: &Mob, new: &mut Mob) {
     new.data = data;
     new.tracker = old.tracker.clone();
     new.tracker.force = true; // (`Entity.load`)
-    new.age = old.age;
+    (new.age, new.rng, new.spawn_reason) = (old.age, old.rng.clone(), old.spawn_reason);
+    // (Its team knows it by its UUID, which stays.)
+    new.team = old.team.clone();
 }
 
 /// `Entity.kill`: gone, and sculk hears it.

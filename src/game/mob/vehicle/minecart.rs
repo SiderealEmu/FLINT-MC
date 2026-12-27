@@ -1250,7 +1250,6 @@ impl Behavior for CartBehavior {
         let flag = |k: &str, d: bool| c.bool(k).unwrap_or(d);
         let flipped = flag("FlippedRotation", false);
         let first_tick = flag("HasTicked", false);
-        let mut has_fuel = false;
         let Some(state) = cart_mut(m) else { return };
         state.flipped = flipped;
         state.first_tick = first_tick;
@@ -1263,8 +1262,8 @@ impl Behavior for CartBehavior {
             }
             Cargo::Furnace { fuel, push } => {
                 *push = [c.float("PushX").unwrap_or(0.0), 0.0, c.float("PushZ").unwrap_or(0.0)];
+                // (Whether it burns is said with its next tick, not here.)
                 *fuel = c.short("Fuel").unwrap_or(0) as i32;
-                has_fuel = *fuel > 0;
             }
             Cargo::Tnt { fuse, power, speed_factor, .. } => {
                 *fuse = c.int("fuse").map_or(-1, |v| v as i32);
@@ -1292,9 +1291,6 @@ impl Behavior for CartBehavior {
                 kept.insert("Delay", c.get("Delay").cloned().unwrap_or(Tag::Short(20)));
                 **s = MobSpawner::load(Some(&kept));
             }
-        }
-        if m.ty == id::FURNACE_MINECART {
-            set_has_fuel(m, has_fuel);
         }
         if let Some(Cart { cargo: Cargo::Command(cmd), .. }) = cart(m) {
             let (command, output) = (cmd.command.clone(), cmd.last_output.clone());
