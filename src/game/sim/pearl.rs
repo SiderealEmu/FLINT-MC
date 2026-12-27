@@ -70,7 +70,7 @@ impl Sim {
 
     /// `ThrownEnderpearl.onHit`: the thrower lands where the pearl was at the start of the
     /// tick, takes 5 damage, and may bring an endermite.
-    pub(super) fn pearl_teleport(&mut self, m: &Mob) {
+    pub(super) fn pearl_teleport(&mut self, m: &mut Mob) {
         let Some(o) = self.pearl_thrower(m) else { return };
         let (here, to) = (self.dim(), m.old_pos);
         self.enter(o.dim);
@@ -81,15 +81,34 @@ impl Sim {
         }
         let eyes = |s: &Sim| s.players.get(&o.id).map(|p| [p.snap.pos.x, p.snap.pos.y + 1.62, p.snap.pos.z]);
         let left = eyes(self);
+        let cooling = m.portal.cooldown > 0;
+        // (The pearl goes last: what the journey and the harm set off still finds it.)
+        if !self.lend(m, |s| s.pearl_brings(o, to, cooling)) {
+            return;
+        }
+        self.broadcast_near(to, 16.0, Event::Sound { java: "entity.player.teleport", bedrock: "", pos: to, volume: 1.0, pitch: 1.0 });
+        // BDS 1.26.71: a sound where they were and one where they are, and the pearl's sparkles.
+        let heard = [(2013, Some(m.pos)), (1032, left), (1032, Some([to[0], to[1] + 1.62, to[2]]))];
+        for (id, at) in heard {
+            if let Some(at) = at {
+                self.broadcast_near(at, 64.0, Event::BedrockLevelEvent { pos: at.map(|v| v as f32), id, data: 0 });
+            }
+        }
+    }
+
+    /// The thrower lands at `to` in the active level. `cooling`: the pearl has just been through a portal.
+    /// False when the player is not there any more.
+    fn pearl_brings(&mut self, o: Thrower, to: [f64; 3], cooling: bool) -> bool {
+        let here = self.dim();
         if o.player {
-            let Some(p) = self.players.get(&o.id) else { return };
+            let Some(p) = self.players.get(&o.id) else { return false };
             let at = p.snap.pos;
             if fastrand::f32() < 0.05 && self.s.difficulty > 0 && self.rules.bool("spawn_monsters") {
                 if let Some(mite) = mob::types::by_name("endermite") {
                     self.spawn_mob(mite, [at.x, at.y, at.z], mob::SpawnReason::Triggered, Some(at.yaw));
                 }
             }
-            if m.portal.cooldown > 0
+            if cooling
                 && let Some(p) = self.players.get_mut(&o.id)
             {
                 p.portal.cooldown = super::portal::PLAYER_COOLDOWN;
@@ -111,14 +130,7 @@ impl Sim {
                 e.fall_distance = 0.0;
             }
         }
-        self.broadcast_near(to, 16.0, Event::Sound { java: "entity.player.teleport", bedrock: "", pos: to, volume: 1.0, pitch: 1.0 });
-        // BDS 1.26.71: a sound where they were and one where they are, and the pearl's sparkles.
-        let heard = [(2013, Some(m.pos)), (1032, left), (1032, Some([to[0], to[1] + 1.62, to[2]]))];
-        for (id, at) in heard {
-            if let Some(at) = at {
-                self.broadcast_near(at, 64.0, Event::BedrockLevelEvent { pos: at.map(|v| v as f32), id, data: 0 });
-            }
-        }
+        true
     }
 
     /// `isAllowedToTeleportOwner` (the active level is the thrower's).

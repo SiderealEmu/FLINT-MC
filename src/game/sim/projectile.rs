@@ -1405,22 +1405,17 @@ impl Sim {
                 return false;
             }
             let guard = self.fx_guard(t.id, &own(d));
-            let hurt = self
-                .with_mob_by(t.id, attacker, |mm, cx| {
-                    cx.guard = guard;
-                    cx.ask_damage = false; // asked above
-                    let hurt = combat::hurt(mm, cx, d, amount);
-                    if hurt && push != [0.0; 3] {
-                        mm.vel = add(mm.vel, push);
-                        mm.tracker.force = true;
-                    }
-                    hurt
-                })
-                .unwrap_or(false);
-            if hurt {
-                self.adv_mob_hurt(t.id, &d, amount);
-            }
-            hurt
+            self.with_mob_by(t.id, attacker, |mm, cx| {
+                cx.guard = guard;
+                cx.ask_damage = false; // asked above
+                let hurt = combat::hurt(mm, cx, d, amount);
+                if hurt && push != [0.0; 3] {
+                    mm.vel = add(mm.vel, push);
+                    mm.tracker.force = true;
+                }
+                hurt
+            })
+            .unwrap_or(false)
         }
     }
 
@@ -1507,7 +1502,6 @@ impl Sim {
         let push = self.punch(m.vel, t, punch as f32);
         let hurt = self.projectile_hurt(m, owner, t, DamageKind::Arrow, damage as f32, push);
         if hurt {
-            self.adv_arrow_hit(m, owner.filter(|o| o.player).map(|o| o.id), t.id, pierce > 0);
             if t.player && pierce == 0 {
                 if let Some(p) = self.players.get_mut(&t.id) {
                     p.env.arrows += 1;
@@ -1533,6 +1527,7 @@ impl Sim {
                     }
                 }
             }
+            self.adv_arrow_hit(m, owner.filter(|o| o.player).map(|o| o.id), t.id, pierce > 0);
             let sound = pj::proj(m).unwrap().sound;
             let pitch = 1.2 / (m.rng.float() * 0.2 + 0.9);
             self.sound_of(m, sound, 1.0, pitch);
@@ -2796,6 +2791,10 @@ impl Sim {
             } || (is_trident && no_physics && owned && pickup != Pickup::Allowed && self.give_whole(pid, item));
             if ok {
                 self.broadcast(Event::TakeItem { collector: pid, item: id, count: 1, orb: None });
+                // (`ServerPlayer.take`, before the arrow goes.)
+                if only.is_some() {
+                    self.tell_inventory(pid);
+                }
                 if let Some(m) = self.mobs.list.get_mut(&id) {
                     m.removed = true;
                 }
@@ -3214,7 +3213,9 @@ impl Sim {
             }
             let Some(p) = self.players.get_mut(&id).filter(|_| !creative) else { continue };
             damage_item(p, slot, if rocket { 3 } else { 1 });
-            if p.inv.slots[slot].is_empty() {
+            // (Told after each of them, before the next one flies.)
+            self.adv_worn(id);
+            if self.players.get(&id).is_none_or(|p| p.inv.slots[slot].is_empty()) {
                 break;
             }
         }
@@ -3297,12 +3298,12 @@ impl Sim {
             pj::proj_mut(&mut m).unwrap().pickup = Pickup::CreativeOnly;
         }
         let at = m.pos;
-        let flying = self.add_mob(m);
-        self.shot_fx(flying, &thrown);
-        if !creative {
-            let p = self.players.get_mut(&id).unwrap();
+        // (`consumeAndReturn`: out of the hand before it flies.)
+        if !creative && let Some(p) = self.players.get_mut(&id) {
             p.inv.set(slot, left);
         }
+        let flying = self.add_mob(m);
+        self.shot_fx(flying, &thrown);
         play(self, flying, at);
         true
     }

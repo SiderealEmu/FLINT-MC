@@ -1308,9 +1308,6 @@ impl Sim {
         drop(scene);
         self.riders_off_the_gone(id);
         self.run_mob_actions(&env, &region, out);
-        if hurt {
-            self.adv_mob_hurt(id, &d, amount);
-        }
         hurt
     }
 
@@ -1901,6 +1898,7 @@ impl Sim {
                         e.more_mut().thrower = Some(by);
                     }
                 }
+                Action::Harmed { id, damage, dealt, taken } => self.adv_mob_hurt(id, &damage, dealt, taken),
                 Action::Struck { id, damage } => {
                     self.struck(id, &damage);
                     if crate::game::enchant_fx::any() {
@@ -2260,14 +2258,14 @@ impl Sim {
                     if let Some(t) = team {
                         self.join_team(&mob.0.uuid.to_string(), &t);
                     }
+                    if let Some(player) = curer {
+                        mob.0 = self.adv_cured(player, from, mob.0);
+                    }
                     let id = self.add_mob(*mob.0);
                     if mount.is_some() {
                         self.stop_riding(from);
                     }
                     self.take_seats(id, rider, mount);
-                    if let Some(player) = curer {
-                        self.adv_cured(player, from, id);
-                    }
                 }
                 // `entityInside` of pressure plates, tripwires and big dripleaves.
                 Action::VehicleBlast(id) => self.cart_blasts(id),
@@ -2573,12 +2571,10 @@ impl Sim {
         let bare = matches!(r, Interact::Success) && (by_lead || self.mobs.list.get(&target).is_some_and(|m| m.ty == mob::types_gen::id::WOLF));
         // (Its client knows that the lead it holds comes off.)
         let unforeseen = !(was_led && !led(self)) && self.click_unforeseen(id, target, &item, &r, by_lead, before);
-        if let Interact::Catch(bucket) = &r {
-            self.adv_item(id, super::commands::triggers::kind::FILLED_BUCKET, bucket);
-        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let mut extra = ItemStack::EMPTY;
-        let caught = matches!(r, Interact::Catch(_));
+        let caught = if let Interact::Catch(bucket) = &r { Some(bucket.clone()) } else { None };
+        let every_time = matches!(r, Interact::Catch(_) | Interact::Refill(_));
         match r {
             Interact::Pass => return,
             Interact::Silent => {
@@ -2593,10 +2589,10 @@ impl Sim {
                     p.inv.set(slot, left);
                 }
             }
-            Interact::Fill(result) | Interact::Catch(result) => {
+            Interact::Fill(result) | Interact::Refill(result) | Interact::Catch(result) => {
                 // ItemUtils.createFilledResult
                 if creative {
-                    let has = !caught && (0..p.inv.slots.len()).any(|i| p.inv.slots[i].id == result.id && p.inv.slots[i].components == result.components);
+                    let has = !every_time && (0..p.inv.slots.len()).any(|i| p.inv.slots[i].id == result.id && p.inv.slots[i].components == result.components);
                     if !has {
                         let _ = p.inv.add(result);
                     }
@@ -2625,8 +2621,19 @@ impl Sim {
         if !extra.is_empty() {
             self.lets_go(id, extra, false);
         }
-        // Advancements (commands/triggers.rs), with the hand as it is now: a mob the click tamed,
+        // Advancements (commands/triggers.rs), with the hand as it is now: a mob in a bucket, one the click tamed,
         // then the interaction.
+        if let Some(bucket) = caught {
+            self.adv_item(id, super::commands::triggers::kind::FILLED_BUCKET, &bucket);
+            let scene = self.scene_now();
+            let mut out = Vec::new();
+            if let Some(m) = self.mobs.list.get_mut(&target) {
+                mob::leash::drop(m, &mut env.cx(&region, &scene, &mut out), true);
+                m.removed = true;
+            }
+            drop(scene);
+            self.run_mob_actions(&env, &region, out);
+        }
         self.adv_interacted(id, target, owner_before, pe.uuid, if bare { &ItemStack::EMPTY } else { &item });
         if java {
             if unforeseen {
@@ -2731,6 +2738,7 @@ impl Sim {
         let part_hit = dragon_box.is_some();
         let bb = dragon_box.unwrap_or_else(|| m.bb());
         let living = !part_hit && m.t.has(mob::types::MobType::LIVING);
+        let before = living.then_some(m.health);
         // The swing by the server's combat rules (sim/melee.rs), shared with player targets.
         let Some(h) = self.melee_begin(id, target, &bb, Some(tid), living) else { return self.post_piercing(id) };
         let fire = if part_hit { 0 } else { h.fire };
@@ -2743,26 +2751,14 @@ impl Sim {
         let outer = self.blow_begins(target, Some(id), KnockbackCause::Blow);
         let struck = self.strike_mob(id, target, part, blow, h.sw.total, fire, push);
         self.blow_ends(outer);
-        let Some((hurt, dealt, total)) = struck else { return };
-        self.melee_end(id, &h, hurt, target, &bb);
+        let Some(hurt) = struck else { return };
+        self.melee_end(id, &h, hurt, target, &bb, before);
         self.post_piercing(id);
-        if !hurt {
-            return;
-        }
-        if living {
-            self.dealt_stats(id, target, dealt);
-        }
-        self.adv_mob_hurt(target, &blow, total);
-        let now = self.world.game_time();
-        if let Some(a) = self.players.get_mut(&id) {
-            a.hurt_mob = Some((target, now));
-        }
     }
 
     /// Hurt a mob by the blow of a player, or of a mob's spear: `push` moves it afterwards
-    /// (told whether it was hurt), `fire` is the level of Fire Aspect. Whether it was hurt, the
-    /// health it lost and the blow's damage (which plugins may change); `None` when a plugin
-    /// forbade it.
+    /// (told whether it was hurt), `fire` is the level of Fire Aspect. Whether it was hurt;
+    /// `None` when a plugin forbade it.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn strike_mob(
         &mut self,
@@ -2773,7 +2769,7 @@ impl Sim {
         amount: f32,
         fire: u8,
         push: impl FnOnce(&mut Mob, bool, Option<combat::Blow>),
-    ) -> Option<(bool, f32, f32)> {
+    ) -> Option<bool> {
         let dying = !self.mobs.list.get(&target)?.alive();
         let amount = if dying { amount } else { self.plugin_entity_damage(target, amount, blow.kind, Some(id))? };
         let denied = self.breaking_denied_at(target, Some(id));
@@ -2792,10 +2788,13 @@ impl Sim {
         let mut cx = env.cx(&region, &scene, &mut out);
         cx.ask_damage = false; // asked above
         cx.guard = guard;
-        let before = m.health;
         let hurt = !denied && combat::hurt(m, &mut cx, blow, amount);
-        let dealt = before - m.health.max(0.0);
         let by = combat::Blow::of(&cx, Some(id), amount, true);
+        drop(scene);
+        self.riders_off_the_gone(target);
+        // (What came of the harm first: advancements hear of it before the push.)
+        self.run_mob_actions(&env, &region, out);
+        let Some(m) = self.mobs.list.get_mut(&target) else { return Some(hurt) };
         push(m, hurt, by);
         if hurt && fire > 0 {
             mob::motion::ignite_for_ticks(m, fire as i32 * 80, Some(Lit::by(FireCause::Blow, Some(id))));
@@ -2806,10 +2805,7 @@ impl Sim {
             let slow = crate::game::effect::Effect::new(crate::game::effect::SLOWNESS, (seconds * 20.0).round() as i32, 3);
             combat::add_effect(m, slow);
         }
-        drop(scene);
-        self.riders_off_the_gone(target);
-        self.run_mob_actions(&env, &region, out);
-        Some((hurt, dealt, amount))
+        Some(hurt)
     }
 
     /// Mobs that died, burst or left in the turns of the entities: the block entities do not

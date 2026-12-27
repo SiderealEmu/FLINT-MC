@@ -138,7 +138,7 @@ impl Behavior for Mooshroom {
             };
             sound(m, cx, java, bedrock, 1.0);
             // Creative players get a stew every time (`createFilledResult` without its limit).
-            return Interact::Catch(stew);
+            return Interact::Refill(stew);
         }
         if is_shears(item.id) && shearable(m) {
             self.shear(m, cx, 7, item);

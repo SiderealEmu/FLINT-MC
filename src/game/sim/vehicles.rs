@@ -249,7 +249,7 @@ impl Sim {
             p.menu = menu::Menu::mount(kind, window, vehicle);
             p.using = None;
             p.send(Event::OpenScreen { window, kind, block: None, title: None, entity: Some(vehicle) });
-            self.resync(player);
+            self.screen_begins(player);
             return;
         }
         let Some(chest) = mob::vehicle::chest(m) else { return };
@@ -274,7 +274,7 @@ impl Sim {
         p.menu = menu::Menu::entity_storage(kind, window, vehicle);
         p.using = None;
         p.send(Event::OpenScreen { window, kind, block: None, title: Some(title), entity: Some(vehicle) });
-        self.resync(player);
+        self.screen_begins(player);
         // `MinecartChest.interact`, `AbstractChestBoat.interact`: a chest opening is heard
         // (and would anger piglins); a hopper cart's is not.
         if !hopper && !spectator {

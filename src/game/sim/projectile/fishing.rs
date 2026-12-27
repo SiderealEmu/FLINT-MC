@@ -496,14 +496,8 @@ impl Sim {
     /// `FishingHook.retrieve` for the bobber `hook` of player `owner`.
     fn retrieve(&mut self, hook: i32, rod: &ItemStack, owner: i32) -> u16 {
         let Some(mut m) = self.mobs.list.remove(&hook) else { return 0 };
-        let mut caught = None;
-        let dmg = self.retrieve_bobber(&mut m, rod, owner, &mut caught);
-        let hooked = pj::hook(&m).and_then(|h| h.hooked);
+        let dmg = self.retrieve_bobber(&mut m, rod, owner);
         self.mobs.list.insert(hook, m);
-        // `FishingRodHookedTrigger`: the hooked entity (else the bobber) and the catch.
-        if let Some(items) = caught {
-            self.adv_fishing(owner, rod, Some(hooked.unwrap_or(hook)), &items);
-        }
         dmg
     }
 
@@ -511,7 +505,7 @@ impl Sim {
     /// line is caught (`gameplay/fishing`): each catch flies to the owner, with an orb of
     /// experience. The bobber is gone after. Returns how much the rod wears: 5 for an
     /// entity (3 for an item), 1 for a catch, 2 when the bobber lay on the ground.
-    fn retrieve_bobber(&mut self, m: &mut Mob, rod: &ItemStack, owner: i32, catch: &mut Option<Vec<ItemStack>>) -> u16 {
+    fn retrieve_bobber(&mut self, m: &mut Mob, rod: &ItemStack, owner: i32) -> u16 {
         if self.should_stop_fishing(m, owner) {
             m.removed = true;
             return 0;
@@ -522,7 +516,8 @@ impl Sim {
         let mut dmg = 0;
         if let Some(t) = h.hooked {
             self.pull_hooked(m.pos, op, t);
-            *catch = Some(Vec::new());
+            // `FishingRodHookedTrigger`: the hooked entity (else the bobber) and the catch.
+            self.lend(m, |s| s.adv_fishing(owner, rod, Some(t), &[]));
             self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: PULL_EVENT }].into()));
             dmg = if self.entities.contains_key(&t) { 3 } else { 5 };
         } else if h.nibble > 0 {
@@ -530,7 +525,8 @@ impl Sim {
             let at = LootCtx { tool: Some(rod.clone()), origin: Some(m.pos), this: Some(m.id), luck, random: self.sequences.dice(), ..Default::default() };
             let caught = self.lend(m, |s| s.roll_loot("gameplay/fishing", at));
             let caught: Vec<ItemStack> = caught.into_iter().filter_map(|stack| self.plugin_fish(owner, m.pos, stack)).collect();
-            *catch = Some(caught.clone());
+            let hook = m.id;
+            self.lend(m, |s| s.adv_fishing(owner, rod, Some(hook), &caught));
             let mut fish = 0;
             for stack in caught {
                 if crate::data::items::tags().item("fishes").is_some_and(|t| t.contains(stack.id)) {
