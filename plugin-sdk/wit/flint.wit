@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.147.0;
+package flint:plugin@0.148.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -6847,6 +6847,16 @@ interface server {
     /// `unhandled` as an answer) hears of it again with this. An error says what is wrong, such as an
     /// item the game does not have, and leaves all as it was.
     hear-with: func(event: string, items: list<string>) -> result<_, string>;
+    /// Hear of an event only when it is about one of these blocks: a plugin with a machine of its own
+    /// needs to know of clicks on that machine, and the hundreds on other blocks cost it nothing
+    /// then. For `on-interact` (clicks on no block are left out too), `on-block-hit` and `on-block-break`.
+    ///
+    /// `blocks`: ids (`minecraft:bell`), block tags (`#minecraft:beds`, as they are now) and all blocks of
+    /// a plugin's (`gems:*`). With `hear-with` for the same event one of the two is enough: the item or the
+    /// block. For the rest this is as `hear-with`: each call takes the place of the one before for that
+    /// event, an empty list takes it back, the event comes again if the plugin had stopped it, and an
+    /// error leaves all as it was.
+    hear-on: func(event: string, blocks: list<string>) -> result<_, string>;
 
     // ----- time -----
 

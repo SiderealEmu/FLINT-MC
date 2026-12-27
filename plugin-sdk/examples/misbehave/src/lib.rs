@@ -67,7 +67,7 @@ impl Plugin for Misbehave {
     fn enable() -> Result<Self, String> {
         for name in [
             "spin", "hog", "crash", "nap", "escape", "files", "badcmd", "order", "orders", "work", "quit", "ruin", "tune", "pardon", "circle", "litter",
-            "pingpong", "unban", "as", "quietly", "sums", "queue", "stand", "listen", "heard", "deaf", "holding", "ears", "told",
+            "pingpong", "unban", "as", "quietly", "sums", "queue", "stand", "listen", "heard", "deaf", "holding", "clicked", "ears", "told",
         ] {
             Command::new(name).register()?;
         }
@@ -188,6 +188,8 @@ impl Plugin for Misbehave {
             }
             // (`/holding <items>`: it hears of clicks with these alone.)
             "holding" => server::reply(&format!("{:?}", server::hear_with("on_interact", &args.iter().map(String::as_str).collect::<Vec<_>>()))),
+            // (`/clicked <blocks>`: and of those on these.)
+            "clicked" => server::reply(&format!("{:?}", server::hear_on("on_interact", &args.iter().map(String::as_str).collect::<Vec<_>>()))),
             "heard" => server::reply(&std::mem::take(&mut self.heard).join(", ")),
             "deaf" => self.listens = false,
             "ears" => {
