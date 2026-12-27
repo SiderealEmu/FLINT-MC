@@ -413,6 +413,11 @@ pub struct Menu {
     /// The stack a Java player scrolled to inside a bundle: (screen slot, index in the
     /// bundle). See `bundle.rs`.
     pub bundle_sel: Option<(u16, u16)>,
+    /// A click with the shift key takes what a result slot gives until it gives no more. With this
+    /// it stops after each, so that what that one set off is over before the next (`by_rounds`), and
+    /// leaves here what it took: the same click goes on from there.
+    pub by_rounds: bool,
+    pub again: Option<u16>,
     /// What the `Rule::Open` slots let in.
     filters: Vec<Filter>,
     drag: Drag,
@@ -443,6 +448,8 @@ impl Menu {
             data_sent: [i32::MIN; 10],
             work: Work::default(),
             bundle_sel: None,
+            by_rounds: false,
+            again: None,
             filters: Vec::new(),
             drag: Drag::default(),
             judge: None,
@@ -1075,7 +1082,7 @@ impl View<'_> {
         let rem = match recipes().craft(&items, w) {
             Some((r, made)) => {
                 let (made, _) = self.judged(items.clone(), made, 0);
-                self.fx.push(Fx::Crafted(r, items.clone(), made));
+                self.fx.push(Fx::Crafted(r, items.clone(), made, 1));
                 recipes().remaining(r, &items)
             }
             None => items.clone(),
@@ -1437,10 +1444,14 @@ impl View<'_> {
                 }
                 let Some(i) = idx else { return drops };
                 if mode == inventory::mode::QUICK_MOVE {
-                    if !self.may_pickup(i) {
+                    if self.menu.again.take().is_some_and(|id| self.get(i).id != id) || !self.may_pickup(i) {
                         return drops;
                     }
                     let mut clicked = self.quick_move(i);
+                    if self.menu.by_rounds {
+                        self.menu.again = (!clicked.is_empty()).then_some(clicked.id);
+                        return drops;
+                    }
                     let mut guard = 0;
                     while !clicked.is_empty() && self.get(i).id == clicked.id && guard < 200 {
                         clicked = self.quick_move(i);
@@ -2356,7 +2367,7 @@ impl View<'_> {
             if !recipe::covers(&ings, c.times as u32, &used) {
                 return Err("consumed items do not make the recipe");
             }
-            self.fx.push(Fx::Crafted(c.recipe, c.consumed.iter().map(|(_, s)| s.clone()).collect(), c.made.clone()));
+            self.fx.push(Fx::Crafted(c.recipe, c.consumed.iter().map(|(_, s)| s.clone()).collect(), c.made.clone(), c.times));
             // Remainders (milk buckets for a cake) go to the inventory.
             for (_, s) in &c.consumed {
                 if let Some(rem) = r.left_of(s) {
@@ -2378,7 +2389,7 @@ impl View<'_> {
                 return Err("consumed items do not match the grid");
             }
         }
-        self.fx.push(Fx::Crafted(c.recipe, c.items.clone(), c.made.clone()));
+        self.fx.push(Fx::Crafted(c.recipe, c.items.clone(), c.made.clone(), c.times));
         let rem = r.remaining(c.recipe, &c.items);
         for (k, &a) in c.grid.iter().enumerate() {
             let rm = &rem[k];

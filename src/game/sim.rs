@@ -2112,6 +2112,13 @@ impl Sim {
 
     /// The same, leaving what plugins are to be asked about the result for later.
     fn on_view<R>(&mut self, id: i32, f: impl FnOnce(&mut menu::View) -> R) -> Option<R> {
+        let r = self.on_view_untold(id, f)?;
+        self.tell_inventory(id);
+        Some(r)
+    }
+
+    /// The same, before what changed counts (`AbstractContainerMenu.broadcastChanges` comes last).
+    fn on_view_untold<R>(&mut self, id: i32, f: impl FnOnce(&mut menu::View) -> R) -> Option<R> {
         let (judged, table_asks) = (self.results_judged(id), self.table_asks(id));
         let guest = self.guest_items(id);
         let p = self.players.get_mut(&id)?;
@@ -2193,7 +2200,6 @@ impl Sim {
         if !fx.is_empty() {
             self.screen_fx(id, fx);
         }
-        self.tell_inventory(id);
         for pos in touched {
             self.contents_changed(pos);
         }

@@ -237,7 +237,8 @@ impl Inventory {
     /// The slots `inventory_changed` is told of now (`ServerPlayer.containerListener`), while the
     /// window `screen` is open (0: none but the inventory). A screen begins with not knowing
     /// what is in the player's slots, and has none for armor and the other hand (a lectern's has
-    /// none of them: `shown`); the inventory learns of what happened meanwhile when it closes.
+    /// none of them: `shown`); of those the inventory learns when it closes
+    /// (`AbstractContainerMenu.transferState` takes the others over as they are).
     pub fn take_changed(&mut self, screen: u8, shown: bool) -> u64 {
         let mut changed = std::mem::take(&mut self.changed) & ((1 << CRAFT) - 1);
         // (What is as it was at the last look is no news.)
@@ -252,8 +253,9 @@ impl Inventory {
             now |= if screen == 0 { std::mem::take(&mut self.behind) } else { self.filled(FEET) };
         }
         if screen != 0 {
-            self.behind |= changed;
-            now &= if shown { (1 << FEET) - 1 } else { 0 };
+            let here = if shown { (1 << FEET) - 1 } else { 0 };
+            self.behind |= changed & !here;
+            now &= here;
         }
         now
     }

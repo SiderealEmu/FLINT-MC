@@ -3,6 +3,8 @@
 
     found.py pack SERVER_JAR FOLDER [TRIGGER...]
     found.py play <vanilla game>:<rcon> <flint game>:<rcon> REPORTS [-d "DEED;..."]
+    found.py play <flint game>:<rcon> <another flint's game>:<rcon>:<bedrock port> REPORTS    (there Ann plays on Bedrock)
+                                                                    (a "-" for a server: only the other one)
     found.py compare <vanilla world> <flint world> [second vanilla world]    (after `save-all flush` on all)
 
 Data packs run functions in the middle of things: an advancement's reward as its trigger is told, an
@@ -122,7 +124,7 @@ def deeds():
                          "behind a shield": ["item replace entity Ann weapon.offhand with shield", ("use",), ("click", (0, 0, 0), 1), ("rest", 0.2)], "asleep": ["setblock 0 -60 2 red_bed", UP, 1]}.items():
         for how, blow in {"a blow": "damage Ann 5 mob_attack by @n[type=zombie]", "a deadly blow": "damage Ann 90 mob_attack by @n[type=zombie]", "a shot": "damage Ann 5 arrow by @n[type=arrow] from @n[type=zombie]", "Bob": "damage Ann 5 player_attack by Bob",
                           "a deadly blow of Bob": "damage Ann 90 player_attack by Bob", "fire": "damage Ann 5 on_fire", "a fall": "damage Ann 5 fall", "a blast": "damage Ann 5 explosion", "death": "damage Ann 90 magic", "thirst": "damage Ann 90 starve"}.items():
-            yield f"{how} to Ann, {what}", [MOB.format("zombie", ""), "summon arrow 0.5 -58 3.5 {NoGravity:1b}", 1, *before, 1, blow, 3]
+            yield f"{how} to Ann, {what}", [MOB.format("zombie", ""), "summon arrow 0.5 -58 3.5 {NoGravity:1b}", 1, *before, 1, ("rest", 0.15), blow, 3]
     bow = lambda e: ["item replace entity Ann weapon.offhand with arrow 5", HAND + "bow" + e, ("use",), ("rest", 0.4), ("release",), 12]  # noqa: E731
     for e in ("", "[enchantments={power:2}]", "[enchantments={flame:1}]", "[enchantments={infinity:1}]", "[enchantments={punch:2}]"):
         yield f"bow{e} into the air", bow(e)
@@ -163,7 +165,58 @@ def deeds():
     yield "a blast of her own", [MOB.format("zombie", ",Health:2f"), "summon tnt 0.5 -60 3.5 {fuse:2}", "data modify entity @n[type=tnt] owner set from entity Ann UUID", 6]
     yield "a fall", ["tp Ann 0.5 -52 0.5", ("walk", 0.5, -55, 0.5), ("walk", 0.5, -58, 0.5), ("walk", 0.5, -60, 0.5), 3]
     yield "a push away", ["summon wind_charge 0.5 -59.5 0.5 {Motion:[0d,-0.4d,0d]}", 6]
+    yield from screens()
     yield "an equipped mob", [MOB.format("pig", ",equipment:{saddle:{id:saddle}}"), 1, ("touch", "pig"), 3, "ride Ann dismount", 2]
+
+
+def screens():
+    """What is done in screens: what lies in the hotbar, where it goes (Java's slots, Bedrock's names of them), what comes out."""
+    def screen(name, first, start, items, puts, java, bedrock, out, touch=None, times=1, wait=1):
+        # `puts`: (hotbar slot, how many, Java's slot, Bedrock's); `java`, `bedrock`: what is chosen there; `out`: Java's slot, Bedrock's (None: made by what is chosen), how many;
+        # `times`: all at once with the shift key.
+        clicks = [m for k, n, slot, _ in puts for m in [(start + k, 0, 0), *[(slot, 1, 0)] * n, (start + k, 0, 0)]] + java
+        asks = [[["place", n, ["hotbar", k], slot]] for k, n, _, slot in puts]
+        if out:
+            clicks += [(out[0], 0, 0), (start + 8, 0, 0)] if times == 1 else [(out[0], 0, 1)]
+            asks += [bedrock + ([["consume", n, slot] for _, n, _, slot in puts] if bedrock else []) + [["take", out[2], out[1] or "out", ["hotbar", 8]]]]
+        else:
+            asks += bedrock
+        yield name, [*first, *[f"item replace entity Ann hotbar.{i} with {x}" for i, x in enumerate(items)], wait, *([touch or UP, 1, ("rest", 0.1)] if first else []), ("menu", clicks, asks), 1, ("rest", 0.1), ("close",), 2]
+
+    block = lambda b: [f"setblock 0 -60 2 {b}"]  # noqa: E731
+    rich = "xp set Ann 30 levels"
+    yield from screen("sticks in the hand", [], 36, ["oak_planks 4"], [(0, 1, 1, ["crafting_input", 28]), (0, 1, 3, ["crafting_input", 30])], [], [["craft", "stick"]], (0, None, 4))
+    yield from screen("sticks in the hand, all at once", [], 36, ["oak_planks 8"], [(0, 3, 1, ["crafting_input", 28]), (0, 3, 3, ["crafting_input", 30])], [], [["craft", "stick", 3]], (0, None, 12), times=3)
+    yield from screen("bread at a table", block("crafting_table"), 37, ["wheat 4"], [(0, 1, i, ["crafting_input", 31 + i]) for i in (1, 2, 3)], [], [["craft", "bread"]], (0, None, 1))
+    for b, i, r in (("furnace", "iron_ingot", "iron_ingot_from_smelting_raw_iron"), ("smoker", "cooked_beef", "cooked_beef_from_smoking"), ("blast_furnace", "gold_ingot", "gold_ingot_from_blasting_raw_gold")):
+        yield from screen(f"out of a {b}", block(f'{b}{{Items:[{{Slot:2b,id:{i},count:3}}],RecipesUsed:{{"minecraft:{r}":3}}}}'), 30, [], [], [], [], (2, ["furnace_output", 2], 3))
+    yield from screen("into a furnace", block("furnace"), 30, ["raw_iron 3", "coal 3"], [(0, 3, 0, ["furnace_ingredient", 0]), (1, 2, 1, ["furnace_fuel", 1])], [], [], None)
+    yield from screen("cut", block("stonecutter"), 29, ["smooth_stone 3"], [(0, 1, 0, ["stonecutter_input", 3])], [("button", 0)], [["craft", "smooth_stone_slab_from_smooth_stone_stonecutting"]], (1, None, 2))
+    smith = lambda *r: [(k, 1, k, [f"smithing_table_{w}", s]) for k, (w, s) in enumerate((("template", 53), ("input", 51), ("material", 52)))]  # noqa: E731
+    yield from screen("cut, all at once", block("stonecutter"), 29, ["smooth_stone 5"], [(0, 4, 0, ["stonecutter_input", 3])], [("button", 0)], [["craft", "smooth_stone_slab_from_smooth_stone_stonecutting", 4]], (1, None, 8), times=4)
+    yield from screen("smithed", block("smithing_table"), 31, ["netherite_upgrade_smithing_template", "diamond_sword", "netherite_ingot"], smith(), [], [["craft", "netherite_sword_smithing"]], (3, None, 1))
+    yield from screen("trimmed", block("smithing_table"), 31, ["coast_armor_trim_smithing_template", "iron_chestplate", "gold_ingot"], smith(), [], [["craft", "coast_armor_trim_smithing_template_smithing_trim"]], (3, None, 1))
+    yield from screen("named", [rich, *block("anvil")], 30, ["iron_sword"], [(0, 1, 0, ["anvil_input", 1])], [("name", "x")], [["name", "x"]], (2, None, 1))
+    yield from screen("mended", [rich, *block("anvil")], 30, ["iron_sword[damage=100]", "iron_ingot"], [(0, 1, 0, ["anvil_input", 1]), (1, 1, 1, ["anvil_material", 2])], [], [["name", ""]], (2, None, 1))
+    yield from screen("ground", block("grindstone"), 30, ["iron_sword[enchantments={sharpness:3}]"], [(0, 1, 0, ["grindstone_input", 16])], [], [["grind"]], (2, None, 1))
+    yield from screen("enchanted", [rich, *block("enchanting_table")], 29, ["iron_sword", "lapis_lazuli 3"], [(0, 1, 0, ["enchanting_input", 14]), (1, 3, 1, ["enchanting_lapis", 15])], [("rest", 0.1), ("button", 0), ("rest", 0.1)],
+                      [[["enchant", 0], ["consume", 1, ["enchanting_input", 14]], ["consume", 1, ["enchanting_lapis", 15]], ["place", 1, "out", ["enchanting_input", 14]]]], None)
+    yield from screen("woven", block("loom"), 31, ["white_banner", "red_dye"], [(0, 1, 0, ["loom_input", 9]), (1, 1, 1, ["loom_dye", 10])], [("button", 0)], [["loom", "bl"]], (3, None, 1))
+    yield from screen("brewed", block("brewing_stand{Items:[{Slot:0b,id:potion,components:{potion_contents:{potion:swiftness}}}]}"), 32, [], [], [], [], (0, ["brewing_result", 1], 1))
+    offers = "{maxUses:9,xp:3,buy:{id:emerald,count:2},sell:{id:diamond}}"
+    pay = [["beacon", 3, 0], ["destroy", 1, ["beacon_payment", 27]]]  # (Haste, by the number each edition has for it.)
+    yield from screen("a beacon's haste", ["fill -1 -61 1 1 -61 3 iron_block", *block("beacon")], 28, ["emerald 2"], [(0, 1, 0, ["beacon_payment", 27])], [("beacon", 2, None)], [pay], None, wait=85)
+    yield from screen("out of a chest, all at once", block("chest{Items:[{Slot:3b,id:diamond,count:5}]}"), 54, [], [], [], [], (3, ["container", 3], 5), times=5)
+    yield from screen("dropped from the pointer", [], 36, ["diamond 5"], [], [(36, 0, 0), (-999, 0, 0)], [[["take", 5, ["hotbar", 0], ["cursor", 0]]], [["drop", 5, ["cursor", 0]]]], None)
+    yield from screen("swapped", [], 36, ["diamond 5", "stick"], [], [(37, 0, 2)], [[["swap", 0, ["hotbar", 1], ["hotbar", 0]]]], None)
+    for kind, more in (("villager", "VillagerData:{profession:farmer,level:1,type:plains},"), ("wandering_trader", "")):
+        yield from screen(f"bought of a {kind}", [f"summon {kind} 0.5 -60 2.5 {{NoAI:1b,Silent:1b,{more}Offers:{{Recipes:[{offers}]}}}}"], 30, ["emerald 5"], [(0, 2, 0, ["trade2_ingredient1", 4])], [("trade", 0)], [["trade", 0]], (2, None, 1), ("touch", kind))
+    yield from screen("out of a chest", block("chest{Items:[{Slot:3b,id:diamond,count:5}]}"), 54, [], [], [], [], (3, ["container", 3], 5))
+    yield from screen("into a chest", block("chest"), 54, ["diamond 5"], [(0, 5, 3, ["container", 3])], [], [], None)
+    yield from screen("a chest of loot", block('chest{LootTable:"chests/simple_dungeon",LootTableSeed:5L}'), 54, [], [], [], [], None)
+    yield from screen("put on", [], 36, ["iron_chestplate[enchantments={protection:1}]"], [(0, 1, 6, ["armor", 1])], [], [], None)
+    yield from screen("to the other hand", [], 36, ["shield"], [(0, 1, 45, ["offhand", 1])], [], [], None)
+    yield from screen("thrown out of the screen", [], 36, ["diamond 5"], [], [(36, 1, 4)], [[["drop", 5, ["hotbar", 0]]]], None)
 
 
 def about(acts):
@@ -284,12 +337,14 @@ def heard(world):
     for path in glob.glob(f"{world}/data/f/command_storage.dat") or glob.glob(f"{world}/data/**/*command_storage*f*", recursive=True):
         raw = open(path, "rb").read()
         said = ws.nbt(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
-        for e in said.get("data", said).get("contents", {}).get("f", {}).get("said", []):
+        said = said.get("data", said).get("contents", {}).get("f", {})
+        ann = said.get("ann")
+        for e in said.get("said", []):
             near = e.pop("near", None)
             flat = {"near": near is not None} | {k: tidy(k, x) for k, x in e.items()} | {f"near.{k}": tidy(k, x) for k, x in (near or {}).items()}
             who = flat.pop("who", None)
             flat |= blocks(int(flat.pop("shot", 0)))
-            key = flat.pop("d", ""), str(who[1][-1] if who else "nobody"), flat.pop("t")
+            key = flat.pop("d", ""), "Ann" if who and who == ann else str(who[1][-1] if who else "nobody"), flat.pop("t")
             out[key].append(flat)
             order[key[0]].append(key[2])
     return out, order
@@ -346,10 +401,17 @@ def play(v, f, reports, only=()):
         todo += [(f"{name}, {w}".rstrip(", "), [a.replace("$", w if w == "3" else "1") if isinstance(a, str) else a for a in acts], w) for w in ways if not only or name in only]
 
     def side(i):
-        game, rcon = (v, f)[i].split(":")
-        s = pp.Side(("vanilla", "flint")[i], int(rcon), int(game), None, ("Ann", "Bob"))
+        game, rcon, *bedrock = (v, f)[i].split(":")
+        if bedrock:
+            from bedrock_side import BedrockSide
+            s = BedrockSide("bedrock", int(rcon), int(game), int(bedrock[0]), None, ("Ann", "Bob"))
+        else:
+            s = pp.Side(("vanilla", "flint")[i], int(rcon), int(game), None, ("Ann", "Bob"))
+        s.r.cmd("data modify storage f:f ann set from entity Ann UUID")
         s.r.cmd('data modify storage f:f deed set value ""')
         for name, acts, way in todo:
+            if bedrock:
+                s.all_told()
             s.back()
             s.r.cmd("function f:anew")
             s.step(2)
@@ -366,7 +428,7 @@ def play(v, f, reports, only=()):
         return len(todo)
 
     with c.ThreadPoolExecutor(2) as pool:
-        print(*pool.map(side, (0, 1)), "things done")
+        print(*pool.map(side, [i for i in (0, 1) if (v, f)[i] != "-"]), "things done")
 
 
 if __name__ == "__main__":

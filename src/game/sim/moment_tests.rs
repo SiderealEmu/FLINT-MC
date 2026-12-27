@@ -15,7 +15,7 @@ struct Moments {
     _news: tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>,
 }
 
-const TOLD: [&str; 10] = [
+const TOLD: [&str; 12] = [
     "consume_item",
     "default_block_use",
     "effects_changed",
@@ -26,6 +26,8 @@ const TOLD: [&str; 10] = [
     "item_durability_changed",
     "killed_by_arrow",
     "player_hurt_entity",
+    "recipe_crafted",
+    "villager_trade",
 ];
 
 /// What the function looks at.
@@ -39,6 +41,10 @@ execute store result storage a:t now.dealt int 1 run scoreboard players get @s d
 execute store result storage a:t now.alive int 1 if entity @e[type=player]
 execute store result storage a:t now.others int 1 if entity @e[type=!player,type=!item]
 execute store result storage a:t now.items int 1 if entity @e[type=item]
+execute store result storage a:t now.slabs int 1 run clear @s smooth_stone_slab 0
+execute store result storage a:t now.sticks int 1 run clear @s stick 0
+execute store result storage a:t now.orbs int 1 if entity @e[type=experience_orb]
+execute store result storage a:t now.traded int 1 run scoreboard players get @s traded
 execute store result storage a:t now.used int 1 run scoreboard players get @s used
 execute store result storage a:t now.broken int 1 run scoreboard players get @s broken
 data modify storage a:t now.block set value other
@@ -53,11 +59,13 @@ impl Moments {
         s.run_tick();
         let mut files = Vec::new();
         for t in TOLD {
-            files.push((format!("a/advancement/{t}.json"), format!(r#"{{"criteria": {{"x": {{"trigger": "{t}"}}}}, "rewards": {{"function": "a:{t}"}}}}"#)));
+            let of = if t == "recipe_crafted" { r#","conditions":{"recipe_id":"stick"}"# } else { "" };
+            files.push((format!("a/advancement/{t}.json"), format!(r#"{{"criteria": {{"x": {{"trigger": "{t}"{of}}}}}, "rewards": {{"function": "a:{t}"}}}}"#)));
             files.push((format!("a/function/{t}.mcfunction"), format!("advancement revoke @s only a:{t}\ndata modify storage a:t now set value {{what:\"{t}\"}}{LOOK}")));
         }
         write_pack(&s, "p", &files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect::<Vec<_>>());
         run(&mut s, "scoreboard objectives add dealt minecraft.custom:minecraft.damage_dealt");
+        run(&mut s, "scoreboard objectives add traded minecraft.custom:minecraft.traded_with_villager");
         run(&mut s, "scoreboard objectives add used minecraft.used:minecraft.iron_axe");
         run(&mut s, "scoreboard objectives add broken minecraft.broken:minecraft.iron_axe");
         for rule in ["spawn_monsters false", "fire_spread_radius_around_player 0", "spawn_mobs false", "natural_health_regeneration false", "entity_drops false", "mob_drops false"] {
@@ -110,6 +118,80 @@ impl Moments {
         run(&mut self.s, "data remove storage a:t log");
         out
     }
+}
+
+#[test]
+fn what_is_done_in_screens_counts_once() {
+    let Some(_) = own_process(module_path!(), "what_is_done_in_screens_counts_once") else { return };
+    let mut m = Moments::new("moments-screens");
+    let p = m.p;
+    let click = |m: &mut Moments, slot: i16, button: u8, mode: u8| {
+        let who = m.s.players.get_mut(&p).unwrap();
+        let window = who.menu.window;
+        let state_id = who.inv.state(window);
+        m.s.handle(ToGame::Click { id: p, window, state_id, slot, button, mode });
+    };
+
+    // What is moved while a chest is open is told as it is moved, and not again when the chest closes.
+    m.s.set_block(1, -60, 1, st("chest", &[]), false);
+    m.hold("stone 5");
+    m.s.use_item_on(p, 0, 1, -60, 1, 1, [0.5, 1.0, 0.5], false);
+    m.ticks(1);
+    m.told(&[]);
+    click(&mut m, 54, 0, mode::QUICK_MOVE);
+    assert_eq!(m.told(&["held"]), ["inventory_changed held nothing"]);
+    click(&mut m, 0, 0, mode::PICKUP);
+    click(&mut m, 54, 0, mode::PICKUP);
+    assert_eq!(m.told(&["held"]), ["inventory_changed held stone"]);
+    // (The other hand is not in that screen: the inventory learns of it afterwards.)
+    run(&mut m.s, "item replace entity p1000 weapon.offhand with stick");
+    m.ticks(1);
+    assert!(m.told(&[]).is_empty());
+    m.s.close_screen(p, true);
+    m.ticks(2);
+    assert_eq!(m.told(&["held"]), ["inventory_changed held stone"]);
+
+    // What is thrown out of a screen lies there by then.
+    click(&mut m, 36, 1, mode::THROW);
+    assert_eq!(m.told(&["held", "items"]), ["inventory_changed held nothing items 1"]);
+    run(&mut m.s, "kill @e[type=item]");
+
+    // Everything cut at once: told of each, with what there is by then.
+    m.s.set_block(1, -60, 1, st("stonecutter", &[]), false);
+    m.hold("smooth_stone 3");
+    m.s.use_item_on(p, 0, 1, -60, 1, 1, [0.5, 1.0, 0.5], false);
+    m.ticks(1);
+    click(&mut m, 29, 0, mode::QUICK_MOVE);
+    let window = m.s.players[&p].menu.window;
+    m.s.handle(ToGame::Button { id: p, window, button: 0 });
+    m.told(&[]);
+    click(&mut m, 1, 0, mode::QUICK_MOVE);
+    assert_eq!(m.told(&["slabs"]), ["inventory_changed slabs 2", "inventory_changed slabs 4", "inventory_changed slabs 6"]);
+    m.s.close_screen(p, true);
+    run(&mut m.s, "clear p1000");
+    m.ticks(1);
+    // So with what is crafted, whose recipe is told each time, the inventory once.
+    m.hold("oak_planks 4");
+    m.s.close_screen(p, true);
+    for (slot, button) in [(36, 0), (1, 1), (1, 1), (3, 1), (3, 1)] {
+        click(&mut m, slot, button, mode::PICKUP);
+    }
+    m.told(&[]);
+    click(&mut m, 0, 0, mode::QUICK_MOVE);
+    assert_eq!(m.told(&["sticks"]), ["recipe_crafted sticks 4", "recipe_crafted sticks 8", "inventory_changed sticks 8"]);
+
+    // A trade: its experience is there, the statistic comes after it.
+    m.hold("emerald 2");
+    run(&mut m.s, "summon villager 0.5 -60 2.5 {NoAI:1b,VillagerData:{profession:farmer,level:1,type:plains},Offers:{Recipes:[{maxUses:9,xp:3,buy:{id:emerald},sell:{id:diamond}}]}}");
+    let villager = m.mob("villager");
+    m.s.interact_mob(p, villager, 0);
+    m.ticks(1);
+    click(&mut m, 30, 0, mode::QUICK_MOVE);
+    m.told(&[]);
+    click(&mut m, 2, 0, mode::PICKUP);
+    assert_eq!(m.told(&["orbs", "traded"]), ["villager_trade orbs 1 traded 0"]);
+    m.ticks(1);
+    assert_eq!(run(&mut m.s, "scoreboard players get p1000 traded"), "p1000 has 1 [traded]");
 }
 
 #[test]

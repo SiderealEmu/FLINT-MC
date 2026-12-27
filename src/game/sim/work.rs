@@ -97,9 +97,11 @@ impl Sim {
                 Fx::Stat(stat, n) => self.award_stat(id, stat, n),
                 Fx::Bundle(kind) => self.bundle_sound(id, kind),
                 Fx::Brewed(contents) => self.adv_brewed(id, &contents),
-                Fx::Crafted(r, used, made) => {
+                Fx::Crafted(r, used, made, times) => {
                     let key = &crate::game::recipe::recipes().get(r).key;
-                    self.adv_recipe_crafted(id, crate::game::sim::commands::triggers::kind::RECIPE_CRAFTED, key, &used);
+                    for _ in 0..times {
+                        self.adv_recipe_crafted(id, crate::game::sim::commands::triggers::kind::RECIPE_CRAFTED, key, &used);
+                    }
                     self.plugin_craft(id, &made, key);
                 }
                 Fx::Enchanted => {
