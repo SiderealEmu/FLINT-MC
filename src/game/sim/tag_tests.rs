@@ -341,6 +341,8 @@ fn every_tick_comes_before_a_players_own_turn() {
 fn players_are_asked_among_the_entities() {
     let Some(_) = own_process(module_path!(), "players_are_asked_among_the_entities") else { return };
     let mut s = sim("asked-among-them");
+    // (Side by side, a level that is reached for all of a sudden goes first: apart.rs.)
+    s.sides.never = true;
     s.run_tick();
     write_pack(&s, "p", &[
         ("a/advancement/once.json", r#"{"criteria": {"x": {"trigger": "tick"}}, "rewards": {"function": "a:once"}}"#),
