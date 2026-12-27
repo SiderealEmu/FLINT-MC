@@ -50,10 +50,11 @@ fn plain_words_are_the_games() {
     ] {
         assert_eq!(turned(kind, plain), parse_snbt(games).unwrap(), "{plain}");
     }
-    // (Before the start nobody can say what an item is.)
-    let mut early = parse_snbt("{silent:1b,scale:2,equipment:{hand:'gems:crown'}}").unwrap();
-    super::plugin_mob_words::before_the_start("cow", &mut early).unwrap();
-    assert_eq!(early, parse_snbt("{Silent:1b,equipment:{mainhand:'gems:crown'},attributes:[{id:'minecraft:scale',base:2.0d}]}").unwrap());
+    // (Before the start nobody can say what items plugins have.)
+    let mut early = parse_snbt("{silent:1b,scale:2,equipment:{hand:'iron_sword',head:'crown',feet:'b:shoes'}}").unwrap();
+    super::plugin_mob_words::before_the_start("gems", "cow", &mut early).unwrap();
+    let worn = "{mainhand:{id:'minecraft:iron_sword',count:1},head:{id:'gems:crown',count:1},feet:{id:'b:shoes',count:1}}";
+    assert_eq!(early, parse_snbt(&format!("{{Silent:1b,equipment:{worn},attributes:[{{id:'minecraft:scale',base:2.0d}}]}}")).unwrap());
     let mut wrong = parse_snbt("{equipment:{hand:'iron_swrod'}}").unwrap();
     assert!(super::plugin_mob_words::in_the_games_words("zombie", &mut wrong).is_err_and(|e| e.contains("iron_sword")));
     for (data, says) in [

@@ -1497,9 +1497,9 @@ pub fn check(mut declared: Declared) -> Checked {
     }
     // A block that drops an item nobody knows drops itself.
     let known: HashSet<String> = items_known.into_iter().chain(blocks_known).collect();
+    let is_item = |id: &str| id.strip_prefix("minecraft:").is_some_and(|n| items::item_id(n).is_some()) || known.contains(id);
     let wrong = |d: &BlockDrop| {
-        let vanilla = d.item.strip_prefix("minecraft:").is_some_and(|n| items::item_id(n).is_some());
-        if !vanilla && !known.contains(&d.item) {
+        if !is_item(&d.item) {
             Some(super::near::not_among(format!("drops \"{}\", which is not an item (a vanilla item is minecraft:<name>)", d.item), &d.item, &known))
         } else if d.min > d.max || d.max == 0 || d.max > 64 {
             Some(format!("drops {} to {} of \"{}\": it must be between 0 and 64, least first", d.min, d.max, d.item))
@@ -1534,6 +1534,7 @@ pub fn check(mut declared: Declared) -> Checked {
         Drops::Items { item, min, max, chance } => wrong(&BlockDrop { item: item.clone(), min: *min, max: *max, chance: *chance }),
         Drops::Itself => None,
     });
+    mobs::check_worn(&mut mobs, |id| (!is_item(id)).then(|| super::near::not_among(format!("is not an item, \"{id}\""), id, &known)));
     let mut sounds = sounds::check(declared.sounds, &mut left_out);
     for s in &mut sounds {
         s.far = declared.far.get(&s.id).copied().filter(|far| *far > s.range);
