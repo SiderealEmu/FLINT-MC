@@ -166,7 +166,7 @@ fn the_dying_go_on_dying_when_they_come_back() {
         let (p, _r) = join(&mut s, [0.5, -60.0, 0.5]);
         until(&mut s, "the chunks come in", |s| s.entities_loaded((0, 0)));
         cmd(&mut s, "summon pig 4.5 -60 12.5 {NoAI:1b}");
-        cmd(&mut s, "summon slime 12.5 -60 4.5 {NoAI:1b,Size:3}");
+        cmd(&mut s, "summon slime 12.5 -60 4.5 {NoAI:1b,PersistenceRequired:1b,Size:3}");
         cmd(&mut s, "kill @e[type=!player]");
         // (Slowly, so that the disk has its time.)
         for m in s.mobs.list.values_mut() {
