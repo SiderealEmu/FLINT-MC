@@ -1,5 +1,5 @@
 //! The game's own pictures in what plugins bring: where a plugin's content has a picture, the bytes of a PNG, it may
-//! name one of the game's instead (`minecraft:block/oak_planks`, as in Java's resource packs). Neither Flint nor the plugin has
+//! name one of the game's instead (`minecraft:block/oak_planks`, as in Java's resource packs, or `stick`, an item). Neither Flint nor the plugin has
 //! those pictures in it. They come from Mojang's client jar, one by one, the first time that a plugin names them
 //! (`vanilla::client`), and are the plugin's from then on, in the packs for both editions.
 
@@ -16,6 +16,15 @@ const LONGEST: usize = 200;
 pub fn named(bytes: &[u8]) -> Option<&str> {
     let name = std::str::from_utf8(bytes.get(..LONGEST.min(bytes.len()))?).ok()?.strip_prefix(GAME)?;
     Some(name).filter(|_| bytes.len() <= LONGEST)
+}
+
+/// The name of the picture that a plugin means: also `block/oak_planks`, and `stick`, which is what players see of that item.
+fn called(bytes: &[u8], kind: Kind) -> Option<String> {
+    let whole = named(bytes);
+    let text = whole.or_else(|| std::str::from_utf8(bytes.get(..LONGEST.min(bytes.len()))?).ok().filter(|_| bytes.len() <= LONGEST))?;
+    let of_item = || (!matches!(kind, Kind::Laid(..))).then(|| super::pictured::sprite(text)).flatten();
+    let folder = |of: &str| text.starts_with(of) && !text.contains(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || "_/".contains(c)));
+    of_item().or_else(|| (whole.is_some() || ["block/", "item/", "entity/"].into_iter().any(folder)).then(|| text.to_string()))
 }
 
 /// What a place for a picture takes besides one that is as wide as it is high.
@@ -103,7 +112,7 @@ pub fn fill(id: &str, c: &mut Content, source: Source, away: &mut bool, notes: &
         }
     };
     each(c, &mut |bytes, kind| {
-        let Some(name) = named(bytes).map(str::to_string) else { return };
+        let Some(name) = called(bytes, kind) else { return };
         let png = had.entry(name).or_insert_with_key(|name| find(name));
         *bytes = png.as_deref().and_then(|png| fitting(png, kind)).unwrap_or_else(|| missing(kind));
     });
@@ -234,5 +243,10 @@ mod tests {
         assert_eq!(notes.len(), 2);
         assert!(notes[0] == "gems: the game has no picture block/none" && notes[1].ends_with("next start: no net"));
         assert_eq!((named(b"minecraft:item/apple"), named(b"gems:item/apple"), named(&own)), (Some("item/apple"), None, None));
+        let of = |text: &str| called(text.as_bytes(), Kind::Square);
+        assert_eq!(["stick", "minecraft:stick", "bow", "netherite_block", "compass"].map(|t| of(t).unwrap()), ["item/stick", "item/stick", "item/bow", "block/netherite_block", "item/compass_16"]);
+        assert_eq!(["block/dirt", "minecraft:gui/x", "minecraft:nothing"].map(|t| of(t).unwrap()), ["block/dirt", "gui/x", "nothing"]);
+        assert_eq!(["ruby", "stick.png", "block/dirt.png", "", "gems:stick"].map(of), [const { None }; 5]);
+        assert_eq!((called(&own, Kind::Square), called(b"stick", Kind::Laid(64, 64))), (None, None));
     }
 }

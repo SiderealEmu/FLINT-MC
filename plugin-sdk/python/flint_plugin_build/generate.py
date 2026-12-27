@@ -275,6 +275,8 @@ class Stubs:
             return "Sequence[str | Mapping[str, str | ButtonPicture]]"
         if member.name == "spread" and "Vec3" in said:
             return f"float | {said}"
+        if member.name == "color" and said.startswith("int"):
+            return f"str | {said}"
         if member.name in self.defaults.get("data", {}).get(name, ()):
             return f"Mapping[str, object] | {said}"
         return f"str | {said}" if member.name in self.defaults.get("times", {}).get(name, ()) else said
@@ -396,6 +398,10 @@ class Stubs:
                 said = "HasId | None" if type.kind == "option" else "HasId"
             if p.name == "holder":
                 said = "Player | Entity | str"
+            if f.name == "get-player":
+                said += " | str"
+            if f.name == "set-time-of-day":
+                said += ' | Literal["day", "noon", "sunset", "night", "midnight", "sunrise"]'
             if p.name in ("who", "uuid") and type.kind == "string" and f.name != "ask":
                 said = "Player | str"
             if type.kind == "named" and self.api.known(type).kind == "flags" and left is not MISSING:
@@ -427,7 +433,7 @@ class Stubs:
         return text.replace("from .types import ...", f"from .types import ({', '.join(used)})", 1)
 
     def server(self) -> str:
-        parts = [HEAD, '"""Everything a plugin can ask the server for. What cannot be done raises a `ServerError` that says why."""\n\nfrom collections.abc import Mapping, Sequence\nfrom typing import Any, overload\n\nfrom .types import ...\n\nclass ServerError(Exception):\n    """The server cannot do that; the text says why."""\n']
+        parts = [HEAD, '"""Everything a plugin can ask the server for. What cannot be done raises a `ServerError` that says why."""\n\nfrom collections.abc import Mapping, Sequence\nfrom typing import Any, Literal, overload\n\nfrom .types import ...\n\nclass ServerError(Exception):\n    """The server cannot do that; the text says why."""\n']
         for f in self.api.functions:
             result = f.result.of[0] if f.result and f.result.kind == "result" else f.result
             doc = self.doc(f.doc, "    ")
@@ -470,11 +476,14 @@ HEAD = "# Made by `flint-plugin types` from flint.wit: do not change it here.\n"
 WORN = ", ".join(f"{slot}: ItemStackLike | str | None = ..." for slot in ("hand", "off_hand", "head", "chest", "legs", "feet"))
 # What the SDK itself can do for a player.
 OF_PLAYERS = '''\
-    async def ask(self, form: FormLike) -> Any:
+    async def ask(self, form: FormLike | Mapping[str, Any] | None = None, **form_of: Any) -> Any:
         """Asks them something, and waits for the answer: see `ask`."""
         ...
     def open_menu(self, menu: ItemMenu | Mapping[str, Any] | None = None, **menu_of: Any) -> OpenMenu:
         """Shows them an item menu, whose clicks can be waited for: see `open_menu`."""
+        ...
+    def clear_inventory(self) -> None:
+        """Takes everything they have, what they wear too."""
         ...
 '''
 TYPES = '''"""The shapes the server and plugins share."""
@@ -545,6 +554,7 @@ def disable(run: Callable[[], Any], /) -> Callable[..., Any]:
 LOOSE = {
     "block-drops": ["Sequence[BlockDropLike]", "str"],
     "leftover": ["str"],
+    "npc-skin": ["str"],
     "world-ground": ["str"],
     "block-area": ["Area"],
     "button-picture": ["str"],

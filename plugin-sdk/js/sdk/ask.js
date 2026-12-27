@@ -11,7 +11,10 @@ import { waitFor } from './waiting.js'
 export const ask = (player, form) =>
   waitFor('form', server.showForm(player, form), typeof player === 'number' ? player : player.id)
 
-for (const [name, call] of Object.entries({ ask, openMenu })) {
+/** Takes everything they have, what they wear too. */
+const clearInventory = player => server.setInventory(player, [])
+
+for (const [name, call] of Object.entries({ ask, openMenu, clearInventory })) {
   const value = function (what) {
     return call(this, what)
   }

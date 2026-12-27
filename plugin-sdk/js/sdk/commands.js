@@ -25,7 +25,7 @@ const below = command => Object.entries(isObject(command) ? command : {}).filter
 const isBelow = one => typeof one === 'function' || (isObject(one) && (typeof one.run === 'function' || below(one).length > 0))
 
 /** All functions of commands, for whoever looks into them. */
-export const functionsOf = command => (typeof command === 'function' ? [command] : isObject(command) ? Object.values(command).flatMap(functionsOf) : [])
+export const functionsOf = command => (typeof command === 'function' ? [command] : isObject(command) || Array.isArray(command) ? Object.values(command).flatMap(functionsOf) : [])
 
 // What others call the two.
 const others = {
@@ -46,15 +46,23 @@ function partsOf(command, name, where, names) {
   }
   if (typeof run !== 'function' && (run !== undefined || !inner.length)) throw new TypeError(`${where} has no \`run\``)
   for (const [name] of inner) delete more[name]
-  if (forms === undefined && isObject(more.args)) {
-    forms = formsOfArgs(more.args, `${where}.args`)
+  // (`permission: 'op'`: no permission is called so.)
+  if (more.permission === 'op' || typeof more.permission === 'number') {
+    more.opLevel ??= more.permission === 'op' ? 2 : more.permission
+    delete more.permission
+  }
+  let [left, last] = [{}]
+  if (forms === undefined && more.args !== null && typeof more.args === 'object') {
+    ;({ forms, left, last } = formsOfArgs(more.args, `${where}.args`))
     delete more.args
   }
   // (The server knows how one with forms is used.)
   const spec = convert('CommandSpec', { usage: forms || inner.length ? '' : `/${name}`, forms: waysOf(forms, `${where}.forms`), ...more, name }, where)
   const [typed, { opLevel, permission }] = [spec.forms.length > 0, spec]
   const fixed = new Set(spec.forms.flat().filter(part => part.takes.tag === 'word').map(part => part.name))
-  const parts = names.map(words => ({ words, run, complete, typed, fixed, opLevel, permission }))
+  // (`run({ player, name = 'home' })`: what is left out is not there, whatever else is called so.)
+  const none = Object.fromEntries(spec.forms.flatMap(form => form.filter(part => !fixed.has(part.name)).map(part => [part.name, undefined])))
+  const parts = names.map(words => ({ words, run, complete, typed, fixed, none, left, last, opLevel, permission }))
   const ways = typed ? spec.forms : run ? [[], [rest]] : [[]]
   const all = names.flatMap(words => ways.map(way => [...words.map(word), ...way]))
   for (const [name, one] of inner) {
@@ -66,10 +74,17 @@ function partsOf(command, name, where, names) {
   return { parts, ways: all, spec: inner.length ? { ...spec, forms: all } : spec }
 }
 
+/** `commands: [{ name: 'home', run() { ... } }]`: a list of them. */
+function byName(command, i) {
+  if (typeof command?.name !== 'string' || !isObject(command)) throw new TypeError(`commands[${i}] has to have a name: { name: 'home', run({ player }) { ... } }`)
+  const { name, ...rest } = command
+  return [name.replace(/^\//, ''), rest]
+}
+
 /** A plugin's commands by their names. `parts`: what each is made of, the longest words first. */
 export const commandsOf = all =>
   new Map(
-    Object.entries(all).map(([name, command]) => {
+    (Array.isArray(all) ? all.map(byName) : Object.entries(all)).map(([name, command]) => {
       const { parts, spec } = partsOf(command, name, `commands.${name}`, [[]])
       return [name, { parts: parts.sort((a, b) => b.words.length - a.words.length), spec }]
     }),

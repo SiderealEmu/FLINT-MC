@@ -73,7 +73,7 @@ impl Sim {
     }
 
     fn has_objective(&self, name: &str) -> Result<&Objective, String> {
-        self.cmd.scores.objective(name).ok_or_else(|| format!("there is no objective {name}"))
+        self.cmd.scores.objective(name).ok_or_else(|| format!("there is no objective {name}: it has to be made first"))
     }
 
     pub(super) fn plug_show_objective(&mut self, place: pl::ScorePlace, name: Option<&str>) -> Result<(), String> {
@@ -147,7 +147,7 @@ impl Sim {
 
     pub(super) fn plug_join_team(&mut self, holder: &str, team: &str) -> Result<(), String> {
         if self.cmd.scores.team(team).is_none() {
-            return Err(format!("there is no team {team}"));
+            return Err(format!("there is no team {team}: it has to be made first"));
         }
         self.join_team(holder, team);
         Ok(())

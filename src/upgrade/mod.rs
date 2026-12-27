@@ -442,19 +442,53 @@ struct Env {
 }
 
 /// A file as it was at some moment. One that was put in its place has another size or date.
-#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 struct OnDisk {
     path: String,
     len: u64,
     /// Since 1970.
     changed: Option<Duration>,
+    /// What stands for all that is in it, if somebody read it (`read`).
+    #[serde(default)]
+    holds: Option<String>,
+}
+
+impl PartialEq for OnDisk {
+    fn eq(&self, o: &OnDisk) -> bool {
+        (&self.path, self.len, self.changed) == (&o.path, o.len, o.changed)
+    }
 }
 
 impl OnDisk {
     fn look(path: &std::path::Path) -> Option<OnDisk> {
         let m = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
         let changed = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
-        Some(OnDisk { path: OnDisk::name(path), len: m.len(), changed })
+        Some(OnDisk { path: OnDisk::name(path), len: m.len(), changed, holds: None })
+    }
+
+    /// `look`, and what is in it. `None`: it is not there, or was written meanwhile.
+    async fn read(path: &std::path::Path) -> Option<OnDisk> {
+        let path = path.to_path_buf();
+        let read = move || {
+            use std::io::Read;
+            let mut now = OnDisk::look(&path)?;
+            let (mut file, mut part) = (std::fs::File::open(&path).ok()?, vec![0; 1 << 18]);
+            let mut all = ring::digest::Context::new(&ring::digest::SHA256);
+            loop {
+                match file.read(&mut part).ok()? {
+                    0 => break,
+                    n => all.update(&part[..n]),
+                }
+            }
+            now.holds = Some(all.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect());
+            (OnDisk::look(&path)? == now).then_some(now)
+        };
+        tokio::task::spawn_blocking(read).await.ok()?
+    }
+
+    /// Whether the same is in both, as far as both were read: a file can be written twice, or only be touched.
+    fn holds_same(&self, o: &OnDisk) -> bool {
+        self.len == o.len && self.holds.is_some() && self.holds == o.holds
     }
 
     fn name(path: &std::path::Path) -> String {
@@ -763,7 +797,7 @@ pub async fn run(exe: Option<PathBuf>) -> Result<String, String> {
     let r = run_with(exe, None).await;
     match &r {
         // (An updater and `watch`, say, both asked for it.)
-        Err(e) if e == ALREADY && file.is_some_and(|f| is_taken(&f)) => log::info!("The update that is already running takes this file"),
+        Err(e) if e == ALREADY && takes(file).await => log::info!("The update that is already running takes this file"),
         Err(e) => log::error!("{}", failed(e)),
         Ok(_) => {}
     }
@@ -790,6 +824,10 @@ pub async fn run_with(exe: Option<PathBuf>, rewind: Option<Rewind>) -> Result<St
     let exe = exe.unwrap_or_else(|| ctx.exe.clone());
     *g.taken.lock() = OnDisk::look(&exe);
     *g.waits.lock() = None;
+    // (The new process is told what is in it: it may be written once more while this goes on.)
+    if let Some(read) = OnDisk::read(&exe).await {
+        *g.taken.lock() = Some(read);
+    }
     let r = run_inner(&ctx, exe, rewind).await;
     if r.is_err() {
         crate::terminal::shared(false);
@@ -808,10 +846,11 @@ pub async fn run_with(exe: Option<PathBuf>, rewind: Option<Rewind>) -> Result<St
     r
 }
 
-/// Whether the last update took just this file, as it is now.
-fn is_taken(file: &std::path::Path) -> bool {
-    let now = OnDisk::look(file);
-    now.is_some() && now == *g().taken.lock()
+/// Whether the last update took just this file, as it is now, or one with the same in it.
+async fn takes(file: Option<PathBuf>) -> bool {
+    let (Some(file), Some(taken)) = (file, g().taken.lock().clone()) else { return false };
+    let Some(now) = OnDisk::look(&file) else { return false };
+    now == taken || (now.len == taken.len && OnDisk::read(&file).await.is_some_and(|now| now.holds_same(&taken)))
 }
 
 /// Why no update goes on, if the server was told to stop.
@@ -1305,7 +1344,7 @@ pub async fn watch_binary() {
     let Some(exe) = g().ctx.lock().as_ref().map(|c| c.exe.clone()) else { return };
     // What this process runs (or last tried), and what the file looked like a moment ago.
     let from = g().taken.lock().clone().filter(|f| f.path == OnDisk::name(&exe));
-    let mut current = from.or_else(|| OnDisk::look(&exe));
+    let mut current = from.clone().or_else(|| OnDisk::look(&exe));
     let mut seen = current.clone();
     g().watches.store(true, Ordering::Release);
     loop {
@@ -1343,6 +1382,19 @@ pub async fn watch_binary() {
             // Yet another one: its turn comes when the update is over. Here if that fails, and otherwise
             // in the new process, which is told what it was started from.
             continue;
+        }
+        // (An updater wrote it twice, or something touched it.)
+        if let Some(from) = from.as_ref().filter(|f| f.holds.is_some() && now.as_ref().is_some_and(|now| now.len == f.len)) {
+            match OnDisk::read(&exe).await {
+                // Written just now: look again.
+                None => continue,
+                Some(read) if read.holds_same(from) => {
+                    log::info!("{} was written again and is what runs here already: no update", exe.display());
+                    current = now;
+                    continue;
+                }
+                Some(_) => {}
+            }
         }
         log::info!("{} changed on disk: updating", exe.display());
         match run(None).await {
@@ -1455,8 +1507,8 @@ pub async fn relay_until_done(mut stop: mpsc::UnboundedReceiver<&str>) -> i32 {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_file_that_changes_again_is_another_one() {
+    #[tokio::test]
+    async fn a_file_that_changes_again_is_another_one() {
         let dir = std::env::temp_dir().join(format!("flint-taken-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("flint");
@@ -1477,12 +1529,23 @@ mod tests {
         std::fs::File::options().write(true).open(&file).unwrap().set_modified(later).unwrap();
         let second = OnDisk::look(&file).unwrap();
         assert_ne!(second, first);
+        let of = |f: &std::path::Path| takes(Some(f.to_path_buf()));
         *g().taken.lock() = Some(first);
-        assert!(!is_taken(&file));
+        assert!(!of(&file).await);
         *g().taken.lock() = Some(second);
-        assert!(is_taken(&file));
+        assert!(of(&file).await);
+        // The same written once more is no other one, if somebody read what was in it.
+        let read = OnDisk::read(&file).await.unwrap();
+        assert_eq!(OnDisk::look(&file).as_ref(), Some(&read));
+        let told: OnDisk = serde_json::from_str(&serde_json::to_string(&read).unwrap()).unwrap();
+        std::fs::write(&file, "two").unwrap();
+        assert!(!of(&file).await);
+        *g().taken.lock() = Some(told.clone());
+        assert!(of(&file).await && OnDisk::look(&file).unwrap() != told);
+        std::fs::write(&file, "six").unwrap();
+        assert!(!of(&file).await);
         std::fs::remove_file(&file).unwrap();
-        assert!(!is_taken(&file));
+        assert!(!of(&file).await);
         *g().taken.lock() = None;
         std::fs::remove_dir(&dir).unwrap();
     }

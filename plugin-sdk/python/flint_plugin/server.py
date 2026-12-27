@@ -1,6 +1,8 @@
 """Everything a plugin can ask the server for. (What editors read is `server.pyi`, which
 `flint-plugin` makes.)"""
 
+import re
+
 import _flint_tables as _tables
 import flint_server as _raw
 from componentize_py_types import Err as _Err
@@ -30,7 +32,11 @@ _as_one = {"BlockPos": "(0, 64, 0)", "Location": "(0, 64, 0)", "Vec3": "(0, 64, 
 def _too_many(name, params, values):
     names = ", ".join(param for param, *_ in params)
     one = next((_as_one[type] for (_, type, *_), value in zip(params, values) if isinstance(type, str) and type in _as_one and isinstance(value, (int, float, str))), None)
-    raise TypeError(f"{name} takes {len(params)} value{'' if len(params) == 1 else 's'} ({names}), not {len(values)}" + (f": {one} is one value" if one else ""))
+    hint = f": {one} is one value" if one else ""
+    if not one and (whole := _whole(params)):
+        parts = ", ".join(f"{field}=..." for field, *_ in _tables.types[whole[0]][1][:4])
+        hint = f": {params[-1][0]} is one value, {whole[0]}({parts})"
+    raise TypeError(f"{name} takes {len(params)} value{'' if len(params) == 1 else 's'} ({names}), not {len(values)}{hint}")
 
 
 def _whole(params) -> tuple | None:
@@ -174,6 +180,32 @@ def _worn(worn):
     return equipment
 
 
+def _by_any(get):
+    # (`server.get_player(uuid)`, `server.get_player("Steve")`)
+    def get_player(id):
+        if not isinstance(id, str):
+            return get(id)
+        if re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}", id):
+            return player_by_uuid(id)
+        return find_player(id) or (get(int(id)) if re.fullmatch("[0-9]+", id) else None)
+
+    return get_player
+
+
+def _by_name(set_time):
+    # (`server.set_time_of_day("noon")`: as `/time set` has them.)
+    named = {"day": 1000, "noon": 6000, "sunset": 12000, "night": 13000, "midnight": 18000, "sunrise": 23000}
+
+    def set_time_of_day(ticks):
+        set_time(named.get(ticks, ticks) if isinstance(ticks, str) else ticks)
+
+    return set_time_of_day
+
+
+if "set_time_of_day" in globals():
+    set_time_of_day = _by_name(globals()["set_time_of_day"])
+if "get_player" in globals():
+    get_player = _by_any(globals()["get_player"])
 if "log" in globals():
     log = _info(globals()["log"])
 if "set_equipment" in globals():

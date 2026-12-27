@@ -3,6 +3,7 @@
 // wrong value that got past here would stop the plugin.)
 import { otherwise, speaks, types } from 'flint:tables'
 import { close } from './names.js'
+import { asRecipe } from './recipes.js'
 import { utf8 } from './text.js'
 
 const whole = {
@@ -114,17 +115,6 @@ const asItem = value => {
   }
   return rest
 }
-// A recipe as the game's files have it: `{ pattern, key, result: { id: 'ruby', count: 2 } }`, `{ ingredients, result }`.
-const asRecipe = value => {
-  if (!isPlain(value)) return value
-  const { pattern, key, ingredients, result, output = result, ...rest } = value
-  if (isPlain(output) && Object.keys(output).every(one => one === 'id' || one === 'count')) Object.assign(rest, { count: output.count ?? rest.count, output: output.id })
-  else rest.output = output
-  if (pattern !== undefined) rest.shaped = { pattern, key }
-  else if (key !== undefined) rest.key = key
-  if (ingredients !== undefined) rest.shapeless = ingredients
-  return rest
-}
 // A button can have its picture beside it: `{ text: 'Sword', picture: 'iron_sword' }`.
 const withPictures = (form, where) => {
   if (!Array.isArray(form?.buttons) || !form.buttons.some(isPlain)) return form
@@ -170,7 +160,7 @@ const loose = new Set(['BlockPos', 'Location', 'Vec3'])
 
 // A dimension can be given by its id, with `minecraft:` left out or not. (server.js says which there are.)
 const vanilla = { 'minecraft:overworld': 'overworld', 'minecraft:the_nether': 'nether', 'minecraft:the_end': 'the-end' }
-export const known = { dimensions: () => [], things: new Map() }
+export const known = { dimensions: () => [], things: new Map(), skins: undefined }
 /** An item with its whole id, as the server tells of it: `minecraft:bread`. (run.js puts the plugin's own things there.) */
 export const inFull = item => item && (item.id.includes(':') ? item : { ...item, id: known.things.get(item.id) ?? `minecraft:${item.id}` })
 const byId = {
@@ -187,6 +177,8 @@ const asNamed = {
   },
   ButtonPicture: value => (typeof value === 'string' ? { item: value } : value),
   Leftover: value => (typeof value === 'string' ? { item: value } : value),
+  // `skin: 'Steve'` is a player's, unless the plugin has one of that name.
+  NpcSkin: value => (typeof value === 'string' && known.skins ? { [value.includes(':') || known.skins.has(value) ? 'custom' : 'player']: value } : value),
   // `ground: 'flat'` is a superflat world, `ground: 'overworld'` land like there.
   WorldGround: value => {
     if (value === 'flat') return { flat: [{ block: 'bedrock', height: 1 }, { block: 'dirt', height: 2 }, { block: 'grass_block', height: 1 }] }
@@ -200,10 +192,24 @@ export function dimensionId(of) {
   const own = Object.keys(vanilla).find(id => vanilla[id] === tag)
   return own ?? known.dimensions().find(d => d.dimension.val === val)?.id ?? 'minecraft:overworld'
 }
+// What others call the rows of a form.
+const rows = {
+  FormField: { input: 'text', 'text-input': 'text', 'text-field': 'text', string: 'text', checkbox: 'toggle', switch: 'toggle', boolean: 'toggle', select: 'dropdown', choice: 'dropdown', number: 'slider', range: 'slider', paragraph: 'label', header: 'label' },
+}
+// (`default: 'Spam'` is one of the `options`.)
+const inRow = ({ default: initial, ...row }) => {
+  const at = Array.isArray(row.options) ? row.options.indexOf(initial) : -1
+  return initial === undefined ? row : { initial: at < 0 ? initial : at, ...row }
+}
 // (`spread: 1` is as wide each way.)
 const isSpread = (type, where) => type === 'Vec3' && where !== null && /\bspread$/.test(where)
 // A number that was typed somewhere is a text (`heal({ player }, amount)`). Before anybody says so, it may be another thing.
-const typed = (value, where) => (where !== null && typeof value === 'string' && /^\s*[-+]?(\d+\.?\d*|\.\d+)\s*$/.test(value) ? Number(value) : value)
+const typed = (value, where) => {
+  if (where === null || typeof value !== 'string') return value
+  // (`color: '#ff8800'`)
+  if (/^#[0-9a-f]{6}$/i.test(value) && /color$/i.test(where)) return parseInt(value.slice(1), 16)
+  return /^\s*[-+]?(\d+\.?\d*|\.\d+)\s*$/.test(value) ? Number(value) : value
+}
 const floor = (value, where) => ((value = typed(value, where)), typeof value === 'number' ? Math.floor(value) : value)
 
 /** `Creative` is `creative`, `mainHand` and `MAIN_HAND` are `main-hand`. */
@@ -222,6 +228,8 @@ const kinds = {
     // `food: { ... }` of an item is its `behaviour: { food: { ... } }`.
     const short = speaks[name]
     const cases = short ? types[of[short][0]][1] : {}
+    // `color` and `colour` are the same, whichever it is here.
+    const dyed = [['color', 'colour'], ['colour', 'color']].find(([own]) => Object.hasOwn(of, own))
     const inFull = (value, where) => {
       const [key, more] = Object.keys(value).filter(key => !Object.hasOwn(of, key) && Object.hasOwn(cases, key) && cases[key] !== null)
       if (key === undefined) return value
@@ -234,10 +242,14 @@ const kinds = {
       if (!isObject(value) || Array.isArray(value)) {
         // (`setNameTag(player, '[VIP] ')`)
         const [one, [ofOne] = []] = Object.entries(of)[0] ?? []
-        const meant = typeof value === 'string' && ofOne === 'string' ? `: did you mean { ${one}: ${shown(value)} }?` : ''
+        const meant = typeof value === 'string' && (ofOne === 'string' || (types[ofOne]?.[0] === 'enum' && types[ofOne][1].includes(spelled(value)))) ? `: did you mean { ${one}: ${shown(value)} }?` : ''
         wrong(where, `an object with ${some(Object.keys(of))}${meant}`, value)
       }
       if (short && value[short] === undefined) value = inFull(value, where)
+      if (dyed && value[dyed[0]] === undefined && value[dyed[1]] !== undefined) {
+        const { [dyed[1]]: color, ...rest } = value
+        value = { ...rest, [dyed[0]]: color }
+      }
       // (Who wrote `ticks` for `duration` is told of that, and not that `duration` is missing.)
       if (strict && where !== null) for (const key in value) if (!Object.hasOwn(of, key) && value[key] !== undefined) notThere(where, key, of, name, value[key])
       const out = {}
@@ -253,9 +265,18 @@ const kinds = {
     }
   },
   variant(name, cases) {
+    // `{ type: 'dropdown', label: 'Why?', options: ['Spam'] }`: which of them it is stands beside what it has.
+    const byType = ({ type, ...rest }) => {
+      if (typeof type !== 'string') return undefined
+      const tag = all.has(spelled(type)) ? spelled(type) : rows[name]?.[spelled(type)]
+      if (tag === undefined) return undefined
+      if (types[cases[tag]]?.[0] === 'record') return { tag, val: name === 'FormField' ? inRow(rest) : rest }
+      const [only, ...more] = Object.values(rest)
+      return { tag, val: more.length ? rest : only }
+    }
     const all = new Map(Object.entries(cases).map(([tag, type]) => [tag, type === null ? null : converter(type)]))
     const wanted = `one of ${some(Object.keys(cases))}${byId[name] ? ' or the id of a dimension there is' : ''}`
-    // `skin: 'Steve'` may be a player's or one of the plugin's own.
+    // `skin: 'Steve'` may be a player's or one of the plugin's own. (Where those are not known here.)
     const ofText = Object.keys(cases).filter(tag => cases[tag] === 'string')
     const hint = value => (typeof value === 'string' && ofText.length ? `${wanted}: did you mean ${ofText.map(tag => `{ ${tag}: ${shown(value)} }`).join(' or ')}?` : wanted)
     // `{ title, buttons }` can only be a form with buttons.
@@ -274,14 +295,14 @@ const kinds = {
     return (given, where) => {
       let value = given
       if (typeof given === 'string' && all.get(given) !== null) value = all.get(spelled(given)) === null ? spelled(given) : ((byId[name] ?? asNamed[name])?.(given) ?? given)
-      else if (isObject(given) && given.tag === undefined) value = asNamed[name]?.(given) ?? given
+      else if (isObject(given) && given.tag === undefined) value = asNamed[name]?.(given) ?? byType(given) ?? given
       let [tag, val] = [value, undefined]
       if (isObject(value)) {
         ;({ tag, val } = value)
         if (tag === undefined) {
           const [key, ...more] = Object.keys(value)
           if (key !== undefined && !more.length && all.has(spelled(key))) [tag, val] = [spelled(key), value[key]]
-          else ({ tag, val } = speaksFor(value) ?? mostLike(value) ?? wrong(where, wanted, value))
+          else ({ tag, val } = speaksFor(value) ?? mostLike(value) ?? (typeof value.type === 'string' ? wrong(inside(where, 'type'), wanted, value.type) : wrong(where, wanted, value)))
         }
       }
       const to = all.get(tag)
@@ -531,7 +552,11 @@ export function converterOfAll(name, params) {
   const [, lastType] = params.at(-1) ?? []
   const [kind, fields] = types[lastType?.[0] === 'option' ? lastType[1] : lastType] ?? []
   const [begins, [ofBegin] = []] = kind === 'record' ? Object.entries(fields)[0] : []
+  // (`spawnNpc({ name: 'Bob', location: [0, 64, 0] })`)
+  const placed = params.length === 2 && params[0][1] === 'Location' && kind === 'record'
   const asOneValue = values => {
+    const at = placed && values.length === 1 && isPlain(values[0]) && ['at', 'location', 'position', 'pos'].find(key => values[0][key] !== undefined && !Object.hasOwn(fields, key))
+    if (at) return (({ [at]: place, ...what }) => [place, what])(values[0])
     // (`addEffect(player, 'speed', '10s', 1)`)
     const [id, duration, amplifier, ...others] = lastType === 'Effect' ? values.slice(all.length - 1) : []
     if (typeof id === 'string' && duration !== undefined && !isObject(duration) && !others.length) return [...values.slice(0, all.length - 1), { id, duration, ...(amplifier !== undefined && { amplifier }) }]
@@ -552,7 +577,7 @@ export function converterOfAll(name, params) {
     if (values.length > all.length) {
       const at = params.findIndex(([, type], i) => loose.has(type) && typeof values[i] === 'number')
       const one = params.find(([, type], i) => Object.hasOwn(asOne, type) && typeof values[i] === 'string')
-      const hint = at >= 0 ? `: a place is one value, such as [${values.slice(at, at + 3).map(shown).join(', ')}]` : one ? `: ${asOne[one[1]]} is one value` : name === 'registerCommand' ? ": a command can stand beside the plugin's name, `commands: { heal: ({ player }) => { ... } }`" : ''
+      const hint = at >= 0 ? `: a place is one value, such as [${values.slice(at, at + 3).map(shown).join(', ')}]` : one ? `: ${asOne[one[1]]} is one value` : name !== 'registerCommand' && ofBegin ? `: ${params.at(-1)[0]} is one value: { ${Object.keys(fields).slice(0, 4).map(field => `${field}: ...`).join(', ')} }` : name === 'registerCommand' ? ": a command can stand beside the plugin's name, `commands: { heal: ({ player }) => { ... } }`" : ''
       throw new TypeError(`${name} takes ${all.length} value${all.length === 1 ? '' : 's'} (${names}), not ${values.length}${hint}`)
     }
     return all.map(({ param, to, left }, i) => {

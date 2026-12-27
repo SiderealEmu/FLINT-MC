@@ -95,7 +95,7 @@ fn content() -> Content {
 - **The name** is that of the file in Java's resource packs, without `textures/` and `.png`:
   `minecraft:block/oak_planks` is `assets/minecraft/textures/block/oak_planks.png`. There are
   `item/...`, `block/...`, `entity/...`, `painting/...`, `mob_effect/...`, `gui/...` and more, for players of
-  both editions.
+  both editions. An item's id does as well: `b"stick"` is what players see of a stick.
 - In the other languages: `'minecraft:block/oak_planks'` in JavaScript and Python,
   `[]byte("minecraft:block/oak_planks")` in Go, `"minecraft:block/oak_planks".getBytes()` in Java,
   `"minecraft:block/oak_planks"u8.ToArray()` in C#.

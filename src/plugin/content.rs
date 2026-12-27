@@ -686,7 +686,7 @@ pub(super) fn display_problem(shown: &str) -> Option<String> {
 pub(super) fn not_png(what: &str, png: &[u8]) -> String {
     match std::str::from_utf8(png) {
         Ok(text) if !text.is_empty() && text.len() <= 100 && !text.chars().any(char::is_control) => {
-            format!("its {what} is the text \"{text}\", not the bytes of a PNG file (a script gets them with `import ruby from './ruby.png'`)")
+            format!("its {what} is the text \"{text}\", not the bytes of a PNG file (a script gets them with `import ruby from './ruby.png'`) nor an item of the game's, such as `stick`, whose picture it takes then")
         }
         // (`texture: { top, side }` came as JSON.)
         _ if png.starts_with(b"{") => format!("its {what} is an object, not the bytes of one PNG file (other sides of a block stand beside its `texture`: `top`, `bottom`, `front`, `back`, `left`, `right`)"),

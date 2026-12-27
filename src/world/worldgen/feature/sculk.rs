@@ -10,7 +10,7 @@ use super::{Feature, Features, Place};
 use crate::data::reloaded::Reloaded;
 use crate::data::items::Bits;
 use serde_json::Value;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 pub fn parse(t: &str, v: &Value) -> R<Option<Arc<Feature>>> {
     Ok(Some(match t {
@@ -90,12 +90,20 @@ struct Cursor {
     facings: Option<Vec<Dir>>,
 }
 
-fn non_corner_neighbours() -> &'static [P] {
-    static N: OnceLock<Vec<P>> = OnceLock::new();
-    N.get_or_init(|| {
-        between_closed(P::new(-1, -1, -1), P::new(1, 1, 1)).filter(|p| (p.x == 0 || p.y == 0 || p.z == 0) && *p != P::default()).collect()
-    })
-}
+/// The blocks around one, but for the corners, in vanilla's order: as numbers of `Region::around`.
+const NEIGHBOURS: [u8; 18] = {
+    let (mut out, mut n, mut i) = ([0; 18], 0, 0);
+    // (`betweenClosed` goes along X first, then Y, then Z.)
+    while i < 27 {
+        let (x, y, z) = (i % 3, i / 3 % 3, i / 9);
+        if (x == 1 || y == 1 || z == 1) && i != 13 {
+            out[n] = (x * 9 + y * 3 + z) as u8;
+            n += 1;
+        }
+        i += 1;
+    }
+    out
+};
 
 /// `SculkVeinBlock.regrow`.
 fn regrow(l: &mut Region, p: P, existing: u16, faces: &[Dir]) -> bool {
@@ -286,17 +294,19 @@ fn movement_unobstructed(l: &Region, from: P, to: P) -> bool {
 }
 
 fn movement_pos(l: &Region, p: P, r: &mut Random, origin: P) -> Option<P> {
-    let mut offsets = non_corner_neighbours().to_vec();
-    shuffle(&mut offsets, r);
+    let mut order = NEIGHBOURS;
+    shuffle(&mut order, r);
+    let around = l.around(p);
     let mut target = p;
-    for off in offsets {
-        let n = p.add(off);
-        let (dx, dz) = (origin.x - n.x, origin.z - n.z);
-        if dx * dx + dz * dz > 144 {
+    for i in order {
+        let st = around[i as usize];
+        if behaviour(st) == Behaviour::Default {
             continue;
         }
-        let st = l.get(n);
-        if behaviour(st) != Behaviour::Default && movement_unobstructed(l, p, n) {
+        let i = i as i32;
+        let n = p.offset(i / 9 - 1, i / 3 % 3 - 1, i % 3 - 1);
+        let (dx, dz) = (origin.x - n.x, origin.z - n.z);
+        if dx * dx + dz * dz <= 144 && movement_unobstructed(l, p, n) {
             target = n;
             if substrate_access(l, st, n) {
                 break;

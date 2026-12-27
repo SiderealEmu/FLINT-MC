@@ -109,6 +109,7 @@ test('what is left out is filled in', async () => {
   const asks = await run(`export default {
     enable() {},
     async onJoin(player) {
+      player.clearInventory()
       player.openMenu({ title: 'Shop', items: ['bread'] })
       if ((await player.ask({ title: 'Go?', buttons: ['Yes'] })) === 0) player.kick('gone')
     },
@@ -117,7 +118,7 @@ test('what is left out is filled in', async () => {
   asks.plugin.enable()
   asks.take()
   asks.plugin.events.onJoin({ ...player })
-  assert.deepEqual(plain(asks.take()).map(([name, id]) => [name, id]), [['showMenu', 7], ['showForm', 7]])
+  assert.deepEqual(plain(asks.take()).map(([name, id]) => [name, id]), [['setInventory', 7], ['showMenu', 7], ['showForm', 7]])
   asks.plugin.events.onFormResponse({ ...player }, 1, { tag: 'button', val: 0 })
   await new Promise(resolve => setTimeout(resolve))
   assert.deepEqual(plain(asks.take()), [['kick', 7, 'gone']])
@@ -184,6 +185,25 @@ test('what is left out is filled in', async () => {
   assert.deepEqual([ask.onEntityDeath({ kind: 'test:king' }, 5), ask.onEntityDeath({ kind: 'minecraft:zombie' }, 5), told()], ['allow', 'allow', ['dead by 5']])
   await assert.rejects(run("export default { content: { blocks: { a: { texture: 'x', onJoin() {} } } } }"), /content.blocks: there is no onJoin of a: a block can have onUse, onHit, onBreak, onPlace and the events that name one/)
   // Recipes as the game's files have them.
+  const unnamed = await run("export default { content: { recipes: [{ result: 'my:ruby', cooking: { ingredient: 'dirt' } }, { ingredients: ['dirt'], result: { id: 'ruby', count: 2 } }, { name: 'ruby_3', shapeless: ['a'], output: 'b' }, { shapeless: ['b'], output: 'ruby' }] } }")
+  assert.deepEqual(unnamed.plugin.content().recipes.map(({ name, output }) => [name, output]), [['ruby', 'my:ruby'], ['ruby_2', 'ruby'], ['ruby_3', 'b'], ['ruby_4', 'ruby']])
+  const typed = await run(`export default { content: { recipes: [
+    { type: 'minecraft:crafting_shaped', pattern: ['#'], key: { '#': { item: 'stick' } }, result: { item: 'a', count: 2 }, group: 'x' },
+    { type: 'shapeless', ingredients: [{ tag: 'planks' }, 'stick'], result: 'a' },
+    { shaped: ['#'], key: { '#': 'stick' }, output: 'a' },
+    { type: 'blasting', ingredient: 'a', result: 'b', cookingtime: 100, experience: 0.5 },
+    { type: 'campfire_cooking', input: 'a', result: 'b', time: '30s' },
+    { smelting: 'a', output: 'c' },
+    { type: 'smithing_transform', base: 'b', addition: 'a', result: 'd' },
+    { type: 'stonecutting', ingredient: 'stone', result: 'e' },
+  ] } }`)
+  const cooks = (ingredient, station, cookTicks, experience = 0.1) => ({ ingredient, stations: [station], cookTicks, experience })
+  assert.deepEqual(typed.plugin.content().recipes.map(({ name, input, count }) => [name, count, plain(input.val)]), [
+    ['a', 2, { pattern: ['#'], key: [['#', 'stick']] }], ['a_2', 1, ['#planks', 'stick']], ['a_3', 1, { pattern: ['#'], key: [['#', 'stick']] }],
+    ['b', 1, cooks('a', 'blast-furnace', 200, 0.5)], ['b_2', 1, cooks('a', 'campfire', 200)], ['c', 1, cooks('a', 'furnace', 200)],
+    ['d', 1, { base: 'b', addition: 'a' }], ['e', 1, 'stone'],
+  ])
+  await assert.rejects(run("export default { content: { recipes: [{ type: 'crafting_special_x', result: 'b' }] } }"), /"crafting_special_x" is none of shaped, shapeless/)
   const cooked = await run(`export default { content: { recipes: [
     { name: 'a', pattern: ['R', 'S'], key: { R: 'ruby', S: 'stick' }, result: 'wand' },
     { name: 'b', ingredients: ['redstone', 'diamond'], result: { id: 'ruby', count: 2 } },
@@ -260,10 +280,34 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   assert.deepEqual(shop.items.map(({ slot, item }) => [slot, item.id]), [[0, 'diamond'], [8, 'bread']])
   assert.deepEqual(say('a time', (s, p) => s.sendTitle(p, 'Hi', '', '0.5s', '1m')), [['sendTitle', 7, 'Hi', '', 10, 1200, 20]])
   assert.deepEqual(say('a time inside', (s, p) => s.addEffect(p, { id: 'speed', duration: '10s' }))[0][2].duration, 200)
+  const bob = skin => say('a place and what is there', s => s.spawnNpc({ name: 'Bob', skin, location: [2, 64, 2] })).map(([call, at, npc]) => [call, at.x, npc.name, npc.skin])
+  assert.deepEqual(bob('Steve'), [['spawnNpc', 2, 'Bob', { tag: 'player', val: 'Steve' }]])
+  assert.deepEqual([bob('a:keeper')[0][3], bob('default')[0][3]], [{ tag: 'custom', val: 'a:keeper' }, { tag: 'default' }])
+  assert.deepEqual(say('times of day', s => (s.setTimeOfDay('noon'), s.setTimeOfDay(5))), [['setTimeOfDay', 6000], ['setTimeOfDay', 5]])
   assert.deepEqual(say('an effect', (s, p) => s.addEffect(p, 'speed', '10s', 1))[0][2], { id: 'speed', amplifier: 1, duration: 200, particles: true })
   assert.deepEqual(say('other spellings', (s, p) => (s.setGameMode(p, 'Creative'), s.swingArm(p, 'MAIN_HAND'))).map(c => c[2]), ['creative', 'main-hand'])
   assert.deepEqual(say('a form', (s, p) => s.showForm(p, { title: 'Hi', buttons: ['a'] }))[0][2], { tag: 'buttons', val: { title: 'Hi', body: '', buttons: ['a'], pictures: [] } })
+  const rows = `[{ type: 'label', text: 'Hi' }, { type: 'text', label: 'Who?' }, { type: 'select', label: 'Why?', options: ['Lag', 'Spam'], default: 'Spam' }, { type: 'checkbox', label: 'Alone', default: true }, { type: 'slider', label: 'How?', min: 1, max: 9 }]`
+  assert.deepEqual(plain(say('rows of a form', eval(`(s, p) => s.showForm(p, { title: 'Hi', fields: ${rows} })`))[0][2].val.fields), [
+    { tag: 'label', val: 'Hi' },
+    { tag: 'text', val: { label: 'Who?', placeholder: '', initial: '', maxLength: 64 } },
+    { tag: 'dropdown', val: { label: 'Why?', options: ['Lag', 'Spam'], initial: 1 } },
+    { tag: 'toggle', val: { label: 'Alone', initial: true } },
+    { tag: 'slider', val: { label: 'How?', min: 1, max: 9, step: 1, initial: 1 } },
+  ])
+  assert.deepEqual(say('a question', (s, p) => s.showForm(p, { type: 'confirm', title: 'Sure?', body: '' }))[0][2].tag, 'confirm')
+  assert.deepEqual(say('a colour', (s, p) => s.setTeam({ name: 'red', color: 'red' }))[0][1].colour, 'red')
+  assert.deepEqual(say('a colour', (s, p) => s.setBossBar(p, 'a', { title: 'a', colour: 'red' }))[0][3].color, 'red')
+  assert.deepEqual(say('a colour', (s, p) => s.fadeScreen(p, '#ff8800', 1, 2, 3))[0][2], 0xff8800)
+  const uuid = '63e21151-f282-3ed8-b57c-75da3ac886a3'
+  assert.deepEqual(say('a player by anything', (s, p) => (s.getPlayer(p), s.getPlayer('63e21151-f282-3ed8-b57c-75da3ac886a3'), s.getPlayer('Steve'))), [['getPlayer', 7], ['playerByUuid', uuid], ['findPlayer', 'Steve']])
   assert.deepEqual(errors, [])
+  say('', (s, p) => s.showForm(p, { title: 'Hi', fields: [{ type: 'colour', label: 'x' }] }))
+  say('', (s, p) => s.showForm(p, { title: 'Hi', fields: [{ type: 'toggle', label: 'x', value: true }] }))
+  assert.deepEqual(errors.splice(0).map(line => line.slice('onJoin failed: TypeError: '.length)), [
+    'showForm: form.input.fields[0].type is "colour", not one of label, text, toggle, dropdown, slider',
+    'showForm: form.input.fields[0].toggle has "value", which means nothing there: did you mean initial? It can have label, initial',
+  ])
   say('', (s, p) => s.teleport(p, 0, 64, 0))
   say('', (s, p) => s.giveItem(p, 'diamond', 5, 0))
   say('', (s, p) => s.addEffect(p, { id: 'speed', duration: 'long' }))
@@ -275,6 +319,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
     'showForm: form is { title }, not one of buttons, confirm, input (showForm takes player, form)',
   ])
   say('', (s, p) => s.addEffect(p, { id: 'speed', ticks: 100 }))
+  say('', (s, p) => s.setBossBar(p, 'a', 'Hello', 0.5, 'red'))
   say('', s => s.giveItem('Holder', 'stone'))
   say('', s => s.removeEntity('63e21151-f282-3ed8-b57c-75da3ac886a3'))
   say('', (s, p) => s.playSound(p, 'chime'))
@@ -282,6 +327,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   say('', (s, p) => s.teleport(p, { x: 1, y: 2, z: 3, world: 'nether' }))
   assert.deepEqual(errors.map(line => line.slice('onJoin failed: TypeError: '.length)), [
     'addEffect: effect has "ticks", which means nothing there: did you mean duration? It can have id, amplifier, duration, particles',
+    'setBossBar takes 3 values (player, id, bar), not 5: bar is one value: { title: ..., progress: ..., color: ..., style: ... }',
     'giveItem: player is "Holder", not a player or its id: ask server.findPlayer(...) for it (giveItem takes player, item)',
     'removeEntity: id is "63e21151-f282-3ed8-b57c-75da3ac886a3", not an entity or its id: ask server.entityByUuid(...) for it',
     'playSound: sound is { id, name, uuid, opLevel, location }, not a text (playSound takes sound, at, volume, pitch, only)',
@@ -478,9 +524,36 @@ test('how a command is written, as its help says it', async () => {
   } }`)
   pays.plugin.enable()
   assert.deepEqual(plain(pays.take()).map(([, spec]) => spec.forms.map(form => form.map(({ name, takes }) => `${name}:${takes.tag}`).join(' '))), [
-    ['to:player amount:whole', 'to:player amount:whole note:text'],
+    ['to:player amount:whole', 'to:player amount:whole note:rest'],
     ['how:choice many:whole'],
   ])
+  // As others say them, and what was typed by its name.
+  let given = []
+  const more = await run(`export default { commands: {
+    pay: {
+      args: { to: { type: 'player' }, amount: { type: 'integer', min: 1, default: 5 }, reason: { type: 'string', optional: true } },
+      run: ({ player, to, amount, reason }, ...told) => [player.name, to.name, amount, reason, told.length].join(),
+    },
+    tell: { permission: 'op', args: ['who:player', 'text'], run: ({ text, given }) => text + (given.text === text) },
+    set: { args: [{ name: 'how', choices: ['on', 'off'] }, { name: 'name', type: 'word', optional: true }], run: ({ how, name = 'none' }) => how + name },
+  } }`, { commandValues: () => given })
+  more.plugin.enable()
+  const specs = plain(more.take())
+  assert.deepEqual(specs.map(([, { opLevel, permission }]) => [opLevel, permission]), [[0, undefined], [2, undefined], [0, undefined]])
+  const ways = specs.map(([, spec]) => spec.forms.map(form => form.map(({ name, takes }) => `${name}:${takes.tag}`).join(' ')))
+  assert.deepEqual(ways, [['to:player', 'to:player amount:whole', 'to:player amount:whole reason:rest'], ['who:player text:rest'], ['how:choice', 'how:choice name:text']])
+  const typed = (name, ...values) => {
+    given = values.map(([name, tag, val]) => ({ name, value: { tag, val } }))
+    more.plugin.events.onCommand({ tag: 'player', val: player }, name, [])
+    return plain(more.take())[1]
+  }
+  const to = ['to', 'player', { ...player, name: 'Bo' }]
+  assert.deepEqual(typed('pay', to), ['reply', 'Steve,Bo,5,,2'])
+  assert.deepEqual(typed('pay', to, ['amount', 'whole', 7], ['reason', 'text', 'for you']), ['reply', 'Steve,Bo,7,for you,3'])
+  assert.deepEqual(typed('tell', to, ['text', 'text', '"a b"']), ['reply', 'a btrue'])
+  assert.deepEqual(typed('set', ['how', 'choice', 'on'], ['name', 'text', 'b']), ['reply', 'onb'])
+  assert.deepEqual(typed('set', ['how', 'choice', 'on']), ['reply', 'onnone'])
+  await assert.rejects(run(`export default { commands: { a: { args: { b: { type: 'whole', least: 1 } }, run() {} } } }`), /commands.a.args.b has "least", which means nothing there: it can have type, optional/)
   const wrongs = {
     '<a:hole>': /forms: "a" takes "hole", which is none of yes-no, .*, 1..64 or one\|other/, '[a] <b>': /<b> follows something that may be left out/, '<a': /a < stands alone in "<a"/,
     '<:player>': /needs a name/, 'on|off': /a name: <what:on\|off>/,
@@ -657,7 +730,7 @@ test('what a call takes besides can be named', async () => {
       server.explode({ at: player, power: 2 })
       const wrongs = [
         () => server.sendTitle(player, 'Go!', { stay: '2s', fadein: 1 }), () => server.spawnParticle('crit', player, { amount: 5 }), () => server.setVelocity(player, 1),
-        () => server.setEquipment(player, 'head', { item: 'diamond', count: 2 }), () => server.spawnNpc(player, { name: 'Bo', skin: 'Steve' }),
+        () => server.setEquipment(player, 'head', { item: 'diamond', count: 2 }), () => server.spawnNpc(player, { name: 'Bo', skin: { name: 'Steve' } }),
       ]
       for (const wrong of wrongs) try { wrong(); console.log('no') } catch (error) { console.log(error.message) }
     },
@@ -678,7 +751,7 @@ test('what a call takes besides can be named', async () => {
     'spawnParticle takes no "amount": did you mean count? What can be named there is count, spread, speed, only',
     'setVelocity: velocity is 1, not an object with x, y, z (setVelocity takes id, velocity)',
     'setEquipment: item has "item", which means nothing there: did you mean id? It can have id, count, name, lore, enchantments, damage, components',
-    'spawnNpc: npc.skin is "Steve", not one of default, player, custom, textures: did you mean { player: "Steve" } or { custom: "Steve" }?',
+    'spawnNpc: npc.skin is { name }, not one of default, player, custom, textures',
   ])
 })
 
@@ -1195,6 +1268,16 @@ test('commands of the plugin object', async () => {
     assert.equal(events.onCommand({ tag: 'console' }, name, []), 'allow')
     assert.match(take()[0][2], new RegExp(`^/${name} failed: TypeError: .*no player ran /${name}`))
   }
+})
+
+test('a list of commands', async () => {
+  const { plugin, asked, take } = await run("export default { commands: [{ name: 'start', description: 'S', run: ({ player }) => 'go ' + player.name }, { name: '/stop', opLevel: 2, now: { run: () => 'at once' } }] }")
+  plugin.enable()
+  assert.deepEqual(plain(asked).map(([call, { name, description, opLevel }]) => [call, name, description, opLevel]), [['registerCommand', 'start', 'S', 0], ['registerCommand', 'stop', '', 2]])
+  take()
+  for (const [name, ...words] of [['start'], ['stop', 'now']]) plugin.events.onCommand({ tag: 'player', val: player }, name, words)
+  assert.deepEqual(take(), [['reply', 'go Steve'], ['reply', 'at once']])
+  await assert.rejects(run('export default { commands: [{ run() {} }] }'), /commands\[0\] has to have a name: \{ name: 'home'/)
 })
 
 test('commands with parts', async () => {

@@ -88,6 +88,17 @@ function readOf(run, pattern, name) {
   return isElse ? [] : found.filter(([, path]) => !sets.has(path.join('.')))
 }
 
+/** The names of a command's parts, as `args: { to: 'player' }` and `forms: 'give <to:player>'` say them. */
+function partsIn(node) {
+  const [names, text] = [[], one => typeof one?.value === 'string' && [...one.value.matchAll(/(?:^|[<[])([^:<>[\]?]+)/g)].forEach(([, name]) => names.push(name))]
+  text(node)
+  each(node, one => {
+    if (one.type === 'Property') names.push(named(one)?.replace(/\?$/, ''), ...(named(one) === 'name' && typeof one.value.value === 'string' ? [one.value.value] : []))
+    if (one.type === 'ArrayExpression') one.elements.forEach(text)
+  })
+  return names
+}
+
 /**
  * What the functions for events and for commands read of what they are told: `[position, what it is, its name, path, whether
  * it is called, the texts it is compared with]`. What it is: `['onJoin', 0]` for the first value of an event, `'Player'` for
@@ -101,8 +112,9 @@ export function readsIn(program) {
   }
   // Commands, and the words behind them.
   const of = (command, typed) => {
+    if (command?.type === 'ArrayExpression') return command.elements.forEach(one => of(one && bare(one)))
     if (command?.type === 'ObjectExpression') {
-      const says = command.properties.some(own => ['forms', 'args'].includes(named(own)))
+      const says = command.properties.filter(own => ['forms', 'args'].includes(named(own))).map(own => partsIn(bare(own.value)))[0]
       return command.properties.forEach(own => of(bare(own.value), says))
     }
     if (!isFunction(command)) return
@@ -116,7 +128,7 @@ export function readsIn(program) {
     if (!name) return
     for (const [at, [of, ...path], ...read] of readOf(command, param, name)) {
       if (of === 'player' && (path.length || read[1])) found.push([at, 'Player', `${name}.player`, path, ...read])
-      else if (of) found.push([at, 'CommandCall', name, [of], ...read])
+      else if (of && !typed?.includes(of)) found.push([at, 'CommandCall', name, [of], ...read])
     }
     each(command.body, node => {
       if (node.type !== 'BlockStatement') return
@@ -153,17 +165,21 @@ export function readsIn(program) {
     }
   })
   each(program, node => {
-    if (node.type !== 'Property') return
-    const [name, value] = [named(node), bare(node.value)]
+    // (`export function onJoin(player) { ... }`, `export const commands = { ... }`)
+    const alone = node.type === 'ExportNamedDeclaration' ? (node.declaration?.type === 'VariableDeclaration' ? node.declaration.declarations : [node.declaration]) : []
+    for (const one of alone.filter(one => one?.id?.type === 'Identifier')) is(one.id.name, one.type === 'FunctionDeclaration' ? one : one.init && bare(one.init))
+    if (node.type === 'Property') is(named(node), bare(node.value))
+  })
+  function is(name, value) {
     if (/^on[A-Z]/.test(name) && isFunction(value)) value.params.forEach((param, i) => follow(value, param, [name, i]))
     if (name === 'commands') of(value)
-  })
+  }
   return found.sort(([a], [b]) => a - b)
 }
 
 /** Whether a `kind` is asked for `field` itself: `player.kick(...)`. */
 const isAsked = (theirs, there, kind, field) =>
-  Object.hasOwn(theirs, kind) && (theirs[kind].some(name => name === field || briefly(name) === field) || there.includes(field) || (kind === 'Player' && ['ask', 'openMenu'].includes(field)))
+  Object.hasOwn(theirs, kind) && (theirs[kind].some(name => name === field || briefly(name) === field) || there.includes(field) || (kind === 'Player' && ['ask', 'openMenu', 'clearInventory'].includes(field)))
 
 /** What is an id of the game, whole. */
 const ids = { Entity: 'kind', ItemStack: 'id', Effect: 'id' }

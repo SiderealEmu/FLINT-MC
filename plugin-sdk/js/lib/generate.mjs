@@ -23,7 +23,7 @@ const { calls: ends, times, data, 'said-otherwise': otherwise, 'read-otherwise':
 const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner', 'player', 'shooter', 'target', 'vehicle', 'viewer', 'who'])
 
 /** What stands for these as well. */
-const ALSO = { 'button-picture': '  | (string & {})\n', dimension: '  | `${string}:${string}`\n', 'block-drops': '  | BlockDrop | Array<BlockDrop | string> | (string & {})\n', leftover: '  | (string & {})\n', 'world-ground': "  | 'flat' | (string & {})\n" }
+const ALSO = { 'button-picture': '  | (string & {})\n', dimension: '  | `${string}:${string}`\n', 'block-drops': '  | BlockDrop | Array<BlockDrop | string> | (string & {})\n', leftover: '  | (string & {})\n', 'npc-skin': '  | (string & {})\n', 'world-ground': "  | 'flat' | (string & {})\n" }
 const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point', flight: 'boolean' }
 /** What scripts may leave out though the API wants it, and what it is then. */
 const titled = { 'display-name': "as its `name` says: 'Ruby Ore' for `ruby_ore`" }
@@ -270,7 +270,11 @@ export function declarations(api) {
         if (saying && inner === 'MenuItemLike') return `(ItemLike | (ItemStackLike & { slot?: number }) | MenuItemLike)[] | MenuItemLike | Record<number, ItemLike>`
         if (saying && it && !more.length && ['string', 'u32'].includes(real(api, name.type).is)) return `${list} | ${inner} | Record<${real(api, name.type).is === 'u32' ? 'number' : 'string'}, ${ts(it.type, saying)}>`
         // What has a name and more to it can stand under its name.
-        if (saying && name?.name === 'name' && real(api, name.type).is === 'string') return `${list} | ${inner} | Record<string, Omit<${inner}, 'name'> & { name?: string }>`
+        if (saying && name?.name === 'name' && real(api, name.type).is === 'string') {
+          // (`{ id: 'ruby', name: 'Ruby' }`)
+          const one = SPARED[item.name] === titled ? `${inner} | WithId<${inner}>` : inner
+          return `Array<${one}> | ${one} | Record<string, Omit<${inner}, 'name'> & { name?: string }>`
+        }
         // One alone will do.
         if (saying && (['string', 'named'].includes(item.is) || share(item))) return `${list} | ${inner}`
         if (saying && item.is === 'list' && real(api, item.of).is === 'u8') return `${list} | Bytes`
@@ -287,7 +291,9 @@ export function declarations(api) {
 
   const timed = (name, member, is, saying) => {
     if (saying && name === 'button-form' && member.name === 'buttons') return 'Array<string | { text: string, picture?: ButtonPicture }>'
+    if (saying && name === 'content' && member.name === 'recipes') return 'Recipe[] | Recipe | Record<string, Recipe>'
     if (saying && member.name === 'spread' && real(api, member.type).name === 'vec3') return `number | ${is}`
+    if (saying && member.name === 'color') return is.replace(/^number\b/, 'number | `#${string}`')
     if (saying && data[name]?.includes(member.name)) return is.replace(/\bstring\b/, 'string | GameData')
     return saying && times[name]?.includes(member.name) ? is.replace(/\bnumber\b/, 'Time') : is
   }
@@ -310,8 +316,10 @@ export function declarations(api) {
       })
       // A record that only one case has speaks for it: `{ title, buttons }` is a form with buttons.
       const held = members.map(m => (m.type?.is === 'named' && known(api, m.type).kind === 'record' ? ts(m.type, true) : undefined)).filter(Boolean)
-      const alone = saying ? held.filter(of => held.indexOf(of) === held.lastIndexOf(of) && !ALSO[name]?.includes(of)).map(of => `  | ${of}\n`) : []
-      return `${head}export type ${as} =\n${cases.join('')}${alone.join('')}${(saying && ALSO[name]) || ''}`
+      const alone = saying ? held.filter(of => held.indexOf(of) === held.lastIndexOf(of) && !ALSO[name]?.includes(of)).map(of => `  | ${of.replace(/ \| string$/, '')}\n`) : []
+      // (The rows of a form, as others say them: `byType` in sdk/convert.js.)
+      const typed = name === 'form-field' ? members.map(m => `  | { type: ${quoted(m.name)}${real(api, m.type).is === 'string' ? ', text: string }' : `, default?: ${{ toggle: 'boolean', dropdown: 'string | number', slider: 'number' }[m.name] ?? 'string'} } & ${ts(m.type, false)}`}\n`) : []
+      return `${head}export type ${as} =\n${cases.join('')}${alone.join('')}${typed.join('')}${(saying && ALSO[name]) || ''}`
     }
     const fields = members.map(m => {
       const left = saying ? whenLeftOut(api, name, m) : undefined
@@ -325,6 +333,8 @@ export function declarations(api) {
       const is = timed(name, m, none ? ts(real(api, m.type).of, saying) : ts(m.type, saying), saying)
       return `${comment(doc, '  ')}  ${camel(m.name)}${left !== undefined || none || spared || (saying && speaks[name] === m.name) ? '?' : ''}: ${is}\n`
     })
+    const colour = saying && members.find(m => m.name === 'colour')
+    if (colour) fields.push(`  /** The same as \`colour\`. */\n  color?: ${ts(real(api, colour.type).of ?? colour.type, true)}\n`)
     // `food: { ... }` of an item is its `behaviour: { food: { ... } }`.
     const short = saying && members.find(m => m.name === speaks[name])
     for (const one of short ? known(api, short.type).members.filter(one => one.type) : []) {
@@ -357,7 +367,8 @@ export function declarations(api) {
       const entity = saying && ENTITIES.has(p.name) && (type.is === 's32' || (type.is === 'option' && real(api, type.of).is === 's32'))
       let is = entity ? (type.is === 'option' ? 'HasId | undefined' : 'HasId') : ts(p.type, saying)
       if (optional) is = is.replace(/ \| undefined$/, '')
-      if (saying) is = p.name === 'holder' ? 'Player | Entity | string' : ['who', 'uuid'].includes(p.name) && type.is === 'string' && call !== 'ask' ? 'Player | string' : timed(call, p, is, saying)
+      if (call === 'get-player') is = `${is} | string`
+      else if (saying) is = p.name === 'holder' ? 'Player | Entity | string' : ['who', 'uuid'].includes(p.name) && type.is === 'string' && call !== 'ask' ? 'Player | string' : timed(call, p, is, saying)
       out.push(`${camel(p.name).replace(/^(new|default)$/, '$1_')}${optional ? '?' : ''}: ${is}`)
     }
     return out.join(', ')
@@ -378,7 +389,7 @@ export function declarations(api) {
     const result = f.result?.is === 'result' ? f.result.ok : f.result
     const left = whenLeftOff(api, f).filter((_, i) => isLeft(f.params[i]))
     const own = those.filter(p => ends[f.name]?.[p.name] !== undefined).map(p => `\`${camel(p.name)}\`: ${JSON.stringify(ends[f.name][p.name]).replaceAll('"', "'")}`)
-    const doc = [...f.doc, ...(own.length ? ['', `Left out: ${own.join(', ')}.`] : []), ...(f.result?.is === 'result' ? ['', '@throws An `Error` that says why it cannot be done.'] : [])]
+    const doc = [...f.doc, ...(f.name === 'get-player' ? ['Their UUID or their name will do as well.'] : []), ...(own.length ? ['', `Left out: ${own.join(', ')}.`] : []), ...(f.result?.is === 'result' ? ['', '@throws An `Error` that says why it cannot be done.'] : [])]
     const [head, back] = [`${comment(doc[0] === '' ? doc.slice(1) : doc, '  ')}  ${called}`, `: ${ts(result, false)}\n`]
     // (What may be left out can be named instead.)
     const first = left.findIndex(one => one !== undefined)
@@ -391,7 +402,7 @@ export function declarations(api) {
     const [begins] = rest?.is === 'named' && known(api, rest).kind === 'record' ? known(api, rest).members : []
     const apart = begins && real(api, begins.type).is === 'string' ? `  ${called}(${[params(those.slice(0, -1), left, f.name).replaceAll('?: ', ': '), `${camel(those.some(p => p.name === begins.name) ? those.at(-1).name : begins.name)}: string`, `more: Omit<${nameOf(rest.name, true)}, '${camel(begins.name)}'>${rest.name === 'item-stack' ? ' | number' : ''}`].filter(Boolean).join(', ')})${back}` : ''
     // (`server.log('Ready')`)
-    const alone = { log: '  log(...what: unknown[]): void\n', 'add-effect': `  addEffect(${asked ? '' : 'entity: HasId, '}effect: string, duration: number | string, amplifier?: number): boolean\n`, 'set-equipment': `  setEquipment(${asked ? '' : 'id: HasId, '}slots: { [slot in EquipmentSlot]?: ItemLike | null }, dropChance?: number): void\n` }[f.name] ?? ''
+    const alone = { log: '  log(...what: unknown[]): void\n', 'add-effect': `  addEffect(${asked ? '' : 'entity: HasId, '}effect: string, duration: number | string, amplifier?: number): boolean\n`, 'set-time-of-day': "  setTimeOfDay(time: 'day' | 'noon' | 'sunset' | 'night' | 'midnight' | 'sunrise'): void\n", 'set-equipment': `  setEquipment(${asked ? '' : 'id: HasId, '}slots: { [slot in EquipmentSlot]?: ItemLike | null }, dropChance?: number): void\n` }[f.name] ?? ''
     return `${head}(${params(those, left, f.name)})${back}${more}${apart}${alone}`
   }
   const calls = api.functions.map(f => callOf(f, false))

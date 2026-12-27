@@ -94,6 +94,30 @@ pub trait View {
     }
 }
 
+/// One kind of block wherever one looks, for conditions that ask nothing else (`BlockPred::is_of_state`).
+pub struct Only(pub u16);
+
+impl View for Only {
+    fn get(&self, _p: P) -> u16 {
+        self.0
+    }
+    fn biome(&self, _p: P) -> BiomeId {
+        unreachable!()
+    }
+    fn height_at(&self, _hm: Hm, _x: i32, _z: i32) -> i32 {
+        unreachable!()
+    }
+    fn anchors(&self) -> Anchors {
+        unreachable!()
+    }
+    fn outside_height(&self, _y: i32) -> bool {
+        unreachable!()
+    }
+    fn raw_brightness(&self, _p: P) -> i32 {
+        unreachable!()
+    }
+}
+
 impl View for Region<'_> {
     #[inline]
     fn get(&self, p: P) -> u16 {

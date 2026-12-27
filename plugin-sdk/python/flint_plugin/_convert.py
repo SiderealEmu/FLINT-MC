@@ -85,6 +85,9 @@ def whole(least: int, most: int, entity: bool = False):
         if type(value) is not int:
             if isinstance(value, int) and not isinstance(value, bool):
                 value = int(value)
+            # (`color="#ff8800"`)
+            elif isinstance(value, str) and re.fullmatch("#[0-9a-fA-F]{6}", value) and where is not None and where.endswith("color"):
+                value = int(value[1:], 16)
             elif isinstance(value, float) and value.is_integer():
                 value = int(value)
             # A player or an entity stands for its number.
@@ -374,17 +377,52 @@ def as_item(value: dict) -> dict:
     return {**{key: own for key, own in value.items() if key != "lore" and key not in traits}, "traits": {**given, **beside}}
 
 
+# Where something cooks, and how many times as long it takes in a furnace: `cook_ticks` is said for that.
+COOKING = {"smelting": ("furnace", 1), "blasting": ("blast-furnace", 2), "smoking": ("smoker", 2), "campfire_cooking": ("campfire", 1 / 3)}
+RECIPES = ["shaped", "shapeless", "stonecutting", "smithing", *COOKING]
+
+
 def as_recipe(value: dict) -> dict:
-    """A recipe as the game's files have it: `{"pattern": ..., "key": ..., "result": {"id": "ruby", "count": 2}}`."""
-    value = dict(value)
+    """A recipe as the game's files have it: `{"type": "shaped", "pattern": ..., "key": ..., "result": {"id": "ruby", "count": 2}}`.
+    `type` can be left out."""
+
+    def of(one):
+        # (`{"item": "stick"}`, `{"tag": "planks"}`: an ingredient as older files have it.)
+        return one.get("item") or (f"#{one['tag']}" if "tag" in one else one) if isinstance(one, Mapping) else one
+
+    value = {key: own for key, own in value.items() if key not in ("category", "group", "show_notification")}
     if "result" in value and "output" not in value:
         value["output"] = value.pop("result")
-    if isinstance(made := value.get("output"), Mapping) and made and set(made) <= {"id", "count"}:
-        value |= {"output": made.get("id"), **({"count": made["count"]} if "count" in made else {})}
-    if "pattern" in value:
-        value["shaped"] = {"pattern": value.pop("pattern"), "key": value.pop("key", {})}
-    if "ingredients" in value:
-        value["shapeless"] = value.pop("ingredients")
+    if isinstance(made := value.get("output"), Mapping) and made and set(made) <= {"id", "item", "count"}:
+        value |= {"output": made.get("id", made.get("item")), **({"count": made["count"]} if "count" in made else {})}
+    # (`{"shaped": ["##"], "key": {...}}`, `{"smelting": "ruby_ore"}`)
+    if isinstance(value.get("shaped"), (list, tuple)):
+        value["pattern"] = value.pop("shaped")
+    for kind in COOKING:
+        if kind in value and "type" not in value:
+            own = value.pop(kind)
+            value |= {"type": kind, **(own if isinstance(own, Mapping) and not {"item", "tag"} & set(own) else {"ingredient": own})}
+    kind = value.pop("type", None) or ("shaped" if "pattern" in value else "shapeless" if "ingredients" in value else None)
+    if kind is None:
+        return value
+    if (kind := re.sub("^(minecraft:)?crafting_(?=shap)|^minecraft:|_transform$", "", str(kind))) not in RECIPES:
+        raise TypeError(f"content.recipes: {kind!r} is none of {some(RECIPES)}, which a recipe's type can be")
+    if kind == "shaped":
+        key = value.pop("key", {})
+        value["shaped"] = {"pattern": value.pop("pattern", ()), "key": {sign: of(one) for sign, one in key.items()} if isinstance(key, Mapping) else key}
+    elif kind == "shapeless":
+        value["shapeless"] = [of(one) for one in value.pop("ingredients", ())]
+    elif kind == "smithing":
+        value["smithing"] = {part: of(value.pop(part)) for part in ("template", "base", "addition") if part in value}
+    else:
+        own = of(value.pop("ingredient", None) or value.pop("input", None))
+        if kind == "stonecutting":
+            return value | {"stonecutting": own}
+        station, times = COOKING[kind]
+        time = value.pop("cookingtime", None) or value.pop("time", None)
+        long = in_ticks(time) if isinstance(time, str) else time
+        time = {} if time is None else {"cook_ticks": round(long * times) if isinstance(long, (int, float)) else time}
+        value["cooking"] = {"ingredient": own, "stations": [station], **time, **({"experience": value.pop("experience")} if "experience" in value else {})}
     return value
 
 
@@ -406,6 +444,8 @@ also_takes = {
 
 # The items and blocks the plugin brings: their whole ids by their names. (_run.py puts them there.)
 things = {}
+# (And its skins.)
+skins = set()
 
 
 def in_full(item):
@@ -462,6 +502,10 @@ def record(name: str, fields):
                     # `{"id": "ruby", "name": "Ruby"}`: the name is what players see then.
                     title = {"display_name": value["name"]} if "name" in value else {}
                     value = {**title, **{key: own for key, own in value.items() if key != "id"}, "name": value["id"]}
+                for own, same in (("color", "colour"), ("colour", "color")):
+                    # (They are the same, whichever it is here.)
+                    if own in names and own not in value and same in value:
+                        value = {own if key == same else key: one for key, one in value.items()}
                 if name == "CustomItem":
                     value = as_item(value)
                 if name == "CustomRecipe":
@@ -548,7 +592,24 @@ def ground_named(value):
     return raw.WorldGround_Empty() if value in ("void", "nothing") else raw.WorldGround_Like("overworld" if value == "normal" else value)
 
 
-as_named = {"WorldGround": ground_named, "BlockDrops": drops_named, "ButtonPicture": lambda value: raw.ButtonPicture_Item(value) if isinstance(value, str) else None, "Leftover": lambda value: raw.Leftover_Item(value) if isinstance(value, str) else None}
+def skin_named(value):
+    """`skin="Steve"` is a player's, unless the plugin has one of that name."""
+    if not isinstance(value, str):
+        return None
+    return raw.NpcSkin_Custom(value) if ":" in value or value in skins else raw.NpcSkin_Player(value)
+
+
+as_named = {"NpcSkin": skin_named, "WorldGround": ground_named, "BlockDrops": drops_named, "ButtonPicture": lambda value: raw.ButtonPicture_Item(value) if isinstance(value, str) else None, "Leftover": lambda value: raw.Leftover_Item(value) if isinstance(value, str) else None}
+
+
+#: What others call the rows of a form.
+ROWS = {
+    **dict.fromkeys(("INPUT", "TEXT_INPUT", "TEXT_FIELD", "STRING"), "TEXT"),
+    **dict.fromkeys(("CHECKBOX", "SWITCH", "BOOLEAN"), "TOGGLE"),
+    **dict.fromkeys(("SELECT", "CHOICE"), "DROPDOWN"),
+    **dict.fromkeys(("NUMBER", "RANGE"), "SLIDER"),
+    **dict.fromkeys(("PARAGRAPH", "HEADER"), "LABEL"),
+}
 
 
 def variant(name: str, cases):
@@ -561,6 +622,7 @@ def variant(name: str, cases):
     speaks_for = {getattr(raw, type): of_case[case] for case, _, type in cases if held.count(type) == 1}
     fields = {getattr(raw, type): {field for field, *_ in tables.types[type][1]} for type in held}
     ways = [f"{name}.{case}{'' if type is None else '(...)'}" for case, _, type in cases]
+    with_fields = {of_case[case] for case, _, type in cases if type in held}
     by_case = {spelled(case): of_case[case] for case, _, type in cases if type is not None}
     named = by_id.get(name, lambda value: None)
     wanted = f"one of {some(ways)}{' or the id of a dimension there is' if name in by_id else ''}"
@@ -575,6 +637,14 @@ def variant(name: str, cases):
         if of := speaks_for.get(kind):
             return convert(of(value), where)
         if isinstance(value, Mapping) and value:
+            # `{"type": "dropdown", "label": "Why?", "options": ["Spam"]}`: which of them it is stands beside what it has.
+            if isinstance(said := value.get("type"), str) and (of := by_case.get(ROWS.get(spelled(said), spelled(said)) if name == "FormField" else spelled(said))):
+                rest = {key: one for key, one in value.items() if key != "type"}
+                if name == "FormField" and of in with_fields and "default" in rest:
+                    # (`"default": "Spam"` is one of the `options`.)
+                    initial, options = rest.pop("default"), rest.get("options") or []
+                    rest = {"initial": options.index(initial) if initial in options else initial, **rest}
+                return convert(of(next(iter(rest.values())) if len(rest) == 1 and of not in with_fields else rest), where)
             # `{"food": ...}` is `ItemBehaviour.Food(...)`.
             if len(value) == 1 and (of := by_case.get(spelled(str(next(iter(value)))))):
                 return convert(of(next(iter(value.values()))), where)
@@ -591,6 +661,8 @@ def variant(name: str, cases):
             return found
         if name in as_named and (new := as_named[name](value)) is not None:
             return convert(new, where)
+        if isinstance(value, Mapping) and isinstance(value.get("type"), str):
+            return wrong(inside(where, "type"), wanted, value["type"])
         return wrong(where, wanted, value)
 
     return convert

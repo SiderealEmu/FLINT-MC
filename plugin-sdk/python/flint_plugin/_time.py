@@ -71,20 +71,26 @@ async def sleep(time: int | str) -> None:
         task.cancel()
 
 
-async def ask(player, form):
-    """Asks a player something, and waits for the answer: `if await ask(player, ConfirmForm("Sure?")): ...`
+async def ask(player, form=None, **form_of):
+    """Asks a player something, and waits for the answer: `if await ask(player, ConfirmForm("Sure?")): ...`,
+    `await ask(player, title="Where to?", buttons=["Home", "Spawn"])`.
 
     It is the number of the button for a `ButtonForm`, True or False for a `ConfirmForm`, and a list with
     what each field holds for an `InputForm`. None: they closed the form or left.
     """
-    match await wait_for("form", server.show_form(player, form), getattr(player, "id", player)):
+    match await wait_for("form", server.show_form(player, form_of if form is None else form), getattr(player, "id", player)):
         case FormResponse.Values(values):
             return [getattr(one, "value", None) for one in values]
         case FormResponse.Button(value) | FormResponse.Confirmed(value):
             return value
 
 
+def _clear_inventory(player):
+    server.set_inventory(player, [])
+
+
 Player.ask = ask
+Player.clear_inventory = _clear_inventory
 
 
 async def find_place(near, kind, what: str):

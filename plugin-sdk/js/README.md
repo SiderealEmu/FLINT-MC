@@ -39,7 +39,7 @@ id, `minecraft:stone`, and its state, `minecraft:oak_log[axis=y]`).
 - Everything on this page that comes from `flint-plugin` (`server`, `sleep`, `ask`, `storage`, `db`, `settings`, ...) is there
   without an `import`, and with one too: the same file can become a plugin that is built.
 - A script can be in TypeScript as well: `welcome.ts` instead of `welcome.js`. Flint leaves the types out and does not check
-  them, your editor does. Types come from the package: `import type { Player } from 'flint-plugin'`. Decorators,
+  them, your editor does. The types, such as `Player`, are there without an `import`, too. Decorators,
   `import x = require()` and `export =` are not understood.
 - Pictures, sounds and more code go into a folder with the script's name, where the plugin's own files are as well:
   `import hat from './welcome/hat.png'`, `import { count } from './welcome/counting.js'`. Besides `.js` and `.ts` these can be `.json`,
@@ -150,7 +150,7 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   `server.sendMessage(player, 'Hi')`, and `mob.setHealth(5)` is `server.setHealth(mob, 5)`. Whom it is about need not be said again:
   `mob.remove()` is `server.removeEntity(mob)`, `player.runCommand('spawn')` is `server.runCommandAs(player, 'spawn')`.
   `player.playSound('block.bell.use')` and `player.spawnParticle('heart', { count: 5 })` are for them alone, where they stand; those of a mob
-  for everybody near. `await player.ask(form)` and `player.openMenu(menu)` are `ask` and `openMenu`. What stands without brackets, such as `player.health`, is what the server said when it gave you the
+  for everybody near. `await player.ask(form)` and `player.openMenu(menu)` are `ask` and `openMenu`, and `player.clearInventory()` takes everything they have. What stands without brackets, such as `player.health`, is what the server said when it gave you the
   player, and stays as it was.
 - Where somebody's name or UUID is asked for, the player will do: `server.setOperator(player, 4)`, `player.addScore('kills')`.
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
@@ -167,7 +167,7 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 - What an item does, what a recipe takes and what lies in the land can stand beside the name:
   `{ name: 'bun', texture, food: { nutrition: 2, saturation: 0.4 } }`, `{ name: 'bun', shapeless: ['wheat', 'egg'], output: 'bun' }`.
   So can its traits, `{ name: 'bun', texture, lore: 'Still warm', rarity: 'rare' }`, and a recipe can look as in the game's files:
-  `{ name: 'bun', pattern: ['WEW'], key: { W: 'wheat', E: 'egg' }, result: { id: 'bun', count: 2 } }`.
+  `{ name: 'bun', pattern: ['WEW'], key: { W: 'wheat', E: 'egg' }, result: { id: 'bun', count: 2 } }`, `{ type: 'smelting', ingredient: 'dough', result: 'bun' }`.
 - How likely an effect of a food is, or how often a sapling's tree is taken, can stand in it:
   `effects: [{ id: 'speed', duration: '10s', chance: 0.5 }]`, `trees: [{ feature: 'cherry', weight: 3 }]`. Left out, it is 1.
 - One thing alone will do for a list of one, and just its name for what needs no more than that: `lore: 'Very old'`,
@@ -246,7 +246,7 @@ after an `await` that had to wait comes too late (the log says so): decide befor
 | | |
 | --- | --- |
 | `await sleep(20)`, `await sleep('10m')` | goes on a second later (20 ticks), or ten minutes |
-| `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `true` or `false`, or a list with what each field holds; `undefined` when they closed it or left |
+| `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `true` or `false`, or a list with what each field holds (`{ title: 'Report', fields: [{ type: 'text', label: 'Who?' }, { type: 'dropdown', label: 'Why?', options: ['Cheating', 'Spam'] }] }`; `toggle`, `slider` and `label` are the others); `undefined` when they closed it or left |
 | `await shop.click()` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `const shop = openMenu(player, menu)` shows: its `slot` and `click`; `undefined` when it is closed. All of them: `for await (const { slot } of shop)`; one item's: `items: { 4: { id: 'bread', onClick: () => sell(player) } }`. `onClick: ({ player, slot, item }) => ...` beside the menu's `title` hears all others, and `onClose` the end |
 | `await fetch(url, { method, headers, body })` | a [web request](../guide/data.md#web-requests), as in a browser, to the hosts the owner allows |
 | `await tcp.connect(host, port)` | [calls a service](#lines-that-stay-open) that speaks a protocol of its own |
@@ -255,10 +255,10 @@ after an `await` that had to wait comes too late (the log says so): decide befor
 | `await job('count', input)` | has [work done on another core](#work-on-other-cores) |
 
 After a wait the world has moved on: a player may have left. `server.getPlayer(player.id)` says
-how they are now, or `undefined`.
+how they are now, or `undefined`. It finds them by their `uuid` and by their name as well.
 
 `after(20, f)` and `every('10m', f)` run something later or again and again, and `cancel(task)` ends it.
-`setTimeout` and `setInterval` are there too, in milliseconds, but nothing runs between two ticks.
+`setTimeout` and `setInterval` are there too, in milliseconds or as `'5m'`, but nothing runs between two ticks.
 
 ## Lines that stay open
 
@@ -443,7 +443,9 @@ What stands in `[ ]` may be left out, and words without any brackets are typed a
 kinds of parts](../guide/texts.md#commands-with-parts) (`player`, `players`, `whole`, `number`, `time`, `item`, `block`,
 `position`, `yes-no`...), the least and the most (`1..64`), or words to choose from (`<mode:on|off>`). A name alone is a word, or
 one of a kind that is called so (`<player>`), and `<reason...>` is the rest of the line. The same by names:
-`args: { to: 'player', amount: '1..1000', reason: 'rest?' }`, where a `?` says what may be left out.
+`args: { to: 'player', amount: '1..1000', reason: 'text?' }`, where a `?` says what may be left out and a text at the end takes all that is
+typed there. In more words it is `args: { amount: { type: 'whole', min: 1, max: 1000, default: 1 } }`. What was typed has these names in the call
+as well: `run({ player, to, amount })`.
 
 Several ways to write it are a list. Each can be a list of parts, too, and `given` has them all by name:
 

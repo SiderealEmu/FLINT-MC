@@ -13,7 +13,8 @@ a moment (a tick or two), then carries on in the new version.
    - type `upgrade` in the server console, or send it over RCON;
    - send the process SIGHUP (`systemctl reload` with the unit below);
    - or set `watch = true` under `[upgrade]` in `flint.toml` and do nothing: Flint notices
-     the new file a few seconds after it stops changing and updates by itself.
+     the new file a few seconds after it stops changing and updates by itself. (The program that
+     runs already, written once more, is no update. `upgrade` switches to that one as well.)
 
 `upgrade <path>` starts a binary somewhere else, and `[upgrade] binary = "<path>"` makes
 that the default (and the file `watch` looks at).

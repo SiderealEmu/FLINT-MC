@@ -14,6 +14,7 @@ import { clicked, closed } from './menus.js'
 import { close, notOfCall } from './names.js'
 import { runJobs } from './promise.js'
 import { ownOf } from './own.js'
+import { recipesOf } from './recipes.js'
 import { dresses, nowRunning, server, sorts } from './server.js'
 import { asWritten, known as settings, settings as asTheyAre, settingsOf } from './settings.js'
 import { dueTask, startEarly } from './time.js'
@@ -100,6 +101,7 @@ function contentOf({ tags = [], worldFiles = [], ...rest }) {
     if (there) there.contents.values.push(...file.contents.values)
     else files.set(file.path, { ...file, contents: { values: [...file.contents.values] } })
   }
+  if (Array.isArray(rest.recipes)) rest.recipes = recipesOf(rest.recipes)
   return convert('Content', { ...rest, worldFiles: [...worldFiles, ...files.values()] }, 'content')
 }
 const contentGiven = () => (typeof plugin.content === 'function' ? plugin.content() : plugin.content) ?? {}
@@ -108,6 +110,7 @@ const later = plugin.content?.later === true
 const [ours, ownEvents] = later ? [undefined, new Map()] : ownOf(contentGiven(), self.id, { kinds, told: toldOf }, at => server.getBlock(at))
 const withNames = adds => {
   for (const { name } of [...adds.items, ...adds.blocks]) spoken.things.set(name, `${self.id}:${name}`)
+  spoken.skins = new Set(adds.skins.map(skin => skin.name))
   return adds
 }
 const adds = later ? undefined : withNames(contentOf(ours))
@@ -261,9 +264,12 @@ function runCommand(sender, name, args) {
     return 'allow'
   }
   const values = part.typed ? server.commandValues().slice(words) : []
-  const given = Object.fromEntries(values.map(({ name, value }) => [name, value.val]))
+  // (A text at the end can be typed in quotes, as anywhere else.)
+  const said = values.map(({ name, value }) => [name, name === part.last ? value.val.replace(/^"([^"]*)"$/, '$1') : value.val])
+  said.push(...Object.entries(part.left).filter(([name]) => !said.some(([typed]) => typed === name)))
+  const given = Object.fromEntries(said)
   // What follows the call: what was typed, without the words that are always the same.
-  const told = part.typed ? values.filter(({ name }) => !part.fixed.has(name)).map(({ value }) => value.val) : args
+  const told = part.typed ? said.filter(([name]) => !part.fixed.has(name)).map(([, value]) => value) : args
   // Whoever wrote the command thought of players only.
   const noPlayer = error => {
     if (!player && error instanceof TypeError && /undefined|: (player|entity|id|who|viewer|target) is /.test(error.message)) error.message += ` (no player ran /${name}: \`player\` is undefined then)`
@@ -273,7 +279,7 @@ function runCommand(sender, name, args) {
   try {
     done = call(`/${name}`, () => {
       try {
-        const said = part.run?.call(plugin, callWith({ player, args, given, command: name, reply, refuse }), ...told)
+        const said = part.run?.call(plugin, callWith({ ...part.none, ...given, player, args, given, command: name, reply, refuse }), ...told)
         return typeof said?.then === 'function' ? said.then(heard).catch(noPlayer) : part.run ? heard(said) : false
       } catch (error) {
         noPlayer(error)

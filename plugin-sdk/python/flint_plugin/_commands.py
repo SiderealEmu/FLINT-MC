@@ -179,6 +179,9 @@ def call_name(run) -> str:
 class Command:
     def __init__(self, run, name=None, *, description=None, usage=None, aliases=(), op_level=0, permission=None, complete=None, forms=None):
         self.run = run
+        # (`permission="op"`: no permission is called so.)
+        if permission == "op" or type(permission) is int:
+            op_level, permission = op_level or (2 if permission == "op" else permission), None
         self.name = " ".join(name.split()) if name else run.__name__.strip("_").replace("_", "-")
         #: `home set` is the word `set` of `/home`: the words, and all ways to type them.
         root, *self.words = self.name.split(" ")
@@ -189,7 +192,9 @@ class Command:
         self.__doc__ = run.__doc__
         first, *self.params = inspect.signature(run, eval_str=True).parameters.values()
         #: `def heal(player: Player)` is given the player, and nobody else can run it. With `Player | None` they can.
-        self.for_player, self.for_players = _one(first.annotation) is Player, first.annotation is Player
+        #: (`def heal(player)` means the same.)
+        of = Player if first.annotation is _EMPTY and first.name == "player" else first.annotation
+        self.for_player, self.for_players = _one(of) is Player, of is Player
         self.kinds = [str if p.annotation is _EMPTY else p.annotation for p in self.params]
         doc = (inspect.getdoc(run) or "").partition("\n")[0]
         spec = {"name": self.name, "description": doc if description is None else description, "usage": usage or ("" if forms else self._usage()), "aliases": aliases, "op_level": op_level, "permission": permission}
@@ -351,8 +356,8 @@ def command(name=None, /, **more):
     `Annotated[str, "places"]`. A parameter after `*` gets all the rest as one text. A function that
     returns False shows how the command is used.
 
-    What comes first is the call: `call.player`, `call.args`, `call.reply(...)`. If it is said to be a `Player`
-    (`def heal(player: Player)`), it is the player who runs it, and nobody else can.
+    What comes first is the call: `call.player`, `call.args`, `call.reply(...)`. If it is called `player`
+    or said to be a `Player` (`def heal(player)`, `def heal(who: Player)`), it is the player who runs it, and nobody else can.
 
     `@command("home set")` is the word `set` behind `/home`, a command of its own with all that one can have.
 
@@ -364,4 +369,6 @@ def command(name=None, /, **more):
         return Command(name)
     if name is not None and not isinstance(name, str):
         raise TypeError("@command takes the command's name")
+    if odd := next((one for one in ("args", "arguments", "params", "options") if one in more), None):
+        raise TypeError(f'@command takes no {odd}=...: what is typed behind /{name} are the parameters of its function, such as `def {(name or "pay").split(" ")[-1]}(player, to: Player, amount: int = 1)`')
     return lambda run: Command(run, name, **more)

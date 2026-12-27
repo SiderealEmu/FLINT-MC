@@ -22,11 +22,47 @@ export interface CommandCall {
   /** The name it was called by. */
   command: string
 }
+/** What a plugin adds by its `id`: then its `name` is what players see. */
+export type WithId<Added> = Omit<Added, 'name' | 'displayName'> & { id: string; name?: string }
+/** A recipe. One without a `name` is called by what it makes. */
+export type Recipe = (Omit<CustomRecipe, 'name'> & { name?: string }) | GameRecipe
+/**
+ * A recipe as the game's own files have it: `{ type: 'smelting', ingredient: 'ruby_ore', result: 'ruby' }`. What has a `pattern` or
+ * `ingredients` needs no `type`.
+ */
+export interface GameRecipe {
+  name?: string
+  type?: 'shaped' | 'shapeless' | 'smelting' | 'blasting' | 'smoking' | 'campfire_cooking' | 'stonecutting' | 'smithing' | `minecraft:${string}`
+  pattern?: string[]
+  key?: Record<string, string>
+  ingredients?: string[]
+  /** What is cooked or cut. */
+  ingredient?: string
+  template?: string
+  base?: string
+  addition?: string
+  result: string | { id: string; count?: number }
+  /** How long it takes there: 200 ticks in a furnace, half as long in a blast furnace or smoker, three times on a campfire. */
+  cookingtime?: Time
+  experience?: number
+}
 /**
  * A part of a command: a word of it (`'give'`), or a name with what is to be typed there:
  * `{ to: 'players' }`, `{ count: { whole: [1, 64] } }`, `{ warp: { name: 'places' } }`.
  */
 export type Part = string | { name: string; takes: CommandTakesLike } | { [name: string]: CommandTakesLike }
+/** A command: what it does (`run`), and what else belongs to it. Functions beside `run` are words behind it (`CommandWords`). */
+export interface CommandArg {
+  /** What is to be typed: `player`, `whole`, `text`... */
+  type?: string
+  optional?: boolean
+  /** What it is when it is left out. */
+  default?: any
+  min?: number
+  max?: number
+  /** One of these words. */
+  choices?: string[]
+}
 /** A command: what it does (`run`), and what else belongs to it. Functions beside `run` are words behind it (`CommandWords`). */
 export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
   /**
@@ -38,16 +74,19 @@ export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
    * from (`on|off`).
    */
   forms?: string | Array<string | Part[]>
-  /** The same by the names of the parts, one behind the other: `{ to: 'player', amount: '1..1000', reason: 'text?' }`. What ends in a `?` may be left out. */
-  args?: Record<string, string | CommandTakesLike>
+  /**
+   * The same by the names of the parts, one behind the other: `{ to: 'player', amount: '1..1000', reason: 'text?' }`. What ends in a `?` may be
+   * left out. `{ amount: { type: 'whole', min: 1, max: 1000, optional: true } }` says it in more words. A `text` at the end takes all that is typed there.
+   */
+  args?: Record<string, string | string[] | CommandTakesLike | CommandArg> | Array<string | (CommandArg & { name: string })>
   /**
    * Runs it. A text it returns is the answer; returning `false` shows how it is used;
    * `refuse` says in red why it cannot be done.
    * `given`: what each part of a command with `forms` was given, by its name: a number, a player,
-   * a list of players, a place, an item... A part that was not typed is not there. The same values follow the
-   * call as well, and without `forms` the words of `args`: `run({ player }, name = 'home')`.
+   * a list of players, a place, an item... A part that was not typed is not there. The call has them by these names as well
+   * (`run({ player, to, amount })`), and they follow it, without `forms` the words of `args`: `run({ player }, name = 'home')`.
    */
-  run?(call: CommandCall & { given: Record<string, any>; reply(message: string): void; refuse(why: string): void }, ...given: any[]): boolean | string | void | Promise<string | void>
+  run?(call: CommandCall & { given: Record<string, any>; reply(message: string): void; refuse(why: string): void } & Record<string, any>, ...given: any[]): boolean | string | void | Promise<string | void>
   /** Words that could stand where the last of `args` is; the SDK leaves out those that do not fit. */
   complete?(call: CommandCall): string[] | void
 }
@@ -293,6 +332,8 @@ export interface Player {
   ask(form: { input: InputForm } | InputForm): Promise<(string | number | boolean | undefined)[] | undefined>
   /** Shows them an item menu: see `openMenu`. */
   openMenu(menu: Parameters<typeof openMenu>[1]): OpenMenu
+  /** Takes everything they have, what they wear too. */
+  clearInventory(): void
 }
 
 /** An item menu on a player's screen, whose clicks somebody waits for: see `openMenu`. */
@@ -480,8 +521,9 @@ declare global {
     addEventListener(type: 'open' | 'message' | 'error' | 'close', run: (event: any) => unknown): void
     removeEventListener(type: 'open' | 'message' | 'error' | 'close', run: (event: any) => unknown): void
   }
-  function setTimeout<A extends unknown[]>(run: (...args: A) => unknown, ms?: number, ...args: A): number
-  function setInterval<A extends unknown[]>(run: (...args: A) => unknown, ms?: number, ...args: A): number
+  function setTimeout<A extends unknown[]>(run: (...args: A) => unknown, ms?: number | string, ...args: A): number
+  /** Again and again, every so many milliseconds, or every `'5m'`. */
+  function setInterval<A extends unknown[]>(run: (...args: A) => unknown, ms?: number | string, ...args: A): number
   function clearTimeout(task: number | undefined): void
   function clearInterval(task: number | undefined): void
   function queueMicrotask(run: () => void): void

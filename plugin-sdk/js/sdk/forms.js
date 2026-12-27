@@ -11,6 +11,7 @@ const kinds = {
 // What others call them.
 const others = { int: 'whole', integer: 'whole', float: 'number', double: 'number', decimal: 'number', bool: 'yes-no', boolean: 'yes-no', string: 'text', word: 'text', duration: 'time' }
 const own = (of, name) => (Object.hasOwn(of, name) ? of[name] : undefined)
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const kindOf = name => own(kinds, own(others, name) ?? name)
 
 /** `to:player`, `count:1..64`, `mode:on|off`, `reason...`, or a name alone, which is one of a kind if it is called so. */
@@ -27,20 +28,42 @@ function partOf(said, where) {
   throw new TypeError(`${where}: "${name}" takes "${kind}", which is none of ${Object.keys(kinds).join(', ')}, 1..64 or one|other`)
 }
 
+/** `{ type: 'whole', min: 1, max: 64 }`, as others say it, in a text: `whole` or `1..64`; `{ choices: ['on', 'off'] }`: `on|off`. */
+function kindIn(name, { type, optional, required, default: left, min, max, choices, ...more }, where) {
+  const [odd] = Object.keys(more).filter(key => !['name', 'description'].includes(key))
+  if (odd) throw new TypeError(`${where}.${name} has "${odd}", which means nothing there: it can have type, optional, default, min, max, choices`)
+  if (choices) return choices.join('|')
+  const kind = kindOf(type ?? (min === undefined && max === undefined ? 'text' : 'whole'))
+  if (min === undefined && max === undefined) return kind === 'text' ? type ?? 'text' : typeof kind === 'string' ? kind : type
+  const own = Object.values(typeof kind === 'object' ? kind : {})[0]
+  if (!own) throw new TypeError(`${where}.${name}: a ${type} has no min and max`)
+  return { [Object.keys(kind)[0]]: [min ?? own[0], max ?? own[1]] }
+}
+
 /**
  * The same said by the names of the parts, one behind the other: `{ to: 'player', amount: '1..1000', reason: 'text?' }`.
- * What ends in a `?` may be left out.
+ * What ends in a `?` may be left out. `{ amount: { type: 'whole', default: 1 } }` and `[{ name: 'to', type: 'player' }]` work as well.
+ * `left`: what the parts are that were left out. `last`: the text at the end, which takes all that is typed there.
  */
 export function formsOfArgs(args, where) {
-  const [parts, ways] = [[], []]
-  for (const [said, kind] of Object.entries(args)) {
-    const name = said.replace(/\?$/, '')
-    const left = name !== said || (typeof kind === 'string' && kind.endsWith('?'))
-    if (left) ways.push([...parts])
+  const [parts, ways, left] = [[], [], {}]
+  let last
+  // (`['to:player', 'reason']`)
+  const said = one => (typeof one === 'string' ? [one.split(':')[0], one.includes(':') ? one.slice(one.indexOf(':') + 1) : undefined] : [one?.name, one])
+  for (const [called, given] of Array.isArray(args) ? args.map(said) : Object.entries(args)) {
+    if (typeof called !== 'string') throw new TypeError(`${where}: each needs a name, such as { name: 'to', type: 'player' }`)
+    const name = called.replace(/\?$/, '')
+    const inWords = isObject(given) && ['type', 'min', 'max', 'choices', 'default', 'optional', 'required', 'name'].some(key => Object.hasOwn(given, key) && !(key === 'name' && Object.keys(given).length === 1 && !Array.isArray(args)))
+    const kind = Array.isArray(given) ? given.join('|') : inWords ? kindIn(name, given, where) : given
+    if (inWords && given.default !== undefined) left[name] = given.default
+    if (name !== called || (typeof kind === 'string' && kind.endsWith('?')) || (inWords && (given.optional || given.required === false || given.default !== undefined))) ways.push([...parts])
     else if (ways.length) throw new TypeError(`${where}: "${name}" follows something that may be left out, so it may be as well`)
-    parts.push(typeof kind === 'string' ? partOf(`${name}:${kind.replace(/\?$/, '')}`, where) : { name, takes: kind })
+    const plain = typeof kind === 'string' ? kind.replace(/\?$/, '').trim() : kind
+    parts.push(typeof plain === 'string' ? partOf(`${name}:${plain}`, where) : plain === undefined ? partOf(name, where) : { name, takes: plain })
+    last = parts.at(-1).takes === 'text' && plain !== 'word' ? name : undefined
   }
-  return [...ways, parts]
+  if (last) parts.at(-1).takes = 'rest'
+  return { forms: [...ways, parts], left, last }
 }
 
 /** All ways to write what a text says: with everything, and without what may be left out at the end. */

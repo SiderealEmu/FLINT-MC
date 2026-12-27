@@ -134,6 +134,9 @@ class Says(unittest.TestCase):
         self.assertEqual(said(lambda: world.set_block((0, 1, 2), "stone")), "NameError: there is no world: did you mean server.set_block?")  # noqa: F821
         self.assertEqual(said(lambda: storage["a"]), "NameError: there is no storage: write `from flint_plugin import storage` at the top")  # noqa: F821
         self.assertEqual(said(lambda: self.server.give_item(1, "diamond", 5, "D")), 'TypeError: give_item takes 2 values (player, item), not 4: ItemStack("diamond", 5) is one value')
+        self.assertEqual(said(lambda: self.run_.sdk._commands.command("pay", args={"to": "player"})), "TypeError: @command takes no args=...: what is typed behind /pay are the parameters of its function, such as `def pay(player, to: Player, amount: int = 1)`")
+        self.assertEqual(said(lambda: self.server.set_boss_bar(1, "a", "Hello", 0.5, "red")), "TypeError: set_boss_bar takes 3 values (player, id, bar), not 5: bar is one value, BossBar(title=..., progress=..., color=..., style=...)")
+        self.assertEqual(said(lambda: self.server.set_time_of_day("dawn")), "TypeError: set_time_of_day: ticks is 'dawn', not a whole number")
         self.assertEqual(said(lambda: self.server.teleport(1, 0, 64, 0)), "TypeError: teleport takes 2 values (entity, to), not 4: (0, 64, 0) is one value")
         self.assertIn("did you mean storage[\"visits\"] = 3", said(lambda: self.run_.sdk.storage.set("a", 1)))
         self.assertEqual(said(lambda: self.server.sendMessage(steve, "Hi")), "AttributeError: the server has no `sendMessage`: did you mean server.send_message?")
@@ -170,6 +173,32 @@ class Says(unittest.TestCase):
             with self.assertRaises(TypeError) as caught:
                 self.server.show_form(3, wrong)
             self.assertIn(said, str(caught.exception))
+
+    def test_rows_of_a_form_by_their_type(self):
+        t = self.t
+        rows = [{"type": "label", "text": "Hi"}, {"type": "text", "label": "Who?"}, {"type": "select", "label": "Why?", "options": ["Lag", "Spam"], "default": "Spam"}, {"type": "checkbox", "label": "Alone", "default": True}, {"type": "slider", "label": "How?", "min": 1, "max": 9}]
+        self.server.show_form(3, {"title": "Hi", "fields": rows})
+        fields = self.run_.take()[-1][2].value.fields
+        self.assertEqual(fields, [t.FormField.Label("Hi"), t.FormField.Text(t.TextField("Who?")), t.FormField.Dropdown(t.DropdownField("Why?", ["Lag", "Spam"], 1)), t.FormField.Toggle(t.ToggleField("Alone", True)), t.FormField.Slider(t.SliderField("How?", 1, 9, 1, 1))])
+        self.server.show_form(3, {"type": "confirm", "title": "Sure?"})
+        self.assertEqual(self.run_.take()[-1][2], t.Form.Confirm(t.ConfirmForm("Sure?")))
+        for wrong, said in ({"type": "colour", "label": "x"}, ".fields[0].type is 'colour', not one of FormField.Label(...)"), ({"type": "toggle", "label": "x", "value": True}, "has 'value', which means nothing there: did you mean initial?"):
+            with self.assertRaises(TypeError) as caught:
+                self.server.show_form(3, {"title": "Hi", "fields": [wrong]})
+            self.assertIn(said, str(caught.exception))
+
+    def test_colours(self):
+        self.server.set_team({"name": "red", "color": "red"})
+        self.server.set_boss_bar(3, "a", title="a", colour="red")
+        self.server.fade_screen(3, "#ff8800", 1, 2, 3)
+        team, bar, fade = self.run_.take()
+        self.assertEqual((team[1].colour.name, bar[3].color.name, fade[2]), ("RED", "RED", 0xFF8800))
+
+    def test_a_player_by_anything(self):
+        uuid = "63e21151-f282-3ed8-b57c-75da3ac886a3"
+        for by in (7, uuid, "Steve"):
+            self.server.get_player(by)
+        self.assertEqual([tuple(asked) for asked in self.run_.take()], [("get_player", 7), ("player_by_uuid", uuid), ("find_player", "Steve")])
 
     def test_what_an_item_does_beside_its_name(self):
         t, convert = self.t, self.run_.sdk._convert.convert
@@ -447,14 +476,31 @@ class Events(unittest.TestCase):
         self.assertEqual(([(layer.block, layer.height) for layer in flat.value], type(void).__name__), ([("bedrock", 1), ("dirt", 2), ("grass_block", 1)], "WorldGround_Empty"))
         self.assertEqual([str(one.value) for one in (like, nether)], ["minecraft:overworld", "minecraft:the_nether"])
         # Recipes as the game's files have them.
-        first, second = Run("""
+        first, second, *more = Run("""
             from flint_plugin import *
             content(recipes={"a": {"pattern": ["R", "S"], "key": {"R": "ruby", "S": "stick"}, "result": "wand"}})
             content(recipes=[{"name": "b", "ingredients": ["redstone", "diamond"], "result": {"id": "ruby", "count": 2}}])
+            content(recipes=[{"shapeless": ["dirt"], "output": "b"}, {"ingredients": ["stick"], "result": "my:ruby"}])
         """).plugin.content().recipes
         self.assertEqual((first.input.value.pattern, first.input.value.key, first.output, first.count), (["R", "S"], [("R", "ruby"), ("S", "stick")], "wand", 1))
         self.assertEqual((second.input.value, second.output, second.count), (["redstone", "diamond"], "ruby", 2))
-
+        self.assertEqual([one.name for one in more], ["b_2", "ruby"])
+        typed = Run("""
+            from flint_plugin import *
+            content(recipes=[
+                {"type": "minecraft:crafting_shaped", "pattern": ["#"], "key": {"#": {"item": "stick"}}, "result": {"item": "a", "count": 2}, "group": "x"},
+                {"type": "shapeless", "ingredients": [{"tag": "planks"}, "stick"], "result": "a"},
+                {"type": "blasting", "ingredient": "a", "result": "b", "cookingtime": 100, "experience": 0.5},
+                {"smelting": "a", "output": "c", "time": "20s"},
+                {"type": "smithing_transform", "base": "b", "addition": "a", "result": "d"},
+                {"type": "stonecutting", "ingredient": "stone", "result": "e"},
+            ])
+        """).plugin.content().recipes
+        shaped, shapeless, blasting, smelting, smithing, cut = (one.input.value for one in typed)
+        self.assertEqual((shaped.key, typed[0].count, shapeless, smithing.base, smithing.template, cut), ([("#", "stick")], 2, ["#planks", "stick"], "b", None, "stone"))
+        self.assertEqual([(one.ingredient, str(one.stations[0]), one.cook_ticks) for one in (blasting, smelting)], [("a", "blast_furnace", 200), ("a", "furnace", 400)])
+        with self.assertRaisesRegex(Exception, "'crafting_special_x' is none of shaped, shapeless"):
+            Run("from flint_plugin import *\ncontent(recipes=[{'type': 'crafting_special_x', 'result': 'b'}])").plugin.content()
 
     def test_a_menu_hears_of_its_clicks_itself(self):
         run = Run(
@@ -538,7 +584,7 @@ class Events(unittest.TestCase):
             @command("arena join")
             def join(call, name: str = "main"): return f"{call.player.name} {call.args} {name}"
 
-            @command("arena delete", aliases=["remove"], op_level=2)
+            @command("arena delete", aliases=["remove"], permission="op")
             def delete(call, name: str, count: Annotated[int, range(1, 9)] = 1): return f"{name} {count}"
 
             @command(description="Arenas")
@@ -899,7 +945,7 @@ class Waiting(unittest.TestCase):
             from flint_plugin import *
 
             @command
-            def heal(player: Player, by: int = 20):
+            def heal(player, by: int = 20):
                 player.set_health(by)
 
             @command
@@ -907,11 +953,12 @@ class Waiting(unittest.TestCase):
 
             @command
             async def go(player: Player):
-                if await player.ask(ConfirmForm("Sure?")): player.kick("gone")
+                if await player.ask(title="Sure?", yes="Go"): player.kick("gone")
+                player.clear_inventory()
                 player.open_menu(title="Shop", items=["bread"])
 
             @command
-            def wrong(player): player.set_health(20)
+            def wrong(who): who.set_health(20)
 
             @command
             def odd(call): call.playr
@@ -930,7 +977,7 @@ class Waiting(unittest.TestCase):
         self.assertEqual([run.command("who", steve), run.command("who")], [[("reply", "Steve")], [("reply", "nobody")]])
         self.assertEqual([asked[0] for asked in run.command("go", steve)], ["show_form"])
         run.events.on_form_response(steve, 1, run.types.FormResponse.Confirmed(True))
-        self.assertEqual([asked[0] for asked in run.take()], ["kick", "show_menu"])
+        self.assertEqual([asked[0] for asked in run.take()], ["kick", "set_inventory", "show_menu"])
         for name, said in {
             "wrong": "a command is given its call first, which has no `set_health`: did you mean call.player.set_health? With `player: Player` there it is given the player",
             "odd": "a command's call has no `playr`, but player, args, ",

@@ -304,8 +304,9 @@ cargo build --release
 That is a whole plugin already: `target/wasm32-wasip2/release/my_plugin.wasm` greets players
 and has a command. The folder holds the plugin's code (`src/lib.rs`) and its first tests (`tests/`,
 see [Testing a plugin](#testing-a-plugin)), a copy of the SDK as this Flint has it, with this guide
-(`flint-plugin/`), the settings that make `cargo` build WebAssembly, and what
-[lets GitHub build and publish it](#let-github-build-test-and-publish-it). With a newer Flint,
+(`flint-plugin/`), the settings that make `cargo` build WebAssembly, what
+[lets GitHub build and publish it](#let-github-build-test-and-publish-it), and `AGENTS.md`, which tells
+coding agents how all this goes and where the API is written down. With a newer Flint,
 `flint --new-plugin my-plugin` renews the SDK in the folder and touches nothing else. The folder's name is the plugin's
 id: lowercase letters, digits, `-` and `_`.
 

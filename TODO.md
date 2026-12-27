@@ -690,7 +690,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Who moves here from Paper or a server with mods hears of each file in the plugins folder that Flint cannot run, and
   what does the same here
 - [x] What `flint --new-plugin` makes lets GitHub build the plugin, play its tests on both editions and publish a
-  version when its tag is pushed; its steps are tried for every language with scripts, not yet on GitHub itself
+  version when its tag is pushed; its steps are tried for every language with scripts, not yet on GitHub itself.
+  A page for coding agents (`AGENTS.md`) says how to build and test it and where the API is written down
 - [x] New plugins are found from inside the game: `/plugins find <words>` lists the projects on GitHub that say they have
   some, and which plugins are in one; the same on buttons in `/plugins menu`. Tested with scripted clients.
 - [x] `/plugins remove` takes a pack or plugin out of the folder again, and `/plugins back` undoes that. A pack this Flint cannot

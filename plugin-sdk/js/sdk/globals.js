@@ -3,7 +3,7 @@ import { readable } from './places.js'
 import { WebSocket } from './lines.js'
 import { functions } from 'flint:tables'
 import { briefly } from './asked.js'
-import { known } from './convert.js'
+import { known, ticks as inTicks } from './convert.js'
 import { askedOf, close, missing, nothingAt, things, undefinedName } from './names.js'
 import { later, Promise } from './promise.js'
 import { isRunning, server, sorts } from './server.js'
@@ -69,10 +69,13 @@ const ofSomebody = name => ['player', 'entity', 'mob'].includes(functions[name]?
 const isTheirs = name => Object.values(sorts).some(sort => Object.hasOwn(sort, name))
 const isSomebody = of => /(^|\.)(p|pl)$|player|entity|mob|victim|target|killer|attacker/i.test(of)
 /** How it is called for `of`: `player.ping()`, `server.sendMessage(id, ...)`. */
-const calledFor = (of, name) =>
-  isSomebody(of) && isTheirs(name)
+const calledFor = (of, called) => {
+  // (Whoever sets a player's team does not make one.)
+  const name = called === 'setTeam' && isSomebody(of) ? 'joinTeam' : called
+  return isSomebody(of) && isTheirs(name)
     ? `${of}.${briefly(name)}(${functions[name].length > 1 ? '...' : ''})`
     : `server.${name}${ofSomebody(name) ? `(${of}${functions[name].length > 1 ? ', ...' : ''})` : ''}`
+}
 /** What is written like `of.name` among what players and entities are asked. */
 function likeTheirs(of, name) {
   const all = Object.values(sorts).flatMap(sort => Object.getOwnPropertyNames(sort).filter(one => briefly(one) === one))
@@ -115,7 +118,12 @@ const building = []
 /** What was logged while the plugin was being built. */
 export const loggedBefore = () => building.splice(0)
 
-const ticks = ms => Math.max(1, Math.ceil((Number(ms) || 0) / 50))
+// (`setInterval(greet, '5m')` works as well, as `every` has it.)
+const ticks = (ms, name) => {
+  const time = Number(ms ?? 0)
+  if (Number.isNaN(time) && typeof ms !== 'string') throw new TypeError(`${name}: the time is ${ms}, not a number of milliseconds`)
+  return Number.isNaN(time) ? inTicks(ms, `${name}: the time`) : Math.max(1, Math.ceil(time / 50))
+}
 
 // (The engine makes its numbers up when the plugin is built: they would be the same after every
 // start.)
@@ -144,8 +152,8 @@ Object.assign(globalThis, {
   Promise,
   queueMicrotask: later,
   console: { log: say('info'), info: say('info'), debug: say('debug'), trace: say('trace'), warn: say('warn'), error: say('error') },
-  setTimeout: (run, ms, ...args) => after(ticks(ms), run, ...args),
-  setInterval: (run, ms, ...args) => every(ticks(ms), run, ...args),
+  setTimeout: (run, ms, ...args) => after(ticks(ms, 'setTimeout'), run, ...args),
+  setInterval: (run, ms, ...args) => every(ticks(ms, 'setInterval'), run, ...args),
   clearTimeout: cancel,
   clearInterval: cancel,
   fetch,

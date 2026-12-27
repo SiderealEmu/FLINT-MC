@@ -27,6 +27,18 @@ for (const name in functions) {
     return answer
   }
 }
+// (`server.setTimeOfDay('noon')`: as `/time set` has them.)
+const times = { day: 1000, noon: 6000, sunset: 12000, night: 13000, midnight: 18000, sunrise: 23000 }
+const { setTimeOfDay } = server
+if (setTimeOfDay) server.setTimeOfDay = (...given) => setTimeOfDay(...given.map(time => (Object.hasOwn(times, time) ? times[time] : time)))
+// (`server.getPlayer(uuid)`, `server.getPlayer('Steve')`)
+const { getPlayer } = server
+if (getPlayer) {
+  server.getPlayer = of => {
+    if (typeof of !== 'string') return getPlayer(of)
+    return /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(of) ? server.playerByUuid(of) : (server.findPlayer(of) ?? (/^\d+$/.test(of) ? getPlayer(Number(of)) : undefined))
+  }
+}
 // What players wear is in their slots.
 const slotOf = (player, slot) => ({ feet: 36, legs: 37, chest: 38, head: 39, 'off-hand': 40 })[slot] ?? server.heldSlot(player)
 const isPlayer = of => typeof of === 'object' && of !== null && 'edition' in of

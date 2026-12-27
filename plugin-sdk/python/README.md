@@ -116,7 +116,7 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
   what players see then, as it is beside an `id`: `{"id": "ruby", "name": "Big Ruby", "texture": file("ruby.png")}`.
 - In a dict, what an item does, what a recipe takes and what lies in the land can stand beside the name:
   `{"name": "bun", "shapeless": ["wheat", "egg"], "output": "bun"}`. So can the traits of an item (`"lore": "Still warm"`,
-  `"rarity": "rare"`), and a recipe can look as in the game's files (`"pattern"`, `"key"`, `"ingredients"`, `"result"`).
+  `"rarity": "rare"`), and a recipe can look as in the game's files (`"pattern"`, `"key"`, `"ingredients"`, `"type": "smelting"`, `"result"`).
 - How likely an effect of a food is, or how often a sapling's tree is taken, can stand in it:
   `effects=[{"id": "speed", "duration": "10s", "chance": 0.5}]`. Left out, it is 1.
 - What has a name or a number and one thing more can be a dict: `enchantments={"sharpness": 5}`,
@@ -180,8 +180,6 @@ A command is a function. Its name is the command's, the first line of its text i
 what comes after the command:
 
 ```python
-from typing import Annotated, Literal
-
 @command(op_level=2, aliases=["prize"])
 def reward(call, who: Player, count: Annotated[int, range(1, 65)] = 1, *, reason: str = "for being there"):
     """Gives somebody diamonds"""
@@ -230,8 +228,8 @@ def set_arena(player: Player, name: str):
 ```
 
 What comes first is the call. `call.reply(...)` answers whoever ran it, also after an `await`; `call.player` is the player,
-or `None` for the console and command blocks; `call.args` has the words as they were typed. A function that says it takes a
-`Player` first (`def go(player: Player)`) is given the player who runs it, and the console is told that only players can. Other completions for a `str` (Java only):
+or `None` for the console and command blocks; `call.args` has the words as they were typed. A function that takes a
+`player` first (`def go(player)`, or anything that is said to be a `Player`) is given the player who runs it, and the console is told that only players can. Other completions for a `str` (Java only):
 
 ```python
 @command
@@ -251,7 +249,7 @@ The other options are `description`, `usage` and `permission`; `@command("name")
 | | |
 | --- | --- |
 | `await sleep(20)`, `await sleep("10m")` | goes on a second later (20 ticks), or ten minutes |
-| `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `True` or `False`, or a list with what each field holds; `None` when they closed it or left |
+| `await ask(player, form)`, `await player.ask(title="Where to?", buttons=["Home", "Spawn"])` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `True` or `False`, or a list with what each field holds (`{"title": "Report", "fields": [{"type": "text", "label": "Who?"}, {"type": "dropdown", "label": "Why?", "options": ["Cheating", "Spam"]}]}`; `toggle`, `slider` and `label` are the others); `None` when they closed it or left |
 | `await shop.click()`, `async for click in shop:` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `shop = open_menu(player, menu)` shows: its `slot` and `click`; `None` when it is closed. One item's: `items={4: {"id": "bread", "on_click": sell}}`. `on_click=sell` beside the menu's `title` hears all others, with `def sell(player, slot, item)`, and `on_close` the end |
 | `await fetch(url, method="POST", headers={...}, body={...})` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows: `.ok`, `.status`, `.headers`, `.text`, `.json()`, `.body` |
 | `await websocket(url)`, `await tcp.connect(host, port)` | [lines that stay open](#lines-that-stay-open) |
@@ -260,6 +258,7 @@ The other options are `description`, `usage` and `permission`; `@command("name")
 | `await count(x, z)` | has a `@job` [done on another core](#work-on-other-cores) |
 
 After a wait the world has moved on: a player may have left. `server.get_player(player.id)` says how they are now, or `None`.
+It finds them by their `uuid` and by their name as well.
 
 `after(20, f)` runs something later, `every("10m", f)` again and again, and `.cancel()` on what they return ends it.
 `@after(20)` or `@every(20)` before a function does the same, from the start of the plugin on where it stands by itself.

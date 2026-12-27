@@ -63,6 +63,12 @@ pub fn flat_picture(name: &str) -> Option<String> {
     (colour.is_none() && !COLOURED.contains(&name) && path.starts_with("textures/items/")).then_some(path)
 }
 
+/// The picture in Java's packs of what one sees of an item of the game's in a slot: `item/stick`, `block/stone`.
+pub fn sprite(item: &str) -> Option<String> {
+    let is = crate::data::items::ITEMS.iter().any(|one| one.name == item);
+    is.then(|| of_the_game(item).0.trim_start_matches("minecraft:").to_string())
+}
+
 /// The game's items (by number) that a sprite of Java's stands for, `block/stone`.
 pub fn shown_by(sprite: &str) -> &'static [u16] {
     static ITEMS: OnceLock<HashMap<String, Vec<u16>>> = OnceLock::new();
