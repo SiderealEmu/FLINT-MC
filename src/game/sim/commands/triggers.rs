@@ -6,6 +6,7 @@
 
 use super::predicate::LootCtx;
 use super::*;
+use crate::game::sim::turns::Asks;
 use crate::game::advancement::Tree;
 use crate::game::item::ItemStack;
 use crate::game::predicate::{self as pred, Bounds, Cond, DamagePred, Distance, DmgSrcPred, EffectPred, Holders, ItemPred, LocPred, StateMatch, json_tag};
@@ -291,6 +292,8 @@ pub(in crate::game::sim) struct Triggers {
     inv_rest: Vec<u32>,
     /// recipe_unlocked criteria by recipe id.
     recipe: HashMap<String, Vec<u32>>,
+    /// Some advancement runs a function when it is earned.
+    runs: bool,
 }
 
 impl Triggers {
@@ -320,7 +323,8 @@ pub(super) fn read(id: &str, name: &str, place: usize, c: &serde_json::Value) ->
 
 /// Every criterion that `read` gave, by advancement id, sorted by trigger.
 pub(super) fn build(tree: &Tree, mut read: HashMap<String, Vec<(usize, Crit)>>) -> Triggers {
-    let mut t = Triggers { by: (0..TRIGGERS.len()).map(|_| Vec::new()).collect(), ..Default::default() };
+    let runs = tree.list.iter().any(|a| a.rewards.function.is_some());
+    let mut t = Triggers { by: (0..TRIGGERS.len()).map(|_| Vec::new()).collect(), runs, ..Default::default() };
     for (i, a) in tree.list.iter().enumerate() {
         for (k, mut c) in read.remove(&*a.id).unwrap_or_default() {
             c.adv = i;
@@ -539,34 +543,61 @@ impl Sim {
     /// first turn in the next tick. What is earned later on is told in the next tick, and not at all when
     /// a function that asks every tick takes it back. (Side by side with other levels all of this waits for the
     /// others only once there is something to award or to tell.)
-    pub(in crate::game::sim) fn players_are_asked(&mut self) {
+    ///
+    /// Who came into the level before all others, or has nothing to be asked, has it at once. The answer: who
+    /// comes after some of the others, or after what they ride. (`frozen`: only players tick, and what
+    /// carries them. `light`: the first of the items and falling blocks.)
+    pub(in crate::game::sim) fn players_are_asked(&mut self, frozen: bool, light: Option<i32>) -> Asks {
         // (As they came into the level.)
-        let mut here: Vec<_> = self.players.values().filter(|p| !p.body_gone()).map(|p| (p.level_place(), p.snap.id)).collect();
+        let mut here: Vec<_> = self.players.values().filter(|p| !p.body_gone()).map(|p| (p.level_place(), p.snap.id, p.vehicle.is_some())).collect();
         here.sort_unstable();
-        let back = self.place();
-        for (_, id) in here {
-            // (A function may have taken them elsewhere.)
-            if self.players.get_here(&id).is_some() && self.has_land(id) {
-                self.adv_landed(id);
-                self.tell_inventory(id);
-                self.adv_player(id, kind::TICK);
-                self.in_ent_level(id, |s| s.adv_goes_on(id));
-                self.adv_news(id);
-                self.go_back(back);
+        let first = self.mobs.list.first_key_value().map(|m| *m.0).into_iter().chain(light).min().filter(|_| !frozen);
+        let mut asks = Asks::default();
+        for ((place, _), id, rides) in here {
+            if (rides || first.is_some_and(|f| f <= place)) && self.adv_expects(id) {
+                asks.later(place, id, rides);
+            } else {
+                self.is_asked(id);
             }
         }
+        asks
     }
 
-    /// After the player's own turn (`doTick`): what was worn, the end of a fall, location every 20
-    /// ticks of the player's life, recipes learned.
-    pub(super) fn adv_player_tick(&mut self, id: i32) {
+    /// Whether anybody else could notice when in a tick a player is asked.
+    fn adv_expects(&self, id: i32) -> bool {
+        let began = |b: &Began| b.levitation.is_some() || b.explosion.is_some() || b.lava.is_some();
+        self.adv_wants(id, kind::TICK) || self.adv_known(id).1.runs && self.players.get(&id).is_some_and(|p| p.has_inventory_news() || began(&p.began))
+    }
+
+    /// A player's place among the entities (see `players_are_asked`).
+    pub(in crate::game::sim) fn is_asked(&mut self, id: i32) {
+        // (A function may have taken them elsewhere.)
+        if self.players.get_here(&id).is_none() || !self.has_land(id) {
+            return;
+        }
+        let back = self.place();
+        self.adv_landed(id);
+        self.tell_inventory(id);
+        self.adv_player(id, kind::TICK);
+        self.in_ent_level(id, |s| s.adv_goes_on(id));
+        self.adv_news(id);
+        self.go_back(back);
+    }
+
+    /// Whether some advancement runs a function.
+    pub(in crate::game::sim) fn adv_runs_functions(&self) -> bool {
+        self.without_cmd().map_or_else(|| &self.cmd.adv.trig, |a| &a.seen.trig).runs
+    }
+
+    /// As a player's own turn ends (`doTick`): what was worn, the end of a fall, location every 20
+    /// ticks of the player's life.
+    pub(in crate::game::sim) fn adv_player_tick(&mut self, id: i32) {
         self.adv_worn(id);
         self.adv_landed(id);
         let Some(age) = self.players.get(&id).map(|p| p.age) else { return };
         if age % 20 == 0 {
             self.adv_player(id, kind::LOCATION);
         }
-        self.adv_new_recipes(id);
     }
 
     /// item_durability_changed for what was worn since the last time.

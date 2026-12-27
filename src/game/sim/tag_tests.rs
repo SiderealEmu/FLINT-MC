@@ -369,6 +369,81 @@ fn what_is_taken_back_is_not_told() {
     assert_eq!(told(&mut s, 1), 1, "what stays is told with the next tick");
 }
 
+/// All of a player's own turn (`ServerPlayer.doTick`) is over before the next one's begins: what they pick up, the
+/// scores that follow them, and only then what advancements ask of their place.
+#[test]
+fn a_players_turn_is_over_before_the_next_ones() {
+    let Some(_) = own_process(module_path!(), "a_players_turn_is_over_before_the_next_ones") else { return };
+    let mut s = sim("whole-turns");
+    s.run_tick();
+    let look = ["xp run scoreboard players get p1000 xp", "total run data get entity p1000 XpTotal", "picked run scoreboard players get p1000 picked", "lying if entity @e[type=item]",
+        "ground run data get entity p1000 OnGround", "height run data get entity p1000 Pos[1] 100"];
+    let look: String = look.iter().map(|l| l.split_once(' ').unwrap()).map(|(name, how)| format!("execute store result storage a:t {{who:me}}.{name} int 1 {how}\n")).collect();
+    let look = |who: &str| look.replace("{who:me}", who);
+    write_pack(&s, "p", &[
+        ("a/advancement/look.json", r#"{"criteria": {"x": {"trigger": "location"}}, "rewards": {"function": "a:look"}}"#),
+        ("a/function/look.mcfunction", "advancement revoke @s only a:look\nexecute if entity @s[name=p1000] run function a:one\nexecute if entity @s[name=p1001] run function a:two\n"),
+        ("a/function/one.mcfunction", &(look("one") + "ride @s mount @e[type=pig,limit=1]\n")),
+        ("a/function/two.mcfunction", &look("two")),
+        ("a/function/tick.mcfunction", "experience add p1000 1 points\nexecute at p1000 run summon item ~ ~ ~ {Item:{id:stone,count:1},PickupDelay:0}\n"),
+        ("minecraft/tags/function/tick.json", r#"{"values": ["a:tick"]}"#),
+    ]);
+    run(&mut s, "scoreboard objectives add xp xp");
+    run(&mut s, "scoreboard objectives add picked minecraft.picked_up:minecraft.stone");
+    let (one, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (two, _rx2) = join(&mut s, [6.5, -60.0, 6.5]);
+    (s.adv_join(one), s.adv_join(two));
+    s.run_tick();
+    run(&mut s, "summon pig 3.5 -60 3.5 {NoAI:1b}");
+    run(&mut s, "datapack list");
+    run(&mut s, "datapack enable \"file/p\"");
+    let mut n = 0;
+    while !run(&mut s, "data get storage a:t two").contains("height") {
+        s.run_tick();
+        n += 1;
+        assert!(n < 30);
+    }
+    let seen = |s: &mut TestSim, who: &str| {
+        ["xp", "total", "picked", "lying", "ground", "height"].map(|f| run(s, &format!("data get storage a:t {who}.{f}")).split(": ").nth(1).and_then(|n| n.trim().parse::<i32>().ok()))
+    };
+    let all = [n, n, n, 0, 1, -6000].map(Some);
+    assert_eq!(seen(&mut s, "one"), all);
+    // Who got on something as their turn ended is still where they were, and on their feet.
+    assert_eq!(seen(&mut s, "two"), all);
+    assert_eq!(s.players[&one].feet(), [0.5, -60.0, 0.5]);
+    assert!(s.players[&one].vehicle.is_some());
+    s.run_tick();
+    assert!(!s.players[&one].on_ground() && s.players[&one].feet()[1] > -59.9);
+}
+
+/// What a mob wears finds it a tick older already (`LivingEntity.baseTick` after `Entity.tickCount++`).
+#[test]
+fn a_mob_grows_older_before_its_things_act() {
+    let Some(dir) = own_process(module_path!(), "a_mob_grows_older_before_its_things_act") else { return };
+    let cost = serde_json::json!({"base": 1, "per_level_above_first": 1});
+    let seventh = serde_json::json!({"condition": "entity_properties", "entity": "this", "predicate": {"periodic_tick": 7}});
+    let zap = serde_json::json!({"description": "", "supported_items": "#enchantable/armor", "weight": 1, "max_level": 1, "min_cost": cost, "max_cost": cost, "anvil_cost": 1, "slots": ["armor"],
+        "effects": {"tick": [{"requirements": seventh, "effect": {"type": "run_function", "function": "a:seventh"}}]}});
+    let root = dir.join("datapacks/z");
+    std::fs::create_dir_all(root.join("data/a/enchantment")).unwrap();
+    std::fs::write(root.join("pack.mcmeta"), r#"{"pack": {"min_format": 129, "max_format": 129, "description": ""}}"#).unwrap();
+    std::fs::write(root.join("data/a/enchantment/zap.json"), zap.to_string()).unwrap();
+    crate::game::sim::commands::start_packs::read(&dir, None);
+    let mut s = sim("older-first");
+    let (_, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.run_tick();
+    write_pack(&s, "p", &[("a/function/seventh.mcfunction", "scoreboard players add seen n 1\n")]);
+    run(&mut s, "scoreboard objectives add n dummy");
+    run(&mut s, "datapack list");
+    run(&mut s, "datapack enable \"file/p\"");
+    run(&mut s, "summon zombie 3.5 -60 3.5 {NoAI:1b,equipment:{feet:{id:leather_boots,components:{enchantments:{\"a:zap\":1}}}}}");
+    let seen: Vec<bool> = (0..15).map(|_| {
+        s.run_tick();
+        run(&mut s, "execute if score seen n matches 1..").contains("passed") && run(&mut s, "scoreboard players reset seen n").contains("Reset")
+    }).collect();
+    assert_eq!(seen.iter().enumerate().filter(|(_, x)| **x).map(|(i, _)| i + 1).collect::<Vec<_>>(), [7, 14]);
+}
+
 /// They are asked among the entities of their level: what a function of theirs summons there waits
 /// for the next tick, in a level that comes later it has a turn in this one.
 #[test]
@@ -404,6 +479,70 @@ fn players_are_asked_among_the_entities() {
     assert_eq!([fuse(&mut s, "overworld"), fuse(&mut s, "the_nether")], [Some("30s".into()), Some("29s".into())]);
     s.run_tick();
     assert_eq!([fuse(&mut s, "overworld"), fuse(&mut s, "the_nether")], [Some("29s".into()), Some("28s".into())]);
+}
+
+/// A player's place is after the creatures and things that came into the level before them, or right after
+/// what they ride.
+#[test]
+fn players_are_asked_after_those_before_them() {
+    let Some(_) = own_process(module_path!(), "players_are_asked_after_those_before_them") else { return };
+    let mut s = sim("asked-after-them");
+    s.run_tick();
+    let look = |at: &str| -> String {
+        ["cloud_old", "tnt_old", "cloud_new", "tnt_new", "cloud_last", "tnt_last"].iter().map(|e| {
+            let field = if e.starts_with("cloud") { "Age" } else { "fuse" };
+            format!("execute store result score {e} {at} run data get entity @e[tag={e},limit=1] {field}\n")
+        }).collect()
+    };
+    write_pack(&s, "p", &[
+        ("a/advancement/each.json", r#"{"criteria": {"x": {"trigger": "tick"}}, "rewards": {"function": "a:each"}}"#),
+        ("a/function/each.mcfunction", &format!("advancement revoke @s only a:each\n{}", look("asked"))),
+        ("a/function/tick.mcfunction", &look("tick")),
+        ("minecraft/tags/function/tick.json", r#"{"values": ["a:tick"]}"#),
+    ]);
+    run(&mut s, "datapack list");
+    run(&mut s, "datapack enable \"file/p\"");
+    run(&mut s, "scoreboard objectives add asked dummy");
+    run(&mut s, "scoreboard objectives add tick dummy");
+    run(&mut s, "forceload add -16 -16 31 31");
+    let two = |s: &mut TestSim, n: &str| {
+        run(s, &format!("summon area_effect_cloud 8.5 -50 8.5 {{Tags:[\"cloud_{n}\"],Duration:9000}}"));
+        run(s, &format!("summon tnt 8.5 -60 8.5 {{Tags:[\"tnt_{n}\"],fuse:9000}}"));
+    };
+    for _ in 0..4000 {
+        s.run_tick();
+        run(&mut s, "execute unless entity @e[tag=cloud_old] run summon area_effect_cloud 8.5 -50 8.5 {Tags:[\"cloud_old\"],Duration:9000}");
+        run(&mut s, "execute unless entity @e[tag=tnt_old] run summon tnt 8.5 -60 8.5 {Tags:[\"tnt_old\"],fuse:9000}");
+        if run(&mut s, "execute if score cloud_old tick matches 5.. if score tnt_old tick matches ..8995").starts_with("Test passed") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.run_tick();
+    s.adv_join(p);
+    // (Tests give players their numbers.)
+    s.next_id = s.next_id.max(p + 10);
+    two(&mut s, "new");
+    run(&mut s, "summon minecart 0.5 -60 4.5 {Tags:[\"cart\"]}");
+    two(&mut s, "last");
+    s.run_tick();
+    s.run_tick();
+    let before = |s: &mut TestSim| -> Vec<bool> {
+        s.run_tick();
+        ["cloud_old", "tnt_old", "cloud_new", "tnt_new", "cloud_last", "tnt_last"].iter().map(|e| {
+            let was = |s: &mut TestSim, at: &str| run(s, &format!("scoreboard players get {e} {at}")).split_whitespace().find_map(|w| w.parse::<i32>().ok()).unwrap();
+            let (tick, asked) = (was(s, "tick"), was(s, "asked"));
+            let gone_on = if e.starts_with("cloud") { asked - tick } else { tick - asked };
+            assert!((0..2).contains(&gone_on), "{e}: {tick}, then {asked}");
+            gone_on == 1
+        }).collect()
+    };
+    assert_eq!(before(&mut s), [true, true, false, false, false, false]);
+    assert!(run(&mut s, "ride @a[limit=1] mount @e[tag=cart,limit=1]").contains("started riding"));
+    assert_eq!(before(&mut s), [true, true, true, true, false, false]);
+    run(&mut s, "ride @a[limit=1] dismount");
+    assert_eq!(before(&mut s), [true, true, false, false, false, false]);
 }
 
 /// A function whose text is the same stays as it is, unless something else in the packs is new:

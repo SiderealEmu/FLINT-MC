@@ -432,6 +432,10 @@ impl Scoreboard {
     pub fn with_stat(&self, stat: Stat) -> &[usize] {
         self.followers().stats.get(&stat).map_or(&[], Vec::as_slice)
     }
+    /// Whether some objective follows what `READ_ONLY` names.
+    pub fn follows_players(&self) -> bool {
+        super::READ_ONLY.iter().any(|c| !self.with_criterion(c).is_empty())
+    }
     pub fn follows_stats(&self) -> bool {
         !self.followers().stats.is_empty()
     }

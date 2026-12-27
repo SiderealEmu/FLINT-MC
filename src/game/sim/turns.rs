@@ -50,6 +50,17 @@ pub(super) struct Turns<'w> {
     quiet: bool,
     /// Data packs have enchantments that do something in their wearers' ticks.
     fx: bool,
+    /// Players whose place among the others is still to come.
+    pub asks: Asks,
+}
+
+/// Players have their turn (`ServerPlayer.tick`, `Sim::is_asked`) among the entities of their level: after
+/// those that were there before them, or right after what they ride.
+#[derive(Default)]
+pub(super) struct Asks {
+    /// After which entity, and who.
+    next: VecDeque<(i32, i32)>,
+    riding: Vec<i32>,
 }
 
 /// Why the loop through the mobs stops at one.
@@ -126,6 +137,31 @@ impl Turns<'_> {
     }
 }
 
+impl Asks {
+    /// A player who came after entity `place`. (Those with a lower place first.)
+    pub(super) fn later(&mut self, place: i32, id: i32, rides: bool) {
+        if rides {
+            self.riding.push(id);
+        } else {
+            self.next.push_back((place, id));
+        }
+    }
+
+    /// Whether it is time for `id`, who rides.
+    pub(super) fn ridden(&mut self, id: i32) -> bool {
+        let at = self.riding.iter().position(|r| *r == id);
+        at.map(|i| self.riding.remove(i)).is_some()
+    }
+
+    /// A rider got off as `vehicle` had its turn, without one of their own: that comes at their own place,
+    /// if this is not over.
+    pub(super) fn off(&mut self, id: i32, place: i32, vehicle: i32) {
+        if self.ridden(id) && place >= vehicle {
+            self.next.insert(self.next.partition_point(|a| a.0 <= place), (place, id));
+        }
+    }
+}
+
 impl Sim {
     fn carts_apart(&self) -> bool {
         #[cfg(test)]
@@ -159,9 +195,9 @@ impl Sim {
             _ => Vec::new(),
         };
         let newest = self.mobs.list.last_key_value().filter(|_| mobs).map_or(i32::MIN, |l| *l.0);
+        // (Who is there by now has a turn in this tick, whom the players' advancements summon in the next.)
+        let asks = if mobs { self.players_are_asked(who == Who::Carrying, lights.first().copied()) } else { Asks::default() };
         if mobs {
-            // (Who is there by now has a turn in this tick, whom their advancements summon in the next.)
-            self.players_are_asked();
             self.stop_dead_spins();
         }
         let all = mobs && who != Who::Carrying;
@@ -178,6 +214,7 @@ impl Sim {
             ahead: Ahead::new(newest, self.mobs.list.busy_ones(), &mut self.mobs.luck, early),
             quiet: self.eng.listeners.is_empty(),
             fx: crate::game::enchant_fx::any(),
+            asks,
         };
         #[cfg(test)]
         let all = all && who != Who::Shots;
@@ -197,7 +234,16 @@ impl Sim {
                 break;
             }
             let light = lights.get(next).copied();
-            let upto = light.map_or(newest, |l| newest.min(l));
+            while let Some(&(place, id)) = t.asks.next.front() {
+                let upto = place.min(newest);
+                if light.is_some_and(|l| l <= place) || last < upto && self.mobs.list.range((Bound::Excluded(last), Bound::Included(upto))).next().is_some() {
+                    break;
+                }
+                t.asks.next.pop_front();
+                self.asked_in_turn(id, &mut t);
+            }
+            let place = t.asks.next.front().map(|a| a.0);
+            let upto = newest.min(light.unwrap_or(newest)).min(place.unwrap_or(newest));
             #[cfg(test)]
             if who == Who::Shots {
                 // Only those.
@@ -232,7 +278,12 @@ impl Sim {
                     self.cart_done(last, &mut t, start);
                 }
                 None => {
-                    let Some(id) = light else { break };
+                    let Some(id) = light.filter(|l| place.is_none_or(|p| *l <= p)) else {
+                        if place.is_none() {
+                            break;
+                        }
+                        continue;
+                    };
                     next += 1;
                     if self.item_rests(id, &t.lights) {
                         // (It only grew older.)
@@ -243,6 +294,10 @@ impl Sim {
                     }
                 }
             }
+        }
+        // (Whose vehicle had no turn.)
+        for id in std::mem::take(&mut t.asks.riding) {
+            self.asked_in_turn(id, &mut t);
         }
         self.mobs.list.rest.turns_end();
         if mobs {
@@ -436,8 +491,18 @@ impl Sim {
     }
 
     fn tick_mob(&mut self, id: i32, t: &mut Turns) {
-        self.worn_things_act(id, t.fx);
         let mut scene = self.scene_now();
+        // What it wears finds it a tick older.
+        let awake = self.mobs.list.get(&id).is_some_and(|m| worn_comes_first(m, t.fx));
+        if awake {
+            let Some(m) = self.mobs.list.get_mut(&id) else { return };
+            if !mob::tick::wakes(m, &mut t.env.cx_at(&t.region, &scene, &mut t.out, [m.pos[0], m.pos[2]])) {
+                return;
+            }
+            drop(scene);
+            self.worn_things_act(id, t.fx);
+            scene = self.scene_now();
+        }
         // A rider steering its mount gets the mount lent for the tick: its goals plan and move
         // with the mount's navigation (jockeys).
         let mount = self.mobs.list.get(&id).and_then(|m| m.vehicle).filter(|v| self.mobs.list.get(v).is_some_and(|v| v.controlled_by_mob && v.controller == Some(id)));
@@ -453,9 +518,12 @@ impl Sim {
             let mut cx = t.env.cx_at(&t.region, &scene, &mut t.out, [m.pos[0], m.pos[2]]);
             cx.poi = &self.mobs.poi;
             cx.hive_full = &hive_full;
+            let goes_on = (awake || mob::tick::wakes(m, &mut cx)) && mob::tick::begin(m, &mut cx);
             if !gear {
-                mob::tick::tick(m, &mut cx);
-            } else if mob::tick::begin(m, &mut cx) {
+                if goes_on {
+                    mob::tick::lives(m, &mut cx);
+                }
+            } else if goes_on {
                 // What packs' enchantments do as soon as they are put on, or come into another place.
                 if t.out.len() > start {
                     self.act_now(t);
@@ -485,6 +553,16 @@ impl Sim {
         if t.out.len() > start && self.mobs.shoves.collect(&mut t.out, start, t.quiet) {
             self.act_now(t);
         }
+    }
+
+    /// A player's turn among the others.
+    pub(super) fn asked_in_turn(&mut self, id: i32, t: &mut Turns) {
+        // (It may run functions.)
+        self.act_now(t);
+        self.plugins.behind = crate::plugin::Behind::who(id);
+        self.is_asked(id);
+        t.region.forget();
+        t.quiet = self.eng.listeners.is_empty();
     }
 
     /// What the turns so far did, now.

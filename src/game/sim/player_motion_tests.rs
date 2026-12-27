@@ -107,6 +107,7 @@ fn the_server_feels_gravity_for_a_player() {
     // Riding (`rideTick` stopped it before) there is the pull of its own tick.
     w.t.players.get_mut(&w.a).unwrap().melee.server_vel = [0.0; 3];
     w.t.players.get_mut(&w.a).unwrap().vehicle = Some(999);
+    w.t.turn_begins(w.a);
     w.t.player_server_motion(w.a);
     assert!(w.vel()[0] == 0.0 && close(w.vel()[1], -G0) && w.vel()[2] == 0.0);
     assert!(!w.t.players[&w.a].melee.grounded);

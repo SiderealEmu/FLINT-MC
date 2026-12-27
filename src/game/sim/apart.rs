@@ -470,6 +470,8 @@ pub(super) struct Seen {
     pub no_holders: bool,
     /// Some score follows a statistic.
     pub stat_objectives: bool,
+    /// An objective follows players' health, food, air, armour or experience.
+    pub player_objectives: bool,
     /// Nobody has a border for themself.
     pub common_borders: bool,
     /// Nobody has a gateway open.
@@ -611,6 +613,7 @@ impl Sim {
             range_pct: self.cmd.admin.settings.entity_broadcast_range_percentage,
             no_holders: self.cmd.scores.no_holders(),
             stat_objectives: self.has_stat_objectives(),
+            player_objectives: self.cmd.scores.follows_players(),
             common_borders: self.cmd.borders.none_own(),
             no_gateways: self.gateways.is_empty(),
             trig: self.cmd.adv.trig.clone(),
