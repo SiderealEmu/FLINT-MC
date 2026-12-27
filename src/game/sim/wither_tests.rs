@@ -287,11 +287,21 @@ fn its_bar_is_shown_to_whoever_sees_it() {
     t.track_mobs();
     let ops = bars(&drain(&mut near));
     let [BossOp::Add { name, progress, color, style, flags }] = &ops[..] else { panic!("{ops:?}") };
-    assert_eq!((name, *progress, *color, *style, *flags), (&Text::key("entity.minecraft.wither"), 1.0, 5, 0, 1));
+    assert_eq!((name.0.as_compound().and_then(|c| c.str("translate")), *progress, *color, *style, *flags), (Some("entity.minecraft.wither"), 1.0, 5, 0, 1));
     t.mobs.list.get_mut(&w).unwrap().custom_name = Some(Arc::new(Text::plain("Bob").0));
     t.track_mobs();
     let ops = bars(&drain(&mut near));
-    assert!(matches!(&ops[..], [BossOp::Name(n)] if *n == Text::plain("Bob")), "{ops:?}");
+    assert!(matches!(&ops[..], [BossOp::Name(n)] if n.to_plain() == "Bob"), "{ops:?}");
+    // The team it joins shows once it is read again.
+    for c in ["team add red", "team modify red prefix \"the \"", "team join red @e[type=wither]"] {
+        t.console_command(c, false);
+    }
+    t.track_mobs();
+    assert!(bars(&drain(&mut near)).is_empty());
+    t.console_command("data merge entity @e[type=wither,limit=1] {Silent:1b}", false);
+    t.track_mobs();
+    let ops = bars(&drain(&mut near));
+    assert!(matches!(&ops[..], [BossOp::Name(n)] if n.to_plain() == "the Bob"), "{ops:?}");
     // Someone who joins later sees it with the wither.
     let (_, mut late) = join(&mut t, [12.5, -60.0, 0.5]);
     t.track_mobs();

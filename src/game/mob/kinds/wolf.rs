@@ -424,7 +424,8 @@ impl Behavior for Wolf {
         if let Some(v) = c.str("variant").and_then(|n| variant_id(VARIANTS, n)) {
             m.data.set_int(meta::WOLF_VARIANT, v);
         }
-        set_collar(m, c.int("CollarColor").map_or(DEFAULT_COLLAR, |v| (v as i32) & 15));
+        // (`DyeColor.byId`: a colour there is not is white.)
+        set_collar(m, c.byte("CollarColor").map_or(DEFAULT_COLLAR, |v| if (0..16).contains(&v) { v as i32 } else { 0 }));
         if let Some(v) = c.str("sound_variant").and_then(|n| variant_id(SOUNDS, n)) {
             m.data.set_int(meta::WOLF_SOUND_VARIANT, v);
         }

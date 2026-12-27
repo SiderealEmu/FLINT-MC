@@ -1121,6 +1121,9 @@ pub fn carry_over(old: &Mob, new: &mut Mob) {
     (n.in_ground_time, n.in_water, n.ticket_timer, n.return_ticks, n.no_deflect) = (o.in_ground_time, o.in_water, o.ticket_timer, o.return_ticks, o.no_deflect);
     (n.pierced, n.pierced_killed, n.attached) = (o.pierced.clone(), o.pierced_killed.clone(), o.attached);
     n.passed.clone_from(&o.passed);
+    if !o.first_tick && n.shake <= 0 && n.in_ground && !o.in_ground {
+        n.shake = 7; // (`AbstractArrow.onSyncedDataUpdated`)
+    }
     if old.ty == id::EYE_OF_ENDER {
         (n.life, n.signal, n.survive) = (o.life, o.signal, o.survive);
     }

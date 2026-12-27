@@ -930,8 +930,11 @@ impl Behavior for SulfurCube {
     }
 
     // ----- death -----
+    fn splits(&self, m: &Mob) -> bool {
+        cube::size(m) > 1 && !primed(m)
+    }
     fn removed_dead(&self, m: &mut Mob, cx: &mut Cx) {
-        if cube::size(m) > 1 && !primed(m) {
+        if self.splits(m) {
             cube::split(m, cx, 2, |to| to.set_baby_age(animal::BABY_START_AGE));
         }
     }

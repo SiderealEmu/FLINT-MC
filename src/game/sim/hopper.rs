@@ -167,7 +167,12 @@ fn full_block(state: u16) -> bool {
     boxes.len() == 1 && boxes[0] == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
 }
 
-/// Whether an item may go into a slot of a block (`canPlaceItem`).
+/// `canPlaceItem` as commands ask it: only hoppers may not put a shulker box into another one.
+pub(super) fn takes_by_command(c: &BlockInv, slot: usize, s: &ItemStack) -> bool {
+    c.ty == "shulker_box" || takes(c, slot, s)
+}
+
+/// Whether a hopper may put an item into a slot of a block (`canPlaceItem`, `canPlaceItemThroughFace`).
 pub(super) fn takes(c: &BlockInv, slot: usize, s: &ItemStack) -> bool {
     match c.ty {
         "furnace" | "blast_furnace" | "smoker" => match slot {
@@ -186,6 +191,8 @@ pub(super) fn takes(c: &BlockInv, slot: usize, s: &ItemStack) -> bool {
         "shulker_box" => !s.info().name.ends_with("shulker_box"),
         "jukebox" => crate::game::blockfx::tables::song_of(s).is_some() && c.items[0].is_empty(),
         "chiseled_bookshelf" => super::bookshelf::is_book(s) && c.items.get(slot).is_some_and(|i| i.is_empty()),
+        // (Nothing at all counts as something of which one fits in a slot.)
+        "shelf" => c.items.get(slot).is_some_and(|i| i.is_empty() || i.count < if s.is_empty() { 1 } else { s.max_stack() }),
         "crafter" => match &c.machine {
             Some(Machine::Crafter(m)) => m.accepts(&c.items, slot),
             _ => true,

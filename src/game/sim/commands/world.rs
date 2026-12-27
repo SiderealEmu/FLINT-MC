@@ -99,7 +99,10 @@ impl Sim {
                 // default (a vault only reads the parts that are there).
                 let heard = self.data_put_heard(pos, ty);
                 let before = (heard || !affected).then(|| self.block_entity_data(pos));
-                let mut c: Compound = if ty == "vault" { self.world.block_entity(pos[0], pos[1], pos[2]).unwrap_or_default() } else { Compound::new() };
+                if crate::game::be_data::keeps_unread(ty) {
+                    self.store_live_block(pos);
+                }
+                let mut c = Compound::new();
                 for (k, v) in nbt.0.iter() {
                     if !matches!(k.as_str(), "x" | "y" | "z" | "id") {
                         c.insert(k.clone(), v.clone());
@@ -108,6 +111,7 @@ impl Sim {
                 crate::game::be_data::keep_unread(ty, || self.world.block_entity(pos[0], pos[1], pos[2]), &mut c);
                 crate::game::container::settle_items(ty, &mut c);
                 match ty {
+                    "jukebox" => self.jukebox_read(pos, &mut c),
                     "lectern" => self.lectern_loaded(pos, &mut c),
                     "sign" | "hanging_sign" => self.sign_loaded(pos, &mut c),
                     _ => {}
@@ -315,12 +319,7 @@ impl Sim {
                     }
                     let to = [dlo[0] + x - lo[0], dlo[1] + y - lo[1], dlo[2] + z - lo[2]];
                     let before = self.in_dim(into, |s| s.world.get_block(to[0], to[1], to[2]));
-                    let be = if registry().info(state).has(flag::BLOCK_ENTITY) {
-                        self.store_live_block(pos);
-                        self.world.block_entity(x, y, z)
-                    } else {
-                        None
-                    };
+                    let be = if registry().info(state).has(flag::BLOCK_ENTITY) { self.data_to_copy(pos) } else { None };
                     lay.add(pos, Laid { pos: to, state, be, before });
                 }
             }
