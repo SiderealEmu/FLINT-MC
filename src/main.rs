@@ -183,6 +183,9 @@ fn main() {
     }
     cfg.news.iter().for_each(|n| log::info!("{n}"));
     cfg.remarks.iter().chain(&start.remarks).for_each(|r| log::warn!("{r}"));
+    if cfg.holds_secrets() {
+        config::keep_private();
+    }
     if start.init_settings {
         return log::info!("Initialized '{}'", std::path::absolute(&path).unwrap_or(path).display());
     }
@@ -462,6 +465,7 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
     if cfg.management_server_enabled {
         if cfg.management_server_secret.is_empty() {
             cfg.management_server_secret = management::generate_secret();
+            config::keep_private();
             config::save_setting("management_server_secret", &config::toml_string(&cfg.management_server_secret));
         }
         if !management::valid_secret(&cfg.management_server_secret) {
