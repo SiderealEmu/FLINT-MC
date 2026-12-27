@@ -6,15 +6,13 @@ use super::{BlockCause, ChangeRule};
 use crate::data::blocks::{BlockDef, flag, registry};
 use crate::world::dim::Dim;
 use crate::world::follow::States;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
 /// So many rules one plugin can have.
 const MOST_RULES: usize = 256;
 /// And so many places in them.
 const MOST_PLACES: usize = 100_000;
-/// A place in more chunks than this is not looked up by chunk.
-const WIDE: i64 = 256;
 
 type Pos = [i32; 3];
 
@@ -23,7 +21,9 @@ type Pos = [i32; 3];
 pub fn blocks_of(kinds: &[String], mut add: impl FnMut(&str, &'static BlockDef) -> Result<(), String>) -> Result<(), String> {
     let r = registry();
     let known = |id: &str| r.block(id.strip_prefix("minecraft:").unwrap_or(id)).ok_or_else(|| format!("there is no block {id}"));
-    for kind in kinds {
+    // (Each once: a list that names all of the game's blocks a thousand times would hold the game up.)
+    let mut read = FxHashSet::default();
+    for kind in kinds.iter().filter(|k| read.insert(k.as_str())) {
         if let Some(tag) = kind.strip_prefix('#') {
             let tag = if tag.contains(':') { tag.to_string() } else { format!("minecraft:{tag}") };
             let members = crate::game::predicate::tag_members("block", &tag).ok_or_else(|| format!("there is no block tag #{tag}"))?;
@@ -45,6 +45,12 @@ pub fn blocks_of(kinds: &[String], mut add: impl FnMut(&str, &'static BlockDef) 
         }
     }
     Ok(())
+}
+
+/// The same list with nothing in it twice, to be kept: it is read again whenever tags change.
+pub fn each_once(kinds: &mut Vec<String>) {
+    kinds.sort_unstable();
+    kinds.dedup();
 }
 
 /// Those that a plugin can follow: all of their states, but for the other places of one that takes
@@ -84,31 +90,35 @@ impl Place {
     }
 }
 
-/// Places, found by the chunk something is in.
+/// Places, found by the square something is in: each is in at most four of squares about its size.
 #[derive(Default)]
 struct Places {
     all: Vec<Place>,
-    by_chunk: FxHashMap<(Dim, i32, i32), Vec<u32>>,
-    /// Those that are in very many.
-    wide: Vec<u32>,
+    by_square: FxHashMap<(Dim, u8, i32, i32), Vec<u32>>,
+    /// The sizes of squares there are, as powers of two.
+    sizes: Vec<u8>,
 }
 
 impl Places {
     fn add(&mut self, p: Place) {
         let n = self.all.len() as u32;
-        let (x, z) = (p.low[0] >> 4..=p.high[0] >> 4, p.low[2] >> 4..=p.high[2] >> 4);
-        let wide = |r: &std::ops::RangeInclusive<i32>| *r.end() as i64 - *r.start() as i64 + 1;
-        if wide(&x).saturating_mul(wide(&z)) > WIDE {
-            self.wide.push(n);
-        } else {
-            x.for_each(|x| z.clone().for_each(|z| self.by_chunk.entry((p.dim, x, z)).or_default().push(n)));
+        // (Squares of 2^31 blocks are two along each axis.)
+        let two = |size: u8, i: usize| (p.high[i] >> size) - (p.low[i] >> size) <= 1;
+        let size = (4..31).step_by(3).find(|&s| two(s, 0) && two(s, 2)).unwrap_or(31);
+        for x in p.low[0] >> size..=p.high[0] >> size {
+            for z in p.low[2] >> size..=p.high[2] >> size {
+                self.by_square.entry((p.dim, size, x, z)).or_default().push(n);
+            }
+        }
+        if !self.sizes.contains(&size) {
+            self.sizes.push(size);
         }
         self.all.push(p);
     }
 
     fn holds(&self, dim: Dim, p: Pos) -> bool {
-        let here = self.by_chunk.get(&(dim, p[0] >> 4, p[2] >> 4)).into_iter().flatten();
-        here.chain(&self.wide).any(|&n| self.all[n as usize].holds(dim, p))
+        let here = self.sizes.iter().filter_map(|&s| self.by_square.get(&(dim, s, p[0] >> s, p[2] >> s)));
+        here.flatten().any(|&n| self.all[n as usize].holds(dim, p))
     }
 }
 
@@ -171,9 +181,13 @@ pub struct Rules {
 }
 
 impl Rules {
-    pub fn read(said: Vec<ChangeRule>) -> Result<Rules, String> {
+    pub fn read(mut said: Vec<ChangeRule>) -> Result<Rules, String> {
         if said.len() > MOST_RULES {
             return Err(format!("{} rules are too many: at most {MOST_RULES}", said.len()));
+        }
+        for r in &mut said {
+            each_once(&mut r.before);
+            each_once(&mut r.after);
         }
         let mut places = 0;
         let rules = said.iter().map(|r| Rule::read(r, &mut places)).collect::<Result<_, _>>()?;
@@ -294,6 +308,17 @@ mod tests {
     fn names(of: &[&str]) -> Vec<String> {
         of.iter().map(|s| s.to_string()).collect()
     }
+
+    /// Blocks that are named again and again are looked up once.
+    #[test]
+    fn a_long_list_is_read_once() {
+        let kinds = vec!["minecraft:*".to_string(); 100_000];
+        let mut n = 0;
+        blocks_of(&kinds, |_, _| Ok(n += 1)).unwrap();
+        assert!((1000..5000).contains(&n), "{n}");
+        assert_eq!(Rules::read(vec![ChangeRule { before: kinds, ..any() }]).unwrap().said[0].before.len(), 1);
+    }
+
     fn any() -> ChangeRule {
         ChangeRule { before: vec![], after: vec![], causes: vec![], within: vec![], turns: false, afterwards: false }
     }
@@ -350,6 +375,27 @@ mod tests {
         let n = (0..200_000).filter(|x| rules.asks(&Change { at: [x * 10, 50, 5], ..change(1, 0) })).count();
         assert_eq!(n, 50_000);
         assert!(begun.elapsed().as_secs() < 2);
+    }
+
+    /// Whatever its size, a place takes little room and is found at its corners and not beside them.
+    #[test]
+    fn places_of_all_sizes_are_found() {
+        let mut places = Places::default();
+        let sizes = [0, 1, 15, 16, 17, 40, 127, 128, 1000, 70_000, 9_000_000, 1 << 29];
+        for (i, wide) in sizes.into_iter().enumerate() {
+            let x = i as i32 * 7 - 40;
+            places.add(Place { dim: Dim::Overworld, low: [x, i as i32, x - wide], high: [x + wide, i as i32, x] });
+        }
+        places.add(Place { dim: Dim::Overworld, low: [i32::MIN, -9, i32::MIN], high: [i32::MAX, -9, i32::MAX] });
+        for (i, wide) in sizes.into_iter().enumerate() {
+            let (x, y) = (i as i32 * 7 - 40, i as i32);
+            assert!(places.holds(Dim::Overworld, [x, y, x]) && places.holds(Dim::Overworld, [x + wide, y, x - wide]), "{wide}");
+            for beside in [[x - 1, y, x], [x + wide + 1, y, x], [x, y, x + 1], [x, y, x - wide - 1]] {
+                assert!(!places.holds(Dim::Overworld, beside), "{wide}: {beside:?}");
+            }
+        }
+        assert!([i32::MIN, -1, 0, i32::MAX].iter().all(|&x| places.holds(Dim::Overworld, [x, -9, -x.max(-9)])));
+        assert!(places.by_square.values().map(Vec::len).sum::<usize>() <= 4 * places.all.len());
     }
 
     #[test]

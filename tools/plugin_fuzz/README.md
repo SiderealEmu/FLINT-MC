@@ -19,6 +19,10 @@ world answers the same; `--from` and `--until` pick a stretch of them, `--only` 
 functions. The settings can be changed while the server runs (`plugins/mess/config.toml`).
 With `--part 1/12` to `--part 12/12` each function is called some 500 times in a minute instead of 50, which finds what only one
 value in a hundred brings about.
+With `--long 20000` only what takes lists is called, and one list of each call has so many things in it: a plugin that asks for
+too much gets an error, and must not hold the game up.
+With `--many 20000` each function is called so often in a row, half of the names being new each time, and it says after which
+of them the server had 10 MB more than before: what the server keeps for a plugin must have an end.
 `--reload 4` starts the plugin anew every four seconds, with other calls each time, while those named
 with `--with` go on.
 
