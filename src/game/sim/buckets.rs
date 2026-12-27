@@ -266,6 +266,12 @@ impl Sim {
         }
     }
 
+    /// What was in `state` is taken out of it; false if a plugin kept it there. (A rail up a slope may be gone
+    /// by the time it is dry, and its water was taken all the same.)
+    fn takes_out(&mut self, p: P, state: u16, rest: u16, flags: u32) -> bool {
+        self.set_block_flags(p, rest, flags) || self.bs(p) != state
+    }
+
     /// Vanilla `BucketPickup.pickupBlock`: take a water or lava source, a waterlogged
     /// block's water, a bubble column or powder snow. The filled bucket's name and the
     /// pickup sounds (Java, Bedrock), or None (also when a plugin keeps it there). Only a player
@@ -276,7 +282,7 @@ impl Sim {
         match kind::of(state) {
             Kind::Liquid => {
                 let f = fluid::of(state);
-                if !f.source || !self.set_block_flags(p, crate::data::generated::AIR, fl::ALL_IMMEDIATE) {
+                if !f.source || !self.takes_out(p, state, crate::data::generated::AIR, fl::ALL_IMMEDIATE) {
                     return None;
                 }
                 Some(match fluid::own(f.kind) {
@@ -286,13 +292,13 @@ impl Sim {
                 })
             }
             Kind::BubbleColumn => {
-                if !self.set_block_flags(p, crate::data::generated::AIR, fl::ALL_IMMEDIATE) {
+                if !self.takes_out(p, state, crate::data::generated::AIR, fl::ALL_IMMEDIATE) {
                     return None;
                 }
                 Some(("water_bucket", "item.bucket.fill", "bucket.fill.water"))
             }
             _ if name == "powder_snow" => {
-                if !self.set_block_flags(p, crate::data::generated::AIR, fl::ALL_IMMEDIATE) {
+                if !self.takes_out(p, state, crate::data::generated::AIR, fl::ALL_IMMEDIATE) {
                     return None;
                 }
                 // (Java shows it break, Bedrock does not.)
@@ -300,7 +306,7 @@ impl Sim {
                 Some(("powder_snow_bucket", "item.bucket.fill_powder_snow", "bucket.fill.powder_snow"))
             }
             _ if r.prop(state, "waterlogged") == Some("true") && (in_creative || name != "barrier") => {
-                if !self.set_and_update(p, kind::set_bool(state, "waterlogged", false)) {
+                if !self.takes_out(p, state, kind::set_bool(state, "waterlogged", false), fl::ALL) {
                     return None;
                 }
                 // (Coral, a sign or a ladder that hung on only as long as nobody touched it.)

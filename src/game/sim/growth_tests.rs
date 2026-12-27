@@ -257,6 +257,14 @@ fn pitcher_crops_grow_two_blocks_tall() {
     s.command_setblock([3, -60, 0], "pitcher_crop");
     s.tick_at_random([3, -60, 0], 2000);
     assert_eq!(s.prop([3, -60, 0], "age"), "4");
+    // An upper half without its lower one goes, whatever its age.
+    for age in 0..=4 {
+        s.console_command(&format!("setblock 6 -60 0 pitcher_crop[half=upper,age={age}] strict"), false);
+        assert_eq!(s.nm([6, -60, 0]), "pitcher_crop");
+        s.command_setblock([6, -61, 0], "farmland");
+        assert_eq!(s.nm([6, -60, 0]), "air", "{age}");
+        s.command_setblock([6, -61, 0], "stone");
+    }
 }
 
 #[test]

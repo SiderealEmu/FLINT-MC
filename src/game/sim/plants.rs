@@ -1738,20 +1738,12 @@ fn can_stay_alive(state: u16, above: u16, snowy: bool) -> bool {
 }
 
 /// `LightEngine.getLightDampeningInto`: 16 when the two faces together close the gap (blocks
-/// that occlude by their shape), else the upper block's own light dampening.
+/// that occlude by their shape, a layer of snow too), else the upper block's own light dampening.
 fn light_dampening_into(from: u16, to: u16, dir: u8) -> i32 {
-    let r = registry();
-    let empty = |s: u16| !r.info(s).has(flag::CAN_OCCLUDE) || !r.info(s).has(flag::SHAPE_OCCLUSION);
-    let simple = r.info(to).dampening as i32;
-    if empty(from) && empty(to) {
-        return simple;
-    }
-    let from_face = !empty(from) && super::fluids::face_full(from, dir);
-    let to_face = !empty(to) && super::fluids::face_full(to, opposite(dir));
-    if from_face || to_face {
+    if crate::world::light::shape_occludes(from, to, dir as usize) {
         16
     } else {
-        simple
+        registry().info(to).dampening as i32
     }
 }
 

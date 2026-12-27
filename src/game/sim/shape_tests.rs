@@ -80,19 +80,21 @@ fn halves_look_for_each_other() {
 fn things_lean_on_a_piston_that_pulls_back() {
     let mut s = sim("shape-piston");
     // Facing down: its top is whole at all times.
-    strict(&mut s, &[([0, 0, 0], "piston[extended=true,facing=down]"), ([0, -1, 0], "piston_head[facing=down]")]);
-    s.command_setblock(at([0, 1, 0]), "redstone_wire");
-    s.command_setblock(at([1, 1, 0]), "stone");
-    s.neighbor_changed(P0, kind::block(st("stone", &[])));
-    s.run(1);
-    assert_eq!(name(&s, [0, 0, 0]), "moving_piston");
-    s.command_setblock(at([0, 2, 0]), "stone");
-    s.command_setblock(at([0, 1, 1]), "stone");
-    s.set_block_flags(at([0, 1, 1]), ids::AIR, fl::ALL);
-    s.neighbor_changed(at([0, 1, 0]), 0);
-    assert_eq!(name(&s, [0, 1, 0]), "redstone_wire");
-    s.run(4);
-    assert_eq!((name(&s, [0, 0, 0]), name(&s, [0, 1, 0])), ("piston", "redstone_wire"));
+    for above in ["redstone_wire", "snow"] {
+        strict(&mut s, &[([0, 0, 0], "piston[extended=true,facing=down]"), ([0, -1, 0], "piston_head[facing=down]")]);
+        s.command_setblock(at([0, 1, 0]), above);
+        s.command_setblock(at([1, 1, 0]), "stone");
+        s.neighbor_changed(P0, kind::block(st("stone", &[])));
+        s.run(1);
+        assert_eq!(name(&s, [0, 0, 0]), "moving_piston");
+        s.command_setblock(at([0, 2, 0]), "stone");
+        s.command_setblock(at([0, 1, 1]), "stone");
+        s.set_block_flags(at([0, 1, 1]), ids::AIR, fl::ALL);
+        s.neighbor_changed(at([0, 1, 0]), 0);
+        assert_eq!(name(&s, [0, 1, 0]), above);
+        s.run(4);
+        assert_eq!((name(&s, [0, 0, 0]), name(&s, [0, 1, 0])), ("piston", above));
+    }
 }
 
 /// A bell between two walls looks at their far sides, as vanilla's does.
