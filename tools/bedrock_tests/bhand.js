@@ -9,7 +9,8 @@ const port = +process.argv[2], name = process.argv[3]
 const say = o => process.stdout.write(JSON.stringify(o, (k, x) => typeof x === 'bigint' ? Number(x) : x) + '\n')
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 // What Java calls otherwise.
-const KINDS = { villager: 'villager_v2', zombie_villager: 'zombie_villager_v2', oak_boat: 'boat', oak_chest_boat: 'chest_boat', end_crystal: 'ender_crystal', firework_rocket: 'fireworks_rocket', interaction: 'armor_stand', furnace_minecart: 'minecart' }
+const KINDS = { villager: 'villager_v2', zombie_villager: 'zombie_villager_v2', oak_boat: 'boat', oak_chest_boat: 'chest_boat', end_crystal: 'ender_crystal', firework_rocket: 'fireworks_rocket', interaction: 'armor_stand', furnace_minecart: 'minecart',
+  evoker: 'evocation_illager', zombified_piglin: 'zombie_pigman', tropical_fish: 'tropicalfish', mannequin: 'player' }
 
 const c = bedrock.createClient({ host: '127.0.0.1', port, offline: true, username: name, raknetBackend: 'jsp-raknet', version: '1.26.70' })
 const EYE = 1.62001

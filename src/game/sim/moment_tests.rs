@@ -31,7 +31,7 @@ const TOLD: [&str; 13] = [
     "villager_trade",
 ];
 
-/// What the function looks at.
+/// What the function looks at. (No `/clear … 0`, which tells of what changed in the inventory by itself.)
 const LOOK: &str = r#"
 data modify storage a:t now.held set from entity @s SelectedItem.id
 execute store result storage a:t now.wear int 1 run data get entity @s SelectedItem.components."minecraft:damage"
@@ -43,8 +43,8 @@ execute store result storage a:t now.alive int 1 if entity @e[type=player]
 execute store result storage a:t now.others int 1 if entity @e[type=!player,type=!item]
 execute store result storage a:t now.items int 1 if entity @e[type=item]
 execute store result storage a:t now.levels int 1 run xp query @s levels
-execute store result storage a:t now.slabs int 1 run clear @s smooth_stone_slab 0
-execute store result storage a:t now.sticks int 1 run clear @s stick 0
+execute store result storage a:t now.slabs int 1 if items entity @s container.* smooth_stone_slab
+execute store result storage a:t now.sticks int 1 if items entity @s container.* stick
 execute store result storage a:t now.orbs int 1 if entity @e[type=experience_orb]
 execute store result storage a:t now.traded int 1 run scoreboard players get @s traded
 execute store result storage a:t now.used int 1 run scoreboard players get @s used
@@ -212,7 +212,8 @@ fn what_is_done_in_screens_counts_once() {
     let villager = m.mob("villager");
     m.s.interact_mob(p, villager, 0);
     m.ticks(1);
-    click(&mut m, 30, 0, mode::QUICK_MOVE);
+    click(&mut m, 30, 0, mode::PICKUP);
+    click(&mut m, 0, 0, mode::PICKUP);
     m.told(&[]);
     click(&mut m, 2, 0, mode::PICKUP);
     assert_eq!(m.told(&["orbs", "traded"]), ["villager_trade orbs 1 traded 0"]);
@@ -247,6 +248,7 @@ fn functions_find_things_in_the_middle_of_being_done() {
     m.hold("red_dye");
     m.s.interact_mob(p, sheep, 0);
     assert_eq!(m.told(&["held"]), ["player_interacted_with_entity held red_dye"]);
+    run(&mut m.s, "kill @e[type=item]");
     run(&mut m.s, "tp @e[type=sheep] ~ -300 ~");
     run(&mut m.s, "kill @e[type=sheep]");
     m.ticks(1);

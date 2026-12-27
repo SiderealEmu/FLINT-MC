@@ -417,11 +417,12 @@ def compare(worlds):
 def every_mob(reports):
     """Every living thing clicked twice with what players carry (`play … -m`; `-m baby` for the young)."""
     items = "air shears red_dye wheat bucket water_bucket lead name_tag[custom_name=x] bone cod carrot wheat_seeds golden_apple golden_dandelion saddle chest brush honeycomb iron_axe iron_ingot flint_and_steel stone stick iron_helmet"
+    single = "shears water_bucket saddle iron_axe flint_and_steel iron_helmet brush"
     eggs = sorted(k.removeprefix("minecraft:").removesuffix("_spawn_egg") for k in json.load(open(f"{reports}/registries.json"))["minecraft:item"]["entries"] if k.endswith("_spawn_egg"))
     young = "baby" in sys.argv
     for kind in eggs:
         for i in [*items.split(), f"{kind}_spawn_egg"]:
-            yield f"{i} to a {'young ' * young}{kind}", [MOB.format(kind, ",Age:-9999,IsBaby:1b" if young else ""), 1, HAND + i + " 3", ("touch", kind), 1, ("rest", 0.1), ("touch", kind), 2, ("close",)]
+            yield f"{i} to a {'young ' * young}{kind}", [MOB.format(kind, ",Age:-9999,IsBaby:1b" if young else ""), 1, HAND + i + ("" if i in single else " 3"), ("touch", kind), 1, ("rest", 0.1), ("touch", kind), 2, ("close",)]
 
 
 def play(v, f, reports, only=()):
