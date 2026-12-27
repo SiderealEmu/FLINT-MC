@@ -54,13 +54,18 @@ impl Sim {
     pub(super) fn held_item_tick(&mut self, id: i32, used: u64) {
         let lasts = self.players.get(&id).and_then(|p| item_uses::held(in_hand(p, p.using.as_ref()?.hand))?.lasts);
         if lasts.is_some_and(|t| used >= t as u64) {
-            let let_go = self.item_let_go(id);
-            if let Some(p) = self.players.get_mut(&id) {
-                p.using = None;
-            }
-            self.broadcast(Event::Using { id, hand: None });
-            self.plugin_item_release(id, let_go, true);
+            self.used_up_time(id);
         }
+    }
+
+    /// What is in use was held for as long as it can be, and is put down.
+    pub(super) fn used_up_time(&mut self, id: i32) {
+        let let_go = self.item_let_go(id);
+        if let Some(p) = self.players.get_mut(&id) {
+            p.using = None;
+        }
+        self.broadcast(Event::Using { id, hand: None });
+        self.plugin_item_release(id, let_go, true);
     }
 
     /// The item a player is using, if they still hold it.

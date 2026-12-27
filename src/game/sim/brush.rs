@@ -128,11 +128,9 @@ impl Sim {
             }
         }
         if used >= USE_TICKS {
-            if bedrock {
-                let Some(p) = self.players.get(&id) else { return };
-                let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
-                p.send(Event::Fx(Fx::UseRanOut { stack: Box::new(stack.clone()) }));
-            }
+            let Some(p) = self.players.get(&id) else { return };
+            let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
+            p.send(Event::Fx(Fx::UseRanOut { stack: Box::new(stack.clone()) }));
             self.stop_using(id);
         }
     }

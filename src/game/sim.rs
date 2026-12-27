@@ -1459,6 +1459,14 @@ fn in_earshot(p: &Player, ev: &Event) -> bool {
     dx * dx + dy * dy + dz * dz < range * range
 }
 
+/// How far to tell of this: a sound that a data pack wrote out says itself how far it carries.
+fn carries(ev: &Event, range: f64) -> f64 {
+    match *ev {
+        Event::Sound { java, volume, .. } | Event::MobSound { java, volume, .. } | Event::SoundFrom { java, volume, .. } if java.contains(':') => super::enchant_fx::sound_reach(java, volume),
+        _ => range,
+    }
+}
+
 /// Events every player gets whatever their dimension. Connections themselves only show
 /// players of their own dimension (`PlayerSnapshot::dim`).
 fn is_global(ev: &Event) -> bool {
@@ -1921,6 +1929,7 @@ impl Sim {
             Event::LevelEvent { x, y, z, .. } | Event::Dug { x, y, z, .. } => [x, y, z].map(f64::from),
             _ => pos,
         };
+        let range = carries(&ev, range);
         let ev = Arc::new(ev);
         self.players.overhear(&ev);
         for p in self.players.values() {
@@ -1947,6 +1956,7 @@ impl Sim {
         if self.beyond_thought() {
             return;
         }
+        let range = carries(&ev, range);
         let ev = Arc::new(ev);
         self.players.overhear(&ev);
         for (&id, p) in self.players.iter() {
@@ -1964,6 +1974,7 @@ impl Sim {
 
     /// `broadcast_near` for Java players alone, where Bedrock clients are told in another way.
     fn broadcast_near_java(&self, pos: [f64; 3], range: f64, ev: Event) {
+        let range = carries(&ev, range);
         let ev = Arc::new(ev);
         self.players.overhear(&ev);
         for p in self.players.values().filter(|p| p.snap.edition == Edition::Java) {
@@ -2012,17 +2023,21 @@ impl Sim {
         self.broadcast_near(at, 16.0, Event::LevelSound { pos: at, name, extra, state, entity: "" });
     }
 
-    /// A sound of a block's set (`SoundSource.BLOCKS`), for the Java players around but `by`. A
-    /// data pack may have named one there that is a mob's by its name.
+    /// A sound of a block's set (`SoundSource.BLOCKS`), for the Java players around but `by`.
     pub(super) fn block_sound(&self, by: Option<i32>, pos: [f64; 3], java: &'static str, volume: f32, pitch: f32) {
-        const BLOCKS: u8 = 4;
+        self.sound_as(4, by, pos, java, volume, pitch);
+    }
+
+    /// A sound that data names, for the Java players around but `by`: `source` is who makes it
+    /// (`SoundSource`), whatever it is called. A data pack may let a block sound like a mob.
+    pub(super) fn sound_as(&self, source: u8, by: Option<i32>, pos: [f64; 3], java: &'static str, volume: f32, pitch: f32) {
         if java.is_empty() {
             return;
         }
-        let ev = if crate::java::conn::sound_source(java) == BLOCKS as i32 {
+        let ev = if crate::java::conn::sound_source(java) == source as i32 {
             Event::Sound { java, bedrock: "", pos, volume, pitch }
         } else {
-            Event::MobSound { java, bedrock: "", pos, volume, pitch, source: BLOCKS, entity: "", baby: false, block: 0 }
+            Event::MobSound { java, bedrock: "", pos, volume, pitch, source, entity: "", baby: false, block: 0 }
         };
         self.broadcast_near_except(by, pos, super::enchant_fx::sound_reach(java, volume), ev);
     }
@@ -4527,6 +4542,10 @@ impl Sim {
                     }
                 } else if info.name == "crossbow" {
                     self.crossbow_tick(id, elapsed);
+                } else if used >= 72_000 && p.snap.edition == Edition::Java {
+                    // (A bow drawn, a shield or a spear held up for an hour: nothing comes of it.)
+                    self.use_ran_out(id);
+                    self.used_up_time(id);
                 } else if menu::bundle::is_bundle_item(info.name) {
                     self.bundle_use_tick(id);
                 } else if info.name == "brush" {
@@ -4537,6 +4556,7 @@ impl Sim {
                     self.spear_charge_tick(id, elapsed);
                 } else if info.name == "spyglass" && used >= 1200 && !self.looks_nearer(id) {
                     // `SpyglassItem.finishUsingItem`: a minute is all.
+                    self.use_ran_out(id);
                     self.stop_using(id);
                 } else {
                     self.held_item_tick(id, used);
@@ -7026,6 +7046,9 @@ struct LidSounds {
     /// Double chest rules (one half sounds).
     chest: bool,
 }
+
+/// Who makes a sound (`SoundSource`): a player.
+const PLAYERS: u8 = 7;
 
 /// How far up a lid is for Bedrock, for the sounds it makes (measured on BDS 1.26.71 with
 /// tools/bedrock_diff script `lids`).

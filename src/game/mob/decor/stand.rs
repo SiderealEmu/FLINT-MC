@@ -196,9 +196,8 @@ pub(in crate::game) fn made_for(stack: &ItemStack) -> Option<usize> {
 /// The sound of putting an item on (`Equippable.equipSound`): (Java sound, Bedrock sound).
 /// None when it makes none.
 pub(in crate::game) fn equip_sound(stack: &ItemStack) -> Option<(&'static str, &'static str)> {
-    use crate::game::item_ways::{kept_sound, sound_name};
     let java = match stack.own_equippable() {
-        Ok(c) => kept_sound(sound_name(c.get("equip_sound")?)?)?,
+        Ok(c) => crate::game::item_ways::heard(c.get("equip_sound")?)?,
         Err(false) => return None,
         Err(true) => usual_equip_sound(crate::data::items::item(stack.acts_as()).name),
     };

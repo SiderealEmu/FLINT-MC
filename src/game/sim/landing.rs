@@ -15,8 +15,6 @@ use crate::game::particle;
 
 /// How far landings are heard.
 const HEARD: f64 = 16.0;
-/// The sound source `players`.
-const PLAYERS: u8 = 7;
 /// The attribute id of `fall_damage_multiplier`.
 const FALL_DAMAGE_MULTIPLIER: u8 = 14;
 

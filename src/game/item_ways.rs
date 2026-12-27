@@ -32,18 +32,25 @@ fn float(c: &Compound, name: &str, default: f32) -> f32 {
     c.float(name).map_or(default, |v| v as f32)
 }
 
-/// The name of a sound (`SoundEvent.CODEC`: a name, or one with its range).
-pub fn sound_name(t: &Tag) -> Option<&str> {
+/// The sound an item names (`SoundEvent.CODEC`): one of the game's by its name, without
+/// `minecraft:`, or one written out, which keeps its namespace and may say how far it carries
+/// (`enchant_fx::sound_reach`).
+pub fn heard(t: &Tag) -> Option<&'static str> {
     match t {
-        Tag::String(s) => Some(strip(s)),
-        Tag::Compound(c) => c.str("sound_id").map(strip),
+        Tag::String(s) => kept_sound(strip(s)),
+        Tag::Compound(c) => {
+            let id = c.str("sound_id")?;
+            let java = kept_sound(&if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") })?;
+            super::enchant_fx::note_range(java, c.float("range").map(|r| r as f32));
+            Some(java)
+        }
         _ => None,
     }
 }
 
 /// A sound named by an item, kept for the life of the server; silence once items have named
 /// more of them than any world needs.
-pub fn kept_sound(name: &str) -> Option<&'static str> {
+fn kept_sound(name: &str) -> Option<&'static str> {
     static SET: OnceLock<parking_lot::Mutex<HashSet<&'static str>>> = OnceLock::new();
     let mut set = SET.get_or_init(Default::default).lock();
     if let Some(&v) = set.get(name) {
@@ -275,7 +282,7 @@ impl ItemStack {
     /// What eating or drinking it sounds like.
     pub fn consume_sound(&self) -> Option<&'static str> {
         match self.own_object("consumable") {
-            Ok(c) => sound_name(c.get("sound")?).and_then(kept_sound),
+            Ok(c) => heard(c.get("sound")?),
             _ => Some(match self.info() {
                 i if i.name == "honey_bottle" => "item.honey_bottle.drink",
                 i if i.use_anim == 2 => "entity.generic.drink",

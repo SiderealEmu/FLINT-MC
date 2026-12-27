@@ -67,15 +67,6 @@ pub(super) struct Blocked {
     pub rests: i32,
 }
 
-/// The sounds Flint can name for a blocking item.
-fn static_sound(s: &str) -> Option<&'static str> {
-    match s {
-        "item.shield.block" => Some("item.shield.block"),
-        "item.shield.break" => Some("item.shield.break"),
-        _ => None,
-    }
-}
-
 /// One line of `damage_reductions`.
 #[derive(Clone, Debug)]
 struct Reduction {
@@ -93,8 +84,8 @@ struct BlocksAttacks {
     reductions: Vec<Reduction>,
     item_damage: (f32, f32, f32),
     bypassed_by: Option<Vec<String>>,
-    block_sound: Option<String>,
-    disabled_sound: Option<String>,
+    block_sound: Option<&'static str>,
+    disabled_sound: Option<&'static str>,
 }
 
 impl BlocksAttacks {
@@ -106,8 +97,8 @@ impl BlocksAttacks {
             reductions: vec![Reduction { angle: 90.0, types: None, base: 0.0, factor: 1.0 }],
             item_damage: (3.0, 1.0, 1.0),
             bypassed_by: Some(vec!["#minecraft:bypasses_shield".into()]),
-            block_sound: Some("item.shield.block".into()),
-            disabled_sound: Some("item.shield.break".into()),
+            block_sound: Some("item.shield.block"),
+            disabled_sound: Some("item.shield.break"),
         }
     }
 
@@ -146,11 +137,7 @@ impl BlocksAttacks {
             Some(d) => (f(d, "threshold", 0.0), f(d, "base", 0.0), f(d, "factor", 0.0)),
             None => (1.0, 0.0, 1.0),
         };
-        let sound = |k: &str| match c.get(k) {
-            Some(Tag::String(s)) => Some(s.trim_start_matches("minecraft:").to_string()),
-            Some(Tag::Compound(s)) => s.str("sound_id").map(|s| s.trim_start_matches("minecraft:").to_string()),
-            _ => None,
-        };
+        let sound = |k: &str| c.get(k).and_then(crate::game::item_ways::heard);
         BlocksAttacks {
             delay_seconds: f(c, "block_delay_seconds", 0.0),
             disable_scale: f(c, "disable_cooldown_scale", 1.0),
@@ -245,7 +232,7 @@ impl Sim {
             }
             None => std::f32::consts::PI as f64,
         };
-        let sound = ba.block_sound.as_deref().and_then(static_sound);
+        let sound = ba.block_sound;
         // No damage (a snowball or egg, whose weapons knock players back even so): blocked
         // if the shield faces it, at no cost.
         if amount <= 0.0 {
@@ -318,7 +305,7 @@ impl Sim {
         }
         self.start_cooldown(id, &stack, ticks);
         self.cease_using(id);
-        if let Some(s) = ba.disabled_sound.as_deref() {
+        if let Some(s) = ba.disabled_sound {
             self.shield_sound(id, me, s, 0.8);
         }
         ticks
@@ -335,15 +322,15 @@ impl Sim {
         self.broadcast(Event::Guarded { id, rests: b.rests.clamp(0, u16::MAX as i32) as u16 });
     }
 
-    fn shield_sound(&self, id: i32, pos: [f64; 3], java: &str, volume: f32) {
-        let Some(java) = static_sound(java) else { return };
+    fn shield_sound(&self, id: i32, pos: [f64; 3], java: &'static str, volume: f32) {
         let pitch = 0.8 + fastrand::f32() * 0.4;
-        self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock: "", pos, volume, pitch });
+        self.sound_as(PLAYERS, None, pos, java, volume, pitch);
         // BDS 1.26.71 (bedrock_diff script `rest`): the block sounds from the eyes, by nobody; a
         // shield put down breaks as the player's own sound.
         self.broadcast_near(pos, 16.0, match java {
             "item.shield.block" => Event::LevelSound { pos: [pos[0], pos[1] + 1.62, pos[2]], name: "item.shield.block", extra: -1, state: 0, entity: "" },
-            _ => Event::PlayerSound { id, pos: [pos[0], pos[1] + 0.75, pos[2]], name: "break", extra: -1 },
+            "item.shield.break" => Event::PlayerSound { id, pos: [pos[0], pos[1] + 0.75, pos[2]], name: "break", extra: -1 },
+            _ => return,
         });
     }
 

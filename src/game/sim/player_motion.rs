@@ -26,8 +26,6 @@ use crate::game::mob::way::Move;
 
 /// How far steps and splashes are heard.
 const HEARD: f64 = 16.0;
-/// The sound source `players`.
-const PLAYERS: u8 = 7;
 
 /// `LivingEntity.tick` for something the server moves: the speed that is left after a tick.
 struct Motion {

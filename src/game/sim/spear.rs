@@ -94,8 +94,7 @@ pub(crate) fn kinetic_of(item: &ItemStack) -> Option<Kinetic> {
 
 /// The sound a weapon's component names under `key`.
 fn sound_of(item: &ItemStack, component: &str, key: &str) -> Option<&'static str> {
-    use crate::game::item_ways::{kept_sound, sound_name};
-    kept_sound(sound_name(item.whole(component)?.as_compound()?.get(key)?)?)
+    crate::game::item_ways::heard(item.whole(component)?.as_compound()?.get(key)?)
 }
 
 /// (use, hit, miss) for Bedrock, which has its own sounds for each material.
@@ -245,10 +244,9 @@ impl Sim {
         let mid = [pos[0], pos[1] + 0.9, pos[2]];
         let held = p.inv.held();
         let bedrock = bedrock_sounds(held.info().name);
-        let sound = |java| Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 };
         if hit {
             if let Some(java) = sound_of(held, "piercing_weapon", "hit_sound") {
-                self.broadcast_near(pos, 16.0, sound(java));
+                self.sound_as(PLAYERS, None, pos, java, 1.0, 1.0);
             }
             // The client that struck makes this one itself.
             self.broadcast_near_except(Some(id), pos, 16.0, Event::PlayerSound { id, pos: mid, name: bedrock[1], extra: -1 });
@@ -256,7 +254,7 @@ impl Sim {
             self.broadcast_near(pos, 16.0, Event::PlayerSound { id, pos: mid, name: bedrock[2], extra: -1 });
         }
         if let Some(java) = sound_of(held, "piercing_weapon", "sound") {
-            self.broadcast_near_except(Some(id), pos, 16.0, sound(java));
+            self.sound_as(PLAYERS, Some(id), pos, java, 1.0, 1.0);
         }
     }
 
@@ -539,7 +537,7 @@ impl Sim {
         let bedrock = bedrock_sounds(name);
         self.start_using(id, hand);
         if let Some(java) = java {
-            self.broadcast_near_except(Some(id), pos, 16.0, Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 });
+            self.sound_as(PLAYERS, Some(id), pos, java, 1.0, 1.0);
         }
         self.broadcast_near_except(Some(id), pos, 16.0, Event::PlayerSound { id, pos: [pos[0], pos[1] + 0.9, pos[2]], name: bedrock[0], extra: -1 });
     }

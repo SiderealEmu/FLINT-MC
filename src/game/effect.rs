@@ -521,7 +521,7 @@ pub enum Consume {
     ClearAll,
     /// `directional`: a trail of particles from where it was to where it went.
     Teleport { diameter: f32, directional: bool },
-    Sound(String),
+    Sound(&'static str),
 }
 
 fn effect_ids_json(v: &serde_json::Value) -> Vec<u8> {
@@ -556,7 +556,7 @@ pub fn consume_from_json(s: &str) -> Vec<Consume> {
                 "remove_effects" => Consume::Remove(effect_ids_json(&v["effects"])),
                 "clear_all_effects" => Consume::ClearAll,
                 "teleport_randomly" => Consume::Teleport { diameter: v["diameter"].as_f64().unwrap_or(16.0) as f32, directional: v["directional_particles"].as_bool().unwrap_or(true) },
-                "play_sound" => Consume::Sound(v["sound"].as_str().or_else(|| v["sound"]["sound_id"].as_str())?.to_string()),
+                "play_sound" => Consume::Sound(super::item_ways::heard(&super::predicate::json_tag(&v["sound"]))?),
                 _ => return None,
             })
         })
@@ -576,11 +576,7 @@ pub fn consume_from_nbt(list: &[Tag]) -> Vec<Consume> {
                 "remove_effects" => Consume::Remove(effect_ids_nbt(c.get("effects"))),
                 "clear_all_effects" => Consume::ClearAll,
                 "teleport_randomly" => Consume::Teleport { diameter: c.float("diameter").unwrap_or(16.0) as f32, directional: c.int("directional_particles") != Some(0) },
-                "play_sound" => Consume::Sound(match c.get("sound") {
-                    Some(Tag::String(s)) => s.clone(),
-                    Some(Tag::Compound(s)) => s.str("sound_id")?.to_string(),
-                    _ => return None,
-                }),
+                "play_sound" => Consume::Sound(super::item_ways::heard(c.get("sound")?)?),
                 _ => return None,
             })
         })
