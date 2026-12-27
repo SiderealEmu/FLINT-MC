@@ -134,6 +134,9 @@ pub(super) struct Mobs {
     pub(in crate::game::sim) customs: customs::Customs,
     /// These three are in another area of the level for this tick (`lend_visitors`).
     no_visitors: bool,
+    /// Somebody has come into the level: the entities around them are asked for at once. (Vanilla waits for them
+    /// before the player comes, `ServerLevel.waitForEntities`.)
+    pub(super) look_now: bool,
     /// The mobs of the level's other areas, as the tick began.
     pub(super) census: Census,
     /// Those that were counted here last.
@@ -900,7 +903,7 @@ impl Sim {
 
     /// Whether the entities of a chunk of the active level are in the world. They come a few ticks
     /// after its blocks.
-    pub(super) fn entities_came(&self, chunk: (i32, i32)) -> bool {
+    pub(super) fn entities_loaded(&self, chunk: (i32, i32)) -> bool {
         matches!(self.mobs.chunks.get(&chunk), Some(Saved::Loaded { .. }))
     }
 
@@ -910,7 +913,18 @@ impl Sim {
     /// to come. Past the furthest that animals and monsters are seen Flint leaves them on the disk).
     fn update_entity_chunks(&mut self, env: &Env) {
         self.take_in_entities(env);
+        if self.tick % 5 == 0 || std::mem::take(&mut self.mobs.look_now) {
+            self.ask_for_entities();
+        }
+    }
+
+    /// Those of land that was there before the first tick come at its end, so that they have their first turn in the
+    /// second one.
+    pub(super) fn entities_of_the_start(&mut self) {
         self.ask_for_entities();
+        self.mob_store().wait_read();
+        let env = self.mob_env();
+        self.take_in_entities(&env);
     }
 
     /// The entities that were read since the last time come into the world.
@@ -953,15 +967,14 @@ impl Sim {
             came.push((l.cx, l.cz, fresh));
         }
         if !came.is_empty() {
+            // (The block entities there have their turns from now on.)
+            self.tickers.more_there = true;
             self.plugin_chunks(came, Vec::new());
         }
     }
 
     /// Have those of chunks near players read, and put away those far from everyone.
     fn ask_for_entities(&mut self) {
-        if self.tick % 5 != 0 {
-            return;
-        }
         let mut gone: Vec<(i32, i32)> = Vec::new();
         const SEEN: i32 = 10;
         let reach = self.s.simulation_distance.max(self.s.view_distance.min(SEEN)) + 2;
@@ -1117,11 +1130,6 @@ impl Sim {
             self.riders_off_the_gone(id);
         }
         self.run_mob_actions(env, &region, out);
-    }
-
-    /// Whether a chunk's saved entities are in the world.
-    pub(super) fn entities_loaded(&self, c: (i32, i32)) -> bool {
-        matches!(self.mobs.chunks.get(&c), Some(Saved::Loaded { .. }))
     }
 
     /// Save entities and take them out of the world (players stop seeing them).

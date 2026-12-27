@@ -675,6 +675,7 @@ impl Sim {
         self.take_body(id);
         // Arrive in the new one.
         self.enter(to);
+        self.mobs.look_now = true;
         let sky = self.under_new_sky(id);
         let Some(p) = self.players.get(&id) else { return };
         let (time, weather) = (Self::time_for(p, self.full_time_sync()), self.weather_for(p));

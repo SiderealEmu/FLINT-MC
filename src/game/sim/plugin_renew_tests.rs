@@ -87,6 +87,7 @@ fn land_comes_back_as_it_was() {
 fn a_village_comes_back_with_its_people() {
     let Some(dir) = own_process(module_path!(), "a_village_comes_back_with_its_people") else { return };
     let mut s = sim_of(World::open_with(&dir, 1, 256, &GenOptions { structures: true, ..GenOptions::flat() }).unwrap(), dir.join("none"));
+    s.run_tick(); // (Only the chunks that are held have their people then, not those around them.)
     Host::run_command(&mut *s, "tick freeze");
     let d = Dimension::Overworld;
     let find = s.find_place(place(d, 8, 80, 8), pl::PlaceKind::Structure, "#minecraft:village").unwrap();

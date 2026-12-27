@@ -2959,6 +2959,8 @@ identity, so a login naming a player who is already on the console is taken as a
   [`saved_sweep.py`](../tools/parity/saved_sweep.py) sends every kind of entity, with much data and riders of its own, to
   the disk and back (`DYING=1`: while it is dying), and
   [`seat_sweep.py`](../tools/parity/seat_sweep.py) compares where riders sit on everything that can carry one, to the last digit.
+  [`go_on.py`](../tools/parity/go_on.py) stops a world in the middle of 250 machines, creatures and timers, lets vanilla and
+  Flint each go on with a copy for 200 ticks, and compares all that is saved then: 2.8 million values in a minute.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
   small scenes (crops, saplings, vines, copper, ice, dripstone, coral, bone meal, rain and snow)
   a few hundred times over on both servers, gives them their random ticks and compares how often
