@@ -151,6 +151,7 @@ pub mod cb {
     pub const CLEAR_DIALOG: i32 = 143;
     pub const SHOW_DIALOG: i32 = 144;
     pub const POST_EFFECTS: i32 = 84;
+    pub const PLAY_RESOURCE_PACK_POP: i32 = 82;
     pub const PLAY_RESOURCE_PACK_PUSH: i32 = 83;
     pub const TICKING_STATE: i32 = 131;
     pub const TICKING_STEP: i32 = 132;

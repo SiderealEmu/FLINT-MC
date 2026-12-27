@@ -40,6 +40,7 @@ mod cmd;
 mod farewell;
 mod held;
 mod mod_told;
+mod pack_again;
 pub use mod_told::told_mods;
 mod shown;
 mod full_picture;
@@ -591,6 +592,8 @@ fn url_decode(s: &str) -> Option<String> {
 
 /// The address a client dialled to reach this server (from its handshake), and the one
 /// its connection arrived at.
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
 struct Dialled {
     host: String,
     port: u16,
@@ -1104,18 +1107,7 @@ fn run_task(c: &mut Conn, task: Option<CfgTask>, cfg: &Config, shared: &Shared, 
             });
         }
         Some(CfgTask::PluginPack) => match content::get().map(|c| &c.java) {
-            Some(p) => {
-                let url = plugin_pack_url(cfg, dialled, &p.sha1);
-                let required = cfg.plugins.require_pack;
-                c.send(cb::CFG_RESOURCE_PACK_PUSH, |b| {
-                    b.uuid(&p.id);
-                    b.str(&url);
-                    b.str(&p.sha1);
-                    b.bool(required);
-                    b.bool(true); // with a line for the question
-                    b.text_nbt("It holds the look of the items this server's plugins add.");
-                });
-            }
+            Some(p) => pack_again::push_plugin_pack(c, cb::CFG_RESOURCE_PACK_PUSH, p, &plugin_pack_url(cfg, dialled, &p.sha1), cfg.plugins.require_pack),
             None => c.finish_configuration(),
         },
         Some(CfgTask::LookPack) => {
@@ -1207,6 +1199,7 @@ async fn login(
     p.companion = companion;
     p.animates = animates;
     p.reg.has_mod(companion > 0 || animates);
+    p.pack_told = Some(pack_again::PackTold::new(dialled));
     p.set_has_pack(has_pack);
     p.took_trip();
     if p.c.hears.is_some() {
@@ -1297,6 +1290,8 @@ pub struct Record {
     mod_told: Option<mod_told::Told>,
     /// The client loaded the pack built from what plugins add.
     has_pack: bool,
+    /// Which one it was offered (None: not recorded).
+    pack: Option<pack_again::PackTold>,
     /// Which tags the client has (`tags_told`; 0: not recorded).
     tags: u64,
     /// Every entity the client was shown.
@@ -1486,7 +1481,9 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
         // (The game starts anew, and a client says this only once.)
         game.send(ToGame::FromMod { id: join.id, channel: mods::REGISTER.into(), data: mods::list(&p.mod_channels) });
     }
+    p.pack_told = rec.pack.clone();
     p.set_has_pack(rec.has_pack);
+    p.offer_pack_again(&cfg);
     play(p, peer, rx, join, Some(rec)).await
 }
 
@@ -1718,6 +1715,9 @@ struct Play {
     mod_channels: Vec<String>,
     /// The client loaded the pack built from what plugins add.
     has_pack: bool,
+    /// Which one it was offered (None: an older Flint did not say), and whether it has to take it.
+    pack_told: Option<pack_again::PackTold>,
+    pack_required: bool,
     /// Its spyglasses are another item to it, and the one in this slot is looked through
     /// (`Event::Spyglass`).
     spyglass: (bool, Option<u8>),
@@ -1874,6 +1874,8 @@ impl Play {
             animates: false,
             mod_channels: Vec::new(),
             has_pack: false,
+            pack_told: None,
+            pack_required: false,
             spyglass: (false, None),
             menu_pictures: None,
             ride_keys: 0,
@@ -1952,6 +1954,7 @@ impl Play {
             mod_told: Some(mod_told::here().clone()),
             mod_channels: self.mod_channels.clone(),
             has_pack: self.has_pack,
+            pack: self.pack_told.clone(),
             tags: tags_told(&data::java_tags_or_vanilla()),
             entities,
             chunks: sorted(self.loaded.iter().map(|p| [p.x, p.z])),
@@ -3649,6 +3652,7 @@ impl Play {
                     self.game.send(ToGame::FromMod { id: me, channel: channel.to_string(), data: r.rest().to_vec() });
                 }
             }
+            sb::PLAY_RESOURCE_PACK => self.pack_answer(&mut r)?,
             sb::PLAYER_LOADED => {
                 self.game.send(ToGame::Loaded { id: me });
             }

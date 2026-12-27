@@ -35,6 +35,13 @@ answer = javabot.Client.on_packet
 def on_packet(self, pid, data):
     if self.state == 'config' and pid == 9:
         self.send(6, data[:16] + b'\x00')  # the pack built from what plugins add: loaded
+        self.has_pack = data[:16]
+    if self.state == 'play' and pid == 83:
+        # Another one, after an update: loaded as well.
+        self.packs.append(('new', data[:16])); self.has_pack = data[:16]
+        self.send(50, data[:16] + b'\x00')
+    if self.state == 'play' and pid == 82:
+        self.packs.append(('gone', data[1:17]))
     if pid == (1 if self.state == 'config' else 25) and data[1:].startswith(b'flint:blocks'):
         # The plugins' blocks, for the companion mod: {name: (what carries it, hardness)}.
         self.tables.append(table(data))
@@ -58,6 +65,9 @@ def table(data):
 # Whether the bots answer as a game with the companion mod does, and what they were told of blocks.
 javabot.Client.has_mod = False
 javabot.Client.tables = property(lambda self: self.__dict__.setdefault('_tables', []))
+# The pack it has, and those that came and went as it played.
+javabot.Client.has_pack = None
+javabot.Client.packs = property(lambda self: self.__dict__.setdefault('_packs', []))
 
 javabot.Client.on_packet = on_packet
 
@@ -154,11 +164,22 @@ try:
     check('Updated to' in update(c), 'a plugin brings blocks: the update goes ahead')
     first = c.tables[-1] if c.tables else {}
     check(len(c.tables) == 1 and len(first.get('lamps:lamp', [])) == 4, f'the mod is told of them as it plays: {sorted(first)}')
-    check('Updated to' in update(c) and len(c.tables) == 1, 'nothing changed: the mod is not told again')
+    check([k for k, _ in c.packs][:1] == ['new'], 'and the game is given the pack that shows them')
+    came = len(c.packs)
+    check('Updated to' in update(c) and len(c.tables) == 1 and len(c.packs) == came, 'nothing changed: the mod is not told again, and no pack comes')
     open(f'{DIR}/plugins/lamps.js', 'w').write(lamps.replace('hardness: 0.3', 'hardness: 2.5'))
     check('Updated to' in update(c) and len(c.tables) == 2 and c.tables[-1]['lamps:lamp'][0][1] == 2.5, 'they are harder now: it is told again')
+    open(f'{DIR}/plugins/lamps.js', 'w').write(lamps.replace('block/cut_copper', 'block/gold_block'))
+    check('Updated to' in update(c) and len(c.packs) == came, 'one looks different: that waits until the player joins again')
+    c.packs.clear()
+    had = c.has_pack
+    open(f'{DIR}/plugins/ahead.js', 'w').write(lamps)
+    check('Updated to' in update(c), 'blocks come that push others from the states they had')
+    check([k for k, _ in c.packs] == ['new', 'gone'] and c.packs[1][1] == had, 'the game is given the new pack, and the old one goes')
+    check(len(c.tables) == 4 and len(c.tables[-1]) == 4, 'and the mod is told of them all')
+    os.remove(f'{DIR}/plugins/ahead.js')
     os.remove(f'{DIR}/plugins/lamps.js')
-    check('Updated to' in update(c) and c.tables[2:] == [{}], 'the plugin is gone: so are the blocks')
+    check('Updated to' in update(c) and c.tables[4:] == [{}], 'the plugin is gone: so are the blocks')
     check(not disconnected(c), 'the player stayed')
 
     # An update that Flint started by itself goes on when nobody stands in its way any more.

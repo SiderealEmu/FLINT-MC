@@ -89,6 +89,11 @@ in what order, so what matters is who is online:
 - With players online it goes ahead as long as those lists mean the same to them: new code in a
   plugin, other world generation, an enchantment that does something else. What an entry looks
   like stays as it was for them until they join again.
+- Java players whose game has the pack built from what plugins add are given the new one if theirs
+  would show things as what they are not: when plugins bring items, blocks, sounds or menus that were
+  not there, or take some away. Their game loads it as it does when they join, so they see its loading
+  screen for a few seconds. (A plugin's block is shown as a spare state of a vanilla one, and
+  which state that is is up to all the plugins together.) Whoever said no to the pack is not asked again.
 - If the lists changed (a plugin brings a new enchantment, say) the update is refused, and the
   message names what changed and the edition of the players it is about. Ask again when they have left, or
   restart the server. With `watch` there is nothing to do: Flint tries again by itself when they have
@@ -260,7 +265,8 @@ the process, systemd). The connection side is in `src/java/conn.rs` (`Record`, `
 - [`tools/upgrade_packs_bot.py`](../tools/upgrade_packs_bot.py): plugins and data packs that
   change under the running server, with a player online and without, and what
   `live-updates.log` says of the updates that go ahead, are refused or fail; what a game with the
-  companion mod is told again; and the update that waits until a player has left.
+  companion mod is told again, and when a game is given another pack; and the update that waits
+  until a player has left.
 - [`tools/bedrock_tests/bupgrade.js`](../tools/bedrock_tests/bupgrade.js): the same for two
   Bedrock bots over RakNet (42 checks), also with Minecraft's encryption on
   (`FLINT_TEST_BEDROCK_ENCRYPTION=1`), which checks that the cipher state moves.
