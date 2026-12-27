@@ -1,6 +1,7 @@
 //! Scoreboard objectives, scores and teams, saved in `data/minecraft/scoreboard.dat` the way
 //! vanilla 26.x saves them.
 
+use super::score_map::Scores;
 use super::*;
 use crate::game::stats::Stat;
 use crate::nbt::{Compound, Tag};
@@ -24,7 +25,7 @@ pub(in crate::game::sim) struct Objective {
     /// Number format (`styled`/`fixed`/`blank`), kept as saved.
     pub format: Option<Tag>,
     /// Who has a score in it.
-    pub scores: FxHashMap<Holder, Score>,
+    pub scores: Scores,
 }
 
 #[derive(Clone, Debug)]
@@ -98,7 +99,7 @@ impl Score {
 impl Objective {
     pub fn new(name: String, criteria: String, display: Text) -> Objective {
         let read_only = super::READ_ONLY.contains(&criteria.as_str());
-        Objective { name, criteria, read_only, shown: false, born: 0, display, hearts: false, display_auto_update: false, format: None, scores: FxHashMap::default() }
+        Objective { name, criteria, read_only, shown: false, born: 0, display, hearts: false, display_auto_update: false, format: None, scores: Scores::default() }
     }
 }
 
@@ -484,8 +485,9 @@ impl Scoreboard {
     /// A holder's score in the objective at a place, made if there is none: whether it was.
     pub fn score_in<R>(&mut self, i: usize, holder: &Holder, f: impl FnOnce(&mut Score, bool) -> R) -> R {
         let scores = &mut self.objectives[i].scores;
-        if let Some(s) = scores.get_mut(holder) {
-            return f(s, false);
+        let mut f = Some(f);
+        if let Some(r) = scores.change(holder, |s| f.take().unwrap()(s, false)) {
+            return r;
         }
         match self.holders.get_mut(holder) {
             Some(n) => *n += 1,
@@ -495,13 +497,13 @@ impl Scoreboard {
             }
         }
         self.dirty = true;
-        f(scores.entry(holder.clone()).or_default(), true)
+        scores.change_or_make(holder, |s| f.take().unwrap()(s, true))
     }
     /// Take all scores of a holder away (`resetAllPlayerScores`): false if it has never had one.
     pub fn forget(&mut self, holder: &Holder) -> bool {
         let Some(n) = self.holders.remove(holder) else { return false };
         if n > 0 {
-            self.objectives.iter_mut().for_each(|o| drop(o.scores.remove(holder)));
+            self.objectives.iter_mut().for_each(|o| _ = o.scores.remove(holder));
         }
         holder.with(|h| self.holder_order.remove(h));
         self.dirty = true;
@@ -510,7 +512,7 @@ impl Scoreboard {
     /// Take one score of a holder away: whether there was one, and how many are left.
     pub fn drop_score(&mut self, i: usize, holder: &Holder) -> Option<(bool, u32)> {
         let left = self.holders.get_mut(holder)?;
-        let had = self.objectives[i].scores.remove(holder).is_some();
+        let had = self.objectives[i].scores.remove(holder);
         *left -= had as u32;
         self.dirty |= had;
         Some((had, *left))

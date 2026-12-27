@@ -139,7 +139,8 @@ class Watcher(tf.Bot):
 
 
 class Side:
-    def __init__(self, name, rcon, game, pack, names=("Ann",)):
+    def __init__(self, name, rcon, game, pack, names=("Ann",), far=0):
+        self.far = far
         self.name, self.r, self.pack, self.long, self.away, self.names = name, cf.Rcon(rcon), pack, {}, False, names
         for c in ("tick unfreeze", "tick rate 20", "gamerule advance_time false", "gamerule advance_weather false", "gamerule spawn_mobs false", "gamerule random_tick_speed 0", "gamerule respawn_radius 0", "gamerule immediate_respawn true",
                   "gamerule natural_health_regeneration false", "gamerule spawn_phantoms false", "gamerule max_command_sequence_length 20000", "time set 18000", "weather clear 1000000", "difficulty normal", "setworldspawn 0 -60 0", "forceload add -16 -16 15 15"):
@@ -332,6 +333,8 @@ class Side:
         for c in ("kill @e[type=!player]", "scoreboard players reset *", *own, "random reset *",
                   "gamerule advance_time false", "gamerule advance_weather false", "gamerule spawn_mobs false", "gamerule random_tick_speed 0", "time set 18000", "difficulty normal", *FLOOR):
             r(c)
+        if self.far:
+            r(f"tp Bob {self.far} -60 0.5 0 0")
         for n in self.names:
             for t in re.findall(r"tag\(s\): (.*)", r(f"tag {n} list")):
                 for name in t.split(", "):
@@ -472,6 +475,7 @@ def main():
     p.add_argument("-w", default="", help="without these functions (those that never end)")
     p.add_argument("-a", action="store_true", help="only functions")
     p.add_argument("-2", dest="two", action="store_true", help="with a second player, who stands by")
+    p.add_argument("-f", dest="far", type=int, default=0, help="with a second player so many blocks away, who runs half of the functions (Flint ticks such places side by side)")
     p.add_argument("-x", default="", help="storages not to look at (too large to be printed at every step)")
     p.add_argument("-l", type=int, default=4, help="so many lines of each difference")
     p.add_argument("-v", action="store_true")
@@ -490,7 +494,7 @@ def main():
     pack = Pack(a.packs)
     pack.storages -= set(a.x.split(","))
     pool = concurrent.futures.ThreadPoolExecutor(2)
-    sides = list(pool.map(lambda i: Side(("vanilla", "flint")[i], a.ports[i], a.ports[i + 2], pack, ("Ann", "Bob")[:1 + a.two]), (0, 1)))
+    sides = list(pool.map(lambda i: Side(("vanilla", "flint")[i], a.ports[i], a.ports[i + 2], pack, ("Ann", "Bob")[:1 + (a.two or a.far > 0)], a.far), (0, 1)))
     both = lambda f: list(pool.map(f, sides))  # noqa: E731
     # The worlds were not made at the same moment: the younger one catches up, for packs that count.
     # (And then some: packs begin a few seconds after they see a player.)
@@ -501,7 +505,9 @@ def main():
     names = sorted(pack.functions)
     names = [n for n in names if n not in a.w.split(",")]
     names = [n for n in names if n in a.o.split(",")] if a.o else r.sample(names, min(a.n, len(names)))
-    todo += [(f"function {n}", [f"execute as Ann at @s run function {n}{pack.arguments(n)}"]) for n in names]
+    for n in names:
+        bob = a.far and r.random() < 0.5
+        todo.append((f"function {n}" + " as Bob" * bob, [f"execute as {'Bob' if bob else 'Ann'} at @s run function {n}{pack.arguments(n)}"]))
     if a.c:
         todo = [(c, [c]) for c in a.c]
     both(lambda s: s.reset())

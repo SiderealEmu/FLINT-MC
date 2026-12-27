@@ -310,6 +310,7 @@ class Side(cz.Side):
         for b in self.bots: b.at, b.turning, b.hurting = (self.batch, self.n), bool(TURNS.search(c)), bool(HURTS.search(c))
         out = self.cmd(c)
         if cz.DEADLY.search(c): time.sleep(0.4)  # (Who is back is shown the world again.)
+        if steps := re.match(r'tick step (\d+)$', c): time.sleep(int(steps[1]) / RATE)
         self.settle()
         for b in self.bots: b.at = (-1, 0)
         return out

@@ -337,6 +337,12 @@ macro_rules! logged {
                 if self.sections.adrift { usize::MAX } else { self.tagged.with(tag).len() + self.sections.loose.len() }
             }
 
+            /// Whether anybody may have a scoreboard tag. A no is certain.
+            pub fn may_have_tag(&self, tag: &str) -> bool {
+                let loose = &self.sections.loose;
+                self.sections.adrift || !self.tagged.with(tag).is_empty() || loose.iter().any(|id| self.map.get(id).is_some_and(|e| has_tag(e, tag)))
+            }
+
             /// Those with a scoreboard tag, in the order they joined. Not for a list of which any
             /// may have changed (`tag_count`).
             pub fn with_tag(&self, tag: &str) -> Vec<&$of> {

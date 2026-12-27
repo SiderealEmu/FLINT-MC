@@ -21,6 +21,11 @@ impl Sim {
     pub(super) fn tell_rider(&mut self, id: i32, vehicle: i32) {
         self.tell_mount_effects(id);
         if let Some(p) = self.players.get(&id).filter(|p| p.snap.bedrock.is_none()) {
+            // (Not what clients never see, such as markers.)
+            let new = |m: &mob::Mob| m.tracker.ticks == 0 && m.t.tracking > 0 && !m.unheard && m.seen_by.is_none();
+            if p.vehicle == Some(vehicle) && self.mobs.list.get(&vehicle).map_or_else(|| self.entities.contains_key(&vehicle), |m| new(m)) {
+                p.send(Event::SitsOnNew(vehicle));
+            }
             p.send(Event::Riders { vehicle, riders: self.passengers_shown(vehicle) });
         }
     }
