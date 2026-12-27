@@ -3,6 +3,7 @@
 //! message, teleport or block change goes through the same events as the game's own, so
 //! Java and Bedrock players see it alike.
 
+use super::plugin_mob_words::in_the_games_words;
 use super::*;
 use crate::command::args::{Arg, ParseCtx};
 use crate::command::reader::Reader;
@@ -3470,6 +3471,7 @@ impl pl::Host for Sim {
             Some(d) => parse_snbt(d)?,
             None => Compound::new(),
         };
+        let besides = in_the_games_words(short, &mut nbt)?;
         let dim = self.plug_enter(at.dimension)?;
         if matches!(short, "item" | "experience_orb" | "tnt" | "falling_block") {
             // These live in the world's own entity list, which `/summon` knows how to fill.
@@ -3494,6 +3496,7 @@ impl pl::Host for Sim {
                 (m.head_yaw, m.body_yaw) = (m.yaw, m.yaw);
             }
         }
+        self.has_besides(id, &besides);
         Ok(id)
     }
 
@@ -3538,20 +3541,24 @@ impl pl::Host for Sim {
     }
 
     fn merge_entity_data(&mut self, id: i32, data: &str) -> Result<(), String> {
-        let patch = parse_snbt(data)?;
+        let mut patch = parse_snbt(data)?;
         if self.players.contains_key(&id) {
             return Err("a player's data cannot be changed this way".into());
         }
         if !self.plug_find(id) {
             return Err("no such entity".into());
         }
+        let kind = self.mobs.list.get(&id).map_or("", |m| mob::types::get(m.ty).name);
+        let besides = in_the_games_words(kind, &mut patch)?;
         // Displays are moved often, many at a time: that needs none of the rest of them.
         if let Some(e) = self.mobs.list.get_mut(&id) && shown::glide(e, &patch) {
             return Ok(());
         }
         let mut root = self.ent_nbt(id).ok_or("no such entity")?;
         commands::data::merge(&mut root, &patch);
-        self.data_put_root(&DataTarget::Entity(id), root).map_err(|e| e.msg().to_plain())
+        self.data_put_root(&DataTarget::Entity(id), root).map_err(|e| e.msg().to_plain())?;
+        self.has_besides(id, &besides);
+        Ok(())
     }
 
     fn set_entity_name(&mut self, id: i32, name: Option<&str>) {

@@ -36,6 +36,7 @@ const FILES: &[(&str, &str)] = files! {
     "sdk/run.js"
     "sdk/server.js"
     "sdk/settings.js"
+    "sdk/spots.js"
     "sdk/text.js"
     "sdk/time.js"
     "sdk/types.d.ts"

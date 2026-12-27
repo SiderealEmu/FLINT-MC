@@ -5,7 +5,7 @@ from typing import TypeVar, overload
 
 from . import _convert, server
 from ._loop import Later, call, land_of, later, loop, wait_for
-from .types import ChunkPos, FormResponse, Player
+from .types import ChunkPos, EntityId, FormResponse, Player
 
 F = TypeVar("F", bound=Callable)
 
@@ -89,8 +89,8 @@ def _clear_inventory(player):
     server.set_inventory(player, [])
 
 
-Player.ask = ask
-Player.clear_inventory = _clear_inventory
+Player.ask = EntityId.ask = ask
+Player.clear_inventory = EntityId.clear_inventory = _clear_inventory
 
 
 async def find_place(near, kind, what: str):

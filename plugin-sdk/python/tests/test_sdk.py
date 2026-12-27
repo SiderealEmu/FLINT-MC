@@ -513,7 +513,7 @@ class Events(unittest.TestCase):
 
             @on.join
             def joins(player):
-                items = [{"id": "bread", "count": 2, "on_click": lambda item: server.broadcast(f"one {item.id}")}, "apple", None, {"slot": 5, "item": "stick", "on_click": lambda: server.broadcast("stick")}]
+                items = [{"id": "bread", "count": 2, "on_click": lambda item: server.broadcast(f"one {item.id}")}, "apple", None, {"slot": 5, "item": "stick", "count": 3, "on_click": lambda: server.broadcast("stick")}]
                 player.open_menu(title="Shop", items=items, on_click=other, on_close=lambda items, player: server.broadcast(f"{player.name} {len(items)}"))
 
             @on.quit
@@ -526,7 +526,7 @@ class Events(unittest.TestCase):
         steve, click = run.player(), run.types.MenuClick.PRIMARY
         run.events.on_join(steve)
         ((_, _, menu),) = run.take()
-        self.assertEqual((menu.rows, [(one.slot, one.item.id, one.item.count) for one in menu.items]), (1, [(0, "bread", 2), (1, "apple", 1), (5, "stick", 1)]))
+        self.assertEqual((menu.rows, [(one.slot, one.item.id, one.item.count) for one in menu.items]), (1, [(0, "bread", 2), (1, "apple", 1), (5, "stick", 3)]))
         for slot in (0, 1, 5, 7):
             run.events.on_menu_click(steve, 5, slot, click)
         run.events.on_menu_close(steve, 5, [])
@@ -938,6 +938,74 @@ class Waiting(unittest.TestCase):
         run.take()
         run.events.on_quit(steve)
         self.assertEqual(run.take()[0], ("send_message", 1, "None"), "whoever leaves answers no more")
+
+    def test_what_places_are_asked(self):
+        run = Run(
+            '''
+            import math
+            from flint_plugin import *
+
+            @on.block_break
+            def broke(player, pos):
+                at = player.location
+                assert (at.distance((1, 64, 5)), at.distance(pos), pos.distance(player)) == (2, 0, 0)
+                assert at.distance((1, 64, 5, "nether")) == math.inf and at.distance({"x": 1, "y": 60, "z": 3}) == 4
+                assert at.offset(1, 0.5) == Location(2, 64.5, 3, yaw=90) and at.offset(at.direction()).block() == BlockPos(0, 64, 3)
+                assert at.facing((1, 64, 9)).yaw == 0 and round(at.direction().x) == -1
+                assert pos.offset(0, 1, 0).next("up").next(Direction.WEST, 3) == BlockPos(-2, 66, 3)
+                assert pos.center().offset(y=1).block() == pos.next("up")
+                server.set_block(pos.next("down"), "stone")
+                for wrong in (lambda: at.distance("home"), lambda: pos.next("left")):
+                    try:
+                        wrong()
+                    except (TypeError, ValueError) as error:
+                        server.log("info", str(error))
+            '''
+        )
+        run.enable()
+        run.take()
+        t, steve = run.types, run.player()
+        steve.location = t.Location(1, 64, 3, yaw=90)
+        run.events.on_block_break(steve, t.BlockPos(1, 64, 3), "minecraft:stone", None)
+        self.assertEqual(
+            [(call, more[1]) for call, *more in run.take()],
+            [("set_block", "stone"), ("log", "distance: it takes a place, such as `player.location` or `(1, 64, 3)`, and not 'home'"), ("log", "next: 'left' is none of up, down, north, south, west, east")],
+        )
+
+    def test_whoever_has_only_the_id_asks_the_same(self):
+        run = Run(
+            '''
+            from flint_plugin import *
+
+            @on.entity_death
+            def died(entity, killer: int | None):
+                boss = server.spawn_entity("zombie", (1, 2, 3))
+                boss.add_effect("speed", "10s")
+                boss.remove()
+                boss.play_sound("block.bell.use")
+                killer.give_item("bread")
+                killer.play_sound("block.bell.use")
+                killer.add_score("kills", 1)
+                killer.clear_inventory()
+                server.send_message(killer, f"{boss + 1} {type(killer) is int} {[boss]}")
+                EntityId(99).play_sound("x")
+            ''',
+            spawn_entity=lambda *_: 12,
+            get_player=lambda id: steve if id == 1 else None,
+            get_entity=lambda id: zombie if id == 12 else None,
+        )
+        t, steve = run.types, run.player()
+        zombie = t.Entity(id=12, uuid="z", kind="minecraft:zombie", location=t.Location(5, 64, 0), health=20.0, max_health=20.0, name=None, item=None)
+        run.enable()
+        run.events.on_entity_death(zombie, 1)
+        asked = [one for one in run.take() if not one[0].startswith(("get_", "spawn_"))]
+        self.assertEqual(
+            [(call, more[1].x if call == "play_sound" else more[0]) for call, *more in asked],
+            [("add_effect", 12), ("remove_entity", 12), ("play_sound", 5), ("give_item", 1), ("play_sound", steve.location.x), ("add_score", "Steve"), ("set_inventory", 1), ("send_message", 1), ("log", "error")],
+        )
+        self.assertEqual((asked[2][-1], asked[4][-1], asked[7][2]), (None, 1, "13 False [12]"))
+        self.assertTrue(all(type(one) is not t.EntityId for call in asked for one in call))
+        self.assertIn("play_sound: nobody has the id 99 (any more)", asked[-1][2])
 
     def test_who_runs_a_command(self):
         run = Run(

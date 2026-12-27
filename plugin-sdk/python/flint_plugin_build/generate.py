@@ -177,7 +177,7 @@ def tables(api: Api, defaults: dict, unnamed: Iterable[str] = ()) -> str:
     about = {snake(e.name.removeprefix("on-")): of for e in api.events if (of := about_what(api, e))}
     theirs = {of: {brief: snake(f.name) for brief, f in calls.items()} for of, calls in asked_of_them(api, defaults).items()}
     there = [snake(f.name) for f in api.functions if is_there(f)]
-    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "about": about, "theirs": theirs, "there": there, "others": others, "unnamed": frozenset(unnamed), "instead": instead_of(defaults), "otherwise": said_otherwise(api, defaults), "reads": read_otherwise(defaults), "speaks": {pascal(of): snake(field) for of, field in defaults.get("speaks-for", {}).items() if of in api.types}}
+    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "about": about, "theirs": theirs, "there": there, "ids": [snake(name) for name in defaults.get("gives-ids", {}).get("of-entities", ())], "others": others, "unnamed": frozenset(unnamed), "instead": instead_of(defaults), "otherwise": said_otherwise(api, defaults), "reads": read_otherwise(defaults), "speaks": {pascal(of): snake(field) for of, field in defaults.get("speaks-for", {}).items() if of in api.types}}
     return "".join(f"{name} = {value!r}\n" for name, value in parts.items())
 
 
@@ -358,15 +358,21 @@ class Stubs:
         """What players and entities are asked themselves: see `asked_of_them`."""
         out = ""
         those = asked_of_them(self.api, self.defaults)
-        for brief, f in [*those.get(name, {}).items(), *((snake(f.name), f) for f in self.api.functions if name in those and is_there(f))]:
+        if name in OF_PLACES:
+            return OF_PLACES[name]
+        both = {**those.get("Player", {}), **those.get("Entity", {})} if name == "EntityId" else those.get(name, {})
+        for brief, f in [*both.items(), *((snake(f.name), f) for f in self.api.functions if both and is_there(f))]:
             result = f.result.of[0] if f.result and f.result.kind == "result" else f.result
             params = self.params(f, ("at", "only") if is_there(f) else (f.params[0].name,))
             doc = self.doc(f.doc, "        ")
             if brief == "set_equipment":
                 out += "    @overload\n    def set_equipment(self, slot: Mapping[EquipmentSlotLike, ItemStackLike | str | None], /, *, drop_chance: float | None = None) -> None: ...\n    @overload\n"
                 out += f"    def set_equipment(self, *, {WORN}) -> None: ...\n    @overload\n"
-            out += f"    def {brief}(self{', ' if params else ''}{params}) -> {self.of(result, False)}:" + (f"\n{doc}        ...\n" if doc else " ...\n")
-        return out + (OF_PLAYERS if name == "Player" else "")
+            out += f"    def {brief}(self{', ' if params else ''}{params}) -> {of_ids(self.of(result, False)) if self.gives_ids(f) else self.of(result, False)}:" + (f"\n{doc}        ...\n" if doc else " ...\n")
+        return out + (OF_PLAYERS if name in ("Player", "EntityId") else "")
+
+    def gives_ids(self, f) -> bool:
+        return f.name in self.defaults.get("gives-ids", {}).get("of-entities", ())
 
     def init(self, named: Named) -> str:
         fields = [(m, when_left_out(self.api, self.defaults, named, m)) for m in named.members]
@@ -419,16 +425,18 @@ class Stubs:
         return ", ".join(out)
 
     def types(self) -> str:
-        all = ["Ok", "Err", *(pascal(named.name) for named in self.api.types.values() if named.kind != "alias")]
+        all = ["EntityId", "Ok", "Err", *(pascal(named.name) for named in self.api.types.values() if named.kind != "alias")]
         parts = [HEAD, TYPES.replace("__all__ = []", f"__all__ = {all!r}")]
         parts += [self.named(named) for named in self.api.types.values() if named.kind != "alias"]
+        about = "The number of an entity, as `server.spawn_entity(...)` gives it. It is asked what the entity is asked: `boss.add_effect('speed', '10s')`."
+        parts.append(f'class EntityId(int):\n    """{about}"""\n{self.asked("EntityId")}')
         return "\n".join(parts)
 
     def with_types(self, parts: list[str]) -> str:
         """The parts of a file, with the types that are named in it (instead of `...`)."""
         text = "\n".join(parts)
         words = set(re.findall(r"\b[A-Z]\w+", re.sub(r'""".*?"""', "", text, flags=re.S)))
-        named = {"HasId", "Bytes", "Ok", "Err", *(pascal(name) for name in self.api.types)}
+        named = {"HasId", "EntityId", "Bytes", "Ok", "Err", *(pascal(name) for name in self.api.types)}
         used = [word for word in sorted(words) if word in named or word.removesuffix("Like") in named]
         return text.replace("from .types import ...", f"from .types import ({', '.join(used)})", 1)
 
@@ -443,13 +451,15 @@ class Stubs:
             if f.name == "set-equipment":
                 parts.append("@overload\ndef set_equipment(id: HasId, slot: Mapping[EquipmentSlotLike, ItemStackLike | str | None], /, *, drop_chance: float | None = None) -> None: ...\n@overload")
                 parts.append(f"def set_equipment(id: HasId, /, *, {WORN}) -> None: ...\n@overload")
-            parts.append(f"def {snake(f.name)}({self.params(f)}) -> {self.of(result, False)}:" + (f"\n{doc}    ...\n" if doc else " ...\n"))
+            answer = of_ids(self.of(result, False)) if self.gives_ids(f) else self.of(result, False)
+            parts.append(f"def {snake(f.name)}({self.params(f)}) -> {answer}:" + (f"\n{doc}    ...\n" if doc else " ...\n"))
         return self.with_types(parts)
 
     def on(self) -> str:
         parts = [HEAD, ON]
         for e in self.api.events:
-            told = [self.of(p.type, False) for p in e.params]
+            # (Who is told only the id of somebody asks the same.)
+            told = [of_ids(self.of(p.type, False)) if p.name in IDS else self.of(p.type, False) for p in e.params]
             names = ", ".join(snake(p.name) for p in e.params)
             answer = self.of(e.result, True)
             if (is_ := self.api.real(e.result)).kind == "named":
@@ -471,10 +481,56 @@ class Stubs:
         return self.with_types(parts)
 
 
+IDS = ("attacker", "by", "entity", "killer", "shooter", "source", "thrower")
+
+
+def of_ids(said: str) -> str:
+    return re.sub(r"\bint\b", "EntityId", said)
+
+
 HEAD = "# Made by `flint-plugin types` from flint.wit: do not change it here.\n"
 # (`mob.set_equipment(head="iron_helmet")`)
 WORN = ", ".join(f"{slot}: ItemStackLike | str | None = ..." for slot in ("hand", "off_hand", "head", "chest", "legs", "feet"))
 # What the SDK itself can do for a player.
+OF_PLACES = {
+    "Location": '''\
+    def distance(self, to: LocationLike) -> float:
+        """How many blocks it is to there. Infinite if that is another dimension."""
+        ...
+    @overload
+    def offset(self, x: float = 0, y: float = 0, z: float = 0) -> Location:
+        """The same place, moved by this much: `player.location.offset(0, 2, 0)`."""
+        ...
+    @overload
+    def offset(self, by: Vec3 | tuple[float, float, float], /) -> Location: ...
+    def direction(self) -> Vec3:
+        """The way its `yaw` and `pitch` look, one block long."""
+        ...
+    def facing(self, to: LocationLike) -> Location:
+        """The same place, turned to look there."""
+        ...
+    def block(self) -> BlockPos:
+        """The block it is in."""
+        ...
+''',
+    "BlockPos": '''\
+    def distance(self, to: LocationLike) -> float:
+        """How many blocks it is to there. Infinite if that is another dimension."""
+        ...
+    @overload
+    def offset(self, x: int = 0, y: int = 0, z: int = 0) -> BlockPos:
+        """The same block, moved by this much: `pos.offset(0, 1, 0)` is the one above it."""
+        ...
+    @overload
+    def offset(self, by: Vec3 | tuple[float, float, float], /) -> BlockPos: ...
+    def next(self, side: DirectionLike, blocks: int = 1) -> BlockPos:
+        """The block next to it that way, or so many blocks that way."""
+        ...
+    def center(self) -> Location:
+        """The middle of the block."""
+        ...
+''',
+}
 OF_PLAYERS = '''\
     async def ask(self, form: FormLike | Mapping[str, Any] | None = None, **form_of: Any) -> Any:
         """Asks them something, and waits for the answer: see `ask`."""
@@ -572,7 +628,8 @@ def stray_defaults(api: Api, defaults: dict) -> list[str]:
     all = {t.name: {m.name for m in t.members} for t in api.types.values() if t.kind == "record"}
     timed = {t.name: [m.name for m in t.members] for t in api.types.values()} | {f.name: [p.name for p in f.params] for f in api.functions}
     stray = [f"{name}.{one}" for name, own in [*defaults.get("times", {}).items(), *defaults.get("data", {}).items()] for one in own if one not in timed.get(name, ())]
-    stray += [f"{type}.{field}" for type, fields in defaults.items() if type not in ("calls", "times", "data", "elsewhere", "instead", "not-asked-of", "said-otherwise", "read-otherwise", "speaks-for") for field in fields if field not in all.get(type, ())]
+    stray += [f"{type}.{field}" for type, fields in defaults.items() if type not in ("calls", "times", "data", "elsewhere", "instead", "not-asked-of", "said-otherwise", "read-otherwise", "speaks-for", "gives-ids") for field in fields if field not in all.get(type, ())]
+    stray += [f"gives-ids {name}" for names in defaults.get("gives-ids", {}).values() for name in names if name not in {f.name for f in api.functions}]
     stray += [f"not-asked-of {name}" for names in defaults.get("not-asked-of", {}).values() for name in names.split() if name not in {f.name for f in api.functions}]
     for of, fields in defaults.get("said-otherwise", {}).items():
         own = timed.get(of, ())

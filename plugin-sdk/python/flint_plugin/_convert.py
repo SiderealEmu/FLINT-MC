@@ -463,7 +463,10 @@ def with_slots(menu: dict) -> dict:
         if isinstance(one, Mapping) and "item" not in one:
             return {"slot": one.get("slot", i), "item": {key: own for key, own in one.items() if key != "slot"}}
         if isinstance(one, Mapping):
-            return {"slot": i, **one}
+            # (`{"slot": 4, "item": "bread", "count": 3}`: what more there is to say of the item can stand beside it.)
+            more = {key: own for key, own in one.items() if key not in ("slot", "item")}
+            item = {"id": one["item"]} if isinstance(one["item"], str) else one["item"]
+            return {"slot": one.get("slot", i), "item": {**item, **more} if more and isinstance(item, Mapping) else one["item"]}
         return {"slot": i, "item": one} if isinstance(one, (str, raw.ItemStack)) else one
 
     items = menu.get("items")

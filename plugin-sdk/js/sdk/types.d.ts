@@ -6,6 +6,31 @@ export type Bytes = Uint8Array | ArrayBuffer | string | object
 export type HasId = number | { id: number }
 /** A stack of items, or the id of one: `'minecraft:diamond'`. */
 export type ItemLike = string | ItemStackLike
+/** A place in the world is asked these. (`{ ...place }` and what comes out of `storage` have only the numbers.) */
+interface Place {
+  /** How many blocks it is to there. `Infinity` if that is another dimension. */
+  distance(to: LocationLike | BlockPosLike | Vec3 | Somewhere): number
+}
+export interface Location extends Place {
+  /** The same place, moved by this much: `player.location.offset(0, 2, 0)`. */
+  offset(x: number, y: number, z: number): Location
+  offset(by: Vec3): Location
+  /** The way its `yaw` and `pitch` look, one block long. */
+  direction(): Vec3
+  /** The same place, turned to look there. */
+  facing(to: LocationLike | BlockPosLike | Vec3 | Somewhere): Location
+  /** The block it is in. */
+  block(): BlockPos
+}
+export interface BlockPos extends Place {
+  /** The same block, moved by this much: `pos.offset(0, 1, 0)` is the one above it. */
+  offset(x: number, y: number, z: number): BlockPos
+  offset(by: Vec3): BlockPos
+  /** The block next to it that way, or so many blocks that way. */
+  next(side: Direction, blocks?: number): BlockPos
+  /** The middle of the block. */
+  center(): Location
+}
 /** A place in the world as a list, or whoever is there: a player or an entity is where it was seen. */
 export type Somewhere = [x: number, y: number, z: number, dimension?: DimensionLike] | { location: Location }
 /** The same where no world belongs to it. */
@@ -460,6 +485,32 @@ export const db: {
 
 /** The game's data, wherever it can be said: `{ NoAI: true }`, `{ custom_data: { door: 3 } }`. */
 export type GameData = { [name: string]: unknown }
+
+/** The data of an entity: `{ name: 'Boss', health: 200, noAi: true }`. All of [Java's names](https://minecraft.wiki/w/Entity_format) are right as well. */
+export type EntityData = GameData & {
+  /** What stands above it, with colours if wanted: `'§cBoss'`. */
+  name?: string
+  /** Whether the name is seen from afar, and not only by who looks at it. */
+  nameVisible?: boolean
+  /** More than such a mob can have? Then it can have as much from now on. */
+  health?: number
+  maxHealth?: number
+  /** How many times its size. */
+  scale?: number
+  baby?: boolean
+  /** It stands there and does nothing. */
+  noAi?: boolean
+  silent?: boolean
+  glowing?: boolean
+  invulnerable?: boolean
+  noGravity?: boolean
+  /** It stays when nobody is near. */
+  persistent?: boolean
+  velocity?: Vec3
+  /** What it wears and holds: `{ hand: 'iron_sword', helmet: 'golden_helmet' }`. */
+  equipment?: { [slot: string]: string | GameData }
+  tags?: string[]
+}
 /** What the game's data says, such as the text of `server.entityData(mob)`: objects, lists, texts and numbers (`true` is 1). */
 export function snbt(text: string): any
 /**

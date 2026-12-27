@@ -2,6 +2,7 @@
 //! costume (`game::disguise`) and which clients are told of it. A client that has a player's
 //! costume has a mob with the player's id, and so passes over all it hears of the player's body.
 
+use super::plugin_mob_words::in_the_games_words;
 use super::plugins::parse_snbt;
 use super::*;
 use crate::game::disguise::{self, Costume};
@@ -33,6 +34,7 @@ impl Sim {
             return Err(format!("nobody can look like {}", d.kind));
         }
         let mut c = if d.data.trim().is_empty() { Compound::new() } else { parse_snbt(&d.data)? };
+        in_the_games_words(kind.strip_prefix("minecraft:").unwrap_or(kind), &mut c)?.write(&mut c);
         c.insert("id", Tag::String(kind.clone()));
         c.remove("Passengers");
         // (Its own game would add steps and other noises to those that the player makes.)

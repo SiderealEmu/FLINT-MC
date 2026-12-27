@@ -293,6 +293,7 @@
     "merge-structure-data": ["data"],
     "spawn-entity": ["data"]
   },
+  "gives-ids": { "of-entities": ["attack-target", "boost-glide", "drop-item", "killer", "passengers", "shoot", "spawn-entity", "spawn-model", "spawn-npc", "structure-standing", "vehicle"] },
   "speaks-for": { "custom-item": "behaviour", "custom-recipe": "input", "land-addition": "part" },
   "read-otherwise": {
     "player": {

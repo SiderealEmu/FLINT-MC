@@ -180,6 +180,10 @@ function inItsCase(type, value) {
   return name ? { [name]: value } : value
 }
 
+/** `onJoin: player => seen.push(player.name)`: what comes out of that is no answer to the event, and was not meant as one. */
+const noAnswer = (type, value) =>
+  value === undefined || value === null || typeof value === 'number' || typeof value === 'bigint' || value instanceof Map || value instanceof Set || (Array.isArray(value) && types[type]?.[0] === 'enum')
+
 /** What a handler returned, as the answer the event wants. Nothing: let it happen. */
 function answer(event, value) {
   const type = known[event]
@@ -188,7 +192,8 @@ function answer(event, value) {
   try {
     if (typeof value === 'string' && ['onJoin', 'onQuit', 'onDeath'].includes(event) && !['allow', 'cancel', 'unhandled'].includes(value))
       throw new TypeError(`what ${event} returns is a text, and nobody reads it: \`onAnnounce(player, kind, message)\` can return { rewrite: '...' } for what all read of it`)
-    return convert(type, value === undefined || value === true ? yes : value === false ? 'cancel' : inItsCase(type, value), `what ${event} returns`)
+    value = inItsCase(type, value)
+    return convert(type, value === true || noAnswer(type, value) ? yes : value === false ? 'cancel' : value, `what ${event} returns`)
   } catch (error) {
     failed(event, error)
     return convert(type, yes, event)

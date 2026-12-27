@@ -336,7 +336,7 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
 - **Entities:** `entities(dimension)`, `entities_near(center, radius)`, `select` (whom a selector finds,
   as in a command: `player.select("@e[type=zombie,distance=..8]")`), `get_entity`,
   `entity_by_uuid`, `spawn_entity(kind, at, data)` (any vanilla entity or a mob of a plugin's own, with optional NBT such as
-  `{CustomName:"Rex",NoAI:1b}`), `remove_entity`, `damage`, `set_health`, `teleport`,
+  `{CustomName:"Rex",NoAI:1b}`, or in [plain words](mobs.md#an-entitys-data-in-plain-words)), `remove_entity`, `damage`, `set_health`, `teleport`,
   `velocity`, `set_velocity` and `add_velocity` (on top of how it moves already: a player
   who walks goes on walking; a boat or animal a player steers is moved by that player's
   game, which is told of the throw and carries it out), `on_ground`, `set_on_fire` and `fire_ticks`, `eye_location`,

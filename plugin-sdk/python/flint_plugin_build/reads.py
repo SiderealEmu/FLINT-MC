@@ -133,6 +133,8 @@ def _missing(api: Api, reads, asked, type: Type | None, name: str, attr: str) ->
         own = bytes if type.kind == "list" and type.of[0].kind == "u8" else OF_PYTHON.get(type.kind)
         if own is None or hasattr(own, attr):
             return None
+        if type.kind == "s32" and "" in (asked("Entity", name, attr), asked("Player", name, attr)):
+            return None  # (`server.spawn_entity("zombie", at).add_effect("speed")`: whoever has only the id asks the same.)
         is_id = type.kind == "s32" and ("." not in name or name.rpartition(".")[2] in ("id", "owner", "target", "vehicle", "shooter")) and (attr in reads["Entity"] or attr in ("name", "kind", "uuid", "location", "health"))
         what = {str: "a text", list: "a list", bytes: "bytes"}.get(own, "a number")
         return f"{said}: {name} is {what}" + (f", the id of an entity: server.get_entity({name}) says who that is" if is_id else "")

@@ -30,6 +30,7 @@ flint --test-plugin
   other names.
 - What a plugin is told of a player, a mob or a block is how it was then. Keep the `id` or the `uuid`, and ask the server again later. The
   `id` is another one after they left and came back, the `uuid` stays.
+- Time is counted in ticks, twenty to a second: a cooldown of 60 is over after three seconds, one of 3 at once.
 - The game waits while a plugin works: do later what has time, and give long work to a job (`{sdk}/guide/events.md`). A plugin that keeps the
   game waiting for more than a second is stopped.
 - What is to last goes into the plugin's storage or its database (`{sdk}/guide/data.md`). What it keeps in variables is gone when the server

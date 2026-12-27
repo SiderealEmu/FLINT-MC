@@ -5,10 +5,16 @@ import _flint_tables as _tables
 import flint_types as _raw
 from componentize_py_types import Err, Ok
 
-from . import _convert
+from . import _convert, _spots
 
 _NEEDED = type("Needed", (), {"__repr__": lambda self: "(needed)"})()
-__all__ = ["Err", "Ok", *_tables.types]
+__all__ = ["EntityId", "Err", "Ok", *_tables.types]
+
+
+class EntityId(int):
+    """The number of an entity, as `server.spawn_entity(...)` gives it. It is asked what the entity is asked:
+    `boss.add_effect("speed", "10s")`. (server.py gives it that.)"""
+
 
 
 def _missing(self, field):
@@ -130,3 +136,4 @@ for _type, (_kind, _of) in _tables.types.items():
     if _kind == "record" and _of and any(len(field) == 3 for field in _of):
         _init(globals()[_type], _of)
 del _type, _kind, _of
+_spots.give(Location, BlockPos, Vec3)  # noqa: F821

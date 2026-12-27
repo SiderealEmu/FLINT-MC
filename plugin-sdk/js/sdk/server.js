@@ -2,8 +2,9 @@
 import * as host from 'flint:server'
 import { functions, gives, instead, theirs, types, unnamed } from 'flint:tables'
 import { dresser } from './asked.js'
-import { convert, converterOfAll, known, plain } from './convert.js'
+import { asPlace, convert, converterOfAll, dimensionId, known, plain } from './convert.js'
 import { elsewhere, things } from './names.js'
+import { spotsWith } from './spots.js'
 
 const state = { running: false }
 
@@ -13,9 +14,9 @@ export const isRunning = () => state.running
 
 export const server = (things.server = {})
 elsewhere.calls = instead
-const { sorts, dresses } = dresser({ types, theirs, functions }, server)
+const { sorts, dresses, askedByIds } = dresser({ types, theirs, functions }, server, spotsWith(asPlace, dimensionId))
 for (const sort of Object.values(sorts)) plain.add(sort)
-export { dresses, sorts }
+export { askedByIds, dresses, sorts }
 for (const name in functions) {
   const [call, convertAll, dress] = [host[name], converterOfAll(name, functions[name]), gives[name] && dresses(gives[name])]
   server[name] = (...values) => {

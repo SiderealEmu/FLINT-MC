@@ -18,7 +18,7 @@ from componentize_py_types import Err
 
 from . import _about, _commands, _convert, _jobs, _keep, _land, _lines, _loop, _menus, _settings, _words, on, server  # noqa: F401
 from ._loop import call, failed, loop, trace
-from .types import ChunkOutcome, CommandSender, JobEnd, Outcome
+from .types import ChunkOutcome, CommandSender, EntityId, JobEnd, Outcome
 
 # ----- what Python writes and logs goes to the server's log -----
 
@@ -180,8 +180,15 @@ def _answered_late(event: str, value):
     server.log("warn", f"what on.{event} returned came too late: it had waited for something (`await`), and the event cannot wait. Decide before the first `await`")
 
 
+# Which of what an event tells are the ids of entities.
+_ids = {event: ids for event, (_, params, _) in _flint_tables.events.items() if (ids := [i for i, name in enumerate(params) if name in ("attacker", "by", "entity", "killer", "shooter", "source", "thrower")])}
+
+
 def _ask_all(event: str, *args):
     """Calls the functions for an event, until one has something to say to it but "let it happen"."""
+    # (Who is told only the id of somebody asks the same: `killer.give_item("bread")`.)
+    if ids := _ids.get(event):
+        args = [EntityId(one) if i in ids and type(one) is int else one for i, one in enumerate(args)]
     for run in on._handlers.get(event, ()):
         result = call(f"on.{event}", run, *args, late=lambda value: _answered_late(event, value))
         if result is not None and result is not True:

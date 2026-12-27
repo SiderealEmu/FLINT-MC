@@ -152,6 +152,9 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   `player.playSound('block.bell.use')` and `player.spawnParticle('heart', { count: 5 })` are for them alone, where they stand; those of a mob
   for everybody near. `await player.ask(form)` and `player.openMenu(menu)` are `ask` and `openMenu`, and `player.clearInventory()` takes everything they have. What stands without brackets, such as `player.health`, is what the server said when it gave you the
   player, and stays as it was.
+- What is spawned is given back as a number, its `id`, and so is the `killer` or the `attacker` of an event. Those can be asked the same:
+  `const boss = server.spawnEntity('zombie', at)`, `boss.addEffect('strength', '5m')`, `killer?.giveItem('diamond')`. What they are like
+  the server knows: `server.getEntity(boss)?.health`.
 - Where somebody's name or UUID is asked for, the player will do: `server.setOperator(player, 4)`, `player.addScore('kills')`.
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
 - Where ticks are asked for, a time will do: `server.addEffect(player, { id: 'speed', duration: '10s' })`,
@@ -181,10 +184,16 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 - The game's data ([what else an item has](../guide/items.md#what-else-an-item-has), a mob's or a chest's) is an object when
   you say it, `components: { unbreakable: {} }`, `server.spawnEntity('pig', at, { NoAI: true })`, and a text when you are told it:
   `snbt(server.entityData(mob)).Health` reads one, and `itemData(item).door` what you keep on an item.
+- An entity's data can be said in [plain words](../guide/mobs.md#an-entitys-data-in-plain-words), too: `server.spawnEntity('zombie', at, { name: '§cBoss', health: 200, scale: 2, baby: false,
+  equipment: { hand: 'iron_sword' } })`, or `{ block_state: 'stone' }` for a `block_display`.
 - What a block drops, or a chest holds, can be just named: `drops: 'ruby'`, `drops: ['ruby', { item: 'stick', chance: 0.5 }]`.
 - Where a place is asked for, any place will do: `server.getBlock(player.location)`, `server.getBlock([1, 64, 3])` or
   `[1, 64, 3, 'nether']`, and whoever is there: `server.spawnEntity('minecraft:pig', player)`. Without a `dimension` it is
   the overworld.
+- The places you are told can be asked themselves: `player.location.distance(spawn)` is how many blocks it is to there (`Infinity` in
+  another dimension), `pos.offset(0, 1, 0)` and `pos.next('up')` the block above, `location.block()` the block it is in, `pos.center()`
+  its middle, `location.direction()` the way somebody looks, and `location.facing(place)` the same place, turned to look there.
+  (A place that comes out of `storage` has only its numbers: ask the other one, `player.location.distance(home)`.)
 - What is as usual can be left out at the end of a call: `server.sendTitle(player, 'Go!')`, `server.playSound('minecraft:block.bell.use', player)`.
   The types say what it is then.
 - Where a dimension is asked for, its id will do: `{ dimension: 'mypack:moon', x: 1, y: 64, z: 3 }`. To write one down

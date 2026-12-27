@@ -165,6 +165,10 @@ mod plugin_cut_tests;
 #[cfg(test)]
 mod plugin_door_tests;
 mod plugin_effects;
+mod plugin_mob_words;
+pub(crate) use plugin_mob_words::before_the_start as plain_mob_words;
+#[cfg(test)]
+mod plugin_mob_words_tests;
 #[cfg(test)]
 mod plugin_effect_tests;
 mod plugin_belongings;

@@ -6,7 +6,7 @@ from typing import NamedTuple
 
 from . import _convert, on, server
 from ._loop import call, loop
-from .types import ItemMenu, MenuClick, Player
+from .types import EntityId, ItemMenu, MenuClick, Player
 
 
 class SlotClick(NamedTuple):
@@ -110,7 +110,7 @@ def open_menu(player, menu=None, **menu_of) -> OpenMenu:
     return OpenMenu(player, menu_of if menu is None else menu)
 
 
-Player.open_menu = open_menu
+Player.open_menu = EntityId.open_menu = open_menu
 
 
 def clicked(player, number: int, slot: int, click) -> bool:

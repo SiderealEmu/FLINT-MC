@@ -119,6 +119,7 @@ def named_in(folder: Path) -> Callable[[str], bool]:
     """Whether the plugin in this folder calls something of the server, by the call's name in Python: its
     file asks for no more than that. Whoever puts names together (`getattr(server, name)`) asks for everything."""
     own = {name for file in SDK.glob("*.py") for name in re.findall(r"\bserver\.(\w+)\(", file.read_text("utf-8"))}
+    own |= {"get_entity", "get_player"}  # (An `EntityId` asks them.)
     words: set[str] = set()
     asked: set[str] = set()
     for at, folders, files in os.walk(folder):
@@ -188,8 +189,13 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
     theirs = {of: {brief: snake(call.name) for brief, call in asked.items()} for of, asked in asked_of_them(read, defaults()).items()}
 
     there = {snake(call.name) for call in read.functions if is_there(call)}
+    spots, places = runpy.run_path(str(SDK / "_spots.py")), {of: type(of, (), {}) for of in ("Location", "BlockPos")}
+    spots["give"](*places.values(), None)
 
     def asked(sort, name, what):
+        if sort in places:
+            meant_by = spots["OTHERWISE"].get(what.lower().replace("_", ""))
+            return "" if hasattr(places[sort], what) else meant_by and f"did you mean {name}.{meant_by}?"
         if (own := theirs.get(sort)) is None:
             return None
         if what in own or what in own.values() or what in there or (sort == "Player" and what in ("ask", "open_menu", "clear_inventory")):

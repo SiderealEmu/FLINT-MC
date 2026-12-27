@@ -181,6 +181,26 @@ server::set_attack_target(id, Some(intruder.id))?;
 - `attribute` and `set_attribute` read and change strengths of players and mobs
   (`"minecraft:scale"`, `"minecraft:attack_damage"`). The world keeps them.
 
+### An entity's data in plain words
+
+What `spawn_entity`, `merge_entity_data`, a mob of your own and a disguise take is the data Java's game keeps of an entity, under
+[its names](https://minecraft.wiki/w/Entity_format). Plain words will do as well:
+
+<!-- code: let at: Location -->
+```rust
+let boss = server::spawn_entity("minecraft:zombie", at, Some("{name:'§cBoss',health:200,scale:2,equipment:{hand:'iron_sword'}}"))?;
+server::merge_entity_data(boss, "{glowing:true,ai:false}")?;
+```
+
+- The game's names may be written small, large or with `_`: `customName`, `noAi`, `line_width`, `lineWidth`.
+- `name`, `nameVisible`, `baby`, `persistent` (it stays when nobody is near), `velocity`, `effects`, `ai: false` and `gravity: false` mean
+  what they say.
+- `health: 200` is as much as it has from now on, more than such a mob can have usually, too. (`Health`, the game's own word, stays
+  within what it can have.) `maxHealth` and `scale` are its attributes.
+- An item is just named, in `item` of an `item_display` and in `equipment`: `{ hand: 'bow', helmet: 'gems:crown' }`; a block as in
+  commands, `block_state: 'oak_log[axis=x]'`. (Not in the `data` of a mob of your own: it is read before there are any items.)
+- The `color` of a sheep is `'red'`, the `size` of a slime `3`.
+
 ### Mobs that trade
 
 A mob made like a villager or a wandering trader trades as soon as there is a file for what it sells: `trade_set/<its name>/level_1.json`,

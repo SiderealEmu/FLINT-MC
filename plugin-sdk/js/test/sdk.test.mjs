@@ -105,6 +105,29 @@ test('what is left out is filled in', async () => {
   assert.deepEqual(plain(asked.take()), [['removeEntity', 4], ['removeEntity', 4], ['killer', 4], ['playSound', 'a', player.location, 2, 1, null]])
   const said = command => (asked.plugin.events.onCommand({ tag: 'player', val: { ...player, maxHealth: 20 } }, command, []), plain(asked.take()).map(call => call.join(' '))[0])
   assert.equal(said('hp'), 'setHealth 7 20')
+  // Whoever has only the id of somebody asks the same.
+  const ids = await run(`import { server } from 'flint-plugin'
+  export default {
+    onEntityDeath(entity, killer) {
+      const boss = server.spawnEntity('zombie', [1, 2, 3])
+      boss.addEffect('speed', '10s')
+      boss.remove()
+      boss.playSound('block.bell.use')
+      killer?.giveItem('bread')
+      killer?.playSound('block.bell.use')
+      killer?.addScore('kills', 1)
+      killer?.clearInventory()
+      server.sendMessage(killer, typeof boss)
+      ;(99).playSound('x')
+    },
+  }`, { spawnEntity: () => 12, getPlayer: id => (id === 7 ? { ...player, edition: 'java' } : undefined), getEntity: id => (id === 12 ? { id, uuid: 'z', kind: 'minecraft:zombie', location: { ...player.location, x: 5 } } : undefined) })
+  ids.plugin.enable()
+  ids.take()
+  ids.plugin.events.onEntityDeath({ id: 3 }, 7)
+  const sounds = plain(ids.take()).filter(([call]) => !/^get|^spawn/.test(call))
+  assert.deepEqual(sounds.map(([call, who, at]) => [call, call === 'playSound' ? at.x : who]), [['addEffect', 12], ['removeEntity', 12], ['playSound', 5], ['giveItem', 7], ['playSound', 1.5], ['addScore', 'Steve'], ['setInventory', 7], ['sendMessage', 7], ['log', 'error']])
+  assert.deepEqual([sounds[2].at(-1), sounds[4].at(-1), sounds[7][2]], [null, 7, 'number'])
+  assert.match(sounds.at(-1)[2], /playSound: nobody has the id 99 \(any more\)/)
   // What the SDK does for a player, without an import too. A command is given its call, and not the player.
   const asks = await run(`export default {
     enable() {},
@@ -372,7 +395,7 @@ test('menus have the rows they need, and items in a row', async () => {
     for (const items of [['bread', { id: 'apple', count: 2 }, , { slot: 12, id: 'stick', name: 'S' }, { slot: 20, item: 'stone' }, { item: 'dirt' }], { 53: 'bread' }, undefined]) server.showMenu(player, { title: 'a', items })
     server.showMenu(player, { title: 'a', rows: 2, items: ['bread'], open: [{ slot: 9, what: 'take' }] })
     server.showMenu(player, { title: 'a', open: [{ slot: 9, what: 'take' }] })
-    openMenu(player, { title: 'b', items: ['stone', { id: 'bread', onClick: () => console.log('bread') }, { slot: 10, item: 'apple', onClick: () => console.log('apple') }] })
+    openMenu(player, { title: 'b', items: ['stone', { id: 'bread', onClick: () => console.log('bread') }, { slot: 10, item: 'apple', count: 4, name: 'Sour', onClick: () => console.log('apple') }] })
     server.giveItem(player, 'bread', 3)
   } }`, { showMenu: 5 })
   plugin.enable()
@@ -384,7 +407,7 @@ test('menus have the rows they need, and items in a row', async () => {
     [1, []],
     [2, [[0, 'bread', 1]]],
     [2, []],
-    [2, [[0, 'stone', 1], [1, 'bread', 1], [10, 'apple', 1]]],
+    [2, [[0, 'stone', 1], [1, 'bread', 1], [10, 'apple', 4]]],
     ['giveItem', 'bread', 3],
   ])
   for (const slot of [1, 10]) plugin.events.onMenuClick(player, 5, slot, 'primary')
@@ -862,6 +885,35 @@ test('settings', async () => {
   ]) await assert.rejects(run(`export default { settings: { a: ${spec} } }`), said)
 })
 
+test('what places are asked', async () => {
+  const { plugin, take } = await run(`import { dimensionId, server } from 'flint-plugin'
+  const tell = (...what) => server.sendMessage(1, JSON.stringify(what))
+  export default {
+    onBlockBreak(player, pos) {
+      const { location } = player
+      tell(location.distance([1, 2, 5]), location.distance(pos), String(location.distance({ x: 1, y: 2, z: 7, dimension: 'nether' })), pos.distance(player))
+      tell(location.offset(1, 0, 0), location.facing([1, 2, 9]), Math.round(location.direction().x))
+      tell(pos.offset({ x: 0, y: 1, z: 0 }).next('up').next('west', 3), pos.center().offset(0, 1).block(), dimensionId(pos.next('up').dimension))
+      server.setBlock(pos.next('up'), 'stone')
+      for (const wrong of [() => location.distance('home'), () => pos.next('left')]) try { wrong() } catch (error) { tell(error.message) }
+    },
+  }`)
+  plugin.enable()
+  take()
+  const [dimension, x, z] = [{ tag: 'overworld' }, 1, 3]
+  const player = { id: 1, name: 'Steve', edition: 'java', location: { dimension, x, y: 2, z, yaw: 90, pitch: 0 } }
+  plugin.events.onBlockBreak(player, { dimension, x, y: 2, z }, 'minecraft:stone')
+  const asked = take()
+  assert.deepEqual(asked.splice(3, 1), [['setBlock', { dimension, x, y: 3, z }, 'stone']])
+  assert.deepEqual(asked.map(([, , text]) => JSON.parse(text)), [
+    [2, 0, 'Infinity', 0],
+    [{ dimension, x: 2, y: 2, z, yaw: 90, pitch: 0 }, { dimension, x, y: 2, z, yaw: 0, pitch: 0 }, -1],
+    [{ dimension, x: -2, y: 4, z }, { dimension, x, y: 3, z }, 'minecraft:overworld'],
+    ['distance: it takes a place, such as `player.location`, `{ x: 1, y: 64, z: 3 }` or `[1, 64, 3]`'],
+    ['next: "left" is none of up, down, north, south, west, east'],
+  ])
+})
+
 test('answers to events', async () => {
   const { plugin, take } = await run(`export default {
     onJoin() {},
@@ -869,6 +921,10 @@ test('answers to events', async () => {
     onBlockPlace: () => { throw new Error('oh') },
     onChat: (p, text) => ({ rewrite: text + '!' }),
     onQuit: () => 'nonsense',
+    onEntityDeath: () => [].push('who'),
+    onPickupItem: () => null,
+    onDropItem: () => new Map(),
+    onInteract: () => ({ cancel: true }),
     async onDeath() { return false },
   }`)
   const { events } = plugin
@@ -881,6 +937,10 @@ test('answers to events', async () => {
   assert.deepEqual(events.onChat(player, 'a'), { tag: 'rewrite', val: 'a!' })
   assert.equal(events.onQuit(player), 'allow')
   assert.match(take()[0][2], /what onQuit returns is a text, and nobody reads it: `onAnnounce/)
+  // What comes out of `player => list.push(player)` was not meant as an answer.
+  assert.deepEqual([events.onEntityDeath(), events.onPickupItem(), events.onDropItem(), take()], ['allow', 'allow', 'allow', []])
+  assert.equal(events.onInteract(player), 'allow')
+  assert.match(take()[0][2], /what onInteract returns/)
   assert.equal(events.onDeath(player, ''), 'cancel', 'it was there at once')
   assert.equal(events.onSleep(player), 'unhandled', 'so that it is sent no more')
   assert.deepEqual([events.onLogin('a'), events.onComplete()], [{ tag: 'unhandled' }, undefined])

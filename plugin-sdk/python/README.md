@@ -95,6 +95,9 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 | `Result<T, String>` | the `T`; what cannot be done raises a `ServerError` that says why |
 
 - Where a player or an entity is asked for, give the object or its `id`.
+- What is spawned is given back as an `EntityId`, a number, and so is the `killer` or the `attacker` of an event. Those can be asked what a
+  mob or a player is asked: `boss = server.spawn_entity("zombie", at)`, `boss.add_effect("strength", "5m")`, `killer.give_item("diamond")`.
+  What they are like the server knows: `server.get_entity(boss).health`.
 - What the server does with a player or an entity, they can be asked themselves: `player.send_message("Hi")` is
   `server.send_message(player, "Hi")`, and `mob.set_health(5)` is `server.set_health(mob, 5)`. Whom it is about need not be
   said again: `mob.remove()` is `server.remove_entity(mob)`, `player.run_command("spawn")` is
@@ -106,6 +109,9 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
   `(1, 64, 3, "nether")`, and whoever is there: `server.spawn_entity("minecraft:pig", player)`. Without a dimension it is the overworld, and in the classes the dimension comes last:
   `BlockPos(1, 64, 3, "nether")`. The id of a dimension will do too, `(1, 64, 3, "mypack:moon")`, and
   `dimension_id(player.location.dimension)` is the one to write down or to compare.
+- Places can be asked themselves: `player.location.distance(spawn)` is how many blocks it is to there (`math.inf` in another dimension),
+  `pos.offset(0, 1, 0)` and `pos.next("up")` the block above, `location.block()` the block it is in, `pos.center()` its middle,
+  `location.direction()` the way somebody looks, and `location.facing(place)` the same place, turned to look there.
 - Write the names of calls out, as in `server.add_ban(...)`: the plugin's file then asks for these calls only, and
   [the owner sees](../README.md#what-a-plugin-may-do) that it cannot do more. With `getattr(server, name)` it asks
   for all.
@@ -440,7 +446,8 @@ The values can be one tuple or list as well (`(player.uuid, "home")`), or have n
 
 On an item stands what its `components` say: `ItemStack("tripwire_hook", name="Key", components={"custom_data": {"door": 3}})`,
 and `item_data(item).get("door")` reads it ([what else an item has](../guide/items.md#what-else-an-item-has)).
-`snbt(server.entity_data(mob))["Health"]` reads what the game keeps of a mob, or of a chest with `server.block_data(pos)`.
+An entity's data can be said in [plain words](../guide/mobs.md#an-entitys-data-in-plain-words), too: `server.spawn_entity("zombie", at, {"name": "§cBoss",
+"health": 200, "equipment": {"hand": "iron_sword"}})`. `snbt(server.entity_data(mob))["Health"]` reads what the game keeps of a mob, or of a chest with `server.block_data(pos)`.
 
 The plugin's folder on the server is the current one: `open("settings.json")` reads the file there.
 

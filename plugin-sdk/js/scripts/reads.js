@@ -2,6 +2,7 @@
 // `undefined`, and nothing happens where something should.
 
 import { briefly } from '../sdk/asked.js'
+import { otherwise, spotsWith } from '../sdk/spots.js'
 import { notOfCall } from '../sdk/names.js'
 
 const isFunction = node => /Function/.test(node?.type)
@@ -177,9 +178,11 @@ export function readsIn(program) {
   return found.sort(([a], [b]) => a - b)
 }
 
+const places = spotsWith()
 /** Whether a `kind` is asked for `field` itself: `player.kick(...)`. */
 const isAsked = (theirs, there, kind, field) =>
-  Object.hasOwn(theirs, kind) && (theirs[kind].some(name => name === field || briefly(name) === field) || there.includes(field) || (kind === 'Player' && ['ask', 'openMenu', 'clearInventory'].includes(field)))
+  (Object.hasOwn(places, kind) && Object.hasOwn(places[kind], field)) ||
+  (Object.hasOwn(theirs, kind) && (theirs[kind].some(name => name === field || briefly(name) === field) || there.includes(field) || (kind === 'Player' && ['ask', 'openMenu', 'clearInventory'].includes(field))))
 
 /** What is an id of the game, whole. */
 const ids = { Entity: 'kind', ItemStack: 'id', Effect: 'id' }
@@ -217,7 +220,8 @@ export function nothingThere({ types, kinds, told, gives, reads, theirs, there }
         // (`player.world.createExplosion(...)`: a world is asked nothing, the server is.)
         const asked = i === 0 && called && path.length === 2 && /^(world|level)$/i.test(field) && asks(`${of}.${path[1]}(`)?.split(': did you mean ')[1]
         if (asked) return `${said}: did you mean ${asked}`
-        const meant = reads[kind]?.[field.toLowerCase()]
+        const word = field.toLowerCase()
+        const meant = reads[kind]?.[word] ?? (Object.hasOwn(places, kind) && Object.hasOwn(otherwise, word) ? otherwise[word] : undefined)
         if (meant) return `${said}: did you mean ${of}.${meant}?`
         return (i === 0 && asks(`${of}.${field}${called && path.length === 1 ? '(' : ''}`)) || `${said}: it has ${Object.keys(members).join(', ')}${all}`
       }
@@ -227,6 +231,8 @@ export function nothingThere({ types, kinds, told, gives, reads, theirs, there }
     } else {
       const [is, own] = kind === 'string' || sort === 'enum' ? ['a text', String] : ['s32', 'u32', 'u8', 'f32', 'f64'].includes(kind) ? ['a number', Number] : Array.isArray(kind) && kind[0] === 'list' && !/^[usf]\d/.test(kind[1]) ? ['a list', Array] : []
       if (!own || texts || field in own.prototype) return undefined
+      // (`server.spawnEntity('zombie', at).addEffect('speed')`: whoever has only the id asks the same.)
+      if (kind === 's32' && called && i === path.length - 1 && ['Entity', 'Player'].some(sort => isAsked(theirs, there, sort, field))) return undefined
       const isId = kind === 's32' && (i === 0 || /^(id|owner|target|vehicle|shooter)$/.test(path[i - 1])) && (Object.hasOwn(types.Entity[1], field) || reads.Entity[field.toLowerCase()])
       return `there is no ${of}.${field}: ${of} is ${is}${isId ? `, the id of an entity: server.getEntity(${of}) says who that is` : ''}${all}`
     }

@@ -1,6 +1,6 @@
 // Asking a player something, and what else the SDK itself can do for one: `player.ask({ ... })`, `player.openMenu({ ... })`.
 import { openMenu } from './menus.js'
-import { server, sorts } from './server.js'
+import { askedByIds, server, sorts } from './server.js'
 import { waitFor } from './waiting.js'
 
 /**
@@ -20,3 +20,4 @@ for (const [name, call] of Object.entries({ ask, openMenu, clearInventory })) {
   }
   Object.defineProperty(sorts.Player, name, { value, writable: true, configurable: true })
 }
+askedByIds()

@@ -242,6 +242,7 @@ fn read(plugin: &str, m: CustomMob) -> Result<(OwnMob, Option<Vec<u8>>), String>
         }
         _ => Compound::new(),
     };
+    crate::game::sim::plain_mob_words(m.made_like.strip_prefix("minecraft:").unwrap_or(&m.made_like), &mut data)?;
     // Which one it is and where, and what rides it, is not for all of them to share.
     for key in ["id", "UUID", "Pos", "Passengers", KEY] {
         data.remove(key);

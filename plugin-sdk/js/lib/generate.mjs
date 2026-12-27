@@ -17,7 +17,7 @@ export const witPath = join(api, 'wit', 'flint.wit')
 // from too. A list, a flag and an optional field are not there: they are empty, false and none
 // unless that file says otherwise. Whatever else is missing in it has to be given. (`calls`: the
 // same of what calls take at their end.)
-const { calls: ends, times, data, 'said-otherwise': otherwise, 'read-otherwise': reads, 'speaks-for': speaks, 'not-asked-of': notAskedOf, elsewhere, instead, ...defaults } = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
+const { calls: ends, times, data, 'said-otherwise': otherwise, 'read-otherwise': reads, 'speaks-for': speaks, 'gives-ids': { 'of-entities': givesIds }, 'not-asked-of': notAskedOf, elsewhere, instead, ...defaults } = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
 
 /** The numbers of players and other entities: these take the player or the entity as well. */
 const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner', 'player', 'shooter', 'target', 'vehicle', 'viewer', 'who'])
@@ -294,7 +294,7 @@ export function declarations(api) {
     if (saying && name === 'content' && member.name === 'recipes') return 'Recipe[] | Recipe | Record<string, Recipe>'
     if (saying && member.name === 'spread' && real(api, member.type).name === 'vec3') return `number | ${is}`
     if (saying && member.name === 'color') return is.replace(/^number\b/, 'number | `#${string}`')
-    if (saying && data[name]?.includes(member.name)) return is.replace(/\bstring\b/, 'string | GameData')
+    if (saying && data[name]?.includes(member.name)) return is.replace(/\bstring\b/, /^(custom-mob|disguise|spawn-entity|merge-entity-data)$/.test(name) ? 'string | EntityData' : 'string | GameData')
     return saying && times[name]?.includes(member.name) ? is.replace(/\bnumber\b/, 'Time') : is
   }
 
@@ -357,6 +357,8 @@ export function declarations(api) {
     return `${head}export interface ${as} {\n${fields.join('')}}\n`
   }
 
+  const ofIds = is => is.replace(/\bnumber\b/, 'EntityId')
+
   // (`left`: what they are when they are left out, if plugins say them.)
   function params(list, left, call) {
     const saying = left !== undefined
@@ -367,6 +369,8 @@ export function declarations(api) {
       const entity = saying && ENTITIES.has(p.name) && (type.is === 's32' || (type.is === 'option' && real(api, type.of).is === 's32'))
       let is = entity ? (type.is === 'option' ? 'HasId | undefined' : 'HasId') : ts(p.type, saying)
       if (optional) is = is.replace(/ \| undefined$/, '')
+      // (Whoever has only the id of somebody asks the same: `askedByIds` in sdk/asked.js.)
+      if (!saying && /^(attacker|by|entity|killer|shooter|source|thrower)$/.test(p.name)) is = ofIds(is)
       if (call === 'get-player') is = `${is} | string`
       else if (saying) is = p.name === 'holder' ? 'Player | Entity | string' : ['who', 'uuid'].includes(p.name) && type.is === 'string' && call !== 'ask' ? 'Player | string' : timed(call, p, is, saying)
       out.push(`${camel(p.name).replace(/^(new|default)$/, '$1_')}${optional ? '?' : ''}: ${is}`)
@@ -390,7 +394,7 @@ export function declarations(api) {
     const left = whenLeftOff(api, f).filter((_, i) => isLeft(f.params[i]))
     const own = those.filter(p => ends[f.name]?.[p.name] !== undefined).map(p => `\`${camel(p.name)}\`: ${JSON.stringify(ends[f.name][p.name]).replaceAll('"', "'")}`)
     const doc = [...f.doc, ...(f.name === 'get-player' ? ['Their UUID or their name will do as well.'] : []), ...(own.length ? ['', `Left out: ${own.join(', ')}.`] : []), ...(f.result?.is === 'result' ? ['', '@throws An `Error` that says why it cannot be done.'] : [])]
-    const [head, back] = [`${comment(doc[0] === '' ? doc.slice(1) : doc, '  ')}  ${called}`, `: ${ts(result, false)}\n`]
+    const [head, back] = [`${comment(doc[0] === '' ? doc.slice(1) : doc, '  ')}  ${called}`, `: ${givesIds.includes(f.name) ? ofIds(ts(result, false)) : ts(result, false)}\n`]
     // (What may be left out can be named instead.)
     const first = left.findIndex(one => one !== undefined)
     const named = first >= 0 && first < left.length - 1 && !data[f.name] && real(api, those[first].type).is !== 'list'
@@ -413,6 +417,9 @@ export function declarations(api) {
     const there = api.functions.filter(f => whereTheyAre(f.params.map(p => p.name)).length).map(f => callOf(f, true, ['at', 'only']))
     parts.push(`export interface ${of} {\n${[...all.filter(f => !fields.includes(briefly(camel(f.name)))).map(f => callOf(f, true)), ...there].join('')}}\n`)
   }
+  const toldOf = of => api.types.get(of).members.map(m => quoted(camel(m.name))).join(' | ')
+  parts.push(`/** The number of an entity, as \`server.spawnEntity(...)\` gives it. It is asked what the entity is asked: \`boss.addEffect('speed', '10s')\`. */
+export type EntityId = number & Omit<Entity, ${toldOf('entity')}> & Omit<Player, ${toldOf('player')}>\n`)
   const events = api.events.map(e => {
     const answer = ts(e.result, true)
     // (What a case takes says by itself that it is meant: `onDamage: () => 2`.)
@@ -451,5 +458,5 @@ export function strayDefaults(api) {
   const stray = Object.entries(defaults).flatMap(([type, fields]) => Object.keys(fields).filter(field => !all.get(type)?.has(field)).map(field => `${type}.${field}`))
   // (Only the last values of a call can be left out.)
   const last = new Map(api.functions.map(f => [f.name, new Set(f.params.filter((_, i, left = whenLeftOff(api, f)) => left[i] !== undefined).map(p => p.name))]))
-  return [...stray, ...strayAsked, ...strayFields, ...strayReads, ...straySpeaks, ...strayTimes, ...strayWords, ...strayCalls, ...Object.entries(ends).flatMap(([call, values]) => Object.keys(values).filter(value => !last.get(call)?.has(value)).map(value => `${call}(${value})`))]
+  return [...stray, ...givesIds.filter(name => !calls.has(name)), ...strayAsked, ...strayFields, ...strayReads, ...straySpeaks, ...strayTimes, ...strayWords, ...strayCalls, ...Object.entries(ends).flatMap(([call, values]) => Object.keys(values).filter(value => !last.get(call)?.has(value)).map(value => `${call}(${value})`))]
 }

@@ -30,21 +30,24 @@ function there(one, values, at, only, params) {
  *
  * @param tables `flint:tables`
  * @param server What has the calls.
+ * @param places What places are asked (spots.js), by their types.
  */
-export function dresser({ types, theirs, functions }, server) {
-  const sorts = {}
+export function dresser({ types, theirs, functions }, server, places) {
+  const [sorts, byId] = [{ ...places }, new Set()]
   for (const [of, names] of Object.entries(theirs)) {
     const calls = {}
     const add = (name, call, value = { [name](...values) { return server[call](this, ...values) } }[name]) => {
       if (Object.hasOwn(types[of][1], name) || Object.hasOwn(calls, name)) return
       calls[name] = { value, writable: true, configurable: true }
+      // (It takes the id of whom it is about, and not their name or where they are.)
+      if (call && functions[call][0][1] === 's32') byId.add(value)
     }
     for (const name of names) add(name, name)
     for (const name of names) add(briefly(name), name)
     for (const name in functions) {
       const params = functions[name].map(([param]) => param)
       const [at, only] = whereTheyAre(params)
-      if (only) add(name, name, { [name](...values) { return server[name](...there(this, values, at, of === 'Player' && only, params)) } }[name])
+      if (only) add(name, undefined, { [name](...values) { return server[name](...there(this, values, at, of === 'Player' && only, params)) } }[name])
     }
     sorts[of] = Object.create(Object.prototype, calls)
   }
@@ -62,18 +65,42 @@ export function dresser({ types, theirs, functions }, server) {
       if (!dress) return undefined
       return is === 'list' ? values => values.forEach(value => dress(value)) : value => void (value !== undefined && value !== null && dress(value))
     }
-    if (Object.hasOwn(sorts, type)) return value => void Object.setPrototypeOf(value, sorts[type])
     if (known.has(type)) return known.get(type)
     known.set(type, undefined)
     const [sort, members] = types[type] ?? []
     if (sort === 'record') {
       const parts = inside(Object.entries(members).map(([name, [of]]) => [name, dresses(of)]))
-      if (parts.length) known.set(type, value => parts.forEach(([name, dress]) => dress(value[name])))
+      const own = Object.hasOwn(sorts, type) ? sorts[type] : undefined
+      if (own) {
+        known.set(type, value => {
+          Object.setPrototypeOf(value, own)
+          for (const [name, dress] of parts) if (value[name]) dress(value[name])
+        })
+      } else if (parts.length) known.set(type, value => parts.forEach(([name, dress]) => dress(value[name])))
     } else if (sort === 'variant') {
       const cases = Object.fromEntries(inside(Object.entries(members).map(([name, of]) => [name, of && dresses(of)])))
       if (Object.keys(cases).length) known.set(type, value => cases[value.tag]?.(value.val))
     }
     return known.get(type)
   }
-  return { sorts, dresses }
+  /**
+   * Whoever has only the id of somebody asks the same: `server.spawnEntity('zombie', at)` is a number, and so is the
+   * `killer` of an event, and `zombie.addEffect('speed', '10s')` is `server.addEffect(zombie, 'speed', '10s')`.
+   */
+  function askedByIds() {
+    const who = (id, name) => {
+      const found = server.getPlayer(id) ?? server.getEntity(id)
+      if (!found) throw new Error(`${name}: nobody has the id ${id} (any more)`)
+      return found
+    }
+    // (What both are asked is as an entity is asked.)
+    for (const sort of [sorts.Player, sorts.Entity]) {
+      for (const name of Object.getOwnPropertyNames(sort)) {
+        const isById = byId.has(sort[name])
+        const value = { [name](...values) { return isById ? sort[name].apply(Number(this), values) : who(Number(this), name)[name](...values) } }[name]
+        Object.defineProperty(Number.prototype, name, { value, writable: true, configurable: true })
+      }
+    }
+  }
+  return { sorts, dresses, askedByIds }
 }

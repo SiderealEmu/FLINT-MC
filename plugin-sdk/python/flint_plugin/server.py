@@ -2,6 +2,7 @@
 `flint-plugin` makes.)"""
 
 import re
+from functools import wraps
 
 import _flint_tables as _tables
 import flint_server as _raw
@@ -152,6 +153,28 @@ def _slot_of(player, slot) -> int:
     return {"FEET": 36, "LEGS": 37, "CHEST": 38, "HEAD": 39, "OFF_HAND": 40}.get(slot.name) or held_slot(player)
 
 
+def _with_ids(call):
+    """Who is given only the id of somebody asks the same: `server.spawn_entity("zombie", at).add_effect("speed", "10s")`."""
+
+    @wraps(call)
+    def ask(*values, **named):
+        given = call(*values, **named)
+        return [_types.EntityId(one) for one in given] if isinstance(given, list) else None if given is None else _types.EntityId(given)
+
+    return ask
+
+
+def _who(name):
+    # (Their name, their UUID or where they are is what the call takes.)
+    def ask(id, *values, **named):
+        found = get_player(int(id)) or get_entity(int(id))
+        if found is None:
+            raise ServerError(f"{name}: nobody has the id {int(id)} (any more)")
+        return getattr(found, name)(*values, **named)
+
+    return ask
+
+
 def _each(wear):
     def put(id, slot, item=None, *more, **named):
         if not isinstance(id, _types.Player):
@@ -213,6 +236,10 @@ if "set_equipment" in globals():
 if "equipment" in globals():
     equipment = _worn(globals()["equipment"])
 
+for _name in _tables.ids:
+    if _name in globals():
+        globals()[_name] = _with_ids(globals()[_name])
+
 # Players and entities are asked themselves: `player.send_message("hi")` is `server.send_message(player, "hi")`.
 for _of, _calls in _tables.theirs.items():
     for _brief, _name in _calls.items():
@@ -222,3 +249,9 @@ for _of, _calls in _tables.theirs.items():
     # (`player.play_sound("block.bell.use")` is heard where they are, and by them alone; that of a mob by everybody near.)
     for _name in _tables.there:
         setattr(getattr(_types, _of), _name, _there(globals()[_name], _of == "Player"))
+        setattr(_types.EntityId, _name, _who(_name))
+# (What both are asked is as an entity is asked.)
+for _of in ("Player", "Entity"):
+    for _brief, _name in _tables.theirs.get(_of, {}).items():
+        for _one in (_name, _brief):
+            setattr(_types.EntityId, _one, globals()[_name] if _tables.functions[_name][0][0][1] == "s32" else _who(_one))

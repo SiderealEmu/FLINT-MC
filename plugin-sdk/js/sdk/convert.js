@@ -89,7 +89,7 @@ const some = names => (names.length > 12 ? `${names.slice(0, 12).join(', ')}...`
 // world is in some block, a player or an entity is where it was seen, and `[1, 64, 3]` is a place.
 // (Those of `loose` may have fields that mean nothing for them.)
 const itself = value => value
-const asPlace = value => {
+export const asPlace = value => {
   if (Array.isArray(value)) return value.length === 3 || value.length === 4 ? { x: value[0], y: value[1], z: value[2], dimension: value[3] } : value
   return isObject(value) && value.x === undefined && isObject(value.location) && !Array.isArray(value.location) ? value.location : value
 }
@@ -126,13 +126,17 @@ const withPictures = (form, where) => {
   })
   return { ...form, buttons: buttons.map(({ text }) => text), pictures: buttons.map(({ picture }, i) => picture ?? form.pictures?.[i]) }
 }
+/** `{ slot: 4, item: 'bread', count: 3, name: 'Lunch' }`: what more there is to say of the item can stand beside it. */
+const besideItem = ({ slot, item, onClick, ...more }) =>
+  Object.keys(more).length && (typeof item === 'string' || isPlain(item)) ? { item: { ...(typeof item === 'string' ? { id: item } : item), ...more } } : {}
 /** The items of a menu with their slots: those without a `slot` lie in a row, each where it stands in the list. */
 export const inSlots = items =>
   items.flatMap((one, i) => {
     if (one === undefined || one === null) return []
     if (typeof one === 'string') return { slot: i, item: one }
     if (Array.isArray(one)) return { slot: one[0], item: one[1] }
-    if (!isPlain(one) || one.item !== undefined) return isPlain(one) && one.slot === undefined ? { slot: i, ...one } : one
+    if (!isPlain(one)) return one
+    if (one.item !== undefined) return { slot: one.slot ?? i, item: one.item, ...(one.onClick === undefined ? {} : { onClick: one.onClick }), ...besideItem(one) }
     const { slot = i, ...item } = one
     return { slot, item }
   })
