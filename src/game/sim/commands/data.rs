@@ -1201,6 +1201,7 @@ impl Sim {
                 crate::game::be_data::keep_unread(ty, || self.world.block_entity(x, y, z), &mut c);
                 crate::game::container::settle_items(ty, &mut c);
                 match ty {
+                    "jukebox" => self.jukebox_read(*pos, &mut c),
                     "lectern" => self.lectern_loaded(*pos, &mut c),
                     "sign" | "hanging_sign" => self.sign_loaded(*pos, &mut c),
                     _ => {}

@@ -1339,7 +1339,7 @@ impl Sim {
         c.remove("Passengers");
         let c = self.with_owner(&c).unwrap_or(c);
         let Some(old) = self.mobs.list.get(&id) else { return false };
-        let Some(mut m) = mob::save::load(&c, id) else { return false };
+        let Some(mut m) = mob::save::load_over(&c, old) else { return false };
         m.uuid = uuid;
         (m.vehicle, m.passengers, m.controller, m.controlled_by_mob, m.boarding_cooldown) =
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
@@ -1352,6 +1352,7 @@ impl Sim {
         }
         m.removed = old.removed;
         m.fitted = old.fitted;
+        let held = old.leash.and_then(|l| l.holder());
         // Displays stay shown and hear only what changed (their changes are animated).
         let inert = mob::decor::display::is_inert(old.ty, old.t.base);
         if inert {
@@ -1367,11 +1368,20 @@ impl Sim {
             self.anger_is_back(&mut m);
         }
         let (ty, removed) = (m.ty, m.removed);
+        let freed = held.filter(|_| m.leash.is_none());
+        let sleeper = m.age > 0 && mob::sleep::sleeping(&m);
         self.mobs.list.insert(id, Box::new(m));
         if removed {
             // Killed just now: only the commands that go on as it still see it.
             return true;
         }
+        if let Some(holder) = freed {
+            self.leash_freed(holder);
+        }
+        if sleeper {
+            self.sleeper_read(id);
+        }
+        self.boss_named(id);
         self.raider_entered(id);
         if inert {
             self.resolve_display_text(id);

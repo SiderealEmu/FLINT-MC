@@ -104,7 +104,7 @@ impl Sim {
     }
 
     /// `notifyLeasheeRemoved`: a knot with nothing tied to it any more goes away.
-    fn leash_freed(&mut self, holder: i32) {
+    pub(super) fn leash_freed(&mut self, holder: i32) {
         let Some(k) = self.mobs.list.get(&holder).filter(|m| m.ty == ty::LEASH_KNOT && !m.removed) else { return };
         let c = box_center(&k.bb());
         if self.leashed_to(holder, c).is_empty()

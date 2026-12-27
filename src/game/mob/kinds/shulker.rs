@@ -552,7 +552,8 @@ impl Behavior for Shulker {
         c.insert("Color", Tag::Byte(color(m) as i8));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        set_face(m, c.int("AttachFace").filter(|f| (0..6).contains(f)).unwrap_or(DOWN as i64) as u8);
+        // (`Direction.from3DDataValue`.)
+        set_face(m, c.byte("AttachFace").map_or(DOWN, |f| (f as i32 % 6).unsigned_abs() as u8));
         m.data.set_byte(meta::SHULKER_PEEK, c.byte("Peek").unwrap_or(0) as u8);
         m.data.set_byte(meta::SHULKER_COLOR, c.byte("Color").unwrap_or(NO_COLOR as i8) as u8);
     }
