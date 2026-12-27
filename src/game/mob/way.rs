@@ -6,7 +6,7 @@
 use super::blocks::{self, Special};
 use super::fluid::{self, Fluid};
 use super::motion::{deflate, fluid_height, inside_shape_for, len2, moved};
-use super::view::BlockView;
+use super::view::{BlockView, Worth};
 use crate::data::blocks::{flag, registry};
 use crate::game::physics::{Aabb, Whole};
 use rustc_hash::FxHashSet;
@@ -209,7 +209,9 @@ fn check<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], size: [f64;
     let far = len2(d) > 0.9999900000002526 * 0.9999900000002526;
     let mut steps = 0;
     let (mut dead, shown) = (false, who.shown());
-    cells(&at_to, d, &mut |p, step| {
+    // (Of a longer way it matters how many steps it took.)
+    let worth = if shown || far { None } else { worth(v, &at_to, d, |s| who.minds(s)) };
+    cells(&at_to, d, worth.as_ref(), &mut |p, step| {
         if dead || !who.alive() {
             dead = true;
             return false;
@@ -253,6 +255,12 @@ fn check<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], size: [f64;
     steps + 1
 }
 
+/// Where there is something that `counts` for a box that has gone `d` and is now at `to`, if it is vast.
+fn worth<V: BlockView + ?Sized>(v: &V, to: &Aabb, d: [f64; 3], counts: impl Fn(u16) -> bool) -> Option<Worth> {
+    let start = moved(to, d.map(|c| -c));
+    Worth::of(v, std::array::from_fn(|a| to.min[a].min(start.min[a]).below()), std::array::from_fn(|a| to.max[a].max(start.max[a]).below()), &counts)
+}
+
 /// `getEntityInsideCollisionShape` of the block that fills the cell `whole`, if it is not all
 /// of it.
 fn part_that_counts(state: u16, special: Special, fallen: f64, whole: &Aabb) -> Option<Aabb> {
@@ -288,7 +296,7 @@ pub fn caught<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], size: 
         return met;
     }
     let (at_from, d) = (Aabb::at(from, size[0], size[1]), sub(to, from));
-    cells(&Aabb::at(to, size[0], size[1]), d, &mut |p, _| {
+    cells(&Aabb::at(to, size[0], size[1]), d, None, &mut |p, _| {
         let s = v.block(p[0], p[1], p[2]);
         if registry().info(s).has(flag::AIR) {
             return true;
@@ -347,18 +355,19 @@ fn clip(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> Option<f64> {
 }
 
 /// `BlockGetter.forEachBlockIntersectedBetween`: calls `f` with the blocks a box that has gone
-/// `d` and is now at `to` has met, and the step of the way each belongs to, until it says no.
-fn cells(to: &Aabb, d: [f64; 3], f: &mut impl FnMut(P, i32) -> bool) {
+/// `d` and is now at `to` has met, and the step of the way each belongs to, until it says no. What is
+/// not `worth` it is left out of the blocks where it began and those where it is.
+fn cells(to: &Aabb, d: [f64; 3], worth: Option<&Worth>, f: &mut impl FnMut(P, i32) -> bool) {
     let (lo, hi) = (floor3(to.min), floor3(to.max));
     if len2(d) < (1.0e-5_f32 * 1.0e-5_f32) as f64 {
         // `BlockPos.betweenClosed`.
-        block_run(lo, hi, [1.0; 3], [2, 1, 0], &mut |p| f(p, 0));
+        block_run(lo, hi, [1.0; 3], [2, 1, 0], worth, &mut |p| f(p, 0));
         return;
     }
     let start = moved(to, d.map(|c| -c));
     let (lo0, hi0) = (floor3(start.min), floor3(start.max));
     let order = step_order(d);
-    if !block_run(lo0, hi0, d, order, &mut |p| f(p, 0)) || (lo, hi) == (lo0, hi0) {
+    if !block_run(lo0, hi0, d, order, worth, &mut |p| f(p, 0)) || (lo, hi) == (lo0, hi0) {
         return;
     }
     let mut new = Places::default();
@@ -369,12 +378,12 @@ fn cells(to: &Aabb, d: [f64; 3], f: &mut impl FnMut(P, i32) -> bool) {
         f(p, step)
     };
     let Some(steps) = along(to, d, order, &mut visit) else { return };
-    block_run(lo, hi, d, order, &mut |p| visit(p, steps + 1));
+    block_run(lo, hi, d, order, worth, &mut |p| visit(p, steps + 1));
 }
 
 /// `BlockPos.betweenCornersInDirection`: every block between two corners, beginning where the
 /// way `d` begins; the last axis of `order` runs fastest. Whether `f` wanted them all.
-fn block_run(lo: P, hi: P, d: [f64; 3], order: [usize; 3], f: &mut impl FnMut(P) -> bool) -> bool {
+fn block_run(lo: P, hi: P, d: [f64; 3], order: [usize; 3], worth: Option<&Worth>, f: &mut impl FnMut(P) -> bool) -> bool {
     let at = |a: usize, i: i32| if d[a] >= 0.0 { lo[a] + i } else { hi[a] - i };
     let mut p = [0; 3];
     let [a, b, c] = order;
@@ -382,11 +391,14 @@ fn block_run(lo: P, hi: P, d: [f64; 3], order: [usize; 3], f: &mut impl FnMut(P)
         p[a] = at(a, i);
         for j in 0..=hi[b] - lo[b] {
             p[b] = at(b, j);
-            for k in 0..=hi[c] - lo[c] {
+            let mut k = 0;
+            while k <= hi[c] - lo[c] {
                 p[c] = at(c, k);
-                if !f(p) {
+                let idle = worth.map_or(0, |w| w.idle(p, c, d[c] >= 0.0));
+                if idle == 0 && !f(p) {
                     return false;
                 }
+                k += idle.max(1);
             }
         }
     }
@@ -428,7 +440,7 @@ fn along(to: &Aabb, d: [f64; 3], order: [usize; 3], f: &mut impl FnMut(P, i32) -
         let hit: [f64; 3] = std::array::from_fn(|a| (from[a] + s * d_of(from, to_corner, a)).clamp(at[a] as f64 + EPS, at[a] as f64 + 1.0 - EPS));
         let other: P = std::array::from_fn(|a| (hit[a] - size[a] * corner[a]).below());
         let (lo, hi) = (std::array::from_fn(|a| at[a].min(other[a])), std::array::from_fn(|a| at[a].max(other[a])));
-        if !block_run(lo, hi, d, order, &mut |p| f(p, steps)) {
+        if !block_run(lo, hi, d, order, None, &mut |p| f(p, steps)) {
             return None;
         }
     }
@@ -610,7 +622,7 @@ mod tests {
             for at in [b, c] {
                 let box_ = deflate(&Aabb::at(at, wide, wide), 0.01);
                 let (lo, hi) = (floor3(box_.min), floor3(box_.max));
-                block_run(lo, hi, [1.0; 3], [2, 1, 0], &mut |p| {
+                block_run(lo, hi, [1.0; 3], [2, 1, 0], None, &mut |p| {
                     assert!(met.contains(&p), "{wide}: {p:?} was missed");
                     true
                 });

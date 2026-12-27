@@ -41,6 +41,9 @@ fn mobs_ride_mobs_on_their_seats() {
     let (ct, pt) = (t.mobs.list[&cow].t, t.mobs.list[&pig].t);
     let y = -60.0 + ct.passenger[0][1] as f64 - pt.vehicle[1] as f64;
     assert!(near(mpos(&t, pig), [0.5, y, 0.5]), "{:?} vs {y}", mpos(&t, pig));
+    // (A seat vanilla writes as a point has all of its digits.)
+    let wolf = mob_at(&mut t, "wolf", [9.5, -60.0, 0.5]);
+    assert_eq!(mob::ride::seat_at(&t.mobs.list[&wolf], 0), [0.0, 0.81875, -0.0625]);
     // Seat offsets for Bedrock are in the cow's frame.
     let seats = t.seat_offsets(cow);
     assert!((seats[0][1] as f64 - (y + 60.0)).abs() < 1e-4);
@@ -224,7 +227,7 @@ fn passengers_are_saved_with_their_vehicle() {
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].as_compound().unwrap().str("id"), Some("minecraft:pig"));
     // The passenger itself is not written on its own.
-    assert!(!t.mobs.list[&pig].b.saved(&t.mobs.list[&pig]));
+    assert!(!t.saves_as_root(pig));
     t.remove_with_passengers(cow);
     assert!(t.mobs.list[&pig].removed);
     t.track_mobs();

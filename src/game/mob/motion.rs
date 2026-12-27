@@ -8,7 +8,7 @@ use super::blocks::{self, Special};
 use super::fluid::{self, Fluid};
 use super::kinds::steps;
 use super::types_gen::{attr, base};
-use super::view::{self, BlockView};
+use super::view::{self, BlockView, Worth};
 use super::way::{self, Deed, Effects, Kind as EffectKind, Met, Move};
 use super::{Cx, DEG, Damage, FluidContact, Mob, combat, cos, sin};
 use crate::data::blocks::{flag as bflag, registry};
@@ -1189,9 +1189,17 @@ pub fn fluid_contact(m: &mut Mob, v: &dyn BlockView, fast_lava: bool, pushed: bo
     let eye_y = m.pos[1] + m.eye_height();
     // (height, flow sum, count) per fluid for currents.
     let mut cur = [(0.0f64, [0.0f64; 3], 0u32); 2];
+    let worth = Worth::of(v, [x0, y0, z0], [x1, y1, z1], &|b| !fluid::of(b).is_empty());
     for x in x0..=x1 {
         for y in y0..=y1 {
-            for z in z0..=z1 {
+            let mut next = z0;
+            while next <= z1 {
+                let z = next;
+                let idle = worth.as_ref().map_or(0, |w| w.idle([x, y, z], 2, true));
+                next += idle.max(1);
+                if idle > 0 {
+                    continue;
+                }
                 let f = fluid::of(v.block(x, y, z));
                 if f.is_empty() {
                     continue;
