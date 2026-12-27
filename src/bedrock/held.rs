@@ -74,19 +74,19 @@ const OFTEN: Duration = Duration::from_millis(700);
 
 /// The numbers of an actor that lead its fox: their keys, how an expression reads them, and what
 /// the body's angles are when they are 0, as for a client that has not got them.
-const LED: [(u32, &str, f64); 3] = [(43, "q.mark_variant", 90.0), (104, "q.skin_id", 0.0), (2, "q.variant", -180.0)];
+pub(super) const LED: [(u32, &str, f64); 3] = [(43, "q.mark_variant", 90.0), (104, "q.skin_id", 0.0), (2, "q.variant", -180.0)];
 /// After so many rounds of repeats beside its player a client is taken to have the animations, and
 /// hears of them in one round of so many (`Told::is_due`).
 const SURE: u8 = 12;
 const SELDOM: u32 = 12;
 /// How many of them are a degree.
-const FINE: f64 = 100.0;
+pub(super) const FINE: f64 = 100.0;
 /// A turn of less than this (in hundredths of a degree) waits for more: a ship on the waves turns
 /// a little all the time, and hundreds of blocks would hear of it ten times a second.
 const LITTLE: i32 = 10;
 /// How fast a led body gets to a new angle: this share of what is left, in a second. (About as
 /// fast as clients bring an actor to its new place.)
-const FOLLOW: f64 = 15.0;
+pub(super) const FOLLOW: f64 = 15.0;
 
 const ONE: M3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
@@ -990,7 +990,7 @@ impl Told {
 }
 
 /// Whether a body led by either numbers looks the same.
-fn close(a: [i32; 3], b: [i32; 3]) -> bool {
+pub(super) fn close(a: [i32; 3], b: [i32; 3]) -> bool {
     let round = (360.0 * FINE) as i32;
     a.into_iter().zip(b).all(|(a, b)| ((a - b + round / 2).rem_euclid(round) - round / 2).abs() < LITTLE)
 }
