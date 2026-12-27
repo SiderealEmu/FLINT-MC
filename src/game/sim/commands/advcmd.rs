@@ -371,6 +371,11 @@ impl Advancements {
         self.players.get(&id).map(|p| p.progress.changes)
     }
 
+    /// Whether `id`'s client does not know everything yet.
+    pub fn has_news(&self, id: i32) -> bool {
+        self.players.get(&id).is_some_and(|p| p.first || !p.roots.is_empty() || !p.changed.is_empty())
+    }
+
     pub fn track(&mut self, id: i32) -> Option<&mut triggers::Track> {
         self.players.get_mut(&id).map(|p| &mut p.track)
     }
@@ -506,8 +511,8 @@ impl Sim {
         }
     }
 
-    /// Every tick: each player's tick-time triggers (triggers.rs), then what changed
-    /// (`flushDirty(player, true)`).
+    /// Every tick, after the players' own turns: the triggers of `doTick` (triggers.rs; those of
+    /// `ServerPlayer.tick` and what the client is told: `players_are_asked`).
     pub(in crate::game::sim) fn tick_advancements(&mut self) {
         self.adv_refresh();
         self.adv_fire_later();
@@ -523,6 +528,17 @@ impl Sim {
                 continue;
             }
             self.adv_player_tick(id);
+        }
+    }
+
+    /// `flushDirty(player, true)`, if there is anything new. (Side by side with other levels it is known
+    /// how the tick began.)
+    pub(in crate::game::sim) fn adv_news(&mut self, id: i32) {
+        let any = match self.without_cmd() {
+            Some(a) => a.away.iter().any(|p| p.id == id && p.adv_news),
+            None => self.cmd.adv.has_news(id),
+        };
+        if any {
             self.adv_flush(id, true);
         }
     }

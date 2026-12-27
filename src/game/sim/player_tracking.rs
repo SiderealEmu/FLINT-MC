@@ -36,6 +36,41 @@ pub(super) struct Sight {
     rows: Vec<u64>,
 }
 
+/// `Sight` for asking.
+pub(super) struct Bodies<'a> {
+    rows: &'a [u64],
+    words: usize,
+    place: rustc_hash::FxHashMap<i32, usize>,
+    /// Who to ask while there are no rows.
+    players: Option<&'a Players>,
+}
+
+/// A player as `Bodies` knows them.
+#[derive(Clone, Copy)]
+pub(super) struct Placed(i32, Option<usize>);
+
+impl Bodies<'_> {
+    /// Made up: a row of bits for each of `ids`, in id order.
+    #[cfg(test)]
+    pub fn of(ids: &[i32], rows: Vec<u64>) -> Bodies<'static> {
+        Bodies { rows: rows.leak(), words: ids.len().div_ceil(64), place: ids.iter().enumerate().map(|(i, &id)| (id, i)).collect(), players: None }
+    }
+
+    /// Looked up once for many questions.
+    pub fn find(&self, id: i32) -> Placed {
+        Placed(id, self.place.get(&id).copied())
+    }
+
+    /// Whether the viewer's client has the other's body.
+    #[inline]
+    pub fn has(&self, viewer: Placed, other: Placed) -> bool {
+        match (viewer.1, other.1) {
+            (Some(v), Some(i)) => self.rows[v * self.words + i / 64] >> (i % 64) & 1 != 0,
+            _ => self.players.and_then(|p| p.get_near(&viewer.0)).is_some_and(|p| p.sees.binary_search(&other.0).is_ok()),
+        }
+    }
+}
+
 /// Which of up to 64 players are within range of `eye`, as bits.
 #[inline]
 fn near(eye: &Eye, xs: &[f64], zs: &[f64]) -> u64 {
@@ -148,17 +183,15 @@ impl Sim {
         }
     }
 
-    /// Whether a player's client has another's body (viewer, then the other), for asking about
-    /// everyone at once.
-    pub(super) fn bodies(&self) -> impl Fn(i32, i32) -> bool + '_ {
+    /// Whose client has whose body, for asking about everyone at once.
+    pub(super) fn bodies(&self) -> Bodies<'_> {
         let Sight { eyes, rows } = &self.mobs.sight;
-        let words = eyes.len().div_ceil(64);
-        let place: rustc_hash::FxHashMap<i32, usize> = eyes.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
-        // (Right after a level was put together from its areas nobody has made one yet.)
-        let slowly = eyes.is_empty();
-        move |viewer, id| match (place.get(&viewer), place.get(&id)) {
-            (Some(v), Some(i)) => rows[v * words + i / 64] >> (i % 64) & 1 != 0,
-            _ => slowly && self.players.get_near(&viewer).is_some_and(|p| p.sees.binary_search(&id).is_ok()),
+        Bodies {
+            rows,
+            words: eyes.len().div_ceil(64),
+            place: eyes.iter().enumerate().map(|(i, e)| (e.id, i)).collect(),
+            // (Right after a level was put together from its areas nobody has made one yet.)
+            players: eyes.is_empty().then_some(&self.players),
         }
     }
 

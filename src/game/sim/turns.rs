@@ -160,6 +160,8 @@ impl Sim {
         };
         let newest = self.mobs.list.last_key_value().filter(|_| mobs).map_or(i32::MIN, |l| *l.0);
         if mobs {
+            // (Who is there by now has a turn in this tick, whom their advancements summon in the next.)
+            self.players_are_asked();
             self.stop_dead_spins();
         }
         let all = mobs && who != Who::Carrying;

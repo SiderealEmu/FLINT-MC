@@ -114,14 +114,16 @@ operations in parallel and get the serial answer" has been solved elsewhere:
 3. Per level (overworld, Nether, End), `tick_one_level`:
    scheduled block ticks, scheduled fluid ticks, random ticks and weather per chunk, block
    events, what a player does while its level ticks (digging, the count of invulnerable
-   ticks), the dragon fight, item and falling entities, mobs, projectiles, moving pistons,
-   block entities (hoppers, furnaces), then flush.
+   ticks), the dragon fight, the advancements that are asked every tick or about what is new in an
+   inventory and what players are told of theirs (`players_are_asked`: a player who just joined is one tick
+   old by then, not none; where levels tick side by side it only waits for the others when there is something
+   to award or to tell), item and
+   falling entities, mobs, projectiles, moving pistons, block entities (hoppers, furnaces), then flush.
 4. When all levels are done, the players' own turns, level by level
    (`players_have_their_turns`): effects, food, the server's own copy of their motion, the
    blocks they are in, shoving and touching others, what they pick up, statistics, portals, and
    whether they have hovered for too long. Vanilla does this where it ticks its connections.
-   Then the advancements that are asked every tick (`tick_advancements`): the time has gone on by then,
-   and a player who just joined is one tick old, not none.
+   Then what else advancements hear of the tick (`tick_advancements`): the end of a fall, where a player is.
 5. Per connection: the limits on chat and items, and the kick for being idle; then GameTests.
 
 What already helps:
