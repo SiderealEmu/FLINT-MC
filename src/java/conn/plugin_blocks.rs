@@ -27,6 +27,10 @@ use crate::data::blocks::registry;
 const COMPANION_TABLE: &str = "flint:blocks";
 /// The channel the companion mod answers on, with the table version it read.
 const COMPANION_HELLO: &str = "flint:hello";
+/// The channel of the shapes of those that have others than what carries them, and their layout's
+/// version.
+const COMPANION_SHAPES: &str = "flint:shapes";
+const SHAPES_VERSION: i32 = 1;
 
 /// The version of the table this server writes: 1 when note block states carry every
 /// plugin block, 2 when leaves carry some, 3 when blocks of smaller shapes do too, 4 when
@@ -102,6 +106,63 @@ pub(super) fn companion_table() -> Option<Vec<u8>> {
             b.var(witness);
             b.bool(info.has(crate::data::blocks::flag::REQUIRES_TOOL));
         }
+    }
+    Some(b)
+}
+
+/// What one sees the edges of and aims at (its outline), and what one runs into, of a state by
+/// itself. (What a position does to a vanilla plant's outline, it does not to what the pack draws
+/// of a plugin's.) On the server a ladder, a fence and a wall have the form of what carries them,
+/// so that it agrees with a plain client on where a player can be: that stays so for what one runs
+/// into, but the edges are those of what the pack draws.
+fn companion_shape(state: u16) -> [&'static [[f32; 6]]; 2] {
+    use crate::data::blocks::{Shape, custom_of};
+    let r = registry();
+    let lent = custom_of(state).is_some_and(|c| matches!(c.body().shape, Shape::Ladder | Shape::Fence | Shape::Wall));
+    let seen = if lent { r.like(state).unwrap_or(state) } else { state };
+    [crate::data::outlines::unmoved(seen), &r.shapes[r.info(state).shape as usize]]
+}
+
+/// The body of the configuration custom payload that tells the companion mod which plugin blocks
+/// have another shape than what carries them: a ladder on a vine, a fence on a wall, a lever on a
+/// sugar cane. (A plain client aims at its carrier's.) None when there are none. The version, the
+/// shapes (the boxes of each, from corner to corner), and for each state the client is sent which of
+/// them is its outline and which one it is run into with. A channel of its own, as a mod that knows
+/// no shapes goes on reading the table.
+pub(super) fn companion_shapes() -> Option<Vec<u8>> {
+    let r = registry();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut shapes: Vec<&[[f32; 6]]> = Vec::new();
+    let mut entries = Vec::new();
+    for state in (r.vanilla_states as u16..r.state_count() as u16).filter(|&s| crate::data::java_blocks::is_known_by_look(s)) {
+        let carrier = shown(state);
+        let own = companion_shape(state);
+        if !seen.insert(carrier) || own == companion_shape(carrier) {
+            continue;
+        }
+        let places = own.map(|boxes| {
+            shapes.iter().position(|&s| s == boxes).unwrap_or_else(|| {
+                shapes.push(boxes);
+                shapes.len() - 1
+            })
+        });
+        entries.push((carrier, places));
+    }
+    if entries.is_empty() {
+        return None;
+    }
+    let mut b = Vec::new();
+    b.str(COMPANION_SHAPES);
+    b.var(SHAPES_VERSION);
+    b.var(shapes.len() as i32);
+    for boxes in &shapes {
+        b.var(boxes.len() as i32);
+        boxes.iter().flatten().for_each(|&v| b.f32_be(v));
+    }
+    b.var(entries.len() as i32);
+    for (carrier, places) in entries {
+        b.var(carrier as i32);
+        places.iter().for_each(|&p| b.var(p as i32));
     }
     Some(b)
 }
@@ -466,5 +527,57 @@ mod tests {
         other.str("minecraft:brand");
         other.str("fabric");
         assert_eq!(companion_hello(&other), None);
+    }
+
+    /// With the shapes it is told of, a companion mod walks against every plugin block it knows, and
+    /// aims at it, as the server does.
+    #[test]
+    fn the_companion_mod_is_told_of_shapes_that_carriers_do_not_have() {
+        let r = registry();
+        let data = companion_shapes().expect("some test blocks have other shapes than their carriers");
+        let mut rd = Reader::new(&data);
+        assert_eq!((rd.str(64).unwrap().to_string(), rd.var().unwrap()), ("flint:shapes".to_string(), SHAPES_VERSION));
+        let mut shapes = Vec::new();
+        for _ in 0..rd.var().unwrap() {
+            let boxes: Vec<[f32; 6]> = (0..rd.var().unwrap()).map(|_| std::array::from_fn(|_| f32::from_bits(rd.i32_be().unwrap() as u32))).collect();
+            assert!(boxes.iter().all(|b| (0..3).all(|a| b[a] < b[a + 3])), "{boxes:?}");
+            assert!(!shapes.contains(&boxes), "each once");
+            shapes.push(boxes);
+        }
+        let mut told = std::collections::BTreeMap::new();
+        for _ in 0..rd.var().unwrap() {
+            let carrier = rd.var().unwrap() as u16;
+            let places = [rd.var().unwrap() as usize, rd.var().unwrap() as usize];
+            assert!(told.insert(carrier, places).is_none(), "each state once");
+        }
+        assert_eq!(rd.remaining(), 0);
+        let of = |s: u16| companion_shape(s).map(<[_]>::to_vec);
+        let mut other = std::collections::BTreeSet::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for s in (r.vanilla_states as u16..r.state_count() as u16).filter(|&s| crate::data::java_blocks::is_known_by_look(s)) {
+            // (Some states of a wall look alike and are sent as one: it has the shape of the first.)
+            if !seen.insert(shown(s)) {
+                continue;
+            }
+            let there = told.get(&shown(s)).map_or_else(|| of(shown(s)), |places| places.map(|p| shapes[p].clone()));
+            assert_eq!(there, of(s), "{} as {}", r.block_of(s).name, r.block_of(shown(s)).name);
+            if told.contains_key(&shown(s)) {
+                other.insert(r.block_of(s).name);
+            }
+        }
+        assert!(told.keys().all(|s| seen.contains(s)), "no other states");
+        println!("{} shapes for {} states of {other:?}, {} bytes", shapes.len(), told.len(), data.len());
+        for name in [crate::data::blocks::TEST_LADDER, crate::data::blocks::TEST_FENCE] {
+            assert!(other.contains(name), "{name}: {other:?}");
+        }
+        assert!(!other.contains(crate::data::blocks::TEST_STONE), "a cube on a cube");
+        // One aims at a ladder as thin as vanilla's, and runs into it no more than into the vine.
+        let north = |k: &str| match k {
+            "facing" => Some("north"),
+            _ => Some("false"),
+        };
+        let ladder = r.state(crate::data::blocks::TEST_LADDER, north).unwrap();
+        let [aimed, met] = told[&shown(ladder)].map(|p| &shapes[p]);
+        assert_eq!((aimed.as_slice(), met.len()), (&[[0.0, 0.0, 0.8125, 1.0, 1.0, 1.0]][..], 0));
     }
 }

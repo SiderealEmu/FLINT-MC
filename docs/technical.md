@@ -1506,10 +1506,10 @@ what it sends.
   again whenever a block changes close enough for the game to take it away (it looks at
   the palettes of the chunk sections around a change, so this costs next to nothing, and
   nothing at all when no plugin block glows). Java players may also install the optional
-  companion mod ([`companion/`](../companion), Fabric, mixins only): the server sends
+  companion mod ([`companion/`](../companion), one file for Fabric and NeoForge, mixins only): the server sends
   every Java player a table of its plugin blocks while they join (a plain game drops it
   unread), the mod answers, and from then on the player's game treats each carrier state
-  as the plugin block (hardness, tool, sounds, light), so it digs it itself and the server
+  as the plugin block (hardness, tool, sounds, light, and its own shape where the carrier has another), so it digs it itself and the server
   only checks the time, as for any block.
   A plugin can add files of its own to both packs (`src/plugin/pack_files.rs`): Flint checks their
   paths and that JSON and PNG are what they say, its own files win, and of two plugins the first

@@ -90,6 +90,12 @@ pub fn offset_of(state: u16, parts: [usize; 3]) -> [f64; 3] {
     [side(x), max_v.map_or(0.0, |v| (y - 1.0) * v as f64), side(z)]
 }
 
+/// The boxes of the outline of `state` where its position does not move it.
+pub fn unmoved(state: u16) -> &'static [[f32; 6]] {
+    let o = outlines();
+    o.state.get(state as usize).map_or(&[], |s| &o.shapes[s.0 as usize])
+}
+
 /// The boxes of the outline of `state` at `pos`, relative to the block's low corner
 /// (`getShape(level, pos)` without the position added).
 pub fn boxes(state: u16, pos: [i32; 3]) -> impl Iterator<Item = [f64; 6]> {

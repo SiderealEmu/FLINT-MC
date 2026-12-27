@@ -233,8 +233,18 @@ fn all_of(e: &Entity) -> String {
 /// the same as its whole turn, and it never rests when a whole turn would do something.
 #[test]
 fn resting_items_miss_nothing() {
-    let mut s = sim("items_rest");
-    let (_, mut rx) = join(&mut s, [30.5, -60.0, 0.5]);
+    resting_ones_miss_nothing("items_rest", false);
+}
+
+/// The same for orbs, which players draw to them.
+#[test]
+fn resting_orbs_miss_nothing() {
+    resting_ones_miss_nothing("orbs_rest", true);
+}
+
+fn resting_ones_miss_nothing(name: &str, orbs: bool) {
+    let mut s = sim(name);
+    let (player, mut rx) = join(&mut s, [30.5, -60.0, 0.5]);
     let names = [
         "air", "air", "stone", "stone", "oak_slab", "oak_fence", "water", "lava", "fire", "cobweb", "powder_snow", "tall_grass", "stone_pressure_plate", "oak_trapdoor", "honey_block", "big_dripleaf", "campfire", "snow",
         "white_carpet", "nether_portal", "bubble_column", "sweet_berry_bush", "soul_sand", "ice", "blue_ice", "slime_block", "red_bed", "hopper", "cactus", "redstone_ore", "sculk_sensor", "farmland", "dirt_path", "tripwire",
@@ -254,13 +264,21 @@ fn resting_items_miss_nothing() {
         s.tick += 1;
         let at = [rng.f64() * 4.0 - 2.0, -56.0 - rng.f64(), rng.f64() * 4.0 - 2.0];
         let delay = [0, 10, 100, 32767][rng.usize(0..4)];
-        let id = drop_stick(&mut s, at, [rng.f64() * 0.4 - 0.2, 0.0, rng.f64() * 0.4 - 0.2], 1 + rng.u8(0..64), delay);
+        let id = if orbs { orb(&mut s, at) } else { drop_stick(&mut s, at, [0.0; 3], 1 + rng.u8(0..64), delay) };
         if let Some(e) = s.entities.get_mut(&id) {
+            e.vel = [rng.f64() * 0.4 - 0.2, 0.0, rng.f64() * 0.4 - 0.2];
             e.age = [0, 5800, entity_save::UNLIMITED_AGE][rng.usize(0..3)];
         }
         let mut was = false;
         for t in 0..300 {
             s.tick += 1;
+            if orbs && t % 20 == 0 {
+                // (Now and then somebody stands about as far away as it feels them.)
+                let near = rng.u32(0..10) == 0;
+                if let Some(p) = s.players.get_mut(&player) {
+                    p.snap.pos.x = if near { 7.0 + rng.f64() * 3.0 } else { 30.5 };
+                }
+            }
             let Some(e) = s.entities.get_mut(&id) else {
                 gone += 1;
                 break;
@@ -292,7 +310,7 @@ fn resting_items_miss_nothing() {
             fastrand::seed(round * 1000 + t);
             s.tick_light(id, &mut pass);
             turns += 1;
-            woken += (was && quick.is_none() && t % 40 != 0) as u32;
+            woken += (was && quick.is_none() && t % if orbs { 20 } else { 40 } != 0) as u32;
             was = quick.is_some();
             if let Some(quick) = quick {
                 let whole = s.entities.get(&id).map(all_of).unwrap_or_default();
@@ -305,7 +323,7 @@ fn resting_items_miss_nothing() {
         // (Fires and the like that it set off are over.)
         s.world.set_block(0, -61, 0, block("grass_block"));
     }
-    assert!(rested > 30_000 && woken > 1_000 && gone > 20, "{rested} of {turns} rested, {woken} woken, {gone} gone");
+    assert!(rested > 30_000 && woken > if orbs { 300 } else { 1_000 } && gone > 20, "{rested} of {turns} rested, {woken} woken, {gone} gone");
 }
 
 fn drain(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) -> Vec<Arc<Event>> {

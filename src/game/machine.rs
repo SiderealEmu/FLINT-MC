@@ -124,6 +124,47 @@ impl Beacon {
 pub struct Campfire {
     pub progress: [i32; 4],
     pub total: [i32; 4],
+    /// The round of turns in which it is heard next, if it is lit then.
+    pub crackles: u64,
+    /// It sleeps (`sim::tickers`), and its timers are as of a turn long past.
+    pub asleep: Option<Asleep>,
+}
+
+impl Campfire {
+    /// It has had a turn, lit or not: how many more follow in which it does nothing but count, as long as
+    /// nobody touches it, and whether there is anything to count at all.
+    pub fn only_counts(&self, items: &[ItemStack], lit: bool) -> (i32, bool) {
+        if !lit {
+            // (Its first turn out brings all to what there is to cook at most.)
+            if (0..4).any(|i| self.progress[i] > self.total[i].max(0)) {
+                return (0, true);
+            }
+            return (i32::MAX, self.progress.iter().any(|&p| p > 0));
+        }
+        let left = (0..4).filter(|&i| !items[i].is_empty()).map(|i| self.total[i].saturating_sub(self.progress[i]).saturating_sub(1)).min();
+        (left.unwrap_or(i32::MAX), left.is_some())
+    }
+
+    /// Count the turns it has slept through, up to that of this round. Says whether there were any.
+    pub fn count_up_to(&mut self, items: &[ItemStack], round: u64) -> bool {
+        let Some(a) = &mut self.asleep else { return false };
+        let turns = round.saturating_sub(a.round);
+        a.round += turns;
+        let turns = turns.min(i32::MAX as u64) as i32;
+        let lit = a.cooks;
+        for (i, p) in self.progress.iter_mut().enumerate() {
+            if lit && !items[i].is_empty() {
+                *p += turns;
+            } else if !lit && *p > 0 {
+                // (Two a turn. The first one has brought it to where it can be at most.)
+                *p = p.saturating_sub(turns.saturating_mul(2)).max(0);
+            }
+        }
+        if !lit && self.progress.iter().all(|&p| p <= 0) {
+            self.asleep = None;
+        }
+        turns > 0
+    }
 }
 
 /// Vanilla `HopperBlockEntity`'s timing: `cooldownTime` (saved as `TransferCooldown`) and
@@ -153,7 +194,7 @@ pub struct Furnace {
     pub asleep: Option<Asleep>,
 }
 
-/// A furnace that burns and has nothing to do for a while but to count.
+/// A furnace that burns, or a campfire, and has nothing to do for a while but to count.
 #[derive(Clone, Copy, Debug)]
 pub struct Asleep {
     /// The round of turns up to which it has counted.
@@ -195,6 +236,25 @@ pub struct TickOut {
 }
 
 impl Machine {
+    /// Where one that can sleep while it counts keeps since when it does.
+    pub fn asleep(&mut self) -> Option<&mut Option<Asleep>> {
+        match self {
+            Machine::Furnace(f) => Some(&mut f.asleep),
+            Machine::Campfire(f) => Some(&mut f.asleep),
+            _ => None,
+        }
+    }
+
+    /// Count the turns it has slept through, up to that of a round (`last`: which one that is, by its place).
+    /// Says whether there were any.
+    pub fn count_up_to(&mut self, items: &[ItemStack], last: impl Fn(u32) -> u64) -> bool {
+        match self {
+            Machine::Furnace(f) => f.asleep.is_some_and(|a| f.count_up_to(last(a.at))),
+            Machine::Campfire(f) => f.asleep.is_some_and(|a| f.count_up_to(items, last(a.at))),
+            _ => false,
+        }
+    }
+
     /// The machine kept by a block entity of this type, read from its saved data.
     pub fn load(ty: &str, be: &mut Compound) -> Option<Machine> {
         let int = |be: &mut Compound, k: &str, d: i32| {
@@ -236,7 +296,7 @@ impl Machine {
                 }
                 out
             };
-            return Some(Machine::Campfire(Campfire { progress: arr(be, "CookingTimes"), total: arr(be, "CookingTotalTimes") }));
+            return Some(Machine::Campfire(Campfire { progress: arr(be, "CookingTimes"), total: arr(be, "CookingTotalTimes"), crackles: 0, asleep: None }));
         }
         if ty == "beacon" {
             be.remove("Levels");

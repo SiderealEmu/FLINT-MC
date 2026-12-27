@@ -2,7 +2,8 @@ name: companion
 
 # Builds the optional Java companion mod (companion/) whenever it changes, and keeps the
 # jar as an artifact. Linux only and about a minute: the build is plain javac against the
-# Minecraft client jar (see companion/Build.java).
+# Minecraft client jar (see companion/Build.java). `neoforge` also lets NeoForge's installer make
+# its version of the game, and checks the mod's hooks against that.
 on:
   push:
     paths:
@@ -29,7 +30,7 @@ jobs:
           java-version: '25'
       - name: Build the mod
         working-directory: companion
-        run: java Build.java
+        run: java Build.java neoforge
       - uses: actions/upload-artifact@v4
         with:
           name: flint-companion
