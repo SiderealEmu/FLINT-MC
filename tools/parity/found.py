@@ -9,7 +9,7 @@ Data packs run functions in the middle of things: an advancement's reward as its
 enchantment's `run_function` as a blow falls. Whether the item is spent by then, the harm done, the entity
 gone, is what such packs live on. `pack` writes a data pack (for both worlds, before their servers start) with
 an advancement for every trigger, and vanilla's enchantments with functions added to what they do; all of them
-write down what they find of whom they run for and of the nearest one beside them. `play` then has a player do
+write down what they find of whom they run for, of the nearest one beside them and of the blocks in front. `play` then has a player do
 all of DEEDS on both servers (flat worlds, offline mode, no anticheat, RCON password "parity"); any other tool may play as
 well (herd_fuzz.py, brew_fuzz.py... with PACKS=FOLDER), as with deeds.py, which looks at which conditions are met.
 `compare` puts what was found next to each other, one deed after another of each player. With a second vanilla
@@ -38,15 +38,21 @@ SelectedItem Inventory foodLevel foodSaturationLevel XpLevel XpP Score SelectedI
 OF_NEAR = OF_ALL[:11] + "SelectedItem Item inGround life pickup InLove Age Tame AngerTime Sheared Bred Saddle Passengers ExplosionRadius Fuse".split()
 SCORES = {
     "health": "health", "food": "food", "armor": "armor", "xp": "xp", "level": "level", "deaths": "deathCount", "kills": "totalKillCount", "slain": "playerKillCount",
-    **{k: f"minecraft.custom:minecraft.{k}" for k in "damage_dealt damage_taken damage_absorbed damage_blocked_by_shield damage_resisted mob_kills player_kills animals_bred "
-       "fish_caught target_hit eat_cake_slice fill_cauldron use_cauldron traded_with_villager enchant_item".split()},
+    **{k: f"minecraft.custom:minecraft.{k}" for k in "damage_dealt damage_dealt_absorbed damage_dealt_resisted damage_taken damage_absorbed damage_blocked_by_shield damage_resisted mob_kills "
+       "player_kills animals_bred fish_caught target_hit eat_cake_slice fill_cauldron use_cauldron clean_armor talked_to_villager traded_with_villager enchant_item bell_ring drop jump "
+       "interact_with_anvil interact_with_campfire interact_with_crafting_table interact_with_lectern open_chest play_noteblock tune_noteblock play_record pot_flower sleep_in_bed".split()},
 }
+# What is counted of the things a deed is about: what lies in the hand, the block that is dug, whoever is there.
+COUNTED = {"used": "held", "broken": "held", "dropped": "held", "picked_up": "held", "mined": "block", "killed": "mob"}
 WHO = ("attacker", "victim", "damaging_entity")
+# The blocks in front of Ann are looked at too: each time they are copied into a row of chunks which are there but do not
+# tick (two away from what is kept loaded), PER copies to a chunk, where `compare` finds them in the saved world.
+FRONT, SHELF, PER = ((-1, 1), (-61, -58), (1, 4)), (1600, -64, 32), (5, 94, 4)
 # What a player does, step by step: commands, what pack_play.py's client sends, and how many ticks go by. `$` is
 # what lies in the hand; each of them is done with one of it, with three, and by a player in creative mode.
 HAND = "item replace entity Ann weapon.mainhand with "
 MOB = "summon {} 0.5 -60 2.5 {{NoAI:1b,Silent:1b,PersistenceRequired:1b{}}}"
-CLICK, UP = ("click", (0, -61, 2), 1), ("click", (0, -60, 2), 1)
+CLICK, UP, FACE = ("click", (0, -61, 2), 1), ("click", (0, -60, 2), 1), ("click", (0, -60, 2), 2)
 
 
 def deeds():
@@ -61,19 +67,24 @@ def deeds():
     for i in "snowball egg ender_pearl splash_potion[potion_contents=harming] lingering_potion[potion_contents=harming] experience_bottle wind_charge firework_rocket ender_eye".split():
         yield f"throw {i}", [HAND + i + " $", ("use",), 1, 25]
         yield f"throw {i} at a zombie", [MOB.format("zombie", ",Health:3f"), 1, HAND + i + " $", ("walk", 0.5, -60, 0.6), ("use",), 1, 10]
+    for i in """writable_book written_book[written_book_content={title:x,author:x,pages:[y]}] knowledge_book[recipes=[stick]] spyglass goat_horn[instrument=ponder_goat_horn] bundle[bundle_contents=[{id:stone}]]
+            glass_bottle map iron_helmet elytra leather_horse_armor carrot_on_a_stick debug_stick compass clock shield trident firework_rocket filled_map""".split():
+        yield f"use {i}", [HAND + i + " $", ("use",), 3, ("rest", 0.1), ("release",), 2, ("close",)]
+        yield f"use {i} twice", [HAND + i + " $", ("use",), 1, ("rest", 0.1), ("release",), 1, ("use",), 1, ("close",), 1]
     on = {
         "grass_block": "bone_meal iron_shovel iron_hoe", "oak_log": "iron_axe", "waxed_copper_block": "iron_axe", "copper_block": "honeycomb", "exposed_copper": "iron_axe", "tnt": "flint_and_steel fire_charge",
         "candle": "flint_and_steel air", "campfire[lit=false]": "flint_and_steel", "campfire": "beef iron_shovel water_bucket", "cake": "air candle", "composter": "wheat_seeds pumpkin_pie", "composter[level=8]": "air",
-        "water_cauldron[level=3]": "bucket glass_bottle leather_boots[dyed_color=255]", "cauldron": "water_bucket lava_bucket potion[potion_contents=water]", "lava_cauldron": "bucket",
+        "water_cauldron[level=3]": "bucket glass_bottle leather_boots[dyed_color=255] white_banner[banner_patterns=[{pattern:stripe_top,color:red}]] red_shulker_box", "water_cauldron": "potion[potion_contents=water]", "cauldron": "water_bucket lava_bucket potion[potion_contents=water]", "lava_cauldron": "bucket",
         "beehive[honey_level=5]": "shears glass_bottle", "pumpkin": "shears", "jukebox": "music_disc_cat", "lectern": "written_book writable_book", "flower_pot": "poppy", "potted_poppy": "air",
         "respawn_anchor": "glowstone", "respawn_anchor[charges=1]": "air", "chiseled_bookshelf": "book", "decorated_pot": "stick", "lodestone": "compass", "end_portal_frame": "ender_eye", "obsidian": "end_crystal",
         "note_block": "air", "lever": "air stone", "oak_door": "air", "chest": "air stone", "crafting_table": "air", "enchanting_table": "air", "anvil": "air", "bell": "air", "dragon_egg": "air", "sweet_berry_bush[age=3]": "air bone_meal",
-        "cave_vines[berries=true]": "air", "target": "air", "oak_sign": "red_dye honeycomb air", "red_bed[part=head]": "air", "suspicious_sand": "brush", "sculk_shrieker": "air", "shelf": "stone", "oak_shelf": "stone air", "water": "bucket glass_bottle lily_pad",
+        "cave_vines[berries=true]": "air", "target": "air", "oak_sign": "red_dye honeycomb air", "red_bed[part=head]": "air", "suspicious_sand": "brush", "sculk_shrieker": "air", "oak_shelf": "stone air", "water": "bucket glass_bottle lily_pad",
         "lava": "bucket", "powder_snow": "bucket", "vault": "trial_key", "spawner": "pig_spawn_egg",
     }
     for block, items in on.items():
         for i in items.split():
             yield f"{i} on {block}", [f"setblock 0 -60 2 {block}", 1, HAND + i + " $", UP, 1, ("rest", 0.1), 2, ("close",)]
+            yield f"{i} on the front of {block}", [f"setblock 0 -60 2 {block}", 1, HAND + i + " $", FACE, 1, ("rest", 0.1), FACE, 2, ("close",)]
             if block in ("water", "lava", "powder_snow"):
                 yield f"{i} into {block}", [f"fill 0 -61 1 0 -61 3 {block}", HAND + i + " $", "tp Ann 0.5 -60 0.5 0 50", 1, ("rest", 0.1), ("use",), 2]
     touch = {
@@ -143,6 +154,7 @@ def deeds():
         yield f"effect {e}", [f"effect give Ann {e} 1", 2, "damage Ann 2 generic", 25]
     for d in ("the_nether", "the_end"):
         yield f"to {d}", [f"execute in {d} run tp Ann 0.5 90 0.5", 5, "execute in overworld run tp Ann 0.5 -60 0.5", 5]
+    yield "a vault opened", ["setblock 0 -60 2 vault", 45, HAND + "trial_key $", UP, 4]
     yield "a recipe", ["recipe give Ann stick", 2]
     yield "to bed", ["setblock 0 -60 2 red_bed[part=foot]", "setblock 0 -60 3 red_bed[part=head]", "time set midnight", 1, UP, 4, "tp Ann 0.5 -60 0.5", 2]
     yield "a cure", [f"summon zombie_villager 0.5 -60 2.5 {{NoAI:1b,Silent:1b,ConversionTime:2}}", "data modify entity @n[type=zombie_villager] ConversionPlayer set from entity Ann UUID", 5]
@@ -154,19 +166,38 @@ def deeds():
     yield "an equipped mob", [MOB.format("pig", ",equipment:{saddle:{id:saddle}}"), 1, ("touch", "pig"), 3, "ride Ann dismount", 2]
 
 
+def about(acts):
+    """What lies in the hand, the block in front and who is there, for COUNTED."""
+    last = lambda pattern, other: ([m for a in acts if isinstance(a, str) for m in re.findall(pattern, a)] or [other])[-1]  # noqa: E731
+    return {"held": last(r"weapon\.mainhand with (?!air)(\w+)", "stone"), "block": last(r"^setblock 0 -60 2 (\w+)", "stone"), "mob": last(r"^summon (?!item )(\w+)", "zombie")}
+
+
 def pack(jar, folder, *only):
     files = {"pack.mcmeta": {"pack": {"description": "found", "min_format": 129, "max_format": 129}}}
     fn = lambda name, lines: files.__setitem__(f"data/f/function/{name}.mcfunction", "\n".join(lines) + "\n")
     short = {k: f"f.{i}" for i, k in enumerate(SCORES)}
     fn("load", [f"scoreboard objectives add {short[k]} {c}" for k, c in SCORES.items()])
-    files["data/minecraft/tags/function/load.json"] = {"values": ["f:load"]}
+    files["data/minecraft/tags/function/load.json"] = {"values": ["f:load", "f:counted"]}
+    things = [about(acts) for _, acts in deeds()]
+    fn("counted", [f"scoreboard objectives add f.{k}.{x} minecraft.{k}:minecraft.{x}" for k, of in COUNTED.items() for x in sorted({t[of] for t in things})])
+    fn("count", [f"$execute store result storage f:f said[-1].s_{k} int 1 run scoreboard players get @s f.{k}.$({of})" for k, of in COUNTED.items()])
+    fn("begin", [f"$scoreboard players set @a f.{k}.$({of}) 0" for k, of in COUNTED.items()])
     at = "storage f:f said[-1]"
+    # (Number n of the copies is at x, y, z of chunk c.)
+    fn("load", [*files["data/f/function/load.mcfunction"].splitlines(), "scoreboard objectives add f.shot dummy", f"execute in overworld run forceload add {SHELF[0]} 0 {SHELF[0] + 63} 0",
+                *(f"scoreboard players set #{n} f.shot {n}" for n in {3, 4, 16, *PER})])
+    op = lambda *of: [f"scoreboard players operation #{a} f.shot {o} #{b} f.shot" for a, o, b in of]
+    fn("shot", ["scoreboard players add #n f.shot 1", f"execute store result {at}.shot int 1 run scoreboard players get #n f.shot", *op(("c", "=", "n")),
+                *(x for k, n in zip("xzy", (PER[0], PER[2], PER[1])) for x in op((k, "=", "c"), (k, "%=", n), ("c", "/=", n))),
+                *op(("x", "*=", 3), ("y", "*=", 4), ("z", "*=", 4), ("c", "*=", 16), ("x", "+=", "c")),
+                *(f"execute store result storage f:f at.{k} int 1 run scoreboard players {'add' if n > 0 else 'remove'} #{k} f.shot {abs(n)}" for k, n in zip("xyz", SHELF)), "function f:copy with storage f:f at"])
+    fn("copy", ["$execute in overworld run clone " + " ".join(str(k[i]) for i in (0, 1) for k in FRONT) + " $(x) $(y) $(z) strict"])
     fn("look", [f"data modify {at}.d set from storage f:f deed", f"execute if entity @s[type=player] run data modify {at}.who set from entity @s UUID",
                 *(f"data modify {at}.{k} set from entity @s {k}" for k in OF_ALL),
-                *(f"execute if entity @s[type=player] store result {at}.s_{k} int 1 run scoreboard players get @s {short[k]}" for k in SCORES),
+                *(f"execute if entity @s[type=player] store result {at}.s_{k} int 1 run scoreboard players get @s {short[k]}" for k in SCORES), "execute if entity @s[type=player] run function f:count with storage f:f of",
                 "tag @s add f.me", "execute at @s as @n[tag=!f.me,distance=..8,type=!marker] run function f:near", "tag @s remove f.me",
                 *(f"execute at @s store result {at}.n_{k} int 1 if entity @e[type={t},distance=..8]" for k, t in
-                  {"items": "item", "orbs": "experience_orb", "arrows": "#arrows", "all": "!player"}.items())])
+                  {"items": "item", "orbs": "experience_orb", "arrows": "#arrows", "all": "!player"}.items()), "function f:shot"])
     fn("near", [f"data modify {at}.near set value {{}}", *(f"data modify {at}.near.{k} set from entity @s {k}" for k in OF_NEAR)])
 
     # (While everything is made ready for the next deed nothing is written down.)
@@ -221,10 +252,35 @@ def tidy(k, x):
     return x
 
 
+def shots(world):
+    """The blocks of copy number n, as {"block x y z": what stood there}."""
+    import world_swap as ws
+    path = next(iter(glob.glob(f"{world}/dimensions/minecraft/overworld/region/r.3.0.mca") or glob.glob(f"{world}/region/r.3.0.mca")), None)
+    there, land = ws.chunks(path) if path else {}, {}
+    for c in range(4):
+        if read := there.get((SHELF[0] // 16 + c) % 32 + SHELF[2] // 16 * 32):
+            chunk = read()
+            data = {(b["x"], b["y"], b["z"]): b for b in chunk.get("block_entities", ())}
+            land[c] = {int(re.sub(r"\D", "", str(x["Y"]))) * (-1 if str(x["Y"]).startswith("-") else 1): x["block_states"][1] for x in chunk["sections"] if "block_states" in x}, data
+
+    def of(n):
+        x, z, y, c = n % PER[0], n // PER[0] % PER[2], n // PER[0] // PER[2] % PER[1], n // PER[0] // PER[2] // PER[1]
+        blocks, data = land.get(c, ({}, {}))
+        out = {}
+        for i in range(48):
+            dx, dy, dz = i % 3, i // 3 % 4, i // 12
+            bx, by, bz = x * 3 + dx, SHELF[1] + y * 4 + dy, z * 4 + dz
+            row, more = blocks.get(by >> 4), data.get((SHELF[0] + c * 16 + bx, by, SHELF[2] + bz))
+            more = {k: v for k, v in (more or {}).items() if k not in ("x", "y", "z", "keepPacked", "id")}
+            out[f"block {FRONT[0][0] + dx} {FRONT[1][0] + dy} {FRONT[2][0] + dz}"] = (row[(by & 15) * 256 + bz * 16 + bx] if row else None, json.dumps(more, sort_keys=True))
+        return out
+    return of
+
+
 def heard(world):
     """What was found, by who (the end of the UUID, 0: no player) and what ran the function, one after another."""
     import world_swap as ws
-    out, order = collections.defaultdict(list), collections.defaultdict(list)
+    out, order, blocks = collections.defaultdict(list), collections.defaultdict(list), shots(world)
     for path in glob.glob(f"{world}/data/f/command_storage.dat") or glob.glob(f"{world}/data/**/*command_storage*f*", recursive=True):
         raw = open(path, "rb").read()
         said = ws.nbt(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
@@ -232,6 +288,7 @@ def heard(world):
             near = e.pop("near", None)
             flat = {"near": near is not None} | {k: tidy(k, x) for k, x in e.items()} | {f"near.{k}": tidy(k, x) for k, x in (near or {}).items()}
             who = flat.pop("who", None)
+            flat |= blocks(int(flat.pop("shot", 0)))
             key = flat.pop("d", ""), str(who[1][-1] if who else "nobody"), flat.pop("t")
             out[key].append(flat)
             order[key[0]].append(key[2])
@@ -262,7 +319,7 @@ def compare(worlds):
         for who, i, x, y in found[:show]:
             print(f"    {who} the {i + 1}th\n      V {x}\n      F {y}")
     for t, l in sorted(often.items()):
-        print(f"{t}: not as often: " + ", ".join(f"{who}: {a} and {b}" for who, a, b in l[:6]))
+        print(f"{t}: not as often: " + ", ".join(f"{who}: {a} and {b}" for who, a, b in l[:max(show, 6)]))
     # The same moments in another order: which of two that came one after the other came later.
     swapped = collections.defaultdict(list)
     for deed, a in v_order.items():
@@ -298,6 +355,8 @@ def play(v, f, reports, only=()):
             s.step(2)
             if way == "creative":
                 s.r.cmd("gamemode creative Ann")
+            s.r.cmd("data modify storage f:f of set value " + json.dumps(about(acts)))
+            s.r.cmd("function f:begin with storage f:f of")
             s.r.cmd(f"data modify storage f:f deed set value {json.dumps(name)}")
             for a in acts:
                 s.step(a) if isinstance(a, int) else s.do(a)

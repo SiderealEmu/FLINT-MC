@@ -615,8 +615,7 @@ what it sends.
   the X25519 and HKDF-SHA256 key exchange that 26.4 brought in (a key and IV for each
   direction, and an HMAC that proves both sides saw the same exchange). Bedrock
   players are checked against Xbox Live (the multiplayer token signed by Minecraft's
-  authorization service, or the older Mojang-rooted certificate chain), and their
-  connection is encrypted with AES-256 after a P-384 key exchange, with a checksum on
+  authorization service), and their connection is encrypted with AES-256 after a P-384 key exchange, with a checksum on
   every batch.
 - World generation: new worlds get vanilla's terrain, biomes, caves and structures from the
   seed (or superflat with `level_type = "flat"`), generated on background threads.
@@ -2122,7 +2121,7 @@ bind = "0.0.0.0:19132"        # forward UDP and TCP: NetherNet signals over TCP,
 compression_threshold = 256
 nethernet = true              # NetherNet (WebRTC), how Bedrock 1.26.60+ joins; RakNet stays on
 quick_join = true             # send the land around a player who joins before their game asks for it
-lan_visibility = true         # answer LAN discovery (UDP 7551) to appear under LAN games
+lan_visibility = true         # answer LAN discovery (UDP 7551, local network only) to appear under LAN games
 split_screen = true           # let a console's extra split-screen players join
 display_entity = false        # item displays by an entity of Flint's own (not seen on a device yet)
 hull_entity = false           # ships and the like in whole pieces, not block by block (not seen on a device yet)

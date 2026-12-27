@@ -300,9 +300,7 @@ impl Sim {
             if waxed || copper_age(name) != 0 {
                 return Use::Pass;
             }
-            if let Some(pl) = self.players.get_mut(&id).filter(|pl| pl.survival_like()) {
-                damage_item(pl, slot, 1);
-            }
+            self.tool_wears(id, slot, 1);
             self.wake_statue(p, state);
             self.swing(id);
             return Use::Done;
