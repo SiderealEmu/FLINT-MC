@@ -6,6 +6,9 @@
 //! for a while is written down in one piece and compressed (LZ4), and is itself again the
 //! moment somebody reads it: that takes about as long as sending one packet.
 //!
+//! Where the game does not go on, one that lay there for a while is told again by somebody who knows
+//! what land looks like (`tight`): in a third of that, but it takes ten times as long.
+//!
 //! One that lay there for a minute will most likely lie there until the player goes elsewhere.
 //! It leaves the memory for a file ([`Cold`]), as databases do with what is rarely read. The
 //! system keeps what it has room for of that file, so mostly reading it is no slower.
@@ -21,6 +24,7 @@ use super::heights::Heights;
 use super::missing::Missing;
 use super::region::Raw;
 use super::ticks::Fresh;
+use super::tight;
 use super::zoomed::Spot;
 use crate::memory::Cold;
 use crate::nbt::{self, Compound};
@@ -160,7 +164,7 @@ impl Keep {
         true
     }
 
-    /// Pack a chunk that is stowed away a third smaller, for one that will stay so, and put it out
+    /// Pack a chunk that is stowed away into a third of the room, for one that will stay so, and put it out
     /// of memory if it can be `away`. Whether something of that was done now.
     pub fn harden(&self, away: bool) -> bool {
         // (Meanwhile others may glance at it, but not unpack it.)
@@ -170,23 +174,24 @@ impl Keep {
         }
     }
 
-    /// To be called every five seconds. Whether the chunk is stowed away and nobody has looked into
-    /// it for a minute.
-    pub fn rested(&self) -> bool {
+    /// To be called every five seconds. For how many times the chunk was stowed away and nobody had
+    /// looked into it since the time before (up to `RESTED`).
+    pub fn rests(&self) -> u8 {
         match &*self.what.read() {
-            What::Stowed(s) => s.body.rested(),
-            What::Open(_) => false,
+            What::Stowed(s) => s.body.rests(),
+            What::Open(_) => 0,
         }
     }
 
     /// Bring a chunk back that `harden` put out of memory: somebody will read it soon, who may not
-    /// wait for a disk. Whether it was done now.
-    pub fn fetch(&self) -> bool {
+    /// wait for a disk. If they will do so very `soon` it is as quick to unpack as it was before
+    /// `harden`. Whether anything was done now.
+    pub fn fetch(&self, soon: bool) -> bool {
         let body = match &*self.what.read() {
             What::Stowed(s) => s.body.clone(),
             What::Open(_) => return false,
         };
-        body.fetch()
+        body.fetch(soon)
     }
 
     /// Make what was written to since the last time small again, if nobody has the chunk in
@@ -269,7 +274,8 @@ const HARD: u32 = 3;
 
 /// For how many rounds of five seconds nobody may have unpacked what is to lie on the disk. (What
 /// is read every now and then would be written there each time.)
-const RESTED: u8 = 12;
+pub const RESTED: u8 = 12;
+
 
 /// Bytes in a compressed piece. A copy is the same piece.
 #[derive(Clone)]
@@ -277,16 +283,16 @@ pub struct Small(Arc<Piece>);
 
 struct Piece {
     body: RwLock<Body>,
-    /// How many bytes they are unpacked.
-    len: u32,
+    /// How many sections the chunk has that they are. 0: they are something else.
+    sections: u8,
     /// For how many rounds nobody has unpacked it.
     rests: AtomicU8,
 }
 
 enum Body {
-    /// By LZ4.
-    Quick(Box<[u8]>),
-    /// By deflate: two thirds of that.
+    /// By LZ4, and how many bytes they are unpacked.
+    Quick(Box<[u8]>, u32),
+    /// Chunks by `tight`, in a third of that, others by deflate, in two thirds.
     Hard(Box<[u8]>),
     /// The same, on the disk as long as there is room.
     Away(Cold),
@@ -294,17 +300,27 @@ enum Body {
 
 impl Small {
     pub fn new(raw: &[u8]) -> Small {
+        Self::of(raw, 0)
+    }
+
+    /// `sections`: how many the chunk has that was written down, or 0 for anything else.
+    fn of(raw: &[u8], sections: usize) -> Small {
+        let sections = u8::try_from(sections).unwrap_or(0);
+        Small(Arc::new(Piece { body: RwLock::new(Self::quick(raw)), sections, rests: AtomicU8::new(0) }))
+    }
+
+    fn quick(raw: &[u8]) -> Body {
         let mut out = take_buffer();
         out.resize(lz4_flex::block::get_maximum_output_size(raw.len()), 0);
         let n = lz4_flex::block::compress_into(raw, &mut out).expect("there is room for the worst");
-        let body = RwLock::new(Body::Quick(out[..n].into()));
+        let body = Body::Quick(out[..n].into(), raw.len() as u32);
         keep_buffer(out);
-        Small(Arc::new(Piece { body, len: raw.len() as u32, rests: AtomicU8::new(0) }))
+        body
     }
 
-    /// For what will hardly be unpacked again: in two thirds of the room, for all copies, and on
-    /// the disk if it can be `away`. It takes 0.25 ms, and unpacking 0.1 in place of 0.03. Whether
-    /// something of that was done now.
+    /// For what will hardly be unpacked again: in less room, for all copies, and on the disk if it
+    /// can be `away`. It takes 0.3 ms, and unpacking as long in place of 0.03. Whether something of
+    /// that was done now.
     pub fn harden(&self, away: bool) -> bool {
         // (Meanwhile others may unpack it.)
         let g = self.0.body.upgradable_read();
@@ -312,9 +328,10 @@ impl Small {
             Body::Away(_) => return false,
             Body::Hard(_) if !away => return false,
             Body::Hard(b) => b.clone(),
-            Body::Quick(b) => {
+            Body::Quick(b, len) if self.0.sections > 0 => tight::pack(&unquick(b, *len), self.0.sections as usize, b.len()),
+            Body::Quick(b, len) => {
                 let mut out = take_buffer();
-                with_deflater(HARD, |d| d.raw(&self.quick(b), &mut out));
+                with_deflater(HARD, |d| d.raw(&unquick(b, *len), &mut out));
                 let body = out.as_slice().into();
                 keep_buffer(out);
                 body
@@ -325,30 +342,36 @@ impl Small {
         true
     }
 
-    /// Back from the disk. Whether it was done now.
-    fn fetch(&self) -> bool {
+    /// In memory again; if `soon`, as quick to unpack as it was before `harden`. Whether anything was
+    /// done now.
+    fn fetch(&self, soon: bool) -> bool {
         let g = self.0.body.upgradable_read();
-        let Body::Away(c) = &*g else { return false };
-        let body = Body::Hard(c.surely().into());
+        let body = match &*g {
+            Body::Away(c) => c.surely().into(),
+            Body::Hard(b) if soon => b.clone(),
+            _ => return false,
+        };
+        let body = if soon { Self::quick(&self.hard(&body)) } else { Body::Hard(body) };
         *RwLockUpgradableReadGuard::upgrade(g) = body;
         self.0.rests.store(0, Ordering::Relaxed);
         true
     }
 
-    /// To be called every five seconds. Whether nobody has unpacked it for a minute.
-    pub fn rested(&self) -> bool {
+    /// To be called every five seconds. For how many times nobody had unpacked it since the time
+    /// before (up to `RESTED`).
+    pub fn rests(&self) -> u8 {
         // (Two calls at once may count as one.)
         let n = self.0.rests.load(Ordering::Relaxed);
         if n < RESTED {
             self.0.rests.store(n + 1, Ordering::Relaxed);
         }
-        n == RESTED
+        n
     }
 
     pub fn unpack(&self) -> Vec<u8> {
         self.0.rests.store(0, Ordering::Relaxed);
         let away = match &*self.0.body.read() {
-            Body::Quick(b) => return self.quick(b),
+            Body::Quick(b, len) => return unquick(b, *len),
             Body::Hard(b) => return self.hard(b),
             Body::Away(c) => c.clone(),
         };
@@ -356,20 +379,19 @@ impl Small {
     }
 
     fn hard(&self, body: &[u8]) -> Vec<u8> {
-        let mut raw = Vec::with_capacity(self.0.len as usize);
-        assert!(inflate(false, body, &mut raw, usize::MAX) && raw.len() == self.0.len as usize, "it was packed by us");
+        if self.0.sections > 0 {
+            return tight::unpack(body, self.0.sections as usize);
+        }
+        let mut raw = Vec::new();
+        assert!(inflate(false, body, &mut raw, usize::MAX), "it was packed by us");
         raw
-    }
-
-    fn quick(&self, body: &[u8]) -> Vec<u8> {
-        lz4_flex::block::decompress(body, self.0.len as usize).expect("it was packed by us")
     }
 
     /// How many bytes it takes, in memory or on the disk.
     #[cfg(test)]
     pub fn size(&self) -> usize {
         match &*self.0.body.read() {
-            Body::Quick(b) | Body::Hard(b) => b.len(),
+            Body::Quick(b, _) | Body::Hard(b) => b.len(),
             Body::Away(c) => c.len(),
         }
     }
@@ -377,6 +399,10 @@ impl Small {
     pub fn is_away(&self) -> bool {
         matches!(&*self.0.body.read(), Body::Away(_))
     }
+}
+
+fn unquick(body: &[u8], len: u32) -> Vec<u8> {
+    lz4_flex::block::decompress(body, len as usize).expect("it was packed by us")
 }
 
 /// A chunk written down in one piece.
@@ -392,12 +418,20 @@ impl Stowed {
     /// None if something in it would not come out as it is.
     fn pack(c: &Chunk) -> Option<Stowed> {
         let mut out = take_buffer();
+        Self::write(c, &mut out)?;
+        let body = Small::of(&out, c.sections.len());
+        keep_buffer(out);
+        Some(Stowed { body, dim: c.dim, missing: c.missing.clone(), fresh: c.fresh.clone() })
+    }
+
+    /// All that is written down. (`tight` reads it part by part.)
+    pub(super) fn write(c: &Chunk, out: &mut Vec<u8>) -> Option<()> {
         // First how much room the cubes will need, all in one block.
         let mut cubes = Cubes::default();
         out.extend([0; 4]);
         for s in c.sections.iter() {
             for v in [&s.blocks, &s.biomes] {
-                put_with(v, &mut out, &mut cubes);
+                put_with(v, out, &mut cubes);
             }
             [s.non_air, s.fluids, s.ticking].iter().for_each(|v| out.extend(v.to_le_bytes()));
         }
@@ -410,7 +444,7 @@ impl Stowed {
                 }
                 Lit::Bricks(b) => {
                     out.push(2);
-                    cubes.put(b.raw(), &mut out);
+                    cubes.put(b.raw(), out);
                 }
             }
         }
@@ -421,23 +455,21 @@ impl Stowed {
             }
             Heights::Small(b) => {
                 out.push(1);
-                cubes.put(b.raw(), &mut out);
+                cubes.put(b.raw(), out);
             }
         }
         out[..4].copy_from_slice(&(cubes.room as u32).to_le_bytes());
         let at = out.len();
         out.extend([0; 4]);
-        c.extra.write(&mut out)?;
+        c.extra.write(out)?;
         let len = (out.len() - at - 4) as u32;
         out[at..at + 4].copy_from_slice(&len.to_le_bytes());
         out.extend((c.block_entities.len() as u32).to_le_bytes());
         for (at, be) in &c.block_entities {
             out.extend(at.to_le_bytes());
-            put(be, &mut out)?;
+            put(be, out)?;
         }
-        let body = Small::new(&out);
-        keep_buffer(out);
-        Some(Stowed { body, dim: c.dim, missing: c.missing.clone(), fresh: c.fresh.clone() })
+        Some(())
     }
 
     fn unpack(&self) -> Chunk {
@@ -474,9 +506,9 @@ impl Stowed {
 }
 
 /// In place of the number of bits: they are in cubes, and those know their palette.
-const BRICKS: u8 = 0x80;
+pub(super) const BRICKS: u8 = 0x80;
 /// The same of biomes kept as cells.
-const CELLS: u8 = 0x81;
+pub(super) const CELLS: u8 = 0x81;
 
 /// The cubes written so far.
 #[derive(Default)]
@@ -752,13 +784,13 @@ mod tests {
         assert!(k.is_stowed(), "a glance leaves it stowed");
         assert!(k.harden(false) && !k.harden(false), "once is enough");
         assert_eq!(whole(&k.glance()), was);
-        assert!(!k.fetch() && k.harden(true) && !k.harden(true) && !k.harden(false));
+        assert!(k.fetch(true) && !k.fetch(true) && k.harden(true) && !k.harden(true) && !k.harden(false));
         assert_eq!(whole(&k.glance()), was);
-        assert!(k.fetch() && !k.fetch() && k.is_stowed());
+        assert!(k.fetch(false) && !k.fetch(false) && k.fetch(true) && !k.fetch(true) && k.is_stowed());
         assert_eq!(whole(&k.glance()), was);
         assert!(k.harden(true));
         assert_eq!(whole(&k.read()), was);
-        assert!(!k.is_stowed() && !k.harden(true) && !k.fetch() && !k.stow(), "somebody has just looked");
+        assert!(!k.is_stowed() && !k.harden(true) && !k.fetch(true) && !k.stow(), "somebody has just looked");
         assert!(k.stow());
         Arc::make_mut(&mut *k.write()).set(1, 70, 1, 1);
         assert_eq!(k.read().get(1, 70, 1), 1);
@@ -783,16 +815,16 @@ mod tests {
         let raw: Vec<u8> = (0..20_000u32).flat_map(|i| (i * i % 97).to_le_bytes()).collect();
         let (a, b) = (Small::new(&raw), Small::new(&raw));
         for i in 0..RESTED {
-            assert!(!a.rested() && !b.rested());
+            assert!(a.rests() != RESTED && b.rests() != RESTED);
             if i == 5 {
                 assert!(b.unpack() == raw);
             }
         }
-        assert!(a.rested() && a.harden(true) && !b.rested());
+        assert!(a.rests() == RESTED && a.harden(true) && b.rests() != RESTED);
         assert!(a.is_away() && !b.is_away() && a.unpack() == raw && b.unpack() == raw);
         // What was needed again stays for another minute.
-        assert!((0..RESTED).all(|_| !b.rested()) && b.rested());
-        assert!((0..RESTED).all(|_| !a.rested()) && a.rested() && a.fetch() && !a.rested());
+        assert!((0..RESTED).all(|_| b.rests() != RESTED) && b.rests() == RESTED);
+        assert!((0..RESTED).all(|_| a.rests() != RESTED) && a.rests() == RESTED && a.fetch(false) && a.rests() != RESTED);
     }
 
     /// It can be unpacked by many while it is hardened.
@@ -811,7 +843,7 @@ mod tests {
                             if n == i * 2 {
                                 s.harden(i % 2 == 0);
                             } else if n == i * 2 + 1 {
-                                s.fetch();
+                                s.fetch(true);
                             }
                         }
                     });

@@ -56,6 +56,7 @@ pub mod safe_spawn;
 pub mod sites;
 mod slim;
 pub mod ticks;
+mod tight;
 pub mod view;
 pub mod walks;
 #[cfg(test)]
@@ -146,11 +147,18 @@ const ENCODED_SECS_ALONE: u32 = 3;
 const NOBODY_NEAR: i32 = 2;
 
 /// At most so many chunks are packed harder at once (`stow::Keep::harden`).
-const HARDENED: usize = 300;
+const HARDENED: usize = 1000;
+
+/// For so many rounds of `World::stow_idle` (five seconds each) nobody may have looked at a chunk that
+/// is packed harder, if the game goes on elsewhere. (Who walks and sees 16 chunks far leaves none alone
+/// that long ahead of them: it would be unpacked again at once.)
+const LEFT_ALONE: u8 = 4;
 
 /// So many chunks further than the game goes on, land is in memory: who flies there takes a
 /// second or two, and it is read from the disk by then (`World::fetch_around`).
 const AHEAD: i32 = 3;
+/// And so many further it is packed no harder than what the game itself may unpack in passing.
+const NEXT: i32 = 1;
 
 /// An encoding that went to this many players was worth making small.
 const MANY_USES: u32 = 8;
@@ -2056,10 +2064,11 @@ impl World {
         near >= 0 && !self.views.near(pos, near + 1)
     }
 
-    /// Whether a chunk is so far from where the game goes on that it can lie on the disk.
-    fn far_out(&self, pos: ChunkPos) -> bool {
+    /// Whether a chunk is more than `ahead` further out than the game goes on: `fetch_around` comes
+    /// for it before the game gets there.
+    fn far_out(&self, pos: ChunkPos, ahead: i32) -> bool {
         let near = self.near.load(Ordering::Relaxed);
-        near < 0 || !self.views.near(pos, near + 1 + AHEAD + 1)
+        near < 0 || !self.views.near(pos, near + 1 + ahead + 1)
     }
 
     /// A player came into this chunk: what the game will read there and a little further on is in
@@ -2075,7 +2084,8 @@ impl World {
         for p in all {
             let l = self.shards[p.shard()].read().get(&p).cloned();
             if let Some(l) = l {
-                l.chunk.fetch();
+                let away = (p.x - center.x).abs().max((p.z - center.z).abs());
+                l.chunk.fetch(away <= near + 1 + NEXT);
             }
         }
     }
@@ -3148,9 +3158,11 @@ impl World {
                 if quiet >= ENCODED_SECS || quiet >= ENCODED_SECS_ALONE && l.is_encoded() && alone(pos) {
                     l.drop_encoded();
                 }
-                let rested = l.chunk.rested();
-                if quiet >= ENCODED_SECS && hard < HARDENED && l.chunk.harden(rested && self.far_out(pos)) {
-                    hard += 1;
+                let rests = l.chunk.rests();
+                // (Near players somebody may still come by.)
+                let rested = rests == stow::RESTED;
+                if hard < HARDENED && (rested || rests >= LEFT_ALONE && self.far_out(pos, NEXT)) {
+                    hard += l.chunk.harden(rested && quiet >= ENCODED_SECS && self.far_out(pos, AHEAD)) as usize;
                 }
             }
         }
