@@ -130,6 +130,19 @@ def _answer(event: str, value):
         return _ALLOW[event]
 
 
+def _never_that(of: str, block: str) -> str | None:
+    """What to say of `block == "stone"` or `block == "minecraft:grass_block"`: a block is its whole id, with its state."""
+    try:
+        whole = server.turned_block(block, "none", "none")
+    except server.ServerError:
+        return f"there is no block {block!r}"
+    if whole == block:
+        return None
+    if "[" in whole:
+        return f"{of} is never {block!r}, but with its state, such as {whole!r}: {of}.startswith({whole.partition('[')[0] + '['!r}) asks for all of them"
+    return f"{of} is never {block!r}, but the whole id, {whole!r}"
+
+
 _too_late = set()
 
 
@@ -302,6 +315,9 @@ class _Plugin:
         try:
             for level, line in _building:
                 server.log(level, line)
+            for place, of, block in _flint_project.blocks:
+                if why := _never_that(of, block):
+                    server.log("warn", f"{place}: {why}")
             for command in _commands.commands.values():
                 server.register_command(command.spec)
             _words.register()

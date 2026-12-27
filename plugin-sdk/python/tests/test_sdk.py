@@ -320,6 +320,26 @@ class Events(unittest.TestCase):
             run.events.on_timer(number)
         self.assertEqual([line[:40] for _, _, line in run.take()], ["what on.chat returned came too late: it "])
 
+    def test_words_are_as_good_as_their_texts(self):
+        run = Run("from flint_plugin import *", dimensions=[SimpleNamespace(dimension=None, id="mypack:moon")])
+        t = run.types
+        mode = t.GameMode.SURVIVAL
+        self.assertTrue(mode == "survival" and "Survival" == mode and mode == t.GameMode.SURVIVAL and mode != "creative" and mode != t.GameMode.CREATIVE and mode != 1)
+        self.assertTrue(t.Hand.MAIN_HAND == "main_hand" == t.Hand.MAIN_HAND and t.Hand.MAIN_HAND == "main-hand")
+        self.assertEqual((f"{mode}", {mode: 1}["survival"], {"creative", "survival"} & {mode}), ("survival", 1, {"survival"}))
+        run.enable()
+        nether = t.Dimension.NETHER
+        self.assertTrue(nether == "minecraft:the_nether" and nether == "the_nether" and nether == "nether" and nether != "overworld" and nether != "mypack:sun" and nether == t.Dimension.NETHER)
+        self.assertEqual(f"{nether}", "minecraft:the_nether")
+
+    def test_blocks_that_nothing_ever_is_are_told(self):
+        whole = {"stone": "minecraft:stone", "minecraft:stone": "minecraft:stone", "minecraft:oak_log": "minecraft:oak_log[axis=y]"}
+        run = Run("from flint_plugin import *", turned_block=lambda block, *_: whole[block])
+        run.enable()
+        said = [run.sdk._run._never_that("block", block) for block in whole]
+        self.assertEqual(said[:2], ["block is never 'stone', but the whole id, 'minecraft:stone'", None])
+        self.assertIn("such as 'minecraft:oak_log[axis=y]': block.startswith('minecraft:oak_log[') asks", said[2])
+
     def test_what_python_has_and_a_plugin_has_not(self):
         run = Run("""
             import asyncio, sys, threading, time

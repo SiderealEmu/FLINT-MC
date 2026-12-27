@@ -144,6 +144,11 @@ A function takes what it needs of what the event tells, by the names in the guid
 An event cannot wait. An `async` function may do whatever it likes for as long as it likes, but what it returns after an
 `await` that had to wait comes too late (the log says so): decide before the first one.
 
+What stands for one of several words can be compared as a text: `player.game_mode == "survival"`,
+`player.location.dimension == "minecraft:the_nether"`. A block is its whole id with its state (`minecraft:stone`,
+`minecraft:oak_log[axis=y]`), and so are the ids of items and mobs without one. `flint-plugin build` says so where a plugin
+compares with what never is (`block == "stone"`) or reads what is nowhere (`player.hp`).
+
 ## Commands
 
 A command is a function. Its name is the command's, the first line of its text is the description, and its parameters are

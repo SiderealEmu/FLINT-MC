@@ -63,6 +63,30 @@ class Unknown(unittest.TestCase):
             self.assertEqual(self.odd(f"from flint_plugin import server\n{code}"), [], code)
         self.assertEqual(self.odd("from .mine import server\nserver.x()"), [])
 
+    def test_what_is_read_that_is_nowhere_is_told(self):
+        def odd(event, code, *more):
+            return [line.partition(": ")[2] for line in self.odd(f"from flint_plugin import *\nother = 1\n@on.{event}\ndef x({', '.join(more)}):\n    {code}")]
+
+        self.assertEqual(odd("join", "player.hp, player.health, player.location.world, player.name.upper(), player.held_item.amount", "player"), [f"there is no player.{a}: did you mean player.{b}?" for a, b in (("held_item.amount", "held_item.count"), ("hp", "health"), ("location.world", "location.dimension"))])
+        self.assertEqual(
+            odd("damage", "who.foo, attacker.name, cause.type, amount.real", "who", "attacker", "cause", "amount"),
+            [
+                "there is no attacker.name: attacker is a number, the id of an entity: server.get_entity(attacker) says who that is (on.damage tells player, amount, cause, attacker)",
+                "there is no cause.type: cause is a text (on.damage tells player, amount, cause, attacker)",
+                "there is no who.foo: it has id, uuid, name, edition, location, game_mode, health, max_health, food, level, op_level, held_item, sneaking (on.damage tells player, amount, cause, attacker)",
+            ],
+        )
+        self.assertEqual(odd("entity_death", "return entity.kind == 'zombie' or entity.kind in ('pig', 'a:b') or entity.name == 'x'", "entity"), [f"entity.kind is never '{kind}': it is the whole id, 'minecraft:{kind}'" for kind in ("pig", "zombie")])
+        self.assertEqual(odd("join", "player.game_mode == 'Survival' or player.game_mode == 'god'", "player"), ["player.game_mode is never 'god', but one of survival, creative, adventure, spectator"])
+        for code in ("player = other; player.hp", "[player.hp for player in other]", "f = lambda player: player.hp", "player.location.dimension == 'nether'", "player.__class__"):
+            self.assertEqual(odd("join", code, "player"), [], code)
+        self.assertEqual(self.odd("from flint_plugin import *\ndef x(player): player.hp"), [])
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "plugin.py").write_text("from flint_plugin import *\n@on.block_break\ndef x(player, block):\n    if block == 'stone' or block in ('a', 'b'): pass\n    match block:\n        case 'c' | 'd': pass", "utf-8")
+            blocks = []
+            self.assertEqual(build.unknown_in(Path(folder), [], blocks), [])
+        self.assertEqual(sorted(blocks), [("plugin.py:4", "block", one) for one in ("a", "b", "stone")] + [("plugin.py:5", "block", one) for one in "cd"])
+
     def test_names_that_nobody_gave_to_anything_are_told(self):
         self.assertEqual(
             self.odd("from flint_plugin import *\nimport json\n\ndef a(player):\n    log.info(jsn)\n    brodcast(json, player, Player, a, B.c, print)\n\nclass B:\n    c = [d for d in 'x']\n    e: Playr = c"),
