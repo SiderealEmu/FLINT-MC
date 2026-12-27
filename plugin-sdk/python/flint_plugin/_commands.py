@@ -165,6 +165,11 @@ def _named(p) -> str:
     return p.name.strip("_").replace("_", "-") or p.name
 
 
+def call_name(run) -> str:
+    """What a function calls the `CommandCall`."""
+    return next(iter(inspect.signature(run).parameters))
+
+
 class Command:
     def __init__(self, run, name=None, *, description=None, usage=None, aliases=(), op_level=0, permission=None, complete=None, forms=None):
         self.run = run
@@ -270,6 +275,8 @@ class Command:
             result = self.run(call, *given, **named)
         except Refuse as refused:
             return call.refuse(str(refused))
+        except (AttributeError, TypeError) as error:
+            raise self._no_player(call, error)
         if inspect.iscoroutine(result):
             return self._waits(call, result)
         # A text that comes back is the answer.
@@ -281,6 +288,14 @@ class Command:
             return call.reply(said) if isinstance(said, str) else said
         except Refuse as refused:
             call.refuse(str(refused))
+        except (AttributeError, TypeError) as error:
+            raise self._no_player(call, error)
+
+    def _no_player(self, call: CommandCall, error: Exception) -> Exception:
+        """Whoever wrote the command thought of players only."""
+        if not call.player and re.search(r"NoneType|: (player|entity|id) is None", str(error)):
+            error.args = (f"{error} (no player ran /{self.name}: `{call_name(self.run)}.player` is None then)",)
+        return error
 
     def candidates(self, call: CommandCall):
         call.args = call.args[len(self.words) :]

@@ -187,6 +187,7 @@ test('what is read of players and entities that is nowhere', async () => {
   assert.match(name, /^there is no attacker.name: attacker is a number, the id of an entity: server.getEntity\(attacker\) says/)
   assert.equal(more, 'there is no cause.type: cause is a text (onDamage is told player, amount, cause, attacker)')
   assert.match(odd('commands: { a: ({ player }) => player.foo, b: { c: { run({ player: who }) { who.opLevel.x } } } }').join(), /^there is no player.foo: it has id, uuid, .*,there is no who.opLevel.x: who.opLevel is a number$/)
+  assert.deepEqual(odd("commands: { a: call => call.player.hp + call.args.x, b(c) { const { player } = c, who = c.player; player.uid; who.heldItem.amount; c.player.sendMessage('x') }, c(call) { call = {}; call.player.hp }, d(player) { player.name } }").map(why => why.split(': ')[0].split(' was')[0]), ['there is no call.player.hp', 'there is no player.uid', 'there is no who.heldItem.amount', 'there is no c.player.sendMessage'])
   assert.equal(odd('onChat(event) { event.message }')[0], 'there is no event.message: there is no event object, and each value stands by itself (onChat is told player, message)')
   // What it is compared with.
   assert.deepEqual(odd("onBlockBreak(player, pos, block) { if (block === 'stone' || 'dirt' != block) return; switch (block) { case 'a': case 'b': } if (['c', 'd'].includes(block)) f(block === other, block.includes('ore')) }"), ['block: stone', 'block: dirt', 'block: a', 'block: b', 'block: c', 'block: d'])

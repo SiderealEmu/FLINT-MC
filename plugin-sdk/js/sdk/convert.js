@@ -67,7 +67,7 @@ const isWho = (where, name = where?.slice(where.lastIndexOf(' ') + 1) ?? '') => 
 function numbered(where, value, least, most) {
   const name = where?.slice(where.lastIndexOf(' ') + 1)
   const player = Object.hasOwn(people, name ?? '') || where?.startsWith('getPlayer: id')
-  if (typeof value === 'number' || value === undefined || (!player && !entities.includes(name))) return `a whole number from ${least} to ${most}`
+  if (typeof value === 'number' || (!player && !entities.includes(name))) return `a whole number from ${least} to ${most}`
   const wanted = player ? 'a player or its id' : 'an entity or its id'
   if (typeof value !== 'string') return wanted
   const uuid = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value)

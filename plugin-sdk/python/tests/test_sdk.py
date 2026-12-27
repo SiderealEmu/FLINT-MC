@@ -832,6 +832,12 @@ class Waiting(unittest.TestCase):
 
 
 class Keeping(unittest.TestCase):
+    def test_a_command_that_nobody_ran_is_told_of(self):
+        run = Run("from flint_plugin import *\n@command\ndef heal(call): server.set_health(call.player, 20)\n@command\nasync def who(it): it.reply(it.player.name)")
+        run.plugin.enable()
+        for name, given, said in (("heal", "call", "entity is None, not an entity or its id"), ("who", "it", "has no attribute 'name'")):
+            self.assertRegex(run.command(name, None)[-1][2], f"/{name} failed: .*{said}.* \\(no player ran /{name}: `{given}.player` is None then\\)")
+
     def test_storage_and_the_database(self):
         kept = {}
         run = Run(
@@ -845,6 +851,16 @@ class Keeping(unittest.TestCase):
         self.assertEqual((kept, storage["a"], storage.get("c", 3), "n" in storage, len(storage), sorted(storage)), ({"a": '{"b":[1,null]}', "n": "5"}, {"b": [1, None]}, 3, True, 2, ["a", "n"]))
         del storage["a"]
         self.assertRaises(KeyError, lambda: storage["a"])
+        # Places and items, as they are.
+        steve = run.player()
+        storage["homes"] = {"mine": steve.location, "all": [t.ItemStack("bread", 2), t.GameMode.CREATIVE, t.Dimension.NETHER, t.DbValue.Integer(5), t.DbValue.NULL]}
+        kept_home, (bread, *rest) = storage["homes"]["mine"], storage["homes"].all
+        self.assertEqual((kept_home.x, kept_home["dimension"], bread.id, bread.count, rest), (0.5, "minecraft:overworld", "bread", 2, ["creative", "minecraft:the_nether", {"integer": 5}, "null"]))
+        run.sdk.server.teleport(steve, kept_home)
+        self.assertEqual(run.take()[-1][2], steve.location)
+        run.sdk.server.give_item(steve, bread)
+        self.assertRaisesRegex(AttributeError, "there is no w: it has", lambda: kept_home.w)
+        self.assertRaisesRegex(TypeError, "storage keeps numbers", lambda: storage.update(a={1, 2}))
         run.take()
         run.answers["db_query"] = t.DbRows(["name", "points"], [[t.DbValue.Text("Steve"), t.DbValue.Integer(3)], [t.DbValue.NULL, t.DbValue.Real(0.5)]])
         self.assertEqual(db.all("SELECT", 1, "x", None, 2.5, b"y"), [{"name": "Steve", "points": 3}, {"name": None, "points": 0.5}])

@@ -13,7 +13,7 @@ import symtable
 import sys
 import tempfile
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -181,6 +181,8 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
     Into `blocks` go those that something is compared with: the place, what is compared, and the block."""
     odd, calls, meant = [], instead_of(defaults()), runpy.run_path(str(SDK / "_meant.py"))
     given, read, others = names_given(), api(), read_otherwise(defaults())
+    classes = {one.name: {way.name for way in one.body if isinstance(way, ast.FunctionDef)} for one in ast.parse((SDK / "_keep.py").read_text("utf-8")).body if isinstance(one, ast.ClassDef)}
+    kept = {"db": classes["Database"], "storage": classes["Storage"] | {*dir(MutableMapping)}}
     for file in own_files(folder):
         text = file.read_text("utf-8", "replace")
         try:
@@ -195,6 +197,11 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
             said = meant["nameless"](name, lines[line - 1], given, known, calls)
             odd.append((file, line, f"there is no {name}" + (f": {said}" if said else "")))
         ours = {name.asname or name.name for node in nodes if isinstance(node, ast.ImportFrom) and node.module == "flint_plugin" for name in node.names}
+        # (`db.execute(...)`, as other libraries have it.)
+        stored = {node.id for node in nodes if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)} | {node.arg for node in nodes if isinstance(node, ast.arg)}
+        for node in nodes:
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and (of := node.value.id) in kept and ours & {of, "*"} and of not in stored and node.attr not in kept[of]:
+                odd.append((file, node.lineno, f"{of} has no `{node.attr}`: {meant['kept'][of]}"))
         theirs = any(isinstance(node, ast.Name) and node.id == "server" and isinstance(node.ctx, ast.Store) or isinstance(node, ast.arg) and node.arg == "server" for node in nodes)
         if theirs or not ours & {"server", "*"}:
             continue

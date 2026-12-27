@@ -398,14 +398,15 @@ def welcome(player):
 ## Keeping things
 
 `storage` is a dict that is still there after a restart, for whatever JSON can say: `storage["round"] = 3`,
-`storage.get(player.uuid, 0)`. A list or a dict that you change has to be put back to be kept. For more, there is the
-[database](../guide/data.md#a-database):
+`storage.get(player.uuid, 0)`. Places and items can be kept as well: after `storage["spawn"] = player.location`,
+`server.teleport(player, storage["spawn"])` works. A list or a dict that you change has to be put back to be kept. For more,
+there is the [database](../guide/data.md#a-database):
 
 ```python
 db.batch("CREATE TABLE IF NOT EXISTS homes (owner TEXT, name TEXT, x REAL, y REAL, z REAL, PRIMARY KEY (owner, name))")
 db.run("INSERT OR REPLACE INTO homes VALUES (?, ?, ?, ?, ?)", player.uuid, "home", at.x, at.y, at.z)
 for row in db.all("SELECT name, x FROM homes WHERE owner = ?", player.uuid): ...
-found = db.get("SELECT * FROM homes WHERE owner = ? AND name = ?", player.uuid, "home")  # a dict, or None
+found = db.get("SELECT * FROM homes WHERE owner = ? AND name = ?", player.uuid, "home")  # found["x"] or found.x; or None
 ```
 
 The values can be one tuple or list as well (`(player.uuid, "home")`), or have names: `WHERE owner = :owner`, `{"owner": player.uuid}`.

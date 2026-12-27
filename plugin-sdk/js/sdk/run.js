@@ -222,7 +222,7 @@ function runCommand(sender, name, args) {
   const told = part.typed ? values.filter(({ name }) => !part.fixed.has(name)).map(({ value }) => value.val) : args
   // Whoever wrote the command thought of players only.
   const noPlayer = error => {
-    if (!player && error instanceof TypeError && /undefined|: player is /.test(error.message)) error.message += ` (no player ran /${name}: \`player\` is undefined then)`
+    if (!player && error instanceof TypeError && /undefined|: (player|entity|id|who|viewer|target) is /.test(error.message)) error.message += ` (no player ran /${name}: \`player\` is undefined then)`
     throw error
   }
   let done

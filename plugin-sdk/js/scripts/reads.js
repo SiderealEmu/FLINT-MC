@@ -61,13 +61,13 @@ function givenBy(node, known) {
 const oneOf = all => (all && !all.one ? { ...all, one: true } : undefined)
 
 /**
- * What `run` reads of its parameter `name`: `[position, path, whether it is called, the texts it is compared with]`. Nothing if
+ * What `run` reads of `name`, a parameter or what `pattern` makes in it: `[position, path, whether it is called, the texts it is compared with]`. Nothing if
  * that is something else further on.
  */
-function readOf(run, param, name) {
+function readOf(run, pattern, name) {
   const [found, sets] = [[], new Set()]
   let isElse = false
-  const makes = pattern => pattern !== param && (isElse ||= namesIn(pattern).has(name))
+  const makes = one => one !== pattern && (isElse ||= namesIn(one).has(name))
   each([...run.params, run.body], (node, parent) => {
     if (node.type === 'VariableDeclarator') makes(node.id)
     if (node.type === 'CatchClause' && node.param) makes(node.param)
@@ -92,15 +92,28 @@ function readOf(run, param, name) {
  */
 export function readsIn(program) {
   const found = []
-  const follow = (run, param, what) => {
+  const follow = (run, param, what, pattern = param) => {
     const name = param?.type === 'AssignmentPattern' ? param.left.name : param?.name
-    if (name && what) for (const [at, ...read] of readOf(run, param, name)) found.push([at, what, name, ...read])
+    if (name && what) for (const [at, ...read] of readOf(run, pattern, name)) found.push([at, what, name, ...read])
   }
   // Commands, and the words behind them.
   const of = command => {
     if (command?.type === 'ObjectExpression') return command.properties.forEach(own => of(bare(own.value)))
-    const player = isFunction(command) && command.params[0]?.type === 'ObjectPattern' && command.params[0].properties.find(own => named(own) === 'player')
-    if (player) follow(command, player.value, 'Player')
+    if (!isFunction(command)) return
+    const playerIn = pattern => pattern?.type === 'ObjectPattern' && pattern.properties.find(own => named(own) === 'player')?.value
+    const param = command.params[0]
+    if (playerIn(param)) return follow(command, playerIn(param), 'Player')
+    // `(call) => ...`: `call.player`, and names made of that.
+    const name = param?.type === 'Identifier' && param.name
+    if (!name) return
+    for (const [at, [of, ...path], ...read] of readOf(command, param, name)) if (of === 'player' && (path.length || read[1])) found.push([at, 'Player', `${name}.player`, path, ...read])
+    each(command.body, node => {
+      if (node.type !== 'BlockStatement') return
+      for (const { id, init } of node.body.flatMap(one => (one.type === 'VariableDeclaration' ? one.declarations : []))) {
+        const [of, path] = pathOf(init)
+        if (of === name) follow({ params: [], body: node }, path.length ? path.join() === 'player' && id : playerIn(id), 'Player', id)
+      }
+    })
   }
   // The names that always stand for what the server gave.
   const [known, times] = [new Map(), new Map()]

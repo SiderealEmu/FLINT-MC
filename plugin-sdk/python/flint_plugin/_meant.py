@@ -4,6 +4,13 @@ import re
 from difflib import get_close_matches
 
 
+#: What to say to whoever wants what these do not have.
+kept = {
+    "db": "did you mean db.all(sql, ...) or db.get(sql, ...), which ask, or db.run(sql, ...), which changes something?",
+    "storage": 'it is like a dict, so did you mean storage["visits"] = 3, storage.get("visits", 0) or del storage["visits"]?',
+}
+
+
 def hint(name: str, known, table: dict, call=lambda one: f"server.{one}") -> str | None:
     """What to say to somebody who asks for `name` of the functions `known`: what it is called here (`table` has
     other servers' names), or what is written like it."""

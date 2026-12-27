@@ -57,7 +57,8 @@ const ofSomebody = name => ['player', 'entity', 'mob'].includes(functions[name]?
 const calledFor = (of, name) => `server.${name}${ofSomebody(name) ? `(${of}${functions[name].length > 1 ? ', ...' : ''})` : ''}`
 /** What a line of code asks of `server` and the like that they do not have, or of others that only the server has. */
 export function asks(code = '', only) {
-  const calls = [...code.matchAll(/(?<![\w$.])(\w+)\s*\.\s*(\w+)(\s*\()?/g)].filter(([, of]) => !only || of === only)
+  // (`call.player.teleport(...)`, where a command keeps all it is given in one name.)
+  const calls = [...code.matchAll(/(?<![\w$.])((?:\w+\s*\.\s*)?player|\w+)\s*\.\s*(\w+)(\s*\()?/g)].filter(([, of]) => !only || of === only)
   const others = calls.filter(([, of]) => !Object.hasOwn(things, of))
   const [, of, name] = others.find(([, , name]) => Object.hasOwn(server, name)) ?? []
   return (
@@ -67,7 +68,7 @@ export function asks(code = '', only) {
 }
 /** Why nothing is there of which a line of code wants to know `property`: `player.data.kills`. */
 function unread(code = '', property) {
-  const [, of, name] = [...code.matchAll(/(?<![\w$.])(\w+)\s*\??\.\s*(\w+)\s*\??\.\s*(\w+)/g)].find(([, , , asked]) => asked === property) ?? []
+  const [, of, name] = [...code.matchAll(/(?<![\w$.])((?:\w+\s*\.\s*)?player|\w+)\s*\??\.\s*(\w+)\s*\??\.\s*(\w+)/g)].find(([, , , asked]) => asked === property) ?? []
   if (!of) return undefined
   return Object.hasOwn(server, name) && !Object.hasOwn(things, of) ? `there is no ${of}.${name}: did you mean ${calledFor(of, name)}?` : nothingAt(of, name, one => calledFor(of, one))
 }

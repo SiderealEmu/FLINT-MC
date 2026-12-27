@@ -87,6 +87,12 @@ class Unknown(unittest.TestCase):
             self.assertEqual(build.unknown_in(Path(folder), [], blocks), [])
         self.assertEqual(sorted(blocks), [("plugin.py:4", "block", one) for one in ("a", "b", "stone")] + [("plugin.py:5", "block", one) for one in "cd"])
 
+    def test_what_db_and_storage_do_not_have_is_told(self):
+        found = self.odd("from flint_plugin import *\ndb.execute('a')\ndb.run('a')\nstorage.save()\nstorage.get('a')\nstorage.setdefault('a', 1)\nstorage.items()")
+        self.assertEqual([line.partition("`:")[0] for line in found], ["plugin.py:2: db has no `execute", "plugin.py:4: storage has no `save"])
+        for code in ("from flint_plugin import server\nfrom mine import db\ndb.execute()", "from flint_plugin import *\ndb = 1\ndb.x", "from flint_plugin import *\ndef a(db): db.x"):
+            self.assertEqual(self.odd(code), [], code)
+
     def test_what_the_server_gave_is_read_right_as_well(self):
         def odd(code, head="def x(player):"):
             return [line.partition(": ")[2] for line in self.odd(f"from flint_plugin import *\nother = []\n{head}\n    " + code.replace("\n", "\n    "))]
