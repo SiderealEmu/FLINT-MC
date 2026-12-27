@@ -265,8 +265,9 @@ fn whoever_joins_anew_never_left() {
     assert!(s.full_for(uuids[3]) && !s.full_for(uuids[0]) && !s.full_for(uuids[1]));
 
     let resume = crate::game::Resume { id: java, sprinting: false, sneaking: false, from: None, busy: Default::default(), anew: true };
-    let (id, mut rx) = join_as(&mut s, "Ada", Edition::Java, uuids[0], None, Some(resume));
-    assert_eq!((id, s.players[&id].snap.pos), (java, at));
+    // (Wim has the number that Ada had: her client is told of another one.)
+    let (java, mut rx) = join_as(&mut s, "Ada", Edition::Java, uuids[0], None, Some(resume));
+    assert_eq!((java == resume.id, s.players[&java].snap.pos), (false, at));
     assert!(told(&mut rx).iter().any(|e| matches!(**e, Event::SelectSlot(4))), "a new world begins with the first slot in hand");
     let (id, _rx) = join_as(&mut s, "Bea", Edition::Bedrock, uuids[1], None, None);
     s.run_tick();

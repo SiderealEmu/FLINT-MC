@@ -3377,11 +3377,13 @@ impl Sim {
                 self.next_id = self.next_id.max(r.id.wrapping_add(1).max(1));
                 r.id
             }
-            Some(_) => {
+            Some(r) if !r.anew => {
                 let _ = reply.send(Err("The server was updated. Please join again.".into()));
                 return;
             }
-            None => self.alloc_id(),
+            // (Something else may have got the number while a client heard everything anew. It is told
+            // of another one then, as of all the rest.)
+            _ => self.alloc_id(),
         };
         // Whether they were here before the update, and never left as far as anybody knows; and
         // whether their game joins anew for it.
