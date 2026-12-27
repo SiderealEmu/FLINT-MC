@@ -922,6 +922,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Leaves move in the wind on the block itself, on both editions with nothing installed, and more in the chunks
   where a plugin says a storm is (`leaves-in-wind`, `show-storm-leaves`, API 0.135)
   - [ ] See on a real Bedrock device how they look, near and far away
+- [x] Grass, flowers, saplings, bushes and crops bend in the wind on both editions with nothing installed, and so
+  do the plants of plugins (`plants-in-wind`, API 0.145)
+  - [ ] See on a real Bedrock device how they look, in the hand and the inventory too
 - [x] A tour for players with real devices, who are shown one thing after the other and say how it looks
   (the example plugin `tour`)
   - [ ] Go on it with a phone, a console and Java's game, and repair what looks wrong there

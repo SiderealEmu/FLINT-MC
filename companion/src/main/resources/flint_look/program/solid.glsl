@@ -23,7 +23,9 @@ void main() {
     tint = gl_Color;
     kind = KIND_PLAIN;
     #ifdef TERRAIN
-    if (mc_Entity.x > 10000.0 && mc_Entity.x < 10012.0) kind = int(mc_Entity.x + 0.5) - 10000;
+    if (mc_Entity.x > 10000.0 && mc_Entity.x < 10014.0) kind = int(mc_Entity.x + 0.5) - 10000;
+    int block = kind;
+    if (block == UPPER_HALF || block == STIFF_PLANT) kind = KIND_PLANT;
     #endif
     #ifdef HAND
     kind = KIND_HAND;
@@ -36,7 +38,7 @@ void main() {
     if (kind == KIND_LEAVES || kind == KIND_PLANT) {
         vec4 player = gbufferModelViewInverse * view;
         vec3 at = player.xyz + cameraPosition;
-        float loose = kind == KIND_LEAVES ? 1.0 : float(gl_MultiTexCoord0.y < mc_midTexCoord.y);
+        float loose = looseness(block, gl_MultiTexCoord0.y < mc_midTexCoord.y);
         player.xyz += windSway(at, kind, loose, lit.y);
         view = gbufferModelView * player;
     }

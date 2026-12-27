@@ -61,7 +61,7 @@ pub use bindings::flint::plugin::types::{
     Edition, Effect, Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, FullPicture,
     GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel,
     LoginOutcome, LootChange, LootEdit, LootEntry, LootOutcome, LootPool, MapMarker, MenuClick, MenuItem, MenuPicture, MobChange, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore,
-    OreSpread, OreTarget, Outcome, PermissionSpec, Picked, PictureChange, PictureMoves, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginEnd, PluginInfo,
+    OreSpread, OreTarget, Outcome, PermissionSpec, Picked, PictureChange, PictureMoves, PlantBoneMeal, PlantSpec, PlantSway, Player, PlayerItems, PlayerTime, PluginClash, PluginEnd, PluginInfo,
     PluginNeed, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput,
     ShieldSpec, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind,
     ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WeatherArea, Workstation, WorldFile, WorldFileMode, WornLook,
@@ -2922,6 +2922,7 @@ impl Content {
             enchantments: Vec::new(),
             languages: Vec::new(),
             leaves_in_wind: None,
+            plants_in_wind: None,
         }
     }
     /// A file in the resource pack of Java players, by its path below `assets/`
@@ -2960,6 +2961,14 @@ impl Content {
     pub fn leaves_in_wind(mut self, calm: (f32, f32), storm: (f32, f32)) -> Content {
         let sway = |(reach, seconds)| LeafSway { reach, seconds };
         self.leaves_in_wind = Some(LeavesInWind { calm: sway(calm), storm: sway(storm) });
+        self
+    }
+    /// Grass, flowers, saplings, bushes and crops bend in the wind, on both editions with nothing installed:
+    /// the game's own, and plugins' ([`CustomBlock::plant`]) that are not drawn with a model and don't move in
+    /// a way of their own. `reach` says how far (1 is what looks right for most), and `seconds` how long one
+    /// round takes (8 is), with one gust in it.
+    pub fn plants_in_wind(mut self, reach: f32, seconds: f32) -> Content {
+        self.plants_in_wind = Some(PlantSway { reach, seconds });
         self
     }
     /// A skin for people ([`Npc`]): a player's skin as a PNG (`include_bytes!`), by which name

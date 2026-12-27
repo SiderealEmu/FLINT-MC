@@ -432,6 +432,17 @@ fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String,
   player sees shake as in a storm, in place of those they did before (`&[]`: nowhere). Only what is
   different is sent, but the game draws a chunk anew when that changes: keep to those near the player and
   change a few at a time. Flint makes the pictures from the game's own, which it reads from Mojang once.
+- **Plants that bend in the wind:** grass, flowers, saplings, bushes and crops, on both editions with nothing
+  installed. `reach` is how far (1 is what looks right for most), then how many seconds one round takes, with
+  one gust in each:
+
+  ```rust
+  Content::new().plants_in_wind(1.0, 8.0)
+  ```
+
+  Plants that plugins add (`CustomBlock::plant`) bend with them, unless they are drawn with a model or their
+  pictures move in a way of their own (`moves`). They bend alike everywhere, in a storm too; only the shaders of the
+  [companion mod](../../companion/README.md) bend them further then.
 - **Clicks** on them, with either button, do nothing to the world and come as
   `on_shown_block_click`, to all plugins: compare `pos` with your own.
 - **Entities** of any kind but players (`hide` is for those) can be shown to a list of players,

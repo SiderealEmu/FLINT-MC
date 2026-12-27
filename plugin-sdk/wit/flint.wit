@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.144.0;
+package flint:plugin@0.145.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -3208,6 +3208,23 @@ interface types {
         /// counts. Flint makes the pictures from the game's own, which it reads from Mojang once;
         /// where it cannot, leaves stay still.
         leaves-in-wind: option<leaves-in-wind>,
+        /// Grass, flowers, saplings, bushes and crops bend in the wind, on both editions with nothing
+        /// installed: their roots stay where they are, and their tips sway, with a gust now and then. Those
+        /// of plugins (`custom-block.plant`) do so too, but for those that are drawn with a model or have
+        /// `moves` of their own. The same everywhere, and in a storm too. As with leaves the plants in the
+        /// pictures move, the first plugin's word counts, and where Flint cannot read the game's
+        /// pictures its plants stay still.
+        plants-in-wind: option<plant-sway>,
+    }
+
+    /// How small plants bend in the wind.
+    record plant-sway {
+        /// How far they bend: 1 is what looks right for most, 0 not at all, 4 the most. Tall grass goes
+        /// further than short grass, and flowers and bushes less far.
+        reach: f32,
+        /// How long one round of the movement takes, in seconds, from 4 to 60. 8 is what looks right for
+        /// most. There is one gust in each.
+        seconds: f32,
     }
 
     /// How the game's leaves move in the wind.

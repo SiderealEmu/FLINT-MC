@@ -48,6 +48,7 @@ use super::models::{self, Model};
 use super::pieces;
 use super::languages::{Line, Names};
 use super::leaves::Leaves;
+use super::plants::Plants;
 use super::item_looks;
 use super::pack_files::{self, Extra};
 use super::player_moves::{self, Move};
@@ -1168,6 +1169,8 @@ pub struct Declared {
     pub toasts: bool,
     /// How leaves move in the wind (`plugin::leaves`), by the first plugin that says so.
     pub leaves: Option<(String, super::LeavesInWind)>,
+    /// How small plants bend in it (`plugin::plants`), by the first plugin that says so.
+    pub plants: Option<(String, super::PlantSway)>,
     pub sounds: Vec<(String, super::CustomSound)>,
     pub mobs: Vec<(String, super::CustomMob)>,
     /// To the game's own mobs.
@@ -1208,6 +1211,7 @@ pub struct Checked {
     own_body: bool,
     toasts: bool,
     leaves: Option<Arc<Leaves>>,
+    plants: Option<Arc<Plants>>,
     /// What Mojang's file says of how players look on Bedrock, to add their own body to.
     looks_of_players: Option<serde_json::Value>,
     sounds: Vec<Sound>,
@@ -1455,6 +1459,10 @@ pub fn check(mut declared: Declared) -> Checked {
         fits
     });
     blocks.extend(leaves.iter().flat_map(|l| l.blocks()));
+    let plants = declared.plants.and_then(|(plugin, said)| Some((super::plants::said(&plugin, said)?, plugin))).and_then(|(said, plugin)| {
+        super::plants::plugins(&mut blocks, said);
+        super::plants::make(&plugin, said)
+    });
     // By id, so that ids on the wire, in the block tables and in text do not depend on
     // the order plugins load in.
     items.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1531,7 +1539,7 @@ pub fn check(mut declared: Declared) -> Checked {
         m.wrong_cues(there).iter().for_each(|why| log::warn!("plugin {}: for players: {why}", split(&m.id).0));
     }
     let menu_pictures = menu_pictures::check(declared.menu_pictures, &mut left_out);
-    Checked { names: declared.names, order, items, blocks, icons, menu_pictures, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, leaves, looks_of_players, sounds, mobs, mob_changes, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages).with(declared.words), left_out }
+    Checked { names: declared.names, order, items, blocks, icons, menu_pictures, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, leaves, plants, looks_of_players, sounds, mobs, mob_changes, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages).with(declared.words), left_out }
 }
 
 /// The plugins' categories in Bedrock's creative inventory: one for each plugin in each tab it
@@ -1607,6 +1615,7 @@ impl Checked {
             && self.mobs.is_empty()
             && !self.pictures
             && !self.own_body
+            && self.plants.is_none()
             && self.extra.is_empty()
             && self.moves.is_empty()
             && self.skins.is_empty()
@@ -1757,7 +1766,7 @@ impl Registry {
             return None;
         }
         let only_biomes = checked.adds_nothing();
-        let Checked { names, order, items: plain, blocks: declared, icons: pictures, mut menu_pictures, mut models, pictures: on_screen, own_body, toasts, leaves, looks_of_players, mut sounds, mut mobs, mob_changes, extra, moves, mut skins, mut paintings, mut particles, translated, .. } = checked;
+        let Checked { names, order, items: plain, blocks: declared, icons: pictures, mut menu_pictures, mut models, pictures: on_screen, own_body, toasts, leaves, plants, looks_of_players, mut sounds, mut mobs, mob_changes, extra, moves, mut skins, mut paintings, mut particles, translated, .. } = checked;
         let mut extra = extra;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
@@ -2015,9 +2024,9 @@ impl Registry {
         if bare && item_looks.is_none() && extra.is_empty() {
             return None;
         }
-        let java = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, &menu_pictures, on_screen, toasts, leaves.as_deref(), &translated, &extra.java);
+        let java = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, &menu_pictures, on_screen, toasts, leaves.as_deref(), plants.as_deref(), &translated, &extra.java);
         let views_on_bedrock = looks_of_players.is_some() && super::helmet_view::any(&items);
-        let bedrock = bedrock_pack(own_body, leaves.as_deref(), &items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &menu_pictures, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock);
+        let bedrock = bedrock_pack(own_body, leaves.as_deref(), plants.as_deref(), &items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &menu_pictures, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock);
         // The pictures and sounds are in the packs now, and nobody needs them a second time.
         models.iter_mut().for_each(|m| m.textures = Vec::new());
         sounds.iter_mut().for_each(Sound::packed);
@@ -2934,6 +2943,7 @@ fn java_pack(
     on_screen: bool,
     toasts: bool,
     leaves: Option<&Leaves>,
+    plants: Option<&Plants>,
     names: &Names,
     own_files: &BTreeMap<String, Vec<u8>>,
 ) -> JavaPack {
@@ -3260,6 +3270,9 @@ fn java_pack(
     if let Some(leaves) = leaves {
         leaves.java_files(&mut zip);
     }
+    if let Some(plants) = plants {
+        plants.java_files(&mut zip, |path| own_files.contains_key(path));
+    }
     for m in models {
         models::java_files(m, &mut zip);
     }
@@ -3356,6 +3369,7 @@ fn glyph_sheet(pictures: &[&[u8]]) -> Vec<u8> {
 fn bedrock_pack(
     own_body: bool,
     leaves: Option<&Leaves>,
+    plants: Option<&Plants>,
     items: &[Item],
     item_art: &[Option<ItemArt>],
     blocks: &[Block],
@@ -3558,7 +3572,10 @@ fn bedrock_pack(
         }
         if let Some(leaves) = leaves {
             let tile = |id: &str| blocks.iter().find(|b| b.id == id).map(|b| b.drawn[0].textures[0].clone());
-            leaves.bedrock_files(tile, &mut tiles.named, &mut files);
+            leaves.bedrock_files(tile, &mut tiles, &mut files);
+        }
+        if let Some(plants) = plants {
+            plants.bedrock_files(|path| own_files.contains_key(path), &mut tiles, &mut files);
         }
         let nothing = |d: &Drawn| d.pictures.iter().any(|(_, picture)| picture == UNSEEN);
         if blocks.iter().any(|b| b.look == blocks::Look::Unseen || b.drawn.iter().any(nothing)) {

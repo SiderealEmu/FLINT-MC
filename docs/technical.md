@@ -1529,6 +1529,12 @@ what it sends.
   (`src/data/leaves.rs`), which a player is shown in place of the leaves of some chunks (`show-storm-leaves`). On Java each
   is carried by the last spare state of its own kind of leaves, so that the biome colours it; blocks
   light goes through have 168 states of leaves for that reason, not 182.
+  Grass, flowers and other small plants bend in it (`content.plants-in-wind`, `src/plugin/plants.rs`), the game's own
+  (`src/data/plants.rs`) and plugins'. Here the rows of the picture are pushed aside, the further the higher they are over the
+  root, and the leans of a round are in the picture once each, with a list of their order. On Java the models of
+  the plants point at these pictures, so that items and flower pots keep the still ones. No blocks stand in
+  for them in a storm: Java pushes each plant aside by its place and its kind of block, so one in place of
+  another would jump, and the states to spare are what plants of plugins are made of.
   Lines, boxes, circles and words that a plugin draws for one player (`draw`) are taken apart into straight
   lines of up to 32 blocks for both editions (`src/game/drawing.rs`). A Bedrock client has lines of its own
   (PrimitiveShapes). For Java each is a block display, stretched and turned, whose entity stands above the

@@ -4,6 +4,12 @@ uniform float frameTimeCounter;
 uniform float rainStrength;
 uniform float thunderStrength;
 
+// How much of it a corner of a plant goes along with. `upper` corners do so more, and roots stay put.
+float looseness(int block, bool upper) {
+    if (block == KIND_LEAVES) return 1.0;
+    return block == STIFF_PLANT ? 0.0 : float(upper) + float(block == UPPER_HALF);
+}
+
 vec3 windSway(vec3 at, int kind, float loose, float sky) {
     float storm = clamp(rainStrength * 0.45 + thunderStrength * 0.55, 0.0, 1.0);
     float t = frameTimeCounter;

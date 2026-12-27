@@ -80,19 +80,24 @@ fn with_column(png: &[u8], moves: &PictureMoves) -> Option<Result<Vec<u8>, Strin
         let all = Image::decode_png_within(png, MAX_HEIGHT).map_err(|e| format!("cannot be read: {e}"))?;
         let first = moves.order.first().map_or(0, |n| *n as usize) * (w * w * 4) as usize;
         let first = Image { w, h: w, rgba: all.rgba[first..first + (w * w * 4) as usize].to_vec() }.encode_png();
-        let mut body = Vec::with_capacity(png.len() + moves.order.len() * 2 + 5);
-        body.extend(moves.ticks.to_be_bytes());
-        body.push(moves.blend as u8);
-        body.extend((moves.order.len() as u16).to_be_bytes());
-        moves.order.iter().for_each(|n| body.extend(n.to_be_bytes()));
-        body.extend(png);
-        let mut sum = flate2::Crc::new();
-        sum.update(CHUNK);
-        sum.update(&body);
-        let size = (body.len() as u32).to_be_bytes();
-        Ok([&first[..HEAD], &size, CHUNK, &body, &sum.sum().to_be_bytes(), &first[HEAD..]].concat())
+        Ok(carry(&first, png, moves))
     };
     Some(made())
+}
+
+/// The PNG `first`, with a column in it that takes its place where pictures move.
+pub fn carry(first: &[u8], column: &[u8], moves: &PictureMoves) -> Vec<u8> {
+    let mut body = Vec::with_capacity(column.len() + moves.order.len() * 2 + 5);
+    body.extend(moves.ticks.to_be_bytes());
+    body.push(moves.blend as u8);
+    body.extend((moves.order.len() as u16).to_be_bytes());
+    moves.order.iter().for_each(|n| body.extend(n.to_be_bytes()));
+    body.extend(column);
+    let mut sum = flate2::Crc::new();
+    sum.update(CHUNK);
+    sum.update(&body);
+    let size = (body.len() as u32).to_be_bytes();
+    [&first[..HEAD], &size, CHUNK, &body, &sum.sum().to_be_bytes(), &first[HEAD..]].concat()
 }
 
 /// How a picture moves, if it does.
@@ -146,7 +151,8 @@ pub fn java(zip: &mut super::zip::Zip, name: &str, png: &[u8]) {
 #[derive(Default)]
 pub struct Tiles {
     pub named: Map<String, Json>,
-    moving: Vec<Json>,
+    /// Those that move, as Bedrock's own list has them.
+    pub moving: Vec<Json>,
 }
 
 impl Tiles {
@@ -213,6 +219,7 @@ pub mod tests {
             enchantments: Vec::new(),
             languages: Vec::new(),
             leaves_in_wind: None,
+            plants_in_wind: None,
         }
     }
 

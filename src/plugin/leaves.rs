@@ -188,7 +188,7 @@ fn from(said: LeavesInWind, texture: Source, whole: Source) -> Result<Leaves, St
 pub const RENDER: &str = "alpha_test_to_opaque";
 /// How metallic, bright, rough and clear to the light they are in Vibrant Visuals: what Mojang's
 /// own maps for them have on average, as those do not move along.
-const SHINE: [u8; 4] = [0, 0, 200, 110];
+pub const SHINE: [u8; 4] = [0, 0, 200, 110];
 
 impl Leaves {
     /// The blocks that stand in for them in a storm.
@@ -211,8 +211,7 @@ impl Leaves {
     }
 
     /// `tile`: what the atlas calls the picture of the block with this id.
-    pub fn bedrock_files(&self, tile: impl Fn(&str) -> Option<String>, terrain: &mut serde_json::Map<String, serde_json::Value>, files: &mut Vec<(String, Vec<u8>)>) {
-        let mut books = Vec::new();
+    pub fn bedrock_files(&self, tile: impl Fn(&str) -> Option<String>, tiles: &mut super::moving::Tiles, files: &mut Vec<(String, Vec<u8>)>) {
         for k in &self.kinds {
             let kind = &KINDS[k.of];
             let of_storm = tile(&format!("flint:{STORM}{}", kind.name));
@@ -224,10 +223,10 @@ impl Leaves {
                     Some(_) => format!("{near}_opaque"),
                     None => format!("textures/blocks/{}_opaque", kind.picture),
                 };
-                terrain.insert(tile.clone(), value!({ "textures": [&near, &far] }));
+                tiles.named.insert(tile.clone(), value!({ "textures": [&near, &far] }));
                 for (i, (path, png)) in [(near, Some(&moving.picture)), (far, moving.whole.as_ref())].into_iter().enumerate() {
                     let Some(png) = png else { continue };
-                    books.push(value!({ "flipbook_texture": path, "atlas_tile": tile, "atlas_index": i, "ticks_per_frame": ticks, "blend_frames": false }));
+                    tiles.moving.push(value!({ "flipbook_texture": path, "atlas_tile": tile, "atlas_index": i, "ticks_per_frame": ticks, "blend_frames": false }));
                     let file = path.rsplit('/').next().unwrap_or(&path);
                     let shine = value!({ "format_version": "1.21.30", "minecraft:texture_set": { "color": file, "metalness_emissive_roughness_subsurface": SHINE } });
                     files.push((format!("{path}.png"), png.clone()));
@@ -235,7 +234,6 @@ impl Leaves {
                 }
             }
         }
-        files.push(("textures/flipbook_textures.json".into(), json(books.into())));
     }
 }
 
@@ -339,15 +337,15 @@ pub mod tests {
         assert_eq!(names.iter().filter(|n| n.ends_with(".mcmeta")).count(), 28);
         assert!(["minecraft/textures/block/cherry_leaves.png", "flint/textures/block/storm_in_cherry_leaves.png"].iter().all(|n| names.contains(&format!("assets/{n}"))));
 
-        let (mut terrain, mut files) = (serde_json::Map::new(), Vec::new());
-        leaves.bedrock_files(|id| Some(id.replace(':', "_")), &mut terrain, &mut files);
+        let (mut tiles, mut files) = (crate::plugin::moving::Tiles::default(), Vec::new());
+        leaves.bedrock_files(|id| Some(id.replace(':', "_")), &mut tiles, &mut files);
+        let terrain = &tiles.named;
         assert_eq!(terrain["big_oak_leaves"]["textures"], value!(["textures/blocks/flint/dark_oak_leaves", "textures/blocks/flint/dark_oak_leaves_opaque"]));
         assert_eq!(terrain["flint_storm_in_birch_leaves"]["textures"][0], "textures/blocks/flint/storm_in_birch_leaves");
         // Where Mojang's could not be had, those far away are the game's own.
         assert_eq!(terrain["oak_leaves"]["textures"], value!(["textures/blocks/flint/oak_leaves", "textures/blocks/leaves_oak_opaque"]));
         let file = |name: &str| files.iter().find(|(n, _)| n == name).map(|(_, data)| data);
-        let books: serde_json::Value = serde_json::from_slice(file("textures/flipbook_textures.json").unwrap()).unwrap();
-        let books = books.as_array().unwrap();
+        let books = &tiles.moving;
         assert_eq!(books.len(), 14 * 4 - 2);
         for b in books {
             let path = b["flipbook_texture"].as_str().unwrap();
