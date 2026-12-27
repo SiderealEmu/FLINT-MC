@@ -850,11 +850,12 @@ impl Sim {
             Kinds::None => true,
             _ if let Some(t) = tag => list.with_tag(t).into_iter().all(|m| f(m)),
             Kinds::All => list.values().filter(|m| !m.removed).all(|m| f(m)),
-            Kinds::Some(tys) if tys.len() == 1 => list.of_kind(tys[0]).all(|m| f(m)),
+            Kinds::Some(tys) if tys.len() == 1 => list.these(list.sections.of_kind(tys[0])).filter(|m| m.ty == tys[0] && !m.removed).all(|m| f(m)),
             Kinds::Some(tys) => {
                 let mut ids: Vec<i32> = tys.iter().flat_map(|&t| list.sections.of_kind(t)).copied().collect();
                 ids.sort_unstable();
-                ids.iter().filter_map(|id| list.get(id)).filter(|m| !m.removed).all(|m| f(m))
+                ids.dedup();
+                list.these(&ids).filter(|m| !m.removed).all(|m| f(m))
             }
         }
     }
