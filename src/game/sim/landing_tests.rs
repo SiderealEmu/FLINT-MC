@@ -189,3 +189,47 @@ fn mobs_and_stands_raise_dust_too() {
         step(&mut f.t, 1);
     }
 }
+
+/// `playBlockFallSound` looks right under the feet, where a fence has nothing.
+#[test]
+fn the_thud_is_that_of_the_block_right_below() {
+    let mut f = world("landing-thud");
+    let mut thud = |state: u16, top: f64| {
+        f.onto(state);
+        drain(&mut f.other);
+        let id = f.t.summon_nbt("cow", [8.5, -60.0 + top + 5.0, 8.5], &nbt("{PersistenceRequired:1b}")).unwrap();
+        let mut heard = vec![];
+        for _ in 0..30 {
+            step(&mut f.t, 1);
+            heard.extend(drain(&mut f.other).iter().filter_map(|e| match &**e {
+                Event::MobSound { java, bedrock, .. } if java.ends_with(".fall") || *bedrock == "fall" => Some((*java, *bedrock)),
+                _ => None,
+            }));
+        }
+        f.t.mobs.list.get_mut(&id).unwrap().removed = true;
+        step(&mut f.t, 1);
+        heard
+    };
+    assert_eq!(thud(st("stone", &[]), 1.0), [("block.stone.fall", "fall")]);
+    assert_eq!(thud(st("oak_fence", &[]), 1.5), [("", "fall")]);
+}
+
+/// A data pack can give a block any sound: its volume goes by what plays it, not by its name.
+#[test]
+fn a_block_sounds_as_a_block_whatever_the_sound_is_called() {
+    let mut f = world("block-sounds");
+    let mut told = |java: &'static str, volume: f32, far: f64| {
+        drain(&mut f.other);
+        f.t.block_sound(None, [4.5 + far, -60.0, 8.5], java, volume, 1.0);
+        drain(&mut f.other).iter().find_map(|e| match **e {
+            Event::Sound { java, .. } => Some(crate::java::conn::sound_source(java)),
+            Event::MobSound { source, .. } => Some(source as i32),
+            _ => None,
+        })
+    };
+    assert_eq!((told("block.stone.place", 1.0, 3.0), told("entity.blaze.death", 1.0, 3.0)), (Some(4), Some(4)));
+    // Louder ones carry further, and one that says how far no further than that.
+    assert_eq!((told("block.stone.place", 1.0, 20.0), told("block.stone.place", 1.5, 20.0)), (None, Some(4)));
+    crate::game::enchant_fx::note_range("test:near_by", Some(4.0));
+    assert_eq!((told("test:near_by", 2.0, 3.0), told("test:near_by", 2.0, 6.0)), (Some(4), None));
+}

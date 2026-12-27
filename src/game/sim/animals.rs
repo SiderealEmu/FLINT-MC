@@ -6,19 +6,23 @@ use crate::game::gameevent::GameEvent;
 use crate::game::physics::Aabb;
 
 impl Sim {
-    /// `ShearsDispenseItemBehavior.tryShearEntity` past the leads: shears the first mob in
-    /// front of the dispenser that has something to shear off.
+    /// `ShearDispenseBehavior.tryShearEntity`: of the first in front of the dispenser that has leads they
+    /// are cut, or it is shorn if it can be.
     pub(super) fn dispenser_shears(&mut self, block: [i32; 3], shears: &ItemStack) -> bool {
-        let min = block.map(|a| a as f64);
-        let area = Aabb { min, max: min.map(|a| a + 1.0) };
-        let there: Vec<i32> = self.mobs.list.near(&area).into_iter().map(|m| m.id).collect();
-        there.into_iter().any(|id| {
-            self.with_mob(id, |m, cx| {
+        for id in self.all_in_block(block) {
+            if self.shear_off_leashes(id, None) {
+                return true;
+            }
+            let shorn = self.with_mob(id, |m, cx| {
                 let b = m.b;
                 b.shear(m, cx, 4, shears)
-            })
-            .unwrap_or(false)
-        })
+            });
+            if shorn == Some(true) {
+                self.game_event_at(GameEvent::Shear, block, GameCtx::NONE);
+                return true;
+            }
+        }
+        false
     }
 
     /// `BrushArmadilloDispenseBehavior`: brushes the first grown armadillo in front of the

@@ -6,11 +6,13 @@
 REPORTS_DATA is `data/minecraft` out of the server's own jar (for the names of the spawners). Beside each spawner stands a
 player nothing harms; its mobs are killed two seconds after they came, what it gives is counted and taken away, and it rests
 for 400 ticks only. Told is how long it was in which state, what came and what it gave; * marks what is far apart.
+OWN=7: 14 spawners of a data pack's own instead, with settings at random (7 is the seed).
 """
 import collections
 import json
 import math
 import os
+import random
 import re
 import shutil
 import sys
@@ -27,9 +29,42 @@ MOBS = 'breeze husk spider zombie bogged skeleton stray cave_spider silverfish s
 STATES = 'inactive waiting_for_players active waiting_for_reward_ejection ejecting_reward cooldown'.split()
 
 
+OWN = os.environ.get('OWN')
+GIFTS = ['spawners/trial_chamber/key', 'spawners/trial_chamber/consumables', 'spawners/ominous/trial_chamber/key', 'chests/igloo_chest', 'gameplay/cat_morning_gift', 'no/such']
+
+
 def kinds(data):
+    if OWN: return [f't:c{i}' for i in range(14)]
     top = f'{data}/trial_spawner'
     return sorted(os.path.relpath(d, top) for d, _, fs in os.walk(top) if 'normal.json' in fs)
+
+
+def own(r):
+    """Settings at random."""
+    out = {'spawn_potentials': [{'weight': r.randint(1, 4), 'data': potential(r)} for _ in range(r.choice([0, 1, 1, 1, 2, 3]))]}
+    for name, some in (('spawn_range', [1, 2, 4, 6, 9]), ('total_mobs', [0, 0.9, 1, 2.5, 6, 12]), ('simultaneous_mobs', [0, 0.5, 1, 2, 3.7]), ('total_mobs_added_per_player', [0, 2, 3.5]),
+                       ('simultaneous_mobs_added_per_player', [0, 0.5, 2]), ('ticks_between_spawn', [0, 1, 20, 40, 65])):
+        if r.random() < 0.7: out[name] = r.choice(some)
+    if r.random() < 0.6: out['loot_tables_to_eject'] = [{'weight': r.randint(0, 3) if n else 2, 'data': f'minecraft:{t}'} for n, t in enumerate(r.sample(GIFTS, r.randint(1, 3)))]
+    if r.random() < 0.5: out['items_to_drop_when_ominous'] = 'minecraft:' + r.choice(GIFTS + ['spawners/trial_chamber/items_to_drop_when_ominous'])
+    return out
+
+
+def potential(r):
+    out = {'entity': {'id': r.choice(MOBS)}}
+    if r.random() < 0.3: out['entity'] = r.choice([{'id': 'slime', 'Size': 1}, {'id': 'husk', 'IsBaby': True, 'CustomName': 'x'}, {'id': 'skeleton', 'equipment': {'mainhand': {'id': 'stick'}}}, {}])
+    if r.random() < 0.25: out['custom_spawn_rules'] = {k: {'min_inclusive': r.choice([0, 0, 3]), 'max_inclusive': r.choice([7, 15])} for k in r.sample(['block_light_limit', 'sky_light_limit'], r.randint(1, 2))}
+    if r.random() < 0.3: out['equipment'] = {'loot_table': r.choice(['minecraft:equipment/trial_chamber', 'minecraft:equipment/trial_chamber_melee', 'minecraft:equipment/trial_chamber_ranged']), **({'slot_drop_chances': r.choice([0.0, 1.0])} if r.random() < 0.5 else {})}
+    return out
+
+
+def owns(world, names):
+    """A pack with the settings of `names`, which begin with `t:`."""
+    for name in names:
+        for part in ('normal', 'ominous'):
+            path = f'{world}/datapacks/trials/data/t/trial_spawner/{name[2:]}/{part}.json'
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            json.dump(own(random.Random(f'{OWN} {name} {part}')), open(path, 'w'))
 
 
 def pack(world, names):
@@ -57,6 +92,7 @@ def run(kind, folder, where, names, out):
     shutil.rmtree(folder, ignore_errors=True)
     os.makedirs(f'{folder}/world')
     pack(f'{folder}/world', names)
+    if OWN: owns(f'{folder}/world', names)
     s = ws.Server(kind, folder, where, 'flat', 'false', far=5)
     s.cmd('tick unfreeze')
     for o in ('go', 'life', *(f'{c}{k}' for c in 'no' for k in range(6))): s.cmd(f'scoreboard objectives add {o} dummy')
@@ -77,7 +113,7 @@ def run(kind, folder, where, names, out):
         while not all('passed' in s.cmd(f'execute if loaded {x + dx} {G} {dz}') for dx in (-20, 20) for dz in (-20, 20)): time.sleep(0.1)
         s.cmd(f'fill {x - 14} {G - 1} -14 {x + 14} {G + 7} 14 stone hollow')
         s.cmd(f'fill {x - 13} {G} -13 {x + 13} {G + 6} 13 air')
-        s.cmd(f'setblock {x} {G + 1} 0 trial_spawner{{normal_config:"minecraft:{name}/normal",ominous_config:"minecraft:{name}/ominous",target_cooldown_length:400}}')
+        s.cmd(f'setblock {x} {G + 1} 0 trial_spawner{{normal_config:"{name}/normal",ominous_config:"{name}/ominous",target_cooldown_length:400}}')
         s.cmd(f'effect give P{i} resistance infinite 4 true')
         s.cmd(f'gamemode survival P{i}')
     s.cmd('scoreboard players set go go 1')

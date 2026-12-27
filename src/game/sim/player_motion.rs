@@ -661,7 +661,7 @@ impl Sim {
     /// `Player.playSound`: for the Java players around but the one who makes it.
     pub(super) fn player_sound(&self, id: i32, pos: [f64; 3], java: &'static str, volume: f32, pitch: f32) {
         let ev = Event::MobSound { java, bedrock: "", pos, volume, pitch, source: PLAYERS, entity: "minecraft:player", baby: false, block: 0 };
-        self.broadcast_near_except(Some(id), pos, HEARD, ev);
+        self.broadcast_near_except(Some(id), pos, crate::game::enchant_fx::sound_reach(java, volume), ev);
     }
 }
 

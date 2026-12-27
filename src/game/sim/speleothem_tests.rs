@@ -11,7 +11,7 @@ fn name_at(s: &Sim, p: P) -> &'static str {
 
 /// Place a block like a player clicking face `face` of `against` with this pitch.
 fn place_at(s: &mut Sim, block: &str, against: P, face: u8, pitch: f32, sneaking: bool) -> bool {
-    let c = place::Ctx { x: against[0], y: against[1], z: against[2], face, cursor: [0.5; 3], yaw: 0.0, pitch, sneaking };
+    let c = place::Ctx { x: against[0], y: against[1], z: against[2], face, cursor: [0.5; 3], yaw: 0.0, pitch, sneaking, from: None };
     let b = registry().block(block).unwrap().default;
     match place::place(&s.world, &c, b, crate::data::items::NONE, block) {
         Some(changes) => {

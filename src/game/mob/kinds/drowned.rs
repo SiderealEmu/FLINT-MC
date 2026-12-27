@@ -175,8 +175,7 @@ pub fn perform_ranged_attack(m: &mut Mob, cx: &mut Cx, target: i32) {
     if let Some(p) = pj::proj_mut(&mut trident) {
         p.weapon = Some(item.clone());
     }
-    trident.data.set_byte(meta::THROWN_TRIDENT_ID_LOYALTY, item.enchantment("loyalty").min(127));
-    trident.data.set_bool(meta::THROWN_TRIDENT_ID_FOIL, item.component("enchantments").is_some());
+    pj::set_trident(&mut trident, &item);
     let (xd, zd) = (t.pos[0] - m.pos[0], t.pos[2] - m.pos[2]);
     let yd = t.pos[1] + (t.bb.max[1] - t.bb.min[1]) / 3.0 - trident.pos[1];
     let dist = (xd * xd + zd * zd).sqrt();

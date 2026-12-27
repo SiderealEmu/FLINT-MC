@@ -144,7 +144,7 @@ impl Sim {
         self.broadcast_near_except(
             Some(id),
             pos,
-            HEARD,
+            crate::game::enchant_fx::sound_reach(java, volume),
             Event::MobSound { java, bedrock: "", pos, volume, pitch, source: PLAYERS, entity: "minecraft:player", baby: false, block: 0 },
         );
     }

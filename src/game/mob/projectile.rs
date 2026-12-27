@@ -354,6 +354,17 @@ pub fn from_shooter(ty: u16, s: &Shooter, item: ItemStack, weapon: Option<ItemSt
     m
 }
 
+/// What a thrown trident's own constructor sets by its item: how loyal it is, and whether it shines
+/// (`ItemStack.hasFoil`).
+pub fn set_trident(m: &mut Mob, item: &ItemStack) {
+    let shines = match item.component("enchantment_glint_override") {
+        Some(t) => t.as_i64() != Some(0),
+        None => item.component("enchantments").is_some(),
+    };
+    m.data.set_byte(meta::THROWN_TRIDENT_ID_LOYALTY, item.enchantment("loyalty").min(127));
+    m.data.set_bool(meta::THROWN_TRIDENT_ID_FOIL, shines);
+}
+
 /// `Projectile.setOwner` (arrows a player owns become pickable).
 pub fn set_owner(m: &mut Mob, owner: Option<(i32, Uuid, bool)>) {
     let arrow = class(m.ty) == Some(Class::Arrow);

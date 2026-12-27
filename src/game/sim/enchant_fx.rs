@@ -179,8 +179,14 @@ pub(super) fn mends(p: &Player, amount: i32, spared: &[usize]) -> Option<Mending
     Some(Mending { slot: i, points: fix, costs: (fix as i64 * amount as i64 / most as i64) as i32 })
 }
 
+/// `SoundEvent.getRange`. (A plugin's own sound says how far it carries.)
+fn sound_reach(id: &str, volume: f32, range: Option<f32>) -> f64 {
+    let far = || crate::plugin::content::get().and_then(|c| c.sound(id)).map_or(16.0, |s| s.range as f64) * volume.max(1.0) as f64;
+    range.map_or_else(far, f64::from)
+}
+
 /// The world as block predicates and state providers of effects see it.
-struct Live<'a>(&'a Sim);
+pub(super) struct Live<'a>(pub(super) &'a Sim);
 
 impl View for Live<'_> {
     fn get(&self, p: At) -> u16 {
@@ -907,6 +913,13 @@ impl Sim {
         self.fx_heard(id, pos, volume, range, CmdEvent::Sound { id: id.to_string(), range, category, pos, volume, pitch, seed: fastrand::i64(..) });
     }
 
+    /// The same, but not for the Java player whose own game plays it.
+    pub(super) fn fx_sound_except(&self, by: Option<i32>, h: &ef::Heard, category: u8, pos: [f64; 3]) {
+        let by = by.filter(|id| self.players.get(id).is_some_and(|p| p.snap.edition == Edition::Java));
+        let told = CmdEvent::Sound { id: h.id.clone(), range: h.range, category, pos, volume: 1.0, pitch: 1.0, seed: fastrand::i64(..) };
+        self.broadcast_near_except(by, pos, sound_reach(&h.id, 1.0, h.range), Event::Cmd(Arc::new(told)));
+    }
+
     /// The same from an entity: it goes along with it.
     pub(super) fn fx_sound_from(&self, entity: i32, ef::Heard { id, range }: &ef::Heard, category: u8, pos: [f64; 3]) {
         let range = *range;
@@ -914,11 +927,7 @@ impl Sim {
     }
 
     fn fx_heard(&self, id: &str, pos: [f64; 3], volume: f32, range: Option<f32>, told: CmdEvent) {
-        // `SoundEvent.getRange`
-        // (A plugin's own sound says how far it carries.)
-        let carries = crate::plugin::content::get().and_then(|c| c.sound(id)).map_or(16.0, |s| s.range as f64);
-        let far = if volume > 1.0 { carries * volume as f64 } else { carries };
-        self.broadcast_near(pos, range.map_or(far, f64::from), Event::Cmd(Arc::new(told)));
+        self.broadcast_near(pos, sound_reach(id, volume, range), Event::Cmd(Arc::new(told)));
     }
 
     fn fx_replace(

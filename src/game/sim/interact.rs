@@ -354,7 +354,7 @@ impl Sim {
     }
 
     /// A block was placed by a player (vanilla `setPlacedBy`).
-    pub(super) fn block_placed_by(&mut self, id: i32, pos: P, stack: &ItemStack) {
+    pub(super) fn block_placed_by(&mut self, by: Option<i32>, pos: P, stack: &ItemStack) {
         let state = self.bs(pos);
         match ib(state) {
             Ib::Jukebox => self.jukebox_placed(pos, stack),
@@ -367,7 +367,7 @@ impl Sim {
                 let wet = kind::get_bool(state, "waterlogged");
                 self.play(pos, if wet { "block.dried_ghast.place_in_water" } else { "block.dried_ghast.place" }, "", 1.0, 1.0);
             }
-            k if k.is_sign() => self.sign_placed(id, pos, stack),
+            k if k.is_sign() => self.sign_placed(by, pos, stack),
             _ => {}
         }
     }

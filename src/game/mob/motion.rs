@@ -1895,16 +1895,19 @@ pub fn fall_with_mount(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32, kind: D
 
 /// `playBlockFallSound`: the thud of the block landed on.
 pub fn block_fall_sound(m: &Mob, cx: &mut Cx) {
-    let p = on_pos_legacy(m, cx.view);
-    let s = state_at(cx.view, p);
-    if m.silent || registry().info(s).has(crate::data::blocks::flag::AIR) {
+    if m.silent {
         return;
     }
-    if let Some(b) = crate::data::sounds::block_sounds(s) {
-        // Bedrock hears the block by its state (BDS 1.26.71).
-        let (volume, pitch) = (b.volume * 0.5, b.pitch * 0.75);
-        cx.push(super::Action::Sound { java: b.fall, bedrock: "fall", pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: s });
-    }
+    // Java looks right under the feet: on a fence that is the air above its block. Bedrock
+    // hears the block it stands on, by its state (BDS 1.26.71).
+    let under = state_at(cx.view, [m.pos[0].floor() as i32, (m.pos[1] - 0.2_f32 as f64).floor() as i32, m.pos[2].floor() as i32]);
+    let on = state_at(cx.view, on_pos_legacy(m, cx.view));
+    let set = |s: u16| if registry().info(s).has(crate::data::blocks::flag::AIR) { None } else { crate::data::sounds::block_sounds(s) };
+    let (java, bedrock) = (set(under), if set(on).is_some() { "fall" } else { "" });
+    let Some(b) = java.or(set(on)) else { return };
+    let (volume, pitch) = (b.volume * 0.5, b.pitch * 0.75);
+    let java = java.map_or("", |b| b.fall);
+    cx.push(super::Action::Sound { java, bedrock, pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: on });
 }
 
 /// `LivingEntity.causeFallDamage` (`calculateFallDamage`).

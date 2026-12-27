@@ -4,6 +4,8 @@ that does something of its own, any block in any state in front, something under
 
   dispense_fuzz.py VANILLA_RCON FLINT_RCON PASSWORD REPORTS VANILLA_WORLD FLINT_WORLD [rounds] [first seed]
   ONLY=bucket,shears dispense_fuzz.py ...       (only these items)
+  OWN=place_block,shoot_projectile ...          (behaviour lists on the item itself, beginning with one of
+                                                these; OWN=all: any)
 
 Both servers: a superflat world that does not pause when empty. No player is needed. A round is
 about 1,000 closed boxes of bedrock; in each a dispenser goes off once. Two ticks later the blocks
@@ -66,6 +68,36 @@ GONE = {'UUID', 'Pos', 'Motion', 'Rotation', 'Age', 'OnGround', 'fall_distance',
         'attributes', 'Health', 'Brain', 'inGround', 'shake', 'life', 'LifeTime', 'Life', 'last_hurt_by', 'fuse', 'inBlockState', 'cooldown', 'HasVisualFire', 'home_pos', 'in_ground_time', 'TicksFrozen'}
 
 
+# What a behaviour of a list on the item itself is meant for: the items, and what is in front.
+FIT = {
+    'brush_armadillo': 'brush stick', 'charge_respawn_anchor': 'glowstone stick', 'convert_to_mud': 'potion stick', 'drop_item': 'stone stick',
+    'empty_bucket': 'water_bucket lava_bucket powder_snow_bucket cod_bucket axolotl_bucket bucket stick', 'equip': 'iron_helmet elytra shield saddle carved_pumpkin stick',
+    'equip_chest': 'chest stick', 'equip_sulfur_cube': 'tnt stone stick', 'fill_bottle': 'glass_bottle stick', 'fill_bucket': 'bucket stick glass_bottle',
+    'grow_plant': 'bone_meal stick', 'ignite': 'flint_and_steel fire_charge stick', 'insert_into_container': 'stone shulker_box iron_axe', 'place_armor_stand': 'armor_stand stick',
+    'place_block': '', 'place_boat': 'oak_boat birch_chest_boat bamboo_raft stick', 'place_minecart': 'minecart chest_minecart tnt_minecart stick', 'shear': 'shears stick',
+    'shoot_projectile': 'arrow spectral_arrow snowball egg fire_charge wind_charge experience_bottle trident splash_potion stick', 'spawn_mob': 'pig_spawn_egg bee_spawn_egg stick',
+    'spawn_golem_from_carved_pumpkin': 'carved_pumpkin jack_o_lantern stick', 'spawn_tnt': 'tnt stick', 'spawn_wither_from_wither_skeleton_skull': 'wither_skeleton_skull stick',
+    'transform_block': 'honeycomb iron_axe iron_shovel iron_hoe stick',
+}
+BEFORE = {
+    'grow_plant': 'wheat oak_sapling grass_block moss_block', 'fill_bucket': 'water lava powder_snow', 'ignite': 'campfire tnt candle air', 'place_boat': 'water air',
+    'place_minecart': 'rail powered_rail air', 'transform_block': 'oak_log copper_block dirt grass_block rooted_dirt waxed_copper_block', 'convert_to_mud': 'dirt rooted_dirt',
+    'place_block': 'air air air air water short_grass snow fire', 'shoot_projectile': 'air', 'spawn_mob': 'air water stone', 'charge_respawn_anchor': 'respawn_anchor',
+    'insert_into_container': 'chest barrel hopper composter furnace',
+}
+NAMED = ['entity_data:{id:oak_boat}', 'entity_data:{id:cherry_chest_boat,CustomName:"hi"}', 'entity_data:{id:hopper_minecart,CustomName:"hi"}', 'entity_data:{id:pig,CustomName:"hi"}',
+         'entity_data:{id:tnt_minecart}', '"!entity_data":{}']
+
+
+def behaviour(r, kind):
+    d = {'type': kind}
+    if kind == 'shoot_projectile':
+        d.update(power=r.choice([0, 0.5, 3]), uncertainty=0, scale=r.choice([0, 0.7, 1]), offset=[r.choice([0, 0.3]), r.choice([0, 0.1]), 0])
+        if r.random() < 0.5: d['sound'] = {'sound': r.choice(['entity.pig.ambient', {'sound_id': 'my:own', 'range': 3}]), 'volume': 1, 'pitch': r.choice([1, {'type': 'constant', 'value': 0.5}])}
+    if kind == 'transform_block': d['transformer'] = r.choice(os.environ.get('TRANSFORMERS', 'honeycomb,axe,shovel,hoe').split(','))
+    return d
+
+
 class Cell:
     """One dispenser and what is in front of it."""
     def __init__(self, blocks, r):
@@ -73,9 +105,19 @@ class Cell:
         self.kind = 'dropper' if r.random() < 0.12 else 'dispenser'
         item = r.choice(os.environ['ONLY'].split(',') if 'ONLY' in os.environ else ITEMS)
         extra = r.choice(MORE.get(item, ['']))
-        count = 1 if item in SINGLE else r.choice([1, 1, 2])
+        first = None
+        if 'OWN' in os.environ:
+            first = r.choice(list(FIT) if os.environ['OWN'] == 'all' else os.environ['OWN'].split(','))
+            if 'ONLY' not in os.environ: item = r.choice(FIT[first].split() or blocks.items) if r.random() < 0.9 else r.choice(ITEMS)
+            extra = [r.choice(MORE.get(item, ['']))]
+            if first in ('place_boat', 'place_minecart', 'spawn_mob') and r.random() < 0.4: extra = [r.choice(NAMED)]
+            steps = [first] + [r.choice(list(FIT)) for _ in range(r.choice([0, 0, 1, 2]))] + ['drop_item'] * (r.random() < 0.7)
+            extra = ','.join([x for x in extra if x and 'dispense_behavior' not in x] + ['dispense_behavior:' + json.dumps([behaviour(r, s) for s in steps])])
+            self.kind = 'dispenser'
+        count = 1 if item in SINGLE or 'OWN' in os.environ and blocks.most(item) == 1 else r.choice([1, 1, 2])
         self.item = f'{{id:{item},count:{count}' + (f',components:{{{extra}}}' if extra else '') + '}'
         front = blocks.pick(r, r.choice(FRONT), r.random() < 0.4) if r.random() < 0.8 else blocks.pick(r, r.choice(blocks.names), r.random() < 0.3)
+        if first in BEFORE and r.random() < 0.8: front = blocks.pick(r, r.choice(BEFORE[first].split()), r.random() < 0.4)
         self.data = ''
         if r.random() < 0.3 and re.match('chest|barrel|hopper|dispenser|trapped|shulker_box', front): self.data = '{Items:[{Slot:0b,id:stone,count:3}]}'
         self.blocks = {(2, 1, 2): blocks.pick(r, r.choice(UNDER), True)}
@@ -223,13 +265,20 @@ def main():
     rounds, seed = (int(sys.argv[i]) if len(sys.argv) > i else d for i, d in ((7, 1), (8, 1)))
     block_fuzz.OUT = ('command_block', 'structure_', 'jigsaw', 'test_', 'spawner', 'vault', 'moving_piston', 'end_gateway', 'end_portal', 'nether_portal')
     blocks = Blocks(reports)
+    components = os.path.join(reports, 'minecraft', 'components', 'item')
+    sizes = {n[:-5]: json.load(open(os.path.join(components, n)))['components'].get('minecraft:max_stack_size', 1) for n in os.listdir(components)}
+    # (The blocks whose item has another name; a stalactite without a player is an error in vanilla.)
+    seeds = ['redstone', 'string', 'wheat_seeds', 'melon_seeds', 'sweet_berries', 'cocoa_beans', 'carrot', 'nether_wart', 'powder_snow_bucket', 'stick', 'apple']
+    blocks.items = [n for n in blocks.names if n in sizes] + seeds * 5
+    blocks.most = lambda item: sizes.get(item, 64)
     global FRONT
     FRONT = [n for n in FRONT if n in blocks.states]
     sides = [Side(p, password, w) for p, w in zip(ports, worlds)]
-    total = 0
+    total = turned = 0
     for n in range(seed, seed + rounds):
         cells = [Cell(blocks, random.Random(n * 100000 + k)) for k in range(CELLS)]
         got = play(sides, cells)
+        turned += sum(a.get((2, 2 + c.up, 2), 'air').split('[')[0] != c.front.split('[')[0] for c, a in zip(cells, got[0]))
         left = {k: ([a], [b]) for k, (a, b) in enumerate(zip(*got)) if a != b}
         # (What throws dice comes out alike sooner or later.)
         for _ in range(AGAIN):
@@ -246,7 +295,7 @@ def main():
                 if a.get(at) != b.get(at): print(f'    {" ".join(map(str, at))}: vanilla {str(a.get(at))[:300]}\n{" " * (6 + len(" ".join(map(str, at))))}flint   {str(b.get(at))[:300]}')
         sys.stdout.flush()
     for s in sides: s.rcon.cmd('kill @e[type=!player]')
-    print(f'{rounds * CELLS} boxes, {total} differ')
+    print(f'{rounds * CELLS} boxes ({turned} with another block in front), {total} differ')
 
 
 if __name__ == '__main__':

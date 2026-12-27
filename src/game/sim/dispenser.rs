@@ -385,12 +385,8 @@ impl Sim {
             }
             // (`canEquipWithDispenser`)
             Behavior::Equip if stack.own_equippable().is_ok_and(|c| c.bool("dispensable") == Some(false)) => Res::Failure,
-            Behavior::Equip => match self.equip_player(src, stack) {
-                Res::Failure if self.dispense_onto_mob(src.front(), stack) => Res::Success(stack.clone()),
-                Res::Failure if self.dispense_onto_stand(src.front(), stack) => Res::Success(stack.clone()),
-                Res::Failure => self.dispense_entity(b, src, stack),
-                r => r,
-            },
+            Behavior::Equip if self.dispense_onto_someone(src.front(), stack) => Res::Success(stack.clone()),
+            Behavior::Equip => Res::Failure,
             Behavior::EquipSulfurCube if self.dispense_into_cube(src.front(), stack) => Res::Success(stack.clone()),
             Behavior::EquipSulfurCube => Res::Failure,
             Behavior::EquipChest => self.dispense_chest_onto_mount(src.front(), stack),
@@ -411,7 +407,7 @@ impl Sim {
             Behavior::SpawnWitherFromWitherSkeletonSkull => {
                 // `SpawnWitherFromWitherSkeletonSkullDispenseBehavior`: only to finish a wither.
                 let f = src.front();
-                if !registry().info(self.bs(f)).has(flag::AIR) || !self.can_spawn_wither(f) {
+                if !registry().info(self.bs(f)).has(flag::AIR) || !self.can_spawn_wither(f, stack) {
                     return Res::Failure;
                 }
                 let Some(skull) = registry().block("wither_skeleton_skull").map(|b| b.default) else { return Res::Failure };
@@ -498,17 +494,11 @@ impl Sim {
                     wear(stack, 1);
                     return Res::Success(stack.clone());
                 }
-                // `tryShearEntity`: the leads on whatever stands in front are cut first.
-                if self.dispenser_cuts_leads(f) {
-                    wear(stack, 1);
-                    return Res::Success(stack.clone());
+                if !self.dispenser_shears(f, stack) {
+                    return Res::Failure;
                 }
-                if self.dispenser_shears(f, stack) {
-                    self.game_event_at(crate::game::gameevent::GameEvent::Shear, f, super::gameevent::GameCtx::NONE);
-                    wear(stack, 1);
-                    return Res::Success(stack.clone());
-                }
-                Res::Failure
+                wear(stack, 1);
+                Res::Success(stack.clone())
             }
             Behavior::BrushArmadillo => {
                 if !self.dispenser_brushes(src.front(), stack) {
@@ -526,7 +516,8 @@ impl Sim {
                     return Res::Failure;
                 }
                 let Some((filled, java, _)) = self.pickup_block(f, st, false) else { return Res::Failure };
-                self.sound_at(center(f), java, "", 1.0, 1.0);
+                // (Among the blocks' sounds: no player fills it.)
+                self.broadcast_near(center(f), 16.0, Event::MobSound { java, bedrock: "", pos: center(f), volume: 1.0, pitch: 1.0, source: 4, entity: "", baby: false, block: 0 });
                 self.game_event_at(GameEvent::FluidPickup, f, GameCtx::NONE);
                 self.consume_with_remainder(src, stack, super::buckets::bucket_named(filled))
             }
@@ -734,48 +725,43 @@ impl Sim {
         }
     }
 
-    /// `EquipDispenseBehavior` for players: armor, heads, carved pumpkins, elytra and
-    /// shields go onto the first player in the block in front with that slot free.
-    fn equip_player(&mut self, src: &Src, stack: &mut ItemStack) -> Res {
-        use crate::game::mob::{decor::stand, pickup};
-        let Some(made) = stand::made_for(stack).filter(|&s| pickup::fits_player(stack, s as u8 + 1)) else { return Res::Failure };
-        let slot = super::equip::inventory_slot(made);
-        let f = src.front();
-        let bb = Aabb { min: [f[0] as f64, f[1] as f64, f[2] as f64], max: [f[0] as f64 + 1.0, f[1] as f64 + 1.0, f[2] as f64 + 1.0] };
-        let target = self
-            .players
-            .values()
-            .filter(|p| p.alive() && p.gamemode != 3 && p.inv.at(slot.unwrap_or(p.inv.selected)).is_empty())
-            .filter(|p| p.bb().intersects(&bb))
-            .map(|p| p.snap.id)
-            .min();
-        let Some(id) = target else { return Res::Failure };
-        let one = stack.split(1);
-        if let Some(p) = self.players.get_mut(&id) {
-            p.inv.set(slot.unwrap_or(p.inv.selected), one);
+    /// `EquipDispenseBehavior`: the first in block `f` (a player, a mob or an armour stand) with room for the
+    /// item where it is worn puts it on.
+    fn dispense_onto_someone(&mut self, f: [i32; 3], stack: &mut ItemStack) -> bool {
+        use crate::game::mob::{decor::stand, gear, pickup};
+        let worn = stand::made_for(stack).filter(|&s| pickup::fits_player(stack, s as u8 + 1)).map(super::equip::inventory_slot);
+        for id in self.all_in_block(f) {
+            if let Some(p) = self.players.get_mut(&id) {
+                let Some(slot) = worn.map(|s| s.unwrap_or(p.inv.selected)) else { continue };
+                if p.alive() && p.inv.at(slot).is_empty() {
+                    p.inv.set(slot, stack.split(1));
+                    return true;
+                }
+                continue;
+            }
+            let m = &self.mobs.list[&id];
+            if let Some(slot) = gear::dispenser_slot(m, stack) {
+                let one = stack.split(1);
+                self.with_mob(id, |m, cx| {
+                    gear::set(m, cx, slot, one);
+                    m.drop_chances[slot] = 2.0;
+                    m.persistent = true;
+                });
+                return true;
+            }
+            if let Some(slot) = stand::dispenser_slot(m, stack) {
+                let one = stack.split(1);
+                self.with_mob(id, |m, cx| stand::set_slot(m, cx, slot, one));
+                return true;
+            }
         }
-        Res::Success(stack.clone())
+        false
     }
 
     /// The living mobs with their box in block `f`, in the order vanilla finds them.
     fn mobs_in_block(&self, f: [i32; 3]) -> Vec<i32> {
         let bb = Aabb { min: f.map(|v| v as f64), max: f.map(|v| v as f64 + 1.0) };
         self.mobs.list.near(&bb).into_iter().filter(|m| m.alive()).map(|m| m.id).collect()
-    }
-
-    /// `EquipDispenseBehavior` for mobs: saddles, armour, harnesses and carpets on mounts,
-    /// and gear on mobs that pick things up.
-    fn dispense_onto_mob(&mut self, f: [i32; 3], stack: &mut ItemStack) -> bool {
-        use crate::game::mob::gear;
-        let found = self.mobs_in_block(f).into_iter().find_map(|id| Some((id, gear::dispenser_slot(&self.mobs.list[&id], stack)?)));
-        let Some((id, slot)) = found else { return false };
-        let one = stack.split(1);
-        self.with_mob(id, |m, cx| {
-            gear::set(m, cx, slot, one);
-            m.drop_chances[slot] = 2.0;
-            m.persistent = true;
-        });
-        true
     }
 
     /// `EquipChestBehavior`: a chest goes onto a tame donkey, mule or llama without one.
@@ -796,31 +782,23 @@ impl Sim {
         Res::Success(stack.clone())
     }
 
-    /// `PlaceBlockDispenseBehavior` (shulker boxes): placed in front, facing away from the
-    /// dispenser, or up when there is a block below.
+    /// `PlaceBlockDispenseBehavior`: any block's item is placed in front as if someone looked the
+    /// way the dispenser does and clicked the block below, or the dispenser's own face when there
+    /// is nothing below. (Of vanilla's items only shulker boxes do.)
     fn dispense_place_block(&mut self, src: &Src, stack: &mut ItemStack) -> Res {
         let info = stack.info();
-        if info.block == items::NONE {
+        // (A plugin block's item places its block.)
+        let own = crate::plugin::content::get().and_then(|c| c.placed_by(stack));
+        let (block, on_wall) = own.map_or((info.block, info.wall_block), |s| (s, items::NONE));
+        if block == items::NONE {
             return Res::Failure;
         }
         let f = src.front();
-        if !self.in_height(f[1]) {
-            return Res::Failure;
-        }
-        let r = registry();
-        let face = if r.info(self.bs(rel(f, DOWN))).has(flag::AIR) { src.facing } else { UP };
-        if !place::can_be_replaced(self.bs(f), info.block) {
-            return Res::Failure;
-        }
-        let mut s = info.block;
-        if r.block_of(s).props.iter().any(|p| p.name == "facing") {
-            s = r.with_prop(s, "facing", place::DIR_NAMES[face as usize]);
-        }
-        if self.obstructed(f, s) {
-            return Res::Failure;
-        }
-        self.set_block_flags(f, s, fl::ALL_IMMEDIATE);
-        self.apply_item_to_block(f[0], f[1], f[2], stack);
+        let face = if registry().info(self.bs(rel(f, DOWN))).has(flag::AIR) { src.facing } else { UP };
+        let world = self.world.clone();
+        let Some(changes) = place::place(&world, &place::Ctx::dispensed(f, src.facing, face), block, on_wall, info.name) else { return Res::Failure };
+        let Some(changes) = self.fit_in(changes) else { return Res::Failure };
+        self.put_placed(None, changes, stack.with_count(1));
         stack.shrink(1);
         Res::Success(stack.clone())
     }

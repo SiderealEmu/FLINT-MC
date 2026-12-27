@@ -180,6 +180,20 @@ impl ItemStack {
         }
     }
 
+    /// Whether a component its item has is taken away (`!name`).
+    pub fn is_without(&self, name: &str) -> bool {
+        matches!(self.own(name), Own::Gone)
+    }
+
+    /// A component, whether the stack says so or its item has it from the start.
+    pub fn whole_component(&self, name: &str) -> Option<Cow<'_, Tag>> {
+        match self.own(name) {
+            Own::Is(t) => Some(Cow::Borrowed(t)),
+            Own::Gone => None,
+            Own::Default => super::item_defaults::get(self.id, name),
+        }
+    }
+
     fn own(&self, name: &str) -> Own<'_> {
         for (k, v) in self.components.iter().flat_map(|c| &c.0) {
             if strip(k) == name {

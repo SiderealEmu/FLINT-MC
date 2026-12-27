@@ -3,15 +3,17 @@
 state, on any face and spot of it, from any direction, sneaking or not, in survival or creative.
 
   use_fuzz.py VANILLA_PORT:RCON FLINT_PORT:RCON PASSWORD REPORTS VANILLA_WORLD FLINT_WORLD [rounds] [first seed]
+  TRANSFORMERS=my:own,.. (tools that turn blocks into others by a data pack's own rules)
   STEPS=3 (so many clicks in every box, one after another, each with another item)
   DIG=1 (breaks the block instead, at one blow, with tools of all kinds)
   ONLY=oak_slab,.. (items)  ON=candle,.. (blocks clicked)  OTHER=shield (other hand)  CASES=5,17 (only these boxes of the round)
 
-Both servers: a superflat world that does not pause when empty, offline mode, spawn protection off,
-nobody else there. A round is 756 closed boxes of bedrock with a few blocks in each; the player
-stands in the middle with a long arm and clicks once in every box. The blocks of every box, what
-the player holds afterwards and what came into being are compared. What differs is played again a
-few times: what rolls dice comes out alike sooner or later.
+Both servers: a superflat world that does not pause when empty, offline mode, spawn protection off
+and in Flint `[anticheat] enabled = false` (it refuses clicks on a side the player cannot see), nobody
+else there. A round is 756 closed boxes of bedrock with a few blocks in each; the player stands in the
+middle with a long arm and clicks once in every box. The blocks of every box, what the player holds
+afterwards and what came into being are compared. What differs is played again a few times: what rolls
+dice comes out alike sooner or later.
 """
 import json
 import math
@@ -84,6 +86,7 @@ class Click:
         if DIG and 'ONLY' not in os.environ:
             item = r.choice(TOOLS)
             extra = r.choice(['', '', SILK, LUCK]) if item.endswith(('axe', 'shovel', 'hoe', 'shears')) else ''
+        if 'TRANSFORMERS' in os.environ and item != 'air': extra = f'block_transformer:"{r.choice(os.environ["TRANSFORMERS"].split(","))}"'
         self.item = item + ('[' + extra.replace(':', '=', 1) + ']' if extra else '') + ' ' + str(1 if item in SINGLE else r.choice([1, 2, 16]))
         self.other = os.environ['OTHER'] if 'OTHER' in os.environ else r.choice(OFF) if r.random() < 0.1 else 'air'
         self.mode = r.choice(['survival', 'survival', 'creative', 'adventure'] if r.random() < 0.3 else ['survival', 'creative'])

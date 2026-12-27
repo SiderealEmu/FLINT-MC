@@ -183,12 +183,6 @@ pub fn apply_entity_data(m: Mob, stack: &ItemStack, op: bool) -> Mob {
     loaded
 }
 
-/// The type an item's `entity_data` names, if it has one (Some(None): one Flint does not know).
-pub fn data_type(stack: &ItemStack) -> Option<Option<u16>> {
-    let id = stack.component("entity_data").and_then(|t| t.as_compound()).and_then(|c| c.str("id"))?;
-    Some(super::types::by_name(id.strip_prefix("minecraft:").unwrap_or(id)))
-}
-
 /// Whether an egg used on the mob would make a baby of its kind.
 pub fn egg_has_baby(m: &Mob, stack: &ItemStack) -> bool {
     !stack.is_empty()

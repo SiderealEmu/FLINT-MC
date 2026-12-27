@@ -156,6 +156,20 @@ pub fn sound_range(id: &str) -> Option<f32> {
     RANGES.lock().get(id).copied()
 }
 
+pub fn note_range(id: &str, range: Option<f32>) {
+    match range {
+        Some(r) => RANGES.lock().insert(id.to_string(), r),
+        None => RANGES.lock().remove(id),
+    };
+}
+
+/// How far a sound is heard (`SoundEvent.getRange`). `java`: the event's name; one a data pack
+/// wrote out has its namespace.
+pub fn sound_reach(java: &str, volume: f32) -> f64 {
+    let said = if java.contains(':') { sound_range(java) } else { None };
+    said.map_or_else(|| 16.0 * volume.max(1.0) as f64, f64::from)
+}
+
 /// A place a particle appears at along one axis.
 #[derive(Clone, Copy, Debug)]
 pub struct Place {
@@ -906,10 +920,7 @@ pub fn sound(v: &Value) -> R<Heard> {
         _ => id_of(v)?,
     };
     let range = v.get("range").and_then(Value::as_f64).map(|r| r as f32);
-    match range {
-        Some(r) => RANGES.lock().insert(id.clone(), r),
-        None => RANGES.lock().remove(&id),
-    };
+    note_range(&id, range);
     Ok(Heard { id, range })
 }
 

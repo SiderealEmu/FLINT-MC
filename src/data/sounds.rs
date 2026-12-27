@@ -67,10 +67,17 @@ fn table() -> &'static Table {
     static T: OnceLock<Table> = OnceLock::new();
     T.get_or_init(|| {
         let leak = |v: &serde_json::Value| -> &'static str {
-            // A sound event is a registry name or an inline {"sound_id": .., "range": ..}.
-            let s = v.as_str().or_else(|| v["sound_id"].as_str()).unwrap_or("");
-            let s = s.strip_prefix("minecraft:").unwrap_or(s);
-            if s.is_empty() { "" } else { Box::leak(s.to_string().into_boxed_str()) }
+            // A sound event is a registry name or an inline {"sound_id": .., "range": ..}: that
+            // keeps its namespace, so that clients are sent the name and not vanilla's number.
+            let s = match v["sound_id"].as_str() {
+                Some(id) => {
+                    let id = if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") };
+                    crate::game::enchant_fx::note_range(&id, v["range"].as_f64().map(|r| r as f32));
+                    id
+                }
+                None => v.as_str().map_or("", |s| s.strip_prefix("minecraft:").unwrap_or(s)).to_string(),
+            };
+            if s.is_empty() { "" } else { Box::leak(s.into_boxed_str()) }
         };
         let mut i = 1;
         let mut sets = Vec::with_capacity(RAW[0] as usize);

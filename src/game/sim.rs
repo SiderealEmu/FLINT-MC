@@ -1448,7 +1448,7 @@ fn in_earshot(p: &Player, ev: &Event) -> bool {
     let (pos, range) = match *ev {
         // (`ServerLevel.levelEvent`, from the block's corner.)
         Event::LevelEvent { x, y, z, .. } => ([x, y, z].map(f64::from), 64.0),
-        Event::Sound { pos, volume, .. } | Event::MobSound { pos, volume, .. } => (pos, 16.0 * volume.max(1.0) as f64),
+        Event::Sound { java, pos, volume, .. } | Event::MobSound { java, pos, volume, .. } => (pos, super::enchant_fx::sound_reach(java, volume)),
         _ => return true,
     };
     #[cfg(test)]
@@ -1978,16 +1978,15 @@ impl Sim {
     /// also when it moves on. A player's own Java client has made the sound of its own acts.
     #[allow(clippy::too_many_arguments)]
     fn sound_from(&self, except: Option<i32>, id: i32, at: [f64; 3], java: &'static str, volume: f32, pitch: f32, source: u8) {
-        let range = 16.0 * volume.max(1.0) as f64;
+        let range = super::enchant_fx::sound_reach(java, volume);
         self.broadcast_near_except(except, at, range, Event::SoundFrom { id, pos: at, java, volume, pitch, source });
     }
 
     /// A player put a block down (`BlockItem.place`): the place sound of its sound group.
-    fn place_sound(&self, by: i32, p: [i32; 3], state: u16, item: u16) {
+    fn place_sound(&self, by: Option<i32>, p: [i32; 3], state: u16, item: u16) {
         let at = pos_f(p);
-        if let Some(s) = crate::data::sounds::block_sounds(state).filter(|s| !s.place.is_empty()) {
-            let ev = Event::Sound { java: s.place, bedrock: "", pos: at, volume: (s.volume + 1.0) / 2.0, pitch: s.pitch * 0.8 };
-            self.broadcast_near_except(Some(by), at, 16.0, ev);
+        if let Some(s) = crate::data::sounds::block_sounds(state) {
+            self.block_sound(by, at, s.place, (s.volume + 1.0) / 2.0, s.pitch * 0.8);
         }
         // Bedrock names the block the item carries, whichever way the new one looks, and what
         // stands there where the item is a plain one (doors, signs, beds, and heads all the
@@ -2011,6 +2010,21 @@ impl Sim {
             Some(id) => (id as i32, 0),
         };
         self.broadcast_near(at, 16.0, Event::LevelSound { pos: at, name, extra, state, entity: "" });
+    }
+
+    /// A sound of a block's set (`SoundSource.BLOCKS`), for the Java players around but `by`. A
+    /// data pack may have named one there that is a mob's by its name.
+    pub(super) fn block_sound(&self, by: Option<i32>, pos: [f64; 3], java: &'static str, volume: f32, pitch: f32) {
+        const BLOCKS: u8 = 4;
+        if java.is_empty() {
+            return;
+        }
+        let ev = if crate::java::conn::sound_source(java) == BLOCKS as i32 {
+            Event::Sound { java, bedrock: "", pos, volume, pitch }
+        } else {
+            Event::MobSound { java, bedrock: "", pos, volume, pitch, source: BLOCKS, entity: "", baby: false, block: 0 }
+        };
+        self.broadcast_near_except(by, pos, super::enchant_fx::sound_reach(java, volume), ev);
     }
 
     /// Apply something to a player's open screen with the storage behind it.
@@ -5205,6 +5219,10 @@ impl Sim {
         if let Some(c) = &stack.components {
             super::block_data::apply(ty, &mut be, c);
         }
+        if be != before && ty == "mob_spawner" && stack.component("block_entity_data").is_none() {
+            // (What the item carries is no data read: the list of a new spawner stays empty.)
+            be.insert("SpawnPotentials".to_string(), Tag::List(0, Vec::new()));
+        }
         if be != before {
             self.world.set_block_entity(x, y, z, ty, be.clone());
             if ty == "command_block" {
@@ -5337,7 +5355,7 @@ impl Sim {
             }
             return;
         }
-        let c = Ctx { x, y, z, face, cursor, yaw: p.snap.pos.yaw, pitch: p.snap.pos.pitch, sneaking };
+        let c = Ctx { x, y, z, face, cursor, yaw: p.snap.pos.yaw, pitch: p.snap.pos.pitch, sneaking, from: None };
         let clicked = world.get_block(x, y, z);
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let stack = p.inv.slots[slot].clone();
@@ -5540,11 +5558,16 @@ impl Sim {
             }
             return;
         }
-        if let Some(ty) = Self::boat_of_item(info.name) {
+        // Tools, honeycomb, shears on vines, water bottles on dirt (item_use.rs).
+        let whose = item_use::Whose::of(&stack);
+        if whose != item_use::Whose::Place && self.item_use_on(id, hand, slot, [x, y, z], face, sneaking) {
+            return;
+        }
+        if Self::boat_of_item(info.name).is_some() {
             // As with buckets below: Java clients follow up with a use-item packet, Bedrock
             // clients send the spot they aimed at.
             if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
-                self.use_boat_item(id, hand, ty, Some([x as f64 + cursor[0] as f64, y as f64 + cursor[1] as f64, z as f64 + cursor[2] as f64]));
+                self.use_boat_item(id, hand, Some([x as f64 + cursor[0] as f64, y as f64 + cursor[1] as f64, z as f64 + cursor[2] as f64]));
             }
             return;
         }
@@ -5597,10 +5620,6 @@ impl Sim {
             }
             return;
         }
-        // Tools, honeycomb, shears on vines, water bottles on dirt (item_use.rs).
-        if self.item_use_on(id, hand, slot, [x, y, z], face, sneaking) {
-            return;
-        }
         if info.class == "PlaceOnFluidBlockItem" {
             // Lily pads and frogspawn go on the water in view: Java clients follow up with a
             // use-item packet, Bedrock clients send the water they aimed at.
@@ -5611,6 +5630,9 @@ impl Sim {
         }
         let (block_item, java) = (info.block != items::NONE, self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java));
         self.place_block_item(id, slot, c, stack.clone());
+        if !self.click.done && whose == item_use::Whose::Place && self.item_use_on(id, hand, slot, [x, y, z], face, sneaking) {
+            return;
+        }
         // `BlockItem.useOn`: what can't be placed here is eaten, if it can be (carrots,
         // potatoes, berries). A Java client asks for nothing more after such a click.
         if !self.click.done && block_item && java && stack.consume_ticks().is_some() && self.start_consuming(id, hand) {
@@ -5638,33 +5660,57 @@ impl Sim {
         if info.class == "GameMasterBlockItem" && !self.game_master(id) {
             return;
         }
-        let Some(mut changes) = place::place(&world, &c, block, wall_block, info.name) else { return };
-        // Placement states that depend on redstone (vanilla `getStateForPlacement`).
-        for c in changes.iter_mut().take(if kind::of(block) == Kind::Door { 2 } else { 1 }) {
-            c.3 = self.redstone_placement_state([c.0, c.1, c.2], c.3);
-        }
-        // `isUnobstructed`: never into a player, a mob, a boat.
-        if changes.iter().any(|&(x, y, z, s)| self.obstructed([x, y, z], s)) {
-            return;
-        }
+        let Some(changes) = place::place(&world, &c, block, wall_block, info.name) else { return };
+        let Some(changes) = self.fit_in(changes) else { return };
         let main = changes[0];
         if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, c.face, slot) {
             return;
         }
-        let whole = crate::data::places::of(main.3).is_some();
-        if whole {
+        if crate::data::places::of(main.3).is_some() {
             // Each of the places of a plugin block that takes several is asked for.
             for &(x, y, z, s) in &changes[1..] {
                 if !self.plugin_block_place(id, [x, y, z], s, c.face, slot) {
                     return;
                 }
             }
+        }
+        let Some(stack) = self.put_placed(Some(id), changes, stack) else { return };
+        self.adv_used_on_block([c.x, c.y, c.z], &stack);
+        // `ItemStack.useOn`: an item that did something to a block counts as used.
+        self.award_item_stat(id, super::stats::USED, stack.id, 1);
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if p.gamemode != 1 {
+            let mut s = p.inv.slots[slot].clone();
+            s.shrink(1);
+            // (`SolidBucketItem`)
+            p.inv.set(slot, if snow { ItemStack::new(items::item_id("bucket").unwrap(), 1) } else { s });
+        }
+        if plugin_block.is_some() {
+            // A Java client does not know this item places a block: it neither swings
+            // the arm nor plays the sound, so the server does both.
+            if let Some(snd) = crate::data::sounds::block_sounds(main.3) {
+                self.block_sound(None, pos_f([main.0, main.1, main.2]), snd.place, (snd.volume + 1.0) / 2.0, snd.pitch * 0.8);
+            }
+            self.swing_server(id);
+            return;
+        }
+        self.click.placed = true;
+        self.swing(id);
+    }
+
+    /// The rest of `BlockItem.place`, once it is known what goes where (`changes`, the block that
+    /// was placed first): the blocks stand there, take what the item carries and are heard. `by`:
+    /// the player; nobody for a dispenser. Gives the item as the block took it; None: a plugin's
+    /// block that takes several places finds one of them taken.
+    fn put_placed(&mut self, by: Option<i32>, mut changes: Vec<place::Change>, stack: ItemStack) -> Option<ItemStack> {
+        let main = changes[0];
+        if crate::data::places::of(main.3).is_some() {
             let all: Vec<_> = changes.drain(..).map(|(x, y, z, s)| ([x, y, z], s)).collect();
             if !self.put_whole(&all, update::fl::ALL | update::fl::IMMEDIATE) {
-                return;
+                return None;
             }
         }
-        if info.class == "DoubleHighBlockItem" {
+        if stack.info().class == "DoubleHighBlockItem" {
             // The upper half's block goes first, unseen by its neighbours: water stays water,
             // and nothing in it can push the new block out again.
             let above = [main.0, main.1 + 1, main.2];
@@ -5687,9 +5733,10 @@ impl Sim {
             self.set_block(cx, cy, cz, s, true);
         }
         let at = [main.0, main.1, main.2];
+        let nobody = by.unwrap_or(0);
         // (The last block of a golem is gone by now.)
         let stack = if kind::block(self.bs(at)) == kind::block(main.3) {
-            let stack = self.placed_item_data(id, at, stack);
+            let stack = self.placed_item_data(nobody, at, stack);
             self.apply_item_to_block(main.0, main.1, main.2, &stack);
             // Vanilla `setPlacedBy`.
             self.diode_placed(at);
@@ -5697,46 +5744,35 @@ impl Sim {
                 self.schedule_block(at, kind::block(main.3), 4, redstone::prio::NORMAL);
                 self.crafter_set_triggered(at, true);
             }
-            self.block_placed_by(id, at, &stack);
+            self.block_placed_by(by, at, &stack);
             self.wither_skull_placed(at);
             self.command_block_placed(at, &stack);
-            self.structure_block_placed(id, at);
-            self.adv_block_used(id, commands::triggers::kind::PLACED_BLOCK, at, &stack);
-            if snow {
-                self.powder_snow_sound(Some(id), at);
+            self.structure_block_placed(nobody, at);
+            self.adv_block_used(nobody, commands::triggers::kind::PLACED_BLOCK, at, &stack);
+            if stack.info().name == "powder_snow_bucket" {
+                self.powder_snow_sound(by, at);
             } else {
-                self.place_sound(id, at, main.3, stack.id);
+                self.place_sound(by, at, main.3, stack.id);
             }
-            self.game_event_at(GameEvent::BlockPlace, at, GameCtx::by_block(Some(id), main.3));
+            self.game_event_at(GameEvent::BlockPlace, at, GameCtx::by_block(by, main.3));
             stack
         } else {
             let there = self.bs(at);
-            self.place_sound(id, at, there, stack.id);
-            self.game_event_at(GameEvent::BlockPlace, at, GameCtx::by_block(Some(id), there));
+            self.place_sound(by, at, there, stack.id);
+            self.game_event_at(GameEvent::BlockPlace, at, GameCtx::by_block(by, there));
             stack
         };
-        self.adv_used_on_block([c.x, c.y, c.z], &stack);
-        // `ItemStack.useOn`: an item that did something to a block counts as used.
-        self.award_item_stat(id, super::stats::USED, stack.id, 1);
-        let Some(p) = self.players.get_mut(&id) else { return };
-        if p.gamemode != 1 {
-            let mut s = p.inv.slots[slot].clone();
-            s.shrink(1);
-            // (`SolidBucketItem`)
-            p.inv.set(slot, if snow { ItemStack::new(items::item_id("bucket").unwrap(), 1) } else { s });
+        Some(stack)
+    }
+
+    /// What `getStateForPlacement` makes of the redstone round a new block, and `isUnobstructed`:
+    /// None when a player, a mob or a boat is in the way.
+    fn fit_in(&self, mut changes: Vec<place::Change>) -> Option<Vec<place::Change>> {
+        let halves = if kind::of(changes[0].3) == Kind::Door { 2 } else { 1 };
+        for c in changes.iter_mut().take(halves) {
+            c.3 = self.redstone_placement_state([c.0, c.1, c.2], c.3);
         }
-        if plugin_block.is_some() {
-            // A Java client does not know this item places a block: it neither swings
-            // the arm nor plays the sound, so the server does both.
-            if let Some(snd) = crate::data::sounds::block_sounds(main.3).filter(|s| !s.place.is_empty()) {
-                let ev = Event::Sound { java: snd.place, bedrock: "", pos: pos_f([main.0, main.1, main.2]), volume: (snd.volume + 1.0) / 2.0, pitch: snd.pitch * 0.8 };
-                self.broadcast_near(pos_f([main.0, main.1, main.2]), 16.0, ev);
-            }
-            self.swing_server(id);
-            return;
-        }
-        self.click.placed = true;
-        self.swing(id);
+        changes.iter().all(|&(x, y, z, s)| !self.obstructed([x, y, z], s)).then_some(changes)
     }
 
     /// A right click at nothing (`ServerPlayerGameMode.useItem`).
@@ -5768,8 +5804,8 @@ impl Sim {
             return;
         }
         let held = self.players.get(&id).map(|p| (if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }).info().name);
-        if let Some(ty) = held.and_then(Self::boat_of_item) {
-            self.use_boat_item(id, hand, ty, None);
+        if held.and_then(Self::boat_of_item).is_some() {
+            self.use_boat_item(id, hand, None);
             return;
         }
         let bottle = self.players.get(&id).is_some_and(|p| (if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }).info().name == "glass_bottle");
