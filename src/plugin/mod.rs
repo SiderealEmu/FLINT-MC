@@ -38,6 +38,7 @@ pub mod db;
 mod db_log;
 pub mod doors;
 pub mod cues;
+pub mod earlier_pack;
 pub mod effects;
 pub mod enchants;
 mod evs;

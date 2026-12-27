@@ -42,6 +42,8 @@ struct Names {
     by_hash: rustc_hash::FxHashMap<u64, smallvec::SmallVec<[i32; 2]>>,
     /// Which letters they begin with: nobody has to look further for `#counter`.
     first: [u64; 4],
+    /// Some begin with a sign (`score_map.rs`).
+    signs: bool,
 }
 
 impl Names {
@@ -54,6 +56,7 @@ impl Names {
     fn add(&mut self, name: &str, id: i32) {
         let (i, bit) = Self::first(name);
         self.first[i] |= bit;
+        self.signs |= super::commands::begins_with_sign(name);
         self.by_hash.entry(small_hash(name)).or_default().push(id);
     }
 
@@ -183,17 +186,24 @@ impl Players {
         self.complete();
         self.map.values()
     }
+    fn names(&self) -> &Names {
+        self.names.get_or_init(|| {
+            let mut names = Names::default();
+            self.map.iter().for_each(|(&id, p)| names.add(&p.snap.name, id));
+            names
+        })
+    }
+    /// Whether anybody online has a name that begins with a sign.
+    pub fn any_sign(&self) -> bool {
+        self.names().signs
+    }
     /// Who is online by this name, in capitals or small letters (`PlayerList.getPlayerByName`): of
     /// several the first in the list of players. Data packs ask this for every score of a made-up
     /// name, so it does not look at everybody.
     #[track_caller]
     pub fn named(&self, name: &str) -> Option<&Player> {
         self.complete();
-        let names = self.names.get_or_init(|| {
-            let mut names = Names::default();
-            self.map.iter().for_each(|(&id, p)| names.add(&p.snap.name, id));
-            names
-        });
+        let names = self.names();
         let is = |p: &&Player| p.snap.name.eq_ignore_ascii_case(name);
         let found = names.get(name).iter().filter_map(|id| self.map.get(id)).filter(is).min_by_key(|p| p.online_place());
         #[cfg(test)]

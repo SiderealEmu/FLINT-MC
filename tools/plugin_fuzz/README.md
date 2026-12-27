@@ -19,6 +19,10 @@ world answers the same; `--from` and `--until` pick a stretch of them, `--only` 
 functions. The settings can be changed while the server runs (`plugins/mess/config.toml`).
 With `--part 1/12` to `--part 12/12` each function is called some 500 times in a minute instead of 50, which finds what only one
 value in a hundred brings about.
+With `--long 20000` only what takes lists is called, and one list of each call has so many things in it: a plugin that asks for
+too much gets an error, and must not hold the game up.
+With `--many 20000` each function is called so often in a row, half of the names being new each time, and it says after which
+of them the server had 10 MB more than before: what the server keeps for a plugin must have an end.
 `--reload 4` starts the plugin anew every four seconds, with other calls each time, while those named
 with `--with` go on.
 
@@ -56,3 +60,19 @@ python3 tools/plugin_fuzz/show.py target/release/flint /tmp/published/plugins
 ```
 
 The checks on GitHub do that with the published plugins (`ci.yml`, part 4 of the Bedrock test).
+
+## Packs with mistakes in them
+
+Data packs and resource packs in the plugins folder come from anybody. `bend.py` takes files out of real ones (Mojang's
+client.jar has both kinds), breaks each in one to three places at random, starts the server with them, lets it make land and
+use them, and tells of every start that ended in a crash, took too long or filled the memory:
+
+```sh
+python3 tools/plugin_fuzz/bend.py target/release/flint --cache cache --from client.jar --rounds 100 --seed 3
+python3 tools/plugin_fuzz/bend.py target/release/flint --cache cache --from client.jar --only data/minecraft/worldgen --files 40 --land 4
+python3 tools/plugin_fuzz/bend.py target/release/flint --cache cache --again /tmp/flint_bend/found-3026
+```
+
+It finds out by itself which files did it, and leaves them in a folder (`found-...`), with which `--again` starts once more.
+A server that says what is wrong with a registry and does not start ("refused") is as it should be: so does Mojang's. Those
+files are then left out, and it tries again with the rest.

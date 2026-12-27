@@ -2,6 +2,7 @@
 //! `EntitySelector`). Entities are players, dropped items and experience orbs
 //! (`Sim.entities`) and everything in the mob store (`Sim.mobs`).
 
+use super::score_map::Whose;
 use super::*;
 use crate::command::selector::{AdvancementCheck, Filter, Order, Target, TypeName, in_range};
 use crate::game::mob::Mob;
@@ -462,6 +463,19 @@ impl Sim {
             self.break_chain("a selector's box reaches further than vanilla can number the chunks (33554415 blocks)");
             return Err(CmdError::key("command.failed"));
         }
+        if self.nobody_has(sel) {
+            #[cfg(test)]
+            assert!(self.search(sel, src, tag, any)?.is_empty(), "nobody should have what is asked for: {sel:?}");
+            return Ok(Vec::new());
+        }
+        let found = self.search(sel, src, tag, any)?;
+        if found.is_empty() {
+            self.scores_in_vain(sel);
+        }
+        Ok(found)
+    }
+
+    fn search(&mut self, sel: &Selector, src: &Source, tag: Option<&str>, any: bool) -> CResult<Vec<i32>> {
         let every_level = match &sel.target {
             Target::Name(_) => false,
             Target::Uuid(_) => sel.include_entities,
@@ -515,6 +529,49 @@ impl Sim {
                     Kinds::All => mobs.is_empty(),
                     Kinds::Some(tys) => tys.iter().all(|&t| mobs.of_kind(t).next().is_none()),
                 }
+    }
+
+    /// Whether it is known without a search that nobody has a score or a tag it asks for. Most of
+    /// the lines a data pack runs every tick are for somebody who is not there now.
+    fn nobody_has(&self, sel: &Selector) -> bool {
+        const FEW: usize = 16;
+        sel.filters.iter().any(|f| match f {
+            Filter::Scores(_) => self.may_score(sel) == (false, false),
+            Filter::Tag(t, false) if !t.is_empty() && self.players.all_ids().len() <= FEW && self.knows().is_none() => {
+                let (players, others) = kinds_meant(sel);
+                !(others && (self.tag_there(self.dim(), t) || !world_limited(sel) && Dim::every().any(|d| d != self.dim() && self.tag_there(d, t))))
+                    && !(players && self.players.all().any(|p| player_tags(p).any(|has| has == t)))
+            }
+            _ => false,
+        })
+    }
+
+    /// Whether players, and whether others, may have all the scores a selector asks for. A no is certain.
+    pub(super) fn may_score(&self, sel: &Selector) -> (bool, bool) {
+        let (mut players, mut others) = kinds_meant(sel);
+        for (obj, range) in sel.filters.iter().filter_map(|f| if let Filter::Scores(l) = f { Some(l) } else { None }).flatten() {
+            let Some(o) = self.cmd.scores.objective(obj) else { return (false, false) };
+            players &= o.scores.may(Whose::Name, range) || o.scores.may(Whose::Sign, range) && self.players.any_sign();
+            others &= o.scores.may(Whose::Entity, range);
+        }
+        (players, others)
+    }
+
+    /// Nobody was found who has all the scores that are asked for.
+    fn scores_in_vain(&self, sel: &Selector) {
+        for (obj, _) in sel.filters.iter().filter_map(|f| if let Filter::Scores(l) = f { Some(l) } else { None }).flatten() {
+            if let Some(o) = self.cmd.scores.objective(obj) {
+                o.scores.in_vain();
+            }
+        }
+    }
+
+    /// Whether anybody but players may have a tag in a level.
+    fn tag_there(&self, d: Dim, tag: &str) -> bool {
+        if d == self.dim() {
+            return self.mobs.list.may_have_tag(tag) || self.entities.may_have_tag(tag);
+        }
+        self.scattered(d) || self.levels[d.index()].as_ref().is_some_and(|l| l.mobs.list.may_have_tag(tag) || l.entities.may_have_tag(tag))
     }
 
     /// `select` in the active level only (players come from every dimension unless the
@@ -644,7 +701,8 @@ impl Sim {
             return;
         }
         let hit = |e: Seen| Hit { id: e.id(), dist: dist_sqr(e.pos(), look.pos) };
-        let mut players: Vec<Seen> = if !look.players {
+        let may = if short { self.may_score(look.sel) } else { (true, true) };
+        let mut players: Vec<Seen> = if !look.players || !may.0 {
             Vec::new()
         } else if every_dim {
             self.players.all().map(Seen::Player).collect()
@@ -654,7 +712,7 @@ impl Sim {
         };
         players.retain(|e| !look.hidden.contains(&e.id()) && self.matches(look, *e));
         players.sort_unstable_by_key(|e| if let Seen::Player(p) = e && every_dim { p.online_place() } else { e.place() });
-        if !look.lights && matches!(look.mobs, Kinds::None) {
+        if !look.lights && matches!(look.mobs, Kinds::None) || !may.1 {
             let room = look.limit - found.len();
             return found.extend(players.into_iter().take(room).map(hit));
         }
@@ -801,13 +859,13 @@ impl Sim {
 
     /// The entities that have a score a selector asks for (packs keep timers that way), if they are
     /// far fewer than `others`, those who would be looked at otherwise.
-    fn few_scored(&self, sel: &Selector, others: usize) -> Option<Vec<Uuid>> {
+    pub(super) fn few_scored(&self, sel: &Selector, others: usize) -> Option<Vec<Uuid>> {
         let asked = sel.filters.iter().filter_map(|f| if let Filter::Scores(l) = f { Some(l) } else { None }).flatten();
         let lists = asked.map(|(obj, range)| (range, self.cmd.scores.objective(obj).map(|o| &o.scores)));
         let (range, scores) = lists.min_by_key(|(_, s)| s.map_or(0, |s| s.len()))?;
         let Some(scores) = scores else { return Some(Vec::new()) };
-        let fits = |(h, s): (&Holder, &super::scoreboard::Score)| if let Holder::Entity(u) = h && in_range(range, s.value as i64) { Some(*u) } else { None };
-        (scores.len() * 2 < others).then(|| scores.iter().filter_map(fits).collect())
+        // (To go through the scores takes far less than to look at entities and find theirs.)
+        if scores.len() > others.saturating_mul(4) { None } else { scores.entities(range, others / 2) }
     }
 
     /// These players and the active level's light entities and mobs whose box touches `area`,
@@ -917,10 +975,10 @@ impl Sim {
     /// Whether anybody can find an entity where it is (`Visibility.isAccessible`): not in land that
     /// is not loaded, until that comes in with all that is there.
     pub(super) fn in_sight(&self, look: &Look, e: Seen) -> bool {
-        if let Seen::Player(_) = e {
-            return true;
-        }
-        let pos = e.pos();
+        matches!(e, Seen::Player(_)) || self.land_shown(look, e.pos())
+    }
+
+    pub(super) fn land_shown(&self, look: &Look, pos: [f64; 3]) -> bool {
         // (Rounded down here and now: this is asked of everybody.)
         let chunk = |v: f64| (v as i32).saturating_sub((f64::from(v as i32) > v) as i32) >> 4;
         let c = (chunk(pos[0]), chunk(pos[2]));
@@ -1508,6 +1566,12 @@ fn sel_aabb(sel: &Selector, pos: [f64; 3]) -> Option<Aabb> {
         ([-far; 3], [far + 1.0; 3])
     };
     Some(Aabb { min: std::array::from_fn(|i| pos[i] + lo[i]), max: std::array::from_fn(|i| pos[i] + hi[i]) })
+}
+
+/// Whether it can mean players, and whether others.
+fn kinds_meant(sel: &Selector) -> (bool, bool) {
+    let only = sel.only_type.as_ref().map(|t| t.ty == Some(mob::types_gen::id::PLAYER));
+    (only != Some(false), sel.include_entities && only != Some(true))
 }
 
 /// Vanilla `isWorldLimited`: a position, box or distance keeps a selector to the source's

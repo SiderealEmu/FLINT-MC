@@ -287,8 +287,9 @@ fn everybody_can_fight() {
                 }
             }
             assert!(s.mobs.list.get(&foe).is_none_or(|m| m.dead), "{kind} with {way:?} did not win: {hits:?}");
-            // (A husk's skin is worth 2 points of armour.)
-            assert!(hits[0].1 > 4.0 && hits[0].1 <= 5.0, "{kind} with {way:?}: {hits:?}");
+            // (A husk's skin is worth 2 points of armour. An arrow does whole points, by how fast it happens to be: one more or less.)
+            let more = matches!(way, pl::FightWay::Arrows(_)) as u8 as f32;
+            assert!(hits[0].1 > 4.0 - more && hits[0].1 <= 5.0 + more, "{kind} with {way:?}: {hits:?}");
             if matches!(way, pl::FightWay::Blows(_)) {
                 assert!(hits.windows(2).all(|w| w[1].0 - w[0].0 >= 20), "{kind}: {hits:?}");
             } else {

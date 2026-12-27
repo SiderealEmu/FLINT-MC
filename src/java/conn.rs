@@ -40,6 +40,7 @@ mod cmd;
 mod farewell;
 mod held;
 mod mod_told;
+mod new_mount;
 mod pack_again;
 pub use mod_told::told_mods;
 mod shown;
@@ -404,6 +405,11 @@ impl Conn {
     /// The protocol the client speaks.
     fn protocol(&self) -> i32 {
         self.wr.older.as_ref().map_or(super::PROTOCOL, |o| o.protocol())
+    }
+
+    /// The states whose looks are entities to this client (`java_blocks::apart_table`).
+    fn apart_table(&self) -> Option<&'static [bool]> {
+        self.wr.older.as_ref().map_or_else(crate::data::java_blocks::apart_table, |o| o.apart_table())
     }
 
     fn send(&mut self, id: i32, f: impl FnOnce(&mut Vec<u8>)) {
@@ -1776,6 +1782,8 @@ struct Play {
     debug: u16,
     /// The client's chat setting (0 shown, 1 commands only, 2 hidden), and the number of
     /// chat messages sent so far (each player chat packet carries it; a gap disconnects).
+    /// What the player sits on, until the client knows of it.
+    new_mount: Option<Box<new_mount::NewMount>>,
     chat_mode: u8,
     chat_index: i32,
     text_filter: bool,
@@ -1898,6 +1906,7 @@ impl Play {
             clock: Default::default(),
             blind: false,
             kicked: false,
+            new_mount: None,
             chat_mode: 0,
             language: String::new(),
             brand: String::new(),
@@ -4071,9 +4080,13 @@ impl Play {
                 }
                 self.c.wr.end_shared(wire, &mut run);
             }
+            Event::SitsOnNew(vehicle) => self.sits_on_new(*vehicle),
             Event::Riders { vehicle, riders } => {
                 if self.entities.contains(vehicle) || self.mobs.contains(vehicle) {
                     self.c.send(super::mobs::id::SET_PASSENGERS, |b| super::mobs::passengers(b, *vehicle, riders));
+                    self.knows_mount();
+                } else {
+                    self.rides_unknown(*vehicle, riders);
                 }
             }
             Event::SeatsMoved(_) | Event::EntityHeld(_) => {} // for Bedrock
@@ -4871,6 +4884,7 @@ impl Play {
                         self.c.send(pid, |b| b.extend_from_slice(&body));
                     }
                 }
+                self.knows_mount();
             }
             Event::MobsHidden(list) => {
                 let gone: Vec<i32> = list.iter().copied().filter(|id| self.mobs.remove(id)).collect();

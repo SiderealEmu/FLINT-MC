@@ -9,6 +9,7 @@ use super::piece::{Mirror, PieceBase, Rotation, mirror_state, rotate_state};
 use crate::data::blocks::registry;
 use crate::memory::Cold;
 use crate::nbt::{Compound, Tag};
+use crate::world::building::LONGEST;
 use crate::world::datafix;
 use crate::world::worldgen::feature::level::*;
 use crate::world::worldgen::feature::predicate::{BlockSet, RuleTest};
@@ -411,7 +412,11 @@ fn parse(bytes: &[u8]) -> Option<Template> {
     if bytes.starts_with(&[0x1f, 0x8b]) {
         use std::io::Read as _;
         let mut raw = Vec::new();
-        flate2::read::GzDecoder::new(bytes).read_to_end(&mut raw).ok()?;
+        flate2::read::GzDecoder::new(bytes).take(LONGEST + 1).read_to_end(&mut raw).ok()?;
+        if raw.len() as u64 > LONGEST {
+            log::error!("a structure is too long: at most {} MB unpacked", LONGEST >> 20);
+            return None;
+        }
         read(&raw).ok()
     } else if let Some(root) = crate::world::building::root_of_bedrock(bytes) {
         // (One of Bedrock's structure blocks.)

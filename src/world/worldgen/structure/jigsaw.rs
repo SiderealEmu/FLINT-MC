@@ -615,10 +615,8 @@ fn resolve_aliases(list: Option<&Value>, start: P, seed: i64) -> HashMap<String,
 /// `WeightedList.getRandomOrThrow` over `[{data, weight}]`.
 fn pick<'a>(list: &'a [Value], r: &mut Random) -> Option<&'a Value> {
     let total: i64 = list.iter().map(|e| e.get("weight").and_then(|w| w.whole()).unwrap_or(1)).sum();
-    if total <= 0 {
-        return None;
-    }
-    let mut n = r.next_int_bound(total as i32) as i64;
+    let total = i32::try_from(total).ok().filter(|&t| t > 0)?;
+    let mut n = r.next_int_bound(total) as i64;
     for e in list {
         n -= e.get("weight").and_then(|w| w.whole()).unwrap_or(1);
         if n < 0 {

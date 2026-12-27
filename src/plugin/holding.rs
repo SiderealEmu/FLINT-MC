@@ -3,7 +3,7 @@
 //! there are cost nothing.
 
 use super::Ev;
-use super::changes::blocks_of;
+use super::changes::{blocks_of, each_once};
 use crate::world::follow::States;
 use std::collections::HashSet;
 
@@ -68,7 +68,9 @@ impl Blocks {
             (b.base..b.base + b.state_count()).for_each(|s| states.add(s));
             Ok(())
         })?;
-        Ok(Blocks { said: said.to_vec(), states })
+        let mut said = said.to_vec();
+        each_once(&mut said);
+        Ok(Blocks { said, states })
     }
 }
 

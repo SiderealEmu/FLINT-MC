@@ -6,6 +6,8 @@
 //! look: an item display, which only this client is told of. It costs a client more than a block
 //! does, so there is none for a block that is shut in by others.
 //!
+//! A client of an older game may have fewer states, and more such blocks (`java_blocks::apart_without`).
+//!
 //! The client draws an entity in the light at the place it stands at. Within a full block that is
 //! none, so the one for such a block stands in a place beside it that light reaches.
 //!
@@ -17,7 +19,7 @@
 
 use super::Play;
 use crate::data::blocks::{flag, registry};
-use crate::data::java_blocks::{apart_table, look_alike, shown};
+use crate::data::java_blocks::{look_alike, shown};
 use crate::data::outlines;
 use crate::game::mirage::Mirages;
 use crate::game::mob::types_gen::{id, meta, ser};
@@ -168,9 +170,8 @@ fn places(chunk: &Chunk, at: ChunkPos, table: &[bool]) -> BTreeMap<Pos, u16> {
     out
 }
 
-/// The blocks of a chunk that the client is to have entities for.
-pub(crate) fn drawn_in(world: &World, mirages: &Mirages, chunk: ChunkPos) -> BTreeMap<Pos, Look> {
-    let Some(table) = apart_table() else { return BTreeMap::new() };
+/// The blocks of a chunk that the client is to have entities for, of those in the table.
+pub(crate) fn drawn_in(world: &World, mirages: &Mirages, chunk: ChunkPos, table: &[bool]) -> BTreeMap<Pos, Look> {
     let mut around = Around::new(world, mirages);
     let mut there = around.chunk(chunk).map(|c| places(c, chunk, table)).unwrap_or_default();
     for (pos, state) in mirages.of_chunk(chunk, world) {
@@ -197,10 +198,8 @@ fn room(b: &mut Vec<u8>, look: Look, far: f32) {
 impl Play {
     /// The client was sent a chunk: it gets the entities of its blocks.
     pub(super) fn apart_in(&mut self, chunk: ChunkPos) {
-        if apart_table().is_none() {
-            return;
-        }
-        let mut now = drawn_in(&self.world, &self.mirages, chunk);
+        let Some(table) = self.c.apart_table() else { return };
+        let mut now = drawn_in(&self.world, &self.mirages, chunk, table);
         let was = self.apart.chunks.remove(&chunk).unwrap_or_default();
         let mut gone = Vec::new();
         for (pos, d) in was {
@@ -219,7 +218,7 @@ impl Play {
     /// Blocks changed (or what the client sees in their places): so may the entities of these and of
     /// those beside them.
     pub(super) fn apart_changed(&mut self, changed: impl Iterator<Item = Pos>) {
-        let Some(table) = apart_table() else { return };
+        let Some(table) = self.c.apart_table() else { return };
         let mut places: Vec<Pos> = changed.flat_map(|p| std::iter::once(p).chain(AROUND.map(|off| [0, 1, 2].map(|i| p[i] + off[i])))).collect();
         places.sort_unstable();
         places.dedup();

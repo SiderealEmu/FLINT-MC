@@ -208,8 +208,8 @@ pub struct Synced {
     /// Part of a moving structure (Java clients draw it from the display's own data; Bedrock
     /// has no way to turn a block and is told how each stands).
     pub piece: Option<super::decor::moving::Piece>,
-    /// A block display of a plugin's block that Java clients have no state for
-    /// (`java_blocks::is_apart`): to them it is an item display that holds the block's look. It
+    /// A block display of a plugin's block that some Java clients have no state for
+    /// (`java_blocks::is_held_apart`): to them it is an item display that holds the block's look. It
     /// stays one for as long as it is there.
     #[serde(default)]
     pub apart: bool,

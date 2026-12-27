@@ -35,6 +35,8 @@ const shownIds = []
 const word = name => {
   if (chance(0.04)) return pick(nasty)
   const key = name.toLowerCase()
+  // (--many: what has a name may be kept under it, so many are new.)
+  if (settings.many && chance(0.5)) return `${chance(0.3) ? 'mess:' : ''}n${n}`
   if (/uuid|^who$|holder/.test(key)) return chance(0.7) && players.length ? pick(pick([players.map(p => p.uuid), players.map(p => p.name)])) : pick(['00000000-0000-0000-0000-000000000000', ...names])
   if (key === 'particle') return own.particle && chance(0.3) ? pick(own.particle) : pick(particles) + pick(extra)
   if (/sound|hurt|death|ambient/.test(key)) return pick(sounds)
@@ -96,6 +98,8 @@ const bytes = often => {
 let depth = 0
 // How much has been made for this call.
 let made = 0
+// Whether it has its long list (--long).
+let long = false
 function value(type, name) {
   made++
   if (type === null) return undefined
@@ -103,6 +107,12 @@ function value(type, name) {
     const [is, of] = type
     if (is === 'list') {
       if (of === 'u8') return bytes(depth ? 0.01 : 0.05)
+      // (--long: the first list of a call has thousands in it, of a few different ones.)
+      if (settings.long && !long && chance(0.7)) {
+        long = true
+        const some = Array.from({ length: 1 + int(40) }, () => value(of, name))
+        return Array.from({ length: settings.long }, (_, i) => some[i % some.length])
+      }
       // (A chunk's columns.)
       const n = of === 's8' ? (chance(0.9) ? 256 : int(300)) : depth > 4 || made > 5000 ? 0 : chance(0.02) ? 300 : int(4)
       return Array.from({ length: n }, () => value(of, name))
@@ -144,6 +154,12 @@ const short = v => {
 const never = new Set(['log', 'kick', 'transfer', 'addBan', 'setServerSetting', 'setAllowed', 'setOperator', 'cancelTask', 'schedule', 'httpSend'])
 // What the others need something of: in every part of the functions (--part).
 const makes = new Set(['spawnEntity', 'setBlock', 'giveItem', 'setSlot', 'setAttribute', 'teleport'])
+// Whether there is a list in it that can be long.
+const lists = (type, deep = 0) => {
+  if (Array.isArray(type)) return type[0] === 'list' ? !['u8', 's8'].includes(type[1]) : type.slice(1).some(t => lists(t, deep))
+  const [kind, is] = types[type] ?? []
+  return deep < 6 && (kind === 'record' ? Object.values(is).some(([t]) => lists(t, deep + 1)) : kind === 'variant' && Object.values(is).some(t => lists(t, deep + 1)))
+}
 let n = 0
 const said = new Map()
 
@@ -152,23 +168,26 @@ function mess() {
   const all = settings.only.length
     ? settings.only
     : Object.keys(functions).filter((f, i) => !never.has(f) && !settings.skip.includes(f) && (!parts || i % parts === part % parts || makes.has(f)))
+        .filter(f => !settings.long || makes.has(f) || functions[f].some(([, type]) => lists(type)))
   players = server.onlinePlayers()
   if (players.length) {
     const { x, y, z, dimension } = pick(players).location
     middle = { x: Math.max(-1e6, Math.min(1e6, x)), y: Math.max(-60, Math.min(300, y)), z: Math.max(-1e6, Math.min(1e6, z)), dimension }
     entities = server.entitiesNear({ ...middle, yaw: 0, pitch: 0 }, 24).slice(0, 200)
   }
+  if (settings.many) return again(all)
   for (let i = 0; i < settings.each; i++) {
     if (settings.until && settings.from + n >= settings.until) return
     state = (settings.seed * 1000003 + settings.from + n) | 0
     rnd()
     const name = pick(all)
     made = 0
+    long = false
     const args = functions[name].map(([param, type]) => (name === 'playAnimation' && param === 'name' && chance(0.9) ? pick(moves) : value(type, param)))
     server.log('info', `#${settings.from + n} ${name} ${short(args)}`)
     n++
     let end = 'ok'
-    const from = Date.now()
+    globalThis.asked = Infinity
     try {
       const back = server[name](...args)
       if (typeof back === 'number' && back > 0 && /^(spawn|show|open)/.test(name)) shownIds.push(back)
@@ -177,7 +196,7 @@ function mess() {
       end = String(error?.message ?? error?.payload ?? error)
       if (/^(Type|Range)Error/.test(String(error))) server.log('warn', `MY OWN: ${name} ${String(error).slice(0, 200)}`)
     }
-    const took = Date.now() - from
+    const took = Date.now() - globalThis.asked
     if (took > 100) {
       server.log('warn', `SLOW ${took} ms: #${settings.from + n - 1} ${name} ${short(args)}`)
       const who = typeof args[0] === 'number' && server.getEntity(args[0])
@@ -187,6 +206,28 @@ function mess() {
     end === 'ok' ? s.ok++ : (s.no++, (s.why = end))
     said.set(name, s)
   }
+}
+
+// One function so many times in a row, with other values each time (--many): what the server keeps of that
+// must have an end. Those that take long are given up after a second.
+let turn = 0
+function again(all) {
+  if (++turn % 4) return
+  const name = all[(turn / 4 - 1) % all.length]
+  const from = Date.now()
+  let [i, ok, why] = [0, 0, '']
+  for (; i < settings.many && Date.now() - from < 1000; i++) {
+    state = (settings.seed * 1000003 + settings.from + n++) | 0
+    rnd()
+    made = 0
+    try {
+      server[name](...functions[name].map(([param, type]) => value(type, param)))
+      ok++
+    } catch (error) {
+      why = String(error?.message ?? error?.payload ?? error).slice(0, 120)
+    }
+  }
+  server.log('info', `MANY ${name} ${i} times, ${ok} went well, in ${Date.now() - from} ms ${why}`)
 }
 
 // Events it does not answer at random: people have to get in, and its command has to run.
@@ -221,6 +262,8 @@ export default plugin({
     each: { whole: 5 },
     only: { texts: [], about: "Only these calls" },
     part: { text: '', about: 'Only every so many of the functions: 3/12' },
+    long: { whole: 0, about: 'So many things in one list of each call' },
+    many: { whole: 0, about: 'Call each function so many times in a row' },
     skip: { texts: [], about: "Not these" },
     answers: { whole: 0, about: 'How many of a hundred events get a random answer' },
   },

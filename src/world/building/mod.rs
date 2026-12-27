@@ -39,7 +39,7 @@ pub fn from_bedrock(root: &Compound) -> Result<Template, String> {
 pub const NONE: u16 = u16::MAX;
 /// How many blocks a building may have, a file unpacked may be long.
 pub const MOST: u64 = 1 << 24;
-const LONGEST: u64 = 512 << 20;
+pub const LONGEST: u64 = 512 << 20;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {

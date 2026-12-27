@@ -82,6 +82,8 @@ pub struct Tables {
     /// By our entity type.
     pub fields: Vec<Vec<Field>>,
     pub gone_tags: Vec<GoneTag>,
+    /// The states whose looks are entities in this version (`java_blocks::apart_without`).
+    pub apart: Option<Box<[bool]>>,
 }
 
 /// Every version that may join, oldest first: the protocol and where its section is.
@@ -228,6 +230,12 @@ impl Tables {
                 states[carrier as usize] = states[bed as usize];
             }
         }
+        // (A state that a block of ours has to itself is that block's there, too, unless the version lacks it.)
+        let lacks = |state: u16| states.iter().filter(|&&n| n == states[state as usize]).count() > 1;
+        let (gone, apart) = crate::data::java_blocks::apart_without(lacks);
+        for (carrier, none) in gone {
+            states[carrier as usize] = states[none as usize];
+        }
         let numbers = (0..b.u8()).map(|_| (b.text(), Numbers { there: b.numbers(), back: b.numbers(), others: b.names().iter().filter_map(|l| l.split_once('=')).map(|(n, name)| (n.parse().expect("older.z"), name)).collect() })).collect();
         let mut filled = HashMap::new();
         let mut sent = HashMap::new();
@@ -254,7 +262,7 @@ impl Tables {
         let kinds = crate::data::items::ENTITY_TYPES.len();
         let fields = (0..kinds).map(|_| (0..b.u8()).map(|_| Field { there: b.u8(), ours: b.u8(), how: b.u8() }).collect()).collect();
         let gone_tags = (0..b.u16()).map(|_| GoneTag { registry: b.text(), name: b.text(), entries: b.names() }).collect();
-        Tables { protocol, place: i as u8, outgoing, incoming, named, asked, states, numbers, filled, sent, serializers, fields, gone_tags }
+        Tables { protocol, place: i as u8, outgoing, incoming, named, asked, states, numbers, filled, sent, serializers, fields, gone_tags, apart }
     }
 
     /// Their number of one of our packets to the client.

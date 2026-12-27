@@ -25,6 +25,28 @@ sends into what that game understands, and what the game says into today's words
   of an item that stands in for a newer one are written as "+5" instead of "5". Before 1.21.2 a
   game glides with elytra only, not with what else data packs and plugins make glide.
 
+## What plugins add
+
+Blocks, items, models and mobs that plugins add are drawn with a resource pack, and older games draw
+them too. The plugin does nothing for it, and the player installs nothing: Flint puts what each
+version needs into the one pack it sends. What differs:
+
+| The game is older than | What differs there |
+|---|---|
+| 26.1 | Babies wear no armour, as in that game itself |
+| 1.21.11 | Slanted parts of a model that are turned in several ways at once are turned as nearly so as that game can |
+| 1.21.9 | Plugins' panes, chains, lanterns and boards on a wall look like the game's own |
+| 1.21.6 | Slanted parts lie at steps of 22.5 degrees |
+| 1.21.4 | An item that is one picture in the menu and a model in the hand is the picture everywhere. The parts of a joined fence or a pane in an entity's hands are vanilla's |
+| 1.21.2 | Plugins' armour is not drawn on who wears it (a helmet is seen as its picture) |
+| 1.20.3 | Plugins' copper doors and trapdoors look like the game's own |
+
+The more of the plugins' blocks an older game has to be shown by entities (leaves and rods of later
+versions carry them on the newest one), the more work it has to draw them.
+
+The [companion mod](../companion/README.md) is for the newest version only. It cannot be installed on
+an older game, and is not needed for any of this.
+
 ## Setting
 
 ```toml

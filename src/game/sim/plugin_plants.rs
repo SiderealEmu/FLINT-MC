@@ -454,8 +454,8 @@ mod tests {
             Box::leak(Box::new(Sapling { trees: Box::leak(Box::new([(Tree::Template(id), 1)])), big: &[], one_in: 1, light: 0, bone_meal: true }))
         }
         let mut arms = std::collections::BTreeSet::new();
-        for n in 0..25 {
-            let at = [n % 5 * 6 - 12, -60, n / 5 * 6 - 12];
+        for n in 0..49 {
+            let at = [n % 7 * 4 - 12, -60, n / 7 * 4 - 12];
             s.set_block_flags(at, sapling(), fl::ALL);
             assert!(s.plugin_tree(tree("gems:tree"), sapling(), at), "at {at:?}");
             let up = |y: i32| [at[0], at[1] + y, at[2]];

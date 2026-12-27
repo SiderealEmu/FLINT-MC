@@ -3,21 +3,48 @@
 //! really is travels along in the stack's custom data, for what comes back from a creative
 //! inventory.
 
-use super::{Tables, V1_20_5, V1_21_2, V1_21_5, V1_21_9, V26_1, V26_3};
-use crate::data::items::{COMPONENT_TYPES, ITEMS};
+use super::{Tables, V1_20_5, V1_21_2, V1_21_4, V1_21_5, V1_21_9, V26_1, V26_3};
+use crate::data::items::{COMPONENT_TYPES, ITEMS, item_id};
 use crate::game::ItemStack;
 use crate::game::item::{component_id, component_name};
 use crate::game::wire::earlier::{decode, encode};
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
+use std::borrow::Cow;
 
 /// Which item a stand-in is, in its custom data.
 pub(super) const MARK: &str = "flint:stands_for";
 const DATA: &str = "minecraft:custom_data";
 
-/// Before 1.21.2 a plugin's item has its look by a number.
+/// Before 1.21.4 what a plugin's pack says of looks is known by a number (`plugin::earlier_pack`).
 const LOOK: &str = "minecraft:custom_model_data";
 const MODEL: &str = "minecraft:item_model";
+
+/// The number of a stack's look, and whether that has a tint, for a version that goes by it.
+fn number(t: &'static Tables, s: &ItemStack) -> Option<(i32, bool)> {
+    let own = crate::plugin::content::get().filter(|own| t.protocol < V1_21_4 && s.id == own.carrier)?;
+    own.look_number(s.component("item_model")?.as_str()?)
+}
+
+/// What a version draws a stack by: one whose look has a tint is an item with a tint there, in a dye
+/// of that colour.
+pub(super) fn drawn<'a>(t: &'static Tables, s: &'a ItemStack) -> Cow<'a, ItemStack> {
+    let Some((n, _)) = number(t, s).filter(|n| n.1) else { return Cow::Borrowed(s) };
+    let Some(id) = item_id(crate::plugin::earlier_pack::DYED) else { return Cow::Borrowed(s) };
+    let tint = match s.component(short(LOOK)).and_then(Tag::as_compound).and_then(|c| c.get("colors")) {
+        Some(Tag::IntArray(l)) => l.first().copied(),
+        Some(Tag::List(_, l)) => l.first().and_then(Tag::as_i64).map(|n| n as i32),
+        _ => None,
+    };
+    let mut out = s.clone();
+    out.id = id;
+    out.set_component("dyed_color", Tag::Int(tint.unwrap_or(-1) & 0xff_ffff));
+    out.set_component(short(LOOK), look(n));
+    if let Some(c) = &mut out.components {
+        c.remove(MODEL);
+    }
+    Cow::Owned(out)
+}
 
 fn look(n: i32) -> Tag {
     let mut c = Compound::new();
@@ -75,11 +102,10 @@ fn told(t: &'static Tables, id: u16, like: Option<u16>) -> Vec<(String, Tag)> {
 /// The components of a stack as a version is to have them, still in today's form.
 pub(super) fn components(t: &'static Tables, s: &ItemStack, like: Option<u16>) -> Compound {
     let mut c = s.components.as_deref().cloned().unwrap_or_default();
-    if t.protocol < V1_21_2
-        && c.get(LOOK).is_none()
-        && let Some(n) = c.str(MODEL).and_then(|id| crate::plugin::content::get()?.look_number(id))
-    {
+    let has_number = c.get(LOOK).and_then(Tag::as_compound).is_some_and(|l| l.get("floats").is_some());
+    if let Some((n, _)) = number(t, s).filter(|_| !has_number) {
         c.insert(LOOK, look(n));
+        c.remove(MODEL);
     }
     if t.protocol < V1_21_9
         && let Some(Tag::Compound(look)) = c.get_mut(LOOK)
@@ -189,8 +215,11 @@ fn patch(t: &'static Tables, c: &Compound, b: &mut Vec<u8>) {
 
 /// A stack that may be empty (`ItemStack.OPTIONAL_STREAM_CODEC`).
 pub fn stack(t: &'static Tables, s: &ItemStack, b: &mut Vec<u8>) {
+    let drawn = drawn(t, s);
+    let s = &*drawn;
     if t.protocol < V1_20_5 {
-        return super::tags::stack(t, s, b);
+        // (What has a tint is a part of a mob.)
+        return super::tags::stack(t, s, matches!(drawn, Cow::Borrowed(_)), b);
     }
     if s.is_empty() {
         return b.var(0);
@@ -366,10 +395,10 @@ pub fn read_exact(t: &'static Tables, r: &mut Reader) -> DResult<Compound> {
 /// told the client of it.
 pub fn real(t: &'static Tables, id: u16, count: i32, mut c: Compound) -> ItemStack {
     let mut id = id;
-    if t.protocol < V1_21_2
+    if t.protocol < V1_21_4
         && let Some(own) = crate::plugin::content::get()
         && let Some(item) = c.get(DATA).and_then(Tag::as_compound).and_then(|d| d.str(crate::plugin::content::MARK)).and_then(|id| own.item(id))
-        && c.get(LOOK) == own.look_number(&item.id).map(look).as_ref()
+        && c.get(LOOK) == own.look_number(&item.id).map(|n| look(n.0)).as_ref()
     {
         c.remove(LOOK);
         c.insert(MODEL, Tag::String(item.id.clone()));
@@ -378,7 +407,7 @@ pub fn real(t: &'static Tables, id: u16, count: i32, mut c: Compound) -> ItemSta
         Some(Tag::Compound(d)) => d.remove(MARK),
         _ => None,
     };
-    if let Some(item) = mark.as_ref().and_then(Tag::as_str).and_then(crate::data::items::item_id) {
+    if let Some(item) = mark.as_ref().and_then(Tag::as_str).and_then(item_id) {
         if c.get(DATA).and_then(Tag::as_compound).is_some_and(|d| d.0.is_empty()) {
             c.remove(DATA);
         }

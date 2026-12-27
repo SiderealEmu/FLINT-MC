@@ -251,14 +251,22 @@ impl Loader {
     pub fn named(&mut self, id: &str) -> Result<Arc<Named>, String> {
         let key = norm(id);
         if let Some(n) = self.named.get(&key) {
-            return Ok(n.clone());
+            // (One without a value is being read further up.)
+            return if n.value.get().is_some() { Ok(n.clone()) } else { Err(format!("density function {key} needs itself")) };
         }
         let n = Arc::new(Named { name: key.clone(), value: OnceLock::new(), range: OnceLock::new(), axes: OnceLock::new() });
         self.named.insert(key.clone(), n.clone());
-        let json = crate::data::items::datapack_json(&data_path("density_function", &key)).ok_or_else(|| format!("unknown density function {key}"))?;
-        let v = self.parse(&json)?;
-        let _ = n.value.set(v);
-        Ok(n)
+        let json = crate::data::items::datapack_json(&data_path("density_function", &key)).ok_or_else(|| format!("unknown density function {key}"));
+        match json.and_then(|json| self.parse(&json)) {
+            Ok(v) => {
+                let _ = n.value.set(v);
+                Ok(n)
+            }
+            Err(e) => {
+                self.named.remove(&key);
+                Err(e)
+            }
+        }
     }
 
     fn noise_field(&mut self, v: &Value, field: &str) -> Result<Arc<NoiseRef>, String> {
@@ -396,8 +404,12 @@ impl Loader {
                         let ax = |k: &str| -> Result<(Mode, i32), String> {
                             let a = v.get(k).ok_or_else(|| format!("upscale: missing {k}"))?;
                             let m = a.get("mode").and_then(|m| m.as_str()).and_then(Mode::parse).ok_or("upscale: bad mode")?;
-                            let c = a.get("cell_size").and_then(|c| c.whole()).ok_or("upscale: bad cell_size")? as i32;
-                            Ok((m, c))
+                            let c = a.get("cell_size").and_then(|c| c.whole()).ok_or("upscale: bad cell_size")?;
+                            // (There is a table for each size.)
+                            if !(1..=64).contains(&c) {
+                                return Err(format!("upscale: Value must be within range [1;64]: {c}"));
+                            }
+                            Ok((m, c as i32))
                         };
                         Df::Upscale(child(self, "input")?, [ax("x")?, ax("y")?, ax("z")?])
                     }
@@ -409,7 +421,13 @@ impl Loader {
                         }
                         Df::Warp(child(self, "input")?, by)
                     }
-                    "find_top_surface" => Df::FindTopSurface(child(self, "density")?, child(self, "upper_bound")?, i(v, "lower_bound")?, i(v, "cell_height")?),
+                    "find_top_surface" => {
+                        let (low, step) = (i(v, "lower_bound")?, i(v, "cell_height")?);
+                        if step < 1 || !(-4064..=4062).contains(&low) {
+                            return Err(format!("find_top_surface: steps of {step} down to {low}"));
+                        }
+                        Df::FindTopSurface(child(self, "density")?, child(self, "upper_bound")?, low, step)
+                    }
                     "old_blended_noise" => Df::OldBlended {
                         xz_scale: f(v, "xz_scale")?,
                         y_scale: f(v, "y_scale")?,
@@ -1306,6 +1324,27 @@ mod tests {
         assert_eq!(at(5, 1, "mirrored_repeat"), [0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4]);
         assert_eq!(at(5, 1, "clamp_to_edge"), [4, 4, 4, 4, 4, 3, 2, 1, 0, 0, 0, 0, 0]);
         at(i32::MIN, i32::MAX, "repeat");
+    }
+
+    /// A data pack's functions that would never end, or fill the memory.
+    #[test]
+    fn what_goes_on_and_on_is_not_taken() {
+        let mut l = Loader::default();
+        let err = |l: &mut Loader, v: serde_json::Value| l.parse(&v).err().unwrap();
+        // (As while `a` is read, which names `b`, which names `a`.)
+        let a = Named { name: "minecraft:a".into(), value: OnceLock::new(), range: OnceLock::new(), axes: OnceLock::new() };
+        l.named.insert("minecraft:a".into(), Arc::new(a));
+        assert_eq!(err(&mut l, serde_json::json!({"type": "cache", "input": "minecraft:a"})), "density function minecraft:a needs itself");
+        // One that cannot be read is no such case, however often it is named.
+        for _ in 0..2 {
+            assert_eq!(err(&mut l, "minecraft:nothing_such".into()), "unknown density function minecraft:nothing_such");
+        }
+        let mut upscaled = |cell: i64| {
+            let axis = |c: i64| serde_json::json!({"mode": "interpolate_linear", "cell_size": c});
+            l.parse(&serde_json::json!({"type": "upscale", "input": 1, "x": axis(4), "y": axis(cell), "z": axis(4)})).map(|_| ())
+        };
+        assert_eq!([1, 64].map(&mut upscaled), [Ok(()), Ok(())]);
+        assert!([0, 65, i32::MAX as i64, i64::MIN].iter().all(|&c| upscaled(c).is_err_and(|e| e.contains("[1;64]"))));
     }
 
     /// From where on up nobody can tell the values of a kept noise apart.

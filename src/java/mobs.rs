@@ -7,7 +7,7 @@ use crate::game::mob::track::{MobSpawn, MobUpdate, pack_degrees};
 use crate::game::mob::types_gen::{id as types_id, meta, ser};
 use crate::game::mob::{MobType, attrs, body, own, types};
 use crate::data::blocks::registry;
-use crate::data::java_blocks::is_apart;
+use crate::data::java_blocks::is_held_apart;
 use crate::game::ItemStack;
 use crate::net::buf::Put;
 use crate::plugin::{content, models};
@@ -107,7 +107,7 @@ fn look_apart(b: &mut Vec<u8>, data: &Synced, mask: &mut u64) {
     }
     let Value::State(state) = data.get(meta::BLOCK_DISPLAY_BLOCK_STATE) else { return };
     // (Of a block it was not made with, the item.)
-    let look = content::get().filter(|_| is_apart(*state)).and_then(|c| c.look_apart(*state));
+    let look = content::get().filter(|_| is_held_apart(*state)).and_then(|c| c.look_apart(*state));
     let (stack, (x, y)) = look.unwrap_or_else(|| {
         let item = crate::data::items::item_id(registry().block_of(*state).name);
         (item.map_or(ItemStack::EMPTY, |id| ItemStack::new(id, 1)), (0, 0))
