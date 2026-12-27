@@ -135,7 +135,7 @@ mod tests {
             assert_eq!(once.len(), all.len(), "{name}");
         }
         // (There only where plugins or data packs bring some. What dimensions there are the world says.)
-        assert_eq!(empty, ["item_modifier", "biome_look", "dimension"]);
+        assert_eq!(empty, ["item_modifier", "biome_look", "dimension_crossing", "dimension"]);
     }
 
     #[test]

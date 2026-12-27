@@ -38,7 +38,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   reads them again. The grate, the rod and the pedestal can stand in water. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies
-  from redstone, upgrade a diamond pickaxe at the smithing table and brew a ruby tonic.
+  from redstone, upgrade a diamond pickaxe at the smithing table and brew a ruby tonic, and
+  from that a stronger one.
   It puts rubies into chests and buried treasure, zombies drop rubies instead of
   rotten flesh, and silverfish are larger and tougher than in the game.
 - [`menus`](../examples/menus/src/lib.rs) puts things on the screen: a menu of kits, a

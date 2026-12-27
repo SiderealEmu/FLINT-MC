@@ -57,6 +57,17 @@ test A gem crusher makes three rubies of an ore
   Alex clicks gems:ruby with shift
   Alex has 6 gems:ruby
 
+test What was brewed can be brewed further
+  console runs /setblock 2 -60 0 minecraft:brewing_stand
+  console runs /item replace block 2 -60 0 container.0 with minecraft:potion[potion_contents="minecraft:awkward"]
+  console runs /item replace block 2 -60 0 container.3 with gems:ruby
+  console runs /item replace block 2 -60 0 container.4 with minecraft:blaze_powder
+  wait 21 seconds
+  check items block 2 -60 0 container.0 gems:ruby_tonic
+  console runs /item replace block 2 -60 0 container.3 with minecraft:glowstone_dust
+  wait 21 seconds
+  check items block 2 -60 0 container.0 gems:strong_ruby_tonic
+
 test The ruby bow is drawn for a second
   Alex joins in survival
   console runs /give Alex gems:ruby_bow

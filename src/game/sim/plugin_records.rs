@@ -1,12 +1,13 @@
 //! What the game keeps count of, and where things are, for plugins (plugin API 0.64):
 //! statistics, advancements, respawn points, world borders, biomes, light, loot tables, and
-//! looking for the nearest structure or biome.
+//! looking for structures, biomes and points of interest.
 
 use super::bed::Spawn;
 use super::commands::{border, locate, predicate::LootCtx};
 use super::plugins::{api_dim, api_stack, game_dim};
 use super::*;
 use crate::data::start_files::full;
+use crate::game::mob::poi::{Kind, Record};
 use crate::game::stats::{self, Stat};
 use crate::plugin as pl;
 use crate::world::worldgen::structure;
@@ -17,9 +18,21 @@ fn stat(kind: &str, what: &str) -> Result<Stat, String> {
     Stat::parse(kind, what).ok_or_else(|| format!("there is no statistic {kind} {what}"))
 }
 
+/// The points of interest a name or a tag stands for.
+fn points(what: &str) -> Result<Vec<Kind>, String> {
+    let kinds: Vec<Kind> = ids("point_of_interest_type", what)?.iter().filter_map(|id| Kind::from_name(id)).collect();
+    if kinds.is_empty() { Err(format!("there is no kind of point of interest {what}")) } else { Ok(kinds) }
+}
+
 /// The nearest whole numbers of a place, as a block.
 fn block_of(at: &pl::Location) -> [i32; 3] {
     [at.x, at.y, at.z].map(|v| v.floor() as i32)
+}
+
+/// A block somewhere the world reaches.
+fn in_world(at: pl::BlockPos) -> Result<[i32; 3], String> {
+    let there = [at.x, at.z].iter().all(|v| v.unsigned_abs() <= 30_000_000) && (-10_000..=10_000).contains(&at.y);
+    if there { Ok([at.x, at.y, at.z]) } else { Err("the world does not reach that far".into()) }
 }
 
 /// A block's middle, at its floor.
@@ -234,7 +247,20 @@ impl Sim {
         Ok(self.roll_loot(table, at).iter().filter_map(api_stack).collect())
     }
 
-    /// The search itself asks nothing but the world generator: it runs on a thread of its own.
+    pub(super) fn plug_points_of_interest(&mut self, near: pl::BlockPos, radius: u32, what: &str) -> Result<Vec<pl::PointOfInterest>, String> {
+        let kinds = points(what)?;
+        self.plug_enter(near.dimension)?;
+        let found = self.points_near(&kinds, in_world(near)?, radius.min(pl::POINTS_FAR) as i32);
+        let told = |r: &Record| pl::PointOfInterest {
+            id: full(r.kind.name()),
+            pos: pl::BlockPos { dimension: near.dimension, x: r.pos[0], y: r.pos[1], z: r.pos[2] },
+            taken: (r.kind.max_tickets() - r.free_tickets()).max(0) as u32,
+            free: r.free_tickets().max(0) as u32,
+        };
+        Ok(found.iter().map(told).collect())
+    }
+
+    /// The search itself asks nothing but the world generator and the disk: it runs on a thread of its own.
     pub(super) fn plug_find_place(&mut self, near: pl::BlockPos, kind: pl::PlaceKind, what: &str) -> Result<pl::Finder, String> {
         let dimension = near.dimension;
         self.plug_enter(dimension)?;
@@ -256,6 +282,10 @@ impl Sim {
                     return Err(format!("there is no biome {what}"));
                 }
                 Box::new(move || locate::nearest_biome(&world, &wanted, origin).map(|(pos, b)| place(r.biomes[b as usize].0, pos)))
+            }
+            pl::PlaceKind::PointOfInterest => {
+                let find = self.find_closest_poi(points(what)?, in_world(near)?, 256);
+                Box::new(move || find().map(|(pos, kind)| place(kind.name(), pos)))
             }
         })
     }

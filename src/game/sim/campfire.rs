@@ -34,19 +34,18 @@ impl Sim {
     /// One tick of a campfire: vanilla `cookTick` while lit, `cooldownTick` while out.
     pub(super) fn tick_campfire(&mut self, pos: [i32; 3]) {
         let [x, y, z] = pos;
-        let state = self.world.get_block(x, y, z);
+        let state = self.bs(pos);
         let r = registry();
         if !is_campfire(r.block_of(state).name) {
             return;
         }
         let lit = r.prop(state, "lit") == Some("true");
-        // As often and as low as on Mojang's Bedrock server (Java clients crackle by themselves).
-        if lit && fastrand::u8(..50) == 0 {
+        if lit && self.campfire_crackles(pos) {
             let at = [x as f64 + 0.5, y as f64 + 0.2, z as f64 + 0.5];
             self.broadcast_near(at, 16.0, Event::LevelSound { pos: at, name: "block.campfire.crackle", extra: -1, state: 0, entity: "" });
         }
         let mut says = self.campfire_says(pos, lit);
-        let Some(c) = self.containers.get_mut(&pos) else { return };
+        let Some(c) = self.containers.machine(&pos) else { return };
         let Some(Machine::Campfire(f)) = &mut c.machine else { return };
         let mut changed = false;
         let mut cooked = Vec::new();
@@ -87,6 +86,50 @@ impl Sim {
             }
             self.campfire_updated(pos);
         }
+    }
+
+    /// Whether a lit campfire is heard in this turn: in one of 50, as often and as low as on Mojang's
+    /// Bedrock server (Java clients crackle by themselves). The dice are thrown until they hit, and
+    /// the round in which they do is kept: up to then there is no need to ask.
+    fn campfire_crackles(&mut self, pos: [i32; 3]) -> bool {
+        let round = self.tickers.round();
+        let Some(Machine::Campfire(f)) = self.containers.machine(&pos).and_then(|c| c.machine.as_mut()) else { return false };
+        let misses = || (0..).take_while(|_| fastrand::u8(..50) != 0).count() as u64;
+        // (A round that went by while it was out says nothing about this one.)
+        if f.crackles < round {
+            f.crackles = round + misses();
+        }
+        let now = f.crackles == round;
+        if now {
+            f.crackles = round + 1 + misses();
+        }
+        now
+    }
+
+    /// The campfire at place `i` in the order has had its turn: it sleeps until something is done or
+    /// it is heard, or somebody touches it. One that is out sleeps until somebody does.
+    pub(super) fn campfire_rests(&mut self, i: usize, pos: [i32; 3]) {
+        let state = self.bs(pos);
+        let r = registry();
+        if !is_campfire(r.block_of(state).name) {
+            return;
+        }
+        let lit = r.prop(state, "lit") == Some("true");
+        let round = self.tickers.round();
+        let Some(c) = self.containers.machine(&pos) else { return };
+        let Some(Machine::Campfire(f)) = &mut c.machine else { return };
+        let (mut turns, counts) = f.only_counts(&c.items, lit);
+        if lit {
+            // (Lit in this very turn, it has not thrown its dice yet.)
+            turns = turns.min((f.crackles.saturating_sub(round).min(1000) as i32) - 1);
+        }
+        if turns <= 0 {
+            return;
+        }
+        if counts {
+            self.containers.only_counts(&pos, i, lit);
+        }
+        self.rests_for(&tickers::Rest::beside(pos), lit.then(|| turns.saturating_add(1)));
     }
 
     /// Write a campfire's items back and show them to everyone (vanilla `sendBlockUpdated`).

@@ -227,7 +227,13 @@ what it sends.
   32 packets go out at once (Chrome's number for QUIC) instead of 10. Who comes back sees the first land after 4.0
   seconds instead of 5.1 over a line with a quarter of a second there and back, after 1.6 instead of 2.0 on a mobile
   one, 0.67 instead of 0.82 at home (30 ms), 1.1 instead of 1.4 over 4 Mbit; about 2.6 seconds of the first
-  are the steps that the game itself takes one by one until it says its first word. An address whose
+  are the steps that the game itself takes one by one until it says its first word. What the line to a player carried
+  is kept for a day, by address and in memory only ([`nethernet/lines.rs`](../src/bedrock/nethernet/lines.rs)): whoever
+  comes back is sent half of what the line held then in the first round trip that has land in it, instead of finding out again by doubling
+  (Careful Resume, RFC 9959), and a line that has become slower since is noticed within that trip. The offer to join may
+  follow over the connection on which the game asked for the server's details. With both, over the line with a quarter of a
+  second, who comes back has the land around them after 3.7 seconds instead of 4.8 and the view of 16 chunks after
+  4.6 instead of 5.6. An address whose
   connection ends before the player is in the world is asked step by step from then on. The packets are the same ones
   either way, byte by byte ([`quick_join_bedrock.sh`](../.github/scripts/quick_join_bedrock.sh)).
 - **Land a Bedrock player already has is only named** (`client_cache = true` under `[bedrock]`, off by
@@ -1506,10 +1512,10 @@ what it sends.
   again whenever a block changes close enough for the game to take it away (it looks at
   the palettes of the chunk sections around a change, so this costs next to nothing, and
   nothing at all when no plugin block glows). Java players may also install the optional
-  companion mod ([`companion/`](../companion), Fabric, mixins only): the server sends
+  companion mod ([`companion/`](../companion), one file for Fabric and NeoForge, mixins only): the server sends
   every Java player a table of its plugin blocks while they join (a plain game drops it
   unread), the mod answers, and from then on the player's game treats each carrier state
-  as the plugin block (hardness, tool, sounds, light), so it digs it itself and the server
+  as the plugin block (hardness, tool, sounds, light, and its own shape where the carrier has another), so it digs it itself and the server
   only checks the time, as for any block.
   A plugin can add files of its own to both packs (`src/plugin/pack_files.rs`): Flint checks their
   paths and that JSON and PNG are what they say, its own files win, and of two plugins the first
@@ -1547,6 +1553,13 @@ what it sends.
   ask what is worn, so the server tells each client in variables of its player, by `AnimateEntity`
   (again every five seconds, as the game may make the player anew). Java's game draws the player
   itself: the companion mod only lets it, and hides head and arms.
+  Where a plugin or data pack wants it, Java players walk into the Nether with no loading screen
+  (`dimension_crossing` files; `src/java/stay.rs`, `src/java/conn/stay.rs`). Every respawn packet puts that
+  screen up, so the plain game gets none: it stays in the Overworld as far as it knows, the Nether's chunks
+  are fitted into the Overworld's height as they are sent (four empty sections below, four above), and
+  biomes carry what the dimension type says about fog and light. The old land goes once the new land
+  around the player is ready. A game with mods needs the right name of the dimension: it changes as ever,
+  and the companion mod leaves the screen out. [`tools/stay_bot.py`](../tools/stay_bot.py) looks at every packet of it.
   For machines a plugin can follow a line to the first block or entity on it, put items
   into containers and take them out by the rules hoppers have, and show the cracks of a
   block it digs: a Java game is sent each of the ten steps, a Bedrock game moves the cracks
@@ -2796,6 +2809,12 @@ identity, so a login naming a player who is already on the console is taken as a
   thrown, shot, eaten and worn, and `-only events` to what falls, burns, explodes and dies by
   itself. `-only build` places every block of the creative inventory on both servers and compares
   what comes of it.
+- **Do plugins hear the same of both editions?**
+  [`tools/plugin_twins/twins.py`](../tools/plugin_twins/twins.py) has a Java player and a Bedrock player do the same
+  88 things, each on a flat world of their own (digging, building, eating, trading, riding, screens), while a plugin
+  that listens to every event writes down what it is told. What differs is printed;
+  [`expected.txt`](../tools/plugin_twins/expected.txt) says what has to, such as the sneak key that gets a Java player
+  off a horse. It takes under two minutes.
 - **Enchanting tables.** [`tools/parity/enchant_fuzz.py`](../tools/parity/enchant_fuzz.py) gives a
   player the same enchantment seed on both servers, then compares costs and hints for 34 random
   items among 0 to 15 bookshelves, and what one offer makes of the last.
@@ -3503,7 +3522,8 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Bad connections:** `tools/link_bench.py` puts a player (Java, NetherNet or RakNet) behind a
   simulated line (home, Wi-Fi with 1% loss, mobile, slow, far away) and measures how long the
   world takes to load and how late everything else comes meanwhile. The SCTP library's tests
-  send 6 MB over such lines with a clock of their own (`vendor/sctp-proto/tests/bad_lines.rs`).
+  send 6 MB over such lines with a clock of their own (`vendor/sctp-proto/tests/bad_lines.rs`), and 2 MB to players who come back,
+  also when their line is not what it was. `--visits 4` lets the player come back over the same line.
 - **Live updates:** Java, Bedrock (RakNet, also encrypted) and NetherNet bots, and a
   split-screen console with three players, stay connected
   through two updates in a row and through one that is called off; the checks are listed in

@@ -693,6 +693,9 @@ pub enum Blast {
     KeepBlocks,
 }
 
+/// How far plugins see points of interest at once.
+pub const POINTS_FAR: u32 = 128;
+
 /// Looks for a place away from the game thread (`Host::find_place`).
 pub type Finder = Box<dyn FnOnce() -> Option<FoundPlace> + Send>;
 
@@ -1649,6 +1652,10 @@ pub trait Host {
     }
     fn portal_exit(&mut self, pos: BlockPos) -> Result<Option<BlockPos>, String> {
         Ok(None)
+    }
+    /// The points of interest up to so many blocks away (at most `POINTS_FAR`), the nearest first.
+    fn points_of_interest(&mut self, near: BlockPos, radius: u32, what: &str) -> Result<Vec<PointOfInterest>, String> {
+        Ok(Vec::new())
     }
     /// What finds the place (it runs on another thread), or why there is nothing to look for.
     fn find_place(&mut self, near: BlockPos, kind: PlaceKind, what: &str) -> Result<Finder, String> {

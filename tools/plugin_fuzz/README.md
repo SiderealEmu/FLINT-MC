@@ -17,6 +17,8 @@ this. `run.py` prints panics, errors and calls that took more than 100 ms; `/mes
 says for each function how often it went well. The same seed makes the same calls as long as the
 world answers the same; `--from` and `--until` pick a stretch of them, `--only` and `--skip`
 functions. The settings can be changed while the server runs (`plugins/mess/config.toml`).
+With `--part 1/12` to `--part 12/12` each function is called some 500 times in a minute instead of 50, which finds what only one
+value in a hundred brings about.
 `--reload 4` starts the plugin anew every four seconds, with other calls each time, while those named
 with `--with` go on.
 

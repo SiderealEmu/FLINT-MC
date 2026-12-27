@@ -49,7 +49,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.145.0";
+pub const API_VERSION: &str = "0.146.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -5305,6 +5305,11 @@ impl server::Host for State {
         self.find_next = self.find_next.wrapping_add(1).max(1);
         self.finding += 1;
         Ok(number)
+    }
+
+    fn points_of_interest(&mut self, near: BlockPos, radius: u32, what: String) -> Result<Vec<PointOfInterest>, String> {
+        let far = radius.min(super::POINTS_FAR);
+        self.around(near.dimension, [near.x as f64, near.z as f64], far as f64 + 16.0).points_of_interest(near, far, &what)
     }
 
     fn structures_at(&mut self, pos: BlockPos) -> Vec<StructureHere> {

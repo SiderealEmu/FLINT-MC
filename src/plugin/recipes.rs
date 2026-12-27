@@ -298,8 +298,12 @@ fn problem(r: &CustomRecipe, plugin_items: &[(String, u8)]) -> Option<String> {
         }
         RecipeInput::Smithing(m) => [m.template.as_ref(), Some(&m.base), m.addition.as_ref()].into_iter().flatten().collect(),
         RecipeInput::Brewing(b) => {
-            if vanilla_item(&b.bottle).is_none() {
-                return Some(format!("its bottle \"{}\" must be a vanilla item, such as minecraft:potion", b.bottle));
+            let own = plugin_items.iter().any(|(id, _)| *id == b.bottle);
+            if !own && vanilla_item(&b.bottle).is_none() {
+                return Some(format!("its bottle \"{}\" is neither a vanilla item, such as minecraft:potion, nor a plugin's", b.bottle));
+            }
+            if own && b.potion.is_some() {
+                return Some(format!("its bottle \"{}\" is a plugin's item, and those hold no potion", b.bottle));
             }
             if let Some(why) = b.potion.as_deref().and_then(potion_problem) {
                 return Some(why);
@@ -758,8 +762,12 @@ pub mod tests {
             other("gilded", smith(None, "minecraft:iron_ingot", Some("flint_test:planks")), "minecraft:gold_ingot", 1),
             other("tonic", brew("minecraft:potion", Some("minecraft:awkward"), "flint_test:shard", None), "flint_test:planks", 1),
             other("lucky", brew("minecraft:potion", Some("thick"), "#minecraft:planks", Some("minecraft:luck")), "minecraft:potion", 1),
+            // What came of the first is a bottle for the next.
+            other("strong", brew("flint_test:planks", None, "minecraft:glowstone_dust", None), "flint_test:glow_stone", 1),
+            other("back", brew("flint_test:glow_stone", None, "flint_test:planks", Some("minecraft:luck")), "minecraft:potion", 1),
             // Left out, each for its own reason.
-            other("plugin_bottle", brew("flint_test:shard", None, "minecraft:stick", None), "minecraft:stone", 1),
+            other("own_with_potion", brew("flint_test:shard", Some("minecraft:thick"), "minecraft:stick", None), "minecraft:stone", 1),
+            other("no_bottle", brew("flint_test:nothing", None, "minecraft:stick", None), "minecraft:stone", 1),
             other("no_potion", brew("minecraft:potion", Some("minecraft:fizzy"), "minecraft:stick", None), "minecraft:stone", 1),
             other("two", brew("minecraft:potion", None, "minecraft:stick", None), "minecraft:stone", 2),
             other("plugin_potion", brew("minecraft:potion", None, "minecraft:stick", Some("minecraft:luck")), "flint_test:shard", 1),
@@ -767,7 +775,7 @@ pub mod tests {
         ];
         let defs = check(declared, &items);
         let ids: Vec<&str> = defs.iter().map(|d| d.id.as_str()).collect();
-        assert_eq!(ids, ["flint_test:gilded", "flint_test:lucky", "flint_test:shard_pick", "flint_test:tonic"]);
+        assert_eq!(ids, ["back", "gilded", "lucky", "shard_pick", "strong", "tonic"].map(|id| format!("flint_test:{id}")));
         let _recipes = with_recipes(defs);
         let list: Vec<Recipe> = vanilla_form()
             .into_iter()
@@ -795,7 +803,8 @@ pub mod tests {
         };
         let carrier = content::carrier().unwrap();
         let has = |b: &[u8], set: &str, item: u16| sets(b).iter().any(|(n, v)| n == &format!("minecraft:{set}") && v.contains(&item));
-        assert!(!has(&vanilla_body, "smithing_template", carrier) && !has(&vanilla_body, "brewing_reagent", carrier));
+        assert!(["smithing_template", "brewing_reagent", "brewing_input"].iter().all(|set| !has(&vanilla_body, set, carrier)));
+        assert!(has(&body, "brewing_input", carrier));
         assert!(has(&body, "smithing_template", carrier) && has(&body, "smithing_addition", carrier) && has(&body, "brewing_reagent", carrier));
         assert!(has(&body, "smithing_base", vanilla_item("minecraft:iron_ingot").unwrap()));
         assert_eq!(stonecutter_count(&body).map(|(_, n, _)| n), stonecutter_count(&vanilla_body).map(|(_, n, _)| n));
@@ -824,7 +833,18 @@ pub mod tests {
         let lucky = output(&potion("minecraft:thick"), &stack("minecraft:oak_planks", 1)).expect("thick potion + planks brews");
         assert_eq!(lucky.info().name, "potion");
         assert!(matches!(lucky.component("potion_contents"), Some(Tag::Compound(c)) if c.str("potion") == Some("minecraft:luck")), "{lucky:?}");
-        assert!(crate::game::machine::is_reagent(&stack("flint_test:shard", 1)));
+        let strong = output(&tonic, &stack("minecraft:glowstone_dust", 1)).expect("a tonic is a bottle too");
+        assert_eq!(content::item_id_of(&strong), Some("flint_test:glow_stone"));
+        assert!(output(&strong, &stack("minecraft:glowstone_dust", 1)).is_none());
+        let back = output(&strong, &stack("flint_test:planks", 1)).expect("own bottle, own reagent");
+        assert!(matches!(back.component("potion_contents"), Some(Tag::Compound(c)) if c.str("potion") == Some("minecraft:luck")), "{back:?}");
+        // The stand's places take only the plugins' items that some recipe names, though all share one vanilla item.
+        use crate::game::machine::{is_potion_input, is_reagent};
+        let [shard, planks, glow] = ["shard", "planks", "glow_stone"].map(|n| stack(&format!("flint_test:{n}"), 1));
+        assert_eq!([&shard, &planks, &glow].map(is_reagent), [true, true, false]);
+        assert_eq!([&shard, &planks, &glow].map(is_potion_input), [false, true, true]);
+        let [compass, bottle] = ["recovery_compass", "potion"].map(|n| stack(&format!("minecraft:{n}"), 1));
+        assert!(!is_potion_input(&compass) && !is_reagent(&compass) && is_potion_input(&bottle));
         // Vanilla's still work.
         assert!(output(&potion("minecraft:awkward"), &stack("minecraft:blaze_powder", 1)).is_some());
         crate::game::recipe::install(None);

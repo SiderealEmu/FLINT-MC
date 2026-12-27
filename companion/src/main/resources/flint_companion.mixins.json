@@ -13,9 +13,10 @@
     "HumanoidModelMixin",
     "ItemStackMixin",
     "LevelExtractorMixin",
+    "LoadingScreenMixin",
     "MinecraftMixin",
     "PayloadCodecMixin",
-    "PlayPacketsMixin"
+    "PayloadsMixin"
   ],
   "injectors": {
     "defaultRequire": 1

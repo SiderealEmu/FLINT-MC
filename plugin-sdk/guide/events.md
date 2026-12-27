@@ -173,7 +173,7 @@ with something else in the hand, so don't use it there if you need those. An emp
 | `on_ask` | another plugin asks this one something and waits for the answer (see [asking another plugin](data.md#asking-another-plugin)) | `Reply` is the answer |
 | `on_http_response`, `on_socket`, `on_tcp` | an answer to a web request, or news from a web socket or a TCP line (see [web requests](data.md#web-requests)) | |
 | `on_offer_taken` | a player took an offer of the trade screen the plugin opened (see [trade screens](screens.md#trade-screens)) | |
-| `on_place_found` | the nearest structure or biome a plugin looked for (see [records, borders and finding places](players.md#records-borders-and-finding-places)) | |
+| `on_place_found` | the nearest structure, biome or point of interest a plugin looked for (see [records, borders and finding places](players.md#records-borders-and-finding-places)) | |
 
 Return `Outcome::Allow` to let it happen or `Outcome::Cancel` to stop it. When several
 plugins handle the same event, the first `Cancel` wins. Whom of them it asks first is told in
@@ -286,7 +286,7 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   `set_server_setting`: see [Running the server](server.md#running-the-server).
 - **What the game counts, and where things are:** `statistic` and `set_statistic`,
   `advancements`, `get_advancement`, `grant_advancement` and `revoke_advancement`,
-  `respawn_point`, `player_border` and `set_player_border`; `find_place`, `set_biome`, `light`,
+  `respawn_point`, `player_border` and `set_player_border`; `find_place`, `points_of_interest`, `set_biome`, `light`,
   `roll_loot`, `get_border` and `set_border`: see [Records, borders and finding places](players.md#records-borders-and-finding-places).
 - **Text:** `broadcast`, `send_message`, `send_action_bar`, `send_title`, and `reply` to
   answer whoever ran the current command (a player or the console). Text is a plain string

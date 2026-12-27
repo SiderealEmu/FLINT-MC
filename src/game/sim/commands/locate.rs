@@ -201,7 +201,7 @@ impl Sim {
         let types: Vec<Kind> = ids.iter().filter_map(|id| Kind::from_name(id)).collect();
         let origin = Self::origin_of(src);
         let started = std::time::Instant::now();
-        let Some((pos, ty)) = self.find_closest_poi(&types, origin, 256) else {
+        let Some((pos, ty)) = self.find_closest_poi(types, origin, 256)() else {
             return Err(CmdError::tr("commands.locate.poi.not_found", vec![Text::plain(printable)]));
         };
         let name = if tag { format!("{printable} (minecraft:{})", ty.name()) } else { printable };
@@ -213,55 +213,91 @@ impl Sim {
     /// `radius` (by squared distance; of two as near the one met first, chunk by chunk). Those of
     /// chunks that are not loaded are read from the disk, the nearest chunks first, for as long
     /// as something nearer can be there. Those at the edge that are half made count as well.
-    fn find_closest_poi(&mut self, wanted: &[Kind], origin: [i32; 3], radius: i32) -> Option<([i32; 3], Kind)> {
+    /// The loaded ones are looked at now; what this returns looks at the others, on any thread.
+    pub(in crate::game::sim) fn find_closest_poi(
+        &mut self,
+        wanted: Vec<Kind>,
+        origin: [i32; 3],
+        radius: i32,
+    ) -> impl FnOnce() -> Option<([i32; 3], Kind)> + Send + use<> {
         let (cr, ocx, ocz) = (radius / 16 + 1, origin[0] >> 4, origin[2] >> 4);
-        let mut best = ((radius as i64).pow(2), usize::MAX, None);
-        let mut look = |nth: usize, r: &Record| {
-            let d2: i64 = (0..3).map(|i| ((r.pos[i] - origin[i]) as i64).pow(2)).sum();
-            if wanted.contains(&r.kind) && (d2 < best.0 || d2 == best.0 && nth < best.1) {
-                best = (d2, nth, Some((r.pos, r.kind)));
-            }
-            best.0
-        };
+        let mut best = Nearest { wanted, origin, far: (radius as i64).pow(2), nth: usize::MAX, found: None };
         let mut far = Vec::new();
         let chunks = (ocz - cr..=ocz + cr).flat_map(|cz| (ocx - cr..=ocx + cr).map(move |cx| (cx, cz)));
-        let mut most = (radius as i64).pow(2);
         for (nth, (cx, cz)) in chunks.enumerate() {
             let side = |o: i32, c: i32| (c * 16 - o).max(o - (c * 16 + 15)).max(0) as i64;
             let least = side(origin[0], cx).pow(2) + side(origin[2], cz).pow(2);
-            if least > most {
+            if least > best.far {
                 continue;
             }
             if self.mobs.poi.is_loaded(cx, cz) {
-                self.mobs.poi.in_chunk(cx, cz).for_each(|r| most = look(nth, r));
+                self.mobs.poi.in_chunk(cx, cz).for_each(|r| best.look(nth, r));
             } else if let Some(list) = self.world.with_loaded_chunk(ChunkPos { x: cx, z: cz }, |c| poi::built_in(c, cx, cz)) {
-                list.iter().for_each(|r| most = look(nth, r));
+                list.iter().for_each(|r| best.look(nth, r));
             } else {
                 far.push((least, nth, (cx, cz)));
             }
         }
         far.sort_unstable();
-        for some in far.chunks(64) {
-            let mut some: Vec<_> = some.iter().take_while(|f| f.0 <= most).collect();
-            if some.is_empty() {
-                break;
-            }
-            // (Those that are half made are not on the disk.)
-            let mut half = Vec::new();
-            for &&(least, nth, (x, z)) in &some {
-                if least <= most
-                    && let Some(list) = self.world.with_begun_chunk(ChunkPos { x, z }, |c| poi::built_in(c, x, z))
-                {
-                    half.push((x, z));
-                    list.iter().for_each(|r| most = look(nth, r));
+        let (world, read_pois) = (self.world.clone(), self.mob_store().poi_reader());
+        move || {
+            for some in far.chunks(64) {
+                let mut some: Vec<_> = some.iter().take_while(|f| f.0 <= best.far).collect();
+                if some.is_empty() {
+                    break;
+                }
+                // (Those that are half made are not on the disk.)
+                let mut half = Vec::new();
+                for &&(least, nth, (x, z)) in &some {
+                    if least <= best.far
+                        && let Some(list) = world.with_begun_chunk(ChunkPos { x, z }, |c| poi::built_in(c, x, z))
+                    {
+                        half.push((x, z));
+                        list.iter().for_each(|r| best.look(nth, r));
+                    }
+                }
+                some.retain(|f| f.0 <= best.far && !half.contains(&f.2));
+                for (at, saved) in read_pois(some.iter().map(|f| f.2).collect()) {
+                    let nth = some.iter().find(|f| f.2 == at).map_or(0, |f| f.1);
+                    poi::saved_in(&saved, at.0, at.1).iter().for_each(|r| best.look(nth, r));
                 }
             }
-            some.retain(|f| f.0 <= most && !half.contains(&f.2));
-            for (at, saved) in self.mob_store().read_pois(some.iter().map(|f| f.2).collect()) {
-                let nth = some.iter().find(|f| f.2 == at).map_or(0, |f| f.1);
-                poi::saved_in(&saved, at.0, at.1).iter().for_each(|r| most = look(nth, r));
+            best.found
+        }
+    }
+
+    /// The points of interest up to so far from a place, in what is loaded, the nearest first.
+    pub(in crate::game::sim) fn points_near(&self, wanted: &[Kind], origin: [i32; 3], radius: i32) -> Vec<Record> {
+        let far = |r: &Record| (0..3).map(|i| ((r.pos[i] - origin[i]) as i64).pow(2)).sum::<i64>();
+        let fits = |r: &Record| wanted.contains(&r.kind) && far(r) <= (radius as i64).pow(2);
+        let side = |i: usize| origin[i] - radius >> 4..=origin[i] + radius >> 4;
+        let mut found = Vec::new();
+        for (cz, cx) in side(2).flat_map(|cz| side(0).map(move |cx| (cz, cx))) {
+            if self.mobs.poi.is_loaded(cx, cz) {
+                found.extend(self.mobs.poi.in_chunk(cx, cz).filter(|r| fits(r)).copied());
+            } else if let Some(list) = self.world.with_loaded_chunk(ChunkPos { x: cx, z: cz }, |c| poi::built_in(c, cx, cz)) {
+                found.extend(list.into_iter().filter(fits));
             }
         }
-        best.2
+        found.sort_by_key(far);
+        found
+    }
+}
+
+/// The nearest point of interest so far: how far (squared), in which chunk of those looked at, and what.
+struct Nearest {
+    wanted: Vec<Kind>,
+    origin: [i32; 3],
+    far: i64,
+    nth: usize,
+    found: Option<([i32; 3], Kind)>,
+}
+
+impl Nearest {
+    fn look(&mut self, nth: usize, r: &Record) {
+        let far: i64 = (0..3).map(|i| ((r.pos[i] - self.origin[i]) as i64).pow(2)).sum();
+        if self.wanted.contains(&r.kind) && (far < self.far || far == self.far && nth < self.nth) {
+            (self.far, self.nth, self.found) = (far, nth, Some((r.pos, r.kind)));
+        }
     }
 }

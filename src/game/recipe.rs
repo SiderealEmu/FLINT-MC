@@ -356,9 +356,9 @@ pub struct Recipes {
     pub remainders: HashMap<u16, ItemStack>,
     /// Brewing recipes in lookup order.
     pub brewing: Vec<u16>,
-    /// Items a brewing stand takes as a reagent (`RecipePropertySet.BREWING_REAGENTS`), sorted.
+    /// Vanilla's items that a brewing stand takes as a reagent (`RecipePropertySet.BREWING_REAGENTS`), sorted.
     pub brewing_reagents: Vec<u16>,
-    /// Items brewing recipes take as their bottle (`RecipePropertySet.BREWING_INPUTS`), sorted.
+    /// Vanilla's items that brewing recipes take as their bottle (`RecipePropertySet.BREWING_INPUTS`), sorted.
     pub brewing_inputs: Vec<u16>,
     /// Items a smithing table takes as template, base and addition, sorted.
     pub smithing: [Vec<u16>; 3],
@@ -877,8 +877,8 @@ impl Recipes {
         let mut brewing_inputs = Vec::new();
         for &i in &brewing {
             if let Kind::Brewing { input, reagent, .. } = &list[i as usize].kind {
-                brewing_inputs.extend_from_slice(input.item.items());
-                brewing_reagents.extend_from_slice(reagent.item.items());
+                brewing_inputs.extend_from_slice(input.item.vanilla());
+                brewing_reagents.extend_from_slice(reagent.item.vanilla());
             }
         }
         let mut smithing: [Vec<u16>; 3] = Default::default();

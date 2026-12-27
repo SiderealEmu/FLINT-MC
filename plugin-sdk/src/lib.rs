@@ -51,7 +51,7 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{BlockEffect, GivenOff, GivenParticles, GivenSound};
-pub use bindings::flint::plugin::types::{Controls, Drawing, DrawingShape, MenuEntry, PlayerClient, ScreenEffect, StructureHere};
+pub use bindings::flint::plugin::types::{Controls, Drawing, DrawingShape, MenuEntry, PlayerClient, PointOfInterest, ScreenEffect, StructureHere};
 pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, AwayPlayer, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops,
     BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockSeat, BlockShape, BlockTurn, BlockValue, Book, BlockRange, BossBar, ChangeRule,
@@ -325,7 +325,7 @@ pub mod prelude {
         SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
         Turn, Vec3, Weather, WeatherArea, WebSocket, Workstation, WornLook,
     };
-    pub use crate::{BlockEffect, BlockNews, Controls, Dice, Drawing, DrawingShape, FollowedBlock, Grant, GroupMember, LandChunk, MenuEntry, MenuPicture, Noise, PlayerClient, PlayerGroup, ScreenEffect, Setting, SettingValue, StructureHere};
+    pub use crate::{BlockEffect, BlockNews, Controls, Dice, Drawing, DrawingShape, FollowedBlock, Grant, GroupMember, LandChunk, MenuEntry, MenuPicture, Noise, PlayerClient, PointOfInterest, PlayerGroup, ScreenEffect, Setting, SettingValue, StructureHere};
     pub use crate::{ClockTime, Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
     pub use crate::{HeardAs, HeardSound, Hearer, PlayedSound, SoundsOutcome};
     pub use crate::{block_property, db, http, part, permission, settings, stash, tcp, template, words};
@@ -3016,6 +3016,14 @@ impl Content {
         self.world_files.push(WorldFile { path: path.into(), contents: json.into(), mode: WorldFileMode::Merge });
         self
     }
+    /// Players walk into the Nether and back out with no loading screen, by any portal or teleport: on
+    /// Java those of the newest version without mods, or with Flint's companion mod. From the next start
+    /// of the server on. (`<plugin>/dimension_crossing/nether.json`; an older Flint takes no notice.)
+    pub fn no_nether_loading_screen(self, plugin: &str) -> Content {
+        let file = r#"{"between":["minecraft:overworld","minecraft:the_nether"],"loading_screen":false}"#;
+        self.world_file(&format!("{plugin}/dimension_crossing/nether.json"), file)
+    }
+
     /// A look that a biome can take on for a time ([`server::set_biome_looks`]), as the file
     /// `<plugin>/worldgen/biome_look/<name>.json`: `changes` is a JSON merge patch for the biome's
     /// own file, such as `{"temperature": 0.0, "effects": {"grass_color": "#90814d"}}`. Its whole
@@ -4913,7 +4921,7 @@ impl CustomRecipe {
         )
     }
     /// A brewing stand recipe: `reagent` brewed into a `bottle` (a vanilla item such as
-    /// `minecraft:potion`) that holds `potion` (`None` for any):
+    /// `minecraft:potion`, or a plugin's) that holds `potion` (`None` for any, and for a plugin's bottle):
     /// `CustomRecipe::brewing("tonic", "minecraft:potion", Some("minecraft:awkward"), "gems:ruby").makes("gems:ruby_tonic", 1)`.
     /// For a potion, say which with `makes_potion`.
     pub fn brewing(name: &str, bottle: &str, potion: Option<&str>, reagent: &str) -> CustomRecipe {
@@ -6400,6 +6408,17 @@ impl BlockPos {
     /// [`Plugin::on_place_found`].
     pub fn find_biome(&self, what: &str) -> Result<u32, String> {
         server::find_place(*self, PlaceKind::Biome, what)
+    }
+    /// The beds, bells, workstations, hives, portals and the like up to so many blocks from here (at most
+    /// 128), the nearest first ([`PointOfInterest`]): a kind (`minecraft:home`: beds) or a tag
+    /// (`#minecraft:village`). Only those in loaded chunks.
+    pub fn points_of_interest(&self, radius: u32, what: &str) -> Result<Vec<PointOfInterest>, String> {
+        server::points_of_interest(*self, radius, what)
+    }
+    /// Look for the nearest point of interest up to 256 blocks away, also where nothing is loaded. The
+    /// answer comes to [`Plugin::on_place_found`].
+    pub fn find_point_of_interest(&self, what: &str) -> Result<u32, String> {
+        server::find_place(*self, PlaceKind::PointOfInterest, what)
     }
     /// Let something of the land grow or lie here, as `/place feature` does: `minecraft:cherry`.
     pub fn place_feature(&self, id: &str) -> Result<(), String> {

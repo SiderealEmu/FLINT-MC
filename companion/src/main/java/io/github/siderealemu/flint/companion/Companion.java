@@ -2,8 +2,6 @@ package io.github.siderealemu.flint.companion;
 
 import java.util.ArrayList;
 import java.util.List;
-import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BedBlock;
@@ -65,32 +63,6 @@ public final class Companion {
         return ((StateAccess) state).flint$block();
     }
 
-    /** The codec of one of the server's payloads, or null for any other. */
-    public static StreamCodec<?, ?> codec(Identifier id) {
-        if (id.equals(BlocksPayload.TYPE.id())) {
-            return BlocksPayload.CODEC;
-        }
-        if (id.equals(HelloPayload.TYPE.id())) {
-            return HelloPayload.CODEC;
-        }
-        if (id.equals(LookPayload.TYPE.id())) {
-            return LookPayload.CODEC;
-        }
-        if (id.equals(MovesPayload.TYPE.id())) {
-            return MovesPayload.CODEC;
-        }
-        if (id.equals(MovesAnswerPayload.TYPE.id())) {
-            return MovesAnswerPayload.CODEC;
-        }
-        if (id.equals(OwnBodyPayload.TYPE.id())) {
-            return OwnBodyPayload.CODEC;
-        }
-        if (id.equals(MovePayload.TYPE.id())) {
-            return MovePayload.CODEC;
-        }
-        return null;
-    }
-
     /** Forget the blocks of the last server (a new connection begins). */
     public static void forget() {
         for (BlockState state : CARRIERS) {
@@ -132,10 +104,24 @@ public final class Companion {
             }
             BlockState witness = e.witness() < 0 ? null : Block.stateById(e.witness());
             float hardness = e.hardness() < 0 ? -1.0F : e.hardness();
-            ((StateAccess) carrier).flint$setBlock(new FlintBlock(e.id(), template, hardness, Math.min(e.light(), 15), e.tool(), witness, e.requiresTool()));
+            ((StateAccess) carrier).flint$setBlock(new FlintBlock(e.id(), template, hardness, Math.min(e.light(), 15), e.tool(), witness, e.requiresTool(), null, null));
             CARRIERS.add(carrier);
         }
         LOG.info("The server has {} plugin blocks", CARRIERS.size());
         return true;
+    }
+
+    /** Take the shapes of those that have others than their carriers (they come after the table). */
+    public static void take(ShapesPayload shapes) {
+        int count = 0;
+        for (ShapesPayload.Entry e : shapes.blocks()) {
+            BlockState carrier = Block.stateById(e.carrier());
+            FlintBlock block = of(carrier);
+            if (block != null) {
+                ((StateAccess) carrier).flint$setBlock(block.shaped(e.outline(), e.collision()));
+                count++;
+            }
+        }
+        LOG.info("{} of them have a shape of their own", count);
     }
 }

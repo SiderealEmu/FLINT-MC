@@ -41,7 +41,7 @@ pub static JAVA_CONFIG: &[u8] = include_bytes!("../../assets/java_config.bin");
 /// order, spelled out, as clients do not know them (`RegistrySynchronization.packRegistry`).
 pub fn java_config() -> &'static [u8] {
     static C: OnceLock<Vec<u8>> = OnceLock::new();
-    if !start_files::any() && !bedrocks_water() {
+    if !start_files::any() && !bedrocks_water() && !crate::java::stay::wanted() {
         return JAVA_CONFIG;
     }
     C.get_or_init(|| {
@@ -114,6 +114,15 @@ fn with_pack_entries(reg: &str, mut vanilla: Vec<&str>, water: bool) -> Option<V
             }
         }
     }
+    let nether = if reg == "worldgen/biome" && crate::java::stay::wanted() { crate::java::stay::biomes() } else { Vec::new() };
+    for name in &nether {
+        let there = own.contains_key(name) || vanilla.iter().any(|v| start_files::full(v) == *name);
+        let file = || items::datapack_json(&format!("worldgen/biome/{}", name.strip_prefix("minecraft:").unwrap_or(name)));
+        if let Some(mut j) = own.remove(name).or_else(file).filter(|_| there) {
+            crate::java::stay::biome(&mut j);
+            own.insert(name.clone(), j);
+        }
+    }
     let before = vanilla.len();
     vanilla.retain(|name| !start_files::gone(&format!("{reg}/{}", name.strip_prefix("minecraft:").unwrap_or(name))));
     let looks = if reg == "worldgen/biome" { biome_looks::files() } else { &[] };
@@ -128,6 +137,9 @@ fn with_pack_entries(reg: &str, mut vanilla: Vec<&str>, water: bool) -> Option<V
         let mut j = look.json.clone();
         if water {
             crate::looks::java::bedrock_water(&look.of, &mut j);
+        }
+        if nether.contains(&start_files::full(&look.of)) {
+            crate::java::stay::biome(&mut j);
         }
         names.push(look.id.clone());
         own.insert(look.id.clone(), j);

@@ -102,3 +102,27 @@ fn ways_are_told_and_not_gone() {
     let item = s.summon_nbt("arrow", [0.5, -58.0, 0.5], &crate::nbt::Compound::new()).unwrap();
     assert!(Host::find_way(&mut *s, item, to).is_err());
 }
+
+/// Places far above and below the world are as good as those just outside it, and as quick.
+#[test]
+fn ways_to_places_far_outside_the_world_are_looked_for_as_quickly() {
+    let mut s = sim("find-way-far");
+    let (p, _rp) = join(&mut s, [0.5, -60.0, 0.5]);
+    let empty = crate::nbt::Compound::new();
+    let [pig, villager, bee] = ["pig", "villager", "bee"].map(|k| s.summon_nbt(k, [0.5, -60.0, 2.5], &empty).unwrap());
+    s.run_tick();
+    let began = std::time::Instant::now();
+    for y in [1e30, -1e30, f64::INFINITY, f64::NEG_INFINITY, f64::MAX, i32::MAX as f64, i32::MIN as f64] {
+        let to = pl::Vec3 { x: 5.5, y, z: 0.5 };
+        for id in [p, pig, villager, bee] {
+            let near = pl::Vec3 { y: y.clamp(-65.0, 320.0), ..to };
+            let [far, near] = [to, near].map(|to| Host::find_way(&mut *s, id, to).ok().map(|w| (w.steps.last().map(|b| (b.x, b.y, b.z)), w.arrives)));
+            assert_eq!(far, near, "{id} {y}");
+        }
+        for id in [pig, villager, bee] {
+            let _ = Host::walk_to(&mut *s, id, to, 1.0);
+        }
+        (0..25).for_each(|_| s.run_tick());
+    }
+    assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
+}

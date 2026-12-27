@@ -47,6 +47,7 @@ mod relight;
 mod scene;
 mod server_menu;
 mod sounds;
+mod stay;
 pub(crate) use sounds::sound_source;
 mod tune;
 
@@ -842,14 +843,14 @@ fn played_on(c: &Conn, brand: String) -> Arc<PlayedOn> {
     Arc::new(PlayedOn { version: super::older::called(c.protocol()).into(), brand, ..Default::default() })
 }
 
-/// What the companion mod is told of plugins before it plays: their blocks, how they want the
+/// What the companion mod is told of plugins before it plays: their blocks and shapes, how they want the
 /// world to look, and how players' bodies may move.
 pub fn told_mods() -> Vec<Vec<u8>> {
     let content = content::get();
     let look = content.and_then(|c| c.look_payload());
     let moves = content.and_then(|c| crate::plugin::player_moves::payload(c.moves()));
     let own_body = content.filter(|c| c.own_body).map(|_| crate::plugin::own_body::payload(true));
-    [plugin_blocks::companion_table(), look, moves, own_body].into_iter().flatten().collect()
+    [plugin_blocks::companion_table(), plugin_blocks::companion_shapes(), look, moves, own_body].into_iter().flatten().collect()
 }
 
 /// The configuration state: registries, packs, and what the client says about itself.
@@ -1207,6 +1208,8 @@ async fn login(
     p.skin = worn;
     p.language = language;
     p.brand = brand;
+    p.stays = p.may_stay();
+    p.fit_land();
     p.menu = menu;
     p.set_text_filter(text_filter);
     p.companion = companion;
@@ -1258,6 +1261,8 @@ pub struct Record {
     name: String,
     properties: Vec<(String, String, Option<String>)>,
     entity_id: i32,
+    /// It takes the Nether for the Overworld (`stay`).
+    stays: bool,
     view: u32,
     sim_view: i32,
     /// The view distance the client's settings ask for (0: not recorded) and its
@@ -1464,6 +1469,9 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     (p.chat_mode, p.chat_index) = (rec.chat_mode, rec.chat_index);
     p.skin = rec.skin;
     p.brand = rec.brand.clone();
+    // (Its client was told of the biomes that it takes.)
+    p.stays = rec.stays;
+    p.fit_land();
     p.menu = rec.menu;
     p.set_text_filter(rec.text_filter);
     p.debug = rec.debug;
@@ -1736,6 +1744,9 @@ struct Play {
     teleport_id: i32,
     /// A teleport the client has not confirmed yet: its moves are stale until it does.
     awaiting_tp: i32,
+    /// It goes to the Nether and back without a loading screen (`stay`), and is on its way now.
+    stays: bool,
+    crossing: Option<stay::Crossing>,
     /// How often the game put the player somewhere (`Event::places`), as told by its events.
     placed: u32,
     keepalive_pending: Option<i64>,
@@ -1879,6 +1890,8 @@ impl Play {
             screen: None,
             teleport_id: 1,
             awaiting_tp: 0,
+            stays: false,
+            crossing: None,
             placed: 0,
             keepalive_pending: None,
             speaks: false,
@@ -1914,15 +1927,14 @@ impl Play {
 
     /// Everything the next server process needs to carry this connection on.
     fn record(&self, peer: SocketAddr) -> Record {
-        let mut entities: Vec<i32> = self.entities.iter().copied().chain(self.mobs.iter().copied()).chain(self.apart.ids()).chain(self.sparks.ids()).chain(self.drawings.ids()).collect();
-        entities.sort_unstable();
-        entities.dedup();
+        let entities = self.known_entities();
         Record {
             peer: peer.to_string(),
             uuid: self.uuid.to_string(),
             name: self.name.to_string(),
             properties: self.properties.iter().map(|p| (p.name.clone(), p.value.clone(), p.signature.clone())).collect(),
             entity_id: self.id,
+            stays: self.stays,
             view: self.view,
             sim_view: self.sim_view,
             asked: self.tune.tuner.asked().0,
@@ -2091,6 +2103,7 @@ impl Play {
                 _ = async { match deadline { Some(d) => tokio::time::sleep_until(d.into()).await, None => std::future::pending().await } } => {}
             }
             self.tune_turn();
+            self.stay_turn();
             self.sparks_turn();
             self.slow_tap_over();
             self.c.flush().await?;
@@ -2101,26 +2114,33 @@ impl Play {
     }
 
     fn spawn_info(&self, b: &mut Vec<u8>) {
-        b.var(dimension_type_id(self.dim));
-        b.str(self.dim.key());
+        let shown = self.shown_dim(self.dim);
+        // (The level it has: it stays in it when its player leaves the Nether.)
+        let level = if shown == self.dim { &self.world } else { &self.game.world };
+        b.var(dimension_type_id(shown));
+        b.str(shown.key());
         b.var(self.gamemode as i32);
         b.var(self.own.previous_gamemode.map_or(0, |g| g as i32 + 1));
-        b.bool(self.world.is_flat_world());
+        b.bool(level.is_flat_world());
         b.bool(self.own.last_death.is_some());
         if let Some((dim, p)) = &self.own.last_death {
             b.str(dim);
             b.block_pos(p[0], p[1], p[2]);
         }
         b.var(self.own.portal_cooldown);
-        b.var(self.world.sea_level());
+        b.var(level.sea_level());
     }
 
     /// Go to another dimension (vanilla `ServerPlayer.teleport` to another level): the
     /// client drops its chunks and entities and loads the new dimension.
     fn change_dimension(&mut self, c: &crate::game::DimChange) {
         self.end_slow_dig();
+        let stays = c.why == Crossing::Journey && self.shown_dim(self.dim) == self.shown_dim(c.dim);
+        let walks_on = !stays && self.may_walk_on(self.dim, c);
+        let (old, had) = (self.land_left(), if stays { self.known_entities() } else { Vec::new() });
         self.dim = c.dim;
         self.world = c.world.clone();
+        self.fit_land();
         self.chunks_rx = Some(c.world.chunks_ready());
         self.loaded.clear();
         self.far_sent.clear();
@@ -2148,12 +2168,20 @@ impl Play {
             // The client's new player starts from the default entity data.
             self.looks.remove(&self.id);
         }
-        let mut info = Vec::new();
-        self.spawn_info(&mut info);
-        self.c.send(cb::RESPAWN, |b| {
-            b.extend_from_slice(&info);
-            b.u8(c.why.java_keeps());
-        });
+        if stays {
+            self.forget_entities(had);
+            self.cross(old, c.told);
+        } else {
+            if walks_on {
+                self.c.send(cb::CUSTOM_PAYLOAD, |b| b.str(stay::WALK_ON));
+            }
+            let mut info = Vec::new();
+            self.spawn_info(&mut info);
+            self.c.send(cb::RESPAWN, |b| {
+                b.extend_from_slice(&info);
+                b.u8(c.why.java_keeps());
+            });
+        }
         self.new_body();
         self.abilities();
         // Vanilla PlayerList.sendLevelInfo.
@@ -2162,9 +2190,16 @@ impl Play {
             self.game_event(1, 0.0); // START_RAINING
             self.game_event(7, rain);
             self.game_event(8, thunder);
+        } else if stays {
+            self.game_event(2, 0.0); // STOP_RAINING
+            self.game_event(7, 0.0);
+            self.game_event(8, 0.0);
+        }
+        self.compass_points(self.game.world.spawn_point());
+        if stays {
+            return self.update_chunks(true);
         }
         self.game_event(13, 0.0); // level chunks load start
-        self.compass_points(self.game.world.spawn_point());
         self.update_chunks(true);
         self.teleport_by(c.told.0, c.told.1);
     }
@@ -2218,12 +2253,20 @@ impl Play {
             let place = |c: &String| reg.iter().position(|n| *n == c.strip_prefix("minecraft:").unwrap_or(c));
             crate::game::envattr::clocks().iter().map(|c| place(c).map_or(-1, |i| i as i32)).collect()
         });
+        // In the Overworld's level the Nether has noon, which leaves its colours alone.
+        let noon = self.is_fooled().then(|| crate::game::envattr::clocks().iter().position(|c| c.trim_start_matches("minecraft:") == "overworld")).flatten();
         self.c.send(cb::SET_TIME, |b| {
             b.i64_be(t.game_time);
             let known: Vec<_> = t.clocks.iter().filter(|(c, _)| ids[*c] >= 0).collect();
             b.var(known.len() as i32);
             for (c, n) in known {
                 b.var(ids[*c]);
+                if noon == Some(*c) {
+                    b.uvar64(6000);
+                    b.f32_be(0.0);
+                    b.f32_be(0.0);
+                    continue;
+                }
                 b.uvar64(n.total as u64);
                 b.f32_be(n.partial);
                 b.f32_be(n.rate);
@@ -2331,15 +2374,7 @@ impl Play {
             self.c.send(cb::CONTAINER_CLOSE, |b| b.var(window as i32));
         }
         let me = self.id;
-        let gone: Vec<i32> = rec.entities.iter().copied().filter(|&e| e != me).collect();
-        for part in gone.chunks(1024) {
-            self.c.send(cb::REMOVE_ENTITIES, |b| {
-                b.var(part.len() as i32);
-                for e in part {
-                    b.var(*e);
-                }
-            });
-        }
+        self.forget_entities(rec.entities.clone());
         let tab: Vec<Uuid> = rec.tab.iter().filter_map(|u| Uuid::parse_str(u).ok()).filter(|u| *u != self.uuid).collect();
         if !tab.is_empty() {
             self.c.send(cb::PLAYER_INFO_REMOVE, |b| {
@@ -2369,7 +2404,9 @@ impl Play {
         }
         // The camera is the player's own again (the entity it may have followed is gone).
         self.c.send(cb::SET_CAMERA, |b| b.var(me));
-        if rec.dim != self.dim.key() {
+        let was = Dim::from_key(&rec.dim);
+        let same_level = was.is_some_and(|d| self.shown_dim(d) == self.shown_dim(self.dim));
+        if !same_level {
             // The save put the player in another dimension than the client is in: start the
             // client's world over there.
             let mut info = Vec::new();
@@ -2378,6 +2415,8 @@ impl Play {
                 b.extend_from_slice(&info);
                 b.u8(3);
             });
+        }
+        if was != Some(self.dim) {
             self.teleport();
         }
         // What the login packet carried and may differ now.
@@ -2418,7 +2457,7 @@ impl Play {
         self.compass_points(self.game.world.spawn_point());
         // Chunks: every one in view is sent again (the client replaces its copy in place, so
         // whatever this process loaded is what it shows); the rest are dropped.
-        if rec.dim == self.dim.key() {
+        if same_level {
             let view = View::java(ChunkPos::of_block(self.pos.x.floor() as i32, self.pos.z.floor() as i32), self.view as i32);
             for [x, z] in &rec.chunks {
                 if !view.has(ChunkPos { x: *x, z: *z }, 0) {
@@ -2436,6 +2475,9 @@ impl Play {
     /// Tell the client where it is now, the parts in `rel` (`Relative` bits) as something to
     /// add to its own.
     fn teleport_by(&mut self, p: Pos, rel: u16) {
+        if self.crosses_to(p, rel) {
+            return;
+        }
         self.teleport_id += 1;
         self.awaiting_tp = self.teleport_id;
         let tid = self.teleport_id;
@@ -2760,11 +2802,9 @@ impl Play {
         }
         self.apart_beyond(|p| !view.has(p, held::KEPT));
         self.center = new_center;
-        let (cx, cz) = (new_center.x, new_center.z);
-        self.c.send(cb::SET_CHUNK_CACHE_CENTER, |b| {
-            b.var(cx);
-            b.var(cz);
-        });
+        if self.crossing.is_none() {
+            self.send_center();
+        }
         for p in back {
             // A chunk that was unloaded while the player was away is sent again, and so loaded.
             if !self.far_sent.contains(&p) && !self.world.is_loaded(p) {
@@ -2773,6 +2813,14 @@ impl Play {
         }
         self.viewer.see(&self.world, self.real_chunks());
         self.send_missing_chunks();
+    }
+
+    fn send_center(&mut self) {
+        let (cx, cz) = (self.center.x, self.center.z);
+        self.c.send(cb::SET_CHUNK_CACHE_CENTER, |b| {
+            b.var(cx);
+            b.var(cz);
+        });
     }
 
     fn forget_chunk(&mut self, p: ChunkPos) {
@@ -2831,6 +2879,12 @@ impl Play {
 
     /// Send the chunks of `list` that are ready (`chunks_ready` tells of the rest).
     fn send_chunks(&mut self, list: &[ChunkPos]) {
+        if self.crossing.is_some() {
+            if self.can_land() {
+                self.land();
+            }
+            return;
+        }
         let world = self.world.clone();
         // No more at once than the client has shown it takes in: the rest follow when it
         // confirms these (nearest first, so a player on the move gets what matters).

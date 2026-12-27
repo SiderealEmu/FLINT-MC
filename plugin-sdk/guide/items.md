@@ -488,6 +488,8 @@ Content::new()
     )
     // The brewing stand: a ruby brewed into an awkward potion makes a ruby tonic...
     .recipe(CustomRecipe::brewing("ruby_tonic", "minecraft:potion", Some("minecraft:awkward"), "gems:ruby").makes("gems:ruby_tonic", 1))
+    // ...a tonic is a bottle that more can be brewed into...
+    .recipe(CustomRecipe::brewing("strong_ruby_tonic", "gems:ruby_tonic", None, "minecraft:glowstone_dust").makes("gems:strong_ruby_tonic", 1))
     // ...and an emerald turns a thick potion into a potion of luck.
     .recipe(CustomRecipe::brewing("luck", "minecraft:potion", Some("minecraft:thick"), "minecraft:emerald").makes_potion("minecraft:potion", "minecraft:luck"))
 ```
@@ -510,7 +512,8 @@ Content::new()
   enchantments, name and damage. Its three ingredients may be plugin items.
 - A brewing recipe takes a bottle, which is a vanilla item (`minecraft:potion`,
   `minecraft:splash_potion` or `minecraft:lingering_potion`), with or without a
-  particular potion in it (`None` takes any), and a reagent, which may be a plugin item.
+  particular potion in it (`None` takes any), or a plugin item, such as what another recipe
+  brewed; and a reagent, which may be a plugin item too.
   It makes one item: a plugin item, or with `makes_potion` a vanilla bottle with a
   potion in it. Each of the stand's three bottles brews on its own.
 - A recipe the game already has for the same items keeps the game's result. A recipe that

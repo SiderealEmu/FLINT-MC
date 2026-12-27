@@ -521,6 +521,10 @@ impl Sim {
                 f.asleep = None;
                 return false;
             }
+            Some(Machine::Campfire(f)) => {
+                f.asleep = None;
+                return false;
+            }
             _ => return false,
         };
         if std::mem::take(&mut h.asleep) && h.cooldown > 0 {

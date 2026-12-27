@@ -1,6 +1,7 @@
 //! For explorers: what the game keeps count of, and where things are.
 //!
-//! - `/find structure|biome <id or #tag>`: the nearest one. The search goes on in the background
+//! - `/find structure|biome|point <id or #tag>`: the nearest one (`point`: a bed, a bell, a lodestone, a
+//!   beehive, which mobs look for too). The search goes on in the background
 //!   (`BlockPos::find_structure`), and the answer comes to `on_place_found`. A flag on the locator
 //!   bar points the way (`Player::set_mark`), and so does a compass (`Player::set_compass`), until
 //!   you are there, or until `/find off`;
@@ -42,7 +43,8 @@ fn find(p: &Player, kind: &str, what: &str) -> Result<(u32, BlockPos), String> {
     let request = match kind {
         "structure" => here.find_structure(what)?,
         "biome" => here.find_biome(what)?,
-        _ => return Err("Look for a structure or a biome".into()),
+        "point" => here.find_point_of_interest(what)?,
+        _ => return Err("Look for a structure, a biome or a point of interest".into()),
     };
     Ok((request, here))
 }
@@ -157,7 +159,7 @@ impl Plugin for Scout {
 
     fn enable() -> Result<Self, String> {
         Command::new("follow").description("See where somebody is").usage("/follow [player]").register()?;
-        Command::new("find").description("Find the nearest structure or biome").usage("/find structure|biome <id or #tag>, /find off").register()?;
+        Command::new("find").description("Find the nearest structure, biome or point of interest").usage("/find structure|biome|point <id or #tag>, /find off").register()?;
         Command::new("around").description("Which structures you are in").usage("/around").register()?;
         Command::new("record").description("What you have done so far").usage("/record").register()?;
         Command::new("camp").description("Make a camp where you stand").usage("/camp").op_level(2).register()?;
