@@ -30,7 +30,7 @@ use super::super::{Mob, slot};
 use super::plates::{self, Plate};
 use super::solid::Shape;
 use crate::data::blocks::{flag, registry};
-use crate::data::java_blocks::is_apart;
+use crate::data::java_blocks::is_held_apart;
 use crate::data::{behavior, outlines};
 use crate::game::ItemStack;
 use crate::game::collide;
@@ -325,7 +325,7 @@ pub fn settle(m: &mut Mob) -> Option<Settled> {
     let mut new = Vec::new();
     s.ids = Vec::with_capacity(s.shown.len());
     for (n, (at, state)) in s.shown.iter().enumerate() {
-        let old = left.get(at).copied().filter(|&o| !other_way && is_apart(was[o].1) == is_apart(*state));
+        let old = left.get(at).copied().filter(|&o| !other_way && is_held_apart(was[o].1) == is_held_apart(*state));
         let Some(old) = old else {
             new.push(n);
             s.ids.push(0);
@@ -568,7 +568,7 @@ impl Moving {
         let mut d = Data::new(id::BLOCK_DISPLAY);
         super::display::define(&mut d, id::BLOCK_DISPLAY);
         d.set(meta::BLOCK_DISPLAY_BLOCK_STATE, Value::State(p.state));
-        d.set_apart(is_apart(p.state));
+        d.set_apart(is_held_apart(p.state));
         // A block display draws its block from the corner.
         let corner = turn::turned(self.lead_turn, p.at.map(|v| v as f64 - 0.5));
         d.set(meta::DISPLAY_TRANSLATION, Value::Vec3(corner.map(|v| v as f32)));

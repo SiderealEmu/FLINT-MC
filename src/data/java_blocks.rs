@@ -71,6 +71,11 @@
 //!   draws nothing of the first of those states, all blocks past the last one are shown as it, and
 //!   each has an entity in its place that is its look (`goes_on`, `java::conn::apart`).
 //!
+//! - Games older than the newest lack some of these blocks. Where they have others of the kind (leaves,
+//!   saplings), they are shown what those carry in the same way, by entities (`LATE_CARRIERS`), and so they are
+//!   for rods (`ROD`). Where they have none (panes, chains, lanterns and shelves before 1.21.9, doors of copper
+//!   before 1.20.3), they see the game's own block that is most like the carrier.
+//!
 //! Without plugin blocks nothing is translated.
 
 use super::blocks::{BlockDef, Body, COVERED, Clicks, Look, Opens, Registry, SIDES, Shape, Stand, Turn, registry};
@@ -101,7 +106,15 @@ const OPEN_CARRIERS: [&str; 14] = [
     "yellow_poplar_leaves",
     "cherry_leaves",
 ];
-/// How many states of each of them do, dry and in water: all to spare but one (`Form::Leaves`).
+/// Those of the carriers that games Flint lets in lack (`java::older`), of kinds that all of them have others
+/// of. Older games are shown other blocks for these, which may carry something by themselves: so there an
+/// entity is the look of what one of these carries (`Shown::Late`).
+const LATE_CARRIERS: [&str; 6] = ["pale_oak_leaves", "red_poplar_leaves", "orange_poplar_leaves", "yellow_poplar_leaves", "pale_oak_sapling", "poplar_sapling"];
+/// What a game before 1.21.9 is shown for all `ROD_CARRIERS`, which it lacks. It has no other rods, so what
+/// a plugin's rod is shown as there is one with redstone power, of which the pack draws nothing for those
+/// games (`plugin::earlier_pack`), and the ones lightning strikes look as if it had not.
+const ROD: &str = "lightning_rod";
+/// How many states of each of the leaves do, dry and in water: all to spare but one (`Form::Leaves`).
 const SPARE_LEAVES: usize = 12;
 
 /// The ones that carry rods, and the one that carries slabs.
@@ -469,6 +482,15 @@ impl Pool {
         }
     }
 
+    /// How many of its first states are of blocks that every game has (`LATE_CARRIERS`).
+    fn early(self) -> usize {
+        match self.form {
+            Form::Open => 9 * SPARE_LEAVES,
+            Form::Plant if !self.wet => 15 + 7,
+            _ => self.capacity(),
+        }
+    }
+
     /// Its states, in the order they are used.
     fn states(self, reg: &Registry) -> Box<dyn Iterator<Item = u16> + '_> {
         let wet = self.wet;
@@ -617,8 +639,8 @@ struct Settled {
     rooms: Vec<Room>,
     /// How many looks have a state of each pool.
     used: BTreeMap<Pool, usize>,
-    /// The pools that more blocks go by than there are states: the first state of each is that of
-    /// all blocks that find none.
+    /// The pools that more blocks go by than there are states, in the newest game or in an older one:
+    /// the first state of each is that of all blocks that find none.
     hollow: BTreeSet<Pool>,
 }
 
@@ -642,6 +664,7 @@ fn settle(blocks: &[Body]) -> Settled {
         for (k, room) in out.rooms.iter().enumerate().filter(|(k, _)| goes_on(blocks[*k])) {
             out.hollow.extend(kinds[of[k]].1.iter().filter(|pool| !room.has(**pool)));
         }
+        out.hollow.extend(out.used.iter().filter(|(pool, n)| **n > pool.early()).map(|(pool, _)| *pool));
         if out.hollow.len() == before {
             return out;
         }
@@ -750,6 +773,9 @@ enum Shown {
     As(u16),
     /// As a vanilla state of which nothing is drawn: its look is an entity's (`goes_on`).
     Apart(u16),
+    /// As a vanilla state that has its look, of a block that older games lack: to those it is as if it
+    /// were `Apart`, with the second state.
+    Late(u16, u16),
     /// As the vanilla state it is like.
     Alike,
 }
@@ -758,10 +784,20 @@ impl Shown {
     /// The state that carries it.
     fn state(self) -> Option<u16> {
         match self {
-            Shown::As(state) | Shown::Apart(state) => Some(state),
+            Shown::As(state) | Shown::Late(state, _) | Shown::Apart(state) => Some(state),
             Shown::Alike => None,
         }
     }
+}
+
+/// The state that a game without a rod carrier is shown for one (`ROD`).
+fn unseen_rod(reg: &Registry, state: u16) -> u16 {
+    reg.state(ROD, |k| if k == "powered" { Some("true") } else { reg.prop(state, k) }).unwrap_or(state)
+}
+
+/// Whether any of these blocks, given as `assign` takes them, is shown as a rod.
+pub fn any_rods(mut blocks: impl Iterator<Item = Body>) -> bool {
+    blocks.any(|body| goes_on(body) && pools(body).iter().any(|pool| matches!(pool.form, Form::Rod(_))))
 }
 
 /// How each plugin state is shown, in the order of the plugin states, for blocks given as how they
@@ -783,7 +819,14 @@ fn assign(reg: &Registry, blocks: impl Iterator<Item = Body>) -> Vec<Shown> {
             let pool = Pool::of(body, stand);
             let next = || {
                 let state = match room.has(pool) {
-                    true => left.entry(pool).or_insert_with(|| pool.states(reg).skip(first.contains_key(&pool) as usize)).next().map(Shown::As),
+                    true => {
+                        let state = left.entry(pool).or_insert_with(|| pool.states(reg).skip(first.contains_key(&pool) as usize)).next();
+                        state.map(|state| match (reg.block_of(state).name, first.get(&pool)) {
+                            (name, _) if ROD_CARRIERS.contains(&name) => Shown::Late(state, unseen_rod(reg, state)),
+                            (name, Some(&none)) if LATE_CARRIERS.contains(&name) => Shown::Late(state, none),
+                            _ => Shown::As(state),
+                        })
+                    }
                     false if on => first.get(&pool).copied().map(Shown::Apart),
                     false => None,
                 };
@@ -795,10 +838,10 @@ fn assign(reg: &Registry, blocks: impl Iterator<Item = Body>) -> Vec<Shown> {
     out
 }
 
-/// Which of the plugin states, in their order, have an entity for a look, for blocks given as
-/// `assign` takes them.
+/// Which of the plugin states, in their order, have an entity for a look in some game, for blocks given
+/// as `assign` takes them.
 pub fn looks_apart(blocks: impl Iterator<Item = Body>) -> impl Iterator<Item = bool> {
-    assign(registry(), blocks).into_iter().map(|shown| matches!(shown, Shown::Apart(_)))
+    assign(registry(), blocks).into_iter().map(|shown| matches!(shown, Shown::Apart(_) | Shown::Late(..)))
 }
 
 /// What Java clients are sent for the states of blocks.
@@ -807,6 +850,9 @@ struct Table {
     shown: Box<[u16]>,
     /// For every state whether an entity is its look, if one is for any.
     apart: Option<Box<[bool]>>,
+    /// Which plugin states are carried by a block that older games lack, by which state, and the one
+    /// that is not drawn (`Shown::Late`).
+    late: BTreeMap<u16, (u16, u16)>,
 }
 
 /// None when nothing is translated.
@@ -842,7 +888,9 @@ fn table() -> Option<&'static Table> {
             apart[s] = drawn(s as u16);
         }
         let any = apart.contains(&true);
-        Some(Table { shown: shown.into_boxed_slice(), apart: any.then(|| apart.into_boxed_slice()) })
+        let of = |(s, shown): (usize, &Shown)| if let Shown::Late(state, none) = *shown { Some((s as u16, (state, none))) } else { None };
+        let late = (reg.vanilla_states..).zip(&carried).filter_map(of).collect();
+        Some(Table { shown: shown.into_boxed_slice(), apart: any.then(|| apart.into_boxed_slice()), late })
     })
     .as_ref()
 }
@@ -858,6 +906,39 @@ pub fn apart_table() -> Option<&'static [bool]> {
 #[inline]
 pub fn is_apart(state: u16) -> bool {
     apart_table().is_some_and(|t| t.get(state as usize) == Some(&true))
+}
+
+/// Whether an entity that holds a block in this state holds an item with its look for Java clients: for
+/// those that are shown it so in the world, and for those that are in an older game (an entity is the
+/// same one to all).
+pub fn is_held_apart(state: u16) -> bool {
+    is_apart(state) || table().is_some_and(|t| t.late.contains_key(&state)) && super::blocks::custom_of(state).is_some_and(|c| c.look != Look::Unseen)
+}
+
+/// What a game has to be sent, and to be told by entities, that lacks some of the carriers: `lacks` says
+/// of a state whether it does. The states to be sent as others, one after the other: those that carry a
+/// look there is none of go as one that is not drawn. And the table of all that entities show (as `apart_table`).
+pub fn apart_without(lacks: impl Fn(u16) -> bool) -> (Vec<(u16, u16)>, Option<Box<[bool]>>) {
+    let Some(t) = table() else { return Default::default() };
+    let gone: Vec<(u16, (u16, u16))> = t.late.iter().map(|(s, l)| (*s, *l)).filter(|(_, (state, _))| lacks(*state)).collect();
+    if gone.is_empty() {
+        return (Vec::new(), t.apart.clone());
+    }
+    let mut apart = t.apart.clone().unwrap_or_else(|| vec![false; t.shown.len()].into_boxed_slice());
+    gone.iter().for_each(|(s, _)| apart[*s as usize] = is_held_apart(*s));
+    let mut sent: Vec<(u16, u16)> = gone.into_iter().map(|(_, l)| l).collect();
+    let reg = registry();
+    if sent.iter().any(|(_, none)| reg.block_of(*none).name == ROD) {
+        // The rod that is all plugins' past the last one is not drawn there either (`Shown::Apart`).
+        let carried = t.shown[reg.vanilla_states as usize..].iter().filter(|&&s| ROD_CARRIERS.contains(&reg.block_of(s).name));
+        sent.extend(carried.map(|&s| (s, unseen_rod(reg, s))));
+        // And real ones are never shown with power (last, as the others go as one with it).
+        let real = [ROD].into_iter().chain(ROD_CARRIERS.map(|name| &name["waxed_".len()..])).filter_map(|name| reg.block(name));
+        let on = real.flat_map(states_of).filter(|&s| reg.prop(s, "powered") == Some("true"));
+        let off = |s: u16| reg.state(ROD, |k| if k == "powered" { Some("false") } else { reg.prop(s, k) }).unwrap_or(s);
+        sent.extend(on.map(|s| (s, off(s))));
+    }
+    (sent, Some(apart))
 }
 
 /// The vanilla state a plugin block's state looks like where it has no look of its own:
@@ -1231,7 +1312,13 @@ pub fn carriers(blocks: impl Iterator<Item = Body>) -> Vec<Carrier> {
     let mut by_state = BTreeMap::new();
     for (i, shown) in assign(reg, blocks).into_iter().enumerate() {
         if let Some(state) = shown.state() {
-            by_state.entry(state).or_insert(if matches!(shown, Shown::As(_)) { Some(i) } else { None });
+            by_state.entry(state).or_insert(if matches!(shown, Shown::Apart(_)) { None } else { Some(i) });
+        }
+        if let Shown::Late(_, none) = shown {
+            // (The rods' is drawn in the newest game.)
+            if reg.block_of(none).name != ROD {
+                by_state.insert(none, None);
+            }
         }
     }
     let mut used: Vec<u16> = by_state.keys().map(|&s| reg.block_index(s)).collect();
@@ -1347,10 +1434,36 @@ mod tests {
         let hollow: Vec<&&Variant> = all.iter().filter(|v| v.hollow).collect();
         assert_eq!((hollow.len(), hollow[0].carries, hollow[0].name.contains("waterlogged=true")), (1, None, false));
         assert_eq!(all.iter().filter_map(|v| v.carries).max(), Some(166));
-        assert_eq!(looks_apart(std::iter::repeat_n(body(Look::SeeThrough, Turn::Fixed), windows)).filter(|apart| *apart).count(), 3);
-        // As long as all of them find room, that one is as good as the others.
-        let many = assign(reg, std::iter::repeat_n(body(Look::SeeThrough, Turn::Fixed), windows - 2));
-        assert!(many.contains(&Shown::As(first)) && !many.iter().any(|s| apart(&s)));
+        assert_eq!(looks_apart(std::iter::repeat_n(body(Look::SeeThrough, Turn::Fixed), windows)).filter(|apart| *apart).count(), 3 + 4 * SPARE_LEAVES);
+        // As long as all of them find room in every game, that one is as good as the others.
+        let early = dry(Form::Open).early();
+        let many = assign(reg, std::iter::repeat_n(body(Look::SeeThrough, Turn::Fixed), early));
+        assert!(many.contains(&Shown::As(first)) && many.iter().all(|s| matches!(s, Shown::As(_))));
+        // With one more it is the look of nothing, and what comes after is on blocks that some games lack.
+        let many = assign(reg, std::iter::repeat_n(body(Look::SeeThrough, Turn::Fixed), early + 1));
+        assert_eq!(many.iter().filter(|s| matches!(s, Shown::Late(_, none) if *none == first)).count(), 2);
+        assert!(!many.contains(&Shown::As(first)) && !many.iter().any(|s| apart(&s)));
+        for form in [Form::Open, Form::Plant] {
+            let of: Vec<&str> = dry(form).states(reg).map(|s| reg.block_of(s).name).collect();
+            assert_eq!(of.iter().position(|name| LATE_CARRIERS.contains(name)), Some(dry(form).early()));
+        }
+    }
+
+    /// An older game has no rods with wax: what a plugin's is shown as there is one that is not drawn, and
+    /// no real one is ever shown so.
+    #[test]
+    fn older_games_have_other_rods() {
+        let reg = registry();
+        let lacks = |s: u16| ROD_CARRIERS.contains(&reg.block_of(s).name);
+        let (sent, apart) = apart_without(lacks);
+        let axle = reg.block(TEST_AXLE).unwrap().default;
+        let to = |s: u16| sent.iter().rev().find(|(from, _)| *from == s).map(|(_, to)| *to);
+        let none = to(shown(axle)).unwrap();
+        assert_eq!((reg.block_of(none).name, reg.prop(none, "powered"), reg.prop(none, "facing")), (ROD, Some("true"), reg.prop(shown(axle), "facing")));
+        assert!(apart.unwrap()[axle as usize] && is_held_apart(axle) && !is_apart(axle));
+        assert_eq!(to(none), Some(reg.with_prop(none, "powered", "false")));
+        assert!(sent.iter().position(|(s, _)| *s == none) > sent.iter().rposition(|(s, _)| lacks(*s)));
+        assert!(apart_without(|_| false).0.is_empty());
     }
 
     /// Blocks of every shape but liquids are shown past the last spare state, too.
@@ -1647,7 +1760,7 @@ mod tests {
             assert_eq!(find_room(&many), (0..17).map(|i| Room { dry: i < 15, wet: i < 15, walls: true }).collect::<Vec<_>>());
             let given = assign(reg, many.iter().copied());
             let states = body(of).states();
-            assert!(given[..15 * states].iter().all(|s| matches!(s, Shown::As(_))) && given[15 * states..].iter().all(|s| matches!(s, Shown::Apart(_))));
+            assert!(given[..15 * states].iter().all(|s| matches!(s, Shown::As(_) | Shown::Late(..))) && given[15 * states..].iter().all(|s| matches!(s, Shown::Apart(_))));
             let distinct: std::collections::BTreeSet<u16> = given.into_iter().filter_map(Shown::state).collect();
             assert_eq!(distinct.len(), 15 * if of == Shape::Fence { 32 } else { 146 } + 32);
             assert!(distinct.iter().all(|&s| kept(reg, reg.block_of(s), s) != s), "a real one is not shown as that");
