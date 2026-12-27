@@ -369,7 +369,7 @@ fn last_death_and_positions_by_dimension() {
 /// (`ChunkHolder.broadcastChanges`), each once and as it is in the end.
 #[test]
 fn blocks_that_change_together_are_sent_together() {
-    let mut t = sim("sections");
+    let mut t = sim("levels-sections");
     let (_a, mut rx) = join(&mut t, [0.5, -60.0, 0.5]);
     let (stone, dirt) = (st("stone", &[]), st("dirt", &[]));
     drain(&mut rx);

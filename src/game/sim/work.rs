@@ -42,6 +42,7 @@ impl Sim {
             match f {
                 Fx::FurnaceOutput => self.furnace_output_taken(id),
                 Fx::Trade(_) | Fx::TradeUpdated(_) => self.trade_fx(id, f),
+                Fx::Changed => self.tell_inventory(id),
                 Fx::Levels(n) => {
                     spent = n;
                     if let Some(p) = self.players.get_mut(&id) {
@@ -97,9 +98,11 @@ impl Sim {
                 Fx::Stat(stat, n) => self.award_stat(id, stat, n),
                 Fx::Bundle(kind) => self.bundle_sound(id, kind),
                 Fx::Brewed(contents) => self.adv_brewed(id, &contents),
-                Fx::Crafted(r, used, made) => {
+                Fx::Crafted(r, used, made, times) => {
                     let key = &crate::game::recipe::recipes().get(r).key;
-                    self.adv_recipe_crafted(id, crate::game::sim::commands::triggers::kind::RECIPE_CRAFTED, key, &used);
+                    for _ in 0..times {
+                        self.adv_recipe_crafted(id, crate::game::sim::commands::triggers::kind::RECIPE_CRAFTED, key, &used);
+                    }
                     self.plugin_craft(id, &made, key);
                 }
                 Fx::Enchanted => {
