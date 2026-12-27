@@ -204,6 +204,9 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
     def asked(sort, name, what):
         if sort in places:
             meant_by = spots["OTHERWISE"].get(what.lower().replace("_", ""))
+            # (`block.type`: it is only where one is.)
+            if sort == "BlockPos" and what in ("type", "block", "block_type", "name", "id", "kind", "material", "state", "data"):
+                return f"server.get_block({name}) says what stands there"
             return "" if hasattr(places[sort], what) else meant_by and f"did you mean {name}.{meant_by}?"
         if (own := theirs.get(sort)) is None:
             return None
@@ -215,8 +218,9 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
     classes = {one.name: {way.name for way in one.body if isinstance(way, ast.FunctionDef)} for one in ast.parse((SDK / "_keep.py").read_text("utf-8")).body if isinstance(one, ast.ClassDef)}
     kept = {"db": classes["Database"], "storage": classes["Storage"] | {*dir(MutableMapping)}}
     brought = set()
-    for file in own_files(folder):
-        text = file.read_text("utf-8", "replace")
+    events = [snake(event.name.removeprefix("on-")) for event in read.events]
+    texts = [file.read_text("utf-8", "replace") for file in own_files(folder)]
+    for file, text in zip(own_files(folder), texts):
         try:
             tree = ast.parse(text)
         except (SyntaxError, ValueError):
@@ -229,6 +233,11 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
         for line, name in nameless_in(text, given):
             said = meant["nameless"](name, lines[line - 1], given, known, calls)
             odd.append((file, line, f"there is no {name}" + (f": {said}" if said else "")))
+        # (`def on_join(player): ...`, and nothing above it.)
+        for run in tree.body:
+            if isinstance(run, (ast.FunctionDef, ast.AsyncFunctionDef)) and not run.decorator_list and run.name.startswith("on_") and run.name[3:] in events:
+                if sum(len(re.findall(rf"\b{run.name}\b", one)) for one in texts) == 1:
+                    odd.append((file, run.lineno, f"nobody calls {run.name}: `@on.{run.name[3:]}` above it makes it hear of that event"))
         ours = {name.asname or name.name for node in nodes if isinstance(node, ast.ImportFrom) and node.module == "flint_plugin" for name in node.names}
         # (`from flint_plugin import plugin`)
         for node in nodes:
@@ -238,8 +247,15 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
                     odd.append((file, getattr(name, "lineno", node.lineno), f"flint_plugin has no {name.name}" + (f": {said}" if said else "")))
         # (`db.execute(...)`, as other libraries have it.)
         stored = {node.id for node in nodes if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)} | {node.arg for node in nodes if isinstance(node, ast.arg)}
+        called = {node.func for node in nodes if isinstance(node, ast.Call)}
         for node in nodes:
-            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and (of := node.value.id) in kept and ours & {of, "*"} and of not in stored and node.attr not in kept[of]:
+            # (`@on("join")`)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "on" and ours & {"on", "*"} and "on" not in stored:
+                name = node.args[0].value if node.args and isinstance(node.args[0], ast.Constant) else None
+                name = re.sub("^(on|player)", "", str(name).lower().replace("_", ""))
+                name = next((one for one in events if one.replace("_", "") == name), "join")
+                odd.append((file, node.lineno, f"`on` is no function: `@on.{name}` above a function has it hear of that event"))
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and (of := node.value.id) in kept and ours & {of, "*"} and of not in stored and node.attr not in kept[of] and (of == "db" or node in called):
                 odd.append((file, node.lineno, f"{of} has no `{node.attr}`: {meant['kept'][of]}"))
         theirs = any(isinstance(node, ast.Name) and node.id == "server" and isinstance(node.ctx, ast.Store) or isinstance(node, ast.arg) and node.arg == "server" for node in nodes)
         if theirs or not ours & {"server", "*"}:
@@ -254,7 +270,7 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
             if not isinstance(call, ast.Attribute) or not isinstance(call.value, ast.Name) or call.value.id != "server":
                 continue
             if call.attr not in known and not re.search(rf"[\"']{re.escape(call.attr)}[\"']", text):
-                said = meant["hint"](call.attr, known, calls)
+                said = meant["belongs"](call.attr) or meant["hint"](call.attr, known, calls)
                 odd.append((file, node.lineno, f"there is no server.{call.attr}" + (f": {said}" if said else "")))
     # (`item.id == "ruby"`)
     whose = lambda why: re.sub(r"'minecraft:(\w+)'$", lambda one: f"'{id}:{one[1]}'" if one[1] in brought else one[0], why)

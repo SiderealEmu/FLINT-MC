@@ -5,6 +5,7 @@ import { briefly } from '../sdk/asked.js'
 import { otherwise, spotsWith } from '../sdk/spots.js'
 import { notOfCall } from '../sdk/names.js'
 
+const isEventName = name => /^(event|evt|ev|e)$/.test(name)
 const isFunction = node => /Function/.test(node?.type)
 const named = node => (node?.computed ? undefined : (node?.key?.name ?? node?.key?.value))
 const bare = node => (node?.type === 'ParenthesizedExpression' || node?.type === 'ChainExpression' ? bare(node.expression) : node)
@@ -87,7 +88,8 @@ function readOf(run, pattern, name, tables) {
     if ((parent.type === 'AssignmentExpression' && parent.left === node) || parent.type === 'UpdateExpression') sets.add(path.join('.'))
     found.push([node.start, path, parent.type === 'CallExpression' && parent.callee === node])
   }, run)
-  return isElse ? [] : found.filter(([, path]) => !sets.has(path.join('.')))
+  // (`event.cancelled = true`: there is no such thing to be set.)
+  return isElse ? [] : found.filter(([, path]) => !sets.has(path.join('.')) || isEventName(name))
 }
 
 /** What a command's call has besides what was typed by name. */
@@ -214,7 +216,7 @@ const ids = { Entity: 'kind', ItemStack: 'id', Effect: 'id' }
  * `asks(code)`: what somebody meant who wants something of a player that the server has; `block(name, text)`: hears of the
  * blocks that something is compared with.
  */
-export function nothingThere({ types, kinds, told, gives, reads, theirs, there }, asks, block, what, name, path, called, texts, table) {
+export function nothingThere({ types, kinds, told, stops, gives, reads, theirs, there }, asks, block, what, name, path, called, texts, table) {
   if (what === 'Table') {
     if (path[0] in {}) return undefined
     const ways = { get: `${name}[key]`, set: `${name}[key] = value`, has: `key in ${name}`, delete: `delete ${name}[key]`, keys: `Object.keys(${name})`, entries: `Object.entries(${name})` }
@@ -225,6 +227,8 @@ export function nothingThere({ types, kinds, told, gives, reads, theirs, there }
   }
   if (what === 'CommandCall') return Object.hasOwn(types.Player[1], path[0]) || isAsked(theirs, there, 'Player', path[0]) ? notOfCall(path[0]) : undefined
   const isEvent = Array.isArray(what)
+  // (Said in the same words for all that is read of it, so that it is told once.)
+  const noEvent = () => `there is no event object: each value stands by itself, ${what[0]}(${told[what[0]].join(', ')}) { ... }${stops.includes(what[0]) ? ', and `return false` stops it' : ''}`
   let kind = isEvent ? kinds[what[0]]?.[what[1]] : typeof what === 'string' ? what : gives[what.call]
   if (what.one) {
     while (Array.isArray(kind) && kind[0] === 'option') kind = kind[1]
@@ -234,9 +238,7 @@ export function nothingThere({ types, kinds, told, gives, reads, theirs, there }
   if (name === undefined) {
     // (`onClick({ player })` of a menu, which is no event.)
     if (isEvent && !told[what[0]]) return undefined
-    if (isEvent && what[1] === 0 && !Object.hasOwn(has, path[0]) && (told[what[0]]?.includes(path[0]) || path[0] === 'player')) {
-      return `${what[0]}({ ${path[0]} }) finds nothing: there is no event object, and each value stands by itself, ${what[0]}(${told[what[0]]?.join(', ')})`
-    }
+    if (isEvent && what[1] === 0 && !Object.hasOwn(has, path[0]) && (told[what[0]].includes(path[0]) || /^(player|cancel|setCancelled|preventDefault)$/.test(path[0]))) return noEvent()
     name = isEvent ? told[what[0]]?.[what[1]] : typeof what === 'string' ? what.toLowerCase() : 'what the server gave'
   }
   if (table && kind === 'Player') return `${table}[${name}] goes by their name, which can change: did you mean ${table}[${name}.uuid]?`
@@ -257,14 +259,16 @@ export function nothingThere({ types, kinds, told, gives, reads, theirs, there }
       }
       if (!Object.hasOwn(members, field) && texts) return undefined // (It is told as something that is read.)
       if (!Object.hasOwn(members, field)) {
+        if (isEvent && i === 0 && told[what[0]] && isEventName(of) && !told[what[0]][what[1]]?.startsWith(of)) return noEvent()
         const said = `there is no ${of}.${field}`
-        if (/^(event|evt|ev)$/.test(of)) return `${said}: there is no event object, and each value stands by itself${all}`
         // (`player.world.createExplosion(...)`: a world is asked nothing, the server is.)
         const asked = i === 0 && called && path.length === 2 && /^(world|level)$/i.test(field) && asks(`${of}.${path[1]}(`)?.split(': did you mean ')[1]
         if (asked) return `${said}: did you mean ${asked}`
         const word = field.toLowerCase()
         const meant = reads[kind]?.[word] ?? (Object.hasOwn(places, kind) && Object.hasOwn(otherwise, word) ? otherwise[word] : undefined)
         if (meant) return `${said}: did you mean ${of}.${meant}?`
+        // (`block.type`: it is only where one is.)
+        if (kind === 'BlockPos' && /^(type|block|blocktype|name|id|kind|material|state|data)$/.test(word)) return `${said}: server.getBlock(${of}) says what stands there`
         const isLast = path.length === 1
         return (i === 0 && asks(`${of}.${field}${called && isLast ? '(' : ''}`, undefined, isLast)) || `${said}: it has ${Object.keys(members).join(', ')}${all}`
       }
@@ -288,10 +292,13 @@ export function nothingThere({ types, kinds, told, gives, reads, theirs, there }
       // (`attacker.heal(4)`, `server.spawnEntity('pig', at).addPassenger(player)`)
       const meant = kind === 's32' && called && i === path.length - 1 && asks(`entity.${field}(`, undefined, true)
       if (meant) return meant.replace(/\bentity\.(?=\w)/g, `${of}.`)
+      // (`boss.isAlive`)
+      const said = kind === 's32' && !called && asks(`entity.${field}(`, undefined, true)
+      if (said && !/did you mean/.test(said)) return said.replace(/\bentity\.(?=\w)/g, `${of}.`)
       const other = mayBe && (reads.Entity[field.toLowerCase()] ?? reads.Player[field.toLowerCase()])
       if (other) return `there is no ${of}.${field}: did you mean ${of}.${other}?`
       // (`onDeath(player, killer)`)
-      const asked = isEvent && i === 0 && [name, field].find(one => told[what[0]][0] === 'player' && one !== 'player' && isAsked(theirs, there, 'Player', one))
+      const asked = isEvent && i === 0 && [name, field, /^attacker$/.test(field) && 'killer'].find(one => told[what[0]][0] === 'player' && one !== 'player' && isAsked(theirs, there, 'Player', one))
       return `there is no ${of}.${field}: ${of} is ${is}${all}${asked ? `, and player.${asked}() says that` : ''}`
     }
     of += `.${field}`

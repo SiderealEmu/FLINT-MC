@@ -342,6 +342,10 @@ fn turn(kind: &str, data: &mut Compound, early: Option<&str>) -> Result<Besides,
                 turned.insert("Size", value);
                 continue;
             }
+            "value" | "amount" | "experience" | "xp" if kind == "experience_orb" => {
+                turned.insert("Value", number.map_or(value, |n| Tag::Short(n.clamp(0.0, 32767.0) as i16)));
+                continue;
+            }
             "ai" | "AI" | "gravity" | "hasAi" | "hasAI" | "hasGravity" => {
                 turned.insert(if key.ends_with('y') { "NoGravity" } else { "NoAI" }, yes(number == Some(0.0)));
                 continue;

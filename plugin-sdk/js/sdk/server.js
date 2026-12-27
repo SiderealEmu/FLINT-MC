@@ -16,7 +16,11 @@ export const isRunning = () => state.running
 
 export const server = (things.server = {})
 elsewhere.calls = instead
-const { sorts, dresses, askedByIds } = dresser({ types, theirs, functions }, server, spotsWith(asPlace, dimensionId))
+const { sorts, dresses, askedByIds } = dresser({ types, theirs, functions }, server, {
+  ...spotsWith(asPlace, dimensionId),
+  // (`${pos.dimension}:${pos.x}`)
+  Dimension: Object.create(Object.create(Object.prototype, { toString: { value() { return dimensionId(this) }, writable: true, configurable: true } })),
+})
 for (const sort of Object.values(sorts)) plain.add(sort)
 export { askedByIds, dresses, sorts }
 for (const name in functions) {
@@ -40,6 +44,10 @@ for (const [say, inParts] of [['sendMessage', 'sendParts'], ['broadcast', 'broad
   if (parts) server[inParts] = (...given) => parts(...given.slice(0, -1), asParts(given.at(-1)))
   if (!plainly) continue
   server[say] = (...given) => {
+    if (say === 'broadcast' && given.length > 1) {
+      const node = typeof given[1] === 'string' && given[1].includes('.') ? `'${given[1]}'` : 'node'
+      throw new TypeError(`broadcast takes 1 value, the message, and everybody reads it. For some alone: for (const p of server.onlinePlayers()) if (p.hasPermission(${node})) p.sendMessage(message)`)
+    }
     const [message, pieces] = [given.at(-1), clickable(given.at(-1))]
     if (pieces) return server[inParts](...given.slice(0, -1), pieces)
     if (Array.isArray(message) && message.length && message.every(line => typeof line === 'string')) return message.forEach(line => plainly(...given.slice(0, -1), line))
@@ -52,6 +60,26 @@ if (getPlayer) {
   server.getPlayer = of => {
     if (typeof of !== 'string') return getPlayer(of)
     return /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(of) ? server.playerByUuid(of) : (server.findPlayer(of) ?? (/^\d+$/.test(of) ? getPlayer(Number(of)) : undefined))
+  }
+}
+// (`other.hidePlayer(player)`, as others have it, would hide the other one from everybody.)
+const { hidePlayer } = server
+if (hidePlayer) {
+  server.hidePlayer = (player, ...seenBy) => {
+    const [from] = seenBy
+    if (typeof from === 'number' || from?.uuid !== undefined || /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(from)) {
+      throw new TypeError('hidePlayer hides the player it is called on, `player.hidePlayer()`, from everybody but who has the permission `seenBy`. For some alone they are out of sight with `player.keepOutOfView([other.uuid])`')
+    }
+    return hidePlayer(player, ...seenBy)
+  }
+}
+// `server.highestBlock(player)`: in the column where they stand.
+const { highestBlock } = server
+if (highestBlock) {
+  server.highestBlock = (...given) => {
+    if (given.length !== 1) return highestBlock(...given)
+    const { dimension, x, z } = convert('BlockPos', given[0], 'highestBlock: pos')
+    return highestBlock(dimension, x, z)
   }
 }
 // What players wear is in their slots.

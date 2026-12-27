@@ -48,6 +48,7 @@ def reads_in(tree: ast.AST, api: Api, reads: dict[str, dict[str, str]], asked: C
     empty if a player or an entity can be asked that, or what somebody meant. `block(line, name, text)` hears of the blocks that something is compared with: only
     a server knows what is right for them."""
     events = {snake(event.name.removeprefix("on-")): event.params for event in api.events}
+    stops = {snake(event.name.removeprefix("on-")) for event in api.events if re.search("can be (cancelled|denied)", " ".join(event.doc), re.I)}
     calls = {snake(one.name): one.result for one in api.functions}
     inner = {id(one) for run in ast.walk(tree) if isinstance(run, (ast.FunctionDef, ast.AsyncFunctionDef)) for one in ast.walk(run) if one is not run}
     for run in ast.walk(tree):
@@ -55,10 +56,10 @@ def reads_in(tree: ast.AST, api: Api, reads: dict[str, dict[str, str]], asked: C
             continue
         ons = [on.attr for on in run.decorator_list if isinstance(on, ast.Attribute) and isinstance(on.value, ast.Name) and on.value.id == "on" and on.attr in events]
         for event in ons or [None]:
-            yield from _of(run, event, events.get(event, ()), calls, api, reads, asked, block)
+            yield from _of(run, event, events.get(event, ()), event in stops, calls, api, reads, asked, block)
 
 
-def _of(run, event: str | None, params, calls, api: Api, reads, asked, block):
+def _of(run, event: str | None, params, can_stop: bool, calls, api: Api, reads, asked, block):
     names = [snake(param.name) for param in params]
     args = [*run.args.posonlyargs, *run.args.args, *run.args.kwonlyargs]
     takes = [one.arg for one in args]
@@ -119,6 +120,11 @@ def _of(run, event: str | None, params, calls, api: Api, reads, asked, block):
     values = as_values(run)
     call = takes[0] if is_command and takes and takes[0] not in things and takes[0] not in times else None
     ofs = {snake(member.name) for member in api.types["player"].members}
+    no_event = event and next((one for one in takes if one in ("event", "evt", "ev", "e") and one in given and not names[takes.index(one)].startswith(one)), None)
+    if no_event and any(isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == no_event for node in ast.walk(run)):
+        things.pop(no_event, None)
+        stops = ", and `return False` stops it" if can_stop else ""
+        yield run.lineno, f"there is no event object: each value stands by itself, def {run.name}({', '.join(names)}){stops}"
     for node in ast.walk(run):
         if by_name and "player" in things and isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "player" and node.attr in OF_CALLS:
             yield node.lineno, f"player is who runs /{run.name}, and has no `{node.attr}`: `def {run.name}(call)` is given the call, which has it, and call.player"
@@ -127,7 +133,10 @@ def _of(run, event: str | None, params, calls, api: Api, reads, asked, block):
             yield node.lineno, f"{call} is the call of /{run.name}, which has no `{node.attr}`: did you mean `def {run.name}({call}: Player)`, which is given the player?"
         if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and (of := type_of(node.value)):
             if said := _missing(api, reads, asked, _whole(api, of[0]), of[1], node.attr):
-                yield node.lineno, said + ("" if "did you mean" in said or not event or of[1].split(".")[0] not in given else told)
+                # (`def death(player, killer):`)
+                words = (of[1], node.attr, "killer" if node.attr == "attacker" else "") if event and names[0] == "player" and of[1] in given else ()
+                says = next((one for one in words if one.isidentifier() and one != "player" and asked("Player", "player", one) == ""), None)
+                yield node.lineno, said + ("" if "did you mean" in said or not event or of[1].split(".")[0] not in given else told) + (f", and player.{says}() says that" if says else "")
             elif node in values and _is_asked(api, asked, _whole(api, of[0]), of[1], node.attr):
                 yield node.lineno, f"{of[1]}.{node.attr} is a function, and what it gives is {of[1]}.{node.attr}()"
         for side, texts in _compared(node):
@@ -213,8 +222,6 @@ def _missing(api: Api, reads, asked, type: Type | None, name: str, attr: str) ->
         return f"{said}: did you mean {name}.{meant}?"
     if (meant := asked(pascal(known.name), name, attr)) is not None:
         return meant and f"{said}: {meant}"
-    if name in ("event", "evt", "ev"):
-        return f"{said}: there is no event object, and each value stands by itself"
     return f"{said}: it has {', '.join(fields)}"
 
 

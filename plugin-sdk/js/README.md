@@ -151,8 +151,8 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 - What the server does with a player or an entity, they can be asked themselves: `player.sendMessage('Hi')` is
   `server.sendMessage(player, 'Hi')`, and `mob.setHealth(5)` is `server.setHealth(mob, 5)`. Whom it is about need not be said again:
   `mob.remove()` is `server.removeEntity(mob)`, `player.runCommand('spawn')` is `server.runCommandAs(player, 'spawn')`.
-  `player.playSound('block.bell.use')` and `player.spawnParticle('heart', { count: 5 })` are for them alone, where they stand; those of a mob
-  for everybody near. `await player.ask(form)` and `player.openMenu(menu)` are `ask` and `openMenu`, `player.clearInventory()` takes everything they have,
+  `player.playSound('block.bell.use')` and `player.spawnParticle('heart', { count: 5 })` are for them alone, where they stand or at the place
+  that comes second (`player.playSound('block.chest.open', pos)`); those of a mob for everybody near. `await player.ask(form)` and `player.openMenu(menu)` are `ask` and `openMenu`, `player.clearInventory()` takes everything they have,
   and `player.targetBlock(20)?.pos` and `player.targetEntity(20)` are what they look at. What stands without brackets, such as `player.health`, is what the server said when it gave you the
   player, and stays as it was.
 - What is spawned is given back as a number, its `id`, and so is the `killer` or the `attacker` of an event. Those can be asked the same:
@@ -160,7 +160,7 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   like is asked for each time, `boss.health`, `killer?.name`, `boss.location`, and is `undefined` once they are gone.
 - Where somebody's name or UUID is asked for, the player will do: `server.setOperator(player, 4)`, `player.addScore('kills')`.
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
-- Where ticks are asked for, a time will do: `server.addEffect(player, { id: 'speed', duration: '10s' })`,
+- Where ticks are asked for, a time will do: `server.addEffect(player, { id: 'speed', duration: '10s' })` (or `'infinite'`),
   `server.sendTitle(player, 'Go!', '', '0.5s', '1m')`.
 - What a call takes last can be named, and in any order: `server.sendTitle(player, 'Go!', { stay: '1m' })`,
   `server.spawnParticle('crit', player, { count: 50, spread: 1 })`.
@@ -207,7 +207,7 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 - What is as usual can be left out at the end of a call: `server.sendTitle(player, 'Go!')`, `server.playSound('minecraft:block.bell.use', player)`.
   The types say what it is then.
 - Where a dimension is asked for, its id will do: `{ dimension: 'mypack:moon', x: 1, y: 64, z: 3 }`. To write one down
-  or to compare it, `dimensionId(player.location.dimension)` gives the id back.
+  or to compare it, `dimensionId(player.location.dimension)` gives the id back, and so does a text it is put into, `${pos.dimension}:${pos.x}`.
 - Write the names of calls out, as in `server.addBan(...)`: the plugin's file then asks for these calls only, and
   [the owner sees](../README.md#what-a-plugin-may-do) that it cannot do more. With `server[name]` it asks for all.
 - A name the API does not have, or a value it cannot take, is an error in the log that says
@@ -467,10 +467,10 @@ commands: {
 What stands in `[ ]` may be left out, and words without any brackets are typed as they are. Behind the colon stands one of [the
 kinds of parts](../guide/texts.md#commands-with-parts) (`player`, `players`, `whole`, `number`, `time`, `item`, `block`,
 `position`, `yes-no`...), the least and the most (`1..64`), or words to choose from (`<mode:on|off>`). A name alone is a word, or
-one of a kind that is called so (`<player>`), and `<reason...>`, or `<reason:text>` at the end, is the rest of the line. The same by names:
+one of a kind that is called so (`<player>`), and `<reason...>`, `<reason:text>` or `<reason>` at the end is the rest of the line. The same by names:
 `args: { to: 'player', amount: '1..1000', reason: 'text?' }`, where a `?` says what may be left out and a text at the end takes all that is
-typed there. A `duration` is typed as `30s`, `10m`, `1h30m` or `7d`, and is in ticks here: `Date.now() + duration * 50` is when it is over. (A `time` is the
-game's: its `d` is a day of the game, 20 minutes.) In more words it is `args: { amount: { type: 'whole', min: 1, max: 1000, default: 1 } }`. What was typed has these names in the call
+typed there. A `duration` is typed as `30s`, `10m`, `1h30m` or `7d`, and is in ticks here: `Date.now() + duration * 50` is when it is over. (A `<time>`
+with nothing behind it is one, too; `<when:time>` is the game's, whose `d` is a day of the game, 20 minutes.) In more words it is `args: { amount: { type: 'whole', min: 1, max: 1000, default: 1 } }`. What was typed has these names in the call
 as well: `run({ player, to, amount })`.
 
 Shorter still, all of that is the command's name: `'trust <friend:player>': (player, friend) => { ... }`, `'home set [name]': ...`.
@@ -648,11 +648,13 @@ export default plugin({
 
 It is used like any object (`delete homes[uuid]`, `uuid in homes`, `Object.entries(homes)`), and its rows go by any name you like. For
 players take `player.uuid`: names change. What stands behind the table's own name is what a row is that is not there yet: `0`,
-`{ coins: 0, friends: [] }`, or a function that makes it of its key; without it that is `undefined`. What you put in is copied:
-numbers, texts, `true` and `false`, lists, objects, places and items.
+`{ coins: 0, friends: [] }`, or a function that makes it of its key; without it that is `undefined`. What you can put in:
+numbers, texts, `true` and `false`, lists, objects, places and items. An object that you still have is the one in the table,
+as with any object: after `homes[uuid] = mine`, `mine.cave = player.location` is kept as well.
 
 A single thing is kept by its name, `storage.round = (storage.round ?? 0) + 1`, and what is changed in it is kept as in a table:
-`storage.wins ??= {}`, and then `storage.wins[player.uuid] = 1`. There are `storage.get(name, otherwise)`, `storage.set(name, value)`,
+`storage.wins ??= {}`, and then `storage.wins[player.uuid] = 1`. (`storage: { wins: {} }` beside the plugin's name says the same once for
+all.) There are `storage.get(name, otherwise)`, `storage.set(name, value)`,
 `has`, `delete` and `keys(beginning)` as well; `get` gives a copy, which has to be set again to be kept, once you changed it. All of it
 together can be 8 MiB. For more, and to look for things, there is the [database](../guide/data.md#a-database):
 

@@ -102,7 +102,7 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
   `server.send_message(player, "Hi")`, and `mob.set_health(5)` is `server.set_health(mob, 5)`. Whom it is about need not be
   said again: `mob.remove()` is `server.remove_entity(mob)`, `player.run_command("spawn")` is
   `server.run_command_as(player, "spawn")`. `player.play_sound("block.bell.use")` and
-  `player.spawn_particle("heart", count=5)` are for them alone, where they stand; those of a mob for everybody near. What stands
+  `player.spawn_particle("heart", count=5)` are for them alone, where they stand or at a place that comes second; those of a mob for everybody near. What stands
   without brackets, such as `player.health`, is what the server said when it gave you the player, and stays as it was.
 - Where an item stack is asked for, `"minecraft:diamond"` is one diamond.
 - Where a place is asked for, any place will do: `server.get_block(player.location)`, `server.get_block((1, 64, 3))` or
@@ -115,7 +115,7 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - Write the names of calls out, as in `server.add_ban(...)`: the plugin's file then asks for these calls only, and
   [the owner sees](../README.md#what-a-plugin-may-do) that it cannot do more. With `getattr(server, name)` it asks
   for all.
-- Where ticks are asked for, a time will do: `Effect("speed", duration="10s")`.
+- Where ticks are asked for, a time will do: `Effect("speed", duration="10s")`, or `"infinite"` for an effect.
 - One thing alone will do for a list of one, and just its name for what needs no more than that: `lore="Very old"`,
   `needs="bank"`, `enchantments=["power", "flame"]`.
 - What a plugin adds can stand under its name: `content(items={"ruby": {"texture": file("ruby.png")}})`. A `name` in it is
@@ -261,7 +261,7 @@ def homes(call):
 
 `@command(cooldown="1d")` is how long each player waits until they can use it again: they are told how long that still is. It outlasts a
 restart, and does not begin when the function returns `False`, does `raise Refuse("No room")` or fails.
-The other options are `description`, `usage` and `permission`; `@command("name")` where the function is called something else.
+The other options are `description`, `usage` and `permission` (with `default="op"` for who has it from the start); `@command("name")` where the function is called something else.
 
 ## People and floating texts
 
@@ -312,6 +312,7 @@ After a wait the world has moved on: a player may have left. `server.get_player(
 It finds them by their `uuid` and by their name as well.
 
 `after(20, f)` runs something later, `every("10m", f)` again and again, and `.cancel()` on what they return ends it.
+A time can be named as well: `@every(minutes=10)`, `await sleep(seconds=2)`.
 `@after(20)` or `@every(20)` before a function does the same, from the start of the plugin on where it stands by itself.
 
 This is Python's own `asyncio`, turned by the server's ticks: `asyncio.create_task`, `gather`, `timeout`, `Queue`, `Event` and
@@ -495,10 +496,11 @@ def home(player, name: str = "home"):
 
 It is a dict (`del homes[player]`, `player in homes`, `for uuid, all in homes.items()`), whose rows go by a player's uuid or by any name.
 What stands behind the table's own name is what a row is that is not there yet: `0`, `{"coins": 0, "friends": []}`, or what makes one, such as
-`list`; without it that is a `KeyError`. A row can be read as `homes[player].cave`, too. What you put in is copied: numbers,
-texts, lists, dicts, places and items.
+`list`; without it that is a `KeyError`. A row can be read as `homes[player].cave`, too. What you can put in: numbers,
+texts, lists, dicts, dataclasses, places and items. A list or a dict that you still have is the one in the table, as with any dict:
+after `homes[player] = mine`, `mine["cave"] = player.location` is kept as well.
 
-For single things `storage` is a dict itself: `storage["round"] = 3`, `storage.get("round", 0)`, `storage["spawn"] = player.location`. A list or a dict
+For single things `storage` is a dict itself: `storage["round"] = 3`, `storage.get("round", 0)`, `storage["spawn"] = player.location`, and `storage.round` is `storage["round"]`. A list or a dict
 from there keeps itself like the row of a table: `storage.setdefault("wins", {})`, and then `storage["wins"][player] = 1`. All of it together
 can be 8 MiB. For more, and to look for things, there is the [database](../guide/data.md#a-database):
 

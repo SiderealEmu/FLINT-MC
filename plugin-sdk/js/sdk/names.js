@@ -93,8 +93,23 @@ export function inPlaceOf(module) {
   return 'a package from npm needs a plugin that is built (`flint-plugin build`)'
 }
 
+/** Where events and commands go, for whoever has another server's way in mind. */
+const belongs = name =>
+  /^(on|once|events?|add(Event)?Listener|listen|subscribe|(register|Plugin)?(Events?|Listeners?))$/.test(name)
+    ? 'events are functions of the plugin, such as onJoin(player) { ... } beside its name'
+    : /^((add|register|create|define)?commands?|cmd|Command(Executor)?)$/i.test(name)
+      ? 'commands belong to the plugin, such as commands: { heal: ({ player }) => { ... } } beside its name'
+      : undefined
+
+/** What to say of `export function onJoin(player) { ... }` beside an `export default { ... }`, which is all that is looked at. */
+export const besideMain = (module, events) =>
+  Object.keys(module.default ? module : {})
+    .filter(name => module.default[name] === undefined && (Object.hasOwn(events, name) || ['commands', 'content', 'enable', 'holograms', 'jobs', 'npcs', 'permissions', 'settings'].includes(name)))
+    .map(name => `\`${name}\` is nothing to the server where it stands: with an \`export default { ... }\` it belongs in there`)
+
 /** What to write in place of a name that stands alone and means nothing. */
 export function undefinedName(name) {
+  if (belongs(name)) return `there is no ${name}: ${belongs(name)}`
   if (/^_*(log|logger|logging|print|println)$/i.test(name)) return `there is no ${name}: \`console.log(...)\` writes into the log, and \`console.warn(...)\` a warning`
   const why = notHere[same[name] ?? name]
   if (why) return `there is no ${name} here: ${why}`
@@ -107,8 +122,7 @@ export function undefinedName(name) {
 /** What is wrong with asking for `things[of][name]`, if there is no such thing. */
 export function missing(of, name) {
   if (!Object.hasOwn(things, of) || name in things[of]) return undefined
-  if (of === 'server' && /^(on|once|addListener|addEventListener|listen|subscribe|register(Events?|Listener))$/.test(name)) return `there is no server.${name}: events are functions of the plugin, such as onJoin(player) { ... } beside its name`
-  if (of === 'server' && /^(command|addCommand)$/.test(name)) return `there is no server.${name}: commands belong to the plugin, such as commands: { heal: ({ player }) => { ... } } beside its name`
+  if (of === 'server' && belongs(name)) return `there is no server.${name}: ${belongs(name)}`
   if (of === 'server' && written.includes(name)) return `there is no server.${name}: \`${name}\` stands by itself, without \`server\``
   if (of === 'db') return `there is no db.${name}: did you mean db.all(sql, ...) or db.get(sql, ...), which ask, or db.run(sql, ...), which changes something?`
   const all = Object.keys(things[of])
@@ -147,10 +161,12 @@ export const paramsOf = run =>
     .map(one => /^\s*([\w$]+?)\d*(?![\w$])/.exec(one)?.[1])
 /** Whether it takes what it is told in one, by its names: `({ player, npc }) => ...`. */
 export const takesParts = run => /^\s*\{/.test(between(run))
+/** What it takes out of what it is told in one: `player, npc`. */
+export const partsTaken = run => /^\s*\{([^}]*)\}/.exec(between(run))?.[1] ?? ''
 /** What stands between the brackets of a function. */
 function between(run) {
   const source = Function.prototype.toString.call(run)
   const [params = ''] = [/^(?:async\s+)?([\w$]+)\s*=>/, /^[^(]*\(([^)]*)/].map(form => form.exec(source)?.[1]).filter(found => found !== undefined)
   // (What waits for something is written another way before the engine gets it: `heal() { return $async(this, arguments, function* (player) {`.)
-  return /^\s*(\.\.\.\$a\s*)?$/.test(params) ? (/^[^(]*\([^)]*\)\s*(?:=>|\{\s*return)\s*\$async\([^(]*\(([^)]*)/.exec(source)?.[1] ?? '') : params
+  return /^\s*((\.\.\.\$a|_\d+(\s*,\s*_\d+)*)\s*)?$/.test(params) ? (/^[^(]*\([^)]*\)\s*(?:=>|\{\s*return)\s*(?:\$|__)async\w*\([^(]*\(([^)]*)/.exec(source)?.[1] ?? '') : params
 }

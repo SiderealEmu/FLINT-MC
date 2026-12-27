@@ -63,6 +63,24 @@ class Unknown(unittest.TestCase):
             self.assertEqual(self.odd(f"from flint_plugin import server\n{code}"), [], code)
         self.assertEqual(self.odd("from .mine import server\nserver.x()"), [])
 
+    def test_events_and_commands_as_elsewhere_are_told(self):
+        def odd(code):
+            return self.odd(f"from flint_plugin import *\n{code}")
+
+        none = "plugin.py:3: there is no event object: each value stands by itself, def dug(player, pos, block), and `return False` stops it"
+        self.assertEqual(odd("@on.block_break\ndef dug(event):\n    event.cancel()\n    event.player.kick('a')\n    event.cancelled = True"), [none])
+        self.assertEqual(odd("@on.quit\ndef left(e):\n    e.reason = 'x'"), ["plugin.py:3: there is no event object: each value stands by itself, def left(player)"])
+        for code in ("@on.entity_death\ndef died(e): return e.kind", "@on.join\ndef came(event): return 1", "def helper(event): event.x = 1"):
+            self.assertEqual(odd(code), [], code)
+        event = "an event is told to a function below its name, such as `@on.join` above `def join(player): ...`"
+        command = "`@command` above `def heal(player: Player): ...` makes /heal"
+        self.assertEqual(odd("@event\ndef a(): pass\n@add_command\ndef b(): pass\nserver.on('join', a)"), [f"plugin.py:2: there is no event: {event}", f"plugin.py:4: there is no add_command: {command}", f"plugin.py:6: there is no server.on: {event}"])
+        self.assertEqual(odd("@on('playerQuit')\ndef a(): pass"), ["plugin.py:2: `on` is no function: `@on.quit` above a function has it hear of that event"])
+        # Nobody calls it.
+        self.assertEqual(odd("def on_join(player): player.kick('a')"), ["plugin.py:2: nobody calls on_join: `@on.join` above it makes it hear of that event"])
+        for code in ("@on.join\ndef on_join(player): pass", "def on_join(player): pass\non.join(on_join)", "def on_thing(a): pass"):
+            self.assertEqual(odd(code), [], code)
+
     def test_what_is_read_that_is_nowhere_is_told(self):
         def odd(event, code, *more):
             return [line.partition(": ")[2] for line in self.odd(f"from flint_plugin import *\nother = 1\n@on.{event}\ndef x({', '.join(more)}):\n    {code}")]
@@ -77,6 +95,7 @@ class Unknown(unittest.TestCase):
                 "there is no who.foo: it has id, uuid, name, edition, location, game_mode, health, max_health, food, level, op_level, held_item, sneaking (on.damage tells player, amount, cause, attacker)",
             ],
         )
+        self.assertEqual(odd("block_break", "pos.block, pos.offset(0, 1, 0)", "player", "pos", "block"), ["there is no pos.block: server.get_block(pos) says what stands there (on.block_break tells player, pos, block)"])
         self.assertEqual(
             odd("damage", "attacker.heal(3), attacker.item_in_hand, attacker.set_health(3), player.device", "player", "attacker"),
             [

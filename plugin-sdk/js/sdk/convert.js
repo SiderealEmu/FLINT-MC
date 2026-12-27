@@ -414,7 +414,9 @@ const kinds = {
         // (`setNameTag(player, '[VIP] ')`)
         const [one, [ofOne] = []] = Object.entries(of)[0] ?? []
         const meant = typeof value === 'string' && (ofOne === 'string' || (types[ofOne]?.[0] === 'enum' && types[ofOne][1].includes(spelled(value)))) ? `: did you mean { ${one}: ${shown(value)} }?` : ''
-        wrong(where, `an object with ${some(Object.keys(of))}${meant}`, value)
+        // (`server.explode(server.highestBlock(at), 4)`)
+        const isHeight = typeof value === 'number' && ['BlockPos', 'Location'].includes(name)
+        wrong(where, isHeight ? `a place: that would be { ...at, y: ${value} }` : `an object with ${some(Object.keys(of))}${meant}`, value)
       }
       if (short && value[short] === undefined) value = inFull(value, where)
       if (name === 'ItemStack') value = withComponents(value, of)
@@ -571,7 +573,10 @@ const lists = {
   },
   time([, of]) {
     const to = converter(of)
-    return (value, where) => to(typeof value === 'string' ? (inTicks(value) ?? wrong(where, `a number of ticks or ${aTime}`, value)) : value, where)
+    // (An effect that never runs out: `-1` in the game.)
+    const endless = value => of === 's32' && (value === Infinity || /^(infinite|infinity|forever|permanent)$/i.test(value))
+    const wanted = `a number of ticks or ${aTime}${of === 's32' ? ", or 'infinite'" : ''}`
+    return (value, where) => to(endless(value) ? -1 : typeof value === 'string' ? (inTicks(value) ?? wrong(where, wanted, value)) : value, where)
   },
   option([, of]) {
     const to = converter(of)

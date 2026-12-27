@@ -5,14 +5,15 @@ import * as module from 'flint:user'
 import project from 'flint:project'
 import { events as known, kinds, others, told as toldOf, types } from 'flint:tables'
 import './ask.js'
-import { commandsOf, functionsOf, partAt } from './commands.js'
+import { commandsOf, functionsOf, partAt, permissionsOf } from './commands.js'
 import { turnOf } from './cooldown.js'
 import { convert, inTicks, known as spoken, together } from './convert.js'
+import { storage } from './index.js'
 import { heard, over, pack, unpack } from './jobs.js'
 import { LandChunk } from './land.js'
 import { socketNews, tcpNews } from './lines.js'
 import { clicked, closed } from './menus.js'
-import { close, notOfCall } from './names.js'
+import { besideMain, close, notOfCall } from './names.js'
 import { runJobs } from './promise.js'
 import { ownOf } from './own.js'
 import { areWords, clickable } from './parts.js'
@@ -20,6 +21,7 @@ import { recipesOf } from './recipes.js'
 import { dresses, nowRunning, server, sorts } from './server.js'
 import { plain } from './shapes.js'
 import { standingOf } from './standing.js'
+import { lookAtAll } from './table.js'
 import { asWritten, known as settings, settings as asTheyAre, settingsOf } from './settings.js'
 import { dueTask, startEarly } from './time.js'
 import { arrived, gone, landOf } from './waiting.js'
@@ -49,6 +51,7 @@ const besides = {
   settings: ['config', 'configuration', 'setting', 'defaultConfig'],
   "every('5s', () => { ... }) in `enable`": ['tick', 'ticks', 'schedule', 'scheduled', 'timer', 'timers', 'tasks', 'interval', 'intervals', 'cron', 'every'],
   content: ['contents'],
+  permissions: ['permission', 'perms'],
   npcs: ['npc', 'people'],
   holograms: ['hologram', 'floatingTexts', 'floatingText'],
   'enable() { ... }': ['init', 'initialize', 'start', 'setup', 'load', 'main', 'enabled', 'ready'],
@@ -56,6 +59,7 @@ const besides = {
   'onJoin(player) { ... } and the other events, each beside `enable`': ['events', 'event', 'listeners', 'handlers', 'listen'],
 }
 const wrong = []
+odd.push(...besideMain(module, known))
 // (What the plugin calls itself, `this.start()`, is its own business.)
 const code = [...Object.values(plugin), ...functionsOf(plugin.commands ?? {})].filter(one => typeof one === 'function').join('\n')
 for (const name of Object.keys(plugin).filter(name => !code.includes(`.${name}`))) {
@@ -66,6 +70,8 @@ for (const name of Object.keys(plugin).filter(name => !code.includes(`.${name}`)
 }
 for (const name of Object.keys(plugin)) {
   const event = Object.keys(known).find(event => event.toLowerCase() === name.toLowerCase())
+  // (All others are called so, too.)
+  if (['onEnable', 'onDisable'].includes(name) && plugin[name.slice(2).toLowerCase()] === undefined) continue
   if (event !== name && (event || /^on[A-Z]/.test(name)) && !(name in known)) {
     const meant = event ? [event] : eventsLike(name)
     wrong.push(`there is no event \`${name}\`${meant.length ? `: did you mean ${meant.join(', ')}?` : ''}`)
@@ -100,6 +106,9 @@ const self = convert('PluginInfo', { ...who, name: who.name ?? who.id }, 'the pl
 for (const { name, takes } of self.settings) settings.set(name, takes.tag === 'choice' ? 'text' : takes.tag)
 // (`this.settings.radius` is what the owner made of it, too.)
 if (plugin.settings && Object.getOwnPropertyDescriptor(plugin, 'settings')?.writable && !Object.isFrozen(plugin)) plugin.settings = asTheyAre
+// (`storage: { wins: {} }`: what is in the storage as long as nothing else is. `this.storage` is all that is.)
+const begins = Object.getPrototypeOf(plugin.storage ?? 0) === Object.prototype && plugin.storage !== storage ? plugin.storage : {}
+if (plugin.storage === begins && Object.getOwnPropertyDescriptor(plugin, 'storage')?.writable && !Object.isFrozen(plugin)) plugin.storage = storage
 
 const folders = { block: 'block', item: 'item', 'entity-type': 'entity_type', fluid: 'fluid', biome: 'worldgen/biome', 'damage-type': 'damage_type' }
 function tagFile({ kind, tag, members }, i) {
@@ -159,6 +168,7 @@ if (beginnings) {
 }
 
 const commands = commandsOf(plugin.commands ?? {})
+const permissions = permissionsOf(plugin.permissions ?? {})
 
 // The one somebody typed: a command's own name comes before another's alias.
 const lower = name => name.toLowerCase()
@@ -503,13 +513,27 @@ export function enable() {
   const whose = line => line.replace(/'minecraft:(\w+)'$/, (games, name) => (spoken.things.has(name) ? `'${spoken.things.get(name)}'` : games))
   for (const line of [...globalThis.__flint_odd.map(whose), ...(globalThis.__flint_blocks ?? []).flatMap(neverThat)]) server.log('warn', line)
   try {
-    for (const [name, { spec, parts }] of commands) {
-      for (const { words, permission: node, opLevel: defaultLevel } of parts) if (words.length && node) server.registerPermission({ node, description: `/${[name, ...words].join(' ')}`, defaultLevel })
-      server.registerCommand(spec)
+    // (All that is wrong with them is told at once.)
+    const wrong = new Set()
+    // (Each call by its name, or the plugin's file would not ask for it: `namedIn` in lib/build.mjs.)
+    const register = add => {
+      try {
+        add()
+      } catch (error) {
+        wrong.add(error.message)
+      }
     }
+    for (const spec of permissions) register(() => server.registerPermission(spec))
+    const known = new Set(permissions.map(({ node }) => node))
+    for (const [name, { spec, parts }] of commands) {
+      for (const { words, permission: node, opLevel: defaultLevel } of parts) if (words.length && node && !known.has(node)) register(() => server.registerPermission({ node, description: `/${[name, ...words].join(' ')}`, defaultLevel }))
+      register(() => server.registerCommand(spec))
+    }
+    if (wrong.size) throw new Error([...wrong].join('\n  '))
     for (const [name, { description }] of words) server.registerWord({ name, description })
+    for (const [name, value] of Object.entries(begins)) if (!(name in storage)) storage[name] = value
     startEarly()
-    const result = plugin.enable?.()
+    const result = (plugin.enable ?? plugin.onEnable)?.call(plugin)
     // An `enable` that waits for something goes on later: from then on its errors are logged.
     let started = false
     let error
@@ -523,5 +547,6 @@ export function enable() {
   }
 }
 export function disable() {
-  call('disable', () => plugin.disable?.())
+  call('disable', () => (plugin.disable ?? plugin.onDisable)?.call(plugin))
+  call('keeping what is in the storage', lookAtAll)
 }

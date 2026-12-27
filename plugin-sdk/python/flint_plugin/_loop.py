@@ -26,6 +26,8 @@ _NOT_HERE = {
     "wasi does not support processes": "a plugin cannot start other programs",
 }
 _ready = collections.deque()
+# What is run whenever whoever ran is done.
+looks = []
 _tasks = {}  # what runs in a tick to come, by the number the server knows it by
 _early = []  # what was to start before there was a server
 _SDK = os.path.dirname(__file__)
@@ -51,6 +53,8 @@ def trace(error: BaseException) -> str:
                 said = f"AttributeError: {error}: {meant}"
         elif found := re.search(r"(\w+)\.__init__\(\) got an unexpected keyword argument '(\w+)'", said):
             said += f": did you mean {meant}?" if (meant := called_here(*found.groups())) else ""
+        elif (found := re.search(r"\b(\w+)\(\) got an unexpected keyword argument", said)) and _tables.functions.get(found[1], (None,))[0]:
+            said += f": it takes {', '.join(param for param, *_ in _tables.functions[found[1]][0])}"
         elif "in 'await' expression" in said or "can't be awaited" in said:
             said += ": the server answers at once, without `await`. What takes its time is `await ask(player, form)`, `await sleep(20)`, `await fetch(url)`"
         elif isinstance(error, TypeError) and re.search(r"'(function|method)'", said) and (meant := _uncalled(error)):
@@ -149,13 +153,16 @@ class _Loop(asyncio.AbstractEventLoop):
 
     def run_ready(self):
         """Runs everything that need not wait any longer."""
-        if not _ready:
-            return
-        with running():
-            while _ready:
-                handle = _ready.popleft()
-                if not handle._cancelled:
-                    handle._run()
+        # (Who looks once nothing is due any more may find something.)
+        for look in (*looks, None):
+            if _ready:
+                with running():
+                    while _ready:
+                        handle = _ready.popleft()
+                        if not handle._cancelled:
+                            handle._run()
+            if look:
+                look()
 
     def call_soon(self, callback, *args, context=None):
         handle = asyncio.Handle(callback, args, self, context)

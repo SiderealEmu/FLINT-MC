@@ -381,9 +381,13 @@ class Stubs:
             result = f.result.of[0] if f.result and f.result.kind == "result" else f.result
             params = self.params(f, ("at", "only") if is_there(f) else (f.params[0].name,))
             doc = self.doc(f.doc, "        ")
+            if brief == "show_form":
+                out += "    @overload\n    def show_form(self, **form: Any) -> int: ...\n    @overload\n"
             if brief == "set_equipment":
                 out += "    @overload\n    def set_equipment(self, slot: Mapping[EquipmentSlotLike, ItemStackLike | str | None], /, *, drop_chance: float | None = None) -> None: ...\n    @overload\n"
                 out += f"    def set_equipment(self, *, {WORN}) -> None: ...\n    @overload\n"
+            if is_there(f):
+                out += f"    @overload\n    def {brief}(self, {self.params(f, ('only',))}) -> None: ...\n    @overload\n"
             out += f"    def {brief}(self{', ' if params else ''}{params}) -> {of_ids(self.of(result, False)) if self.gives_ids(f) else self.of(result, False)}:" + (f"\n{doc}        ...\n" if doc else " ...\n")
         return out + (OF_PLAYERS if name in ("Player", "EntityId") else "")
 
@@ -478,6 +482,10 @@ class Stubs:
             if f.name == "log":
                 # (`server.log("Ready")`)
                 parts.append("@overload\ndef log(*what: object) -> None: ...\n@overload")
+            if f.name == "show-form":
+                parts.append("@overload\ndef show_form(player: HasId, /, **form: Any) -> int: ...\n@overload")
+            if f.name == "highest-block":
+                parts.append("@overload\ndef highest_block(pos: BlockPosLike, /) -> int | None: ...\n@overload")
             if f.name == "set-equipment":
                 parts.append("@overload\ndef set_equipment(id: HasId, slot: Mapping[EquipmentSlotLike, ItemStackLike | str | None], /, *, drop_chance: float | None = None) -> None: ...\n@overload")
                 parts.append(f"def set_equipment(id: HasId, /, *, {WORN}) -> None: ...\n@overload")

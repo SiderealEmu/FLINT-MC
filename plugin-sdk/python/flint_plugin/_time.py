@@ -1,6 +1,7 @@
 """Doing things later, and waiting for answers. A tick is a twentieth of a second."""
 
 from collections.abc import Callable, Mapping
+from datetime import timedelta
 from inspect import iscoroutine
 from typing import TypeVar, overload
 
@@ -9,15 +10,25 @@ from ._loop import Later, call, land_of, later, loop, wait_for
 from .types import ButtonForm, ChunkPos, ConfirmForm, EntityId, FormResponse, Player, RayTarget
 
 F = TypeVar("F", bound=Callable)
+_units = {"ticks": 1, "seconds": 20, "minutes": 1200, "hours": 72000, "days": 1728000}
 
 
-def ticks(time: str | int, what: str) -> int:
+def ticks(time: str | int | timedelta, what: str) -> int:
     """So many ticks: a number of them, or `"30s"`, `"10m"`, `"1h 30m"`."""
     if isinstance(time, str):
         if (found := _convert.in_ticks(time)) is None:
             raise ValueError(f"{what} is {time!r}, not {_convert.A_TIME}")
         return found
-    return time
+    return round(time.total_seconds() * 20) if isinstance(time, timedelta) else time
+
+
+def _wait(name: str, time, units: dict) -> int:
+    """How long that is: `every("30s")`, or `every(seconds=30)`."""
+    if odd := [unit for unit in units if unit not in _units]:
+        raise TypeError(f"{name} takes no {odd[0]}=...: what can be named there is {', '.join(_units)}, as in {name}(seconds=30)")
+    if (time is None) != bool(units):
+        raise TypeError(f"{name}: the time is {'said twice' if units else f'missing: {_convert.A_TIME} belongs there'}")
+    return ticks(time, f"{name}: the time") if time is not None else round(sum(_units[unit] * many for unit, many in units.items()))
 
 
 def _run(run, args, name):
@@ -27,13 +38,18 @@ def _run(run, args, name):
 
 
 @overload
-def after(time: int | str, run: Callable, *args) -> Later: ...
+def after(time: int | str | timedelta, run: Callable, *args) -> Later: ...
 @overload
-def after(time: int | str) -> Callable[[F], F]: ...
-def after(time, run=None, *args):
+def after(time: int | str | timedelta) -> Callable[[F], F]: ...
+@overload
+def after(*, ticks: float = 0, seconds: float = 0, minutes: float = 0, hours: float = 0, days: float = 0) -> Callable[[F], F]: ...
+def after(time=None, run=None, *args, **units):
     """Runs something once, this many ticks (or `"30s"`, `"10m"`, `"1h 30m"`) from now: `@after(20)` before a function,
     or `fuse = after(20, bang)`, which `fuse.cancel()` calls off."""
-    wait = ticks(time, "after: the time")
+    if callable(time):
+        # (`after(bang, seconds=5)`)
+        time, run, args = (run, time, args) if run is None or isinstance(run, (int, str, timedelta)) else (None, time, (run, *args))
+    wait = _wait("after", time, units)
     if run is not None:
         return later(wait, 0, _run(run, args, "after"))
 
@@ -45,13 +61,17 @@ def after(time, run=None, *args):
 
 
 @overload
-def every(time: int | str, run: Callable, *args) -> Later: ...
+def every(time: int | str | timedelta, run: Callable, *args) -> Later: ...
 @overload
-def every(time: int | str) -> Callable[[F], F]: ...
-def every(time, run=None, *args):
+def every(time: int | str | timedelta) -> Callable[[F], F]: ...
+@overload
+def every(*, ticks: float = 0, seconds: float = 0, minutes: float = 0, hours: float = 0, days: float = 0) -> Callable[[F], F]: ...
+def every(time=None, run=None, *args, **units):
     """Runs something again and again, every so many ticks (or `"30s"`, `"10m"`, `"1h 30m"`): `@every(20)` before a
     function, or `clock = every(20, tick)`, which `clock.cancel()` ends."""
-    each = max(1, ticks(time, "every: the time"))
+    if callable(time):
+        time, run, args = (run, time, args) if run is None or isinstance(run, (int, str, timedelta)) else (None, time, (run, *args))
+    each = max(1, _wait("every", time, units))
     if run is not None:
         return later(each, each, _run(run, args, "every"))
 
@@ -62,10 +82,10 @@ def every(time, run=None, *args):
     return decorated
 
 
-async def sleep(time: int | str) -> None:
+async def sleep(time: int | str | timedelta | None = None, **units: float) -> None:
     """`await sleep(20)` or `await sleep("1s")` goes on a second later. The game goes on meanwhile, so look players up again."""
     future = loop.create_future()
-    task = later(ticks(time, "sleep: the time"), 0, lambda: future.done() or future.set_result(None))
+    task = later(_wait("sleep", time, units), 0, lambda: future.done() or future.set_result(None))
     try:
         await future
     finally:
