@@ -263,7 +263,8 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   (`minecraft:the_nether`, `mypack:moon`), the lowest and highest y a block can have, whether
   it has a sky or a ceiling, and how many blocks of the overworld one of its blocks stands
   for. `Dimension::named("mypack:moon")` finds one by its id, `location.dimension.id()` gives
-  the id back and `.info()` the rest. Three things to know:
+  the id back and `.info()` the rest. (In JavaScript and Python the id itself stands for the
+  dimension, and `dimensionId`, `dimension_id` give it back.) Three things to know:
   - A data pack's dimension is `Dimension::Other` with a number that holds until the server
     stops. **Save the id, never the number** (the warden example's homes do).
   - Don't count on -64 to 319: the Nether and the End differ, and a data pack may go from

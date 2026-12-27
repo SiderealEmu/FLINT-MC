@@ -286,6 +286,12 @@ export interface RunningJob<T> extends Promise<T> {
  */
 export function job<T = any>(name: string, input?: unknown, progress?: (part: any) => void): RunningJob<T>
 
+/**
+ * The id of a dimension: `minecraft:the_nether`, `mypack:moon`. This is what to write down and to compare. Wherever a
+ * dimension belongs, its id does as well: `server.getBlock({ dimension: 'mypack:moon', x: 1, y: 64, z: 3 })`.
+ */
+export function dimensionId(dimension: DimensionLike): string
+
 /** Looks for the nearest biome or structure of a kind. `undefined`: there is none around. */
 export function findPlace(near: BlockPosLike, kind: PlaceKind, what: string): Promise<FoundPlace | undefined>
 
