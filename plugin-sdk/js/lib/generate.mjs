@@ -15,14 +15,14 @@ export const witPath = join(api, 'wit', 'flint.wit')
 // from too. A list, a flag and an optional field are not there: they are empty, false and none
 // unless that file says otherwise. Whatever else is missing in it has to be given. (`calls`: the
 // same of what calls take at their end.)
-const { calls: ends, times, data, 'said-otherwise': otherwise, elsewhere, instead, ...defaults } = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
+const { calls: ends, times, data, 'said-otherwise': otherwise, 'speaks-for': speaks, elsewhere, instead, ...defaults } = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
 
 /** The numbers of players and other entities: these take the player or the entity as well. */
 const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner', 'player', 'shooter', 'target', 'vehicle', 'viewer', 'who'])
 
 /** What stands for these as well. */
 const ALSO = { 'button-picture': '  | (string & {})\n', dimension: '  | `${string}:${string}`\n', 'block-drops': '  | BlockDrop | Array<BlockDrop | string> | (string & {})\n', leftover: '  | (string & {})\n' }
-const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point', 'block-drop': 'string', 'loot-entry': 'string' }
+const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point' }
 /** What scripts may leave out though the API wants it, and what it is then. */
 const titled = { 'display-name': "as its `name` says: 'Ruby Ore' for `ruby_ore`" }
 const SPARED = { 'custom-item': titled, 'custom-block': titled, 'custom-mob': titled, 'custom-enchantment': titled, drawing: { dimension: 'where `at` is, or the overworld' } }
@@ -40,6 +40,13 @@ const real = (api, type) => {
 
 /** A picture, a file, pixels: nothing that is empty unless one says so. */
 const isNumbers = (api, type) => /^[usf]\d/.test(real(api, type.of).is)
+
+/** Whether a record needs nothing but one text, and can be given as that: `enchantments: 'sharpness'`. */
+function isJustItsName(api, record) {
+  const { kind, members } = api.types.get(record)
+  const must = kind === 'record' ? members.filter(m => whenLeftOut(api, record, m) === undefined) : []
+  return must.length === 1 && real(api, must[0].type).is === 'string'
+}
 
 /** What a field is when it is left out: `undefined` if it has to be given. */
 function whenLeftOut(api, record, field) {
@@ -116,7 +123,7 @@ export function tables(api, unnamed = []) {
   const events = Object.fromEntries(api.events.map(e => [camel(e.name), compact(api, e.result)]))
   // What else plugins may call an event, as other servers do.
   const others = Object.fromEntries(Object.entries(elsewhere).map(([word, meant]) => [camel(word), meant.map(camel)]))
-  const out = { version: api.version, types, functions, events, others, unnamed, instead: insteadOf(), otherwise: saidOtherwise(api) }
+  const out = { version: api.version, types, functions, events, others, unnamed, instead: insteadOf(), otherwise: saidOtherwise(api), speaks: Object.fromEntries(Object.entries(speaks).map(([of, field]) => [pascal(of), camel(field)])) }
   return Object.entries(out).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)}\n`).join('')
 }
 
@@ -195,6 +202,9 @@ export function declarations(api) {
   const both = name => told.has(name) && said.has(name) && isLooser({ is: 'named', name })
   const nameOf = (name, saying) => pascal(name) + (saying && both(name) ? 'Like' : '')
 
+  // How likely or how often something is can stand in it (`shareOf` in sdk/convert.js).
+  const share = type => (type.is === 'tuple' && type.of.length === 2 && real(api, type.of[0]).is === 'named' && { f32: 'chance', u32: 'weight' }[real(api, type.of[1]).is]) || null
+
   function ts(type, saying) {
     type = real(api, type)
     if (!type) return 'void'
@@ -202,7 +212,7 @@ export function declarations(api) {
     switch (type.is) {
       case 'named':
         if (saying && type.name === 'item-stack') return 'ItemLike'
-        return nameOf(type.name, saying) + (saying && Object.hasOwn(PLACES, type.name) ? ` | ${PLACES[type.name]}` : '')
+        return nameOf(type.name, saying) + (saying && isJustItsName(api, type.name) ? ' | string' : '') + (saying && Object.hasOwn(PLACES, type.name) ? ` | ${PLACES[type.name]}` : '')
       case 'string':
       case 'char':
         return 'string'
@@ -214,7 +224,7 @@ export function declarations(api) {
       case 'option':
         return `${ts(of, saying)} | undefined`
       case 'tuple':
-        return `[${of.map(t => ts(t, saying)).join(', ')}]`
+        return `[${of.map(t => ts(t, saying)).join(', ')}]${share(type) && saying ? ` | (${ts(of[0], saying)} & { ${share(type)}?: number })` : ''}`
       case 'result':
         return `{ tag: 'ok', val: ${ts(type.ok, saying)} } | { tag: 'err', val: ${ts(type.err, saying)} }`
       case 'list': {
@@ -228,7 +238,8 @@ export function declarations(api) {
         const [name, it, ...more] = (item.is === 'named' && api.types.get(item.name).kind === 'record' && api.types.get(item.name).members) || []
         if (saying && it && !more.length && ['string', 'u32'].includes(real(api, name.type).is)) return `${list} | ${inner} | Record<${real(api, name.type).is === 'u32' ? 'number' : 'string'}, ${ts(it.type, saying)}>`
         // One alone will do.
-        if (saying && ['string', 'named'].includes(item.is)) return `${list} | ${inner}`
+        if (saying && (['string', 'named'].includes(item.is) || share(item))) return `${list} | ${inner}`
+        if (saying && item.is === 'list' && real(api, item.of).is === 'u8') return `${list} | Bytes`
         // Some of many slots.
         if (saying && item.is === 'option') return `${list} | Record<number, ${inner}>`
         // Pairs can be written as an object.
@@ -278,8 +289,13 @@ export function declarations(api) {
         doc.push(...(doc.length ? [''] : []), `@default ${left.sameAs ? `the same as \`${left.sameAs}\`` : JSON.stringify(left).replaceAll('"', "'")}`)
       }
       const is = timed(name, m, none ? ts(real(api, m.type).of, saying) : ts(m.type, saying), saying)
-      return `${comment(doc, '  ')}  ${camel(m.name)}${left !== undefined || none || spared ? '?' : ''}: ${is}\n`
+      return `${comment(doc, '  ')}  ${camel(m.name)}${left !== undefined || none || spared || (saying && speaks[name] === m.name) ? '?' : ''}: ${is}\n`
     })
+    // `food: { ... }` of an item is its `behaviour: { food: { ... } }`.
+    const short = saying && members.find(m => m.name === speaks[name])
+    for (const one of short ? known(api, short.type).members.filter(one => one.type) : []) {
+      fields.push(`${comment([`The same as \`${camel(short.name)}: { ${camel(one.name)} }\`.`], '  ')}  ${camel(one.name)}?: ${ts(one.type, true)}\n`)
+    }
     return `${head}export interface ${as} {\n${fields.join('')}}\n`
   }
 
@@ -342,10 +358,13 @@ export function strayDefaults(api) {
     const events = [...meant.matchAll(/\{!([a-z-]+)\}/g)].map(([, name]) => `on-${name}`)
     return [...ours.filter(name => !calls.has(name)), ...events.filter(name => !told.has(name)), ...theirs.split(' ').filter(name => calls.has(name))]
   })
+  // (`armour` of an item is a case of its `behaviour`.)
+  const caseOf = (of, name) => speaks[of] && known(api, api.types.get(of).members.find(m => m.name === speaks[of]).type).members.some(m => m.name === name)
   const strayFields = Object.entries(otherwise).flatMap(([of, own]) =>
-    Object.entries(own).flatMap(([names, is]) => [...(typeof is === 'string' && !has(of, is) ? [is] : []), ...names.split(' ').filter(one => has(of, one))]).map(one => `${of}.${one}`))
+    Object.entries(own).flatMap(([names, is]) => [...(typeof is === 'string' && !has(of, is) && !caseOf(of, is) ? [is] : []), ...names.split(' ').filter(one => has(of, one))]).map(one => `${of}.${one}`))
+  const straySpeaks = Object.entries(speaks).filter(([of, field]) => !has(of, field)).map(([of, field]) => `${of}.${field}`)
   const stray = Object.entries(defaults).flatMap(([type, fields]) => Object.keys(fields).filter(field => !all.get(type)?.has(field)).map(field => `${type}.${field}`))
   // (Only the last values of a call can be left out.)
   const last = new Map(api.functions.map(f => [f.name, new Set(f.params.filter((_, i, left = whenLeftOff(api, f)) => left[i] !== undefined).map(p => p.name))]))
-  return [...stray, ...strayFields, ...strayTimes, ...strayWords, ...strayCalls, ...Object.entries(ends).flatMap(([call, values]) => Object.keys(values).filter(value => !last.get(call)?.has(value)).map(value => `${call}(${value})`))]
+  return [...stray, ...strayFields, ...straySpeaks, ...strayTimes, ...strayWords, ...strayCalls, ...Object.entries(ends).flatMap(([call, values]) => Object.keys(values).filter(value => !last.get(call)?.has(value)).map(value => `${call}(${value})`))]
 }

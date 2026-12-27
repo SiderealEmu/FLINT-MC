@@ -186,6 +186,12 @@ def data(value, where):
     if isinstance(value, (bytearray, memoryview)):
         return bytes(value)
     if isinstance(value, str):
+        if re.fullmatch(r"[^\s{}<>]+\.(png|jpe?g|gif|webp|ogg|mp3|wav|nbt)", value, re.I):
+            # (Only what a plugin adds: a word to a web page may look like that.)
+            if where is None:
+                raise Again
+            if re.match(r"content\b", where):
+                raise TypeError(f"{where} is {value!r}, the name of a file: file({value!r}) is what is in it")
         return value.encode("utf-8", "replace")
     if isinstance(value, (Mapping, list, tuple)):
         return in_json(value, where).encode()
@@ -208,13 +214,21 @@ bounds = {"u16": (0, 0xFFFF), "u32": (0, 0xFFFFFFFF), "s32": (-(1 << 31), (1 << 
 # ----- several of something -----
 
 
+def share_of(of):
+    """How likely or how often something is can stand in it, and is 1 when it does not:
+    `{"id": "speed", "duration": "10s", "chance": 0.5}` for `({"id": "speed", "duration": 200}, 0.5)`."""
+    fits = type(of) is tuple and of[0] == "tuple" and len(of) == 3 and type(of[1]) is str and of[1] in tables.types
+    return {"f32": "chance", "u32": "weight"}.get(of[2]) if fits else None
+
+
 def list_of(of):
     to = converter(of)
-    pairs = type(of) is tuple and of[0] == "tuple" and len(of) == 3
+    share = share_of(of)
+    pairs = type(of) is tuple and of[0] == "tuple" and len(of) == 3 and not share
     least, most = bounds.get(of, (0, -1)) if type(of) is str else (0, -1)
     # One alone is a list of one: `lore="Shiny"`.
     named = type(of) is str and of in tables.types
-    alone = (str, Mapping, getattr(raw, of)) if named else str if of == "string" else ()
+    alone = (str, Mapping, getattr(raw, of)) if named else (Mapping, getattr(raw, of[1])) if share else str if of == "string" else (str, bytes, bytearray, memoryview) if of == "bytes" else ()
     # What has a name or a number and one thing more can be a dict: `{"sharpness": 5}`, `{0: "diamond"}`.
     fields = tables.types[of][1] if named and tables.types[of][0] == "record" else ()
     by_name = [field for field, *_ in fields] if len(fields) == 2 and fields[0][1] in ("string", "u32") else None
@@ -270,8 +284,15 @@ def option_of(of):
 
 def tuple_of(*of):
     all = [converter(one) for one in of]
+    share = share_of(("tuple", *of))
 
     def convert(value, where):
+        if share and not isinstance(value, (tuple, list)):
+            much = 1
+            if isinstance(value, Mapping):
+                value = dict(value)
+                much = value.pop(share, 1)
+            return (all[0](value, where), all[1](much, inside(where, share)))
         if not isinstance(value, (tuple, list)) or len(value) != len(all):
             wrong(where, f"{len(all)} values", value)
         return tuple([to(one, where and f"{where}[{i}]") for i, (to, one) in enumerate(zip(all, value))])
@@ -331,10 +352,6 @@ TITLED = {"CustomItem", "CustomBlock", "CustomMob", "CustomEnchantment"}
 
 # Types that take more than their own fields.
 also_takes = {
-    "PluginNeed": lambda value: raw.PluginNeed(id=value) if isinstance(value, str) else None,
-    "ItemStack": lambda value: raw.ItemStack(id=value) if isinstance(value, str) else None,
-    "BlockDrop": lambda value: raw.BlockDrop(item=value) if isinstance(value, str) else None,
-    "LootEntry": lambda value: raw.LootEntry(item=value) if isinstance(value, str) else None,
     "BlockPos": as_place("BlockPos", 3),
     "Location": as_place("Location", 3),
     "Vec3": as_place("Vec3", 3),
@@ -351,6 +368,12 @@ def record(name: str, fields):
         parts = [(field, (lambda value, where, to=to: to(in_block(value), where)) if field in "xyz" else to) for field, to in parts]
     names = [field for field, *_ in fields]
     other = also_takes.get(name, lambda value: None)
+    # What needs nothing but a name or a text can be just that: `"diamond"` is one diamond, `"sharpness"` its level I.
+    must = [field for field in fields if len(field) == 2]
+    if len(must) == 1 and must[0][1] == "string":
+        other = lambda value: cls(**{must[0][0]: value}) if isinstance(value, str) else None
+    short = tables.speaks.get(name)
+    ways = {spelled(case) for case, _, type in tables.types[dict((field, type) for field, type, *_ in fields)[short]][1] if type is not None} if short else ()
 
     def convert(value, where):
         if name == "ButtonForm" and isinstance(value, (dict, cls)):
@@ -358,6 +381,9 @@ def record(name: str, fields):
         if type(value) is not cls:
             given = value
             if isinstance(value, dict):
+                if short and short not in value and (said := next((key for key in value if key not in names and spelled(str(key)) in ways), None)):
+                    # `{"food": ...}` of an item is its `behaviour`.
+                    value = {short: {said: value[said]}, **{key: own for key, own in value.items() if key != said}}
                 for key in value:
                     if key not in names:
                         if where is None:
@@ -439,6 +465,7 @@ def variant(name: str, cases):
     speaks_for = {getattr(raw, type): of_case[case] for case, _, type in cases if held.count(type) == 1}
     fields = {getattr(raw, type): {field for field, *_ in tables.types[type][1]} for type in held}
     ways = [f"{name}.{case}{'' if type is None else '(...)'}" for case, _, type in cases]
+    by_case = {spelled(case): of_case[case] for case, _, type in cases if type is not None}
     named = by_id.get(name, lambda value: None)
     wanted = f"one of {some(ways)}{' or the id of a dimension there is' if name in by_id else ''}"
 
@@ -452,6 +479,9 @@ def variant(name: str, cases):
         if of := speaks_for.get(kind):
             return convert(of(value), where)
         if isinstance(value, Mapping) and value:
+            # `{"food": ...}` is `ItemBehaviour.Food(...)`.
+            if len(value) == 1 and (of := by_case.get(spelled(str(next(iter(value)))))):
+                return convert(of(next(iter(value.values()))), where)
             # `{"title": ..., "buttons": [...]}` can only be a form with buttons.
             fits = [cls for cls in speaks_for if fields[cls].issuperset(value)]
             if len(fits) != 1:

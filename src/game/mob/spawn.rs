@@ -298,6 +298,7 @@ fn told_biomes(mob: &str, names: &[String]) -> Vec<u8> {
         }
         match parse_biomes(&serde_json::json!([name])) {
             Ok(some) => biomes.extend(some.into_iter().map(usize::from)),
+            Err(_) if !name.starts_with('#') => log::error!("the mob {mob} does not turn up there: {}", crate::plugin::near::of("biome", name, "worldgen/biome")),
             Err(why) => log::error!("the mob {mob} does not turn up there: {why}"),
         }
     }

@@ -162,6 +162,24 @@ class Says(unittest.TestCase):
                 self.server.show_form(3, wrong)
             self.assertIn(said, str(caught.exception))
 
+    def test_what_an_item_does_beside_its_name(self):
+        t, convert = self.t, self.run_.sdk._convert.convert
+        item = convert("CustomItem", {"name": "bread", "texture": b"x", "food": {"nutrition": 2, "saturation": 1.0}}, "item")
+        self.assertEqual((type(item.behaviour), item.behaviour.value.nutrition), (t.ItemBehaviour.Food, 2))
+        recipe = convert("CustomRecipe", {"name": "a", "shapeless": ["bread", "stick"], "output": "bread"}, "recipe")
+        self.assertEqual(recipe.input, t.RecipeInput.Shapeless(["bread", "stick"]))
+        with self.assertRaisesRegex(TypeError, "item has 'durability', which means nothing there: did you mean behaviour?"):
+            convert("CustomItem", {"name": "a", "texture": b"x", "durability": 5}, "item")
+        # What needs only its name can be just that.
+        self.assertEqual(convert("CustomRecipe", {"name": "a", "cooking": "beef", "output": "b"}, "recipe").input.value.ingredient, "beef")
+        self.assertEqual([(it.id, it.level) for it in convert("ItemStack", {"id": "bow", "enchantments": ["power", {"id": "flame", "level": 2}]}, "item").enchantments], [("power", 1), ("flame", 2)])
+        self.assertEqual(convert("CustomSound", {"name": "ding", "files": b"12"}, "sound").files, [b"12"])
+        fed = lambda effects: convert("CustomItem", {"name": "a", "texture": b"x", "food": {"nutrition": 1, "saturation": 1, "effects": effects}}, "item").behaviour.value.effects
+        self.assertEqual([(effect.id, effect.duration, chance) for effect, chance in fed([{"id": "speed", "duration": "1s", "chance": 0.5}, ({"id": "haste", "duration": 5}, 0.25)])], [("speed", 20, 0.5), ("haste", 5, 0.25)])
+        self.assertEqual([(effect.id, chance) for effect, chance in fed({"id": "luck", "duration": 9})], [("luck", 1)])
+        with self.assertRaisesRegex(TypeError, r"items\[0\].texture is 'a.png', the name of a file: file\('a.png'\) is what is in it"):
+            convert("Content", {"items": [{"name": "a", "texture": "a.png"}]}, "content")
+
     def test_words_of_a_command(self):
         run = Run(
             """

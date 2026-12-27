@@ -38,7 +38,7 @@
   "fluid-spec": { "pace": 5, "reach": 7 },
   "follow-task": { "near": 3, "far": 6, "speed": 1 },
   "food-spec": { "eat-ticks": 32 },
-  "held-spec": { "speed": 0.2 },
+  "held-spec": { "pose": "still", "speed": 0.2 },
   "given-particles": { "count": 1, "spread": {"x": 0, "y": 0, "z": 0}, "speed": 0 },
   "given-sound": { "volume": 1, "pitch": 1 },
   "http-request": { "method": "GET" },
@@ -279,7 +279,16 @@
     "merge-structure-data": ["data"],
     "spawn-entity": ["data"]
   },
+  "speaks-for": { "custom-item": "behaviour", "custom-recipe": "input", "land-addition": "part" },
   "said-otherwise": {
+    "content": {
+      "item": "items", "block": "blocks", "recipe": "recipes", "mob entities": "mobs", "enchantment enchants": "enchantments", "sound": "sounds",
+      "ores ore plants flowers": { "land": [{ "name": "ruby_ore", "ore": { "targets": [{ "replaces": "#minecraft:stone_ore_replaceables", "block": "ruby_ore" }], "size": 4, "veins": 6, "lowest": -60, "highest": 20 } }] }
+    },
+    "land-addition": {
+      "block": { "ore": { "targets": [{ "replaces": "#minecraft:stone_ore_replaceables", "block": "ruby_ore" }], "size": 4, "veins": 6, "lowest": -60, "highest": 20 } }
+    },
+    "ore": { "min min-y min-height bottom": "lowest", "max max-y max-height top": "highest", "count per-chunk amount": "veins", "vein-size": "size", "replace block target replaces": "targets" },
     "item-stack": {
       "amount quantity number size": "count",
       "type material item item-id": "id",
@@ -332,9 +341,12 @@
       "alias": "aliases",
       "desc help about": "description"
     },
-    "custom-item": { "icon image picture": "texture", "stack-size max-stack-size max-count stack": "max-stack", "title label": "display-name", "id identifier": "name", "glow glowing enchanted": "glint" },
+    "custom-item": { "icon image picture": "texture", "stack-size max-stack-size max-count stack": "max-stack", "title label": "display-name", "id identifier": "name", "glow glowing enchanted": "glint",
+      "durability max-damage uses": { "held": { "durability": 100, "speed": 1 } }, "damage attack-damage sword": { "tool": { "kind": "sword", "tier": "iron", "attackDamage": 7 } }, "edible nutrition": { "food": { "nutrition": 4, "saturation": 0.5 } }, "armor": "armour",
+      "lore description tooltip": { "traits": { "description": ["Very old"] } }, "rarity": { "traits": { "rarity": "epic" } }, "fuel burn-time burns": { "traits": { "burns": 200 } }
+    },
     "custom-block": {
-      "image picture textures": "texture",
+      "image picture textures icon": "texture",
       "title label": "display-name",
       "id identifier": "name",
       "drop loot": "drops",
@@ -343,8 +355,20 @@
       "tool": "needs",
       "strength": "hardness"
     },
-    "custom-mob": { "type base entity parent based-on": "made-like", "title label": "display-name", "id identifier": "name", "loot drop": "drops", "xp exp": "experience", "nbt": "data" },
-    "custom-recipe": { "result gives makes": "output", "ingredients ingredient from": "input", "amount": "count", "id": "name" },
+    "custom-mob": { "type base entity parent based-on": "made-like", "title label": "display-name", "id identifier": "name", "loot drop": "drops", "xp exp": "experience", "nbt": "data", "sound": "sounds", "spawn spawning": "spawns",
+      "health max-health hp": { "attributes": { "max_health": 40 } }, "damage attack-damage strength": { "attributes": { "attack_damage": 6 } }, "speed movement-speed": { "attributes": { "movement_speed": 0.3 } }, "scale size": { "attributes": { "scale": 2 } },
+      "texture skin picture image": { "look": { "person": "skin" } }, "model geometry shape": { "look": { "shape": { "geometry": "geometry", "texture": "texture" } } }, "equipment gear hand armor armour": { "data": { "equipment": { "mainhand": { "id": "iron_sword" } } } }
+    },
+    "custom-enchantment": { "max max-lvl levels level": "max-level", "title label": "display-name", "id identifier": "name", "items item applies-to for supported-items target": "fits", "conflicts conflicts-with incompatible incompatible-with": "excludes", "cursed": "curse", "slots slot": "works-in", "rarity": "weight", "treasure": "found" },
+    "custom-sound": { "file ogg sounds": "files", "id identifier": "name", "distance": "range" },
+    "food-spec": { "hunger food amount": "nutrition", "always-eat can-always-eat always": "always-edible", "eat-time time duration": "eat-ticks", "effect": "effects", "drinkable": "drink" },
+    "tool-spec": { "type": "kind", "material level": "tier", "damage": "attack-damage", "speed": "attack-speed", "uses max-damage": "durability" },
+    "armour-spec": { "slot type kind": "piece", "material texture tier": "look", "armour armor defense defence": "protection", "uses max-damage": "durability" },
+    "mob-spawn": { "biome": "biomes", "chance rarity": "weight", "min-group min-count from": "min", "max-group max-count to": "max" },
+    "custom-recipe": {
+      "result gives makes": "output", "amount": "count", "id": "name", "ingredients ingredient from": { "shapeless": ["ruby", "stick"] },
+      "pattern shape key rows type": { "shaped": { "pattern": ["R", "S"], "key": { "R": "ruby", "S": "stick" } } }, "smelting furnace blasting smoking": { "cooking": { "ingredient": "ruby_ore" } }
+    },
     "block-drop": { "id type": "item", "count amount": "max", "probability": "chance" },
     "trade-offer": { "price cost buy input": "wants", "result sell output item": "gives", "second price2 buy-b": "also" },
     "npc": { "title": "name", "text subtitle": "description", "look-at-players look-distance": "watches", "invincible": "invulnerable" },

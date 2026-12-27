@@ -238,6 +238,46 @@ test('buttons with their pictures, and fields under other names', async () => {
   ])
 })
 
+test('what an item does can stand beside its name', async () => {
+  const of = async content => (await run(`export default { content: ${JSON.stringify(content)} }`)).plugin.content()
+  const { items, recipes, land } = await of({
+    items: [{ name: 'bread', texture: 'x', food: { nutrition: 2, saturation: 1, effects: [{ id: 'speed', duration: '1s', chance: 0.5 }, [{ id: 'haste', duration: 5 }, 0.25]] } }, { name: 'stone', texture: 'x' }, { name: 'pie', texture: 'x', food: { nutrition: 2, saturation: 1, effects: { id: 'luck', duration: 9 } } }],
+    recipes: [{ name: 'a', shapeless: ['bread', 'stick'], output: 'bread' }, { name: 'b', shaped: { pattern: ['R'], key: { R: 'bread' } }, output: 'bread' }],
+    land: [{ name: 'ore', ore: { targets: [{ replaces: 'stone', block: 'a' }], size: 4, veins: 6, lowest: -60, highest: 20 } }],
+  })
+  assert.deepEqual([items[0].behaviour.tag, items[0].behaviour.val.nutrition, items[1].behaviour.tag], ['food', 2, 'plain'])
+  assert.deepEqual([items[0], items[2]].map(({ behaviour }) => behaviour.val.effects.map(([{ id, duration }, chance]) => [id, duration, chance])), [[['speed', 20, 0.5], ['haste', 5, 0.25]], [['luck', 9, 1]]])
+  assert.deepEqual(plain(recipes.map(({ input }) => input)), [{ tag: 'shapeless', val: ['bread', 'stick'] }, { tag: 'shaped', val: { pattern: ['R'], key: [['R', 'bread']] } }])
+  assert.deepEqual([land[0].part.tag, land[0].part.val.veins], ['ore', 6])
+  const wrongs = [
+    [{ items: [{ name: 'a', texture: 'x', durability: 5 }] }, 'content.items[0] has "durability", which means nothing there: did you mean held: {"durability":100,"speed":1}?'],
+    [{ items: [{ name: 'a', texture: 'x', lore: 'Old' }] }, 'content.items[0] has "lore", which means nothing there: did you mean traits: {"description":["Very old"]}?'],
+    [{ items: [{ name: 'a', texture: 'x', food: { nutrition: 2, saturation: 1 }, held: {} }] }, 'content.items[0] has "food" and "held": only one of them can be its behaviour'],
+    [{ items: [{ name: 'a', texture: 'art/a.png' }] }, 'content.items[0].texture is "art/a.png", the name of a file: what is in it comes with `import name from \'./art/a.png\'`'],
+    [{ items: [{ name: 'a', texture: 'x', food: { nutrition: 1, saturation: 1, effects: ['speed'] } }] }, 'content.items[0].behaviour.food.effects[0] is "speed", not an object with id, amplifier, duration, particles'],
+    [{ recipes: [{ name: 'a', ingredients: ['stick'], result: 'stick' }] }, 'content.recipes[0] has "ingredients", which means nothing there: did you mean shapeless: ["ruby","stick"]?'],
+  ]
+  for (const [content, why] of wrongs) await assert.rejects(of(content), error => error.message.startsWith(why) || assert.equal(error.message, why))
+})
+
+test('what needs only its name can be just that', async () => {
+  const { plugin, take } = await run(`import { server } from 'flint-plugin'
+  export default {
+    content: { recipes: { name: 'a', cooking: 'beef', output: 'bone' }, sounds: { name: 'ding', files: new Uint8Array([1, 2]) } },
+    onJoin(player) {
+      server.giveItem(player, { id: 'bow', enchantments: ['power', { id: 'flame', level: 2 }] })
+      try { server.giveItem(player, { id: 'bow', enchantments: [5] }) } catch (error) { console.log(error.message) }
+    },
+  }`)
+  assert.equal(plugin.content().recipes[0].input.val.ingredient, 'beef')
+  assert.deepEqual(plain(plugin.content().sounds[0].files).length, 1)
+  plugin.enable()
+  plugin.events.onJoin(player)
+  const calls = plain(take())
+  assert.deepEqual(calls[0][2].enchantments, [{ id: 'power', level: 1 }, { id: 'flame', level: 2 }])
+  assert.equal(calls[1][2], 'giveItem: item.enchantments[0] is 5, not an object with id, level')
+})
+
 test('some slots of many', async () => {
   const { plugin, take } = await run(`import { server } from 'flint-plugin'
   export default {

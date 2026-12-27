@@ -152,7 +152,12 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 - What can only be one thing need not be named: `{ title: 'Shop', buttons: ['Buy', 'Sell'] }` is a form with buttons, as
   `{ buttons: { title: 'Shop', buttons: ['Buy', 'Sell'] } }` is. A button can have its picture beside it:
   `buttons: ['Bread', { text: 'Sword', picture: 'iron_sword' }]`.
-- One thing alone will do for a list of one: `lore: 'Very old'`, `needs: { id: 'bank' }`.
+- What an item does, what a recipe takes and what lies in the land can stand beside the name:
+  `{ name: 'bun', texture, food: { nutrition: 2, saturation: 0.4 } }`, `{ name: 'bun', shapeless: ['wheat', 'egg'], output: 'bun' }`.
+- How likely an effect of a food is, or how often a sapling's tree is taken, can stand in it:
+  `effects: [{ id: 'speed', duration: '10s', chance: 0.5 }]`, `trees: [{ feature: 'cherry', weight: 3 }]`. Left out, it is 1.
+- One thing alone will do for a list of one, and just its name for what needs no more than that: `lore: 'Very old'`,
+  `needs: 'bank'`, `enchantments: ['power', 'flame']`, `cooking: 'beef'`.
 - What has a name or a number and one thing more can be an object: `enchantments: { sharpness: 5 }`,
   `openMenu(player, { title: 'Shop', rows: 1, items: { 0: 'diamond', 8: 'bread' } })`,
   `server.setInventory(player, { 0: 'iron_sword', 39: 'iron_helmet' })`.
