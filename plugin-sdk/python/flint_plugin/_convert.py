@@ -31,14 +31,25 @@ people = ("player", "viewer", "only")
 entities = ("attacker", "entity", "id", "ignore", "owner", "shooter", "target", "vehicle", "who")
 
 
+def _to_all(value: str) -> str | None:
+    """Who writes `"@a"` as in a command, or `"all"`."""
+    if value.lower() in ("@a", "all", "everyone", "everybody", "*"):
+        return "for player in server.online_players(): ... goes through all of them"
+    return f"server.select({value!r}, at) says whom it means" if re.match("@[a-z]", value) else None
+
+
 def someone(where, value) -> str:
     """What belongs where a number does: `give_item: player` is a player."""
     name = "player" if (where or "").startswith("get_player: id") else (where or "").rpartition(" ")[2]
     if name not in people and name not in entities:
         return "a whole number"
     wanted = "a player or its id" if name in people else "an entity or its id"
+    if isinstance(value, (list, tuple, set)):
+        return f"{wanted}, and one at a time: for one in those: ..."
     if not isinstance(value, str):
         return wanted
+    if to_all := _to_all(value):
+        return f"{wanted}: {to_all}"
     uuid = len(value) == 36 and value.count("-") == 4
     if uuid and where.startswith("statistic:"):
         return f"{wanted}: server.statistic_of(uuid, ...) says it of anybody by their UUID"

@@ -99,13 +99,18 @@ const people = { player: 'findPlayer', viewer: 'findPlayer', only: 'findPlayer' 
 const entities = ['attacker', 'entity', 'id', 'ignore', 'owner', 'shooter', 'target', 'vehicle', 'who']
 const slots = ': 0 to 8 are the hotbar (server.heldSlot(player) is in the hand), 9 to 35 the rest, 36 to 39 the armor from the feet to the head, 40 the other hand'
 const isWho = (where, name = where?.slice(where.lastIndexOf(' ') + 1) ?? '') => Object.hasOwn(people, name) || entities.includes(name)
+/** Who writes `'@a'` as in a command, or `'all'`. */
+const toAll = value =>
+  /^(@a|all|everyone|everybody|\*)$/i.test(value) ? 'for (const player of server.onlinePlayers()) ... goes through all of them' : /^@[a-z]/.test(value) ? `server.select(${shown(value)}, at) says whom it means` : undefined
 /** What belongs where a number does: `giveItem: player` is a player. */
 function numbered(where, value, least, most) {
   const name = where?.slice(where.lastIndexOf(' ') + 1)
   const player = Object.hasOwn(people, name ?? '') || where?.startsWith('getPlayer: id')
   if (typeof value === 'number' || (!player && !entities.includes(name))) return `a whole number from ${least} to ${most}`
   const wanted = player ? 'a player or its id' : 'an entity or its id'
+  if (Array.isArray(value)) return `${wanted}, and one at a time: for (const one of those) ...`
   if (typeof value !== 'string') return wanted
+  if (toAll(value)) return `${wanted}: ${toAll(value)}`
   const uuid = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value)
   if (uuid && where.startsWith('statistic:')) return `${wanted}: server.statisticOf(uuid, ...) says it of anybody by their UUID`
   return `${wanted}: ask server.${uuid ? (player ? 'playerByUuid' : 'entityByUuid') : 'findPlayer'}(...) for it`
@@ -596,7 +601,14 @@ export function converterOfAll(name, params) {
   const [begins, [ofBegin] = []] = kind === 'record' ? Object.entries(fields)[0] : []
   // (`spawnNpc({ name: 'Bob', location: [0, 64, 0] })`)
   const placed = params.length === 2 && params[0][1] === 'Location' && kind === 'record'
+  // (`setBlock(pos, 'oak_stairs', { facing: 'east' })` is `'oak_stairs[facing=east]'`.)
+  const ofState = params.length > 1 && params.at(-1)[0] === 'block' && lastType === 'string'
   const asOneValue = values => {
+    if (ofState && values.length === all.length + 1 && typeof values.at(-2) === 'string' && isPlain(values.at(-1))) {
+      const said = Object.entries(values.at(-1)).map(([key, value]) => `${key}=${value}`)
+      const [, block, more] = /^([^[]*)(?:\[(.*)\])?$/s.exec(values.at(-2)) ?? [, values.at(-2)]
+      return [...values.slice(0, -2), said.length || more ? `${block}[${[more, ...said].filter(Boolean).join()}]` : block]
+    }
     const at = placed && values.length === 1 && isPlain(values[0]) && ['at', 'location', 'position', 'pos'].find(key => values[0][key] !== undefined && !Object.hasOwn(fields, key))
     if (at) return (({ [at]: place, ...what }) => [place, what])(values[0])
     // (`addEffect(player, 'speed', '10s', 1)`)

@@ -75,12 +75,28 @@ def _together(name, params, whole, values, own):
     return {**first, **own}
 
 
+def _in_state(name, params, values, own) -> str:
+    """`set_block(pos, "oak_stairs", facing="east")` is `"oak_stairs[facing=east]"`."""
+    *_, block = values[:len(params)]
+    more = values[len(params):]
+    if len(more) == 1 and isinstance(more[0], dict):
+        own, more = {**more[0], **own}, []
+    if more:
+        _too_many(name, params, values)
+    if not isinstance(block, str):
+        raise TypeError(f"{name}: block is {block!r}, not a text")
+    kind, _, state = block.partition("[")
+    said = [f"{key}={str(value).lower() if isinstance(value, bool) else value}" for key, value in own.items()]
+    return f"{kind}[{','.join(filter(None, (state.rstrip(']'), *said)))}]" if state or said else kind
+
+
 _nothing = object()
 
 
 def _make(name, params, fallible):
     whole = _whole(params)
-    known = {"too_many": _too_many, "together": _together, "whole": whole, "nothing": _nothing, "call": getattr(_raw, name), "state": _state, "too_early": _too_early, "Again": _convert.Again, "Err": _Err, "ServerError": ServerError, "convert_all": _convert.convert_all, "params": params}
+    stands = len(params) > 1 and params[-1][:2] == ("block", "string")
+    known = {"in_state": _in_state, "too_many": _too_many, "together": _together, "whole": whole, "nothing": _nothing, "call": getattr(_raw, name), "state": _state, "too_early": _too_early, "Again": _convert.Again, "Err": _Err, "ServerError": ServerError, "convert_all": _convert.convert_all, "params": params}
     said, given = [], []
     for i, (param, type, *left) in enumerate(params):
         said.append(f"{param}={left[0]!r}" if left else f"{param}=nothing" if whole and i == len(params) - 1 else param)
@@ -88,9 +104,11 @@ def _make(name, params, fallible):
         given.append(f"to_{i}({param}, None)")
     values = "".join(f"{param}, " for param, *_ in params)
     lines = [
-        f"def {name}({', '.join([*said, '*more', *(['**own'] if whole else [])])}):",
+        f"def {name}({', '.join([*said, '*more', *(['**own'] if whole or stands else [])])}):",
         f"    if more or own or {params[-1][0]} is nothing: {params[-1][0]} = together({name!r}, params, whole, [{values}*more], own)"
         if whole
+        else f"    if more or own: block = in_state({name!r}, params, [{values}*more], own)"
+        if stands
         else f"    if more: too_many({name!r}, params, [{values}*more])",
         "    try:",
         f"        given = ({''.join(f'{one}, ' for one in given)})",

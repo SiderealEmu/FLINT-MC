@@ -142,6 +142,13 @@ fn same_picture(a: &pl::ScreenPicture, b: &pl::ScreenPicture) -> bool {
     (a.width, a.height, a.corner as u8, a.x, a.y) == (b.width, b.height, b.corner as u8, b.x, b.y) && a.pixels == b.pixels
 }
 
+/// Whoever says 50 for a half is told, once: a bar goes from 0 to 1. (A little more comes of dividing.)
+fn part_of_whole(what: &str, part: f32) {
+    if part >= 2.0 {
+        crate::plugin::odd::say(format!("how far {what} goes is a number from 0 to 1, and more than 1 was given, which is as good as 1. Of 100 percent, it is `percent / 100`"));
+    }
+}
+
 /// A dimension as plugins are told of it: vanilla's three by name, a data pack's by its place
 /// in the world's list.
 pub(super) fn api_dim(d: Dim) -> pl::Dimension {
@@ -3130,7 +3137,8 @@ impl pl::Host for Sim {
     fn set_experience(&mut self, id: i32, level: i32, progress: f32) {
         if let Some(p) = self.players.get_mut(&id) {
             p.xp_level = level;
-            p.xp_progress = progress.min(0.9999);
+            part_of_whole("experience", progress);
+            p.xp_progress = progress.min(0.9999).max(0.0);
             p.xp_total = xp_for_level(level) + (p.xp_progress * Player::xp_needed(level) as f32) as i32;
             p.xp_dirty = true;
         }
@@ -4601,7 +4609,10 @@ impl pl::Host for Sim {
         match progress {
             None => self.machine_cracks_gone(at),
             Some(_) if registry().info(self.bs(at)).has(flag::AIR) => return Err("there is no block there".into()),
-            Some(p) => self.machine_cracks(at, p),
+            Some(p) => {
+                part_of_whole("the cracks of a block", p);
+                self.machine_cracks(at, p)
+            }
         }
         Ok(())
     }
@@ -5149,6 +5160,7 @@ impl pl::Host for Sim {
     fn set_boss_bar(&mut self, plugin: &str, id: i32, bar: &str, look: &pl::BossBar) {
         let Some(p) = self.players.get(&id) else { return };
         let mut look = look.clone();
+        part_of_whole("a boss bar", look.progress);
         look.progress = if look.progress.is_finite() { look.progress.clamp(0.0, 1.0) } else { 0.0 };
         let send = |uuid: Uuid, op: BossOp| p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid, op })));
         let (color, style) = (look.color as u8, look.style as u8);

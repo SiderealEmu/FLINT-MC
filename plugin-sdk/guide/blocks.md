@@ -76,7 +76,9 @@ shape (see [Models and shapes](#models-and-shapes)). Any side can have a picture
   of the block under vanilla's property, so its id can say which:
   `set_block("gems:gem_cutter[facing=up]")`, `/setblock ~ ~ ~ gems:ruby_pillar[axis=x]`,
   and `get_block` and the block events give it that way. `gems:gem_cutter` alone is the
-  first way (north, or `y` for an axis).
+  first way (north, or `y` for an axis). In JavaScript and Python the state can stand beside the
+  block as well: `server.setBlock(pos, 'oak_stairs', { facing: 'east' })`, and
+  `server.set_block(pos, "oak_stairs", facing="east")`.
 - **`emits_redstone()`**: it can give off a redstone signal, as a block of redstone does,
   and redstone dust leads to it. It gives nothing until the plugin says
   `server::set_redstone_output(pos, power)` (0 to 15) for one placed block; that holds

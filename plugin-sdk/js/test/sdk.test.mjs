@@ -406,9 +406,27 @@ test('shorter ways to say it, and mistakes told in words', async () => {
     'giveItem: player is "Holder", not a player or its id: ask server.findPlayer(...) for it (giveItem takes player, item)',
     'removeEntity: id is "63e21151-f282-3ed8-b57c-75da3ac886a3", not an entity or its id: ask server.entityByUuid(...) for it',
     'playSound: volume is "loud", not a number (playSound takes sound, at, volume, pitch, only)',
-    'sendMessage: player is a list, not a player or its id (sendMessage takes player, message)',
+    'sendMessage: player is a list, not a player or its id, and one at a time: for (const one of those) ... (sendMessage takes player, message)',
     'teleport: to has "world", which means nothing there: it can have dimension, x, y, z, yaw, pitch (teleport takes entity, to)',
   ])
+  // Whom a command would name: all of them, or whoever a selector means.
+  errors.length = 0
+  say('', s => s.sendMessage('@a', 'x'))
+  say('', s => s.addEffect('all', 'speed'))
+  say('', s => s.sendMessage('@p[distance=..5]', 'x'))
+  assert.deepEqual(errors.splice(0).map(line => line.slice('onJoin failed: TypeError: '.length)), [
+    'sendMessage: player is "@a", not a player or its id: for (const player of server.onlinePlayers()) ... goes through all of them (sendMessage takes player, message)',
+    'addEffect: entity is "all", not an entity or its id: for (const player of server.onlinePlayers()) ... goes through all of them (addEffect takes entity, effect)',
+    'sendMessage: player is "@p[distance=..5]", not a player or its id: server.select("@p[distance=..5]", at) says whom it means (sendMessage takes player, message)',
+  ])
+  // A block's state beside its name.
+  const placed = [
+    say('', s => s.setBlock([1, 2, 3], 'oak_stairs', { facing: 'east', waterlogged: true })),
+    say('', s => s.setBlock([1, 2, 3], 'oak_stairs[half=top]', { facing: 'east' })),
+    say('', s => s.fillBlocks([1, 2, 3], [4, 5, 6], 'stone', {})),
+  ]
+  assert.deepEqual(placed.map(([call]) => call.at(-1)), ['oak_stairs[facing=east,waterlogged=true]', 'oak_stairs[half=top,facing=east]', 'stone'])
+  assert.deepEqual(errors, [])
   delete globalThis.did
 })
 

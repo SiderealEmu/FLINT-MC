@@ -59,6 +59,15 @@ class Says(unittest.TestCase):
                 self.sent(*wrong)
         self.assertEqual(self.sent("walk_to", 3, steve)[1:], [t.Vec3(at.x, at.y, at.z), 1.0])
 
+    def test_a_blocks_state_can_stand_beside_it(self):
+        at = (1, 2, 3)
+        for values, named, block in [
+            ((at, "oak_stairs"), {"facing": "east", "waterlogged": True}, "oak_stairs[facing=east,waterlogged=true]"),
+            ((at, "oak_stairs[half=top]", {"facing": "east"}), {}, "oak_stairs[half=top,facing=east]"),
+            ((at, at, "wheat"), {"age": 7}, "wheat[age=7]"),
+        ]:
+            self.assertEqual(self.sent("fill_blocks" if len(named) == 1 and "age" in named else "set_block", *values, **named)[-1], block)
+
     def test_what_is_usual_can_be_left_out(self):
         t = self.t
         self.assertEqual(self.sent("send_title", 1, "Hi"), [1, "Hi", "", 10, 70, 20])
@@ -111,6 +120,11 @@ class Says(unittest.TestCase):
         t = self.t
         for wrong, said in [
             (lambda: self.server.send_message("Steve", "hi"), "player is 'Steve', not a player or its id: ask server.find_player(...) for it (send_message takes player, message)"),
+            (lambda: self.server.send_message("@a", "hi"), "player is '@a', not a player or its id: for player in server.online_players(): ... goes through all of them"),
+            (lambda: self.server.add_effect("@e[type=pig]", "speed"), "server.select('@e[type=pig]', at) says whom it means"),
+            (lambda: self.server.send_message([1, 2], "hi"), "not a player or its id, and one at a time: for one in those: ..."),
+            (lambda: self.server.set_block((1, 2, 3), "stone", 5), "set_block takes 2 values (pos, block), not 3"),
+            (lambda: self.server.set_block((1, 2, 3), 5, facing="east"), "set_block: block is 5, not a text"),
             (lambda: self.server.play_sound(1, "chime"), "play_sound: at is 'chime', not a Location (play_sound takes sound, at, volume, pitch, only)"),
             (lambda: self.server.send_message(1 << 40, "hi"), "a whole number from -2147483648 to 2147483647"),
             (lambda: self.server.get_block({"x": 1}), "BlockPos needs `y`"),

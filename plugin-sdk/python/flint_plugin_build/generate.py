@@ -424,6 +424,9 @@ class Stubs:
             if " = " not in out[-1]:
                 out[-1] += " | str | Mapping[str, Any] = ..."
             out.append({"item-stack": "*count: int, ", "effect": "*duration_and_amplifier: int | str, "}.get(last.name, "") + "**rest: Any")
+        # (`server.set_block(pos, "oak_stairs", facing="east")`)
+        if len(f.params) > 1 and f.params[-1].name == "block" and last.kind == "string":
+            out.append("**state: str | int | bool")
         return ", ".join(out)
 
     def types(self) -> str:
