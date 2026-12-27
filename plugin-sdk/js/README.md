@@ -439,6 +439,9 @@ commands: {
 (a list of texts are its lines), and a command that always says the same can be just that: `rules: '§eBe nice.'`.
 `refuse('Not enough coins')` beside `reply` says it in red, and the command has failed.
 
+A command that is only for players can be given the player instead of the call: `heal(player) { player.setHealth(20) }`, with what
+was typed behind it, `give(player, item)`. The name says it: it has to be `player`. All others are told then that only players can run it.
+
 With `forms` a command says how it is written. Both editions then show and complete its parts, only what fits
 gets to `run`, and what was typed comes behind the call, worked out: `to` is a player here, `amount` a number.
 
@@ -462,6 +465,8 @@ one of a kind that is called so (`<player>`), and `<reason...>`, or `<reason:tex
 typed there. A `duration` is typed as `30s`, `10m`, `1h30m` or `7d`, and is in ticks here: `Date.now() + duration * 50` is when it is over. (A `time` is the
 game's: its `d` is a day of the game, 20 minutes.) In more words it is `args: { amount: { type: 'whole', min: 1, max: 1000, default: 1 } }`. What was typed has these names in the call
 as well: `run({ player, to, amount })`.
+
+Shorter still, all of that is the command's name: `'trust <friend:player>': (player, friend) => { ... }`, `'home set [name]': ...`.
 
 Several ways to write it are a list. Each can be a list of parts, too, and `given` has them all by name:
 

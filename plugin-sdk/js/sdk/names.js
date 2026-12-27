@@ -126,7 +126,7 @@ export function nothingAt(of, name, call) {
   return missing(of, name) ?? askedOf(of, name, call)
 }
 
-/** What to write for `heal(player) { player.setHealth(20) }`, where `player` is the command's call. */
+/** What to write for `heal(call) { call.setHealth(20) }`. */
 export const notOfCall = name => `a command is given its call first, which has no ${name}: \`({ player }) => ...\` takes the player out of it, and that has player.${name}`
 
 /** What to write for `player.heal()` and the like: whom it is about comes first. `undefined`: it may be the plugin's own. */
@@ -134,4 +134,17 @@ export function askedOf(of, name, call) {
   if (!/^(p|pl|e|who|sender|source|bukkit|mc)$|player|entity|mob|victim|target|killer|attacker|world|level/i.test(of)) return undefined
   const said = hint(name, [], elsewhere.calls, call)
   return said && `there is no ${of}.${name}: ${said}`
+}
+
+/** What a function calls the things it is given: `heal(player, args) { ... }`. `undefined`: one is taken apart there. (`player2` is a
+ * `player` in a function within another, once a plugin is built.) */
+export function paramsOf(run) {
+  const source = Function.prototype.toString.call(run)
+  const [params = ''] = [/^(?:async\s+)?([\w$]+)\s*=>/, /^[^(]*\(([^)]*)/].map(form => form.exec(source)?.[1]).filter(found => found !== undefined)
+  // (What waits for something is written another way before the engine gets it: `heal() { return $async(this, arguments, function* (player) {`.)
+  const own = /^\s*(\.\.\.\$a\s*)?$/.test(params) ? (/^[^(]*\([^)]*\)\s*(?:=>|\{\s*return)\s*\$async\([^(]*\(([^)]*)/.exec(source)?.[1] ?? '') : params
+  return own
+    .replace(/\{[^}]*\}|\[[^\]]*\]/g, '')
+    .split(',')
+    .map(one => /^\s*([\w$]+?)\d*(?![\w$])/.exec(one)?.[1])
 }

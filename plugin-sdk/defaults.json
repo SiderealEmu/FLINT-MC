@@ -167,6 +167,8 @@
     "join-team": "add-to-team add-player-to-team set-player-team",
     "leave-team": "remove-from-team remove-player-from-team",
     "a text in the air is an entity, {spawn-entity} of `text_display`, or something that {draw} shows": "hologram holograms create-hologram spawn-hologram add-hologram spawn-text spawn-text-display text-display create-text-display floating-text create-floating-text add-floating-text",
+    "show-book": "open-book read-book display-book",
+    "{show-menu} with a `stash` is a chest that keeps what players put into it": "open-container open-storage open-vault open-backpack create-chest create-storage create-vault virtual-chest open-virtual-chest storage-menu",
     "show-menu": "gui open-gui show-gui create-gui create-inventory open-chest open-chest-menu create-menu menu new-inventory chest-menu",
     "show-form": "form forms open-form send-form create-form dialog show-dialog open-dialog simple-form modal-form custom-form",
     "set-time-of-day": "set-time set-world-time set-day set-night",
@@ -306,7 +308,7 @@
     "spawn-entity": ["data"]
   },
   "gives-ids": { "of-entities": ["attack-target", "boost-glide", "drop-item", "killer", "passengers", "shoot", "spawn-entity", "spawn-model", "spawn-npc", "structure-standing", "vehicle"] },
-  "speaks-for": { "custom-item": "behaviour", "custom-recipe": "input", "land-addition": "part" },
+  "speaks-for": { "custom-item": "behaviour", "item-menu": "keeping", "custom-recipe": "input", "land-addition": "part" },
   "read-otherwise": {
     "player": {
       "x": "location.x", "y": "location.y", "z": "location.z", "position pos": "location", "world dimension level-name": "location.dimension",

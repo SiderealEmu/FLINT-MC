@@ -175,13 +175,17 @@ export const inSlots = items =>
 const withSlots = menu => {
   if (!isObject(menu)) return menu
   const items = Array.isArray(menu.items) ? inSlots(menu.items) : menu.items
-  if (menu.rows !== undefined) return items === menu.items ? menu : { ...menu, items }
+  if (menu.rows !== undefined && menu.open !== true) return items === menu.items ? menu : { ...menu, items }
   const named = isObject(items) && !Array.isArray(items) && items.item === undefined ? (items instanceof Map ? [...items.keys()] : Object.keys(items)) : []
-  const slots = [items, menu.open].flat().map(one => one?.slot).concat(named).map(Number).filter(slot => slot >= 0)
-  return { ...menu, items, rows: Math.floor(slots.reduce((a, b) => Math.max(a, b), 0) / 9) + 1 }
+  const slots = [items, menu.open].flat().map(one => (typeof one === 'number' ? one : one?.slot)).concat(named).map(Number).filter(slot => slot >= 0)
+  const { rows = Math.floor(slots.reduce((a, b) => Math.max(a, b), 0) / 9) + 1 } = menu
+  // (`open: true`: all that hold none of its items.)
+  const open = menu.open === true ? { open: Array.from({ length: rows > 0 && rows <= 6 ? rows * 9 : 0 }, (_, i) => i).filter(i => !slots.includes(i)) } : {}
+  return { ...menu, items, rows, ...open }
 }
 const alsoTakes = {
   ItemMenu: withSlots,
+  OpenSlot: value => (typeof value === 'number' ? { slot: value } : value),
   ButtonForm: withPictures,
   CustomItem: asItem, CustomBlock: titled, CustomMob: titled, CustomEnchantment: titled,
   CustomRecipe: asRecipe,

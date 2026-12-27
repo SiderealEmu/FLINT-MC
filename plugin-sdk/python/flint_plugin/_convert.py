@@ -497,6 +497,7 @@ also_takes = {
     "ChunkPos": as_place("ChunkPos", 2),
     # (`set_flight(player, True)`)
     "Flight": lambda value: raw.Flight(value, False, 1) if isinstance(value, bool) else None,
+    "OpenSlot": lambda value: raw.OpenSlot(value, raw.SlotUse.PUT_AND_TAKE, [], 0) if type(value) is int else None,
     # (An `Area` of the SDK.)
     "BlockArea": lambda value: value._whole() if hasattr(value, "_whole") else None,
 }
@@ -533,12 +534,15 @@ def with_slots(menu: dict) -> dict:
     if isinstance(items, (list, tuple)):
         items = [placed(i, one) for i, one in enumerate(items) if one is not None]
         menu = {**menu, "items": items}
-    if "rows" in menu:
+    if "rows" in menu and menu.get("open") is not True:
         return menu
     slots = list(items) if isinstance(items, Mapping) and "item" not in items else [items] if isinstance(items, Mapping) else items or ()
-    open = menu.get("open", ())
+    open = menu.get("open", ()) if menu.get("open") is not True else ()
     slots = [one.get("slot") if isinstance(one, Mapping) else getattr(one, "slot", one[0] if isinstance(one, tuple) and one else one) for one in [*slots, *(open if isinstance(open, (list, tuple)) else [open])]]
-    return {**menu, "rows": max((slot for slot in slots if type(slot) is int), default=0) // 9 + 1}
+    rows = menu.get("rows", max((slot for slot in slots if type(slot) is int), default=0) // 9 + 1)
+    # (`open=True`: all that hold none of its items.)
+    all = {"open": [slot for slot in range(rows * 9 if rows in range(1, 7) else 0) if slot not in slots]} if menu.get("open") is True else {}
+    return {**menu, "rows": rows, **all}
 
 
 def record(name: str, fields):

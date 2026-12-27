@@ -145,6 +145,8 @@ class Says(unittest.TestCase):
         self.assertEqual(said(lambda: storage["a"]), "NameError: there is no storage: write `from flint_plugin import storage` at the top")  # noqa: F821
         self.assertEqual(said(lambda: self.server.give_item(1, "diamond", 5, "D")), 'TypeError: give_item takes 2 values (player, item), not 4: ItemStack("diamond", 5) is one value')
         self.assertEqual(said(lambda: self.run_.sdk._commands.command("pay", args={"to": "player"})), "TypeError: @command takes no args=...: what is typed behind /pay are the parameters of its function, such as `def pay(player, to: Player, amount: int = 1)`")
+        refused = lambda: self.run_.sdk._commands.command("trust <friend:player>")(lambda player, friend: None)
+        self.assertRegex(said(refused), r'^TypeError: @command\("trust <friend:player>"\): what is typed behind /trust are the parameters of its function')
         self.assertEqual(said(lambda: self.server.set_boss_bar(1, "a", "Hello", 0.5, "red")), "TypeError: set_boss_bar takes 3 values (player, id, bar), not 5: bar is one value, BossBar(title=..., progress=..., color=..., style=...)")
         self.assertEqual(said(lambda: self.server.set_time_of_day("dawn")), "TypeError: set_time_of_day: ticks is 'dawn', not a whole number")
         self.assertEqual(said(lambda: self.server.teleport(1, 0, 64, 0)), "TypeError: teleport takes 2 values (entity, to), not 4: (0, 64, 0) is one value")
@@ -559,6 +561,11 @@ class Events(unittest.TestCase):
                 for items in (["bread", {"id": "apple", "count": 2}, None, {"slot": 12, "id": "stick"}, {"slot": 20, "item": "stone"}, ItemStack("dirt")], {53: "bread"}, []):
                     server.show_menu(player, {"title": "a", "items": items})
                 open_menu(player, title="a", open=[{"slot": 9, "what": "take"}])
+
+            @on.quit
+            def quits(player):
+                open_menu(player, title="a", rows=2, items={4: "bread"}, open=True, stash=player.uuid)
+                open_menu(player, title="a", open=[1, 12], keeping="hand-over")
             """,
             show_menu=5,
         )
@@ -571,6 +578,10 @@ class Events(unittest.TestCase):
             (1, []),
             (2, []),
         ])
+        run.events.on_quit(run.player())
+        vault, sale = (asked[2] for asked in run.take())
+        self.assertEqual(([one.slot for one in vault.open], vault.keeping.value), ([slot for slot in range(18) if slot != 4], run.player().uuid))
+        self.assertEqual((sale.rows, [(one.slot, str(one.what), one.only, one.most) for one in sale.open]), (2, [(slot, "put_and_take", [], 0) for slot in (1, 12)]))
 
     def test_land_that_nobody_is_near(self):
         run = Run(

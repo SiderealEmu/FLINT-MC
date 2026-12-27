@@ -13,7 +13,9 @@ function plugin() {
     // (Evaluated once, now. As an `import` it would be while this file is built.)
     return require('../sdk/run.js')
   } catch (error) {
-    host.failed(trace(error))
+    // (All that is wrong in it at once, and not one thing at each start.)
+    const [odd, most] = [globalThis.__flint_odd ?? [], 15]
+    host.failed([trace(error), ...odd.slice(0, most), ...(odd.length > most ? [`and ${odd.length - most} more`] : [])].join('\n  '))
     throw error
   }
 }

@@ -125,20 +125,20 @@ export function readsIn(program) {
     if (command?.type === 'ArrayExpression') return command.elements.forEach(one => of(one && bare(one)))
     if (command?.type === 'ObjectExpression') {
       const says = command.properties.filter(own => ['forms', 'args'].includes(named(own))).map(own => partsIn(bare(own.value)))[0]
-      return command.properties.forEach(own => of(bare(own.value), says))
+      // (`'trust <friend:player>': ...`)
+      return command.properties.forEach(own => of(bare(own.value), /[<[]/.test(named(own)) ? partsIn(own.key) : says))
     }
     if (!isFunction(command)) return
-    // (`run(player, args)`, as others have it.)
-    if (!typed && /^(args|argv|params)$/.test(command.params[1]?.name)) found.push([command.params[1].start, 'CommandArgs', command.params[1].name, []])
     const playerIn = pattern => pattern?.type === 'ObjectPattern' && pattern.properties.find(own => named(own) === 'player')?.value
     const param = command.params[0]
     if (playerIn(param)) return follow(command, playerIn(param), 'Player')
-    // `(call) => ...`: `call.player`, and names made of that.
+    // `heal(player) { ... }` is given the player. `(call) => ...`: `call.player`, and names made of that.
     const name = param?.type === 'Identifier' && param.name
+    if (name === 'player') return follow(command, param, 'Player')
     if (!name) return
     for (const [at, [of, ...path], ...read] of readOf(command, param, name, tables)) {
       if (of === 'player' && (path.length || read[1])) found.push([at, 'Player', `${name}.player`, path, ...read])
-      else if (of && !typed?.includes(of)) found.push([at, 'CommandCall', name, [of], ...read])
+      else if (of && of !== 'sendMessage' && !typed?.includes(of)) found.push([at, 'CommandCall', name, [of], ...read])
     }
     each(command.body, node => {
       if (node.type !== 'BlockStatement') return
@@ -208,7 +208,6 @@ export function nothingThere({ types, kinds, told, gives, reads, theirs, there }
     return `there is no ${name}.${path[0]}(...): a table is used like an object, ${ways[path[0]] ?? `and Object.values(${name}) are its rows`}`
   }
   if (what === 'CommandCall') return Object.hasOwn(types.Player[1], path[0]) || isAsked(theirs, there, 'Player', path[0]) ? notOfCall(path[0]) : undefined
-  if (what === 'CommandArgs') return `${name} is only the first word that was typed: \`({ player, args }) => ...\` takes all of them out of the call`
   const isEvent = Array.isArray(what)
   let kind = isEvent ? kinds[what[0]]?.[what[1]] : typeof what === 'string' ? what : gives[what.call]
   if (what.one) {

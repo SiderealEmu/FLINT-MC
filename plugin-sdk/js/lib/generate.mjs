@@ -48,7 +48,7 @@ const BESIDE_AN_ITEM = `  /** This and what follows are among its \`components\`
 
 /** What stands for these as well. */
 const ALSO = { 'button-picture': '  | (string & {})\n', dimension: '  | `${string}:${string}`\n', 'block-drops': '  | BlockDrop | Array<BlockDrop | string> | (string & {})\n', leftover: '  | (string & {})\n', 'npc-skin': '  | (string & {})\n', 'world-ground': "  | 'flat' | (string & {})\n" }
-const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point', flight: 'boolean' }
+const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point', flight: 'boolean', 'open-slot': 'number' }
 /** What scripts may leave out though the API wants it, and what it is then. */
 const titled = { 'display-name': "as its `name` says: 'Ruby Ore' for `ruby_ore`" }
 const SPARED = { 'custom-item': titled, 'custom-block': titled, 'custom-mob': titled, 'custom-enchantment': titled, drawing: { dimension: 'where `at` is, or the overworld' }, 'item-menu': { rows: 'as many as its slots need' } }
@@ -354,7 +354,7 @@ export function declarations(api) {
       if (left !== undefined && left !== null && left !== false && !(Array.isArray(left) && !left.length)) {
         doc.push(...(doc.length ? [''] : []), `@default ${left.sameAs ? `the same as \`${left.sameAs}\`` : JSON.stringify(left).replaceAll('"', "'")}`)
       }
-      const is = timed(name, m, none ? ts(real(api, m.type).of, saying) : ts(m.type, saying), saying)
+      const is = timed(name, m, none ? ts(real(api, m.type).of, saying) : ts(m.type, saying), saying) + (saying && name === 'item-menu' && m.name === 'open' ? ' | true' : '')
       return `${comment(doc, '  ')}  ${camel(m.name)}${left !== undefined || none || spared || (saying && speaks[name] === m.name) ? '?' : ''}: ${is}\n`
     })
     const colour = saying && members.find(m => m.name === 'colour')

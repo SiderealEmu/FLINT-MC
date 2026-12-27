@@ -136,7 +136,7 @@ test('what is left out is filled in', async () => {
       player.openMenu({ title: 'Shop', items: ['bread'] })
       if ((await player.ask({ title: 'Go?', buttons: ['Yes'] })) === 0) player.kick('gone')
     },
-    commands: { heal(player) { player.setHealth(20) }, who(call) { call.name = 'x'; return call.name + call.location } },
+    commands: { heal(call) { call.setHealth(20) }, who(call) { call.name = 'x'; return call.name + call.location } },
   }`, { showForm: () => 1, showMenu: () => 1 })
   asks.plugin.enable()
   asks.take()
@@ -149,6 +149,49 @@ test('what is left out is filled in', async () => {
     asks.plugin.events.onCommand({ tag: 'player', val: { ...player } }, command, [])
     assert.match(plain(asks.take())[0].join(), new RegExp(`a command is given its call first, which has no ${name}: .* that has player.${name}`))
   }
+  // Said to be the player, it is given the player, and nobody else can run it.
+  const theirs = await run(`export default {
+    enable() {},
+    commands: {
+      heal(player) { player.setHealth(20) },
+      a: (player, args) => player.name + args.length,
+      b: { forms: '<what> [count:1..64]', run: async (player, what, count = 1) => [player.uuid, what, count].join() },
+      c: { run: player => player.name, complete: (player, args) => [player.name, ...args] },
+      async d(sender, args) { return sender.sendMessage(sender.isPlayer + args.join('+')) },
+      e: { run({ player }, first) { return first }, f: function (player) { return player.name } },
+    },
+  }`)
+  theirs.plugin.enable()
+  theirs.take()
+  const runs = async (command, args = [], sender = { tag: 'player', val: { ...player } }) => {
+    theirs.plugin.events.onCommand(sender, command, args)
+    await new Promise(resolve => setTimeout(resolve))
+    return plain(theirs.take()).filter(([call]) => call !== 'commandValues').map(([, ...args]) => args.join())
+  }
+  assert.deepEqual([await runs('heal'), await runs('a', ['x', 'y']), await runs('c'), await runs('d', ['x', 'y']), await runs('e', ['x', 'y']), await runs('e', ['f'])], [['7,20'], ['Steve2'], ['Steve'], ['truex+y'], ['x'], ['Steve']])
+  for (const command of ['heal', 'a', 'c']) assert.deepEqual(await runs(command, [], { tag: 'console' }), ['A player is required to run this command here'])
+  assert.deepEqual(await runs('d', ['x'], { tag: 'console' }), ['falsex'])
+  assert.deepEqual([{ tag: 'player', val: { ...player } }, { tag: 'console' }].map(sender => theirs.plugin.events.onComplete(sender, 'c', ['s'])), [['Steve', 's'], []])
+  // A command written as it is typed.
+  const spelled = await run(`export default {
+    enable() {},
+    commands: {
+      home(player) { return 'home' },
+      'home set <name>': (player, name) => 'set ' + name,
+      '/home delete': () => 'deleted',
+      'trust <friend:player> [days:1..9]': { description: 'May build here', run: (player, friend, days = 1) => friend.name + days },
+      clan: { 'invite <who>': (call, who) => who, list: () => 'nobody' },
+    },
+  }`)
+  spelled.plugin.enable()
+  assert.deepEqual(plain(spelled.take()).filter(([call]) => call === 'registerCommand').map(([, { name, description, forms }]) => [name, description, forms.map(form => form.map(part => part.name).join(' '))]), [
+    ['home', '', ['', 'args', 'set name', 'delete', 'delete args']],
+    ['trust', 'May build here', ['friend', 'friend days']],
+    ['clan', '', ['', 'invite who', 'list', 'list args']],
+  ])
+  spelled.plugin.events.onCommand({ tag: 'player', val: { ...player } }, 'home', ['delete'])
+  assert.deepEqual(plain(spelled.take()), [['reply', 'deleted']])
+  await assert.rejects(run("export default { enable() {}, commands: { 'tp <who>': () => {}, 'tp <x> <y>': () => {} } }"), /commands.tp is there twice: several ways to write a command are a list/)
   // What players wear is in their slots, somebody is known by name or UUID, and a number and a text answer as well.
   const wears = await run(`import { server } from 'flint-plugin'
   export default {
@@ -435,8 +478,11 @@ test('a menu hears of its clicks itself', async () => {
         onClose: ({ player, items }) => console.log(player.name, items.length),
       })
     },
-    onWake(player) { player.openMenu({ title: 'a', onClick: (player, slot) => {} }) },
-    onQuit(player) { player.openMenu({ title: 'a', onClick: player => player.kick('') }) },
+    onWake(player) { player.openMenu({ title: 'a', onClick: (player, count) => {} }) },
+    onQuit(player) { player.openMenu({ title: 'a', onClick: (slot, player) => player.kick('') }) },
+    onRespawn(player) {
+      player.openMenu({ title: 'b', rows: 2, items: { 4: { id: 'bread', onClick: player => player.kick('no') } }, open: true, stash: player.uuid, onClick: (player, slot, item) => console.log(player.name, slot, item), onClose(player, items) { console.log(items.length) } })
+    },
   }`, { showMenu: 5 })
   plugin.enable()
   plugin.events.onJoin(player)
@@ -446,6 +492,13 @@ test('a menu hears of its clicks itself', async () => {
   for (const slot of [0, 1, 7]) plugin.events.onMenuClick(player, 5, slot, 'primary')
   assert.equal(plugin.events.onMenuClose(player, 5, []), 'allow')
   assert.deepEqual(plain(take()).filter(([call]) => call === 'log').map(([, , line]) => line), ['one minecraft:bread', 'Steve 1 test:ruby 1 primary 5', 'Steve 7 undefined undefined primary 5', 'Steve 0'])
+  // What each function calls the things it is given, if the player comes first.
+  plugin.events.onRespawn(player)
+  const [[, , vault]] = plain(take())
+  assert.deepEqual([vault.open.map(({ slot }) => slot).join(), vault.open[0], vault.keeping], ['0,1,2,3,5,6,7,8,9,10,11,12,13,14,15,16,17', { slot: 0, what: 'put-and-take', only: [], most: 0 }, { tag: 'stash', val: 'u' }])
+  for (const slot of [4, 7]) plugin.events.onMenuClick(player, 5, slot, 'primary')
+  plugin.events.onMenuClose(player, 5, [])
+  assert.deepEqual(plain(take()).filter(([call]) => call !== 'menuItems').map(all => all.slice(1).join()), ['7,no', 'info,Steve 7 undefined', 'info,0'])
   for (const event of ['onWake', 'onQuit']) {
     plugin.events[event](player)
     const all = take()
