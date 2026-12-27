@@ -101,6 +101,7 @@ export function readsIn(program) {
   }
   // Commands, and the words behind them.
   const of = (command, typed) => {
+    if (command?.type === 'ArrayExpression') return command.elements.forEach(one => of(one && bare(one)))
     if (command?.type === 'ObjectExpression') {
       const says = command.properties.some(own => ['forms', 'args'].includes(named(own)))
       return command.properties.forEach(own => of(bare(own.value), says))
@@ -153,11 +154,15 @@ export function readsIn(program) {
     }
   })
   each(program, node => {
-    if (node.type !== 'Property') return
-    const [name, value] = [named(node), bare(node.value)]
+    // (`export function onJoin(player) { ... }`, `export const commands = { ... }`)
+    const alone = node.type === 'ExportNamedDeclaration' ? (node.declaration?.type === 'VariableDeclaration' ? node.declaration.declarations : [node.declaration]) : []
+    for (const one of alone.filter(one => one?.id?.type === 'Identifier')) is(one.id.name, one.type === 'FunctionDeclaration' ? one : one.init && bare(one.init))
+    if (node.type === 'Property') is(named(node), bare(node.value))
+  })
+  function is(name, value) {
     if (/^on[A-Z]/.test(name) && isFunction(value)) value.params.forEach((param, i) => follow(value, param, [name, i]))
     if (name === 'commands') of(value)
-  })
+  }
   return found.sort(([a], [b]) => a - b)
 }
 

@@ -27,6 +27,10 @@ for (const name in functions) {
     return answer
   }
 }
+// (`server.setTimeOfDay('noon')`: as `/time set` has them.)
+const times = { day: 1000, noon: 6000, sunset: 12000, night: 13000, midnight: 18000, sunrise: 23000 }
+const { setTimeOfDay } = server
+if (setTimeOfDay) server.setTimeOfDay = (...given) => setTimeOfDay(...given.map(time => (Object.hasOwn(times, time) ? times[time] : time)))
 // What players wear is in their slots.
 const slotOf = (player, slot) => ({ feet: 36, legs: 37, chest: 38, head: 39, 'off-hand': 40 })[slot] ?? server.heldSlot(player)
 const isPlayer = of => typeof of === 'object' && of !== null && 'edition' in of

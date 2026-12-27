@@ -552,7 +552,7 @@ export function converterOfAll(name, params) {
     if (values.length > all.length) {
       const at = params.findIndex(([, type], i) => loose.has(type) && typeof values[i] === 'number')
       const one = params.find(([, type], i) => Object.hasOwn(asOne, type) && typeof values[i] === 'string')
-      const hint = at >= 0 ? `: a place is one value, such as [${values.slice(at, at + 3).map(shown).join(', ')}]` : one ? `: ${asOne[one[1]]} is one value` : name === 'registerCommand' ? ": a command can stand beside the plugin's name, `commands: { heal: ({ player }) => { ... } }`" : ''
+      const hint = at >= 0 ? `: a place is one value, such as [${values.slice(at, at + 3).map(shown).join(', ')}]` : one ? `: ${asOne[one[1]]} is one value` : name !== 'registerCommand' && ofBegin ? `: ${params.at(-1)[0]} is one value: { ${Object.keys(fields).slice(0, 4).map(field => `${field}: ...`).join(', ')} }` : name === 'registerCommand' ? ": a command can stand beside the plugin's name, `commands: { heal: ({ player }) => { ... } }`" : ''
       throw new TypeError(`${name} takes ${all.length} value${all.length === 1 ? '' : 's'} (${names}), not ${values.length}${hint}`)
     }
     return all.map(({ param, to, left }, i) => {

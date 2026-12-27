@@ -396,6 +396,8 @@ class Stubs:
                 said = "HasId | None" if type.kind == "option" else "HasId"
             if p.name == "holder":
                 said = "Player | Entity | str"
+            if f.name == "set-time-of-day":
+                said += ' | Literal["day", "noon", "sunset", "night", "midnight", "sunrise"]'
             if p.name in ("who", "uuid") and type.kind == "string" and f.name != "ask":
                 said = "Player | str"
             if type.kind == "named" and self.api.known(type).kind == "flags" and left is not MISSING:
@@ -427,7 +429,7 @@ class Stubs:
         return text.replace("from .types import ...", f"from .types import ({', '.join(used)})", 1)
 
     def server(self) -> str:
-        parts = [HEAD, '"""Everything a plugin can ask the server for. What cannot be done raises a `ServerError` that says why."""\n\nfrom collections.abc import Mapping, Sequence\nfrom typing import Any, overload\n\nfrom .types import ...\n\nclass ServerError(Exception):\n    """The server cannot do that; the text says why."""\n']
+        parts = [HEAD, '"""Everything a plugin can ask the server for. What cannot be done raises a `ServerError` that says why."""\n\nfrom collections.abc import Mapping, Sequence\nfrom typing import Any, Literal, overload\n\nfrom .types import ...\n\nclass ServerError(Exception):\n    """The server cannot do that; the text says why."""\n']
         for f in self.api.functions:
             result = f.result.of[0] if f.result and f.result.kind == "result" else f.result
             doc = self.doc(f.doc, "    ")

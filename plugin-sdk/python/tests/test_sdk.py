@@ -134,6 +134,8 @@ class Says(unittest.TestCase):
         self.assertEqual(said(lambda: world.set_block((0, 1, 2), "stone")), "NameError: there is no world: did you mean server.set_block?")  # noqa: F821
         self.assertEqual(said(lambda: storage["a"]), "NameError: there is no storage: write `from flint_plugin import storage` at the top")  # noqa: F821
         self.assertEqual(said(lambda: self.server.give_item(1, "diamond", 5, "D")), 'TypeError: give_item takes 2 values (player, item), not 4: ItemStack("diamond", 5) is one value')
+        self.assertEqual(said(lambda: self.server.set_boss_bar(1, "a", "Hello", 0.5, "red")), "TypeError: set_boss_bar takes 3 values (player, id, bar), not 5: bar is one value, BossBar(title=..., progress=..., color=..., style=...)")
+        self.assertEqual(said(lambda: self.server.set_time_of_day("dawn")), "TypeError: set_time_of_day: ticks is 'dawn', not a whole number")
         self.assertEqual(said(lambda: self.server.teleport(1, 0, 64, 0)), "TypeError: teleport takes 2 values (entity, to), not 4: (0, 64, 0) is one value")
         self.assertIn("did you mean storage[\"visits\"] = 3", said(lambda: self.run_.sdk.storage.set("a", 1)))
         self.assertEqual(said(lambda: self.server.sendMessage(steve, "Hi")), "AttributeError: the server has no `sendMessage`: did you mean server.send_message?")
@@ -447,14 +449,15 @@ class Events(unittest.TestCase):
         self.assertEqual(([(layer.block, layer.height) for layer in flat.value], type(void).__name__), ([("bedrock", 1), ("dirt", 2), ("grass_block", 1)], "WorldGround_Empty"))
         self.assertEqual([str(one.value) for one in (like, nether)], ["minecraft:overworld", "minecraft:the_nether"])
         # Recipes as the game's files have them.
-        first, second = Run("""
+        first, second, *more = Run("""
             from flint_plugin import *
             content(recipes={"a": {"pattern": ["R", "S"], "key": {"R": "ruby", "S": "stick"}, "result": "wand"}})
             content(recipes=[{"name": "b", "ingredients": ["redstone", "diamond"], "result": {"id": "ruby", "count": 2}}])
+            content(recipes=[{"shapeless": ["dirt"], "output": "b"}, {"ingredients": ["stick"], "result": "my:ruby"}])
         """).plugin.content().recipes
         self.assertEqual((first.input.value.pattern, first.input.value.key, first.output, first.count), (["R", "S"], [("R", "ruby"), ("S", "stick")], "wand", 1))
         self.assertEqual((second.input.value, second.output, second.count), (["redstone", "diamond"], "ruby", 2))
-
+        self.assertEqual([one.name for one in more], ["b_2", "ruby"])
 
     def test_a_menu_hears_of_its_clicks_itself(self):
         run = Run(

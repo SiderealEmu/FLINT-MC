@@ -184,6 +184,8 @@ test('what is left out is filled in', async () => {
   assert.deepEqual([ask.onEntityDeath({ kind: 'test:king' }, 5), ask.onEntityDeath({ kind: 'minecraft:zombie' }, 5), told()], ['allow', 'allow', ['dead by 5']])
   await assert.rejects(run("export default { content: { blocks: { a: { texture: 'x', onJoin() {} } } } }"), /content.blocks: there is no onJoin of a: a block can have onUse, onHit, onBreak, onPlace and the events that name one/)
   // Recipes as the game's files have them.
+  const unnamed = await run("export default { content: { recipes: [{ result: 'my:ruby', cooking: { ingredient: 'dirt' } }, { ingredients: ['dirt'], result: { id: 'ruby', count: 2 } }, { name: 'ruby_3', shapeless: ['a'], output: 'b' }, { shapeless: ['b'], output: 'ruby' }] } }")
+  assert.deepEqual(unnamed.plugin.content().recipes.map(({ name, output }) => [name, output]), [['ruby', 'my:ruby'], ['ruby_2', 'ruby'], ['ruby_3', 'b'], ['ruby_4', 'ruby']])
   const cooked = await run(`export default { content: { recipes: [
     { name: 'a', pattern: ['R', 'S'], key: { R: 'ruby', S: 'stick' }, result: 'wand' },
     { name: 'b', ingredients: ['redstone', 'diamond'], result: { id: 'ruby', count: 2 } },
@@ -260,6 +262,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   assert.deepEqual(shop.items.map(({ slot, item }) => [slot, item.id]), [[0, 'diamond'], [8, 'bread']])
   assert.deepEqual(say('a time', (s, p) => s.sendTitle(p, 'Hi', '', '0.5s', '1m')), [['sendTitle', 7, 'Hi', '', 10, 1200, 20]])
   assert.deepEqual(say('a time inside', (s, p) => s.addEffect(p, { id: 'speed', duration: '10s' }))[0][2].duration, 200)
+  assert.deepEqual(say('times of day', s => (s.setTimeOfDay('noon'), s.setTimeOfDay(5))), [['setTimeOfDay', 6000], ['setTimeOfDay', 5]])
   assert.deepEqual(say('an effect', (s, p) => s.addEffect(p, 'speed', '10s', 1))[0][2], { id: 'speed', amplifier: 1, duration: 200, particles: true })
   assert.deepEqual(say('other spellings', (s, p) => (s.setGameMode(p, 'Creative'), s.swingArm(p, 'MAIN_HAND'))).map(c => c[2]), ['creative', 'main-hand'])
   assert.deepEqual(say('a form', (s, p) => s.showForm(p, { title: 'Hi', buttons: ['a'] }))[0][2], { tag: 'buttons', val: { title: 'Hi', body: '', buttons: ['a'], pictures: [] } })
@@ -275,6 +278,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
     'showForm: form is { title }, not one of buttons, confirm, input (showForm takes player, form)',
   ])
   say('', (s, p) => s.addEffect(p, { id: 'speed', ticks: 100 }))
+  say('', (s, p) => s.setBossBar(p, 'a', 'Hello', 0.5, 'red'))
   say('', s => s.giveItem('Holder', 'stone'))
   say('', s => s.removeEntity('63e21151-f282-3ed8-b57c-75da3ac886a3'))
   say('', (s, p) => s.playSound(p, 'chime'))
@@ -282,6 +286,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   say('', (s, p) => s.teleport(p, { x: 1, y: 2, z: 3, world: 'nether' }))
   assert.deepEqual(errors.map(line => line.slice('onJoin failed: TypeError: '.length)), [
     'addEffect: effect has "ticks", which means nothing there: did you mean duration? It can have id, amplifier, duration, particles',
+    'setBossBar takes 3 values (player, id, bar), not 5: bar is one value: { title: ..., progress: ..., color: ..., style: ... }',
     'giveItem: player is "Holder", not a player or its id: ask server.findPlayer(...) for it (giveItem takes player, item)',
     'removeEntity: id is "63e21151-f282-3ed8-b57c-75da3ac886a3", not an entity or its id: ask server.entityByUuid(...) for it',
     'playSound: sound is { id, name, uuid, opLevel, location }, not a text (playSound takes sound, at, volume, pitch, only)',
@@ -1195,6 +1200,16 @@ test('commands of the plugin object', async () => {
     assert.equal(events.onCommand({ tag: 'console' }, name, []), 'allow')
     assert.match(take()[0][2], new RegExp(`^/${name} failed: TypeError: .*no player ran /${name}`))
   }
+})
+
+test('a list of commands', async () => {
+  const { plugin, asked, take } = await run("export default { commands: [{ name: 'start', description: 'S', run: ({ player }) => 'go ' + player.name }, { name: '/stop', opLevel: 2, now: { run: () => 'at once' } }] }")
+  plugin.enable()
+  assert.deepEqual(plain(asked).map(([call, { name, description, opLevel }]) => [call, name, description, opLevel]), [['registerCommand', 'start', 'S', 0], ['registerCommand', 'stop', '', 2]])
+  take()
+  for (const [name, ...words] of [['start'], ['stop', 'now']]) plugin.events.onCommand({ tag: 'player', val: player }, name, words)
+  assert.deepEqual(take(), [['reply', 'go Steve'], ['reply', 'at once']])
+  await assert.rejects(run('export default { commands: [{ run() {} }] }'), /commands\[0\] has to have a name: \{ name: 'home'/)
 })
 
 test('commands with parts', async () => {

@@ -93,6 +93,20 @@ function tagFile({ kind, tag, members }, i) {
   const [, namespace = 'minecraft', name] = /^#?(?:([^:]*):)?(.*)$/.exec(tag)
   return { path: `${namespace}/tags/${folders[kind]}/${name}.json`, contents: { values: members } }
 }
+/** Recipes that are given no name are called by what they make: `ruby`, `ruby_2`. */
+function withRecipeNames(recipes) {
+  const names = new Set(recipes.map(one => one?.name))
+  return recipes.map(one => {
+    const made = one?.output ?? one?.result
+    const id = typeof made === 'string' ? made : made?.id
+    if (typeof id !== 'string' || one.name !== undefined) return one
+    const word = id.split(':').at(-1)
+    let name = word
+    for (let n = 2; names.has(name); n++) name = `${word}_${n}`
+    names.add(name)
+    return { ...one, name }
+  })
+}
 function contentOf({ tags = [], worldFiles = [], ...rest }) {
   const files = new Map()
   for (const file of tags.map(tagFile)) {
@@ -100,6 +114,7 @@ function contentOf({ tags = [], worldFiles = [], ...rest }) {
     if (there) there.contents.values.push(...file.contents.values)
     else files.set(file.path, { ...file, contents: { values: [...file.contents.values] } })
   }
+  if (Array.isArray(rest.recipes)) rest.recipes = withRecipeNames(rest.recipes)
   return convert('Content', { ...rest, worldFiles: [...worldFiles, ...files.values()] }, 'content')
 }
 const contentGiven = () => (typeof plugin.content === 'function' ? plugin.content() : plugin.content) ?? {}

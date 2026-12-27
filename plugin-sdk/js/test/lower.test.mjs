@@ -190,6 +190,11 @@ test('what is read of players and entities that is nowhere', async () => {
   assert.deepEqual(odd("commands: { a: call => call.player.hp + call.args.x, b(c) { const { player } = c, who = c.player; player.uid; who.heldItem.amount; c.player.heal('x') }, c(call) { call = {}; call.player.hp }, d(player) { player.name } }").map(why => why.split(': ')[0].split(' was')[0]), ['there is no call.player.hp', 'there is no player.uid', 'there is no who.heldItem.amount', 'there is no c.player.heal', 'a command is given its call first, which has no name'])
   assert.equal(odd('onJoin(player) { player.world.boom(player.location, 4) }')[0], 'there is no player.world: did you mean server.explode?')
   assert.equal(odd('onChat(event) { event.message }')[0], 'there is no event.message: there is no event object, and each value stands by itself (onChat is told player, message)')
+  // The other ways to say what a plugin has.
+  const [first, second] = odd("commands: [{ name: 'a', run: ({ player }) => player.hp }, { name: 'b', run(player) { player.kick('') } }]")
+  assert.match(`${first}, ${second}`, /^there is no player.hp: did you mean player.health\?, a command is given its call first/)
+  const { reads } = lowered('export function onJoin(player) { player.hp }\nexport const commands = { a: ({ player }) => player.xp }')
+  assert.deepEqual(reads.map(([line, what, , path]) => [line, [what].flat()[0], path[0]]), [[1, 'onJoin', 'hp'], [2, 'Player', 'xp']])
   // Players and entities are asked themselves.
   assert.deepEqual([...new Set(odd("onJoin(player) { player.sendMessage('hi'); player.inventory()[0]; server.onlinePlayers()[0]?.hide(player); player.inventory.length }, onEntityDeath(mob) { mob.remove(); mob.sendMessage }"))], [
     'player.inventory is a function, and what it answers is player.inventory(...)',

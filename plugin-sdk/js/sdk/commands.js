@@ -25,7 +25,7 @@ const below = command => Object.entries(isObject(command) ? command : {}).filter
 const isBelow = one => typeof one === 'function' || (isObject(one) && (typeof one.run === 'function' || below(one).length > 0))
 
 /** All functions of commands, for whoever looks into them. */
-export const functionsOf = command => (typeof command === 'function' ? [command] : isObject(command) ? Object.values(command).flatMap(functionsOf) : [])
+export const functionsOf = command => (typeof command === 'function' ? [command] : isObject(command) || Array.isArray(command) ? Object.values(command).flatMap(functionsOf) : [])
 
 // What others call the two.
 const others = {
@@ -66,10 +66,17 @@ function partsOf(command, name, where, names) {
   return { parts, ways: all, spec: inner.length ? { ...spec, forms: all } : spec }
 }
 
+/** `commands: [{ name: 'home', run() { ... } }]`: a list of them. */
+function byName(command, i) {
+  if (typeof command?.name !== 'string' || !isObject(command)) throw new TypeError(`commands[${i}] has to have a name: { name: 'home', run({ player }) { ... } }`)
+  const { name, ...rest } = command
+  return [name.replace(/^\//, ''), rest]
+}
+
 /** A plugin's commands by their names. `parts`: what each is made of, the longest words first. */
 export const commandsOf = all =>
   new Map(
-    Object.entries(all).map(([name, command]) => {
+    (Array.isArray(all) ? all.map(byName) : Object.entries(all)).map(([name, command]) => {
       const { parts, spec } = partsOf(command, name, `commands.${name}`, [[]])
       return [name, { parts: parts.sort((a, b) => b.words.length - a.words.length), spec }]
     }),
