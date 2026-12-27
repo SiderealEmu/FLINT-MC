@@ -259,7 +259,7 @@ after an `await` that had to wait comes too late (the log says so): decide befor
 | --- | --- |
 | `await sleep(20)`, `await sleep('10m')` | goes on a second later (20 ticks), or ten minutes |
 | `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `true` or `false`, or a list with what each field holds (`{ title: 'Report', fields: [{ type: 'text', label: 'Who?' }, { type: 'dropdown', label: 'Why?', options: ['Cheating', 'Spam'] }] }`; `toggle`, `slider` and `label` are the others); `undefined` when they closed it or left |
-| `await shop.click()` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `const shop = openMenu(player, menu)` shows: its `slot` and `click`; `undefined` when it is closed. All of them: `for await (const { slot } of shop)`; one item's: `items: { 4: { id: 'bread', onClick: () => sell(player) } }`. `onClick: ({ player, slot, item }) => ...` beside the menu's `title` hears all others, and `onClose` the end |
+| `await shop.click()` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `const shop = openMenu(player, menu)` shows: its `slot` and `click`; `undefined` when it is closed. `shop.setItem(4, 'bread')` puts something else there, with an `onClick` as well, `shop.setTitle('Page 2')` and `shop.close()` do what they say. All of them: `for await (const { slot } of shop)`; one item's: `items: { 4: { id: 'bread', onClick: () => sell(player) } }`. `onClick: ({ player, slot, item }) => ...` beside the menu's `title` hears all others, and `onClose` the end |
 | `await fetch(url, { method, headers, body })` | a [web request](../guide/data.md#web-requests), as in a browser, to the hosts the owner allows |
 | `await tcp.connect(host, port)` | [calls a service](#lines-that-stay-open) that speaks a protocol of its own |
 | `await findPlace(near, 'biome', 'minecraft:desert')` | the nearest [biome, structure or point of interest](../guide/players.md#records-borders-and-finding-places) |
@@ -455,9 +455,10 @@ commands: {
 What stands in `[ ]` may be left out, and words without any brackets are typed as they are. Behind the colon stands one of [the
 kinds of parts](../guide/texts.md#commands-with-parts) (`player`, `players`, `whole`, `number`, `time`, `item`, `block`,
 `position`, `yes-no`...), the least and the most (`1..64`), or words to choose from (`<mode:on|off>`). A name alone is a word, or
-one of a kind that is called so (`<player>`), and `<reason...>` is the rest of the line. The same by names:
+one of a kind that is called so (`<player>`), and `<reason...>`, or `<reason:text>` at the end, is the rest of the line. The same by names:
 `args: { to: 'player', amount: '1..1000', reason: 'text?' }`, where a `?` says what may be left out and a text at the end takes all that is
-typed there. In more words it is `args: { amount: { type: 'whole', min: 1, max: 1000, default: 1 } }`. What was typed has these names in the call
+typed there. A `duration` is typed as `30s`, `10m`, `1h30m` or `7d`, and is in ticks here: `Date.now() + duration * 50` is when it is over. (A `time` is the
+game's: its `d` is a day of the game, 20 minutes.) In more words it is `args: { amount: { type: 'whole', min: 1, max: 1000, default: 1 } }`. What was typed has these names in the call
 as well: `run({ player, to, amount })`.
 
 Several ways to write it are a list. Each can be a list of parts, too, and `given` has them all by name:

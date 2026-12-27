@@ -12,10 +12,15 @@ const partOf = part => {
   return name === undefined || more.length ? part : { name, takes }
 }
 /** The ways to write a command: lists of parts, or texts such as `give <to:player> [count:1..64]`. */
-const waysOf = (forms, where) => {
-  if (typeof forms === 'string') return formsOf(forms, where)
+const waysOf = (forms, where, last) => {
+  if (typeof forms === 'string') return formsOf(forms, where, last)
   if (!Array.isArray(forms)) return forms
-  return forms.flatMap((form, i) => (typeof form === 'string' ? formsOf(form, `${where}[${i}]`) : [Array.isArray(form) ? form.map(partOf) : form]))
+  return forms.flatMap((form, i) => (typeof form === 'string' ? formsOf(form, `${where}[${i}]`, last) : [Array.isArray(form) ? form.map(partOf) : form]))
+}
+/** A `duration` is a word to the server, and made into ticks here. `times`: what is called so. */
+const withoutTimes = (forms, times) => {
+  const plain = part => (part?.takes === 'duration' ? (times.add(part.name), { ...part, takes: 'text' }) : part)
+  return Array.isArray(forms) ? forms.map(form => (Array.isArray(form) ? form.map(plain) : form)) : forms
 }
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -59,7 +64,7 @@ function partsOf(command, name, where, names) {
   }
   const cooldown = more.cooldown === undefined ? 0 : ticks(more.cooldown, `${where}.cooldown`)
   delete more.cooldown
-  let [left, last] = [{}]
+  let [left, last, times] = [{}, [], new Set()]
   // (`args: '<to:player> <amount:1..64>'` says it as `forms` does.)
   if (forms === undefined && typeof more.args === 'string') {
     forms = more.args
@@ -70,12 +75,14 @@ function partsOf(command, name, where, names) {
     delete more.args
   }
   // (The server knows how one with forms is used.)
-  const spec = convert('CommandSpec', { usage: forms || inner.length ? '' : `/${name}`, forms: waysOf(forms, `${where}.forms`), ...more, name }, where)
+  const spec = convert('CommandSpec', { usage: forms || inner.length ? '' : `/${name}`, forms: withoutTimes(waysOf(forms, `${where}.forms`, last), times), ...more, name }, where)
+  // (`{ type: 'duration', default: '10m' }`)
+  left = Object.fromEntries(Object.entries(left).map(([name, one]) => [name, times.has(name) ? ticks(one, `${where}.args.${name}.default`) : one]))
   const [typed, { opLevel, permission }] = [spec.forms.length > 0, spec]
   const fixed = new Set(spec.forms.flat().filter(part => part.takes.tag === 'word').map(part => part.name))
   // (`run({ player, name = 'home' })`: what is left out is not there, whatever else is called so.)
   const none = Object.fromEntries(spec.forms.flatMap(form => form.filter(part => part.takes.tag !== 'word').map(part => [part.name, undefined])))
-  const parts = names.map(words => ({ words, run, complete, typed, fixed, none, left, last, opLevel, permission, cooldown, called: names[0] }))
+  const parts = names.map(words => ({ words, run, complete, typed, forms: spec.forms, fixed, none, left, last, times, opLevel, permission, cooldown, called: names[0] }))
   const ways = typed ? spec.forms : run ? [[], [rest]] : [[]]
   const all = names.flatMap(words => ways.map(way => [...words.map(word), ...way]))
   for (const [name, one] of inner) {

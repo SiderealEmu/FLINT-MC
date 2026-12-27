@@ -17,8 +17,8 @@ class SlotClick(NamedTuple):
     click: MenuClick
 
 
-# Those on players' screens, by their numbers.
-_shown = {}
+# Those on players' screens, by their numbers, and the last one that each player was shown.
+_shown, _newest = {}, {}
 
 # What is told of a click and of the end of a menu: a function names of it what it wants.
 _TOLD = {"on_click": ["player", "slot", "click", "item", "menu"], "on_close": ["player", "items", "menu"]}
@@ -31,6 +31,16 @@ def _doing(run, name: str):
     return found
 
 
+def _plain(slot: int, one, does: dict):
+    """An item of a menu without its `on_click`, which goes into `does`."""
+    if not isinstance(one, Mapping):
+        return one
+    if "on_click" in one:
+        does[slot] = _doing(one["on_click"], "on_click")
+    one = {key: value for key, value in one.items() if key != "on_click"}
+    return {**one, "item": _plain(slot, one["item"], does)} if "item" in one else one
+
+
 def _shows(menu, does: dict):
     """What a menu shows, without what is to be done when somebody clicks it: that goes into `does`, by slot, and for all others by name."""
     if not isinstance(menu, Mapping):
@@ -38,14 +48,7 @@ def _shows(menu, does: dict):
     does |= {name: _doing(menu[name], name) for name in _TOLD if menu.get(name) is not None}
     menu = {key: value for key, value in menu.items() if key not in _TOLD}
 
-    def plain(slot, one):
-        if not isinstance(one, Mapping):
-            return one
-        if "on_click" in one:
-            does[slot] = _doing(one["on_click"], "on_click")
-        one = {key: value for key, value in one.items() if key != "on_click"}
-        return {**one, "item": plain(slot, one["item"])} if "item" in one else one
-
+    plain = lambda slot, one: _plain(slot, one, does)
     items = menu.get("items")
     if isinstance(items, Mapping) and "item" not in items:
         menu["items"] = {slot: plain(slot, one) for slot, one in items.items()}
@@ -66,7 +69,7 @@ class OpenMenu:
         self._player = getattr(player, "id", player)
         self._items = {one.slot: _convert.in_full(one.item) for one in menu.items}
         self._clicks, self._left, self._news = deque(), None, None
-        _shown[self.number] = self
+        _shown[self.number] = _newest[self._player] = self
 
     @property
     def items(self) -> list:
@@ -80,6 +83,30 @@ class OpenMenu:
             self._news = self._news or loop.create_future()
             await self._news
         return self._clicks.popleft() if self._clicks else None
+
+    def _is_there(self) -> bool:
+        # (The server changes the menu that is on the screen, which may be another one by now.)
+        return self._left is None and _newest.get(self._player) is self
+
+    def set_item(self, slot: int, item=None) -> None:
+        """Puts something else into a slot, with what a click on it does (`on_click`), or empties it. The menu stays open.
+        Once it is gone, nothing happens."""
+        if not self._is_there():
+            return
+        does = {}
+        if item is not None:
+            item = _convert.convert("ItemStack", _plain(slot, item, does), "set_item: item")
+        server.set_menu_item(self._player, slot, item)
+        self._does.pop(slot, None)
+        self._does |= does
+        self._items.pop(slot, None)
+        if item is not None:
+            self._items[slot] = _convert.in_full(item)
+
+    def set_title(self, title: str, pictures=()) -> None:
+        """Another title, for the next page: `server.set_menu_title` has the rest."""
+        if self._is_there():
+            server.set_menu_title(self._player, title, list(pictures))
 
     def close(self) -> None:
         """Takes it from the screen."""
@@ -127,6 +154,8 @@ def closed(player, number: int, items: list) -> bool:
     menu = _shown.pop(number, None)
     if menu:
         menu._left = items
+        if _newest.get(menu._player) is menu:
+            del _newest[menu._player]
         menu._told()
         if run := menu._does.get("on_close"):
             call("the end of a menu", run, player, items, menu)

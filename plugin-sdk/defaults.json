@@ -205,6 +205,7 @@
     "set-spawn-location": "set-spawn set-world-spawn set-world-spawn-location",
     "spawn-location": "get-spawn get-spawn-location get-world-spawn world-spawn",
     "spawn-location respawn-point": "spawn-point",
+    "where the game rule immediate_respawn is on nobody has to press anything ({set-game-rule} sets it), and {!dying} can save whoever is about to die": "respawn respawn-player force-respawn auto-respawn",
     "set-respawn-point": "set-bed-spawn set-respawn set-spawn-point set-player-spawn set-respawn-location set-bed-spawn-location",
     "respawn-point": "get-bed-spawn get-respawn get-spawn-point get-respawn-location bed-location",
     "run-command": "execute exec dispatch-command execute-command perform-command console-command run console run-console-command execute-console-command execute-as-console send-command",

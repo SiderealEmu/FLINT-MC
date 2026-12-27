@@ -1320,6 +1320,74 @@ class Keeping(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, r"the function below: @on.interact\(item='a'\)"):
             run.sdk.on.interact(print, item="a")
 
+    def test_a_length_of_time_and_a_text_at_the_end(self):
+        run = Run('''
+            from flint_plugin import *
+
+            @command(cooldown="1m")
+            def mute(call, who: Player, long: Duration, reason: str = "none"):
+                return f"{who.name},{long},{reason}"
+
+            @command
+            def jail(call, long: Duration | None = None):
+                return str(long)
+        ''')
+        t, steve = run.types, run.player()
+        run.plugin.enable()
+        specs = [asked[1] for asked in run.take() if asked[0] == "register_command"]
+        self.assertEqual([len(spec.forms) for spec in specs], [2, 2])
+        self.assertEqual([[part.takes for part in spec.forms[-1]] for spec in specs], [[t.CommandTakes.PLAYER, t.CommandTakes.TEXT, t.CommandTakes.REST], [t.CommandTakes.TEXT]])
+
+        def says(name, **values):
+            run.answers["command_values"] = [t.CommandGiven(name, t.CommandValue.Player(one) if name == "who" else t.CommandValue.Text(one)) for name, one in values.items()]
+            run.events.on_command(t.CommandSender.Player(steve), name, [])
+            return [asked[-1] for asked in run.take() if asked[0] in ("reply", "refuse", "log")]
+
+        self.assertEqual(says("mute", who=steve, long="soon"), ['"soon" is not a time such as 30s, 10m, 1h30m or 7d'])
+        self.assertEqual(says("mute", who=steve, long="1h30m", reason='too "loud" again'), ['Steve,108000,too "loud" again'])
+        self.assertEqual([says("jail", long="7d"), says("jail")], [["12096000"], ["None"]])
+        complete = lambda name, *args: run.events.on_complete(t.CommandSender.CONSOLE, name, list(args))
+        self.assertEqual([complete("mute", "Steve", ""), complete("mute", "Steve", "1"), complete("jail", "1h")], [["30s", "10m", "1h", "1d", "7d"], ["1s", "1m", "1h", "1d"], ["1h"]])
+
+    def test_an_open_menu_shows_something_else(self):
+        run = Run(
+            '''
+            from flint_plugin import *
+
+            def other(slot, item, menu):
+                server.broadcast(f"{slot} {item and item.id}")
+                menu.set_title("Two")
+
+            @on.join
+            def joins(player):
+                global first
+                first = player.open_menu(title="One", items={4: {"id": "bread", "on_click": lambda: 1 / 0}, 5: "stick"}, on_click=other)
+
+            def again(item, menu):
+                server.broadcast(f"new {item.count}")
+                menu.set_item(6)
+
+            @on.wake
+            def wakes(player):
+                first.set_item(4, "apple")
+                first.set_item(5)
+                first.set_item(6, {"id": "stone", "count": 3, "on_click": again})
+            ''',
+            show_menu=5,
+        )
+        run.plugin.enable()
+        steve, click = run.player(), run.types.MenuClick.PRIMARY
+        run.events.on_join(steve)
+        run.take()
+        run.events.on_wake(steve)
+        self.assertEqual([(asked[0], asked[2], asked[3] and (asked[3].id, asked[3].count)) for asked in run.take()], [("set_menu_item", 4, ("apple", 1)), ("set_menu_item", 5, None), ("set_menu_item", 6, ("stone", 3))])
+        for slot in (4, 5, 6, 6):
+            run.events.on_menu_click(steve, 5, slot, click)
+        self.assertEqual([asked[1] if asked[0] == "broadcast" else asked[0] for asked in run.take()], ["4 minecraft:apple", "set_menu_title", "5 None", "set_menu_title", "new 3", "set_menu_item", "6 None", "set_menu_title"])
+        run.events.on_menu_close(steve, 5, [])
+        run.events.on_wake(steve)
+        self.assertEqual(run.take(), [])
+
     def test_commands_that_ask_for_nothing(self):
         run = Run('''
             from flint_plugin import *

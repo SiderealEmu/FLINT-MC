@@ -19,7 +19,7 @@ from . import types as _types
 from ._about import about, content
 from ._area import Area
 from ._building import building_parts
-from ._commands import Command, CommandCall, Refuse, command
+from ._commands import Command, CommandCall, Duration, Refuse, command
 from ._convert import dimension_id
 from ._data import item_data, snbt
 from ._jobs import JobError, Work, job, progress
@@ -43,7 +43,7 @@ def file(name: str) -> bytes:
 
 __all__ = [
     "about", "after", "Annotated", "Area", "ask", "building_parts", "Command", "command", "CommandCall", "content", "Database", "db", "Dice",
-    "dimension_id", "every", "fetch", "file", "fill_in", "find_place", "item_data", "job", "JobError", "land", "LandChunk", "Later", "Literal", "Noise", "on",
+    "dimension_id", "Duration", "every", "fetch", "file", "fill_in", "find_place", "item_data", "job", "JobError", "land", "LandChunk", "Later", "Literal", "Noise", "on",
     "open_menu", "OpenMenu", "progress", "Refuse", "Response", "server", "ServerError", "Settings", "settings", "sleep", "SlotClick", "snbt",
     "Storage", "storage", "tcp", "TcpLine", "WebSocket", "websocket", "when_loaded", "word", "Work",
 ]
