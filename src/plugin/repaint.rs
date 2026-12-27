@@ -129,6 +129,12 @@ fn twins() -> impl Iterator<Item = Twin> {
     })
 }
 
+/// The picture of Bedrock's that is the same as this one of Java's (`block/poppy`: `blocks/flower_rose`).
+pub fn on_bedrock(java: &str) -> Option<&'static str> {
+    let table = table();
+    Some(table.twins[*table.java.get(java)?].bedrock.as_str())
+}
+
 /// Whether Java's game has a picture of this name, though Bedrock has none like it.
 fn only_java(name: &str) -> bool {
     table().only_java.contains(name)
