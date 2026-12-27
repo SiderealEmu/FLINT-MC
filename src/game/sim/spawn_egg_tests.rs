@@ -94,6 +94,7 @@ fn an_egg_of_its_own_kind_gives_a_mob_a_baby() {
         ("parrot", false),
         ("slime", false),
         ("frog", false),
+        ("wandering_trader", false),
     ] {
         s.mobs.list.clear();
         let parent = s.summon_nbt(kind, [2.5, -60.0, 2.5], &nbt("{NoAI:1b}")).unwrap();

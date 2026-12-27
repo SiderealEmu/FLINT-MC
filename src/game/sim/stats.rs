@@ -427,7 +427,7 @@ mod tests {
     fn items_used_on_blocks_are_counted() {
         use super::super::interact_tests::{give, survival};
         use super::super::redstone_tests::st;
-        let mut s = sim("stats-used");
+        let mut s = sim("stats-used-on");
         s.run_tick();
         let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
         survival(&mut s, id);

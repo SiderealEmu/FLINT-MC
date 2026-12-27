@@ -494,7 +494,7 @@ fn baby_zombies_spawn_as_chicken_jockeys() {
 
 #[test]
 fn markers_carry_nobody_but_can_ride() {
-    let mut t = sim("riding-marker");
+    let mut t = sim("riding-marker-seat");
     let marker = t.summon("marker", [0.5, -60.0, 0.5]).unwrap();
     let cow = t.summon("cow", [2.5, -60.0, 0.5]).unwrap();
     assert!(!t.start_riding(cow, marker, true), "Marker.couldAcceptPassenger is false");

@@ -40,7 +40,7 @@ import java_diff
 import javabot
 import typed_fuzz as tf
 from java_diff import rvi
-from javabot import pos_long, vi
+from javabot import pos_long, st, vi
 
 ID = r"[a-z0-9_.-]+:[a-z0-9_./-]+"
 UUID = re.compile(r"\b[0-9a-f]{1,8}(-[0-9a-f]{1,4}){3}-[0-9a-f]{1,12}\b")
@@ -99,20 +99,40 @@ class Watcher(tf.Bot):
     tells the same swirls again whenever an effect changes)."""
 
     def __init__(self, name):
-        self.now, self.held = {}, {}
+        self.now, self.held, self.known, self.lost, self.window = {}, {}, set(), set(), 0
         super().__init__(name)
 
     def norm(self, name, d):
         said = super().norm(name, d)
+        if name in ("open_screen", "container_close"):
+            self.window = rvi(d, 0)[0] if name == "open_screen" else 0
         if name == "respawn":  # (The client forgets them all; vanilla takes each away first.)
             self.now.clear()
             self.held.clear()
+            # (Flint leaves them to the client. Vanilla tells of them again once the client moves,
+            # which a bot that only stands there does not.)
+            self.lost, self.known = self.known, set()
+        # (What a client writes there by itself as it gets on something: Flint says it for a seat that the
+        # client is only told of at the end of the tick.)
+        if name == "system_chat" and "mount.onboard" in str(said):
+            return []
+        if self.lost:
+            if name == "add_entity":
+                self.lost.discard(rvi(d, 0)[0])
+            elif name == "entity_event" and int.from_bytes(d[:4], "big") in self.lost:
+                return []
+            elif name in ("set_entity_data", "update_attributes", "damage_event") and rvi(d, 0)[0] in self.lost:
+                return []
         if name not in ("add_entity", "set_entity_data", "remove_entities"):
             return said
         if name == "remove_entities":
             n, j = rvi(d, 0)
             for x in said:
                 e, j = rvi(d, j)
+                self.known.discard(e)
+                if e in self.lost:
+                    self.lost.discard(e)
+                    continue
                 self.now.setdefault(e, {})["gone"] = x
                 self.held.pop(e, None)
             return []
@@ -121,6 +141,7 @@ class Watcher(tf.Bot):
             e.clear()
             e["new"] = said
             self.held.pop(rvi(d, 0)[0], None)
+            self.known.add(rvi(d, 0)[0])
         for x in said if name == "set_entity_data" else ():
             m = re.match(r"(\S+) (\d+)(.*)", x, re.S)
             if m[1] == "tnt" and m[2] == "8":
@@ -238,8 +259,27 @@ class Side:
                 b.send(46)
             else:
                 b.send(26, vi(e) + vi(0) + b"\0\0")
+        elif what == "menu":  # (In a screen: clicks as (slot, button, mode), or a word and what goes with it; `bedrock_side.py` takes the second list.)
+            for m in more[0]:
+                w = vi(b.window)
+                if m[0] == "rest":
+                    time.sleep(m[1])
+                elif m[0] == "button":
+                    b.send(17, w + vi(m[1]))
+                elif m[0] == "name":
+                    b.send(49, st(m[1]))
+                elif m[0] == "trade":
+                    b.send(52, vi(m[1]))
+                elif m[0] == "creative":  # (Slot, item number, how many.)
+                    b.send(57, struct.pack(">h", m[1]) + (vi(m[3]) + vi(m[2]) + b"\0\0" if m[3] else b"\0"))
+                elif m[0] == "beacon":
+                    b.send(53, b"".join(b"\0" if e is None else b"\1" + vi(e) for e in m[1:]))
+                else:
+                    b.send(18, w + vi(1 << 14) + struct.pack(">h", m[0]) + bytes([m[1]]) + vi(m[2]) + vi(0) + b"\0")
+                time.sleep(0.03)
         elif what == "close":
-            b.send(19, vi(b.window if hasattr(b, "window") else 1))
+            b.send(19, vi(b.window or 1))
+            b.window = 0
         elif what == "walk":
             x, y, z = more
             b.send(30, struct.pack(">ddd", x, y, z) + b"\x01")
