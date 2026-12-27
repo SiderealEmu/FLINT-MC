@@ -1547,6 +1547,13 @@ what it sends.
   ask what is worn, so the server tells each client in variables of its player, by `AnimateEntity`
   (again every five seconds, as the game may make the player anew). Java's game draws the player
   itself: the companion mod only lets it, and hides head and arms.
+  Where a plugin or data pack wants it, Java players walk into the Nether with no loading screen
+  (`dimension_crossing` files; `src/java/stay.rs`, `src/java/conn/stay.rs`). Every respawn packet puts that
+  screen up, so the plain game gets none: it stays in the Overworld as far as it knows, the Nether's chunks
+  are fitted into the Overworld's height as they are sent (four empty sections below, four above), and
+  biomes carry what the dimension type says about fog and light. The old land goes once the new land
+  around the player is ready. A game with mods needs the right name of the dimension: it changes as ever,
+  and the companion mod leaves the screen out. [`tools/stay_bot.py`](../tools/stay_bot.py) looks at every packet of it.
   For machines a plugin can follow a line to the first block or entity on it, put items
   into containers and take them out by the rules hoppers have, and show the cracks of a
   block it digs: a Java game is sent each of the ten steps, a Bedrock game moves the cracks

@@ -14,6 +14,7 @@ mod seal;
 pub(crate) mod sections;
 mod services;
 pub mod signed;
+pub mod stay;
 
 use crate::config::Config;
 use crate::game::GameHandle;

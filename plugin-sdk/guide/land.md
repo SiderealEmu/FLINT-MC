@@ -484,6 +484,25 @@ That is all of `gems/worldgen/biome/old_wood.json`, and it goes in with `world_f
 - The files of any data pack may have these keys. In superflat worlds and those of a single biome they do nothing.
 - To see where it is: `/locate biome gems:old_wood`.
 
+## The Nether without a loading screen
+
+```rust
+// in content(): players walk into the Nether and back out, by any portal, command or plugin
+.no_nether_loading_screen("gates")
+```
+
+- It holds from the next start of the server on, for the whole server. A data pack can ask for it too: the file
+  `data/gates/dimension_crossing/nether.json` with
+  `{"between": ["minecraft:overworld", "minecraft:the_nether"], "loading_screen": false}`.
+- **Java, the game as it is**: the newest version, without mods. The player's game goes on believing that it is in the
+  Overworld. It is sent the Nether's land, and the Nether's biomes bring its fog, light and sounds along. What differs from
+  the usual Nether: the undersides of blocks are a little darker, clocks stand at noon, and a lodestone's compass
+  does not point. (`/fillbiome` with a biome of the Nether makes a dark spot in the Overworld.)
+- **Java with mods**: with Flint's companion mod there is no loading screen and the game knows which dimension it is in,
+  as shaders and maps ask for it. Without the companion mod all stays as it was.
+- **Bedrock and older versions of Java** keep their loading screen, and so does the way to the End.
+- An older Flint takes no notice of the file.
+
 ## Biomes that look different for a time
 
 A biome can put on a look, and take it off again, while everybody plays on: a wood in autumn,
