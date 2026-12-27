@@ -2956,6 +2956,9 @@ identity, so a login naming a player who is already on the console is taken as a
   each command for all there is: some 47,000 questions in five minutes.
   [`replace_sweep.py`](../tools/parity/replace_sweep.py) puts other blocks in the place of every block that holds something,
   in 18 ways (templates, `/setblock`, `/fill`, `/clone`), and compares what falls out and what is there after.
+  [`saved_sweep.py`](../tools/parity/saved_sweep.py) sends every kind of entity, with much data and riders of its own, to
+  the disk and back (`DYING=1`: while it is dying), and
+  [`seat_sweep.py`](../tools/parity/seat_sweep.py) compares where riders sit on everything that can carry one, to the last digit.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
   small scenes (crops, saplings, vines, copper, ice, dripstone, coral, bone meal, rain and snow)
   a few hundred times over on both servers, gives them their random ticks and compares how often

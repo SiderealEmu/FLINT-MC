@@ -65,9 +65,11 @@ pub fn lie_down(m: &mut Mob, bed: [i32; 3], facing: Option<u8>) {
     m.data.set_bed_facing(facing);
 }
 
-/// The end of `stopSleeping`: standing, with no bed.
+/// The end of `stopSleeping`: standing, with no bed. (Whoever gets up is larger than who sleeps, but stays where
+/// they are.)
 pub fn get_up(m: &mut Mob) {
     m.set_pose(pose::STANDING);
+    m.fits();
     m.data.set(meta::LIVING_ENTITY_SLEEPING_POS, Value::Pos(None));
     m.data.set_bed_facing(None);
 }

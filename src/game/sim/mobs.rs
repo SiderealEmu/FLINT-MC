@@ -1137,7 +1137,7 @@ impl Sim {
             if m.unsaved {
                 // (What rides it is kept all the same.)
                 out.extend(self.riders(*id).iter().filter_map(|&p| self.save_with_passengers(p)));
-            } else if !m.dead && m.t.has(mob::MobType::SAVE)
+            } else if m.t.has(mob::MobType::SAVE)
                 && let Some(c) = self.save_with_passengers(*id)
             {
                 out.push(c);
@@ -1193,8 +1193,9 @@ impl Sim {
         let mut by_chunk: HashMap<(i32, i32), Vec<crate::nbt::Compound>> = HashMap::new();
         let mut roots: HashMap<(i32, i32), Vec<i32>> = HashMap::new();
         for m in self.mobs.list.values() {
-            // Stacks are saved from the bottom mob, with their passengers.
-            if m.removed || m.dead || m.unsaved || !m.t.has(mob::MobType::SAVE) || !self.saves_as_root(m.id) {
+            // Stacks are saved from the bottom mob, with their passengers. (Who is dying goes on dying when it is
+            // read back.)
+            if m.removed || m.unsaved || !m.t.has(mob::MobType::SAVE) || !self.saves_as_root(m.id) {
                 continue;
             }
             let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
