@@ -1253,7 +1253,7 @@ impl Player {
 
     /// `LivingEntity.isAlive`: not dead, nor out of the world to read the End's poem.
     pub fn alive(&self) -> bool {
-        !self.dead && !self.portal.won_game
+        !self.dead && self.health > 0.0 && !self.portal.won_game
     }
 
     /// `Entity.isRemoved`: a second after dying the body is taken out of the world

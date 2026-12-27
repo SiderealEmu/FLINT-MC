@@ -101,8 +101,9 @@ pub enum Interact {
     /// Handled: one of the held item turns into this (`ItemUtils.createFilledResult`:
     /// buckets of milk, bowls of stew).
     Fill(ItemStack),
-    /// `Fill` for a mob caught in a bucket (`Bucketable.bucketMobPickup`): creative players
-    /// get the full bucket every time, not only when they have none like it.
+    /// `Fill` for a mooshroom's stew: creative players get it every time, not only when they have none like it.
+    Refill(ItemStack),
+    /// The same for the mob itself, caught in a bucket (`Bucketable.bucketMobPickup`). It goes last.
     Catch(ItemStack),
     /// Handled: the held tool takes this much damage (shears).
     Damage(u16),

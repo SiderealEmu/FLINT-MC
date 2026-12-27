@@ -313,6 +313,9 @@ pub enum Action {
     /// A living mob lost health (`CombatTracker.recordDamage`, for its death message;
     /// sim/commands/deaths.rs): the damage after absorption, its fall distance, in water.
     Damaged { id: i32, damage: Damage, amount: f32, fall: f32, in_water: bool },
+    /// A player hurt a mob (`player_hurt_entity`): the damage before a freezing kind counted five
+    /// times or a helmet took a share, and after it.
+    Harmed { id: i32, damage: Damage, dealt: f32, taken: f32 },
     /// A mob that wears Thorns or an enchantment of a data pack was struck
     /// (sim/enchant_effects.rs).
     Struck { id: i32, damage: Damage },

@@ -167,6 +167,7 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
     if dmg < 0.0 {
         dmg = 0.0;
     }
+    let dealt = dmg;
     if d.kind.is_freezing() && m.tagged("freeze_hurts_extra_types") {
         dmg *= 5.0;
     }
@@ -222,6 +223,9 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
         if !out.is_empty() {
             cx.push(Action::Infested(out.into_iter().map(|m| super::Spawned(Box::new(m))).collect()));
         }
+    }
+    if cx.doer(&d).is_some_and(|e| e.player) {
+        cx.push(Action::Harmed { id: m.id, damage: d, dealt, taken: dmg });
     }
     if crate::game::sim::enchant_effects::pricks(m, &d) {
         cx.push(Action::Struck { id: m.id, damage: d });

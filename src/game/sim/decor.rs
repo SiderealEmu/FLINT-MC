@@ -241,8 +241,8 @@ impl Sim {
         let kind = self.players.get(&player).map_or(DamageKind::PlayerAttack, |p| p.inv.held().blow_kind(None, DamageKind::PlayerAttack));
         match self.strike_mob(player, target, None, mob::Damage::by(kind, player), 0.0, 0, |_, _, _| {}) {
             // Bedrock's frames are blocks: nobody hears a blow there.
-            Some((true, ..)) if !frame => self.attached_hit_sound(player),
-            Some((false, ..)) => return false,
+            Some(true) if !frame => self.attached_hit_sound(player),
+            Some(false) => return false,
             _ => {}
         }
         true

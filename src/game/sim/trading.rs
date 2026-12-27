@@ -164,7 +164,7 @@ impl Sim {
         p.using = None;
         p.send(Event::OpenScreen { window, kind: MenuKind::Merchant, block: None, title: Some(title), entity: Some(villager) });
         self.send_offers(villager);
-        self.resync(player);
+        self.screen_begins(player);
     }
 
     /// The trading player's screen takes the villager's offers, level and experience as

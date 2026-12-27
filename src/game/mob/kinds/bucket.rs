@@ -4,7 +4,7 @@
 use super::{Interact, own_sound};
 use crate::game::ItemStack;
 use crate::game::mob::scene::Ent;
-use crate::game::mob::{Action, Cx, Mob, leash};
+use crate::game::mob::{Action, Cx, Mob};
 use crate::nbt::{Compound, Tag};
 
 /// `Bucketable.bucketMobPickup`: the right bucket used on the mob catches it. None: the click
@@ -23,8 +23,6 @@ pub fn pickup(m: &mut Mob, cx: &mut Cx, _player: &Ent, item: &ItemStack) -> Opti
         cx.push(sound);
     }
     let bucket = full_bucket(m)?;
-    leash::drop(m, cx, true);
-    m.removed = true;
     Some(Interact::Catch(bucket))
 }
 

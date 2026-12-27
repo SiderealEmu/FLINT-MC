@@ -133,9 +133,12 @@ impl Sim {
         if lt::bolt(m).unwrap().life >= 0 && !visual_only {
             let area = Aabb { min: [pos[0] - 3.0, pos[1] - 3.0, pos[2] - 3.0], max: [pos[0] + 3.0, pos[1] + 9.0, pos[2] + 3.0] };
             let struck = self.struck_in(&area, m.id);
-            for &s in &struck {
-                self.thunder_hit(s, m);
-            }
+            let bolt = m.id;
+            self.lend(m, |sim| {
+                for &s in &struck {
+                    sim.thunder_hit(s, bolt);
+                }
+            });
             let b = lt::bolt_mut(m).unwrap();
             let mut ids = Vec::with_capacity(struck.len());
             for s in struck {
@@ -146,7 +149,7 @@ impl Sim {
                 }
             }
             if let Some(cause) = b.cause {
-                self.adv_channeled(cause, &ids);
+                self.lend(m, |s| s.adv_channeled(cause, &ids));
             }
         }
     }
@@ -199,7 +202,7 @@ impl Sim {
 
     /// `Entity.thunderHit` (and `ItemEntity`/`ExperienceOrb.hurtServer`): a tick closer to
     /// burning, 8 seconds of it from rest, and 5 lightning damage.
-    fn thunder_hit(&mut self, s: Struck, bolt: &Mob) {
+    fn thunder_hit(&mut self, s: Struck, bolt: i32) {
         match s {
             Struck::Player(id) => {
                 let Some(p) = self.players.get_mut(&id) else { return };
@@ -241,8 +244,7 @@ impl Sim {
     /// (`thunderHit` overrides: creepers charge, pigs and villagers convert, mooshrooms change
     /// colour, turtles drop a bowl, copper golems). True when the mob handled the strike.
     /// The types' `Behavior::thunder_hit`.
-    fn mob_thunder_hit(&mut self, id: i32, bolt: &Mob) -> bool {
-        let bolt = bolt.id;
+    fn mob_thunder_hit(&mut self, id: i32, bolt: i32) -> bool {
         self.with_mob(id, |m, cx| {
             let b = m.b;
             b.thunder_hit(m, cx, bolt)

@@ -1236,7 +1236,7 @@ impl Seen<'_> {
     fn alive(&self) -> bool {
         match self {
             Seen::Player(p) => p.alive(),
-            Seen::Light(_) => true,
+            Seen::Light(e) => !e.gone,
             Seen::Mob(m) => m.alive(),
         }
     }

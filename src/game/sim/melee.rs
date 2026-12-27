@@ -291,8 +291,9 @@ impl Sim {
     }
 
     /// After the hit: the sweep, the sounds and sparkles, and what it cost the attacker.
-    /// `bb` is the target's box.
-    pub(super) fn melee_end(&mut self, id: i32, h: &Hit, hurt: bool, target: i32, bb: &Aabb) {
+    /// `bb` is the target's box, `before` the health it had, if it is a living being. (All in the
+    /// order of `Player.attack`: functions of data packs are run on the way.)
+    pub(super) fn melee_end(&mut self, id: i32, h: &Hit, hurt: bool, target: i32, bb: &Aabb, before: Option<f32>) {
         if !hurt {
             // Mojang's Bedrock server plays its hit sound for a hit that did nothing too.
             // (And for one a shield stopped.)
@@ -300,6 +301,17 @@ impl Sim {
             let bedrock = if stopped || self.s.combat.damage == Flavor::Bedrock { "attack.strong" } else { "attack.nodamage" };
             self.melee_sound(id, h.apos, "entity.player.attack.nodamage", bedrock);
             return;
+        }
+        if h.knock_extra() > 0.0
+            && let Some(a) = self.players.get_mut(&id)
+        {
+            (a.melee.server_vel[0], a.melee.server_vel[2]) = (a.melee.server_vel[0] * 0.6, a.melee.server_vel[2] * 0.6);
+            // (A Java client stops too, and says so; a Bedrock player runs on.)
+            if a.sprinting && a.snap.edition == Edition::Java {
+                a.sprinting = false;
+                a.refresh_attrs();
+                self.plugin_sprint(id, false);
+            }
         }
         if h.sw.sweep {
             self.melee_sweep(id, target, bb, h);
@@ -318,40 +330,63 @@ impl Sim {
         if h.sw.magic > 0.0 {
             self.broadcast(Event::Crit { id: target, magic: true });
         }
-        match h.smash {
-            Some(fall) => self.mace_smash(id, h, fall, target, bb),
-            None => self.post_attack(target, &mob::Damage::by(h.kind, id), None),
+        self.sets_last_hurt(id, target, before.is_some());
+        if let Some(fall) = h.smash {
+            self.mace_smash(id, h, fall, target, bb);
         }
+        let used = h.lives && self.weapon_is_used(id, &h.weapon);
+        self.post_attack(target, &mob::Damage::by(h.kind, id), None);
         let Some(a) = self.players.get_mut(&id) else { return };
-        a.add_exhaustion(0.1);
-        if h.knock_extra() > 0.0 {
-            (a.melee.server_vel[0], a.melee.server_vel[2]) = (a.melee.server_vel[0] * 0.6, a.melee.server_vel[2] * 0.6);
-            // (A Java client stops too, and says so; a Bedrock player runs on.)
-            if a.sprinting && a.snap.edition == Edition::Java {
-                a.sprinting = false;
-                a.refresh_attrs();
-                self.plugin_sprint(id, false);
-            }
+        if h.smash.is_some() {
+            // (Only now: Wind Burst asks how far it was.)
+            a.end_fall();
         }
-        let Some(a) = self.players.get(&id) else { return };
         let slot = a.inv.selected;
-        self.weapon_landed(id, slot, &h.weapon, h.lives, h.survival);
+        if used && h.survival {
+            self.weapon_wears(id, slot, &h.weapon);
+        }
+        self.blow_counts(id, target, before);
     }
 
-    /// `Player.itemAttackInteraction`: a weapon that hit something alive was used, and wears.
-    /// (`ItemStack.hurtEnemy`, `postHurtEnemy`; a boat, a crystal or an item frame cost nothing.)
-    pub(super) fn weapon_landed(&mut self, id: i32, slot: usize, weapon: &ItemStack, lives: bool, survival: bool) {
-        if !lives || weapon.whole("weapon").is_none() {
-            return;
+    /// `LivingEntity.setLastHurtMob`: whom the wolves of this player go for.
+    pub(super) fn sets_last_hurt(&mut self, id: i32, target: i32, lives: bool) {
+        let now = self.world.game_time();
+        if let Some(a) = self.players.get_mut(&id) {
+            a.hurt_mob = lives.then_some((target, now));
         }
-        self.award_item_stat(id, crate::game::stats::USED, weapon.id, 1);
+    }
+
+    /// `ItemStack.hurtEnemy`: a weapon that hit something alive (a boat, a crystal or an item
+    /// frame does not count) was used. Whether it is a weapon.
+    pub(super) fn weapon_is_used(&mut self, id: i32, weapon: &ItemStack) -> bool {
+        let is = weapon.whole("weapon").is_some();
+        if is {
+            self.award_item_stat(id, crate::game::stats::USED, weapon.id, 1);
+        }
+        is
+    }
+
+    /// `ItemStack.postHurtEnemy`: and it wears.
+    pub(super) fn weapon_wears(&mut self, id: i32, slot: usize, weapon: &ItemStack) {
         let wear = weapon.wear_per_hit();
         if let Some(a) = self.players.get_mut(&id)
-            && survival
             && wear > 0
             && a.inv.slots[slot].id == weapon.id
         {
             damage_item(a, slot, wear);
+            self.adv_worn(id);
+        }
+    }
+
+    /// `Player.damageStatsAndHearts`, and what a blow costs: the statistic counts the health
+    /// someone living lost, who had `before`.
+    pub(super) fn blow_counts(&mut self, id: i32, target: i32, before: Option<f32>) {
+        if let Some(before) = before {
+            let now = self.players.get(&target).map(|p| p.health).or_else(|| Some(self.mobs.list.get(&target)?.health));
+            self.dealt_stats(id, target, before - now.unwrap_or(0.0).max(0.0));
+        }
+        if let Some(a) = self.players.get_mut(&id) {
+            a.add_exhaustion(0.1);
         }
     }
 
@@ -415,8 +450,6 @@ impl Sim {
         let outer = self.blow_begins(target, Some(id), KnockbackCause::Blow);
         let hurt = self.hurt(target, h.sw.total, h.kind, Some(id), 0.0);
         if hurt {
-            // The statistic counts the health the hit cost (`Player.attack`).
-            self.dealt_stats(id, target, before - self.players.get(&target).map_or(0.0, |t| t.health.max(0.0)));
             match self.s.combat.knockback {
                 Flavor::Java => self.knock_player_on(target, h.knock_extra() as f64 * 0.5, h.look, old),
                 Flavor::Bedrock => self.knock_player_bedrock(target, h.apos, h.look, h.sw.sprint_knock, h.knock_level, old),
@@ -438,7 +471,7 @@ impl Sim {
             }
         }
         self.blow_ends(outer);
-        self.melee_end(id, &h, hurt, target, &bb);
+        self.melee_end(id, &h, hurt, target, &bb, Some(before));
         self.post_piercing(id);
     }
 
