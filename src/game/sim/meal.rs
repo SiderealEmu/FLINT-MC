@@ -71,7 +71,8 @@ mod tests {
 
     /// Somebody hungry with five slices of melon, who began to eat one.
     fn eats(edition: Edition) -> (TestSim, i32) {
-        let mut s = sim("meals");
+        static SO_FAR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let mut s = sim(&format!("meals-{}", SO_FAR.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         let (id, _rx) = join(&mut s, [8.5, -60.0, 8.5]);
         let p = s.players.get_mut(&id).unwrap();
         p.snap.edition = edition;
