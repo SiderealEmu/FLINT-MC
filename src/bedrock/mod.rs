@@ -18,6 +18,8 @@ pub mod hand;
 pub mod heads;
 mod held;
 mod item;
+#[cfg(test)]
+pub(crate) use item::wings::is_shown_as;
 mod link;
 pub mod mannequin;
 mod mobs;

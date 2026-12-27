@@ -131,3 +131,20 @@ test What there is to achieve is on a screen for players of both editions
   Kim runs /statistics
   Kim presses "General"
   Kim sees "Deaths: 0" in form
+
+test Goggles before the eyes, and a pick for snow and stone
+  Alex joins on java in survival
+  Kim joins on bedrock in survival
+  console runs execute as @a run function frostfall:gear
+  Alex uses
+  Kim uses
+  check items entity Alex armor.head minecraft:glass_pane
+  check items entity Kim armor.head minecraft:glass_pane
+  console runs setblock 0 -60 3 minecraft:stone
+  Kim selects minecraft:stone_pickaxe
+  Kim breaks 0 -60 3
+  check block 0 -60 3 minecraft:air
+  check entity @e[type=item,limit=1,nbt={Item:{id:"minecraft:cobblestone"}}]
+  console runs setblock 0 -60 3 minecraft:snow_block
+  Kim breaks 0 -60 3
+  check block 0 -60 3 minecraft:air

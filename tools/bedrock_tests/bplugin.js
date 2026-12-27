@@ -2842,6 +2842,26 @@ async function news(c, run, eye, me) {
   for (let i = 0; i < 3; i++) { input(c, falls, { input_data: [] }); await sleep(50) }
   const glides = [...await during(() => input(c, falls, { input_data: ['start_gliding'] })), ...await during(() => input(c, falls, { input_data: ['stop_gliding'] }))]
   check('who wears an elytra on Bedrock, and glides', JSON.stringify([dressed, glides]) === '[["BedPlug has elytra on the chest, not nothing"],["BedPlug glides","BedPlug stops gliding"]]', short([dressed, glides]))
+
+  // Whatever glides on Java is elytra to the client while it is worn, and itself anywhere else.
+  const known = (c.got.item_registry || []).flatMap(p => p.itemstates || [])
+  const holds = (window, at) => {
+    const it = ((c.got.inventory_slot || []).filter(p => p.window_id === window && p.slot === at).pop() || {}).item
+    if (!it || !it.network_id) return it ? 'nothing' : 'not told'
+    const nbt = (it.extra.nbt && it.extra.nbt.nbt.value) || {}
+    return `${(known.find(i => i.runtime_id === it.network_id) || {}).name} "${nbt.display ? nbt.display.value.Name.value : ''}" ${nbt.Damage ? nbt.Damage.value : 0}`
+  }
+  c.got.inventory_slot = []
+  await run('/item replace entity BedPlug armor.chest with minecraft:diamond_chestplate[glider={},damage=264]', 500)
+  const worn = holds('armor', 1), plate = c.got.inventory_slot.filter(p => p.window_id === 'armor').pop()
+  const wings = [...await during(() => input(c, falls, { input_data: ['start_gliding'] })), ...await during(() => input(c, falls, { input_data: ['stop_gliding'] }))]
+  c.got.inventory_slot = []
+  c.queue('item_stack_request', { requests: [{ request_id: -901, custom_names: [], cause: 'chat_public', actions: [
+    { type_id: 'take', legacy_type_id: 0, count: 1, source: slot('armor', 1, plate && plate.item.stack_id), destination: slot('cursor', 0, 0) }] }] })
+  await sleep(400)
+  check('a chestplate that glides is elytra to Bedrock\'s game while it is worn', JSON.stringify([worn, wings, holds('ui', 0)]) ===
+    JSON.stringify(['minecraft:elytra "§rDiamond Chestplate" 216', ['BedPlug glides', 'BedPlug stops gliding'], 'minecraft:diamond_chestplate "" 264']), short([worn, wings, holds('ui', 0)]))
+  await run('/clear BedPlug minecraft:diamond_chestplate')
   await run('/item replace entity BedPlug armor.chest with air'); await run(home)
   for (let i = 0; i < 3; i++) { input(c, at0); await sleep(50) }
 

@@ -107,7 +107,7 @@ numbers and settings.
 | Emptying a bundle into the world | Hold use, and the stacks come out one after another | One stack for each press. You can also take out part of a stack | **Can't fix**: bundles work differently in the two games |
 | Filling a bottle with water | Looks for water where you aim | Goes by the block you clicked | **Can't fix**: Bedrock tells the server only the block |
 | Being burned, poisoned or hurt by cactus while running | You stop short for a moment | You run on | As in each edition's own game |
-| Attribute changes (by commands, data packs or special items) | All of them work | Speed, jump strength and health work. Some others that your own game has to carry out, such as gravity and step height, do nothing | **Can't fix**: Bedrock's player doesn't have them |
+| Attribute changes (by commands, data packs or special items) | All of them work | Speed, jump strength, digging speed and health work. Some others that your own game has to carry out, such as gravity and step height, do nothing | **Can't fix**: Bedrock's player doesn't have them |
 
 ### Crafting, items and the inventory
 
@@ -160,6 +160,7 @@ numbers and settings.
 | Carts in worlds with the "minecart improvements" experiment | Smooth | Less smooth | **Limit**: Bedrock can't be told the way a cart took, only where it is |
 | Dimensions from data packs | Any height, and their own sky | Only from −512 to 512, with the sky of the Overworld, the Nether or the End | **Can't fix** |
 | Songs, paintings and kinds of animals from data packs | Their own | Their own, if the pack with the recordings and pictures [lies in `plugins/`](../plugin-sdk/guide/addons.md#data-packs-and-packs-that-are-both). Otherwise silence, and one of the game's own paintings and animals | **Can't fix** without the pack: a player's game has to have the files |
+| Things that let their wearer glide, from data packs or plugins (a chestplate with wings) | The wearer sees what they wear | The wearer sees the game's own elytra, in the slot and on their back. Everybody else sees what it is. One worn on the head, the legs or the feet does not glide | **Limit**: Bedrock's game glides with its own elytra on the chest only |
 | Armour trims from data packs | Seen on the armour, as the pack has them | Not on the armour. Below its name stands what it is trimmed with | **Limit**: Bedrock's game lays only its own patterns over armour |
 | Burning mobs with Vibrant Visuals | Not there | The fire can be black | **Can't fix**: a mistake in Bedrock itself, also reported by players of [Mojang's game](https://feedback.minecraft.net/hc/en-us/community/posts/45809982812429) |
 

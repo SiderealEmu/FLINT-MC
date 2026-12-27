@@ -5,6 +5,9 @@
 //! themself again. Only the look is changed: they run, fight and die as ever, and the player list
 //! still names them.
 //!
+//! The paper wings go with either of them. They are a chestplate that glides (`ArmourSpec::glides`)
+//! and of which nothing but the wings is seen, for as long as paper lasts.
+//!
 //! `/mask as <what> [more]` makes operators look like anything there is: `/mask as sheep {Color:14b}`,
 //! `/mask as gems:ruby_beetle`. `/mask off` ends it, and `/mask who <player>` tells who is behind it.
 
@@ -45,12 +48,26 @@ impl Plugin for Masks {
         let mask = |id: &str, name: &str, picture: &[u8], worn: &[u8]| {
             CustomItem::new(id, name, picture).armour(ArmourSpec::new(ArmourPiece::Helmet, ArmourLook::Leather).protection(0).worn(worn).no_shade())
         };
+        let wings = ArmourSpec::new(ArmourPiece::Chestplate, ArmourLook::Leather)
+            .protection(0)
+            .durability(60)
+            .glides()
+            .worn(&[])
+            .wings(include_bytes!("../assets/paper_wings_worn.png"));
         Content::new()
+            .item(CustomItem::new("paper_wings", "Paper Wings", include_bytes!("../assets/paper_wings.png")).armour(wings))
             .item(mask("fox_mask", "Fox Mask", include_bytes!("../assets/fox_mask.png"), include_bytes!("../assets/fox_mask_worn.png")))
             .item(mask("stranger_mask", "Stranger's Mask", include_bytes!("../assets/stranger_mask.png"), include_bytes!("../assets/stranger_mask_worn.png")))
             .skin("stranger", include_bytes!("../assets/stranger.png"), false)
             .recipe(CustomRecipe::shaped("fox_mask", &["o o", "ooo", " w "]).key('o', "minecraft:orange_wool").key('w', "minecraft:white_wool").makes(FOX, 1))
             .recipe(CustomRecipe::shaped("stranger_mask", &["pap"]).key('p', "minecraft:purple_wool").key('a', "minecraft:amethyst_shard").makes(STRANGER, 1))
+            .recipe(
+                CustomRecipe::shaped("paper_wings", &["pdp", "psp", "p p"])
+                    .key('p', "minecraft:paper")
+                    .key('d', "minecraft:purple_dye")
+                    .key('s', "minecraft:string")
+                    .makes("masks:paper_wings", 1),
+            )
     }
 
     fn enable() -> Result<Self, String> {

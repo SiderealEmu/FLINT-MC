@@ -71,6 +71,8 @@ pub enum Act {
     LookAt(Target),
     Sneak(bool),
     Jump,
+    /// Glide with what they wear, from a jump if they stand.
+    Glide,
     /// Take a slot of the hotbar in hand, or the one with an item.
     Select(Pick),
     /// The use button: in the air, on a side of a block, on something living.
@@ -245,7 +247,7 @@ const SIDES: [&str; 6] = ["bottom", "top", "north", "south", "west", "east"];
 
 /// What a line about a player can say, for whoever wrote one that is none of them.
 const VERBS: &str = "\
-joins, leaves, says, runs, sees, does not see, hears, does not hear, has, holds, walks to, looks at, sneaks, stands up, jumps, selects, uses, releases, hits, \
+joins, leaves, says, runs, sees, does not see, hears, does not hear, has, holds, walks to, looks at, sneaks, stands up, jumps, glides, selects, uses, releases, hits, \
 breaks, drops, presses, fills, sends, closes, clicks, buys, respawns, is";
 
 /// The longest that a line waits: ten minutes.
@@ -592,6 +594,7 @@ fn act(name: &str, r: &mut Rest) -> Result<Act, String> {
         "sneaks" => Act::Sneak(true),
         "stands" if r.takes("up") => Act::Sneak(false),
         "jumps" => Act::Jump,
+        "glides" => Act::Glide,
         "selects" => Act::Select(r.pick()?),
         "uses" if r.done() => Act::Use(None),
         "uses" => match r.target()? {

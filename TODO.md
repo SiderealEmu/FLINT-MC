@@ -1115,12 +1115,14 @@ side ([guide](plugin-sdk/README.md), in chapters).
   `spawn_rules` (API 0.143, [guide](plugin-sdk/guide/mobs.md#changing-the-games-own-mobs))
 - [x] Another picture for one of the game's own blocks, items or mobs: one PNG for players of both editions (API 0.142,
   [guide](plugin-sdk/guide/sounds.md#other-pictures-for-the-games-own-things))
+- [x] Chestplates of plugins that glide, and wings with a picture of their own (API 0.144,
+  [guide](plugin-sdk/guide/items.md#food-tools-armour-and-shields)). Looked at in Java's game, with a scripted client only on Bedrock
 - [x] Resource packs for Java (`.zip`) in the plugins folder, for players of both editions
   ([guide](plugin-sdk/guide/addons.md#resource-packs-for-java))
   - [x] Items with a look of their own (`item_model`, `custom_model_data`, models of boxes, armour), which Bedrock players
     are told of as items ([guide](plugin-sdk/guide/addons.md#items-with-a-look-of-their-own))
-  - [x] Things that data packs make of the game's own items alone: one that looks like another, that is eaten, worn or used like a wand.
-    Checked with scripted clients only
+  - [x] Things that data packs make of the game's own items alone: one that looks like another, that is eaten, worn or used like a wand,
+    or that lets its wearer glide. Checked with scripted clients only
   - [x] A data pack in the same file, or alone ([guide](plugin-sdk/guide/addons.md#data-packs-and-packs-that-are-both)), and the pack's
     own words in every player's language
   - [x] Bottles in the colour of what is in them, for potions the game does not have

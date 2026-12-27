@@ -136,6 +136,9 @@ fn picture_of(s: &ItemStack, items: &[Item], own: Option<&Item>) -> Option<(usiz
         return None;
     }
     if let Some(own) = own {
+        if own.uses.as_ref().is_some_and(|u| u.only_wings) {
+            return None;
+        }
         let at = plugins_armour(items).position(|(it, ..)| it.id == own.id)?;
         return Some((2 * MATERIALS.len() + at, 0xFF_FFFF));
     }

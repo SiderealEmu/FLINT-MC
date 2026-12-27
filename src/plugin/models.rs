@@ -538,6 +538,14 @@ pub fn java_elements(elements: &[Element], keys: &[impl AsRef<str>]) -> Json {
     elements.iter().map(one).collect()
 }
 
+/// The elements of a whole block that gives light, for a model below vanilla's `block/cube`. A block of the game itself
+/// is drawn at least as bright as the light it gives; the block that carries this one gives none, so its model says it.
+pub fn java_glowing_cube(light: u8) -> Json {
+    let faces: serde_json::Map<_, _> =
+        FACES.iter().map(|(_, face)| (face.java().into(), json!({ "texture": format!("#{}", face.java()), "cullface": face.java() }))).collect();
+    json!([{ "from": [0, 0, 0], "to": [16, 16, 16], "light_emission": light, "faces": faces }])
+}
+
 /// The model's files in the Java resource pack: its item definition (what `item_model`
 /// names), the block model and the pictures.
 pub fn java_files(m: &Model, zip: &mut Zip) {

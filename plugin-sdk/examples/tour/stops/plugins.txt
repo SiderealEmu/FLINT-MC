@@ -415,6 +415,24 @@ needs masks
 see Put the mask on, and look at yourself from outside. (Java: F5. Bedrock: the camera in the settings.) A fox is there, or you wear a fox's mask.
 see Take it off, and you are yourself again.
 
+stop Paper wings
+needs masks
+/summon minecraft:armor_stand ~ ~ ~4 {Tags:["tour","tour_wings"]}
+/item replace entity @e[tag=tour_wings,distance=..12] armor.chest with masks:paper_wings
+/give @s masks:paper_wings
+/give @s minecraft:firework_rocket 8
+see The stand ahead of you turns its back. It has two wings of folded paper with a purple edge, and no chestplate that goes with them.
+see Put the other pair on. Jump, jump again in the air, and use a rocket: you fly as with elytra. (On Bedrock you see grey elytra on yourself; everybody else sees the paper.)
+
+stop Goggles and a pick
+needs frostfall
+/gamemode survival @s
+/execute as @s run function frostfall:gear
+/fill ~-2 ~ ~4 ~2 ~2 ~4 minecraft:stone
+/fill ~-2 ~3 ~4 ~2 ~3 ~4 minecraft:snow_block
+see Put the Snow Goggles on. A dark rim with a light edge and a notch for the nose is round your view, and what you see through it has a touch of blue. (On Bedrock the blue is made of small dots.)
+see Dig the wall with the Ice Pick, stone and snow. Each block is gone after a moment, and the next one begins at once. No block comes back.
+
 stop Skins
 needs wardrobe
 types /skin

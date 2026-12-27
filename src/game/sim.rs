@@ -4360,12 +4360,16 @@ impl Sim {
         let per_tick = destroy_progress(&self.world, p, state);
         let ticks = dig_ticks(per_tick);
         let bedrock = p.snap.edition == Edition::Bedrock;
+        let sooner = d.ticks != ticks && beside_their_game(&self.world, p, state, per_tick).is_lt();
         // (A Bedrock game shows no cracks where a block breaks late while the next one is dug.)
         let shown = !(late && bedrock && p.dig.is_some());
         let Some(d) = (if late { p.late_dig.as_mut() } else { p.dig.as_mut() }) else { return };
         d.done += per_tick;
         let progress = d.progress(per_tick, tick, bedrock);
         let new_pace = std::mem::replace(&mut d.ticks, ticks) != ticks;
+        if bedrock && new_pace {
+            d.when_due = sooner;
+        }
         // (From stage 10 on nothing is to be seen, as with -1.)
         let through = progress >= 1.0 && (late || when_due);
         let stage = if through && when_due { -1 } else { (progress * 10.0) as i32 as i8 };
@@ -4831,7 +4835,8 @@ impl Sim {
                     }
                 } else {
                     let stage = (per_tick * 10.0) as i8;
-                    let dig = DigState { x, y, z, start: self.tick, face, stage, when_due: false, done: per_tick, ticks: dig_ticks(per_tick) };
+                    let when_due = beside_their_game(&world, p, state, per_tick).is_lt();
+                    let dig = DigState { x, y, z, start: self.tick, face, stage, when_due, done: per_tick, ticks: dig_ticks(per_tick) };
                     self.dig_begins(id, dig);
                 }
             }
@@ -4884,6 +4889,10 @@ impl Sim {
                 } else if p.late_dig.is_none() {
                     let begun = DigState { x, y, z, start, face, stage, when_due: false, done: progress, ticks: dig_ticks(per_tick) };
                     p.late_dig = Some(p.dig.take().unwrap_or(begun));
+                    // (Their game has it gone, and does not know better.)
+                    if beside_their_game(&world, p, state, per_tick).is_gt() {
+                        self.resend_block(id, [x, y, z]);
+                    }
                 }
             }
         }
@@ -7022,12 +7031,32 @@ fn in_reach(p: &Player, x: i32, y: i32, z: i32, buffer: f64) -> bool {
 
 /// Vanilla `BlockBehaviour.getDestroyProgress`: the fraction of a block mined per tick.
 fn destroy_progress(world: &World, p: &Player, state: u16) -> f32 {
-    progress_of(world, p, state, false)
+    progress_of(world, p, state, Pace::Now)
 }
 
 /// The same for one who stands on dry land.
 fn destroy_progress_at_best(world: &World, p: &Player, state: u16) -> f32 {
-    progress_of(world, p, state, true)
+    progress_of(world, p, state, Pace::AtBest)
+}
+
+/// A Bedrock player's dig beside what their own game believes of it: less, if the block is through sooner. That game counts by
+/// the item itself, by its enchantments and by effects. It knows neither of another `tool` that a data pack gave the item nor
+/// of attributes, and would go on digging for long after the block is through, or have it gone too soon.
+fn beside_their_game(world: &World, p: &Player, state: u16, per_tick: f32) -> std::cmp::Ordering {
+    if p.snap.edition != Edition::Bedrock {
+        return std::cmp::Ordering::Equal;
+    }
+    // (For ever is the longest.)
+    let long = |per_tick| dig_ticks(per_tick).wrapping_sub(1);
+    long(per_tick).cmp(&long(progress_of(world, p, state, Pace::AsBedrockCounts)))
+}
+
+/// Whose count of a dig it is.
+#[derive(Clone, Copy, PartialEq)]
+enum Pace {
+    Now,
+    AtBest,
+    AsBedrockCounts,
 }
 
 /// How long a dig at this pace takes; 0 is for ever.
@@ -7035,7 +7064,8 @@ fn dig_ticks(per_tick: f32) -> u16 {
     if per_tick > 0.0 { (1.0 / per_tick).ceil().min(60000.0) as u16 } else { 0 }
 }
 
-fn progress_of(world: &World, p: &Player, state: u16, best: bool) -> f32 {
+fn progress_of(world: &World, p: &Player, state: u16, pace: Pace) -> f32 {
+    let (best, told) = (pace == Pace::AtBest, pace != Pace::AsBedrockCounts);
     let reg = registry();
     let info = reg.info(state);
     // (A Bedrock game counts by its own numbers: by Java's its block would break too late.)
@@ -7048,12 +7078,13 @@ fn progress_of(world: &World, p: &Player, state: u16, best: bool) -> f32 {
     // nothing: 0 / 0 is never enough.)
     let block = reg.block_index(state);
     let tool = p.inv.held();
-    let t = tool.tool();
+    let t = if told { tool.tool() } else { tool.usual_tool() };
     // Vanilla Player.getDestroySpeed.
     use super::{attribute, effect};
     let mut speed = t.as_ref().map_or(1.0, |t| t.speed(block));
     if speed > 1.0 {
-        speed += p.attr(attribute::MINING_EFFICIENCY) as f32;
+        let own = tool.enchantment_level("efficiency") as f32;
+        speed += if told { p.attr(attribute::MINING_EFFICIENCY) as f32 } else if own > 0.0 { own * own + 1.0 } else { 0.0 };
     }
     let dig_boost = p.effect_level(effect::HASTE).max(p.effect_level(effect::CONDUIT_POWER));
     if dig_boost > 0 {
@@ -7062,11 +7093,14 @@ fn progress_of(world: &World, p: &Player, state: u16, best: bool) -> f32 {
     if let Some(f) = p.effect(effect::MINING_FATIGUE) {
         speed *= 0.3f64.powi(f.amplifier as i32 + 1) as f32;
     }
-    speed *= p.attr(mob::types_gen::attr::BLOCK_BREAK_SPEED) as f32;
+    if told {
+        speed *= p.attr(mob::types_gen::attr::BLOCK_BREAK_SPEED) as f32;
+    }
     let e = p.eye();
     let head = world.get_block(e[0].floor() as i32, e[1].floor() as i32, e[2].floor() as i32);
     if is_water(head) && !best {
-        speed *= p.attr(attribute::SUBMERGED_MINING_SPEED) as f32;
+        let aqua = p.inv.slots[inventory::HEAD].enchantment_level("aqua_affinity") > 0;
+        speed *= if told { p.attr(attribute::SUBMERGED_MINING_SPEED) as f32 } else if aqua { 1.0 } else { 0.2 };
     }
     if !p.on_ground() && !best {
         speed /= 5.0;

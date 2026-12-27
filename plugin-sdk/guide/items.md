@@ -162,6 +162,28 @@ Content::new()
   at the edges: Bedrock players with a wide field of view see them go on, and those with a narrow
   one do not see them.
 
+  `glides()` lets whoever wears a chestplate fly with it as with elytra. It wears off by one each second of it, and has the wings of
+  the game's elytra on its back, or `wings(picture)`: a PNG laid out as the game's `textures/entity/equipment/wings/elytra.png`, 64x32 (or
+  two, four or eight times that), one wing that is mirrored for the other. A cape of wings that carries nobody is `wings` alone, and
+  wings with no chestplate to be seen have an empty picture for `worn`, as the paper wings of the
+  [`masks`](../examples/masks/src/lib.rs) example do:
+
+  ```rust
+  use flint_plugin::prelude::*;
+
+  CustomItem::new("paper_wings", "Paper Wings", include_bytes!("../assets/paper_wings.png")).armour(
+      ArmourSpec::new(ArmourPiece::Chestplate, ArmourLook::Leather)
+          .protection(0)
+          .durability(60)
+          .glides()
+          .worn(&[])
+          .wings(include_bytes!("../assets/paper_wings_worn.png")),
+  )
+  ```
+
+  Bedrock's game glides with its own elytra and nothing else. While a Bedrock player wears such a thing, their own game
+  shows them elytra in that slot, by the name of what it is, and on their own back. Everybody else sees what they wear.
+
   A smithing table puts trims on it as on vanilla's armour, over the look it has, and its icon shows the trim's
   material, too.
 - **Shields** (`ShieldSpec::new(picture)`): raised as vanilla's is (Java players hold the use

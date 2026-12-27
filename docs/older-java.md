@@ -22,7 +22,8 @@ sends into what that game understands, and what the game says into today's words
   itself (menus, the look of things, how the player moves) an older game does not have.
 - **Small limits of the oldest games.** Before 1.20.3 a game keeps one resource pack of a
   server, so where a server sends several, the last one counts. Before 1.20.5 the attack lines
-  of an item that stands in for a newer one are written as "+5" instead of "5".
+  of an item that stands in for a newer one are written as "+5" instead of "5". Before 1.21.2 a
+  game glides with elytra only, not with what else data packs and plugins make glide.
 
 ## Setting
 
