@@ -131,13 +131,13 @@ fn twins() -> impl Iterator<Item = Twin> {
     })
 }
 
-/// Whether Bedrock's game has a picture of this name (`blocks/stone`).
 /// The picture of Bedrock's that is the same as this one of Java's (`block/poppy`: `blocks/flower_rose`).
 pub fn on_bedrock(java: &str) -> Option<&'static str> {
     let table = table();
     Some(table.twins[*table.java.get(java)?].bedrock.as_str())
 }
 
+/// Whether Bedrock's game has a picture of this name (`blocks/stone`).
 pub fn bedrock_has(name: &str) -> bool {
     table().bedrock.contains_key(name) || table().only_bedrock.contains(name)
 }
