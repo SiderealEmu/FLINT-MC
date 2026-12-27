@@ -750,6 +750,8 @@ mod textfilter_tests;
 #[cfg(test)]
 mod trigger_tests;
 #[cfg(test)]
+mod moment_tests;
+#[cfg(test)]
 mod gateway_tests;
 #[cfg(test)]
 mod explore_tests;
@@ -845,6 +847,19 @@ enum Body {
     Tnt(Box<explosion::Tnt>),
 }
 
+/// What players picked up and nobody has heard of yet.
+#[derive(Default)]
+struct Taken {
+    events: Vec<Event>,
+    /// Items: who took them, the stack, and who threw it.
+    items: Vec<(i32, ItemStack, Option<Uuid>)>,
+    /// What is gone with it.
+    removed: Vec<i32>,
+    /// Experience plugins are asked about, and orbs that may mend something.
+    gained: Vec<(i32, i32)>,
+    mending: Vec<(i32, i32)>,
+}
+
 #[derive(Clone)]
 struct Entity {
     uuid: Uuid,
@@ -915,6 +930,8 @@ struct Entity {
     /// Plugins have still to hear of it, at the end of this tick (`ask_of_new`): until then nobody
     /// is shown it, takes it or puts it together with another.
     unheard: bool,
+    /// Lit TNT that goes off: out of the world, but what it blows up may still ask what did it.
+    gone: bool,
 }
 
 impl Entity {
@@ -956,6 +973,7 @@ impl Entity {
             more: None,
             ride: None,
             unheard: false,
+            gone: false,
         }
     }
 
@@ -1584,10 +1602,26 @@ impl Sim {
 
     /// Open a block's screen for a player (closing whatever was open).
     fn open_screen(&mut self, id: i32, kind: MenuKind, block: [i32; 3]) {
+        let Some((kind, sources)) = self.screen_of(id, kind, block) else { return };
+        let boxes = matches!(kind, MenuKind::Chest(_) | MenuKind::Playlist | MenuKind::ShulkerBox | MenuKind::EnderChest);
+        let state = self.world.get_block(block[0], block[1], block[2]);
+        self.open_screen_of(id, kind, block, sources);
+        // (These count also where a lock, or a plugin, keeps it shut.)
+        if self.players.get(&id).is_some_and(|p| p.gamemode != 3) {
+            self.open_stats(id, kind, state);
+        }
+        // Piglins mind who opens a chest, barrel, shulker box or ender chest.
+        if boxes && !registry().is_custom(state) {
+            self.anger_nearby_piglins(id, true);
+        }
+    }
+
+    /// What a block's screen shows: its kind and where the items are. None if the block cannot be opened.
+    fn screen_of(&mut self, id: i32, kind: MenuKind, block: [i32; 3]) -> Option<(MenuKind, Vec<Store>)> {
         let world = self.world.clone();
         let [x, y, z] = block;
         let state = world.get_block(x, y, z);
-        let Some(spectator) = self.players.get(&id).map(|p| p.gamemode == 3) else { return };
+        let spectator = self.players.get(&id)?.gamemode == 3;
         // Where the items are, and whether the block can be opened at all.
         let mut kind = kind;
         let mut sources = Vec::new();
@@ -1598,14 +1632,14 @@ impl Sim {
             k if k.is_work() => {}
             MenuKind::EnderChest => {
                 if conductor_above(&world, x, y, z) {
-                    return;
+                    return None;
                 }
                 sources.push(Store::Ender);
             }
             MenuKind::Chest(_) if registry().is_custom(state) => sources.push(Store::Block(block)),
             MenuKind::Chest(_) => {
                 if conductor_above(&world, x, y, z) || self.cat_on_chest(block) {
-                    return;
+                    return None;
                 }
                 sources.push(Store::Block(block));
                 if let Some((px, pz)) = crate::world::encode::chest_partner(x, z, state) {
@@ -1613,7 +1647,7 @@ impl Sim {
                     let r = registry();
                     if r.block_of(other).name == r.block_of(state).name && crate::world::encode::chest_partner(px, pz, other) == Some((x, z)) {
                         if conductor_above(&world, px, y, pz) || self.cat_on_chest([px, y, pz]) {
-                            return;
+                            return None;
                         }
                         // Vanilla's double chest: the RIGHT half's slots come first.
                         if r.prop(state, "type") == Some("right") {
@@ -1633,11 +1667,11 @@ impl Sim {
             MenuKind::ShulkerBox => {
                 // (`getMenuProvider`, which spectators go by, does not ask.)
                 if !spectator && !self.eng.box_lids.contains_key(&block) && self.lid_blocked(block, state) {
-                    return;
+                    return None;
                 }
                 sources.push(Store::Block(block));
             }
-            MenuKind::Inventory => return,
+            MenuKind::Inventory => return None,
             _ => sources.push(Store::Block(block)),
         }
         for s in &sources {
@@ -1645,14 +1679,15 @@ impl Sim {
                 self.load_container(pos);
             }
         }
-        if !spectator {
-            self.open_stats(id, kind, state);
-        }
-        // Piglins mind who opens a chest, barrel, shulker box or ender chest.
+        Some((kind, sources))
+    }
+
+    fn open_screen_of(&mut self, id: i32, kind: MenuKind, block: [i32; 3], sources: Vec<Store>) {
+        let world = self.world.clone();
+        let [x, y, z] = block;
+        let state = world.get_block(x, y, z);
         let plugins = registry().is_custom(state);
-        if !plugins && matches!(kind, MenuKind::Chest(_) | MenuKind::Playlist | MenuKind::ShulkerBox | MenuKind::EnderChest) {
-            self.anger_nearby_piglins(id, true);
-        }
+        let Some(spectator) = self.players.get(&id).map(|p| p.gamemode == 3) else { return };
         // A lock (vanilla `LockCode`) needs a matching item in the main hand.
         let held = self.players.get(&id).map(|p| p.inv.held().clone()).unwrap_or_default();
         let mut locked = sources.iter().any(|s| matches!(s, Store::Block(pos) if self.containers.get(pos).is_some_and(|c| !lock_opens(c.rest.get("lock"), &held))));
@@ -1742,7 +1777,7 @@ impl Sim {
         // (A Bedrock client opens a chest screen on a chest only, so for a plugin's block it
         // is shown one of its own: `plugin_menu.rs`.)
         p.send(Event::OpenScreen { window, kind, block: (!plugins).then_some(block), title, entity: None });
-        self.resync(id);
+        self.screen_begins(id);
         if self.doer.is_some() {
             self.players.get_mut(&id).unwrap().menu.unseen = true;
         } else if !spectator {
@@ -2194,6 +2229,13 @@ impl Sim {
             self.award_xp(at, xp);
         }
         self.learn_recipes(id, &learned);
+    }
+
+    /// `ServerPlayer.initMenu`, right after the client was told of a new screen: all it shows of the
+    /// player's inventory counts as new for `inventory_changed`, then the client gets its contents.
+    fn screen_begins(&mut self, id: i32) {
+        self.tell_inventory(id);
+        self.resync(id);
     }
 
     /// Resend a player's whole open screen (after a click the client predicted differently).
@@ -4570,6 +4612,18 @@ impl Sim {
         if let Some(p) = self.players.get_mut(&id) {
             p.hurt_time = p.hurt_time.saturating_sub(1);
         }
+        // `tickDeath`, before the effects have their turn.
+        if let Some(p) = self.players.get_mut(&id).filter(|p| p.dead) {
+            p.death_ticks += 1;
+            if p.death_ticks == 20 {
+                // The body vanishes for everyone else in a puff of smoke.
+                self.broadcast(Event::Poof { id });
+                self.body_off_its_seat(id);
+                self.screens_go(id);
+                self.body_vanishes(id);
+                self.player_effects_end(id);
+            }
+        }
         self.forget_who_hurt(id);
         self.tick_effects(id);
         // A sneaking or seated Bedrock player holds its shield up whenever it can: again once an axe's
@@ -4589,15 +4643,6 @@ impl Sim {
             // (The body can still be dressed.)
             if !p.laid_to_rest() && p.changed_clothes() {
                 p.dress();
-            }
-            p.death_ticks += 1;
-            if p.death_ticks == 20 {
-                // The body vanishes for everyone else in a puff of smoke (`tickDeath`).
-                self.broadcast(Event::Poof { id });
-                self.body_off_its_seat(id);
-                self.screens_go(id);
-                self.body_vanishes(id);
-                self.player_effects_end(id);
             }
             return;
         }
@@ -6128,11 +6173,6 @@ impl Sim {
         let slot = if u.hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let stack = p.inv.slots[slot].clone();
         let (food, drink) = (stack.food(), stack.is_drunk());
-        if let Some(f) = &food {
-            p.food = (p.food as u32 + f.nutrition as u32).min(20) as u8;
-            p.saturation = (p.saturation + f.saturation).clamp(0.0, p.food as f32);
-            p.health_dirty = true;
-        }
         let told = !at_once || p.snap.edition == Edition::Bedrock;
         if told {
             p.send(Event::UseFinished { stack: stack.clone(), drink });
@@ -6219,7 +6259,7 @@ impl Sim {
         // A blow at a falling block or lit TNT does nothing, but it is heard.
         if let Some(bb) = self.entities.get(&target).filter(|e| matches!(e.body, Body::Falling(_) | Body::Tnt(_))).map(|e| e.bb()) {
             if let Some(h) = self.melee_begin(id, target, &bb, None, false) {
-                self.melee_end(id, &h, false, target, &bb);
+                self.melee_end(id, &h, false, target, &bb, None);
             }
             return self.post_piercing(id);
         }
@@ -6421,7 +6461,7 @@ impl Sim {
         let absorbed = dealt - rest;
         p.absorption = (p.absorption - absorbed).max(0.0);
         dealt = rest;
-        p.health = (p.health - dealt).min(p.max_health());
+        p.health = (p.health - dealt).min(p.max_health()).max(0.0);
         p.health_dirty = true;
         if dealt != 0.0 {
             p.add_exhaustion(kind.exhaustion());
@@ -6899,97 +6939,128 @@ impl Sim {
     fn pickups(&mut self, only: Option<i32>) {
         // (player, item) pairs a plugin said no to this tick.
         let denied = self.plugin_pickups(only);
-        let ask_xp = self.plugins.wants(crate::plugin::Ev::Experience);
-        let mut gained: Vec<(i32, i32)> = Vec::new();
-        let (ask_mend, mut mending) = (self.plugins.wants(crate::plugin::Ev::Mend), Vec::new());
-        let mut removed = Vec::new();
-        let mut events = Vec::new();
-        // Items someone threw: who took them, who threw them, and the stack.
-        let mut thrown: Vec<(i32, Uuid, ItemStack)> = Vec::new();
-        let mut taken: Vec<(i32, u16, i32)> = Vec::new();
+        let mut taken = Taken::default();
         for id in self.takers(only) {
-            let Some(p) = self.players.get_mut(&id) else { continue };
-            let body = p.bb();
-            // `Player.aiStep`: a rider reaches around the mount too.
-            let mount = p.vehicle.and_then(|v| match self.mobs.list.get(&v) {
-                Some(m) => (!m.removed).then(|| m.bb()),
-                None => self.entities.get(&v).map(|e| Aabb::at(e.pos, e.size(), e.size())),
-            });
-            let reach = match mount {
-                Some(m) => {
-                    let (a, b): ([f64; 3], [f64; 3]) = (std::array::from_fn(|i| body.min[i].min(m.min[i])), std::array::from_fn(|i| body.max[i].max(m.max[i])));
-                    Aabb { min: a, max: b }.inflate(1.0, 0.0, 1.0)
+            for eid in self.lies_around(id) {
+                if denied.contains(&(id, eid)) {
+                    continue;
                 }
-                None => body.inflate(1.0, 0.5, 1.0),
-            };
-            let near = self.entities.near(&reach).into_iter().filter(|e| !e.unheard).map(|e| (matches!(e.body, Body::Xp { .. }), e.listed.id));
-            // The items one after the other, then one of the orbs, whichever.
-            let (orbs, mut near): (Vec<_>, Vec<_>) = near.partition(|e| e.0);
-            if p.xp_delay == 0 && !orbs.is_empty() {
-                near.push(orbs[fastrand::usize(0..orbs.len())]);
-            }
-            for (_, eid) in near {
-                let Some(e) = self.entities.get_mut(&eid).filter(|_| !removed.contains(&eid)) else { continue };
-                let (owner, thrower) = e.more.as_ref().map_or((None, None), |m| (m.owner, m.thrower));
-                match &mut e.body {
-                    Body::Item { stack, pickup_delay } => {
-                        if *pickup_delay != 0 || owner.is_some_and(|o| o != p.snap.uuid) || denied.contains(&(p.snap.id, eid)) {
-                            continue;
-                        }
-                        let rest = p.add_item(stack.clone());
-                        if !rest.is_empty() {
-                            // (Nobody hears of a part being taken.)
-                            if rest.count < stack.count {
-                                *stack = rest;
-                                events.push(Event::EntityChanged { now: e.changed(eid), was: None });
-                            }
-                            continue;
-                        }
-                        if let Some(t) = thrower {
-                            thrown.push((p.snap.id, t, stack.clone()));
-                        }
-                        taken.push((p.snap.id, stack.id, stack.count as i32));
-                        events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: stack.count, orb: None });
-                        removed.push(eid);
-                    }
-                    Body::Falling(_) | Body::Tnt(_) => {}
-                    Body::Xp { value, count } => {
-                        p.xp_delay = 2;
-                        let v = *value as i32;
-                        let left = if ask_mend { 0 } else { enchant_fx::mend(p, v) };
-                        if ask_mend {
-                            mending.push((p.snap.id, v));
-                        } else if left > 0 && ask_xp {
-                            gained.push((p.snap.id, left));
-                        } else if left > 0 {
-                            p.give_xp(left);
-                        }
-                        events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: 1, orb: Some(e.pos) });
-                        *count -= 1;
-                        if *count == 0 {
-                            removed.push(eid);
-                        }
-                    }
+                self.takes(id, eid, &mut taken);
+                // Somebody may notice: one thing is over with all of it before the next is taken.
+                if only.is_some() {
+                    self.is_taken(&mut taken, only);
                 }
             }
         }
-        for &id in &removed {
-            self.remove_light(id);
+        self.is_taken(&mut taken, None);
+    }
+
+    /// What a player who picks things up touches (`Player.aiStep`): the items one after the other,
+    /// then one of the orbs, whichever.
+    fn lies_around(&self, id: i32) -> Vec<i32> {
+        let Some(p) = self.players.get(&id) else { return Vec::new() };
+        let body = p.bb();
+        // (A rider reaches around the mount too.)
+        let mount = p.vehicle.and_then(|v| match self.mobs.list.get(&v) {
+            Some(m) => (!m.removed).then(|| m.bb()),
+            None => self.entities.get(&v).map(|e| Aabb::at(e.pos, e.size(), e.size())),
+        });
+        let reach = match mount {
+            Some(m) => {
+                let (a, b): ([f64; 3], [f64; 3]) = (std::array::from_fn(|i| body.min[i].min(m.min[i])), std::array::from_fn(|i| body.max[i].max(m.max[i])));
+                Aabb { min: a, max: b }.inflate(1.0, 0.0, 1.0)
+            }
+            None => body.inflate(1.0, 0.5, 1.0),
+        };
+        let near = self.entities.near(&reach).into_iter().filter(|e| !e.unheard).map(|e| (matches!(e.body, Body::Xp { .. }), e.listed.id));
+        let (orbs, near): (Vec<_>, Vec<_>) = near.partition(|e| e.0);
+        let mut near: Vec<i32> = near.into_iter().map(|e| e.1).collect();
+        if p.xp_delay == 0 && !orbs.is_empty() {
+            near.push(orbs[fastrand::usize(0..orbs.len())].1);
         }
-        for ev in events {
+        near
+    }
+
+    /// `playerTouch` of an item or orb.
+    fn takes(&mut self, id: i32, eid: i32, t: &mut Taken) {
+        let (ask_xp, ask_mend) = (self.plugins.wants(crate::plugin::Ev::Experience), self.plugins.wants(crate::plugin::Ev::Mend));
+        let (Some(p), Some(e)) = (self.players.get_mut(&id), self.entities.get_mut(&eid).filter(|_| !t.removed.contains(&eid))) else { return };
+        let (owner, thrower) = e.more.as_ref().map_or((None, None), |m| (m.owner, m.thrower));
+        match &mut e.body {
+            Body::Item { stack, pickup_delay } => {
+                if *pickup_delay != 0 || owner.is_some_and(|o| o != p.snap.uuid) {
+                    return;
+                }
+                let rest = p.add_item(stack.clone());
+                if !rest.is_empty() {
+                    // (Nobody hears of a part being taken.)
+                    if rest.count < stack.count {
+                        *stack = rest;
+                        t.events.push(Event::EntityChanged { now: e.changed(eid), was: None });
+                    }
+                    return;
+                }
+                t.items.push((id, stack.clone(), thrower));
+                t.events.push(Event::TakeItem { collector: id, item: eid, count: stack.count, orb: None });
+                t.removed.push(eid);
+            }
+            Body::Falling(_) | Body::Tnt(_) => {}
+            Body::Xp { value, count } => {
+                p.xp_delay = 2;
+                let v = *value as i32;
+                let left = if ask_mend { 0 } else { enchant_fx::mend(p, v) };
+                if ask_mend {
+                    t.mending.push((id, v));
+                } else if left > 0 && ask_xp {
+                    t.gained.push((id, left));
+                } else if left > 0 {
+                    p.give_xp(left);
+                }
+                t.events.push(Event::TakeItem { collector: id, item: eid, count: 1, orb: Some(e.pos) });
+                *count -= 1;
+                if *count == 0 {
+                    t.removed.push(eid);
+                }
+            }
+        }
+    }
+
+    /// Everybody hears of it. `by`: the one who took it, if somebody may notice in which order.
+    fn is_taken(&mut self, t: &mut Taken, by: Option<i32>) {
+        let t = std::mem::take(t);
+        for ev in t.events {
             self.broadcast(ev);
         }
-        if !removed.is_empty() {
-            self.broadcast(Event::EntitiesRemoved(removed));
+        if let Some(id) = by.filter(|_| !t.items.is_empty()) {
+            // `ServerPlayer.take`: advancements hear of the inventory while the item, empty now, is
+            // still there.
+            for eid in &t.removed {
+                if let Some(Body::Item { stack, .. }) = self.entities.get_mut(eid).map(|e| &mut e.body) {
+                    *stack = ItemStack::EMPTY;
+                }
+            }
+            self.tell_inventory(id);
         }
-        for (id, item, n) in taken {
-            self.award_item_stat(id, super::stats::PICKED_UP, item, n);
+        for &id in &t.removed {
+            self.remove_light(id);
         }
-        for (id, thrower, stack) in thrown {
-            self.thrown_item_taken(id, thrower, &stack);
+        if !t.removed.is_empty() {
+            self.broadcast(Event::EntitiesRemoved(t.removed));
         }
-        self.plugin_experience(gained);
-        self.plugin_mend(mending);
+        for (id, stack, _) in &t.items {
+            self.award_item_stat(*id, super::stats::PICKED_UP, stack.id, stack.count as i32);
+        }
+        for (id, stack, thrower) in t.items {
+            if let Some(thrower) = thrower {
+                self.thrown_item_taken(id, thrower, &stack);
+            }
+        }
+        if !t.gained.is_empty() {
+            self.plugin_experience(t.gained);
+        }
+        if !t.mending.is_empty() {
+            self.plugin_mend(t.mending);
+        }
     }
 
     /// `LivingEntity.onItemPickup` and `ServerPlayer.onItemPickup`: a player or mob took an

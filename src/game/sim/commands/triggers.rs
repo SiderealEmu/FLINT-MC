@@ -458,11 +458,21 @@ impl Sim {
     /// (or of those listed in `only`) that passes `test` and then its `player` condition.
     /// Conditions are tested in the player's level, those of the deed where it was done.
     fn fire(&mut self, id: i32, t: usize, only: Option<&[u32]>, test: impl Fn(&Sim, &Ev) -> bool) {
+        self.fire_then(id, t, only, test, |_| ());
+    }
+
+    /// `fire`, with something to do once all conditions were tested and before anything is awarded.
+    fn fire_then(&mut self, id: i32, t: usize, only: Option<&[u32]>, test: impl Fn(&Sim, &Ev) -> bool, then: impl FnOnce(&mut Sim)) {
         let (Some(got), trig) = self.adv_known(id) else { return };
         if trig.get(t).is_empty() {
             return;
         }
         let (got, trig) = (got.clone(), trig.clone());
+        // Vanilla tells of wear as it comes about: what was worn before this is told first.
+        if t != kind::ITEM_DURABILITY_CHANGED && self.players.get(&id).is_some_and(|p| !p.wear_later.is_empty()) {
+            self.adv_worn(id);
+            return self.fire_then(id, t, only, test, then);
+        }
         let list = trig.get(t);
         // Packs that count what one has collected ask for finished advancements every tick, some of
         // them thousands. The answers stay the same until the player's advancements change.
@@ -503,6 +513,7 @@ impl Sim {
             }
             out
         });
+        then(self);
         for n in due {
             self.award(id, list[n].adv, list[n].place);
         }
@@ -1023,8 +1034,27 @@ impl Sim {
     }
 
     /// `CuredZombieVillagerTrigger`.
-    pub(in crate::game::sim) fn adv_cured(&mut self, id: i32, zombie: i32, villager: i32) {
-        self.fire(id, kind::CURED_ZOMBIE_VILLAGER, None, |s, e| s.adv_entity_ok(e.crit.cond("zombie"), e.pos, Some(zombie)) && s.adv_entity_ok(e.crit.cond("villager"), e.pos, Some(villager)));
+    pub(in crate::game::sim) fn adv_cured(&mut self, id: i32, zombie: i32, mut villager: Box<crate::game::mob::Mob>) -> Box<crate::game::mob::Mob> {
+        if !self.adv_wants(id, kind::CURED_ZOMBIE_VILLAGER) {
+            return villager;
+        }
+        if villager.id == 0 {
+            villager.id = self.alloc_id();
+        }
+        // Told while the zombie villager is still there and the villager is not yet: that one is only looked at.
+        let new = villager.id;
+        let gone = |s: &mut Sim, gone: bool| {
+            if let Some(m) = s.mobs.list.get_mut(&zombie) {
+                m.removed = gone;
+            }
+        };
+        gone(self, false);
+        self.mobs.list.insert(new, villager);
+        let mut back = None;
+        let test = |s: &Sim, e: &Ev| s.adv_entity_ok(e.crit.cond("zombie"), e.pos, Some(zombie)) && s.adv_entity_ok(e.crit.cond("villager"), e.pos, Some(new));
+        self.fire_then(id, kind::CURED_ZOMBIE_VILLAGER, None, test, |s| back = s.mobs.list.remove(&new));
+        gone(self, true);
+        back.or_else(|| self.mobs.list.remove(&new)).expect("the villager was put there")
     }
 
     /// `TradeTrigger`: the trader and what the player got.
@@ -1080,15 +1110,10 @@ impl Sim {
         }
     }
 
-    /// A mob took damage: player_hurt_entity for a player who caused it. (Armor stands and what
-    /// does not live are damaged in ways of their own.)
-    pub(in crate::game::sim) fn adv_mob_hurt(&mut self, victim: i32, dmg: &crate::game::mob::Damage, amount: f32) {
-        use crate::game::mob::{MobType, types_gen::id as ty};
-        if !self.mobs.list.get(&victim).is_some_and(|m| m.t.has(MobType::LIVING) && m.ty != ty::ARMOR_STAND) {
-            return;
-        }
+    /// The same for a mob a player hurt (`Action::Harmed`).
+    pub(in crate::game::sim) fn adv_mob_hurt(&mut self, victim: i32, dmg: &crate::game::mob::Damage, dealt: f32, taken: f32) {
         if let Some(a) = dmg.attacker.filter(|a| self.players.contains_key(a)) {
-            self.adv_hurt(a, kind::PLAYER_HURT_ENTITY, dmg, amount, amount, false, Some(victim));
+            self.adv_hurt(a, kind::PLAYER_HURT_ENTITY, dmg, dealt, taken, false, Some(victim));
         }
     }
 
@@ -1158,7 +1183,7 @@ impl Sim {
             None if !alive => vec![(target, ty.to_string())],
             None => return,
         };
-        self.adv_killed_by_arrow(id, &victims, weapon.as_ref());
+        self.lend(arrow, |s| s.adv_killed_by_arrow(id, &victims, weapon.as_ref()));
     }
 
     /// `KilledByArrowTrigger`: what one shot killed (each victim condition takes a
@@ -1512,7 +1537,10 @@ mod tests {
         let curer = s.adv_curer(z, &s.mobs.list[&v]);
         assert_eq!(curer, Some(p));
         assert_eq!(s.adv_curer(v, &s.mobs.list[&v]), None, "only a zombie villager is cured");
-        s.adv_cured(p, z, v);
+        let cured = s.mobs.list.remove(&v).unwrap();
+        let cured = s.adv_cured(p, z, cured);
+        assert!(cured.id == v && s.mobs.list.get(&v).is_none() && s.mobs.list[&z].removed, "the villager comes after it is told of");
+        s.mobs.list.insert(v, cured);
         assert!(done(&s, p, "minecraft:story/cure_zombie_villager"));
         // Total Beelocation: a nest with three bees, broken with silk touch.
         let nest = crate::data::blocks::registry().block("bee_nest").unwrap().default;

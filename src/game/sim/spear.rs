@@ -408,14 +408,13 @@ impl Sim {
         let total = if st.hurts { st.damage + magic } else { 0.0 };
         let fire = weapon.enchantment("fire_aspect");
         let hurt;
-        if self.players.contains_key(&target) {
-            let (old, before) = self.players.get(&target).map_or(([0.0; 3], 0.0), |t| (t.melee.server_vel, t.health));
+        // The health it had, if it is a living being.
+        let mut before = None;
+        if let Some((old, health)) = self.players.get(&target).map(|t| (t.melee.server_vel, t.health)) {
+            before = Some(health);
             hurt = st.hurts && self.hurt(target, total, kind, Some(id), 0.0);
-            if hurt {
-                self.dealt_stats(id, target, before - self.players.get(&target).map_or(0.0, |t| t.health.max(0.0)));
-                if fire > 0 {
-                    self.ignite_player(target, fire as i32 * 80, Lit::by(FireCause::Blow, Some(id)));
-                }
+            if hurt && fire > 0 {
+                self.ignite_player(target, fire as i32 * 80, Lit::by(FireCause::Blow, Some(id)));
             }
             if st.pushes || hurt {
                 self.stab_push_player(target, from, look, st, level, old);
@@ -461,28 +460,16 @@ impl Sim {
                 }
                 m.tracker.force = true;
             };
+            before = self.mobs.list.get(&body).filter(|m| m.t.has(MobType::LIVING) && part.is_none()).map(|m| m.health);
             if st.hurts {
                 let blow = mob::Damage { breach: weapon.enchantment("breach"), ..mob::Damage::by(kind, id) };
-                let living = self.mobs.list.get(&body).is_some_and(|m| m.t.has(MobType::LIVING)) && part.is_none();
-                let Some((h, dealt, total)) = self.strike_mob(id, body, part, blow, total, if living { fire } else { 0 }, push) else { return false };
+                let Some(h) = self.strike_mob(id, body, part, blow, total, if before.is_some() { fire } else { 0 }, push) else { return false };
                 hurt = h;
-                if hurt {
-                    if living {
-                        self.dealt_stats(id, body, dealt);
-                    }
-                    self.adv_mob_hurt(body, &blow, total);
-                }
             } else {
                 hurt = false;
                 if let Some(m) = self.mobs.list.get_mut(&body) {
                     push(m, false, None);
                 }
-            }
-            let now = self.world.game_time();
-            if (hurt || st.pushes)
-                && let Some(a) = self.players.get_mut(&id)
-            {
-                a.hurt_mob = Some((body, now));
             }
         }
         let dismounted = st.dismounts && self.vehicle_of(target).is_some() && !mob_ty.is_some_and(|t| types::is(t, "cannot_be_dismounted_by_item_usage"));
@@ -499,14 +486,17 @@ impl Sim {
             // Mojang's Bedrock server shows a charge's hit as a critical one.
             self.broadcast(Event::Crit { id: target, magic: false });
         }
+        self.sets_last_hurt(id, target, before.is_some());
+        let body = self.dragon_part(target).map_or(target, |(d, _)| d);
+        let lives = self.players.contains_key(&target) || self.mobs.list.get(&body).map(|m| m.ty).or(mob_ty).is_some_and(|t| types::get(t).has(MobType::LIVING));
+        let used = lives && self.weapon_is_used(id, &weapon);
         if hurt {
             self.post_attack(target, &d, (st.hand == 1).then(|| InUse::worn(id, 1)).as_mut());
         }
-        let Some(a) = self.players.get_mut(&id) else { return true };
-        a.add_exhaustion(0.1);
-        let body = self.dragon_part(target).map_or(target, |(d, _)| d);
-        let lives = self.players.contains_key(&target) || self.mobs.list.get(&body).map(|m| m.ty).or(mob_ty).is_some_and(|t| types::get(t).has(MobType::LIVING));
-        self.weapon_landed(id, slot, &weapon, lives, survival);
+        if used && survival {
+            self.weapon_wears(id, slot, &weapon);
+        }
+        self.blow_counts(id, target, before);
         true
     }
 
@@ -673,7 +663,7 @@ impl Sim {
             };
             if st.hurts {
                 let blow = mob::Damage { pos: Some(feet), breach: weapon.enchantment("breach"), ..mob::Damage::by(kind, id) };
-                hurt = self.strike_mob(id, body, part, blow, total, if living { fire } else { 0 }, push).is_some_and(|h| h.0);
+                hurt = self.strike_mob(id, body, part, blow, total, if living { fire } else { 0 }, push).unwrap_or(false);
             } else {
                 hurt = false;
                 if let Some(m) = self.mobs.list.get_mut(&body) {

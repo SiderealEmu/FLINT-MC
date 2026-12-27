@@ -1,0 +1,231 @@
+//! What functions find at the moment an advancement runs them, in the middle of what somebody does: whether
+//! the item is spent by then, the harm done, the entity gone. Compared with vanilla by tools/parity/found.py.
+
+use super::environment_tests::join;
+use super::redstone_tests::{TestSim, sim, st};
+use super::tag_tests::write_pack;
+use super::trigger_tests::run;
+use super::*;
+use crate::game::sim::commands::start_packs::own_process;
+
+/// A player (`p1000`, at 0.5 -60 0.5) for whom a function takes notes whenever one of these triggers is told.
+struct Moments {
+    s: TestSim,
+    p: i32,
+    _news: tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>,
+}
+
+const TOLD: [&str; 10] = [
+    "consume_item",
+    "default_block_use",
+    "effects_changed",
+    "entity_hurt_player",
+    "entity_killed_player",
+    "filled_bucket",
+    "inventory_changed",
+    "item_durability_changed",
+    "killed_by_arrow",
+    "player_hurt_entity",
+];
+
+/// What the function looks at.
+const LOOK: &str = r#"
+data modify storage a:t now.held set from entity @s SelectedItem.id
+execute store result storage a:t now.wear int 1 run data get entity @s SelectedItem.components."minecraft:damage"
+execute store result storage a:t now.food int 1 run data get entity @s foodLevel
+execute store result storage a:t now.health int 1 run data get entity @s Health
+execute store result storage a:t now.effects int 1 run data get entity @s active_effects
+execute store result storage a:t now.dealt int 1 run scoreboard players get @s dealt
+execute store result storage a:t now.alive int 1 if entity @e[type=player]
+execute store result storage a:t now.others int 1 if entity @e[type=!player,type=!item]
+execute store result storage a:t now.items int 1 if entity @e[type=item]
+data modify storage a:t log append from storage a:t now
+"#;
+
+impl Moments {
+    fn new(world: &str) -> Moments {
+        let mut s = sim(world);
+        s.run_tick();
+        let mut files = Vec::new();
+        for t in TOLD {
+            files.push((format!("a/advancement/{t}.json"), format!(r#"{{"criteria": {{"x": {{"trigger": "{t}"}}}}, "rewards": {{"function": "a:{t}"}}}}"#)));
+            files.push((format!("a/function/{t}.mcfunction"), format!("advancement revoke @s only a:{t}\ndata modify storage a:t now set value {{what:\"{t}\"}}{LOOK}")));
+        }
+        write_pack(&s, "p", &files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect::<Vec<_>>());
+        run(&mut s, "scoreboard objectives add dealt minecraft.custom:minecraft.damage_dealt");
+        for rule in ["spawn_monsters false", "fire_spread_radius_around_player 0", "spawn_mobs false", "natural_health_regeneration false", "entity_drops false", "mob_drops false"] {
+            run(&mut s, &format!("gamerule {rule}"));
+        }
+        run(&mut s, "datapack list");
+        run(&mut s, "datapack enable \"file/p\"");
+        let (p, news) = join(&mut s, [0.5, -60.0, 0.5]);
+        s.adv_join(p);
+        let mut m = Moments { s, p, _news: news };
+        m.ticks(3);
+        m.told(&[]);
+        m
+    }
+
+    fn ticks(&mut self, n: usize) {
+        for _ in 0..n {
+            let p = self.s.players.get_mut(&self.p).unwrap();
+            (p.invulnerable, p.spawn_protection) = (0, 0);
+            self.s.run_tick();
+        }
+    }
+
+    fn hold(&mut self, item: &str) {
+        run(&mut self.s, &format!("item replace entity p1000 weapon.mainhand with {item}"));
+        self.ticks(1);
+        self.told(&[]);
+    }
+
+    fn mob(&self, name: &str) -> i32 {
+        self.s.mobs.list.values().find(|m| m.t.name == name && !m.removed).unwrap().id
+    }
+
+    /// Every note since the last time, with what it says of these.
+    fn told(&mut self, of: &[&str]) -> Vec<String> {
+        let mut out = Vec::new();
+        for i in 0.. {
+            let mut get = |f: &str| run(&mut self.s, &format!("data get storage a:t log[{i}].{f}"));
+            let what = get("what");
+            if !what.contains("has the following") {
+                break;
+            }
+            let of_it = |said: String| said.split(": ").nth(1).map_or("nothing".into(), |v| v.trim_matches('"').trim_start_matches("minecraft:").to_string());
+            let mut line = of_it(what);
+            for f in of {
+                line += &format!(" {f} {}", of_it(get(f)));
+            }
+            out.push(line);
+        }
+        run(&mut self.s, "data remove storage a:t log");
+        out
+    }
+}
+
+#[test]
+fn functions_find_things_in_the_middle_of_being_done() {
+    let Some(_) = own_process(module_path!(), "functions_find_things_in_the_middle_of_being_done") else { return };
+    let mut m = Moments::new("moments");
+    let p = m.p;
+
+    // A fish is still there when its bucket is in the hand.
+    m.hold("water_bucket");
+    run(&mut m.s, "summon cod 0.5 -60 2.5 {NoAI:1b}");
+    let cod = m.mob("cod");
+    m.s.interact_mob(p, cod, 0);
+    assert_eq!(m.told(&["held", "others"]), ["filled_bucket held cod_bucket others 1"]);
+    m.ticks(2);
+    m.told(&[]);
+
+    // A blow: told of before the sword wears and before the statistic counts it.
+    m.hold("iron_sword");
+    run(&mut m.s, "summon pig 0.5 -60 2.5 {NoAI:1b}");
+    let pig = m.mob("pig");
+    m.s.attack(p, pig);
+    assert_eq!(m.told(&["wear", "dealt"]), ["player_hurt_entity wear 0 dealt 0", "item_durability_changed wear 0 dealt 0"]);
+    assert_eq!(m.s.players[&p].inv.held().damage(), 1);
+    run(&mut m.s, "tp @e[type=pig] ~ -300 ~");
+    run(&mut m.s, "kill @e[type=pig]");
+    m.ticks(25);
+    m.told(&[]);
+
+    // A meal: before it fills.
+    m.s.players.get_mut(&p).unwrap().food = 10;
+    m.hold("bread");
+    m.s.start_using(p, 0);
+    m.s.finish_using(p, false);
+    assert_eq!(m.told(&["food", "held"]), ["consume_item food 10 held bread"]);
+    assert_eq!(m.s.players[&p].food, 15);
+
+    // An instant effect is among the others until it has harmed.
+    m.ticks(1);
+    m.told(&[]);
+    run(&mut m.s, "effect give p1000 instant_damage 1 0");
+    assert_eq!(m.told(&["health", "effects"]), ["effects_changed health 20 effects 1"]);
+    m.ticks(1);
+    assert_eq!(m.told(&["health", "effects"])[..2], ["entity_hurt_player health 14 effects 1", "effects_changed health 14 effects 0"]);
+    run(&mut m.s, "effect clear p1000");
+    m.ticks(20);
+
+    // What is picked up is in the inventory, and still lies there.
+    run(&mut m.s, "summon item 0.5 -60 0.5 {Item:{id:stone,count:1}}");
+    m.told(&[]);
+    m.ticks(1);
+    assert_eq!(m.told(&["items"]), ["inventory_changed items 1"]);
+    m.ticks(1);
+    run(&mut m.s, "summon arrow 0.5 -60 0.5 {pickup:1b,inGround:1b,inBlockState:{Name:grass_block},shake:0b}");
+    m.told(&[]);
+    m.ticks(3);
+    assert_eq!(m.told(&["others"]), ["inventory_changed others 1"]);
+
+    // An opened chest shows the whole inventory anew, before its click counts.
+    m.s.set_block(1, -60, 1, st("chest", &[]), false);
+    m.s.use_item_on(p, 0, 1, -60, 1, 1, [0.5, 1.0, 0.5], false);
+    let told = m.told(&[]);
+    assert!(told.len() > 2 && told[..told.len() - 1].iter().all(|t| t == "inventory_changed") && told[told.len() - 1] == "default_block_use", "{told:?}");
+    m.s.close_screen(p, true);
+    m.s.set_block(1, -60, 1, 0, false);
+
+    // An arrow that kills is there until its shooter was told.
+    run(&mut m.s, "summon chicken 0.5 -60 6.5 {NoAI:1b}");
+    run(&mut m.s, "summon arrow 0.5 -59.6 3.5 {Motion:[0.0,0.0,1.5],damage:20.0d,NoGravity:1b}");
+    run(&mut m.s, "data modify entity @n[type=arrow] Owner set from entity p1000 UUID");
+    m.ticks(3);
+    assert_eq!(m.told(&["others"]), ["player_hurt_entity others 1", "killed_by_arrow others 1"]);
+
+    // TNT is gone before it harms, a pearl and a flash are not.
+    let hurt = |m: &mut Moments, n: usize| {
+        m.s.players.get_mut(&m.p).unwrap().health = 20.0;
+        m.told(&[]);
+        m.ticks(n);
+        let told = m.told(&["others"]);
+        run(&mut m.s, "kill @e[type=!player]");
+        m.ticks(25);
+        told.into_iter().find(|t| t.starts_with("entity_hurt_player"))
+    };
+    m.ticks(25);
+    run(&mut m.s, "gamerule tnt_explodes true");
+    run(&mut m.s, "summon tnt 0.5 -60 3.5 {fuse:1,explosion_power:2.0f}");
+    assert_eq!(hurt(&mut m, 2).as_deref(), Some("entity_hurt_player others 0"));
+    run(&mut m.s, "summon ender_pearl 0.5 -59 5.5 {Motion:[0.0,-1.5,0.0]}");
+    run(&mut m.s, "data modify entity @n[type=ender_pearl] Owner set from entity p1000 UUID");
+    assert_eq!(hurt(&mut m, 3).as_deref(), Some("entity_hurt_player others 1"));
+    let at = m.s.players[&p].feet();
+    run(&mut m.s, &format!("summon lightning_bolt {} {} {}", at[0], at[1], at[2]));
+    assert_eq!(hurt(&mut m, 3).as_deref(), Some("entity_hurt_player others 1"));
+
+    // Who dies has no health left, not less, and is not found any more.
+    let who = m.s.players.get_mut(&p).unwrap();
+    (who.health, who.invulnerable) = (5.0, 0);
+    let zombie = m.s.spawn_mob(mob::types_gen::id::ZOMBIE, [3.5, -60.0, 0.5], mob::SpawnReason::Command, None);
+    m.told(&[]);
+    m.s.hurt(p, 1000.0, crate::game::DamageKind::MobAttack, Some(zombie), 0.0);
+    let told = m.told(&["health", "alive"]);
+    assert!(told.contains(&"entity_killed_player health 0 alive 0".to_string()), "{told:?}");
+}
+
+/// `OwnerHurtTargetGoal`: `LivingEntity.setLastHurtMob` is also set by a blow at a player.
+#[test]
+fn a_wolf_goes_for_the_player_its_owner_hits() {
+    let mut s = sim("wolf-for-players");
+    s.run_tick();
+    let (a, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (b, _rx2) = join(&mut s, [0.5, -60.0, 2.5]);
+    run(&mut s, "summon wolf 2.5 -60 0.5 {Owner:[I;0,0,0,1000]}");
+    let wolf = |s: &TestSim| s.mobs.list.values().find(|m| m.t.name == "wolf").unwrap().target;
+    (0..20).for_each(|_| s.run_tick());
+    assert_eq!(wolf(&s), None);
+    for id in [a, b] {
+        let p = s.players.get_mut(&id).unwrap();
+        (p.invulnerable, p.spawn_protection) = (0, 0);
+    }
+    s.attack(a, b);
+    assert!(s.players[&b].health < 20.0);
+    assert!((0..20).any(|_| {
+        s.run_tick();
+        wolf(&s) == Some(b)
+    }));
+}

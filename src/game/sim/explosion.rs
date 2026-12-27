@@ -658,6 +658,9 @@ impl Sim {
             let owner = self.tnt_owner(id);
             self.plugin_fuse_out(id);
             self.broadcast(Event::EntitiesRemoved(vec![id]));
+            if let Some(e) = self.entities.get_mut(&id) {
+                e.gone = true;
+            }
             if self.rules.bool("tnt_explodes") {
                 // `getY(0.0625)`: a sixteenth of the way up the box.
                 self.explode_ext([pos[0], pos[1] + TNT_SIZE * 0.0625, pos[2]], power, false, Interaction::Tnt, Some(id), owner, Special { source_in_water: in_water, portals_safe, ..Special::default() });

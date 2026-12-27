@@ -173,18 +173,19 @@ impl Sim {
         // (Plugins are asked about healing once all effects had their turn.)
         let ask = self.plugins.wants(crate::plugin::Ev::Heal);
         let Some(mut p) = self.players.get_mut(&id) else { return };
-        // (`tickDeath` comes first: with the body go its effects. New ones run on without it.)
-        if p.effects.is_empty() || p.dead && (p.death_ticks == 19 || p.snap.edition == Edition::Bedrock) {
+        // (With the body its effects have gone. New ones run on without it.)
+        if p.effects.is_empty() || p.dead && p.snap.edition == Edition::Bedrock {
             return;
         }
         let age = p.age as i32;
         let mut i = 0;
-        let mut hurts: Vec<(f32, DamageKind)> = Vec::new();
         let mut heals: Vec<(f32, HealCause)> = Vec::new();
         // Raid Omen to add (its level), a raid to start or extend (where, the omen's level).
         let (mut raid_omen, mut raid_at) = (None, None);
         while i < p.effects.len() {
             let e = &p.effects[i];
+            let which = e.id;
+            let mut harm: Option<(f32, DamageKind)> = None;
             let tick_count = if e.infinite() { age } else { e.duration };
             let mut keep = e.duration != 0;
             if keep && e.acts(tick_count) {
@@ -203,10 +204,10 @@ impl Sim {
                     }
                     effect::POISON => {
                         if p.health > 1.0 {
-                            hurts.push((1.0, DamageKind::Magic));
+                            harm = Some((1.0, DamageKind::Magic));
                         }
                     }
-                    effect::WITHER => hurts.push((1.0, DamageKind::Wither)),
+                    effect::WITHER => harm = Some((1.0, DamageKind::Wither)),
                     effect::HUNGER => p.add_exhaustion(0.005 * (amp as f32 + 1.0)),
                     // `FreezingMobEffect.applyEffectTick`.
                     effect::FREEZING => super::environment::freeze_for(p, 1),
@@ -224,7 +225,7 @@ impl Sim {
                         p.health = (p.health + effect::heal_amount(amp).max(0) as f32).min(max);
                         p.health_dirty = true;
                     }
-                    effect::INSTANT_DAMAGE => hurts.push((effect::harm_amount(amp).max(0) as f32, DamageKind::Magic)),
+                    effect::INSTANT_DAMAGE => harm = Some((effect::harm_amount(amp).max(0) as f32, DamageKind::Magic)),
                     effect::ABSORPTION => keep = p.absorption > 0.0,
                     effect::BAD_OMEN if bad_omen_turns => {
                         raid_omen = Some(amp);
@@ -240,6 +241,28 @@ impl Sim {
                     }
                     _ => {}
                 }
+            }
+            // (It is still among the effects while it harms, and what the harm sets off may ask for it or change them:
+            // vanilla stops there for this tick, a `ConcurrentModificationException`.)
+            let mut others = false;
+            if let Some((amount, kind)) = harm {
+                let had: Vec<u8> = p.effects.iter().map(|e| e.id).collect();
+                self.hurt(id, amount, kind, None, 0.0);
+                match self.players.get_mut(&id) {
+                    Some(again) => p = again,
+                    None => return,
+                }
+                others = !p.effects.iter().map(|e| e.id).eq(had);
+                match p.effects.iter().position(|e| e.id == which) {
+                    Some(at) if !(p.dead && p.snap.edition == Edition::Bedrock) => i = at,
+                    _ => return,
+                }
+            }
+            if others {
+                if keep {
+                    p.effects[i].count_down();
+                }
+                break;
             }
             let (running, switched) = if keep { p.effects[i].count_down() } else { (false, false) };
             if !running {
@@ -282,13 +305,10 @@ impl Sim {
         for (amount, cause) in heals {
             self.heal_player(id, amount, cause);
         }
-        for (amount, kind) in hurts {
-            self.hurt(id, amount, kind, None, 0.0);
-        }
     }
 
-    /// What a consumed item does besides feeding (vanilla `Consumable.onConsume`: the
-    /// stack's consume listeners, then its `on_consume_effects`).
+    /// What is in a consumed item, its food last (vanilla `Consumable.onConsume`: the stack's
+    /// `ConsumableListener`s, its own components before those of its kind), then its `on_consume_effects`.
     pub(super) fn consume_effects(&mut self, id: i32, stack: &ItemStack) {
         // Potions: instant effects act at once, the rest are added.
         if let Some(contents) = stack.component("potion_contents") {
@@ -310,6 +330,13 @@ impl Sim {
             let mut e = Effect::new(effect::BAD_OMEN, 120000, amp.as_i64().unwrap_or(0).clamp(0, 4) as u8);
             (e.ambient, e.particles, e.icon) = (false, false, true);
             self.add_effect(id, e);
+        }
+        if let Some(f) = stack.food()
+            && let Some(p) = self.players.get_mut(&id)
+        {
+            p.food = (p.food as u32 + f.nutrition as u32).min(20) as u8;
+            p.saturation = (p.saturation + f.saturation).clamp(0.0, p.food as f32);
+            p.health_dirty = true;
         }
         self.run_consume(id, &stack.on_consume());
     }
