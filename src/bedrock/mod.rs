@@ -128,7 +128,7 @@ fn nethernet_of(cfg: &Config) -> Option<nethernet::NetherNet> {
     match nethernet::identity::ServerKey::load_or_create(std::path::Path::new("nethernet-key.pem")) {
         Ok(key) => {
             let public: Vec<IpAddr> = cfg.bedrock.public_address.split(',').filter_map(|s| s.trim().trim_matches(['[', ']']).parse().ok()).collect();
-            Some(nethernet::NetherNet::new(key, public))
+            Some(nethernet::NetherNet::new(key, public, cfg.bedrock.quick_join))
         }
         Err(e) => {
             log::error!("NetherNet is off: could not load or create nethernet-key.pem: {e}");

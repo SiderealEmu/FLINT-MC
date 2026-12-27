@@ -38,8 +38,19 @@ The bytes on the wire are ordinary SCTP; only when what is sent has changed.
   doubles the window: when its first packets are acknowledged, the measured speed is still that of
   the few small messages before it (a login), and that held the window back for a whole round trip.
 
+- **Coming back** (`src/association/known.rs`, `Path::resume`; Careful Resume, RFC 9959). An association that
+  begins inside `with_known(..)` is told what the line to its peer carried the last time, and keeps that up to date.
+  Once a few words have been there and back, and took between half and ten times as long as then, the window opens
+  to half of what the line held (at most 1 MB), sent no faster than it carried. Heavy loss ends that like any start. What is
+  known is taken away while it is relied on, so that two who come at once along one line do not both do it, and it is
+  put back when all of it has arrived. A short visit never fills a far line: it counts how closely the packets
+  of a round trip came one after the other (`Path::measure_stretch`).
+
 - **Queues that ran empty** give back the room they grew to (`ROOM_KEPT`). The original keeps it
   for the life of the connection: after a join some 400 KB for each player.
+
+The first 2 MB over 50 Mbit/s and 250 ms take 1.5 s on the first visit and 0.9 s on the next, with 2% lost 2.0 and 1.4. If
+the line has become ten or a hundred times slower since, up to 0.1 s is lost, if it is another one nothing.
 
 `tests/bad_lines.rs` sends 6 MB over simulated lines. Seconds, the original and this one:
 
@@ -53,7 +64,7 @@ The bytes on the wire are ordinary SCTP; only when what is sent has changed.
 | 20 Mbit/s, 80 ms, 8% lost | over 120 | 3.2 |
 | 50 Mbit/s, 30 ms, nothing gets through for 1.5 s | 5.8 | 4.1 |
 
-Changed files: `association/{mod,path,stream,timer}.rs`, `chunk/chunk_payload_data.rs`,
+Changed files: `association/{known,mod,path,stream,timer}.rs`, `chunk/chunk_payload_data.rs`,
 `config.rs`, `queue/{outbound,payload,pending}_queue.rs`, and the tests that expected the old window,
 timeouts, acknowledgements or buffered amount
 (`tests/partial_reliability.rs` sends 60,000 bytes where it sent 24,000: more than the first window).

@@ -984,6 +984,7 @@ dependencies = [
  "rustc-demangle",
  "rustc-hash",
  "rustls",
+ "sctp-proto",
  "semver",
  "serde",
  "serde_ignored",

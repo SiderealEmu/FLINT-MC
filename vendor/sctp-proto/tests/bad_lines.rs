@@ -4,7 +4,7 @@
 use bytes::Bytes;
 use sctp_proto::{Association, AssociationHandle, ClientConfig, DatagramEvent};
 use sctp_proto::{Endpoint, EndpointConfig, Payload, PayloadProtocolIdentifier};
-use sctp_proto::{TransportConfig, generate_snap_token};
+use sctp_proto::{Known, Line, TransportConfig, generate_snap_token, with_known};
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -130,8 +130,13 @@ impl Way {
 const MESSAGE: usize = 10_000;
 
 /// Sends `bytes` down the line and returns how long that took.
-fn transfer(name: &str, mut down: Way, bytes: usize) -> Duration {
-    let (mut a, mut b, addr_a, addr_b) = pair();
+fn transfer(name: &str, down: Way, bytes: usize) -> Duration {
+    transfer_to(name, down, bytes, &Arc::new(Known::default()))
+}
+
+/// The same to somebody of whose line this is known.
+fn transfer_to(name: &str, mut down: Way, bytes: usize, known: &Arc<Known>) -> Duration {
+    let (mut a, mut b, addr_a, addr_b) = with_known(known, pair);
     let mut up = Way::new(10.0, 0, 1000.0);
     (up.delay, up.loss, up.seed) = (down.delay, down.loss, 99);
     let start = Instant::now();
@@ -334,5 +339,46 @@ fn acknowledgements_travel_with_what_is_said() {
         println!("b talks: {b_talks}, {delay_ms} ms away: {packets} packets back for {said}");
         assert!(heard + 2 >= said, "{heard} of {said}");
         assert!(packets <= if b_talks { said + 2 } else { said / 4 + 2 }, "{packets} packets for {said}");
+    }
+}
+
+/// Whoever comes back finds their line as fast as they left it, however short the visit. If it is
+/// not the same line any more, that costs next to nothing.
+#[test]
+fn a_known_line_is_filled_sooner() {
+    const JOIN: usize = 2_000_000;
+    let seconds = |name: &str, down: Way, known: &Arc<Known>| transfer_to(name, down, JOIN, known).as_secs_f64();
+    let far = || Way::new(50.0, 125, 200.0);
+    let known = Arc::new(Known::default());
+    let first = seconds("far, for the first time", far(), &known);
+    let line = known.get().expect("the line is remembered");
+    assert!(line.rtt >= Duration::from_millis(250) && line.rtt < Duration::from_millis(260), "{line:?}");
+    for visit in 2..5 {
+        let again = seconds(&format!("far, visit {visit}"), far(), &known);
+       
+        assert!(again < first - 0.3, "{again:.2} s after {first:.2} s");
+        assert!(known.get().is_some(), "still remembered");
+    }
+    let lossy = || Way { loss: 0.02, ..far() };
+    let new = transfer("far, 2% lost", lossy(), JOIN).as_secs_f64();
+    let again = seconds("far, 2% lost now", lossy(), &known);
+    assert!(again < new - 0.2, "{again:.2} s instead of {new:.2} s");
+
+    let fast = Line { speed: 50.0 * 125_000.0, rtt: Duration::from_millis(100) };
+    for (name, mbit, delay_ms, buffer_ms) in [
+        ("a tenth as fast", 5.0, 50, 200.0),
+        ("a tenth, small buffer", 5.0, 50, 40.0),
+        ("a tenth, long queue", 5.0, 50, 2000.0),
+        ("a hundredth as fast", 0.5, 50, 500.0),
+        ("nearer", 50.0, 10, 100.0),
+        ("much farther", 20.0, 600, 200.0),
+    ] {
+        let bytes = if mbit < 1.0 { JOIN / 10 } else { JOIN };
+        let way = || Way::new(mbit, delay_ms, buffer_ms);
+        let new = transfer(name, way(), bytes).as_secs_f64();
+        let known = Arc::new(Known::new(Some(fast)));
+        let took = transfer_to(&format!("{name}, wrongly known"), way(), bytes, &known).as_secs_f64();
+        assert!(took < new * 1.1 + 0.2, "{name}: {took:.2} s instead of {new:.2} s");
+        assert!(known.get().is_none_or(|l| l.speed < 1.3 * mbit * 125_000.0), "{name}: {:?}", known.get());
     }
 }
