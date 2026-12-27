@@ -4,6 +4,8 @@ import { server } from './server.js'
 
 /** Those on players' screens, by their numbers. */
 const shown = new Map()
+/** The last one that each player was shown, by the player's id. */
+const newest = new Map()
 
 /** What is to be done for a click or as a menu goes, if it takes what it is given. */
 function doing(run, name) {
@@ -57,6 +59,28 @@ class OpenMenu {
     this.number = server.showMenu(player, asked)
     this.#player = typeof player === 'number' ? player : player.id
     shown.set(this.number, this)
+    newest.set(this.#player, this)
+  }
+
+  // (The server changes the menu that is on the screen, which may be another one by now.)
+  get #isThere() {
+    return !this.#left && newest.get(this.#player) === this
+  }
+
+  setItem(slot, item) {
+    if (!this.#isThere) return
+    const { onClick, ...rest } = item !== null && typeof item === 'object' ? item : {}
+    const does = onClick === undefined ? undefined : doing(onClick, 'onClick')
+    const stack = item === undefined || item === null ? undefined : convert('ItemStack', onClick === undefined ? item : rest, 'setItem: item')
+    server.setMenuItem(this.#player, slot, stack)
+    if (does) this.#does.set(slot, does)
+    else this.#does.delete(slot)
+    if (stack) this.#items.set(slot, inFull(stack))
+    else this.#items.delete(slot)
+  }
+
+  setTitle(title, pictures = []) {
+    if (this.#isThere) server.setMenuTitle(this.#player, title, pictures)
   }
 
   get items() {
@@ -99,5 +123,6 @@ export const clicked = (player, number, slot, click) => shown.get(number)?.told(
 export function closed(player, number, items) {
   const menu = shown.get(number)
   shown.delete(number)
+  if (menu && newest.get(player.id) === menu) newest.delete(player.id)
   return menu?.told(player, undefined, items)
 }

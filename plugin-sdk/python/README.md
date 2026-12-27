@@ -202,15 +202,16 @@ and complete it, and a line that does not fit never gets to the function:
 | Parameter | Typed |
 | --- | --- |
 | `int`, `Annotated[int, range(1, 65)]`, `float`, `bool` | a number, `true` or `false` |
+| `Duration` | a length of time: `30s`, `10m`, `1h30m`, `7d`. The function gets it in ticks: `time.time() + long / 20` is when it is over |
 | `Player`, `list[Player]` | somebody who is here; `@a`, `@a[distance=..5]` |
 | `Entity`, `list[Entity]` | `@n[type=cow]`, `@e[type=cow]` |
 | `Location`, `BlockPos` | `10 64 -3.5`, `~ ~1 ~` |
 | `ItemStack`, `Dimension` | `diamond`, `gems:ruby`; `the_nether` |
 | `Literal["on", "off"]` | one of these words |
 | `Annotated[str, "homes"]` | a word, completed from the list that `server.set_command_names("homes", [...])` keeps |
-| `str` | a word, or `"several words"` |
+| `str` | a word, or `"several words"`; at the end the rest of the line |
 | `*words: str` | any number of words |
-| `*, reason: str` | the rest of the line as one text |
+| `*, reason: str` | the rest of the line, given by its name |
 
 A parameter with a default may be left out. `raise Refuse("Not now")` tells them why not, in red, and the command has failed;
 a function that returns `False` shows how it is used, and a text it returns is the answer (a list of texts: its lines). A command with several ways to write it says them itself, and what was
@@ -261,7 +262,7 @@ The other options are `description`, `usage` and `permission`; `@command("name")
 | --- | --- |
 | `await sleep(20)`, `await sleep("10m")` | goes on a second later (20 ticks), or ten minutes |
 | `await ask(player, form)`, `await player.ask(title="Where to?", buttons=["Home", "Spawn"])` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `True` or `False`, or a list with what each field holds (`{"title": "Report", "fields": [{"type": "text", "label": "Who?"}, {"type": "dropdown", "label": "Why?", "options": ["Cheating", "Spam"]}]}`; `toggle`, `slider` and `label` are the others); `None` when they closed it or left |
-| `await shop.click()`, `async for click in shop:` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `shop = open_menu(player, menu)` shows: its `slot` and `click`; `None` when it is closed. One item's: `items={4: {"id": "bread", "on_click": sell}}`. `on_click=sell` beside the menu's `title` hears all others, with `def sell(player, slot, item)`, and `on_close` the end |
+| `await shop.click()`, `async for click in shop:` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `shop = open_menu(player, menu)` shows: its `slot` and `click`; `None` when it is closed. `shop.set_item(4, "bread")` puts something else there, with an `on_click` as well, `shop.set_title("Page 2")` and `shop.close()` do what they say. One item's: `items={4: {"id": "bread", "on_click": sell}}`. `on_click=sell` beside the menu's `title` hears all others, with `def sell(player, slot, item)`, and `on_close` the end |
 | `await fetch(url, method="POST", headers={...}, body={...})` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows: `.ok`, `.status`, `.headers`, `.text`, `.json()`, `.body` |
 | `await websocket(url)`, `await tcp.connect(host, port)` | [lines that stay open](#lines-that-stay-open) |
 | `await when_loaded(start, end)` | brings the land from one corner to the other where nobody is near, so that something can be built there, also as the plugin starts. It [stays loaded](../guide/land.md#chunks-that-stay-loaded) until the plugin stops |
