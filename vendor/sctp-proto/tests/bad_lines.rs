@@ -295,6 +295,57 @@ fn small_messages_on_a_quiet_line_do_not_wait() {
     }
 }
 
+/// A login: each waits for the other's word, so no later packet ever shows that one is lost. On a bad
+/// line it must not stand still for seconds because the same word was lost a few times.
+#[test]
+fn lost_words_are_soon_said_again() {
+    const WORDS: usize = 12;
+    let mut took = Vec::new();
+    for seed in 1..=400u64 {
+        let (mut a, mut b, addr_a, addr_b) = pair();
+        let (mut down, mut up) = (Way::new(20.0, 40, 200.0), Way::new(5.0, 40, 200.0));
+        for (way, n) in [(&mut down, 0), (&mut up, 1)] {
+            (way.loss, way.burst, way.seed) = (0.1, 2, (seed * 2 + n).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        }
+        let start = Instant::now();
+        let mut now = Duration::ZERO;
+        let mut said = 0;
+        a.assoc.stream(0).unwrap().write(&[1; 200]).unwrap();
+        while said < WORDS {
+            let at = start + now;
+            a.assoc.handle_timeout(at);
+            b.assoc.handle_timeout(at);
+            while down.flying.front().is_some_and(|p| p.0 <= now) {
+                b.receive(at, addr_a, down.flying.pop_front().unwrap().1);
+            }
+            while up.flying.front().is_some_and(|p| p.0 <= now) {
+                a.receive(at, addr_b, up.flying.pop_front().unwrap().1);
+            }
+            while b.assoc.stream(0).unwrap().read().unwrap().is_some() {
+                b.assoc.stream(0).unwrap().write(&[2; 200]).unwrap();
+            }
+            while a.assoc.stream(0).unwrap().read().unwrap().is_some() {
+                said += 1;
+                a.assoc.stream(0).unwrap().write(&[1; 200]).unwrap();
+            }
+            for packet in b.drain(at) {
+                up.send(now, packet);
+            }
+            for packet in a.drain(at) {
+                down.send(now, packet);
+            }
+            now += Duration::from_millis(1);
+            assert!(now < Duration::from_secs(120), "{said} of {WORDS}");
+        }
+        took.push(now);
+    }
+    took.sort();
+    let mean = took.iter().sum::<Duration>() / took.len() as u32;
+    let at = |percent: usize| took[took.len() * percent / 100];
+    println!("mean {mean:?}, half {:?}, 90% {:?}, 99% {:?}, slowest {:?}", at(50), at(90), at(99), took[took.len() - 1]);
+    assert!(at(99) < Duration::from_secs(9), "{:?}", at(99));
+}
+
 /// Two who both say a little every tick: what arrived is told along with what is said, not in
 /// packets of its own. Where only one side talks, the other answers now and then.
 #[test]

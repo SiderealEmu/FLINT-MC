@@ -63,7 +63,7 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
                 Ok((sock, peer)) => {
                     // (Whoever holds that many open without playing is no player.)
                     let Some(ticket) = door.ticket(peer.ip()) else { continue };
-                    let _ = sock.set_nodelay(true);
+                    crate::net::lively(&sock);
                     let (cfg, game, shared) = (cfg.clone(), game.clone(), shared.clone());
                     tokio::spawn(async move {
                         if let Err(e) = conn::handle(sock, peer, cfg, game, shared, ticket).await {

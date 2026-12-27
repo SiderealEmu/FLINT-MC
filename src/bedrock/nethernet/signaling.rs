@@ -168,7 +168,7 @@ pub async fn serve(hub: Arc<Hub>, listener: TcpListener, tls: Option<Arc<Certifi
         let (hub, tls) = (hub.clone(), tls.as_ref().and_then(|c| c.acceptor()));
         tokio::spawn(async move {
             let _place = permit;
-            let _ = stream.set_nodelay(true);
+            crate::net::lively(&stream);
             if tokio::time::timeout(TIMEOUT, connection(hub, stream, peer, tls, &ticket)).await.is_err() {
                 log::debug!("signaling {peer}: timed out");
             }
