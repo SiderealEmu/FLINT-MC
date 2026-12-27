@@ -845,6 +845,8 @@ pub(super) fn of_the_games(w: &Ways) -> Option<Uses> {
     let mut info = ItemInfo { max_stack: w.most, max_damage: w.wear, equip_slot: w.worn, food: None, consume_ticks: 0, ..base.clone() };
     let kind = match (kind_of(base.name), &w.food) {
         (Kind::Armour(piece, _), _) if equip_slot_of(piece) != w.worn => Kind::Plain,
+        // (The game slows them down as those who eat.)
+        (Kind::Plain, Some(f)) if let Some(pose) = f.held() => Kind::Held(Held { pose, lasts: Some(u32::from(f.ticks)), speed: 0.2 }),
         (Kind::Plain, Some(f)) => {
             info.food = Some(Food { nutrition: f.nutrition, saturation: f32::from_bits(f.saturation), always: f.always });
             info.consume_ticks = f.ticks;

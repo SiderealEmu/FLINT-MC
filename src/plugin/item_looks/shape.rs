@@ -385,6 +385,17 @@ pub type Tints = Vec<[u8; 3]>;
 impl Shape {
     /// The model `id`, drawn with these colours.
     pub fn read(id: &str, tints: &Tints, files: &Files) -> Result<Shape, String> {
+        // (The look of nothing at all, which packs give to things that are not to be seen.)
+        if id == "minecraft:item/air" {
+            return Ok(Shape {
+                body: Body::Flat(Image::new(16, 16)),
+                pictures: Vec::new(),
+                display: BTreeMap::new(),
+                handheld: false,
+                front: true,
+                like: None,
+            });
+        }
         let w = whole(id, files)?;
         let name = |key: &str| {
             let mut key = key;

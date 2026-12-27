@@ -628,3 +628,115 @@ fn only_what_is_asked_for() {
     assert!(told("execute if entity @a[nbt={XpLevel:5,SelectedItem:{id:\"minecraft:stick\"}}]").contains("passed"));
     assert!(told("execute if entity @a[nbt={XpLevel:4,SelectedItem:{id:\"minecraft:stick\"}}]").contains("failed"));
 }
+
+/// Data that says nothing new of a mob (`/data merge entity @s {data:{..}}`, as packs do it every tick)
+/// leaves it at what it was doing: whatever it does not save stays, too.
+#[test]
+fn data_leaves_a_mob_at_what_it_does() {
+    macro_rules! told {
+        ($m:expr; $($f:ident),* $(,)?) => { [$((stringify!($f), format!("{:?}", $m.$f))),*] };
+    }
+    let look = |t: &super::Sim, id: i32| {
+        let m = &t.mobs.list[&id];
+        told!(m; pos, old_pos, last_known_pos, known_speed, vel, yaw, pitch, old_yaw, old_look, head_yaw, body_yaw, on_ground, h_collision, v_collision,
+            v_collision_below, minor_h_collision, fall_distance, support, on_ground_no_blocks, stuck, water, lava, in_powder_snow, move_dist, fly_dist, next_step,
+            crystal_intensity, last_crystal_tick, was_in_powder_snow, swimming, sprinting, crouching, moves, no_physics, fitted, solid, jumping, no_jump_delay,
+            xxa, yya, zza, speed, health, absorption, dead, death_time, hurt_time, hurt_duration, invulnerable_time, last_hurt, last_hurt_by_mob, last_hurt_by_mob_time,
+            fire_ticks, extinguish_cooldown, air, frozen_ticks, age, no_action_time, effects, persistent, visual_fire, no_ai, left_handed, can_pick_up_loot,
+            silent, no_gravity, glowing, invulnerable, custom_name, target, passengers, controller, vehicle, controlled_by_mob, portal, ambient_sound_time,
+            xp_reward, spawn_reason, unheard, unsaved, baby_age, stuck_things, sitting, anger_end, data, viewers, removed, fresh, kind, raider, boots_at,
+            errand, duty, hunt, stays_until, no_jumps_until, keeps_job_until, last_hurt_by_uuid, last_hurt_by_player, last_hurt_by_player_time, last_hurt_mob,
+            last_hurt_mob_time, last_damage, last_damage_tick, drop_chances, swing, death_loot, spared, impulse, locator_icon, team, unfit_target, home,
+            leash, leash_spin, boarding_cooldown, using, stabbed, in_boat, dry_below, came_as, seen_by, forced_age, forced_age_timer, age_lock_timer,
+            in_love, love_cause, owner, vibration, angry_at)
+    };
+    // What reading changes in vanilla, too: it faces ahead, with nothing before this place, its target and
+    // what its brain had in mind are forgotten (of those that rode, the place is their vehicle's).
+    let anew = |f: &str| {
+        ["old_pos", "yaw", "old_yaw", "head_yaw", "body_yaw", "old_look", "target", "vibration", "last_hurt_by_mob_time", "data"].contains(&f)
+    };
+    let mut bad = std::collections::BTreeSet::new();
+    let mut t = sim("mob-data-busy");
+    calm(&mut t);
+    let (_p, _rx) = join(&mut t, [20.5, -60.0, 20.5]);
+    for ty in 0..types::get_count() {
+        let name = types::get(ty).name;
+        let at = [(ty % 12) as f64 * 3.0 + 0.5, -60.0, (ty / 12) as f64 * 3.0 + 0.5];
+        t.console_command(&format!("summon {name} {} -60 {} {{UUID:[I;7,7,7,{ty}],Fire:40s,fuse:900}}", at[0], at[2]), false);
+    }
+    run(&mut t, 7);
+    t.console_command("damage @r 1 generic", false);
+    for step in 0..12 {
+        for ty in 0..types::get_count() {
+            let Some(id) = t.ent_by_uuid(uuid::Uuid::from_u128(7 << 96 | 7 << 64 | 7 << 32 | ty as u128)) else { continue };
+            if !t.mobs.list.contains_key(&id) {
+                continue;
+            }
+            let was = look(&t, id);
+            let mut c = t.mob_nbt(id).unwrap();
+            c.insert("data", Tag::Compound(nbt(&format!("{{x:{step}}}"))));
+            assert!(t.load_mob_nbt(id, &c));
+            let now = look(&t, id);
+            for ((f, a), (_, b)) in was.iter().zip(&now) {
+                // (A shulker that opens has its new size at once.)
+                let rides = *f == "pos" && t.mobs.list[&id].vehicle.is_some() || *f == "fitted" && types::get(ty).name == "shulker";
+                if a.replace("-0.0", "0.0") != b.replace("-0.0", "0.0") && !anew(f) && !rides && bad.insert((*f, types::get(ty).name)) {
+                    println!("{} {f}: {} -> {}", types::get(ty).name, &a[..a.len().min(300)], &b[..b.len().min(300)]);
+                }
+            }
+        }
+        t.console_command("execute as @e[type=!player,sort=random,limit=20] run damage @s 1 player_attack by @p", false);
+        run(&mut t, 5);
+    }
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+/// Data that says something new of one thing leaves the others at what they are: a creeper goes on
+/// swelling with a shorter fuse, a cloud knows whom it has touched.
+#[test]
+fn data_changes_only_what_it_says() {
+    let mut t = sim("mob-data-goes-on");
+    calm(&mut t);
+    let (p, _rx) = join(&mut t, [20.5, -60.0, 20.5]);
+    let creeper = t.summon_nbt("creeper", [0.5, -60.0, 0.5], &nbt("{ignited:1b,Fuse:30s,ExplosionRadius:0b,NoGravity:1b}")).unwrap();
+    let cloud = t.summon_nbt("area_effect_cloud", [20.5, -60.0, 20.5], &nbt("{potion_contents:{potion:\"minecraft:poison\"},WaitTime:0,Duration:900,ReapplicationDelay:100}")).unwrap();
+    run(&mut t, 10);
+    let merge = |t: &mut TestSim, id: i32, more: &str| {
+        let mut c = t.mob_nbt(id).unwrap();
+        nbt(more).0.iter().for_each(|(k, v)| c.insert(k, v.clone()));
+        assert!(t.load_mob_nbt(id, &c));
+    };
+    merge(&mut t, creeper, "{Fuse:14s}");
+    run(&mut t, 3);
+    assert!(t.mobs.list.contains_key(&creeper));
+    run(&mut t, 3);
+    assert!(!t.mobs.list.contains_key(&creeper));
+    let touched = |t: &TestSim| crate::game::mob::cloud::cloud(&t.mobs.list[&cloud]).unwrap().victims.clone();
+    let was = touched(&t);
+    assert_eq!(was.iter().map(|v| v.0).collect::<Vec<_>>(), [p]);
+    merge(&mut t, cloud, "{Duration:600}");
+    assert_eq!(touched(&t), was);
+}
+
+/// Who has died and is given health by data can be found again, but goes all the same, once its
+/// second is over (`dead` is not in the data).
+#[test]
+fn data_brings_nobody_back() {
+    let mut t = sim("mob-data-dead");
+    calm(&mut t);
+    let (_p, _rx) = join(&mut t, [20.5, -60.0, 20.5]);
+    let cow = t.summon_nbt("cow", [0.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
+    run(&mut t, 1);
+    t.console_command("damage @e[type=cow,limit=1] 100", false);
+    run(&mut t, 3);
+    let found = |t: &mut TestSim| t.console_command("execute if entity @e[type=cow]", false).concat().contains("passed");
+    assert!(!found(&mut t));
+    let mut c = t.mob_nbt(cow).unwrap();
+    c.insert("Health", Tag::Float(8.0));
+    assert!(t.load_mob_nbt(cow, &c));
+    assert!(found(&mut t));
+    run(&mut t, 10);
+    assert!(found(&mut t));
+    run(&mut t, 10);
+    assert!(!t.mobs.list.contains_key(&cow));
+}

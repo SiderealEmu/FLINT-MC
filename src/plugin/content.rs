@@ -1751,9 +1751,9 @@ impl Registry {
     /// when this is the content the server runs with.
     pub fn build(checked: Checked, first_bedrock_id: i16) -> Option<Registry> {
         let bare = checked.is_empty();
-        // (Heads that data packs hand out are worth a pack for Bedrock's players, and pictures in their texts.)
+        // (What data packs hand out may be worth a pack for Bedrock's players: heads, things that look like others, pictures in texts.)
         let in_texts = item_looks::given::pictures();
-        if bare && in_texts.is_empty() && !item_looks::given::has_heads() {
+        if bare && in_texts.is_empty() && !item_looks::given::has_heads() && !item_looks::any_given() {
             return None;
         }
         let only_biomes = checked.adds_nothing();

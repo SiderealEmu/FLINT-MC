@@ -1,6 +1,6 @@
 //! Pictures out of Mojang's client jar: the skins Java clients have built in, and any other
 //! texture a player profile names; and the game's models, for the resource packs that make theirs
-//! from them. The jar has 41 MB and one picture about one KB, so only the jar's table of contents
+//! from them, and what its items look like. The jar has 41 MB and one picture about one KB, so only the jar's table of contents
 //! (3.5 MB, once) and what is asked for are fetched, straight from Mojang, and kept in the cache
 //! next to the server jar's data. `FLINT_CLIENT_JAR` names a jar to read them from instead.
 
@@ -14,17 +14,18 @@ const JAR_SIZE: u64 = 42_629_497;
 /// Where the jar's table of contents starts; it goes on to the end.
 const CONTENTS_AT: u64 = 38_968_360;
 
-/// Files of one kind: where they lie in the jar, how their names end, and the file that lists them in the cache.
+/// Files of one kind: where they lie in the jar, how their names end, the file that lists them in the cache, and the one there
+/// that has them all, a line each with its name and what is in it (for those that are not fetched one by one).
 struct Kind {
     root: &'static str,
     end: &'static str,
     index: &'static str,
+    all: &'static str,
 }
 
-const TEXTURES: Kind = Kind { root: "assets/minecraft/textures/", end: ".png", index: "client-textures.txt" };
-const MODELS: Kind = Kind { root: "assets/minecraft/models/", end: ".json", index: "client-models.txt" };
-/// All models in one file: a line each, its name and what is in it.
-const ALL_MODELS: &str = "client-models.jsonl";
+const TEXTURES: Kind = Kind { root: "assets/minecraft/textures/", end: ".png", index: "client-textures.txt", all: "" };
+const MODELS: Kind = Kind { root: "assets/minecraft/models/", end: ".json", index: "client-models.txt", all: "client-models.jsonl" };
+const ITEMS: Kind = Kind { root: "assets/minecraft/items/", end: ".json", index: "client-items.txt", all: "client-items.jsonl" };
 /// More than any texture or model in the jar takes.
 const MAX_SIZE: u64 = 4 << 20;
 /// Files that lie no further apart than this are fetched in one go, with what is between them.
@@ -83,29 +84,38 @@ pub fn find(id: &str, ask: bool) -> Result<Option<Vec<u8>>, String> {
 /// All of the game's own models: what each is called (`block/anvil`) and its JSON. Blocks: the first call goes to the network,
 /// for all of them at once (0.9 MB), since they lie side by side in the jar.
 pub fn models() -> Result<Vec<(String, String)>, String> {
-    if let Some(jar) = own_jar() {
-        let bytes = jar?;
-        let zip = Zip::parse(&bytes)?;
-        let named = zip.entries.iter().filter_map(|e| Some((MODELS.name(e.name)?, e)));
-        return named.map(|(name, e)| Ok((name.to_string(), String::from_utf8_lossy(&zip.read(e)?).into_owned()))).collect();
-    }
-    static LOCK: Mutex<()> = Mutex::new(());
-    let _one = LOCK.lock();
-    let file = dir().join(ALL_MODELS);
-    if let Ok(all) = fs::read_to_string(&file) {
-        return Ok(all.lines().filter_map(|l| l.split_once(' ')).map(|(name, json)| (name.to_string(), json.to_string())).collect());
-    }
-    let all = fetch_all(&index(&MODELS)?, &MODELS, range)?;
-    let on_a_line = |(name, bytes): (String, Vec<u8>)| {
-        let json: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| format!("model {name}: {e}"))?;
-        Ok((name, json.to_string()))
-    };
-    let all: Vec<(String, String)> = all.into_iter().map(on_a_line).collect::<Result<_, String>>()?;
-    write_atomic(&file, all.iter().map(|(name, json)| format!("{name} {json}\n")).collect::<String>().as_bytes())?;
-    Ok(all)
+    MODELS.all()
+}
+
+/// The same of what says how its items look: by the item's name (`anvil`), which model that is.
+pub fn items() -> Result<Vec<(String, String)>, String> {
+    ITEMS.all()
 }
 
 impl Kind {
+    fn all(&self) -> Result<Vec<(String, String)>, String> {
+        if let Some(jar) = own_jar() {
+            let bytes = jar?;
+            let zip = Zip::parse(&bytes)?;
+            let named = zip.entries.iter().filter_map(|e| Some((self.name(e.name)?, e)));
+            return named.map(|(name, e)| Ok((name.to_string(), String::from_utf8_lossy(&zip.read(e)?).into_owned()))).collect();
+        }
+        static LOCK: Mutex<()> = Mutex::new(());
+        let _one = LOCK.lock();
+        let file = dir().join(self.all);
+        if let Ok(all) = fs::read_to_string(&file) {
+            return Ok(all.lines().filter_map(|l| l.split_once(' ')).map(|(name, json)| (name.to_string(), json.to_string())).collect());
+        }
+        let all = fetch_all(&index(self)?, self, range)?;
+        let on_a_line = |(name, bytes): (String, Vec<u8>)| {
+            let json: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| format!("{}{name}: {e}", self.root))?;
+            Ok((name, json.to_string()))
+        };
+        let all: Vec<(String, String)> = all.into_iter().map(on_a_line).collect::<Result<_, String>>()?;
+        write_atomic(&file, all.iter().map(|(name, json)| format!("{name} {json}\n")).collect::<String>().as_bytes())?;
+        Ok(all)
+    }
+
     /// What a file of this kind is called, by its path in the jar.
     fn name<'a>(&self, path: &'a str) -> Option<&'a str> {
         path.strip_prefix(self.root)?.strip_suffix(self.end)
@@ -121,7 +131,7 @@ fn index(of: &Kind) -> Result<String, String> {
     log::info!("Reading what pictures and models Minecraft {VERSION} has from Mojang (3.5 MB, once)");
     let end = range(CONTENTS_AT, JAR_SIZE)?;
     fs::create_dir_all(dir()).map_err(|e| e.to_string())?;
-    for kind in [&TEXTURES, &MODELS] {
+    for kind in [&TEXTURES, &MODELS, &ITEMS] {
         write_atomic(&dir().join(kind.index), index_of(&end, CONTENTS_AT, kind)?.as_bytes())?;
     }
     read(of).map_err(|e| e.to_string())
