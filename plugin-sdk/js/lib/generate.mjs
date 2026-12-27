@@ -22,7 +22,7 @@ const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner',
 
 /** What stands for these as well. */
 const ALSO = { 'button-picture': '  | (string & {})\n', dimension: '  | `${string}:${string}`\n', 'block-drops': '  | BlockDrop | Array<BlockDrop | string> | (string & {})\n', leftover: '  | (string & {})\n' }
-const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point' }
+const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point', flight: 'boolean' }
 /** What scripts may leave out though the API wants it, and what it is then. */
 const titled = { 'display-name': "as its `name` says: 'Ruby Ore' for `ruby_ore`" }
 const SPARED = { 'custom-item': titled, 'custom-block': titled, 'custom-mob': titled, 'custom-enchantment': titled, drawing: { dimension: 'where `at` is, or the overworld' } }
@@ -348,8 +348,8 @@ export function declarations(api) {
   parts.push(`/** Everything a plugin can ask the server for. */\nexport interface Server {\n${calls.join('')}}\n`)
   const events = api.events.map(e => {
     const answer = ts(e.result, true)
-    const yes = real(api, e.result).is === 'named' ? ' | boolean' : ''
-    return `${comment(e.doc, '  ')}  ${camel(e.name)}?(${params(e.params)}): ${answer}${yes} | void | Promise<void>\n`
+    const all = `${answer}${real(api, e.result).is === 'named' ? ' | boolean' : ''} | void`
+    return `${comment(e.doc, '  ')}  ${camel(e.name)}?(${params(e.params)}): ${all} | Promise<${all}>\n`
   })
   parts.push(`/** What a plugin can be told of. */\nexport interface Events {\n${events.join('')}}\n`)
   return parts.join('\n')

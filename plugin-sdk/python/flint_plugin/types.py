@@ -96,6 +96,8 @@ def _name(name, kind, of):
         if all(field[1] != "bytes" and field[1][0] not in ("list", "option") for field in of):
             names = [field for field, *_ in of]
             cls.__hash__ = lambda self: hash(tuple([getattr(self, field) for field in names]))
+        if name == "Player":
+            cls.__str__ = lambda self: self.name  # (`f"{player} left"`)
     else:
         members = {"_cases": set(), "__doc__": getattr(_raw, name).__doc__, "__module__": __name__}
         for case, raw, type in of:

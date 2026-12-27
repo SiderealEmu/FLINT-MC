@@ -77,6 +77,9 @@ def spelled(name: str) -> str:
 # ----- numbers, texts, files -----
 
 
+SLOTS = ": 0 to 8 are the hotbar (server.held_slot(player) is in the hand), 9 to 35 the rest, 36 to 39 the armor from the feet to the head, 40 the other hand"
+
+
 def whole(least: int, most: int, entity: bool = False):
     def to(value, where):
         if type(value) is not int:
@@ -88,7 +91,7 @@ def whole(least: int, most: int, entity: bool = False):
             elif entity and type(getattr(value, "id", None)) is int:
                 value = value.id
             else:
-                wrong(where, someone(where, value) if entity else "a whole number", value)
+                wrong(where, someone(where, value) if entity else "a whole number" + (SLOTS if where == "set_slot: slot" else ""), value)
         if not least <= value <= most:
             wrong(where, f"a whole number from {least} to {most}", value)
         return value
@@ -356,6 +359,8 @@ also_takes = {
     "Location": as_place("Location", 3),
     "Vec3": as_place("Vec3", 3),
     "ChunkPos": as_place("ChunkPos", 2),
+    # (`set_flight(player, True)`)
+    "Flight": lambda value: raw.Flight(value, False, 1) if isinstance(value, bool) else None,
     # (An `Area` of the SDK.)
     "BlockArea": lambda value: value._whole() if hasattr(value, "_whole") else None,
 }

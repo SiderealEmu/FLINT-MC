@@ -61,6 +61,8 @@ const notThere = (where, key, fields, name) => {
 // A number that stands for a player or another entity, as the names of these say.
 const people = { player: 'findPlayer', viewer: 'findPlayer', only: 'findPlayer' }
 const entities = ['attacker', 'entity', 'id', 'ignore', 'owner', 'shooter', 'target', 'vehicle', 'who']
+const slots = ': 0 to 8 are the hotbar (server.heldSlot(player) is in the hand), 9 to 35 the rest, 36 to 39 the armor from the feet to the head, 40 the other hand'
+const isWho = (where, name = where?.slice(where.lastIndexOf(' ') + 1) ?? '') => Object.hasOwn(people, name) || entities.includes(name)
 /** What belongs where a number does: `giveItem: player` is a player. */
 function numbered(where, value, least, most) {
   const name = where?.slice(where.lastIndexOf(' ') + 1)
@@ -103,6 +105,8 @@ const alsoTakes = {
   ButtonForm: withPictures,
   CustomItem: titled, CustomBlock: titled, CustomMob: titled, CustomEnchantment: titled,
   BlockPos: asPlace, Location: asPlace, Vec3: asPlace,
+  // (`setFlight(player, true)`)
+  Flight: value => (typeof value === 'boolean' ? { allowed: value } : value),
   // (It is drawn in the dimension its place is in.)
   Drawing: value => (isObject(value) && value.dimension === undefined ? { ...value, dimension: asPlace(value.at)?.dimension ?? 'overworld' } : value),
 }
@@ -134,7 +138,9 @@ export function dimensionId(of) {
 }
 // (`spread: 1` is as wide each way.)
 const isSpread = (type, where) => type === 'Vec3' && where !== null && /\bspread$/.test(where)
-const floor = value => (typeof value === 'number' ? Math.floor(value) : value)
+// A number that was typed somewhere is a text (`heal({ player }, amount)`). Before anybody says so, it may be another thing.
+const typed = (value, where) => (where !== null && typeof value === 'string' && /^\s*[-+]?(\d+\.?\d*|\.\d+)\s*$/.test(value) ? Number(value) : value)
+const floor = (value, where) => ((value = typed(value, where)), typeof value === 'number' ? Math.floor(value) : value)
 
 /** `Creative` is `creative`, `mainHand` and `MAIN_HAND` are `main-hand`. */
 const spelled = word => word.replace(/([a-z])([A-Z])/g, '$1-$2').replace(/[_ ]/g, '-').toLowerCase()
@@ -143,7 +149,7 @@ const kinds = {
   record(name, of) {
     const fields = Object.entries(of).map(([field, [type, left]]) => {
       const to = converter(type)
-      return { field, left, to: name === 'BlockPos' && type === 's32' ? (value, where) => to(floor(value), where) : to }
+      return { field, left, to: name === 'BlockPos' && type === 's32' ? (value, where) => to(floor(value, where), where) : to }
     })
     const [first, strict] = [alsoTakes[name] ?? itself, !loose.has(name)]
     // What needs nothing but a name or a text can be just that: `'diamond'` is one diamond, `'sharpness'` its level I.
@@ -313,6 +319,7 @@ function inData(value) {
 
 const float = (value, where) => {
   if (typeof value === 'bigint') return Number(value)
+  value = typed(value, where)
   if (typeof value !== 'number' || Number.isNaN(value)) wrong(where, 'a number', value)
   return value
 }
@@ -330,8 +337,9 @@ const simple = {
           // A player or an entity stands for its number.
           if (type === 's32' && isObject(value) && typeof value.id === 'number') value = value.id
           if (typeof value === 'bigint') value = Number(value)
+          if (type !== 's32' || !isWho(where)) value = typed(value, where)
         }
-        if (!Number.isInteger(value) || value < least || value > most) wrong(where, type === 's32' ? numbered(where, value, least, most) : `a whole number from ${least} to ${most}`, value)
+        if (!Number.isInteger(value) || value < least || value > most) wrong(where, type === 's32' ? numbered(where, value, least, most) : `a whole number from ${least} to ${most}${where === 'setSlot: slot' ? slots : ''}`, value)
         return value
       },
     ]),

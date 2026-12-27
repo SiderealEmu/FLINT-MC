@@ -58,6 +58,9 @@ class Says(unittest.TestCase):
         self.assertEqual(self.sent("spawn_particle", "flame", (1, 2, 3))[2:], [1, t.Vec3(0, 0, 0), 0.0, None])
         self.assertEqual(self.sent("raycast", (1, 2, 3), (0, 1, 0), 5)[3:], [t.RayStops.BLOCKS, None])
         self.assertEqual(self.sent("translate", "key"), ["key", [], "en_us"])
+        self.assertEqual([self.sent("set_flight", 1, value) for value in (True, {"allowed": True, "speed": 2})], [[1, self.t.Flight(True, False, speed)] for speed in (1, 2)])
+        with self.assertRaisesRegex(TypeError, r"^set_slot: slot is 'mainhand', not a whole number: 0 to 8 are"):
+            self.sent("set_slot", 1, "mainhand", None)
         with self.assertRaisesRegex(TypeError, r"not a whole number.* \(schedule takes delay, period\): `after\(20, run\)`"):
             self.sent("schedule", 20, print)
         self.assertEqual(self.sent("give_item", 1, {"id": "sword", "enchantments": {"sharpness": 5}})[1].enchantments, [t.Enchantment("sharpness", 5)])
@@ -543,6 +546,7 @@ class Commands(unittest.TestCase):
     def test_parts_become_parameters(self):
         run, t, V = self.run_, self.run_.types, self.run_.types.CommandValue
         steve = V.Player(run.player())
+        self.assertEqual(f"{run.player()} left", f"{run.player().name} left")
         self.assertEqual(run.command("reward Steve 3 for the bridge", who=steve, count=V.Whole(3), reason=V.Text("for the bridge")), [("reply", "Steve 3 for the bridge")])
         self.assertEqual(run.command("reward Steve", who=steve), [("reply", "Steve 1 for nothing")])
         self.assertEqual(run.command("prize Steve", who=steve), [("reply", "Steve 1 for nothing")])

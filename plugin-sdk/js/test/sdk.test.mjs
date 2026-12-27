@@ -262,6 +262,20 @@ test('what an item does can stand beside its name', async () => {
   for (const [content, why] of wrongs) await assert.rejects(of(content), error => error.message.startsWith(why) || assert.equal(error.message, why))
 })
 
+test('numbers that were typed, and records that are one yes', async () => {
+  const { plugin, take } = await run(`import { server } from 'flint-plugin'
+  const calls = [() => server.setSlot(1, 'mainhand'), () => server.setHealth(1, '7.5'), () => server.giveExperience(1, ' 5 '), () => server.getBlock({ x: '1.5', y: '-2', z: 3 }), () => server.setFlight(1, true), () => server.setHealth(1, 'all'), () => server.setHealth('1', 5), () => server.setHealth(1, '')]
+  export default { onJoin() { for (const call of calls) try { call() } catch (error) { console.log(error.message) } } }`)
+  plugin.enable()
+  take()
+  plugin.events.onJoin(player)
+  const [[, , slot], health, points, at, flight, ...wrong] = plain(take())
+  assert.match(slot, /^setSlot: slot is "mainhand", not a whole number from 0 to 255: 0 to 8 are the hotbar/)
+  assert.deepEqual([health, points, at], [['setHealth', 1, 7.5], ['giveExperience', 1, 5], ['getBlock', { x: 1, y: -2, z: 3, dimension: { tag: 'overworld' } }]])
+  assert.deepEqual(flight, ['setFlight', 1, { allowed: true, flying: false, speed: 1 }])
+  assert.deepEqual(wrong.map(([call, , line]) => [call, /^setHealth: (\w+) is/.exec(line)?.[1]]), [['log', 'health'], ['log', 'entity'], ['log', 'health']])
+})
+
 test('what belongs to the places of a statement', async () => {
   const { plugin, take } = await run(`import { db } from 'flint-plugin'
   const calls = [() => db.run('? ?', 'a', 1), () => db.run('? ?', ['a', 1]), () => db.run("SELECT ':c' WHERE a = :b AND b = :a OR c = :b -- :d", { a: 1, b: null }), () => db.run(':a', { b: 1 }), () => db.run('? ?', { x: 1 }, 2)]

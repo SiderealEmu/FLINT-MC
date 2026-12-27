@@ -3994,10 +3994,12 @@ impl server::Host for State {
     }
 
     fn broadcast(&mut self, message: String) {
+        super::odd::in_texts("broadcast", [&*message]);
         self.lightly().broadcast(&message)
     }
 
     fn send_message(&mut self, player: i32, message: String) {
+        super::odd::in_texts("send-message", [&*message]);
         self.meeting(player).send_message(player, &message)
     }
 
@@ -4013,14 +4015,17 @@ impl server::Host for State {
     }
 
     fn send_action_bar(&mut self, player: i32, message: String) {
+        super::odd::in_texts("send-action-bar", [&*message]);
         self.meeting(player).send_action_bar(player, &message)
     }
 
     fn send_title(&mut self, player: i32, title: String, subtitle: String, fade_in: u32, stay: u32, fade_out: u32) {
+        super::odd::in_texts("send-title", [&*title, &*subtitle]);
         self.meeting(player).send_title(player, &title, &subtitle, [fade_in, stay, fade_out])
     }
 
     fn reply(&mut self, message: String) {
+        super::odd::in_texts("reply", [&*message]);
         if let Some(to) = self.used.as_ref().map(|u| u.sender.clone()) {
             self.host().reply(&to, &message);
         }
@@ -6043,6 +6048,7 @@ impl server::Host for State {
     }
 
     fn set_boss_bar(&mut self, player: i32, id: String, bar: BossBar) {
+        super::odd::in_texts("set-boss-bar", [&*bar.title]);
         let plugin = self.id.clone();
         self.meeting(player).set_boss_bar(&plugin, player, &id, &bar)
     }
@@ -6132,6 +6138,7 @@ impl server::Host for State {
     }
 
     fn set_sidebar(&mut self, player: i32, title: String, lines: Vec<String>) {
+        super::odd::in_texts("set-sidebar", lines.iter().chain([&title]).map(|t| &**t));
         let plugin = self.id.clone();
         self.meeting(player).set_sidebar(&plugin, player, &title, &lines)
     }
@@ -6142,6 +6149,7 @@ impl server::Host for State {
     }
 
     fn set_tab_list(&mut self, player: i32, header: String, footer: String) {
+        super::odd::in_texts("set-tab-list", [&*header, &*footer]);
         self.meeting(player).set_tab_list(player, &header, &footer)
     }
 
