@@ -5,6 +5,12 @@ use crate::config::{RTO_INITIAL, RTO_MAX, RTO_MIN};
 
 pub(crate) const ACK_INTERVAL: u64 = 200;
 const TIMER_COUNT: usize = 8;
+/// So many tries come evenly before the time between them doubles.
+const EVEN_AT_START: usize = 2;
+const EVEN_WHEN_THIN: usize = 6;
+/// The first two messages of a connection are one packet each and may go twice for nothing: they
+/// need not wait for as long as data does while the line is unknown.
+const AT_START: u64 = 500;
 
 #[derive(Debug, Copy, Clone, Ord, PartialOrd, Eq, PartialEq)]
 pub(crate) enum Timer {
@@ -44,6 +50,8 @@ pub(crate) struct TimerTable {
     no_error_count: [bool; TIMER_COUNT],
     /// Maximum RTO value for exponential backoff.
     rto_max: u64,
+    /// Little is under way (see `doublings`).
+    pub(crate) thin: bool,
 }
 
 impl Default for TimerTable {
@@ -54,6 +62,7 @@ impl Default for TimerTable {
             max_retrans: [None; TIMER_COUNT],
             no_error_count: [false; TIMER_COUNT],
             rto_max: 60000, // Default RTO_MAX
+            thin: false,
         }
     }
 }
@@ -96,11 +105,29 @@ impl TimerTable {
         let interval = if timer == Timer::Ack {
             interval
         } else {
-            calculate_next_timeout(interval, self.retrans[timer as usize], self.rto_max)
+            let interval = match timer {
+                Timer::T1Init | Timer::T1Cookie => interval.min(AT_START),
+                _ => interval,
+            };
+            calculate_next_timeout(interval, self.doublings(timer), self.rto_max)
         };
 
         let time = now + Duration::from_millis(interval);
         self.data[timer as usize] = Some(time);
+    }
+
+    /// How often a timeout has doubled by now. That it doubles keeps the many who share a full line
+    /// from sending all they have again and again. Whoever has only a few packets under way can't
+    /// fill one, and can't learn of a loss from later packets either: all it has is this timer. So its
+    /// first tries come evenly, as with Linux's `tcp_thin_linear_timeouts`, and so do those of a
+    /// connection that begins with one small packet.
+    fn doublings(&self, timer: Timer) -> usize {
+        let even = match timer {
+            Timer::T1Init | Timer::T1Cookie => EVEN_AT_START,
+            Timer::T3RTX if self.thin => EVEN_WHEN_THIN,
+            _ => 0,
+        };
+        self.retrans[timer as usize].saturating_sub(even)
     }
 
     /// Restarts the timer if the current instant is none or elapsed.
