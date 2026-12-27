@@ -241,6 +241,7 @@ mod live_update_tests;
 #[cfg(test)]
 mod command_tests;
 mod stance;
+mod blast;
 pub(in crate::game) mod explosion;
 pub(in crate::game) mod falling;
 mod precipitation;
