@@ -70,7 +70,9 @@ test a mistake ends only what it is in
   Alex runs /wrongjob
   Alex sees "An error occurred"
   console sees "at Strain.Sum (./Strain.cs:"
-  Alex runs /full
+  Alex runs /full 1048576
+  console sees "OutOfMemoryException"
+  Alex runs /full 20000
   console sees "OutOfMemoryException"
   Alex runs /pick pear
   Alex sees "picked pear"

@@ -19,10 +19,11 @@ void main() {
     vec4 view = gl_ModelViewMatrix * gl_Vertex;
     #if WAVING == 1
     // The shade goes along with what sways (solid.glsl).
-    int sways = int(mc_Entity.x + 0.5) - 10000;
+    int block = int(mc_Entity.x + 0.5) - 10000;
+    int sways = block == UPPER_HALF ? KIND_PLANT : block;
     if (sways == KIND_LEAVES || sways == KIND_PLANT) {
         vec4 player = shadowModelViewInverse * view;
-        float loose = sways == KIND_LEAVES ? 1.0 : float(gl_MultiTexCoord0.y < mc_midTexCoord.y);
+        float loose = looseness(block, gl_MultiTexCoord0.y < mc_midTexCoord.y);
         float sky = clamp((gl_TextureMatrix[1] * gl_MultiTexCoord1).y * 1.0666 - 0.0333, 0.0, 1.0);
         player.xyz += windSway(player.xyz + cameraPosition, sways, loose, sky);
         view = shadowModelView * player;

@@ -1,4 +1,4 @@
-//! A plugin's item menu on a Bedrock client, and the workstations plugins open.
+//! A plugin's item menu on a Bedrock client, and the workstations and books plugins open.
 //!
 //! A Bedrock game opens a chest screen only on a chest it can see, and a plugin's menu
 //! has no block behind it (nor has an anvil or a loom a plugin opens). So this client
@@ -7,6 +7,9 @@
 //! on it, and the block the world really has there is shown again when the screen
 //! closes. Other players never see the chest. This is the way Geyser shows Java's chest
 //! menus to Bedrock players.
+//!
+//! A book is read the same way, on a lectern: a Bedrock game opens one by itself only from the player's own hand. The
+//! pages lie in what the client is told of the lectern, and as the player turns them it asks for the page.
 //!
 //! The game needs a moment between hearing of the chest and opening it (two chests
 //! have to find each other first), so the screen opens once the client has answered a
@@ -22,6 +25,7 @@
 use super::*;
 use crate::data::blocks::registry;
 use crate::game::ItemStack;
+use crate::game::blockfx::components::book_pages;
 use crate::game::menu::MenuKind;
 use crate::nbt::{Compound, Tag};
 use crate::plugin::menu_pictures;
@@ -67,7 +71,10 @@ pub(super) struct FakeChest {
     /// Where the client sees a chest (two for a menu of six rows).
     blocks: Vec<[i32; 3]>,
     window: u8,
-    kind: MenuKind,
+    /// The container type its screen has.
+    ty: u8,
+    /// It is a lectern with a book: what Java would keep of it, with the page, and how many pages there are.
+    book: Option<(Compound, i32)>,
     /// Not open yet: what the screen is waiting for.
     waiting: Option<Waiting>,
     /// What is in it, for when it is shown (again).
@@ -100,10 +107,7 @@ impl Conn {
         self.fake_chest_restore();
         let Some(block) = fake_block(kind) else { return };
         let rows = if let MenuKind::Chest(rows) = kind { rows } else { 0 };
-        // Above the head, or under the feet at the top of the world.
-        let (x, feet, z) = (self.pos.x.floor() as i32, self.pos.y.floor() as i32, self.pos.z.floor() as i32);
-        let top = self.dim.min_y() + self.dim.height() - 1;
-        let y = if feet + 2 <= top { feet + 2 } else { (feet - 2).clamp(self.dim.min_y(), top) };
+        let [x, y, z] = self.out_of_sight();
         let blocks: Vec<[i32; 3]> = if rows > 3 { vec![[x, y, z], [x + 1, y, z]] } else { vec![[x, y, z]] };
         let Some(state) = registry().state(block, |p| (p == "facing").then_some("north")) else { return };
         let name = match title {
@@ -135,9 +139,60 @@ impl Conn {
             });
         }
         self.screen_block = blocks[0];
+        self.fake_chest_waits(blocks, window, survival::container_type(kind), None);
+    }
+
+    /// Where a block is told of that only this client sees: above the head, or under the feet at the top of the world.
+    fn out_of_sight(&self) -> [i32; 3] {
+        let (x, feet, z) = (self.pos.x.floor() as i32, self.pos.y.floor() as i32, self.pos.z.floor() as i32);
+        let top = self.dim.min_y() + self.dim.height() - 1;
+        [x, if feet + 2 <= top { feet + 2 } else { (feet - 2).clamp(self.dim.min_y(), top) }, z]
+    }
+
+    /// The screen opens once the client has heard of its block.
+    fn fake_chest_waits(&mut self, blocks: Vec<[i32; 3]>, window: u8, ty: u8, book: Option<(Compound, i32)>) {
         let skip = self.tune.probe_out() as u8;
         self.ask_latency(None);
-        self.fake_chest = Some(FakeChest { blocks, window, kind, waiting: Some(Waiting { until: Instant::now() + PATIENCE, skip: Some(skip) }), content: None, shown: None, refused: 0 });
+        let waiting = Some(Waiting { until: Instant::now() + PATIENCE, skip: Some(skip) });
+        self.fake_chest = Some(FakeChest { blocks, window, ty, book, waiting, content: None, shown: None, refused: 0 });
+    }
+
+    /// Open a written book to read.
+    pub(super) fn book_open(&mut self, window: u8, book: &ItemStack) {
+        self.fake_chest_restore();
+        let at @ [x, y, z] = self.out_of_sight();
+        let state = registry().state("lectern", |p| match p {
+            "facing" => Some("north"),
+            "has_book" => Some("true"),
+            _ => None,
+        });
+        let Some(state) = state else { return };
+        self.update_block(x, y, z, state, true);
+        let mut lies = Compound::new();
+        lies.insert("Book", Tag::Compound(book.to_nbt()));
+        self.lectern_told(at, &lies);
+        self.lectern = Some(window);
+        let pages = book.component("written_book_content").map_or(0, |v| book_pages(v).len() as i32);
+        self.fake_chest_waits(vec![at], window, super::blockfx::CONTAINER_LECTERN, Some((lies, pages)));
+    }
+
+    /// The player turned to a page. False: not of a book that a plugin shows.
+    pub(super) fn book_turned(&mut self, at: [i32; 3], page: i32) -> bool {
+        let Some(f) = self.fake_chest.as_mut().filter(|f| f.blocks[0] == at) else { return false };
+        let Some((lies, pages)) = f.book.as_mut() else { return false };
+        lies.insert("Page", Tag::Int(page.min(*pages - 1).max(0)));
+        let lies = lies.clone();
+        self.lectern_told(at, &lies);
+        true
+    }
+
+    /// What the client hears of a lectern with a book on it.
+    fn lectern_told(&mut self, [x, y, z]: [i32; 3], lies: &Compound) {
+        let Some(actor) = crate::game::blockfx::bedrock_actor("lectern", x, y, z, Some(lies)) else { return };
+        self.send(BLOCK_ACTOR_DATA, |b| {
+            b.block_pos(x, y, z);
+            crate::nbt::write_bedrock_network(&actor, b);
+        });
     }
 
     /// The client answered a latency probe. True when it was the one sent with a chest:
@@ -212,8 +267,7 @@ impl Conn {
         self.fake_chest.as_ref().is_none_or(|f| f.waiting.is_none())
     }
 
-    /// Show a form (form 0: a book's pages, which wait for no answer), once the client is
-    /// done with the screen that just closed.
+    /// Show a form, once the client is done with the screen that just closed.
     pub(super) fn form_open(&mut self, id: u32, json: String) {
         let again = self.closing.map(|(_, since)| since + CLOSING).filter(|&at| at > Instant::now());
         self.sent_form = Some(SentForm { id, json, refused: 0, again });
@@ -256,10 +310,10 @@ impl Conn {
         }
         f.shown = Some(Instant::now());
         let content = f.content.clone();
-        let (window, kind, [x, y, z]) = (f.window, f.kind, f.blocks[0]);
+        let (window, ty, [x, y, z]) = (f.window, f.ty, f.blocks[0]);
         self.send(CONTAINER_OPEN, |b| {
             b.u8(window);
-            b.u8(survival::container_type(kind));
+            b.u8(ty);
             b.block_pos(x, y, z);
             b.zz64(-1);
         });

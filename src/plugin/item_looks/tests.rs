@@ -354,7 +354,7 @@ fn a_pack_may_make_its_models_from_any_of_the_games() {
 /// The wand of the example pack, with boxes that lie askew.
 #[test]
 fn the_examples_wand_is_an_item_on_bedrock() {
-    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/addons/frostfall.zip/assets/frostfall");
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/packs/frostfall.zip/assets/frostfall");
     let names = ["items/frost_wand.json", "models/item/frost_wand.json", "textures/item/frost_wand.png"];
     let files = names.map(|name| {
         let contents = std::fs::read(from.join(name)).unwrap();

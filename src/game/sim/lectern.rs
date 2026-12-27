@@ -176,7 +176,16 @@ impl Sim {
         let window = p.next_window();
         p.using = None;
         p.send(Event::Fx(Fx::OpenLectern { window, book: Box::new(book), page, pos }));
-        self.bx.lectern_viewers.push((id, window, pos));
+        self.bx.lectern_viewers.push((id, window, Some(pos)));
+    }
+
+    /// A Bedrock player is shown a plugin's book, on a lectern that only their game sees (bedrock/conn/plugin_menu.rs).
+    pub(super) fn book_shown(&mut self, id: i32, book: ItemStack) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let window = p.next_window();
+        p.using = None;
+        p.send(Event::Book { window, book: Box::new(book) });
+        self.bx.lectern_viewers.push((id, window, None));
     }
 
     /// Whether a player has a lectern's screen open.
@@ -208,12 +217,13 @@ impl Sim {
         let open = self.bx.lectern_viewers.clone();
         let gone: Vec<(i32, u8)> = open
             .iter()
-            .filter(|&&(id, _, pos)| {
+            .filter_map(|&(id, window, pos)| Some((id, window, pos?)))
+            .filter(|&(id, _, pos)| {
                 let near = self.players.get(&id).is_some_and(|p| p.snap.dim == self.players.dim && p.reaches_block(pos, 4.0));
                 let book = self.stored(pos).is_some_and(|c| is_readable(&c.items[0]));
                 !near || !book || super::interact::ib(self.bs(pos)) != super::interact::Ib::Lectern
             })
-            .map(|&(id, window, _)| (id, window))
+            .map(|(id, window, _)| (id, window))
             .collect();
         for (id, window) in gone {
             self.bx.lectern_viewers.retain(|v| v.0 != id);
@@ -228,8 +238,8 @@ impl Sim {
         if self.bx.lectern_viewers.is_empty() {
             return;
         }
-        let viewers: Vec<(i32, u8)> = self.bx.lectern_viewers.iter().filter(|v| v.2 == pos).map(|v| (v.0, v.1)).collect();
-        self.bx.lectern_viewers.retain(|v| v.2 != pos);
+        let viewers: Vec<(i32, u8)> = self.bx.lectern_viewers.iter().filter(|v| v.2 == Some(pos)).map(|v| (v.0, v.1)).collect();
+        self.bx.lectern_viewers.retain(|v| v.2 != Some(pos));
         for (id, window) in viewers {
             if let Some(p) = self.players.get(&id) {
                 p.send(Event::ScreenClosed { window });
@@ -241,7 +251,7 @@ impl Sim {
     /// 1 and 2 turn a page back and on, 3 takes the book, 100 and up jump to a page. False
     /// when the window is no lectern screen of this player.
     pub(super) fn lectern_button(&mut self, id: i32, window: u8, button: i32) -> bool {
-        let Some(&(_, _, pos)) = self.bx.lectern_viewers.iter().find(|v| v.0 == id && v.1 == window) else { return false };
+        let Some(&(_, _, Some(pos))) = self.bx.lectern_viewers.iter().find(|v| v.0 == id && v.1 == window) else { return false };
         let Some(p) = self.players.get(&id) else { return true };
         if p.dead || p.gamemode == 3 || p.menu.kind != MenuKind::Inventory {
             return true;
@@ -290,7 +300,7 @@ impl Sim {
         let [x, y, z] = pos;
         self.broadcast_near(pos.map(|v| v as f64), 64.0, Event::LevelEvent { x, y, z, java: 1043, bedrock: 0, data: 0 });
         for &(id, window, at) in &self.bx.lectern_viewers {
-            if at == pos {
+            if at == Some(pos) {
                 if let Some(p) = self.players.get(&id) {
                     p.send(Event::Fx(Fx::LecternPage { window, page: new }));
                 }

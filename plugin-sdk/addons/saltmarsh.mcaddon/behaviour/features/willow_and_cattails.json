@@ -1,8 +1,0 @@
-{
-  "format_version": "1.13.0",
-  "minecraft:aggregate_feature": {
-    "description": { "identifier": "marsh:willow_and_cattails" },
-    "features": ["marsh:willow", "marsh:cattails"],
-    "early_out": "first_failure"
-  }
-}

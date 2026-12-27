@@ -25,22 +25,6 @@ use std::io::Read;
 use std::sync::Arc;
 pub use write::write;
 
-/// What an item from before 1.13 is called today, by its name and its damage or kind (`dye`, 15), or one of a later
-/// version whose name was changed.
-pub fn old_item(name: &str, data: u16) -> Option<&'static str> {
-    old::item_with_data(name, data as i64).or_else(|| old::item(name, 0).filter(|_| data == 0))
-}
-
-/// The name of today's Java for a block of an older Bedrock version (`planks`).
-pub fn old_block_of_bedrock(name: &str) -> Option<&'static str> {
-    old::bedrock(name, &[]).map(|state| old::split(state).0)
-}
-
-/// The state that is most like a block of Bedrock's (`{name, states}`), of today or of an older version.
-pub fn state_of_bedrock(block: &Compound) -> Option<u16> {
-    bedrock::state(block).ok()
-}
-
 /// What a `.mcstructure` file of Bedrock's holds; None: the file is something else.
 pub fn root_of_bedrock(file: &[u8]) -> Option<Compound> {
     bedrock::root(file)

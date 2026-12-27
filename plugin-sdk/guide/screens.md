@@ -270,11 +270,12 @@ player.show_book(&book)?;
   "Advancement Made!" there. Nothing is added to the player's advancements.
 - A book opens on the player's screen and gives them nothing. Java opens a real
   written book: for the moment the game needs, the player's hand is shown the book,
-  then again what it holds. Bedrock can open a book only from the player's own hand,
-  so there the pages come one below the other in a window to scroll, under the book's
-  title.
+  then again what it holds. Bedrock's game opens a book by itself only from the player's own
+  hand or on a lectern, so that one player's game is told of a lectern above their head, and
+  shows its screen: two pages side by side, to turn like those of any book. (Checked with
+  scripted clients, not yet seen on a real Bedrock device.)
 - A book has 1 to 100 pages of at most 1024 characters, and a title of at most 32. A
-  page of a Java book holds about 14 short lines; `\n` starts a new line. Opening a
+  page holds about 14 short lines; `\n` starts a new line. Opening a
   book closes the form, chest or menu the player had open.
 - `show_toast` and `show_book` return an error that says what is wrong (an unknown
   item, too many pages, a player who is not online).
@@ -338,9 +339,9 @@ fn on_menu_entry(&mut self, player: Player, entry: String) -> Outcome {
   another) opens it, from 1.21.6 on. **On Bedrock** the game's settings have a page for it, with a list to pick
   from. `/menu` opens it for everybody, and `player.show_server_menu()` from wherever you like: a compass in the
   hand, a person at the spawn.
-- The [dialogs of data packs](addons.md#dialogs-of-data-packs) that Java has on its pause screen are in it as well,
-  and for Bedrock players [what can be clicked in the chat](addons.md#menus-in-the-chat) and Java's screens of
-  [advancements](addons.md#advancements-of-data-packs) and statistics.
+- The [dialogs of data packs](packs.md#dialogs-of-data-packs) that Java has on its pause screen are in it as well,
+  and for Bedrock players [what can be clicked in the chat](packs.md#menus-in-the-chat) and Java's screens of
+  [advancements](packs.md#advancements-of-data-packs) and statistics.
 - Without anything in it none of this is there on Java. A plugin with a command `/menu` of its own keeps it.
 - **Title and line** can be keys of the plugin's texts ([Several languages](texts.md#several-languages)); each
   player reads them in their language. Java shows the line when the button is pointed at, Bedrock below the title.
@@ -432,6 +433,17 @@ fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String,
   player sees shake as in a storm, in place of those they did before (`&[]`: nowhere). Only what is
   different is sent, but the game draws a chunk anew when that changes: keep to those near the player and
   change a few at a time. Flint makes the pictures from the game's own, which it reads from Mojang once.
+- **Plants that bend in the wind:** grass, flowers, saplings, bushes and crops, on both editions with nothing
+  installed. `reach` is how far (1 is what looks right for most), then how many seconds one round takes, with
+  one gust in each:
+
+  ```rust
+  Content::new().plants_in_wind(1.0, 8.0)
+  ```
+
+  Plants that plugins add (`CustomBlock::plant`) bend with them, unless they are drawn with a model or their
+  pictures move in a way of their own (`moves`). They bend alike everywhere, in a storm too; only the shaders of the
+  [companion mod](../../companion/README.md) bend them further then.
 - **Clicks** on them, with either button, do nothing to the world and come as
   `on_shown_block_click`, to all plugins: compare `pos` with your own.
 - **Entities** of any kind but players (`hide` is for those) can be shown to a list of players,

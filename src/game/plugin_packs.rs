@@ -10,7 +10,7 @@
 
 use crate::data::start_files::REGISTRIES;
 use crate::memory::Cold;
-use crate::plugin::{WorldFile, WorldFileMode, addons};
+use crate::plugin::{WorldFile, WorldFileMode, packs};
 use parking_lot::RwLock;
 use serde_json::Value;
 use std::borrow::Borrow;
@@ -220,11 +220,11 @@ pub fn look_again() -> Option<(Vec<Arc<PluginPack>>, Vec<String>)> {
     let (mut some, mut changed) = (false, Vec::new());
     for p in &mut packs {
         let Some(Source { file, look }) = &p.from else { continue };
-        let now = addons::look(file);
+        let now = packs::look(file);
         if now == *look {
             continue;
         }
-        let rest = match addons::data_pack(file) {
+        let rest = match packs::data_pack(file) {
             Ok(rest) => rest,
             Err(why) => {
                 log::error!("{} has changed but {why}: what it said before still counts", file.display());

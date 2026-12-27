@@ -310,37 +310,6 @@ waits 6 seconds
 see Ahead of you sparks fly up out of the ground, some five blocks high, and come down again. Each turns while it flies.
 see They are yellow at first, then orange, and fade away in red. Some look like stars, some like dots.
 
-stop A salt marsh, from an add-on for Bedrock
-needs marsh
-/summon marsh:heron ~5 ~ ~7 {Rotation:[180f,0f],NoAI:1b}
-/summon marsh:mudling ~2 ~ ~6 {Rotation:[180f,0f],NoAI:1b}
-/setblock ~0 ~ ~6 marsh:cattail
-/setblock ~-2 ~ ~6 marsh:lamp[lit=true]
-/setblock ~-4 ~ ~6 marsh:amber_block
-/setblock ~-6 ~ ~6 marsh:reed_chair
-/give @s marsh:amber_sword
-/give @s marsh:reed_tea
-see From the left: a grey bird on long legs, a small creature of mud, a cattail, a lamp whose light flickers, a block of amber, a chair made of reeds.
-see Nothing of them is black, missing, or purple and black.
-see The sword and the tea in your hotbar have pictures of their own.
-
-stop Amber that glitters
-needs marsh
-repeats
-/execute at @s run particle marsh:glitter{variables:{"color.r":1.0,"color.g":0.72,"color.b":0.2,many:30}} ^ ^1.5 ^3
-waits 3 seconds
-see Before your eyes small golden stars and dots fly apart, sink, and are gone. They are gold, not white and not black.
-
-stop A pedlar who buys salt
-needs marsh
-/summon marsh:pedlar ~ ~ ~4 {Rotation:[180f,0f],NoAI:1b}
-/give @s marsh:salt 48
-/give @s minecraft:emerald 8
-see Somebody with a broad hat stands ahead of you. On their back there is a pack with reeds and a lantern.
-see Use them: a window to trade opens, and its title says that this is a marsh pedlar.
-see The first offer takes 12 salt and gives an emerald, and what else is for sale has pictures of its own.
-see When you have sold salt a few times, there are more offers.
-
 stop A wand from a pack for Java
 needs frostfall
 /give @s minecraft:stick[minecraft:item_model="frostfall:frost_wand",minecraft:item_name="Frost wand"]

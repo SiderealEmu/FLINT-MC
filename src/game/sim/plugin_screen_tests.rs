@@ -436,25 +436,41 @@ fn toasts_and_books_reach_each_edition_its_own_way() {
     );
     assert!(s.players[&java].inv.slots[selected].stacks_with(&stone) && s.players[&java].inv.slots[selected].count == 3);
 
-    // A Bedrock player gets the pages themselves and no item at all.
+    // A Bedrock player's game gets the book itself, and nothing changes in its hands.
     assert_eq!(s.show_book(bedrock, &book(&["One", "Two"])), Ok(()));
     let got: Vec<String> = drain(&mut brx)
         .iter()
         .filter_map(|e| match &**e {
-            Event::Book { title, pages } => Some(format!("{title}: {}", pages.join(" / "))),
+            Event::Book { book, .. } => {
+                let mut shown = crate::nbt::Compound::new();
+                crate::game::blockfx::bedrock_item_nbt(book, &mut shown);
+                let pages: Vec<&str> = shown.list("pages").unwrap_or(&[]).iter().filter_map(|p| p.as_compound()?.str("text")).collect();
+                Some(format!("{}: {}", shown.str("title").unwrap_or(""), pages.join(" / ")))
+            }
             Event::Inventory { .. } => Some("inventory".into()),
             Event::Fx(Fx::OpenBook { .. }) => Some("open book".into()),
             _ => None,
         })
         .collect();
     assert_eq!(got, ["Rules: One / Two"]);
+    // It is a screen like others: it stays open until the player closes it, or something else opens.
+    s.run_tick();
+    assert!(s.reads_lectern(bedrock));
+    s.handle(ToGame::CloseScreen { id: bedrock });
+    assert!(!s.reads_lectern(bedrock));
+    assert_eq!(s.show_book(bedrock, &book(&["One"])), Ok(()));
+    drain(&mut brx);
+    assert_eq!(s.show_form("menus", bedrock, menu("Open")), Ok(1));
+    assert!(!s.reads_lectern(bedrock) && drain(&mut brx).iter().any(|e| matches!(&**e, Event::ScreenClosed { .. })));
+    s.plugin_form_close(bedrock, None);
+    drain(&mut brx);
 
     // A book takes the screen: a form that was open is closed and answered so, and a
     // menu closes.
-    assert_eq!(s.show_form("menus", java, menu("Open")), Ok(1));
+    assert_eq!(s.show_form("menus", java, menu("Open")), Ok(2));
     assert_eq!(s.show_book(java, &book(&["One"])), Ok(()));
     assert!(s.plugins.screens.forms.is_empty());
-    assert_eq!(forms(&drain(&mut jrx)), ["form 1 Open", "close"]);
+    assert_eq!(forms(&drain(&mut jrx)), ["form 2 Open", "close"]);
     let shop = pl::ItemMenu {
         title: "Shop".into(),
         rows: 1,
@@ -463,7 +479,7 @@ fn toasts_and_books_reach_each_edition_its_own_way() {
         keeping: pl::MenuKeeping::GiveBack,
         pictures: vec![],
     };
-    assert_eq!(s.show_menu("menus", bedrock, shop), Ok(2));
+    assert_eq!(s.show_menu("menus", bedrock, shop), Ok(3));
     assert!(s.plugin_menu(bedrock).is_some());
     assert_eq!(s.show_book(bedrock, &book(&["One"])), Ok(()));
     assert!(s.plugin_menu(bedrock).is_none());

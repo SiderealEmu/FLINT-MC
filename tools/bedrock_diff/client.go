@@ -137,7 +137,8 @@ type Client struct {
 	Responses []protocol.ItemStackResponse
 	Opened    []*packet.ContainerOpen
 	closes    int
-	still     bool // does not walk or fall by itself
+	asked     int32 // the number of the last request of `deed`
+	still     bool  // does not walk or fall by itself
 	Respawns  int
 
 	// For `load`: what comes is counted, not looked at.

@@ -1414,12 +1414,15 @@ impl Conn {
     pub(super) fn screen_closed_event(&mut self, window: u8) {
         if self.lectern == Some(window) {
             self.lectern = None;
-            self.closing = Some((window, Instant::now()));
-            return self.send(CONTAINER_CLOSE, |b| {
+            if self.screen_shown() {
+                self.closing = Some((window, Instant::now()));
+            }
+            self.send(CONTAINER_CLOSE, |b| {
                 b.u8(window);
                 b.u8(super::blockfx::CONTAINER_LECTERN);
                 b.bool(true); // server initiated
             });
+            return self.fake_chest_restore();
         }
         let Some((w, kind)) = self.screen.take() else { return };
         if w != window {

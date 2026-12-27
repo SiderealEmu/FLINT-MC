@@ -2,8 +2,8 @@
 //! have names of their own for the same pictures, and some of them lie otherwise in the file: `same_pictures.txt` says
 //! which is which (made by tools/picture_names), and here the one becomes the other.
 
-use super::addons::{game_file, image};
 use super::moving::{self, MAX_HEIGHT};
+use super::samples::{game_file, image};
 use super::{PackEdition, PackFile, PictureChange, PictureMoves};
 use crate::skin::image::Image;
 use serde_json::{Value, json};
@@ -71,9 +71,8 @@ struct Table {
     twins: Vec<Twin>,
     java: HashMap<&'static str, usize>,
     bedrock: HashMap<String, Vec<usize>>,
-    /// Those that only the one has, and only the other.
+    /// Those that Bedrock has none like.
     only_java: HashSet<&'static str>,
-    only_bedrock: HashSet<&'static str>,
 }
 
 fn table() -> &'static Table {
@@ -84,14 +83,13 @@ fn table() -> &'static Table {
         for (i, twin) in twins.iter().enumerate() {
             bedrock.entry(twin.bedrock.clone()).or_default().push(i);
         }
-        let only_bedrock = SAME.lines().filter_map(|l| l.strip_prefix("- ").map(|name| name.strip_suffix(".tga").unwrap_or(name))).collect();
-        Table { java, bedrock, only_java: SAME.lines().filter_map(|l| l.strip_suffix(" -")).collect(), only_bedrock, twins }
+        Table { java, bedrock, only_java: SAME.lines().filter_map(|l| l.strip_suffix(" -")).collect(), twins }
     });
     &TABLE
 }
 
 fn twins() -> impl Iterator<Item = Twin> {
-    SAME.lines().filter(|l| !l.starts_with('-') && !l.ends_with(" -")).map(|line| {
+    SAME.lines().filter(|l| !l.ends_with(" -")).map(|line| {
         let mut words = line.split(' ');
         let java = words.next().unwrap_or_default();
         let mut twin = Twin { java, bedrock: String::new(), targa: false, how: How::Same };
@@ -131,9 +129,10 @@ fn twins() -> impl Iterator<Item = Twin> {
     })
 }
 
-/// Whether Bedrock's game has a picture of this name (`blocks/stone`).
-pub fn bedrock_has(name: &str) -> bool {
-    table().bedrock.contains_key(name) || table().only_bedrock.contains(name)
+/// The picture of Bedrock's that is the same as this one of Java's (`block/poppy`: `blocks/flower_rose`).
+pub fn on_bedrock(java: &str) -> Option<&'static str> {
+    let table = table();
+    Some(table.twins[*table.java.get(java)?].bedrock.as_str())
 }
 
 /// Whether Java's game has a picture of this name, though Bedrock has none like it.
@@ -301,70 +300,9 @@ fn mcmeta(moves: &PictureMoves) -> Vec<u8> {
     json!({ "animation": animation }).to_string().into_bytes()
 }
 
-/// A page of Bedrock's letters (`font/glyph_e1`: 256 from U+E100 on, 16 to a row) for Java's game, those that something is
-/// drawn for. Only pages of signs that no language has.
-fn letters(page: &str, file: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let Some(first) = u32::from_str_radix(page, 16).ok().filter(|p| (0xe0..=0xf8).contains(p)) else { return Ok(Vec::new()) };
-    let was = image(file)?;
-    if was.w != was.h || was.w < 16 {
-        return Err(format!("it is {}x{} pixels large, and a page of letters is a square", was.w, was.h));
-    }
-    let was_wide = was.w;
-    // (The game takes none that are larger, each.)
-    let side = was.w.next_multiple_of(16).min(16 * 256);
-    let page_of = if side == was.w { was } else { was.scaled(side, side) };
-    let cell = side / 16;
-    let there = |column: u32, row: u32| (0..cell * cell).any(|i| page_of.get(column * cell + i % cell, row * cell + i / cell)[3] > 0);
-    let letter = |column: u32, row: u32| char::from_u32(first << 8 | row << 4 | column).filter(|_| there(column, row)).unwrap_or('\0');
-    let rows: Vec<String> = (0..16).map(|row| (0..16).map(|column| letter(column, row)).collect()).collect();
-    if rows.iter().all(|row| row.chars().all(|c| c == '\0')) {
-        return Ok(Vec::new());
-    }
-    let name = format!("font/glyph_{page}.png");
-    // Bedrock draws each pixel of a page as large as one of its letters, and the page's places stand on the line.
-    let high = (was_wide / 16).clamp(1, 256);
-    let font = json!({ "providers": [{ "type": "bitmap", "file": format!("minecraft:{name}"), "ascent": high - 1, "height": high, "chars": rows }] });
-    let mut out = vec![(format!("minecraft/textures/{name}"), page_of.encode_png())];
-    out.extend(["default", "uniform"].map(|font_of| (format!("minecraft/font/{font_of}.json"), font.to_string().into_bytes())));
-    Ok(out)
-}
-
-/// A picture of an add-on that stands in the place of Bedrock's own `name` (`blocks/stone`, `font/glyph_e1`), as files of a
-/// pack for Java's game. None, if Java has nothing like it. `moves` is said of what lies below one another in it.
-pub fn java_files(name: &str, file: &[u8], moves: &PictureMoves) -> Result<Vec<(String, Vec<u8>)>, String> {
-    if let Some(page) = name.strip_prefix("font/glyph_") {
-        return letters(page, file);
-    }
-    let mut read: Option<Image> = None;
-    let mut out = Vec::new();
-    for twin in table().bedrock.get(name).into_iter().flatten().map(|i| &table().twins[*i]) {
-        let was = match &read {
-            Some(image) => image,
-            None => read.insert(image(file)?),
-        };
-        let atlas = twin.java.starts_with("block/") || twin.java.starts_with("item/");
-        let made = twin.how.java(was.clone());
-        let made = if atlas { fitting(made) } else { made };
-        let moving = atlas && strip(&made) > 1;
-        // (As it is, if there is nothing to change about it.)
-        let bytes = if made == *was && file.starts_with(b"\x89PNG") { file.to_vec() } else { made.encode_png() };
-        let path = format!("minecraft/textures/{}.png", twin.java);
-        if moving {
-            out.push((format!("{path}.mcmeta"), mcmeta(moves)));
-        }
-        out.push((path, bytes));
-    }
-    Ok(out)
-}
-
 /// The files of the packs for both editions that show another picture in place of one of the game's own. And what is to
-/// be said about it.
-pub fn files(change: &PictureChange) -> Result<(Vec<PackFile>, Option<String>), String> {
-    files_among(change, &[])
-}
-
-/// The same, where these are changed too: Bedrock's may be one picture of several of them.
-fn files_among(change: &PictureChange, all: &[(String, PictureChange)]) -> Result<(Vec<PackFile>, Option<String>), String> {
+/// be said about it. `all` are changed too: Bedrock's may be one picture of several of them.
+fn files(change: &PictureChange, all: &[(String, PictureChange)]) -> Result<(Vec<PackFile>, Option<String>), String> {
     fn called(c: &PictureChange) -> &str {
         c.picture.strip_prefix("minecraft:").unwrap_or(&c.picture)
     }
@@ -623,7 +561,7 @@ pub fn with_dyed(under: Image, dyed: Option<Image>) -> Image {
 /// The files that plugins bring for the packs, with those of the pictures they change.
 pub fn and_files(changes: Vec<(String, PictureChange)>, mut files: Vec<(String, PackFile)>) -> Vec<(String, PackFile)> {
     for (plugin, change) in &changes {
-        match files_among(change, &changes) {
+        match self::files(change, &changes) {
             Ok((made, said)) => {
                 if let Some(said) = said {
                     log::info!("plugin {plugin}: another picture for {}: {said}", change.picture);
@@ -684,6 +622,10 @@ fn targa(of: &Image) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    fn files(change: &PictureChange) -> Result<(Vec<PackFile>, Option<String>), String> {
+        super::files(change, &[])
+    }
+
     /// A picture with another colour at every place.
     fn spotted(w: u32, h: u32) -> Image {
         let rgba = (0..w * h).flat_map(|i| [(i % 251) as u8, (i / 251) as u8, 7, 255]).collect();
@@ -718,7 +660,6 @@ mod tests {
         assert_eq!(of("entity/chest/normal_left"), Some(("entity/chest/double_normal".into(), false, How::ChestLeft)));
         assert_eq!(of("painting/skeleton"), Some(("painting/kz".into(), false, How::At([12, 4, 4, 3]))));
         assert!(only_java("painting/orb") && all.iter().all(|t| !matches!(t.how, How::At([x, y, w, h]) if w * h == 0 || x + w > 16 || y + h > 16)));
-        assert!(bedrock_has("blocks/planks_oak") && !bedrock_has("blocks/oak_planks"));
         assert!(!only_java("block/stone") && !only_java("block/nothing"));
         assert_eq!([of("entity/sheep/sheep_baby"), of("entity/zombie/drowned")].map(|t| t.unwrap().2), [How::Wide, How::Over]);
     }
@@ -850,48 +791,6 @@ mod tests {
             flipbook("textures/blocks/stone", "a", &moves),
             json!({ "flipbook_texture": "textures/blocks/stone", "atlas_tile": "a", "ticks_per_frame": 3, "blend_frames": true, "frames": [0, 2, 1] })
         );
-    }
-
-    #[test]
-    fn an_add_ons_picture_becomes_all_that_java_makes_of_it() {
-        let still = PictureMoves { ticks: 1, blend: false, order: Vec::new() };
-        let mut side = spotted(16, 16);
-        // (The lower part is no grass: it is not dyed.)
-        for i in 128..256 {
-            side.rgba[i * 4 + 3] = 0;
-        }
-        let made = java_files("blocks/grass_side", &targa(&side), &still).unwrap();
-        let of = |name: &str| made.iter().find(|(p, _)| p == &format!("minecraft/textures/block/{name}.png")).map(|(_, b)| super::image(b).unwrap());
-        assert!(of("grass_block_side_overlay").unwrap() == side);
-        assert!(of("grass_block_side").unwrap().rgba.iter().skip(3).step_by(4).all(|a| *a == 255));
-        // One that is not made for Java's atlas is drawn larger, and one that moves gets a word on how.
-        let made = java_files("blocks/stone", &spotted(24, 48).encode_png(), &still).unwrap();
-        assert_eq!(
-            made.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
-            ["minecraft/textures/block/stone.png.mcmeta", "minecraft/textures/block/stone.png"]
-        );
-        assert_eq!((super::image(&made[1].1).unwrap().w, super::image(&made[1].1).unwrap().h), (32, 64));
-        assert!(java_files("blocks/no_such_stone", b"whatever it is", &still).unwrap().is_empty());
-        assert!(java_files("blocks/stone", b"whatever it is", &still).is_err());
-    }
-
-    #[test]
-    fn a_page_of_letters_gets_a_font_on_java() {
-        let still = PictureMoves { ticks: 1, blend: false, order: Vec::new() };
-        let mut page = Image::new(128, 128);
-        page.set(9, 1, [255, 0, 0, 255]);
-        page.set(127, 127, [255, 0, 0, 255]);
-        let made = java_files("font/glyph_e1", &page.encode_png(), &still).unwrap();
-        assert_eq!(
-            made.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
-            ["minecraft/textures/font/glyph_e1.png", "minecraft/font/default.json", "minecraft/font/uniform.json"]
-        );
-        let font: Value = serde_json::from_slice(&made[1].1).unwrap();
-        let rows: Vec<&str> = font["providers"][0]["chars"].as_array().unwrap().iter().map(|r| r.as_str().unwrap()).collect();
-        assert!(rows.len() == 16 && rows.iter().all(|r| r.chars().count() == 16));
-        assert!(rows[0].starts_with("\0\u{e101}\0") && rows[15].ends_with("\0\u{e1ff}") && rows[1].chars().all(|c| c == '\0'));
-        assert!(java_files("font/glyph_00", &page.encode_png(), &still).unwrap().is_empty());
-        assert!(java_files("font/glyph_e1", &Image::new(64, 64).encode_png(), &still).unwrap().is_empty());
     }
 
     #[test]

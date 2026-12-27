@@ -237,6 +237,8 @@ pub struct Player {
     /// Items whose rest a Java client has yet to be told the end of, and the tick of it.
     pub resting: Vec<(std::borrow::Cow<'static, str>, u64)>,
     pub using: Option<Using>,
+    /// What a Bedrock game has yet to say of a meal.
+    pub meal: super::sim::meal::Meal,
     /// Ticks since the last attack or held-item change (attack cooldown).
     pub attack_ticker: u32,
     /// The arm swing under way: the tick it began in and how long it takes (sim/arm.rs).
@@ -792,6 +794,7 @@ impl Player {
             answered: None,
             resting: Vec::new(),
             using: None,
+            meal: Default::default(),
             attack_ticker: 0,
             swinging: None,
             struck: None,
