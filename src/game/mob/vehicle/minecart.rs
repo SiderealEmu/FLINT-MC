@@ -258,6 +258,8 @@ pub struct Cart {
     /// Vanilla's `firstTick` (saved as `HasTicked`): true from being made until the end of
     /// its first tick; a cart read from data starts without it unless the data says so.
     pub first_tick: bool,
+    /// Its data say that it shows air, which clients are told as "nothing of its own".
+    pub shows_air: bool,
     /// The cart moves by the `minecart_improvements` experiment's rules (set every tick).
     pub experimental: bool,
     /// The stretches it went since the viewers were last told (experimental carts).
@@ -1020,7 +1022,7 @@ impl Behavior for CartBehavior {
             id::SPAWNER_MINECART => Cargo::Spawner(Box::new(MobSpawner::load(None))),
             _ => Cargo::Seat,
         };
-        m.kind = Kind::Minecart(Box::new(Cart { on_rails: false, flipped: false, cargo, explosions: Vec::new(), run_command: false, first_tick: true, experimental: false, threw: None, steps: Vec::new() }));
+        m.kind = Kind::Minecart(Box::new(Cart { on_rails: false, flipped: false, cargo, explosions: Vec::new(), run_command: false, first_tick: true, shows_air: false, experimental: false, threw: None, steps: Vec::new() }));
         super::define_data(m);
         m.data.define(meta::ABSTRACT_MINECART_ID_DISPLAY_OFFSET, super::super::data::Value::Int(default_display_offset(m.ty)));
         m.yaw = 0.0;
@@ -1188,7 +1190,7 @@ impl Behavior for CartBehavior {
         let Some(cart) = cart(m) else { return };
         let display = m.data.get(meta::ABSTRACT_MINECART_ID_CUSTOM_DISPLAY_BLOCK);
         if let super::super::data::Value::State(s) = display {
-            if *s != 0 {
+            if *s != 0 || cart.shows_air {
                 c.insert("DisplayState", crate::world::chunk::state_tag(*s));
             }
         }
@@ -1244,8 +1246,8 @@ impl Behavior for CartBehavior {
     }
 
     fn load(&self, m: &mut Mob, c: &Compound) {
-        let display = c.get("DisplayState").and_then(crate::world::chunk::state_of).unwrap_or(0);
-        m.data.set(meta::ABSTRACT_MINECART_ID_CUSTOM_DISPLAY_BLOCK, super::super::data::Value::State(display));
+        let display = c.get("DisplayState").and_then(crate::world::chunk::state_of);
+        m.data.set(meta::ABSTRACT_MINECART_ID_CUSTOM_DISPLAY_BLOCK, super::super::data::Value::State(display.unwrap_or(0)));
         m.data.set_int(meta::ABSTRACT_MINECART_ID_DISPLAY_OFFSET, c.int("DisplayOffset").map_or(default_display_offset(m.ty), |v| v as i32));
         let flag = |k: &str, d: bool| c.bool(k).unwrap_or(d);
         let flipped = flag("FlippedRotation", false);
@@ -1253,6 +1255,7 @@ impl Behavior for CartBehavior {
         let Some(state) = cart_mut(m) else { return };
         state.flipped = flipped;
         state.first_tick = first_tick;
+        state.shows_air = display == Some(0);
         match &mut state.cargo {
             Cargo::Seat => {}
             Cargo::Chest(chest) => chest.load(c),

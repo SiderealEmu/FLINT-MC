@@ -483,9 +483,12 @@ impl Sim {
         }
     }
 
-    /// Another block took the heart's place.
-    pub(super) fn creaking_heart_replaced(&mut self, pos: P, old: u16) {
-        self.heart_lets_go(pos, None);
+    /// Another block took the heart's place: its creaking falls apart. One that nobody told
+    /// (`quietly`: a command) misses its heart with its next tick, and dies of that.
+    pub(super) fn creaking_heart_replaced(&mut self, pos: P, old: u16, quietly: bool) {
+        if !quietly {
+            self.heart_lets_go(pos, None);
+        }
         self.bx.hearts.remove(&pos);
         self.update_neighbour_for_output_signal(pos, kind::block(old));
     }
