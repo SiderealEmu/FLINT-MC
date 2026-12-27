@@ -259,6 +259,36 @@ def homes(call):
 restart, and does not begin when the function returns `False`, does `raise Refuse("No room")` or fails.
 The other options are `description`, `usage` and `permission`; `@command("name")` where the function is called something else.
 
+## People and floating texts
+
+A shopkeeper and a sign in the air need no more than to be said. They are there as long as the plugin runs:
+
+```python
+from flint_plugin import hologram, npc
+
+best = ["Steve 12", "Alex 9"]
+
+@npc(at=(10, 64, 3), name="§6Otto", skin="Notch", watches=8, holds="diamond_sword")
+def keeper(player, npc):  # somebody clicked them
+    npc.swing_arm()
+    player.send_message("Welcome!")
+
+hologram(at=(0, 66, 0), text=["§6Welcome", "to my server"])
+
+@hologram(at=(5, 66, 0), every="10s")  # asked again and again
+def best_players():
+    return ["§eBest players", *best]
+```
+
+- Whole numbers for `x` and `z` are the middle of that block. `Location(10.5, 64, 3.5, 90)` says as well where a person looks, and
+  `(10, 64, 3, "nether")` is in the Nether.
+- A person can have all that [`Npc`](../guide/mobs.md#people-who-are-no-players) has, `equipment={"head": "golden_helmet"}`, and functions
+  for `on_hit=` and `on_spawn=`. A text can have all that is said of a `text_display`: `scale=2`, `see_through=True`, `background=0`.
+- The world does not keep them. If somebody does away with one, or its chunk goes and comes back, the plugin puts it there
+  again within a few seconds. So none stands there twice, and none is left behind when the plugin is gone.
+- For those whose places are found out only while the plugin runs, there are `server.spawn_npc` and
+  `server.spawn_entity("text_display", at, text="Hi", billboard="center")`.
+
 ## Waiting
 
 `async` and `await` work, and the game goes on meanwhile:
@@ -493,6 +523,29 @@ The plugin's folder on the server is the current one: `open("settings.json")` re
 `content(...)` takes lists, by the names of [`Content`](../guide/items.md#items-of-your-own): `items`, `blocks`, `recipes`, `loot`,
 `sounds`, `mobs`, `land`, `world_files` and so on. It can be called several times. `tags` is there for ease:
 `content(tags={"block": {"minecraft:logs": ["my-plugin:log"]}})`.
+
+All that is to be said of a thing can stand beside its name, and need not be in the part of it where the server looks for it:
+
+```python
+from flint_plugin import *
+
+ruby = file("ruby.png")
+content(
+    items={
+        "ruby": ruby,
+        "ruby_sword": {"texture": ruby, "attack_damage": 8, "durability": 900, "lore": "Very sharp"},
+        "ruby_pickaxe": {"texture": ruby, "tool": "pickaxe", "tier": "diamond", "durability": 1800},
+        "ruby_helmet": {"texture": ruby, "armor": 3},
+        "pie": {"texture": ruby, "nutrition": 8, "eat_ticks": "1s"},
+    },
+    blocks={"crate": {"textures": {"top": file("top.png"), "side": file("side.png")}, "hardness": 2, "inventory": 27, "drops": {"item": "ruby", "count": (1, 3)}}},
+    mobs={"knight": {"made_like": "zombie", "health": 100, "damage": 12, "equipment": {"hand": "iron_sword"}}},
+    loot={"chests/simple_dungeon": [{"item": "ruby", "chance": 0.1, "count": (1, 2)}]},
+    recipes={"ruby_sword": {"shape": ["R", "R", "S"], "ingredients": {"R": "ruby", "S": "stick"}, "output": "ruby_sword"}},
+)
+```
+
+Whatever of it cannot be meant is told all at once when the plugin is built, with what is meant most likely.
 
 **Your files run once, when the plugin is built**, and what they made is kept in the `.wasm`: big tables and pictures cost the
 server no time at the start. The server is not there yet then: ask it things from `on.enable` on. `file("name")` reads one

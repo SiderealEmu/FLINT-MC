@@ -340,8 +340,10 @@ class Says(unittest.TestCase):
         self.assertEqual((type(item.behaviour), item.behaviour.value.nutrition), (t.ItemBehaviour.Food, 2))
         recipe = convert("CustomRecipe", {"name": "a", "shapeless": ["bread", "stick"], "output": "bread"}, "recipe")
         self.assertEqual(recipe.input, t.RecipeInput.Shapeless(["bread", "stick"]))
-        with self.assertRaisesRegex(TypeError, "item has 'durability', which means nothing there: did you mean behaviour?"):
-            convert("CustomItem", {"name": "a", "texture": b"x", "durability": 5}, "item")
+        with self.assertRaisesRegex(TypeError, r"item has 'durability', which means nothing there: it can have name"):
+            convert("CustomItem", {"name": "a", "texture": b"x", "durability": "much"}, "item")
+        with self.assertRaisesRegex(TypeError, "item has 'held' and 'food': only one of them can be its behaviour"):
+            convert("CustomItem", {"name": "a", "texture": b"x", "held": {}, "food": {}}, "item")
         # Whoever is on a team is a name or a UUID.
         self.run_.take()
         for who in (self.run_.player(), "Alex"):
@@ -356,6 +358,79 @@ class Says(unittest.TestCase):
         self.assertEqual([(effect.id, chance) for effect, chance in fed({"id": "luck", "duration": 9})], [("luck", 1)])
         with self.assertRaisesRegex(TypeError, r"items\[0\].texture is 'a.png', the name of a file: file\('a.png'\) is what is in it"):
             convert("Content", {"items": [{"name": "a", "texture": "a.png"}]}, "content")
+
+    def test_things_as_most_people_write_them_down(self):
+        run = Run("""
+            from flint_plugin import *
+            content(items={
+                "ruby_sword": {"texture": "a", "attack_damage": 8, "durability": 900},
+                "ruby_pickaxe": {"texture": "a", "tool": "pickaxe", "tier": "diamond", "max_durability": 1800},
+                "claws": {"texture": "a", "damage": 5},
+                "ruby_helmet": {"texture": "a", "armor": 3, "toughness": 2},
+                "ring": {"texture": "a", "slot": "chest", "armor": {"protection": 1, "look": "gold"}},
+                "burger": {"texture": "a", "nutrition": 8},
+                "lens": {"texture": "a", "durability": 60},
+                "coke": {"texture": "a", "burn_time": 3200, "tooltip": "Hot"},
+                "ruby": "emerald",
+            })
+            content(
+                blocks={
+                    "lamp": {"textures": {"top": "a", "side": "b"}, "transparent": True, "unbreakable": True, "facing": False},
+                    "crate": {"texture": "a", "inventory": 18, "drops": {"item": "stick", "count": (1, 3)}},
+                    "stone_too": {"texture": "a", "drops": [{"item": "stick", "count": 2}, "bread"]},
+                },
+                mobs={"knight": {"made_like": "zombie", "health": 100, "damage": 12, "attributes": {"scale": 2}, "equipment": {"hand": "iron_sword"}}},
+                loot={"chests/simple_dungeon": [{"item": "diamond", "chance": 0.1, "count": [1, 2]}]},
+                recipes={
+                    "a": {"shape": ["R", "S"], "ingredients": {"R": "ruby", "S": "stick"}, "output": "stick"},
+                    "b": {"type": "smelting", "input": "stone", "output": "dirt", "xp": 0.7, "time": 100},
+                    "c": {"smithing": ["a", "b", "c"], "output": "d"},
+                    "d": {"brewing": "awkward_potion", "reagent": "ruby", "output": "tonic"},
+                    "e": {"type": "brewing", "input": "splash_potion", "ingredient": "ruby", "output": "tonic"},
+                },
+            )
+        """)
+        t, adds = run.types, run.plugin.content()
+        sword, pickaxe, claws, helmet, ring, burger, lens, coke, ruby = adds.items
+        self.assertEqual([one.name for one in adds.items][-1], "ruby")
+        tools = [(it.behaviour.value.kind.name, it.behaviour.value.tier.name, it.behaviour.value.durability, it.behaviour.value.attack_damage) for it in (sword, pickaxe, claws)]
+        self.assertEqual(tools, [("SWORD", "IRON", 900, 8), ("PICKAXE", "DIAMOND", 1800, None), ("SWORD", "IRON", None, 5)])
+        worn = [(it.behaviour.value.piece.name, it.behaviour.value.look.name, it.behaviour.value.protection, it.behaviour.value.toughness) for it in (helmet, ring)]
+        self.assertEqual(worn, [("HELMET", "IRON", 3, 2), ("CHESTPLATE", "GOLD", 1, None)])
+        self.assertEqual((burger.behaviour.value.nutrition, burger.behaviour.value.saturation), (8, 8))
+        self.assertEqual((type(lens.behaviour), lens.behaviour.value.durability), (t.ItemBehaviour.Held, 60))
+        self.assertEqual((coke.traits.burns, coke.traits.description), (3200, ["Hot"]))
+        self.assertEqual((ruby.texture, ruby.behaviour), (b"emerald", t.ItemBehaviour.PLAIN))
+        lamp, crate, stone = adds.blocks
+        self.assertEqual((lamp.texture, lamp.top, lamp.bottom, lamp.hardness, lamp.look.name, lamp.turns.name), (b"b", b"a", None, -1, "SEE_THROUGH", "FIXED"))
+        self.assertEqual((crate.holds.slots, crate.drops.value.min, crate.drops.value.max), (18, 1, 3))
+        self.assertEqual([(one.min, one.max) for one in stone.drops.value], [(2, 2), (1, 1)])
+        self.assertEqual((dict(adds.mobs[0].attributes), adds.mobs[0].data), ({"scale": 2, "max_health": 100, "attack_damage": 12}, '{"equipment":{"hand":"iron_sword"}}'))
+        pool = adds.loot[0].edits[0].value
+        self.assertEqual((pool.chance, pool.entries[0].item, pool.entries[0].max_count), (0.1, "diamond", 2))
+        made = [one.input.value for one in adds.recipes]
+        self.assertEqual((made[0].pattern, made[1].experience, made[1].cook_ticks, made[2].addition), (["R", "S"], 0.7, 100, "c"))
+        self.assertEqual([(one.bottle, one.potion, one.reagent) for one in made[3:]], [("potion", "awkward", "ruby"), ("splash_potion", None, "ruby")])
+
+    def test_all_that_is_wrong_is_told_at_once(self):
+        with self.assertRaises(RuntimeError) as told:
+            Run("""
+                from flint_plugin import *
+                content(
+                    items={"a": {"icon": "x", "cooldown": 5}, "b": {"texture": "x", "on_use": lambda player: None}},
+                    blocks={"c": {"texture": "x", "odd": 1, "strange": 2, "hardness": "much"}},
+                )
+            """)
+        said = [line.partition("it can have ")[0].removeprefix("TypeError: ") for line in str(told.exception).strip("\2\3").split("\n")]
+        self.assertEqual([line for line in said if line.startswith("content.")], [
+            "content.items.a has 'icon', which means nothing there: did you mean texture?",
+            "content.items.a has 'cooldown', which means nothing there: server.set_item_cooldown, said where it is used, has it wait",
+            "content.items.b has a function 'on_use', and nobody calls it there: @on.interact(item='b') before a function, beside `content`, hears of it",
+            "content.blocks.c has 'odd', 'strange', which mean nothing there: ",
+            "content.blocks.c.hardness is 'much', not a number",
+        ])
+        with self.assertRaisesRegex(RuntimeError, r"content\(\) has no 'advancements': a data pack's files among the `world_files` bring them, and server.show_toast"):
+            Run("from flint_plugin import *\ncontent(advancements={})")
 
     def test_words_of_a_command(self):
         run = Run(
@@ -548,7 +623,7 @@ class Events(unittest.TestCase):
             ("@on.join\ndef x(player, message): pass", "`x` is for on.join, which tells it (player): it can take those of them that it needs"),
             ("@on.damage\ndef x(event): pass", "`x` is for on.damage, which tells it (player, amount, cause, attacker): it can"),
             ("@on.enable\ndef x(server): pass", "`x` is for on.enable, which tells it nothing: it cannot take anything"),
-            ("content(itms=[])", "content() has no 'itms', only items, "),
+            ("content(itms=[])", "content() has no 'itms': did you mean items? It can have items, "),
             ("content(items=[CustomItem('a', 'A', b'', max_stack='many')])", "content.items[0].max_stack is 'many', not a whole number"),
             ("about(nam='x')", "about() knows no 'nam'"),
             ("@command('a b')\ndef a(call): pass\n@command('a')\ndef c(call): pass\n@command('a b')\ndef b(call): pass", "there are two commands `a b`"),
@@ -1839,6 +1914,107 @@ class Land(unittest.TestCase):
         b.place((1, 2, 3), turn="right")
         ((_, at, area, placing),) = self.run_.take()
         self.assertEqual((at.x, area.width, area.blocks, placing.turn, placing.updates), (1, 4, b.blocks, self.run_.types.TemplateTurn.RIGHT, False))
+
+
+class Standing(unittest.TestCase):
+    """People and texts that a plugin has standing around."""
+
+    CODE = """
+from flint_plugin import *
+
+kills = 0
+
+@npc((10, 64, -3), "Otto", skin="Notch", watches=8, holds="bread")
+def keeper(player, npc):
+    player.send_message(f"Hi from {npc.id}")
+    return "whatever"
+
+def here(npc):
+    server.broadcast(f"here {npc.id}")
+
+async def ouch(player):
+    player.send_message("Ouch")
+
+npc(at=(10.5, 64, 3), equipment={"head": "iron_helmet"}, on_hit=ouch, on_spawn=here)
+npc(at=(0, 64, 0, "nether"))
+hologram(at=(0, 66, 0, "nether"), text=["Welcome", "here"], scale=2)
+
+@hologram(at=(0, 65, 0, "nether"), every="1s")
+def best():
+    return ["Best", kills]
+
+@on.wake
+def wake(player):
+    global kills
+    kills += 1
+"""
+
+    def test_standing(self):
+        in_play, there, timers, ids = {"Dimension.NETHER"}, {}, [], iter(range(21, 99))
+
+        def spawn(*values):
+            there[id := next(ids)] = values
+            return id
+
+        def schedule(first, again):
+            timers.append(again)
+            return 70 + len(timers)
+
+        def entity(id):
+            return t.Entity(**{name: None for name in t.Entity.__dataclass_fields__} | {"id": id})
+
+        run = Run(self.CODE, spawn_npc=spawn, spawn_entity=spawn, schedule=schedule, dimensions=[])
+        t = run.types
+        run.answers["is_in_play"] = lambda at: repr(at.dimension) in in_play
+        run.answers["get_entity"] = lambda id: entity(id) if id in there else None
+        asked = lambda: [one for one in run.take() if one[0] not in ("is_in_play", "get_entity")]
+        run.plugin.enable()
+        first = asked()
+        self.assertEqual([what for what, *_ in first], ["spawn_npc", "set_saved", "spawn_entity", "set_saved", "spawn_entity", "set_saved", "schedule", "schedule"])
+        self.assertEqual([values[-1] for what, *values in first if what == "spawn_entity"], ['{"billboard":"center","scale":2,"text":"Welcome\\nhere"}', '{"billboard":"center","text":"Best\\n0"}'])
+        # Their place comes into play. (Whole numbers are the middle of that block.)
+        in_play.add("Dimension.OVERWORLD")
+        run.events.on_timer(72)
+        came = asked()
+        self.assertEqual([what for what, *_ in came], ["spawn_npc", "set_equipment", "set_saved", "spawn_npc", "set_equipment", "set_saved", "broadcast"])
+        self.assertEqual((came[0][1].x, came[0][1].z, came[0][2].name, came[3][1].x), (10.5, -2.5, "Otto", 10.5))
+        self.assertEqual(came[-1], ("broadcast", "here 25"))
+        run.events.on_timer(72)
+        self.assertEqual(asked(), [])
+        # A click is told once and with whom it was, and what comes of it answers nothing.
+        steve = run.player()
+        for id, hand in ((24, t.Hand.MAIN_HAND), (24, t.Hand.OFF_HAND), (25, t.Hand.MAIN_HAND)):
+            self.assertEqual(run.events.on_interact_entity(steve, entity(id), hand), t.Outcome.ALLOW)
+        for id in (25, 24):
+            self.assertEqual(run.events.on_blow(steve, t.Blow(**{name: None for name in t.Blow.__dataclass_fields__} | {"target": entity(id)})), t.Outcome.ALLOW)
+        self.assertEqual(asked(), [("send_message", 1, "Hi from 24"), ("send_message", 1, "Ouch")])
+        # A text is asked for again, and changed if it is another one.
+        run.events.on_timer(71)
+        run.events.on_wake(steve)
+        run.events.on_timer(71)
+        self.assertEqual(asked(), [("merge_entity_data", 23, '{"text":"Best\\n1"}')])
+        # Who is gone, with their chunk or by somebody's hand, comes back.
+        there.clear()
+        run.events.on_timer(72)
+        self.assertEqual([what for what, *_ in asked() if what.startswith("spawn")], ["spawn_npc"] * 3 + ["spawn_entity"] * 2)
+
+    def test_a_click_said_with_one_who_comes_later(self):
+        run = Run("from flint_plugin import *", dimensions=[], spawn_npc=5)
+        with self.assertRaises(TypeError) as told:
+            run.sdk.server.spawn_npc((0, 64, 0), name="Bob", on_click=print)
+        self.assertIn("nobody calls it there: @on.interact_entity", str(told.exception))
+
+    def test_what_is_wrong_with_them(self):
+        for code, said in {
+            'npc((0, 0, 0), "A", colour=1)': "colour",
+            '@npc((0, 0, 0), "A")\ndef eat(player, npc, a, b): ...': "is told (player, npc)",
+            "hologram((0, 0, 0))": "has no `text`",
+            'npc("A")': "at is 'A', not a place",
+            'npc((0, 0, 0), "A", on_eat=print)': "nobody calls 'on_eat'",
+        }.items():
+            with self.assertRaises(RuntimeError, msg=code) as told:
+                Run("from flint_plugin import *\n" + code)
+            self.assertIn(said, str(told.exception))
 
 
 if __name__ == "__main__":

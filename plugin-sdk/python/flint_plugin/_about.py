@@ -35,8 +35,8 @@ def content(*, tags=(), pictures=None, own_body=None, **lists) -> None:
     """
     for name, more in lists.items():
         if name not in _lists:
-            raise TypeError(f"content() has no {name!r}, only {', '.join([*_lists, 'pictures', 'own_body', 'tags'])}")
-        more = _convert.under_names(_lists[name], more) or more
+            raise TypeError(f"content() has no {name!r}: {_convert.meant_by('Content', name, [*_lists, 'pictures', 'own_body', 'tags'])}")
+        more = _convert.under_names(_lists[name], more) or _convert.by_names(_lists[name], more) or more
         _adds.setdefault(name, []).extend([more] if isinstance(more, dict) or not hasattr(more, "__iter__") else more)
     if pictures is not None:
         _adds["pictures"] = pictures

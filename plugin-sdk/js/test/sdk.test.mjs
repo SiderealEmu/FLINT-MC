@@ -716,8 +716,8 @@ test('what an item does can stand beside its name', async () => {
   assert.deepEqual(plain(recipes.map(({ input }) => input)), [{ tag: 'shapeless', val: ['bread', 'stick'] }, { tag: 'shaped', val: { pattern: ['R'], key: [['R', 'bread']] } }])
   assert.deepEqual([land[0].part.tag, land[0].part.val.veins], ['ore', 6])
   const wrongs = [
-    [{ items: [{ name: 'a', texture: 'x', durability: 5 }] }, 'content.items[0] has "durability", which means nothing there: did you mean held: {"durability":100,"speed":1}?'],
-    [{ items: [{ name: 'a', texture: 'x', tooltip: 'Old' }] }, 'content.items[0] has "tooltip", which means nothing there: did you mean traits: {"description":["Very old"]}?'],
+    [{ items: [{ name: 'a', texture: 'x', durability: 'much' }] }, 'content.items[0] has "durability", which means nothing there: it can have name'],
+    [{ items: [{ name: 'a', texture: 'x', tooltip: 5 }] }, 'content.items[0] has "tooltip", which means nothing there: did you mean traits: {"description":["Very old"]}?'],
     [{ items: [{ name: 'a', texture: 'x', rarity: 'odd' }] }, 'content.items[0].traits.rarity is "odd", not one of common, uncommon, rare, epic'],
     [{ items: [{ name: 'a', texture: 'x', food: { nutrition: 2, saturation: 1 }, held: {} }] }, 'content.items[0] has "food" and "held": only one of them can be its behaviour'],
     [{ items: [{ name: 'a', texture: 'art/a.png' }] }, 'content.items[0].texture is "art/a.png", the name of a file: what is in it comes with `import name from \'./art/a.png\'`'],
@@ -725,6 +725,83 @@ test('what an item does can stand beside its name', async () => {
     [{ recipes: [{ name: 'a', from: ['stick'], output: 'stick' }] }, 'content.recipes[0] has "from", which means nothing there: did you mean shapeless: ["ruby","stick"]?'],
   ]
   for (const [content, why] of wrongs) await assert.rejects(of(content), error => error.message.startsWith(why) || assert.equal(error.message, why))
+})
+
+test('things of a plugin as most people write them down', async () => {
+  const of = async content => plain((await run(`export default { content: ${JSON.stringify(content)} }`)).plugin.content())
+  const items = await of({
+    items: {
+      ruby_sword: { texture: 'a', attackDamage: 8, durability: 900 },
+      ruby_pickaxe: { texture: 'a', tool: 'pickaxe', tier: 'diamond', maxDurability: 1800 },
+      claws: { texture: 'a', damage: 5 },
+      ruby_helmet: { texture: 'a', armor: 3, toughness: 2 },
+      ring: { texture: 'a', slot: 'chest', armor: { protection: 1, look: 'gold' } },
+      burger: { texture: 'a', nutrition: 8 },
+      lens: { texture: 'a', durability: 60 },
+      coke: { texture: 'a', burnTime: 3200, tooltip: 'Hot' },
+      ruby: 'emerald',
+    },
+  })
+  assert.deepEqual(items.items.map(({ name, behaviour, traits }) => [name, behaviour.val ?? behaviour.tag, ...(traits ? [traits.burns, traits.description] : [])]), [
+    ['ruby_sword', { kind: 'sword', tier: 'iron', durability: 900, attackDamage: 8 }],
+    ['ruby_pickaxe', { kind: 'pickaxe', tier: 'diamond', durability: 1800 }],
+    ['claws', { kind: 'sword', tier: 'iron', attackDamage: 5 }],
+    ['ruby_helmet', { piece: 'helmet', look: 'iron', protection: 3, toughness: 2, shades: true, glides: false }],
+    ['ring', { piece: 'chestplate', look: 'gold', protection: 1, shades: true, glides: false }],
+    ['burger', { nutrition: 8, saturation: 8, eatTicks: 32, alwaysEdible: false, drink: false, effects: [] }],
+    ['lens', { pose: 'still', speed: 1, stages: [], durability: 60 }],
+    ['coke', 'plain', 3200, ['Hot']],
+    ['ruby', 'plain'],
+  ])
+  const more = await of({
+    blocks: {
+      lamp: { textures: { top: 'a', side: 'b' }, transparent: true, unbreakable: true, facing: false },
+      crate: { texture: 'a', inventory: 18, drops: { item: 'stick', count: [1, 3] } },
+      stone_too: { texture: 'a', drops: [{ item: 'stick', count: 2 }, 'bread'] },
+    },
+    mobs: { knight: { madeLike: 'zombie', health: 100, damage: 12, attributes: { scale: 2 }, equipment: { hand: 'iron_sword' } } },
+    loot: { 'chests/simple_dungeon': [{ item: 'diamond', chance: 0.1, count: [1, 2] }] },
+    tags: { item: { gems: ['diamond'] } },
+    recipes: {
+      a: { shape: ['R', 'S'], ingredients: { R: 'ruby', S: 'stick' }, output: 'stick' },
+      b: { type: 'smelting', input: 'stone', output: 'dirt', xp: 0.7, time: 100 },
+      c: { smithing: ['a', 'b', 'c'], output: 'd' },
+      d: { brewing: 'awkward_potion', reagent: 'ruby', output: 'tonic' },
+      e: { type: 'brewing', input: 'splash_potion', ingredient: 'ruby', output: 'tonic' },
+    },
+  })
+  const text = bytes => String.fromCharCode(...Object.values(bytes))
+  const [lamp, crate, stone] = more.blocks
+  assert.deepEqual([text(lamp.texture), text(lamp.top), lamp.bottom ?? null, lamp.look, lamp.hardness, lamp.turns], ['b', 'a', null, 'see-through', -1, 'fixed'])
+  assert.deepEqual([crate.holds, crate.drops, stone.drops.val.map(({ min, max }) => [min, max])], [{ slots: 18, opens: true }, { tag: 'items', val: { item: 'stick', min: 1, max: 3 } }, [[2, 2], [1, 1]]])
+  assert.deepEqual([new Map(more.mobs[0].attributes), more.mobs[0].data], [new Map([['scale', 2], ['max_health', 100], ['attack_damage', 12]]), '{"equipment":{"hand":"iron_sword"}}'])
+  assert.deepEqual(more.loot[0].edits, [{ tag: 'add-pool', val: { minRolls: 1, maxRolls: 1, entries: [{ item: 'diamond', weight: 1, minCount: 1, maxCount: 2 }], chance: 0.1, killedByPlayer: false } }])
+  assert.equal(more.worldFiles[0].path, 'minecraft/tags/item/gems.json')
+  assert.deepEqual(more.recipes.map(one => one.input.val), [
+    { pattern: ['R', 'S'], key: [['R', 'ruby'], ['S', 'stick']] },
+    { ingredient: 'stone', stations: ['furnace'], cookTicks: 100, experience: 0.7 },
+    { template: 'a', base: 'b', addition: 'c' },
+    { bottle: 'potion', potion: 'awkward', reagent: 'ruby' },
+    { bottle: 'splash_potion', reagent: 'ruby' },
+  ])
+  // All that is wrong is told at once.
+  const wrong = run(`export default { npcs: { bob: {} }, content: {
+    items: { a: { icon: 'x', cooldown: 5 }, b: { texture: 'x', onRightClick() {} } },
+    blocks: { c: { texture: 'x', odd: 1, strange: 2, hardness: 'much' } },
+    advancements: {},
+  } }`)
+  await assert.rejects(wrong, error => {
+    assert.deepEqual(error.message.split('\n').map(line => line.replace(/name, displayName.*/, '...')), [
+      'content.items: there is no onRightClick of b: did you mean onUse?',
+      'content has "advancements", which means nothing there: a data pack\'s files among the `worldFiles` bring them, and server.showToast shows what looks like one',
+      'content.items.a has "icon", which means nothing there: did you mean texture?',
+      'content.items.a has "cooldown", which means nothing there: server.setItemCooldown, said where it is used, has it wait',
+      'content.blocks.c has "odd", "strange", which mean nothing there: it can have ...',
+      'content.blocks.c.hardness is "much", not a number',
+      'npcs.bob has no `at`, the place where it stands: { at: [0, 64, 0], ... }',
+    ])
+    return true
+  })
 })
 
 test('numbers that were typed, and records that are one yes', async () => {
@@ -813,7 +890,7 @@ test('what needs only its name can be just that', async () => {
   assert.match(calls[3][2], /^giveItem: item has "cuont", which means nothing there: did you mean count\?/)
   assert.equal(calls[4][2], "giveItem takes 2 values (player, item), not 4: { id: 'diamond', count: 5 } is one value")
   assert.equal(calls[5][2], 'setNameTag: tag is "[VIP] ", not an object with prefix, suffix, colour, hidden: did you mean { prefix: "[VIP] " }? (setNameTag takes player, tag)')
-  assert.match(calls[6][2], /^dropItem: item has "\w+", which means nothing there: .* \(dropItem takes item, /)
+  assert.match(calls[6][2], /^dropItem: item has "\w+".*, which mean nothing there: .* \(dropItem takes item, /)
   assert.equal(calls[7][2], 'giveItem: item.enchantments[0] is 5, not an object with id, level')
   // The other way round, as elsewhere.
   assert.deepEqual(calls.slice(8, 10).map(([, item, at]) => [item.id, item.count, at.x]), [['bow', 1, player.location.x], ['bow', 2, player.location.x]])
@@ -1431,6 +1508,68 @@ test('colours by their names, what a camera looks at, the middle of a border', a
   const hints = [`fadeScreen: color is "rouge", not a colour: 'red', '#ff8800' or 0xff8800`, 'did you mean at?', 'did you mean turn?', 'one of none, right, around, left']
   assert.equal(said.length, hints.length, said.join('\n'))
   hints.forEach((hint, i) => assert.ok(said[i].includes(hint), said[i]))
+})
+
+test('people and texts that a plugin has standing around', async () => {
+  const at = { dimension: { tag: 'overworld' }, x: 10, y: 64, z: -3, yaw: 90, pitch: 0 }
+  const [inPlay, there] = [new Set(['nether']), new Map()]
+  let ids = 20
+  const timers = []
+  const spawn = (...values) => (there.set(++ids, values), ids)
+  const { plugin, take } = await run(`let kills = 0
+  export default {
+    npcs: {
+      keeper: { at: { x: 10, y: 64, z: -3, yaw: 90 }, name: 'Otto', skin: { player: 'Steve' }, watches: 8, holds: 'bread', onClick(player, npc) { player.sendMessage('Hi from ' + npc.id); return player } },
+      guard: { at: [10.5, 64, 3], equipment: { head: 'iron_helmet' }, onHit: ({ player, npc }) => player.sendMessage('Ouch ' + npc.id), onSpawn: npc => console.log('here', npc.id) },
+      devil: { at: [0, 64, 0, 'nether'] },
+    },
+    holograms: {
+      welcome: { at: [0, 66, 0, 'nether'], text: ['Welcome', 'here'], scale: 2 },
+      best: { at: [0, 65, 0, 'nether'], text: () => ['Best', kills], every: '1s' },
+    },
+    onWake() { kills++ },
+  }`, {
+    isInPlay: pos => inPlay.has(pos.dimension.tag),
+    getEntity: id => (there.has(id) ? { id, kind: 'minecraft:mannequin' } : undefined),
+    spawnNpc: spawn, spawnEntity: spawn, schedule: each => (timers.push(each), 70 + timers.length),
+  })
+  plugin.enable()
+  const asked = () => plain(take()).filter(([call]) => !['isInPlay', 'getEntity'].includes(call))
+  // (Who stands where nobody is comes later.)
+  assert.deepEqual(asked().map(([call, ...values]) => [call, call === 'spawnEntity' ? values.at(-1) : call === 'spawnNpc' ? values[0].dimension.tag : values[0]]), [
+    ['spawnNpc', 'nether'], ['setSaved', 21],
+    ['spawnEntity', '{"billboard":"center","scale":2,"text":"Welcome\\nhere"}'], ['setSaved', 22],
+    ['spawnEntity', '{"billboard":"center","text":"Best\\n0"}'], ['setSaved', 23], ['schedule', 20], ['schedule', 20],
+  ])
+  // Their place comes into play. (Whole numbers are the middle of that block.)
+  inPlay.add('overworld')
+  const check = () => plugin.events.onTimer(70 + timers.length)
+  assert.equal(timers.at(-1), 20)
+  check()
+  assert.deepEqual(asked().map(([call, ...values]) => [call, ...(call === 'spawnNpc' ? [values[0].x, values[0].z, values[0].yaw, values[1].name] : values)].slice(0, 5)), [
+    ['spawnNpc', 10.5, -2.5, 90, 'Otto'], ['setEquipment', 24, 'main-hand', { id: 'bread', count: 1, damage: 0, enchantments: [], lore: [] }, null], ['setSaved', 24, false],
+    ['spawnNpc', 10.5, 3.5, 0, undefined], ['setEquipment', 25, 'head', { id: 'iron_helmet', count: 1, damage: 0, enchantments: [], lore: [] }, null], ['setSaved', 25, false], ['log', 'info', 'here 25'],
+  ])
+  check()
+  assert.deepEqual(asked(), [])
+  // A click is told once and with whom it was, and what comes of it answers nothing.
+  for (const [entity, hand] of [[24, 'main-hand'], [24, 'off-hand'], [25, 'main-hand']]) assert.notEqual(plugin.events.onInteractEntity(player, { id: entity }, hand), 'cancel')
+  for (const target of [{ id: 24 }, { id: 25 }, undefined]) plugin.events.onBlow(player, { target, charge: 1 })
+  assert.deepEqual(asked(), [['sendMessage', 7, 'Hi from 24'], ['sendMessage', 7, 'Ouch 25']])
+  // A text is asked for again, and changed if it is another one.
+  plugin.events.onTimer(71)
+  plugin.events.onWake(player)
+  plugin.events.onTimer(71)
+  assert.deepEqual(asked(), [['mergeEntityData', 23, '{"text":"Best\\n1"}']])
+  // Who is gone, with their chunk or by somebody's hand, comes back.
+  there.clear()
+  check()
+  assert.equal(asked().filter(([call]) => /^spawn/.test(call)).length, 5)
+  const wrong = async (what, said) => assert.rejects(run(`export default { ${what} }`), error => (assert.ok(error.message.includes(said), error.message), true))
+  await wrong("npcs: { a: { name: 'A' } }", 'npcs.a has no `at`')
+  await wrong("npcs: { a: { at: [0, 0, 0], colour: 1 } }", 'npcs.a has "colour"')
+  await wrong("npcs: { a: { at: [0, 0, 0], onEat() {} } }", 'npcs.a has a function "onEat", and nobody calls it there: it can have onClick, onHit, onSpawn')
+  await wrong("holograms: { a: { at: [0, 0, 0] } }", 'holograms.a has no `text`')
 })
 
 test('a question and a menu with no more than a title and what is in them', async () => {

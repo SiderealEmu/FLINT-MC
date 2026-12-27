@@ -16,7 +16,7 @@ import flint_types as raw
 import wit
 from componentize_py_types import Err
 
-from . import _about, _commands, _convert, _jobs, _keep, _land, _lines, _loop, _menus, _settings, _words, on, server  # noqa: F401
+from . import _about, _commands, _convert, _jobs, _keep, _land, _lines, _loop, _menus, _settings, _standing, _words, on, server  # noqa: F401
 from ._loop import call, failed, loop, trace
 from .types import ChunkOutcome, CommandSender, EntityId, JobEnd, Outcome
 
@@ -103,6 +103,7 @@ def _start():
     for name in ("_strptime", "datetime", "encodings.idna", "encodings.latin_1", "unicodedata", "uuid"):
         importlib.import_module(name)
     _all_of_it()
+    _standing.listen()
     return _about.info_of(_flint_project.info), _about.all_content()
 
 
@@ -369,6 +370,7 @@ class _Plugin:
                     if task.done():
                         task.result()
                 loop.run_ready()
+            _standing.start()
         except (Exception, SystemExit) as error:
             raise Err(trace(error)) from None
 

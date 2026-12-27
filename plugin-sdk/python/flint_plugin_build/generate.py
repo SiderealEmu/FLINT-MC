@@ -182,17 +182,17 @@ def tables(api: Api, defaults: dict, unnamed: Iterable[str] = ()) -> str:
 
 
 def said_otherwise(api: Api, defaults: dict) -> dict[str, dict]:
-    """What people call the fields of a record, with what is right, or with components for an item."""
+    """What people call the fields of a record, with what is right (a name, or a sentence), or with a sample of where it belongs."""
 
-    def right(of, own):
-        if of == "item-stack" and not isinstance(own, str):
-            return own
-        # (`{"held": ...}` is about the behaviour of an item. Python has classes for what belongs there.)
-        field = snake(own if isinstance(own, str) else next(iter(own)))
-        return field if any(snake(m.name) == field for m in api.types[of].members) else snake(defaults["speaks-for"][of])
+    def right(own):
+        if isinstance(own, str):
+            return in_our_names(own) if " " in own else snake(own)
+        if isinstance(own, list):
+            return [right(one) if isinstance(one, dict) else one for one in own]
+        return {re.sub("(?<=[a-z])(?=[A-Z])", "_", key).lower(): right(one) if isinstance(one, (dict, list)) else one for key, one in own.items()}
 
     return {
-        pascal(of): {name.replace("-", ""): right(of, own) for names, own in fields.items() for name in names.split()}
+        pascal(of): {name.replace("-", ""): right(own) for names, own in fields.items() for name in names.split()}
         for of, fields in defaults.get("said-otherwise", {}).items()
         if of in api.types
     }
@@ -203,18 +203,20 @@ def read_otherwise(defaults: dict) -> dict[str, dict[str, str]]:
     return {pascal(of): {name.replace("-", ""): snake(is_) for names, is_ in own.items() for name in names.split()} for of, own in defaults.get("read-otherwise", {}).items()}
 
 
-def instead_of(defaults: dict) -> dict[str, str]:
-    """What does here what other servers' functions do: names of functions with spaces between them, or a sentence. With
-    each the others' names for it, in small letters without `_`."""
+def in_our_names(text: str) -> str:
+    """Names of functions with spaces between them, or a sentence that has some, as Python writes them."""
 
     def name(found):
         what, one = found.groups()
         return snake(one) if what in (".", "+") else f"on.{snake(one)}" if what else f"server.{snake(one)}"
 
-    def say(meant):
-        return snake(meant) if re.fullmatch("[a-z- ]+", meant) else re.sub(r"\{([.!+]?)([a-z-]+)\}", name, meant)
+    return snake(text) if re.fullmatch("[a-z- ]+", text) else re.sub(r"\{([.!+]?)([a-z-]+)\}", name, text)
 
-    return {say(meant): theirs.replace("-", "") for meant, theirs in defaults.get("instead", {}).items()}
+
+def instead_of(defaults: dict) -> dict[str, str]:
+    """What does here what other servers' functions do: names of functions with spaces between them, or a sentence. With
+    each the others' names for it, in small letters without `_`."""
+    return {in_our_names(meant): theirs.replace("-", "") for meant, theirs in defaults.get("instead", {}).items()}
 
 
 # ----- what editors read -----
@@ -667,7 +669,7 @@ def stray_defaults(api: Api, defaults: dict) -> list[str]:
         if of in (speaks := defaults.get("speaks-for", {})):
             field = next(m for m in api.types[of].members if m.name == speaks[of])
             own = [*own, *(m.name for m in api.known(field.type).members)]
-        stray += [f"{of}.{one}" for names, right in fields.items() for one in [*([right] if isinstance(right, str) and right not in own else ()), *(name for name in names.split() if name in own)]]
+        stray += [f"{of}.{one}" for names, right in fields.items() for one in [*([right] if isinstance(right, str) and " " not in right and right not in own else ()), *(name for name in names.split() if name in own)]]
     for of, fields in defaults.get("read-otherwise", {}).items():
         stray += [f"{of}.{one}" for names, is_ in fields.items() for one in [*([] if is_.split(".")[0] in all[of] else [is_]), *(name for name in names.split() if name in all[of])]]
     told = {e.name for e in api.events} | {"enable", "disable", "every"}

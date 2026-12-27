@@ -12,6 +12,8 @@ import _flint_tables as tables
 import flint_types as raw
 from componentize_py_types import Err, Ok
 
+from ._shapes import Wrongs, amounts, as_block, as_item, as_pool, fields_of, in_entry, placed
+
 # Where a value belongs is worked out only when something is wrong with it: the first time round
 # `where` is None.
 
@@ -175,7 +177,31 @@ def text(value, where):
 def called_here(name: str, key: str) -> str | None:
     """What to write for something a record has under another name. (Most of what an item can have is in its components.)"""
     own = tables.otherwise.get(name, {}).get(key.lower().replace("_", "").replace("-", ""))
-    return own if own is None or isinstance(own, str) else f"components={own!r}"
+    if own is None and name == "CustomItem":
+        # (`tool=ToolSpec(...)`, and what only one of these parts has.)
+        parts = {"traits": "ItemTraits", **{case.lower(): type for case, _, type in tables.types["ItemBehaviour"][1] if type in tables.types}}
+        of = [(part, type) for part, type in parts.items() if key == part or key in fields_of(type)]
+        if len(of) == 1:
+            ((part, type),) = of
+            return f"{'traits' if part == 'traits' else 'behaviour'}={type}({'' if key == part else f'{key}='}...)"
+    if own is None or isinstance(own, str):
+        return own
+    ((field, value),) = own.items() if name != "ItemStack" else (("components", own),)
+    # (`tool` of an item is a case of its `behaviour`.)
+    if (short := tables.speaks.get(name)) and field not in [field for field, *_ in tables.types[name][1]]:
+        field, value = short, own
+    return f"{field}={value!r}"
+
+
+def meant_by(name: str, key: str, names) -> str:
+    """What to say to somebody who wrote `key` for something that a record has under one of these `names`."""
+    own = called_here(name, key)
+    if own and " " in own and "=" not in own.split(" ")[0]:
+        return own
+    from difflib import get_close_matches
+
+    meant = [own] if own else get_close_matches(key, names, 1)
+    return f"{f'did you mean {meant[0]}? It' if meant else 'it'} can have {some(names)}"
 
 
 def _as_sample(sample, value):
@@ -315,14 +341,32 @@ def share_of(of):
     return {"f32": "chance", "u32": "weight"}.get(of[2]) if fits else None
 
 
+class Named(dict):
+    """A dict that stood under its name."""
+
+
 def under_names(of: str, value) -> list[dict] | None:
     """What has a name and more to it can stand under its name: `items={"ruby": {"texture": ...}}`."""
     kind, fields = tables.types.get(of, ("", ()))
     if kind != "record" or len(fields) < 3 or tuple(fields[0][:2]) != ("name", "string") or not isinstance(value, Mapping):
         return None
-    if all(name in [field for field, *_ in fields] for name in value) or not all(isinstance(one, Mapping) for one in value.values()):
+    # (`items={"ruby": "item/emerald"}`)
+    sole = {"CustomItem": "texture", "CustomBlock": "texture", "CustomSound": "files"}.get(of)
+    if all(name in [field for field, *_ in fields] for name in value) or not all(isinstance(one, (Mapping, str, bytes) if sole else Mapping) for one in value.values()):
         return None
-    return [{"id" if of in TITLED else "name": name, **one} for name, one in value.items()]
+    return [Named({"id" if of in TITLED else "name": str(name), **(one if isinstance(one, Mapping) else {sole: one})}) for name, one in value.items()]
+
+
+def by_names(of: str, value) -> list[dict] | None:
+    """What has a name and one thing more can be a dict: `{"sharpness": 5}`, `{0: "diamond"}`."""
+    kind, fields = tables.types.get(of, ("", ()))
+    if kind != "record" or len(fields) != 2 or fields[0][1] not in ("string", "u32") or not isinstance(value, Mapping):
+        return None
+    name, it = (field for field, *_ in fields)
+    if name in value or it in value:
+        return None
+    # (`icons={"coin": {"texture": "gold_nugget"}}` as well, as items have it.)
+    return [{name: key, it: one[it] if isinstance(one, Mapping) and [*one] == [it] else one} for key, one in value.items()]
 
 
 def list_of(of):
@@ -333,7 +377,6 @@ def list_of(of):
     # One alone is a list of one: `lore="Shiny"`.
     named = type(of) is str and of in tables.types
     alone = (str, Mapping, getattr(raw, of)) if named else (Mapping, getattr(raw, of[1])) if share else str if of == "string" else (str, bytes, bytearray, memoryview) if of == "bytes" else ()
-    # What has a name or a number and one thing more can be a dict: `{"sharpness": 5}`, `{0: "diamond"}`.
     fields = tables.types[of][1] if named and tables.types[of][0] == "record" else ()
     by_name = [field for field, *_ in fields] if len(fields) == 2 and fields[0][1] in ("string", "u32") else None
     # Slots, some of them empty: `{0: "iron_sword", 39: "iron_helmet"}`.
@@ -341,13 +384,10 @@ def list_of(of):
 
     def convert(value, where):
         if type(value) is not list:
-            if named and (under := under_names(of, value)):
-                return [to(one, None if where is None else f"{where}.{name}") for name, one in zip(value, under)]
-            if pairs and isinstance(value, Mapping):
+            if named and (under := under_names(of, value) or by_names(of, value)):
+                value = under
+            elif pairs and isinstance(value, Mapping):
                 value = list(value.items())
-            elif by_name and isinstance(value, Mapping) and not any(field in value for field in by_name):
-                # (`icons={"coin": {"texture": "gold_nugget"}}` as well, as items have it.)
-                value = [(name, one[by_name[1]] if isinstance(one, Mapping) and [*one] == by_name[1:] else one) for name, one in value.items()]
             elif slots and isinstance(value, Mapping) and all(type(slot) is int and 0 <= slot < 1000 for slot in value):
                 value = [value.get(slot) for slot in range(max(value, default=-1) + 1)]
             elif isinstance(value, alone):
@@ -364,9 +404,17 @@ def list_of(of):
         # (Many numbers are looked at all at once.)
         if least <= most and value and set(map(type, value)) == {int} and min(value) >= least and max(value) <= most:
             return value
-        if where is None:
+        return each(value, None if where is None else [f"{where}.{one.get('id', one.get('name'))}" if type(one) is Named else f"{where}[{i}]" for i, one in enumerate(value)])
+
+    def each(value, wheres):
+        if wheres is None:
             return [to(one, None) for one in value]
-        return [to(one, f"{where}[{i}]") for i, one in enumerate(value)]
+        out, wrongs = [], Wrongs()
+        for one, where in zip(value, wheres):
+            with wrongs:
+                out.append(to(one, where))
+        wrongs.tell()
+        return out
 
     return convert
 
@@ -481,21 +529,15 @@ def as_border(value: dict) -> dict:
     return {"center_x": x, "center_z": z, **{key: own for key, own in value.items() if key != "center"}}
 
 
-def as_item(value: dict) -> dict:
-    """The `rarity` and `lore` of an item are some of its `traits`."""
-    traits = [field for field, *_ in tables.types["ItemTraits"][1]]
-    beside = {"description" if key == "lore" else key: own for key, own in value.items() if key == "lore" or key in traits}
-    if not beside:
-        return value
-    given = value.get("traits") or {}
-    if not isinstance(given, Mapping):
-        given = {field: getattr(given, field) for field in traits}
-    return {**{key: own for key, own in value.items() if key != "lore" and key not in traits}, "traits": {**given, **beside}}
-
-
 # Where something cooks, and how many times as long it takes in a furnace: `cook_ticks` is said for that.
 COOKING = {"smelting": ("furnace", 1), "blasting": ("blast-furnace", 2), "smoking": ("smoker", 2), "campfire_cooking": ("campfire", 1 / 3)}
-RECIPES = ["shaped", "shapeless", "stonecutting", "smithing", *COOKING]
+RECIPES = ["shaped", "shapeless", "stonecutting", "smithing", "brewing", *COOKING]
+
+
+def bottled(what) -> dict:
+    """`"awkward_potion"` is a bottle with that in it."""
+    found = re.fullmatch(r"(?:minecraft:)?(?:(awkward|thick|mundane|water)|(?!splash_|lingering_)(\w+)_potion)", what) if isinstance(what, str) else None
+    return {"bottle": "potion", "potion": found[1] or found[2]} if found else {"bottle": what}
 
 
 def as_recipe(value: dict) -> dict:
@@ -514,6 +556,10 @@ def as_recipe(value: dict) -> dict:
     # (`{"shaped": ["##"], "key": {...}}`, `{"smelting": "ruby_ore"}`)
     if isinstance(value.get("shaped"), (list, tuple)):
         value["pattern"] = value.pop("shaped")
+    if isinstance(value.get("smithing"), (list, tuple)):
+        value |= {"type": "smithing", "ingredient": value.pop("smithing")}
+    if isinstance(value.get("brewing"), str):
+        value |= {"type": "brewing", "bottle": value.pop("brewing")}
     for kind in COOKING:
         if kind in value and "type" not in value:
             own = value.pop(kind)
@@ -528,18 +574,27 @@ def as_recipe(value: dict) -> dict:
     if (kind := re.sub("^(minecraft:)?crafting_(?=shap)|^minecraft:|_transform$", "", str(kind))) not in RECIPES:
         raise TypeError(f"content.recipes: {kind!r} is none of {some(RECIPES)}, which a recipe's type can be")
     if kind == "shaped":
-        key = value.pop("key", {})
+        key = value.pop("key", None) or value.pop("ingredients", {})
         value["shaped"] = {"pattern": value.pop("pattern", ()), "key": {sign: of(one) for sign, one in key.items()} if isinstance(key, Mapping) else key}
     elif kind == "shapeless":
         value["shapeless"] = [of(one) for one in value.pop("ingredients", ())]
     elif kind == "smithing":
-        value["smithing"] = {part: of(value.pop(part)) for part in ("template", "base", "addition") if part in value}
+        parts, those = ("template", "base", "addition"), value.pop("ingredient", None) or value.pop("ingredients", ())
+        value |= dict(zip(parts, those if isinstance(those, (list, tuple)) else ()))
+        value["smithing"] = {part: of(value.pop(part)) for part in parts if part in value}
+    elif kind == "brewing":
+        bottle = next((value.pop(key) for key in ("bottle", "input") if key in value), None)
+        reagent = next((of(value.pop(key)) for key in ("reagent", "ingredient") if key in value), None)
+        value["brewing"] = {**bottled(bottle), "reagent": reagent, **{key: value.pop(key) for key in ("potion", "makes_potion") if key in value}}
     else:
         own = of(value.pop("ingredient", None) or value.pop("input", None))
         if kind == "stonecutting":
             return value | {"stonecutting": own}
         station, times = COOKING[kind]
         time = value.pop("cookingtime", None) or value.pop("time", None)
+        for ours, theirs in (("experience", "xp"),):
+            if theirs in value and ours not in value:
+                value[ours] = value.pop(theirs)
         long = in_ticks(time) if isinstance(time, str) else time
         time = {} if time is None else {"cook_ticks": round(long * times) if isinstance(long, (int, float)) else time}
         value["cooking"] = {"ingredient": own, "stations": [station], **time, **({"experience": value.pop("experience")} if "experience" in value else {})}
@@ -605,6 +660,38 @@ def with_slots(menu: dict) -> dict:
     return {**menu, "rows": rows, **all}
 
 
+#: What a record is made into that says things another way.
+in_shape = {
+    "CustomItem": as_item,
+    "CustomBlock": as_block,
+    "CustomMob": lambda value: placed("CustomMob", value),
+    "CustomRecipe": as_recipe,
+    "BlockDrop": amounts("min", "max"),
+    "LootEntry": in_entry,
+    "LootPool": as_pool,
+    "CameraShot": as_shot,
+    "Border": as_border,
+}
+
+
+def not_there(name: str, key, value, where, names) -> TypeError:
+    """What to say of a `key` that means nothing."""
+    if name == "Npc" and callable(value):
+        return TypeError(f"{where} has a function {key!r}, and nobody calls it there: @on.interact_entity before a function (player, entity, hand) hears of clicks, and @npc(at=..., name=...) before one (player) makes somebody who always stands there")
+    if name in ABOUT and callable(value):
+        (kind, usual), word = ABOUT[name], str(key).removeprefix("on_")
+        # (`on_break` of a block is `on.block_break`.)
+        those = [event for event, by in tables.about.items() if kind in by]
+        meant = (word, f"{kind}_{word}", f"{word}_{kind}", *tables.others.get(word, ()), *(event for event in those if word in event.split("_")), usual)
+        event = next(event for event in meant if event in those)
+        return TypeError(f"{where} has a function {key!r}, and nobody calls it there: @on.{event}({kind}={where.rpartition('.')[2].rpartition(']')[2] or '...'!r}) before a function, beside `content`, hears of it")
+    return TypeError(f"{where} has {key!r}, which means nothing there: {meant_by(name, str(key), names)}")
+
+
+#: By what the events of a plugin's own things are chosen, and one of these events.
+ABOUT = {"CustomItem": ("item", "interact"), "CustomBlock": ("block", "interact"), "CustomMob": ("mob", "interact_entity")}
+
+
 def record(name: str, fields):
     cls = getattr(raw, name)
     parts = [(field, converter(type)) for field, type, *_ in fields]
@@ -620,6 +707,7 @@ def record(name: str, fields):
     ways = {spelled(case) for case, _, type in tables.types[dict((field, type) for field, type, *_ in fields)[short]][1] if type is not None} if short else ()
 
     def convert(value, where):
+        wrongs = None if where is None else Wrongs()
         if name == "ButtonForm" and isinstance(value, (dict, cls)):
             value = with_pictures(value, where)
         if type(value) is not cls:
@@ -633,34 +721,41 @@ def record(name: str, fields):
                     # (They are the same, whichever it is here.)
                     if own in names and own not in value and same in value:
                         value = {own if key == same else key: one for key, one in value.items()}
-                if name == "CustomItem":
-                    value = as_item(value)
                 if name == "ItemStack":
                     value = as_item_stack(value, names)
-                if name == "CustomRecipe":
-                    value = as_recipe(value)
-                if name == "CameraShot":
-                    value = as_shot(value)
-                if name == "Border":
-                    value = as_border(value)
-                if short and short not in value and (said := next((key for key in value if key not in names and spelled(str(key)) in ways), None)):
+                if name in in_shape:
+                    value = in_shape[name](value)
+                if short and short not in value:
                     # `{"food": ...}` of an item is its `behaviour`.
-                    value = {short: {said: value[said]}, **{key: own for key, own in value.items() if key != said}}
-                for key in value:
-                    if key not in names:
+                    said, *more = [key for key in value if key not in names and spelled(str(key)) in ways] or [None]
+                    if more:
                         if where is None:
                             raise Again
-                        from difflib import get_close_matches
-
-                        own = called_here(name, str(key))
-                        meant = [own] if own else get_close_matches(str(key), names, 1)
-                        raise TypeError(f"{where} has {key!r}, which means nothing there: {f'did you mean {meant[0]}? It' if meant else 'it'} can have {some(names)}")
+                        raise TypeError(f"{where} has {said!r} and {more[0]!r}: only one of them can be its {short}")
+                    if said:
+                        value = {short: {said: value[said]}, **{key: own for key, own in value.items() if key != said}}
+                if odd := [key for key in value if key not in names]:
+                    if where is None:
+                        raise Again
+                    wrongs.all += [not_there(name, key, value[key], where, names) for key in odd]
+                    value = {key: own for key, own in value.items() if key in names}
                 if name == "ItemMenu":
                     value = with_slots(value)
                 if name in TITLED and isinstance(value.get("name"), str):
                     # (`ruby_ore` is a Ruby Ore.)
                     value = {"display_name": value["name"].replace("_", " ").title(), **value}
-                value = cls(**value)
+                try:
+                    value = cls(**value)
+                except TypeError as error:
+                    if where is None:
+                        raise Again from None
+                    missing = error
+                else:
+                    missing = None
+                if missing:
+                    # (Who wrote `ticks` for `duration` is told of that, and not that `duration` is missing.)
+                    wrongs.tell()
+                    raise TypeError(f"{where}: {missing}")
             elif name == "Vec3" and type(value) in (int, float) and where is not None and re.search(r"\bspread$", where):
                 # (`spread=1` is as wide each way.)
                 value = cls(value, value, value)
@@ -671,11 +766,18 @@ def record(name: str, fields):
         out = value
         for field, to in parts:
             now = getattr(value, field)
-            new = to(now, None if where is None else f"{where}.{field}")
+            if where is None:
+                new = to(now, None)
+            else:
+                new = now
+                with wrongs:
+                    new = to(now, f"{where}.{field}")
             if new is not now:
                 if out is value:
                     out = copy(value)
                 setattr(out, field, new)
+        if where is not None:
+            wrongs.tell()
         return out
 
     return convert
@@ -806,6 +908,7 @@ def variant(name: str, cases):
 
 #: What the slots of armour and the hands are called elsewhere.
 WORN = {"hand": "MAIN_HAND", "mainhand": "MAIN_HAND", "offhand": "OFF_HAND", "helmet": "HEAD", "chestplate": "CHEST", "leggings": "LEGS", "boots": "FEET"}
+PIECES = {"head": "HELMET", "chest": "CHESTPLATE", "legs": "LEGGINGS", "feet": "BOOTS"}
 
 
 def enum(name: str, cases):
@@ -816,7 +919,7 @@ def enum(name: str, cases):
         if type(value) is cls:
             return value
         # (`notched_10` is `NOTCHED10`.)
-        if isinstance(value, str) and (found := known.get(spelled(value)) or known.get(WORN.get(value.lower())) or known.get(spelled(value).replace("_", ""))) is not None:
+        if isinstance(value, str) and (found := known.get(spelled(value)) or known.get(WORN.get(value.lower())) or known.get(PIECES.get(value.lower())) or known.get(spelled(value).replace("_", ""))) is not None:
             return found
         # (`turn=90`: so many degrees clockwise.)
         if name == "TemplateTurn" and re.fullmatch(r"-?\d+", str(value)) and int(value) % 90 == 0:

@@ -513,6 +513,47 @@ commands: {
 Each is a command of its own, with all that one can have, and words behind it again. `args` begins after its words. Who may not
 use the whole command gets to none of them, and `opLevel` and `permission` of one say who may use that one.
 
+## People and floating texts
+
+A shopkeeper and a sign in the air need no more than to be said. They are there as long as the plugin runs:
+
+```js
+import { plugin } from 'flint-plugin'
+
+let best = ['Steve 12', 'Alex 9']
+
+export default plugin({
+  name: 'Market',
+  version: '1.0.0',
+  npcs: {
+    keeper: {
+      at: { x: 10, y: 64, z: 3, yaw: 90 }, // or [10, 64, 3], or [10, 64, 3, 'nether']
+      name: '§6Otto',
+      skin: 'Notch',
+      watches: 8, // looks at the nearest player in 8 blocks
+      holds: 'diamond_sword',
+      onClick(player, npc) {
+        npc.swingArm()
+        player.sendMessage('Welcome!')
+      },
+    },
+  },
+  holograms: {
+    welcome: { at: [0, 66, 0], text: ['§6Welcome', 'to my server'] },
+    best: { at: [5, 66, 0], text: () => ['§eBest players', ...best], every: '10s' }, // asked again and again
+  },
+})
+```
+
+- Whole numbers for `x` and `z` are the middle of that block.
+- A person can have all that [`Npc`](../guide/mobs.md#people-who-are-no-players) has, `equipment: { head: 'golden_helmet' }`, and
+  `onHit` and `onSpawn` beside `onClick`. A text can have all that is said of a `text_display`: `scale: 2`, `see_through: true`,
+  `background: 0`.
+- The world does not keep them. If somebody does away with one, or its chunk goes and comes back, the plugin puts it there
+  again within a few seconds. So none stands there twice, and none is left behind when the plugin is gone.
+- For those whose places are found out only while the plugin runs, there are `server.spawnNpc` and
+  `server.spawnEntity('text_display', at, { text: 'Hi', billboard: 'center' })`.
+
 ## Settings for the server's owner
 
 What an owner can set stands under `settings`. Flint writes `plugins/<id>/config.toml` with it, checks what is put there, and
@@ -627,7 +668,34 @@ What the game counts itself needs no keeping: `player.statistic('deaths')`, `pla
 
 `content` holds lists, by the names of [`Content`](../guide/items.md#items-of-your-own): `items`, `blocks`, `recipes`,
 `loot`, `sounds`, `mobs`, `land`, `worldFiles` and so on. `tags` is there for ease:
-`tags: [{ kind: 'block', tag: 'logs', members: ['ruby_log'] }]`. [Short names](../guide/items.md#items-of-your-own) will do.
+`tags: { block: { logs: ['ruby_log'] } }`. [Short names](../guide/items.md#items-of-your-own) will do.
+
+All that is to be said of a thing can stand beside its name, and need not be in the part of it where the server looks for it:
+
+```js
+import { plugin } from 'flint-plugin'
+import ruby from './ruby.png'
+import crate from './crate.png'
+import crateTop from './crate_top.png'
+
+export default plugin({
+  content: {
+    items: {
+      ruby,
+      ruby_sword: { texture: ruby, attackDamage: 8, durability: 900, lore: 'Very sharp' },
+      ruby_pickaxe: { texture: ruby, tool: 'pickaxe', tier: 'diamond', durability: 1800 },
+      ruby_helmet: { texture: ruby, armor: 3 },
+      pie: { texture: ruby, nutrition: 8, eatTicks: '1s' },
+    },
+    blocks: { crate: { textures: { top: crateTop, side: crate }, hardness: 2, inventory: 27, drops: { item: 'ruby', count: [1, 3] } } },
+    mobs: { knight: { madeLike: 'zombie', health: 100, damage: 12, equipment: { hand: 'iron_sword' } } },
+    loot: { 'chests/simple_dungeon': [{ item: 'ruby', chance: 0.1, count: [1, 2] }] },
+    recipes: { ruby_sword: { shape: ['R', 'R', 'S'], ingredients: { R: 'ruby', S: 'stick' }, output: 'ruby_sword' } },
+  },
+})
+```
+
+Whatever of it cannot be meant is told all at once when the plugin is read, with what is meant most likely.
 
 Pictures, sounds, texts and JSON files can be imported (`.png`, `.ogg`, `.nbt`, `.bin` as bytes; `.txt`, `.sql`, `.html`,
 `.css`, `.svg`, `.mcfunction` as text; `.json` as what it holds).

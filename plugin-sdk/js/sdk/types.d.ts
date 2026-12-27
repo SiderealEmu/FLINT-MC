@@ -61,14 +61,26 @@ export type Recipe = (Omit<CustomRecipe, 'name'> & { name?: string }) | GameReci
  */
 export interface GameRecipe {
   name?: string
-  type?: 'shaped' | 'shapeless' | 'smelting' | 'blasting' | 'smoking' | 'campfire_cooking' | 'stonecutting' | 'smithing' | `minecraft:${string}`
+  type?: 'shaped' | 'shapeless' | 'smelting' | 'blasting' | 'smoking' | 'campfire_cooking' | 'stonecutting' | 'smithing' | 'brewing' | `minecraft:${string}`
   pattern?: string[]
   /** The same as `pattern`. */
   shape?: string[]
   key?: Record<string, string>
-  ingredients?: string[]
+  /** What goes into it; for a `pattern` the same as `key`. */
+  ingredients?: string[] | Record<string, string>
   /** What is cooked or cut. */
   ingredient?: string
+  /** The same as `ingredient`. */
+  input?: string
+  smelting?: string
+  blasting?: string
+  smoking?: string
+  campfire_cooking?: string
+  /** A template, what it is put on, and what goes with it. */
+  smithing?: string[]
+  /** The bottle that is brewed, `'awkward_potion'`, with a `reagent`. */
+  brewing?: string
+  reagent?: string
   template?: string
   base?: string
   addition?: string
@@ -78,7 +90,11 @@ export interface GameRecipe {
   count?: number
   /** How long it takes there: 200 ticks in a furnace, half as long in a blast furnace or smoker, three times on a campfire. */
   cookingtime?: Time
+  /** The same as `cookingtime`. */
+  time?: Time
   experience?: number
+  /** The same as `experience`. */
+  xp?: number
 }
 /**
  * A part of a command: a word of it (`'give'`), or a name with what is to be typed there:
@@ -179,7 +195,7 @@ export type TagsKind = 'block' | 'item' | 'entity-type' | 'fluid' | 'biome' | 'd
 /** What the plugin adds to the game. It is put together once, when the plugin is built. */
 export interface Adds extends Partial<Content> {
   /** Puts blocks, items and other things into tags: the game's or your own. */
-  tags?: { kind: TagsKind; tag: string; members: string[] }[]
+  tags?: { kind: TagsKind; tag: string; members: string[] }[] | { [kind in TagsKind]?: Record<string, string[] | string> }
 }
 
 /**
@@ -198,6 +214,17 @@ export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors' | 'settin
    * stands for. (`fillIn` puts them into a text.)
    */
   words?: Record<string, Word | Word['say']>
+  /**
+   * People who are no players, and stand somewhere as long as the plugin runs:
+   * `{ keeper: { at: [10, 64, 3], name: 'Otto', skin: 'Notch', watches: 8, onClick(player) { ... } } }`. The world does not
+   * keep them, so none is left behind and none stands there twice.
+   */
+  npcs?: Record<string, StandingNpc>
+  /**
+   * Texts that float somewhere as long as the plugin runs: `{ welcome: { at: [0, 66, 0], text: ['§6Welcome', 'to my server'] } }`.
+   * With a function for a `text` it is asked again and again, `every: '10s'` or what else is said there.
+   */
+  holograms?: Record<string, Hologram>
   /**
    * What the server's owner can set, by its name: `{ welcome: { toggle: true, about: 'Greet players who join.' } }`.
    * `'prices.sword'` is `sword` in the table `[prices]` of the file. Flint writes `plugins/<id>/config.toml`,
@@ -393,6 +420,31 @@ export interface Player {
   targetBlock(range?: number): RayBlock | undefined
   /** The player, mob or whatever else they look at, unless a block is in the way. */
   targetEntity(range?: number): Entity | undefined
+}
+
+/** One of a plugin's `npcs`. */
+export type StandingNpc = NpcLike & {
+  /** Where they stand, and the way they look: `{ x: 10, y: 64, z: 3, yaw: 90 }`. */
+  at: LocationLike | Somewhere
+  /** What is in their hand: `'diamond_sword'`. */
+  holds?: ItemStackLike | string
+  /** What they wear and hold: `{ head: 'golden_helmet' }`. */
+  equipment?: Partial<Record<EquipmentSlot | 'hand' | 'offHand', ItemStackLike | string>>
+  /** Somebody clicks them. */
+  onClick?: (player: Player, npc: Entity) => unknown
+  /** Somebody hits them. */
+  onHit?: (player: Player, npc: Entity) => unknown
+  /** They are there: when the plugin starts, and whenever their place comes into play again. */
+  onSpawn?: (npc: Entity) => unknown
+}
+/** One of a plugin's `holograms`. What else a `text_display` can be said to be can stand there as well: `{ scale: 2, see_through: true }`. */
+export interface Hologram {
+  at: LocationLike | Somewhere
+  text: string | string[] | (() => string | string[])
+  /** How often a function is asked for the text: `'10s'`. @default 5s */
+  every?: Time
+  onSpawn?: (text: Entity) => unknown
+  [more: string]: unknown
 }
 
 /** An item menu on a player's screen, whose clicks somebody waits for: see `openMenu`. */

@@ -2,7 +2,8 @@
 import * as host from 'flint:server'
 import { functions, gives, instead, theirs, types, unnamed } from 'flint:tables'
 import { dresser } from './asked.js'
-import { asPlace, convert, converterOfAll, dimensionId, known, plain } from './convert.js'
+import { asPlace, convert, converterOfAll, dimensionId, known } from './convert.js'
+import { plain } from './shapes.js'
 import { elsewhere, things } from './names.js'
 import { spotsWith } from './spots.js'
 

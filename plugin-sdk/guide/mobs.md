@@ -399,7 +399,8 @@ otto.swing_arm(Hand::MainHand)?;
   they go when the server stops, for plugins that put them back themselves.
 - `entity.set_npc(&npc)` changes them where they stand. Start from `entity.npc()`.
 
-The [`market`](../examples/market/src/lib.rs) example has somebody who sells its things.
+The [`market`](../examples/market/src/lib.rs) example has somebody who sells its things. In [JavaScript](../js/README.md#people-and-floating-texts)
+and [Python](../python/README.md#people-and-floating-texts) people who always stand in the same place are just said.
 
 ## Raids
 

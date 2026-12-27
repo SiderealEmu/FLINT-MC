@@ -1,9 +1,10 @@
 // What a plugin says, made into exactly what the server takes: what was left out is filled in,
 // shorter ways to say a thing are spelled out, and whatever cannot be meant is told in words. (A
 // wrong value that got past here would stop the plugin.)
-import { otherwise, speaks, types } from 'flint:tables'
+import { speaks, types } from 'flint:tables'
 import { close } from './names.js'
 import { asRecipe } from './recipes.js'
+import { calledHere, inParts, isObject, isPlain, placed } from './shapes.js'
 import { utf8 } from './text.js'
 
 const whole = {
@@ -33,6 +34,30 @@ const wrong = (where, wanted, value) => {
   if (where === null) throw again
   throw new TypeError(value === undefined ? `${where} is missing: ${wanted} belongs there` : `${where} is ${shown(value)}, not ${wanted}`)
 }
+/** Does something of which more may be wrong than one thing: that is all told at once, and not each only when the one before is mended. */
+export function together(does) {
+  const all = []
+  does(run => {
+    try {
+      run()
+    } catch (error) {
+      if (error === again || !(error instanceof TypeError)) throw error
+      all.push(...(error.all ?? [error]))
+    }
+  }, all)
+  if (!all.length) return
+  if (all.length === 1) throw all[0]
+  const said = []
+  for (const error of all) {
+    const line = error.message.replace(/(: did you mean .*\?) It can have .*$/, '$1')
+    // (`a has "b", "c", which mean nothing there: it can have ...`)
+    const [, who, key, rest] = /^(.*? has )(".*"), which means nothing there: (it can have .*)$/.exec(line) ?? []
+    const at = said.findIndex(one => who !== undefined && one.startsWith(who) && one.endsWith(rest))
+    if (at >= 0) said[at] = said[at].replace(/, which means? nothing there: it can have /, `, ${key}, which mean nothing there: it can have `)
+    else if (!said.includes(line)) said.push(line)
+  }
+  throw Object.assign(new TypeError([...said.slice(0, 12), ...(said.length > 12 ? [`(and ${said.length - 12} more)`] : [])].join('\n')), { all })
+}
 export const aTime = "a time such as '30s', '10m' or '1h 30m'"
 const long = { t: 1, s: 20, m: 1200, h: 72000, d: 1728000, w: 12096000 }
 /** The ticks in `'1h 30m'`; undefined for what is no time. */
@@ -43,24 +68,21 @@ export const inTicks = time => {
 /** So many ticks: a number of them, or `'30s'`, `'10m'`, `'1h 30m'`. */
 export const ticks = (time, where) => (typeof time === 'string' ? (inTicks(time) ?? wrong(where, aTime, time)) : time)
 
-/** What is right for somebody who says `key` about a `name`, a record or a call. */
-const calledHere = (name, key) => {
-  const [own, word] = [otherwise[name] ?? {}, key.toLowerCase().replace(/[-_]/g, '')]
-  return Object.hasOwn(own, word) ? own[word] : undefined
-}
 const notThere = (where, key, fields, name, value) => {
   if (where === null) throw again
   if (typeof value === 'function' && ['ItemMenu', 'MenuItem', 'ItemStack'].includes(name) && /^on(Click|Close)$/.test(key)) {
     throw new TypeError(`${where} has a function "${key}", and nobody calls it there: a menu that player.openMenu(...) shows calls what an item's onClick, its own onClick and its onClose do`)
   }
   // (`spawnNpc(at, { name: 'Bob', onClick() { ... } })`)
-  if (typeof value === 'function') throw new TypeError(`${where} has a function "${key}", and nobody calls it there: events stand beside the plugin's name, such as ${name === 'Npc' ? 'onInteractEntity(player, entity, hand)' : 'onJoin(player)'} { ... }`)
+  const besides = name === 'Npc' ? 'onInteractEntity(player, entity, hand) { ... }, and who always stands there can have it: npcs: { bob: { at: [0, 64, 0], onClick(player) { ... } } }' : 'onJoin(player) { ... }'
+  if (typeof value === 'function') throw new TypeError(`${where} has a function "${key}", and nobody calls it there: events stand beside the plugin's name, such as ${besides}`)
   const own = calledHere(name, key)
   // (Most of what an item can have is in its components.)
   if (isObject(own)) {
     const [[field, value]] = name === 'ItemStack' ? [['components', own]] : Object.entries(own)
     throw new TypeError(`${where} has "${key}", which means nothing there: did you mean ${field}: ${JSON.stringify(value)}?`)
   }
+  if (own?.includes(' ')) throw new TypeError(`${where} has "${key}", which means nothing there: ${own}`)
   const [meant] = own ? [own] : close(key, Object.keys(fields))
   throw new TypeError(`${where} has "${key}", which means nothing there: ${meant ? `did you mean ${meant}? It` : 'it'} can have ${Object.keys(fields).join(', ')}`)
 }
@@ -130,10 +152,6 @@ function numbered(where, value, least, most) {
   if (uuid && where.startsWith('statistic:')) return `${wanted}: server.statisticOf(uuid, ...) says it of anybody by their UUID`
   return `${wanted}: ask server.${uuid ? (player ? 'playerByUuid' : 'entityByUuid') : 'findPlayer'}(...) for it`
 }
-const isObject = value => value !== null && typeof value === 'object'
-/** What an object inherits from that is nothing but its fields: players and entities have calls there (server.js). */
-export const plain = new Set([Object.prototype, null])
-const isPlain = value => isObject(value) && plain.has(Object.getPrototypeOf(value))
 const some = names => (names.length > 12 ? `${names.slice(0, 12).join(', ')}...` : names.join(', '))
 
 // Types that take more than their own fields: `'minecraft:diamond'` is one diamond, a place in the
@@ -154,9 +172,26 @@ const titled = value => {
   if (!isObject(value) || typeof value.name !== 'string' || value.displayName !== undefined) return value
   return { ...value, displayName: value.name.replaceAll('_', ' ').replace(/(^| )[a-z]/g, c => c.toUpperCase()) }
 }
-// (`rarity: 'rare'` and `lore` of an item are some of its `traits`.)
+// All that is to be said of an item can stand beside each other. (`rarity: 'rare'` and `lore` are some of its `traits`.)
 const asItem = value => {
-  const item = titled(value)
+  let item = titled(value)
+  if (isPlain(item)) {
+    if (isPlain(item.armor) && item.armour === undefined) {
+      const { armor, ...rest } = item
+      item = { ...rest, armour: armor }
+    }
+    // (What wears down is a tool as soon as anything else of it is one.)
+    const wears = ['maxDurability', 'maxDamage', 'uses'].find(key => item[key] !== undefined && item.durability === undefined)
+    if (wears) {
+      const { [wears]: durability, ...rest } = item
+      item = { ...rest, durability }
+    }
+    item = inParts('CustomItem', placed('CustomItem', item))
+    if (typeof item.durability === 'number' && !['tool', 'armour', 'held', 'shield', 'food', 'behaviour'].some(part => item[part] !== undefined)) {
+      const { durability, ...rest } = item
+      item = { ...rest, held: { durability, speed: 1 } }
+    }
+  }
   const beside = isPlain(item) ? Object.keys(item).filter(key => key === 'lore' || Object.hasOwn(types.ItemTraits[1], key)) : []
   if (!beside.length) return item
   const rest = { ...item, traits: { ...item.traits } }
@@ -166,6 +201,28 @@ const asItem = value => {
   }
   return rest
 }
+// `textures: { top: 'a', side: 'b' }` of a block, and `texture: { ... }`: each side has a name of its own.
+const asBlock = value => {
+  let block = titled(value)
+  if (!isPlain(block)) return block
+  const sides = [block.textures, block.texture].find(one => isPlain(one) && !(one instanceof Uint8Array))
+  if (sides && Object.keys(sides).every(side => ['all', 'side', 'sides', 'top', 'bottom', 'front', 'back', 'left', 'right', 'north', 'south', 'east', 'west', 'up', 'down', 'end'].includes(side))) {
+    const { textures, texture, ...rest } = block
+    const { all, end, side = all, sides: around = side, up = all ?? end, down = all ?? end, top = up, bottom = down, front, north = front, back, south = back, left, west = left, right, east = right } = sides
+    const [first] = [around, north, south, west, east, top, bottom].filter(one => one !== undefined)
+    block = { texture: first, top, bottom, front: north, back: south, left: west, right: east, ...rest }
+  }
+  return placed('CustomBlock', block)
+}
+/** `count: 2` or `count: [1, 3]` of what drops is its least and its most. */
+const amounts = (least, most) => value => {
+  if (!isPlain(value)) return value
+  const { count, amount = count, ...rest } = value
+  if (amount === undefined || Object.hasOwn(value, least)) return value
+  const [from, to = from] = isPlain(amount) ? [amount.min, amount.max] : [amount].flat()
+  return { ...rest, [least]: from, [most]: to }
+}
+const inEntry = amounts('minCount', 'maxCount')
 // A button can have its picture beside it: `{ text: 'Sword', picture: 'iron_sword' }`.
 const withPictures = (form, where) => {
   if (!Array.isArray(form?.buttons) || !form.buttons.some(isPlain)) return form
@@ -214,7 +271,15 @@ const alsoTakes = {
   ItemMenu: withSlots,
   OpenSlot: value => (typeof value === 'number' ? { slot: value } : value),
   ButtonForm: withPictures,
-  CustomItem: asItem, CustomBlock: titled, CustomMob: titled, CustomEnchantment: titled,
+  CustomItem: asItem, CustomBlock: asBlock, CustomMob: value => placed('CustomMob', titled(value)), CustomEnchantment: titled,
+  BlockDrop: amounts('min', 'max'), LootEntry: inEntry,
+  // `{ item: 'diamond', chance: 0.1, count: [1, 2] }` is all of a pool.
+  LootPool: value => {
+    if (!isPlain(value) || value.item === undefined) return value
+    const { item, weight, minCount, maxCount, count, amount, ...pool } = value
+    const entry = inEntry(Object.fromEntries(Object.entries({ item, weight, minCount, maxCount, count: count ?? amount }).filter(([, own]) => own !== undefined)))
+    return { ...pool, entries: [entry] }
+  },
   CustomRecipe: asRecipe,
   BlockPos: asPlace, Location: asPlace, Vec3: asPlace,
   // (`setFlight(player, true)`)
@@ -335,13 +400,18 @@ const kinds = {
         value = { ...rest, [dyed[0]]: color }
       }
       // (Who wrote `ticks` for `duration` is told of that, and not that `duration` is missing.)
-      if (strict && where !== null) for (const key in value) if (!Object.hasOwn(of, key) && value[key] !== undefined) notThere(where, key, of, name, value[key])
       const out = {}
-      for (const { field, left, to } of fields) {
-        let own = value[field]
-        if (own === undefined && left !== undefined) own = left?.sameAs ? value[left.sameAs] : left
-        out[field] = to(own, where === null ? null : inside(where, field))
-      }
+      const filled = (field, left) => (value[field] !== undefined || left === undefined ? value[field] : left?.sameAs ? value[left.sameAs] : left)
+      if (where === null) for (const { field, left, to } of fields) out[field] = to(filled(field, left), null)
+      else
+        together((tell, wrong) => {
+          if (strict) for (const key in value) if (!Object.hasOwn(of, key) && value[key] !== undefined) tell(() => notThere(where, key, of, name, value[key]))
+          const odd = wrong.length > 0
+          for (const { field, left, to } of fields) {
+            const own = filled(field, left)
+            if (own !== undefined || !odd) tell(() => void (out[field] = to(own, inside(where, field))))
+          }
+        })
       if (strict) for (const key in value) if (!(key in out) && value[key] !== undefined) notThere(where, key, of, name)
       // (Somewhere else than meant would be worse than nothing.)
       if (!strict && 'dimension' in out && value.world !== undefined) notThere(where, 'world', of)
@@ -396,6 +466,7 @@ const kinds = {
   },
   enum(name, cases) {
     // (What the slots of armour and the hands are called elsewhere.)
+    if (name === 'ArmourPiece') return (value, where) => (cases.includes(value) ? value : ({ head: 'helmet', chest: 'chestplate', legs: 'leggings', feet: 'boots' }[value] ?? wrong(where, `one of ${cases.join(', ')}`, value)))
     const worn = { hand: 'main-hand', mainhand: 'main-hand', offhand: 'off-hand', helmet: 'head', chestplate: 'chest', leggings: 'legs', boots: 'feet' }
     // (`turn: 90`: so many degrees clockwise.)
     const turned = name === 'TemplateTurn' ? value => (/^-?\d+$/.test(value) ? ['none', 'right', 'around', 'left'][(((value / 90) % 4) + 4) % 4] : undefined) : () => undefined
@@ -421,6 +492,13 @@ const kinds = {
 // Arrays of numbers that can only hold what the list takes: they go over as they are.
 const arrays = { u16: Uint16Array, s16: Int16Array, u32: Uint32Array, s32: Int32Array, u64: BigUint64Array, s64: BigInt64Array }
 
+/** Each of them, and all that is wrong with them. */
+const all = (list, each) => {
+  const out = []
+  together(tell => list.forEach((one, i) => tell(() => void (out[i] = each(one, i)))))
+  return out
+}
+
 // How likely or how often something is can stand in it, and is 1 when it does not:
 // `{ id: 'speed', duration: '10s', chance: 0.5 }` for `[{ id: 'speed', duration: 200 }, 0.5]`.
 const shareOf = of => (of[0] === 'tuple' && of.length === 3 && Object.hasOwn(types, of[1]) && { f32: 'chance', u32: 'weight' }[of[2]]) || null
@@ -443,13 +521,19 @@ const lists = {
     const byNumber = value => slots && isPlain(value) && Object.keys(value).every(name => /^\d{1,3}$/.test(name))
     // What has a name and more to it can stand under its name, as commands do: `items: { ruby: { texture } }`.
     const isNamed = first?.[0] === 'name' && first[1][0] === 'string' && more.length > 0
+    // (`items: { ruby: 'item/emerald' }`)
+    const sole = { CustomItem: 'texture', CustomBlock: 'texture', CustomSound: 'files' }[of]
     const underNames = value =>
-      isNamed && isPlain(value) && typeof value.name !== 'string' && Object.keys(value).some(name => !Object.hasOwn(types[of][1], name)) && Object.values(value).every(isPlain)
+      isNamed && isPlain(value) && typeof value.name !== 'string' && Object.keys(value).some(name => !Object.hasOwn(types[of][1], name)) &&
+      Object.values(value).every(one => isPlain(one) || (sole && (typeof one === 'string' || one instanceof Uint8Array)))
     const nameOf = name => (first[1][0] === 'u32' && /^\d+$/.test(name) ? Number(name) : name)
     return (value, where) => {
       if (fits && value instanceof fits) return value
       if (byNumber(value)) value = Object.assign([], value)
-      if (underNames(value)) return Object.entries(value).map(([name, it]) => to({ [[titled, asItem].includes(alsoTakes[of]) ? 'id' : 'name']: name, ...it }, inside(where, name)))
+      if (underNames(value)) {
+        const each = ([name, it]) => to({ [['CustomItem', 'CustomBlock', 'CustomMob', 'CustomEnchantment'].includes(of) ? 'id' : 'name']: name, ...(isPlain(it) ? it : { [sole]: it }) }, inside(where, name))
+        return where === null ? Object.entries(value).map(each) : all(Object.entries(value), each)
+      }
       // (`icons: { coin: { texture: 'gold_nugget' } }` as well, as items have it.)
       if (byName(value)) value = Object.entries(value).map(([name, it]) => [nameOf(name), isPlain(it) && Object.keys(it).join() === second[0] ? it[second[0]] : it])
       if (pairs && !Array.isArray(value)) value = value instanceof Map ? [...value] : isPlain(value) ? Object.entries(value) : value
@@ -458,7 +542,8 @@ const lists = {
       else if (alone(value)) value = [value]
       if (!Array.isArray(value)) wrong(where, 'a list', value)
       if (slots) value = Array.from(value)
-      return value.map((item, i) => to(named && Array.isArray(item) && item.length === 2 ? { [first[0]]: item[0], [second[0]]: item[1] } : item, nth(where, i)))
+      const each = (item, i) => to(named && Array.isArray(item) && item.length === 2 ? { [first[0]]: item[0], [second[0]]: item[1] } : item, nth(where, i))
+      return where === null ? value.map(each) : all(value, each)
     }
   },
   time([, of]) {

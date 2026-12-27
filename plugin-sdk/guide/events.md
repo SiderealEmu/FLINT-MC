@@ -391,7 +391,8 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   campfires, bookshelves, shelves, pots and lecterns, and blocks of your own that hold
   items),
   `insert_item` and `extract_item` (as a hopper does; see [machines](machines.md#machines)),
-  `highest_block`, `biome`, `is_loaded`, `load_chunk` (asks for a chunk nobody is near; it
+  `highest_block`, `biome`, `is_loaded`, `is_in_play` (somebody is near, and the mobs there are in the world: where
+  it is only loaded, an entity you spawn is put away at once), `load_chunk` (asks for a chunk nobody is near; it
   is there a moment later), `hold_chunks` and `release_chunks` (keep them loaded; see
   [worlds](land.md#chunks-that-stay-loaded)), `renew_land` and `structures_at` (land
   [as it was the first time](land.md#land-as-it-was-the-first-time)), `hear_changes` (which changes of blocks to be asked

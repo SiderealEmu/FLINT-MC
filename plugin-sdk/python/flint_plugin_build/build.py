@@ -113,7 +113,8 @@ class Built:
 
 # Calls that the SDK has in it for all plugins (one only in what it says), and what one uses of it that needs them.
 LOOKS = ["looking_at", "target_block", "target_entity"]
-BEHIND: dict[str, list[str]] = {"create_world": [], "eye_location": LOOKS, "get_block": [], "http_send": ["fetch"], "inventory": ["equipment"], "player_by_uuid": ["get_player"], "raycast": LOOKS, "set_inventory": ["clear_inventory"], "set_slot": ["set_equipment"], "show_form": ["ask"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
+STANDS = ["npc(", "hologram("]
+BEHIND: dict[str, list[str]] = {"create_world": [], "eye_location": LOOKS, "get_block": [], "spawn_npc": ["npc("], "set_equipment": ["npc("], "spawn_entity": ["hologram("], "merge_entity_data": ["hologram("], "set_saved": STANDS, "is_in_play": STANDS, "http_send": ["fetch"], "inventory": ["equipment"], "player_by_uuid": ["get_player"], "raycast": LOOKS, "set_inventory": ["clear_inventory"], "set_slot": ["set_equipment"], "show_form": ["ask"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
 
 
 def named_in(folder: Path) -> Callable[[str], bool]:
@@ -132,6 +133,7 @@ def named_in(folder: Path) -> Callable[[str], bool]:
                 if re.search(r"\b(getattr|vars|dir)\(\s*server\b|\bserver\.__", text):
                     return lambda name: True
                 words.update(re.findall(r"\w+", text))
+                words.update(re.findall(r"(?<!\.)\b(?:npc|hologram)\(", text))
                 asked.update(re.findall(r"\.\s*(\w+)\s*\(", text))  # (`mob.remove()` is `server.remove_entity(mob)`.)
                 if re.search(r"\binteract\([^)]*\bblock\s*=", text):
                     words.add("get_block")  # (Which block that is, is asked of the server: flint_plugin/on.py.)

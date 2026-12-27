@@ -1565,6 +1565,9 @@ pub trait Host {
     fn is_loaded(&mut self, pos: BlockPos) -> bool {
         true
     }
+    fn is_in_play(&mut self, pos: BlockPos) -> bool {
+        true
+    }
     fn block_hardness(&mut self, block: &str) -> Option<f32> {
         None
     }

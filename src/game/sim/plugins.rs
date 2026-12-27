@@ -4570,6 +4570,10 @@ impl pl::Host for Sim {
         self.plug_peek_at_blocks(pos.dimension) && self.world.is_loaded(ChunkPos::of_block(pos.x, pos.z))
     }
 
+    fn is_in_play(&mut self, pos: pl::BlockPos) -> bool {
+        self.plug_peek(pos.dimension) && self.entities_loaded((pos.x >> 4, pos.z >> 4))
+    }
+
     fn block_hardness(&mut self, block: &str) -> Option<f32> {
         Some(registry().info(named_state(block)?).hardness)
     }

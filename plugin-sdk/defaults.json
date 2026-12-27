@@ -1,6 +1,6 @@
 {
   "area-placing": { "turn": "none", "mirror": "none", "updates": false },
-  "armour-spec": { "shades": true },
+  "armour-spec": { "shades": true, "look": "iron" },
   "avoid-task": { "distance": 8, "speed": 1.25 },
   "block-drop": { "min": 1, "max": 1 },
   "block-effect": { "at": {"x": 0.5, "y": 0.5, "z": 0.5} },
@@ -37,7 +37,7 @@
   "flight": { "speed": 1 },
   "fluid-spec": { "pace": 5, "reach": 7 },
   "follow-task": { "near": 3, "far": 6, "speed": 1 },
-  "food-spec": { "eat-ticks": 32 },
+  "food-spec": { "eat-ticks": 32, "saturation": { "same-as": "nutrition" } },
   "held-spec": { "pose": "still", "speed": 0.2 },
   "given-particles": { "count": 1, "spread": {"x": 0, "y": 0, "z": 0}, "speed": 0 },
   "given-sound": { "volume": 1, "pitch": 1 },
@@ -84,6 +84,7 @@
   "template-placing": { "turn": "none", "mirror": "none", "integrity": 1, "entities": true },
   "text-field": { "placeholder": "", "initial": "", "max-length": 64 },
   "toast": { "message": "" },
+  "tool-spec": { "tier": "iron" },
   "trade-offer": { "uses": 0, "villager-experience": 0, "price-multiplier": 0 },
   "world-file": { "mode": "replace" },
   "not-asked-of": {
@@ -91,6 +92,7 @@
     "player": "spawn-reason set-touch-button touch-button remove-entity merge-entity-data get-mob set-owner set-sitting set-baby set-in-love set-lead set-thinks set-stays set-saddle set-body-gear walk-to find-way is-walking stop-walking attack-target set-attack-target set-task get-task set-fighter get-fighter set-entity-name set-item-entity pose-model spin-model villager-trades set-villager-trades get-npc set-npc entity-by-uuid player-by-uuid get-known-player get-away-player away-items set-away-slot move-away-player get-ban lift-ban member-has-permission ask"
   },
   "instead": {
+    "is-in-play": "is-ticking is-chunk-ticking is-chunk-active is-entities-loaded are-entities-loaded",
     "spawn-npc": "create-npc add-npc new-npc make-npc npc summon-npc",
     "copy-building place-building": "clone clone-blocks clone-region clone-area copy-blocks copy-region copy-area copy paste paste-blocks paste-region",
     "read-building place-building": "load-schematic paste-schematic schematic place-schematic read-schematic load-building",
@@ -336,6 +338,13 @@
   },
   "said-otherwise": {
     "content": {
+      "advancements advancement achievements quests": "a data pack's files among the `{.world-files}` bring them, and {show-toast} shows what looks like one",
+      "effects status-effects effect": "there are none of a plugin's own: {add-effect} gives the game's, and what else one does is for the plugin's code to do",
+      "potions potion": "an item with `food`, `drink` and `effects` is one, and `recipes` with `brewing` make it",
+      "biomes biome dimensions dimension": "a data pack's files among the `{.world-files}` bring them, and {create-world} makes worlds",
+      "trades villager-trades": "{set-villager-trades} says what a villager offers",
+      "creative-tabs tabs item-groups": "all items and blocks of a plugin have a part of the creative inventory to themselves",
+      "events commands listeners": "they stand beside `content`, and not in it",
       "item": "items", "block": "blocks", "recipe": "recipes", "mob entities": "mobs", "enchantment enchants": "enchantments", "sound": "sounds",
       "ores ore plants flowers": { "land": [{ "name": "ruby_ore", "ore": { "targets": [{ "replaces": "#minecraft:stone_ore_replaceables", "block": "ruby_ore" }], "size": 4, "veins": 6, "lowest": -60, "highest": 20 } }] }
     },
@@ -399,27 +408,46 @@
       "alias": "aliases",
       "desc help about": "description"
     },
-    "custom-item": { "icon image picture base base-item material model look item": "texture", "type kind": { "tool": { "kind": "sword", "tier": "iron" } }, "stack-size max-stack-size max-count stack": "max-stack", "title label": "display-name", "id identifier": "name", "glow glowing enchanted": "glint",
-      "durability max-damage uses": { "held": { "durability": 100, "speed": 1 } }, "damage attack-damage sword": { "tool": { "kind": "sword", "tier": "iron", "attackDamage": 7 } }, "edible nutrition": { "food": { "nutrition": 4, "saturation": 0.5 } }, "armor": "armour",
-      "tooltip": { "traits": { "description": ["Very old"] } }, "fuel burn-time": { "traits": { "burns": 200 } }
+    "custom-item": {
+      "icon image picture base base-item material model look item": "texture", "title label": "display-name", "id identifier": "name",
+      "stack-size max-stack-size max-count stack": "max-stack", "glow glowing enchanted": "glint",
+      "type category": { "tool": { "kind": "sword" } }, "damage sword weapon": { "tool": { "attackDamage": 7 } },
+      "slot armor-slot equipment-slot": { "armour": { "piece": "helmet" } }, "armor armor-points defense defence": { "armour": { "protection": 3 } },
+      "max-durability max-damage uses": { "held": { "durability": 100, "speed": 1 } }, "bow": { "held": { "pose": "bow" } },
+      "edible hunger": { "food": { "nutrition": 4 } }, "tooltip": { "traits": { "description": ["Very old"] } }, "fuel burn-time burnable": { "traits": { "burns": 200 } },
+      "music sound disc music-disc record jukebox": "song",
+      "mining-speed dig-speed efficiency harvest-level mining-level": "a tool digs as fast and as much as its `tier` does",
+      "cooldown use-cooldown": "{set-item-cooldown}, said where it is used, has it wait",
+      "recipe crafting": "`recipes` beside the `items` say how it is made",
+      "creative-tab tab item-group group": "all items of a plugin have a part of the creative inventory to themselves"
     },
     "custom-block": {
-      "image picture textures icon": "texture",
-      "title label": "display-name",
-      "id identifier": "name",
-      "drop loot": "drops",
-      "light-level luminance glow": "light",
-      "resistance": "blast-resistance",
-      "tool": "needs",
-      "strength": "hardness"
+      "image picture textures icon": "texture", "title label": "display-name", "id identifier": "name",
+      "drop loot loot-table": "drops", "light-level luminance glow emits-light light-emission": "light", "resistance explosion-resistance": "blast-resistance", "strength": "hardness",
+      "state states block-states": "properties", "tool-level tool-tier harvest-level mining-level": "needs", "stairs slab fence wall": { "shape": "stairs" },
+      "requires-tool needs-tool requires-correct-tool": { "needs": "wood" }, "unbreakable": { "hardness": -1 },
+      "transparent translucent glass": { "look": "see-through" }, "invisible": { "look": "unseen" },
+      "container inventory chest storage": { "holds": { "slots": 27, "opens": true } }, "directional rotatable rotation facing direction": { "turns": "horizontal" },
+      "tool tool-type": "its `material` says which tool digs it fast, and `needs` which is the least that gets its drops",
+      "crop stages ages": "`plant`, `properties` with its ages and `growth` make a plant that grows: see \"Plants and crops\" in the guide",
+      "recipe crafting": "`recipes` beside the `blocks` say how it is made",
+      "creative-tab tab item-group group": "all blocks of a plugin have a part of the creative inventory to themselves"
     },
-    "custom-mob": { "type base entity parent based-on": "made-like", "title label": "display-name", "id identifier": "name", "loot drop": "drops", "xp exp": "experience", "nbt": "data", "sound": "sounds", "spawn spawning": "spawns",
-      "health max-health hp": { "attributes": { "max_health": 40 } }, "damage attack-damage strength": { "attributes": { "attack_damage": 6 } }, "speed movement-speed": { "attributes": { "movement_speed": 0.3 } }, "scale size": { "attributes": { "scale": 2 } },
-      "texture skin picture image": { "look": { "person": "skin" } }, "model geometry shape": { "look": { "shape": { "geometry": "geometry", "texture": "texture" } } }, "equipment gear hand armor armour": { "data": { "equipment": { "mainhand": { "id": "iron_sword" } } } }
+    "custom-mob": {
+      "type base entity parent based-on extends": "made-like", "title label": "display-name", "id identifier": "name", "loot drop": "drops", "xp exp": "experience", "nbt": "data", "sound": "sounds",
+      "spawn spawning": "spawns", "spawn-egg": "egg",
+      "health max-health hp": { "attributes": { "max_health": 40 } }, "damage attack-damage strength": { "attributes": { "attack_damage": 6 } }, "speed movement-speed": { "attributes": { "movement_speed": 0.3 } },
+      "scale size": { "attributes": { "scale": 2 } }, "armor armour armor-points defense": { "attributes": { "armor": 4 } }, "follow-range sight view-range": { "attributes": { "follow_range": 32 } },
+      "knockback-resistance": { "attributes": { "knockback_resistance": 0.5 } }, "attack-knockback knockback": { "attributes": { "attack_knockback": 1 } },
+      "texture skin picture image": { "look": { "person": "<picture>" } }, "model geometry shape": { "look": { "shape": { "geometry": "<geometry.json>", "texture": "<picture>" } } },
+      "equipment": { "data": { "equipment": { "hand": "iron_sword" } } }, "hand weapon": { "data": { "equipment": { "hand": "iron_sword" } } }, "helmet": { "data": { "equipment": { "helmet": "iron_helmet" } } },
+      "hostile aggressive passive neutral ai goals behavior behaviour": "it does what the mob does that it is made like: a zombie attacks players, a cow walks about"
     },
     "custom-enchantment": { "max max-lvl levels level": "max-level", "title label": "display-name", "id identifier": "name", "items item applies-to for supported-items target": "fits", "conflicts conflicts-with incompatible incompatible-with": "excludes", "cursed": "curse", "slots slot": "works-in", "rarity": "weight", "treasure": "found" },
     "new-world": { "type generator kind world-type environment terrain": "ground", "id identifier": "name", "dimension": "dimension-type" },
     "team": { "friendly-fire-allowed pvp": "friendly-fire", "display-name title label": "display", "id identifier": "name", "collision": "pushes", "name-tag-visibility": "name-tags" },
+    "custom-particle": { "lifetime life duration": "max-life", "id identifier": "name", "image picture": "texture", "glow glowing bright": "glows", "fade": "fades" },
+    "custom-painting": { "image texture": "picture", "id identifier": "name", "display-name name-shown": "title", "artist by": "author" },
     "custom-sound": { "file ogg sounds": "files", "id identifier": "name", "distance": "range" },
     "food-spec": { "hunger food amount": "nutrition", "always-eat can-always-eat always": "always-edible", "eat-time time duration": "eat-ticks", "effect": "effects", "drinkable": "drink" },
     "tool-spec": { "type": "kind", "material level": "tier", "damage": "attack-damage", "speed": "attack-speed", "uses max-damage": "durability" },
@@ -502,9 +530,10 @@
     "statistic-of": { "what": "" },
     "top-statistic": { "what": "" },
     "start-raid": { "omen": 1 },
+    "swing-arm": { "hand": "main-hand" },
     "take-item": { "count": 1 },
     "translate": { "args": [], "language": "en_us" },
     "walk-to": { "speed": 1 },
-    "wear-item": { "amount": 1 }
+    "wear-item": { "hand": "main-hand", "amount": 1 }
   }
 }
