@@ -87,16 +87,24 @@ const part = (type, name) => {
   if (/yaw|pitch/.test(name)) return (rnd() - 0.5) * 360
   return chance(0.05) ? pick([NaN, Infinity, -Infinity, 1e30, -1e30, 1e300, -0]) : pick([0, 0.5, 1, 1, 2, -1, 5, 10, rnd(), rnd() * 100, -rnd()])
 }
+// (Hundreds of long ones would take this plugin longer to make than it has.)
+const bytes = often => {
+  const long = made < 5000 && chance(often)
+  made += long ? 3000 : 0
+  return new Uint8Array(long ? 100000 : int(64)).map(() => int(256))
+}
 let depth = 0
+// How much has been made for this call.
+let made = 0
 function value(type, name) {
+  made++
   if (type === null) return undefined
   if (Array.isArray(type)) {
     const [is, of] = type
     if (is === 'list') {
-      // (Hundreds of long ones would take this plugin longer to make than it has.)
-      if (of === 'u8') return new Uint8Array(chance(depth ? 0.01 : 0.05) ? 100000 : int(64)).map(() => int(256))
+      if (of === 'u8') return bytes(depth ? 0.01 : 0.05)
       // (A chunk's columns.)
-      const n = of === 's8' ? (chance(0.9) ? 256 : int(300)) : depth > 4 ? 0 : chance(0.02) ? 300 : int(4)
+      const n = of === 's8' ? (chance(0.9) ? 256 : int(300)) : depth > 4 || made > 5000 ? 0 : chance(0.02) ? 300 : int(4)
       return Array.from({ length: n }, () => value(of, name))
     }
     if (is === 'option') return chance(depth > 3 ? 0.15 : 0.55) ? value(of, name) : undefined
@@ -104,7 +112,7 @@ function value(type, name) {
     if (is === 'result') return { tag: 'err', val: 'no' }
     throw new Error(`what is ${JSON.stringify(type)}?`)
   }
-  if (type === 'bytes') return new Uint8Array(chance(0.05) ? 100000 : int(64)).map(() => int(256))
+  if (type === 'bytes') return bytes(0.05)
   if (type === 'string') return word(name)
   if (type === 'bool') return chance(0.5)
   if (type === 'char') return pick(['a', '😀', '\u0000'])
@@ -150,6 +158,7 @@ function mess() {
     state = (settings.seed * 1000003 + settings.from + n) | 0
     rnd()
     const name = pick(all)
+    made = 0
     const args = functions[name].map(([param, type]) => (name === 'playAnimation' && param === 'name' && chance(0.9) ? pick(moves) : value(type, param)))
     server.log('info', `#${settings.from + n} ${name} ${short(args)}`)
     n++
@@ -179,6 +188,7 @@ const answer = (event, type) => () => {
   // (Fewer and fewer to what happens all the time.)
   const times = (given[event] ??= 0)
   if (rnd() * 100 >= settings.answers / (1 + times / 50)) return undefined
+  made = 0
   const say = value(type, event)
   // (That would be the last it hears of this event.)
   if (say === 'unhandled' || say?.tag === 'unhandled') return undefined

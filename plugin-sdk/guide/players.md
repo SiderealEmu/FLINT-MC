@@ -264,7 +264,6 @@ A search asks what the world generator would build, so it finds land nobody has 
 villagers' workstations (`minecraft:farmer`: a composter), hives, Nether portals, lodestones and
 lightning rods. The game keeps a list of them, so nobody has to go through the blocks:
 
-<!-- code: p: Player -->
 ```rust
 let here = p.block_pos();
 let beds = here.points_of_interest(48, "minecraft:home")?; // up to 128 blocks, the nearest first
