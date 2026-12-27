@@ -95,16 +95,18 @@ def unordered(x):
 
 class Watcher(tf.Bot):
     """Keeps what it hears of each entity together: what is left of it counts, not in which order
-    the entities were told, nor what came and went at once."""
+    the entities were told, nor what came and went at once, nor what was told before (vanilla
+    tells the same swirls again whenever an effect changes)."""
 
     def __init__(self, name):
-        self.now = {}
+        self.now, self.held = {}, {}
         super().__init__(name)
 
     def norm(self, name, d):
         said = super().norm(name, d)
         if name == "respawn":  # (The client forgets them all; vanilla takes each away first.)
             self.now.clear()
+            self.held.clear()
         if name not in ("add_entity", "set_entity_data", "remove_entities"):
             return said
         if name == "remove_entities":
@@ -112,11 +114,13 @@ class Watcher(tf.Bot):
             for x in said:
                 e, j = rvi(d, j)
                 self.now.setdefault(e, {})["gone"] = x
+                self.held.pop(e, None)
             return []
         e = self.now.setdefault(rvi(d, 0)[0], {})
         if name == "add_entity":
             e.clear()
             e["new"] = said
+            self.held.pop(rvi(d, 0)[0], None)
         for x in said if name == "set_entity_data" else ():
             m = re.match(r"(\S+) (\d+)(.*)", x, re.S)
             if m[1] == "tnt" and m[2] == "8":
@@ -126,7 +130,7 @@ class Watcher(tf.Bot):
 
     def heard(self):
         now, self.now = self.now, {}
-        for e in list(now.values()):  # (The listener may just be at its last word.)
+        for i, e in list(now.items()):  # (The listener may just be at its last word.)
             gone, new = e.pop("gone", None), e.pop("new", None)
             if gone and new:
                 continue
@@ -135,7 +139,10 @@ class Watcher(tf.Bot):
             elif gone:
                 yield "remove_entities", gone
             else:
-                yield from (("set_entity_data", f"{v[0]} {k}{v[1]}") for k, v in sorted(e.items()))
+                held = self.held.setdefault(i, {})
+                yield from (("set_entity_data", f"{v[0]} {k}{v[1]}") for k, v in sorted(e.items()) if held.get(k) != v)
+            if not gone:
+                self.held.setdefault(i, {}).update(e)
 
 
 class Side:

@@ -28,6 +28,7 @@ impl Sim {
             if !kind::get_bool(state, SLOTS[n]) {
                 // `addBook`.
                 let enchanted = held.info().name == "enchanted_book";
+                self.award_item_stat(id, crate::game::stats::USED, held.id, 1);
                 self.consume_one(id, slot);
                 self.bookshelf_set(pos, n, held.with_count(1));
                 let (java, bedrock) = if enchanted { ("block.chiseled_bookshelf.insert.enchanted", "insert_enchanted") } else { ("block.chiseled_bookshelf.insert", "insert") };

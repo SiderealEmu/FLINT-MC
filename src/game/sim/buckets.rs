@@ -477,9 +477,15 @@ impl Sim {
 
     /// Vanilla `ItemUtils.createFilledResult`: creative players keep their item (and get the
     /// new one if they have none); others use one up and get the new item.
-    pub(super) fn filled_result(&mut self, id: i32, slot: usize, mut stack: ItemStack, new: ItemStack) -> ItemStack {
+    pub(super) fn filled_result(&mut self, id: i32, slot: usize, stack: ItemStack, new: ItemStack) -> ItemStack {
+        let item = stack.id;
+        self.filled_as(id, slot, stack, new, item)
+    }
+
+    /// The same where the use counts for another item (`Stats.ITEM_USED`).
+    pub(super) fn filled_as(&mut self, id: i32, slot: usize, mut stack: ItemStack, new: ItemStack, counts_for: u16) -> ItemStack {
         // Every way here is a bucket or a bottle put to use (`BucketItem.use`, `BottleItem`).
-        self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
+        self.award_item_stat(id, crate::game::stats::USED, counts_for, 1);
         let Some(p) = self.players.get_mut(&id) else { return stack };
         if p.gamemode == 1 {
             if !p.inv.slots.iter().any(|s| s.stacks_with(&new) && !s.is_empty()) {
