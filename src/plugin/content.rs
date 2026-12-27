@@ -634,6 +634,7 @@ pub fn item_id_of(s: &ItemStack) -> Option<&'static str> {
 /// The cooldown group of an item by its id (`minecraft:bow`, `gems:wand`), as
 /// `ItemStack::cooldown_group` names it.
 pub fn cooldown_named(id: &str) -> Option<Cow<'static, str>> {
+    let id = &*super::own_names::item(id);
     if let Some(it) = get().and_then(|c| Some(&c.items[*c.by_id.get(id)? as usize])) {
         return Some(Cow::Borrowed(it.id.as_str()));
     }

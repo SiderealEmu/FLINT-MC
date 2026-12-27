@@ -183,7 +183,7 @@ def _named(p) -> str:
 
 def call_name(run) -> str:
     """What a function calls the `CommandCall`."""
-    return next(iter(inspect.signature(run).parameters))
+    return next(iter(inspect.signature(run).parameters), "call")
 
 
 class Command:
@@ -201,10 +201,14 @@ class Command:
         self.parts = [self]
         self.completes = complete
         self.__doc__ = run.__doc__
-        first, *self.params = inspect.signature(run, eval_str=True).parameters.values()
+        takes = [*inspect.signature(run, eval_str=True).parameters.values()]
+        #: The first is who runs it. (`def rules():` need not know.)
+        self.who, self.params = takes[:1], takes[1:]
         #: `def heal(player: Player)` is given the player, and nobody else can run it. With `Player | None` they can.
         #: (`def heal(player)` means the same.)
-        of = Player if first.annotation is _EMPTY and first.name == "player" else first.annotation
+        of = next((Player if first.annotation is _EMPTY and first.name == "player" else first.annotation for first in self.who), None)
+        if _one(of) in (int, float, str, bool) or typing.get_origin(_one(of)) is typing.Literal:
+            raise TypeError(f"the first parameter of a command is who runs it, and `{self.who[0]}` comes after that: `def {run.__name__}(player, {self.who[0]})`")
         self.for_player, self.for_players = _one(of) is Player, of is Player
         self.kinds = [str if p.annotation is _EMPTY else p.annotation for p in self.params]
         doc = (inspect.getdoc(run) or "").partition("\n")[0]
@@ -312,7 +316,7 @@ class Command:
         except Refuse as refused:
             return call.refuse(str(refused))
         try:
-            result = self.run(call.player if self.for_player else call, *given, **named)
+            result = self.run(*[call.player if self.for_player else call for _ in self.who], *given, **named)
         except Refuse as refused:
             return call.refuse(str(refused))
         except (AttributeError, TypeError) as error:

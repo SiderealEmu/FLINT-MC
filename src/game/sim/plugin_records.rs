@@ -10,7 +10,7 @@ use super::*;
 use crate::data::start_files::full;
 use crate::game::mob::poi::{self, Kind, Record};
 use crate::game::stats::{self, Stat};
-use crate::plugin as pl;
+use crate::plugin::{self as pl, own_names};
 use crate::world::worldgen::structure;
 
 const GONE: &str = "that player is not online";
@@ -131,7 +131,9 @@ impl Sim {
         if !self.cmd.adv.has_player(id) {
             return Err(GONE.into());
         }
-        self.cmd.adv.tree.get(&full(advancement)).ok_or_else(|| crate::plugin::near::of("advancement", advancement, "advancement"))
+        let tree = &self.cmd.adv.tree;
+        let advancement = &*own_names::own(advancement, |n| tree.get(&full(n)).is_some());
+        tree.get(&full(advancement)).ok_or_else(|| crate::plugin::near::of("advancement", advancement, "advancement"))
     }
 
     pub(super) fn plug_advancement(&mut self, id: i32, advancement: &str) -> Result<pl::AdvancementProgress, String> {
@@ -225,6 +227,7 @@ impl Sim {
         if from.dimension != to.dimension {
             return Err("the corners are in different dimensions".into());
         }
+        let biome = &*own_names::own(biome, |n| registry().biome(n).is_some());
         let biome = registry().biome(biome).ok_or_else(|| crate::plugin::near::of("biome", biome, "worldgen/biome"))?;
         let (from, to) = (self.plug_block(from)?, self.plug_block(to)?);
         self.fill_biomes(from, to, biome, None).map(|(n, ..)| n as u32).map_err(|e| e.msg().to_plain())
@@ -238,6 +241,7 @@ impl Sim {
     }
 
     pub(super) fn plug_roll_loot(&mut self, table: &str, at: pl::Location, who: Option<i32>, luck: f32) -> Result<Vec<pl::ItemStack>, String> {
+        let table = &*own_names::loot_table(table);
         if !crate::game::loot::exists("loot_table", table) {
             return Err(crate::plugin::near::of("loot table", table, "loot_table"));
         }
@@ -271,6 +275,7 @@ impl Sim {
         Ok(match kind {
             pl::PlaceKind::Structure => {
                 let reg = structure::registry();
+                let what = &*own_names::own(what, |n| reg.def(n).is_some());
                 let wanted: Vec<usize> = ids("worldgen/structure", what)?.iter().filter_map(|id| reg.def(id)).collect();
                 if wanted.is_empty() {
                     return Err(crate::plugin::near::of("structure", what, "worldgen/structure"));
@@ -279,6 +284,7 @@ impl Sim {
             }
             pl::PlaceKind::Biome => {
                 let r = registry();
+                let what = &*own_names::own(what, |n| r.biome(n).is_some());
                 let wanted: Vec<u8> = ids("worldgen/biome", what)?.iter().filter_map(|id| r.biome(id)).collect();
                 if wanted.is_empty() {
                     return Err(crate::plugin::near::of("biome", what, "worldgen/biome"));

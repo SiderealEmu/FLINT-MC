@@ -99,6 +99,8 @@ pub fn next_tick() {
 /// A plugin's store data: its sandbox, and what it registered.
 pub struct State {
     id: String,
+    /// Its id again, for whoever is asked by a call of its.
+    whose: &'static str,
     /// The script it runs, if it is one.
     script: Option<Arc<Script>>,
     /// Where it says what went wrong.
@@ -268,6 +270,7 @@ impl State {
             others: Duration::ZERO,
             odd: Default::default(),
             id: id.to_string(),
+            whose: own_names::whose(id),
             script: None,
             errors: None,
             older: None,
@@ -3318,7 +3321,9 @@ fn call<R>(
     }
     p.store.set_epoch_deadline(1);
     let before = super::odd::begins();
+    let asked = own_names::asks(p.store.data().whose);
     let r = f(&p.bindings, &mut p.store);
+    own_names::asks(asked);
     let st = p.store.data_mut();
     super::odd::ends(before, &mut st.odd, &st.id);
     st.host.get().has_looked();
@@ -3692,6 +3697,7 @@ impl State {
     /// The full name of a sound. What cannot be one is nothing to play or to stop, and a Java
     /// client that is told such a name leaves the server.
     fn sound_name(&mut self, sound: &str) -> Option<String> {
+        let sound = &*own_names::sound(sound);
         let name = crate::game::codec::identifier(sound).ok();
         let there = name.as_deref().is_some_and(|n| n.strip_prefix("minecraft:").is_none_or(|n| crate::game::wire::sound_id(n).is_some()));
         if !there && self.misnamed.len() < 32 && !self.misnamed.contains(sound) {
@@ -3819,7 +3825,6 @@ impl State {
     }
 }
 
-/// The server functions a plugin calls (its imports).
 /// Where a data pack keeps tags of a kind.
 fn tag_folder(kind: TagKind) -> &'static str {
     match kind {
@@ -3832,14 +3837,12 @@ fn tag_folder(kind: TagKind) -> &'static str {
     }
 }
 
-/// The event a plugin means by `on-block-hit` or `on_block_hit`.
+/// The event a plugin means.
 fn event_named(event: &str) -> Result<Ev, String> {
-    super::times::event(event).ok_or_else(|| match event {
-        e if e.starts_with("on") => format!("there is no event {e} that a plugin can stop hearing of"),
-        e => format!("there is no event {e}: their names begin with on, as on-block-hit does"),
-    })
+    super::times::event(event).ok_or_else(|| format!("there is no event {event} that a plugin can stop hearing of"))
 }
 
+/// The server functions a plugin calls (its imports).
 impl server::Host for State {
     fn log(&mut self, level: LogLevel, message: String) {
         let level = match level {
@@ -5623,7 +5626,12 @@ impl server::Host for State {
             return false;
         }
         // (A block's state names its block first.)
-        let id = recipes::full_id(id.split('[').next().unwrap_or(""));
+        let id = id.split('[').next().unwrap_or("");
+        let id = recipes::full_id(&match kind {
+            TagKind::Item => own_names::item(id),
+            TagKind::Block => own_names::block(id),
+            _ => id.into(),
+        });
         let tag = recipes::full_id(tag.strip_prefix('#').unwrap_or(&tag));
         let own = matches!(kind, TagKind::Item).then(|| super::content::get().and_then(|c| Some(c.stack(c.item(&id)?, 1)))).flatten();
         own.map_or_else(|| crate::game::predicate::in_tag(tag_folder(kind), &tag, &id), |s| s.in_tag(&tag))
@@ -6184,7 +6192,8 @@ impl server::Host for State {
 
     fn icon(&mut self, id: String) -> Option<String> {
         // Content is the same for the whole run, so this needs nothing of the game.
-        content::get().and_then(|c| c.icon(&id)).map(String::from)
+        let icons = content::get()?;
+        icons.icon(&own_names::own(&id, |n| icons.icon(n).is_some())).map(String::from)
     }
 
     fn start_job(&mut self, name: String, input: Vec<u8>) -> Result<u32, String> {

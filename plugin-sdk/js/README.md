@@ -95,6 +95,9 @@ This is what `plugin.js` can look like:
 import { ask, plugin, server, sleep, storage } from 'flint-plugin'
 import ruby from './ruby.png'
 
+// What is in a table is still there after a restart.
+const visits = storage.table('visits', 0)
+
 export default plugin({
   content: {
     items: [{ name: 'ruby', displayName: 'Ruby', texture: ruby, traits: { rarity: 'rare' } }],
@@ -111,9 +114,8 @@ export default plugin({
     },
   },
   onJoin(player) {
-    const visits = storage.get(player.uuid, 0) + 1
-    storage.set(player.uuid, visits)
-    player.sendMessage(`§eWelcome, ${player.name}! Visit number ${visits}.`)
+    visits[player.uuid]++
+    player.sendMessage(`§eWelcome, ${player.name}! Visit number ${visits[player.uuid]}.`)
   },
   onBlockBreak: (player, pos, block) => block !== 'minecraft:gold_block',
 })
@@ -177,7 +179,8 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   `needs: 'bank'`, `enchantments: ['power', 'flame']`, `cooking: 'beef'`.
 - What a plugin adds can stand under its name, as commands do: `items: { ruby: { texture: ruby } }`,
   `recipes: { bun: { shapeless: ['wheat', 'egg'], output: 'bun' } }`. A `name` in it is what players see then, as it is
-  beside an `id`: `{ id: 'ruby', name: 'Big Ruby', texture: ruby }`.
+  beside an `id`: `{ id: 'ruby', name: 'Big Ruby', texture: ruby }`. The plugin calls it by that name wherever it asks
+  for something, `player.giveItem('ruby', 3)`, and is told its whole id: `item.id === 'gems:ruby'`.
 - What has a name or a number and one thing more can be an object: `enchantments: { sharpness: 5 }`,
   `openMenu(player, { title: 'Shop', rows: 1, items: { 0: 'diamond', 8: 'bread' } })`,
   `server.setInventory(player, { 0: 'iron_sword', 39: 'iron_helmet' })`.
@@ -193,7 +196,6 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 - The places you are told can be asked themselves: `player.location.distance(spawn)` is how many blocks it is to there (`Infinity` in
   another dimension), `pos.offset(0, 1, 0)` and `pos.next('up')` the block above, `location.block()` the block it is in, `pos.center()`
   its middle, `location.direction()` the way somebody looks, and `location.facing(place)` the same place, turned to look there.
-  (A place that comes out of `storage` has only its numbers: ask the other one, `player.location.distance(home)`.)
 - What is as usual can be left out at the end of a call: `server.sendTitle(player, 'Go!')`, `server.playSound('minecraft:block.bell.use', player)`.
   The types say what it is then.
 - Where a dimension is asked for, its id will do: `{ dimension: 'mypack:moon', x: 1, y: 64, z: 3 }`. To write one down
@@ -561,9 +563,41 @@ export default plugin({
 
 ## Keeping things
 
-`storage.get(name, otherwise)` and `storage.set(name, value)` keep whatever JSON can say (`storage.has`, `delete` and
-`keys(beginning)` are there, too). For more,
-there is the [database](../guide/data.md#a-database):
+A table keeps itself: what you change in it is still there after a restart, and nothing has to be loaded or saved.
+
+```js
+const coins = storage.table('coins', 0)
+const homes = storage.table('homes', {})
+
+export default plugin({
+  commands: {
+    sethome: {
+      args: '[name]',
+      run({ player, name = 'home' }) {
+        homes[player.uuid][name] = player.location
+        coins[player.uuid] -= 5
+      },
+    },
+    home: {
+      args: '[name]',
+      run({ player, name = 'home' }) {
+        const mine = homes[player.uuid]
+        if (!mine[name]) return `You have ${Object.keys(mine).join(', ') || 'no homes'}`
+        player.teleport(mine[name])
+      },
+    },
+  },
+})
+```
+
+It is used like any object (`delete homes[uuid]`, `uuid in homes`, `Object.entries(homes)`), and its rows go by any name you like. For
+players take `player.uuid`: names change. What stands behind the table's own name is what a row is that is not there yet: `0`,
+`{ coins: 0, friends: [] }`, or a function that makes it of its key; without it that is `undefined`. What you put in is copied:
+numbers, texts, `true` and `false`, lists, objects, places and items.
+
+For single things there are `storage.get(name, otherwise)`, `storage.set(name, value)`, `has`, `delete` and `keys(beginning)`. A list or an
+object from there has to be set again to be kept, once you changed it. All of it together can be 8 MiB. For more, and to look for
+things, there is the [database](../guide/data.md#a-database):
 
 <!-- code: function reply(line: string) {} -->
 ```js

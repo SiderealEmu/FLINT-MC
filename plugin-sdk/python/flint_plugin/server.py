@@ -23,7 +23,8 @@ _state = {"running": False}
 
 
 def _too_early(name):
-    raise RuntimeError(f"server.{name} was called while the plugin was being built. Nothing runs before `on.enable`: call it there or in an event")
+    raise RuntimeError(f"server.{name} was called while the plugin was being built. Nothing runs before `on.enable`: call it there or in an event"
+        + ('. (A table can stand at the top: `homes = storage.table("homes", {})`)' if name.startswith("storage_") else ""))
 
 
 # What is one value and not several: `give_item(player, ItemStack("diamond", 5))`.

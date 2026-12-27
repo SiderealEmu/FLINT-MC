@@ -119,6 +119,22 @@ def _of(run, event: str | None, params, calls, api: Api, reads, asked, block):
                     block(node.lineno, name, text)
 
 
+def brought_in(tree: ast.AST) -> set[str]:
+    """The names of the items, blocks and mobs that stand in a file's `content(...)`."""
+    names = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "content"):
+            continue
+        for all in (word.value for word in node.keywords if word.arg in ("items", "blocks", "mobs")):
+            for one in [all, *getattr(all, "elts", ())]:
+                if isinstance(one, ast.Dict):
+                    # (`{"ruby": {...}}`, and `[{"name": "ruby", ...}]`)
+                    names += one.keys if one is all else (value for key, value in zip(one.keys, one.values) if getattr(key, "value", None) == "name")
+                elif isinstance(one, ast.Call):
+                    names += one.args[:1] or (word.value for word in one.keywords if word.arg == "name")
+    return {name.value for name in names if isinstance(name, ast.Constant) and isinstance(name.value, str)}
+
+
 def _whole(api: Api, type: Type | None) -> Type | None:
     while type and type.kind == "option":
         type = api.real(type.of[0])

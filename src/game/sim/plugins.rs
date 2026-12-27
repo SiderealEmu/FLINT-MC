@@ -26,7 +26,7 @@ use crate::game::turn;
 use crate::nbt::{Compound, Tag};
 use crate::plugin::models::{self, Look};
 use crate::game::map;
-use crate::plugin::{mods, pictures, sparks};
+use crate::plugin::{mods, own_names, pictures, sparks};
 use crate::plugin::{self as pl, Blast, BlockCause, CommandSender, Ev, Queued, content};
 use crate::text::Text;
 use commands::Origin;
@@ -155,6 +155,7 @@ pub(super) fn api_dim(d: Dim) -> pl::Dimension {
 
 /// A block state as plugins write it, with what is in it if they say so.
 pub(crate) fn block_input(block: &str) -> Result<crate::command::args::BlockInput, String> {
+    let block = &*own_names::block(block);
     match crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx::new(4)) {
         Ok(Arg::Block(b)) => Ok(b),
         _ => Err(crate::plugin::near::block(block)),
@@ -171,11 +172,16 @@ pub(super) fn block_state(block: &str) -> Result<u16, String> {
         if let Some(state) = known.get(block) {
             return Ok(*state);
         }
-        let state = block_input(block)?.state;
+        // (`ruby_ore` is another one in each plugin.)
+        let whole = own_names::block(block);
+        if let Some(state) = known.get(&*whole) {
+            return Ok(*state);
+        }
+        let state = block_input(&whole)?.state;
         if known.len() >= MOST {
             known.clear();
         }
-        known.insert(block.into(), state);
+        known.insert(whole.into(), state);
         Ok(state)
     })
 }
@@ -334,6 +340,7 @@ const BOOK_TITLE: usize = 32;
 
 /// One of the item an id names: a plugin's own (`gems:ruby`), or a vanilla one.
 fn item_of(id: &str) -> Result<ItemStack, String> {
+    let id = &*own_names::item(id);
     if let Some((c, it)) = content::get().and_then(|c| Some((c, c.item(id)?))) {
         return Ok(c.stack(it, 1));
     }
@@ -343,12 +350,13 @@ fn item_of(id: &str) -> Result<ItemStack, String> {
 
 pub(crate) fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
     // A plugin's own item (`gems:ruby`), or a vanilla one.
-    let custom = content::get().and_then(|c| Some((c, c.item(&s.id)?)));
+    let called = &*own_names::item(&s.id);
+    let custom = content::get().and_then(|c| Some((c, c.item(called)?)));
     let mut stack = match custom {
         Some((c, it)) => c.stack(it, s.count),
         None => {
-            let name = s.id.strip_prefix("minecraft:").unwrap_or(&s.id);
-            let id = items::item_id(name).filter(|&i| i != 0).ok_or_else(|| crate::plugin::near::item(&s.id))?;
+            let name = called.strip_prefix("minecraft:").unwrap_or(called);
+            let id = items::item_id(name).filter(|&i| i != 0).ok_or_else(|| crate::plugin::near::item(called))?;
             ItemStack::new(id, s.count)
         }
     };
@@ -365,7 +373,7 @@ pub(crate) fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
     if !s.enchantments.is_empty() {
         let mut e = Compound::new();
         for en in &s.enchantments {
-            e.insert(namespaced(&en.id), Tag::Int(en.level as i32));
+            e.insert(namespaced(&own_names::enchantment(&en.id)), Tag::Int(en.level as i32));
         }
         stack.set_component("enchantments", Tag::Compound(e));
     }
@@ -401,7 +409,7 @@ pub(super) fn api_pos([x, y, z]: [i32; 3], d: Dim) -> pl::BlockPos {
 
 /// The state a plugin names: a block id, or a state with some of its properties.
 pub(crate) fn named_state(block: &str) -> Option<u16> {
-    match crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx::new(4)) {
+    match crate::command::args::parse(&Parser::BlockState, &mut Reader::new(&own_names::block(block)), &ParseCtx::new(4)) {
         Ok(Arg::Block(b)) => Some(b.state),
         _ => None,
     }
@@ -3249,6 +3257,7 @@ impl pl::Host for Sim {
 
     fn set_recipe(&mut self, id: i32, recipe: &str, known: bool) -> Result<bool, String> {
         let list = recipe::recipes();
+        let recipe = &*own_names::own(recipe, |n| list.by_name(n).is_some());
         let i = list.by_name(recipe).ok_or_else(|| format!("there is no recipe \"{recipe}\""))?;
         if list.get(i).kind.is_special() {
             return Err(format!("no recipe book lists \"{recipe}\""));
@@ -3264,7 +3273,8 @@ impl pl::Host for Sim {
 
     fn knows_recipe(&self, id: i32, recipe: &str) -> bool {
         let Some(p) = self.players.get(&id) else { return false };
-        recipe::recipes().by_name(recipe).is_some_and(|i| p.book.known.contains(&i))
+        let list = recipe::recipes();
+        list.by_name(&own_names::own(recipe, |n| list.by_name(n).is_some())).is_some_and(|i| p.book.known.contains(&i))
     }
 
     fn take_item(&mut self, id: i32, item: &str, count: u32) -> u32 {
@@ -3470,6 +3480,7 @@ impl pl::Host for Sim {
     }
 
     fn spawn_entity(&mut self, kind: &str, at: pl::Location, data: Option<&str>) -> Result<i32, String> {
+        let kind = &*own_names::mob(kind);
         let short = kind.strip_prefix("minecraft:").unwrap_or(kind);
         let ty = mob::own::type_named(short).ok_or_else(|| crate::plugin::near::entity(kind))?;
         if !mob::types::get(ty).has(mob::MobType::SUMMON) {
@@ -3792,7 +3803,7 @@ impl pl::Host for Sim {
         if !self.plug_find(id) {
             return 0;
         }
-        let Some(e) = crate::game::enchant::by_key(enchantment.strip_prefix("minecraft:").unwrap_or(enchantment)) else { return 0 };
+        let Some(e) = crate::game::enchant::by_key(&own_names::enchantment(enchantment)) else { return 0 };
         let slots = crate::game::enchant_fx::slots(e.key);
         let highest = |worn: &[ItemStack]| {
             let there = worn.iter().enumerate().filter(|(slot, _)| slots & 1 << slot != 0);
@@ -4910,9 +4921,10 @@ impl pl::Host for Sim {
             Some(i) => (&particle[..i], Some(parse_snbt(&particle[i..])?)),
             None => (particle, None),
         };
+        let name = &*own_names::particle(name.trim());
         let wrong = |e: String| format!("bad options for {name}: {e}");
         let (dim, pos) = (game_dim(at.dimension), [at.x, at.y, at.z]);
-        let (id, delta, count) = (namespaced(name.trim()), [spread.x as f32, spread.y as f32, spread.z as f32], count as i32);
+        let (id, delta, count) = (namespaced(name), [spread.x as f32, spread.y as f32, spread.z as f32], count as i32);
         let own = sparks::burst(&id, options.as_ref(), force, pos, delta, speed, count).transpose().map_err(wrong)?;
         let ev = Arc::new(match own {
             Some(burst) => CmdEvent::Burst(burst),

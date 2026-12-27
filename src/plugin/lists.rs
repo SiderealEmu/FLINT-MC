@@ -60,12 +60,12 @@ fn is(s: &Stack, id: &str) -> bool {
 }
 
 pub fn recipes_for(item: &str) -> Vec<RecipeInfo> {
-    let id = full_id(item);
+    let id = full_id(&super::own_names::item(item));
     pick(|_, makes| is(makes, &id))
 }
 
 pub fn recipes_using(item: &str) -> Vec<RecipeInfo> {
-    let id = full_id(item);
+    let id = full_id(&super::own_names::item(item));
     let own = content::get().and_then(|c| c.item(&id)).map(|_| id.as_str());
     let vanilla = id.strip_prefix("minecraft:").filter(|name| !name.contains(':')).and_then(item_id).filter(|&i| i != 0);
     if own.is_none() && vanilla.is_none() {

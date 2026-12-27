@@ -190,6 +190,17 @@ test('what is read of players and entities that is nowhere', async () => {
   assert.deepEqual(odd("commands: { a: call => call.player.hp + call.args.x, b(c) { const { player } = c, who = c.player; player.uid; who.heldItem.amount; c.player.heal('x') }, c(call) { call = {}; call.player.hp }, d(player) { player.name } }").map(why => why.split(': ')[0].split(' was')[0]), ['there is no call.player.hp', 'there is no player.uid', 'there is no who.heldItem.amount', 'there is no c.player.heal', 'a command is given its call first, which has no name'])
   assert.equal(odd('onJoin(player) { player.world.boom(player.location, 4) }')[0], 'there is no player.world: did you mean server.explode?')
   assert.equal(odd('onChat(event) { event.message }')[0], 'there is no event.message: there is no event object, and each value stands by itself (onChat is told player, message)')
+  // Rows of a table, by who they belong to.
+  const inTables = lowered(`const homes = storage.table('homes', {})
+    export default { onJoin(player) { homes[player].a = homes[player.uuid]; homes.get(player.uuid) }, onQuit: () => { for (const player in homes) homes[player].b(); homes.forEach(print); homes.hasOwnProperty('a') },
+      commands: { a: ({ player }) => homes[player], b: call => homes[call.player.uuid] } }`).reads
+  const plainly = inTables.map(([, ...read]) => nothingThere(tables, () => undefined, () => {}, ...read)).filter(Boolean)
+  assert.deepEqual(plainly, [
+    'homes[player] goes by their name, which can change: did you mean homes[player.uuid]?',
+    'there is no homes.get(...): a table is used like an object, homes[key]',
+    'there is no homes.forEach(...): a table is used like an object, and Object.values(homes) are its rows',
+    'homes[player] goes by their name, which can change: did you mean homes[player.uuid]?',
+  ])
   // The other ways to say what a plugin has.
   const [first, second] = odd("commands: [{ name: 'a', run: ({ player }) => player.hp }, { name: 'b', run(player) { player.kick('') } }]")
   assert.match(`${first}, ${second}`, /^there is no player.hp: did you mean player.health\?, a command is given its call first/)

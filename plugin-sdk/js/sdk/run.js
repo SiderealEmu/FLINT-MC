@@ -113,7 +113,7 @@ const contentGiven = () => (typeof plugin.content === 'function' ? plugin.conten
 const later = plugin.content?.later === true
 const [ours, ownEvents] = later ? [undefined, new Map()] : ownOf(contentGiven(), self.id, { kinds, told: toldOf }, at => server.getBlock(at))
 const withNames = adds => {
-  for (const { name } of [...adds.items, ...adds.blocks]) spoken.things.set(name, `${self.id}:${name}`)
+  for (const { name } of [...adds.items, ...adds.blocks, ...adds.mobs]) spoken.things.set(name, `${self.id}:${name}`)
   spoken.skins = new Set(adds.skins.map(skin => skin.name))
   return adds
 }
@@ -294,7 +294,9 @@ function runCommand(sender, name, args) {
   said.push(...Object.entries(part.left).filter(([name]) => !said.some(([typed]) => typed === name)))
   const given = Object.fromEntries(said)
   // What follows the call: what was typed, without the words that are always the same.
-  const told = part.typed ? said.filter(([name]) => !part.fixed.has(name)).map(([, value]) => value) : args
+  // (Of `flag <flag>` the second is the one that has a name.)
+  const isWord = ([name], i) => part.fixed.has(name) && !(name in part.none && said.findLastIndex(([other]) => other === name) === i)
+  const told = part.typed ? said.filter((one, i) => !isWord(one, i)).map(([, value]) => value) : args
   // Whoever wrote the command thought of players only.
   const noPlayer = error => {
     turn?.back()
@@ -433,7 +435,9 @@ export function enable() {
   nowRunning()
   shuffle()
   for (const line of early) server.log('info', line)
-  for (const line of [...odd, ...(globalThis.__flint_odd ?? []), ...(globalThis.__flint_blocks ?? []).flatMap(neverThat)]) server.log('warn', line)
+  // (`item.id === 'ruby'`: whose ruby it is, is known by now.)
+  const whose = line => line.replace(/'minecraft:(\w+)'$/, (games, name) => (spoken.things.has(name) ? `'${spoken.things.get(name)}'` : games))
+  for (const line of [...odd, ...(globalThis.__flint_odd ?? []).map(whose), ...(globalThis.__flint_blocks ?? []).flatMap(neverThat)]) server.log('warn', line)
   try {
     for (const [name, { spec, parts }] of commands) {
       for (const { words, permission: node, opLevel: defaultLevel } of parts) if (words.length && node) server.registerPermission({ node, description: `/${[name, ...words].join(' ')}`, defaultLevel })

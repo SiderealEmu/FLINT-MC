@@ -39,6 +39,12 @@ const rest = { name: 'args', takes: { tag: 'rest' } }
 function partsOf(command, name, where, names) {
   // (A command that only ever says the same is its text: `rules: 'Be nice.'`.)
   let { run, complete, forms, ...more } = typeof command === 'function' ? { run: command } : typeof command === 'string' ? { run: () => command } : (command ?? {})
+  // (`subcommands: { set: { ... } }`: in an object of their own.)
+  const theirs = ['subcommands', 'subCommands'].find(name => typeof more[name] === 'object')
+  if (theirs) {
+    const { [theirs]: all, ...beside } = more
+    more = { ...beside, ...(Array.isArray(all) ? Object.fromEntries(all.map(byName)) : all) }
+  }
   const inner = below(more)
   for (const [ours, theirs] of Object.entries(others)) {
     const meant = theirs.find(name => typeof more[name] === 'function')
@@ -68,7 +74,7 @@ function partsOf(command, name, where, names) {
   const [typed, { opLevel, permission }] = [spec.forms.length > 0, spec]
   const fixed = new Set(spec.forms.flat().filter(part => part.takes.tag === 'word').map(part => part.name))
   // (`run({ player, name = 'home' })`: what is left out is not there, whatever else is called so.)
-  const none = Object.fromEntries(spec.forms.flatMap(form => form.filter(part => !fixed.has(part.name)).map(part => [part.name, undefined])))
+  const none = Object.fromEntries(spec.forms.flatMap(form => form.filter(part => part.takes.tag !== 'word').map(part => [part.name, undefined])))
   const parts = names.map(words => ({ words, run, complete, typed, fixed, none, left, last, opLevel, permission, cooldown, called: names[0] }))
   const ways = typed ? spec.forms : run ? [[], [rest]] : [[]]
   const all = names.flatMap(words => ways.map(way => [...words.map(word), ...way]))

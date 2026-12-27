@@ -97,6 +97,7 @@ pub mod player_moves;
 pub mod powers;
 mod prints;
 pub mod odd;
+pub mod own_names;
 pub mod returns;
 pub mod recipes;
 pub mod room;

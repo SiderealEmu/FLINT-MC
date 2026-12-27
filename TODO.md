@@ -1108,6 +1108,10 @@ side ([guide](plugin-sdk/README.md), in chapters).
   stand; seen with scripted clients only
 - [x] Plugins find beds, bells, workstations, hives, portals and lodestones near a place, and know which are taken (API 0.146,
   [guide](plugin-sdk/guide/players.md#records-borders-and-finding-places))
+- [x] A plugin's own things by their short names in all that it asks the server for: `ruby` for `gems:ruby`
+  ([guide](plugin-sdk/guide/items.md#items-of-your-own))
+- [x] Tables of a plugin in JavaScript or Python that keep themselves, with nothing to load or save
+  ([guide](plugin-sdk/js/README.md#keeping-things))
 - [x] Leaderboards of everybody who was ever on the server, online or not, with one call (`top-statistic`, API 0.150,
   [guide](plugin-sdk/guide/players.md#records-borders-and-finding-places))
 - [x] Resource packs for Java (`.zip`) in the plugins folder, for players of both editions

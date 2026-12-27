@@ -230,10 +230,11 @@ fn read(e: BlockEffect) -> Result<Effect, String> {
 /// The particle a text names, with its options after the name as in `spawn-particle`.
 pub(super) fn particles(text: &str) -> Result<What, String> {
     let (name, options) = text.split_at(text.find('{').unwrap_or(text.len()));
+    let name = &*super::own_names::particle(name.trim());
     let wrong = |e: String| format!("bad options for {name}: {e}");
     let read = |s: &str| parse_compound(&mut Reader::new(s)).map_err(|e| wrong(e.msg().to_plain()));
     let options = Some(options.trim()).filter(|o| !o.is_empty()).map(read).transpose()?;
-    let id = with_space(name.trim());
+    let id = with_space(name);
     if let Some(own) = super::content::get().and_then(|c| c.particle(&id)) {
         let options = sparks::options(options.as_ref(), own.effect.is_some()).map_err(wrong)?;
         return Ok(What::Own(id, options));
