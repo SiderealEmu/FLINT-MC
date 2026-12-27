@@ -274,7 +274,7 @@ impl Behavior for MannequinKind {
         m.set_pose(p);
         m.data.set_bool(meta::MANNEQUIN_IMMOVABLE, c.flag("immovable"));
         let hide = c.flag("hide_description");
-        let description = c.get("description").map_or_else(default_description, |d| Arc::new(d.clone()));
+        let description = c.get("description").and_then(|d| crate::game::component_format::text(d).val).map_or_else(default_description, Arc::new);
         if let Kind::Mannequin(s) = &mut m.kind {
             s.hide_description = hide;
             s.description = description;
