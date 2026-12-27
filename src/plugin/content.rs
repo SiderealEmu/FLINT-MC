@@ -688,6 +688,8 @@ pub(super) fn not_png(what: &str, png: &[u8]) -> String {
         Ok(text) if !text.is_empty() && text.len() <= 100 && !text.chars().any(char::is_control) => {
             format!("its {what} is the text \"{text}\", not the bytes of a PNG file (a script gets them with `import ruby from './ruby.png'`)")
         }
+        // (`texture: { top, side }` came as JSON.)
+        _ if png.starts_with(b"{") => format!("its {what} is an object, not the bytes of one PNG file (other sides of a block stand beside its `texture`: `top`, `bottom`, `front`, `back`, `left`, `right`)"),
         _ => format!("its {what} is not a PNG file"),
     }
 }
@@ -1497,7 +1499,7 @@ pub fn check(mut declared: Declared) -> Checked {
     let wrong = |d: &BlockDrop| {
         let vanilla = d.item.strip_prefix("minecraft:").is_some_and(|n| items::item_id(n).is_some());
         if !vanilla && !known.contains(&d.item) {
-            Some(format!("drops \"{}\", which is not an item (a vanilla item is minecraft:<name>)", d.item))
+            Some(super::near::not_among(format!("drops \"{}\", which is not an item (a vanilla item is minecraft:<name>)", d.item), &d.item, &known))
         } else if d.min > d.max || d.max == 0 || d.max > 64 {
             Some(format!("drops {} to {} of \"{}\": it must be between 0 and 64, least first", d.min, d.max, d.item))
         } else if let Some(chance) = d.chance.filter(|c| !(0.0..=1.0).contains(c)) {

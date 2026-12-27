@@ -138,12 +138,12 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   say('', (s, p) => s.sendMessage([p], 'x'))
   say('', (s, p) => s.teleport(p, { x: 1, y: 2, z: 3, world: 'nether' }))
   assert.deepEqual(errors.map(line => line.slice('onJoin failed: TypeError: '.length)), [
-    'addEffect: effect has "ticks", which means nothing there: it can have id, amplifier, duration, particles',
+    'addEffect: effect has "ticks", which means nothing there: did you mean duration? It can have id, amplifier, duration, particles',
     'giveItem: player is "Holder", not a player or its id: ask server.findPlayer(...) for it (giveItem takes player, item)',
     'removeEntity: id is "63e21151-f282-3ed8-b57c-75da3ac886a3", not an entity or its id: ask server.entityByUuid(...) for it',
     'playSound: sound is { id, name, uuid, opLevel, location }, not a text (playSound takes sound, at, volume, pitch, only)',
     'sendMessage: player is a list, not a player or its id (sendMessage takes player, message)',
-    'teleport: to has "world", which means nothing there: it can have dimension, x, y, z, yaw, pitch',
+    'teleport: to has "world", which means nothing there: it can have dimension, x, y, z, yaw, pitch (teleport takes entity, to)',
   ])
   delete globalThis.did
 })
@@ -177,6 +177,153 @@ test('a dimension is its id as well', async () => {
   assert.equal(take().find(([call]) => call === 'log')[2], 'minecraft:the_nether,minecraft:the_nether,mypack:moon,mypack:moon')
 })
 
+test('how a command is written, as its help says it', async () => {
+  const forms = async said => {
+    const { plugin, take } = await run(`export default { commands: { pay: { forms: ${JSON.stringify(said)}, run({ given }, ...all) { console.log(JSON.stringify([given, all])) } } } }`)
+    plugin.enable()
+    return plain(take())[0][1].forms.map(form => form.map(({ name, takes }) => [name, takes.tag, ...(takes.val ? [takes.val] : [])]))
+  }
+  assert.deepEqual(await forms('/pay <to:player> <amount:1..1000> [reason...]'), [
+    [['to', 'player'], ['amount', 'whole', [1, 1000]]],
+    [['to', 'player'], ['amount', 'whole', [1, 1000]], ['reason', 'rest']],
+  ])
+  assert.deepEqual(await forms(['list all', 'set <mode: on | off> <by:-0.5..2> [player] [many:int]', ['at', { where: 'position' }]]), [
+    [['list', 'word'], ['all', 'word']],
+    [['set', 'word'], ['mode', 'choice', ['on', 'off']], ['by', 'number', [-0.5, 2]]],
+    [['set', 'word'], ['mode', 'choice', ['on', 'off']], ['by', 'number', [-0.5, 2]], ['player', 'player']],
+    [['set', 'word'], ['mode', 'choice', ['on', 'off']], ['by', 'number', [-0.5, 2]], ['player', 'player'], ['many', 'whole', [-2147483648, 2147483647]]],
+    [['at', 'word'], ['where', 'position']],
+  ])
+  const { plugin, take } = await run(`import { sleep } from 'flint-plugin'
+  export default { commands: { buy: async ({ refuse }) => { refuse('too poor'); await sleep(1); refuse('still') } } }`)
+  plugin.enable()
+  take()
+  plugin.events.onCommand({ tag: 'player', val: player }, 'buy', [])
+  assert.deepEqual(plain(take())[0], ['refuse', 'too poor'])
+  plugin.events.onTimer(1)
+  assert.deepEqual(plain(take()), [['sendMessage', 7, '§cstill']])
+  assert.deepEqual(await forms('<name> <until:yes-no>'), [[['name', 'text'], ['until', 'yes-no']]])
+  const wrongs = {
+    '<a:hole>': /forms: "a" takes "hole", which is none of yes-no, .*, 1..64 or one\|other/, '[a] <b>': /<b> follows something that may be left out/, '<a': /a < stands alone in "<a"/,
+    '<:player>': /needs a name/, 'on|off': /a name: <what:on\|off>/,
+  }
+  for (const [said, why] of Object.entries(wrongs)) await assert.rejects(forms(said), why)
+})
+
+test('buttons with their pictures, and fields under other names', async () => {
+  const { plugin, take } = await run(`import { server } from 'flint-plugin'
+  export default {
+    onJoin(player) {
+      server.showForm(player, { title: 'Shop', buttons: ['Bread', { text: 'Sword', picture: 'iron_sword' }, { text: 'Gem', picture: { icon: 'gem' } }] })
+      server.showForm(player, { buttons: { title: 'Shop', buttons: ['Bread'], pictures: ['bread'] } })
+      const wrongs = [
+        () => server.showForm(player, { title: 'Shop', content: 'Buy!', buttons: ['Bread'] }), () => server.showForm(player, { title: 'Shop', buttons: [{ text: 'Bread', image: 'bread' }] }),
+        () => server.showForm(player, { title: 'Sure?' }), () => server.showForm(player, { title: 'Sure?', message: 'Really', yes: 'Y', no: 'N' }), () => server.setBossBar(player, 'x', { title: 'x', percent: 0.5 }),
+      ]
+      for (const wrong of wrongs) try { wrong(); console.log('no') } catch (error) { console.log(error.message) }
+    },
+  }`)
+  plugin.enable()
+  plugin.events.onJoin(player)
+  const calls = plain(take())
+  const form = { title: 'Shop', body: '', buttons: ['Bread', 'Sword', 'Gem'], pictures: [null, { tag: 'item', val: 'iron_sword' }, { tag: 'icon', val: 'gem' }] }
+  assert.deepEqual(calls[0], ['showForm', 7, { tag: 'buttons', val: form }])
+  assert.deepEqual(calls[1][2].val.pictures, [{ tag: 'item', val: 'bread' }])
+  assert.deepEqual(calls.slice(2).map(call => call[2]), [
+    'showForm: form.buttons has "content", which means nothing there: did you mean body? It can have title, body, buttons, pictures',
+    'showForm: form.buttons.buttons[0] has "image", which means nothing there: it can have text, picture',
+    'showForm: form is { title }, not one of buttons, confirm, input (showForm takes player, form)',
+    'showForm: form.confirm has "message", which means nothing there: did you mean body? It can have title, body, yes, no',
+    'setBossBar: bar has "percent", which means nothing there: did you mean progress? It can have title, progress, color, style',
+  ])
+})
+
+test('what an item does can stand beside its name', async () => {
+  const of = async content => (await run(`export default { content: ${JSON.stringify(content)} }`)).plugin.content()
+  const { items, recipes, land } = await of({
+    items: [{ name: 'bread', texture: 'x', food: { nutrition: 2, saturation: 1, effects: [{ id: 'speed', duration: '1s', chance: 0.5 }, [{ id: 'haste', duration: 5 }, 0.25]] } }, { name: 'stone', texture: 'x' }, { name: 'pie', texture: 'x', food: { nutrition: 2, saturation: 1, effects: { id: 'luck', duration: 9 } } }],
+    recipes: [{ name: 'a', shapeless: ['bread', 'stick'], output: 'bread' }, { name: 'b', shaped: { pattern: ['R'], key: { R: 'bread' } }, output: 'bread' }],
+    land: [{ name: 'ore', ore: { targets: [{ replaces: 'stone', block: 'a' }], size: 4, veins: 6, lowest: -60, highest: 20 } }],
+  })
+  assert.deepEqual([items[0].behaviour.tag, items[0].behaviour.val.nutrition, items[1].behaviour.tag], ['food', 2, 'plain'])
+  assert.deepEqual([items[0], items[2]].map(({ behaviour }) => behaviour.val.effects.map(([{ id, duration }, chance]) => [id, duration, chance])), [[['speed', 20, 0.5], ['haste', 5, 0.25]], [['luck', 9, 1]]])
+  assert.deepEqual(plain(recipes.map(({ input }) => input)), [{ tag: 'shapeless', val: ['bread', 'stick'] }, { tag: 'shaped', val: { pattern: ['R'], key: [['R', 'bread']] } }])
+  assert.deepEqual([land[0].part.tag, land[0].part.val.veins], ['ore', 6])
+  const wrongs = [
+    [{ items: [{ name: 'a', texture: 'x', durability: 5 }] }, 'content.items[0] has "durability", which means nothing there: did you mean held: {"durability":100,"speed":1}?'],
+    [{ items: [{ name: 'a', texture: 'x', lore: 'Old' }] }, 'content.items[0] has "lore", which means nothing there: did you mean traits: {"description":["Very old"]}?'],
+    [{ items: [{ name: 'a', texture: 'x', food: { nutrition: 2, saturation: 1 }, held: {} }] }, 'content.items[0] has "food" and "held": only one of them can be its behaviour'],
+    [{ items: [{ name: 'a', texture: 'art/a.png' }] }, 'content.items[0].texture is "art/a.png", the name of a file: what is in it comes with `import name from \'./art/a.png\'`'],
+    [{ items: [{ name: 'a', texture: 'x', food: { nutrition: 1, saturation: 1, effects: ['speed'] } }] }, 'content.items[0].behaviour.food.effects[0] is "speed", not an object with id, amplifier, duration, particles'],
+    [{ recipes: [{ name: 'a', ingredients: ['stick'], result: 'stick' }] }, 'content.recipes[0] has "ingredients", which means nothing there: did you mean shapeless: ["ruby","stick"]?'],
+  ]
+  for (const [content, why] of wrongs) await assert.rejects(of(content), error => error.message.startsWith(why) || assert.equal(error.message, why))
+})
+
+test('events that are told something else than the plugin thinks', async () => {
+  const warned = async code => {
+    const { plugin, take } = await run(`export default { ${code} }`)
+    plugin.enable()
+    return plain(take()).filter(([call]) => call === 'log').map(([, , line]) => line)
+  }
+  assert.deepEqual(await warned('onInteract(player, item, block) {}, onJoin(someone) {}, onChat: (player, message) => {}'), [
+    'onInteract(player, item, block) is told other things, or in another order: onInteract(player, hand, item, block)',
+  ])
+  assert.deepEqual(await warned('onInteract: async (player, hand, held) => {}, onChat({ name }, message) {}, onJoin: function (p) {}, onQuit: () => {}'), [])
+  assert.equal((await warned('onChat: async (message, player) => {}')).length, 1)
+})
+
+test('what needs only its name can be just that', async () => {
+  const { plugin, take } = await run(`import { server } from 'flint-plugin'
+  export default {
+    content: { recipes: { name: 'a', cooking: 'beef', output: 'bone' }, sounds: { name: 'ding', files: new Uint8Array([1, 2]) } },
+    onJoin(player) {
+      server.giveItem(player, { id: 'bow', enchantments: ['power', { id: 'flame', level: 2 }] })
+      server.giveItem(player, 'bow', { count: 2, lore: 'Old' })
+      server.addEffect(player, 'speed', { duration: '1s' })
+      try { server.giveItem(player, 'bow', { cuont: 2 }) } catch (error) { console.log(error.message) }
+      try { server.giveItem(player, 'bow', 2) } catch (error) { console.log(error.message) }
+      try { server.setNameTag(player, '[VIP] ') } catch (error) { console.log(error.message) }
+      try { server.dropItem(player.location, 'bow') } catch (error) { console.log(error.message) }
+      try { server.giveItem(player, { id: 'bow', enchantments: [5] }) } catch (error) { console.log(error.message) }
+    },
+  }`)
+  assert.equal(plugin.content().recipes[0].input.val.ingredient, 'beef')
+  assert.deepEqual(plain(plugin.content().sounds[0].files).length, 1)
+  plugin.enable()
+  plugin.events.onJoin(player)
+  const calls = plain(take())
+  assert.deepEqual(calls[0][2].enchantments, [{ id: 'power', level: 1 }, { id: 'flame', level: 2 }])
+  assert.deepEqual([calls[1][2].id, calls[1][2].count, calls[1][2].lore, calls[2][2].id, calls[2][2].duration], ['bow', 2, ['Old'], 'speed', 20])
+  assert.match(calls[3][2], /^giveItem: item has "cuont", which means nothing there: did you mean count\?/)
+  assert.equal(calls[4][2], "giveItem takes 2 values (player, item), not 3: { id: 'diamond', count: 5 } is one value")
+  assert.equal(calls[5][2], 'setNameTag: tag is "[VIP] ", not an object with prefix, suffix, colour, hidden: did you mean { prefix: "[VIP] " }? (setNameTag takes player, tag)')
+  assert.match(calls[6][2], /^dropItem: item has "\w+", which means nothing there: .* \(dropItem takes item, /)
+  assert.equal(calls[7][2], 'giveItem: item.enchantments[0] is 5, not an object with id, level')
+})
+
+test('some slots of many', async () => {
+  const { plugin, take } = await run(`import { server } from 'flint-plugin'
+  export default {
+    onJoin(player) {
+      server.setInventory(player, { 1: 'bread', 3: { id: 'iron_helmet', damage: 5 } })
+      const kit = ['bread']
+      kit[2] = 'bow'
+      server.setInventory(player, kit)
+      server.setInventory(player, [null, 'bow'])
+      server.setInventory(player)
+      for (const wrong of ['bow', { id: 'bow' }, { 5000: 'bow' }]) try { server.setInventory(player, wrong); console.log('no') } catch (error) { console.log(error.message) }
+    },
+  }`)
+  plugin.enable()
+  plugin.events.onJoin(player)
+  const calls = plain(take())
+  const ids = calls.slice(0, 4).map(([, , items]) => items.map(item => item?.id ?? null))
+  assert.deepEqual(ids, [[null, 'bread', null, 'iron_helmet'], ['bread', null, 'bow'], [null, 'bow'], []])
+  assert.equal(calls[0][2][3].damage, 5)
+  assert.deepEqual(calls.slice(4).map(call => call[2].split(',')[0]), ['setInventory: items is "bow"', 'setInventory: items is { id }', 'setInventory: items is { 5000 }'])
+})
+
 test('what a call takes besides can be named', async () => {
   const { plugin, take } = await run(`import { server } from 'flint-plugin'
   export default {
@@ -206,7 +353,7 @@ test('what a call takes besides can be named', async () => {
   ])
   assert.deepEqual(calls.slice(5).map(call => call[2]), [
     'sendTitle takes no "fadein": did you mean fadeIn? What can be named there is subtitle, fadeIn, stay, fadeOut',
-    'spawnParticle takes no "amount": what can be named there is count, spread, speed, only',
+    'spawnParticle takes no "amount": did you mean count? What can be named there is count, spread, speed, only',
     'setVelocity: velocity is 1, not an object with x, y, z (setVelocity takes id, velocity)',
     'setEquipment: item has "item", which means nothing there: did you mean id? It can have id, count, name, lore, enchantments, damage, components',
     'spawnNpc: npc.skin is "Steve", not one of default, player, custom, textures: did you mean { player: "Steve" } or { custom: "Steve" }?',
@@ -261,6 +408,8 @@ test('settings', async () => {
         rewards: ['say hi'],
         prices: { numbers: { dirt: 0.5 } },
         servers: { words: {} },
+        lobby: { x: 0, y: 70.5, z: 0 },
+        homes: { a: 'b' },
         kitWait: { time: 5 },
       },
       enable() { did(settings) },
@@ -279,6 +428,8 @@ test('settings', async () => {
     ['rewards', ['say hi'], false],
     ['prices', [['dirt', 0.5]], false],
     ['servers', [], false],
+    ['lobby', [['x', 0], ['y', 70.5], ['z', 0]], false],
+    ['homes', [['a', 'b']], false],
     ['kit-wait', 5, false],
   ])
   assert.equal(named[0].about, 'Greet players who join.')
@@ -306,7 +457,12 @@ test('settings', async () => {
   ])
   for (const [spec, said] of [
     [`{ whole: 3, last: 1 }`, /settings\['a'\] has "last", which means nothing there: it can have whole, about, least, most/],
-    [`{ about: 'x' }`, /settings\['a'\] has to have one of toggle, whole/],
+    [`{ about: 'x' }`, /settings\['a'\] has to have one of toggle, whole.*words$/],
+    [`{ default: 5, min: 1 }`, /words: did you mean { whole: 5 }\?$/],
+    [`{ type: 'number', default: 0.5 }`, /did you mean { number: 0.5 }\?$/],
+    [`{ whole: 5, min: 1 }`, /has "min", which means nothing there: did you mean least\? It can have whole, about/],
+    [`{ time: '5s', to: { x: 1, y: 2 } }`, /has "to", which means nothing there: it can have time, about$/],
+    [`{ length: 5, title: 'x' }`, /\(Several settings under one name are written 'a.length': ...\)$/],
     [`{ time: 'soon' }`, /settings\['a'\] is "soon", not a time such as '30s'/],
   ]) await assert.rejects(run(`export default { settings: { a: ${spec} } }`), said)
 })

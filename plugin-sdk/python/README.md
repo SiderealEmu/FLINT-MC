@@ -106,9 +106,16 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
   [the owner sees](../README.md#what-a-plugin-may-do) that it cannot do more. With `getattr(server, name)` it asks
   for all.
 - Where ticks are asked for, a time will do: `Effect("speed", duration="10s")`.
-- One thing alone will do for a list of one: `lore="Very old"`.
+- One thing alone will do for a list of one, and just its name for what needs no more than that: `lore="Very old"`,
+  `needs="bank"`, `enchantments=["power", "flame"]`.
+- In a dict, what an item does, what a recipe takes and what lies in the land can stand beside the name:
+  `{"name": "bun", "shapeless": ["wheat", "egg"], "output": "bun"}`.
+- How likely an effect of a food is, or how often a sapling's tree is taken, can stand in it:
+  `effects=[{"id": "speed", "duration": "10s", "chance": 0.5}]`. Left out, it is 1.
 - What has a name or a number and one thing more can be a dict: `enchantments={"sharpness": 5}`,
-  `open_menu(player, title="Shop", rows=1, items={0: "diamond", 8: "bread"})`.
+  `open_menu(player, title="Shop", rows=1, items={0: "diamond", 8: "bread"})`,
+  `server.set_inventory(player, {0: "iron_sword", 39: "iron_helmet"})`.
+- A button of a form can have its picture beside it: `buttons=["Bread", {"text": "Sword", "picture": "iron_sword"}]`.
 - What a block drops, or a chest holds, can be just named: `drops="ruby"`,
   `drops=["ruby", BlockDrop("stick", chance=0.5)]`.
 - What is as usual can be left out at the end of a call: `server.send_title(player, "Go!")`,
@@ -170,7 +177,7 @@ a function that returns `False` shows how it is used, and a text it returns is t
 not typed is `None` or the default:
 
 ```python
-@command(forms=[["give", {"to": "players"}, {"count": {"whole": (1, 64)}}], ["list"]])
+@command(forms=[["give", {"to": "players"}, {"count": {"whole": (1, 64)}}], "list"])
 def gems(call, give=None, to=(), count=1, list=None): ...
 ```
 

@@ -149,11 +149,20 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   `server.sendTitle(player, 'Go!', '', '0.5s', '1m')`.
 - What a call takes last can be named, and in any order: `server.sendTitle(player, 'Go!', { stay: '1m' })`,
   `server.spawnParticle('crit', player, { count: 50, spread: 1 })`.
+- What the last value begins with can stand before the rest of it: `server.giveItem(player, 'bow', { lore: 'Old' })`,
+  `server.createWorld('arena', { ground: 'empty' })`.
 - What can only be one thing need not be named: `{ title: 'Shop', buttons: ['Buy', 'Sell'] }` is a form with buttons, as
-  `{ buttons: { title: 'Shop', buttons: ['Buy', 'Sell'] } }` is.
-- One thing alone will do for a list of one: `lore: 'Very old'`, `needs: { id: 'bank' }`.
+  `{ buttons: { title: 'Shop', buttons: ['Buy', 'Sell'] } }` is. A button can have its picture beside it:
+  `buttons: ['Bread', { text: 'Sword', picture: 'iron_sword' }]`.
+- What an item does, what a recipe takes and what lies in the land can stand beside the name:
+  `{ name: 'bun', texture, food: { nutrition: 2, saturation: 0.4 } }`, `{ name: 'bun', shapeless: ['wheat', 'egg'], output: 'bun' }`.
+- How likely an effect of a food is, or how often a sapling's tree is taken, can stand in it:
+  `effects: [{ id: 'speed', duration: '10s', chance: 0.5 }]`, `trees: [{ feature: 'cherry', weight: 3 }]`. Left out, it is 1.
+- One thing alone will do for a list of one, and just its name for what needs no more than that: `lore: 'Very old'`,
+  `needs: 'bank'`, `enchantments: ['power', 'flame']`, `cooking: 'beef'`.
 - What has a name or a number and one thing more can be an object: `enchantments: { sharpness: 5 }`,
-  `openMenu(player, { title: 'Shop', rows: 1, items: { 0: 'diamond', 8: 'bread' } })`.
+  `openMenu(player, { title: 'Shop', rows: 1, items: { 0: 'diamond', 8: 'bread' } })`,
+  `server.setInventory(player, { 0: 'iron_sword', 39: 'iron_helmet' })`.
 - The game's data ([what else an item has](../guide/items.md#what-else-an-item-has), a mob's or a chest's) is an object when
   you say it, `components: { unbreakable: {} }`, `server.spawnEntity('pig', at, { NoAI: true })`, and a text when you are told it:
   `snbt(server.entityData(mob)).Health` reads one, and `itemData(item).door` what you keep on an item.
@@ -366,10 +375,29 @@ commands: {
 ```
 
 `reply` answers whoever ran it, also after an `await`. A text that `run` returns is an answer as well: `ping: () => 'pong'`.
+`refuse('Not enough coins')` beside `reply` says it in red, and the command has failed.
 
 With `forms` a command says how it is written. Both editions then show and complete its parts, only what fits
-one of the forms gets to `run`, and `given` has what was typed, worked out ([all kinds of
-parts](../guide/texts.md#commands-with-parts); with only one form, `run({ player }, to, count)` is shorter):
+gets to `run`, and what was typed comes behind the call, worked out: `to` is a player here, `amount` a number.
+
+```js
+commands: {
+  pay: {
+    forms: '<to:player> <amount:1..1000> [reason...]',
+    run({ player, reply }, to, amount, reason = 'no reason') {
+      server.sendMessage(to, `${player.name} gave you ${amount} coins: ${reason}`)
+      reply(`${to.name} has your ${amount} coins`)
+    },
+  },
+}
+```
+
+What stands in `[ ]` may be left out, and words without any brackets are typed as they are. Behind the colon stands one of [the
+kinds of parts](../guide/texts.md#commands-with-parts) (`player`, `players`, `whole`, `number`, `time`, `item`, `block`,
+`position`, `yes-no`...), the least and the most (`1..64`), or words to choose from (`<mode:on|off>`). A name alone is a word, or
+one of a kind that is called so (`<player>`), and `<reason...>` is the rest of the line.
+
+Several ways to write it are a list. Each can be a list of parts, too, and `given` has them all by name:
 
 ```js
 commands: {
@@ -377,12 +405,11 @@ commands: {
     description: 'Hands out gems',
     opLevel: 2,
     forms: [
-      ['give', { to: 'players' }],                                  // /gems give @a
-      ['give', { to: 'players' }, { count: { whole: [1, 64] } }],   // /gems give Steve 5
-      ['warp', { place: { name: 'places' } }],                      // completed from a list of yours
+      'give <to:players> [count:1..64]',        // /gems give @a, /gems give Steve 5
+      ['warp', { place: { name: 'places' } }],  // completed from a list of yours
     ],
-    run({ given: { to, count = 1, place }, reply }) {
-      if (place) return server.refuse(`There is no ${place}`)       // in red, and the command has failed
+    run({ given: { to, count = 1, place }, reply, refuse }) {
+      if (place) return refuse(`There is no ${place}`)       // in red, and the command has failed
       for (const player of to) server.giveItem(player, { id: 'gems:ruby', count })
       reply(`${to.length} players have ${count} gems`)
     },
@@ -422,6 +449,7 @@ export default plugin({
 | `{ time: '30s' }`, also `'1h 30m'` | ticks, for `sleep` and `after` |
 | `{ texts: ['give @s diamond'] }` | a list |
 | `{ numbers: { 'minecraft:dirt': 0.5 } }`, `{ words: { lobby: 'play.example.org' } }` | an object: `settings.prices['minecraft:dirt']` |
+| `{ x: 0, y: 70, z: 0 }`, or any other names that all have a number, or all a text | the same, for `server.teleport(player, settings.lobby)` |
 
 `settings.welcome = false` changes one, in the owner's file, too. One that you call `kitWait` is `kit-wait` in that file.
 

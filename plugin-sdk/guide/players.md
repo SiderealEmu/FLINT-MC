@@ -287,6 +287,42 @@ luck)` gives what a chest, a mob or a data pack's own table would hold.
 
 The [`scout`](../examples/scout/src/lib.rs) example has a command for each of these.
 
+## All that they carry
+
+A kit, a shop, a game that lends everybody the same things:
+
+<!-- code: let gate: BlockPos; let kit: Vec<Option<ItemStack>> -->
+```rust
+// Five diamonds for a pearl, if they have them and there is room for it.
+let pearl = ItemStack::new("ender_pearl", 1);
+if server::count_items(player.id, "diamond") >= 5 && server::room_for(player.id, &pearl) > 0 {
+    server::take_item(player.id, "diamond", 5);
+    player.give_stack(&pearl)?;
+}
+
+// Into the game: their own things are kept in a stash, which outlives a restart.
+for (slot, item) in server::inventory(player.id).iter().enumerate() {
+    stash::set(&player.uuid, slot as u32, item.as_ref())?;
+}
+server::set_inventory(player.id, &kit)?;
+
+// And out of it again.
+let mut own = vec![None; 41];
+for kept in stash::items(&player.uuid)? {
+    own[kept.slot as usize] = Some(kept.item);
+}
+server::set_inventory(player.id, &own)?;
+stash::remove(&player.uuid)?;
+```
+
+- The slots are those of `inventory`: hotbar 0 to 8, the rest of the backpack to 35, armour from the feet (36) to the head
+  (39), and the other hand (40).
+- `set_inventory` replaces all of it. Slots the list does not reach are empty then, so `&[]` takes everything, also what they
+  hold on the mouse pointer or have lying in a crafting grid. If one of the items is wrong, nothing changes.
+- In JavaScript and Python it can be said by slot: `server.setInventory(player, { 0: 'iron_sword', 39: 'iron_helmet' })`, and
+  `server.setInventory(player)` takes everything.
+- Their ender chest, level and effects stay as they are: `set_ender_slot`, `set_experience` and `clear_effects` change those.
+
 ## Fights
 
 What a fight feels like is made of three things, and plugins have a say in each: how far a blow throws

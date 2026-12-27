@@ -167,6 +167,8 @@ mod plugin_door_tests;
 mod plugin_effects;
 #[cfg(test)]
 mod plugin_effect_tests;
+mod plugin_belongings;
+pub(crate) use plugin_belongings::read_data;
 mod plugin_fallen;
 #[cfg(test)]
 mod plugin_fallen_tests;

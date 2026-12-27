@@ -21,6 +21,33 @@ const kinds = {
 /** `true`, `5`, `0.5` and `'Hello'` say by themselves which kind of setting they begin. */
 const plain = { boolean: () => 'toggle', number: value => (Number.isInteger(value) ? 'whole' : 'number'), string: () => 'text' }
 
+// What such settings are called elsewhere.
+const elsewhere = { min: 'least', max: 'most', minimum: 'least', maximum: 'most', description: 'about', comment: 'about', options: 'choice', choices: 'choice', values: 'choice', enum: 'choice' }
+const itself = ['default', 'initial', 'value', 'type']
+
+/**
+ * How a setting is written in full. Names with a number each (a place, prices) and names with a text
+ * each say by themselves what they are, too.
+ */
+const inFull = spec => {
+  if (Object.hasOwn(plain, typeof spec)) return { [plain[typeof spec](spec)]: spec }
+  if (Array.isArray(spec)) return { texts: spec }
+  if (spec === null || typeof spec !== 'object') return {}
+  const [names, values] = [Object.keys(spec), Object.values(spec)]
+  const own = names.some(name => name === 'about' || Object.hasOwn(kinds, name) || bounds.includes(name) || Object.hasOwn(elsewhere, name) || itself.includes(name))
+  if (own || !names.length) return spec
+  if (values.every(value => typeof value === 'number')) return { numbers: spec }
+  return values.every(value => typeof value === 'string') ? { words: spec } : spec
+}
+
+/** What may have been meant with a setting that says no kind. */
+const meant = (name, spec) => {
+  const first = spec?.default ?? spec?.initial ?? spec?.value
+  if (Object.hasOwn(plain, typeof first)) return `: did you mean { ${plain[typeof first](first)}: ${JSON.stringify(first)} }?`
+  const [inner] = Object.keys(spec ?? {})
+  return inner === undefined || inner === 'about' || Object.hasOwn(elsewhere, inner) || itself.includes(inner) ? '' : `. (Several settings under one name are written '${name}.${inner}': ...)`
+}
+
 /** `kitWait` stands as `kit-wait` in the owner's file, which has no capitals in names. */
 const inFile = name => name.replace(/(?<=[a-z0-9])[A-Z]/g, letter => `-${letter.toLowerCase()}`)
 
@@ -29,12 +56,12 @@ export function settingsOf(named) {
   if (Array.isArray(named)) return named
   return Object.entries(named).map(([name, spec]) => {
     const where = `settings['${name}']`
-    const { about = '', ...rest } = Object.hasOwn(plain, typeof spec) ? { [plain[typeof spec](spec)]: spec } : Array.isArray(spec) ? { texts: spec } : (spec ?? {})
+    const { about = '', ...rest } = inFull(spec)
     const [kind, ...more] = Object.keys(rest).filter(key => Object.hasOwn(kinds, key))
-    if (!kind || more.length) throw new TypeError(`${where} has to have one of ${Object.keys(kinds).join(', ')}`)
+    if (!kind || more.length) throw new TypeError(`${where} has to have one of ${Object.keys(kinds).join(', ')}${more.length ? '' : meant(name, spec)}`)
     const [also, takes] = kinds[kind]
     const odd = Object.keys(rest).find(key => key !== kind && !also.includes(key))
-    if (odd) throw new TypeError(`${where} has "${odd}", which means nothing there: it can have ${[kind, 'about', ...also].join(', ')}`)
+    if (odd) throw new TypeError(`${where} has "${odd}", which means nothing there: ${Object.hasOwn(elsewhere, odd) ? `did you mean ${elsewhere[odd]}? It` : 'it'} can have ${[kind, 'about', ...also].join(', ')}`)
     written.set(inFile(name), name)
     return { name: inFile(name), about, takes: takes(rest[kind], rest, where), secret: kind === 'secret' && rest.secret !== false }
   })

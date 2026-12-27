@@ -38,7 +38,7 @@ def _make(name, params, fallible):
     said, given = [], []
     for i, (param, type, *left) in enumerate(params):
         said.append(f"{param}={left[0]!r}" if left else param)
-        known[f"to_{i}"] = _convert.converter(type)
+        known[f"to_{i}"] = _convert.holder if param == "holder" else _convert.converter(type)
         given.append(f"to_{i}({param}, None)")
     lines = [
         f"def {name}({', '.join([*said, '*more'])}):",

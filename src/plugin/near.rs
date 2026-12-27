@@ -30,7 +30,7 @@ fn letters(id: &str, whose: bool) -> Vec<u8> {
 /// Up to three of `all` that are but a few letters off, the nearest first.
 fn close(name: &str, all: impl IntoIterator<Item = String>) -> Vec<String> {
     // (`ruby` may be `gems:ruby`.)
-    let whose = name.contains(':');
+    let whose = name.contains(':') && !name.starts_with("minecraft:");
     let wanted = letters(name, whose);
     // (Nobody means a text of a thousand letters.)
     if wanted.is_empty() || wanted.len() > 100 {
@@ -67,6 +67,11 @@ pub fn item(id: &str) -> String {
 pub fn not_item(text: String, id: &str) -> String {
     let own = super::content::get().into_iter().flat_map(|c| &c.items).map(|i| i.id.clone());
     meant(text, id, crate::data::generated::ITEM_NAMES.iter().skip(1).map(full).chain(own))
+}
+
+/// The same where the items of plugins are only being gathered: `own` are their ids.
+pub fn not_among<'a>(text: String, id: &str, own: impl IntoIterator<Item = &'a String>) -> String {
+    meant(text, id, crate::data::generated::ITEM_NAMES.iter().skip(1).map(full).chain(own.into_iter().cloned()))
 }
 
 /// The same of a block.
@@ -144,6 +149,7 @@ mod tests {
         assert_eq!(component("minecraft:unbreakble"), "there is no item component minecraft:unbreakble: did you mean minecraft:unbreakable?");
         assert_eq!(component("customData"), "there is no item component customData: did you mean minecraft:custom_data?");
         assert_eq!(item(""), "unknown item ");
+        assert_eq!(not_among("no".into(), "minecraft:rubby", &["gems:ruby".to_string()]), "no: did you mean gems:ruby?");
         assert_eq!(item(&"x".repeat(5000)).len(), 5013);
     }
 

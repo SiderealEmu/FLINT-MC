@@ -126,6 +126,12 @@ test('what a script calls of things it does not name itself', () => {
   assert.deepEqual(calls("import { server } from 'flint-plugin'\nserver.a()"), ['2 server a'])
 })
 
+test('what a script sets of things it did not make', () => {
+  const sets = source => lowered(source).sets.map(set => set.join(' '))
+  assert.deepEqual(sets('player.health = 20\nif (p.food == 3) p.food += 2\nmob.health--\nplayer.bag.size = 3; player["food"] = 2; player.food'), ['1 player health', '2 p food', '3 mob health'])
+  assert.deepEqual(sets('const player = { health: 3 }, mob = new Mob()\nplayer.health = 2; mob.health = 5'), [])
+})
+
 test('TypeScript without its types', async () => {
   const source = `import { type Player, Pos, there } from 'x'
 import type { Shop } from 'y'

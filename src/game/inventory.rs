@@ -196,6 +196,11 @@ impl Inventory {
         (self.cursor, self.cursor_dirty) = std::mem::take(&mut self.aside);
     }
 
+    /// Whether there is something on the cursor (also under another screen) or in the crafting grid beside the inventory.
+    pub fn in_hand(&self) -> bool {
+        !self.cursor.is_empty() || !self.aside.0.is_empty() || self.slots[CRAFT..RESULT].iter().any(|s| !s.is_empty())
+    }
+
     /// What lies in the crafting grid beside the inventory is taken out.
     pub fn empty_grid(&mut self) -> Vec<ItemStack> {
         self.set(RESULT, ItemStack::EMPTY);
@@ -322,6 +327,21 @@ impl Inventory {
             let c = &self.slots[i];
             (c.is_empty() && i != OFFHAND) || (c.stacks_with(s) && c.count < c.max_stack())
         })
+    }
+
+    /// How many of an item [`Self::add`] finds room for.
+    pub fn room_for(&self, s: &ItemStack) -> u32 {
+        let each = s.max_stack();
+        let in_slot = |i: usize| {
+            let c = &self.slots[i];
+            match c.is_empty() {
+                true if i == OFFHAND => 0,
+                true => each,
+                false if c.stacks_with(s) => each.saturating_sub(c.count),
+                false => 0,
+            }
+        };
+        (0..MAIN_END).chain([OFFHAND]).map(|i| in_slot(i) as u32).sum()
     }
 
     /// Drop `n` items (or all) from a slot; returns what to throw.

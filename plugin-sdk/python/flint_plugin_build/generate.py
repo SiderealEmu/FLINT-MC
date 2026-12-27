@@ -50,6 +50,12 @@ def when_left_out(api: Api, defaults: dict, record: Named, field: Member):
     return MISSING
 
 
+def is_just_its_name(api: Api, defaults: dict, named: Named) -> bool:
+    """Whether a record needs nothing but one text, and can be given as that: `enchantments="sharpness"`."""
+    must = [field for field in named.members if when_left_out(api, defaults, named, field) is MISSING] if named.kind == "record" else []
+    return len(must) == 1 and api.real(must[0].type).kind == "string"
+
+
 def when_left_off(api: Api, defaults: dict, f) -> list:
     """What the last values of a call are when they are left out; `MISSING` for those that have to be given."""
     out = []
@@ -121,8 +127,25 @@ def tables(api: Api, defaults: dict, unnamed: Iterable[str] = ()) -> str:
     events = {snake(e.name.removeprefix("on-")): (snake(e.name), [snake(p.name) for p in e.params], compact(api, e.result)) for e in api.events}
     # What else plugins may call an event, as other servers do.
     others = {snake(word): [snake(one.removeprefix("on-")) for one in meant] for word, meant in defaults.get("elsewhere", {}).items()}
-    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "others": others, "unnamed": frozenset(unnamed), "instead": instead_of(defaults), "of_items": {name.replace("-", ""): own for names, own in defaults.get("of-items", {}).items() for name in names.split()}}
+    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "others": others, "unnamed": frozenset(unnamed), "instead": instead_of(defaults), "otherwise": said_otherwise(api, defaults), "speaks": {pascal(of): snake(field) for of, field in defaults.get("speaks-for", {}).items() if of in api.types}}
     return "".join(f"{name} = {value!r}\n" for name, value in parts.items())
+
+
+def said_otherwise(api: Api, defaults: dict) -> dict[str, dict]:
+    """What people call the fields of a record, with what is right, or with components for an item."""
+
+    def right(of, own):
+        if of == "item-stack" and not isinstance(own, str):
+            return own
+        # (`{"held": ...}` is about the behaviour of an item. Python has classes for what belongs there.)
+        field = snake(own if isinstance(own, str) else next(iter(own)))
+        return field if any(snake(m.name) == field for m in api.types[of].members) else snake(defaults["speaks-for"][of])
+
+    return {
+        pascal(of): {name.replace("-", ""): right(of, own) for names, own in fields.items() for name in names.split()}
+        for of, fields in defaults.get("said-otherwise", {}).items()
+        if of in api.types
+    }
 
 
 def instead_of(defaults: dict) -> dict[str, str]:
@@ -162,7 +185,8 @@ class Stubs:
         if kind == "option":
             return f"{self.of(type.of[0], saying)} | None"
         if kind == "tuple":
-            return f"tuple[{', '.join(self.of(of, saying) for of in type.of)}]"
+            shared = saying and len(type.of) == 2 and type.of[0].kind == "named" and type.of[1].kind in ("f32", "u32")
+            return f"tuple[{', '.join(self.of(of, saying) for of in type.of)}]" + (f" | {self.of(type.of[0], True)}" if shared else "")
         if kind == "result":
             return f"Ok[{self.of(type.of[0], saying)}] | Err[{self.of(type.of[1], saying)}]"
         if kind == "list":
@@ -178,6 +202,11 @@ class Stubs:
             if len(fields) == 2 and (first := self.api.real(fields[0].type).kind) in ("string", "u32"):
                 # What has a name or a number and one thing more can be written as a dict, too.
                 return f"{words} | {self.of(inner, True)} | Mapping[{'str' if first == 'string' else 'int'}, {self.of(fields[1].type, True)}]"
+            if inner.kind == "option":
+                # Some of many slots.
+                return f"{words} | Mapping[int, {self.of(inner, True)}]"
+            if is_bytes(self.api, inner):
+                return f"{words} | Bytes"
             if inner.kind == "named":
                 # One alone will do.
                 return f"{words} | {self.of(inner, True)}"
@@ -187,6 +216,8 @@ class Stubs:
     def timed(self, name: str, member) -> str:
         """What a plugin may say there: a time is ticks or `"10s"`, the game's data is a text or a dict."""
         said = self.of(member.type, True)
+        if name == "button-form" and member.name == "buttons":
+            return "Sequence[str | Mapping[str, str | ButtonPicture]]"
         if member.name == "spread" and "Vec3" in said:
             return f"float | {said}"
         if member.name in self.defaults.get("data", {}).get(name, ()):
@@ -195,7 +226,7 @@ class Stubs:
 
     def is_looser(self, named: Named) -> bool:
         """Whether a plugin may say it in more ways than it is told."""
-        if named.kind in ("enum", "flags") or named.name in LOOSE:
+        if named.kind in ("enum", "flags") or named.name in LOOSE or is_just_its_name(self.api, self.defaults, named):
             return True
         return named.kind == "variant" and (any(m.type is None for m in named.members) or bool(self.spoken_for(named)))
 
@@ -257,7 +288,7 @@ class Stubs:
                 out += "    def __hash__(self) -> int: ...\n"
         if self.is_looser(named):
             words = [m.name for m in named.members if m.type is None] if named.kind in ("enum", "variant", "flags") else []
-            ways = [name, *LOOSE.get(named.name, []), *(self.spoken_for(named) if named.kind == "variant" else [])]
+            ways = [name, *LOOSE.get(named.name, []), *(["str"] if is_just_its_name(self.api, self.defaults, named) else []), *(self.spoken_for(named) if named.kind == "variant" else [])]
             if words:
                 ways.append(f"Literal[{', '.join(repr(word) for word in words)}]")
             if named.kind == "flags":
@@ -291,6 +322,8 @@ class Stubs:
             said = self.timed(f.name, p)
             if p.name in ENTITIES and inner.kind == "s32":
                 said = "HasId | None" if type.kind == "option" else "HasId"
+            if p.name == "holder":
+                said = "Player | Entity | str"
             if type.kind == "named" and self.api.known(type).kind == "flags" and left is not MISSING:
                 shown = " | ".join(f"{pascal(type.name)}.{capitals(flag)}" for flag in left)
             else:
@@ -400,13 +433,10 @@ def disable(run: Callable[[], Any], /) -> Callable[..., Any]:
 
 # What stands for these as well.
 LOOSE = {
-    "item-stack": ["str"],
-    "block-drop": ["str"],
     "block-drops": ["Sequence[BlockDropLike]", "str"],
     "leftover": ["str"],
-    "loot-entry": ["str"],
     "block-area": ["Area"],
-    "plugin-need": ["str"],
+    "button-picture": ["str"],
     "dimension": ["str"],
     "block-pos": ["Location", "_IsSomewhere", "tuple[float, float, float]", "tuple[float, float, float, DimensionLike]"],
     "chunk-pos": ["tuple[int, int]", "tuple[int, int, DimensionLike]"],
@@ -420,7 +450,13 @@ def stray_defaults(api: Api, defaults: dict) -> list[str]:
     all = {t.name: {m.name for m in t.members} for t in api.types.values() if t.kind == "record"}
     timed = {t.name: [m.name for m in t.members] for t in api.types.values()} | {f.name: [p.name for p in f.params] for f in api.functions}
     stray = [f"{name}.{one}" for name, own in [*defaults.get("times", {}).items(), *defaults.get("data", {}).items()] for one in own if one not in timed.get(name, ())]
-    stray += [f"{type}.{field}" for type, fields in defaults.items() if type not in ("calls", "times", "data", "elsewhere", "instead", "of-items") for field in fields if field not in all.get(type, ())]
+    stray += [f"{type}.{field}" for type, fields in defaults.items() if type not in ("calls", "times", "data", "elsewhere", "instead", "said-otherwise", "speaks-for") for field in fields if field not in all.get(type, ())]
+    for of, fields in defaults.get("said-otherwise", {}).items():
+        own = timed.get(of, ())
+        if of in (speaks := defaults.get("speaks-for", {})):
+            field = next(m for m in api.types[of].members if m.name == speaks[of])
+            own = [*own, *(m.name for m in api.known(field.type).members)]
+        stray += [f"{of}.{one}" for names, right in fields.items() for one in [*([right] if isinstance(right, str) and right not in own else ()), *(name for name in names.split() if name in own)]]
     told = {e.name for e in api.events} | {"enable", "disable", "every"}
     stray += [f"{word}: {one}" for word, meant in defaults.get("elsewhere", {}).items() for one in meant if one not in told or f"on-{word}" in told]
     calls, happens = {f.name for f in api.functions}, {e.name for e in api.events}

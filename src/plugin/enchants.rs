@@ -94,6 +94,11 @@ pub fn files(
         }
         if !e.excludes.is_empty() {
             // (What is not there, of a plugin that is not, is nobody's concern.)
+            for x in e.excludes.iter().map(|x| namespaced(x)) {
+                if x.strip_prefix("minecraft:").is_some_and(|name| items::datapack_json(&format!("enchantment/{name}")).is_none()) {
+                    notes.push(format!("the enchantment {id} does not go together with one that is not there: {}", super::near::of("enchantment", &x, "enchantment")));
+                }
+            }
             let values: Vec<Value> = e.excludes.iter().map(|x| json!({"id": namespaced(x), "required": false})).collect();
             files.push((format!("{plugin}/tags/enchantment/not_with/{}.json", e.name), json!({"values": values})));
             j["exclusive_set"] = json!(format!("#{plugin}:not_with/{}", e.name));
@@ -202,7 +207,12 @@ fn problem(e: &CustomEnchantment, has_tag: impl Fn(&str) -> bool) -> Option<Stri
         }
         // (Plugins' items are only known later, and one may be there only with another plugin.)
         let vanilla = x.strip_prefix("minecraft:")?;
-        items::item_id(vanilla).is_none_or(|i| i == 0).then(|| super::near::not_item(format!("there is no item {x}"), &x))
+        items::item_id(vanilla).is_none_or(|i| i == 0).then(|| {
+            // (`sword` is no item: all swords are `#minecraft:swords`.)
+            let all = [format!("#minecraft:enchantable/{vanilla}"), format!("#minecraft:{vanilla}s"), format!("#minecraft:{vanilla}")].into_iter().find(|tag| has_tag(tag));
+            let why = format!("there is no item {x}");
+            all.map_or_else(|| super::near::not_item(why.clone(), &x), |tag| format!("{why}: did you mean {tag}?"))
+        })
     };
     if !good_name {
         return Some("its name must be 1 to 64 lowercase letters, digits and _".into());

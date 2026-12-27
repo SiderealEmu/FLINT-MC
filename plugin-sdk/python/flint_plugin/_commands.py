@@ -106,6 +106,15 @@ def _part(part):
     return part
 
 
+def _form(form):
+    """`"list all"` is these two words; a list has parts."""
+    if not isinstance(form, str):
+        return [_part(part) for part in form]
+    if odd := re.search(r"[<>\[\]]", form):
+        raise TypeError(f"forms: there is a {odd[0]} in {form!r}: what is typed is said by the function's parameters, or by {{'to': 'player'}} in a list")
+    return [{"name": word} for word in form.split()]
+
+
 def _one(type):
     """`int | None` is about an `int`."""
     if typing.get_origin(type) in (typing.Union, python_types.UnionType):
@@ -157,7 +166,7 @@ class Command:
         self.kinds = [str if p.annotation is _EMPTY else p.annotation for p in self.params]
         doc = (inspect.getdoc(run) or "").partition("\n")[0]
         spec = {"name": self.name, "description": doc if description is None else description, "usage": usage or ("" if forms else self._usage()), "aliases": aliases, "op_level": op_level, "permission": permission}
-        spec["forms"] = self._forms() if forms is None else [[_part(part) for part in form] for form in forms]
+        spec["forms"] = self._forms() if forms is None else [_form(form) for form in ([forms] if isinstance(forms, str) else forms)]
         self.spec = convert("CommandSpec", spec, f"the command {self.name}")
         if self.name in commands:
             raise ValueError(f"there are two commands `{self.name}`")
@@ -256,7 +265,7 @@ def command(
     op_level: int = 0,
     permission: str | None = None,
     complete: Callable[[CommandCall], Iterable[str] | None] | None = None,
-    forms: Iterable[Iterable[str | Mapping[str, typing.Any]]] | None = None,
+    forms: str | Iterable[str | Iterable[str | Mapping[str, typing.Any]]] | None = None,
 ) -> Callable[[Callable[..., typing.Any]], Command]: ...
 def command(name=None, /, **more):
     """Makes a command of a function, whose parameters are what comes after the command's name:
