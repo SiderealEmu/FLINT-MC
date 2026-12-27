@@ -69,13 +69,12 @@ def all_content() -> Content:
 
 def _with_names(recipes) -> list:
     """Recipes that are given no name are called by what they make: `ruby`, `ruby_2`."""
+    recipes = [_convert.as_recipe(one) if isinstance(one, Mapping) else one for one in recipes]
     names = {one.get("name") if isinstance(one, Mapping) else getattr(one, "name", None) for one in recipes}
     out = []
     for one in recipes:
         if isinstance(one, Mapping) and "name" not in one:
-            made = one.get("output", one.get("result"))
-            made = made.get("id") if isinstance(made, Mapping) else made
-            if isinstance(made, str):
+            if isinstance(made := one.get("output"), str):
                 word = made.rpartition(":")[2]
                 name = next(name for n in range(1, len(names) + 2) if (name := word if n == 1 else f"{word}_{n}") not in names)
                 names.add(name)

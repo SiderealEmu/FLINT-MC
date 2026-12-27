@@ -459,6 +459,22 @@ class Events(unittest.TestCase):
         self.assertEqual((first.input.value.pattern, first.input.value.key, first.output, first.count), (["R", "S"], [("R", "ruby"), ("S", "stick")], "wand", 1))
         self.assertEqual((second.input.value, second.output, second.count), (["redstone", "diamond"], "ruby", 2))
         self.assertEqual([one.name for one in more], ["b_2", "ruby"])
+        typed = Run("""
+            from flint_plugin import *
+            content(recipes=[
+                {"type": "minecraft:crafting_shaped", "pattern": ["#"], "key": {"#": {"item": "stick"}}, "result": {"item": "a", "count": 2}, "group": "x"},
+                {"type": "shapeless", "ingredients": [{"tag": "planks"}, "stick"], "result": "a"},
+                {"type": "blasting", "ingredient": "a", "result": "b", "cookingtime": 100, "experience": 0.5},
+                {"smelting": "a", "output": "c", "time": "20s"},
+                {"type": "smithing_transform", "base": "b", "addition": "a", "result": "d"},
+                {"type": "stonecutting", "ingredient": "stone", "result": "e"},
+            ])
+        """).plugin.content().recipes
+        shaped, shapeless, blasting, smelting, smithing, cut = (one.input.value for one in typed)
+        self.assertEqual((shaped.key, typed[0].count, shapeless, smithing.base, smithing.template, cut), ([("#", "stick")], 2, ["#planks", "stick"], "b", None, "stone"))
+        self.assertEqual([(one.ingredient, str(one.stations[0]), one.cook_ticks) for one in (blasting, smelting)], [("a", "blast_furnace", 200), ("a", "furnace", 400)])
+        with self.assertRaisesRegex(Exception, "'crafting_special_x' is none of shaped, shapeless"):
+            Run("from flint_plugin import *\ncontent(recipes=[{'type': 'crafting_special_x', 'result': 'b'}])").plugin.content()
 
     def test_a_menu_hears_of_its_clicks_itself(self):
         run = Run(

@@ -270,7 +270,11 @@ export function declarations(api) {
         if (saying && inner === 'MenuItemLike') return `(ItemLike | (ItemStackLike & { slot?: number }) | MenuItemLike)[] | MenuItemLike | Record<number, ItemLike>`
         if (saying && it && !more.length && ['string', 'u32'].includes(real(api, name.type).is)) return `${list} | ${inner} | Record<${real(api, name.type).is === 'u32' ? 'number' : 'string'}, ${ts(it.type, saying)}>`
         // What has a name and more to it can stand under its name.
-        if (saying && name?.name === 'name' && real(api, name.type).is === 'string') return `${list} | ${inner} | Record<string, Omit<${inner}, 'name'> & { name?: string }>`
+        if (saying && name?.name === 'name' && real(api, name.type).is === 'string') {
+          // (`{ id: 'ruby', name: 'Ruby' }`)
+          const one = SPARED[item.name] === titled ? `${inner} | WithId<${inner}>` : inner
+          return `Array<${one}> | ${one} | Record<string, Omit<${inner}, 'name'> & { name?: string }>`
+        }
         // One alone will do.
         if (saying && (['string', 'named'].includes(item.is) || share(item))) return `${list} | ${inner}`
         if (saying && item.is === 'list' && real(api, item.of).is === 'u8') return `${list} | Bytes`
@@ -287,6 +291,7 @@ export function declarations(api) {
 
   const timed = (name, member, is, saying) => {
     if (saying && name === 'button-form' && member.name === 'buttons') return 'Array<string | { text: string, picture?: ButtonPicture }>'
+    if (saying && name === 'content' && member.name === 'recipes') return 'Recipe[] | Recipe | Record<string, Recipe>'
     if (saying && member.name === 'spread' && real(api, member.type).name === 'vec3') return `number | ${is}`
     if (saying && data[name]?.includes(member.name)) return is.replace(/\bstring\b/, 'string | GameData')
     return saying && times[name]?.includes(member.name) ? is.replace(/\bnumber\b/, 'Time') : is

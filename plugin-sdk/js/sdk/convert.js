@@ -3,6 +3,7 @@
 // wrong value that got past here would stop the plugin.)
 import { otherwise, speaks, types } from 'flint:tables'
 import { close } from './names.js'
+import { asRecipe } from './recipes.js'
 import { utf8 } from './text.js'
 
 const whole = {
@@ -112,17 +113,6 @@ const asItem = value => {
     rest.traits[key === 'lore' ? 'description' : key] = item[key]
     delete rest[key]
   }
-  return rest
-}
-// A recipe as the game's files have it: `{ pattern, key, result: { id: 'ruby', count: 2 } }`, `{ ingredients, result }`.
-const asRecipe = value => {
-  if (!isPlain(value)) return value
-  const { pattern, key, ingredients, result, output = result, ...rest } = value
-  if (isPlain(output) && Object.keys(output).every(one => one === 'id' || one === 'count')) Object.assign(rest, { count: output.count ?? rest.count, output: output.id })
-  else rest.output = output
-  if (pattern !== undefined) rest.shaped = { pattern, key }
-  else if (key !== undefined) rest.key = key
-  if (ingredients !== undefined) rest.shapeless = ingredients
   return rest
 }
 // A button can have its picture beside it: `{ text: 'Sword', picture: 'iron_sword' }`.
@@ -236,7 +226,7 @@ const kinds = {
       if (!isObject(value) || Array.isArray(value)) {
         // (`setNameTag(player, '[VIP] ')`)
         const [one, [ofOne] = []] = Object.entries(of)[0] ?? []
-        const meant = typeof value === 'string' && ofOne === 'string' ? `: did you mean { ${one}: ${shown(value)} }?` : ''
+        const meant = typeof value === 'string' && (ofOne === 'string' || (types[ofOne]?.[0] === 'enum' && types[ofOne][1].includes(spelled(value)))) ? `: did you mean { ${one}: ${shown(value)} }?` : ''
         wrong(where, `an object with ${some(Object.keys(of))}${meant}`, value)
       }
       if (short && value[short] === undefined) value = inFull(value, where)

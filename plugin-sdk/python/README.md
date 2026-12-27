@@ -116,7 +116,7 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
   what players see then, as it is beside an `id`: `{"id": "ruby", "name": "Big Ruby", "texture": file("ruby.png")}`.
 - In a dict, what an item does, what a recipe takes and what lies in the land can stand beside the name:
   `{"name": "bun", "shapeless": ["wheat", "egg"], "output": "bun"}`. So can the traits of an item (`"lore": "Still warm"`,
-  `"rarity": "rare"`), and a recipe can look as in the game's files (`"pattern"`, `"key"`, `"ingredients"`, `"result"`).
+  `"rarity": "rare"`), and a recipe can look as in the game's files (`"pattern"`, `"key"`, `"ingredients"`, `"type": "smelting"`, `"result"`).
 - How likely an effect of a food is, or how often a sapling's tree is taken, can stand in it:
   `effects=[{"id": "speed", "duration": "10s", "chance": 0.5}]`. Left out, it is 1.
 - What has a name or a number and one thing more can be a dict: `enchantments={"sharpness": 5}`,

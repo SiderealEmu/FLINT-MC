@@ -186,6 +186,23 @@ test('what is left out is filled in', async () => {
   // Recipes as the game's files have them.
   const unnamed = await run("export default { content: { recipes: [{ result: 'my:ruby', cooking: { ingredient: 'dirt' } }, { ingredients: ['dirt'], result: { id: 'ruby', count: 2 } }, { name: 'ruby_3', shapeless: ['a'], output: 'b' }, { shapeless: ['b'], output: 'ruby' }] } }")
   assert.deepEqual(unnamed.plugin.content().recipes.map(({ name, output }) => [name, output]), [['ruby', 'my:ruby'], ['ruby_2', 'ruby'], ['ruby_3', 'b'], ['ruby_4', 'ruby']])
+  const typed = await run(`export default { content: { recipes: [
+    { type: 'minecraft:crafting_shaped', pattern: ['#'], key: { '#': { item: 'stick' } }, result: { item: 'a', count: 2 }, group: 'x' },
+    { type: 'shapeless', ingredients: [{ tag: 'planks' }, 'stick'], result: 'a' },
+    { shaped: ['#'], key: { '#': 'stick' }, output: 'a' },
+    { type: 'blasting', ingredient: 'a', result: 'b', cookingtime: 100, experience: 0.5 },
+    { type: 'campfire_cooking', input: 'a', result: 'b', time: '30s' },
+    { smelting: 'a', output: 'c' },
+    { type: 'smithing_transform', base: 'b', addition: 'a', result: 'd' },
+    { type: 'stonecutting', ingredient: 'stone', result: 'e' },
+  ] } }`)
+  const cooks = (ingredient, station, cookTicks, experience = 0.1) => ({ ingredient, stations: [station], cookTicks, experience })
+  assert.deepEqual(typed.plugin.content().recipes.map(({ name, input, count }) => [name, count, plain(input.val)]), [
+    ['a', 2, { pattern: ['#'], key: [['#', 'stick']] }], ['a_2', 1, ['#planks', 'stick']], ['a_3', 1, { pattern: ['#'], key: [['#', 'stick']] }],
+    ['b', 1, cooks('a', 'blast-furnace', 200, 0.5)], ['b_2', 1, cooks('a', 'campfire', 200)], ['c', 1, cooks('a', 'furnace', 200)],
+    ['d', 1, { base: 'b', addition: 'a' }], ['e', 1, 'stone'],
+  ])
+  await assert.rejects(run("export default { content: { recipes: [{ type: 'crafting_special_x', result: 'b' }] } }"), /"crafting_special_x" is none of shaped, shapeless/)
   const cooked = await run(`export default { content: { recipes: [
     { name: 'a', pattern: ['R', 'S'], key: { R: 'ruby', S: 'stick' }, result: 'wand' },
     { name: 'b', ingredients: ['redstone', 'diamond'], result: { id: 'ruby', count: 2 } },

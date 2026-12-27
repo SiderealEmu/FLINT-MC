@@ -371,7 +371,7 @@
       "alias": "aliases",
       "desc help about": "description"
     },
-    "custom-item": { "icon image picture": "texture", "stack-size max-stack-size max-count stack": "max-stack", "title label": "display-name", "id identifier": "name", "glow glowing enchanted": "glint",
+    "custom-item": { "icon image picture": "texture", "type kind": { "tool": { "kind": "sword", "tier": "iron" } }, "stack-size max-stack-size max-count stack": "max-stack", "title label": "display-name", "id identifier": "name", "glow glowing enchanted": "glint",
       "durability max-damage uses": { "held": { "durability": 100, "speed": 1 } }, "damage attack-damage sword": { "tool": { "kind": "sword", "tier": "iron", "attackDamage": 7 } }, "edible nutrition": { "food": { "nutrition": 4, "saturation": 0.5 } }, "armor": "armour",
       "tooltip": { "traits": { "description": ["Very old"] } }, "fuel burn-time": { "traits": { "burns": 200 } }
     },

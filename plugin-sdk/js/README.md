@@ -167,7 +167,7 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 - What an item does, what a recipe takes and what lies in the land can stand beside the name:
   `{ name: 'bun', texture, food: { nutrition: 2, saturation: 0.4 } }`, `{ name: 'bun', shapeless: ['wheat', 'egg'], output: 'bun' }`.
   So can its traits, `{ name: 'bun', texture, lore: 'Still warm', rarity: 'rare' }`, and a recipe can look as in the game's files:
-  `{ name: 'bun', pattern: ['WEW'], key: { W: 'wheat', E: 'egg' }, result: { id: 'bun', count: 2 } }`.
+  `{ name: 'bun', pattern: ['WEW'], key: { W: 'wheat', E: 'egg' }, result: { id: 'bun', count: 2 } }`, `{ type: 'smelting', ingredient: 'dough', result: 'bun' }`.
 - How likely an effect of a food is, or how often a sapling's tree is taken, can stand in it:
   `effects: [{ id: 'speed', duration: '10s', chance: 0.5 }]`, `trees: [{ feature: 'cherry', weight: 3 }]`. Left out, it is 1.
 - One thing alone will do for a list of one, and just its name for what needs no more than that: `lore: 'Very old'`,

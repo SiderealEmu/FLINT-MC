@@ -22,6 +22,30 @@ export interface CommandCall {
   /** The name it was called by. */
   command: string
 }
+/** What a plugin adds by its `id`: then its `name` is what players see. */
+export type WithId<Added> = Omit<Added, 'name' | 'displayName'> & { id: string; name?: string }
+/** A recipe. One without a `name` is called by what it makes. */
+export type Recipe = (Omit<CustomRecipe, 'name'> & { name?: string }) | GameRecipe
+/**
+ * A recipe as the game's own files have it: `{ type: 'smelting', ingredient: 'ruby_ore', result: 'ruby' }`. What has a `pattern` or
+ * `ingredients` needs no `type`.
+ */
+export interface GameRecipe {
+  name?: string
+  type?: 'shaped' | 'shapeless' | 'smelting' | 'blasting' | 'smoking' | 'campfire_cooking' | 'stonecutting' | 'smithing' | `minecraft:${string}`
+  pattern?: string[]
+  key?: Record<string, string>
+  ingredients?: string[]
+  /** What is cooked or cut. */
+  ingredient?: string
+  template?: string
+  base?: string
+  addition?: string
+  result: string | { id: string; count?: number }
+  /** How long it takes there: 200 ticks in a furnace, half as long in a blast furnace or smoker, three times on a campfire. */
+  cookingtime?: Time
+  experience?: number
+}
 /**
  * A part of a command: a word of it (`'give'`), or a name with what is to be typed there:
  * `{ to: 'players' }`, `{ count: { whole: [1, 64] } }`, `{ warp: { name: 'places' } }`.
