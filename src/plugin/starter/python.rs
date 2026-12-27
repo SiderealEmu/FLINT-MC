@@ -35,6 +35,7 @@ const FILES: &[(&str, &str)] = files! {
     "flint_plugin_build/__main__.py"
     "flint_plugin_build/build.py"
     "flint_plugin_build/generate.py"
+    "flint_plugin_build/reads.py"
     "flint_plugin_build/starter/hello.test"
     "flint_plugin_build/starter/plugin.py"
     "flint_plugin_build/starter/pyproject.toml"

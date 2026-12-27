@@ -124,26 +124,58 @@ def _answer(event: str, value):
     if value is None or value is True:
         return _ALLOW[event]
     try:
+        if event in ("join", "quit", "death") and isinstance(value, str) and value.lower() not in ("allow", "cancel", "unhandled"):
+            raise TypeError(f"what is returned for on.{event} is a text, and nobody reads it: `on.announce` can return ChatOutcome.Rewrite(...) for what all read of it")
         return _convert.convert(_flint_tables.events[event][2], "cancel" if value is False else value, f"what is returned for on.{event}")
     except Exception as error:
         failed(f"on.{event}", error)
         return _ALLOW[event]
 
 
+def _never_that(of: str, block: str) -> str | None:
+    """What to say of `block == "stone"` or `block == "minecraft:grass_block"`: a block is its whole id, with its state."""
+    try:
+        whole = server.turned_block(block, "none", "none")
+    except server.ServerError:
+        return f"there is no block {block!r}"
+    if whole == block:
+        return None
+    if "[" in whole:
+        return f"{of} is never {block!r}, but with its state, such as {whole!r}: {of}.startswith({whole.partition('[')[0] + '['!r}) asks for all of them"
+    return f"{of} is never {block!r}, but the whole id, {whole!r}"
+
+
+_too_late = set()
+
+
+def _answered_late(event: str, value):
+    """What an `async` function had to say after all, and nobody could wait for."""
+    if event in _too_late or value is None or value is True:
+        return
+    try:
+        _convert.convert(_flint_tables.events[event][2], "cancel" if value is False else value, event)
+    except Exception:
+        return  # (It never was an answer.)
+    _too_late.add(event)
+    server.log("warn", f"what on.{event} returned came too late: it had waited for something (`await`), and the event cannot wait. Decide before the first `await`")
+
+
 def _ask_all(event: str, *args):
     """Calls the functions for an event, until one has something to say to it but "let it happen"."""
     for run in on._handlers.get(event, ()):
-        result = call(f"on.{event}", run, *args)
+        result = call(f"on.{event}", run, *args, late=lambda value: _answered_late(event, value))
         if result is not None and result is not True:
             return result
     return None
 
 
 def _command(sender, name: str, args: list):
-    command = _commands.of(name)
+    command = _commands.of(name, args)
     if not command:
         return None
     asked = _commands.CommandCall(sender, name, args)
+    if command.refused(asked):
+        return Outcome.ALLOW
     try:
         done = call(f"/{name}", command.start, asked)
     finally:
@@ -152,7 +184,7 @@ def _command(sender, name: str, args: list):
 
 
 def _candidates(sender, name: str, args: list):
-    command = _commands.of(name)
+    command = _commands.of(name, args[:-1])
     if not command:
         return None
     typed = args[-1].lower() if args else ""
@@ -182,6 +214,7 @@ def _job_over(job, _, end):
 _first = {
     "command": _command,
     "timer": _timer,
+    "chunks_ready": lambda chunks: _loop.arrived("land", _loop.land_of(chunks), chunks),
     "form_response": lambda player, form, response: _loop.arrived("form", form, response),
     "menu_click": lambda player, menu, slot, click: _menus.clicked(menu, slot, click),
     "menu_close": lambda player, menu, items: _menus.closed(menu, items),
@@ -287,12 +320,19 @@ class _Plugin:
         try:
             for level, line in _building:
                 server.log(level, line)
+            for place, of, block in _flint_project.blocks:
+                if why := _never_that(of, block):
+                    server.log("warn", f"{place}: {why}")
             for command in _commands.commands.values():
-                server.register_command(command.spec)
+                if command.words and command.spec.permission:
+                    server.register_permission({"node": command.spec.permission, "description": f"/{command.name}", "default_level": command.spec.op_level})
+            for spec in _commands.specs():
+                server.register_command(spec)
             _words.register()
             _loop.start_early()
             for run in on._handlers.get("enable", ()):
-                result = run()
+                with _loop.running():
+                    result = run()
                 if hasattr(result, "__await__"):
                     # One that waits for something goes on later: from then on its errors are logged.
                     task = loop.create_task(result, name="on.enable")
@@ -300,7 +340,7 @@ class _Plugin:
                     if task.done():
                         task.result()
                 loop.run_ready()
-        except Exception as error:
+        except (Exception, SystemExit) as error:
             raise Err(trace(error)) from None
 
     def disable(self):

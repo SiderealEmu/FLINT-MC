@@ -15,17 +15,17 @@ export const witPath = join(api, 'wit', 'flint.wit')
 // from too. A list, a flag and an optional field are not there: they are empty, false and none
 // unless that file says otherwise. Whatever else is missing in it has to be given. (`calls`: the
 // same of what calls take at their end.)
-const { calls: ends, times, data, 'said-otherwise': otherwise, 'speaks-for': speaks, elsewhere, instead, ...defaults } = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
+const { calls: ends, times, data, 'said-otherwise': otherwise, 'read-otherwise': reads, 'speaks-for': speaks, elsewhere, instead, ...defaults } = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
 
 /** The numbers of players and other entities: these take the player or the entity as well. */
 const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner', 'player', 'shooter', 'target', 'vehicle', 'viewer', 'who'])
 
 /** What stands for these as well. */
 const ALSO = { 'button-picture': '  | (string & {})\n', dimension: '  | `${string}:${string}`\n', 'block-drops': '  | BlockDrop | Array<BlockDrop | string> | (string & {})\n', leftover: '  | (string & {})\n' }
-const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point' }
+const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point', flight: 'boolean' }
 /** What scripts may leave out though the API wants it, and what it is then. */
 const titled = { 'display-name': "as its `name` says: 'Ruby Ore' for `ruby_ore`" }
-const SPARED = { 'custom-item': titled, 'custom-block': titled, 'custom-mob': titled, 'custom-enchantment': titled, drawing: { dimension: 'where `at` is, or the overworld' } }
+const SPARED = { 'custom-item': titled, 'custom-block': titled, 'custom-mob': titled, 'custom-enchantment': titled, drawing: { dimension: 'where `at` is, or the overworld' }, 'item-menu': { rows: 'as many as its slots need' } }
 
 const known = (api, type) => {
   const found = api.types.get(type.name)
@@ -125,7 +125,18 @@ export function tables(api, unnamed = []) {
   const others = Object.fromEntries(Object.entries(elsewhere).map(([word, meant]) => [camel(word), meant.map(camel)]))
   // What each is told, by the names in flint.wit.
   const told = Object.fromEntries(api.events.map(e => [camel(e.name), e.params.map(p => camel(p.name))]))
-  const out = { version: api.version, types, functions, events, told, others, unnamed, instead: insteadOf(), otherwise: saidOtherwise(api), speaks: Object.fromEntries(Object.entries(speaks).map(([of, field]) => [pascal(of), camel(field)])) }
+  const kinds = Object.fromEntries(api.events.map(e => [camel(e.name), e.params.map(p => compact(api, p.type))]))
+  // What each call gives. (An error is thrown.)
+  const gives = Object.fromEntries(
+    api.functions.flatMap(({ name, result }) => {
+      const type = result && real(api, result)
+      const given = type?.is === 'result' ? type.ok : type
+      return given ? [[camel(name), compact(api, given)]] : []
+    }),
+  )
+  // What else people call what they read of a player, an item...
+  const readAs = Object.fromEntries(Object.entries(reads).map(([of, own]) => [pascal(of), Object.fromEntries(Object.entries(own).flatMap(([names, is]) => names.replaceAll('-', '').split(' ').map(one => [one, camel(is)])))]))
+  const out = { version: api.version, types, functions, events, told, kinds, gives, reads: readAs, others, unnamed, instead: insteadOf(), otherwise: saidOtherwise(api), speaks: Object.fromEntries(Object.entries(speaks).map(([of, field]) => [pascal(of), camel(field)])) }
   return Object.entries(out).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)}\n`).join('')
 }
 
@@ -238,6 +249,8 @@ export function declarations(api) {
         const list = /[|{]/.test(inner) ? `Array<${inner}>` : `${inner}[]`
         // What has a name or a number and one thing more can be written as an object, too.
         const [name, it, ...more] = (item.is === 'named' && api.types.get(item.name).kind === 'record' && api.types.get(item.name).members) || []
+        // (Items of a menu that say no slot lie in a row.)
+        if (saying && inner === 'MenuItemLike') return `(ItemLike | (ItemStackLike & { slot?: number }) | MenuItemLike)[] | MenuItemLike | Record<number, ItemLike>`
         if (saying && it && !more.length && ['string', 'u32'].includes(real(api, name.type).is)) return `${list} | ${inner} | Record<${real(api, name.type).is === 'u32' ? 'number' : 'string'}, ${ts(it.type, saying)}>`
         // One alone will do.
         if (saying && (['string', 'named'].includes(item.is) || share(item))) return `${list} | ${inner}`
@@ -339,14 +352,14 @@ export function declarations(api) {
     const last = f.params.length ? real(api, f.params.at(-1).type) : undefined
     const rest = last?.is === 'option' ? real(api, last.of) : last
     const [begins] = rest?.is === 'named' && known(api, rest).kind === 'record' ? known(api, rest).members : []
-    const apart = begins && real(api, begins.type).is === 'string' ? `  ${camel(f.name)}(${[params(f.params.slice(0, -1), left, f.name).replaceAll('?: ', ': '), `${camel(f.params.some(p => p.name === begins.name) ? f.params.at(-1).name : begins.name)}: string`, `more: Omit<${nameOf(rest.name, true)}, '${camel(begins.name)}'>`].filter(Boolean).join(', ')})${back}` : ''
+    const apart = begins && real(api, begins.type).is === 'string' ? `  ${camel(f.name)}(${[params(f.params.slice(0, -1), left, f.name).replaceAll('?: ', ': '), `${camel(f.params.some(p => p.name === begins.name) ? f.params.at(-1).name : begins.name)}: string`, `more: Omit<${nameOf(rest.name, true)}, '${camel(begins.name)}'>${rest.name === 'item-stack' ? ' | number' : ''}`].filter(Boolean).join(', ')})${back}` : ''
     return `${head}(${params(f.params, left, f.name)})${back}${more}${apart}`
   })
   parts.push(`/** Everything a plugin can ask the server for. */\nexport interface Server {\n${calls.join('')}}\n`)
   const events = api.events.map(e => {
     const answer = ts(e.result, true)
-    const yes = real(api, e.result).is === 'named' ? ' | boolean' : ''
-    return `${comment(e.doc, '  ')}  ${camel(e.name)}?(${params(e.params)}): ${answer}${yes} | void | Promise<void>\n`
+    const all = `${answer}${real(api, e.result).is === 'named' ? ' | boolean' : ''} | void`
+    return `${comment(e.doc, '  ')}  ${camel(e.name)}?(${params(e.params)}): ${all} | Promise<${all}>\n`
   })
   parts.push(`/** What a plugin can be told of. */\nexport interface Events {\n${events.join('')}}\n`)
   return parts.join('\n')
@@ -369,9 +382,10 @@ export function strayDefaults(api) {
   const caseOf = (of, name) => speaks[of] && known(api, api.types.get(of).members.find(m => m.name === speaks[of]).type).members.some(m => m.name === name)
   const strayFields = Object.entries(otherwise).flatMap(([of, own]) =>
     Object.entries(own).flatMap(([names, is]) => [...(typeof is === 'string' && !has(of, is) && !caseOf(of, is) ? [is] : []), ...names.split(' ').filter(one => has(of, one))]).map(one => `${of}.${one}`))
+  const strayReads = Object.entries(reads).flatMap(([of, own]) => Object.entries(own).flatMap(([names, is]) => [...(has(of, is.split('.')[0]) ? [] : [is]), ...names.split(' ').filter(one => has(of, one))]).map(one => `${of}.${one}`))
   const straySpeaks = Object.entries(speaks).filter(([of, field]) => !has(of, field)).map(([of, field]) => `${of}.${field}`)
   const stray = Object.entries(defaults).flatMap(([type, fields]) => Object.keys(fields).filter(field => !all.get(type)?.has(field)).map(field => `${type}.${field}`))
   // (Only the last values of a call can be left out.)
   const last = new Map(api.functions.map(f => [f.name, new Set(f.params.filter((_, i, left = whenLeftOff(api, f)) => left[i] !== undefined).map(p => p.name))]))
-  return [...stray, ...strayFields, ...straySpeaks, ...strayTimes, ...strayWords, ...strayCalls, ...Object.entries(ends).flatMap(([call, values]) => Object.keys(values).filter(value => !last.get(call)?.has(value)).map(value => `${call}(${value})`))]
+  return [...stray, ...strayFields, ...strayReads, ...straySpeaks, ...strayTimes, ...strayWords, ...strayCalls, ...Object.entries(ends).flatMap(([call, values]) => Object.keys(values).filter(value => !last.get(call)?.has(value)).map(value => `${call}(${value})`))]
 }

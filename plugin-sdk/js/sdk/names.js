@@ -65,7 +65,7 @@ export const things = {}
 export const elsewhere = { calls: {} }
 
 /** What scripts and plugins are written with, by name: the functions of `flint-plugin` among them. */
-const written = ['after', 'Area', 'ask', 'cancel', 'console', 'db', 'Dice', 'every', 'fetch', 'findPlace', 'itemData', 'job', 'Noise', 'openMenu', 'plugin', 'server', 'settings', 'sleep', 'snbt', 'storage', 'text']
+const written = ['after', 'Area', 'ask', 'cancel', 'console', 'db', 'Dice', 'every', 'fetch', 'findPlace', 'itemData', 'job', 'Noise', 'openMenu', 'plugin', 'server', 'settings', 'sleep', 'snbt', 'storage', 'text', 'whenLoaded']
 
 const notHere = {
   module: 'a plugin says what it is with `export default plugin({ ... })`',
@@ -77,8 +77,21 @@ const notHere = {
 }
 const same = { exports: 'module', document: 'window', fs: 'process', __dirname: 'process' }
 
+/** What there is in place of a module that a script cannot import. */
+export function inPlaceOf(module) {
+  const [name] = module.replace(/^node:/, '').split('/')
+  if (/^@minecraft\/server-ui/.test(module)) return '`await ask(player, { title, body, buttons })` asks with a form'
+  if (name === '@minecraft') return 'what the game does is `server` here, and events are functions of the plugin, such as onJoin(player) { ... }'
+  if (/^(fs|path|os|process|child_process|worker_threads)$/.test(name)) return notHere.process
+  if (/^(https?|axios|node-fetch|undici|request|got)$/.test(name)) return notHere.XMLHttpRequest
+  if (/sqlite|^(mysql2?|pg|mongodb|mongoose|knex|sequelize|lowdb)$/.test(name)) return '`db` is a database of the plugin\'s own, and `storage` keeps things by their names'
+  if (/^(util|events|buffer|crypto|timers|assert|url|stream|net|ws)$/.test(name)) return 'plugins run in the server and not in Node.js'
+  return 'a package from npm needs a plugin that is built (`flint-plugin build`)'
+}
+
 /** What to write in place of a name that stands alone and means nothing. */
 export function undefinedName(name) {
+  if (/^_*(log|logger|logging|print|println)$/i.test(name)) return `there is no ${name}: \`console.log(...)\` writes into the log, and \`console.warn(...)\` a warning`
   const why = notHere[same[name] ?? name]
   if (why) return `there is no ${name} here: ${why}`
   const called = Object.keys(things.server).filter(one => apart(name.toLowerCase(), one.toLowerCase()) <= Math.floor(name.length / 5))
@@ -93,6 +106,7 @@ export function missing(of, name) {
   if (of === 'server' && /^(on|once|addListener|addEventListener|listen|subscribe|register(Events?|Listener))$/.test(name)) return `there is no server.${name}: events are functions of the plugin, such as onJoin(player) { ... } beside its name`
   if (of === 'server' && /^(command|addCommand)$/.test(name)) return `there is no server.${name}: commands belong to the plugin, such as commands: { heal: ({ player }) => { ... } } beside its name`
   if (of === 'server' && written.includes(name)) return `there is no server.${name}: \`${name}\` stands by itself, without \`server\``
+  if (of === 'db') return `there is no db.${name}: did you mean db.all(sql, ...) or db.get(sql, ...), which ask, or db.run(sql, ...), which changes something?`
   const all = Object.keys(things[of])
   const said = hint(name, all, of === 'server' && elsewhere.calls, one => `${of}.${one}`)
   return `there is no ${of}.${name}${said ? `: ${said}` : all.length < 9 ? `, but ${all.join(', ')}` : ''}`

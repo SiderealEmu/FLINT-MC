@@ -7,7 +7,7 @@ import { namedIn, unknownIn, writeTypes } from '../lib/build.mjs'
 import { strayDefaults, witPath } from '../lib/generate.mjs'
 import { camel, readWit, witOf } from '../lib/wit.mjs'
 import { scriptTypes } from '../scripts/types.mjs'
-import { missing, nothingAt, things, undefinedName } from '../sdk/names.js'
+import { inPlaceOf, missing, nothingAt, things, undefinedName } from '../sdk/names.js'
 import { api, root } from './run.mjs'
 
 test('flint.wit is read whole', () => {
@@ -84,10 +84,12 @@ test('names that are only elsewhere are told with what belongs in their place', 
     for (const name of ['broadcast', 'brodcast']) assert.equal(undefinedName(name), `there is no ${name}: did you mean server.broadcast?`)
     assert.match(undefinedName('module'), /there is no module here: .*`export default plugin/)
     assert.equal(undefinedName('xyzzy'), undefined)
+    assert.match(undefinedName('logger'), /`console.log\(\.\.\.\)` writes into the log/)
     assert.match(missing('server', 'on'), /there is no server.on: events are functions of the plugin/)
     assert.equal(missing('server', 'broadcast'), undefined)
     assert.match(nothingAt('event', 'player'), /^there is no event.player: an event is told of everything by itself, such as onJoin/)
     assert.equal(nothingAt('shop', 'data'), undefined)
+    for (const [module, why] of [['@minecraft/server', /`server` here/], ['@minecraft/server-ui', /ask\(player/], ['node:fs', /not in Node.js: `settings`/], ['axios', /await fetch/], ['better-sqlite3', /`db` is a database/], ['express', /from npm/]]) assert.match(inPlaceOf(module), why)
   } finally {
     delete things.server
   }
@@ -112,8 +114,9 @@ export default plugin({
     three: { forms: [['give', { to: 'players' }, { count: { whole: [1, 64] } }], [{ name: 'on', takes: 'yes-no' }]], run: ({ given }) => server.refuse(String(given.count)) },
     // @ts-expect-error nothing takes that
     four: { forms: [[{ to: 'everybody' }]], run: () => {} },
-    // @ts-expect-error a command has to do something
-    two: {},
+    // @ts-expect-error what a command does is a function
+    two: { run: 5 },
+    five: { description: 'Arenas', join({ player, args }, name = 'main') { return name + args.length + player?.name }, admin: { reset: ({ reply }) => reply('done'), set: { opLevel: 2, forms: '<name:text>', run: ({ given }, name) => given.name + name } } },
   },
   settings: {
     welcome: { toggle: true, about: 'Greet players who join.' },

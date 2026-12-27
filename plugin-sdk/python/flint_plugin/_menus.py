@@ -59,7 +59,7 @@ class OpenMenu:
 
 
 def open_menu(player, menu=None, **menu_of) -> OpenMenu:
-    """Shows an item menu (an `ItemMenu`, or what is in one: `open_menu(player, title="Shop", rows=1, items=...)`),
+    """Shows an item menu (an `ItemMenu`, or what is in one: `open_menu(player, title="Shop", items=["bread", "apple"])`),
     whose clicks can be waited for:
 
         async for click in open_menu(player, shop):

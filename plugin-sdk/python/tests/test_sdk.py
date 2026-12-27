@@ -58,6 +58,11 @@ class Says(unittest.TestCase):
         self.assertEqual(self.sent("spawn_particle", "flame", (1, 2, 3))[2:], [1, t.Vec3(0, 0, 0), 0.0, None])
         self.assertEqual(self.sent("raycast", (1, 2, 3), (0, 1, 0), 5)[3:], [t.RayStops.BLOCKS, None])
         self.assertEqual(self.sent("translate", "key"), ["key", [], "en_us"])
+        self.assertEqual([self.sent("set_flight", 1, value) for value in (True, {"allowed": True, "speed": 2})], [[1, self.t.Flight(True, False, speed)] for speed in (1, 2)])
+        with self.assertRaisesRegex(TypeError, r"^set_slot: slot is 'mainhand', not a whole number: 0 to 8 are"):
+            self.sent("set_slot", 1, "mainhand", None)
+        with self.assertRaisesRegex(TypeError, r"not a whole number.* \(schedule takes delay, period\): `after\(20, run\)`"):
+            self.sent("schedule", 20, print)
         self.assertEqual(self.sent("give_item", 1, {"id": "sword", "enchantments": {"sharpness": 5}})[1].enchantments, [t.Enchantment("sharpness", 5)])
         # What has a slot and an item, the same way.
         shop = self.sent("show_menu", 1, {"title": "Shop", "rows": 1, "items": {0: "diamond", 8: "bread"}})[1]
@@ -119,6 +124,10 @@ class Says(unittest.TestCase):
         steve = SimpleNamespace(id=1, name="Steve")
         self.assertEqual(said(lambda: steve.send_message("Hi")), "AttributeError: 'types.SimpleNamespace' object has no attribute 'send_message': did you mean server.send_message(player, ...)?")
         self.assertIn("server.give_item(player, ...)?", said(lambda: steve.give("diamond")))
+        real = self.run_.player()
+        for ask, meant in {(lambda: real.hp): "health", (lambda: real.x): "location.x", (lambda: real.is_sneaking): "sneaking", (lambda: t.ItemStack("bread").amount): "count"}.items():
+            self.assertRegex(said(ask), rf"^AttributeError: .* has no attribute '\w+': did you mean {meant}\?$")
+        self.assertRegex(said(lambda: (5).name), r"'int' object has no attribute 'name': that number is the id of .* server.get_entity\(id\)")
         self.assertEqual(said(lambda: broadcast("Hi")), "NameError: there is no broadcast: did you mean server.broadcast?")  # noqa: F821
         self.assertEqual(said(lambda: brodcast("Hi")), "NameError: there is no brodcast: did you mean server.broadcast?")  # noqa: F821
         self.assertEqual(said(lambda: importlib.import_module("nothing_like_it")), "ModuleNotFoundError: No module named 'nothing_like_it'")
@@ -283,16 +292,103 @@ class Events(unittest.TestCase):
         self.assertEqual(run.events.on_join(steve), t.Outcome.UNHANDLED, "an event it has nothing for")
         self.assertEqual(text(run.disable()), "bye")
 
+    def test_functions_take_what_they_name(self):
+        run = Run("""
+            from flint_plugin import *
+            for code in ("", "player", "attacker, player", "p, a", "who, attacker", "p, amount, c, a, me=9", "*all", "a, b=7", "attacker, more=8, *, cause"):
+                names = ", ".join(part.strip("* ").split("=")[0] for part in code.split(",") if part.strip(" *"))
+                exec(f"def x({code}): server.log('info', ' '.join(map(str, [{names}])))")
+                on.damage(x)
+        """)
+        run.enable()
+        run.events.on_damage("P", 1.5, "fire", 3)
+        self.assertEqual([line for _, _, line in run.take()], ["", "P", "3 P", "P 1.5", "P 3", "P 1.5 fire 3 9", "('P', 1.5, 'fire', 3)", "P 7", "3 8 fire"])
+
+    def test_an_answer_that_need_not_wait_is_in_time(self):
+        run = Run("""
+            from flint_plugin import *
+
+            @on.chat
+            async def chat(player, message):
+                if message == "bad": return False
+                await sleep(1)
+                if message == "late": return False
+                return 7
+        """)
+        run.enable()
+        allow, cancel = run.types.ChatOutcome.ALLOW, run.types.ChatOutcome.CANCEL
+        self.assertEqual([run.events.on_chat(run.player(), word) for word in ("bad", "7", "late", "late")], [cancel, allow, allow, allow])
+        run.take()
+        for number in (1, 2, 3):
+            run.events.on_timer(number)
+        self.assertEqual([line[:40] for _, _, line in run.take()], ["what on.chat returned came too late: it "])
+
+    def test_words_are_as_good_as_their_texts(self):
+        run = Run("from flint_plugin import *", dimensions=[SimpleNamespace(dimension=None, id="mypack:moon")])
+        t = run.types
+        mode = t.GameMode.SURVIVAL
+        self.assertTrue(mode == "survival" and "Survival" == mode and mode == t.GameMode.SURVIVAL and mode != "creative" and mode != t.GameMode.CREATIVE and mode != 1)
+        self.assertTrue(t.Hand.MAIN_HAND == "main_hand" == t.Hand.MAIN_HAND and t.Hand.MAIN_HAND == "main-hand")
+        self.assertEqual((f"{mode}", {mode: 1}["survival"], {"creative", "survival"} & {mode}), ("survival", 1, {"survival"}))
+        run.enable()
+        nether = t.Dimension.NETHER
+        self.assertTrue(nether == "minecraft:the_nether" and nether == "the_nether" and nether == "nether" and nether != "overworld" and nether != "mypack:sun" and nether == t.Dimension.NETHER)
+        self.assertEqual(f"{nether}", "minecraft:the_nether")
+
+    def test_blocks_that_nothing_ever_is_are_told(self):
+        whole = {"stone": "minecraft:stone", "minecraft:stone": "minecraft:stone", "minecraft:oak_log": "minecraft:oak_log[axis=y]"}
+        run = Run("from flint_plugin import *", turned_block=lambda block, *_: whole[block])
+        run.enable()
+        said = [run.sdk._run._never_that("block", block) for block in whole]
+        self.assertEqual(said[:2], ["block is never 'stone', but the whole id, 'minecraft:stone'", None])
+        self.assertIn("such as 'minecraft:oak_log[axis=y]': block.startswith('minecraft:oak_log[') asks", said[2])
+
+    def test_what_python_has_and_a_plugin_has_not(self):
+        run = Run("""
+            import asyncio, sys, threading, time
+            from flint_plugin import *
+
+            async def later():
+                server.log("info", "later")
+
+            @on.join
+            def hello(player):
+                asyncio.create_task(later())
+                time.sleep(1)
+                time.sleep(2)
+
+            @on.quit
+            def bye(player):
+                asyncio.run(later())
+
+            @on.death
+            def dead(player):
+                raise RuntimeError("can't start new thread")
+
+            @on.respawn
+            def back(player):
+                sys.exit(1)
+        """)
+        run.enable()
+        run.events.on_join(1)
+        self.assertEqual([line[:44] for _, _, line in run.take()], ["`time.sleep` does not wait here, or the whol", "later"])
+        for event, takes, why in [("quit", 1, "so there is no `asyncio.run`: "), ("death", 2, "new thread: a plugin has one thread"), ("respawn", 1, "on.respawn failed: SystemExit: 1")]:
+            getattr(run.events, f"on_{event}")(*[1] * takes)
+            self.assertIn(why, text(run.take()))
+
     def test_names_and_parameters_are_looked_at(self):
         for source, said in [
             ("@on.jion\ndef x(player): pass", "there is no event `on.jion`: did you mean join"),
             # (As other servers call them.)
             ("@on.player_leave\ndef x(player): pass", "there is no event `on.player_leave`: did you mean quit?"),
             ("@on.tick\ndef x(): pass", "there is no event `on.tick`: did you mean @every(1) before a function?"),
-            ("@on.join\ndef x(): pass", "`x` is for on.join, so it has to take (player)"),
+            ("@on.join\ndef x(player, message): pass", "`x` is for on.join, which tells it (player): it can take those of them that it needs"),
+            ("@on.damage\ndef x(event): pass", "`x` is for on.damage, which tells it (player, amount, cause, attacker): it can"),
+            ("@on.enable\ndef x(server): pass", "`x` is for on.enable, which tells it nothing: it cannot take anything"),
             ("content(itms=[])", "content() has no 'itms', only items, "),
             ("content(items=[CustomItem('a', 'A', b'', max_stack='many')])", "content.items[0].max_stack is 'many', not a whole number"),
             ("about(nam='x')", "about() knows no 'nam'"),
+            ("@command('a b')\ndef a(call): pass\n@command('a')\ndef c(call): pass\n@command('a b')\ndef b(call): pass", "there are two commands `a b`"),
             ("@command\ndef a(call): pass\n@command('a')\ndef b(call): pass", "there are two commands `a`"),
         ]:
             with self.assertRaises(RuntimeError) as caught:
@@ -331,6 +427,93 @@ class Events(unittest.TestCase):
         self.assertEqual([block.drops for block in adds.blocks], [t.BlockDrops.Items(ruby), t.BlockDrops.Several([ruby, t.BlockDrop("stick", chance=0.5)]), t.BlockDrops.NOTHING])
         self.assertEqual([(file.path, file.contents) for file in adds.world_files], [("minecraft/tags/block/logs.json", b'{"values": ["test:log"]}')])
 
+
+    def test_menus_have_the_rows_they_need(self):
+        run = Run(
+            """
+            from flint_plugin import *
+
+            @on.join
+            def joins(player):
+                for items in (["bread", {"id": "apple", "count": 2}, None, {"slot": 12, "id": "stick"}, {"slot": 20, "item": "stone"}, ItemStack("dirt")], {53: "bread"}, []):
+                    server.show_menu(player, {"title": "a", "items": items})
+                open_menu(player, title="a", open=[{"slot": 9, "what": "take"}])
+            """,
+            show_menu=5,
+        )
+        run.plugin.enable()
+        run.events.on_join(run.player())
+        menus = [asked[2] for asked in run.take()]
+        self.assertEqual([(menu.rows, [(one.slot, one.item.id, one.item.count) for one in menu.items]) for menu in menus], [
+            (3, [(0, "bread", 1), (1, "apple", 2), (12, "stick", 1), (20, "stone", 1), (5, "dirt", 1)]),
+            (6, [(53, "bread", 1)]),
+            (1, []),
+            (2, []),
+        ])
+
+    def test_land_that_nobody_is_near(self):
+        run = Run(
+            """
+            from flint_plugin import *
+
+            @on.enable
+            async def start():
+                chunks = await when_loaded((20, 64, -1), (-1, 0, 3))
+                server.log("info", str(len(chunks)))
+                await when_loaded((0, 0, 0))
+            """,
+        )
+        run.plugin.enable()
+        ((_, chunks),) = run.take()
+        self.assertEqual([(chunk.x, chunk.z) for chunk in chunks], [(-1, -1), (-1, 0), (0, -1), (0, 0), (1, -1), (1, 0)])
+        self.assertEqual(run.events.on_chunks_ready(chunks), run.types.Outcome.ALLOW)
+        self.assertEqual([(asked[0], asked[-1] if asked[0] == "log" else len(asked[1])) for asked in run.take()], [("log", "6"), ("hold_chunks", 1)])
+
+    def test_words_behind_a_command(self):
+        run = Run(
+            """
+            from typing import Annotated
+            from flint_plugin import *
+
+            @command("arena join")
+            def join(call, name: str = "main"): return f"{call.player.name} {call.args} {name}"
+
+            @command("arena delete", aliases=["remove"], op_level=2)
+            def delete(call, name: str, count: Annotated[int, range(1, 9)] = 1): return f"{name} {count}"
+
+            @command(description="Arenas")
+            def arena(call, *more: str): return f"arena {more}"
+
+            @command("arena admin info", permission="test.info")
+            def info(call): "Says it"; return "told"
+
+            @command("plain set")
+            def set_it(call): return "set"
+
+            @delete.complete
+            def names(call): return [f"x{call.args}"]
+            """,
+            has_permission=False,
+        )
+        run.plugin.enable()
+        t, V = run.types, run.types.CommandValue
+        node, arena, plain = [asked[1] for asked in run.take()]
+        self.assertEqual((node.node, node.description, node.default_level), ("test.info", "/arena admin info", 0))
+        forms = lambda spec: [" ".join(part.name if part.takes == t.CommandTakes.WORD else f"<{part.name}>" for part in form) for form in spec.forms]
+        self.assertEqual(forms(arena), ["", "<more>", "join", "join <name>", "delete <name>", "delete <name> <count>", "remove <name>", "remove <name> <count>", "admin info"])
+        self.assertEqual((arena.name, arena.description, plain.name, forms(plain)), ("arena", "Arenas", "plain", ["", "set"]))
+        steve, chief = run.player(), run.player(op_level=2)
+        self.assertEqual(run.command("arena", steve), [("reply", "arena ()")])
+        self.assertEqual(run.command("arena a b", steve, more=V.Text("a b")), [("reply", "arena ('a', 'b')")])
+        self.assertEqual(run.command("arena join", steve, join=V.Text("join")), [("reply", "Steve [] main")])
+        self.assertEqual(run.command("arena join x", steve, join=V.Text("join"), name=V.Text("x")), [("reply", "Steve ['x'] x")])
+        self.assertEqual(run.command("arena remove x 2", steve), [("refuse", "You may not use /arena delete")])
+        self.assertEqual(run.command("arena remove x 2", chief, remove=V.Text("remove"), name=V.Text("x"), count=V.Whole(2)), [("reply", "x 2")])
+        self.assertEqual(run.command("arena delete x", delete=V.Text("delete"), name=V.Text("x")), [("reply", "x 1")])
+        self.assertEqual([asked for asked in run.command("arena admin info", steve) if asked[0] != "has_permission"], [("refuse", "You may not use /arena admin info")])
+        self.assertEqual((run.command("plain"), run.answer), ([], t.Outcome.CANCEL))
+        self.assertEqual(run.command("plain set"), [("reply", "set")])
+        self.assertEqual(run.events.on_complete(t.CommandSender.CONSOLE, "arena", ["remove", "x"]), ["x['x']"])
 
     def test_settings(self):
         kept = {}
@@ -451,6 +634,7 @@ class Commands(unittest.TestCase):
     def test_parts_become_parameters(self):
         run, t, V = self.run_, self.run_.types, self.run_.types.CommandValue
         steve = V.Player(run.player())
+        self.assertEqual(f"{run.player()} left", f"{run.player().name} left")
         self.assertEqual(run.command("reward Steve 3 for the bridge", who=steve, count=V.Whole(3), reason=V.Text("for the bridge")), [("reply", "Steve 3 for the bridge")])
         self.assertEqual(run.command("reward Steve", who=steve), [("reply", "Steve 1 for nothing")])
         self.assertEqual(run.command("prize Steve", who=steve), [("reply", "Steve 1 for nothing")])
@@ -648,6 +832,12 @@ class Waiting(unittest.TestCase):
 
 
 class Keeping(unittest.TestCase):
+    def test_a_command_that_nobody_ran_is_told_of(self):
+        run = Run("from flint_plugin import *\n@command\ndef heal(call): server.set_health(call.player, 20)\n@command\nasync def who(it): it.reply(it.player.name)")
+        run.plugin.enable()
+        for name, given, said in (("heal", "call", "entity is None, not an entity or its id"), ("who", "it", "has no attribute 'name'")):
+            self.assertRegex(run.command(name, None)[-1][2], f"/{name} failed: .*{said}.* \\(no player ran /{name}: `{given}.player` is None then\\)")
+
     def test_storage_and_the_database(self):
         kept = {}
         run = Run(
@@ -661,11 +851,32 @@ class Keeping(unittest.TestCase):
         self.assertEqual((kept, storage["a"], storage.get("c", 3), "n" in storage, len(storage), sorted(storage)), ({"a": '{"b":[1,null]}', "n": "5"}, {"b": [1, None]}, 3, True, 2, ["a", "n"]))
         del storage["a"]
         self.assertRaises(KeyError, lambda: storage["a"])
+        # Places and items, as they are.
+        steve = run.player()
+        storage["homes"] = {"mine": steve.location, "all": [t.ItemStack("bread", 2), t.GameMode.CREATIVE, t.Dimension.NETHER, t.DbValue.Integer(5), t.DbValue.NULL]}
+        kept_home, (bread, *rest) = storage["homes"]["mine"], storage["homes"].all
+        self.assertEqual((kept_home.x, kept_home["dimension"], bread.id, bread.count, rest), (0.5, "minecraft:overworld", "bread", 2, ["creative", "minecraft:the_nether", {"integer": 5}, "null"]))
+        run.sdk.server.teleport(steve, kept_home)
+        self.assertEqual(run.take()[-1][2], steve.location)
+        run.sdk.server.give_item(steve, bread)
+        self.assertRaisesRegex(AttributeError, "there is no w: it has", lambda: kept_home.w)
+        self.assertRaisesRegex(TypeError, "storage keeps numbers", lambda: storage.update(a={1, 2}))
         run.take()
         run.answers["db_query"] = t.DbRows(["name", "points"], [[t.DbValue.Text("Steve"), t.DbValue.Integer(3)], [t.DbValue.NULL, t.DbValue.Real(0.5)]])
         self.assertEqual(db.all("SELECT", 1, "x", None, 2.5, b"y"), [{"name": "Steve", "points": 3}, {"name": None, "points": 0.5}])
         self.assertEqual(run.take(), [("db_query", "SELECT", [t.DbValue.Integer(1), t.DbValue.Text("x"), t.DbValue.NULL, t.DbValue.Real(2.5), t.DbValue.Blob(b"y")])])
         self.assertEqual(db.get("SELECT")["name"], "Steve")
+        # As Python's own sqlite3 has it.
+        self.assertEqual((db.get("SELECT")[0], db.get("SELECT")[-1]), ("Steve", 3))
+        run.take()
+        sent = lambda *values: (db.all(*values), run.take()[0][2])[1]
+        one, two = t.DbValue.Integer(1), t.DbValue.Integer(2)
+        self.assertEqual([sent("? ?", (1, 2)), sent("? ?", [1, 2]), sent("SELECT ':c' WHERE a = :b AND b = :a OR c = :b", {"a": 1, "b": 2})], [[one, two], [one, two], [two, one]])
+        for values, said in [((("a", 1), 2), "json.dumps"), (({"b": 1},), "the statement asks for :a, and there is only b")]:
+            with self.assertRaisesRegex(TypeError, said):
+                db.all("SELECT :a", *values)
+        with self.assertRaisesRegex(KeyError, "coins: the row has name, points"):
+            db.get("SELECT")["coins"]
 
 
 class Land(unittest.TestCase):

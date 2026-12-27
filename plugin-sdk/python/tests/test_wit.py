@@ -56,12 +56,79 @@ class Unknown(unittest.TestCase):
 
     def test_calls_that_there_are_not_are_told(self):
         self.assertEqual(
-            self.odd("from flint_plugin import *\n\nserver.sendMessage(a, b)\nserver.kick(a)\nserver.xyzzy()"),
+            self.odd("from flint_plugin import *\na = b = 1\nserver.sendMessage(a, b)\nserver.kick(a)\nserver.xyzzy()"),
             ["plugin.py:3: there is no server.sendMessage: did you mean server.send_message?", "plugin.py:5: there is no server.xyzzy"],
         )
-        for code in ('if hasattr(server, "new_call"): server.new_call()', "my.server.x()", "# server.x()", "def f(server): server.x()", "server = 1\nserver.x()", "a = ("):
+        for code in ('if hasattr(server, "new_call"): server.new_call()', "my = 1\nmy.server.x()", "# server.x()", "def f(server): server.x()", "server = 1\nserver.x()", "a = ("):
             self.assertEqual(self.odd(f"from flint_plugin import server\n{code}"), [], code)
         self.assertEqual(self.odd("from .mine import server\nserver.x()"), [])
+
+    def test_what_is_read_that_is_nowhere_is_told(self):
+        def odd(event, code, *more):
+            return [line.partition(": ")[2] for line in self.odd(f"from flint_plugin import *\nother = 1\n@on.{event}\ndef x({', '.join(more)}):\n    {code}")]
+
+        self.assertEqual(odd("join", "player.hp, player.health, player.location.world, player.name.upper(), player.held_item.amount", "player"), [f"there is no player.{a}: did you mean player.{b}?" for a, b in (("held_item.amount", "held_item.count"), ("hp", "health"), ("location.world", "location.dimension"))])
+        self.assertEqual(
+            odd("damage", "who.foo, attacker.name, cause.type, amount.real", "who", "attacker", "cause", "amount"),
+            [
+                "there is no attacker.name: attacker is a number, the id of an entity: server.get_entity(attacker) says who that is (on.damage tells player, amount, cause, attacker)",
+                "there is no cause.type: cause is a text (on.damage tells player, amount, cause, attacker)",
+                "there is no who.foo: it has id, uuid, name, edition, location, game_mode, health, max_health, food, level, op_level, held_item, sneaking (on.damage tells player, amount, cause, attacker)",
+            ],
+        )
+        self.assertEqual(odd("entity_death", "return entity.kind == 'zombie' or entity.kind in ('pig', 'a:b') or entity.name == 'x'", "entity"), [f"entity.kind is never '{kind}': it is the whole id, 'minecraft:{kind}'" for kind in ("pig", "zombie")])
+        self.assertEqual(odd("join", "player.game_mode == 'Survival' or player.game_mode == 'god'", "player"), ["player.game_mode is never 'god', but one of survival, creative, adventure, spectator"])
+        for code in ("player = other; player.hp", "[player.hp for player in other]", "f = lambda player: player.hp", "player.location.dimension == 'nether'", "player.__class__"):
+            self.assertEqual(odd("join", code, "player"), [], code)
+        self.assertEqual(self.odd("from flint_plugin import *\ndef x(player): player.hp"), [])
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "plugin.py").write_text("from flint_plugin import *\n@on.block_break\ndef x(player, block):\n    if block == 'stone' or block in ('a', 'b'): pass\n    match block:\n        case 'c' | 'd': pass", "utf-8")
+            blocks = []
+            self.assertEqual(build.unknown_in(Path(folder), [], blocks), [])
+        self.assertEqual(sorted(blocks), [("plugin.py:4", "block", one) for one in ("a", "b", "stone")] + [("plugin.py:5", "block", one) for one in "cd"])
+
+    def test_what_db_and_storage_do_not_have_is_told(self):
+        found = self.odd("from flint_plugin import *\ndb.execute('a')\ndb.run('a')\nstorage.save()\nstorage.get('a')\nstorage.setdefault('a', 1)\nstorage.items()")
+        self.assertEqual([line.partition("`:")[0] for line in found], ["plugin.py:2: db has no `execute", "plugin.py:4: storage has no `save"])
+        for code in ("from flint_plugin import server\nfrom mine import db\ndb.execute()", "from flint_plugin import *\ndb = 1\ndb.x", "from flint_plugin import *\ndef a(db): db.x"):
+            self.assertEqual(self.odd(code), [], code)
+
+    def test_what_the_server_gave_is_read_right_as_well(self):
+        def odd(code, head="def x(player):"):
+            return [line.partition(": ")[2] for line in self.odd(f"from flint_plugin import *\nother = []\n{head}\n    " + code.replace("\n", "\n    "))]
+
+        self.assertEqual(
+            odd("b = server.get_block((1, 2, 3))\nb.type\nif p := server.find_player('a'): p.hp\nserver.get_player(1).health.x\np.game_mode == 'god'"),
+            ["there is no b.type: b is a text", "there is no p.hp: did you mean p.health?", "there is no server.get_player(...).health.x: server.get_player(...).health is a number", "p.game_mode is never 'god', but one of survival, creative, adventure, spectator"],
+        )
+        self.assertEqual(
+            odd("all = server.online_players()\nfor p in all: p.hp\n[q.lvl.x for q in server.online_players() if q.level.x]\nall[0].hp\nall.size"),
+            ["there is no p.hp: did you mean p.health?", "there is no q.level.x: q.level is a number", "there is no q.lvl: it has id, uuid, name, edition, location, game_mode, health, max_health, food, level, op_level, held_item, sneaking", "there is no all[0].hp: did you mean all[0].health?", "there is no all.size: all is a list"],
+        )
+        self.assertEqual(odd("call.player.hp, who.hp, call.hp", "@command\ndef x(call, who: Player, how: int):"), ["there is no call.player.hp: did you mean call.player.health?", "there is no who.hp: did you mean who.health?"])
+        for code in ("p = server.get_player(1)\np = other\np.hp", "player.hp", "other[0].hp", "server.http_get.x", "server.write_building(1, 2).decode()", "for p in other: p.hp", "server.nothing().hp"):
+            self.assertEqual([one for one in odd(code) if "server.nothing" not in one], [], code)
+
+    def test_names_that_nobody_gave_to_anything_are_told(self):
+        self.assertEqual(
+            self.odd("from flint_plugin import *\nimport json\n\ndef a(player):\n    log.info(jsn)\n    brodcast(json, player, Player, a, B.c, print)\n\nclass B:\n    c = [d for d in 'x']\n    e: Playr = c"),
+            [
+                "plugin.py:5: there is no jsn",
+                'plugin.py:5: there is no log: `print(...)` writes into the log, and `server.log("warn", ...)` a warning',
+                "plugin.py:6: there is no brodcast: did you mean server.broadcast?",
+                "plugin.py:10: there is no Playr: did you mean Player?",
+            ],
+        )
+        self.assertEqual(self.odd("from flint_plugin import on\nserver.broadcast('x')"), ["plugin.py:2: there is no server: write `from flint_plugin import server` at the top"])
+        for code in (
+            "def f():\n    global x\n    x = 1\ndef g(): return x",
+            "from json import *\nloads(y)",
+            "try: tomllib\nexcept NameError: pass",
+            "def f(a, *b, c=1, **d):\n    def g():\n        nonlocal a\n        a = b, c, d, __file__, __name__\n    return lambda h: (h, g, [i for i in b])",
+            "with open('x') as f: pass\nfor a, (b, *c) in f: a, b, c\nmatch a:\n    case {'x': d, **e} | [d, *e]: d, e\nif (n := 1): n\ntry: pass\nexcept OSError as err: err\ndel n",
+            "class A:\n    x = 1\n    def f(self): return __class__, super().f(), A",
+        ):
+            self.assertEqual(self.odd(code), [], code)
 
 
 class Builds(unittest.TestCase):

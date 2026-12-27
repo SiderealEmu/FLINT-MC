@@ -1,0 +1,75 @@
+// The commands that a plugin object holds, and what they are made of: `home: { run() {}, set: { run() {} }, delete() {} }` is
+// `/home`, `/home set` and `/home delete`.
+import { types } from 'flint:tables'
+import { convert } from './convert.js'
+import { formsOf } from './forms.js'
+
+// A part of a command: `'give'` is that word, `{ count: { whole: [1, 64] } }` has a name and what it takes.
+const partOf = part => {
+  if (typeof part === 'string') return { name: part }
+  if (part === null || typeof part !== 'object' || 'takes' in part) return part
+  const [[name, takes] = [], ...more] = Object.entries(part)
+  return name === undefined || more.length ? part : { name, takes }
+}
+/** The ways to write a command: lists of parts, or texts such as `give <to:player> [count:1..64]`. */
+const waysOf = (forms, where) => {
+  if (typeof forms === 'string') return formsOf(forms, where)
+  if (!Array.isArray(forms)) return forms
+  return forms.flatMap((form, i) => (typeof form === 'string' ? formsOf(form, `${where}[${i}]`) : [Array.isArray(form) ? form.map(partOf) : form]))
+}
+
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const spec = Object.keys(types.CommandSpec[1])
+/** What stands beside the rest of a command and is a word behind it: a function, or an object that has one. */
+const below = command => Object.entries(isObject(command) ? command : {}).filter(([name, one]) => !['run', 'complete', ...spec].includes(name) && isBelow(one))
+const isBelow = one => typeof one === 'function' || (isObject(one) && (typeof one.run === 'function' || below(one).length > 0))
+
+/** All functions of commands, for whoever looks into them. */
+export const functionsOf = command => (typeof command === 'function' ? [command] : isObject(command) ? Object.values(command).flatMap(functionsOf) : [])
+
+// What others call the two.
+const others = {
+  run: ['action', 'callback', 'exec', 'execute', 'executor', 'handle', 'handler', 'onCommand', 'onExecute'],
+  complete: ['autocomplete', 'completer', 'completions', 'onTabComplete', 'tabComplete', 'tabCompleter'],
+}
+const word = name => ({ name, takes: { tag: 'word' } })
+const rest = { name: 'args', takes: { tag: 'rest' } }
+
+/** `command` and all below it, each with the words it is called by, and the ways to write them. `names`: what it is called itself. */
+function partsOf(command, name, where, names) {
+  // (A command that only ever says the same is its text: `rules: 'Be nice.'`.)
+  const { run, complete, forms, ...more } = typeof command === 'function' ? { run: command } : typeof command === 'string' ? { run: () => command } : (command ?? {})
+  const inner = below(more)
+  for (const [ours, theirs] of Object.entries(others)) {
+    const meant = theirs.find(name => typeof more[name] === 'function')
+    if (meant && (ours === 'complete' || (!run && inner.length === 1))) throw new TypeError(`${where} has "${meant}", which means nothing there: did you mean ${ours}?`)
+  }
+  if (typeof run !== 'function' && (run !== undefined || !inner.length)) throw new TypeError(`${where} has no \`run\``)
+  for (const [name] of inner) delete more[name]
+  // (The server knows how one with forms is used.)
+  const spec = convert('CommandSpec', { usage: forms || inner.length ? '' : `/${name}`, forms: waysOf(forms, `${where}.forms`), ...more, name }, where)
+  const [typed, { opLevel, permission }] = [spec.forms.length > 0, spec]
+  const fixed = new Set(spec.forms.flat().filter(part => part.takes.tag === 'word').map(part => part.name))
+  const parts = names.map(words => ({ words, run, complete, typed, fixed, opLevel, permission }))
+  const ways = typed ? spec.forms : run ? [[], [rest]] : [[]]
+  const all = names.flatMap(words => ways.map(way => [...words.map(word), ...way]))
+  for (const [name, one] of inner) {
+    const called = [name, ...[one.aliases ?? []].flat()]
+    const found = partsOf(one, name, `${where}.${name}`, names.flatMap(words => called.map(word => [...words, word])))
+    parts.push(...found.parts)
+    all.push(...found.ways)
+  }
+  return { parts, ways: all, spec: inner.length ? { ...spec, forms: all } : spec }
+}
+
+/** A plugin's commands by their names. `parts`: what each is made of, the longest words first. */
+export const commandsOf = all =>
+  new Map(
+    Object.entries(all).map(([name, command]) => {
+      const { parts, spec } = partsOf(command, name, `commands.${name}`, [[]])
+      return [name, { parts: parts.sort((a, b) => b.words.length - a.words.length), spec }]
+    }),
+  )
+
+/** The part of a command that is meant by what was typed behind its name. */
+export const partAt = (command, args) => command.parts.find(({ words }) => words.every((word, i) => args[i] === word))

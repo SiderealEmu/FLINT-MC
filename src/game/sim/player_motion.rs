@@ -117,6 +117,8 @@ impl Sim {
         let mut ids: Vec<i32> = self.players.keys().copied().collect();
         ids.sort_unstable();
         let (mut java, mut looks, mut attributes) = (Vec::new(), Vec::new(), Vec::new());
+        // (Every start and stop of a walker is news to Bedrock players alone.)
+        let mut bedrock_looks = Vec::new();
         let now = self.tick;
         for id in ids {
             let spins = self.eng.spins.contains_key(&id);
@@ -138,10 +140,12 @@ impl Sim {
             if (std::mem::take(&mut p.effects_dirty) || moved || again) && !p.unseeing() {
                 let look = p.look();
                 if again || *p.snap.look != look {
-                    p.tracker.data_changed |= again || !look.same_for_java(&p.snap.look);
+                    let for_all = again || !look.same_for_java(&p.snap.look);
+                    p.tracker.data_changed |= for_all;
                     p.snap.look = Arc::new(look);
                     let look = p.snap.look.clone();
-                    looks.push(if again { Event::LookAgain { id, look } } else { Event::Look { id, look } });
+                    let to = if for_all { &mut looks } else { &mut bedrock_looks };
+                    to.push(if again { Event::LookAgain { id, look } } else { Event::Look { id, look } });
                 }
             }
             // (`ColorParticleOption` has no `equals`: a colour set again is news on Java's server.)
@@ -175,6 +179,9 @@ impl Sim {
         }
         if !java.is_empty() {
             self.broadcast(Event::Moves { moved: Vec::new(), java, wire: Default::default(), bedrock: Default::default() });
+        }
+        for e in bedrock_looks {
+            self.broadcast_only(Some(Edition::Bedrock), e);
         }
         for e in looks.into_iter().chain(attributes) {
             self.broadcast(e);

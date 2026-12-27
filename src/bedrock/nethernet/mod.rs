@@ -14,6 +14,8 @@
 //! and without Minecraft encryption (DTLS encrypts), each prefixed by a one-byte count of the
 //! fragments still to come. Batches are fragmented and reassembled in place.
 
+mod again;
+mod dtls;
 pub mod identity;
 pub mod lan;
 mod lines;
@@ -77,9 +79,12 @@ pub enum Refused {
 
 impl NetherNet {
     pub fn new(key: identity::ServerKey, public: Vec<IpAddr>, quick_join: bool) -> Self {
-        str0m::crypto::from_feature_flags().install_process_default();
-        let provider = str0m::crypto::from_feature_flags();
+        let mut provider = str0m::crypto::from_feature_flags();
+        if quick_join {
+            provider.dtls_provider = &dtls::Provider;
+        }
         let cert = provider.dtls_provider.generate_certificate().expect("DTLS certificate");
+        provider.install_process_default();
         Self { cert, key, pending: Mutex::new(HashMap::new()), public, lines: quick_join.then(Default::default), network_id: fastrand::u64(1..) }
     }
 
@@ -177,6 +182,7 @@ impl NetherNet {
             last_recv: now,
             key,
             line: Some(line),
+            again: again::Again::new(self.lines.is_some()),
         };
         Ok((answer, session))
     }
@@ -311,6 +317,8 @@ pub struct Session {
     pub key: Option<PublicKey>,
     /// What is known of the line to the client, until SCTP has begun with it.
     line: Option<Arc<Known>>,
+    /// What was said last, to say it again.
+    again: again::Again,
 }
 
 impl Session {
@@ -328,6 +336,7 @@ impl Session {
         let Some(dest) = self.local.iter().find(|a| a.is_ipv4() == d.from.is_ipv4()).or(self.local.first()).copied() else { return };
         let Ok(recv) = Receive::new(Protocol::Udp, d.from, dest, &d.data) else { return };
         self.last_recv = now;
+        self.again.heard(&d.data, now);
         if let Err(e) = self.rtc(|r| r.handle_input(Input::Receive(now, recv))) {
             log::debug!("NetherNet {}: {e}", self.peer);
             self.closed = true;
@@ -485,11 +494,13 @@ impl Session {
                 self.poll(&mut msgs);
             }
         }
-        std::mem::take(&mut self.out)
+        let mut out = std::mem::take(&mut self.out);
+        self.again.pass(&mut out, now);
+        out
     }
 
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.timeout
+        self.timeout.into_iter().chain(self.again.due()).min()
     }
 
     /// Bytes not on the wire yet: batches waiting for room in the SCTP send buffer, and
@@ -506,6 +517,7 @@ impl Session {
 
     pub fn logged_in(&mut self) {
         self.longest = MAX_MESSAGE;
+        self.again.end();
     }
 
     /// Too much waits for the client. (So it is before long when it acknowledges nothing.)

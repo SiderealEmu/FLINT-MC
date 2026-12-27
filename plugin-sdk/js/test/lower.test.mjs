@@ -1,7 +1,10 @@
 // Scripts are written another way before the engine gets them: `scripts/lower.js`, here in Node.
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { api } from '../lib/build.mjs'
+import { tables as tablesOf } from '../lib/generate.mjs'
 import { lowered } from '../scripts/lower.js'
+import { nothingThere } from '../scripts/reads.js'
 import { typeless } from '../scripts/typeless.js'
 
 /** What a module exports, with `given` for what it imports. */
@@ -161,4 +164,54 @@ export { type Player }`
   assert.deepEqual(exports.default, { up: 5, big: 2, first: 4, there: true })
   assert.equal(await exports.later(Promise.resolve(6)), 6)
   assert.throws(() => typeless('let a = 1\nlet b: = 2'), e => e.loc.line === 2 && e.loc.column === 7 && /Unexpected token/.test(e.message))
+})
+
+test('what is read of players and entities that is nowhere', async () => {
+  const tables = await import(`data:text/javascript,${encodeURIComponent(tablesOf(api()))}`)
+  const odd = code => {
+    const { reads } = lowered(`export default { ${code} }`)
+    return reads.flatMap(([line, ...read]) => {
+      const said = []
+      const why = nothingThere(tables, code => code.startsWith('player.sendMessage(') && 'there is server.sendMessage', (of, block) => said.push(`${of}: ${block}`), ...read)
+      return why ? [why] : said
+    })
+  }
+  assert.deepEqual(odd("onJoin(player) { if (player.hp < 3 || player.location.world) player.sendMessage('x', player.name.length, player.heldItem?.amount) }"), [
+    'there is no player.hp: did you mean player.health?',
+    'there is no player.location.world: did you mean player.location.dimension?',
+    'there is server.sendMessage',
+    'there is no player.heldItem.amount: did you mean player.heldItem.count?',
+  ])
+  assert.deepEqual(odd("onEntityDeath: (e, killer) => { if (killer && e.type === 'a') e.kind.startsWith('b'); setTimeout(() => e.pos, 5) }"), ['there is no e.type: did you mean e.kind?', 'there is no e.pos: did you mean e.location?'])
+  const [more, name] = odd('onDamage(player, amount, cause, attacker) { cause.type; attacker?.name; attacker + 1; amount.toFixed(2) }')
+  assert.match(name, /^there is no attacker.name: attacker is a number, the id of an entity: server.getEntity\(attacker\) says/)
+  assert.equal(more, 'there is no cause.type: cause is a text (onDamage is told player, amount, cause, attacker)')
+  assert.match(odd('commands: { a: ({ player }) => player.foo, b: { c: { run({ player: who }) { who.opLevel.x } } } }').join(), /^there is no player.foo: it has id, uuid, .*,there is no who.opLevel.x: who.opLevel is a number$/)
+  assert.deepEqual(odd("commands: { a: call => call.player.hp + call.args.x, b(c) { const { player } = c, who = c.player; player.uid; who.heldItem.amount; c.player.sendMessage('x') }, c(call) { call = {}; call.player.hp }, d(player) { player.name } }").map(why => why.split(': ')[0].split(' was')[0]), ['there is no call.player.hp', 'there is no player.uid', 'there is no who.heldItem.amount', 'there is no c.player.sendMessage'])
+  assert.equal(odd('onChat(event) { event.message }')[0], 'there is no event.message: there is no event object, and each value stands by itself (onChat is told player, message)')
+  // What it is compared with.
+  assert.deepEqual(odd("onBlockBreak(player, pos, block) { if (block === 'stone' || 'dirt' != block) return; switch (block) { case 'a': case 'b': } if (['c', 'd'].includes(block)) f(block === other, block.includes('ore')) }"), ['block: stone', 'block: dirt', 'block: a', 'block: b', 'block: c', 'block: d'])
+  assert.deepEqual(odd("a() { if (server.getBlock(pos) === 'x') { const under = server.getBlock(pos); under == 'y'; const over = server.getBlock(pos); over == 'z' } let over = 'z' }"), ['server.getBlock(...): x', 'under: y', 'over: z'])
+  // What the server gave.
+  const given = code => odd(`onJoin(x) { ${code} }`)
+  assert.deepEqual(given("const b = server.getBlock(x); b.type; server.getPlayer(1).hp; server.getPlayer(1)?.health; let p = server.findPlayer('a'); p?.gameMode === 'Creative'; p.name.size"), [
+    'there is no b.type: b is a text',
+    'there is no server.getPlayer(...).hp: did you mean server.getPlayer(...).health?',
+    "p.gameMode is never 'Creative', but one of survival, creative, adventure, spectator",
+    'there is no p.name.size: p.name is a text',
+  ])
+  assert.deepEqual(given('for (const p of server.onlinePlayers()) p.hp; server.onlinePlayers().filter(q => q.xp).sort((a, b) => a.name.length - b.level.x).map(r => r.name)'), [
+    'there is no p.hp: did you mean p.health?', 'there is no q.xp: did you mean q.level?', 'there is no b.level.x: b.level is a number'])
+  assert.deepEqual(given('const all = [...server.onlinePlayers()]; all[0].hp; all.find(p => p.name).hp; all.size; all.length; all.at(0).name; all.forEach(p => { p.hp = 1; p.hp })'), [
+    'there is no server.onlinePlayers(...)[0].hp: did you mean server.onlinePlayers(...)[0].health?', 'there is no server.onlinePlayers(...)[0].hp: did you mean server.onlinePlayers(...)[0].health?', 'there is no all.size: all is a list'])
+  for (const code of ["let p = server.getPlayer(1); p = { hp: 1 }; p.hp", 'const p = server.getPlayer(1); all.map(p => p.hp)', 'const p = mine.getPlayer(1); p.hp', 'server.readBlocks(a, b).blocks.buffer', 'server.nothing(1).hp', 'const s = server.schedule(1); s.toFixed()'])
+    assert.deepEqual(given(code), [], code)
+  assert.deepEqual(odd("onEntityDeath(entity) { entity.kind === 'zombie'; entity.item?.id === 'minecraft:stone'; entity.name === 'zombie' } , onJoin(player) { player.gameMode === 'Survival'; player.gameMode === 'creative'; player.location.dimension !== 'nether' }"), [
+    "entity.kind is never 'zombie': it is the whole id, 'minecraft:zombie'",
+    "player.gameMode is never 'Survival', but one of survival, creative, adventure, spectator (onJoin is told player)",
+    "player.location.dimension is no text, and never 'nether': dimensionId(player.location.dimension) is one, such as 'minecraft:overworld'",
+  ])
+  // What may be something else.
+  for (const code of ['onJoin(player) { player = {}; player.hp }', 'onJoin(player) { for (const player of all) player.hp }', 'onJoin(player) { player.hp = 5; return player.hp }', 'onJoin(player) { this.player.hp; player[hp] }', 'onOdd(player) { player.hp }', 'enable(player) { player.hp }', 'onJoin(player) { all.map(player => player.hp) }', 'onJoin({ hp }) { hp.x }'])
+    assert.deepEqual(odd(code), [], code)
 })

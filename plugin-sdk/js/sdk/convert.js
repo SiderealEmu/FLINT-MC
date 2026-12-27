@@ -61,11 +61,13 @@ const notThere = (where, key, fields, name) => {
 // A number that stands for a player or another entity, as the names of these say.
 const people = { player: 'findPlayer', viewer: 'findPlayer', only: 'findPlayer' }
 const entities = ['attacker', 'entity', 'id', 'ignore', 'owner', 'shooter', 'target', 'vehicle', 'who']
+const slots = ': 0 to 8 are the hotbar (server.heldSlot(player) is in the hand), 9 to 35 the rest, 36 to 39 the armor from the feet to the head, 40 the other hand'
+const isWho = (where, name = where?.slice(where.lastIndexOf(' ') + 1) ?? '') => Object.hasOwn(people, name) || entities.includes(name)
 /** What belongs where a number does: `giveItem: player` is a player. */
 function numbered(where, value, least, most) {
   const name = where?.slice(where.lastIndexOf(' ') + 1)
-  const player = Object.hasOwn(people, name ?? '')
-  if (typeof value === 'number' || value === undefined || (!player && !entities.includes(name))) return `a whole number from ${least} to ${most}`
+  const player = Object.hasOwn(people, name ?? '') || where?.startsWith('getPlayer: id')
+  if (typeof value === 'number' || (!player && !entities.includes(name))) return `a whole number from ${least} to ${most}`
   const wanted = player ? 'a player or its id' : 'an entity or its id'
   if (typeof value !== 'string') return wanted
   const uuid = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value)
@@ -99,10 +101,32 @@ const withPictures = (form, where) => {
   })
   return { ...form, buttons: buttons.map(({ text }) => text), pictures: buttons.map(({ picture }, i) => picture ?? form.pictures?.[i]) }
 }
+/** The items of a menu with their slots: those without a `slot` lie in a row, each where it stands in the list. */
+export const inSlots = items =>
+  items.flatMap((one, i) => {
+    if (one === undefined || one === null) return []
+    if (typeof one === 'string') return { slot: i, item: one }
+    if (Array.isArray(one)) return { slot: one[0], item: one[1] }
+    if (!isPlain(one) || one.item !== undefined) return isPlain(one) && one.slot === undefined ? { slot: i, ...one } : one
+    const { slot = i, ...item } = one
+    return { slot, item }
+  })
+// (A menu has as many rows as it needs.)
+const withSlots = menu => {
+  if (!isObject(menu)) return menu
+  const items = Array.isArray(menu.items) ? inSlots(menu.items) : menu.items
+  if (menu.rows !== undefined) return items === menu.items ? menu : { ...menu, items }
+  const named = isObject(items) && !Array.isArray(items) && items.item === undefined ? (items instanceof Map ? [...items.keys()] : Object.keys(items)) : []
+  const slots = [items, menu.open].flat().map(one => one?.slot).concat(named).map(Number).filter(slot => slot >= 0)
+  return { ...menu, items, rows: Math.floor(slots.reduce((a, b) => Math.max(a, b), 0) / 9) + 1 }
+}
 const alsoTakes = {
+  ItemMenu: withSlots,
   ButtonForm: withPictures,
   CustomItem: titled, CustomBlock: titled, CustomMob: titled, CustomEnchantment: titled,
   BlockPos: asPlace, Location: asPlace, Vec3: asPlace,
+  // (`setFlight(player, true)`)
+  Flight: value => (typeof value === 'boolean' ? { allowed: value } : value),
   // (It is drawn in the dimension its place is in.)
   Drawing: value => (isObject(value) && value.dimension === undefined ? { ...value, dimension: asPlace(value.at)?.dimension ?? 'overworld' } : value),
 }
@@ -134,7 +158,9 @@ export function dimensionId(of) {
 }
 // (`spread: 1` is as wide each way.)
 const isSpread = (type, where) => type === 'Vec3' && where !== null && /\bspread$/.test(where)
-const floor = value => (typeof value === 'number' ? Math.floor(value) : value)
+// A number that was typed somewhere is a text (`heal({ player }, amount)`). Before anybody says so, it may be another thing.
+const typed = (value, where) => (where !== null && typeof value === 'string' && /^\s*[-+]?(\d+\.?\d*|\.\d+)\s*$/.test(value) ? Number(value) : value)
+const floor = (value, where) => ((value = typed(value, where)), typeof value === 'number' ? Math.floor(value) : value)
 
 /** `Creative` is `creative`, `mainHand` and `MAIN_HAND` are `main-hand`. */
 const spelled = word => word.replace(/([a-z])([A-Z])/g, '$1-$2').replace(/[_ ]/g, '-').toLowerCase()
@@ -143,7 +169,7 @@ const kinds = {
   record(name, of) {
     const fields = Object.entries(of).map(([field, [type, left]]) => {
       const to = converter(type)
-      return { field, left, to: name === 'BlockPos' && type === 's32' ? (value, where) => to(floor(value), where) : to }
+      return { field, left, to: name === 'BlockPos' && type === 's32' ? (value, where) => to(floor(value, where), where) : to }
     })
     const [first, strict] = [alsoTakes[name] ?? itself, !loose.has(name)]
     // What needs nothing but a name or a text can be just that: `'diamond'` is one diamond, `'sharpness'` its level I.
@@ -313,6 +339,7 @@ function inData(value) {
 
 const float = (value, where) => {
   if (typeof value === 'bigint') return Number(value)
+  value = typed(value, where)
   if (typeof value !== 'number' || Number.isNaN(value)) wrong(where, 'a number', value)
   return value
 }
@@ -330,8 +357,9 @@ const simple = {
           // A player or an entity stands for its number.
           if (type === 's32' && isObject(value) && typeof value.id === 'number') value = value.id
           if (typeof value === 'bigint') value = Number(value)
+          if (type !== 's32' || !isWho(where)) value = typed(value, where)
         }
-        if (!Number.isInteger(value) || value < least || value > most) wrong(where, type === 's32' ? numbered(where, value, least, most) : `a whole number from ${least} to ${most}`, value)
+        if (!Number.isInteger(value) || value < least || value > most) wrong(where, type === 's32' ? numbered(where, value, least, most) : `a whole number from ${least} to ${most}${where === 'setSlot: slot' ? slots : ''}`, value)
         return value
       },
     ]),
@@ -447,7 +475,10 @@ export function converterOfAll(name, params) {
   const [begins, [ofBegin] = []] = kind === 'record' ? Object.entries(fields)[0] : []
   const asOneValue = values => {
     const [first, rest] = values.slice(-2)
-    return values.length === all.length + 1 && ofBegin === 'string' && typeof first === 'string' && isPlain(rest) ? [...values.slice(0, -2), { [begins]: first, ...rest }] : values
+    if (values.length !== all.length + 1 || ofBegin !== 'string' || typeof first !== 'string') return values
+    // (`giveItem(player, 'bread', 3)`)
+    const more = isPlain(rest) ? rest : begins === 'id' && typeof typed(rest, name) === 'number' ? { count: rest } : undefined
+    return more ? [...values.slice(0, -2), { [begins]: first, ...more }] : values
   }
   return given => {
     const values = asOneValue(spread(given))

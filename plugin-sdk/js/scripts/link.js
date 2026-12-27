@@ -1,8 +1,11 @@
 // Runs JavaScript that comes as text: a script and all that it imports.
 import * as host from 'flint:script/source'
+import * as tables from 'flint:tables'
+import { asks } from '../sdk/globals.js'
 import { missing, onlyTold } from '../sdk/names.js'
 import { text as textOf } from '../sdk/text.js'
 import { lowered } from './lower.js'
+import { nothingThere } from './reads.js'
 import { typeless } from './typeless.js'
 
 // What a script can import besides others: the same files as a plugin that is built.
@@ -14,11 +17,11 @@ const isCode = path => ['js', 'ts'].includes(endingOf(path))
 /**
  * Text that the engine can run, for a script and all that it imports, and where its lines are from. `pathOf(from, needed)`: which
  * file something is that another one imports. `given`: names that are there without an import. With it come the
- * files' own `texts`, and what they call that there is not (`odd`).
+ * files' own `texts`, what they call that there is not (`odd`), and the `blocks` that they look for: `[place, name, block]`.
  */
 export function made(mains, pathOf, given = []) {
   const parts = []
-  const [lines, texts, odd] = [[], {}, []]
+  const [lines, texts, odd, blocks] = [[], {}, [], []]
   let line = 2
   const known = new Set(mains)
   for (const file of known) {
@@ -31,10 +34,14 @@ export function made(mains, pathOf, given = []) {
       const { line, column } = error.loc
       throw new SyntaxError(`${file}:${line}:${column + 1}: ${error.message.replace(/ \(\d+:\d+\)$/, '')}`)
     }
-    const { needs, calls, sets, body } = module
+    const { needs, calls, reads, sets, body } = module
     for (const [line, of, name] of calls) {
       const why = missing(of, name)
       if (why) odd.push(`${file}:${line}: ${why}`)
+    }
+    for (const [line, ...read] of reads) {
+      const why = nothingThere(tables, asks, (of, block) => void blocks.push([`${file}:${line}`, of, block]), ...read)
+      if (why && !odd.includes(`${file}:${line}: ${why}`)) odd.push(`${file}:${line}: ${why}`)
     }
     for (const [line, of, name] of sets) {
       const why = onlyTold(of, name)
@@ -49,7 +56,7 @@ export function made(mains, pathOf, given = []) {
     lines.push([line, '', 0], [line + 1, file, 1])
     line += body.split('\n').length + 1
   }
-  return { code: `(function (${['$async', '$each', ...given].join(', ')}) { 'use strict'; return {\n${parts.join('\n')}\n} })`, lines, texts, odd }
+  return { code: `(function (${['$async', '$each', ...given].join(', ')}) { 'use strict'; return {\n${parts.join('\n')}\n} })`, lines, texts, odd, blocks }
 }
 
 /** What an `async` function does, with a `yield` for every `await`. */
