@@ -22,9 +22,33 @@ const { calls: ends, times, data, 'said-otherwise': otherwise, 'read-otherwise':
 /** The numbers of players and other entities: these take the player or the entity as well. */
 const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner', 'player', 'shooter', 'target', 'vehicle', 'viewer', 'who'])
 
+/** What stands among an item's components, and can be said beside the rest. */
+const BESIDE_AN_ITEM = `  /** This and what follows are among its \`components\`, where most of what an item can have is. */
+  unbreakable?: boolean
+  /** Of leather armour: \`0xff0000\`, \`'#ff0000'\`. */
+  color?: number | \`#\${string}\`
+  /** It shimmers as if it were enchanted, or never does. */
+  glow?: boolean
+  rarity?: 'common' | 'uncommon' | 'rare' | 'epic'
+  /** What is in a potion or on a tipped arrow: \`'strength'\`. */
+  potion?: string
+  maxStackSize?: number
+  maxDamage?: number
+  /** The item it looks like. */
+  itemModel?: string
+  customModelData?: number | GameData
+  hideTooltip?: boolean
+  /** Whose head it is: \`'Steve'\`. */
+  profile?: string | GameData
+  attributes?: GameData[]
+  trim?: GameData
+  /** Data of your own. */
+  customData?: GameData
+`
+
 /** What stands for these as well. */
 const ALSO = { 'button-picture': '  | (string & {})\n', dimension: '  | `${string}:${string}`\n', 'block-drops': '  | BlockDrop | Array<BlockDrop | string> | (string & {})\n', leftover: '  | (string & {})\n', 'npc-skin': '  | (string & {})\n', 'world-ground': "  | 'flat' | (string & {})\n" }
-const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point', flight: 'boolean' }
+const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point', flight: 'boolean', 'open-slot': 'number' }
 /** What scripts may leave out though the API wants it, and what it is then. */
 const titled = { 'display-name': "as its `name` says: 'Ruby Ore' for `ruby_ore`" }
 const SPARED = { 'custom-item': titled, 'custom-block': titled, 'custom-mob': titled, 'custom-enchantment': titled, drawing: { dimension: 'where `at` is, or the overworld' }, 'item-menu': { rows: 'as many as its slots need' } }
@@ -330,11 +354,13 @@ export function declarations(api) {
       if (left !== undefined && left !== null && left !== false && !(Array.isArray(left) && !left.length)) {
         doc.push(...(doc.length ? [''] : []), `@default ${left.sameAs ? `the same as \`${left.sameAs}\`` : JSON.stringify(left).replaceAll('"', "'")}`)
       }
-      const is = timed(name, m, none ? ts(real(api, m.type).of, saying) : ts(m.type, saying), saying)
+      const is = timed(name, m, none ? ts(real(api, m.type).of, saying) : ts(m.type, saying), saying) + (saying && name === 'item-menu' && m.name === 'open' ? ' | true' : '')
       return `${comment(doc, '  ')}  ${camel(m.name)}${left !== undefined || none || spared || (saying && speaks[name] === m.name) ? '?' : ''}: ${is}\n`
     })
     const colour = saying && members.find(m => m.name === 'colour')
     if (colour) fields.push(`  /** The same as \`colour\`. */\n  color?: ${ts(real(api, colour.type).of ?? colour.type, true)}\n`)
+    // (`withComponents` in sdk/convert.js.)
+    if (saying && name === 'item-stack') fields.push(BESIDE_AN_ITEM)
     // `food: { ... }` of an item is its `behaviour: { food: { ... } }`.
     const short = saying && members.find(m => m.name === speaks[name])
     for (const one of short ? known(api, short.type).members.filter(one => one.type) : []) {
@@ -406,7 +432,7 @@ export function declarations(api) {
     const [begins] = rest?.is === 'named' && known(api, rest).kind === 'record' ? known(api, rest).members : []
     const apart = begins && real(api, begins.type).is === 'string' ? `  ${called}(${[params(those.slice(0, -1), left, f.name).replaceAll('?: ', ': '), `${camel(those.some(p => p.name === begins.name) ? those.at(-1).name : begins.name)}: string`, `more: Omit<${nameOf(rest.name, true)}, '${camel(begins.name)}'>${rest.name === 'item-stack' ? ' | number' : ''}`].filter(Boolean).join(', ')})${back}` : ''
     // (`server.log('Ready')`)
-    const alone = { log: '  log(...what: unknown[]): void\n', 'add-effect': `  addEffect(${asked ? '' : 'entity: HasId, '}effect: string, duration: number | string, amplifier?: number): boolean\n`, 'set-time-of-day': "  setTimeOfDay(time: 'day' | 'noon' | 'sunset' | 'night' | 'midnight' | 'sunrise'): void\n", 'set-equipment': `  setEquipment(${asked ? '' : 'id: HasId, '}slots: { [slot in EquipmentSlot]?: ItemLike | null }, dropChance?: number): void\n` }[f.name] ?? ''
+    const alone = { log: '  log(...what: unknown[]): void\n', 'set-sidebar': `  setSidebar(${asked ? '' : 'player: HasId, '}sidebar: { title: string; lines: string[] }): void\n`, 'send-title': `  sendTitle(${asked ? '' : 'player: HasId, '}all: { title: string; subtitle?: string; fadeIn?: Time; stay?: Time; fadeOut?: Time }): void\n`, 'add-effect': `  addEffect(${asked ? '' : 'entity: HasId, '}effect: string, duration: number | string, amplifier?: number): boolean\n`, 'set-time-of-day': "  setTimeOfDay(time: 'day' | 'noon' | 'sunset' | 'night' | 'midnight' | 'sunrise'): void\n", 'set-equipment': `  setEquipment(${asked ? '' : 'id: HasId, '}slots: { [slot in EquipmentSlot]?: ItemLike | null }, dropChance?: number): void\n` }[f.name] ?? ''
     return `${head}(${params(those, left, f.name)})${back}${more}${apart}${alone}`
   }
   const calls = api.functions.map(f => callOf(f, false))

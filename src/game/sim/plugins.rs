@@ -3595,6 +3595,27 @@ impl pl::Host for Sim {
         }
     }
 
+    fn entity_tags(&mut self, id: i32) -> Vec<String> {
+        if self.plug_find(id) { self.ent_tags(id).iter().map(|tag| tag.to_string()).collect() } else { Vec::new() }
+    }
+
+    fn has_entity_tag(&mut self, id: i32, tag: &str) -> bool {
+        self.plug_find(id) && self.ent_tags(id).iter().any(|one| **one == *tag)
+    }
+
+    fn add_entity_tag(&mut self, id: i32, tag: &str) -> Result<bool, String> {
+        if !self.plug_find(id) {
+            return Ok(false);
+        }
+        let new = self.set_ent_tag(id, tag, true);
+        // (Those who have it, and those who have too many.)
+        if !new && !self.has_entity_tag(id, tag) { Err("nobody can have more than 1024 tags".into()) } else { Ok(new) }
+    }
+
+    fn remove_entity_tag(&mut self, id: i32, tag: &str) -> bool {
+        self.plug_find(id) && self.set_ent_tag(id, tag, false)
+    }
+
     fn get_mob(&mut self, id: i32) -> Option<pl::MobState> {
         self.plug_get_mob(id)
     }

@@ -206,6 +206,12 @@ pub fn allowed_char(c: char) -> bool {
     c != '\u{a7}' && c >= ' ' && c != '\u{7f}'
 }
 
+/// What a Bedrock player typed, on one line: their game takes `§`, but no key writes the characters
+/// that end a line or steer a terminal, and the log would have them as they are.
+pub fn typed(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,6 +244,7 @@ mod tests {
         // Vanilla's registry order, as the probe of a vanilla server showed.
         let ids: Vec<_> = [Kind::Chat, Kind::Emote, Kind::MsgIncoming, Kind::MsgOutgoing, Kind::Say, Kind::TeamIncoming, Kind::TeamOutgoing].iter().map(|k| k.java_id()).collect();
         assert_eq!(ids, (0..7).map(Some).collect::<Vec<_>>());
+        assert_eq!(typed(" §ahi\n[12:00:00 INFO] a\u{1b}[2J\t"), "§ahi [12:00:00 INFO] a [2J");
         assert!(allowed_char('a') && allowed_char('é') && !allowed_char('\u{a7}') && !allowed_char('\n') && !allowed_char('\u{7f}'));
     }
 }

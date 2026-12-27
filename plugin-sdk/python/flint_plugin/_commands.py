@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 
 from . import _cooldown, server
-from ._convert import convert
+from ._convert import convert, in_ticks
 from ._time import ticks
 from .types import BlockPos, CommandPart, CommandSender, CommandTakes, Dimension, Entity, ItemStack, Location, Player
 
@@ -31,6 +31,10 @@ def specs():
 
 
 _EMPTY = inspect.Parameter.empty
+
+
+#: A length of time in a command, in ticks: `def mute(call, who: Player, long: Duration)` takes `30s`, `10m`, `1h30m` and `7d`.
+Duration = typing.Annotated[int, "duration"]
 
 
 class Refuse(Exception):
@@ -109,6 +113,8 @@ def _takes(type):
             return CommandTakes.Whole((min(hint), max(hint)))
         if type is str and isinstance(hint, str):
             return CommandTakes.Name(hint)
+        if type is int and hint == "duration":
+            return "text"
     if typing.get_origin(type) is typing.Literal:
         words = [str(choice) for choice in typing.get_args(type)]
         return CommandTakes.Choice(words) if all(re.fullmatch(r"[0-9A-Za-z_.+-]+", word) for word in words) else "text"
@@ -151,6 +157,10 @@ def _one(type):
 def _read(word: str, type):
     """A word as what the function wants, where the server has not read it. `ValueError`: it is no such thing."""
     type = _one(type)
+    if type == Duration:
+        if (found := in_ticks(word)) is None:
+            raise Refuse(f'"{word}" is not a time such as 30s, 10m, 1h30m or 7d')
+        return found
     if typing.get_origin(type) is typing.Annotated:
         type = _one(typing.get_args(type)[0])
     if type in (int, float):
@@ -168,9 +178,11 @@ def _read(word: str, type):
     return word
 
 
-def _choices(type) -> list[str]:
+def _choices(type, typed: str) -> list[str]:
     """Words a parameter could be."""
     type = _one(type)
+    if type == Duration:
+        return [typed + unit for unit in "smhd"] if typed.isdigit() else ["30s", "10m", "1h", "1d", "7d"]
     if type is Player:
         return [player.name for player in server.online_players()]
     return [str(choice) for choice in typing.get_args(type)] if typing.get_origin(type) is typing.Literal else []
@@ -193,6 +205,8 @@ class Command:
         if permission == "op" or type(permission) is int:
             op_level, permission = op_level or (2 if permission == "op" else permission), None
         self.name = " ".join(name.split()) if name else run.__name__.strip("_").replace("_", "-")
+        if odd := re.match(r"([^<\[]*?)\s*[<\[]", self.name):
+            raise TypeError(f'@command("{name}"): what is typed behind /{odd[1]} are the parameters of its function, such as `def {run.__name__}(player, to: Player, amount: int = 1)`')
         self.cooldown = ticks(cooldown or 0, f"the cooldown of {self.name}")
         #: `home set` is the word `set` of `/home`: the words, and all ways to type them.
         root, *self.words = self.name.split(" ")
@@ -261,6 +275,11 @@ class Command:
             words.append(f"<{name}>" if p.default is _EMPTY and p.kind is not p.VAR_POSITIONAL else f"[{name}]")
         return " ".join(words)
 
+    @property
+    def ends_in_text(self) -> bool:
+        last = self.params[-1] if self.params else None
+        return last is not None and last.kind is last.POSITIONAL_OR_KEYWORD and last.annotation is not _EMPTY and _one(self.kinds[-1]) is str
+
     def _forms(self):
         """The ways to write it: with all parameters, and with fewer where some have a default."""
         parts, least, rest = [], 0, None
@@ -270,6 +289,9 @@ class Command:
                 continue
             parts.append({"name": _named(p), "takes": _takes(type)})
             least = len(parts) if p.default is _EMPTY else least
+        # A text at the end takes all that is typed there: `def warn(call, who: Player, reason: str)`.
+        if self.ends_in_text:
+            parts[-1] = {**parts[-1], "takes": "rest"}
         forms = [parts[:n] for n in range(least, len(parts) + 1)]
         if rest:
             p, part = rest
@@ -301,6 +323,8 @@ class Command:
             for p, type in zip(self.params, self.kinds):
                 there = call.given.get(_named(p), _EMPTY)
                 if there is not _EMPTY and isinstance(there, str) and p.kind is not p.VAR_POSITIONAL:
+                    if self.ends_in_text and p is self.params[-1]:
+                        there = re.sub(r'^"([^"]*)"$', r"\1", there)
                     there = _read(there, type)
                 if p.kind is p.VAR_POSITIONAL:
                     given += [_read(word, type) for word in there.split()] if there is not _EMPTY else []
@@ -360,7 +384,7 @@ class Command:
         at = max(len(call.args) - 1, 0)
         if self.params and self.params[-1].kind is inspect.Parameter.VAR_POSITIONAL:
             at = min(at, len(self.params) - 1)
-        return _choices(self.kinds[at]) if at < len(self.params) else []
+        return _choices(self.kinds[at], call.args[at] if at < len(call.args) else "") if at < len(self.params) else []
 
 
 def _nothing(call):
@@ -392,10 +416,10 @@ def command(name=None, /, **more):
 
     Its name and description are those of the function where none are said. The server reads the
     parts as what the parameters are said to be, and both editions show and complete them: `int` (or
-    `Annotated[int, range(1, 65)]`), `float`, `bool`, `Player` (somebody who is here), `list[Player]`
+    `Annotated[int, range(1, 65)]`), `float`, `bool`, `Duration` (`10m`, in ticks), `Player` (somebody who is here), `list[Player]`
     (`@a`), `Entity`, `list[Entity]`, `Location` (`~ ~1 ~`), `BlockPos`, `ItemStack`, `Dimension`, one of
     a `Literal["on", "off"]`, a word as `str`, or one from a list of `server.set_command_names` as
-    `Annotated[str, "places"]`. A parameter after `*` gets all the rest as one text. A function that
+    `Annotated[str, "places"]`. A `str` at the end, or after a `*`, gets all the rest as one text. A function that
     returns False shows how the command is used.
 
     What comes first is the call: `call.player`, `call.args`, `call.reply(...)`. If it is called `player`

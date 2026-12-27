@@ -7,9 +7,11 @@ const kinds = {
   ...Object.fromEntries(plain.map(takes => [takes, takes])),
   whole: { whole: [-(2 ** 31), 2 ** 31 - 1] },
   number: { number: [-Infinity, Infinity] },
+  // (The server reads a `time` as the game does, whose days are 20 minutes long. This is a word to it.)
+  duration: 'duration',
 }
 // What others call them.
-const others = { int: 'whole', integer: 'whole', float: 'number', double: 'number', decimal: 'number', bool: 'yes-no', boolean: 'yes-no', string: 'text', word: 'text', duration: 'time' }
+const others = { int: 'whole', integer: 'whole', float: 'number', double: 'number', decimal: 'number', bool: 'yes-no', boolean: 'yes-no', string: 'text', word: 'text' }
 const own = (of, name) => (Object.hasOwn(of, name) ? of[name] : undefined)
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const kindOf = name => own(kinds, own(others, name) ?? name)
@@ -43,11 +45,11 @@ function kindIn(name, { type, optional, required, default: left, min, max, choic
 /**
  * The same said by the names of the parts, one behind the other: `{ to: 'player', amount: '1..1000', reason: 'text?' }`.
  * What ends in a `?` may be left out. `{ amount: { type: 'whole', default: 1 } }` and `[{ name: 'to', type: 'player' }]` work as well.
- * `left`: what the parts are that were left out. `last`: the text at the end, which takes all that is typed there.
+ * `left`: what the parts are that were left out. `last`: the name of the text at the end, which takes all that is typed there.
  */
 export function formsOfArgs(args, where) {
   const [parts, ways, left] = [[], [], {}]
-  let last
+  let last = []
   // (`['to:player', 'reason']`)
   const said = one => (typeof one === 'string' ? [one.split(':')[0], one.includes(':') ? one.slice(one.indexOf(':') + 1) : undefined] : [one?.name, one])
   for (const [called, given] of Array.isArray(args) ? args.map(said) : Object.entries(args)) {
@@ -60,14 +62,17 @@ export function formsOfArgs(args, where) {
     else if (ways.length) throw new TypeError(`${where}: "${name}" follows something that may be left out, so it may be as well`)
     const plain = typeof kind === 'string' ? kind.replace(/\?$/, '').trim() : kind
     parts.push(typeof plain === 'string' ? partOf(`${name}:${plain}`, where) : plain === undefined ? partOf(name, where) : { name, takes: plain })
-    last = parts.at(-1).takes === 'text' && plain !== 'word' ? name : undefined
+    last = parts.at(-1).takes === 'text' && plain !== 'word' ? [name] : []
   }
-  if (last) parts.at(-1).takes = 'rest'
+  if (last.length) parts.at(-1).takes = 'rest'
   return { forms: [...ways, parts], left, last }
 }
 
-/** All ways to write what a text says: with everything, and without what may be left out at the end. */
-export function formsOf(text, where) {
+/**
+ * All ways to write what a text says: with everything, and without what may be left out at the end. `<reason:text>` at the
+ * end takes all that is typed there: into `last` goes its name.
+ */
+export function formsOf(text, where, last) {
   const [parts, ways] = [[], []]
   for (const [all, needed, left] of text.matchAll(/<([^<>]*)>|\[([^[\]]*)\]|[^\s<>[\]]+|\S/g)) {
     // (`/give <to:player>` begins with the command itself.)
@@ -77,6 +82,10 @@ export function formsOf(text, where) {
     else if (ways.length) throw new TypeError(`${where}: ${all} follows something that may be left out: say it as another form`)
     if (needed === undefined && left === undefined && all.includes('|')) throw new TypeError(`${where}: what is chosen needs a name: <what:${all}>`)
     parts.push(needed === undefined && left === undefined ? { name: all } : partOf(needed ?? left, where))
+  }
+  if (/:\s*(text|string)\s*[>\]]\s*$/.test(text)) {
+    parts.at(-1).takes = 'rest'
+    last.push(parts.at(-1).name)
   }
   return [...ways, parts]
 }

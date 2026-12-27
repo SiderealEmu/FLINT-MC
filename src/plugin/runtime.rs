@@ -105,6 +105,8 @@ pub struct State {
     script: Option<Arc<Script>>,
     /// Where it says what went wrong.
     errors: Option<Prints>,
+    /// What the log was told of that lately.
+    repeats: repeats::Repeats,
     /// The version of the plugin API it was built for (the 85 of 0.85), when that is an older one.
     older: Option<u32>,
     /// What the owner forbids it, and what it has done of what they could forbid.
@@ -273,6 +275,7 @@ impl State {
             whose: own_names::whose(id),
             script: None,
             errors: None,
+            repeats: Default::default(),
             older: None,
             forbidden: Powers::NONE,
             done: Powers::NONE,
@@ -3850,7 +3853,10 @@ impl server::Host for State {
             LogLevel::Debug => log::Level::Debug,
             LogLevel::Info => log::Level::Info,
             LogLevel::Warn => log::Level::Warn,
-            LogLevel::Error => log::Level::Error,
+            LogLevel::Error => match self.repeats.told(message, Instant::now()) {
+                Some(line) => return log::error!("[{}] {line}", self.id),
+                None => return,
+            },
         };
         log::log!(level, "[{}] {message}", self.id);
     }
@@ -4681,6 +4687,25 @@ impl server::Host for State {
 
     fn set_entity_name(&mut self, id: i32, name: Option<String>) {
         self.touching(id).set_entity_name(id, name.as_deref())
+    }
+
+    fn entity_tags(&mut self, id: i32) -> Vec<String> {
+        self.touching(id).entity_tags(id)
+    }
+
+    fn has_entity_tag(&mut self, id: i32, tag: String) -> bool {
+        self.touching(id).has_entity_tag(id, &tag)
+    }
+
+    fn add_entity_tag(&mut self, id: i32, tag: String) -> Result<bool, String> {
+        if tag.is_empty() || !tag.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.+".contains(&b)) {
+            return Err(format!("{tag:?} cannot be a tag: that is a word of letters, digits, _, -, . and +"));
+        }
+        self.touching(id).add_entity_tag(id, &tag)
+    }
+
+    fn remove_entity_tag(&mut self, id: i32, tag: String) -> bool {
+        self.touching(id).remove_entity_tag(id, &tag)
     }
 
     fn velocity(&mut self, id: i32) -> Option<Vec3> {

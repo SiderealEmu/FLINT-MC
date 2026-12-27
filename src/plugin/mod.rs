@@ -89,6 +89,7 @@ mod holding;
 pub mod toasts;
 pub mod pack_files;
 pub mod repaint;
+mod repeats;
 pub mod perms;
 pub mod pictured;
 pub mod pictures;
@@ -1184,6 +1185,18 @@ pub trait Host {
         Err("not supported".into())
     }
     fn set_entity_name(&mut self, id: i32, name: Option<&str>) {}
+    fn entity_tags(&mut self, id: i32) -> Vec<String> {
+        Vec::new()
+    }
+    fn has_entity_tag(&mut self, id: i32, tag: &str) -> bool {
+        false
+    }
+    fn add_entity_tag(&mut self, id: i32, tag: &str) -> Result<bool, String> {
+        Err("not supported".into())
+    }
+    fn remove_entity_tag(&mut self, id: i32, tag: &str) -> bool {
+        false
+    }
     fn equipment(&mut self, id: i32) -> Vec<Option<ItemStack>> {
         Vec::new()
     }

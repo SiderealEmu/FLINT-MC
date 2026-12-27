@@ -21,6 +21,14 @@ def _missing(self, field):
     raise TypeError(f"{type(self).__name__} needs `{field}`")
 
 
+def _more_of_an_item(self, more):
+    for key, value in more.items():
+        if (own := _convert.component_of(key, value)) is None:
+            # (`_loop.trace` says what was meant.)
+            raise TypeError(f"ItemStack.__init__() got an unexpected keyword argument {key!r}")
+        self.components = _convert.with_components(self.components, own)
+
+
 def _init(cls, fields):
     """`__init__` with what is left out filled in, for a class whose fields all have to be given."""
     known = {"NEEDED": _NEEDED, "missing": _missing, "DIMENSIONS": _dimensions}
@@ -51,6 +59,11 @@ def _init(cls, fields):
         names = [field for field, *_ in fields[1:]]
         params.append(params.pop(0))
         lines.insert(0, f"if type({names[0]}) in DIMENSIONS: {', '.join([*names, 'dimension'])} = {', '.join([*names[1:], 'dimension', names[0]])}")
+    if cls.__name__ == "ItemStack":
+        # `ItemStack("leather_boots", color="#ff0000", unbreakable=True)`: these are among its components.
+        params.append("**more")
+        lines.append("if more: more_of(self, more)")
+        known["more_of"] = _more_of_an_item
     source = f"def __init__(self, {', '.join(params)}):\n" + "".join(f"    {line}\n" for line in lines)
     exec(source, known)
     cls.__init__ = known["__init__"]

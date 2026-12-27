@@ -187,7 +187,7 @@ test('what is read of players and entities that is nowhere', async () => {
   assert.match(name, /^there is no attacker.name: attacker is a number, the id of an entity: server.getEntity\(attacker\) says/)
   assert.equal(more, 'there is no cause.type: cause is a text (onDamage is told player, amount, cause, attacker)')
   assert.match(odd('commands: { a: ({ player }) => player.foo, b: { c: { run({ player: who }) { who.opLevel.x } } } }').join(), /^there is no player.foo: it has id, uuid, .*,there is no who.opLevel.x: who.opLevel is a number$/)
-  assert.deepEqual(odd("commands: { a: call => call.player.hp + call.args.x, b(c) { const { player } = c, who = c.player; player.uid; who.heldItem.amount; c.player.heal('x') }, c(call) { call = {}; call.player.hp }, d(player) { player.name } }").map(why => why.split(': ')[0].split(' was')[0]), ['there is no call.player.hp', 'there is no player.uid', 'there is no who.heldItem.amount', 'there is no c.player.heal', 'a command is given its call first, which has no name'])
+  assert.deepEqual(odd("commands: { a: call => call.player.hp + call.args.x, b(c) { const { player } = c, who = c.player; player.uid; who.heldItem.amount; c.player.heal('x') }, c(call) { call = {}; call.player.hp }, d(call) { call.name } }").map(why => why.split(': ')[0].split(' was')[0]), ['there is no call.player.hp', 'there is no player.uid', 'there is no who.heldItem.amount', 'there is no c.player.heal', 'a command is given its call first, which has no name'])
   assert.equal(odd('onJoin(player) { player.world.boom(player.location, 4) }')[0], 'there is no player.world: did you mean server.explode?')
   assert.equal(odd('onChat(event) { event.message }')[0], 'there is no event.message: there is no event object, and each value stands by itself (onChat is told player, message)')
   // Rows of a table, by who they belong to.
@@ -202,7 +202,7 @@ test('what is read of players and entities that is nowhere', async () => {
     'homes[player] goes by their name, which can change: did you mean homes[player.uuid]?',
   ])
   // The other ways to say what a plugin has.
-  const [first, second] = odd("commands: [{ name: 'a', run: ({ player }) => player.hp }, { name: 'b', run(player) { player.kick('') } }]")
+  const [first, second] = odd("commands: [{ name: 'a', run: ({ player }) => player.hp }, { name: 'b', run(call) { call.kick('') } }]")
   assert.match(`${first}, ${second}`, /^there is no player.hp: did you mean player.health\?, a command is given its call first/)
   const { reads } = lowered('export function onJoin(player) { player.hp }\nexport const commands = { a: ({ player }) => player.xp }')
   assert.deepEqual(reads.map(([line, what, , path]) => [line, [what].flat()[0], path[0]]), [[1, 'onJoin', 'hp'], [2, 'Player', 'xp']])
@@ -211,11 +211,12 @@ test('what is read of players and entities that is nowhere', async () => {
     'player.inventory is a function, and what it answers is player.inventory(...)',
     'there is no mob.sendMessage: it has id, uuid, kind, location, health, maxHealth, name, item (onEntityDeath is told entity, killer)',
   ])
-  // A command is given its call, and not the player.
-  assert.deepEqual([...new Set(odd("commands: { a: player => player.sendMessage('x' + player.location.x), b(call) { call.reply(call.args.length); call.other }, c: { run(p, args) { p.ask({}) } }, d: { forms: '<args>', run(call, args) {} }, e: { args: { name: 'word' }, run(call) { call.name } }, f: { forms: 'a [name]', run(call) { call.name } } }"))], [
-    'a command is given its call first, which has no sendMessage: `({ player }) => ...` takes the player out of it, and that has player.sendMessage',
+  // A command is given its call, or the player if it says so.
+  assert.deepEqual(odd("commands: { a: player => player.sendMessage('x' + player.location.x), b(player) { player.hp; player.reply('x') }, c(sender, args) { sender.sendMessage(args[0]) } }").map(why => why.split(':')[0]), ['there is no player.hp', 'there is no player.reply'])
+  assert.deepEqual(odd("commands: { 'a <name> [level:1..5]': call => call.name + call.level + call.uuid }").map(why => why.split(':')[0]), ['a command is given its call first, which has no uuid'])
+  assert.deepEqual([...new Set(odd("commands: { a: call => call.sendTitle('x' + call.location.x), b(call) { call.reply(call.args.length); call.other }, c: { run(p, args) { p.ask({}) } }, d: { forms: '<args>', run(call, args) {} }, e: { args: { name: 'word' }, run(call) { call.name } }, f: { forms: 'a [name]', run(call) { call.name } } }"))], [
+    'a command is given its call first, which has no sendTitle: `({ player }) => ...` takes the player out of it, and that has player.sendTitle',
     'a command is given its call first, which has no location: `({ player }) => ...` takes the player out of it, and that has player.location',
-    'args is only the first word that was typed: `({ player, args }) => ...` takes all of them out of the call',
     'a command is given its call first, which has no ask: `({ player }) => ...` takes the player out of it, and that has player.ask',
   ])
   // What it is compared with.

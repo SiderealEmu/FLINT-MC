@@ -9,7 +9,10 @@ const isRun = (run, name) => {
 
 // `setInterval(...)` at the top of a file: nothing can be before the plugin runs, so it begins then.
 const [early, begun] = [[], new Map()]
-function schedule(first, again) {
+// (`after(2 + i / 2, ...)`: ticks are whole.)
+const whole = time => (time > 0 && typeof time === 'number' ? Math.ceil(time) : time)
+function schedule(...times) {
+  const [first, again] = times.map(whole)
   if (isRunning()) return server.schedule(first, again)
   early.push([first, again])
   return -early.length

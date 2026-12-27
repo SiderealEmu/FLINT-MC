@@ -29,7 +29,10 @@ impl std::ops::DerefMut for TestSim {
 }
 
 pub(super) fn sim(name: &str) -> TestSim {
-    let dir = std::env::temp_dir().join(format!("flint-redstone-{name}-{}", std::process::id()));
+    // (Two tests that say the same name run at the same time.)
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("flint-redstone-{name}-{}-{number}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     sim_of(World::open(&dir, 1, 256).unwrap(), dir)
 }

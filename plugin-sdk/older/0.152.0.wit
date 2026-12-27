@@ -2498,6 +2498,10 @@ interface server {
     enchantment-level: func(entity: s32, id: string) -> u8;
     set-attribute: func(entity: s32, name: string, base: f64) -> result<_, string>;
     set-entity-name: func(id: s32, name: option<string>);
+    entity-tags: func(id: s32) -> list<string>;
+    has-entity-tag: func(id: s32, tag: string) -> bool;
+    add-entity-tag: func(id: s32, tag: string) -> result<bool, string>;
+    remove-entity-tag: func(id: s32, tag: string) -> bool;
     velocity: func(id: s32) -> option<vec3>;
     set-velocity: func(id: s32, velocity: vec3);
     add-velocity: func(id: s32, by: vec3);
