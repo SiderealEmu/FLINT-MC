@@ -360,7 +360,6 @@ impl Sim {
                 self.lectern_drop(pos, old, std::mem::take(&mut c.items[0]));
             }
         }
-        self.hopper_used.remove(&pos);
         self.lectern_close_viewers(pos);
     }
 

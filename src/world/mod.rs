@@ -2482,6 +2482,11 @@ impl World {
 
     #[inline]
     fn in_chunk_near<R>(&self, near: &Near, x: i32, z: i32, find: impl FnOnce(ChunkPos) -> Option<Arc<LiveChunk>>, look: impl FnOnce(&Chunk) -> R) -> Option<R> {
+        self.at_chunk_near(near, x, z, find, |l| look(&l.chunk.read()))
+    }
+
+    #[inline]
+    fn at_chunk_near<R>(&self, near: &Near, x: i32, z: i32, find: impl FnOnce(ChunkPos) -> Option<Arc<LiveChunk>>, look: impl FnOnce(&LiveChunk) -> R) -> Option<R> {
         let pos = ChunkPos::of_block(x, z);
         let mut chunks = near.chunks.borrow_mut();
         let i = Near::place(pos);
@@ -2494,7 +2499,24 @@ impl World {
                 &place.insert((pos, l)).1
             }
         };
-        Some(look(&l.chunk.read()))
+        Some(look(l))
+    }
+
+    /// Whether a comparator may stand one or two blocks to a side of a block, where it reads what that
+    /// holds: false only when none does.
+    pub fn comparator_near(&self, near: &Near, [x, y, z]: [i32; 3]) -> bool {
+        if near.thinks || !self.dim.contains_y(y) {
+            return true;
+        }
+        let section = (y - min_y()) as usize >> 4;
+        let at = |x: i32, z: i32| self.at_chunk_near(near, x, z, |pos| self.loaded(pos), |l| l.may_compare(section)) == Some(true);
+        let over = |v: i32| match v & 15 {
+            0 | 1 => -2,
+            14 | 15 => 2,
+            _ => 0,
+        };
+        let (dx, dz) = (over(x), over(z));
+        at(x, z) || dx != 0 && at(x + dx, z) || dz != 0 && at(x, z + dz)
     }
 
     /// Whether a block in the box (corners included) may pass the test: false only when none does. (What

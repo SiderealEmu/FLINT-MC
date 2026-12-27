@@ -355,7 +355,6 @@ pub(super) struct Level {
     pub(super) tickers: super::tickers::Tickers,
     pub(super) ticking: rustc_hash::FxHashSet<[i32; 3]>,
     pub(super) tickers_seen: u32,
-    pub(super) hopper_used: rustc_hash::FxHashMap<[i32; 3], u64>,
     pub(super) item_index: (u64, HashMap<[i32; 3], Vec<i32>>),
     pub(super) eng: update::Engine,
     pub(super) mobs: mobs::Mobs,
@@ -380,7 +379,6 @@ impl Level {
             tickers: Default::default(),
             ticking: Default::default(),
             tickers_seen: u32::MAX,
-            hopper_used: Default::default(),
             item_index: (u64::MAX, HashMap::new()),
             eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() },
             mobs,
@@ -412,7 +410,6 @@ impl Sim {
         swap(&mut self.tickers, &mut l.tickers);
         swap(&mut self.ticking, &mut l.ticking);
         swap(&mut self.tickers_seen, &mut l.tickers_seen);
-        swap(&mut self.hopper_used, &mut l.hopper_used);
         swap(&mut self.item_index, &mut l.item_index);
         swap(&mut self.eng, &mut l.eng);
         swap(&mut self.mobs, &mut l.mobs);

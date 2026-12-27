@@ -231,8 +231,18 @@ pub struct TickOut {
     pub brewed: bool,
     /// What was used up for something that is ready now, and what came of it (for plugins).
     pub made: Option<(Vec<ItemStack>, Vec<ItemStack>)>,
+    /// The same of a furnace. (An empty one: nothing.)
+    pub cooked: Option<(ItemStack, ItemStack)>,
     /// The bottle slots shown on the block changed.
     pub bottles: Option<[bool; 3]>,
+}
+
+impl TickOut {
+    /// What was used up and what came of it, whatever made it.
+    pub fn what_was_made(self) -> Option<(Vec<ItemStack>, Vec<ItemStack>)> {
+        let cooked = self.cooked.map(|(raw, done)| (vec![raw], if done.is_empty() { Vec::new() } else { vec![done] }));
+        cooked.or(self.made)
+    }
 }
 
 impl Machine {
@@ -482,7 +492,7 @@ impl Machine {
             Machine::Brewing(b) => b.brew_time == 1,
             _ => false,
         };
-        if done { self.clone().tick(&mut items.to_vec(), Say::Usual, fuel).made } else { None }
+        if done { self.clone().tick(&mut items.to_vec(), Say::Usual, fuel).what_was_made() } else { None }
     }
 
     /// What a furnace or a brewing stand will use as fuel in its next tick, and how long it burns, or
@@ -614,9 +624,9 @@ impl Furnace {
                                     Say::Other(list) => Some(list.into_iter().next().unwrap_or_default()).filter(|s| s.is_empty() || can_burn(&items[2], s)),
                                 };
                                 if let Some(result) = result {
-                                    let made = if result.is_empty() { Vec::new() } else { vec![result.clone()] };
-                                    out.made = Some((vec![items[0].with_count(1)], made));
+                                    let raw = items[0].with_count(1);
                                     burn(items, &result);
+                                    out.cooked = Some((raw, result));
                                     self.recipe_used(r);
                                     out.changed = true;
                                 }

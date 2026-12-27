@@ -371,7 +371,6 @@ fn a_lectern_that_goes_drops_its_book() {
     let (mut s, id, _rx) = with_player("lectern_remove", "lectern");
     hold(&mut s, id, quill(&["a"]));
     click(&mut s, id, B);
-    s.release_idle_containers();
     s.containers.remove(&B);
     s.remove_block(B, false);
     assert_eq!(items_on_ground(&s), [("writable_book", 1)]);

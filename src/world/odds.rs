@@ -12,9 +12,10 @@
 //! found without trying places until one fits: the land around players is far more than what the
 //! processor has at hand, and each look at another place of it takes long.
 
-use super::chunk::{Chunk, HM_WORLD_SURFACE, random_ticks};
+use super::chunk::{Chunk, HM_WORLD_SURFACE, Section, random_ticks};
 use super::{LiveChunk, min_y};
 use crate::data::blocks::{flag, registry};
+use crate::game::kind::{self, Kind};
 use crate::game::mob::Rng;
 use parking_lot::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,13 +33,16 @@ pub(super) struct Odds {
     /// The sections that have blocks that tick, a bit each. (The last bit is for all from there on,
     /// and may be set though none of them has any.)
     growing: AtomicU64,
+    /// The sections that may have a comparator, a bit each in the same way: what containers hold changes all
+    /// the time, and hardly any stands beside one that reads it.
+    comparing: AtomicU64,
     /// (Locked by who has the chunk to read or to write already.)
     layers: Mutex<Layers>,
 }
 
 impl Default for Odds {
     fn default() -> Odds {
-        Odds { quiet: AtomicU64::new(UNKNOWN), open: AtomicU64::new(UNKNOWN), growing: AtomicU64::new(UNKNOWN), layers: Default::default() }
+        Odds { quiet: AtomicU64::new(UNKNOWN), open: AtomicU64::new(UNKNOWN), growing: AtomicU64::new(UNKNOWN), comparing: AtomicU64::new(UNKNOWN), layers: Default::default() }
     }
 }
 
@@ -203,6 +207,18 @@ impl LiveChunk {
         growing
     }
 
+    /// Whether a comparator may stand in a section. This is known without unpacking the chunk (`stow`).
+    pub(super) fn may_compare(&self, section: usize) -> bool {
+        let mut known = self.odds.comparing.load(Ordering::Acquire);
+        if known == UNKNOWN {
+            let c = self.read();
+            let compares = |s: &Section| s.blocks.may_have(|b| kind::of(b) == Kind::Comparator);
+            known = c.sections.iter().enumerate().filter(|(_, s)| compares(s)).fold(0, |all, (i, _)| all | 1 << i.min(63));
+            self.odds.comparing.store(known, Ordering::Release);
+        }
+        known >> section.min(63) & 1 != 0
+    }
+
     fn open(&self) -> u64 {
         let known = self.odds.open.load(Ordering::Acquire);
         if known != UNKNOWN {
@@ -281,6 +297,10 @@ impl LiveChunk {
     /// A block was put into it, where `column` was so high before. (Who calls has the chunk to
     /// itself: `c` is what is in it now.)
     pub(super) fn odds_after(&self, c: &Chunk, [x, y, z]: [i32; 3], prev: u16, state: u16, before: u16) {
+        if kind::of(state) == Kind::Comparator {
+            // (All bits, if they are not known.)
+            self.odds.comparing.fetch_or(1 << (y as usize / 16).min(63), Ordering::AcqRel);
+        }
         let (ticked, ticks) = (random_ticks(prev), random_ticks(state));
         if ticked != ticks {
             self.odds.quiet.store(UNKNOWN, Ordering::Release);
@@ -341,6 +361,7 @@ impl LiveChunk {
         self.odds.quiet.store(UNKNOWN, Ordering::Release);
         self.odds.open.store(UNKNOWN, Ordering::Release);
         self.odds.growing.store(UNKNOWN, Ordering::Release);
+        self.odds.comparing.store(UNKNOWN, Ordering::Release);
         *self.odds.layers.lock() = Layers::default();
     }
 
@@ -470,7 +491,7 @@ impl Draws {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::{ChunkPos, World, ids};
+    use crate::world::{ChunkPos, Near, World, ids};
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -647,5 +668,57 @@ mod tests {
         assert!(places < 1.15 && many < 8.0, "{places} {many}, {} places", ours.0.len());
         drop((live, w));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A block that has a comparator to one of its sides, or behind another block there, is told so, whichever
+    /// way that came into the world. The others mostly are told that there is none.
+    #[test]
+    fn comparators_are_known_to_what_they_read() {
+        let (w, dir) = world("compare");
+        let (comparator, stone) = (state("comparator"), state("stone"));
+        let mut rng = fastrand::Rng::with_seed(5);
+        for x in -2..3 {
+            for z in -2..3 {
+                w.live(ChunkPos { x, z });
+            }
+        }
+        let mut stand: Vec<[i32; 3]> = Vec::new();
+        let (mut none, mut asked) = (0, 0);
+        for round in 0..60 {
+            let p = [rng.i32(-24..24), rng.i32(-60..100), rng.i32(-24..24)];
+            match round % 4 {
+                0 | 1 => {
+                    w.set_block(p[0], p[1], p[2], comparator);
+                    stand.push(p);
+                }
+                2 => {
+                    // (A whole section at once.)
+                    let mut new = [super::super::bulk::KEEP; 4096];
+                    let plain = vec![true; registry().state_count()];
+                    new[((p[1] & 15) << 8 | (p[2] & 15) << 4 | p[0] & 15) as usize] = comparator;
+                    w.set_section(ChunkPos::of_block(p[0], p[2]), p[1] >> 4, &new, &plain);
+                    assert_eq!(w.get_block(p[0], p[1], p[2]), comparator);
+                    stand.push(p);
+                }
+                _ => {
+                    let [x, y, z] = stand.swap_remove(rng.usize(..stand.len()));
+                    w.set_block(x, y, z, stone);
+                    stand.retain(|o| *o != [x, y, z]);
+                }
+            }
+            let near = Near::default();
+            for &[x, y, z] in &stand {
+                for by in [-2, -1, 1, 2] {
+                    assert!(w.comparator_near(&near, [x + by, y, z]) && w.comparator_near(&near, [x, y, z + by]), "round {round}: {x} {y} {z}, {by}");
+                }
+            }
+            for _ in 0..50 {
+                asked += 1;
+                none += !w.comparator_near(&near, [rng.i32(-24..24), rng.i32(-60..100), rng.i32(-24..24)]) as u32;
+            }
+        }
+        assert!(none * 2 > asked, "{none} of {asked}");
+        drop(w);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

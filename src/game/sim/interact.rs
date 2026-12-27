@@ -385,7 +385,7 @@ impl Sim {
             self.load_container(pos);
         }
         self.unpack_loot(pos, None);
-        self.hopper_used.insert(pos, self.tick);
+        self.containers.used(&pos, self.tick);
         self.containers.get_mut(&pos)
     }
 
@@ -472,7 +472,6 @@ impl Sim {
                     self.drop_contents(pos, c.items);
                 }
             }
-            self.hopper_used.remove(&pos);
             if k != Ib::Shelf {
                 self.update_neighbour_for_output_signal(pos, kind::block(old));
             }

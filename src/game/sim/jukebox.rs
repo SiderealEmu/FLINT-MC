@@ -270,7 +270,7 @@ impl Sim {
         // Looking into a loot chest fills it (`unpackLootTable`).
         self.unpack_loot(chest, None);
         if !self.ticking.contains(&chest) {
-            self.hopper_used.insert(chest, self.tick);
+            self.containers.used(&chest, self.tick);
         }
         let Some(start) = self.juke_state(pos).map(|j| j.playlist.unwrap_or(-1)) else { return };
         let Some(next) = self.containers.get(&chest).map(|c| next_in_playlist(&c.items, start)) else { return };
