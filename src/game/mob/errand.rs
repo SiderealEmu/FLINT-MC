@@ -118,10 +118,17 @@ impl Errand {
     }
 }
 
+/// Where to look for a way to `to`: no higher and no lower than the world goes. Beyond it is nothing but air,
+/// and who walks looks for the ground below a place block by block, for seconds when it is 2^31 blocks up.
+pub fn in_world(cx: &Cx, [x, y, z]: [f64; 3]) -> [f64; 3] {
+    let low = cx.dim.min_y as f64;
+    [x, y.clamp(low - 1.0, low + cx.dim.height as f64), z]
+}
+
 /// Keep a mob walking to a place, for a tick.
 pub fn walk(m: &mut Mob, cx: &mut Cx, to: [f64; 3], speed: f64) {
     if m.ai.brain.is_some() {
-        let w = WalkTarget::point(to, speed as f32, 0);
+        let w = WalkTarget::point(in_world(cx, to), speed as f32, 0);
         m.ai.mind.set(Mem::WalkTarget, Val::Walk(w));
     } else if m.age % 10 == 0 && m.ai.nav.done() {
         goals::nav(m, |n, m| {

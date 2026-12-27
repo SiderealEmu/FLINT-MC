@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.145.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.147.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), one for
 [Go](go/README.md), one for [C#](csharp/README.md), and example plugins.
@@ -54,7 +54,7 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins updates` | asks which plugins there is a newer version of |
 | `/plugins update <plugin>`, `/plugins update all` | gets the newer version and puts it to use |
 | `/plugins back <plugin>` | puts the version back that was there before; once more, and the newer one is back |
-| `/plugins find <words>` | [looks for plugins](#getting-plugins-and-newer-versions) on GitHub and data packs on Modrinth; with an address, says what is there |
+| `/plugins find <words>` | [looks for plugins](#getting-plugins-and-newer-versions) on GitHub; with an address, says what is there |
 | `/plugins get <address> [<plugin>]` | installs a plugin from the network |
 | `/plugins words`, `/plugins words <text>` | lists the [words](guide/texts.md#words-that-stand-for-something) texts can hold, such as `{player.health}`, or says what becomes of a text |
 | `/plugins forbid <plugin> <what>`, `/plugins allow <plugin> <what>` | what a plugin may not do, such as ban players, and that it may again |

@@ -97,7 +97,7 @@ To make your own in Rust, Java, Kotlin, C#, JavaScript, TypeScript, Python or Go
 [plugin SDK](plugin-sdk). For a small one, a single `.js` or `.ts` file in the server's `plugins` folder will do: it
 [runs as it is](plugin-sdk/js/README.md#scripts), with nothing to install or build.
 
-Java players who like can add the optional [companion mod](companion), which makes plugin
+Java players who like can add the optional [companion mod](companion) (Fabric or NeoForge), which makes plugin
 blocks feel like real ones and can show a server's own lighting and shadows.
 
 ## How it compares

@@ -227,7 +227,13 @@ what it sends.
   32 packets go out at once (Chrome's number for QUIC) instead of 10. Who comes back sees the first land after 4.0
   seconds instead of 5.1 over a line with a quarter of a second there and back, after 1.6 instead of 2.0 on a mobile
   one, 0.67 instead of 0.82 at home (30 ms), 1.1 instead of 1.4 over 4 Mbit; about 2.6 seconds of the first
-  are the steps that the game itself takes one by one until it says its first word. An address whose
+  are the steps that the game itself takes one by one until it says its first word. What the line to a player carried
+  is kept for a day, by address and in memory only ([`nethernet/lines.rs`](../src/bedrock/nethernet/lines.rs)): whoever
+  comes back is sent half of what the line held then in the first round trip that has land in it, instead of finding out again by doubling
+  (Careful Resume, RFC 9959), and a line that has become slower since is noticed within that trip. The offer to join may
+  follow over the connection on which the game asked for the server's details. With both, over the line with a quarter of a
+  second, who comes back has the land around them after 3.7 seconds instead of 4.8 and the view of 16 chunks after
+  4.6 instead of 5.6. An address whose
   connection ends before the player is in the world is asked step by step from then on. The packets are the same ones
   either way, byte by byte ([`quick_join_bedrock.sh`](../.github/scripts/quick_join_bedrock.sh)).
 - **Land a Bedrock player already has is only named** (`client_cache = true` under `[bedrock]`, off by
@@ -1506,10 +1512,10 @@ what it sends.
   again whenever a block changes close enough for the game to take it away (it looks at
   the palettes of the chunk sections around a change, so this costs next to nothing, and
   nothing at all when no plugin block glows). Java players may also install the optional
-  companion mod ([`companion/`](../companion), Fabric, mixins only): the server sends
+  companion mod ([`companion/`](../companion), one file for Fabric and NeoForge, mixins only): the server sends
   every Java player a table of its plugin blocks while they join (a plain game drops it
   unread), the mod answers, and from then on the player's game treats each carrier state
-  as the plugin block (hardness, tool, sounds, light), so it digs it itself and the server
+  as the plugin block (hardness, tool, sounds, light, and its own shape where the carrier has another), so it digs it itself and the server
   only checks the time, as for any block.
   A plugin can add files of its own to both packs (`src/plugin/pack_files.rs`): Flint checks their
   paths and that JSON and PNG are what they say, its own files win, and of two plugins the first
@@ -1535,6 +1541,9 @@ what it sends.
   the plants point at these pictures, so that items and flower pots keep the still ones. No blocks stand in
   for them in a storm: Java pushes each plant aside by its place and its kind of block, so one in place of
   another would jump, and the states to spare are what plants of plugins are made of.
+  Pictures of the game's own blocks can be made to glow in Bedrock's Vibrant Visuals (`content.glowing-pictures`,
+  `src/plugin/glowing.rs`), as Mojang's maps for lava say it does not. A pack's texture set can only name pictures of the
+  same pack, so the picture goes in as well, made at the start from Mojang's own.
   Lines, boxes, circles and words that a plugin draws for one player (`draw`) are taken apart into straight
   lines of up to 32 blocks for both editions (`src/game/drawing.rs`). A Bedrock client has lines of its own
   (PrimitiveShapes). For Java each is a block display, stretched and turned, whose entity stands above the
@@ -3516,7 +3525,8 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Bad connections:** `tools/link_bench.py` puts a player (Java, NetherNet or RakNet) behind a
   simulated line (home, Wi-Fi with 1% loss, mobile, slow, far away) and measures how long the
   world takes to load and how late everything else comes meanwhile. The SCTP library's tests
-  send 6 MB over such lines with a clock of their own (`vendor/sctp-proto/tests/bad_lines.rs`).
+  send 6 MB over such lines with a clock of their own (`vendor/sctp-proto/tests/bad_lines.rs`), and 2 MB to players who come back,
+  also when their line is not what it was. `--visits 4` lets the player come back over the same line.
 - **Live updates:** Java, Bedrock (RakNet, also encrypted) and NetherNet bots, and a
   split-screen console with three players, stay connected
   through two updates in a row and through one that is called off; the checks are listed in

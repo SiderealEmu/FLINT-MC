@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.145.0;
+package flint:plugin@0.147.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2475,9 +2475,11 @@ interface types {
     /// is brewed on its own, as the game's potions are.
     record brewing-input {
         /// The bottle: a vanilla item, such as `minecraft:potion`, `minecraft:splash_potion`
-        /// or `minecraft:lingering_potion`.
+        /// or `minecraft:lingering_potion`, or a plugin item (`gems:flask`). One goes into each of
+        /// the stand's three places.
         bottle: string,
-        /// The potion the bottle must hold (`minecraft:awkward`), or none for any.
+        /// The potion the bottle must hold (`minecraft:awkward`), or none for any. (A plugin item
+        /// holds none.)
         potion: option<string>,
         /// What is brewed in: a vanilla item, an item tag or a plugin item.
         reagent: string,
@@ -3215,6 +3217,23 @@ interface types {
         /// pictures move, the first plugin's word counts, and where Flint cannot read the game's
         /// pictures its plants stay still.
         plants-in-wind: option<plant-sway>,
+        /// Pictures of the game's own blocks that glow for Bedrock players with Vibrant Visuals, where Mojang
+        /// left that out, as with lava. They look as before, but shine by themselves, the brighter parts more
+        /// than the darker ones. They light nothing around them. A picture that a plugin brings itself
+        /// (`picture-changes`, `pack-files`) is left as that has it. Without Vibrant Visuals nothing changes,
+        /// and neither does anything for Java players.
+        glowing-pictures: list<glowing-picture>,
+    }
+
+    /// One of the game's own pictures that glows for Bedrock players with Vibrant Visuals.
+    record glowing-picture {
+        /// Its name in Bedrock's resource pack, below `textures/` and without the ending:
+        /// `blocks/lava_still`.
+        picture: string,
+        /// How much its darkest parts glow, and how much its brightest, from 0 to 255. Mojang's own maps give
+        /// magma blocks 6, and glowstone and sea lanterns about 40.
+        dark: u8,
+        bright: u8,
     }
 
     /// How small plants bend in the wind.
@@ -4733,11 +4752,29 @@ interface types {
     enum place-kind {
         structure,
         biome,
+        /// Something that mobs look for (`point-of-interest`): the nearest up to 256 blocks away, also in
+        /// land that is saved and not loaded.
+        point-of-interest,
+    }
+
+    /// Something in the land that mobs look for, a "point of interest" (`points-of-interest`).
+    record point-of-interest {
+        /// Its kind. Beds are `minecraft:home` (told by their heads), bells `minecraft:meeting`, and
+        /// villagers' workstations go by who works there: `minecraft:farmer` is a composter,
+        /// `minecraft:librarian` a lectern. There are also `minecraft:beehive`, `minecraft:bee_nest`,
+        /// `minecraft:nether_portal` (each of its blocks), `minecraft:lodestone` and
+        /// `minecraft:lightning_rod`.
+        id: string,
+        pos: block-pos,
+        /// How many mobs have claimed it: the villager who sleeps in the bed, those who meet at the bell.
+        taken: u32,
+        /// How many more may. Hives, portals, lodestones and lightning rods are nobody's: both are 0.
+        free: u32,
     }
 
     /// What `find-place` found.
     record found-place {
-        /// The structure's or biome's id, `minecraft:village_plains`.
+        /// The structure's, biome's or point of interest's id, `minecraft:village_plains`.
         id: string,
         /// Where: a structure's `y` says nothing (0).
         pos: block-pos,
@@ -4988,7 +5025,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{body-pose, spawn-group, spawning, found-way, dragon-state, biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress, known-command};
+    use types.{body-pose, spawn-group, spawning, found-way, dragon-state, biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, point-of-interest, advancement, advancement-progress, known-command};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -5290,9 +5327,8 @@ interface server {
     /// An error says what is wrong with the toast.
     show-toast: func(player: s32, toast: toast) -> result<_, string>;
     /// Open a book for a player to read. They are given nothing: the book is on their
-    /// screen only. Java opens it as a written book; Bedrock, which cannot open a book
-    /// from the server, shows the pages one below the other in a window to scroll. A
-    /// form the player had open is closed (and answered `closed`). An error says what is
+    /// screen only. Java opens it as a written book, Bedrock as one that lies on a lectern.
+    /// A form the player had open is closed (and answered `closed`). An error says what is
     /// wrong with the book.
     show-book: func(player: s32, book: book) -> result<_, string>;
     /// The text that shows an icon (`gems:coin`) wherever text goes: put it into any
@@ -6354,11 +6390,16 @@ interface server {
     /// monument. None where the chunk is not loaded. (What players built is not among them, and a
     /// structure whose blocks are all gone still is.)
     structures-at: func(pos: block-pos) -> list<structure-here>;
-    /// Look for the nearest structure or biome: an id (`minecraft:village_plains`) or a tag
-    /// (`#minecraft:village`), as `/locate` does. That can take a while, so it is done in the
+    /// Look for the nearest structure, biome or point of interest: an id (`minecraft:village_plains`) or a
+    /// tag (`#minecraft:village`), as `/locate` does. That can take a while, so it is done in the
     /// background while the game goes on: the answer comes to `on-place-found` with the number
     /// this returns. Up to 4 at a time.
     find-place: func(near: block-pos, kind: place-kind, what: string) -> result<u32, string>;
+    /// The points of interest up to so many blocks from a place (at most 128), the nearest first: all of a
+    /// kind (`minecraft:home`: beds) or of a tag (`#minecraft:village`: beds, bells and workstations;
+    /// `#minecraft:acquirable_job_site`: workstations; `#minecraft:bee_home`). Only those in loaded chunks;
+    /// `find-place` looks farther, for one. An error says that there is no such kind.
+    points-of-interest: func(near: block-pos, radius: u32, what: string) -> result<list<point-of-interest>, string>;
     /// The templates the server has: the game's (`minecraft:village/plains/houses/plains_small_house_1`),
     /// the data packs' and plugins' (`structure/<name>.nbt` among a plugin's `world-files`), and those
     /// saved in this world by structure blocks and plugins.

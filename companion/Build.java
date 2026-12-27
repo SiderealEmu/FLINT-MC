@@ -3,6 +3,9 @@
 //     cd companion
 //     java Build.java
 //
+// The jar is one for Fabric and NeoForge: both run the game with the names it comes with and have
+// Mixin and MixinExtras, and the mod uses nothing else of theirs.
+//
 // Needs a JDK 25 (Minecraft 26.4's own class files need its compiler) and nothing else: no
 // Gradle and no remapping, because Minecraft 26.x ships with Mojang's own names and Fabric
 // runs it that way, so the mod is compiled straight against the game's client jar. It works
@@ -15,7 +18,9 @@
 //    both at run time, so the jar holds only the mod's own classes.
 //
 // Before writing the jar it checks that every method the mod hooks into exists in the client
-// with the same signature, so a Minecraft update that moves one fails here, not in the game.
+// with the same signature, and still makes the call that a hook goes in at, so a Minecraft update that moves one fails here, not in the game.
+// `java Build.java neoforge` checks the game as NeoForge changes it as well: it has NeoForge's
+// installer make that one (in build/neoforge, with what it downloads from NeoForge's Maven).
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -29,6 +34,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -36,8 +42,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.TreeSet;
+import java.util.TreeMap;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -58,6 +63,9 @@ public class Build {
         {"sponge-mixin.jar", "net/fabricmc/sponge-mixin/0.17.5%2Bmixin.0.8.7/sponge-mixin-0.17.5%2Bmixin.0.8.7.jar", "0cef8519a91129d0c21fa03bb9378f0e8ca810e5"},
         {"mixinextras.jar", "io/github/llamalad7/mixinextras-common/0.5.0/mixinextras-common-0.5.0.jar", "286da96036621082491d971dfc62bee8fc37d161"},
     };
+    static final String NEOFORGE = "26.4.1.7-beta";
+    static final String NEOFORGE_MAVEN = "https://maven.neoforged.net/releases/net/neoforged/";
+    static final String NEOFORGE_SHA1 = "228594e2f58f530571743ae8e07c8d8fbd3c2cd8";
     /** Jar entries get this time, so the same sources make the same jar. */
     static final FileTime EPOCH = FileTime.fromMillis(315532800000L);
 
@@ -128,7 +136,10 @@ public class Build {
         }
 
         // Every hook must find its method in the client.
-        checkTargets(classes, client);
+        checkTargets(classes, client, "Minecraft " + MINECRAFT);
+        if (List.of(args).contains("neoforge")) {
+            checkTargets(classes, neoforge(client), "NeoForge " + NEOFORGE);
+        }
 
         // The jar: classes, resources and the licences.
         Path jar = BUILD.resolve("flint-companion-" + version + ".jar");
@@ -143,6 +154,8 @@ public class Build {
         }
         Manifest mf = new Manifest();
         mf.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        // (META-INF/neoforge.mods.toml takes the version from here.)
+        mf.getMainAttributes().put(Attributes.Name.IMPLEMENTATION_VERSION, version);
         try (OutputStream out = Files.newOutputStream(jar); JarOutputStream j = new JarOutputStream(out)) {
             JarEntry me = new JarEntry("META-INF/MANIFEST.MF");
             me.setLastModifiedTime(EPOCH);
@@ -160,17 +173,43 @@ public class Build {
         System.out.println("Built " + jar + " (" + Files.size(jar) + " bytes, sha1 " + sha1(Files.readAllBytes(jar)) + ") for Minecraft " + MINECRAFT);
     }
 
+    /** The game's client as NeoForge's installer makes it for a launcher. */
+    static Path neoforge(Path client) throws Exception {
+        Path home = BUILD.resolve("neoforge");
+        Path patched = home.resolve("libraries/net/neoforged/minecraft-client-patched/" + NEOFORGE + "/minecraft-client-patched-" + NEOFORGE + ".jar");
+        if (Files.exists(patched)) {
+            return patched;
+        }
+        Path installer = CACHE.resolve("neoforge-" + NEOFORGE + "-installer.jar");
+        Files.write(installer, fetch(NEOFORGE_MAVEN + "neoforge/" + NEOFORGE + "/neoforge-" + NEOFORGE + "-installer.jar", NEOFORGE_SHA1));
+        // It wants a launcher's folder that has run this version of the game.
+        Path version = home.resolve("versions").resolve(MINECRAFT);
+        Files.createDirectories(version);
+        Files.copy(client, version.resolve(MINECRAFT + ".jar"), StandardCopyOption.REPLACE_EXISTING);
+        Files.writeString(home.resolve("launcher_profiles.json"), "{\"profiles\":{}}");
+        Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+        Process p = new ProcessBuilder(java.toString(), "-jar", installer.toAbsolutePath().toString(), "--install-client", home.toAbsolutePath().toString())
+            .directory(BUILD.toFile()).redirectErrorStream(true).redirectOutput(BUILD.resolve("neoforge.log").toFile()).start();
+        if (p.waitFor() != 0 || !Files.exists(patched)) {
+            fail("NeoForge's installer failed: see build/neoforge.log");
+        }
+        return patched;
+    }
+
     /**
      * Read each mixin's target class and each hook's method from the compiled annotations
      * (javap prints them), and look the method up in the client jar.
      */
-    static void checkTargets(Path classes, Path client) throws IOException {
+    static void checkTargets(Path classes, Path client, String game) throws IOException {
         List<Path> mixins;
         try (Stream<Path> s = Files.walk(classes)) {
             mixins = s.filter(p -> p.toString().endsWith("Mixin.class")).sorted().toList();
         }
         Pattern target = Pattern.compile("org\\.spongepowered\\.asm\\.mixin\\.Mixin\\(\\s*(?:value=\\[class L([\\w/$]+);\\]|targets=\\[\"([\\w.$]+)\"\\])");
-        Pattern hook = Pattern.compile("method=\\[\"([^\"]+)\"\\]");
+        // (Several, when one hook goes into more than one method.)
+        Pattern hook = Pattern.compile("method=\\[\"([^\\]]+)\"\\]");
+        // A hook that goes in at a call says which one, before its annotation ends.
+        Pattern call = Pattern.compile("^\\s*target=\"L([^;\"]+);([^\"]+)\"", Pattern.MULTILINE);
         int checked = 0;
         List<String> missing = new ArrayList<>();
         for (Path mixin : mixins) {
@@ -180,12 +219,28 @@ public class Build {
                 fail("No @Mixin target found in " + mixin);
             }
             String owner = t.group(1) != null ? t.group(1).replace('/', '.') : t.group(2);
-            Set<String> methods = members(owner, client);
+            Map<String, String> methods = members(owner, client, game);
             Matcher h = hook.matcher(dump);
             while (h.find()) {
-                checked++;
-                if (!methods.contains(h.group(1))) {
-                    missing.add(owner + "." + h.group(1) + " (" + mixin.getFileName() + ")");
+                StringBuilder code = new StringBuilder();
+                for (String method : h.group(1).split("\",\"")) {
+                    checked++;
+                    // (With a star at its end it is any of that name.)
+                    List<String> found = methods.keySet().stream().filter(m -> method.endsWith("*") ? m.startsWith(method.replace('*', '(')) : m.equals(method)).toList();
+                    if (found.isEmpty()) {
+                        missing.add(owner + "." + method + " (" + mixin.getFileName() + ")");
+                    }
+                    found.forEach(m -> code.append(methods.get(m)));
+                }
+                int end = dump.indexOf("\n        )", h.end());
+                Matcher c = call.matcher(dump.substring(h.end(), end < 0 ? dump.length() : end));
+                while (c.find()) {
+                    String called = c.group(2).replaceFirst("[(]", ":(");
+                    // (javap leaves the class out where a class calls a method of its own.)
+                    if (!code.toString().contains("Method " + c.group(1) + "." + called + "\n")
+                        && !(c.group(1).equals(owner.replace('.', '/')) && code.toString().contains("Method " + called + "\n"))) {
+                        missing.add(owner + "." + h.group(1) + " that calls " + c.group(1) + "." + c.group(2) + " (" + mixin.getFileName() + ")");
+                    }
                 }
             }
         }
@@ -193,22 +248,26 @@ public class Build {
             fail("No hooks found to check");
         }
         if (!missing.isEmpty()) {
-            fail("Minecraft " + MINECRAFT + " has no such method:\n  " + String.join("\n  ", missing));
+            fail(game + " has no such method:\n  " + String.join("\n  ", missing));
         }
-        System.out.println("All " + checked + " hooks find their methods in Minecraft " + MINECRAFT);
+        System.out.println("All " + checked + " hooks find their methods in " + game);
     }
 
-    /** A class's methods as name plus descriptor, constructors as {@code <init>}. */
-    static Set<String> members(String owner, Path client) {
-        String dump = javap("-p", "-s", "-cp", client.toString(), owner);
-        Set<String> out = new TreeSet<>();
+    /** A class's methods as name plus descriptor, constructors as {@code <init>}, each with its code. */
+    static Map<String, String> members(String owner, Path client, String game) {
+        String dump = javap("-p", "-s", "-c", "-cp", client.toString(), owner);
+        Map<String, String> out = new TreeMap<>();
         String name = null;
+        String in = null;
         for (String line : dump.split("\\R")) {
             String l = line.trim();
             int paren = l.indexOf('(');
-            if (l.startsWith("descriptor:")) {
+            if (in != null && l.contains("// ")) {
+                out.merge(in, l + "\n", String::concat);
+            } else if (l.startsWith("descriptor:")) {
                 if (name != null) {
-                    out.add(name + l.substring("descriptor:".length()).trim());
+                    in = name + l.substring("descriptor:".length()).trim();
+                    out.put(in, "");
                 }
                 name = null;
             } else if (paren > 0 && l.endsWith(";")) {
@@ -220,7 +279,7 @@ public class Build {
             }
         }
         if (out.isEmpty()) {
-            fail("Minecraft " + MINECRAFT + " has no class " + owner);
+            fail(game + " has no class " + owner);
         }
         return out;
     }

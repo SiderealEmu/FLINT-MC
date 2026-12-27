@@ -4,16 +4,18 @@ import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import io.github.siderealemu.flint.companion.FlintBlock;
 import io.github.siderealemu.flint.companion.StateAccess;
 import java.util.Optional;
+import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.block.sounds.BlockSoundSet;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
  * A state that carries a plugin block answers with that block's hardness, tool
- * needs, light and sounds. Vanilla's digging ({@code getDestroyProgress}), lighting and
+ * needs, light, sounds and shape. Vanilla's digging ({@code getDestroyProgress}), lighting and
  * sounds then work it out as for any block. (The getters are hot: the light engine asks for
  * every block it looks at, so they only swap the answer, allocating nothing.)
  */
@@ -54,5 +56,29 @@ public abstract class BlockStateMixin implements StateAccess {
     private Optional<ResourceKey<BlockSoundSet>> flint$sounds(Optional<ResourceKey<BlockSoundSet>> original) {
         FlintBlock block = flint$block;
         return block != null ? block.template().getSounds() : original;
+    }
+
+    @ModifyReturnValue(method = "getShape(Lnet/minecraft/world/level/BlockGetter;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/phys/shapes/CollisionContext;)Lnet/minecraft/world/phys/shapes/VoxelShape;", at = @At("RETURN"))
+    private VoxelShape flint$outline(VoxelShape original) {
+        FlintBlock block = flint$block;
+        return block != null && block.outline() != null ? block.outline() : original;
+    }
+
+    @ModifyReturnValue(
+        method = {
+            "getCollisionShape(Lnet/minecraft/world/level/BlockGetter;Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/phys/shapes/VoxelShape;",
+            "getCollisionShape(Lnet/minecraft/world/level/BlockGetter;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/phys/shapes/CollisionContext;)Lnet/minecraft/world/phys/shapes/VoxelShape;"
+        },
+        at = @At("RETURN"))
+    private VoxelShape flint$collision(VoxelShape original) {
+        FlintBlock block = flint$block;
+        return block != null && block.collision() != null ? block.collision() : original;
+    }
+
+    /** (The game looks for blocks that reach out of their place only among those that say so.) */
+    @ModifyReturnValue(method = "hasLargeCollisionShape()Z", at = @At("RETURN"))
+    private boolean flint$reachesOut(boolean original) {
+        FlintBlock block = flint$block;
+        return block != null && block.collision() != null ? !block.collision().isEmpty() && block.collision().max(Direction.Axis.Y) > 1.0 : original;
     }
 }

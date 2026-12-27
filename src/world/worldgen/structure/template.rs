@@ -230,14 +230,18 @@ pub fn generated_path(id: &str) -> Option<std::path::PathBuf> {
     let dir = sources().read().unwrap().generated.clone()?;
     let id = full_id(id);
     let (ns, path) = id.split_once(':')?;
-    if matches!(ns, "" | "." | "..") || !ns.chars().all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-' | '.')) {
-        return None;
-    }
     let file = format!("{path}.nbt");
-    if !file.split('/').all(portable) {
+    if !can_be_a_file(ns, &file) {
         return None;
     }
     Some(file.split('/').fold(dir.join(ns).join("structure"), |d, p| d.join(p)))
+}
+
+fn can_be_a_file(ns: &str, file: &str) -> bool {
+    // (Longer ones cannot be written: a name has 255 letters, and `files::put` adds a few to it.)
+    let short = ns.len() <= 240 && file.len() <= 1000 && file.split('/').all(|p| p.len() <= 240);
+    let named = !matches!(ns, "" | "." | "..") && ns.chars().all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-' | '.'));
+    short && named && file.split('/').all(portable)
 }
 
 /// `FileUtil.decomposePath` and `isPathPartPortable` for one part of a path.
@@ -1618,6 +1622,24 @@ mod tests {
         // Cut short, it is no template (and no panic).
         let raw = crate::vanilla::structures().get("igloo/top").unwrap();
         assert!((0..raw.len()).step_by(7).all(|n| parse(&raw[..n]).is_none()));
+    }
+
+    #[test]
+    fn templates_are_saved_under_names_that_files_can_have() {
+        for (ns, path, can) in [
+            ("flint", "a/b_1-2.c", true),
+            ("flint", "a//b", false),
+            ("flint", "../b", false),
+            ("..", "b", false),
+            ("flint", "con", false),
+            ("flint", &*"a".repeat(236), true),
+            ("flint", &"a".repeat(237), false),
+            (&"n".repeat(241), "b", false),
+            ("flint", &format!("{}b", "a/".repeat(495)), true),
+            ("flint", &format!("{}b", "a/".repeat(500)), false),
+        ] {
+            assert_eq!(can_be_a_file(ns, &format!("{path}.nbt")), can, "{ns}:{path}");
+        }
     }
 
     /// Vanilla's answers to `/place template` for things that look these ways.

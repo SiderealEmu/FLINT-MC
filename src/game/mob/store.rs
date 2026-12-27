@@ -176,9 +176,17 @@ impl Store {
     /// The saved points of interest of these chunks, of those that have any. The caller waits
     /// for the disk (vanilla's `SectionStorage.getOrLoad` does so too).
     pub fn read_pois(&self, of: Vec<(i32, i32)>) -> Vec<((i32, i32), Compound)> {
-        let (tx, rx) = mpsc::channel();
-        let _ = self.jobs.send(Job::ReadPois(of, tx));
-        rx.recv().unwrap_or_default()
+        self.poi_reader()(of)
+    }
+
+    /// The same for another thread.
+    pub fn poi_reader(&self) -> impl Fn(Vec<(i32, i32)>) -> Vec<((i32, i32), Compound)> + Send + use<> {
+        let jobs = self.jobs.clone();
+        move |of| {
+            let (tx, rx) = mpsc::channel();
+            let _ = jobs.send(Job::ReadPois(of, tx));
+            rx.recv().unwrap_or_default()
+        }
     }
 
     /// Wait for the chunks that were asked for, if any: `take_loaded` has them all then.

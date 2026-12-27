@@ -1,12 +1,12 @@
 //! The containers in memory by their block. A machine that rests beside one (tickers.rs) has it
 //! watched, and hears of it whenever somebody may have changed it.
 //!
-//! A furnace that only counts sleeps through that. Whoever gets it here to change it or to let it
+//! A furnace or a campfire that only counts sleeps through that. Whoever gets it here to change it or to let it
 //! work finds it counted up to now; who only looks at its numbers has to ask `machine_now`.
 
 use super::areas::{Deal, Levels, here};
 use crate::game::container::BlockInv;
-use crate::game::machine::{Asleep, Machine};
+use crate::game::machine::{Asleep, Campfire, Furnace, Machine};
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::ops::Deref;
@@ -32,10 +32,8 @@ impl Clock {
     }
 
     fn count(&self, c: &mut BlockInv) {
-        if let Some(Machine::Furnace(f)) = &mut c.machine
-            && let Some(a) = f.asleep
-        {
-            c.machine_dirty |= f.count_up_to(self.last_turn(a.at));
+        if let Some(m) = &mut c.machine {
+            c.machine_dirty |= m.count_up_to(&c.items, |at| self.last_turn(at));
         }
     }
 }
@@ -71,23 +69,22 @@ impl Containers {
 
     /// The machine of one as it is now.
     pub fn machine_now(&self, pos: &[i32; 3]) -> Option<Cow<'_, Machine>> {
-        let m = self.map.get(pos)?.machine.as_ref()?;
-        if let Machine::Furnace(f) = m
-            && let Some(a) = f.asleep
-        {
-            let mut f = f.clone();
-            f.count_up_to(self.clock.last_turn(a.at));
-            return Some(Cow::Owned(Machine::Furnace(f)));
+        let c = self.map.get(pos)?;
+        let m = c.machine.as_ref()?;
+        if let Machine::Furnace(Furnace { asleep: Some(_), .. }) | Machine::Campfire(Campfire { asleep: Some(_), .. }) = m {
+            let mut m = m.clone();
+            m.count_up_to(&c.items, |at| self.clock.last_turn(at));
+            return Some(Cow::Owned(m));
         }
         Some(Cow::Borrowed(m))
     }
 
-    /// The furnace at a place in the order only counts from now on, for as long as nobody touches it.
+    /// The furnace or campfire at a place in the order only counts from now on, for as long as nobody touches it.
     pub fn only_counts(&mut self, pos: &[i32; 3], at: usize, cooks: bool) {
         if let Some(c) = self.map.get_mut(pos)
-            && let Some(Machine::Furnace(f)) = &mut c.machine
+            && let Some(asleep) = c.machine.as_mut().and_then(|m| m.asleep())
         {
-            f.asleep = Some(Asleep { round: self.clock.round, at: at as u32, cooks });
+            *asleep = Some(Asleep { round: self.clock.round, at: at as u32, cooks });
             c.watched = true;
         }
     }
@@ -95,9 +92,7 @@ impl Containers {
     /// The machines have other places in the order (between two rounds).
     pub fn in_order(&mut self, order: &[[i32; 3]]) {
         for (at, pos) in order.iter().enumerate() {
-            if let Some(Machine::Furnace(f)) = self.map.get_mut(pos).and_then(|c| c.machine.as_mut())
-                && let Some(a) = &mut f.asleep
-            {
+            if let Some(Some(a)) = self.map.get_mut(pos).and_then(|c| c.machine.as_mut()?.asleep()) {
                 a.at = at as u32;
             }
         }
@@ -128,6 +123,7 @@ impl Containers {
             let to = here(to, a).tickers.round();
             match &mut c.machine {
                 Some(Machine::Furnace(f)) => f.asleep = None,
+                Some(Machine::Campfire(f)) => (f.asleep, f.crackles) = (None, 0),
                 Some(Machine::Hopper(h)) => h.ticked = to.saturating_sub(self.clock.round.saturating_sub(h.ticked)),
                 _ => {}
             }
@@ -159,8 +155,8 @@ impl Containers {
     pub fn remove(&mut self, pos: &[i32; 3]) -> Option<BlockInv> {
         let mut c = self.map.remove(pos)?;
         self.clock.count(&mut c);
-        if let Some(Machine::Furnace(f)) = &mut c.machine {
-            f.asleep = None;
+        if let Some(asleep) = c.machine.as_mut().and_then(|m| m.asleep()) {
+            *asleep = None;
         }
         if c.watched || c.machine.is_some() {
             self.news.push(*pos);

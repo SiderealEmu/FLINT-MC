@@ -194,7 +194,7 @@ Nothing in a plugin may wait: the game would stand still. What takes a while is 
 | `Menus.open(player, menu).onClick(click -> ...).onClose(items -> ...)` | an [item menu](../guide/screens.md#menus-and-the-screen): `click.slot()` and `click.click()`, and what was in its open slots |
 | `Http.send(new HttpRequest(url), answer -> ...)` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows: `answer.worked()`, `answer.get().text()` |
 | `Jobs.start("count", input, made -> ...)` | long work [on another core](../guide/events.md#work-on-other-cores), done by `runJob` in a copy of the plugin |
-| `Places.find(near, PlaceKind.BIOME, "minecraft:desert", found -> ...)` | the nearest [biome or structure](../guide/players.md#records-borders-and-finding-places) |
+| `Places.find(near, PlaceKind.BIOME, "minecraft:desert", found -> ...)` | the nearest [biome, structure or point of interest](../guide/players.md#records-borders-and-finding-places) |
 
 After a wait the world has moved on, and a player may have left. [Web sockets](../guide/data.md#web-sockets) and
 [TCP lines](../guide/data.md#tcp-lines) are there as in the guide: `Server.tcpConnect(...)`, then `onTcp` hears of each line.

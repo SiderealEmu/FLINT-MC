@@ -7,7 +7,7 @@ real devices, and Flint's own extras. Small differences from vanilla are fixed a
 A ticked box means the work is done and on `main`. Items get ticked as work lands, so this page
 always shows where Flint stands.
 
-Last updated: 24 December 2026.
+Last updated: 27 December 2026.
 
 ## Milestones
 
@@ -877,8 +877,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] A look for the whole server: plugins add files of their own to both resource packs (with
   Vibrant Visuals on Bedrock) and send settings to the companion mod's own shaders (Iris) on
   Java. Seen in the official Java game; Vibrant Visuals still to be tried on a real Bedrock game.
-- [ ] The companion mod for NeoForge, and plugin blocks with their own shapes for modded
-  players
+- [x] The companion mod for NeoForge (one file for both loaders), and plugin blocks with their own
+  shapes for modded players: the edges one sees and aims at, where Java has nothing just like them to
+  lend. Joined from the real game on both loaders.
 - [x] Forms a plugin describes once for both editions (a menu of buttons, a yes-or-no
   question, fields to fill in): Bedrock forms and Java dialogs, with the same answer from
   both. Tested with scripted clients; the official games still to be tried.
@@ -924,6 +925,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Grass, flowers, saplings, bushes and crops bend in the wind on both editions with nothing installed, and so
   do the plants of plugins (`plants-in-wind`, API 0.145)
   - [ ] See on a real Bedrock device how they look, in the hand and the inventory too
+- [x] Lava and other pictures of the game's own blocks glow for Bedrock players with Vibrant Visuals where a plugin
+  wants it (`glowing-pictures`, API 0.147)
+  - [ ] See on a real Bedrock device how bright they are
 - [x] A tour for players with real devices, who are shown one thing after the other and say how it looks
   (the example plugin `tour`)
   - [ ] Go on it with a phone, a console and Java's game, and repair what looks wrong there
@@ -1097,6 +1101,10 @@ side ([guide](plugin-sdk/README.md), in chapters).
   [guide](plugin-sdk/guide/sounds.md#other-pictures-for-the-games-own-things))
 - [x] Chestplates of plugins that glide, and wings with a picture of their own (API 0.144,
   [guide](plugin-sdk/guide/items.md#food-tools-armour-and-shields)). Looked at in Java's game, with a scripted client only on Bedrock
+- [x] What a plugin brewed is a bottle that more can be brewed into (API 0.146). Mojang's own server lets such bottles into the
+  stand; seen with scripted clients only
+- [x] Plugins find beds, bells, workstations, hives, portals and lodestones near a place, and know which are taken (API 0.146,
+  [guide](plugin-sdk/guide/players.md#records-borders-and-finding-places))
 - [x] Resource packs for Java (`.zip`) in the plugins folder, for players of both editions
   ([guide](plugin-sdk/guide/packs.md#resource-packs-for-java))
   - [x] Items with a look of their own (`item_model`, `custom_model_data`, models of boxes, armour), which Bedrock players

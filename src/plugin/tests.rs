@@ -1042,7 +1042,8 @@ fn plugins_bring_their_own_items() {
             ("gems", "candied_ruby", "Candied Ruby"),
             ("gems", "ruby_bow", "Ruby Bow"),
             ("gems", "ruby_upgrade", "Ruby Upgrade"),
-            ("gems", "ruby_tonic", "Ruby Tonic")
+            ("gems", "ruby_tonic", "Ruby Tonic"),
+            ("gems", "strong_ruby_tonic", "Strong Ruby Tonic")
         ]
     );
     // It changes three of the game's loot tables (or folders of them).

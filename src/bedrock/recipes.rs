@@ -566,6 +566,17 @@ fn build() -> Table {
                     (i, m)
                 });
                 let reagents: Vec<(i16, u16)> = reagent.item.vanilla().iter().map(|&rg| (items::item(rg).bedrock_id, items::item(rg).bedrock_meta)).chain(own).collect();
+                // (Mojang's server says it the same way of a pack's own bottle, and the game lets it into the stand for that.)
+                for own in input.item.own() {
+                    let Some(bottle) = content.and_then(|r| Some(r.stack(r.item(own)?, 1))) else { continue };
+                    let (id, meta, _) = item::ids(&bottle);
+                    for &(ri, rm) in &reagents {
+                        for v in [id as i32, meta as i32, ri as i32, rm as i32, out_id as i32, om as i32] {
+                            potions.zz32(v);
+                        }
+                        n_potion += 1;
+                    }
+                }
                 for &bottle in input.item.vanilla() {
                     let id = items::item(bottle).bedrock_id;
                     // Another bottle for the same potion is said once, for every potion.

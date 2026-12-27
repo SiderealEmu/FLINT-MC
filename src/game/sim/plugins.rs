@@ -2783,6 +2783,10 @@ impl pl::Host for Sim {
         self.plug_screen_effect(id, what)
     }
 
+    fn points_of_interest(&mut self, near: pl::BlockPos, radius: u32, what: &str) -> Result<Vec<pl::PointOfInterest>, String> {
+        self.plug_points_of_interest(near, radius, what)
+    }
+
     fn structures_at(&mut self, pos: pl::BlockPos) -> Vec<pl::StructureHere> {
         self.plug_structures_at(pos)
     }
@@ -3445,11 +3449,12 @@ impl pl::Host for Sim {
             // These live in the world's own entity list, which `/summon` knows how to fill.
             let before = self.entities.keys().copied().max().unwrap_or(0);
             let data = if nbt.0.is_empty() { String::new() } else { format!(" {}", snbt(nbt)) };
-            let out = self.plug_command(&format!("execute in {} run summon minecraft:{short} {} {} {}{data}", dim.key(), at.x, at.y, at.z));
+            // (Quietly: a plugin that lets many blocks fly would fill the operators' chat.)
+            let out = self.plug_quiet_command(&format!("execute in {} run summon minecraft:{short} {} {} {}{data}", dim.key(), at.x, at.y, at.z));
             self.enter(dim);
             return match self.entities.keys().copied().max() {
                 Some(id) if id > before => Ok(id),
-                _ => Err(out.join(" ")),
+                _ => Err(out.map_or_else(|e| e, |o| o.join(" "))),
             };
         }
         let plain = nbt.0.is_empty();
