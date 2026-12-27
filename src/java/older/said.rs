@@ -149,6 +149,8 @@ impl Older {
                 }
                 b.var(what);
             }
+            // (`Older::start_over`.)
+            sb::CONFIGURATION_ACKNOWLEDGED => self.inn = Phase::Configuration,
             sb::PONG if v < V1_20_2 && r.peek_rest() == config::BATCH_DONE.to_be_bytes() => {
                 b.f32_be(20.0);
                 self.say(sb::CHUNK_BATCH_RECEIVED, &b);

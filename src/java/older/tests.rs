@@ -478,6 +478,34 @@ fn pictures_of_items_in_texts() {
     assert_eq!(shown(V1_21_9, new), nothing, "{new} ({id})");
 }
 
+/// A client that goes back to the configuration: it is told in that state's words at once, and says
+/// things of play until it answers.
+#[test]
+fn a_client_starts_over() {
+    use crate::java::packets::{cb, sb};
+    for protocol in protocols().filter(|&p| p >= V1_20_2) {
+        let mut o = Older::new(protocol).unwrap();
+        (o.out, o.inn, o.filled) = (Phase::Play, Phase::Play, true);
+        o.kinds.insert(5, 1);
+        o.grows_from(77);
+        let seed = o.seed;
+        let mut b = Vec::new();
+        b.var(cb::START_CONFIGURATION);
+        let out = o.outgoing(&b);
+        assert_eq!(out.len(), 1, "{protocol}");
+        assert_eq!(Reader::new(&out[0]).var().unwrap(), o.t.outgoing(Phase::Play, cb::START_CONFIGURATION).unwrap());
+        assert!(o.out == Phase::Configuration && o.inn == Phase::Play && !o.filled && o.kinds.is_empty() && o.seed == seed, "{protocol}");
+        let theirs = |phase, ours| (0..200).find(|&n| o.t.incoming(phase, n) == Some(ours)).unwrap();
+        let (alive, ack, finish) = (theirs(Phase::Play, sb::KEEP_ALIVE), theirs(Phase::Play, sb::CONFIGURATION_ACKNOWLEDGED), theirs(Phase::Configuration, sb::CFG_FINISH));
+        o.incoming(alive, &[0; 8]).unwrap();
+        o.incoming(ack, &[]).unwrap();
+        o.incoming(finish, &[]).unwrap();
+        let said: Vec<i32> = o.waiting.iter().map(|w| w.0).collect();
+        assert_eq!(said, [sb::KEEP_ALIVE, sb::CONFIGURATION_ACKNOWLEDGED, sb::CFG_FINISH], "{protocol}");
+        assert_eq!(o.inn, Phase::Play);
+    }
+}
+
 /// Whatever a client says, it is understood or refused, and soon: stacks with anything in
 /// their tags and components, and packets that end too early or go on for too long.
 #[test]

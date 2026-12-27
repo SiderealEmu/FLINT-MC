@@ -44,6 +44,20 @@ impl PackTold {
     pub(super) fn new(at: Dialled) -> PackTold {
         PackTold { offered: now().map(|p| (p.id.to_string(), p.means)), at }
     }
+
+    /// For a client that is told everything again: whether it gets the pack of now, and which one
+    /// goes for it.
+    pub(super) fn again(&mut self, has: bool) -> (bool, Option<Uuid>) {
+        let Some(p) = now() else { return (false, None) };
+        let Offer::New(old) = offer(&self.offered, has, p.id, p.means) else { return (false, None) };
+        self.offered = Some((p.id.to_string(), p.means));
+        (true, old)
+    }
+
+    /// Where the client reaches the server.
+    pub(super) fn at(&self) -> &Dialled {
+        &self.at
+    }
 }
 
 impl Play {
@@ -56,10 +70,7 @@ impl Play {
         push_plugin_pack(&mut self.c, cb::PLAY_RESOURCE_PACK_PUSH, p, &url, cfg.plugins.require_pack);
         // (In this order: a game that waits for a download goes on with what it has until then.)
         if let Some(old) = old {
-            self.c.send(cb::PLAY_RESOURCE_PACK_POP, |b| {
-                b.bool(true); // this one, not all
-                b.uuid(&old);
-            });
+            pop_pack(&mut self.c, cb::PLAY_RESOURCE_PACK_POP, &old);
         }
         self.pack_required = cfg.plugins.require_pack;
     }
@@ -97,6 +108,14 @@ pub(super) fn push_plugin_pack(c: &mut Conn, packet: i32, p: &JavaPack, url: &st
         b.bool(required);
         b.bool(true);
         b.text_nbt("It holds the look of the items this server's plugins add.");
+    });
+}
+
+/// Have the client drop a pack.
+pub(super) fn pop_pack(c: &mut Conn, packet: i32, id: &Uuid) {
+    c.send(packet, |b| {
+        b.bool(true); // this one, not all
+        b.uuid(id);
     });
 }
 

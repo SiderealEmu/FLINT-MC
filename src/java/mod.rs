@@ -20,7 +20,7 @@ use crate::config::Config;
 use crate::game::GameHandle;
 use crate::net::door::Door;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 pub const PROTOCOL: i32 = 779;
 pub const VERSION_NAME: &str = "26.4.1";
@@ -35,6 +35,12 @@ const DOOR_ALL: usize = 4096;
 
 pub use conn::{KEPT, Parked, resume_relayed, told_mods};
 
+/// What all connections share, built once.
+fn shared(cfg: &Config) -> Arc<conn::Shared> {
+    static SHARED: OnceLock<Arc<conn::Shared>> = OnceLock::new();
+    SHARED.get_or_init(|| Arc::new(conn::Shared::new(cfg))).clone()
+}
+
 pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<SocketAddr> {
     let listener = crate::upgrade::tcp_listener("java", &cfg.java.bind).await?;
     let addr = listener.local_addr()?;
@@ -45,7 +51,7 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
     if cfg.java.lan_visibility && v4 && cfg.allowed_connection_ids.trim().is_empty() {
         lan::start(addr, game.clone());
     }
-    let shared = Arc::new(conn::Shared::new(&cfg));
+    let shared = shared(&cfg);
     let door = Door::new(DOOR_EACH, DOOR_ALL);
     tokio::spawn(async move {
         let mut gate = crate::upgrade::gate();
