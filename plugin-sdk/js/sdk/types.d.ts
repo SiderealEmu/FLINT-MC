@@ -259,11 +259,11 @@ export function fillIn(text: string, about?: Player | number | null): string
 export const settings: Record<string, any>
 
 /** Asks which button: its number, from 0. `undefined`: they closed the form or left. */
-export function ask(player: HasId, form: { buttons: ButtonForm }): Promise<number | undefined>
+export function ask(player: HasId, form: { buttons: ButtonForm } | ButtonForm): Promise<number | undefined>
 /** Asks yes or no. `undefined`: they left. */
-export function ask(player: HasId, form: { confirm: ConfirmForm }): Promise<boolean | undefined>
+export function ask(player: HasId, form: { confirm: ConfirmForm } | ConfirmForm): Promise<boolean | undefined>
 /** Asks for texts, numbers and choices: one value for each field. `undefined`: they closed the form or left. */
-export function ask(player: HasId, form: { input: InputForm }): Promise<(string | number | boolean | undefined)[] | undefined>
+export function ask(player: HasId, form: { input: InputForm } | InputForm): Promise<(string | number | boolean | undefined)[] | undefined>
 
 /** An item menu on a player's screen, whose clicks somebody waits for: see `openMenu`. */
 export interface OpenMenu {

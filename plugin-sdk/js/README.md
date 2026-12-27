@@ -145,6 +145,10 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 
 - Where a player or an entity is asked for, give the object or its `id`.
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
+- Where ticks are asked for, a time will do: `server.addEffect(player, { id: 'speed', duration: '10s' })`,
+  `server.sendTitle(player, 'Go!', '', '0.5s', '1m')`.
+- What can only be one thing need not be named: `{ title: 'Shop', buttons: ['Buy', 'Sell'] }` is a form with buttons, as
+  `{ buttons: { title: 'Shop', buttons: ['Buy', 'Sell'] } }` is.
 - One thing alone will do for a list of one: `lore: 'Very old'`, `needs: { id: 'bank' }`.
 - What a block drops, or a chest holds, can be just named: `drops: 'ruby'`, `drops: ['ruby', { item: 'stick', chance: 0.5 }]`.
 - Where a place is asked for, any place will do: `server.getBlock(player.location)`, `server.getBlock([1, 64, 3])` or

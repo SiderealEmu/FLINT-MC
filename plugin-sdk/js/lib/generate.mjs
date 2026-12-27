@@ -15,7 +15,7 @@ export const witPath = join(api, 'wit', 'flint.wit')
 // from too. A list, a flag and an optional field are not there: they are empty, false and none
 // unless that file says otherwise. Whatever else is missing in it has to be given. (`calls`: the
 // same of what calls take at their end.)
-const { calls: ends, ...defaults } = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
+const { calls: ends, times, ...defaults } = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
 
 /** The numbers of players and other entities: these take the player or the entity as well. */
 const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner', 'player', 'shooter', 'target', 'vehicle', 'viewer', 'who'])
@@ -71,6 +71,13 @@ function whenLeftOff(api, f) {
 
 // ----- the tables -----
 
+/** The same of a field, a case or a value of a call: the ticks of a time can be said as `'10s'`. */
+function compactIn(api, name, member) {
+  const type = real(api, member.type)
+  if (!times[name]?.includes(member.name)) return compact(api, type)
+  return type.is === 'option' ? ['option', ['time', compact(api, type.of)]] : ['time', compact(api, type)]
+}
+
 function compact(api, type) {
   type = real(api, type)
   if (!type) return null
@@ -91,9 +98,9 @@ export function tables(api, unnamed = []) {
     const read = {
       record: () => Object.fromEntries(members.map(m => {
         const left = whenLeftOut(api, name, m)
-        return [camel(m.name), left === undefined ? [compact(api, m.type)] : [compact(api, m.type), left]]
+        return [camel(m.name), left === undefined ? [compactIn(api, name, m)] : [compactIn(api, name, m), left]]
       })),
-      variant: () => Object.fromEntries(members.map(m => [m.name, compact(api, m.type)])),
+      variant: () => Object.fromEntries(members.map(m => [m.name, compactIn(api, name, m)])),
       enum: () => members.map(m => m.name),
       flags: () => members.map(m => camel(m.name)),
     }[kind]
@@ -102,7 +109,7 @@ export function tables(api, unnamed = []) {
   const functions = Object.fromEntries(
     api.functions.map(f => {
       const left = whenLeftOff(api, f)
-      return [camel(f.name), f.params.map((p, i) => [camel(p.name), compact(api, p.type), ...(left[i] === undefined ? [] : [left[i]])])]
+      return [camel(f.name), f.params.map((p, i) => [camel(p.name), compactIn(api, f.name, p), ...(left[i] === undefined ? [] : [left[i]])])]
     }),
   )
   const events = Object.fromEntries(api.events.map(e => [camel(e.name), compact(api, e.result)]))
@@ -209,6 +216,8 @@ export function declarations(api) {
     }
   }
 
+  const timed = (name, member, is, saying) => (saying && times[name]?.includes(member.name) ? is.replace(/\bnumber\b/, 'Time') : is)
+
   function declare(type, saying) {
     const { kind, name, members, doc } = type
     const head = comment(doc)
@@ -220,12 +229,15 @@ export function declarations(api) {
     }
     if (kind === 'variant') {
       const cases = members.map(m => {
-        const val = m.type && ts(m.type, saying)
+        const val = m.type && timed(name, m, ts(m.type, saying), saying)
         const keys = /-/.test(m.name) ? [camel(m.name), quoted(m.name)] : [m.name]
         const said = saying && (val ? keys.map(key => ` | { ${key}: ${val} }`).join('') : ` | ${quoted(m.name)}`)
         return `${comment(m.doc, '  ')}  | { tag: ${quoted(m.name)}${val ? `, val: ${val}` : ''} }${said || ''}\n`
       })
-      return `${head}export type ${as} =\n${cases.join('')}${(saying && ALSO[name]) || ''}`
+      // A record that only one case has speaks for it: `{ title, buttons }` is a form with buttons.
+      const held = members.map(m => (m.type?.is === 'named' && known(api, m.type).kind === 'record' ? ts(m.type, true) : undefined)).filter(Boolean)
+      const alone = saying ? held.filter(of => held.indexOf(of) === held.lastIndexOf(of) && !ALSO[name]?.includes(of)).map(of => `  | ${of}\n`) : []
+      return `${head}export type ${as} =\n${cases.join('')}${alone.join('')}${(saying && ALSO[name]) || ''}`
     }
     const fields = members.map(m => {
       const left = saying ? whenLeftOut(api, name, m) : undefined
@@ -236,14 +248,14 @@ export function declarations(api) {
       if (left !== undefined && left !== null && left !== false && !(Array.isArray(left) && !left.length)) {
         doc.push(...(doc.length ? [''] : []), `@default ${left.sameAs ? `the same as \`${left.sameAs}\`` : JSON.stringify(left).replaceAll('"', "'")}`)
       }
-      const is = none ? ts(real(api, m.type).of, saying) : ts(m.type, saying)
+      const is = timed(name, m, none ? ts(real(api, m.type).of, saying) : ts(m.type, saying), saying)
       return `${comment(doc, '  ')}  ${camel(m.name)}${left !== undefined || none || spared ? '?' : ''}: ${is}\n`
     })
     return `${head}export interface ${as} {\n${fields.join('')}}\n`
   }
 
   // (`left`: what they are when they are left out, if plugins say them.)
-  function params(list, left) {
+  function params(list, left, call) {
     const saying = left !== undefined
     const out = []
     for (const [i, p] of list.entries()) {
@@ -252,6 +264,7 @@ export function declarations(api) {
       const entity = saying && ENTITIES.has(p.name) && (type.is === 's32' || (type.is === 'option' && real(api, type.of).is === 's32'))
       let is = entity ? (type.is === 'option' ? 'HasId | undefined' : 'HasId') : ts(p.type, saying)
       if (optional) is = is.replace(/ \| undefined$/, '')
+      if (saying) is = timed(call, p, is, saying)
       out.push(`${camel(p.name).replace(/^(new|default)$/, '$1_')}${optional ? '?' : ''}: ${is}`)
     }
     return out.join(', ')
@@ -269,7 +282,7 @@ export function declarations(api) {
     const left = whenLeftOff(api, f)
     const own = f.params.filter(p => ends[f.name]?.[p.name] !== undefined).map(p => `\`${camel(p.name)}\`: ${JSON.stringify(ends[f.name][p.name]).replaceAll('"', "'")}`)
     const doc = [...f.doc, ...(own.length ? ['', `Left out: ${own.join(', ')}.`] : []), ...(f.result?.is === 'result' ? ['', '@throws An `Error` that says why it cannot be done.'] : [])]
-    return `${comment(doc[0] === '' ? doc.slice(1) : doc, '  ')}  ${camel(f.name)}(${params(f.params, left)}): ${ts(result, false)}\n`
+    return `${comment(doc[0] === '' ? doc.slice(1) : doc, '  ')}  ${camel(f.name)}(${params(f.params, left, f.name)}): ${ts(result, false)}\n`
   })
   parts.push(`/** Everything a plugin can ask the server for. */\nexport interface Server {\n${calls.join('')}}\n`)
   const events = api.events.map(e => {
@@ -284,8 +297,10 @@ export function declarations(api) {
 /** Names in `defaults.json` that the API does not have, for the tests. */
 export function strayDefaults(api) {
   const all = new Map([...api.types.values()].filter(t => t.kind === 'record').map(t => [t.name, new Set(t.members.map(m => m.name))]))
+  const has = (name, member) => (api.types.get(name)?.members ?? api.functions.find(f => f.name === name)?.params ?? []).some(m => m.name === member)
+  const strayTimes = Object.entries(times).flatMap(([name, own]) => own.filter(member => !has(name, member)).map(member => `${name}.${member}`))
   const stray = Object.entries(defaults).flatMap(([type, fields]) => Object.keys(fields).filter(field => !all.get(type)?.has(field)).map(field => `${type}.${field}`))
   // (Only the last values of a call can be left out.)
   const last = new Map(api.functions.map(f => [f.name, new Set(f.params.filter((_, i, left = whenLeftOff(api, f)) => left[i] !== undefined).map(p => p.name))]))
-  return [...stray, ...Object.entries(ends).flatMap(([call, values]) => Object.keys(values).filter(value => !last.get(call)?.has(value)).map(value => `${call}(${value})`))]
+  return [...stray, ...strayTimes, ...Object.entries(ends).flatMap(([call, values]) => Object.keys(values).filter(value => !last.get(call)?.has(value)).map(value => `${call}(${value})`))]
 }

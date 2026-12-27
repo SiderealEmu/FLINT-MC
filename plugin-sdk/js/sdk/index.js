@@ -32,8 +32,7 @@ export const ask = (player, form) =>
 /** Looks for the nearest biome or structure of a kind and waits for it. `undefined`: there is none. */
 export const findPlace = (near, kind, what) => waitFor('place', server.findPlace(near, kind, what))
 
-/** Small things to keep, by name: numbers, texts, lists, objects, whatever JSON can say. */
-export const storage = {
+const store = {
   get(key, otherwise) {
     const kept = server.storageGet(key)
     if (kept === undefined) return otherwise
@@ -47,6 +46,17 @@ export const storage = {
   delete: key => server.storageDelete(key),
   keys: (prefix = '') => server.storageKeys(prefix),
 }
+/** Small things to keep, by name: numbers, texts, lists, objects, whatever JSON can say. */
+export const storage = new Proxy(store, {
+  get(all, name) {
+    if (name in all || typeof name !== 'string' || ['then', 'toJSON'].includes(name)) return all[name]
+    throw new TypeError(`there is no storage.${name}: storage.get('${name}') reads what is kept by that name`)
+  },
+  // (It would be gone with the next start.)
+  set(_, name) {
+    throw new TypeError(`storage.${name} = ... keeps nothing: storage.set('${name}', ...) does`)
+  },
+})
 
 const toDb = value => {
   if (value === null || value === undefined) return 'null'

@@ -768,7 +768,9 @@ If you change the API in Flint itself:
    comment of a new case that plugins are told, name the one that older plugins see:
    `@older: arrow`. What a number or a choice is when a new plugin leaves it out goes into
    [`defaults.json`](defaults.json), for the SDKs of the other languages, and so does what the last
-   values of a call are most of the time (`calls`).
+   values of a call are most of the time (`calls`). What is counted in ticks is named there under
+   `times`: JavaScript and Python then take `'10s'` for it. If plugins name a block or an item
+   with something they bring, let `src/plugin/short_names.rs` see it, so that `ruby` is theirs.
 4. `FLINT_KEEP_API=1 cargo test this_version_is_kept` writes the new version into
    [`older/`](older), where it stays. Commit that file too.
 5. `cargo test plugin::older` makes a plugin of every version since 0.51 that uses all there was

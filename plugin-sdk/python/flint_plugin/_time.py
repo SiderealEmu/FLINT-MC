@@ -1,22 +1,16 @@
 """Doing things later, and waiting for answers. A tick is a twentieth of a second."""
 
-import re
-
-from . import server
+from . import _convert, server
 from ._loop import Later, call, later, loop, wait_for
 from .types import FormResponse
-
-
-_LONG = {"t": 1, "s": 20, "m": 1200, "h": 72_000, "d": 1_728_000, "w": 12_096_000}
-_PART = r"\d+(?:\.\d+)?\s*[tsmhdw]"
 
 
 def ticks(time: str | int, what: str) -> int:
     """So many ticks: a number of them, or `"30s"`, `"10m"`, `"1h 30m"`."""
     if isinstance(time, str):
-        if not re.fullmatch(rf"\s*(?:{_PART}\s*)+", time):
-            raise ValueError(f"{what} is {time!r}, not a time such as '30s', '10m' or '1h 30m'")
-        return round(sum(float(part[:-1]) * _LONG[part[-1]] for part in re.findall(_PART, time)))
+        if (found := _convert.in_ticks(time)) is None:
+            raise ValueError(f"{what} is {time!r}, not {_convert.A_TIME}")
+        return found
     return time
 
 

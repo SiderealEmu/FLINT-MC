@@ -1,7 +1,7 @@
 // What the server's owner can set about the plugin: named in `settings` of the plugin object, read
 // and changed as fields of `settings` here.
 import { server } from './server.js'
-import { ticks } from './time.js'
+import { ticks } from './convert.js'
 
 // How each kind is written, and what the server takes for it.
 const bounds = ['least', 'most']

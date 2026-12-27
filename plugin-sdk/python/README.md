@@ -105,6 +105,7 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - Write the names of calls out, as in `server.add_ban(...)`: the plugin's file then asks for these calls only, and
   [the owner sees](../README.md#what-a-plugin-may-do) that it cannot do more. With `getattr(server, name)` it asks
   for all.
+- Where ticks are asked for, a time will do: `Effect("speed", duration="10s")`.
 - One thing alone will do for a list of one: `lore="Very old"`.
 - What a block drops, or a chest holds, can be just named: `drops="ruby"`,
   `drops=["ruby", BlockDrop("stick", chance=0.5)]`.

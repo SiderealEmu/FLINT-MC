@@ -1,15 +1,6 @@
 // Doing things later. A tick is a twentieth of a second.
+import { ticks } from './convert.js'
 import { server } from './server.js'
-
-const long = { t: 1, s: 20, m: 1200, h: 72000, d: 1728000, w: 12096000 }
-
-/** So many ticks: a number of them, or `'30s'`, `'10m'`, `'1h 30m'`. */
-export function ticks(time, where) {
-  if (typeof time !== 'string') return time
-  const parts = /^\s*(\d+(\.\d+)?\s*[tsmhdw]\s*)+$/.test(time) ? time.match(/\d+(\.\d+)?\s*[tsmhdw]/g) : undefined
-  if (!parts) throw new TypeError(`${where} is ${JSON.stringify(time)}, not a time such as '30s', '10m' or '1h 30m'`)
-  return Math.round(parts.reduce((sum, part) => sum + parseFloat(part) * long[part.at(-1)], 0))
-}
 
 const tasks = new Map()
 const isRun = (run, name) => {

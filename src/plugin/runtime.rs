@@ -110,8 +110,8 @@ pub struct State {
     done: Powers,
     /// What the log knows it wanted to do all the same.
     refused: Powers,
-    /// Whether it was said that the plugin plays or stops a sound by what is no name.
-    misnamed: bool,
+    /// The sounds the plugin named that there are not, each of which is told once.
+    misnamed: BTreeSet<String>,
     host: HostPtr,
     /// Which changes of blocks it hears of (`hear-changes`; None: of all).
     changes: Option<Arc<changes::Rules>>,
@@ -271,7 +271,7 @@ impl State {
             forbidden: Powers::NONE,
             done: Powers::NONE,
             refused: Powers::NONE,
-            misnamed: false,
+            misnamed: BTreeSet::new(),
             host: HostPtr::default(),
             changes: None,
             counts: None,
@@ -3679,8 +3679,14 @@ impl State {
     /// client that is told such a name leaves the server.
     fn sound_name(&mut self, sound: &str) -> Option<String> {
         let name = crate::game::codec::identifier(sound).ok();
-        if name.is_none() && !std::mem::replace(&mut self.misnamed, true) {
-            log::warn!("plugin {}: {sound:?} is not the name of a sound (small letters, digits and _ - . / only; said once)", self.id);
+        let there = name.as_deref().is_some_and(|n| n.strip_prefix("minecraft:").is_none_or(|n| crate::game::wire::sound_id(n).is_some()));
+        if !there && self.misnamed.len() < 32 && !self.misnamed.contains(sound) {
+            self.misnamed.insert(sound.chars().take(100).collect());
+            match &name {
+                None => log::warn!("plugin {}: {sound:?} is not the name of a sound (small letters, digits and _ - . / only; said once)", self.id),
+                // (It is played all the same: a player's own resource pack may have it.)
+                Some(_) => log::warn!("plugin {}: {} (said once)", self.id, super::near::sound(sound)),
+            }
         }
         name
     }

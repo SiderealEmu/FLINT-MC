@@ -58,6 +58,9 @@ class Says(unittest.TestCase):
         self.assertEqual(self.sent("raycast", (1, 2, 3), (0, 1, 0), 5)[3:], [t.RayStops.BLOCKS, None])
         self.assertEqual(self.sent("translate", "key"), ["key", [], "en_us"])
         self.assertEqual(self.sent("give_item", 1, {"id": "sword", "enchantments": {"sharpness": 5}})[1].enchantments, [t.Enchantment("sharpness", 5)])
+        self.assertEqual(self.sent("send_title", 1, "Hi", "", "0.5s", "1m")[3:], [10, 1200, 20])
+        self.assertEqual(self.sent("add_effect", 1, t.Effect("speed", duration="10s"))[1].duration, 200)
+        self.assertEqual(self.sent("show_form", 1, {"title": "Hi", "buttons": ["a"]})[1], t.Form.Buttons(t.ButtonForm("Hi", buttons=["a"])))
 
     def test_a_dimension_is_its_id_as_well(self):
         t, info = self.t, lambda dimension, id: SimpleNamespace(dimension=dimension, id=id)

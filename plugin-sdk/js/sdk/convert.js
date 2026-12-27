@@ -32,6 +32,16 @@ const wrong = (where, wanted, value) => {
   if (where === null) throw again
   throw new TypeError(value === undefined ? `${where} is missing: ${wanted} belongs there` : `${where} is ${shown(value)}, not ${wanted}`)
 }
+const aTime = "a time such as '30s', '10m' or '1h 30m'"
+const long = { t: 1, s: 20, m: 1200, h: 72000, d: 1728000, w: 12096000 }
+/** The ticks in `'1h 30m'`; undefined for what is no time. */
+const inTicks = time => {
+  const parts = /^\s*(\d+(\.\d+)?\s*[tsmhdw]\s*)+$/.test(time) ? time.match(/\d+(\.\d+)?\s*[tsmhdw]/g) : undefined
+  return parts && Math.round(parts.reduce((sum, part) => sum + parseFloat(part) * long[part.at(-1)], 0))
+}
+/** So many ticks: a number of them, or `'30s'`, `'10m'`, `'1h 30m'`. */
+export const ticks = (time, where) => (typeof time === 'string' ? (inTicks(time) ?? wrong(where, aTime, time)) : time)
+
 const notThere = (where, key, fields) => {
   if (where === null) throw again
   const [meant] = close(key, Object.keys(fields))
@@ -91,7 +101,7 @@ const byId = {
 const asNamed = {
   BlockDrops: value => {
     if (Array.isArray(value) || Array.isArray(value?.items)) return { several: value.items ?? value }
-    return typeof value === 'string' || (isObject(value) && value.item !== undefined) ? { items: value } : value
+    return typeof value === 'string' ? { items: value } : value
   },
   Leftover: value => (typeof value === 'string' ? { item: value } : value),
 }
@@ -102,6 +112,9 @@ export function dimensionId(of) {
   return own ?? known.dimensions().find(d => d.dimension.val === val)?.id ?? 'minecraft:overworld'
 }
 const floor = value => (typeof value === 'number' ? Math.floor(value) : value)
+
+/** `Creative` is `creative`, `mainHand` and `MAIN_HAND` are `main-hand`. */
+const spelled = word => word.replace(/([a-z])([A-Z])/g, '$1-$2').replace(/[_ ]/g, '-').toLowerCase()
 
 const kinds = {
   record(name, of) {
@@ -130,15 +143,24 @@ const kinds = {
   variant(name, cases) {
     const all = new Map(Object.entries(cases).map(([tag, type]) => [tag, type === null ? null : converter(type)]))
     const wanted = `one of ${some(Object.keys(cases))}${byId[name] ? ' or the id of a dimension there is' : ''}`
+    // `{ title, buttons }` can only be a form with buttons.
+    const records = Object.entries(cases).flatMap(([tag, type]) => (types[type]?.[0] === 'record' ? [[tag, types[type][1]]] : []))
+    const speaksFor = value => {
+      const said = Object.keys(value).filter(key => value[key] !== undefined)
+      const fits = records.filter(([, of]) => said.length && said.every(key => Object.hasOwn(of, key)))
+      return fits.length === 1 ? { tag: fits[0][0], val: value } : undefined
+    }
     return (given, where) => {
-      const value = all.has(given) ? given : typeof given === 'string' && byId[name] ? (byId[name](given) ?? given) : (asNamed[name]?.(given) ?? given)
+      let value = given
+      if (typeof given === 'string' && !all.has(given)) value = all.get(spelled(given)) === null ? spelled(given) : ((byId[name] ?? asNamed[name])?.(given) ?? given)
+      else if (isObject(given) && given.tag === undefined) value = asNamed[name]?.(given) ?? given
       let [tag, val] = [value, undefined]
       if (isObject(value)) {
         ;({ tag, val } = value)
         if (tag === undefined) {
           const [key, ...more] = Object.keys(value)
-          if (key === undefined || more.length) wrong(where, wanted, value)
-          ;[tag, val] = [key.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`), value[key]]
+          if (key !== undefined && !more.length && all.has(spelled(key))) [tag, val] = [spelled(key), value[key]]
+          else ({ tag, val } = speaksFor(value) ?? wrong(where, wanted, value))
         }
       }
       const to = all.get(tag)
@@ -148,8 +170,9 @@ const kinds = {
   },
   enum(name, cases) {
     return (value, where) => {
-      if (!cases.includes(value)) wrong(where, `one of ${cases.join(', ')}`, value)
-      return value
+      if (cases.includes(value)) return value
+      const meant = typeof value === 'string' ? spelled(value) : undefined
+      return cases.includes(meant) ? meant : wrong(where, `one of ${cases.join(', ')}`, value)
     }
   },
   flags(name, flags) {
@@ -184,6 +207,10 @@ const lists = {
       return value.map((item, i) => to(item, nth(where, i)))
     }
   },
+  time([, of]) {
+    const to = converter(of)
+    return (value, where) => to(typeof value === 'string' ? (inTicks(value) ?? wrong(where, `a number of ticks or ${aTime}`, value)) : value, where)
+  },
   option([, of]) {
     const to = converter(of)
     return (value, where) => (value === undefined || value === null ? undefined : to(value, where))
@@ -209,7 +236,7 @@ const float = (value, where) => {
   if (typeof value !== 'number' || Number.isNaN(value)) wrong(where, 'a number', value)
   return value
 }
-const long = fits => (value, where) => {
+const longer = fits => (value, where) => {
   if (typeof value === 'number' && Number.isInteger(value)) value = BigInt(value)
   if (typeof value !== 'bigint' || fits(64, value) !== value) wrong(where, 'a whole number', value)
   return value
@@ -231,8 +258,8 @@ const simple = {
   ),
   f32: float,
   f64: float,
-  u64: long(BigInt.asUintN),
-  s64: long(BigInt.asIntN),
+  u64: longer(BigInt.asUintN),
+  s64: longer(BigInt.asIntN),
   bool(value, where) {
     if (typeof value !== 'boolean') wrong(where, 'true or false', value)
     return value
@@ -290,7 +317,11 @@ export function converterOfAll(name, params) {
   const all = params.map(([param, type, left]) => ({ param, to: converter(type), left: left ?? undefined }))
   const names = params.map(p => p[0]).join(', ')
   return values => {
-    if (values.length > all.length) throw new TypeError(`${name} takes ${all.length} values (${names}), not ${values.length}`)
+    if (values.length > all.length) {
+      const at = params.findIndex(([, type], i) => loose.has(type) && typeof values[i] === 'number')
+      const place = at < 0 ? '' : `: a place is one value, such as [${values.slice(at, at + 3).map(shown).join(', ')}]`
+      throw new TypeError(`${name} takes ${all.length} value${all.length === 1 ? '' : 's'} (${names}), not ${values.length}${place}`)
+    }
     return all.map(({ param, to, left }, i) => {
       const value = values[i] === undefined ? left : values[i]
       try {

@@ -103,6 +103,10 @@ pub fn particle(name: &str) -> String {
     meant(format!("unknown particle {name}"), short, crate::game::particle::NAMES.iter().map(full))
 }
 
+pub fn sound(name: &str) -> String {
+    meant(format!("there is no sound {name}"), name, super::known::registry("sound_event").unwrap_or_default())
+}
+
 pub fn attribute(name: &str) -> String {
     meant(format!("there is no attribute {name}"), name, registry("attribute"))
 }
@@ -128,6 +132,7 @@ mod tests {
         assert_eq!(entity("zombi"), "unknown entity zombi: did you mean minecraft:zombie?");
         assert_eq!(particle("flam"), "unknown particle flam: did you mean minecraft:flame?");
         assert_eq!(game_rule("keepInventory"), "unknown game rule keepInventory: did you mean minecraft:keep_inventory?");
+        assert_eq!(sound("block.bell.usee"), "there is no sound block.bell.usee: did you mean minecraft:block.bell.use?");
         assert_eq!(attribute("max_helth"), "there is no attribute max_helth: did you mean minecraft:max_health?");
         assert_eq!(of("biome", "plain", "worldgen/biome"), "there is no biome plain: did you mean minecraft:plains?");
         assert_eq!(item(""), "unknown item ");

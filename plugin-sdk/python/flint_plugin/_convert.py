@@ -4,6 +4,7 @@ stop the plugin.)"""
 
 import json
 import math
+import re
 from collections.abc import Mapping
 from copy import copy
 
@@ -55,6 +56,17 @@ def inside(where, name: str):
 def some(names) -> str:
     names = [str(name) for name in names]
     return ", ".join(names[:12]) + ("..." if len(names) > 12 else "")
+
+
+_LONG = {"t": 1, "s": 20, "m": 1200, "h": 72_000, "d": 1_728_000, "w": 12_096_000}
+_PART = r"\d+(?:\.\d+)?\s*[tsmhdw]"
+A_TIME = "a time such as '30s', '10m' or '1h 30m'"
+
+
+def in_ticks(time: str) -> int | None:
+    """The ticks in `"1h 30m"`; None for what is no time."""
+    if re.fullmatch(rf"\s*(?:{_PART}\s*)+", time):
+        return round(sum(float(part[:-1]) * _LONG[part[-1]] for part in re.findall(_PART, time)))
 
 
 def spelled(name: str) -> str:
@@ -186,6 +198,19 @@ def list_of(of):
     return convert
 
 
+def time_of(of):
+    to = converter(of)
+
+    def convert(value, where):
+        if isinstance(value, str):
+            if (ticks := in_ticks(value)) is None:
+                wrong(where, f"a number of ticks or {A_TIME}", value)
+            return to(ticks, where)
+        return to(value, where)
+
+    return convert
+
+
 def option_of(of):
     to = converter(of)
     return lambda value, where: None if value is None else to(value, where)
@@ -214,7 +239,7 @@ def result_of(ok, err):
     return convert
 
 
-several = {"list": list_of, "option": option_of, "tuple": tuple_of, "result": result_of}
+several = {"list": list_of, "time": time_of, "option": option_of, "tuple": tuple_of, "result": result_of}
 
 
 # ----- the API's own types -----
@@ -354,6 +379,7 @@ def variant(name: str, cases):
     # `FoodSpec(...)` alone says that it is `ItemBehaviour.Food`.
     held = [type for _, _, type in cases if type in tables.types and tables.types[type][0] == "record"]
     speaks_for = {getattr(raw, type): of_case[case] for case, _, type in cases if held.count(type) == 1}
+    fields = {getattr(raw, type): {field for field, *_ in tables.types[type][1]} for type in held}
     ways = [f"{name}.{case}{'' if type is None else '(...)'}" for case, _, type in cases]
     named = by_id.get(name, lambda value: None)
     wanted = f"one of {some(ways)}{' or the id of a dimension there is' if name in by_id else ''}"
@@ -367,6 +393,11 @@ def variant(name: str, cases):
             return value if new is value.value else kind(new)
         if of := speaks_for.get(kind):
             return convert(of(value), where)
+        if isinstance(value, Mapping) and value:
+            # `{"title": ..., "buttons": [...]}` can only be a form with buttons.
+            fits = [cls for cls in speaks_for if fields[cls].issuperset(value)]
+            if len(fits) == 1:
+                return convert(speaks_for[fits[0]](value), where)
         if isinstance(value, str) and (found := plain.get(spelled(value)) or named(value)) is not None:
             return found
         if name in as_named and (new := as_named[name](value)) is not None:
