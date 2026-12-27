@@ -87,7 +87,9 @@ ENTITIES = {
  'skeleton_horse':'SkeletonTrap:1b,SkeletonTrapTime:4','spider':'','squid':'Age:-9','glow_squid':'DarkTicksRemaining:9','stray':'',
  'trader_llama':'DespawnDelay:400','wandering_trader':'DespawnDelay:400,wander_target:[I;1,2,3]','warden':'anger:{suspects:[]}','witch':'',
  'wither_skeleton':'','bogged':'sheared:1b','zoglin':'IsBaby:1b','zombie_horse':'','giant':'','nautilus':'','zombie_nautilus':'variant:warm',
- 'camel_husk':'','sulfur_cube':'','ender_dragon':'DragonPhase:9','creaking':''}
+ 'camel_husk':'','sulfur_cube':'','ender_dragon':'DragonPhase:9','creaking':'','frostbite':'','ice_ball':'','cushion':'color:red',
+ 'oak_chest_boat':'Items:[{Slot:1b,id:stone}]','bamboo_chest_raft':'LootTable:"chests/igloo_chest",LootTableSeed:4L',
+ 'mannequin':'profile:"Ann",hidden_layers:["hat"],main_hand:left,pose:crouching,immovable:1b,description:[{text:"a",color:"red"},{text:"b"}]'}
 ANY = 'CustomName:"n",Glowing:1b,TicksFrozen:5,Air:100s,Invulnerable:1b,Silent:1b,PortalCooldown:4,data:{x:1},HasVisualFire:1b,fall_distance:2d'
 LIVING = 'AbsorptionAmount:4f,active_effects:[{id:speed,duration:99,amplifier:1b}],equipment:{head:{id:stone}},HurtTime:3s,DeathTime:0s,FallFlying:0b,current_impulse_context_reset_grace_time:3,locator_bar_icon:{style:"a:b"},CanPickUpLoot:1b,PersistenceRequired:1b,LeftHanded:1b,DeathLootTable:"blocks/stone",DeathLootTableSeed:4L,drop_chances:{head:0.5f},home_pos:[I;1,-60,1],home_radius:3,attributes:[{id:scale,base:1.5d}],last_hurt_by_player:[I;1,2,3,4],last_hurt_by_player_memory_time:5'
 # Item components vanilla's own items do not have, or have only simple ones of.
@@ -267,7 +269,7 @@ class Sweep:
         kinds.update({k: ([v], True) for k, v in mobs.K.items()})
         for m in (mobs, things):
             m.R.seed(self.rng.random())
-        wrong = WRONG + ['[I;1,2,3,4]', '1e30d', '"minecraft:stone"']
+        wrong = WRONG + ['[I;1,2,3,4]', '1e30d', '"minecraft:stone"', '"air"', '[{text:"a"},"b"]', '{text:"a"}']
         shared = set(re.findall(r'(\w+):', without(ANY + ',' + LIVING, 2)))
         for kind, (made, living) in kinds.items():
             if only and kind not in only:

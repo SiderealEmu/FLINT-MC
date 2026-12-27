@@ -5068,7 +5068,7 @@ impl Sim {
         let changed = world.get_block(x, y, z) != super::fluid::legacy_block(state);
         // (Told before it goes: the other half of a bed or a door follows it.)
         self.broadcast(Event::BlockBroken { by, x, y, z, state });
-        self.set_block(x, y, z, super::fluid::legacy_block(state), true);
+        self.set_block_flags([x, y, z], super::fluid::legacy_block(state), update::fl::ALL | update::fl::HELD_IS_OUT);
         let name = reg.block_of(state).name;
         if !survival && turtle_egg::is_egg(state) {
             // Bedrock hears the eggs in creative mode too.
@@ -5162,8 +5162,9 @@ impl Sim {
         }
         // A shulker box keeps its contents in the dropped box (loot table).
         if !name.ends_with("shulker_box") {
-            // Looking into a chest or pot nobody opened yet fills it (`unpackLootTable`).
-            if let (Some(table), Some(ty)) = (be.str("LootTable"), crate::data::block_entities::of_block(name)) {
+            // Looking into a chest or pot nobody opened yet fills it (`unpackLootTable`); what
+            // lies in suspicious sand is gone with it.
+            if let (Some(table), Some(ty)) = (be.str("LootTable"), crate::data::block_entities::of_block(name).filter(|&ty| ty != "brushable_block")) {
                 let size = super::container::size_of(ty);
                 let mut items = super::container::read_items(be.list("Items"), size);
                 let seed = be.long("LootTableSeed").unwrap_or(0);
