@@ -5039,7 +5039,11 @@ impl Sim {
                     self.block_attack(id, [x, y, z], state);
                 }
                 if registry().info(world.get_block(x, y, z)).has(flag::AIR) {
-                    return; // a dragon egg jumped away
+                    // A dragon egg jumped away.
+                    if self.players.get(&id).is_some_and(|p| !creative && destroy_progress(&world, p, state) >= 1.0) {
+                        self.mines_the_air_it_left(id);
+                    }
+                    return;
                 }
                 let Some(p) = self.players.get_mut(&id) else { return };
                 if creative {
