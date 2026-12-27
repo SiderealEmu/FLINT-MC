@@ -107,7 +107,8 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
   for all.
 - A record can also be written as a dict: `{"id": "minecraft:bread", "count": 3}`.
 - A name the API does not have, or a value it cannot take, is an error in the log that says what is wrong and in which
-  line of your file. Nothing else stops because of it.
+  line of your file. Nothing else stops because of it. `flint-plugin build` names calls of
+  `server` that there are not beforehand.
 
 ## Events
 

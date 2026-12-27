@@ -84,6 +84,17 @@ class Says(unittest.TestCase):
                 wrong()
             self.assertIn(said, str(caught.exception))
             self.assertIsNone(caught.exception.__context__)
+        def said(ask):
+            try:
+                ask()
+            except Exception as error:
+                return self.run_.sdk._loop.trace(error).splitlines()[0]
+
+        steve = SimpleNamespace(name="Steve")
+        self.assertEqual(said(lambda: steve.send_message("Hi")), "AttributeError: 'types.SimpleNamespace' object has no attribute 'send_message': did you mean server.send_message?")
+        self.assertEqual(said(lambda: self.server.sendMessage(steve, "Hi")), "AttributeError: the server has no `sendMessage`: did you mean send_message?")
+        self.assertEqual(said(lambda: steve.nam), "AttributeError: 'types.SimpleNamespace' object has no attribute 'nam'. Did you mean: 'name'?")
+        self.assertEqual(said(lambda: self.run_.sdk.after(5, 5)), "TypeError: after: what to do is missing. A function belongs there: after(20, tick)")
         with self.assertRaisesRegex(AttributeError, "did you mean send_message"):
             self.server.send_mesage
         with self.assertRaisesRegex(AttributeError, "Dimension has no MOON: it has OVERWORLD"):

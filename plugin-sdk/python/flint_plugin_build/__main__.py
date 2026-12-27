@@ -39,6 +39,8 @@ def new_plugin(folder: str) -> None:
 def build_plugin(folder: str, out: str | None) -> None:
     started = time.monotonic()
     built = build(folder)
+    for line in built.odd:
+        print(line, file=sys.stderr, flush=True)
     path = Path(out).resolve() if out else built.folder / f"{built.id}.wasm"
     path.parent.mkdir(parents=True, exist_ok=True)
     # (Whole at once: a server that watches its plugins never sees half of it.)

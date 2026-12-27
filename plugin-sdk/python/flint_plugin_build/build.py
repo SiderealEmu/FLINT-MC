@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+import difflib
 import os
 import re
 import shutil
@@ -100,6 +102,7 @@ class Built:
     id: str
     folder: Path
     version: str
+    odd: list[str]  # what looks wrong in it
 
 
 # Calls that the SDK has in it for all plugins (one only in what it says), and what one uses of it that needs them.
@@ -121,6 +124,39 @@ def named_in(folder: Path) -> Callable[[str], bool]:
                     return lambda name: True
                 words.update(re.findall(r"\w+", text))
     return lambda name: name in words or (any(word in words for word in BEHIND[name]) if name in BEHIND else name in own)
+
+
+def own_files(folder: Path) -> list[Path]:
+    """The plugin's own files with code in them."""
+    found = []
+    for at, folders, files in os.walk(folder):
+        folders[:] = [name for name in folders if name.isidentifier() and name != "tests" and not Path(at, name, "pyvenv.cfg").exists()]
+        found += (Path(at, file) for file in files if file.endswith(".py"))
+    return sorted(found)
+
+
+def unknown_in(folder: Path, known: list[str]) -> list[str]:
+    """What the plugin's files call of `server` that is no call of it, each with its place. What they look for
+    first (`hasattr(server, "new_call")`) is left out."""
+    odd = []
+    for file in own_files(folder):
+        text = file.read_text("utf-8", "replace")
+        try:
+            nodes = list(ast.walk(ast.parse(text)))
+        except (SyntaxError, ValueError):
+            continue  # (Told when it is run.)
+        ours = {name.asname or name.name for node in nodes if isinstance(node, ast.ImportFrom) and node.module == "flint_plugin" for name in node.names}
+        theirs = any(isinstance(node, ast.Name) and node.id == "server" and isinstance(node.ctx, ast.Store) or isinstance(node, ast.arg) and node.arg == "server" for node in nodes)
+        if theirs or not ours & {"server", "*"}:
+            continue
+        for node in nodes:
+            call = node.func if isinstance(node, ast.Call) else None
+            if not isinstance(call, ast.Attribute) or not isinstance(call.value, ast.Name) or call.value.id != "server":
+                continue
+            if call.attr not in known and not re.search(rf"[\"']{re.escape(call.attr)}[\"']", text):
+                close = ", ".join(f"server.{name}" for name in difflib.get_close_matches(call.attr, known, 3))
+                odd.append((file, node.lineno, f"there is no server.{call.attr}" + (f": did you mean {close}?" if close else "")))
+    return [f"{file.relative_to(folder)}:{line}: {why}" for file, line, why in sorted(odd)]
 
 
 def lay_out(made: Path, read: Api, entry: str, info: dict, named: Callable[[str], bool] = lambda name: True) -> None:
@@ -156,13 +192,14 @@ def build(where: str | Path) -> Built:
     entry = entry_of(folder, project) if where.is_dir() else where.stem
     info, impact = info_of(project, folder, entry), impact_of(project)
     read = api()
+    odd = unknown_in(folder, [snake(f.name) for f in read.functions] + re.findall(r"^(?:def|class) ([A-Za-z]\w*)", (SDK / "server.py").read_text("utf-8"), re.M))
     with tempfile.TemporaryDirectory(prefix="flint-plugin-") as made:
         lay_out(Path(made), read, entry, info, named_in(folder))
         out = Path(made, "plugin.wasm")
         run = componentize(read, Path(made, "flint.wit"), "componentize", "flint_plugin._run", "-p", made, "-p", folder, "-o", out)
         if run.returncode or not out.exists():
             raise Problem(told(run.stderr + run.stdout))
-        return Built(out.read_bytes() + impact, info["id"], folder, read.version)
+        return Built(out.read_bytes() + impact, info["id"], folder, read.version, odd)
 
 
 def told(output: str) -> str:

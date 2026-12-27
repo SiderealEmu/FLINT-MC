@@ -25,6 +25,12 @@ def trace(error: BaseException) -> str:
     while error is not None and id(error) not in seen:
         seen.add(id(error))
         said = "".join(traceback.format_exception_only(error)).rstrip()
+        if isinstance(error, AttributeError):
+            # (What the SDK says is enough, and Python knows nothing of what only the server has.)
+            if "did you mean" in str(error):
+                said = f"AttributeError: {error}"
+            elif error.name in server.__all__ and error.obj is not server:
+                said = f"AttributeError: {error}: did you mean server.{error.name}?"
         lines.append(short(re.sub(r"^flint_plugin\.\w+\.", "", said)))
         for frame in reversed(traceback.extract_tb(error.__traceback__, limit=-30)):
             if not frame.filename.startswith((_SDK, "<", "/python/")):
