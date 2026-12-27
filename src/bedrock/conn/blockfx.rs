@@ -314,7 +314,9 @@ impl Conn {
             let page = r.u8()? as i32;
             r.u8()?;
             let pos = [r.zz32()?, r.zz32()?, r.zz32()?];
-            self.game.send(ToGame::Act { id: self.id, act: Act::LecternPage { pos, page } });
+            if !self.book_turned(pos, page) {
+                self.game.send(ToGame::Act { id: self.id, act: Act::LecternPage { pos, page } });
+            }
         }
         Ok(())
     }

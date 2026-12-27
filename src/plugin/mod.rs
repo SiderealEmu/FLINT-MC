@@ -17,7 +17,6 @@
 //! allowed it ([`net`]) and show a web site where the owner lets it ([`web`]); none of
 //! these goes through the simulation.
 
-pub(crate) mod addons;
 mod alarms;
 pub mod arts;
 pub mod beds;
@@ -80,13 +79,14 @@ pub mod tcp;
 mod older;
 pub mod helmet_view;
 pub mod leaves;
+pub mod plants;
 pub mod own_body;
+pub mod packs;
 mod holding;
 pub mod toasts;
 pub mod pack_files;
 pub mod repaint;
 pub mod perms;
-pub mod luckperms;
 pub mod pictured;
 pub mod pictures;
 mod pieces;
@@ -96,6 +96,7 @@ mod prints;
 pub mod recipes;
 pub mod room;
 mod runtime;
+pub mod samples;
 mod scripts;
 pub mod server_menu;
 pub mod shapes;
@@ -124,7 +125,7 @@ pub use runtime::{API_VERSION, Again, Fresh, Ready, Renewal, Runtime, Sight, Sta
 pub(crate) use runtime::tests as runtime_tests;
 #[cfg(test)]
 pub(crate) use scripts::tests::can_run as scripts_run_here;
-pub use addons::is_one as is_addon;
+pub use packs::is_one as is_pack;
 pub use scripts::is_script;
 
 use crate::command::live::OwnLists;
@@ -192,8 +193,6 @@ pub struct Settings {
     pub watch: bool,
     /// Who may get plugins from the network (`/plugins get`, `update`).
     pub downloads: Downloads,
-    /// Where Modrinth answers those who get packs from there.
-    pub modrinth: String,
     /// The plugins `collect` loaded before the world opened, until the game takes them.
     pub preloaded: Preloaded,
 }
@@ -225,7 +224,6 @@ impl Default for Settings {
             network: Arc::default(),
             watch: false,
             downloads: Downloads::default(),
-            modrinth: updates::modrinth::site(),
             preloaded: Preloaded::default(),
         }
     }
@@ -1660,11 +1658,6 @@ pub trait Host {
         0
     }
     fn set_time_of_day(&mut self, ticks: u32) {}
-    /// The clock of the overworld with all its days, which add-ons for Bedrock count.
-    fn clock(&self) -> i64 {
-        0
-    }
-    fn set_clock(&mut self, ticks: i64) {}
     fn game_time(&self) -> u64 {
         0
     }

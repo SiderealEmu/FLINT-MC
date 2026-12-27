@@ -26,6 +26,11 @@ const float PI = 3.14159265;
 #define KIND_GEM 10
 #define KIND_GLAZE 11 // ice, obsidian, glazed clay
 
+// (Two more in block.properties alone, both KIND_PLANT: the upper halves of plants two blocks high, which
+// go on from where the lower ones have swayed to, and sugar cane, which stands still.)
+#define UPPER_HALF 12
+#define STIFF_PLANT 13
+
 float sq(float x) { return x * x; }
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 toLinear(vec3 c) { return pow(max(c, 1e-4), vec3(2.2)); }

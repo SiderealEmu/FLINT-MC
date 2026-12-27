@@ -11,7 +11,6 @@ use crate::memory::Cold;
 use crate::nbt::{Compound, Tag};
 use crate::world::datafix;
 use crate::world::worldgen::feature::level::*;
-use crate::world::worldgen::feature::addon::BEDROCKS;
 use crate::world::worldgen::feature::predicate::{BlockSet, RuleTest};
 use crate::world::worldgen::feature::shape::{Voxels, update_shape, update_shape_at_edge};
 use crate::world::worldgen::providers::{IntP, Whole};
@@ -411,8 +410,8 @@ fn parse(bytes: &[u8]) -> Option<Template> {
         flate2::read::GzDecoder::new(bytes).read_to_end(&mut raw).ok()?;
         read(&raw).ok()
     } else if let Some(root) = crate::world::building::root_of_bedrock(bytes) {
-        // (One of an add-on's.)
-        crate::world::building::from_bedrock(&root).inspect_err(|e| log::warn!("a structure of an add-on: {e}")).ok()
+        // (One of Bedrock's structure blocks.)
+        crate::world::building::from_bedrock(&root).inspect_err(|e| log::warn!("a structure from Bedrock's structure block: {e}")).ok()
     } else {
         read(bytes).ok()
     }
@@ -1250,18 +1249,9 @@ impl Rule {
     }
 }
 
-/// What comes of the entries of a list. One of a Bedrock add-on that names a block nobody knows is left out: whether there is one is
-/// only known here.
-fn known<T>(list: &Value, what: &str, parse: impl Fn(&Value) -> Result<T, String>) -> Result<Vec<T>, String> {
-    let mut out = Vec::new();
-    for v in list.as_array().ok_or(what)? {
-        match parse(v) {
-            Ok(one) => out.push(one),
-            Err(e) if v.to_string().contains(BEDROCKS) => log::warn!("a processor of an add-on leaves something out: {e}"),
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(out)
+/// What comes of the entries of a list.
+fn all<T>(list: Option<&Value>, what: &str, parse: impl Fn(&Value) -> Result<T, String>) -> Result<Vec<T>, String> {
+    list.and_then(Value::as_array).ok_or(what)?.iter().map(parse).collect()
 }
 
 /// The block that a jigsaw block becomes once everything is in its place; None: there is no such block.
@@ -1325,7 +1315,7 @@ impl Processor {
     pub fn parse(v: &Value) -> Result<Processor, String> {
         let ty = strip(v.get("processor_type").and_then(|t| t.as_str()).unwrap_or(""));
         Ok(match ty {
-            "rule" => Processor::Rule(known(v.get("rules").ok_or("rules")?, "rules", Rule::parse)?),
+            "rule" => Processor::Rule(all(v.get("rules"), "rules", Rule::parse)?),
             "block_rot" => Processor::BlockRot(
                 v.get("rottable_blocks").map(BlockSet::parse).transpose()?,
                 v.get("integrity").and_then(|x| x.as_f64()).ok_or("integrity")? as f32,
@@ -1340,7 +1330,7 @@ impl Processor {
             "capped" => Processor::Capped(Box::new(Processor::parse(v.get("delegate").ok_or("delegate")?)?), IntP::parse(v.get("limit").ok_or("limit")?)?),
             "lava_submerged_block" => Processor::LavaSubmerged,
             "blackstone_replace" => Processor::BlackstoneReplace,
-            "block_ignore" => Processor::BlockIgnore(known(v.get("blocks").ok_or("blocks")?, "blocks", |b| state_of(b).map(block_of))?),
+            "block_ignore" => Processor::BlockIgnore(all(v.get("blocks"), "blocks", |b| state_of(b).map(block_of))?),
             "nop" => Processor::Nop,
             t => return Err(format!("unknown processor {t}")),
         })
@@ -1745,30 +1735,6 @@ mod tests {
         }
         assert_eq!(rule(serde_json::json!({"predicate_type": "axis_aligned_linear_pos", "axis": "w"})), Ok(false));
         assert_eq!(rule(serde_json::json!({"max_dist": 0})), Ok(false));
-    }
-
-    /// Those of a Bedrock add-on name blocks as Bedrock does. A rule about one that is not there is left out alone.
-    #[test]
-    fn processors_with_blocks_by_bedrocks_names() {
-        let bedrocks = |name: &str, states: Value| serde_json::json!({"flint:bedrock": name, "states": states});
-        let rule = |test: Value, to: Value| serde_json::json!({"input_predicate": test, "location_predicate": {"predicate_type": "minecraft:always_true"}, "output_state": to});
-        let block = |name: &str| serde_json::json!({"predicate_type": "minecraft:block_match", "block": bedrocks(name, serde_json::json!({}))});
-        let state = |name: &str, states: Value| serde_json::json!({"predicate_type": "minecraft:blockstate_match", "block_state": bedrocks(name, states)});
-        let list = processor_list(&serde_json::json!({"processors": [{"processor_type": "minecraft:rule", "rules": [
-            rule(block("minecraft:grass_path"), bedrocks("minecraft:oak_log", serde_json::json!({"pillar_axis": "x"}))),
-            rule(block("minecraft:no_such_block"), bedrocks("minecraft:stone", serde_json::json!({}))),
-            rule(state("minecraft:oak_stairs", serde_json::json!({"weirdo_direction": 0, "upside_down_bit": true})), bedrocks("minecraft:stone", serde_json::json!({}))),
-        ]}, {"processor_type": "minecraft:block_ignore", "blocks": [bedrocks("minecraft:water", serde_json::json!({})), bedrocks("minecraft:gone", serde_json::json!({}))]}]}));
-        let list = list.unwrap();
-        let (Processor::Rule(rules), Processor::BlockIgnore(ignored)) = (&*list[0], &*list[1]) else { panic!("other processors") };
-        assert_eq!(rules.len(), 2);
-        assert_eq!(rules[0].output, super::super::piece::parse_state("oak_log[axis=x]"));
-        let mut r = Random::legacy(1);
-        let mut takes = |rule: usize, text: &str| rules[rule].input.test(super::super::piece::parse_state(text), P::new(0, 0, 0), &mut r);
-        assert!(takes(0, "dirt_path") && !takes(0, "dirt"));
-        // (What Bedrock does not know of a block does not matter.)
-        assert!(takes(1, "oak_stairs[facing=east,half=top]") && takes(1, "oak_stairs[facing=east,half=top,waterlogged=true]") && !takes(1, "oak_stairs[facing=west,half=top]"));
-        assert_eq!(ignored[..], [block_index("water")]);
     }
 
     /// A jigsaw block of somebody else's that names no block leaves none, and does not end the server.

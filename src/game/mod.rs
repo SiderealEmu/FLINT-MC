@@ -639,10 +639,10 @@ pub enum Event {
     /// the item pictured beside them (Java shows the picture, Bedrock only the text).
     #[serde(skip)]
     Toast { title: String, message: String, icon: ItemStack },
-    /// Pages to read for a client that cannot be made to open a book (Bedrock; a Java
-    /// player is shown a written book through the slot they hold instead).
+    /// A written book to read for a client that opens one by itself only from the player's own hand (Bedrock; a Java
+    /// player is shown it through the slot they hold instead), and its window.
     #[serde(skip)]
-    Book { title: String, pages: Vec<String> },
+    Book { window: u8, book: Box<ItemStack> },
     /// A block entity the clients draw changed (food on a campfire): its type and saved data.
     BlockEntityData { x: i32, y: i32, z: i32, state: u16, #[serde(deserialize_with = "known")] ty: Known, data: Arc<crate::nbt::Compound> },
     /// A Java level event (sounds and particles the client works out; 0: none) and its

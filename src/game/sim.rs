@@ -93,6 +93,7 @@ pub(super) mod equip;
 mod mace;
 mod many;
 mod marked;
+pub mod meal;
 #[cfg(test)]
 mod buried_tests;
 #[cfg(test)]
@@ -2645,7 +2646,7 @@ impl Sim {
             }
             ToGame::UseItem { id, hand, seq } => {
                 let step = if hand == 0 { player::ClickStep::MainItem } else { player::ClickStep::OffItem };
-                if self.click_was_answered(id, step, seq) {
+                if self.click_was_answered(id, step, seq) || self.meal_click(id, hand) {
                     return self.ack(id, seq);
                 }
                 self.arm_click(id, hand);
@@ -2653,7 +2654,7 @@ impl Sim {
                 self.ack(id, seq);
             }
             // (A Bedrock player's shield stays up while it sneaks.)
-            ToGame::ReleaseUse { id } if self.shield_by_sneaking(id) => {}
+            ToGame::ReleaseUse { id } if self.shield_by_sneaking(id) || self.meal_let_go(id) => {}
             ToGame::ReleaseUse { id } => self.stop_using(id),
             ToGame::CancelUse { id } => self.cease_using(id),
             ToGame::SelectSlot { id, slot } => {
@@ -3561,7 +3562,8 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         p.snap.pos = pos;
         p.moved = true;
-        let jumps = (if java { p.melee.grounded } else { old.on_ground }) && !pos.on_ground && pos.y > old.y;
+        // (A place that a Bedrock game was put to comes back as 32-bit numbers, maybe a hair higher.)
+        let jumps = if java { p.melee.grounded && pos.y > old.y } else { old.on_ground && pos.y > old.y + 0.001 } && !pos.on_ground;
         let step = (pos.x - old.x).powi(2) + (pos.y - old.y).powi(2) + (pos.z - old.z).powi(2);
         p.move_tick = if step > 1.0e-4 { self.tick } else { 0 };
         self.any_moved = true;
@@ -5934,7 +5936,11 @@ impl Sim {
     /// What is being eaten or drunk is gone. `at_once`: it took no time, so the use never
     /// began, and a Java client has seen to it all by itself.
     fn finish_using(&mut self, id: i32, at_once: bool) {
+        let begun = self.players.get(&id).and_then(|p| p.using.as_ref()).filter(|_| !at_once).map(|u| (u.hand, u.start));
         if !self.plugin_consume(id) {
+            if let Some((hand, start)) = begun {
+                self.meal_over(id, hand, start);
+            }
             return;
         }
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -5986,6 +5992,9 @@ impl Sim {
         self.after_use(id, slot, &stack, true);
         if told {
             self.broadcast(Event::Using { id, hand: None });
+        }
+        if let Some((hand, start)) = begun {
+            self.meal_over(id, hand, start);
         }
     }
 

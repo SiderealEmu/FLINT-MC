@@ -1,3 +1,0 @@
-{
-  "tiers": [{ "groups": [{ "num_to_select": 1, "trades": [{ "wants": [{ "item": "minecraft:emerald", "quantity": 2 }], "gives": [{ "item": "ground:lamp", "quantity": 4 }] }] }] }]
-}

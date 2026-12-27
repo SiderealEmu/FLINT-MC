@@ -11,7 +11,7 @@ pub mod script;
 
 use crate::config::Config;
 use crate::game::Edition;
-use crate::plugin::{is_addon, is_script};
+use crate::plugin::{is_pack, is_script};
 use script::{Script, Step, What};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -202,7 +202,7 @@ fn asked(args: Vec<String>, here: &Path) -> Result<Asked, String> {
     let mut a = Asked::default();
     for arg in args {
         let p = here.join(&arg);
-        if is_addon(&p) && p.exists() {
+        if is_pack(&p) && p.exists() {
             a.plugins.push(p);
         } else if p.is_dir() {
             let (plugins, tests) = (files_in(&p, "wasm", false), files_in(&p, "test", true));
@@ -215,9 +215,9 @@ fn asked(args: Vec<String>, here: &Path) -> Result<Asked, String> {
             match () {
                 _ if ends_in(&p, "wasm") || is_script(&p) => a.plugins.push(p),
                 _ if ends_in(&p, "test") => a.tests.push(p),
-                _ => return Err(format!("{arg} is neither a plugin (.wasm, .js or .ts for a script, .mcaddon for a Bedrock add-on) nor a file of tests (.test)")),
+                _ => return Err(format!("{arg} is neither a plugin (.wasm, .js or .ts for a script, .zip for a data pack) nor a file of tests (.test)")),
             }
-        } else if is_addon(&p) || ["wasm", "js", "ts", "test"].iter().any(|end| ends_in(&p, end)) || arg.contains(['/', '\\']) {
+        } else if is_pack(&p) || ["wasm", "js", "ts", "test"].iter().any(|end| ends_in(&p, end)) || arg.contains(['/', '\\']) {
             return Err(format!("there is no {arg}"));
         } else {
             a.names.push(arg);
@@ -230,8 +230,8 @@ fn asked(args: Vec<String>, here: &Path) -> Result<Asked, String> {
         a.plugins = builds.into_iter().filter(|b| !b.is_empty()).max_by_key(|b| b.iter().filter_map(made).max()).unwrap_or_default();
     }
     if a.tests.is_empty() {
-        // Those of a script or an add-on may be in its own folder.
-        let own = a.plugins.iter().filter(|p| is_script(p) || is_addon(p)).flat_map(|p| files_in(&p.with_extension("").join("tests"), "test", true));
+        // Those of a script or a pack may be in its own folder.
+        let own = a.plugins.iter().filter(|p| is_script(p) || is_pack(p)).flat_map(|p| files_in(&p.with_extension("").join("tests"), "test", true));
         a.tests = own.collect();
     }
     if a.tests.is_empty() {

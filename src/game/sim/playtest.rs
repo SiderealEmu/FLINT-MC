@@ -228,7 +228,7 @@ impl Guest {
             Event::Message { text, overlay } => see(if *overlay { Spot::ActionBar } else { Spot::Chat }, told(text)),
             Event::ChatLine(line) => see(Spot::Chat, told(&line.text())),
             Event::Toast { title, message, .. } => see(Spot::Toast, plain(&format!("{title}\n{message}"))),
-            Event::Book { title, pages } => see(Spot::Book, plain(&format!("{title}\n{}", pages.join("\n")))),
+            Event::Book { book, .. } => see(Spot::Book, plain(&pages(book).join("\n"))),
             // (Java opens the book in the player's hand.)
             Event::Inventory { slots, .. } => {
                 if let Some((_, book)) = slots.iter().find(|(_, s)| s.info().name == "written_book") {
@@ -1667,7 +1667,7 @@ mod tests {
     /// Example plugins that do nothing without others, or that have more to show with them.
     const BESIDE: [(&str, &[&str]); 2] = [
         ("bakery", &["bank"]),
-        ("tour", &["afk", "claims", "duel", "gallery", "gems", "lounge", "market", "masks", "menus", "parlour", "party", "rigging", "runes", "vats", "wagon", "wardrobe", "js/examples/lamps.js", "addons/saltmarsh.mcaddon", "addons/frostfall.zip"]),
+        ("tour", &["afk", "claims", "duel", "gallery", "gems", "lounge", "market", "masks", "menus", "parlour", "party", "rigging", "runes", "vats", "wagon", "wardrobe", "js/examples/lamps.js", "packs/frostfall.zip"]),
     ];
 
     /// Test a plugin as its author does: whether all went well, and what was said.
@@ -1744,8 +1744,8 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
-    /// Plugins that are a file of JavaScript or TypeScript: examples, and one with what is hard on them. And a Bedrock add-on, which the
-    /// same runs.
+    /// Plugins that are a file of JavaScript or TypeScript: examples, and one with what is hard on them. And a data pack with a
+    /// resource pack, which the same runs.
     #[test]
     fn scripts_pass_their_tests() {
         let Some(_) = own_process(module_path!(), "scripts_pass_their_tests") else { return };
@@ -1759,16 +1759,11 @@ mod tests {
             "examples/lamps.js",
             "examples/quests.ts",
             "test/scripts/every.js",
-            "../addons/saltmarsh.mcaddon",
-            "../addons/autumn.mcpack",
-            "../addons/frostfall.zip",
-            "test/ground-addon/ground.mcaddon test/ground-addon/tests",
-            "test/ground-addon/old.mcaddon test/ground-addon/old-tests",
+            "../packs/frostfall.zip",
         ] {
             let mut said = Vec::new();
-            // (With the folder of its tests, if that is not beside it.)
-            let args = script.split(' ').map(|p| Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/js").join(p).to_string_lossy().into_owned()).collect();
-            let good = crate::playtest::test(args, |line| said.push(line)).unwrap_or_else(|e| panic!("{script}: {e}"));
+            let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/js").join(script).to_string_lossy().into_owned();
+            let good = crate::playtest::test(vec![file], |line| said.push(line)).unwrap_or_else(|e| panic!("{script}: {e}"));
             assert!(good, "{script}:\n{}", said.join("\n"));
         }
     }

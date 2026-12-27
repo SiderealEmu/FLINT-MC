@@ -1529,6 +1529,12 @@ what it sends.
   (`src/data/leaves.rs`), which a player is shown in place of the leaves of some chunks (`show-storm-leaves`). On Java each
   is carried by the last spare state of its own kind of leaves, so that the biome colours it; blocks
   light goes through have 168 states of leaves for that reason, not 182.
+  Grass, flowers and other small plants bend in it (`content.plants-in-wind`, `src/plugin/plants.rs`), the game's own
+  (`src/data/plants.rs`) and plugins'. Here the rows of the picture are pushed aside, the further the higher they are over the
+  root, and the leans of a round are in the picture once each, with a list of their order. On Java the models of
+  the plants point at these pictures, so that items and flower pots keep the still ones. No blocks stand in
+  for them in a storm: Java pushes each plant aside by its place and its kind of block, so one in place of
+  another would jump, and the states to spare are what plants of plugins are made of.
   Lines, boxes, circles and words that a plugin draws for one player (`draw`) are taken apart into straight
   lines of up to 32 blocks for both editions (`src/game/drawing.rs`). A Bedrock client has lines of its own
   (PrimitiveShapes). For Java each is a block display, stretched and turned, whose entity stands above the
@@ -1637,8 +1643,9 @@ what it sends.
   own on Bedrock; the Java game shows toasts only for its own events, so there it is an
   advancement that is added, completed and removed again in two packets (the toast
   keeps what it shows). A book is a written book the Java player's hand is shown for
-  the length of the open-book packet, and its pages in a window on Bedrock, which opens
-  books only from the player's own hand. An icon is a private-use character (from
+  the length of the open-book packet. Bedrock opens books only from the player's own hand and on
+  a lectern, so that client is shown a lectern the way it is shown a menu's chest, with the book in what it is told of
+  the block; the page it turns to comes back to it the same way. An icon is a private-use character (from
   U+E300, the same on both editions) that the packs give a picture: a font provider on
   Java, a glyph sheet on Bedrock, so text with icons is the same text for everyone.
   Each plugin has a SQLite database of its own (built into the server), opened the first
@@ -1813,9 +1820,8 @@ what it sends.
   its own outside the API (`src/plugin/impact.rs`).
   `/plugins find`, `get`, `updates` and `update` (`src/plugin/updates.rs`) ask GitHub or a web
   site on a thread of their own, and load, check and compile the file there; the game only moves
-  files and keeps the version before. `find` asks GitHub for projects with the topic `flint-mc-plugin`, and
-  Modrinth for data packs (`src/plugin/updates/modrinth.rs`). Packs are read by a second Flint before they are
-  installed (`updates/packs.rs`), since land that cannot be read stops the next start. Addresses a plugin or a list names lead out into the internet
+  files and keeps the version before. `find` asks GitHub for projects with the topic `flint-mc-plugin`.
+  Packs are read by a second Flint before they are installed (`updates/starts.rs`), since land that cannot be read stops the next start. Addresses a plugin or a list names lead out into the internet
   by https and nowhere else.
   What a plugin may ask for beyond the game itself (commands, bans, operators, settings) is read from
   the calls its file imports, and `/plugins forbid` refuses it at the call (`src/plugin/powers.rs`). The builders
@@ -1882,18 +1888,12 @@ what it sends.
   JavaScript engine and the SDK (`plugin-sdk/js/scripts`), whose machine code all scripts share. The first instance of a
   script asks for its text, rewrites what the engine does not have by itself (`import`, `await`, TypeScript's types) without moving a line, and
   hands the result back to be kept, so that the others and the next start of the server begin with that.
-  A Bedrock add-on in the plugins folder (`.mcaddon`, `.mcpack`) is run by the same component, which makes a plugin of its files
-  (`plugin-sdk/js/scripts/addon`): its JSON becomes what a plugin's `content` is made of, with geometry as the boxes of a Java
-  block model. `src/plugin/addons.rs` unpacks it, turns its pictures into what both editions take, and knows Java's names of
-  Bedrock's items, blocks of all versions and sounds. All of it is read once, as the server starts, and let go of then.
-  Its trade tables become the `trade_set` and `villager_trade` files of a data pack (`addon/trades.js`), with a few words of Flint's
-  own where Java's format has none (`src/game/trade.rs`).
-  The add-on's scripts run in the same instance: `addon/api` is Mojang's `@minecraft/server` and `@minecraft/server-ui`, written with
-  the SDK. What an add-on names and does not bring is the game's own (`addon/game.js`): those files come from Mojang's samples, one by
-  one, and stay in the cache (`vanilla::bedrock::file`). A resource pack for Java's game (`.zip`) goes the same way in, but its files
-  never pass through the component: `src/plugin/java_pack.rs` makes those for Bedrock of them, with the table of names in
-  `src/plugin/repaint.rs`. A data pack in the same file (`data/`) goes to the files that plugins bring (`src/game/plugin_packs.rs`), and the
-  words of such a pack to `plugin::languages`, where `Text` finds them for whoever's game does not know them. Commands in Bedrock's words become Java's, or, where there is no such command, a call of the add-on's own that does it.
+  A pack for Java's game in the plugins folder (`.zip`) is run by the same component, which only says what it is called
+  (`plugin-sdk/js/scripts/pack.js`). Its files never pass through that: `src/plugin/packs.rs` unpacks them, and
+  `src/plugin/java_pack.rs` makes those for Bedrock of them, with the table of names in `src/plugin/repaint.rs`. What the game
+  itself has at such a place comes from Mojang's samples, one file by one, and stays in the cache (`vanilla::bedrock::file`). A data
+  pack in the same file (`data/`) goes to the files that plugins bring (`src/game/plugin_packs.rs`), and the
+  words of such a pack to `plugin::languages`, where `Text` finds them for whoever's game does not know them.
   Where a plugin names one of the game's own pictures, it is put in as soon as the plugin's content is there
   (`src/plugin/game_pictures.rs`), so nothing after that has to know. A picture that moves is cut to its first one at the same
   place, and that PNG carries the whole column along in a chunk of its own, which only what writes the packs looks for
@@ -3411,7 +3411,7 @@ identity, so a login naming a player who is already on the console is taken as a
   arrives as
   Bedrock's toast packet and as Java's advancement made and removed, a book as a
   written book in the hand that is opened and taken back (the player keeps what they
-  held and gets no book) and as a window of pages on Bedrock, and the gems plugin's
+  held and gets no book) and on a lectern that only that player has on Bedrock, whose pages turn, and the gems plugin's
   icon is in the Java pack's fonts, in the Bedrock pack's glyph sheet and in the chat
   line the plugin sends. The bank plugin keeps accounts in its database for players of
   both editions, a payment that cannot happen changes nothing, and each payment is posted

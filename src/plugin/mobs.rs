@@ -165,17 +165,6 @@ pub(super) fn attribute(name: &str) -> Option<u8> {
     attr::INFO.iter().position(|i| i.0 == short).map(|i| i as u8)
 }
 
-/// Whether a mob of the game can have an attribute, or (`spawns`) turns up by itself: what is made like it can, too.
-pub(super) fn has(mob: &str, what: &str) -> bool {
-    let Ok(t) = base_type(mob).map(types::get) else { return false };
-    if what == "spawns" { Category::SPAWNING.contains(&t.category) } else { attribute(what).is_some_and(|a| t.attr(a).is_some()) }
-}
-
-/// The base value one of the game's mobs has of an attribute.
-pub(super) fn usual(mob: &str, attribute: &str) -> Option<f64> {
-    types::get(changeable(mob)?).attr(self::attribute(attribute)?)
-}
-
 /// The type of one of the game's mobs that plugins can change.
 fn changeable(name: &str) -> Option<u16> {
     let ty = types::by_name(name.strip_prefix("minecraft:").unwrap_or(name))?;

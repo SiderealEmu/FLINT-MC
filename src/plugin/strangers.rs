@@ -1,4 +1,4 @@
-//! What lies in the plugins folder and is made for other servers: a `.jar` for Paper, a mod, a script for Skript. Whoever
+//! What lies in the plugins folder and is made for other servers: a `.jar` for Paper, a mod, a script for Skript, an add-on for Bedrock. Whoever
 //! moves here from Paper has a folder full of them. They do no harm, but who puts one there waits for something to happen:
 //! so the server says what it is, and what does the same here if that is built in.
 
@@ -28,6 +28,7 @@ enum Kind {
     PocketMine,
     Skript,
     Modpack,
+    AddOn,
 }
 
 impl Kind {
@@ -41,14 +42,14 @@ impl Kind {
             Kind::PocketMine => ("a plugin for PocketMine", "plugins for PocketMine"),
             Kind::Skript => ("a script for Skript", "scripts for Skript"),
             Kind::Modpack => ("a modpack", "modpacks"),
+            Kind::AddOn => ("an add-on or a pack for Bedrock's game", "add-ons or packs for Bedrock's game"),
         }
     }
 }
 
 /// What does the same here, by the names that the plugins and mods give themselves.
-const HERE: [(&[&str], &str); 11] = [
-    (&["luckperms"], "Permissions, groups and ranks are built in: /perm, and /perm import takes over what LuckPerms had"),
-    (&["permissionsex", "ultrapermissions", "groupmanager", "powerranks"], "Permissions, groups and ranks are built in: /perm"),
+const HERE: [(&[&str], &str); 10] = [
+    (&["luckperms", "permissionsex", "ultrapermissions", "groupmanager", "powerranks"], "Permissions, groups and ranks are built in: /perm"),
     (&["coreprotect", "prism", "logblock", "ledger"], "Who changed what, and how to take it back, is built in: /history"),
     (
         &["geyser-spigot", "geyser-fabric", "geyser-velocity", "floodgate", "viaversion", "viabackwards", "viarewind", "viafabric"],
@@ -103,7 +104,7 @@ pub fn in_folder(folder: &Path, ids: &[String]) -> Vec<String> {
     for path in files {
         let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         if path.is_dir() {
-            if !ids.contains(&file) && ["pack.mcmeta", "manifest.json"].iter().any(|name| path.join(name).is_file()) {
+            if !ids.contains(&file) && path.join("pack.mcmeta").is_file() {
                 told.push(format!("The folder {file} has a pack in it. Flint takes it as a plugin if it is called {file}.zip"));
             }
             continue;
@@ -114,6 +115,7 @@ pub fn in_folder(folder: &Path, ids: &[String]) -> Vec<String> {
             "phar" => (Kind::PocketMine, None),
             "sk" => (Kind::Skript, None),
             "mrpack" => (Kind::Modpack, None),
+            "mcaddon" | "mcpack" => (Kind::AddOn, None),
             "rar" | "7z" | "tar" | "gz" | "tgz" | "xz" => {
                 told.push(format!("{file} is packed in a way that Flint does not read: unpack it, and put what is in it into this folder"));
                 continue;
@@ -203,7 +205,7 @@ mod tests {
         jar("create.jar", &[("META-INF/mods.toml", "modLoader = \"x\"\n[[mods]]\nmodId=\"create\" #mandatory\n")]);
         jar("server.jar", &[("a/B.class", "")]);
         std::fs::write(dir.join("spark-1.10.119-bukkit.jar"), "no jar at all").unwrap();
-        for name in ["hello.sk", "all.tar.gz", "shop.py", "notes.txt", "off.txt", "shop.wasm", "old.jar.disabled"] {
+        for name in ["hello.sk", "Marsh.mcaddon", "all.tar.gz", "shop.py", "notes.txt", "off.txt", "shop.wasm", "old.jar.disabled"] {
             std::fs::write(dir.join(name), "").unwrap();
         }
         for name in ["cool", "mine", "empty"] {
@@ -213,7 +215,7 @@ mod tests {
         assert_eq!(
             in_folder(&dir, &["mine".into()]),
             [
-                "LuckPerms-Bukkit-5.5.jar is a plugin for Paper, which Flint cannot run. Permissions, groups and ranks are built in: /perm, and /perm import takes over what LuckPerms had",
+                "LuckPerms-Bukkit-5.5.jar is a plugin for Paper, which Flint cannot run. Permissions, groups and ranks are built in: /perm",
                 "all.tar.gz is packed in a way that Flint does not read: unpack it, and put what is in it into this folder",
                 "The folder cool has a pack in it. Flint takes it as a plugin if it is called cool.zip",
                 "create.jar is a mod for Forge, which Flint cannot run. Flint's official plugins have a Create, for which players install nothing",
@@ -223,6 +225,7 @@ mod tests {
                 "Alone-1.2.jar and Zones.jar are plugins for Paper, which Flint cannot run",
                 "server.jar is a program in Java, which Flint cannot run",
                 "hello.sk is a script for Skript, which Flint cannot run",
+                "Marsh.mcaddon is an add-on or a pack for Bedrock's game, which Flint cannot run",
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);

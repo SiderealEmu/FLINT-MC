@@ -338,29 +338,6 @@ pub fn own_spawns(mobs: &'static [OwnMob], changes: &[&Change]) -> Option<Vec<To
     Some(all)
 }
 
-/// Where the game's own mobs turn up as Mojang has it, whatever packs say: mob, biome, weight, and how many at once.
-pub fn games_own() -> Vec<(String, String, u32, u32, u32)> {
-    let pack = crate::vanilla::datapack();
-    let mut all = Vec::new();
-    let mut files: Vec<&str> = pack.names().filter(|n| n.starts_with("worldgen/biome/")).collect();
-    files.sort_unstable();
-    for file in files {
-        let Some(json) = pack.get(file).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { continue };
-        let says = &json["attributes"]["minecraft:gameplay/natural_mob_spawns"];
-        let here = Settings::read(&crate::game::predicate::json_tag(says.get("argument").unwrap_or(says)));
-        for e in here.lists.iter().flatten().flat_map(|l| &l.entries) {
-            let (min, max) = match e.count {
-                Count::Const(n) => (n, n),
-                Count::Uniform(min, max) => (min, max),
-                Count::Other(_) => (1, 1),
-            };
-            let biome = file.replacen("worldgen/biome/", "minecraft:", 1);
-            all.push((super::own::type_id(e.ty).to_string(), biome, e.weight.max(0) as u32, min.max(1) as u32, max.max(1) as u32));
-        }
-    }
-    all
-}
-
 /// The same biomes with what plugins say of them.
 pub fn with_own(biomes: &Biomes, own: &[Told]) -> Biomes {
     let both = |(s, own): (&Arc<Settings>, &Told)| {

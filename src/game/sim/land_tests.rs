@@ -10,13 +10,17 @@ use tokio::sync::{mpsc, oneshot};
 type Rx = mpsc::UnboundedReceiver<Arc<Event>>;
 
 fn new_world(name: &str) -> Option<redstone_tests::TestSim> {
+    new_world_by(2, name)
+}
+
+fn new_world_by(threads: usize, name: &str) -> Option<redstone_tests::TestSim> {
     if !std::path::Path::new("cache").exists() && std::env::var("FLINT_CACHE").is_err() {
         eprintln!("skipped: no vanilla data");
         return None;
     }
     let dir = std::env::temp_dir().join(format!("flint-land-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let opts = GenOptions { structures: false, level_type: "normal".into(), seed: "12345".into(), threads: 2, far: None, generator_settings: None };
+    let opts = GenOptions { structures: false, level_type: "normal".into(), seed: "12345".into(), threads, far: None, generator_settings: None };
     let mut t = sim_of(World::open_with(&dir, 1, 256, &opts).unwrap(), dir);
     t.eng.tick_all = false;
     t.land.all_wait = false;
@@ -185,7 +189,9 @@ fn land_only_looked_at_stays_as_it_was_made() {
 fn a_spawn_on_a_tree_is_brought_down() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let _in = rt.enter();
-    let Some(mut t) = new_world("tree") else { return };
+    // (Made by one worker: with more, whether that tree stands goes by which of two neighbouring
+    // chunks is made first.)
+    let Some(mut t) = new_world_by(1, "tree") else { return };
     let below = |t: &Sim, [x, y, z]: [i32; 3]| registry().block_of(t.worlds.overworld.get_block(x, y - 1, z)).name;
     let old = t.world.spawn_as_set();
     assert!(below(&t, old.pos).ends_with("_leaves"), "{old:?} on {}", below(&t, old.pos));

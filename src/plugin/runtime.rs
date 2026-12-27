@@ -49,7 +49,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.144.0";
+pub const API_VERSION: &str = "0.145.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -721,12 +721,6 @@ fn linker(engine: &Engine) -> wasmtime::Result<Linker<State>> {
     Bindings::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)?;
     java::add_to_linker(&mut linker, |s| &mut s.heap)?;
     scripts::add_to_linker(&mut linker, |s| s.script.as_ref())?;
-    let mut clock = linker.instance("flint:script/clock")?;
-    clock.func_wrap("now", |mut s: wasmtime::StoreContextMut<State>, ()| Ok((s.data_mut().lightly().clock(),)))?;
-    clock.func_wrap("set", |mut s: wasmtime::StoreContextMut<State>, (ticks,): (i64,)| {
-        s.data_mut().host().set_clock(ticks);
-        Ok(())
-    })?;
     no_sleep(&mut linker)?;
     no_links(&mut linker)?;
     Ok(linker)
@@ -835,9 +829,8 @@ fn plugin_files(s: &Settings) -> Vec<PathBuf> {
     }
     let Ok(dir) = std::fs::read_dir(&s.folder) else { return Vec::new() };
     let mut files: Vec<PathBuf> =
-        dir.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| is_plugin(p) && (p.is_file() || super::addons::is_one(p))).collect();
+        dir.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| is_plugin(p) && (p.is_file() || super::packs::is_one(p))).collect();
     files.sort();
-    super::addons::without_parts(&mut files);
     files
 }
 
@@ -1012,11 +1005,11 @@ impl Ready {
     pub fn data_packs(&self) -> (Vec<PluginPack>, bool) {
         let mut packs = Vec::new();
         for &i in &self.plan.start {
-            let rest = self.code[i].script.as_ref().filter(|s| s.is_addon()).and_then(|s| s.data_pack());
+            let rest = self.code[i].script.as_ref().filter(|s| s.is_pack()).and_then(|s| s.data_pack());
             let info = &self.found[i].info;
             packs.extend(rest.map(|rest| PluginPack { filter: rest.filter, ..PluginPack::new(&info.id, &info.name, rest.world) }));
         }
-        (packs, self.plan.start.iter().any(|&i| self.code[i].script.as_ref().is_none_or(|s| !s.is_addon())))
+        (packs, self.plan.start.iter().any(|&i| self.code[i].script.as_ref().is_none_or(|s| !s.is_pack())))
     }
 
     /// What becomes of each plugin file, a line for each, and whether every one that is to run does.
@@ -1221,18 +1214,18 @@ impl Runtime {
         let mut away = false;
         for mut p in self.plugins.iter_mut() {
             let p = &mut *p;
-            // (An add-on is only read now, all of it.)
-            let addon = p.store.data().script.clone().filter(|s| s.is_addon());
+            // (A pack is only read now, all of it.)
+            let pack = p.store.data().script.clone().filter(|s| s.is_pack());
             let usual = p.store.data().timeout;
-            if addon.is_some() {
+            if pack.is_some() {
                 p.store.data_mut().timeout = scripts::FIRST_LOOK;
             }
-            let from = addon.as_ref().and_then(|a| a.source());
+            let from = pack.as_ref().and_then(|p| p.source());
             let told = call(p, &mut NoServer, For::Itself, None, |b, s| b.call_content(s));
             p.store.data_mut().timeout = usual;
-            let (packed, rest) = addon.map_or_else(Default::default, |addon| {
-                addon.close();
-                (addon.packed(), addon.rest())
+            let (packed, rest) = pack.map_or_else(Default::default, |pack| {
+                pack.close();
+                (pack.packed(), pack.rest())
             });
             if let Some(mut c) = told {
                 game_pictures::fill(&p.info.id, &mut c, &crate::vanilla::client::find, &mut away, &mut out.notes);
@@ -1250,6 +1243,9 @@ impl Runtime {
                 out.models.extend(c.models.into_iter().map(|m| (p.info.id.clone(), m)));
                 if out.leaves.is_none() {
                     out.leaves = c.leaves_in_wind.map(|l| (p.info.id.clone(), l));
+                }
+                if out.plants.is_none() {
+                    out.plants = c.plants_in_wind.map(|s| (p.info.id.clone(), s));
                 }
                 if !c.enchantments.is_empty() {
                     enchantments.push((p.info.clone(), c.enchantments, !p.off && p.why.is_none()));
@@ -3448,10 +3444,12 @@ impl Maker {
     fn state(&self) -> Result<State, String> {
         let data = self.folder.join(&self.info.id);
         // (A pack for Java's game keeps nothing, so it needs no folder.)
-        let folder = !self.code.script.as_ref().is_some_and(|s| s.is_java_pack());
+        let folder = !self.code.script.as_ref().is_some_and(|s| s.is_pack());
         let mut wasi = WasiCtx::builder();
         let errors = Prints::errors(&self.info.id);
         wasi.stdout(Prints::output(&self.info.id)).stderr(errors.clone()).allow_blocking_current_thread(true).wall_clock(OnTheWall);
+        // (For languages that tidy up memory themselves, which have to know when it is time: plugin-sdk/csharp/runner.)
+        wasi.env("FLINT_MAX_MEMORY", self.max_memory.to_string());
         if folder {
             std::fs::create_dir_all(&data).map_err(|e| format!("cannot make its folder {}: {e}", data.display()))?;
             wasi.preopened_dir(&data, "/", FsPerms::ReadWrite).map_err(|e| format!("cannot open its folder {}: {e}", data.display()))?;

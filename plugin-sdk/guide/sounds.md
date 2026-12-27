@@ -286,8 +286,7 @@ Content::new()
   Where several of Java's are one picture there (a sheep and its wool, most paintings), those that nobody changes stay in it as the game has them.
 - Players of Bedrock see items stand still.
 - The [`gallery`](../examples/gallery/src/lib.rs) example lets the disc on top of the game's jukeboxes turn.
-- A whole texture pack needs no plugin around it, whether it is [Bedrock's](addons.md#texture-packs-and-what-an-add-on-changes-of-the-games-looks)
-  or [Java's](addons.md#resource-packs-for-java): put it into `plugins/`.
+- A whole [resource pack for Java](packs.md#resource-packs-for-java) needs no plugin around it: put it into `plugins/`.
 
 ### Any other file
 
