@@ -76,7 +76,7 @@ def build(work, cache, things=0, seed=0):
     calls = os.path.join(sdk, 'js/sdk/server.js')
     with open(calls) as f:
         text = f.read()
-    call = '    return call(...given)\n'
+    call = '    if (!dress) return call(...given)\n'
     assert call in text, 'server.js calls the server in another way now'
     with open(calls, 'w') as f:
         f.write(text.replace(call, '    globalThis.asked = Date.now()\n' + call))
