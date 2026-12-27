@@ -138,7 +138,6 @@ impl Level {
         self.tickers.hand_over(deal, to);
         self.containers.in_order(&self.tickers);
         self.ticking.retain(|p| deal.at(*p).map(|a| here(to, a).ticking.insert(*p)).is_none());
-        deal.map(&mut self.hopper_used, to, |l| &mut l.hopper_used);
         self.eng.hand_over(deal, to);
         self.mobs.hand_over(deal, to);
         self.bx.hand_over(deal, to);

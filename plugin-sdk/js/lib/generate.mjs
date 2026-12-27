@@ -13,14 +13,16 @@ export const witPath = join(api, 'wit', 'flint.wit')
 
 // What the fields of the API's types are when a plugin leaves them out: what the Rust SDK starts
 // from too. A list, a flag and an optional field are not there: they are empty, false and none
-// unless that file says otherwise. Whatever else is missing in it has to be given.
-const defaults = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
+// unless that file says otherwise. Whatever else is missing in it has to be given. (`calls`: the
+// same of what calls take at their end.)
+const { calls: ends, ...defaults } = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
 
 /** The numbers of players and other entities: these take the player or the entity as well. */
 const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner', 'player', 'shooter', 'target', 'vehicle', 'viewer', 'who'])
 
 /** What stands for these as well. */
 const ALSO = { dimension: '  | `${string}:${string}`\n' }
+const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point' }
 
 const known = (api, type) => {
   const found = api.types.get(type.name)
@@ -50,6 +52,18 @@ function whenLeftOut(api, record, field) {
   const older = field.doc.map(line => /@older: (\S+)$/.exec(line)?.[1]).find(Boolean)
   if (older === undefined) return undefined
   return /^-?[\d.]+$/.test(older) ? Number(older) : older
+}
+
+/** What the last values of a call are when they are left out, from the end: `[undefined, 1]`. */
+function whenLeftOff(api, f) {
+  const out = []
+  for (const p of [...f.params].reverse()) {
+    const [own, type] = [ends[f.name]?.[p.name], real(api, p.type)]
+    const nothing = type.is === 'option' ? null : type.is === 'bool' ? false : type.is === 'list' && !isNumbers(api, type) ? [] : undefined
+    if (own === undefined && nothing === undefined) break
+    out.unshift(own ?? nothing)
+  }
+  return [...Array(f.params.length - out.length).fill(undefined), ...out]
 }
 
 // ----- the tables -----
@@ -82,7 +96,12 @@ export function tables(api, unnamed = []) {
     }[kind]
     types[pascal(name)] = [kind, read()]
   }
-  const functions = Object.fromEntries(api.functions.map(f => [camel(f.name), f.params.map(p => [camel(p.name), compact(api, p.type)])]))
+  const functions = Object.fromEntries(
+    api.functions.map(f => {
+      const left = whenLeftOff(api, f)
+      return [camel(f.name), f.params.map((p, i) => [camel(p.name), compact(api, p.type), ...(left[i] === undefined ? [] : [left[i]])])]
+    }),
+  )
   const events = Object.fromEntries(api.events.map(e => [camel(e.name), compact(api, e.result)]))
   const out = { version: api.version, types, functions, events, unnamed }
   return Object.entries(out).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)}\n`).join('')
@@ -152,7 +171,8 @@ export function declarations(api) {
     const of = type.of
     switch (type.is) {
       case 'named':
-        return saying && type.name === 'item-stack' ? 'ItemLike' : nameOf(type.name, saying)
+        if (saying && type.name === 'item-stack') return 'ItemLike'
+        return nameOf(type.name, saying) + (saying && Object.hasOwn(PLACES, type.name) ? ` | ${PLACES[type.name]}` : '')
       case 'string':
       case 'char':
         return 'string'
@@ -213,18 +233,17 @@ export function declarations(api) {
     return `${head}export interface ${as} {\n${fields.join('')}}\n`
   }
 
-  // What can be left out at the end of a call.
-  const spare = type => ['option', 'bool'].includes(type.is) || (type.is === 'list' && !isNumbers(api, type))
-  function params(list, saying) {
-    let optional = saying
+  // (`left`: what they are when they are left out, if plugins say them.)
+  function params(list, left) {
+    const saying = left !== undefined
     const out = []
-    for (const p of [...list].reverse()) {
+    for (const [i, p] of list.entries()) {
       const type = real(api, p.type)
-      optional &&= spare(type)
+      const optional = saying && left[i] !== undefined
       const entity = saying && ENTITIES.has(p.name) && (type.is === 's32' || (type.is === 'option' && real(api, type.of).is === 's32'))
       let is = entity ? (type.is === 'option' ? 'HasId | undefined' : 'HasId') : ts(p.type, saying)
       if (optional) is = is.replace(/ \| undefined$/, '')
-      out.unshift(`${camel(p.name).replace(/^(new|default)$/, '$1_')}${optional ? '?' : ''}: ${is}`)
+      out.push(`${camel(p.name).replace(/^(new|default)$/, '$1_')}${optional ? '?' : ''}: ${is}`)
     }
     return out.join(', ')
   }
@@ -238,14 +257,16 @@ export function declarations(api) {
   }
   const calls = api.functions.map(f => {
     const result = f.result?.is === 'result' ? f.result.ok : f.result
-    const doc = [...f.doc, ...(f.result?.is === 'result' ? ['', '@throws An `Error` that says why it cannot be done.'] : [])]
-    return `${comment(doc[0] === '' ? doc.slice(1) : doc, '  ')}  ${camel(f.name)}(${params(f.params, true)}): ${ts(result, false)}\n`
+    const left = whenLeftOff(api, f)
+    const own = f.params.filter(p => ends[f.name]?.[p.name] !== undefined).map(p => `\`${camel(p.name)}\`: ${JSON.stringify(ends[f.name][p.name]).replaceAll('"', "'")}`)
+    const doc = [...f.doc, ...(own.length ? ['', `Left out: ${own.join(', ')}.`] : []), ...(f.result?.is === 'result' ? ['', '@throws An `Error` that says why it cannot be done.'] : [])]
+    return `${comment(doc[0] === '' ? doc.slice(1) : doc, '  ')}  ${camel(f.name)}(${params(f.params, left)}): ${ts(result, false)}\n`
   })
   parts.push(`/** Everything a plugin can ask the server for. */\nexport interface Server {\n${calls.join('')}}\n`)
   const events = api.events.map(e => {
     const answer = ts(e.result, true)
     const yes = real(api, e.result).is === 'named' ? ' | boolean' : ''
-    return `${comment(e.doc, '  ')}  ${camel(e.name)}?(${params(e.params, false)}): ${answer}${yes} | void | Promise<void>\n`
+    return `${comment(e.doc, '  ')}  ${camel(e.name)}?(${params(e.params)}): ${answer}${yes} | void | Promise<void>\n`
   })
   parts.push(`/** What a plugin can be told of. */\nexport interface Events {\n${events.join('')}}\n`)
   return parts.join('\n')
@@ -254,5 +275,8 @@ export function declarations(api) {
 /** Names in `defaults.json` that the API does not have, for the tests. */
 export function strayDefaults(api) {
   const all = new Map([...api.types.values()].filter(t => t.kind === 'record').map(t => [t.name, new Set(t.members.map(m => m.name))]))
-  return Object.entries(defaults).flatMap(([type, fields]) => Object.keys(fields).filter(field => !all.get(type)?.has(field)).map(field => `${type}.${field}`))
+  const stray = Object.entries(defaults).flatMap(([type, fields]) => Object.keys(fields).filter(field => !all.get(type)?.has(field)).map(field => `${type}.${field}`))
+  // (Only the last values of a call can be left out.)
+  const last = new Map(api.functions.map(f => [f.name, new Set(f.params.filter((_, i, left = whenLeftOff(api, f)) => left[i] !== undefined).map(p => p.name))]))
+  return [...stray, ...Object.entries(ends).flatMap(([call, values]) => Object.keys(values).filter(value => !last.get(call)?.has(value)).map(value => `${call}(${value})`))]
 }

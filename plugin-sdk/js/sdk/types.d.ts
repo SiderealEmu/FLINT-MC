@@ -6,6 +6,10 @@ export type Bytes = Uint8Array | ArrayBuffer | string | object
 export type HasId = number | { id: number }
 /** A stack of items, or the id of one: `'minecraft:diamond'`. */
 export type ItemLike = string | ItemStackLike
+/** A place in the world as a list, or whoever is there: a player or an entity is where it was seen. */
+export type Somewhere = [x: number, y: number, z: number, dimension?: DimensionLike] | { location: Location }
+/** The same where no world belongs to it. */
+export type Point = [x: number, y: number, z: number] | { location: Location }
 
 /** Everything the server can be asked. Calls that cannot be done throw an `Error` that says why. */
 export const server: Server
@@ -30,11 +34,12 @@ export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
    */
   forms?: Part[][]
   /**
-   * Runs it. Returning `false` shows how it is used; `server.refuse` says why it cannot be done.
+   * Runs it. A text it returns is the answer; returning `false` shows how it is used;
+   * `server.refuse` says why it cannot be done.
    * `given`: what each part of a command with `forms` was given, by its name: a number, a player,
    * a list of players, a place, an item... A part that was not typed is not there.
    */
-  run(call: CommandCall & { given: Record<string, any>; reply(message: string): void }): boolean | void | Promise<void>
+  run(call: CommandCall & { given: Record<string, any>; reply(message: string): void }): boolean | string | void | Promise<string | void>
   /** Words that could stand where the last of `args` is; the SDK leaves out those that do not fit. */
   complete?(call: CommandCall): string[] | void
 }
@@ -100,8 +105,10 @@ export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors' | 'settin
    * `'prices.sword'` is `sword` in the table `[prices]` of the file. Flint writes `plugins/<id>/config.toml`,
    * checks what is put there, and lets operators change it in the game (`/plugins settings <id>`). The
    * plugin reads them from `settings`.
+   *
+   * `true`, `5`, `0.5` and `'Hello'` are short for a toggle, a whole number, a number and a text.
    */
-  settings?: Record<string, PluginSetting>
+  settings?: Record<string, PluginSetting | boolean | number | string>
   /** Work for other cores, by its name: `job` has it done, in a copy of the plugin that knows nothing of what this one keeps. */
   jobs?: Record<string, Job>
   /**

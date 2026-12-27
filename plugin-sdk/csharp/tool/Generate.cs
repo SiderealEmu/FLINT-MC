@@ -213,6 +213,20 @@ sealed partial class Generate
 
     private static bool IsEntity(Member p) => Entities.Contains(p.Name) && (p.Type!.Is("option") ? p.Type.First : p.Type).Is("s32");
 
+    /// <summary>What a value of a call is when it is left out at its end, if <c>defaults.json</c> says it.</summary>
+    private string? Usual(Function f, Member p) =>
+        defaults.TryGetProperty("calls", out var calls) && calls.TryGetProperty(f.Name, out var own) && own.TryGetProperty(p.Name, out var value) ? api.Is(p.Type!, "flags") ? Flags(p.Type!, value) : Said(p.Type!, value) : null;
+
+    private string Flags(WitType t, JsonElement value) => string.Join(" | ", value.EnumerateArray().Select(v => $"{names.Type(t)}.{Names.Part(t.Name, v.GetString()!)}"));
+
+    /// <summary>How many of the first values of a call have to be given.</summary>
+    private int Needed(Function f)
+    {
+        int needed = f.Params.Count;
+        while (needed > 0 && (CanGo(f.Params[needed - 1]) || Usual(f, f.Params[needed - 1]) != null)) needed--;
+        return needed;
+    }
+
     private static bool CanGo(Member p) => p.Type!.Is("option") || p.Type.Is("bool") || p.Type.Is("list") && !Numbers(p.Type.First.Kind);
 
     private static bool Numbers(string kind) => Names.Arrays.ContainsKey(kind) || kind is "f32" or "f64";
@@ -220,18 +234,21 @@ sealed partial class Generate
     /// <summary>What a function takes, as C# writes it. What may be missing at the end may be left out.</summary>
     private List<string> Taken(Function f, int skip = 0)
     {
-        int needed = f.Params.Count;
-        while (needed > 0 && CanGo(f.Params[needed - 1])) needed--;
+        int needed = Needed(f);
         List<string> taken = [];
         for (int i = skip; i < f.Params.Count; i++)
         {
             var p = f.Params[i];
             string type = IsEntity(p) ? "EntityId" + (p.Type!.Is("option") ? "?" : "") : names.Type(p.Type);
-            bool leaves = i >= needed, list = p.Type!.Is("list");
-            taken.Add($"{type}{(leaves && list ? "?" : "")} {Names.Camel(p.Name)}{(!leaves ? "" : p.Type.Is("bool") ? " = false" : " = null")}");
+            bool leaves = i >= needed, empty = leaves && IsMade(p);
+            string left = p.Type!.Is("bool") ? "false" : empty || p.Type.Is("option") ? "null" : Usual(f, p)!;
+            taken.Add($"{type}{(empty ? "?" : "")} {Names.Camel(p.Name)}{(leaves ? $" = {left}" : "")}");
         }
         return taken;
     }
+
+    /// <summary>Whether it is made anew when it is left out: C# has only plain values there.</summary>
+    private bool IsMade(Member p) => p.Type!.Is("list") || api.Is(p.Type, "record");
 
     private static WitType? Result(Function f) => f.Result is { Kind: "result" } r ? r.Of[0] : f.Result;
 
@@ -273,9 +290,8 @@ sealed partial class Generate
         WitType[] types = [.. f.Params.Select(p => p.Type!)];
         string flat = abi.Flat(types), back = f.Result == null ? "" : abi.Flat(f.Result);
         // (The leaving out of a list is an empty one.)
-        int needed = f.Params.Count;
-        while (needed > 0 && CanGo(f.Params[needed - 1])) needed--;
-        string[] values = [.. f.Params.Select((p, i) => IsEntity(p) ? Names.Camel(p.Name) + (p.Type!.Is("option") ? "?.Value" : ".Value") : Names.Camel(p.Name) + (i >= needed && p.Type!.Is("list") ? " ?? []" : ""))];
+        int needed = Needed(f);
+        string[] values = [.. f.Params.Select((p, i) => IsEntity(p) ? Names.Camel(p.Name) + (p.Type!.Is("option") ? "?.Value" : ".Value") : Names.Camel(p.Name) + (i >= needed && IsMade(p) ? p.Type!.Is("list") ? " ?? []" : $" ?? {Usual(f, p)}" : ""))];
         bool room = types.Any(abi.Apart) || flat.Length > Most || back.Length > 1;
         made.Append($"        long* n = stackalloc long[{Math.Max(1, Math.Min(flat.Length, Most) + (back.Length > 1 ? 1 : 0))}];\n");
         if (room) made.Append("        var mark_ = Room.Mark();\n");

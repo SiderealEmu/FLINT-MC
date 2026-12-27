@@ -42,6 +42,22 @@ class Says(unittest.TestCase):
         self.assertEqual(self.sent("log", "warn", "x"), [t.LogLevel.WARN, "x"])
         self.assertEqual(self.sent("http_send", {"method": "GET", "url": "u", "headers": {"A": "b"}, "body": {"a": 1}})[0].headers, [("A", "b")])
 
+    def test_whoever_is_somewhere_is_a_place(self):
+        t, steve = self.t, self.run_.player()
+        at = steve.location
+        self.assertEqual(self.sent("get_block", steve), self.sent("get_block", at))
+        self.assertEqual(self.sent("spawn_entity", "pig", steve)[1], at)
+        self.assertEqual(self.sent("walk_to", 3, steve)[1:], [t.Vec3(at.x, at.y, at.z), 1.0])
+
+    def test_what_is_usual_can_be_left_out(self):
+        t = self.t
+        self.assertEqual(self.sent("send_title", 1, "Hi"), [1, "Hi", "", 10, 70, 20])
+        self.assertEqual(self.sent("send_title", 1, "Hi", stay=5), [1, "Hi", "", 10, 5, 20])
+        self.assertEqual(self.sent("play_sound", "chime", (1, 2, 3))[2:], [1.0, 1.0, None])
+        self.assertEqual(self.sent("spawn_particle", "flame", (1, 2, 3))[2:], [1, t.Vec3(0, 0, 0), 0.0, None])
+        self.assertEqual(self.sent("raycast", (1, 2, 3), (0, 1, 0), 5)[3:], [t.RayStops.BLOCKS, None])
+        self.assertEqual(self.sent("translate", "key"), ["key", [], "en_us"])
+
     def test_a_dimension_is_its_id_as_well(self):
         t, info = self.t, lambda dimension, id: SimpleNamespace(dimension=dimension, id=id)
         moon = t.Dimension.Other(3)
@@ -70,7 +86,8 @@ class Says(unittest.TestCase):
     def test_what_cannot_be_meant_is_told(self):
         t = self.t
         for wrong, said in [
-            (lambda: self.server.send_message("Steve", "hi"), "send_message: player is 'Steve', not a player or its id"),
+            (lambda: self.server.send_message("Steve", "hi"), "player is 'Steve', not a player or its id: ask server.find_player(...) for it (send_message takes player, message)"),
+            (lambda: self.server.play_sound(1, "chime"), "play_sound: at is 'chime', not a Location (play_sound takes sound, at, volume, pitch, only)"),
             (lambda: self.server.send_message(1 << 40, "hi"), "a whole number from -2147483648 to 2147483647"),
             (lambda: self.server.get_block({"x": 1}), "BlockPos needs `y`"),
             (lambda: self.server.get_block(None), "get_block: pos is None, not a BlockPos"),
@@ -84,6 +101,17 @@ class Says(unittest.TestCase):
                 wrong()
             self.assertIn(said, str(caught.exception))
             self.assertIsNone(caught.exception.__context__)
+        def said(ask):
+            try:
+                ask()
+            except Exception as error:
+                return self.run_.sdk._loop.trace(error).splitlines()[0]
+
+        steve = SimpleNamespace(name="Steve")
+        self.assertEqual(said(lambda: steve.send_message("Hi")), "AttributeError: 'types.SimpleNamespace' object has no attribute 'send_message': did you mean server.send_message?")
+        self.assertEqual(said(lambda: self.server.sendMessage(steve, "Hi")), "AttributeError: the server has no `sendMessage`: did you mean send_message?")
+        self.assertEqual(said(lambda: steve.nam), "AttributeError: 'types.SimpleNamespace' object has no attribute 'nam'. Did you mean: 'name'?")
+        self.assertEqual(said(lambda: self.run_.sdk.after(5, 5)), "TypeError: after: what to do is missing. A function belongs there: after(20, tick)")
         with self.assertRaisesRegex(AttributeError, "did you mean send_message"):
             self.server.send_mesage
         with self.assertRaisesRegex(AttributeError, "Dimension has no MOON: it has OVERWORLD"):
@@ -233,7 +261,7 @@ class Commands(unittest.TestCase):
             @command("sum")
             async def add(call, *numbers: float):
                 await sleep(1)
-                call.reply(sum(numbers))
+                return str(sum(numbers))
 
             @command
             def go(call, warp: Annotated[str, "places"], at: Location | None = None, who: list[Player] = ()):
@@ -244,7 +272,7 @@ class Commands(unittest.TestCase):
                 call.reply(f"{give} {len(to)} {count} {list}")
 
             @command
-            def note(call, title, mode: Literal["a b", "c"] = "c"): call.reply(f"{title} {mode}")
+            def note(call, title, mode: Literal["a b", "c"] = "c"): return f"{title} {mode}"
 
             @note.complete
             def words(call): return ["on", "off", "out"]

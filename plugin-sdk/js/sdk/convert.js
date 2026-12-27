@@ -35,14 +35,32 @@ const notThere = (where, key, fields) => {
   if (where === null) throw again
   throw new TypeError(`${where} has "${key}", which means nothing there: it can have ${Object.keys(fields).join(', ')}`)
 }
+// A number that stands for a player or another entity, as the names of these say.
+const people = { player: 'findPlayer', viewer: 'findPlayer', only: 'findPlayer' }
+const entities = ['attacker', 'entity', 'id', 'ignore', 'owner', 'shooter', 'target', 'vehicle', 'who']
+/** What belongs where a number does: `giveItem: player` is a player. */
+function numbered(where, value, least, most) {
+  const name = where?.slice(where.lastIndexOf(' ') + 1)
+  const player = Object.hasOwn(people, name ?? '')
+  if (typeof value === 'number' || value === undefined || (!player && !entities.includes(name))) return `a whole number from ${least} to ${most}`
+  const wanted = player ? 'a player or its id' : 'an entity or its id'
+  if (typeof value !== 'string') return wanted
+  const uuid = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value)
+  return `${wanted}: ask server.${uuid ? (player ? 'playerByUuid' : 'entityByUuid') : 'findPlayer'}(...) for it`
+}
 const isObject = value => value !== null && typeof value === 'object'
 const isPlain = value => isObject(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value))
 const some = names => (names.length > 12 ? `${names.slice(0, 12).join(', ')}...` : names.join(', '))
 
-// Types that take more than their own fields: `'minecraft:diamond'` is one diamond, and a place in
-// the world is in some block. (Those of `loose` may have fields that mean nothing for them.)
+// Types that take more than their own fields: `'minecraft:diamond'` is one diamond, a place in the
+// world is in some block, a player or an entity is where it was seen, and `[1, 64, 3]` is a place.
+// (Those of `loose` may have fields that mean nothing for them.)
 const itself = value => value
-const alsoTakes = { ItemStack: value => (typeof value === 'string' ? { id: value } : value) }
+const asPlace = value => {
+  if (Array.isArray(value)) return value.length === 3 || value.length === 4 ? { x: value[0], y: value[1], z: value[2], dimension: value[3] } : value
+  return isObject(value) && value.x === undefined && isObject(value.location) ? value.location : value
+}
+const alsoTakes = { ItemStack: value => (typeof value === 'string' ? { id: value } : value), BlockPos: asPlace, Location: asPlace, Vec3: asPlace }
 const loose = new Set(['BlockPos', 'Location', 'Vec3'])
 
 // A dimension can be given by its id, with `minecraft:` left out or not. (server.js says which there are.)
@@ -79,6 +97,8 @@ const kinds = {
         out[field] = to(own, where === null ? null : inside(where, field))
       }
       if (strict) for (const key in value) if (!(key in out) && value[key] !== undefined) notThere(where, key, of)
+      // (Somewhere else than meant would be worse than nothing.)
+      if (!strict && 'dimension' in out && value.world !== undefined) notThere(where, 'world', of)
       return out
     }
   },
@@ -174,7 +194,7 @@ const simple = {
           if (type === 's32' && isObject(value) && typeof value.id === 'number') value = value.id
           if (typeof value === 'bigint') value = Number(value)
         }
-        if (!Number.isInteger(value) || value < least || value > most) wrong(where, `a whole number from ${least} to ${most}`, value)
+        if (!Number.isInteger(value) || value < least || value > most) wrong(where, type === 's32' ? numbered(where, value, least, most) : `a whole number from ${least} to ${most}`, value)
         return value
       },
     ]),
@@ -190,6 +210,8 @@ const simple = {
   string(value, where) {
     if (typeof value === 'string') return value
     if (['number', 'bigint', 'boolean'].includes(typeof value)) return String(value)
+    // (A player is no text: some call has its values in another order.)
+    if (isPlain(value) && typeof value.id === 'number' && typeof value.uuid === 'string' && !/(data|value|payload|details|body)$/i.test(where ?? '')) wrong(where, 'a text', value)
     // Files of JSON are read as what they hold.
     if (isPlain(value) || Array.isArray(value)) return JSON.stringify(value)
     return wrong(where, 'a text', value)
@@ -233,12 +255,9 @@ function converter(type) {
  */
 export const convert = (type, value, where) => converter(type)(value, where)
 
-// What stands for "nothing" at the end of a call.
-const nothing = type => (type[0] === 'list' ? [] : type === 'bool' ? false : undefined)
-
 /** Makes all values of a call into what the call is said to take. */
 export function converterOfAll(name, params) {
-  const all = params.map(([param, type]) => ({ param, to: converter(type), left: nothing(type) }))
+  const all = params.map(([param, type, left]) => ({ param, to: converter(type), left: left ?? undefined }))
   const names = params.map(p => p[0]).join(', ')
   return values => {
     if (values.length > all.length) throw new TypeError(`${name} takes ${all.length} values (${names}), not ${values.length}`)
@@ -248,7 +267,14 @@ export function converterOfAll(name, params) {
         return to(value, null)
       } catch (error) {
         if (error !== again) throw error
-        return to(value, `${name}: ${param}`)
+        try {
+          return to(value, `${name}: ${param}`)
+        } catch (told) {
+          // Which value belongs where, if it was one of the call's own.
+          if (told.message.startsWith(`${name}: ${param} is `) && all.length > 1) told.message += ` (${name} takes ${names})`
+          if (name === 'schedule' && typeof value === 'function') told.message += ': after(20, () => ...) and every(20, () => ...) run a function'
+          throw told
+        }
       }
     })
   }

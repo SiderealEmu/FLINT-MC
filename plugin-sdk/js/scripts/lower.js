@@ -26,7 +26,8 @@ class Not extends SyntaxError {
 
 /**
  * What a module needs (`import ... from`), and the body of a function `($own, $import, $async, $each)` that
- * does what it does, on one line more. `$own` is told its exports.
+ * does what it does, on one line more. `$own` is told its exports. `calls`: what it calls of objects that it
+ * does not name itself, `[line, 'server', 'getBlock']`, where it does not look first whether there is such a thing.
  */
 export function lowered(source) {
   const program = parse(source, { ecmaVersion: 'latest', sourceType: 'module', preserveParens: true, allowHashBang: true })
@@ -65,10 +66,14 @@ export function lowered(source) {
   const statements = new Set()
   // Whether what is looked at now is in an `async` function.
   let waits = false
+  const calls = []
+  const looked = new Set()
+  const own = new Set()
 
   function visit(node, parent) {
     if (Array.isArray(node)) return node.forEach(one => visit(one, parent))
     if (typeof node?.type !== 'string') return
+    note(node, parent)
     const inner = () => {
       for (const key in node) if (node[key] && typeof node[key] === 'object') visit(node[key], node)
     }
@@ -79,6 +84,16 @@ export function lowered(source) {
       into(node, parent, inner)
       waits = before
     } else into(node, parent, inner)
+  }
+  function note(node, parent) {
+    if (node.type === 'MemberExpression' && node.object.type === 'Identifier' && !node.computed) {
+      const [of, name] = [node.object.name, node.property.name]
+      if (parent.type === 'CallExpression' && parent.callee === node && !parent.optional) calls.push([getLineInfo(source, node.start).line, of, name])
+      else looked.add(`${of}.${name}`)
+    }
+    for (const pattern of [node.type === 'VariableDeclarator' && node.id, node.type === 'CatchClause' && node.param, /Function|Class/.test(node.type) && node.id, ...(node.params ?? [])]) {
+      for (const name of names(pattern || null)) own.add(name)
+    }
   }
   function into(node, parent, inner) {
     switch (node.type) {
@@ -150,6 +165,7 @@ export function lowered(source) {
     switch (node.type) {
       case 'ImportDeclaration': {
         const whole = node.specifiers.find(s => s.type === 'ImportNamespaceSpecifier')
+        if (node.source.value !== 'flint-plugin') for (const { local } of node.specifiers) own.add(local.name)
         const some = node.specifiers.filter(s => s !== whole).map(s => [s.imported ? nameOf(s.imported) : 'default', s.local.name])
         const from = taken(node, some.map(([name]) => name))
         if (whole) first.push(`const ${whole.local.name} = ${from};`)
@@ -193,5 +209,6 @@ export function lowered(source) {
   }
   if (source.startsWith('#!')) put(0, 2, '//')
   const getters = gives.map(([name, is]) => `get ${quoted(name)}() { return ${is} }`)
-  return { needs: [...needs], body: `$own({ ${getters.join(', ')} }); ${first.join(' ')}\n${rendered(0, source.length)}` }
+  const given = calls.filter(([, of, name]) => !own.has(of) && !looked.has(`${of}.${name}`))
+  return { needs: [...needs], calls: given, body: `$own({ ${getters.join(', ')} }); ${first.join(' ')}\n${rendered(0, source.length)}` }
 }

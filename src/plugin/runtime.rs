@@ -1030,9 +1030,15 @@ impl Ready {
             };
             out.push(format!("{}: {} {} (plugin API {}) {what}", f.file, f.info.id, f.info.version, f.older.as_deref().unwrap_or(API_VERSION)));
             out.extend(powers::news(None, f.wants).map(|n| format!("  {n}")));
+            out.extend(self.odd(i).into_iter().map(|n| format!("  {n}")));
         }
         out.extend(self.broken.iter().map(|(file, why)| format!("{file}: cannot be loaded: {why}")));
         (out, good)
+    }
+
+    /// What a script calls that there is not.
+    fn odd(&self, i: usize) -> Vec<String> {
+        self.code[i].script.as_ref().map(|s| s.odd()).unwrap_or_default()
     }
 
     /// What loading these plugins would change (`/plugins check`) in the ones there are. One
@@ -1046,12 +1052,13 @@ impl Ready {
         for &i in &self.plan.start {
             let (new, wants) = (&self.found[i].info, self.found[i].wants);
             match runs(&new.id) {
-                Some(n) if n.info.version == new.version && n.modified == self.found[i].modified => {}
+                Some(n) if n.info.version == new.version && n.modified == self.found[i].modified => continue,
                 Some(n) if n.info.version == new.version => out.push(format!("§a{} {} starts anew: its file has changed", new.id, new.version)),
                 Some(n) => out.push(format!("§a{} goes from {} to {}", new.id, n.info.version, new.version)),
                 None => out.push(format!("§a{} {} starts", new.id, new.version)),
             }
             out.extend(powers::news(runs(&new.id).map(|n| n.wants), wants).map(|n| format!("§e  {n}")));
+            out.extend(self.odd(i).into_iter().map(|n| format!("§e  {n}")));
         }
         let held = |id: &str| self.plan.held.iter().find(|(i, h)| self.found[**i].info.id == id && !matches!(h, fit::Held::Copy(_)));
         for n in now.iter().filter(|n| n.runs && !starts.contains(n.info.id.as_str()) && held(&n.info.id).is_none()) {

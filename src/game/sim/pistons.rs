@@ -518,6 +518,7 @@ impl Sim {
         for &p in &keys {
             self.set_block_flags(p, air, fl::MOVE_BY_PISTON | fl::KNOWN_SHAPE | fl::CLIENTS);
         }
+        self.world.bared_already(&stones);
         for &p in &keys {
             let old = delete_after.iter().find(|(q, _)| *q == p).map(|(_, s)| *s).unwrap_or(air);
             self.update_indirect_neighbour_shapes(old, p, fl::CLIENTS, UPDATE_LIMIT);

@@ -50,6 +50,22 @@ def when_left_out(api: Api, defaults: dict, record: Named, field: Member):
     return MISSING
 
 
+def when_left_off(api: Api, defaults: dict, f) -> list:
+    """What the last values of a call are when they are left out; `MISSING` for those that have to be given."""
+    out = []
+    for p in reversed(f.params):
+        type = api.real(p.type)
+        nothing = {"option": None, "bool": False}.get(type.kind, MISSING)
+        if type.kind == "list" and not is_numbers(api, type):
+            nothing = ()
+        own = defaults.get("calls", {}).get(f.name, {}).get(p.name, nothing)
+        if own is MISSING:
+            break
+        # (Nobody can change what a call begins with. A point is its three numbers.)
+        out.insert(0, tuple(own.values() if isinstance(own, dict) else own) if isinstance(own, (dict, list)) else own)
+    return [MISSING] * (len(f.params) - len(out)) + out
+
+
 def in_python(value):
     """A value of `defaults.json` with the names Python has for its fields."""
     if isinstance(value, dict):
@@ -88,7 +104,10 @@ def tables(api: Api, defaults: dict, unnamed: Iterable[str] = ()) -> str:
         else:
             of = [capitals(m.name) for m in named.members]
         types[pascal(named.name)] = (named.kind, of)
-    functions = {snake(f.name): ([(snake(p.name), compact(api, p.type)) for p in f.params], f.result is not None and f.result.kind == "result") for f in api.functions}
+    functions = {}
+    for f in api.functions:
+        params = [(snake(p.name), compact(api, p.type), *(() if left is MISSING else (left,))) for p, left in zip(f.params, when_left_off(api, defaults, f))]
+        functions[snake(f.name)] = (params, f.result is not None and f.result.kind == "result")
     events = {snake(e.name.removeprefix("on-")): (snake(e.name), [snake(p.name) for p in e.params], compact(api, e.result)) for e in api.events}
     parts = {"version": api.version, "types": types, "functions": functions, "events": events, "unnamed": frozenset(unnamed)}
     return "".join(f"{name} = {value!r}\n" for name, value in parts.items())
@@ -221,18 +240,20 @@ class Stubs:
             params.append(said if left is MISSING else f"{said} = {self.default(m.type, left)}")
         return f"    def __init__({', '.join(params)}) -> None: ...\n"
 
-    def params(self, params: list[Member]) -> str:
-        """What a call takes: whatever is empty, false or none at its end can be left out."""
-        out, optional = [], True
-        for p in reversed(params):
+    def params(self, f) -> str:
+        """What a call takes: whatever is empty, false, none or as usual at its end can be left out."""
+        out = []
+        for p, left in zip(f.params, when_left_off(self.api, self.defaults, f)):
             type = self.api.real(p.type)
-            optional = optional and (type.kind in ("option", "bool") or type.kind == "list" and not is_numbers(self.api, type))
             inner = self.api.real(type.of[0]) if type.kind == "option" else type
             said = self.of(p.type, True)
             if p.name in ENTITIES and inner.kind == "s32":
                 said = "HasId | None" if type.kind == "option" else "HasId"
-            left = {"option": "None", "bool": "False", "list": "()"}.get(type.kind)
-            out.insert(0, f"{snake(p.name)}: {said}{f' = {left}' if optional else ''}")
+            if type.kind == "named" and self.api.known(type).kind == "flags" and left is not MISSING:
+                shown = " | ".join(f"{pascal(type.name)}.{capitals(flag)}" for flag in left)
+            else:
+                shown = repr(left)
+            out.append(f"{snake(p.name)}: {said}{'' if left is MISSING else f' = {shown}'}")
         return ", ".join(out)
 
     def types(self) -> str:
@@ -254,7 +275,7 @@ class Stubs:
         for f in self.api.functions:
             result = f.result.of[0] if f.result and f.result.kind == "result" else f.result
             doc = self.doc(f.doc, "    ")
-            parts.append(f"def {snake(f.name)}({self.params(f.params)}) -> {self.of(result, False)}:" + (f"\n{doc}    ...\n" if doc else " ...\n"))
+            parts.append(f"def {snake(f.name)}({self.params(f)}) -> {self.of(result, False)}:" + (f"\n{doc}    ...\n" if doc else " ...\n"))
         return self.with_types(parts)
 
     def on(self) -> str:
@@ -287,6 +308,10 @@ T = TypeVar("T")
 class _HasId(Protocol):
     @property
     def id(self) -> int: ...
+
+class _IsSomewhere(Protocol):
+    @property
+    def location(self) -> "Location": ...
 
 HasId: TypeAlias = int | _HasId
 """A player or another entity, or its number."""
@@ -337,17 +362,20 @@ LOOSE = {
     "block-area": ["Area"],
     "plugin-need": ["str"],
     "dimension": ["str"],
-    "block-pos": ["Location", "tuple[float, float, float]", "tuple[float, float, float, DimensionLike]"],
+    "block-pos": ["Location", "_IsSomewhere", "tuple[float, float, float]", "tuple[float, float, float, DimensionLike]"],
     "chunk-pos": ["tuple[int, int]", "tuple[int, int, DimensionLike]"],
-    "vec3": ["Location", "BlockPos", "tuple[float, float, float]"],
-    "location": ["BlockPos", "tuple[float, float, float]", "tuple[float, float, float, DimensionLike]"],
+    "vec3": ["Location", "BlockPos", "_IsSomewhere", "tuple[float, float, float]"],
+    "location": ["BlockPos", "_IsSomewhere", "tuple[float, float, float]", "tuple[float, float, float, DimensionLike]"],
 }
 
 
 def stray_defaults(api: Api, defaults: dict) -> list[str]:
     """Names in `defaults.json` that the API does not have, for the tests."""
     all = {t.name: {m.name for m in t.members} for t in api.types.values() if t.kind == "record"}
-    return [f"{type}.{field}" for type, fields in defaults.items() for field in fields if field not in all.get(type, ())]
+    stray = [f"{type}.{field}" for type, fields in defaults.items() if type != "calls" for field in fields if field not in all.get(type, ())]
+    # (Only the last values of a call can be left out.)
+    last = {f.name: {p.name for p, left in zip(f.params, when_left_off(api, defaults, f)) if left is not MISSING} for f in api.functions}
+    return stray + [f"{call}({value})" for call, values in defaults.get("calls", {}).items() for value in values if value not in last.get(call, ())]
 
 
 def read_defaults(text: str) -> dict:

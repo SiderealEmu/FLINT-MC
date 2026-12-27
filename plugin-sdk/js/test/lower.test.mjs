@@ -116,6 +116,16 @@ test('what scripts cannot have is told with its place', () => {
   }
 })
 
+test('what a script calls of things it does not name itself', () => {
+  const calls = source => lowered(source).calls.map(call => call.join(' '))
+  assert.deepEqual(calls('server.a(1)\nconst b = () => [server.b().c(), db.all`x`]\nserver.x.y()'), ['1 server a', '2 server b'])
+  assert.deepEqual(calls('if (server.a) server.a()\nserver.b?.()\nserver?.c()\nserver["d"]()\nserver.e(server.f)'), ['3 server c', '5 server e'])
+  for (const own of ["import { server } from './a.js'", 'const { server } = a', 'class server {}', 'const f = ([server]) => 1', 'try {} catch (server) {}', 'function f(a, { b: server = 1 }) {}']) {
+    assert.deepEqual(calls(`${own}\nserver.a(); db.b()`), ['2 db b'], own)
+  }
+  assert.deepEqual(calls("import { server } from 'flint-plugin'\nserver.a()"), ['2 server a'])
+})
+
 test('TypeScript without its types', async () => {
   const source = `import { type Player, Pos, there } from 'x'
 import type { Shop } from 'y'

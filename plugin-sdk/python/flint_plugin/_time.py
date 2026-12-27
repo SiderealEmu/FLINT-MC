@@ -5,13 +5,15 @@ from ._loop import Later, call, later, loop, wait_for
 from .types import FormResponse
 
 
-def _run(run, args):
+def _run(run, args, name):
+    if not callable(run):
+        raise TypeError(f"{name}: what to do is missing. A function belongs there: {name}(20, tick)")
     return lambda: call(getattr(run, "__name__", "a task"), run, *args)
 
 
 def after(ticks: int, run, *args) -> Later:
     """Runs something once, this many ticks from now. `.cancel()` calls it off."""
-    return later(ticks, 0, _run(run, args))
+    return later(ticks, 0, _run(run, args, "after"))
 
 
 def every(ticks: int, run=None, *args):
@@ -19,10 +21,10 @@ def every(ticks: int, run=None, *args):
     `clock = every(20, tick)`, which `clock.cancel()` ends."""
     ticks = max(1, ticks)
     if run is not None:
-        return later(ticks, ticks, _run(run, args))
+        return later(ticks, ticks, _run(run, args, "every"))
 
     def decorated(run):
-        later(ticks, ticks, _run(run, ()))
+        later(ticks, ticks, _run(run, (), "every"))
         return run
 
     return decorated

@@ -191,7 +191,7 @@ public final class Generate {
             case "named" -> {
                 Named named = api.named(t);
                 String name = "flint." + Names.pascal(t.name());
-                if (value instanceof List<?> none && none.isEmpty()) yield "java.util.Set.of()";
+                if (value instanceof List<?> flags) yield "java.util.Set.of(" + String.join(", ", flags.stream().map(flag -> name + "." + Names.capitals(flag.toString())).toList()) + ")";
                 if (!(value instanceof Map<?, ?> fields)) yield name + "." + Names.capitals(value.toString());
                 List<String> needed = new ArrayList<>();
                 for (Member m : named.members()) {
@@ -269,8 +269,15 @@ public final class Generate {
 
     // ----- what a plugin can ask for -----
 
-    /** One way to call a function: what is taken, and what is handed on to the way that takes numbers. */
-    private record Way(List<String> taken, List<String> handed) {}
+    /**
+     * One way to call a function: what is taken, what is handed on to the way that takes numbers, and what is
+     * said of that which is as usual.
+     */
+    private record Way(List<String> taken, List<String> handed, List<String> usual) {
+        String[] told() {
+            return usual.isEmpty() ? new String[0] : new String[] {"", "<p>As usual: " + String.join(", ", usual) + "."};
+        }
+    }
 
     private boolean isEntity(Member p) {
         Type t = p.type().is("option") ? p.type().first() : p.type();
@@ -281,23 +288,34 @@ public final class Generate {
         return t.is("option") || t.is("bool") || t.is("list") && !t.first().kind().matches("[usf]\\d+");
     }
 
+    /** What a value of a call is when it is left out at its end, if {@code defaults.json} says it. */
+    @SuppressWarnings("unchecked")
+    private Object usual(Function f, Member p) {
+        Map<String, Object> calls = (Map<String, Object>) defaults.getOrDefault("calls", Map.of());
+        return ((Map<String, Object>) calls.getOrDefault(f.name(), Map.of())).getOrDefault(p.name(), MISSING);
+    }
+
     /** The ways to call a function besides the one with everything. */
     private List<Way> ways(Function f, boolean method) {
         List<Member> params = f.params();
         int fewest = params.size();
         while (fewest > 0 && canGo(params.get(fewest - 1).type())) fewest--;
+        // With everything, without what is nothing, and without more and more of what is usual.
+        List<Integer> lengths = new ArrayList<>(fewest == params.size() ? List.of(fewest) : List.of(params.size(), fewest));
+        while (fewest > 0 && (canGo(params.get(fewest - 1).type()) || usual(f, params.get(fewest - 1)) != MISSING)) lengths.add(--fewest);
         boolean entities = params.stream().anyMatch(this::isEntity);
         List<Way> out = new ArrayList<>();
         for (boolean ids : entities ? new boolean[] {true, false} : new boolean[] {true}) {
-            for (int n : fewest == params.size() ? new int[] {fewest} : new int[] {params.size(), fewest}) {
-                List<String> taken = new ArrayList<>(), handed = new ArrayList<>();
+            for (int n : lengths) {
+                List<String> taken = new ArrayList<>(), handed = new ArrayList<>(), left = new ArrayList<>();
                 for (int i = 0; i < params.size(); i++) {
                     Member p = params.get(i);
                     String own = Names.camel(p.name());
+                    if (i >= n && usual(f, p) != MISSING) left.add(own + " " + said(p.type(), usual(f, p)).replace("java.util.", "").replace("flint.", ""));
                     if (i == 0 && method) {
                         handed.add("id()");
                     } else if (i >= n) {
-                        handed.add(p.type().is("bool") ? "false" : p.type().is("list") ? "java.util.List.of()" : isEntity(p) ? "(Integer) null" : "null");
+                        handed.add(usual(f, p) != MISSING && !canGo(p.type()) ? said(p.type(), usual(f, p)) : p.type().is("bool") ? "false" : p.type().is("list") ? "java.util.List.of()" : isEntity(p) ? "(Integer) null" : "null");
                     } else if (!ids && isEntity(p)) {
                         taken.add("HasId " + own);
                         handed.add(p.type().is("option") ? own + " == null ? null : (Integer) " + own + ".id()" : own + ".id()");
@@ -306,8 +324,8 @@ public final class Generate {
                         handed.add(own);
                     }
                 }
-                boolean known = out.stream().anyMatch(w -> kinds(w).equals(kinds(new Way(taken, handed))));
-                if (!known) out.add(new Way(taken, handed));
+                boolean known = out.stream().anyMatch(w -> kinds(w).equals(kinds(new Way(taken, handed, left))));
+                if (!known) out.add(new Way(taken, handed, left));
             }
         }
         // (The first of a function is the one with everything, which `server` writes itself.)
@@ -332,7 +350,7 @@ public final class Generate {
             String name = Names.camel(f.name());
             for (Way w : ways(f, true)) {
                 if (w.taken().isEmpty() && named.members().stream().anyMatch(m -> Names.camel(m.name()).equals(name))) continue;
-                out.append(doc(f.doc(), "    ")).append("    public ").append(result(f) == null ? "void" : names.type(result(f))).append(" ").append(name).append("(").append(String.join(", ", w.taken())).append(") {\n        ")
+                out.append(doc(f.doc(), "    ", w.told())).append("    public ").append(result(f) == null ? "void" : names.type(result(f))).append(" ").append(name).append("(").append(String.join(", ", w.taken())).append(") {\n        ")
                     .append(result(f) == null ? "" : "return ").append("Server.").append(name).append("(").append(String.join(", ", w.handed())).append(");\n    }\n\n");
             }
         }
@@ -348,7 +366,7 @@ public final class Generate {
             call(f, name, out, raw);
             out.append("    }\n\n");
             for (Way w : ways(f, false)) {
-                out.append(doc(f.doc(), "    ")).append("    public static ").append(result).append(" ").append(name).append("(").append(String.join(", ", w.taken())).append(") {\n        ")
+                out.append(doc(f.doc(), "    ", w.told())).append("    public static ").append(result).append(" ").append(name).append("(").append(String.join(", ", w.taken())).append(") {\n        ")
                     .append(result.equals("void") ? "" : "return ").append(name).append("(").append(String.join(", ", w.handed())).append(");\n    }\n\n");
             }
         }

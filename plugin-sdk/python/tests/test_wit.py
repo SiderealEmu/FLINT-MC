@@ -48,6 +48,22 @@ class Asked(unittest.TestCase):
             self.assertEqual(self.asked(code), [f.name for f in API.functions], code)
 
 
+class Unknown(unittest.TestCase):
+    def odd(self, source: str) -> list[str]:
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "plugin.py").write_text(source, "utf-8")
+            return build.unknown_in(Path(folder), [snake(f.name) for f in API.functions])
+
+    def test_calls_that_there_are_not_are_told(self):
+        self.assertEqual(
+            self.odd("from flint_plugin import *\n\nserver.sendMessage(a, b)\nserver.kick(a)\nserver.xyzzy()"),
+            ["plugin.py:3: there is no server.sendMessage: did you mean server.send_message?", "plugin.py:5: there is no server.xyzzy"],
+        )
+        for code in ('if hasattr(server, "new_call"): server.new_call()', "my.server.x()", "# server.x()", "def f(server): server.x()", "server = 1\nserver.x()", "a = ("):
+            self.assertEqual(self.odd(f"from flint_plugin import server\n{code}"), [], code)
+        self.assertEqual(self.odd("from .mine import server\nserver.x()"), [])
+
+
 class Builds(unittest.TestCase):
     def built(self, source: str, name="plugin.py") -> str:
         """What the tool says of a plugin that cannot be built."""

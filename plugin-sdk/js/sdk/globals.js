@@ -1,6 +1,7 @@
 // What JavaScript has everywhere else and the engine plugins run on has not.
 import { readable } from './places.js'
 import { WebSocket } from './lines.js'
+import { missing, things } from './names.js'
 import { later, Promise } from './promise.js'
 import { isRunning, server } from './server.js'
 import { text, utf8 } from './text.js'
@@ -34,7 +35,22 @@ export function trace(error) {
   if (!(error instanceof Error)) return told(error)
   const stack = readable(error.stack ?? '', globalThis.__flint_lines ?? [], globalThis.__flint_script)
   const cause = error.cause === undefined ? '' : `\nbecause of ${trace(error.cause)}`
-  return [`${error.name}: ${error.message}`, ...stack].join('\n') + cause
+  const code = codeAt(stack[0])
+  // (The engine does not say what it is that is no function.)
+  const why = error.message === 'not a function' ? asks(code) ?? error.message : error.message
+  if (code) stack[0] += `  ${code.length > 120 ? `${code.slice(0, 120)}...` : code}`
+  return [`${error.name}: ${why}`, ...stack].join('\n') + cause
+}
+/** The line of a script's own file that a line of a stack names. */
+function codeAt(place = '') {
+  const [, file, line] = /\((.+):(\d+)\)$/.exec(place) ?? []
+  return file && globalThis.__flint_text?.(file)?.split('\n')[line - 1]?.trim()
+}
+/** What a line of code asks of `server` and the like that they do not have, or of others that only the server has. */
+function asks(code = '') {
+  const calls = [...code.matchAll(/(?<![\w$.])(\w+)\s*\.\s*(\w+)/g)]
+  const [, of, name] = calls.find(([, of, name]) => !Object.hasOwn(things, of) && Object.hasOwn(server, name)) ?? []
+  return calls.map(([, of, name]) => missing(of, name)).find(Boolean) ?? (of && `there is no ${of}.${name}: did you mean server.${name}?`)
 }
 /** (A stack that a script puts into a text says where it was in the script's own files as well.) */
 const placed = text => (text.includes('(<input>:') ? readable(text, [], globalThis.__flint_script).join('\n') : text)
@@ -92,3 +108,4 @@ Object.assign(globalThis, {
     decode = (bytes = []) => text(ArrayBuffer.isView(bytes) ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes))
   },
 })
+things.console = console

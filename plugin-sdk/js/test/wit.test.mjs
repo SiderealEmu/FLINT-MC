@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { namedIn, writeTypes } from '../lib/build.mjs'
+import { namedIn, unknownIn, writeTypes } from '../lib/build.mjs'
 import { strayDefaults, witPath } from '../lib/generate.mjs'
 import { camel, readWit, witOf } from '../lib/wit.mjs'
 import { scriptTypes } from '../scripts/types.mjs'
@@ -43,6 +43,28 @@ test('a plugin asks for what it names', () => {
   }
 })
 
+test('calls that there are not are told as a plugin is built', () => {
+  const folder = mkdtempSync(join(root, 'test', 'calls-'))
+  const file = join(folder, 'plugin.js')
+  const odd = code => {
+    writeFileSync(file, `import { after, server } from 'flint-plugin'\n${code}`)
+    return unknownIn([file, join(root, 'sdk', 'run.js')], api.functions.map(f => camel(f.name))).map(line => line.replace(`${file}:`, ''))
+  }
+  try {
+    const [players, ...more] = odd("server.log('info', 'https://a.org')\n\nserver.players()")
+    assert.match(players, /^4: there is no server.players: did you mean .*server.onlinePlayers/)
+    assert.deepEqual(more, [])
+    assert.match(odd('server.sendMesage(a, b)')[0], /^2: there is no server.sendMesage: did you mean server.sendMessage/)
+    assert.match(odd('server.giveEffect(a, b)')[0], /did you mean .*server.addEffect/)
+    assert.match(odd('/* one\n */ server.xyzzy()')[0], /^3: there is no server.xyzzy$/)
+    for (const code of ['// server.players()', '/* server.players() */', 'if (server.newCall) server.newCall()', 'my.server.players()', 'server.onlinePlayers()']) assert.deepEqual(odd(code), [], code)
+    writeFileSync(file, "import { server } from './mine.js'\nserver.players()")
+    assert.deepEqual(unknownIn([file], []), [])
+  } finally {
+    rmSync(folder, { recursive: true })
+  }
+})
+
 test('the defaults are of fields the API has', () => {
   assert.deepEqual(strayDefaults(api), [])
 })
@@ -69,6 +91,8 @@ export default plugin({
     welcome: { toggle: true, about: 'Greet players who join.' },
     most: { whole: 3, least: 1, most: 20 },
     wait: { time: '30s' },
+    price: 0.5,
+    greeting: 'Hello',
     prices: { numbers: { dirt: 0.5 } },
     // @ts-expect-error a number, not a text
     rate: { number: 'much' },
@@ -84,6 +108,15 @@ export default plugin({
     server.giveItem(player, { id: 'minecraft:stone', count: 3 })
     server.setBlock(at, 'minecraft:stone')
     server.setBlock({ x: 1, y: 2, z: 3, dimension: 'nether' }, 'minecraft:stone')
+    server.setBlock([1, 2, 3, 'nether'], 'minecraft:stone')
+    server.spawnEntity('minecraft:pig', player)
+    server.sendTitle(player, 'Hi')
+    server.sendTitle(player, 'Hi', '', 0, 20)
+    server.spawnParticle('minecraft:flame', player)
+    // @ts-expect-error a title needs a text
+    server.sendTitle(player)
+    // @ts-expect-error a place has three numbers
+    server.setBlock([1, 2], 'minecraft:stone')
     if (player.location.dimension.tag === 'other') server.log('info', String(player.location.dimension.val))
     // @ts-expect-error no such level
     server.log('loud', 'x')

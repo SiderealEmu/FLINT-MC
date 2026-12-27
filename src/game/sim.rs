@@ -1020,6 +1020,8 @@ struct Sim {
     players: Players,
     /// Every dimension's world, and the levels that are not active.
     worlds: Arc<crate::world::Worlds>,
+    /// Light that helpers work out between the ticks (`light_up_in_time`).
+    lighting: Vec<Arc<super::crew::Later>>,
     levels: Vec<Option<Box<levels::Level>>>,
     entities: moblist::LightList,
     next_id: i32,
@@ -1058,7 +1060,6 @@ struct Sim {
     /// The world's ticker list version last looked at.
     tickers_seen: u32,
     /// Containers a hopper made live, with the tick it last touched them (hopper.rs).
-    hopper_used: rustc_hash::FxHashMap<[i32; 3], u64>,
     /// Dropped items by the block they are in, and the tick that was worked out on.
     item_index: (u64, HashMap<[i32; 3], Vec<i32>>),
     /// What a block of a moving structure holds, while a hopper or the like is at it.
@@ -1402,7 +1403,7 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: Option<commands::CmdState>, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: Option<super::map::Maps>) -> Sim {
         let world = worlds.overworld.clone();
-        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), games: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), repaint: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
+        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), games: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, lighting: Vec::new(), levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), repaint: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
     }
 }
 
@@ -1959,6 +1960,10 @@ impl Sim {
     /// player needs too goes out separately as `LevelSound`, to everyone: Bedrock clients
     /// leave the sounds of their own actions to the server.
     fn broadcast_near_except(&self, except: Option<i32>, pos: [f64; 3], range: f64, ev: Event) {
+        if let (Some(_), None, Event::Sound { .. }) = (&self.helper, except, &ev) {
+            // (Nobody is left out, so it is a sound like any other.)
+            return self.broadcast_near(pos, range, ev);
+        }
         if self.beyond_thought() {
             return;
         }
@@ -3796,6 +3801,7 @@ impl Sim {
         self.flush();
         self.guard_tick();
         self.tick_replays();
+        self.light_up_in_time();
         self.tick_rate_end(started);
         self.debug.tick_done(started);
         self.prof_tick_end(started);
@@ -3941,7 +3947,6 @@ impl Sim {
 
     /// The end of a tick of the active level: what its players see, and what is put away.
     fn finish_level(&mut self) {
-        self.release_idle_containers();
         self.check_screens();
         self.send_player_moves();
         self.store_containers();
@@ -3955,8 +3960,31 @@ impl Sim {
         }
         self.tell_places();
         self.scene_rests();
-        self.world.light_up_in_time();
         self.flush();
+    }
+
+    /// After a tick: light what has waited long enough for it, where it is much on a thread that helps,
+    /// while the game waits for the next tick.
+    fn light_up_in_time(&mut self) {
+        let before = std::mem::take(&mut self.lighting);
+        for world in Dim::all().filter_map(|d| self.worlds.opened(d)) {
+            if !world.light_up_in_time() {
+                continue;
+            }
+            let crew = super::crew::crew();
+            if crew.helpers() == 0 {
+                world.light_up_aside();
+                continue;
+            }
+            // (Nobody keeps the world longer than that takes.)
+            let world = parking_lot::Mutex::new(Some(world));
+            self.lighting.push(crew.soon(1, move |_| {
+                let world = world.lock().take();
+                world.inspect(|w| w.light_up_aside());
+            }));
+        }
+        // (It was done long ago as a rule. If it went wrong, this says so.)
+        before.into_iter().for_each(|l| l.finish(super::crew::crew()));
     }
 
     /// Which block entities tick: those in chunks up to one further from a player than the
@@ -4131,8 +4159,9 @@ impl Sim {
                 }
                 _ => {}
             }
+            let ty = c.ty;
             let before = m.data();
-            let out = m.tick(&mut c.items, says, fuel);
+            let mut out = m.tick(&mut c.items, says, fuel);
             // A lit furnace crackles every one to five seconds (a Java client does that itself).
             let mut crackles = "";
             if let super::machine::Machine::Furnace(f) = m {
@@ -4168,7 +4197,7 @@ impl Sim {
             }
             if out.changed {
                 self.containers.touch(&pos);
-                self.contents_changed(pos);
+                self.stacks_changed(pos, ty);
             }
             if !crackles.is_empty() {
                 self.bedrock_sound(pos, crackles);
@@ -4194,10 +4223,11 @@ impl Sim {
                 let pitch = fastrand::f32() * 0.1 + 0.9;
                 self.broadcast_near(pos_f(pos), 64.0, Event::Sound { java: "", bedrock: "potion.brewed", pos: pos_f(pos), volume: 1.0, pitch });
             }
-            if let Some((used, made)) = out.made {
-                self.plugin_made(pos, || (used, made));
+            let drops = std::mem::take(&mut out.drops);
+            if out.made.is_some() || out.cooked.is_some() {
+                self.plugin_made(pos, || out.what_was_made().unwrap_or_default());
             }
-            for d in out.drops {
+            for d in drops {
                 // Vanilla `Containers.dropItemStack` at the block's corner.
                 self.drop_at([x as f64, y as f64, z as f64], d);
             }
@@ -4299,32 +4329,34 @@ impl Sim {
 
     /// Write back the containers whose contents changed, those that go on changing (a chest being
     /// filled) only now and then: the world's copy is for the disk, and what is saved is
-    /// brought up to date first (`store_machines`). There may be thousands of them, so each has
-    /// a turn of its own, by its place.
+    /// brought up to date first (`store_machines`). And let go of those no hopper has touched for a
+    /// while. There may be tens of thousands of them, so a part is looked at each tick, and each
+    /// that goes on changing has a turn of its own, by its place.
     fn store_containers(&mut self) {
-        let since = self.tick % STORE_EVERY;
-        if since == 0 {
-            let turn = self.tick / STORE_EVERY % STORE_ALL;
-            let mut waiting = std::mem::take(&mut self.containers.to_store);
-            let mut seen = Vec::new();
-            for (p, c) in self.containers.each() {
-                if c.version != c.saved {
-                    if !hopper::unseen(c.ty) {
-                        seen.push(*p);
-                    } else if c.looked == c.version || (p[0] + p[1] + p[2]).rem_euclid(STORE_ALL as i32) as u64 == turn {
-                        waiting.push(*p);
-                    }
-                    c.looked = c.version;
+        let (tick, turn) = (self.tick, self.tick / STORE_EVERY % STORE_ALL);
+        let (mut waiting, mut idle) = (Vec::new(), Vec::new());
+        for (p, c) in self.containers.part(tick % STORE_EVERY, STORE_EVERY) {
+            if c.version != c.saved {
+                if !hopper::unseen(c.ty) || c.looked == c.version || (p[0] + p[1] + p[2]).rem_euclid(STORE_ALL as i32) as u64 == turn {
+                    waiting.push(*p);
                 }
+                c.looked = c.version;
             }
-            self.containers.to_store = waiting;
-            for pos in seen {
-                self.store_container(pos, false);
+            if c.used != 0 && tick.saturating_sub(c.used) >= hopper::KEEP_LOADED {
+                idle.push(*p);
             }
         }
-        for _ in 0..self.containers.to_store.len().div_ceil((STORE_EVERY - since) as usize) {
-            if let Some(pos) = self.containers.to_store.pop() {
-                self.store_container(pos, false);
+        for pos in waiting {
+            self.store_container(pos, false);
+        }
+        for pos in idle {
+            // (A hopper may sleep beside it.)
+            if self.ticking.contains(&pos) {
+                self.containers.stays(&pos);
+            } else if self.tickers.is_watched(&pos) || self.players.values().any(|p| p.menu.sources.contains(&Store::Block(pos))) {
+                self.containers.used(&pos, tick);
+            } else {
+                self.store_container(pos, true);
             }
         }
     }

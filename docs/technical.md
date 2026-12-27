@@ -119,10 +119,21 @@ what it sends.
   without unpacking it for good. The generator packs what it keeps for later neighbours the
   same way, network forms nobody was sent for a minute go, and what comes free is given back
   to the system. A chunk further out than where the game goes on (mobs, crops, redstone) does
-  not wait for the next round: it is packed the moment its network form is made. What has been
-  packed for a minute is packed once more with deflate, a third smaller. One player who sees 32
+  not wait for the next round: it is packed the moment its network form is made. One player who sees 32
   chunks far (3,725 chunks): 830 MB at first, then 415 MB, 325 MB now at the peak in a new world;
   343 MB before and 207 MB now in a saved one ([`src/world/stow.rs`](../src/world/stow.rs)).
+- **Packed chunks know what land looks like.** LZ4 and deflate look for bytes that were there
+  before, and there are few of those in land: no two hills are alike. But the blocks to the west, to
+  the north and below nearly always tell what the next one is. So a packed chunk that nobody looked
+  at for twenty seconds, out where the game does not go on, is told again cube by cube (4x4x4 blocks):
+  which kinds are in it, and for each kind where, four blocks at once. What was to be expected takes
+  a fraction of a bit, by a range variant of Duda's
+  [asymmetric numeral systems](https://arxiv.org/abs/1311.2540), four of them
+  [side by side](https://arxiv.org/abs/1402.3392). How likely everything is was learnt once from
+  land of many seeds and lies in the program (118 KB), so a chunk does not have to bring it along.
+  A chunk of 7.2 KB by LZ4 takes 2.7 KB, where deflate needs 5.4. It costs 0.3 ms each way, so the game never
+  does it: other threads turn a chunk back into the quick form before a player gets there
+  ([`src/world/tight.rs`](../src/world/tight.rs)).
 - **Blocks of middle size lie on one shelf.** An allocator such as mimalloc has pages for each
   size of block, in each thread. A page holds only a handful of
   packed chunks or packets, there are two dozen sizes from 4 to 64 KB, and most pages were nearly

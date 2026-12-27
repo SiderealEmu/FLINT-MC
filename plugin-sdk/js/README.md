@@ -31,7 +31,8 @@ export default {
 That is a whole plugin: `/plugins` lists it, and it can do all that others can. Its id is the file's name, so that is
 lowercase letters, digits, `-` and `_`; `version`, `description`, `needs` and the like can stand in the object. While you
 work on it, let the server take every change at once: `watch = true` under `[plugins]` in `flint.toml`. A mistake in it is told
-in the log, with its file and line, and until it is mended the plugin does not run.
+in the log, with its file, its line and the code there, and until it is mended the plugin does not run. A call that there
+is not is told as soon as the script is read: `welcome.js:4: there is no server.players: did you mean server.onlinePlayers?`
 
 - Everything on this page that comes from `flint-plugin` (`server`, `sleep`, `ask`, `storage`, `db`, `settings`, ...) is there
   without an `import`, and with one too: the same file can become a plugin that is built.
@@ -144,14 +145,18 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 
 - Where a player or an entity is asked for, give the object or its `id`.
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
-- Where the position of a block is asked for, any place in the world will do: `server.getBlock(player.location)`.
-  Without a `dimension` it is the overworld.
+- Where a place is asked for, any place will do: `server.getBlock(player.location)`, `server.getBlock([1, 64, 3])` or
+  `[1, 64, 3, 'nether']`, and whoever is there: `server.spawnEntity('minecraft:pig', player)`. Without a `dimension` it is
+  the overworld.
+- What is as usual can be left out at the end of a call: `server.sendTitle(player, 'Go!')`, `server.playSound('minecraft:block.bell.use', player)`.
+  The types say what it is then.
 - Where a dimension is asked for, its id will do: `{ dimension: 'mypack:moon', x: 1, y: 64, z: 3 }`. To write one down
   or to compare it, `dimensionId(player.location.dimension)` gives the id back.
 - Write the names of calls out, as in `server.addBan(...)`: the plugin's file then asks for these calls only, and
   [the owner sees](../README.md#what-a-plugin-may-do) that it cannot do more. With `server[name]` it asks for all.
 - A name the API does not have, or a value it cannot take, is an error in the log that says
-  what is wrong and in which line of your file. Nothing else stops because of it.
+  what is wrong, what the call takes and in which line of your file. Nothing else stops because of it. `flint-plugin build` and
+  `/plugins check` name calls of `server` that there are not beforehand.
 
 ## Events
 
@@ -347,7 +352,7 @@ commands: {
 }
 ```
 
-`reply` answers whoever ran it, also after an `await`.
+`reply` answers whoever ran it, also after an `await`. A text that `run` returns is an answer as well: `ping: () => 'pong'`.
 
 With `forms` a command says how it is written. Both editions then show and complete its parts, only what fits
 one of the forms gets to `run`, and `given` has what was typed, worked out ([all kinds of
@@ -386,9 +391,10 @@ export default plugin({
     welcome: { toggle: true, about: 'Greet players who join.' },
     'homes.most': { whole: 3, least: 1, most: 20, about: 'How many homes a player may have.' },
     'homes.wait': { time: '3s', about: 'How long to stand still before going home.' },
+    greeting: 'Welcome!',       // short for { text: 'Welcome!' }, as `true`, `5` and `0.5` are for theirs
   },
   onJoin(player) {
-    if (settings.welcome) server.sendMessage(player, `Welcome! You may have ${settings['homes.most']} homes.`)
+    if (settings.welcome) server.sendMessage(player, `${settings.greeting} You may have ${settings['homes.most']} homes.`)
   },
   onSettingsChange(names) {},   // only if something has to be done about it
 })

@@ -3,12 +3,13 @@
 import { loggedBefore, shuffle, trace } from './globals.js'
 import * as module from 'flint:user'
 import project from 'flint:project'
-import { events as known } from 'flint:tables'
+import { events as known, types } from 'flint:tables'
 import { convert } from './convert.js'
 import { heard, over, pack, unpack } from './jobs.js'
 import { LandChunk } from './land.js'
 import { socketNews, tcpNews } from './lines.js'
 import { clicked, closed } from './menus.js'
+import { close } from './names.js'
 import { runJobs } from './promise.js'
 import { nowRunning, server } from './server.js'
 import { known as settings, settingsOf } from './settings.js'
@@ -22,10 +23,15 @@ const plugin = module.default ?? module
 if (plugin === null || typeof plugin !== 'object') throw new TypeError('the plugin has to `export default` an object')
 
 const about = ['id', 'name', 'version', 'description', 'authors', 'needs', 'clashes', 'offers', 'asked', 'updates']
+const odd = []
 for (const name of Object.keys(plugin)) {
-  if (/^on[A-Z]/.test(name) && !(name in known)) {
-    const close = Object.keys(known).filter(event => event.toLowerCase().includes(name.slice(2, 7).toLowerCase()))
-    throw new TypeError(`there is no event \`${name}\`${close.length ? `: did you mean ${close.slice(0, 4).join(', ')}?` : ''}`)
+  const event = Object.keys(known).find(event => event.toLowerCase() === name.toLowerCase())
+  if (event !== name && (event || /^on[A-Z]/.test(name)) && !(name in known)) {
+    const meant = event ? [event] : close(name, Object.keys(known))
+    throw new TypeError(`there is no event \`${name}\`${meant.length ? `: did you mean ${meant.join(', ')}?` : ''}`)
+  }
+  if ((name === 'tags' || Object.hasOwn(types.Content[1], name)) && Array.isArray(plugin[name]) && typeof plugin[name][0] === 'object') {
+    odd.push(`nothing comes of \`${name}\` beside \`enable\`: what a plugin adds belongs in \`content: { ${name}: [...] }\``)
   }
 }
 
@@ -143,10 +149,15 @@ function runCommand(sender, name, args) {
     else if (player) server.sendMessage(player, message)
     else server.log('info', message)
   }
+  // A text that comes back is the answer.
+  const heard = said => (typeof said === 'string' ? void reply(said) : said)
   const given = command.typed ? Object.fromEntries(server.commandValues().map(({ name, value }) => [name, value.val])) : {}
   let done
   try {
-    done = call(`/${name}`, () => command.run.call(plugin, { player, args, given, command: name, reply }))
+    done = call(`/${name}`, () => {
+      const said = command.run.call(plugin, { player, args, given, command: name, reply })
+      return typeof said?.then === 'function' ? said.then(heard) : heard(said)
+    })
   } finally {
     now = false
   }
@@ -259,6 +270,7 @@ export function enable() {
   nowRunning()
   shuffle()
   for (const line of early) server.log('info', line)
+  for (const line of [...odd, ...(globalThis.__flint_odd ?? [])]) server.log('warn', line)
   try {
     for (const { spec } of commands.values()) server.registerCommand(spec)
     for (const [name, { description }] of words) server.registerWord({ name, description })

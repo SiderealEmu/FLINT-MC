@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { close } from '../sdk/names.js'
 import { readable } from '../sdk/places.js'
 import { declarations, tables, witPath } from './generate.mjs'
 import { camel, readWit, witOf } from './wit.mjs'
@@ -109,7 +110,29 @@ export function namedIn(files) {
 }
 
 /**
- * Builds the plugin in `folder` (or the one file it is) and returns its bytes and id.
+ * What the plugin's own files call of `server` that is no call of it, each with its place. (An editor that knows
+ * the types says so as well.) What they look for first, `if (server.newCall)`, is left out.
+ *
+ * @param {string[]} files
+ * @param {string[]} all
+ */
+export function unknownIn(files, all) {
+  const odd = []
+  for (const file of files.filter(file => !file.startsWith(sdk) && /\.[cm]?[jt]sx?$/.test(file) && !/[\\/]node_modules[\\/]/.test(file))) {
+    // (A comment stays as long as it is, in lines.)
+    const text = readFileSync(file, 'utf8').replace(/\/\*[^]*?\*\/|(?<![:'"`\\])\/\/.*/g, comment => comment.replace(/[^\n]/g, ''))
+    if (!/\bimport\s*(type\s*)?\{[^}]*\bserver\b(?!\s+as\b)[^}]*\}\s*from\s*['"]flint-plugin['"]/.test(text)) continue
+    for (const { 1: name, index } of text.matchAll(/(?<![\w$.])server\.(\w+)\(/g)) {
+      if (all.includes(name) || new RegExp(`(?<![\\w$.])server\\.${name}\\b(?!\\()`).test(text)) continue
+      const meant = close(name, all)
+      odd.push(`${file}:${text.slice(0, index).split('\n').length}: there is no server.${name}${meant.length ? `: did you mean ${meant.map(one => `server.${one}`).join(', ')}?` : ''}`)
+    }
+  }
+  return odd
+}
+
+/**
+ * Builds the plugin in `folder` (or the one file it is) and returns its bytes and id, and what looks wrong in it.
  *
  * @param {string} folder
  */
@@ -128,7 +151,9 @@ export async function build(folder) {
   const impact = impactOf(project)
   const given = { 'flint:user': entry, 'flint:project': { contents: `export default ${JSON.stringify(info)}\n`, loader: 'js' } }
   const start = join(sdk, 'run.js')
-  const isNamed = namedIn((await bundled(start, folder, read, given)).files)
+  const { files } = await bundled(start, folder, read, given)
+  const isNamed = namedIn(files)
+  const odd = unknownIn(files, read.functions.map(f => camel(f.name)))
   const [named, unnamed] = [true, false].map(is => read.functions.filter(f => isNamed(camel(f.name)) === is))
   const made = mkdtempSync(join(tmpdir(), 'flint-plugin-'))
   try {
@@ -136,7 +161,7 @@ export async function build(folder) {
     writeFileSync(wit, witOf(readFileSync(witPath, 'utf8'), name => named.some(f => f.name === name)))
     given['flint:tables'] = { contents: tables({ ...read, functions: named }, unnamed.map(f => camel(f.name))), loader: 'js' }
     const component = await componentOf(start, folder, read, given, 'plugin', wit)
-    return { wasm: Buffer.concat([component, Buffer.from(impact)]), id: info.id, folder, version: read.version }
+    return { wasm: Buffer.concat([component, Buffer.from(impact)]), id: info.id, folder, version: read.version, odd }
   } finally {
     rmSync(made, { recursive: true })
   }

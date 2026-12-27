@@ -221,11 +221,16 @@ class Command:
             result = self.run(call, *given, **named)
         except Refuse as refused:
             return call.refuse(str(refused))
-        return self._waits(call, result) if inspect.iscoroutine(result) else result
+        if inspect.iscoroutine(result):
+            return self._waits(call, result)
+        # A text that comes back is the answer.
+        return call.reply(result) if isinstance(result, str) else result
 
     async def _waits(self, call: CommandCall, result):
         try:
-            await result
+            said = await result
+            if isinstance(said, str):
+                call.reply(said)
         except Refuse as refused:
             call.refuse(str(refused))
 

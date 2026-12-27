@@ -2,15 +2,20 @@
 import { server } from './server.js'
 
 const tasks = new Map()
+const isRun = (run, name) => {
+  if (typeof run !== 'function') throw new TypeError(`${name}: what to do is missing. A function belongs there: ${name}(20, () => { ... })`)
+}
 
 /** Runs something once, this many ticks from now. Returns the task's number, for `cancel`. */
 export function after(ticks, run, ...args) {
+  isRun(run, 'after')
   const task = server.schedule(ticks, 0)
   tasks.set(task, { run, args, once: true })
   return task
 }
 /** Runs something again and again, every so many ticks. */
 export function every(ticks, run, ...args) {
+  isRun(run, 'every')
   const task = server.schedule(ticks, Math.max(1, ticks))
   tasks.set(task, { run, args, once: false })
   return task
