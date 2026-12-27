@@ -108,7 +108,7 @@ export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors' | 'settin
    *
    * `true`, `5`, `0.5` and `'Hello'` are short for a toggle, a whole number, a number and a text.
    */
-  settings?: Record<string, PluginSetting | boolean | number | string>
+  settings?: Record<string, PluginSetting | boolean | number | string | string[]>
   /** Work for other cores, by its name: `job` has it done, in a copy of the plugin that knows nothing of what this one keeps. */
   jobs?: Record<string, Job>
   /**
@@ -231,14 +231,16 @@ export function buildingParts(at: BlockPosLike, what: BuildingLike, how?: Partia
 /** Gives back what it is given. It is there for editors, which then know what belongs in it. */
 export function plugin<T extends Plugin>(is: T & ThisType<T>): T
 
-/** Runs something once, this many ticks (twentieths of a second) from now. Returns the task's number. */
-export function after<A extends unknown[]>(ticks: number, run: (...args: A) => unknown, ...args: A): number
-/** Runs something again and again, every so many ticks. Returns the task's number. */
-export function every<A extends unknown[]>(ticks: number, run: (...args: A) => unknown, ...args: A): number
+/** A number of ticks (twentieths of a second), or `'30s'`, `'10m'`, `'1h 30m'`. */
+export type Time = number | string
+/** Runs something once, this long from now. Returns the task's number. */
+export function after<A extends unknown[]>(time: Time, run: (...args: A) => unknown, ...args: A): number
+/** Runs something again and again, every so often. Returns the task's number. */
+export function every<A extends unknown[]>(time: Time, run: (...args: A) => unknown, ...args: A): number
 /** Ends a task of `after` or `every`. */
 export function cancel(task: number): void
 /** `await sleep(20)` goes on a second later. The game goes on meanwhile, so look players up again. */
-export function sleep(ticks: number): Promise<void>
+export function sleep(time: Time): Promise<void>
 
 /**
  * Fills in the words a text holds in braces: `Hello {player}, you have {bank.balance}!`. They are the
@@ -257,11 +259,11 @@ export function fillIn(text: string, about?: Player | number | null): string
 export const settings: Record<string, any>
 
 /** Asks which button: its number, from 0. `undefined`: they closed the form or left. */
-export function ask(player: HasId, form: { buttons: ButtonForm }): Promise<number | undefined>
+export function ask(player: HasId, form: { buttons: ButtonForm } | ButtonForm): Promise<number | undefined>
 /** Asks yes or no. `undefined`: they left. */
-export function ask(player: HasId, form: { confirm: ConfirmForm }): Promise<boolean | undefined>
+export function ask(player: HasId, form: { confirm: ConfirmForm } | ConfirmForm): Promise<boolean | undefined>
 /** Asks for texts, numbers and choices: one value for each field. `undefined`: they closed the form or left. */
-export function ask(player: HasId, form: { input: InputForm }): Promise<(string | number | boolean | undefined)[] | undefined>
+export function ask(player: HasId, form: { input: InputForm } | InputForm): Promise<(string | number | boolean | undefined)[] | undefined>
 
 /** An item menu on a player's screen, whose clicks somebody waits for: see `openMenu`. */
 export interface OpenMenu {
@@ -338,6 +340,7 @@ export const storage: {
   get<T = unknown>(key: string): T | undefined
   get<T>(key: string, otherwise: T): T
   set(key: string, value: unknown): void
+  has(key: string): boolean
   delete(key: string): void
   keys(prefix?: string): string[]
 }

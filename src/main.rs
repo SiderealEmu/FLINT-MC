@@ -79,6 +79,7 @@ fn plugin_settings(cfg: &config::Config) -> plugin::Settings {
         job_seconds: cfg.plugins.job_seconds,
         database_max_mb: cfg.plugins.database_max_mb,
         network: std::sync::Arc::new(plugin::net::Policy::parse(&cfg.plugins.network)),
+        restarts: cfg.plugins.restarts,
         watch: cfg.plugins.watch,
         downloads: cfg.plugins.downloads,
         ..Default::default()

@@ -706,6 +706,7 @@ enabled = true
 folder = "plugins"     # *.wasm files, and each plugin's data folder plugins/<id>/
 max_memory_mb = 64     # memory cap per plugin
 timeout_ms = 1000      # longest a single event may run (`enable`: five times as long)
+restarts = 3           # how often in ten minutes a plugin that stopped by itself starts again (0: never)
 job_threads = 0        # how many jobs run at once (0: half as many as the machine has cores)
 job_seconds = 60       # longest a job may run
 require_pack = false   # see "Items of your own" and "Blocks of your own"
@@ -724,7 +725,9 @@ downloads = "console"  # see "Getting plugins and newer versions"
 - A plugin that panics, runs out of memory or runs longer than `timeout_ms` in one event is
   stopped and disabled. Its commands disappear, the error is logged, and the server and
   other plugins carry on. What it did to players' screens and the like is put right.
-  `/plugins reload <plugin>` starts it again.
+  It starts again by itself after 5 seconds, with those that need it, then after 30 and
+  after 60. If it stops more often than `restarts` allows, it stays off until
+  `/plugins reload <plugin>`. One that stops in `enable` is not tried again.
   What the server does for it in between (a command, a structure to build, another plugin's
   answer) is not held against it, up to 20 times `timeout_ms`, nor is what it waits for a slow
   disk or a machine that has others to serve first.
@@ -768,7 +771,9 @@ If you change the API in Flint itself:
    comment of a new case that plugins are told, name the one that older plugins see:
    `@older: arrow`. What a number or a choice is when a new plugin leaves it out goes into
    [`defaults.json`](defaults.json), for the SDKs of the other languages, and so does what the last
-   values of a call are most of the time (`calls`).
+   values of a call are most of the time (`calls`). What is counted in ticks is named there under
+   `times`: JavaScript and Python then take `'10s'` for it. If plugins name a block or an item
+   with something they bring, let `src/plugin/short_names.rs` see it, so that `ruby` is theirs.
 4. `FLINT_KEEP_API=1 cargo test this_version_is_kept` writes the new version into
    [`older/`](older), where it stays. Commit that file too.
 5. `cargo test plugin::older` makes a plugin of every version since 0.51 that uses all there was

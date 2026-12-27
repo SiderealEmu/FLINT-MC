@@ -1,7 +1,8 @@
 // What JavaScript has everywhere else and the engine plugins run on has not.
 import { readable } from './places.js'
 import { WebSocket } from './lines.js'
-import { missing, things } from './names.js'
+import { functions } from 'flint:tables'
+import { missing, things, undefinedName } from './names.js'
 import { later, Promise } from './promise.js'
 import { isRunning, server } from './server.js'
 import { text, utf8 } from './text.js'
@@ -37,7 +38,8 @@ export function trace(error) {
   const cause = error.cause === undefined ? '' : `\nbecause of ${trace(error.cause)}`
   const code = codeAt(stack[0])
   // (The engine does not say what it is that is no function.)
-  const why = error.message === 'not a function' ? asks(code) ?? error.message : error.message
+  const [, nothing] = (error instanceof ReferenceError && /^'?([\w$]+)'? is not defined$/.exec(error.message)) || []
+  const why = (error.message === 'not a function' ? asks(code) : nothing && (undefinedName(nothing) ?? asks(code, nothing))) ?? error.message
   if (code) stack[0] += `  ${code.length > 120 ? `${code.slice(0, 120)}...` : code}`
   return [`${error.name}: ${why}`, ...stack].join('\n') + cause
 }
@@ -46,11 +48,13 @@ function codeAt(place = '') {
   const [, file, line] = /\((.+):(\d+)\)$/.exec(place) ?? []
   return file && globalThis.__flint_text?.(file)?.split('\n')[line - 1]?.trim()
 }
+/** Whether a call of `server` is about a player or a mob, which it takes first. */
+const ofSomebody = name => ['player', 'entity', 'mob'].includes(functions[name]?.[0]?.[0])
 /** What a line of code asks of `server` and the like that they do not have, or of others that only the server has. */
-function asks(code = '') {
-  const calls = [...code.matchAll(/(?<![\w$.])(\w+)\s*\.\s*(\w+)/g)]
+function asks(code = '', only) {
+  const calls = [...code.matchAll(/(?<![\w$.])(\w+)\s*\.\s*(\w+)/g)].filter(([, of]) => !only || of === only)
   const [, of, name] = calls.find(([, of, name]) => !Object.hasOwn(things, of) && Object.hasOwn(server, name)) ?? []
-  return calls.map(([, of, name]) => missing(of, name)).find(Boolean) ?? (of && `there is no ${of}.${name}: did you mean server.${name}?`)
+  return calls.map(([, of, name]) => missing(of, name)).find(Boolean) ?? (of && `there is no ${of}.${name}: did you mean server.${name}${ofSomebody(name) ? `(${of}, ...)` : ''}?`)
 }
 /** (A stack that a script puts into a text says where it was in the script's own files as well.) */
 const placed = text => (text.includes('(<input>:') ? readable(text, [], globalThis.__flint_script).join('\n') : text)

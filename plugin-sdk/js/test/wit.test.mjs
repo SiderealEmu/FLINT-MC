@@ -7,6 +7,7 @@ import { namedIn, unknownIn, writeTypes } from '../lib/build.mjs'
 import { strayDefaults, witPath } from '../lib/generate.mjs'
 import { camel, readWit, witOf } from '../lib/wit.mjs'
 import { scriptTypes } from '../scripts/types.mjs'
+import { missing, things, undefinedName } from '../sdk/names.js'
 import { api, root } from './run.mjs'
 
 test('flint.wit is read whole', () => {
@@ -62,6 +63,20 @@ test('calls that there are not are told as a plugin is built', () => {
     assert.deepEqual(unknownIn([file], []), [])
   } finally {
     rmSync(folder, { recursive: true })
+  }
+})
+
+test('names that are only elsewhere are told with what belongs in their place', () => {
+  things.server = { broadcast() {} }
+  try {
+    assert.equal(undefinedName('storge'), 'there is no storge: did you mean storage?')
+    for (const name of ['broadcast', 'brodcast']) assert.equal(undefinedName(name), `there is no ${name}: did you mean server.broadcast?`)
+    assert.match(undefinedName('module'), /there is no module here: .*`export default plugin/)
+    assert.equal(undefinedName('xyzzy'), undefined)
+    assert.match(missing('server', 'on'), /there is no server.on: events are functions of the plugin/)
+    assert.equal(missing('server', 'broadcast'), undefined)
+  } finally {
+    delete things.server
   }
 })
 

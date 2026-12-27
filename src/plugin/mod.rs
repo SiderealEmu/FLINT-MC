@@ -72,6 +72,7 @@ pub mod menu_pictures;
 pub mod mobs;
 pub mod mods;
 mod moving;
+pub mod near;
 pub mod models;
 mod modules;
 pub mod net;
@@ -95,6 +96,7 @@ mod pieces;
 pub mod player_moves;
 pub mod powers;
 mod prints;
+pub mod returns;
 pub mod recipes;
 pub mod room;
 mod runtime;
@@ -103,6 +105,7 @@ mod scripts;
 pub mod server_menu;
 pub mod shapes;
 pub mod shields;
+mod short_names;
 pub mod skins;
 pub mod sounds;
 pub mod sparks;
@@ -191,6 +194,8 @@ pub struct Settings {
     pub database_max_mb: u32,
     /// The hosts each plugin may send web requests to.
     pub network: Arc<net::Policy>,
+    /// How often in ten minutes a plugin that stopped by itself is started again.
+    pub restarts: u32,
     /// Load the plugins again by themselves when a file in the folder changes.
     pub watch: bool,
     /// Who may get plugins from the network (`/plugins get`, `update`).
@@ -224,6 +229,7 @@ impl Default for Settings {
             job_seconds: 60,
             database_max_mb: 256,
             network: Arc::default(),
+            restarts: 0,
             watch: false,
             downloads: Downloads::default(),
             preloaded: Preloaded::default(),
@@ -1030,7 +1036,7 @@ pub trait Host {
         Vec::new()
     }
     fn advancement(&mut self, id: i32, advancement: &str) -> Result<AdvancementProgress, String> {
-        Err(format!("there is no advancement {advancement}"))
+        Err(near::of("advancement", advancement, "advancement"))
     }
     /// Give or take away an advancement, or one step of it.
     fn set_advancement(&mut self, id: i32, advancement: &str, step: Option<&str>, has: bool) -> Result<bool, String> {
@@ -2213,7 +2219,7 @@ pub enum AskedBy {
     Player(i32),
     /// Someone else, such as the console, who reads the log.
     Console,
-    /// Nobody: a file in the folder changed (`[plugins] watch`).
+    /// Nobody: a file in the folder changed (`[plugins] watch`), or a plugin that stopped starts again.
     Folder,
 }
 
@@ -2271,6 +2277,8 @@ pub struct Plugins {
     alarms: bool,
     /// Plugins being made ready to take the place of these, and who asked for it.
     pub reloading: Option<Reloading>,
+    /// Those that stopped by themselves and start again.
+    pub returns: returns::Returns,
     /// Plugins being got from the network, or being asked about there.
     pub fetching: Option<updates::Fetching>,
     /// Plugins that are looked at closely (`plugins times <plugin> <seconds>`), and until when.
@@ -2695,7 +2703,7 @@ impl Plugins {
                         self.wanted.set(Ev::BlockChange, false);
                     }
                 }
-                self.timers = rt.has_timers() || self.reloading.is_some() || self.fetching.is_some() || !self.looks.is_empty();
+                self.timers = rt.has_timers() || self.reloading.is_some() || self.returns.waits() || self.fetching.is_some() || !self.looks.is_empty();
                 self.alarms = rt.has_alarms();
                 if let Some(list) = rt.take_commands() {
                     self.fallen.extend(rt.take_fallen());

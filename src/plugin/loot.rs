@@ -242,7 +242,7 @@ fn stack_size(name: &str, plugin_items: &[(String, u8)]) -> Option<u8> {
 }
 
 fn item_problem(name: &str, plugin_items: &[(String, u8)]) -> Option<String> {
-    stack_size(name, plugin_items).is_none().then(|| format!("\"{name}\" is not an item (a vanilla item is minecraft:<name>, a plugin item <plugin>:<name>)"))
+    stack_size(name, plugin_items).is_none().then(|| super::near::not_item(format!("\"{name}\" is not an item (a vanilla item is minecraft:<name>, a plugin item <plugin>:<name>)"), name))
 }
 
 /// A table id or folder as the plugin wrote it, if it is one.
@@ -368,7 +368,7 @@ pub fn check(declared: Vec<(String, LootChange)>, plugin_items: &[(String, u8)])
                     LootEdit::Clear => Edit::Clear,
                     LootEdit::RemoveItems(list) => {
                         if let Some(bad) = list.iter().find(|i| vanilla_item(i).is_none()) {
-                            return Err(format!("\"{bad}\" is not a vanilla item (minecraft:<name>)"));
+                            return Err(super::near::not_item(format!("\"{bad}\" is not a vanilla item (minecraft:<name>)"), bad));
                         }
                         Edit::Remove(list.clone())
                     }

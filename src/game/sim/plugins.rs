@@ -156,7 +156,7 @@ pub(super) fn api_dim(d: Dim) -> pl::Dimension {
 pub(crate) fn block_input(block: &str) -> Result<crate::command::args::BlockInput, String> {
     match crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx::new(4)) {
         Ok(Arg::Block(b)) => Ok(b),
-        _ => Err(format!("unknown block {block}")),
+        _ => Err(crate::plugin::near::block(block)),
     }
 }
 
@@ -311,7 +311,7 @@ fn item_of(id: &str) -> Result<ItemStack, String> {
         return Ok(c.stack(it, 1));
     }
     let name = id.strip_prefix("minecraft:").unwrap_or(id);
-    items::item_id(name).filter(|&i| i != 0).map(|i| ItemStack::new(i, 1)).ok_or_else(|| format!("unknown item {id}"))
+    items::item_id(name).filter(|&i| i != 0).map(|i| ItemStack::new(i, 1)).ok_or_else(|| crate::plugin::near::item(id))
 }
 
 pub(crate) fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
@@ -321,7 +321,7 @@ pub(crate) fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
         Some((c, it)) => c.stack(it, s.count),
         None => {
             let name = s.id.strip_prefix("minecraft:").unwrap_or(&s.id);
-            let id = items::item_id(name).filter(|&i| i != 0).ok_or_else(|| format!("unknown item {}", s.id))?;
+            let id = items::item_id(name).filter(|&i| i != 0).ok_or_else(|| crate::plugin::near::item(&s.id))?;
             ItemStack::new(id, s.count)
         }
     };
@@ -2141,6 +2141,9 @@ impl Sim {
         if !self.plugins.unready.is_empty() {
             self.plugin_ready_late();
         }
+        if self.plugins.returns.waits() {
+            self.plugins_return();
+        }
         if self.plugins.has_work() {
             self.with_plugins(|rt, h| rt.tick(h));
             if let Some((ready, asked)) = self.plugins.reload_ready() {
@@ -3452,7 +3455,7 @@ impl pl::Host for Sim {
 
     fn spawn_entity(&mut self, kind: &str, at: pl::Location, data: Option<&str>) -> Result<i32, String> {
         let short = kind.strip_prefix("minecraft:").unwrap_or(kind);
-        let ty = mob::own::type_named(short).ok_or_else(|| format!("unknown entity {kind}"))?;
+        let ty = mob::own::type_named(short).ok_or_else(|| crate::plugin::near::entity(kind))?;
         if !mob::types::get(ty).has(mob::MobType::SUMMON) {
             return Err(format!("{kind} cannot be spawned"));
         }
@@ -3875,7 +3878,7 @@ impl pl::Host for Sim {
         }
         let new = game_stack(item)?;
         if new.is_empty() {
-            return Err(format!("unknown item {}", item.id));
+            return Err(crate::plugin::near::item(&item.id));
         }
         let Some(e) = self.entities.get_mut(&id) else { return Err(format!("entity {id} is not an item")) };
         if let Body::Item { stack, .. } = &mut e.body {
@@ -3945,7 +3948,7 @@ impl pl::Host for Sim {
         let mut places = std::collections::BTreeSet::new();
         let mut parts = Vec::with_capacity(blocks.len());
         for b in blocks {
-            let state = named_state(&b.block).filter(|&s| !crate::data::behavior::air(s)).ok_or_else(|| format!("unknown block {}", b.block))?;
+            let state = named_state(&b.block).filter(|&s| !crate::data::behavior::air(s)).ok_or_else(|| crate::plugin::near::block(&b.block))?;
             if !places.insert([b.x, b.y, b.z]) {
                 return Err(format!("two blocks at {} {} {}", b.x, b.y, b.z));
             }
@@ -4808,7 +4811,7 @@ impl pl::Host for Sim {
 
     fn set_game_rule(&mut self, name: &str, value: &str) -> Result<(), String> {
         let short = name.strip_prefix("minecraft:").unwrap_or(name);
-        let i = crate::game::rules::find(short).ok_or_else(|| format!("unknown game rule {name}"))?;
+        let i = crate::game::rules::find(short).ok_or_else(|| crate::plugin::near::game_rule(name))?;
         let v = if crate::game::rules::RULES[i].1 {
             match value {
                 "true" => 1,
@@ -4880,7 +4883,7 @@ impl pl::Host for Sim {
         let ev = Arc::new(match own {
             Some(burst) => CmdEvent::Burst(burst),
             None => {
-                let ty = particle::by_name(&id).ok_or_else(|| format!("unknown particle {name}"))?;
+                let ty = particle::by_name(&id).ok_or_else(|| crate::plugin::near::particle(name))?;
                 let shown = particle::parse(ty, options.as_ref()).map_err(wrong)?.asked_for();
                 CmdEvent::Particle { particle: shown, force, pos, delta, speed, count }
             }

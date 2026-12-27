@@ -58,13 +58,14 @@ class OpenMenu:
             news.set_result(None)
 
 
-def open_menu(player, menu) -> OpenMenu:
-    """Shows an item menu, whose clicks can be waited for:
+def open_menu(player, menu=None, **menu_of) -> OpenMenu:
+    """Shows an item menu (an `ItemMenu`, or what is in one: `open_menu(player, title="Shop", rows=1, items=...)`),
+    whose clicks can be waited for:
 
         async for click in open_menu(player, shop):
             if click.slot == 11: ...
     """
-    return OpenMenu(player, menu)
+    return OpenMenu(player, menu_of if menu is None else menu)
 
 
 def clicked(number: int, slot: int, click) -> bool:

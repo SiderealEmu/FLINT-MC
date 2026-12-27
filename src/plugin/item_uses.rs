@@ -245,7 +245,7 @@ fn worn_problem(a: &ArmourSpec) -> Option<String> {
             return Some(format!("its {what} is larger than {} KiB", content::MAX_TEXTURE_BYTES / 1024));
         }
         match content::png_size(png) {
-            None => Some(format!("its {what} is not a PNG file")),
+            None => Some(content::not_png(what, png)),
             Some((w, h)) if !matches!(w, 64 | 128 | 256 | 512) || w != h * wide => {
                 Some(format!("its {what} is {w}x{h}: it must be 64x{} (or two, four or eight times that)", 64 / wide))
             }

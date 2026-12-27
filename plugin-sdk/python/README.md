@@ -105,6 +105,12 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - Write the names of calls out, as in `server.add_ban(...)`: the plugin's file then asks for these calls only, and
   [the owner sees](../README.md#what-a-plugin-may-do) that it cannot do more. With `getattr(server, name)` it asks
   for all.
+- Where ticks are asked for, a time will do: `Effect("speed", duration="10s")`.
+- One thing alone will do for a list of one: `lore="Very old"`.
+- What has a name or a number and one thing more can be a dict: `enchantments={"sharpness": 5}`,
+  `open_menu(player, title="Shop", rows=1, items={0: "diamond", 8: "bread"})`.
+- What a block drops, or a chest holds, can be just named: `drops="ruby"`,
+  `drops=["ruby", BlockDrop("stick", chance=0.5)]`.
 - What is as usual can be left out at the end of a call: `server.send_title(player, "Go!")`,
   `server.play_sound("minecraft:block.bell.use", player)`. `server.pyi` says what it is then.
 - A record can also be written as a dict: `{"id": "minecraft:bread", "count": 3}`.
@@ -188,7 +194,7 @@ The other options are `description`, `usage` and `permission`; `@command("name")
 
 | | |
 | --- | --- |
-| `await sleep(20)` | goes on a second later (20 ticks) |
+| `await sleep(20)`, `await sleep("10m")` | goes on a second later (20 ticks), or ten minutes |
 | `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `True` or `False`, or a list with what each field holds; `None` when they closed it or left |
 | `await shop.click()`, `async for click in shop:` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `shop = open_menu(player, menu)` shows: its `slot` and `click`; `None` when it is closed |
 | `await fetch(url, method="POST", headers={...}, body={...})` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows: `.ok`, `.status`, `.headers`, `.text`, `.json()`, `.body` |
@@ -198,8 +204,8 @@ The other options are `description`, `usage` and `permission`; `@command("name")
 
 After a wait the world has moved on: a player may have left. `server.get_player(player.id)` says how they are now, or `None`.
 
-`after(ticks, f)` runs something later, `every(ticks, f)` again and again, and `.cancel()` on what they return ends it.
-`@every(20)` before a function does the same from the start of the plugin on.
+`after(20, f)` runs something later, `every("10m", f)` again and again, and `.cancel()` on what they return ends it.
+`@after(20)` or `@every(20)` before a function does the same, from the start of the plugin on where it stands by itself.
 
 This is Python's own `asyncio`, turned by the server's ticks: `asyncio.create_task`, `gather`, `timeout`, `Queue`, `Event` and
 the like all work (`asyncio.sleep` counts seconds). What does not is whatever wants the network or a thread of its own;

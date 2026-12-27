@@ -1,4 +1,5 @@
 // Doing things later. A tick is a twentieth of a second.
+import { ticks } from './convert.js'
 import { server } from './server.js'
 
 const tasks = new Map()
@@ -7,16 +8,17 @@ const isRun = (run, name) => {
 }
 
 /** Runs something once, this many ticks from now. Returns the task's number, for `cancel`. */
-export function after(ticks, run, ...args) {
+export function after(time, run, ...args) {
   isRun(run, 'after')
-  const task = server.schedule(ticks, 0)
+  const task = server.schedule(ticks(time, 'after: the time'), 0)
   tasks.set(task, { run, args, once: true })
   return task
 }
 /** Runs something again and again, every so many ticks. */
-export function every(ticks, run, ...args) {
+export function every(time, run, ...args) {
   isRun(run, 'every')
-  const task = server.schedule(ticks, Math.max(1, ticks))
+  const each = ticks(time, 'every: the time')
+  const task = server.schedule(each, typeof each === 'number' ? Math.max(1, each) : each)
   tasks.set(task, { run, args, once: false })
   return task
 }
@@ -24,7 +26,7 @@ export function cancel(task) {
   if (tasks.delete(task)) server.cancelTask(task)
 }
 /** `await sleep(20)`: goes on a second later. The server does not wait meanwhile. */
-export const sleep = ticks => new Promise(resolve => after(ticks, resolve))
+export const sleep = time => new Promise(resolve => after(ticks(time, 'sleep: the time'), resolve))
 
 /** What a task that is due does, if it is one of these. */
 export function dueTask(task) {

@@ -591,6 +591,8 @@ pub struct PluginsConfig {
     pub java_pack_url: String,
     /// How big each plugin's database may grow (MB).
     pub database_max_mb: u32,
+    /// How often in ten minutes a plugin that stopped by a mistake of its own is started again.
+    pub restarts: u32,
     /// Start a plugin anew by itself when its file changes.
     pub watch: bool,
     /// Who may get plugins from the network with `/plugins get` and `update`.
@@ -616,6 +618,7 @@ impl Default for PluginsConfig {
             require_pack: false,
             java_pack_url: String::new(),
             database_max_mb: 256,
+            restarts: 3,
             watch: false,
             downloads: Default::default(),
             network: Default::default(),
@@ -1106,6 +1109,10 @@ max_memory_mb = 64
 # A plugin call that runs longer than this many milliseconds is stopped and the plugin
 # switched off.
 timeout_ms = 1000
+# A plugin that was stopped like that, ran out of memory or crashed starts again by itself, after
+# 5 seconds, then 30, then 60. So often in ten minutes; then it stays off, and operators hear of
+# it. 0: never.
+restarts = 3
 # Plugins can do long work (drawing a map, searching the world) on other cores while the game
 # goes on. How many of these jobs run at once (0: half as many as the machine has cores), and
 # how many seconds one may take. The game comes first when the machine is busy.

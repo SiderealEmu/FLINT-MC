@@ -133,7 +133,7 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 
 | In the guide | In JavaScript |
 | --- | --- |
-| `Item { name, max_stack, .. }`, `CustomItem::new(..).max_stack(16)` | an object: `{ name: 'ruby', displayName: 'Ruby', texture: ruby, maxStack: 16 }`. What you leave out is what the Rust SDK starts from. |
+| `Item { name, max_stack, .. }`, `CustomItem::new(..).max_stack(16)` | an object: `{ name: 'ruby', texture: ruby, maxStack: 16 }`. What you leave out is what the Rust SDK starts from, and without a `displayName` the `name` is it: `ruby_ore` is called "Ruby Ore". |
 | `Direction::North`, `Rarity::Epic` | a text: `'north'`, `'epic'`, `'main-hand'` (names of several words have a `-`) |
 | `ItemBehaviour::Food(FoodSpec::new(2, 0.4))` | an object with one key: `{ food: { nutrition: 2, saturation: 0.4 } }`; a case without anything inside is a text: `'plain'` |
 | the same, told *to* the plugin | `{ tag: 'player', val: ... }`: look at `tag`, then `val` |
@@ -145,6 +145,14 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 
 - Where a player or an entity is asked for, give the object or its `id`.
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
+- Where ticks are asked for, a time will do: `server.addEffect(player, { id: 'speed', duration: '10s' })`,
+  `server.sendTitle(player, 'Go!', '', '0.5s', '1m')`.
+- What can only be one thing need not be named: `{ title: 'Shop', buttons: ['Buy', 'Sell'] }` is a form with buttons, as
+  `{ buttons: { title: 'Shop', buttons: ['Buy', 'Sell'] } }` is.
+- One thing alone will do for a list of one: `lore: 'Very old'`, `needs: { id: 'bank' }`.
+- What has a name or a number and one thing more can be an object: `enchantments: { sharpness: 5 }`,
+  `openMenu(player, { title: 'Shop', rows: 1, items: { 0: 'diamond', 8: 'bread' } })`.
+- What a block drops, or a chest holds, can be just named: `drops: 'ruby'`, `drops: ['ruby', { item: 'stick', chance: 0.5 }]`.
 - Where a place is asked for, any place will do: `server.getBlock(player.location)`, `server.getBlock([1, 64, 3])` or
   `[1, 64, 3, 'nether']`, and whoever is there: `server.spawnEntity('minecraft:pig', player)`. Without a `dimension` it is
   the overworld.
@@ -178,7 +186,7 @@ its answer comes too late: decide before the first `await`, in a function that i
 
 | | |
 | --- | --- |
-| `await sleep(20)` | goes on a second later (20 ticks) |
+| `await sleep(20)`, `await sleep('10m')` | goes on a second later (20 ticks), or ten minutes |
 | `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `true` or `false`, or a list with what each field holds; `undefined` when they closed it or left |
 | `await shop.click()` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `const shop = openMenu(player, menu)` shows: its `slot` and `click`; `undefined` when it is closed |
 | `await fetch(url, { method, headers, body })` | a [web request](../guide/data.md#web-requests), as in a browser, to the hosts the owner allows |
@@ -189,7 +197,7 @@ its answer comes too late: decide before the first `await`, in a function that i
 After a wait the world has moved on: a player may have left. `server.getPlayer(player.id)` says
 how they are now, or `undefined`.
 
-`after(ticks, f)` and `every(ticks, f)` run something later or again and again, and `cancel(task)` ends it.
+`after(20, f)` and `every('10m', f)` run something later or again and again, and `cancel(task)` ends it.
 `setTimeout` and `setInterval` are there too, in milliseconds, but nothing runs between two ticks.
 
 ## Lines that stay open
@@ -391,7 +399,7 @@ export default plugin({
     welcome: { toggle: true, about: 'Greet players who join.' },
     'homes.most': { whole: 3, least: 1, most: 20, about: 'How many homes a player may have.' },
     'homes.wait': { time: '3s', about: 'How long to stand still before going home.' },
-    greeting: 'Welcome!',       // short for { text: 'Welcome!' }, as `true`, `5` and `0.5` are for theirs
+    greeting: 'Welcome!',       // short for { text: 'Welcome!' }, as `true`, `5`, `0.5` and `['a', 'b']` are for theirs
   },
   onJoin(player) {
     if (settings.welcome) server.sendMessage(player, `${settings.greeting} You may have ${settings['homes.most']} homes.`)
@@ -410,7 +418,7 @@ export default plugin({
 | `{ texts: ['give @s diamond'] }` | a list |
 | `{ numbers: { 'minecraft:dirt': 0.5 } }`, `{ words: { lobby: 'play.example.org' } }` | an object: `settings.prices['minecraft:dirt']` |
 
-`settings.welcome = false` changes one, in the owner's file, too.
+`settings.welcome = false` changes one, in the owner's file, too. One that you call `kitWait` is `kit-wait` in that file.
 
 ## Words in texts
 
@@ -438,7 +446,8 @@ export default plugin({
 
 ## Keeping things
 
-`storage.get(name, otherwise)` and `storage.set(name, value)` keep whatever JSON can say. For more,
+`storage.get(name, otherwise)` and `storage.set(name, value)` keep whatever JSON can say (`storage.has`, `delete` and
+`keys(beginning)` are there, too). For more,
 there is the [database](../guide/data.md#a-database):
 
 <!-- code: function reply(line: string) {} -->
@@ -453,7 +462,7 @@ const home = db.get('SELECT * FROM homes WHERE owner = ? AND name = ?', player.u
 
 `content` holds lists, by the names of [`Content`](../guide/items.md#items-of-your-own): `items`, `blocks`, `recipes`,
 `loot`, `sounds`, `mobs`, `land`, `worldFiles` and so on. `tags` is there for ease:
-`tags: [{ kind: 'block', tag: 'minecraft:logs', members: ['my-plugin:log'] }]`.
+`tags: [{ kind: 'block', tag: 'logs', members: ['ruby_log'] }]`. [Short names](../guide/items.md#items-of-your-own) will do.
 
 Pictures, sounds, texts and JSON files can be imported (`.png`, `.ogg`, `.nbt`, `.bin` as bytes; `.txt`, `.sql`, `.html`,
 `.css`, `.svg`, `.mcfunction` as text; `.json` as what it holds).

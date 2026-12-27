@@ -4,6 +4,7 @@ stop the plugin.)"""
 
 import json
 import math
+import re
 from collections.abc import Mapping
 from copy import copy
 
@@ -55,6 +56,17 @@ def inside(where, name: str):
 def some(names) -> str:
     names = [str(name) for name in names]
     return ", ".join(names[:12]) + ("..." if len(names) > 12 else "")
+
+
+_LONG = {"t": 1, "s": 20, "m": 1200, "h": 72_000, "d": 1_728_000, "w": 12_096_000}
+_PART = r"\d+(?:\.\d+)?\s*[tsmhdw]"
+A_TIME = "a time such as '30s', '10m' or '1h 30m'"
+
+
+def in_ticks(time: str) -> int | None:
+    """The ticks in `"1h 30m"`; None for what is no time."""
+    if re.fullmatch(rf"\s*(?:{_PART}\s*)+", time):
+        return round(sum(float(part[:-1]) * _LONG[part[-1]] for part in re.findall(_PART, time)))
 
 
 def spelled(name: str) -> str:
@@ -156,11 +168,21 @@ def list_of(of):
     to = converter(of)
     pairs = type(of) is tuple and of[0] == "tuple" and len(of) == 3
     least, most = bounds.get(of, (0, -1)) if type(of) is str else (0, -1)
+    # One alone is a list of one: `lore="Shiny"`.
+    named = type(of) is str and of in tables.types
+    alone = (str, Mapping, getattr(raw, of)) if named else str if of == "string" else ()
+    # What has a name or a number and one thing more can be a dict: `{"sharpness": 5}`, `{0: "diamond"}`.
+    fields = tables.types[of][1] if named and tables.types[of][0] == "record" else ()
+    by_name = [field for field, *_ in fields] if len(fields) == 2 and fields[0][1] in ("string", "u32") else None
 
     def convert(value, where):
         if type(value) is not list:
             if pairs and isinstance(value, Mapping):
                 value = list(value.items())
+            elif by_name and isinstance(value, Mapping) and not any(field in value for field in by_name):
+                value = list(value.items())
+            elif isinstance(value, alone):
+                value = [value]
             elif isinstance(value, (str, bytes, Mapping)):
                 wrong(where, "a list", value)
             else:
@@ -168,12 +190,27 @@ def list_of(of):
                     value = list(value)
                 except TypeError:
                     wrong(where, "a list", value)
+        if by_name:
+            value = [dict(zip(by_name, one)) if type(one) is tuple and len(one) == 2 else one for one in value]
         # (Many numbers are looked at all at once.)
         if least <= most and value and set(map(type, value)) == {int} and min(value) >= least and max(value) <= most:
             return value
         if where is None:
             return [to(one, None) for one in value]
         return [to(one, f"{where}[{i}]") for i, one in enumerate(value)]
+
+    return convert
+
+
+def time_of(of):
+    to = converter(of)
+
+    def convert(value, where):
+        if isinstance(value, str):
+            if (ticks := in_ticks(value)) is None:
+                wrong(where, f"a number of ticks or {A_TIME}", value)
+            return to(ticks, where)
+        return to(value, where)
 
     return convert
 
@@ -206,7 +243,7 @@ def result_of(ok, err):
     return convert
 
 
-several = {"list": list_of, "option": option_of, "tuple": tuple_of, "result": result_of}
+several = {"list": list_of, "time": time_of, "option": option_of, "tuple": tuple_of, "result": result_of}
 
 
 # ----- the API's own types -----
@@ -241,10 +278,15 @@ def as_place(name: str, count: int):
     return convert
 
 
+TITLED = {"CustomItem", "CustomBlock", "CustomMob", "CustomEnchantment"}
+
+
 # Types that take more than their own fields.
 also_takes = {
     "PluginNeed": lambda value: raw.PluginNeed(id=value) if isinstance(value, str) else None,
     "ItemStack": lambda value: raw.ItemStack(id=value) if isinstance(value, str) else None,
+    "BlockDrop": lambda value: raw.BlockDrop(item=value) if isinstance(value, str) else None,
+    "LootEntry": lambda value: raw.LootEntry(item=value) if isinstance(value, str) else None,
     "BlockPos": as_place("BlockPos", 3),
     "Location": as_place("Location", 3),
     "Vec3": as_place("Vec3", 3),
@@ -270,7 +312,13 @@ def record(name: str, fields):
                     if key not in names:
                         if where is None:
                             raise Again
-                        raise TypeError(f"{where} has {key!r}, which means nothing there: it can have {some(names)}")
+                        from difflib import get_close_matches
+
+                        meant = get_close_matches(str(key), names, 1)
+                        raise TypeError(f"{where} has {key!r}, which means nothing there: {f'did you mean {meant[0]}? It' if meant else 'it'} can have {some(names)}")
+                if name in TITLED and isinstance(value.get("name"), str):
+                    # (`ruby_ore` is a Ruby Ore.)
+                    value = {"display_name": value["name"].replace("_", " ").title(), **value}
                 value = cls(**value)
             else:
                 value = other(value)
@@ -316,6 +364,17 @@ def dimension_id(of) -> str:
 by_id = {"Dimension": dimension_named}
 
 
+def drops_named(value):
+    """What a block drops as it is: `drops="ruby"`, `drops=["ruby", BlockDrop("stick", chance=0.5)]`."""
+    if isinstance(value, str):
+        return raw.BlockDrops_Items(value)
+    return raw.BlockDrops_Several(value) if isinstance(value, (list, tuple)) else None
+
+
+# (`leaves="bowl"`)
+as_named = {"BlockDrops": drops_named, "Leftover": lambda value: raw.Leftover_Item(value) if isinstance(value, str) else None}
+
+
 def variant(name: str, cases):
     of_case = {case: getattr(raw, f"{name}_{of}", None) or getattr(raw, f"{name}_{of}_") for case, of, _ in cases}
     with_something = {of_case[case]: converter(type) for case, _, type in cases if type is not None}
@@ -324,6 +383,7 @@ def variant(name: str, cases):
     # `FoodSpec(...)` alone says that it is `ItemBehaviour.Food`.
     held = [type for _, _, type in cases if type in tables.types and tables.types[type][0] == "record"]
     speaks_for = {getattr(raw, type): of_case[case] for case, _, type in cases if held.count(type) == 1}
+    fields = {getattr(raw, type): {field for field, *_ in tables.types[type][1]} for type in held}
     ways = [f"{name}.{case}{'' if type is None else '(...)'}" for case, _, type in cases]
     named = by_id.get(name, lambda value: None)
     wanted = f"one of {some(ways)}{' or the id of a dimension there is' if name in by_id else ''}"
@@ -337,8 +397,15 @@ def variant(name: str, cases):
             return value if new is value.value else kind(new)
         if of := speaks_for.get(kind):
             return convert(of(value), where)
+        if isinstance(value, Mapping) and value:
+            # `{"title": ..., "buttons": [...]}` can only be a form with buttons.
+            fits = [cls for cls in speaks_for if fields[cls].issuperset(value)]
+            if len(fits) == 1:
+                return convert(speaks_for[fits[0]](value), where)
         if isinstance(value, str) and (found := plain.get(spelled(value)) or named(value)) is not None:
             return found
+        if name in as_named and (new := as_named[name](value)) is not None:
+            return convert(new, where)
         return wrong(where, wanted, value)
 
     return convert

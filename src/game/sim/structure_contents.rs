@@ -318,7 +318,7 @@ impl Sim {
     pub(super) fn set_part_block(&mut self, pos: pl::StructurePos, block: Option<&str>) -> Result<(), String> {
         let at = place(pos);
         let state = match block {
-            Some(b) => Some(named_state(b).ok_or_else(|| format!("unknown block {b}"))?).filter(|&s| !behavior::air(s)),
+            Some(b) => Some(named_state(b).ok_or_else(|| crate::plugin::near::block(b))?).filter(|&s| !behavior::air(s)),
             None => None,
         };
         let s = self.find_structure(pos.structure)?;

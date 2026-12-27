@@ -2162,6 +2162,7 @@ enabled = true
 folder = "plugins"
 max_memory_mb = 64        # per plugin
 timeout_ms = 1000         # longest one event may run before the plugin is stopped (what the server does for it in between, such as commands, may take 20 times as long)
+restarts = 3              # a plugin that crashed or took too long starts again by itself, so often in ten minutes (0: never)
 job_threads = 0           # plugins' jobs that run at once beside the game (0: half as many as there are cores)
 job_seconds = 60          # longest one of them may take
 require_pack = false      # true: players must accept the pack built from plugin items and blocks

@@ -73,6 +73,8 @@ fn a_push_goes_on() {
         join(&mut s, Uuid::from_u128(7), None, None);
         for _ in 0..30 {
             s.run_tick();
+            // (Nothing goes on in a chunk before the entities there have been read.)
+            s.mob_store().wait_read();
         }
         let name = |y: i32| registry().block_of(s.world.get_block(4, y, 4)).name;
         assert_eq!([-60, -59, -58].map(name), ["piston", "piston_head", "stone"], "after {ticks} ticks");

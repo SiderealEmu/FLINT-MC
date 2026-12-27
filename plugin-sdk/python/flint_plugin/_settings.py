@@ -1,22 +1,10 @@
 """What the server's owner can set about the plugin."""
 
-import re
 from collections.abc import Mapping, Sequence
 
 from . import server
+from ._time import ticks
 from .types import ChoiceSetting, NumberSetting, SettingTakes, SettingValue, WholeSetting
-
-_LONG = {"t": 1, "s": 20, "m": 1200, "h": 72_000, "d": 1_728_000, "w": 12_096_000}
-_PART = r"\d+(?:\.\d+)?\s*[tsmhdw]"
-
-
-def ticks(time: str | int, name: str) -> int:
-    """So many ticks: a number of them, or `"30s"`, `"10m"`, `"1h 30m"`."""
-    if isinstance(time, str):
-        if not re.fullmatch(rf"\s*(?:{_PART}\s*)+", time):
-            raise ValueError(f"the setting {name} is {time!r}, not a time such as '30s', '10m' or '1h 30m'")
-        return round(sum(float(part[:-1]) * _LONG[part[-1]] for part in re.findall(_PART, time)))
-    return time
 
 
 class Settings(Mapping):
@@ -75,7 +63,7 @@ class Settings(Mapping):
 
     def time(self, name: str, initial: str | int, about: str = ""):
         """`"30s"`, `"10m"`, `"1h 30m"`, `"7d"`, or a number of ticks (20 a second). It is read as ticks."""
-        self._add(name, about, "Time", ticks(initial, name))
+        self._add(name, about, "Time", ticks(initial, f"the setting {name}"))
 
     def texts(self, name: str, initial: Sequence[str] = (), about: str = ""):
         """A list of texts."""
@@ -100,7 +88,7 @@ class Settings(Mapping):
         kind = self._kinds.get(name)
         if kind is None:
             raise KeyError(name)
-        server.set_setting(name, getattr(SettingValue, kind)(ticks(value, name) if kind == "Time" else value))
+        server.set_setting(name, getattr(SettingValue, kind)(ticks(value, f"the setting {name}") if kind == "Time" else value))
 
     def __contains__(self, name) -> bool:
         return name in self._kinds

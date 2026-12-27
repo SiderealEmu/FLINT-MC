@@ -25,6 +25,34 @@ test('what is left out is filled in', async () => {
   assert.deepEqual(items[0].behaviour, { tag: 'food', val: { nutrition: 2, saturation: 1, eatTicks: 32, alwaysEdible: false, drink: false, effects: [] } })
   assert.deepEqual(items[0].traits, { description: [], rarity: 'common', burns: 100, composts: 0, leaves: { tag: 'nothing' }, leavesEaten: undefined, fireproof: false })
   assert.deepEqual(recipes[0], { name: 'ruby', input: { tag: 'shaped', val: { pattern: ['##'], key: [['#', 'minecraft:stone']] } }, output: 'test:ruby', count: 1 })
+  const short = await run(`export default {
+    content: {
+      items: [{ name: 'ruby_soup', texture: 'x', traits: { leaves: 'bowl', description: 'Hot' } }],
+      blocks: [
+        { name: 'a', texture: 'x', drops: 'ruby' },
+        { name: 'b', displayName: 'Bee', texture: 'x', drops: ['ruby', { item: 'stick', chance: 0.5 }] },
+        { name: 'c', texture: 'x', drops: { item: 'ruby', max: 2 } },
+        { name: 'd', texture: 'x', drops: 'nothing' },
+        { name: 'e', texture: 'x', drops: { items: ['ruby'] } },
+      ],
+      loot: [{ table: 'chests/a', edits: [{ addPool: { entries: 'ruby' } }] }],
+      enchantments: { name: 'zap', fits: 'bow', excludes: ['power'] },
+    },
+  }`)
+  const made = short.plugin.content()
+  const ruby = { item: 'ruby', min: 1, max: 1 }
+  assert.deepEqual([made.items[0].displayName, made.items[0].traits.leaves], ['Ruby Soup', { tag: 'item', val: 'bowl' }])
+  assert.deepEqual([made.items[0].traits.description, made.enchantments[0].fits], [['Hot'], ['bow']])
+  assert.deepEqual(plain(made.blocks.map(b => [b.displayName, b.drops])), [
+    ['A', { tag: 'items', val: ruby }],
+    ['Bee', { tag: 'several', val: [ruby, { ...ruby, item: 'stick', chance: 0.5 }] }],
+    ['C', { tag: 'items', val: { ...ruby, max: 2 } }],
+    ['D', { tag: 'nothing' }],
+    ['E', { tag: 'several', val: [ruby] }],
+  ])
+  const { displayName, maxLevel, found, weight } = made.enchantments[0]
+  assert.deepEqual([displayName, maxLevel, found, weight], ['Zap', 1, { table: true, loot: true, trades: true, gear: true }, 5])
+  assert.deepEqual(made.loot[0].edits[0].val.entries, [{ item: 'ruby', weight: 1, minCount: 1, maxCount: 1 }])
   const text = file => Buffer.from(file.contents).toString()
   assert.deepEqual(worldFiles.map(f => [f.path, text(f), f.mode]), [
     ['a.json', '{"a":[1]}', 'replace'],
@@ -63,7 +91,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   assert.deepEqual(errors, [
     'onJoin failed: TypeError: sendMessage: message is missing: a text belongs there (sendMessage takes player, message)',
     'onJoin failed: TypeError: getBlock: pos.z is missing: a whole number from -2147483648 to 2147483647 belongs there',
-    'onJoin failed: TypeError: giveItem: item has "cout", which means nothing there: it can have id, count, name, lore, enchantments, damage, components',
+    'onJoin failed: TypeError: giveItem: item has "cout", which means nothing there: did you mean count? It can have id, count, name, lore, enchantments, damage, components',
     'onJoin failed: TypeError: setWeather: weather is "sunny", not one of clear, rain, thunder (setWeather takes weather, duration)',
     'onJoin failed: TypeError: log takes 2 values (level, message), not 3',
     'onJoin failed: TypeError: schedule: delay is -1, not a whole number from 0 to 4294967295 (schedule takes delay, period)',
@@ -79,13 +107,34 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   assert.deepEqual(say('what is usual', (s, p) => s.sendTitle(p, 'Hi')), [['sendTitle', 7, 'Hi', '', 10, 70, 20]])
   assert.deepEqual(say('some of it', (s, p) => s.sendTitle(p, 'Hi', undefined, 0)), [['sendTitle', 7, 'Hi', '', 0, 70, 20]])
   assert.deepEqual(say('one particle', (s, p) => s.spawnParticle('flame', p))[0].slice(3), [1, { x: 0, y: 0, z: 0 }, 0, undefined])
+  assert.deepEqual(say('levels', (s, p) => s.giveItem(p, { id: 'sword', enchantments: { sharpness: 5 } }))[0][2].enchantments, [{ id: 'sharpness', level: 5 }])
+  // What has a slot and an item, the same way.
+  const shop = say('menu', (s, p) => s.showMenu(p, { title: 'Shop', rows: 1, items: { 0: 'diamond', 8: 'bread' } }))[0][2]
+  assert.deepEqual(shop, say('menu', (s, p) => s.showMenu(p, { title: 'Shop', rows: 1, items: [[0, 'diamond'], [8, 'bread']] }))[0][2])
+  assert.deepEqual(shop.items.map(({ slot, item }) => [slot, item.id]), [[0, 'diamond'], [8, 'bread']])
+  assert.deepEqual(say('a time', (s, p) => s.sendTitle(p, 'Hi', '', '0.5s', '1m')), [['sendTitle', 7, 'Hi', '', 10, 1200, 20]])
+  assert.deepEqual(say('a time inside', (s, p) => s.addEffect(p, { id: 'speed', duration: '10s' }))[0][2].duration, 200)
+  assert.deepEqual(say('other spellings', (s, p) => (s.setGameMode(p, 'Creative'), s.swingArm(p, 'MAIN_HAND'))).map(c => c[2]), ['creative', 'main-hand'])
+  assert.deepEqual(say('a form', (s, p) => s.showForm(p, { title: 'Hi', buttons: ['a'] }))[0][2], { tag: 'buttons', val: { title: 'Hi', body: '', buttons: ['a'], pictures: [] } })
   assert.deepEqual(errors, [])
+  say('', (s, p) => s.teleport(p, 0, 64, 0))
+  say('', (s, p) => s.giveItem(p, 'diamond', 5))
+  say('', (s, p) => s.addEffect(p, { id: 'speed', duration: 'long' }))
+  say('', (s, p) => s.showForm(p, { title: 'Hi' }))
+  assert.deepEqual(errors.splice(0).map(line => line.slice('onJoin failed: TypeError: '.length)), [
+    'teleport takes 2 values (entity, to), not 4: a place is one value, such as [0, 64, 0]',
+    "giveItem takes 2 values (player, item), not 3: { id: 'diamond', count: 5 } is one value",
+    "addEffect: effect.duration is \"long\", not a number of ticks or a time such as '30s', '10m' or '1h 30m'",
+    'showForm: form is { title }, not one of buttons, confirm, input (showForm takes player, form)',
+  ])
+  say('', (s, p) => s.addEffect(p, { id: 'speed', ticks: 100 }))
   say('', s => s.giveItem('Holder', 'stone'))
   say('', s => s.removeEntity('63e21151-f282-3ed8-b57c-75da3ac886a3'))
   say('', (s, p) => s.playSound(p, 'chime'))
   say('', (s, p) => s.sendMessage([p], 'x'))
   say('', (s, p) => s.teleport(p, { x: 1, y: 2, z: 3, world: 'nether' }))
   assert.deepEqual(errors.map(line => line.slice('onJoin failed: TypeError: '.length)), [
+    'addEffect: effect has "ticks", which means nothing there: it can have id, amplifier, duration, particles',
     'giveItem: player is "Holder", not a player or its id: ask server.findPlayer(...) for it (giveItem takes player, item)',
     'removeEntity: id is "63e21151-f282-3ed8-b57c-75da3ac886a3", not an entity or its id: ask server.entityByUuid(...) for it',
     'playSound: sound is { id, name, uuid, opLevel, location }, not a text (playSound takes sound, at, volume, pitch, only)',
@@ -125,7 +174,7 @@ test('a dimension is its id as well', async () => {
 })
 
 test('settings', async () => {
-  const kept = { 'homes.most': { tag: 'whole', val: 3n }, wait: { tag: 'time', val: 60 }, prices: { tag: 'numbers', val: [['dirt', 0.5]] } }
+  const kept = { 'homes.most': { tag: 'whole', val: 3n }, wait: { tag: 'time', val: 60 }, prices: { tag: 'numbers', val: [['dirt', 0.5]] }, 'kit-wait': { tag: 'time', val: 5 } }
   const { plugin, asked } = await run(
     `import { settings } from 'flint-plugin'
     export default {
@@ -136,11 +185,13 @@ test('settings', async () => {
         mode: { choice: ['easy', 'hard'] },
         token: { secret: true },
         wait: { time: '1m 1.5s' },
-        rewards: { texts: ['say hi'] },
+        rewards: ['say hi'],
         prices: { numbers: { dirt: 0.5 } },
         servers: { words: {} },
+        kitWait: { time: 5 },
       },
       enable() { did(settings) },
+      onSettingsChange(names) { did(names) },
     }`,
     { getSetting: name => kept[name] },
   )
@@ -155,25 +206,30 @@ test('settings', async () => {
     ['rewards', ['say hi'], false],
     ['prices', [['dirt', 0.5]], false],
     ['servers', [], false],
+    ['kit-wait', 5, false],
   ])
   assert.equal(named[0].about, 'Greet players who join.')
   globalThis.did = settings => {
-    assert.deepEqual([settings['homes.most'], settings.wait, settings.prices], [3, 60, { dirt: 0.5 }])
+    assert.deepEqual([settings['homes.most'], settings.wait, settings.prices, settings.kitWait, 'kitWait' in settings], [3, 60, { dirt: 0.5 }, 5, true])
     assert.throws(() => settings.welcom, /names no setting "welcom", only welcome, homes.most/)
     asked.length = 0
     settings['homes.most'] = 5
     settings.mode = 'hard'
     settings.wait = '2s'
     settings.servers = { lobby: 'a:1' }
+    settings.kitWait = 7
     assert.throws(() => (settings.welcome = 'yes'), /setSetting: value.toggle is "yes", not true or false/)
   }
   plugin.enable()
+  globalThis.did = names => assert.deepEqual(names, ['wait', 'kitWait'])
+  plugin.events.onSettingsChange(['wait', 'kit-wait'])
   delete globalThis.did
   assert.deepEqual(asked.map(a => a.slice(1)), [
     ['homes.most', { tag: 'whole', val: 5n }],
     ['mode', { tag: 'text', val: 'hard' }],
     ['wait', { tag: 'time', val: 40 }],
     ['servers', { tag: 'words', val: [['lobby', 'a:1']] }],
+    ['kit-wait', { tag: 'time', val: 7 }],
   ])
   for (const [spec, said] of [
     [`{ whole: 3, last: 1 }`, /settings\['a'\] has "last", which means nothing there: it can have whole, about, least, most/],
@@ -206,7 +262,9 @@ test('answers to events', async () => {
   assert.deepEqual([events.onLogin('a'), events.onComplete()], [{ tag: 'unhandled' }, undefined])
   await assert.rejects(run('export default { onJion() {} }'), /there is no event `onJion`: did you mean onJoin/)
   await assert.rejects(run('export default { onjoin() {} }'), /there is no event `onjoin`: did you mean onJoin\?/)
-  await assert.rejects(run('export default { onPlayerJoin() {} }'), /there is no event `onPlayerJoin`: did you mean onJoin/)
+  await assert.rejects(run('export default { onPlayerJoin() {} }'), /there is no event `onPlayerJoin`: did you mean onJoin\?/)
+  // As other servers call them, and all of them at once.
+  await assert.rejects(run('export default { onPlayerLeave() {}, onTick() {} }'), /`onPlayerLeave`: did you mean onQuit\?\n.*`onTick`: did you mean every\(1, /)
   const { plugin: beside, take: told } = await run("export default { items: [{ name: 'ruby' }], enable() {} }")
   beside.enable()
   assert.match(told().find(([call]) => call === 'log')[2], /^nothing comes of `items` beside `enable`: what a plugin adds belongs in `content: \{ items: \[/)
@@ -448,7 +506,7 @@ test('waiting for ticks, forms and the web', async () => {
         console.log('a')
         await sleep(20)
         console.log('b')
-        const task = every(5, () => { console.log('again'); cancel(task) })
+        const task = every('0.25s', () => { console.log('again'); cancel(task) })
       },
       async onJoin(player) {
         console.log('form', await ask(player, { input: { title: 'T', fields: [{ text: { label: 'L' } }, { toggle: { label: 'S' } }] } }))

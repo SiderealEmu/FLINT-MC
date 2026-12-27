@@ -114,7 +114,8 @@ fn on_plugin_stop(&mut self, id: String, why: PluginEnd) -> Outcome {
 ```
 
 `why` says whether it `Restarts` (then it can tell you all of it again, right after this), is `Gone`
-(switched off, or its file was taken away), or `Failed` by a mistake of its own. The example
+(switched off, or its file was taken away), or `Failed` by a mistake of its own (then it may be back
+[a little later](../README.md#limits-and-the-sandbox), and plugins that need it start again with it). The example
 [`bank`](../examples/bank/src/lib.rs) gives players back what a plugin had set aside for something
 that will not come now, such as bread that is still in the bakery's oven.
 

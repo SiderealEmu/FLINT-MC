@@ -20,7 +20,7 @@ type Pos = [i32; 3];
 /// plugin's (`gems:*`).
 pub fn blocks_of(kinds: &[String], mut add: impl FnMut(&str, &'static BlockDef) -> Result<(), String>) -> Result<(), String> {
     let r = registry();
-    let known = |id: &str| r.block(id.strip_prefix("minecraft:").unwrap_or(id)).ok_or_else(|| format!("there is no block {id}"));
+    let known = |id: &str| r.block(id.strip_prefix("minecraft:").unwrap_or(id)).ok_or_else(|| super::near::not_block(format!("there is no block {id}"), id));
     // (Each once: a list that names all of the game's blocks a thousand times would hold the game up.)
     let mut read = FxHashSet::default();
     for kind in kinds.iter().filter(|k| read.insert(k.as_str())) {
@@ -401,7 +401,7 @@ mod tests {
     #[test]
     fn what_there_is_none_of_is_said() {
         let wrong = |r: ChangeRule| Rules::read(vec![r]).err().unwrap();
-        assert_eq!(wrong(ChangeRule { before: names(&["minecraft:stonk"]), ..any() }), "there is no block minecraft:stonk");
+        assert_eq!(wrong(ChangeRule { before: names(&["minecraft:stonk"]), ..any() }), "there is no block minecraft:stonk: did you mean minecraft:stone?");
         assert_eq!(wrong(ChangeRule { after: names(&["#minecraft:bedz"]), ..any() }), "there is no block tag #minecraft:bedz");
         assert_eq!(wrong(ChangeRule { after: names(&["nobody:*"]), ..any() }), "there are no blocks nobody:*");
         let mut two = range(Dimension::Nether, [0; 3], [1; 3]);

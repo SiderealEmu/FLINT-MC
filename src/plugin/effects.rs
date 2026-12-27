@@ -238,7 +238,7 @@ pub(super) fn particles(text: &str) -> Result<What, String> {
         let options = sparks::options(options.as_ref(), own.effect.is_some()).map_err(wrong)?;
         return Ok(What::Own(id, options));
     }
-    let ty = particle::by_name(&id).ok_or_else(|| format!("unknown particle {name}"))?;
+    let ty = particle::by_name(&id).ok_or_else(|| super::near::particle(name))?;
     Ok(What::Game(particle::parse(ty, options.as_ref()).map_err(wrong)?.asked_for()))
 }
 

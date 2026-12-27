@@ -136,7 +136,7 @@ impl Sim {
     }
 
     pub(super) fn plug_place_structure(&mut self, id: &str, at: pl::BlockPos) -> Result<(), String> {
-        let d = structure::registry().def(id).ok_or_else(|| format!("there is no structure {}", full(id)))?;
+        let d = structure::registry().def(id).ok_or_else(|| crate::plugin::near::of("structure", &full(id), "worldgen/structure"))?;
         let pos = self.plug_block(at)?;
         self.build_structure(d, pos).map_err(why)
     }

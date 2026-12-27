@@ -682,12 +682,22 @@ pub(super) fn display_problem(shown: &str) -> Option<String> {
     (!ok).then(|| "its display name must be 1 to 64 characters on one line".into())
 }
 
+/// What there is where the bytes of a PNG file belong: a script's `'ruby.png'` is only a text.
+pub(super) fn not_png(what: &str, png: &[u8]) -> String {
+    match std::str::from_utf8(png) {
+        Ok(text) if !text.is_empty() && text.len() <= 100 && !text.chars().any(char::is_control) => {
+            format!("its {what} is the text \"{text}\", not the bytes of a PNG file (a script gets them with `import ruby from './ruby.png'`)")
+        }
+        _ => format!("its {what} is not a PNG file"),
+    }
+}
+
 pub(super) fn texture_problem(what: &str, png: &[u8]) -> Option<String> {
     if png.len() > MAX_TEXTURE_BYTES {
         return Some(format!("its {what} is larger than {} KiB", MAX_TEXTURE_BYTES / 1024));
     }
     match png_size(png) {
-        None => Some(format!("its {what} is not a PNG file")),
+        None => Some(not_png(what, png)),
         Some((w, h)) if w != h || w == 0 || w > MAX_TEXTURE_SIDE => {
             Some(format!("its {what} is {w}x{h}: it must be square, at most {MAX_TEXTURE_SIDE}x{MAX_TEXTURE_SIDE}"))
         }
@@ -1123,7 +1133,7 @@ fn icon_problem(ic: &CustomIcon) -> Option<String> {
             return Some(format!("its picture is larger than {} KiB", MAX_TEXTURE_BYTES / 1024));
         }
         match png_size(&ic.texture) {
-            None => Some("its picture is not a PNG file".into()),
+            None => Some(not_png("picture", &ic.texture)),
             Some((w, h)) if w == 0 || h == 0 || h > MAX_ICON_SIDE || w > h => {
                 Some(format!("its picture is {w}x{h}: it must be at most {MAX_ICON_SIDE}x{MAX_ICON_SIDE} and no wider than it is tall"))
             }

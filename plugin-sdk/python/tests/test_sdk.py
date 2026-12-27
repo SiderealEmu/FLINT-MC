@@ -1,5 +1,6 @@
 """The SDK as a plugin uses it, with a server that only writes down what it is asked."""
 
+import importlib
 import unittest
 from types import SimpleNamespace
 
@@ -57,6 +58,14 @@ class Says(unittest.TestCase):
         self.assertEqual(self.sent("spawn_particle", "flame", (1, 2, 3))[2:], [1, t.Vec3(0, 0, 0), 0.0, None])
         self.assertEqual(self.sent("raycast", (1, 2, 3), (0, 1, 0), 5)[3:], [t.RayStops.BLOCKS, None])
         self.assertEqual(self.sent("translate", "key"), ["key", [], "en_us"])
+        self.assertEqual(self.sent("give_item", 1, {"id": "sword", "enchantments": {"sharpness": 5}})[1].enchantments, [t.Enchantment("sharpness", 5)])
+        # What has a slot and an item, the same way.
+        shop = self.sent("show_menu", 1, {"title": "Shop", "rows": 1, "items": {0: "diamond", 8: "bread"}})[1]
+        self.assertEqual(shop.items, self.sent("show_menu", 1, {"title": "Shop", "rows": 1, "items": [(0, "diamond"), (8, "bread")]})[1].items)
+        self.assertEqual([(one.slot, one.item.id) for one in shop.items], [(0, "diamond"), (8, "bread")])
+        self.assertEqual(self.sent("send_title", 1, "Hi", "", "0.5s", "1m")[3:], [10, 1200, 20])
+        self.assertEqual(self.sent("add_effect", 1, t.Effect("speed", duration="10s"))[1].duration, 200)
+        self.assertEqual(self.sent("show_form", 1, {"title": "Hi", "buttons": ["a"]})[1], t.Form.Buttons(t.ButtonForm("Hi", buttons=["a"])))
 
     def test_a_dimension_is_its_id_as_well(self):
         t, info = self.t, lambda dimension, id: SimpleNamespace(dimension=dimension, id=id)
@@ -107,8 +116,17 @@ class Says(unittest.TestCase):
             except Exception as error:
                 return self.run_.sdk._loop.trace(error).splitlines()[0]
 
-        steve = SimpleNamespace(name="Steve")
-        self.assertEqual(said(lambda: steve.send_message("Hi")), "AttributeError: 'types.SimpleNamespace' object has no attribute 'send_message': did you mean server.send_message?")
+        steve = SimpleNamespace(id=1, name="Steve")
+        self.assertEqual(said(lambda: steve.send_message("Hi")), "AttributeError: 'types.SimpleNamespace' object has no attribute 'send_message': did you mean server.send_message(player, ...)?")
+        self.assertIn("server.give_item(player, ...)?", said(lambda: steve.give("diamond")))
+        self.assertEqual(said(lambda: broadcast("Hi")), "NameError: there is no broadcast: did you mean server.broadcast?")  # noqa: F821
+        self.assertEqual(said(lambda: brodcast("Hi")), "NameError: there is no brodcast: did you mean server.broadcast?")  # noqa: F821
+        self.assertEqual(said(lambda: importlib.import_module("nothing_like_it")), "ModuleNotFoundError: No module named 'nothing_like_it'")
+        self.assertEqual(said(lambda: world.set_block((0, 1, 2), "stone")), "NameError: there is no world: did you mean server.set_block?")  # noqa: F821
+        self.assertEqual(said(lambda: storage["a"]), "NameError: there is no storage: write `from flint_plugin import storage` at the top")  # noqa: F821
+        self.assertEqual(said(lambda: self.server.give_item(1, "diamond", 5)), 'TypeError: give_item takes 2 values (player, item), not 3: ItemStack("diamond", 5) is one value')
+        self.assertEqual(said(lambda: self.server.teleport(1, 0, 64, 0)), "TypeError: teleport takes 2 values (entity, to), not 4: (0, 64, 0) is one value")
+        self.assertIn("did you mean storage[\"visits\"] = 3", said(lambda: self.run_.sdk.storage.set("a", 1)))
         self.assertEqual(said(lambda: self.server.sendMessage(steve, "Hi")), "AttributeError: the server has no `sendMessage`: did you mean send_message?")
         self.assertEqual(said(lambda: steve.nam), "AttributeError: 'types.SimpleNamespace' object has no attribute 'nam'. Did you mean: 'name'?")
         self.assertEqual(said(lambda: self.run_.sdk.after(5, 5)), "TypeError: after: what to do is missing. A function belongs there: after(20, tick)")
@@ -163,6 +181,9 @@ class Events(unittest.TestCase):
     def test_names_and_parameters_are_looked_at(self):
         for source, said in [
             ("@on.jion\ndef x(player): pass", "there is no event `on.jion`: did you mean join"),
+            # (As other servers call them.)
+            ("@on.player_leave\ndef x(player): pass", "there is no event `on.player_leave`: did you mean quit?"),
+            ("@on.tick\ndef x(): pass", "there is no event `on.tick`: did you mean @every(1) before a function?"),
             ("@on.join\ndef x(): pass", "`x` is for on.join, so it has to take (player)"),
             ("content(itms=[])", "content() has no 'itms', only items, "),
             ("content(items=[CustomItem('a', 'A', b'', max_stack='many')])", "content.items[0].max_stack is 'many', not a whole number"),
@@ -184,11 +205,25 @@ class Events(unittest.TestCase):
             from flint_plugin import *
             about(name="Gems", needs=["bank"])
             content(items=[CustomItem("ruby", "Ruby", "PNG")], tags={"block": {"logs": ["test:log"]}})
-            content(items=[{"name": "opal", "display_name": "Opal", "texture": b"PNG"}])
+            content(items=[{"name": "opal_soup", "texture": b"PNG", "traits": ItemTraits(leaves="bowl", description="Hot")}])
+            content(blocks=[
+                CustomBlock("a", "A", b"", drops="ruby"),
+                CustomBlock("b", "B", b"", drops=["ruby", BlockDrop("stick", chance=0.5)]),
+                CustomBlock("c", "C", b"", drops="nothing"),
+            ])
+            content(enchantments=CustomEnchantment("zap", "Zap", fits="bow"))
         """)
         info, adds = run.plugin.info(), run.plugin.content()
+        from flint_plugin import types as t
+
         self.assertEqual((info.id, info.version, info.name, [need.id for need in info.needs]), ("test", "1.0.0", "Gems", ["bank"]))
-        self.assertEqual([(item.name, item.texture) for item in adds.items], [("ruby", b"PNG"), ("opal", b"PNG")])
+        self.assertEqual([(item.name, item.texture) for item in adds.items], [("ruby", b"PNG"), ("opal_soup", b"PNG")])
+        self.assertEqual((adds.items[1].display_name, adds.items[1].traits.leaves), ("Opal Soup", t.Leftover.Item("bowl")))
+        zap = adds.enchantments[0]
+        self.assertEqual((zap.fits, adds.items[1].traits.description), (["bow"], ["Hot"]))
+        self.assertEqual((zap.max_level, zap.weight, zap.found), (1, 5, ~t.EnchantmentFound(0)))
+        ruby = t.BlockDrop("ruby")
+        self.assertEqual([block.drops for block in adds.blocks], [t.BlockDrops.Items(ruby), t.BlockDrops.Several([ruby, t.BlockDrop("stick", chance=0.5)]), t.BlockDrops.NOTHING])
         self.assertEqual([(file.path, file.contents) for file in adds.world_files], [("minecraft/tags/block/logs.json", b'{"values": ["test:log"]}')])
 
 
@@ -411,7 +446,7 @@ class Waiting(unittest.TestCase):
                 except TimeoutError:
                     call.reply("too late")
 
-            clock = every(20, lambda: server.broadcast("tick"))
+            clock = every("1s", lambda: server.broadcast("tick"))
             after(5, clock.cancel)
             """,
             show_form=lambda player, form, numbers=iter(range(1, 9)): next(numbers),

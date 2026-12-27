@@ -6,7 +6,7 @@
 use super::*;
 use crate::game::mob::types::Category;
 use crate::plugin::deeds::Deed;
-use crate::plugin::{Host, Onlookers, PluginEnd, Queued};
+use crate::plugin::{Again, AskedBy, Host, Onlookers, PluginEnd, Queued};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl Sim {
@@ -14,7 +14,49 @@ impl Sim {
     pub(super) fn plugins_fell(&mut self) {
         for plugin in std::mem::take(&mut self.plugins.fallen) {
             self.plugin_gone(&plugin);
+            self.plugin_may_return(&plugin);
             self.plugins.queue.push(Queued::PluginStopped(plugin, PluginEnd::Failed));
+        }
+    }
+
+    /// It starts again later on, unless it did so too often (`[plugins] restarts`).
+    fn plugin_may_return(&mut self, plugin: &str) {
+        let most = self.plugin_settings.restarts;
+        if most == 0 || !self.plugins.runtime().is_some_and(|rt| rt.has_fallen(plugin)) {
+            return;
+        }
+        let said = match self.plugins.returns.fell(plugin, self.tick, most) {
+            Some(secs) => format!("The plugin {plugin} stopped by a mistake of its own (/plugins {plugin} says which). It starts again in {secs} seconds"),
+            None => format!(
+                "The plugin {plugin} stopped {} times within ten minutes and stays off now: /plugins {plugin} says why, /plugins reload {plugin} starts it",
+                most + 1
+            ),
+        };
+        self.plugins.timers |= self.plugins.returns.waits();
+        log::warn!("{said}");
+        self.tell_plugin_owners(&format!("§e{said}"));
+    }
+
+    /// Tell the operators who are here and may do all there is to do with plugins.
+    pub(super) fn tell_plugin_owners(&mut self, what: &str) {
+        let owners: Vec<i32> = self.players.all_ids().copied().filter(|id| self.level_of(*id) >= 4).collect();
+        for id in owners {
+            self.tell_who_asked(AskedBy::Player(id), what.to_string());
+        }
+    }
+
+    /// Those whose time has come are made ready to start again.
+    pub(super) fn plugins_return(&mut self) {
+        if self.plugins.reloading.is_some() || self.plugins.busy() {
+            return;
+        }
+        let due = self.plugins.returns.take_due(self.tick);
+        let Some(rt) = self.plugins.runtime() else { return };
+        // (Somebody may have started or taken away one of them meanwhile.)
+        let due: BTreeSet<String> = due.into_iter().filter(|id| rt.has_fallen(id)).collect();
+        if !due.is_empty() {
+            let s = self.plugin_settings.clone();
+            self.plugins.start_reload(&s, AskedBy::Folder, false, Again::Only(due));
         }
     }
 

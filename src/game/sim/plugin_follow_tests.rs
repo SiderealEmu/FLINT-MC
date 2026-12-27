@@ -139,7 +139,7 @@ fn what_cannot_be_followed() {
     let mut s = world("follow_not");
     let (_id, _rx) = join(&mut s, [2.0, -60.0, 2.0]);
     let no = |s: &mut Sim, kinds: &[&str]| s.follow_blocks("pit", &names(kinds), false).unwrap_err();
-    assert_eq!(no(&mut s, &["lantern", "lanternn"]), "there is no block lanternn");
+    assert_eq!(no(&mut s, &["lantern", "lanternn"]), "there is no block lanternn: did you mean minecraft:lantern?");
     assert_eq!(no(&mut s, &["#minecraft:bedss"]), "there is no block tag #minecraft:bedss");
     assert_eq!(no(&mut s, &["air"]), "air is nothing to follow");
     assert!(!s.plugins.follows.any());
