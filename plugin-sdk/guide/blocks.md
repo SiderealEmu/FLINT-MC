@@ -611,7 +611,7 @@ has them:
   full it is, `/item` and `/data` work on it, and an item that is renamed on an anvil and
   placed gives its name to the screen. Pistons cannot move the block, as they cannot move a
   chest.
-- `server::container(pos)` reads the slots and `set_container_slot` changes one.
+- `server::container(pos)` reads the slots, `set_container_slot` changes one, and `set_container` all of them.
 
 `on_contents_change(pos, block)` tells the plugin that something was put in or taken out, at
 the end of the tick and once however much changed, so a machine need not look all the time.

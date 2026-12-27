@@ -323,6 +323,8 @@ pub struct Player {
     /// holds the player queues with `stat_later`.
     pub stats: Box<super::stats::Stats>,
     pub stats_later: Vec<(super::stats::Stat, i32)>,
+    /// They came without anything saved of them: this is their first time here.
+    pub newcomer: bool,
     /// What the scoreboard criteria health, food, air, armor, xp and level last saw
     /// (vanilla `lastHealthScore` and its kin), and whether the player was dead then.
     pub scores_seen: [i32; 6],
@@ -834,6 +836,7 @@ impl Player {
             warden: Default::default(),
             stats: Default::default(),
             stats_later: Vec::new(),
+            newcomer: false,
             scores_seen: [i32::MIN; 6],
             scores_of_dead: false,
             turn_ended: u64::MAX,

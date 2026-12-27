@@ -8,8 +8,9 @@ import typing
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 
-from . import server
+from . import _cooldown, server
 from ._convert import convert
+from ._time import ticks
 from .types import BlockPos, CommandPart, CommandSender, CommandTakes, Dimension, Entity, ItemStack, Location, Player
 
 commands: dict[str, "Command"] = {}
@@ -48,6 +49,8 @@ class CommandCall:
         #: What the parts of the command were given, by their names.
         self.given: dict[str, typing.Any] = {}
         self._now = True
+        #: The command whose `cooldown` began with this call.
+        self._used: str | None = None
 
     def __getattr__(self, name):
         # (Whoever has just the player in mind.)
@@ -66,10 +69,17 @@ class CommandCall:
 
     def refuse(self, why: str) -> None:
         """Tells them in red why it cannot be done. It has failed, for command blocks too. (As `raise Refuse(why)` does.)"""
+        self._not_used()
         if self._now:
             server.refuse(why)
         else:
             self.reply(f"§c{why}")
+
+    def _not_used(self) -> None:
+        """Nothing came of it: they need not wait until they can try again."""
+        if self._used:
+            _cooldown.not_used(self.player, self._used)
+            self._used = None
 
 
 #: What the server reads by itself, for parameters of these types.
@@ -177,12 +187,13 @@ def call_name(run) -> str:
 
 
 class Command:
-    def __init__(self, run, name=None, *, description=None, usage=None, aliases=(), op_level=0, permission=None, complete=None, forms=None):
+    def __init__(self, run, name=None, *, description=None, usage=None, aliases=(), op_level=0, permission=None, complete=None, forms=None, cooldown=0):
         self.run = run
         # (`permission="op"`: no permission is called so.)
         if permission == "op" or type(permission) is int:
             op_level, permission = op_level or (2 if permission == "op" else permission), None
         self.name = " ".join(name.split()) if name else run.__name__.strip("_").replace("_", "-")
+        self.cooldown = ticks(cooldown or 0, f"the cooldown of {self.name}")
         #: `home set` is the word `set` of `/home`: the words, and all ways to type them.
         root, *self.words = self.name.split(" ")
         self.ways = [[*self.words[:-1], word] for word in (self.words[-1], *([aliases] if isinstance(aliases, str) else aliases))] if self.words else [[]]
@@ -268,6 +279,20 @@ class Command:
         given, named = [], {}
         if self.for_players and not call.player:
             return call.refuse("A player is required to run this command here")
+        if self.cooldown and call.player:
+            if wait := _cooldown.wait_for(call.player, self.name, self.cooldown):
+                return call.refuse(wait)
+            call._used = self.name
+        try:
+            done = self._run(call, given, named)
+        except BaseException:
+            call._not_used()
+            raise
+        if done is False:
+            call._not_used()
+        return done
+
+    def _run(self, call: CommandCall, given: list, named: dict):
         try:
             for p, type in zip(self.params, self.kinds):
                 there = call.given.get(_named(p), _EMPTY)
@@ -294,17 +319,29 @@ class Command:
             raise self._no_player(call, error)
         if inspect.iscoroutine(result):
             return self._waits(call, result)
-        # A text that comes back is the answer.
-        return call.reply(result) if isinstance(result, str) else result
+        return self._said(call, result)
+
+    @staticmethod
+    def _said(call: CommandCall, result):
+        # A text that comes back is the answer, and so are several, each a line.
+        lines = [result] if isinstance(result, str) else result
+        if not isinstance(lines, (list, tuple)) or not all(isinstance(line, str) for line in lines):
+            return result
+        for line in lines:
+            call.reply(line)
+        return None
 
     async def _waits(self, call: CommandCall, result):
         try:
             said = await result
-            return call.reply(said) if isinstance(said, str) else said
+            if said is False:
+                call._not_used()
+            return self._said(call, said)
         except Refuse as refused:
             call.refuse(str(refused))
-        except (AttributeError, TypeError) as error:
-            raise self._no_player(call, error)
+        except Exception as error:
+            call._not_used()
+            raise self._no_player(call, error) if isinstance(error, (AttributeError, TypeError)) else error
 
     def _no_player(self, call: CommandCall, error: Exception) -> Exception:
         """Whoever wrote the command thought of players only."""
@@ -341,6 +378,7 @@ def command(
     permission: str | None = None,
     complete: Callable[[CommandCall], Iterable[str] | None] | None = None,
     forms: str | Iterable[str | Iterable[str | Mapping[str, typing.Any]]] | None = None,
+    cooldown: int | str = 0,
 ) -> Callable[[Callable[..., typing.Any]], Command]: ...
 def command(name=None, /, **more):
     """Makes a command of a function, whose parameters are what comes after the command's name:
@@ -360,6 +398,9 @@ def command(name=None, /, **more):
     or said to be a `Player` (`def heal(player)`, `def heal(who: Player)`), it is the player who runs it, and nobody else can.
 
     `@command("home set")` is the word `set` behind `/home`, a command of its own with all that one can have.
+
+    `cooldown="1d"` is how long each player waits until they can use it again. They are told how long that still is. It outlasts a
+    restart, and does not begin when the function returns False, refuses or fails. The console never waits.
 
     `forms` are other ways to write it, where the parameters do not say them: lists of words
     (`"give"`) and of names with what is typed there (`{"to": "players"}`, `{"count": {"whole": (1, 64)}}`).

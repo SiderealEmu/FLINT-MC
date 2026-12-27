@@ -1,6 +1,7 @@
 """The SDK as a plugin uses it, with a server that only writes down what it is asked."""
 
 import importlib
+import time
 import unittest
 from types import SimpleNamespace
 
@@ -199,6 +200,11 @@ class Says(unittest.TestCase):
         for by in (7, uuid, "Steve"):
             self.server.get_player(by)
         self.assertEqual([tuple(asked) for asked in self.run_.take()], [("get_player", 7), ("player_by_uuid", uuid), ("find_player", "Steve")])
+        self.server.statistic(7, "play_time")
+        self.server.statistic_of(uuid, "mined")
+        self.assertEqual([tuple(asked) for asked in self.run_.take()], [("statistic", 7, "play_time", ""), ("statistic_of", uuid, "mined", "")])
+        with self.assertRaisesRegex(TypeError, r"server\.statistic_of\(uuid, \.\.\.\) says it"):
+            self.server.statistic(uuid, "mined")
 
     def test_what_an_item_does_beside_its_name(self):
         t, convert = self.t, self.run_.sdk._convert.convert
@@ -478,7 +484,7 @@ class Events(unittest.TestCase):
         # Recipes as the game's files have them.
         first, second, *more = Run("""
             from flint_plugin import *
-            content(recipes={"a": {"pattern": ["R", "S"], "key": {"R": "ruby", "S": "stick"}, "result": "wand"}})
+            content(recipes={"a": {"shape": ["R", "S"], "keys": {"R": "ruby", "S": "stick"}, "result": "wand"}})
             content(recipes=[{"name": "b", "ingredients": ["redstone", "diamond"], "result": {"id": "ruby", "count": 2}}])
             content(recipes=[{"shapeless": ["dirt"], "output": "b"}, {"ingredients": ["stick"], "result": "my:ruby"}])
         """).plugin.content().recipes
@@ -594,7 +600,7 @@ class Events(unittest.TestCase):
             def info(call): "Says it"; return "told"
 
             @command("plain set")
-            def set_it(call): return "set"
+            def set_it(call): return ["set", "twice"]
 
             @delete.complete
             def names(call): return [f"x{call.args}"]
@@ -618,7 +624,7 @@ class Events(unittest.TestCase):
         self.assertEqual(run.command("arena delete x", delete=V.Text("delete"), name=V.Text("x")), [("reply", "x 1")])
         self.assertEqual([asked for asked in run.command("arena admin info", steve) if asked[0] != "has_permission"], [("refuse", "You may not use /arena admin info")])
         self.assertEqual((run.command("plain"), run.answer), ([], t.Outcome.CANCEL))
-        self.assertEqual(run.command("plain set"), [("reply", "set")])
+        self.assertEqual(run.command("plain set"), [("reply", "set"), ("reply", "twice")])
         self.assertEqual(run.events.on_complete(t.CommandSender.CONSOLE, "arena", ["remove", "x"]), ["x['x']"])
 
     def test_settings(self):
@@ -938,6 +944,55 @@ class Waiting(unittest.TestCase):
         run.take()
         run.events.on_quit(steve)
         self.assertEqual(run.take()[0], ("send_message", 1, "None"), "whoever leaves answers no more")
+
+    def test_commands_that_make_players_wait(self):
+        kept = {}
+        run = Run(
+            '''
+            from flint_plugin import *
+
+            @command(cooldown="1h 30m")
+            def kit(player, what: str = ""):
+                if what == "no":
+                    return False
+                if what == "full":
+                    raise Refuse("No room")
+                return "Here" if what != "oh" else 1 / 0
+
+            @command("kit vip", cooldown=100, aliases=["v"])
+            async def vip(call, what: str = ""):
+                return call.refuse("Not now") if what else "More"
+
+            @on.chat
+            def chat(player, message):
+                return message + "!" if message == "hi" else f"[VIP] {player}: {message}"
+            ''',
+            storage_get=kept.get,
+            storage_set=lambda key, value: kept.update({key: value}),
+            storage_delete=lambda key: kept.pop(key, None),
+        )
+        t, steve = run.types, run.player()
+        run.enable()
+        run.take()
+        words = lambda *all: [t.CommandGiven(name, t.CommandValue.Text(value)) for name, value in all]
+
+        def says(*args, sender=t.CommandSender.Player(steve)):
+            values = words(*([("vip", "vip")] if args[:1] == ("vip",) else []), *(("what", one) for one in args if one != "vip"))
+            run.answers["command_values"] = values
+            run.events.on_command(sender, "kit", list(args))
+            return [asked[-1] for asked in run.take() if asked[0] in ("reply", "refuse", "log", "send_message")]
+
+        self.assertEqual((says("no"), says("full")), ([], ["No room"]))
+        self.assertIn("ZeroDivisionError", says("oh")[0])
+        self.assertEqual((says(), says()), (["Here"], ["You can use /kit again in 1 h 30 min"]))
+        self.assertEqual((says("vip", "x"), says("vip"), says("vip")), (["Not now"], ["More"], ["You can use /kit vip again in 5 s"]))
+        self.assertEqual(says(sender=t.CommandSender.CONSOLE), ["A player is required to run this command here"])
+        self.assertEqual([one.rpartition(":")[0] for one in kept], ["cooldown:kit", "cooldown:kit vip"])
+        for left, said in ((200_000, "1 h 30 min"), (3600, "1 h"), (300.5, "5 min 1 s"), (41.1, "42 s")):
+            kept[f"cooldown:kit:{steve.uuid}"] = str(time.time() + left)
+            self.assertEqual(says(), [f"You can use /kit again in {said}"])
+        self.assertEqual(run.events.on_chat(steve, "hi"), t.ChatOutcome.Rewrite("hi!"))
+        self.assertEqual(run.events.on_chat(steve, "ho"), t.ChatOutcome.Format("[VIP] Steve: ho"))
 
     def test_what_places_are_asked(self):
         run = Run(

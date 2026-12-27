@@ -180,7 +180,8 @@ kinds are `mined` (blocks), `crafted`, `used`, `broken`, `picked_up` and `droppe
 
 ```rust
 let stone = p.statistic("mined", "minecraft:stone");
-let hours = p.statistic("custom", "play_time") / 72_000;
+let blocks = p.statistic("mined", "");                    // all of a kind together
+let hours = p.statistic("play_time", "") / 72_000;       // those of `custom` go by their names alone, too
 p.set_statistic("custom", "jump", 0)?;
 for (kind, what, count) in server::statistics(p.id) { /* all that are not 0 */ }
 
@@ -189,6 +190,21 @@ p.grant_advancement("mypack:welcome")?;                  // with its toast and i
 p.grant_step("minecraft:adventure/adventuring_time", "minecraft:plains")?;
 for a in server::advancements() { /* a.id, a.title, a.parent, a.criteria */ }
 ```
+
+**Who has the most of it**, of everybody who was ever here, online or not, `top_statistic` says, and `statistic_of`
+is how much one of them has, by their UUID. `/top` takes no more than this:
+
+```rust
+for (i, r) in server::top_statistic(10, "play_time", "")?.iter().enumerate() {
+    p.send_message(&format!("§6{}. §f{} §7{} h", i + 1, r.name, r.value / 72_000));
+}
+for known in server::known_players() {
+    let deaths = server::statistic_of(&known.uuid, "deaths", "")?;
+}
+```
+
+`p.has_played_before()` is false for who comes for the first time, for as long as they stay: a starter kit, a word to
+everybody who is here.
 
 ### As it is counted
 

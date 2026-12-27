@@ -77,6 +77,7 @@ function numbered(where, value, least, most) {
   const wanted = player ? 'a player or its id' : 'an entity or its id'
   if (typeof value !== 'string') return wanted
   const uuid = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value)
+  if (uuid && where.startsWith('statistic:')) return `${wanted}: server.statisticOf(uuid, ...) says it of anybody by their UUID`
   return `${wanted}: ask server.${uuid ? (player ? 'playerByUuid' : 'entityByUuid') : 'findPlayer'}(...) for it`
 }
 const isObject = value => value !== null && typeof value === 'object'

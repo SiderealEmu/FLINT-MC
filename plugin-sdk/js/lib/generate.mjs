@@ -252,7 +252,7 @@ export function declarations(api) {
       case 's64':
         return saying ? 'number | bigint' : 'bigint'
       case 'option':
-        return `${ts(of, saying)} | undefined`
+        return `${ts(of, saying)}${saying ? ' | null' : ''} | undefined`
       case 'tuple':
         return `[${of.map(t => ts(t, saying)).join(', ')}]${share(type) && saying ? ` | (${ts(of[0], saying)} & { ${share(type)}?: number })` : ''}`
       case 'result':

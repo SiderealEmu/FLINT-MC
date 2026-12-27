@@ -172,6 +172,7 @@ mod plugin_mob_words_tests;
 #[cfg(test)]
 mod plugin_effect_tests;
 mod plugin_belongings;
+mod plugin_tops;
 pub(crate) use plugin_belongings::read_data;
 mod plugin_fallen;
 #[cfg(test)]
@@ -3382,6 +3383,7 @@ impl Sim {
         let mut p = Player::new(snap, tx, self.s.gamemode);
         p.language = language;
         p.played_on = played_on;
+        p.newcomer = saved.is_none();
         p.snap.op = self.cmd.admin.level(uuid, &name) >= 2;
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {

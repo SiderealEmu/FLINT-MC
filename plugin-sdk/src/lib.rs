@@ -2246,6 +2246,10 @@ impl Player {
     pub fn client(&self) -> Option<PlayerClient> {
         server::get_client(self.id)
     }
+    /// Whether they were on this server before they joined this time.
+    pub fn has_played_before(&self) -> bool {
+        server::has_played_before(self.id)
+    }
     /// For how long they have done nothing: no step, no click, no word, no look around.
     pub fn idle(&self) -> std::time::Duration {
         std::time::Duration::from_secs(server::idle_time(self.id).into())
@@ -2484,7 +2488,8 @@ impl Player {
         server::enchantment_level(self.id, id)
     }
     /// One of their statistics: `player.statistic("mined", "minecraft:stone")`,
-    /// `("killed", "minecraft:zombie")`, `("custom", "jump")`. 0 if there is no such statistic.
+    /// `("killed", "minecraft:zombie")`, `("play_time", "")`, `("mined", "")` for every block. 0 if there
+    /// is no such statistic.
     pub fn statistic(&self, kind: &str, what: &str) -> i32 {
         server::statistic(self.id, kind, what).unwrap_or(0)
     }

@@ -148,6 +148,7 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - `False`: it does not, where the event can be cancelled;
 - for those that take more, what they take: `return ChatOutcome.Rewrite(message.upper())`, `return LoginOutcome.Deny("Closed today")`.
   The value alone will do where it can mean only that: `return amount / 2` for `on.damage`, `return message.strip()` for `on.chat`.
+  A text for `on.chat` that names the player is the whole line: `return f"[VIP] {player}: {message}"`.
 
 `@on.enable` is for what is to happen when the server starts (or the plugin is loaded again), `@on.disable` for when it
 stops. If `on.enable` raises something, the plugin does not run. If another function does, the error is logged and the
@@ -210,7 +211,7 @@ and complete it, and a line that does not fit never gets to the function:
 | `*, reason: str` | the rest of the line as one text |
 
 A parameter with a default may be left out. `raise Refuse("Not now")` tells them why not, in red, and the command has failed;
-a function that returns `False` shows how it is used, and a text it returns is the answer. A command with several ways to write it says them itself, and what was
+a function that returns `False` shows how it is used, and a text it returns is the answer (a list of texts: its lines). A command with several ways to write it says them itself, and what was
 not typed is `None` or the default:
 
 ```python
@@ -246,6 +247,8 @@ def homes(call):
     return [row["name"] for row in db.all("SELECT name FROM homes WHERE owner = ?", call.player.uuid)]
 ```
 
+`@command(cooldown="1d")` is how long each player waits until they can use it again: they are told how long that still is. It outlasts a
+restart, and does not begin when the function returns `False`, does `raise Refuse("No room")` or fails.
 The other options are `description`, `usage` and `permission`; `@command("name")` where the function is called something else.
 
 ## Waiting
@@ -443,6 +446,9 @@ found = db.get("SELECT * FROM homes WHERE owner = ? AND name = ?", player.uuid, 
 ```
 
 The values can be one tuple or list as well (`(player.uuid, "home")`), or have names: `WHERE owner = :owner`, `{"owner": player.uuid}`.
+
+What the game counts itself needs no keeping: `player.statistic("deaths")`, `player.statistic("mined")` for all blocks, and
+`server.top_statistic(10, "play_time")` for a list of who has the most, online or not (`name`, `uuid`, `value`; a time is in ticks).
 
 On an item stands what its `components` say: `ItemStack("tripwire_hook", name="Key", components={"custom_data": {"door": 3}})`,
 and `item_data(item).get("door")` reads it ([what else an item has](../guide/items.md#what-else-an-item-has)).

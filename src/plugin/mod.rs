@@ -1030,6 +1030,17 @@ pub trait Host {
     fn statistics(&self, id: i32) -> Vec<(String, String, i32)> {
         Vec::new()
     }
+    /// Of somebody by their UUID, online or not.
+    fn statistic_of(&mut self, uuid: &str, kind: &str, what: &str) -> Result<i32, String> {
+        Ok(0)
+    }
+    /// Who has the most of something, online or not.
+    fn top_statistic(&mut self, most: u32, kind: &str, what: &str) -> Result<Vec<Ranked>, String> {
+        Ok(Vec::new())
+    }
+    fn has_played_before(&self, id: i32) -> bool {
+        false
+    }
     fn set_statistic(&mut self, id: i32, kind: &str, what: &str, value: i32) -> Result<(), String> {
         Ok(())
     }
@@ -1121,8 +1132,16 @@ pub trait Host {
     fn set_ender_slot(&mut self, id: i32, slot: u8, item: Option<&ItemStack>) -> Result<(), String> {
         Err("not supported".into())
     }
+    /// All 27 slots at once.
+    fn set_ender_chest(&mut self, id: i32, items: &[Option<ItemStack>]) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn container(&mut self, pos: BlockPos) -> Option<Vec<Option<ItemStack>>> {
         None
+    }
+    /// All slots of a container at once.
+    fn set_container(&mut self, pos: BlockPos, items: &[Option<ItemStack>]) -> Result<(), String> {
+        Err("not supported".into())
     }
     fn set_container_slot(&mut self, pos: BlockPos, slot: u32, item: Option<&ItemStack>) -> Result<(), String> {
         Err("not supported".into())

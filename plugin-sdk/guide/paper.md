@@ -121,6 +121,7 @@ Those with the same name are left out: `BlockBreakEvent` is `on_block_break`. Th
 | There | Here |
 | --- | --- |
 | `Bukkit.getOnlinePlayers`, `getPlayer`, `getOfflinePlayer` | `server::online_players`, `server::find_player`, `KnownPlayer::find` |
+| `player.hasPlayedBefore`, `getStatistic` (also of an `OfflinePlayer`) | `player.has_played_before`, `player.statistic`, `server::statistic_of`; `server::top_statistic` says who has the most |
 | `Bukkit.dispatchCommand`, with a sender of `createCommandSender` | `server::run_command`, `run_command_as`, and `run_quietly`, which says whether it worked |
 | `Bukkit.getScheduler().runTaskLater`, `runTaskTimer` | [`tasks::after`, `tasks::every`](events.md#later-and-waiting-for-an-answer), or `server::schedule` with `on_timer` |
 | Cron-like tasks ("every day at 5:00") | [`server::schedule_at`](events.md#times-of-the-day) |

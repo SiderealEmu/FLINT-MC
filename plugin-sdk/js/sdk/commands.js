@@ -1,7 +1,7 @@
 // The commands that a plugin object holds, and what they are made of: `home: { run() {}, set: { run() {} }, delete() {} }` is
 // `/home`, `/home set` and `/home delete`.
 import { types } from 'flint:tables'
-import { convert } from './convert.js'
+import { convert, ticks } from './convert.js'
 import { formsOf, formsOfArgs } from './forms.js'
 
 // A part of a command: `'give'` is that word, `{ count: { whole: [1, 64] } }` has a name and what it takes.
@@ -51,7 +51,14 @@ function partsOf(command, name, where, names) {
     more.opLevel ??= more.permission === 'op' ? 2 : more.permission
     delete more.permission
   }
+  const cooldown = more.cooldown === undefined ? 0 : ticks(more.cooldown, `${where}.cooldown`)
+  delete more.cooldown
   let [left, last] = [{}]
+  // (`args: '<to:player> <amount:1..64>'` says it as `forms` does.)
+  if (forms === undefined && typeof more.args === 'string') {
+    forms = more.args
+    delete more.args
+  }
   if (forms === undefined && more.args !== null && typeof more.args === 'object') {
     ;({ forms, left, last } = formsOfArgs(more.args, `${where}.args`))
     delete more.args
@@ -62,7 +69,7 @@ function partsOf(command, name, where, names) {
   const fixed = new Set(spec.forms.flat().filter(part => part.takes.tag === 'word').map(part => part.name))
   // (`run({ player, name = 'home' })`: what is left out is not there, whatever else is called so.)
   const none = Object.fromEntries(spec.forms.flatMap(form => form.filter(part => !fixed.has(part.name)).map(part => [part.name, undefined])))
-  const parts = names.map(words => ({ words, run, complete, typed, fixed, none, left, last, opLevel, permission }))
+  const parts = names.map(words => ({ words, run, complete, typed, fixed, none, left, last, opLevel, permission, cooldown, called: names[0] }))
   const ways = typed ? spec.forms : run ? [[], [rest]] : [[]]
   const all = names.flatMap(words => ways.map(way => [...words.map(word), ...way]))
   for (const [name, one] of inner) {

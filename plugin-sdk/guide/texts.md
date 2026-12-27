@@ -129,7 +129,7 @@ let line = words::fill_in(self, &settings::text("greeting"), Some(&player));
 ```
 
 - The game has words of its own: `{player}`, `{player.health}`, `{player.world}`, `{player.ping}`,
-  `{player.prefix}`, `{player.score:kills}`, `{player.statistic:custom/deaths}`, `{server.online}`,
+  `{player.prefix}`, `{player.score:kills}`, `{player.statistic:deaths}`, `{server.online}`,
   `{server.tps}`, `{server.time}` and more. `/plugins words` lists them with those of all plugins,
   and `/plugins words Hello {player}` tries a text out. `server::known_words` has the list.
 - `{word|otherwise}` says what stands there when there is nothing to say, or no such word:
