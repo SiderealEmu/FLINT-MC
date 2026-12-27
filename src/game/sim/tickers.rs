@@ -32,6 +32,8 @@ enum Sleep {
     Awake,
     /// Until its turn in this round.
     Until(u64),
+    /// The same, or until something it watches changes.
+    Beside(u64),
     /// Until something it watches changes.
     Rest { items: bool, vehicles: bool },
 }
@@ -237,7 +239,9 @@ impl Tickers {
         let mut due = std::mem::take(&mut self.due[(self.round % AHEAD) as usize]);
         for id in due.drain(..) {
             // (Somebody may have woken it since, or its slot is another's now.)
-            if self.slots[id as usize].sleep == Sleep::Until(self.round) {
+            if let Sleep::Until(r) | Sleep::Beside(r) = self.slots[id as usize].sleep
+                && r == self.round
+            {
                 self.call(id);
             }
         }
@@ -313,9 +317,19 @@ impl Tickers {
 
     /// The machine whose turn it is has nothing to do for so many rounds.
     pub fn wait(&mut self, rounds: i32) {
+        self.sleeps_until(rounds, Sleep::Until);
+    }
+
+    /// The same as long as nothing changes that it watches (see `rest`; items and vehicles do not count).
+    pub fn wait_beside(&mut self, rounds: i32, r: &Rest) {
+        self.watch(self.order[self.turn.0 as usize], r);
+        self.sleeps_until(rounds, Sleep::Beside);
+    }
+
+    fn sleeps_until(&mut self, rounds: i32, how: impl Fn(u64) -> Sleep) {
         let id = self.order[self.turn.0 as usize];
         let until = self.round + (rounds as u64).min(AHEAD - 1);
-        self.slots[id as usize].sleep = Sleep::Until(until);
+        self.slots[id as usize].sleep = how(until);
         self.due[(until % AHEAD) as usize].push(id);
         self.lie_down();
     }
@@ -324,6 +338,14 @@ impl Tickers {
     /// of the blocks it watches, the containers of theirs: whoever calls this asks them to.)
     pub fn rest(&mut self, r: &Rest) {
         let id = self.order[self.turn.0 as usize];
+        self.watch(id, r);
+        self.bowls += r.items as u32;
+        self.berths += r.vehicles as u32;
+        self.slots[id as usize].sleep = Sleep::Rest { items: r.items, vehicles: r.vehicles };
+        self.lie_down();
+    }
+
+    fn watch(&mut self, id: u32, r: &Rest) {
         let seen = &r.seen[..r.n];
         if self.slots[id as usize].watch.as_ref().is_none_or(|w| w.at[..w.n as usize] != *seen) {
             self.unwatch(id);
@@ -333,10 +355,6 @@ impl Tickers {
             }
             self.slots[id as usize].watch = Some(Box::new(w));
         }
-        self.bowls += r.items as u32;
-        self.berths += r.vehicles as u32;
-        self.slots[id as usize].sleep = Sleep::Rest { items: r.items, vehicles: r.vehicles };
-        self.lie_down();
     }
 
     fn lie_down(&mut self) {
@@ -398,7 +416,7 @@ impl Tickers {
         let mut link = self.watchers.get(p).copied().unwrap_or(NONE);
         while link != NONE {
             let id = link >> 3;
-            if matches!(self.slots[id as usize].sleep, Sleep::Rest { .. }) {
+            if matches!(self.slots[id as usize].sleep, Sleep::Rest { .. } | Sleep::Beside(_)) {
                 self.call(id);
             }
             link = self.slots[id as usize].watch.as_ref().map_or(NONE, |w| w.next[(link & 7) as usize]);
@@ -407,7 +425,7 @@ impl Tickers {
 
     /// Whether somebody rests beside this and counts on being told when it changes.
     pub fn is_watched(&self, p: &P) -> bool {
-        self.watching(p).any(|id| matches!(self.slots[id as usize].sleep, Sleep::Rest { .. }))
+        self.watching(p).any(|id| matches!(self.slots[id as usize].sleep, Sleep::Rest { .. } | Sleep::Beside(_)))
     }
 
     pub fn wants_items(&self) -> bool {
@@ -445,7 +463,8 @@ mod tests {
     enum Does {
         Works,
         Waits(u64),
-        Rests { seen: Vec<P>, items: bool },
+        /// (Until a round at the latest, if there is one.)
+        Rests { seen: Vec<P>, items: bool, until: Option<u64> },
     }
 
     /// Machines that work, wait, rest, come and go by chance: everyone the plain account says has
@@ -473,7 +492,7 @@ mod tests {
                 let swept = if round % SWEEP == 0 && !plain.is_empty() { (round / SWEEP) as usize % plain.len().div_ceil(64) } else { usize::MAX };
                 let mut from = 0;
                 for (i, p) in plain.keys().copied().collect::<Vec<_>>().into_iter().enumerate() {
-                    let due = called.contains(&p) || matches!(plain[&p], Does::Works) || plain[&p] == Does::Waits(round);
+                    let due = called.contains(&p) || matches!(plain[&p], Does::Works) || plain[&p] == Does::Waits(round) || matches!(plain[&p], Does::Rests { until: Some(u), .. } if u == round);
                     if t.next(from) != Some(i) {
                         assert!(!due && i / 64 != swept, "seed {seed} round {round}: {p:?} has no turn, and {:?}", plain[&p]);
                         assert_eq!(t.last_turn(&p), Some(round - 1));
@@ -502,8 +521,16 @@ mod tests {
                             for _ in 0..r.int(WATCHED as i32) {
                                 rest.saw(place(&mut r));
                             }
-                            t.rest(&rest);
-                            plain.insert(p, Does::Rests { seen: rest.seen[..rest.n].to_vec(), items: rest.items });
+                            let mut until = None;
+                            if r.int(3) == 0 {
+                                rest.items = false;
+                                let n = 1 + r.int(AHEAD as i32 - 1);
+                                t.wait_beside(n, &rest);
+                                until = Some(round + n as u64);
+                            } else {
+                                t.rest(&rest);
+                            }
+                            plain.insert(p, Does::Rests { seen: rest.seen[..rest.n].to_vec(), items: rest.items, until });
                         }
                     }
                 }

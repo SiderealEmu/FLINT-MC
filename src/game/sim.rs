@@ -4066,6 +4066,7 @@ impl Sim {
                 }
                 super::machine::Machine::Campfire(_) => {
                     self.tick_campfire(pos);
+                    self.campfire_rests(i, pos);
                     continue;
                 }
                 super::machine::Machine::Beacon(_) => {
@@ -4159,7 +4160,15 @@ impl Sim {
 
     /// The machine whose turn it is has nothing to do until something changes.
     fn rests(&mut self, r: &tickers::Rest) {
-        self.tickers.rest(r);
+        self.rests_for(r, None);
+    }
+
+    /// The same, or for so many rounds at most.
+    fn rests_for(&mut self, r: &tickers::Rest, rounds: Option<i32>) {
+        match rounds {
+            Some(n) => self.tickers.wait_beside(n, r),
+            None => self.tickers.rest(r),
+        }
         for p in &r.seen[..r.n] {
             self.world.watch_block(*p);
             self.containers.watch(p);
@@ -4172,6 +4181,7 @@ impl Sim {
         match self.containers.machine(pos).and_then(|c| c.machine.as_mut()) {
             Some(super::machine::Machine::Hopper(h)) => h.asleep = false,
             Some(super::machine::Machine::Furnace(f)) => f.asleep = None,
+            Some(super::machine::Machine::Campfire(f)) => f.asleep = None,
             _ => {}
         }
         self.tickers.wake(pos);
@@ -4225,6 +4235,10 @@ impl Sim {
             }
             match self.containers.get(&pos).and_then(|c| Some((c.machine.clone()?, c.items.clone()))) {
                 Some((super::machine::Machine::Hopper(h), _)) => assert!(h.cooldown <= 0 && self.hopper_finds_nothing(pos), "the hopper at {pos:?} sleeps and has something to do"),
+                Some((super::machine::Machine::Campfire(f), _)) => {
+                    let lit = registry().prop(self.bs(pos), "lit") == Some("true");
+                    assert!(!lit && (f.asleep.is_some() || f.progress.iter().all(|&p| p <= 0)), "the campfire at {pos:?} sleeps and has something to do");
+                }
                 Some((mut m, mut items)) => {
                     let was = (m.data(), items.clone());
                     let out = m.tick(&mut items, crate::plugin::Say::Usual, None);

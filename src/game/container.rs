@@ -123,6 +123,7 @@ impl BlockInv {
     pub fn unsaved(&self) -> bool {
         let counts = match &self.machine {
             Some(Machine::Furnace(f)) => f.asleep.is_some(),
+            Some(Machine::Campfire(f)) => f.asleep.is_some(),
             Some(Machine::Hopper(h)) => h.asleep && h.cooldown > 0,
             _ => false,
         };

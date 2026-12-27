@@ -682,7 +682,7 @@ impl Sim {
             e.towards_closest_space(&room.v, [e.pos[0], (bb.min[1] + bb.max[1]) / 2.0, e.pos[2]], speed);
             e.told.due = true;
         }
-        let (old, fall) = (e.pos, e.vel[1]);
+        let (old, before, fall) = (e.pos, e.vel, e.vel[1]);
         let Some(hit) = self.light_move(id, old, room) else { return };
         let Some(e) = self.entities.get_mut(&id) else { return };
         let f = e.ground_friction(&room.v) as f64;
@@ -694,7 +694,10 @@ impl Sim {
         if e.age >= DESPAWN_AGE {
             self.remove_light(id);
             room.gone.push(id);
+            return;
         }
+        let factor = e.speed_factor(&room.v) as f64;
+        self.item_settles(id, old, before[0] * before[0] + before[2] * before[2], factor, f);
     }
 
     /// `ExperienceOrb.followNearbyPlayer`: the nearest player within 8 blocks pulls it in.
