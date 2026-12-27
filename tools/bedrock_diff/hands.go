@@ -18,7 +18,7 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-// order is one line of what the hands are told: turn the head, click a block or break one.
+// order is one line of what the hands are told: turn the head, click a block or break one, or a deed (deeds.go).
 type order struct {
 	Do         string
 	Yaw, Pitch float32
@@ -27,12 +27,21 @@ type order struct {
 	Face       int32
 	Spot       [3]float32
 	Place      [3]float64
+	// Of deeds: whom, how many ticks it takes, the keys held down, places in screens, how many, and words.
+	Who               string
+	Ticks             int
+	Forward, Strafe   float64
+	Jump, Sprint      bool
+	From, To          string
+	Slot, Into, Count int
+	Text              string
 }
 
 func hands(args []string) int {
 	fs := flag.NewFlagSet("hands", flag.ExitOnError)
 	url := fs.String("url", "http://"+localIP()+":19132", "where the server listens for Bedrock")
 	name := fs.String("name", "Clicker", "the player's name")
+	deeds := fs.Bool("deeds", false, "walk, fall and do what deeds.go knows, a line for each")
 	_ = fs.Parse(args)
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError + 4}))
 	c, err := Dial(context.Background(), "flint", *url, *name, log)
@@ -41,7 +50,7 @@ func hands(args []string) int {
 		return 2
 	}
 	defer c.Close()
-	c.State(func() { c.forget, c.still = true, true })
+	c.State(func() { c.forget, c.still = !*deeds, !*deeds })
 	c.Ticks(40)
 	fmt.Println("here")
 	in := bufio.NewScanner(os.Stdin)
@@ -53,6 +62,14 @@ func hands(args []string) int {
 		}
 		if o.Do == "bag" {
 			c.State(func() { fmt.Println(c.bag()) })
+			continue
+		}
+		if *deeds {
+			if problem := c.deed(o); problem != "" {
+				fmt.Println("PROBLEM:", problem)
+			} else {
+				fmt.Println("done")
+			}
 			continue
 		}
 		c.follow(o)

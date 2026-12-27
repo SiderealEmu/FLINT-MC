@@ -1,0 +1,5 @@
+# What plugins hear of a player of one edition only, and why that has to be so.
+# act: who event, who event
+
+# A Bedrock player raises a shield by sneaking, a Java player with the use button.
+blocks an arrow: Java onInteract, Bedrock onToggleSneak
