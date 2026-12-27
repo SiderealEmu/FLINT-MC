@@ -119,8 +119,22 @@ def tables(api: Api, defaults: dict, unnamed: Iterable[str] = ()) -> str:
     events = {snake(e.name.removeprefix("on-")): (snake(e.name), [snake(p.name) for p in e.params], compact(api, e.result)) for e in api.events}
     # What else plugins may call an event, as other servers do.
     others = {snake(word): [snake(one.removeprefix("on-")) for one in meant] for word, meant in defaults.get("elsewhere", {}).items()}
-    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "others": others, "unnamed": frozenset(unnamed)}
+    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "others": others, "unnamed": frozenset(unnamed), "instead": instead_of(defaults)}
     return "".join(f"{name} = {value!r}\n" for name, value in parts.items())
+
+
+def instead_of(defaults: dict) -> dict[str, str]:
+    """What does here what other servers' functions do: names of functions with spaces between them, or a sentence. With
+    each the others' names for it, in small letters without `_`."""
+
+    def name(found):
+        what, one = found.groups()
+        return snake(one) if what == "." else f"on.{snake(one)}" if what else f"server.{snake(one)}"
+
+    def say(meant):
+        return snake(meant) if re.fullmatch("[a-z- ]+", meant) else re.sub(r"\{([.!]?)([a-z-]+)\}", name, meant)
+
+    return {say(meant): theirs.replace("-", "") for meant, theirs in defaults.get("instead", {}).items()}
 
 
 # ----- what editors read -----
@@ -400,9 +414,14 @@ def stray_defaults(api: Api, defaults: dict) -> list[str]:
     all = {t.name: {m.name for m in t.members} for t in api.types.values() if t.kind == "record"}
     timed = {t.name: [m.name for m in t.members] for t in api.types.values()} | {f.name: [p.name for p in f.params] for f in api.functions}
     stray = [f"{name}.{one}" for name, own in defaults.get("times", {}).items() for one in own if one not in timed.get(name, ())]
-    stray += [f"{type}.{field}" for type, fields in defaults.items() if type not in ("calls", "times", "elsewhere") for field in fields if field not in all.get(type, ())]
+    stray += [f"{type}.{field}" for type, fields in defaults.items() if type not in ("calls", "times", "elsewhere", "instead") for field in fields if field not in all.get(type, ())]
     told = {e.name for e in api.events} | {"enable", "disable", "every"}
     stray += [f"{word}: {one}" for word, meant in defaults.get("elsewhere", {}).items() for one in meant if one not in told or f"on-{word}" in told]
+    calls, happens = {f.name for f in api.functions}, {e.name for e in api.events}
+    for meant, theirs in defaults.get("instead", {}).items():
+        ours = meant.split() if re.fullmatch("[a-z- ]+", meant) else re.findall(r"\{([a-z-]+)\}", meant)
+        stray += [one for one in ours if one not in calls] + [one for one in theirs.split() if one in calls]
+        stray += [one for one in re.findall(r"\{!([a-z-]+)\}", meant) if f"on-{one}" not in happens]
     # (Only the last values of a call can be left out.)
     last = {f.name: {p.name for p, left in zip(f.params, when_left_off(api, defaults, f)) if left is not MISSING} for f in api.functions}
     return stray + [f"{call}({value})" for call, values in defaults.get("calls", {}).items() for value in values if value not in last.get(call, ())]

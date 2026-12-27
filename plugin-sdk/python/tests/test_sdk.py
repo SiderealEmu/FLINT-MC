@@ -127,10 +127,17 @@ class Says(unittest.TestCase):
         self.assertEqual(said(lambda: self.server.give_item(1, "diamond", 5)), 'TypeError: give_item takes 2 values (player, item), not 3: ItemStack("diamond", 5) is one value')
         self.assertEqual(said(lambda: self.server.teleport(1, 0, 64, 0)), "TypeError: teleport takes 2 values (entity, to), not 4: (0, 64, 0) is one value")
         self.assertIn("did you mean storage[\"visits\"] = 3", said(lambda: self.run_.sdk.storage.set("a", 1)))
-        self.assertEqual(said(lambda: self.server.sendMessage(steve, "Hi")), "AttributeError: the server has no `sendMessage`: did you mean send_message?")
+        self.assertEqual(said(lambda: self.server.sendMessage(steve, "Hi")), "AttributeError: the server has no `sendMessage`: did you mean server.send_message?")
+        # What other servers call it.
+        self.assertEqual(said(lambda: self.server.ban_player("Steve")), "AttributeError: the server has no `ban_player`: did you mean server.add_ban?")
+        self.assertEqual(said(lambda: self.server.kick_player(steve)), "AttributeError: the server has no `kick_player`: did you mean server.kick?")
+        self.assertTrue(said(lambda: self.server.mute(steve)).endswith("a `on.chat` that returns false lets them say nothing"))
+        self.assertTrue(said(lambda: steve.heal()).endswith("did you mean server.set_health(entity, ...)?"))
+        self.assertTrue(said(lambda: steve.getMaxHealth()).endswith("a player has it, and so has an entity: `max_health`"))
+        self.assertEqual(said(lambda: Bukkit.broadcastMessage("Hi")), "NameError: there is no Bukkit: did you mean server.broadcast?")  # noqa: F821
         self.assertEqual(said(lambda: steve.nam), "AttributeError: 'types.SimpleNamespace' object has no attribute 'nam'. Did you mean: 'name'?")
         self.assertEqual(said(lambda: self.run_.sdk.after(5, 5)), "TypeError: after: what to do is missing. A function belongs there: after(20, tick)")
-        with self.assertRaisesRegex(AttributeError, "did you mean send_message"):
+        with self.assertRaisesRegex(AttributeError, "did you mean server.send_message"):
             self.server.send_mesage
         with self.assertRaisesRegex(AttributeError, "Dimension has no MOON: it has OVERWORLD"):
             t.Dimension.MOON

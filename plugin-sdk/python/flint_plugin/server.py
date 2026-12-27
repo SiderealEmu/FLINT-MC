@@ -6,6 +6,7 @@ import flint_server as _raw
 from componentize_py_types import Err as _Err
 
 from . import _convert, types as _types
+from ._meant import hint as _hint
 
 __all__ = list(_tables.functions)
 
@@ -62,13 +63,11 @@ def _make(name, params, fallible):
 
 
 def __getattr__(name):
-    from difflib import get_close_matches
-
     # (What the file names is what the server's owner is told that the plugin may do.)
     if name in _tables.unnamed:
         raise AttributeError(f"server.{name} was found nowhere in the plugin's code when it was built, so its file does not ask for it. Write the name out: server.{name}(...)")
-    close = get_close_matches(name, __all__, 3)
-    raise AttributeError(f"the server has no `{name}`{f': did you mean {', '.join(close)}?' if close else ''}")
+    said = None if name.startswith("__") else _hint(name, __all__, _tables.instead)
+    raise AttributeError(f"the server has no `{name}`{f': {said}' if said else ''}")
 
 
 for _name, (_params, _fallible) in _tables.functions.items():

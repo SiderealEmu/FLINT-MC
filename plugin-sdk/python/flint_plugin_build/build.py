@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import ast
-import difflib
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from .generate import Stubs, read_defaults, tables
+from .generate import Stubs, instead_of, read_defaults, tables
 from .wit import Api, read_wit, snake, wit_of
 
 HERE = Path(__file__).resolve().parent
@@ -138,7 +138,7 @@ def own_files(folder: Path) -> list[Path]:
 def unknown_in(folder: Path, known: list[str]) -> list[str]:
     """What the plugin's files call of `server` that is no call of it, each with its place. What they look for
     first (`hasattr(server, "new_call")`) is left out."""
-    odd = []
+    odd, calls, hint = [], instead_of(defaults()), runpy.run_path(str(SDK / "_meant.py"))["hint"]
     for file in own_files(folder):
         text = file.read_text("utf-8", "replace")
         try:
@@ -154,8 +154,8 @@ def unknown_in(folder: Path, known: list[str]) -> list[str]:
             if not isinstance(call, ast.Attribute) or not isinstance(call.value, ast.Name) or call.value.id != "server":
                 continue
             if call.attr not in known and not re.search(rf"[\"']{re.escape(call.attr)}[\"']", text):
-                close = ", ".join(f"server.{name}" for name in difflib.get_close_matches(call.attr, known, 3))
-                odd.append((file, node.lineno, f"there is no server.{call.attr}" + (f": did you mean {close}?" if close else "")))
+                said = hint(call.attr, known, calls)
+                odd.append((file, node.lineno, f"there is no server.{call.attr}" + (f": {said}" if said else "")))
     return [f"{file.relative_to(folder)}:{line}: {why}" for file, line, why in sorted(odd)]
 
 
