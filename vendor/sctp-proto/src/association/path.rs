@@ -10,9 +10,11 @@
 //! Lost packets are found by time (RACK, RFC 8985) in `Association::detect_losses`; this
 //! file only keeps the state for that.
 
+use super::known::{Known, Line};
 use crate::chunk::chunk_payload_data::ChunkPayloadData;
 use crate::util::sna32lt;
 use alloc::collections::VecDeque;
+use alloc::sync::Arc;
 use core::time::Duration;
 use std::time::Instant;
 
@@ -47,6 +49,11 @@ const INITIAL_PACKETS: u32 = 32;
 /// The window that a slow line keeps in any case, and the least there is.
 const SMALL_PACKETS: u32 = 10;
 const MIN_PACKETS: u32 = 4;
+
+/// Who was here before starts with this share of what their line held then,
+const RESUME_SHARE: f64 = 0.5;
+/// but with at most this many bytes.
+const RESUME_MOST: f64 = 1024.0 * 1024.0;
 
 /// How things stood when a chunk was last sent; kept with the chunk.
 #[derive(Debug, Clone, Copy, Default)]
@@ -115,6 +122,18 @@ pub(crate) struct Path {
     cap: Option<f64>,
     /// When the next chunk may go.
     release: Option<Instant>,
+
+    /// Where the line's speed is kept for the next visit.
+    known: Option<Arc<Known>>,
+    /// What was kept of the last visit, until it was made use of.
+    before: Option<Line>,
+    /// While the start relies on it: that, and what will have arrived when the line has shown
+    /// that it still carries it.
+    trusting: Option<(Line, u64)>,
+    /// The fastest stretch so far, and where the current one began (`stretch`): bytes
+    /// arrived, when we heard so, when the newest of them was sent.
+    fastest: f64,
+    stretch: Option<(u64, Instant, Instant)>,
 }
 
 impl Default for Path {
@@ -147,6 +166,21 @@ impl Path {
             regain: 0,
             cap: None,
             release: None,
+            known: None,
+            before: None,
+            trusting: None,
+            fastest: 0.0,
+            stretch: None,
+        }
+    }
+
+    /// With what is known of the line from before (`with_known`).
+    pub(crate) fn knowing(mtu: u32) -> Self {
+        let known = Known::current();
+        Path {
+            before: known.as_ref().and_then(|k| k.get()),
+            known,
+            ..Path::new(mtu)
         }
     }
 
@@ -193,7 +227,9 @@ impl Path {
             Phase::Startup => {
                 // Speeds measured while there was little to send are far too low.
                 let by_window = f64::from(window) / self.srtt.as_secs_f64().max(1e-4);
-                return Some(STARTUP_GAIN * speed.max(by_window));
+                let pace = STARTUP_GAIN * speed.max(by_window);
+                // Not faster than the line was, until it has shown that it still is.
+                return Some(self.trusting.map_or(pace, |t| pace.min(t.0.speed)));
             }
             Phase::Drain => DRAIN_GAIN,
             Phase::Steady(step, _) => PROBE_GAINS[step],
@@ -309,8 +345,93 @@ impl Path {
                 self.filled = self.full_rounds >= 3;
             }
         }
+        if !self.filled && self.known.is_some() && newest.first_try {
+            self.measure_stretch(now, newest.sent);
+        }
         self.next_phase(now, pipe, probe_due && !s.limited);
-        self.window(bytes, window)
+        let window = self.window(bytes, window);
+        let window = self.resume(pipe, window, s.limited);
+        if round_start && (self.filled || self.trusting.is_none()) {
+            self.keep();
+        }
+        window
+    }
+
+    /// Careful Resume (RFC 9959): once a few words have made it there and back, and that took
+    /// about as long as it did the last time, the window opens at once to a part of what
+    /// the line held then. Returns the new window. `limited`: there was little to send.
+    fn resume(&mut self, pipe: usize, window: u32, limited: bool) -> u32 {
+        if let Some((line, until)) = self.trusting {
+            if self.filled {
+                self.trusting = None;
+            } else if self.delivered >= until {
+                self.trusting = None;
+                if limited || self.fastest > line.speed / 2.0 {
+                    // It does. What a short visit sees of it is less than that.
+                    if let Some(k) = &self.known {
+                        k.set(line, false);
+                    }
+                } else {
+                    // All of it came, but slowly: a long queue took it. The line is full.
+                    self.filled = true;
+                }
+            }
+        }
+        if self.filled {
+            self.before = None;
+        }
+        let (Some(line), Some(rtt)) = (self.before, self.min_rtt()) else {
+            return window;
+        };
+        self.before = None;
+        // Another line than the last time.
+        if rtt < line.rtt / 2 || rtt > line.rtt * 10 {
+            return window;
+        }
+        let jump = (line.speed * line.rtt.min(rtt).as_secs_f64() * RESUME_SHARE).min(RESUME_MOST);
+        if jump <= f64::from(window) {
+            return window;
+        }
+        // Whoever comes along the same line meanwhile starts as if nothing were known; and when
+        // this goes wrong, so do they.
+        if self.known.as_ref().and_then(|k| k.take()).is_none() {
+            return window;
+        }
+        self.trusting = Some((line, self.delivered + pipe as u64 + jump as u64));
+        jump as u32
+    }
+
+    /// How fast a stretch of packets came through. While the start doubles, a whole round trip is
+    /// mostly waiting: a short visit ends before `speed` has come near what the line carries, but
+    /// the packets of each round trip pass it closely one after the other. This is good enough for
+    /// the next visit, which begins with half of it.
+    fn measure_stretch(&mut self, now: Instant, sent: Instant) {
+        let least = (self.min_rtt().unwrap_or_default() / 16).max(Duration::from_millis(10));
+        if let Some((delivered, heard, from)) = self.stretch {
+            let span = now
+                .saturating_duration_since(heard)
+                .max(sent.saturating_duration_since(from));
+            let bytes = self.delivered - delivered;
+            if span < least || bytes < u64::from(INITIAL_PACKETS * self.mtu) {
+                return;
+            }
+            self.fastest = self.fastest.max(bytes as f64 / span.as_secs_f64());
+        }
+        self.stretch = Some((self.delivered, now, sent));
+    }
+
+    /// Keep what the line carries for the next visit.
+    fn keep(&self) {
+        let (Some(known), Some(rtt)) = (&self.known, self.min_rtt()) else {
+            return;
+        };
+        let speed = if self.filled { self.speed() } else { self.fastest.max(self.speed()) };
+        if speed * rtt.as_secs_f64() * RESUME_SHARE > f64::from(INITIAL_PACKETS * self.mtu) {
+            known.set(Line { speed, rtt }, self.filled);
+        } else if self.filled {
+            // The first window is as much as this line needs.
+            known.take();
+        }
     }
 
     fn take_speed(&mut self, speed: f64) {
