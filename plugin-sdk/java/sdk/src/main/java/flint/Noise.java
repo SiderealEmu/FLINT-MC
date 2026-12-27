@@ -12,7 +12,27 @@ package flint;
  * }</pre>
  */
 public final class Noise {
+    /** The twelve directions from the middle of a cube to its edges, four of them twice. */
+    private static final double[][] DIRECTIONS = {
+        {1, 1, 0}, {-1, 1, 0}, {1, -1, 0}, {-1, -1, 0}, {1, 0, 1}, {-1, 0, 1}, {1, 0, -1}, {-1, 0, -1},
+        {0, 1, 1}, {0, -1, 1}, {0, 1, -1}, {0, -1, -1}, {1, 1, 0}, {0, -1, 1}, {-1, 1, 0}, {0, -1, -1},
+    };
+
+    /** A cube of the noise, from one whole number to the next: where its eight corners point. */
+    private static final class Cube {
+        int x, y, z;
+        /** How many corners are known: none, the four below, or all eight. */
+        int known;
+        /** The x, y and z of each, by {@code dy * 4 + dz * 2 + dx}. */
+        final double[] to = new double[24];
+    }
+
     private final int[] seeds;
+    /**
+     * The cubes that were asked for last, sixteen for each octave. (Land is asked for block by block, and hundreds of them lie
+     * in the same cube.)
+     */
+    private final Cube[] cubes;
 
     /**
      * {@code octaves} is how fine it gets: each next one is twice as fine as the one before and counts
@@ -21,6 +41,7 @@ public final class Noise {
     public Noise(long seed, int octaves) {
         seeds = new int[Math.max(octaves, 1)];
         for (int i = 0; i < seeds.length; i++) seeds[i] = mix(fold(seed) + i * 0x9e3779b9);
+        cubes = new Cube[seeds.length * 16];
     }
 
     /** On a plane. From one whole number to the next is about half a hill. */
@@ -31,8 +52,8 @@ public final class Noise {
     /** In space: caves are where this is near 0, or higher than something. */
     public double at(double x, double y, double z) {
         double sum = 0, most = 0, weight = 1, fine = 1;
-        for (int seed : seeds) {
-            sum += weight * perlin(seed, x * fine, y * fine, z * fine);
+        for (int i = 0; i < seeds.length; i++) {
+            sum += weight * perlin(i, x * fine, y * fine, z * fine);
             most += weight;
             weight /= 2;
             fine *= 2;
@@ -56,29 +77,39 @@ public final class Noise {
         return (int) seed ^ mix((int) (seed >> 32));
     }
 
-    private static double perlin(int seed, double x, double y, double z) {
+    private double perlin(int octave, double x, double y, double z) {
         double x0 = Math.floor(x), y0 = Math.floor(y), z0 = Math.floor(z);
         int ix = (int) (long) x0, iy = (int) (long) y0, iz = (int) (long) z0;
         x -= x0;
         y -= y0;
         z -= z0;
-        double u = ease(x), v = ease(y), w = ease(z);
-        double low = floor(seed, ix, iy, iz, 0, x, y, z, u, w);
         // (On a plane there is nothing above to go towards.)
-        return y == 0 ? low : between(low, floor(seed, ix, iy, iz, 1, x, y, z, u, w), v);
+        int known = y == 0 ? 4 : 8;
+        int at = octave * 16 + (ix + iy * 2 & 3) + (iz + iy & 3) * 4;
+        Cube cube = cubes[at];
+        if (cube == null) cube = cubes[at] = new Cube();
+        if (cube.x != ix || cube.z != iz || cube.y != iy || cube.known < known) look(cube, seeds[octave], ix, iy, iz, known);
+        double u = ease(x), w = ease(z);
+        double low = floor(cube.to, 0, x, y, z, u, w);
+        return known == 4 ? low : between(low, floor(cube.to, 12, x, y - 1, z, u, w), ease(y));
     }
 
-    private static double floor(int seed, int ix, int iy, int iz, int up, double x, double y, double z, double u, double w) {
-        double near = between(corner(seed, ix, iy + up, iz, x, y - up, z), corner(seed, ix + 1, iy + up, iz, x - 1, y - up, z), u);
-        double far = between(corner(seed, ix, iy + up, iz + 1, x, y - up, z - 1), corner(seed, ix + 1, iy + up, iz + 1, x - 1, y - up, z - 1), u);
+    /** Gets to know so many corners. */
+    private static void look(Cube cube, int seed, int x, int y, int z, int known) {
+        cube.x = x;
+        cube.y = y;
+        cube.z = z;
+        cube.known = known;
+        for (int i = 0; i < known; i++) {
+            int h = hash(seed, x + (i & 1), y + (i >> 2), z + (i >> 1 & 1)) & 15;
+            System.arraycopy(DIRECTIONS[h], 0, cube.to, i * 3, 3);
+        }
+    }
+
+    private static double floor(double[] to, int i, double x, double y, double z, double u, double w) {
+        double near = between(to[i] * x + to[i + 1] * y + to[i + 2] * z, to[i + 3] * (x - 1) + to[i + 4] * y + to[i + 5] * z, u);
+        double far = between(to[i + 6] * x + to[i + 7] * y + to[i + 8] * (z - 1), to[i + 9] * (x - 1) + to[i + 10] * y + to[i + 11] * (z - 1), u);
         return between(near, far, w);
-    }
-
-    /** One of the twelve directions from the middle of a cube to its edges. */
-    private static double corner(int seed, int ix, int iy, int iz, double x, double y, double z) {
-        int h = hash(seed, ix, iy, iz) & 15;
-        double u = h < 8 ? x : y, v = h < 4 ? y : h == 12 || h == 14 ? x : z;
-        return ((h & 1) == 0 ? u : -u) + ((h & 2) == 0 ? v : -v);
     }
 
     private static double ease(double t) {

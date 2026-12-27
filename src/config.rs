@@ -678,6 +678,9 @@ pub struct BedrockConfig {
     /// Show item displays with an entity of Flint's own (`bedrock/hand.rs`) to players who have
     /// one of its packs, instead of the way that works without a pack.
     pub display_entity: bool,
+    /// Show plates of the same block of a moving structure as one entity (`bedrock/hull.rs`) to
+    /// players who have the pack with what plugins add, instead of each block by itself.
+    pub hull_entity: bool,
     /// Name land to clients that keep it from earlier, and send only what they lack
     /// (`bedrock/conn/keep.rs`).
     pub client_cache: bool,
@@ -807,6 +810,7 @@ impl Default for BedrockConfig {
             lan_visibility: true,
             split_screen: true,
             display_entity: false,
+            hull_entity: false,
             client_cache: false,
             quick_join: true,
             public_address: String::new(),
@@ -1050,6 +1054,11 @@ split_screen = true
 # it on a real phone or console yet; without it they move in small steps where they never
 # rest. Only for players who have a pack of Flint's (Java's look, or what plugins add).
 display_entity = false
+# To try out: the hulls of ships, and whatever else of blocks plugins move, are drawn in whole
+# pieces instead of block by block, so that a ship of 600 blocks is some 150 things to a console
+# or a phone. Nobody has seen it on a real one yet. Only for players who have the pack with what
+# plugins add.
+hull_entity = false
 # To try out: a player's own game keeps the land it was sent, and who comes back to it is only
 # sent what changed (Bedrock's "client blob cache"). Nobody has seen it with a real phone or
 # console yet. Consoles that keep nothing are sent all land as ever.

@@ -338,6 +338,25 @@ impl Block {
         if self.shape == blocks::Shape::Cube { front } else { side }
     }
 
+    /// Which of the ways it is drawn (`drawn`) one of its states has.
+    pub fn way_drawn(&self, state: usize) -> usize {
+        self.body().stand(state).value
+    }
+
+    /// Where Bedrock's pack has the pictures of its sides and of its ends, if it is a plain cube when
+    /// drawn this way, with one round its sides and one at both ends, which can only lie as a log does.
+    pub fn plain_cube(&self, way: usize) -> Option<[String; 2]> {
+        let d = self.drawn.get(way)?;
+        let [side, top, bottom, others @ ..] = &d.textures;
+        let turns = !matches!(self.turn, blocks::Turn::Fixed | blocks::Turn::Axis);
+        let plain = self.shape == blocks::Shape::Cube && self.look == blocks::Look::Solid && d.model.is_none() && !self.moves && self.places.is_empty();
+        if !plain || top != bottom || others.iter().any(|o| o != side) || turns && top != side {
+            return None;
+        }
+        let (ns, name) = split(&self.id);
+        Some([0, 1].map(|k| format!("textures/blocks/{ns}/{name}{}", d.parts[k])))
+    }
+
     /// Drawn with a model, and drawn at all.
     fn has_model(&self) -> bool {
         self.look != blocks::Look::Unseen && self.drawn[0].model.is_some()
@@ -3631,6 +3650,7 @@ fn bedrock_pack(
     files.extend(super::marks::bedrock_files(icons, icon_textures));
     models::bedrock_files(models, &mut files);
     files.extend(crate::bedrock::hand::files().iter().cloned());
+    files.extend(crate::bedrock::hull::files(blocks));
     arts::bedrock_files(paintings, &mut files);
     sparks::bedrock_files(particles, &mut files);
     menu_pictures::bedrock_files(behind_menus, own_files.get(menu_pictures::SCREENS).map(Vec::as_slice), &mut files);

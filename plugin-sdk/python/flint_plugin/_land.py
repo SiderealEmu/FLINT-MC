@@ -177,55 +177,94 @@ def _fold(seed: int) -> int:
     return whole & _ALL ^ _mix(whole >> 32)
 
 
+def _direction(h: int) -> tuple[float, float, float]:
+    """One of the twelve directions from the middle of a cube to its edges."""
+    one, other = -1.0 if h & 1 else 1.0, -1.0 if h & 2 else 1.0
+    if h < 4:
+        return one, other, 0.0
+    if h < 8:
+        return one, 0.0, other
+    return (other, one, 0.0) if h in (12, 14) else (0.0, one, other)
+
+
+_DIRECTIONS = [_direction(h) for h in range(16)]
+#: How many cubes of an octave are remembered at most.
+_CUBES = 256
+
+
 class Noise:
     """Numbers between -1 and 1 that change smoothly from place to place (Perlin's noise): for hills and caves."""
 
     def __init__(self, seed: int, octaves: int = 1):
         """Each next octave is twice as fine and counts half as much: 1 is round hills, 5 rough ones."""
         first = _fold(seed)
-        self._seeds = [_mix(first + o * 0x9E3779B9 & _ALL) for o in range(max(octaves, 1))]
+        # With each octave's seed the cubes that were asked for: where their corners point, on a plane and in space.
+        # (Land is asked for block by block, and hundreds of them lie in the same cube.)
+        self._octaves = [(_mix(first + o * 0x9E3779B9 & _ALL), {}, {}) for o in range(max(octaves, 1))]
 
     def at(self, x: float, z: float) -> float:
-        return self.at3(x, 0.0, z)
+        total, most, weight, fine = 0.0, 0.0, 1.0, 1.0
+        floor = math.floor
+        for seed, cubes, _ in self._octaves:
+            px, pz = x * fine, z * fine
+            ix, iz = floor(px), floor(pz)
+            cube = cubes.get((ix, iz))
+            if cube is None:
+                if len(cubes) >= _CUBES:
+                    cubes.clear()
+                corners = (_DIRECTIONS[_hash(seed, ix + dx, 0, iz + dz) & 15] for dz in (0, 1) for dx in (0, 1))
+                cube = cubes[ix, iz] = tuple(c for x, _, z in corners for c in (x, z))
+            ax, az, bx, bz, cx, cz, dx, dz = cube
+            fx, fz = px - ix, pz - iz
+            gx, gz = fx - 1, fz - 1
+            u = fx * fx * fx * (fx * (fx * 6 - 15) + 10)
+            near = ax * fx + az * fz
+            near += (bx * gx + bz * fz - near) * u
+            far = cx * fx + cz * gz
+            far += (dx * gx + dz * gz - far) * u
+            total += weight * (near + (far - near) * (fz * fz * fz * (fz * (fz * 6 - 15) + 10)))
+            most += weight
+            weight /= 2
+            fine *= 2
+        return min(max(total / most, -1.0), 1.0)
 
     def at3(self, x: float, y: float, z: float) -> float:
         total, most, weight, fine = 0.0, 0.0, 1.0, 1.0
-        for seed in self._seeds:
-            total += weight * _perlin(seed, x * fine, y * fine, z * fine)
+        for seed, _, cubes in self._octaves:
+            total += weight * _perlin(seed, cubes, x * fine, y * fine, z * fine)
             most += weight
             weight /= 2
             fine *= 2
         return min(max(total / most, -1.0), 1.0)
 
 
-def _corner(seed: int, ix: int, iy: int, iz: int, x: float, y: float, z: float) -> float:
-    # One of the twelve directions from the middle of a cube to its edges.
-    h = _hash(seed, ix, iy, iz) & 15
-    u = x if h < 8 else y
-    v = y if h < 4 else x if h in (12, 14) else z
-    return (-u if h & 1 else u) + (-v if h & 2 else v)
-
-
 def _ease(t: float) -> float:
     return t * t * t * (t * (t * 6 - 15) + 10)
 
 
-def _perlin(seed: int, x: float, y: float, z: float) -> float:
+def _perlin(seed: int, cubes: dict, x: float, y: float, z: float) -> float:
     ix, iy, iz = math.floor(x), math.floor(y), math.floor(z)
+    # By its lower and its upper half.
+    cube = cubes.get((ix, iy, iz))
+    if cube is None:
+        if len(cubes) >= _CUBES:
+            cubes.clear()
+        corners = [_DIRECTIONS[_hash(seed, ix + dx, iy + dy, iz + dz) & 15] for dy in (0, 1) for dz in (0, 1) for dx in (0, 1)]
+        cube = cubes[ix, iy, iz] = corners[:4], corners[4:]
     fx, fy, fz = x - ix, y - iy, z - iz
     u, w = _ease(fx), _ease(fz)
 
-    def floor(dy):
-        def at(dx, dz):
-            return _corner(seed, ix + dx, iy + dy, iz + dz, fx - dx, fy - dy, fz - dz)
-
-        near, far = at(0, 0), at(0, 1)
-        near += (at(1, 0) - near) * u
-        far += (at(1, 1) - far) * u
+    def floor(half, y):
+        (ax, ay, az), (bx, by, bz), (cx, cy, cz), (dx, dy, dz) = half
+        gx, gz = fx - 1, fz - 1
+        near = ax * fx + ay * y + az * fz
+        near += (bx * gx + by * y + bz * fz - near) * u
+        far = cx * fx + cy * y + cz * gz
+        far += (dx * gx + dy * y + dz * gz - far) * u
         return near + (far - near) * w
 
-    below = floor(0)
-    return below if fy == 0 else below + (floor(1) - below) * _ease(fy)
+    below = floor(cube[0], fy)
+    return below if fy == 0 else below + (floor(cube[1], fy - 1) - below) * _ease(fy)
 
 
 class Dice:

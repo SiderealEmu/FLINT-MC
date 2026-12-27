@@ -100,8 +100,12 @@ func (c *LandChunk) place(x, y, z int32) (at int, mine bool) {
 
 // upTo makes room for the blocks of so many layers.
 func (c *LandChunk) upTo(layers int) {
-	if more := layers*256 - len(c.blocks); more > 0 {
-		c.blocks = append(c.blocks, make([]uint16, more)...)
+	if c.blocks == nil {
+		// (For all there can be at once: what grows bit by bit is copied each time.)
+		c.blocks = make([]uint16, 0, int(c.Height)*256)
+	}
+	if layers*256 > len(c.blocks) {
+		c.blocks = c.blocks[:layers*256]
 	}
 }
 
@@ -123,7 +127,18 @@ func (c *LandChunk) Set(x, y, z int32, block string) {
 
 // Fill fills a column, from one y to another, both included: `chunk.Fill(x, z, chunk.MinY, 60, "stone")`.
 func (c *LandChunk) Fill(x, z, from, to int32, block string) {
-	c.FillBox([3]int32{x, from, z}, [3]int32{x, to, z}, block)
+	low, high := max(min(from, to), c.MinY), min(max(from, to), c.MinY+int32(c.Height)-1)
+	at, mine := c.place(x, low, z)
+	if low > high || !mine {
+		return
+	}
+	kind := c.kind(block)
+	if kind != 0 {
+		c.upTo(int(high-c.MinY) + 1)
+	}
+	for end := min(at+int(high-low)*256+1, len(c.blocks)); at < end; at += 256 {
+		c.blocks[at] = kind
+	}
 }
 
 // FillBox fills all from one corner to the other, both included.
@@ -242,7 +257,27 @@ func fold(seed int64) uint32 { return uint32(seed) ^ mix(uint32(seed>>32)) }
 //		top := 70 + int32(hills.At(float64(x)/200, float64(z)/200)*40)
 //		chunk.Fill(x, z, chunk.MinY, top, "stone")
 //	}
-type Noise struct{ seeds []uint32 }
+type Noise struct {
+	seeds []uint32
+	// The cubes of the noise that were asked for last, sixteen for each octave. (Land is asked for block by
+	// block, and hundreds of them lie in the same cube.)
+	cubes []cube
+}
+
+// cube is one of the noise's, from one whole number to the next: where its eight corners point.
+type cube struct {
+	at [3]int32
+	// How many corners are known: none, the four below, or all eight.
+	known uint32
+	// Four bits for each, by dy*4 + dz*2 + dx: which of `directions`.
+	corners uint32
+}
+
+// The twelve directions from the middle of a cube to its edges, four of them twice.
+var directions = [16][3]float64{
+	{1, 1, 0}, {-1, 1, 0}, {1, -1, 0}, {-1, -1, 0}, {1, 0, 1}, {-1, 0, 1}, {1, 0, -1}, {-1, 0, -1},
+	{0, 1, 1}, {0, -1, 1}, {0, 1, -1}, {0, -1, -1}, {1, 1, 0}, {0, -1, 1}, {-1, 1, 0}, {0, -1, -1},
+}
 
 // NewNoise makes one. `octaves` is how fine it gets: each next one is twice as fine as the one before
 // and counts half as much. One is round hills, four or five are rough ones.
@@ -252,7 +287,7 @@ func NewNoise(seed int64, octaves int) Noise {
 	for i := range seeds {
 		seeds[i] = mix(first + uint32(i)*0x9e37_79b9)
 	}
-	return Noise{seeds}
+	return Noise{seeds, make([]cube, 16*len(seeds))}
 }
 
 // At is the number at a place on a plane. From one whole number to the next is about half a hill.
@@ -261,8 +296,8 @@ func (n Noise) At(x, z float64) float64 { return n.At3(x, 0, z) }
 // At3 is the number at a place in space: caves are where it is near 0, or higher than something.
 func (n Noise) At3(x, y, z float64) float64 {
 	sum, most, weight, fine := 0.0, 0.0, 1.0, 1.0
-	for _, seed := range n.seeds {
-		sum += float64(weight * perlin(seed, x*fine, y*fine, z*fine))
+	for i, seed := range n.seeds {
+		sum += float64(weight * perlin((*[16]cube)(n.cubes[i*16:]), seed, x*fine, y*fine, z*fine))
 		most += weight
 		weight /= 2
 		fine *= 2
@@ -272,44 +307,44 @@ func (n Noise) At3(x, y, z float64) float64 {
 
 // (A product that is added to something is rounded first, with `float64`: else some machines would
 // come to other numbers than the rest.)
-func perlin(seed uint32, x, y, z float64) float64 {
+func perlin(cubes *[16]cube, seed uint32, x, y, z float64) float64 {
 	x0, y0, z0 := math.Floor(x), math.Floor(y), math.Floor(z)
 	fx, fy, fz := x-x0, y-y0, z-z0
-	ix, iy, iz := int32(int64(x0)), int32(int64(y0)), int32(int64(z0))
-	corner := func(dx, dy, dz int32) float64 {
-		x, y, z := fx-float64(dx), fy-float64(dy), fz-float64(dz)
-		// One of the twelve directions from the middle of a cube to its edges.
-		h := hash(seed, ix+dx, iy+dy, iz+dz) & 15
-		u, v := y, z
-		if h < 8 {
-			u = x
-		}
-		if h < 4 {
-			v = y
-		} else if h == 12 || h == 14 {
-			v = x
-		}
-		if h&1 != 0 {
-			u = -u
-		}
-		if h&2 != 0 {
-			v = -v
-		}
-		return u + v
+	at := [3]int32{int32(int64(x0)), int32(int64(y0)), int32(int64(z0))}
+	// (On a plane there is nothing above to go towards.)
+	known := uint32(8)
+	if fy == 0 {
+		known = 4
+	}
+	cube := &cubes[(at[0]+at[1]*2)&3|(at[2]+at[1])&3<<2]
+	if cube.at != at || cube.known < known {
+		cube.look(seed, at, known)
 	}
 	ease := func(t float64) float64 {
 		return t * t * t * (float64(t*(float64(t*6)-15)) + 10)
 	}
 	mid := func(a, b, t float64) float64 { return a + float64((b-a)*t) }
-	u, v, w := ease(fx), ease(fy), ease(fz)
-	floor := func(dy int32) float64 {
-		return mid(mid(corner(0, dy, 0), corner(1, dy, 0), u), mid(corner(0, dy, 1), corner(1, dy, 1), u), w)
+	u, w := ease(fx), ease(fz)
+	floor := func(corners uint32, y float64) float64 {
+		corner := func(i uint32, x, z float64) float64 {
+			to := &directions[corners>>(i*4)&15]
+			return float64(to[0]*x) + float64(to[1]*y) + float64(to[2]*z)
+		}
+		return mid(mid(corner(0, fx, fz), corner(1, fx-1, fz), u), mid(corner(2, fx, fz-1), corner(3, fx-1, fz-1), u), w)
 	}
-	// (On a plane there is nothing above to go towards.)
-	if fy == 0 {
-		return floor(0)
+	low := floor(cube.corners, fy)
+	if known == 4 {
+		return low
 	}
-	return mid(floor(0), floor(1), v)
+	return mid(low, floor(cube.corners>>16, fy-1), ease(fy))
+}
+
+// look gets to know so many corners.
+func (c *cube) look(seed uint32, at [3]int32, known uint32) {
+	*c = cube{at: at, known: known}
+	for i := range int32(known) {
+		c.corners |= hash(seed, at[0]+i&1, at[1]+i>>2, at[2]+i>>1&1) & 15 << (i * 4)
+	}
 }
 
 // Dice fall the same way each time they are thrown in the same place of the same world.

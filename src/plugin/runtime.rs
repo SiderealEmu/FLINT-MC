@@ -49,7 +49,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.147.0";
+pub const API_VERSION: &str = "0.148.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -655,6 +655,8 @@ pub struct Runtime {
     asking: Option<String>,
     /// The item in the event that is told just now, for `hear-with`: outside of those that have one nobody asks.
     item: Option<String>,
+    /// The block (its state) that event is about, for `hear-on`.
+    block: Option<u16>,
     commands_dirty: bool,
 }
 
@@ -1127,7 +1129,7 @@ impl Runtime {
             p.store.data_mut().shelf = Arc::downgrade(&plugins);
         }
         let mut rt =
-            Runtime { pool, plugins, one_thread: PhantomData, start, unused, notes, content_notes: Vec::new(), pack_troubles: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), ticks: Ticks::default(), ticked: 0, asking: None, item: None, commands_dirty: true };
+            Runtime { pool, plugins, one_thread: PhantomData, start, unused, notes, content_notes: Vec::new(), pack_troubles: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), ticks: Ticks::default(), ticked: 0, asking: None, item: None, block: None, commands_dirty: true };
         rt.tell_peers();
         rt
     }
@@ -1449,10 +1451,11 @@ impl Runtime {
     }
 
     /// Other blocks are in the tags now: what the plugins asked to hear of is worked out anew.
-    pub fn changes_anew(&mut self) {
+    pub fn kinds_anew(&mut self) {
         for mut p in self.plugins.iter_mut() {
             let st = p.store.data_mut();
             st.changes = st.changes.take().map(|r| Arc::new(r.anew()));
+            st.holding.tags_changed();
         }
     }
 
@@ -1794,7 +1797,7 @@ impl Runtime {
         let mut stopped_by = None;
         for (i, mut p) in self.plugins.iter_mut().enumerate() {
             let p = &mut *p;
-            if !p.enabled || p.failed || !p.wanted.has(ev) || self.asking.as_deref() == Some(p.info.id.as_str()) || !p.store.data().holding.hears(ev, self.item.as_deref()) {
+            if !p.enabled || p.failed || !p.wanted.has(ev) || self.asking.as_deref() == Some(p.info.id.as_str()) || !p.store.data().holding.hears(ev, self.item.as_deref(), self.block) {
                 continue;
             }
             let Some(r) = call(p, host, For::Event(ev), None, &mut f) else { continue };
@@ -2281,6 +2284,11 @@ impl Runtime {
     /// The event that comes next is about this item.
     fn with(&mut self, item: Option<&ItemStack>) {
         self.item = item.map(|i| i.id.clone());
+    }
+
+    /// The click, blow or broken block that comes next is on this one (None: on none).
+    pub fn on_block(&mut self, state: Option<u16>) {
+        self.block = state;
     }
 
     /// An event plugins only hear about.
@@ -6142,6 +6150,14 @@ impl server::Host for State {
         self.not_in_a_job()?;
         let ev = event_named(&event)?;
         self.holding.set(ev, &items)?;
+        self.hears_again(ev, true);
+        Ok(())
+    }
+
+    fn hear_on(&mut self, event: String, blocks: Vec<String>) -> Result<(), String> {
+        self.not_in_a_job()?;
+        let ev = event_named(&event)?;
+        self.holding.set_blocks(ev, &blocks)?;
         self.hears_again(ev, true);
         Ok(())
     }

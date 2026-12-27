@@ -29,7 +29,10 @@ public final class LandChunk {
     private final WantedChunk wanted;
     private final List<String> palette = new ArrayList<>(List.of(AIR));
     private final Map<String, Integer> places = new HashMap<>(Map.of(AIR, 0, "air", 0));
+    /** Of the whole height, once there is one that is not air. (What grows bit by bit is copied each time.) */
     private int[] blocks = new int[0];
+    /** How many of them count: up to the highest layer with something in it. */
+    private int used;
     private final List<Pair<Integer, String>> contents = new ArrayList<>();
     private byte[] biomes = new byte[0];
     private boolean dressed;
@@ -40,7 +43,7 @@ public final class LandChunk {
 
     /** What {@link Events#makeChunk} answers. */
     public ChunkOutcome made() {
-        return ChunkOutcome.made(new MadeChunk(blocks, biomes).withPalette(palette).withContents(contents).withDressed(dressed));
+        return ChunkOutcome.made(new MadeChunk(used == blocks.length ? blocks : Arrays.copyOf(blocks, used), biomes).withPalette(palette).withContents(contents).withDressed(dressed));
     }
 
     /** The id of the world it is for: {@code mazes:hedge}. */
@@ -105,7 +108,8 @@ public final class LandChunk {
 
     /** Room for the blocks of so many layers. */
     private void upTo(int layers) {
-        if (layers * 256 > blocks.length) blocks = Arrays.copyOf(blocks, layers * 256);
+        if (blocks.length == 0) blocks = new int[height() * 256];
+        used = Math.max(used, layers * 256);
     }
 
     /** A block somewhere in the world, as {@link Server#setBlock} takes it ({@code oak_stairs[facing=east]}). */
@@ -114,12 +118,17 @@ public final class LandChunk {
         if (at < 0) return;
         int kind = kind(block);
         if (kind != 0) upTo(at / 256 + 1);
-        if (at < blocks.length) blocks[at] = kind;
+        if (at < used) blocks[at] = kind;
     }
 
     /** Fills a column, from one y to another, both included. */
     public void fill(int x, int z, int from, int to, String block) {
-        fillBox(x, from, z, x, to, z, block);
+        int low = Math.max(Math.min(from, to), minY()), high = Math.min(Math.max(from, to), minY() + height() - 1);
+        int at = place(x, low, z);
+        if (low > high || at < 0) return;
+        int kind = kind(block);
+        if (kind != 0) upTo(high - minY() + 1);
+        for (int end = Math.min(at + (high - low) * 256 + 1, used); at < end; at += 256) blocks[at] = kind;
     }
 
     /** Fills all from one corner to the other, both included. */
@@ -133,7 +142,7 @@ public final class LandChunk {
         for (int y = low; y <= high; y++) {
             for (int z = back; z <= front; z++) {
                 int at = place(left, y, z);
-                if (at < blocks.length) Arrays.fill(blocks, at, at + right - left + 1, kind);
+                if (at < used) Arrays.fill(blocks, at, at + right - left + 1, kind);
             }
         }
     }
@@ -141,13 +150,13 @@ public final class LandChunk {
     /** What was put there; null: it is in another chunk. */
     public String get(int x, int y, int z) {
         int at = place(x, y, z);
-        return at < 0 ? null : at < blocks.length ? palette.get(blocks[at]) : AIR;
+        return at < 0 ? null : at < used ? palette.get(blocks[at]) : AIR;
     }
 
     /** The highest block of a column that is not air; null: there is none, or it is in another chunk. */
     public Integer top(int x, int z) {
         int column = place(x, minY(), z);
-        for (int layer = blocks.length / 256 - 1; layer >= 0 && column >= 0; layer--) {
+        for (int layer = used / 256 - 1; layer >= 0 && column >= 0; layer--) {
             if (blocks[layer * 256 + column] != 0) return minY() + layer;
         }
         return null;
@@ -159,7 +168,7 @@ public final class LandChunk {
      */
     public void setContents(int x, int y, int z, String data) {
         int at = place(x, y, z);
-        if (at >= 0 && at < blocks.length) contents.add(new Pair<>(at, data));
+        if (at >= 0 && at < used) contents.add(new Pair<>(at, data));
     }
 
     private static int cell(int x, int z) {
