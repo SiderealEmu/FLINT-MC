@@ -21,17 +21,35 @@ pub struct Told {
     java: Lists,
     /// What the companion mod got besides (the hash of it).
     java_mod: u64,
+    /// Whether this version tells the mod again what is another one now (java/conn/mod_told.rs).
+    /// Others leave out this field.
+    java_mod_again: bool,
     /// What Bedrock players get besides Mojang's own, each as `name#number`, in any order.
     bedrock: Lists,
 }
 
 /// Who would have to be carried on.
-#[derive(Default, Clone, Copy, Debug)]
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
 pub struct Online {
     pub java: bool,
     /// A Java player with the companion mod.
     pub java_mod: bool,
     pub bedrock: bool,
+}
+
+impl Online {
+    /// Whether there are some of the same kind in both.
+    pub fn meets(self, other: Online) -> bool {
+        self.java && other.java || self.java_mod && other.java_mod || self.bedrock && other.bedrock
+    }
+}
+
+/// Why nobody can be carried on for now.
+#[derive(Clone, Debug)]
+pub struct InTheWay {
+    pub why: String,
+    /// Those who have to leave first.
+    pub who: Online,
 }
 
 impl Told {
@@ -75,11 +93,11 @@ impl Told {
             let actors = c.models.iter().filter(|m| m.leads()).map(|m| (&m.id, m.rid)).chain(shapes).chain(c.paintings().iter().map(|p| (&p.actor, p.rid)));
             add("entity", actors.map(|(id, rid)| format!("{id}#{rid}")).collect());
         }
-        Told { java, java_mod: crate::java::told_mods().iter().fold(1, |h, p| h.rotate_left(1) ^ hash(p)), bedrock }
+        Told { java, java_mod: crate::java::told_mods().iter().fold(1, |h, p| h.rotate_left(1) ^ hash(p)), java_mod_again: true, bedrock }
     }
 
     /// Why players who were told this cannot go on with a server that would tell `new`.
-    pub fn stands_in_the_way(&self, new: &Told, online: Online) -> Option<String> {
+    pub fn stands_in_the_way(&self, new: &Told, online: Online) -> Option<InTheWay> {
         let what = |of: &str, entry: &str| format!("the {} {}", of.rsplit('/').next().unwrap_or(of).replace('_', " "), entry.split('#').next().unwrap_or(entry));
         let java = || {
             new.java.iter().find_map(|(of, list)| {
@@ -98,13 +116,19 @@ impl Told {
                 list.iter().find(|e| !old.contains(e)).map(|e| what(of, e))
             })
         };
-        let (who, what) = None
-            .or_else(|| online.java.then(java)?.map(|w| ("Java", w)))
-            .or_else(|| (online.java_mod && self.java_mod != new.java_mod).then(|| ("Java", "what plugins tell the companion mod".to_string())))
-            .or_else(|| online.bedrock.then(bedrock)?.map(|w| ("Bedrock", w)))?;
-        Some(format!(
-            "plugins or data packs changed since the server started ({what} is new, gone or another one), and the {who} players who are online cannot learn of that without joining again; ask for the update again when they have left, or restart the server"
-        ))
+        // (The new version itself may be what changed it, so that is not said of plugins alone.)
+        let lists = |edition: &str, what: String| {
+            format!("{what} is new, gone or another one (by a changed plugin or data pack, or in the new version itself), and the {edition} players who are online cannot learn of that without joining again")
+        };
+        if let Some(what) = online.java.then(java).flatten() {
+            return Some(InTheWay { why: lists("Java", what), who: Online { java: true, ..Default::default() } });
+        }
+        if online.java_mod && self.java_mod != new.java_mod && !new.java_mod_again {
+            let why = "it is too old to tell the companion mod, which some of the Java players who are online have, how the plugins' blocks and movements differ from those here".into();
+            return Some(InTheWay { why, who: Online { java_mod: true, ..Default::default() } });
+        }
+        let what = online.bedrock.then(bedrock).flatten()?;
+        Some(InTheWay { why: lists("Bedrock", what), who: Online { bedrock: true, ..Default::default() } })
     }
 }
 
@@ -119,9 +143,9 @@ mod tests {
     #[test]
     fn only_what_players_do_not_know_stands_in_the_way() {
         let all = Online { java: true, java_mod: true, bedrock: true };
-        let told = |ench: &[&str], items: &[&str]| Told { java: lists(&[("enchantment", ench), ("worldgen/biome", &["plains"])]), java_mod: 1, bedrock: lists(&[("item", items)]) };
+        let told = |ench: &[&str], items: &[&str]| Told { java: lists(&[("enchantment", ench), ("worldgen/biome", &["plains"])]), java_mod: 1, java_mod_again: false, bedrock: lists(&[("item", items)]) };
         let old = told(&["a", "b", "c"], &["g:x#900", "g:y#901"]);
-        let why = |new: &Told, online| old.stands_in_the_way(new, online);
+        let why = |new: &Told, online| old.stands_in_the_way(new, online).map(|w| w.why);
         assert_eq!(why(&old, all), None);
         // Fewer at the end, or fewer items with the numbers they had: nobody hears of the rest.
         assert_eq!(why(&told(&["a", "b"], &["g:y#901"]), all), None);
@@ -129,13 +153,18 @@ mod tests {
         let java = Online { java: true, ..Default::default() };
         let bedrock = Online { bedrock: true, ..Default::default() };
         let new = told(&["a", "aa", "b", "c"], &["g:x#900", "g:y#902"]);
-        assert!(why(&new, java).unwrap().contains("(the enchantment aa is new"));
-        assert!(why(&new, bedrock).unwrap().contains("(the item g:y is new"));
-        assert!(why(&told(&["b", "c"], &[]), java).unwrap().contains("(the enchantment a is new, gone"));
+        assert!(why(&new, java).unwrap().contains("the enchantment aa is new"));
+        assert!(why(&new, bedrock).unwrap().contains("the item g:y is new"));
+        assert!(why(&told(&["b", "c"], &[]), java).unwrap().contains("the enchantment a is new, gone"));
         // Nobody is there to notice.
         assert_eq!(why(&new, Online::default()), None);
         assert!(why(&Told { java_mod: 2, ..old.clone() }, all).unwrap().contains("companion mod"));
         assert_eq!(why(&Told { java_mod: 2, ..old.clone() }, java), None);
+        // A version that tells the mod again can say what it likes.
+        assert_eq!(why(&Told { java_mod: 2, java_mod_again: true, ..old.clone() }, all), None);
+        // Only who does not know has to leave.
+        assert_eq!(old.stands_in_the_way(&new, bedrock).unwrap().who, bedrock);
+        assert!(all.meets(bedrock) && !java.meets(bedrock));
     }
 
     #[test]
@@ -143,6 +172,7 @@ mod tests {
         let here = Told::here();
         assert!(here.java.len() > 25 && here.java["enchantment"].iter().any(|e| e == "sharpness"));
         let again: Told = serde_json::from_str(&serde_json::to_string(&here).unwrap()).unwrap();
-        assert_eq!(here.stands_in_the_way(&again, Online { java: true, java_mod: true, bedrock: true }), None);
+        assert!(here.stands_in_the_way(&again, Online { java: true, java_mod: true, bedrock: true }).is_none());
+        assert!(again.java_mod_again);
     }
 }

@@ -39,6 +39,8 @@ mod bossbars;
 mod cmd;
 mod farewell;
 mod held;
+mod mod_told;
+pub use mod_told::told_mods;
 mod shown;
 mod full_picture;
 mod plugin_blocks;
@@ -843,16 +845,6 @@ fn played_on(c: &Conn, brand: String) -> Arc<PlayedOn> {
     Arc::new(PlayedOn { version: super::older::called(c.protocol()).into(), brand, ..Default::default() })
 }
 
-/// What the companion mod is told of plugins before it plays: their blocks and shapes, how they want the
-/// world to look, and how players' bodies may move.
-pub fn told_mods() -> Vec<Vec<u8>> {
-    let content = content::get();
-    let look = content.and_then(|c| c.look_payload());
-    let moves = content.and_then(|c| crate::plugin::player_moves::payload(c.moves()));
-    let own_body = content.filter(|c| c.own_body).map(|_| crate::plugin::own_body::payload(true));
-    [plugin_blocks::companion_table(), plugin_blocks::companion_shapes(), look, moves, own_body].into_iter().flatten().collect()
-}
-
 /// The configuration state: registries, packs, and what the client says about itself.
 ///
 /// Who takes it ahead of time (conn/ahead.rs) is told all that does not depend on an answer in
@@ -1301,6 +1293,8 @@ pub struct Record {
     animates: bool,
     /// The channels that mods in the client listen to (`plugin::mods`).
     mod_channels: Vec<String>,
+    /// What the companion mod was told of plugins, if there is one (None: not recorded).
+    mod_told: Option<mod_told::Told>,
     /// The client loaded the pack built from what plugins add.
     has_pack: bool,
     /// Which tags the client has (`tags_told`; 0: not recorded).
@@ -1955,6 +1949,7 @@ impl Play {
             teleport_id: self.teleport_id,
             companion: self.companion,
             animates: self.animates,
+            mod_told: Some(mod_told::here().clone()),
             mod_channels: self.mod_channels.clone(),
             has_pack: self.has_pack,
             tags: tags_told(&data::java_tags_or_vanilla()),
@@ -2431,6 +2426,9 @@ impl Play {
             b.bool(locked);
         });
         self.abilities();
+        if let Some(told) = &rec.mod_told {
+            self.tell_mod_again(told);
+        }
         // (Before the recipes, which may name them.)
         let tags = data::java_tags_or_vanilla();
         if rec.tags != tags_told(&tags) {
@@ -3643,6 +3641,9 @@ impl Play {
                 let channel = r.str(32767)?;
                 if let Some(known) = mods::listens(&self.mod_channels, channel, r.peek_rest()) {
                     self.mod_channels = known;
+                }
+                if self.mod_answers(data) {
+                    return Ok(());
                 }
                 if mods::heard(channel) {
                     self.game.send(ToGame::FromMod { id: me, channel: channel.to_string(), data: r.rest().to_vec() });

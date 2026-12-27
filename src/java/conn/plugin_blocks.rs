@@ -24,12 +24,12 @@ use super::*;
 use crate::data::blocks::registry;
 
 /// The channel of the table of plugin blocks a companion mod is sent.
-const COMPANION_TABLE: &str = "flint:blocks";
+pub(super) const COMPANION_TABLE: &str = "flint:blocks";
 /// The channel the companion mod answers on, with the table version it read.
 const COMPANION_HELLO: &str = "flint:hello";
 /// The channel of the shapes of those that have others than what carries them, and their layout's
 /// version.
-const COMPANION_SHAPES: &str = "flint:shapes";
+pub(super) const COMPANION_SHAPES: &str = "flint:shapes";
 const SHAPES_VERSION: i32 = 1;
 
 /// The version of the table this server writes: 1 when note block states carry every
@@ -108,6 +108,15 @@ pub(super) fn companion_table() -> Option<Vec<u8>> {
         }
     }
     Some(b)
+}
+
+/// The table of a server whose plugins have no blocks any more.
+pub(super) fn no_blocks() -> Vec<u8> {
+    let mut b = Vec::new();
+    b.str(COMPANION_TABLE);
+    b.var(1);
+    b.var(0);
+    b
 }
 
 /// What one sees the edges of and aims at (its outline), and what one runs into, of a state by
