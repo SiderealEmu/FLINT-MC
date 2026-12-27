@@ -15,7 +15,10 @@ pub struct LandChunk {
     wanted: WantedChunk,
     palette: Vec<String>,
     places: HashMap<String, u16>,
+    /// Room for all there can be, as soon as there is one: what grows bit by bit is copied each time.
     blocks: Vec<u16>,
+    /// How many layers of `blocks` are in use. Above them is air.
+    used: usize,
     contents: Vec<(u32, String)>,
     biomes: Vec<u8>,
     dressed: bool,
@@ -48,6 +51,7 @@ impl LandChunk {
             palette: vec!["minecraft:air".into()],
             places: HashMap::new(),
             blocks: Vec::new(),
+            used: 0,
             contents: Vec::new(),
             biomes: Vec::new(),
             dressed: false,
@@ -55,7 +59,8 @@ impl LandChunk {
         }
     }
 
-    pub(crate) fn made(self) -> MadeChunk {
+    pub(crate) fn made(mut self) -> MadeChunk {
+        self.blocks.truncate(self.used * 256);
         MadeChunk { palette: self.palette, blocks: self.blocks, contents: self.contents, biomes: self.biomes, dressed: self.dressed }
     }
 
@@ -118,15 +123,21 @@ impl LandChunk {
         mine.then(|| layer as usize * 256 + ((z & 15) * 16 + (x & 15)) as usize)
     }
 
-    fn put(&mut self, at: usize, b: LandBlock) {
-        if at >= self.blocks.len() {
-            if b.0 == AIR {
-                return;
-            }
-            // (As far as the top of that layer: the next blocks are often beside it.)
-            self.blocks.resize((at / 256 + 1) * 256, AIR);
+    /// Something is put into the layers below this one.
+    fn use_to(&mut self, layer: usize) {
+        if self.blocks.is_empty() {
+            self.blocks = vec![AIR; self.wanted.height as usize * 256];
         }
-        self.blocks[at] = b.0;
+        self.used = self.used.max(layer);
+    }
+
+    fn put(&mut self, at: usize, b: LandBlock) {
+        if b.0 != AIR {
+            self.use_to(at / 256 + 1);
+        }
+        if let Some(to) = self.blocks.get_mut(at) {
+            *to = b.0;
+        }
     }
 
     /// Put a block somewhere in the world. What is not in this chunk is left out.
@@ -144,9 +155,17 @@ impl LandChunk {
         if low < high
             && let Some(at) = self.place(x, low, z)
         {
-            for layer in 0..(high - low) as usize {
-                self.put(at + layer * 256, b);
+            let layers = (high - low) as usize;
+            if b.0 != AIR {
+                self.use_to(at / 256 + layers);
             }
+            let end = (at + layers * 256).min(self.blocks.len());
+            // (Four layers at a time: columns are what land is mostly made of.)
+            let mut four = self.blocks[at.min(end)..end].chunks_exact_mut(4 * 256);
+            for part in &mut four {
+                (part[0], part[256], part[512], part[768]) = (b.0, b.0, b.0, b.0);
+            }
+            four.into_remainder().iter_mut().step_by(256).for_each(|to| *to = b.0);
         }
     }
 
@@ -188,14 +207,14 @@ impl LandChunk {
     /// The highest block of a column that is not air.
     pub fn top(&self, x: i32, z: i32) -> Option<i32> {
         let at = self.place(x, self.min_y(), z)?;
-        (0..self.blocks.len() / 256).rev().find(|layer| self.blocks[layer * 256 + at] != AIR).map(|layer| self.min_y() + layer as i32)
+        (0..self.used).rev().find(|layer| self.blocks[layer * 256 + at] != AIR).map(|layer| self.min_y() + layer as i32)
     }
 
     /// What is in a block that was put there, or written on it, as `/data` shows it:
     /// `{LootTable: "minecraft:chests/simple_dungeon"}`.
     pub fn contents(&mut self, x: i32, y: i32, z: i32, data: &str) {
         if let Some(at) = self.place(x, y, z)
-            && at < self.blocks.len()
+            && at < self.used * 256
         {
             self.contents.push((at as u32, data.into()));
         }
@@ -279,46 +298,102 @@ impl Noise {
 
     /// On a plane. From one whole number to the next is about half a hill.
     pub fn at(&self, x: f64, z: f64) -> f64 {
-        self.at3(x, 0.0, z)
+        self.sum::<true>(x, 0.0, z)
     }
 
     /// In space: caves are where this is near 0, or higher than something.
     pub fn at3(&self, x: f64, y: f64, z: f64) -> f64 {
-        let (mut sum, mut most, mut weight, mut fine) = (0.0, 0.0, 1.0, 1.0);
-        for &seed in &self.seeds {
-            sum += weight * perlin(seed, x * fine, y * fine, z * fine);
-            most += weight;
-            weight /= 2.0;
-            fine *= 2.0;
-        }
-        (sum / most).clamp(-1.0, 1.0)
+        self.sum::<false>(x, y, z)
+    }
+
+    /// `PLANE`: y is 0.
+    #[inline]
+    fn sum<const PLANE: bool>(&self, x: f64, y: f64, z: f64) -> f64 {
+        CUBES.with_borrow_mut(|cubes| {
+            let (mut sum, mut most, mut weight, mut fine) = (0.0, 0.0, 1.0, 1.0);
+            for &seed in &self.seeds {
+                sum += weight * perlin::<PLANE>(cubes, seed, x * fine, y * fine, z * fine);
+                most += weight;
+                weight /= 2.0;
+                fine *= 2.0;
+            }
+            (sum / most).clamp(-1.0, 1.0)
+        })
     }
 }
 
-fn perlin(seed: u32, x: f64, y: f64, z: f64) -> f64 {
-    let (x0, y0, z0) = (x.floor(), y.floor(), z.floor());
-    let (fx, fy, fz) = (x - x0, y - y0, z - z0);
-    let (ix, iy, iz) = (x0 as i64 as i32, y0 as i64 as i32, z0 as i64 as i32);
-    let corner = |dx: i32, dy: i32, dz: i32| {
-        let (x, y, z) = (fx - dx as f64, fy - dy as f64, fz - dz as f64);
-        // One of the twelve directions from the middle of a cube to its edges.
-        let h = hash(seed, ix.wrapping_add(dx), iy.wrapping_add(dy), iz.wrapping_add(dz)) & 15;
-        let u = if h < 8 { x } else { y };
-        let v = if h < 4 {
-            y
-        } else if h == 12 || h == 14 {
-            x
-        } else {
-            z
+/// A cube of the noise, from one whole number to the next: where its eight corners point. Land is asked for block by
+/// block, and hundreds of them lie in the same cube.
+#[derive(Clone, Copy)]
+struct Cube {
+    seed: u32,
+    at: [i32; 3],
+    /// How many corners are known: none, the four below, or all eight.
+    known: u32,
+    /// Four bits for each, by `dy * 4 + dz * 2 + dx`: which of `DIRECTIONS`.
+    corners: u32,
+}
+
+/// How many cubes are remembered. (A chunk needs some 30, few of which should want the same place.)
+const CUBES_KEPT: usize = 256;
+
+thread_local! {
+    static CUBES: std::cell::RefCell<[Cube; CUBES_KEPT]> =
+        const { std::cell::RefCell::new([Cube { seed: 0, at: [0; 3], known: 0, corners: 0 }; CUBES_KEPT]) };
+}
+
+/// The twelve directions from the middle of a cube to its edges, four of them twice.
+const DIRECTIONS: [[f64; 3]; 16] = {
+    let mut all = [[0.0; 3]; 16];
+    let mut h = 0;
+    while h < 16 {
+        let (one, other) = (if h & 1 == 0 { 1.0 } else { -1.0 }, if h & 2 == 0 { 1.0 } else { -1.0 });
+        all[h] = match h {
+            0..4 => [one, other, 0.0],
+            4..8 => [one, 0.0, other],
+            12 | 14 => [other, one, 0.0],
+            _ => [0.0, one, other],
         };
-        (if h & 1 == 0 { u } else { -u }) + (if h & 2 == 0 { v } else { -v })
-    };
+        h += 1;
+    }
+    all
+};
+
+impl Cube {
+    /// Get to know so many corners.
+    #[cold]
+    #[inline(never)]
+    fn look(&mut self, seed: u32, at: [i32; 3], known: u32) {
+        let [x, y, z] = at;
+        let corner = |i: i32| (hash(seed, x.wrapping_add(i & 1), y.wrapping_add(i >> 2), z.wrapping_add(i >> 1 & 1)) & 15) << (i * 4);
+        *self = Cube { seed, at, known, corners: (0..known as i32).map(corner).sum() };
+    }
+}
+
+#[inline]
+fn perlin<const PLANE: bool>(cubes: &mut [Cube; CUBES_KEPT], seed: u32, x: f64, y: f64, z: f64) -> f64 {
+    let (x0, y0, z0) = (x.floor(), if PLANE { 0.0 } else { y.floor() }, z.floor());
+    let (fx, fy, fz) = (x - x0, y - y0, z - z0);
+    let at = [x0 as i64 as i32, y0 as i64 as i32, z0 as i64 as i32];
+    // (On a plane there is nothing above to go towards.)
+    let known = if PLANE || fy == 0.0 { 4 } else { 8 };
+    // Cubes side by side have places side by side.
+    let place = seed.wrapping_add(at[0] as u32).wrapping_add((at[2] as u32).wrapping_mul(7)).wrapping_add((at[1] as u32).wrapping_mul(53));
+    let cube = &mut cubes[place as usize % CUBES_KEPT];
+    if cube.seed != seed || cube.at != at || cube.known < known {
+        cube.look(seed, at, known);
+    }
     let ease = |t: f64| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
     let mid = |a: f64, b: f64, t: f64| a + (b - a) * t;
-    let (u, v, w) = (ease(fx), ease(fy), ease(fz));
-    let floor = |dy: i32| mid(mid(corner(0, dy, 0), corner(1, dy, 0), u), mid(corner(0, dy, 1), corner(1, dy, 1), u), w);
-    // (On a plane there is nothing above to go towards.)
-    if fy == 0.0 { floor(0) } else { mid(floor(0), floor(1), v) }
+    let (u, w) = (ease(fx), ease(fz));
+    let floor = |corners: u32, y: f64| {
+        let corner = |i: u32, x: f64, z: f64| {
+            let to = &DIRECTIONS[(corners >> (i * 4) & 15) as usize];
+            if PLANE { to[0] * x + to[2] * z } else { to[0] * x + to[1] * y + to[2] * z }
+        };
+        mid(mid(corner(0, fx, fz), corner(1, fx - 1.0, fz), u), mid(corner(2, fx, fz - 1.0), corner(3, fx - 1.0, fz - 1.0), u), w)
+    };
+    if known == 4 { floor(cube.corners, 0.0) } else { mid(floor(cube.corners, fy), floor(cube.corners >> 16, fy - 1.0), ease(fy)) }
 }
 
 /// Dice that fall the same way each time they are thrown in the same place of the same world.
@@ -413,12 +488,71 @@ mod tests {
             jump = jump.max((v - n.at(x + 0.001, z)).abs());
         }
         assert!(low < -0.4 && high > 0.4 && jump < 0.01, "{low} {high} {jump}");
-        assert_eq!(n.at(1.3, 2.6), Noise::new(-5, 4).at3(1.3, 0.0, 2.6));
+        for i in 0..1000 {
+            let (x, z) = (i as f64 * 0.31 - 99.0, i as f64 * 0.17 - 88.0);
+            assert_eq!(n.at(x, z).to_bits(), n.at3(x, 0.0, z).to_bits());
+        }
         assert_ne!(n.at(1.3, 2.6), Noise::new(-6, 4).at(1.3, 2.6));
         // (It is 0 on whole numbers, where the first octave has its corners.)
         assert_eq!(Noise::new(3, 1).at3(4.0, -2.0, 9.0), 0.0);
         // The JavaScript SDK says the same.
         assert_eq!(format!("{:.12}", Noise::new(1 << 40 | 99, 3).at3(1.25, -7.5, 1000.125)), "-0.156054760729");
+    }
+
+    /// The noise as it is said to be, without remembering anything.
+    fn plain(n: &Noise, at: [f64; 3]) -> f64 {
+        let perlin = |seed: u32, x: f64, y: f64, z: f64| {
+            let (x0, y0, z0) = (x.floor(), y.floor(), z.floor());
+            let (fx, fy, fz) = (x - x0, y - y0, z - z0);
+            let (ix, iy, iz) = (x0 as i64 as i32, y0 as i64 as i32, z0 as i64 as i32);
+            let corner = |dx: i32, dy: i32, dz: i32| {
+                let (x, y, z) = (fx - dx as f64, fy - dy as f64, fz - dz as f64);
+                let h = hash(seed, ix.wrapping_add(dx), iy.wrapping_add(dy), iz.wrapping_add(dz)) & 15;
+                let u = if h < 8 { x } else { y };
+                let v = if h < 4 {
+                    y
+                } else if h == 12 || h == 14 {
+                    x
+                } else {
+                    z
+                };
+                (if h & 1 == 0 { u } else { -u }) + (if h & 2 == 0 { v } else { -v })
+            };
+            let ease = |t: f64| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+            let mid = |a: f64, b: f64, t: f64| a + (b - a) * t;
+            let (u, v, w) = (ease(fx), ease(fy), ease(fz));
+            let floor = |dy: i32| mid(mid(corner(0, dy, 0), corner(1, dy, 0), u), mid(corner(0, dy, 1), corner(1, dy, 1), u), w);
+            if fy == 0.0 { floor(0) } else { mid(floor(0), floor(1), v) }
+        };
+        let (mut sum, mut most, mut weight, mut fine) = (0.0, 0.0, 1.0, 1.0);
+        for &seed in &n.seeds {
+            sum += weight * perlin(seed, at[0] * fine, at[1] * fine, at[2] * fine);
+            most += weight;
+            weight /= 2.0;
+            fine *= 2.0;
+        }
+        (sum / most).clamp(-1.0, 1.0)
+    }
+
+    #[test]
+    fn noise_that_remembers_its_cubes_is_the_same_to_the_last_bit() {
+        let noises: Vec<Noise> = (0..7).map(|i| Noise::new(i * 77_777 - 3, i as u32 % 5 + 1)).collect();
+        let mut dice = Dice::at(1, 2, 3, 4);
+        let same = |n: &Noise, at: [f64; 3]| assert_eq!(n.at3(at[0], at[1], at[2]).to_bits(), plain(n, at).to_bits(), "{at:?}");
+        // As land asks: side by side, on a plane and in space, several noises in turns.
+        for i in 0..40_000 {
+            let (x, z) = ((i % 200) as f64 / 13.0 - 7.0, (i / 200) as f64 / 13.0 - 7.0);
+            same(&noises[i % 7], [x, if i % 3 == 0 { 0.0 } else { (i % 11) as f64 / 4.0 - 1.0 }, z]);
+        }
+        // And anywhere, on whole numbers too, and further out than whole numbers go.
+        for i in 0..100_000 {
+            let wide = [3.0, 1e3, 1e9, 1e12, 1e20][i % 5];
+            let mut any = || {
+                let v = (dice.throw() as f64 / 2_147_483_648.0 - 1.0) * wide;
+                if dice.chance(0.2) { v.round() } else { v }
+            };
+            same(&noises[i % 7], [any(), any(), any()]);
+        }
     }
 
     #[test]
