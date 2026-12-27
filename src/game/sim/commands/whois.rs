@@ -367,7 +367,19 @@ impl Sim {
     }
 
     /// The account a command's argument means (`GameProfileArgument`), or why there is none.
+    ///
+    /// Whoever is made an operator can do anything here, and a Bedrock player may be called what
+    /// somebody else is called on Java: `/op` wants to hear that the Bedrock player is meant.
     pub(in crate::game::sim) fn named_account(&mut self, typed: &str, path: &[&str]) -> CResult<(Uuid, String)> {
+        let (uuid, name) = self.account_of(typed, path)?;
+        let told = Typed::read(typed);
+        if path.first() == Some(&"op") && self.cmd.admin.settings.online_mode && told.edition.is_none() && told.uuid.is_none() && is_bedrock(uuid, &name) && java_name(&name) {
+            return Err(CmdError::new(Text::plain(format!("{name} is a Bedrock player here. If you mean them, type bedrock:{name}. A Java player of that name is java:{name}"))));
+        }
+        Ok((uuid, name))
+    }
+
+    fn account_of(&mut self, typed: &str, path: &[&str]) -> CResult<(Uuid, String)> {
         let among = Among::of(path);
         let who = self.cmd.admin.who(typed, among);
         // Who is here is meant, unless somebody else of the name is known too, or on the list it is
