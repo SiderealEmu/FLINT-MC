@@ -46,7 +46,7 @@ fn nether_floor(s: &mut Sim) {
 }
 
 /// A bed with its foot at `foot`, the head toward `facing`.
-fn bed(s: &mut Sim, name: &str, foot: P, facing: &str) -> P {
+pub(super) fn bed(s: &mut Sim, name: &str, foot: P, facing: &str) -> P {
     let d = kind::DIR_NAMES.iter().position(|n| *n == facing).unwrap() as u8;
     let head = rel(foot, d);
     let f = st(name, &[("facing", facing), ("part", "foot"), ("occupied", "false")]);
@@ -55,11 +55,11 @@ fn bed(s: &mut Sim, name: &str, foot: P, facing: &str) -> P {
     head
 }
 
-fn night(s: &mut Sim) {
+pub(super) fn night(s: &mut Sim) {
     s.set_clock(crate::game::time::OVERWORLD, 18000);
 }
 
-fn right_click(s: &mut Sim, id: i32, at: P) {
+pub(super) fn right_click(s: &mut Sim, id: i32, at: P) {
     s.enter_player(id);
     s.use_item_on(id, 0, at[0], at[1], at[2], 1, [0.5, 0.5, 0.5], false);
     s.flush();
