@@ -197,6 +197,8 @@ export function tables(api, unnamed = []) {
   const others = Object.fromEntries(Object.entries(elsewhere).map(([word, meant]) => [camel(word), meant.map(camel)]))
   // What each is told, by the names in flint.wit.
   const told = Object.fromEntries(api.events.map(e => [camel(e.name), e.params.map(p => camel(p.name))]))
+  // Which of them can be stopped.
+  const stops = api.events.filter(e => /can be (cancelled|denied)/i.test(e.doc.join(' '))).map(e => camel(e.name))
   const kinds = Object.fromEntries(api.events.map(e => [camel(e.name), e.params.map(p => compact(api, p.type))]))
   // What each call gives. (An error is thrown.)
   const gives = Object.fromEntries(
@@ -210,7 +212,7 @@ export function tables(api, unnamed = []) {
   const readAs = Object.fromEntries(Object.entries(reads).map(([of, own]) => [pascal(of), Object.fromEntries(Object.entries(own).flatMap(([names, is]) => names.replaceAll('-', '').split(' ').map(one => [one, camel(is)])))]))
   const theirs = Object.fromEntries(Object.entries(askedOfThem(api)).map(([of, all]) => [of, all.map(f => camel(f.name))]))
   const there = api.functions.filter(f => whereTheyAre(f.params.map(p => p.name)).length).map(f => camel(f.name))
-  const out = { version: api.version, types, functions, events, told, kinds, gives, theirs, there, reads: readAs, others, unnamed, instead: insteadOf(), otherwise: saidOtherwise(api), speaks: Object.fromEntries(Object.entries(speaks).map(([of, field]) => [pascal(of), camel(field)])) }
+  const out = { version: api.version, types, functions, events, told, stops, kinds, gives, theirs, there, reads: readAs, others, unnamed, instead: insteadOf(), otherwise: saidOtherwise(api), speaks: Object.fromEntries(Object.entries(speaks).map(([of, field]) => [pascal(of), camel(field)])) }
   return Object.entries(out).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)}\n`).join('')
 }
 
@@ -486,7 +488,7 @@ export function declarations(api) {
     const [begins] = rest?.is === 'named' && known(api, rest).kind === 'record' ? known(api, rest).members : []
     const apart = begins && real(api, begins.type).is === 'string' ? `  ${called}(${[params(those.slice(0, -1), left, f.name).replaceAll('?: ', ': '), `${camel(those.some(p => p.name === begins.name) ? those.at(-1).name : begins.name)}: string`, `more: Omit<${nameOf(rest.name, true)}, '${camel(begins.name)}'>${rest.name === 'item-stack' ? ' | number' : ''}`].filter(Boolean).join(', ')})${back}` : ''
     // (`server.log('Ready')`)
-    const alone = { log: '  log(...what: unknown[]): void\n', 'set-sidebar': `  setSidebar(${asked ? '' : 'player: HasId, '}sidebar: { title: string; lines: string[] }): void\n`, 'send-title': `  sendTitle(${asked ? '' : 'player: HasId, '}all: { title: string; subtitle?: string; fadeIn?: Time; stay?: Time; fadeOut?: Time }): void\n`, 'add-effect': `  addEffect(${asked ? '' : 'entity: HasId, '}effect: string, duration: number | string, amplifier?: number): boolean\n`, 'set-time-of-day': "  setTimeOfDay(time: 'day' | 'noon' | 'sunset' | 'night' | 'midnight' | 'sunrise'): void\n", 'set-equipment': `  setEquipment(${asked ? '' : 'id: HasId, '}slots: { [slot in EquipmentSlot]?: ItemLike | null }, dropChance?: number): void\n` }[f.name] ?? ''
+    const alone = { log: '  log(...what: unknown[]): void\n', 'set-sidebar': `  setSidebar(${asked ? '' : 'player: HasId, '}sidebar: { title: string; lines: string[] }): void\n`, 'send-title': `  sendTitle(${asked ? '' : 'player: HasId, '}all: { title: string; subtitle?: string; fadeIn?: Time; stay?: Time; fadeOut?: Time }): void\n`, 'add-effect': `  addEffect(${asked ? '' : 'entity: HasId, '}effect: string, duration: number | string, amplifier?: number): boolean\n`, 'set-time-of-day': "  setTimeOfDay(time: 'day' | 'noon' | 'sunset' | 'night' | 'midnight' | 'sunrise'): void\n", 'set-equipment': `  setEquipment(${asked ? '' : 'id: HasId, '}slots: { [slot in EquipmentSlot]?: ItemLike | null }, dropChance?: number): void\n`, 'highest-block': '  highestBlock(pos: BlockPosLike | Somewhere): number | undefined\n' }[f.name] ?? ''
     // (`setBlock(pos, 'oak_stairs', { facing: 'east' })`)
     const inState = those.length > 1 && those.at(-1).name === 'block' && last.is === 'string' ? `  ${called}(${params(those, left, f.name)}, state: Record<string, string | number | boolean>)${back}` : ''
     return `${head}(${params(those, left, f.name)})${back}${more}${apart}${inState}${alone}`
@@ -496,7 +498,7 @@ export function declarations(api) {
   // `player.sendMessage('hi')`: see sdk/asked.js.
   for (const [of, all] of Object.entries(askedOfThem(api))) {
     const fields = api.types.get(of.toLowerCase()).members.map(m => camel(m.name))
-    const there = api.functions.filter(f => whereTheyAre(f.params.map(p => p.name)).length).map(f => callOf(f, true, ['at', 'only']))
+    const there = api.functions.filter(f => whereTheyAre(f.params.map(p => p.name)).length).flatMap(f => [callOf(f, true, ['at', 'only']), callOf(f, true, ['only'])])
     parts.push(`export interface ${of} {\n${[...all.filter(f => !fields.includes(briefly(camel(f.name)))).map(f => callOf(f, true)), ...there].join('')}}\n`)
   }
   const fieldsOf = of => api.types.get(of).members.map(m => camel(m.name))

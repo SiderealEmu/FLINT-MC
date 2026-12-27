@@ -216,6 +216,93 @@ class Says(unittest.TestCase):
         self.assertIn("a click has the action 'change_page', and here one can run_command, suggest_command", run.command("wrong", steve)[-1][-1])
         self.assertIn("color is 'greenish', and texts have black, ", run.command("colour", steve)[-1][-1])
 
+    def test_who_is_hidden_from_whom(self):
+        steve = self.run_.player()
+        self.run_.take()
+        steve.hide_player()
+        steve.hide_player("gems.see")
+        self.assertEqual([call[2] for call in self.run_.take()], [None, "gems.see"])
+        for other in (steve, "069a79f4-44e9-4726-a5be-fca90e38aaf5"):
+            with self.assertRaisesRegex(TypeError, "hide_player hides the player it is called on"):
+                steve.hide_player(other)
+
+    def test_times_by_their_names(self):
+        run = Run(
+            '''
+            from datetime import timedelta
+            from flint_plugin import *
+
+            def tick(*_): pass
+
+            @every(minutes=2)
+            def rarely(): pass
+
+            @on.join
+            def join(player):
+                every(tick, seconds=30)
+                after(timedelta(seconds=3), tick, player)
+                every(tick, 20)
+                for wrong in (lambda: every(second=3), lambda: every(20, tick, seconds=3), lambda: after(tick)):
+                    try:
+                        wrong()
+                    except TypeError as error:
+                        server.log(str(error))
+            '''
+        )
+        self.assertEqual([call[1:] for call in run.enable() if call[0] == "schedule"], [(2400, 2400)])
+        run.events.on_join(run.player())
+        said = run.take()
+        self.assertEqual([call[1:] for call in said if call[0] == "schedule"], [(600, 600), (60, 0), (20, 20)])
+        self.assertEqual(
+            [call[-1] for call in said if call[0] == "log"],
+            [
+                "every takes no second=...: what can be named there is ticks, seconds, minutes, hours, days, as in every(seconds=30)",
+                "every: the time is said twice",
+                "after: the time is missing: a time such as '30s', '10m' or '1h 30m' belongs there",
+            ],
+        )
+
+    def test_what_a_form_has_and_what_a_command_takes_by_name(self):
+        run = Run(
+            '''
+            from flint_plugin import *
+
+            @command("mute", permission="staff.mute", default="op")
+            def mute(player):
+                player.show_form(title="Stats", body="Kills: 3", buttons=["OK"])
+
+            @command
+            def go(player):
+                player.teleport(player, speed=3)
+            '''
+        )
+        [spec, _] = [call[1] for call in run.enable() if call[0] == "register_command"]
+        self.assertEqual((spec.permission, spec.op_level), ("staff.mute", 2))
+        [[_, _, form]] = run.command("mute", run.player())
+        self.assertEqual((form.value.title, form.value.body), ("Stats", "Kills: 3"))
+        self.assertIn("unexpected keyword argument 'speed': it takes entity, to", run.command("go", run.player())[0][-1])
+        for options, why in (({"help": "x"}, "@command takes no help=...: what can be named there is description"), ({"default": "staff"}, "default is 'staff', not 'everyone'")):
+            with self.assertRaisesRegex(TypeError, why):
+                run.sdk.command("x", **options)(lambda player: None)
+
+    def test_a_broadcast_is_for_everybody(self):
+        from flint_plugin import server
+
+        server.broadcast("hi")
+        with self.assertRaisesRegex(TypeError, r"if p\.has_permission\('staff\.chat'\): p\.send_message"):
+            server.broadcast("hi", "staff.chat")
+
+    def test_the_highest_block_where_somebody_stands(self):
+        from flint_plugin import server
+
+        steve = self.run_.player()
+        self.run_.take()
+        server.highest_block(steve)
+        server.highest_block((4, 5, 6))
+        server.highest_block("overworld", 4, z=5)
+        at = steve.location.block()
+        self.assertEqual([call[2:] for call in self.run_.take()], [(at.x, at.z), (4, 6), (4, 5)])
+
     def test_a_button_of_a_question_says_what_it_does(self):
         run = Run(
             '''
@@ -379,7 +466,7 @@ class Says(unittest.TestCase):
             self.server.send_mesage
         with self.assertRaisesRegex(AttributeError, "Dimension has no MOON: it has OVERWORLD"):
             t.Dimension.MOON
-        self.assertEqual([one for one in self.run_.take() if one != ("dimensions",)], [])
+        self.assertEqual([one for one in self.run_.take() if one not in (("dimensions",), ("storage_get", "set"))], [])
 
     def test_buttons_with_their_pictures(self):
         t = self.t
@@ -1626,7 +1713,14 @@ class Keeping(unittest.TestCase):
         player.play_sound("a")
         player.play_sound("b", 2, pitch=0.5)
         mob.play_sound("c")
-        self.assertEqual([(what, at.x, *rest) for _, what, at, *rest in run.take()], [("a", 0, 1, 1, 7), ("b", 0, 2, 0.5, 7), ("c", 0, 1, 1, None)])
+        player.play_sound("d", (9, 0, 0), 3)
+        player.play_sound((8, 0, 0), "e")
+        player.play_sound("f", at=(7, 0, 0))
+        mob.play_sound("g", (6, 0, 0))
+        heard = [("a", 0, 1, 1, 7), ("b", 0, 2, 0.5, 7), ("c", 0, 1, 1, None), ("d", 9, 3, 1, 7), ("e", 8, 1, 1, 7), ("f", 7, 1, 1, 7), ("g", 6, 1, 1, None)]
+        self.assertEqual([(what, at.x, *rest) for _, what, at, *rest in run.take()], heard)
+        player.play_sound_as("music", "h", (5, 0, 0))
+        self.assertEqual([(call, sort.name, what, at.x) for call, sort, what, at, *_ in run.take()], [("play_sound_as", "MUSIC", "h", 5)])
         for name, meant in {"heal": "did you mean player.set_health(...)?", "send_mesage": "did you mean player.send_message(...)?"}.items():
             with self.assertRaises(AttributeError) as told:
                 getattr(player, name)
@@ -1876,6 +1970,158 @@ class Keeping(unittest.TestCase):
         self.assertEqual([one[-1] for one in run.command("late", steve) if one[0] == "reply"], ["Later"])
         with self.assertRaisesRegex(RuntimeError, r"the first parameter of a command is who runs it, and `amount: int = 5` comes after that: `def heal\(player, amount: int = 5\)`"):
             Run("from flint_plugin import *\n@command\ndef heal(amount: int = 5): pass")
+
+    def test_the_storage_by_names(self):
+        kept = {}
+        run = Run("from flint_plugin import *", storage_get=kept.get, storage_set=kept.__setitem__, storage_delete=kept.pop, storage_keys=lambda prefix: [*kept])
+        run.plugin.enable()
+        storage = run.sdk.storage
+        storage.round = 3
+        storage.round += 1
+        storage.wins = {}
+        storage.wins["a"] = 1
+        self.assertEqual((storage["round"], storage.wins, getattr(storage, "other", 7), hasattr(storage, "other")), (4, {"a": 1}, 7, False))
+        del storage.round
+        self.assertNotIn("round", storage)
+        with self.assertRaisesRegex(TypeError, r"storage.get is a function: storage\['get'\]"):
+            storage.get = 1
+        with self.assertRaisesRegex(AttributeError, "storage has no `round`: it is like a dict"):
+            storage.round
+
+    def test_what_was_put_into_the_storage_and_is_changed_later(self):
+        kept = {}
+        run = Run(
+            """
+            import json
+            from dataclasses import dataclass, field
+            from flint_plugin import *
+
+            wins = storage.table("wins")
+            held = {}
+
+            @dataclass
+            class Arena:
+                name: str
+                round: int = 0
+                teams: dict = field(default_factory=dict)
+
+            def row():
+                row = {"won": 0, "days": []}
+                wins["a"] = row
+                row["won"] += 1
+                row["days"].append(3)
+                return [wins["a"]["won"], len(wins["a"]["days"])]
+
+            def log():
+                log = []
+                storage["log"] = log
+                log.append("dirt house")
+                return storage["log"]
+
+            def hold():
+                held["state"] = {"round": 1, "teams": {"red": []}, 5: "five"}
+                storage["state"] = held["state"]
+                held["red"] = held["state"]["teams"]["red"]
+
+            def later():
+                held["state"]["round"] += 1
+                held["red"].append("Ann")
+                return storage["state"]["teams"]["red"]
+
+            def both():
+                storage["state"]["round"] = 10
+                storage["state"]["teams"]["red"] += ["Bob"]
+                held["state"]["round"] += 1
+                del storage["state"][5]
+                return [storage["state"]["round"], held["red"], len(held["state"])]
+
+            def twice():
+                one = {"n": 1}
+                wins["b"] = {"one": one, "two": one, "all": (one, one)}
+                one["n"] = 2
+                return wins["b"]
+
+            def again():
+                for n in range(50):
+                    storage["state"] = held["state"]
+                    wins["again"] = {"red": held["red"]}
+                    held["state"]["round"] = n
+                return storage["state"]["round"]
+
+            def gone():
+                del storage["state"]
+                held["state"]["round"] = 30
+                return "state" in storage
+
+            def odd():
+                row = {}
+                wins["c"] = row
+                row["seen"] = {1, 2}
+
+            def arena():
+                held["arena"] = wins["arena"] = Arena("lava")
+                held["arena"].round = 3
+
+            def goes_on():
+                held["arena"].teams["red"] = [1]
+                wins["arena"]["round"] += 1
+                return held["arena"].round
+
+            def many():
+                held["all"] = [{"n": 0} for _ in range(300)]
+                for n, one in enumerate(held["all"]):
+                    wins[f"m{n}"] = one
+
+            def all():
+                for one in held["all"]:
+                    one["n"] = 7
+
+            def nobody():
+                held.clear()
+
+            @command
+            def t(player, step: str):
+                return json.dumps(globals()[step]())
+            """,
+            storage_get=kept.get,
+            storage_set=kept.__setitem__,
+            storage_delete=lambda key: kept.pop(key, None),
+            storage_keys=lambda prefix: sorted(key for key in kept if key.startswith(prefix)),
+        )
+        run.enable()
+
+        def does(step):
+            asked = run.command(f"t {step}", run.player(), step=run.types.CommandValue.Text(step))
+            said = [one[-1] for one in asked if one[0] in ("reply", "refuse", "log")]
+            return json.loads(said[0]) if said and len(said) == 1 and "\n" not in said[0] else said
+
+        def now(key):
+            return json.loads(kept.get(key, "null"))
+
+        self.assertEqual((does("row"), now("wins/a")), ([1, 1], {"won": 1, "days": [3]}))
+        self.assertEqual((does("log"), now("log")), (["dirt house"], ["dirt house"]))
+        does("hold")
+        # (Somebody still has it when the next event comes.)
+        self.assertEqual((does("later"), now("state")), (["Ann"], {"round": 2, "teams": {"red": ["Ann"]}, "5": "five"}))
+        self.assertEqual((does("both"), now("state")), ([11, ["Ann", "Bob"], 2], {"round": 11, "teams": {"red": ["Ann", "Bob"]}}))
+        self.assertEqual((does("twice"), now("wins/b")), ({"one": {"n": 2}, "two": {"n": 2}, "all": [{"n": 2}, {"n": 2}]},) * 2)
+        self.assertEqual((does("again"), now("state")["round"]), (49, 49))
+        self.assertLess(len(run.sdk._keep._held), 12)
+        self.assertEqual((does("gone"), now("state")), (False, None))
+        self.assertRegex(str(does("odd")), "storage keeps numbers, texts, lists")
+        self.assertEqual((does("log"), now("wins/c")), (["dirt house"], {}))
+        does("arena")
+        self.assertEqual((now("wins/arena")["round"], does("goes_on"), now("wins/arena")), (3, 4, {"name": "lava", "round": 4, "teams": {"red": [1]}}))
+        # What many hold is looked at bit by bit, and all of it at the end.
+        does("many")
+        does("all")
+        self.assertIn(0, [now(f"wins/m{n}")["n"] for n in range(300)])
+        run.disable()
+        self.assertEqual({now(f"wins/m{n}")["n"] for n in range(300)}, {7})
+        does("nobody")
+        for _ in range(100):
+            does("log")
+        self.assertEqual((run.sdk._keep._held, run.sdk._keep._new, run.sdk._keep._copies), ({}, {}, {}))
 
     def test_tables_that_keep_themselves(self):
         kept = {}

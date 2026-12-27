@@ -166,6 +166,13 @@ export { type Player }`
   assert.throws(() => typeless('let a = 1\nlet b: = 2'), e => e.loc.line === 2 && e.loc.column === 7 && /Unexpected token/.test(e.message))
 })
 
+test('what the server would look for, and is not exported', () => {
+  const idle = source => lowered(source).idle.map(one => one.join())
+  assert.deepEqual(idle('function onJoin(player) {}\nconst onQuit = player => 1, onLoad = 5\nconst commands = {}\nfunction help() {}'), ['1,onJoin,false', '2,onQuit,false', '3,commands,false'])
+  assert.deepEqual(idle('function onJoin(player) {}\nexport default { enable() {} }'), ['1,onJoin,true'])
+  for (const own of ['export function onJoin(player) {}', 'function onJoin() {}\nexport default { onJoin }', 'const commands = {}\nexport { commands }', 'let { onJoin } = all, onQuit']) assert.deepEqual(idle(own), [], own)
+})
+
 test('what is read of players and entities that is nowhere', async () => {
   const tables = await import(`data:text/javascript,${encodeURIComponent(tablesOf(api()))}`)
   const odd = code => {
@@ -197,12 +204,19 @@ test('what is read of players and entities that is nowhere', async () => {
   assert.match(odd('commands: { a: ({ player }) => player.foo, b: { c: { run({ player: who }) { who.opLevel.x } } } }').join(), /^there is no player.foo: it has id, uuid, .*,there is no who.opLevel.x: who.opLevel is a number$/)
   assert.deepEqual(odd("commands: { a: call => call.player.hp + call.args.x, b(c) { const { player } = c, who = c.player; player.uid; who.heldItem.amount; c.player.heal('x') }, c(call) { call = {}; call.player.hp }, d(call) { call.name } }").map(why => why.split(': ')[0].split(' was')[0]), ['there is no call.player.hp', 'there is no player.uid', 'there is no who.heldItem.amount', 'there is no c.player.heal', 'a command is given its call first, which has no name'])
   assert.equal(odd('onJoin(player) { player.world.boom(player.location, 4) }')[0], 'there is no player.world: did you mean server.explode?')
-  assert.equal(odd('onChat(event) { event.message }')[0], 'there is no event.message: there is no event object, and each value stands by itself (onChat is told player, message)')
+  assert.deepEqual(odd("onInteract(player, hand, item, block) { if (block.type === 'stone') block.offset(0, 1, 0) }, onBlockBreak(player, pos, block) { pos.block }"), [
+    'there is no block.type: server.getBlock(block) says what stands there',
+    'there is no pos.block: server.getBlock(pos) says what stands there',
+  ])
+  const noEvent = 'there is no event object: each value stands by itself, onChat(player, message) { ... }, and `return false` stops it'
+  for (const code of ['onChat(event) { event.message }', 'onChat(e) { e.message += 1 }', 'onChat: ev => { ev.cancelled = true }', 'onChat: evt => evt.preventDefault()']) assert.equal(odd(code)[0], noEvent)
+  assert.deepEqual(odd('onQuit({ player }) {}'), ['there is no event object: each value stands by itself, onQuit(player) { ... }'])
   // Taken apart, and what has another name than it is.
+  // (`link.js` tells it once.)
   assert.deepEqual(odd('onDeath(player, { killer }) {}, onChat({ player, message }) {}, onJoin: ({ name, uuid: who, hp, ...rest }) => name, onQuit({ location: { x } }) {}, onRespawn: ({ sendMessage }) => 1'), [
     'there is no message.killer: message is a text (onDeath is told player, message), and player.killer() says that',
-    'onChat({ player }) finds nothing: there is no event object, and each value stands by itself, onChat(player, message)',
-    'onChat({ message }) finds nothing: there is no event object, and each value stands by itself, onChat(player, message)',
+    noEvent,
+    noEvent,
     'there is no player.hp: did you mean player.health?',
     'player.sendMessage is a function, and what it answers is player.sendMessage(...)',
   ])

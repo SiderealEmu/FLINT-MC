@@ -414,7 +414,9 @@ const kinds = {
         // (`setNameTag(player, '[VIP] ')`)
         const [one, [ofOne] = []] = Object.entries(of)[0] ?? []
         const meant = typeof value === 'string' && (ofOne === 'string' || (types[ofOne]?.[0] === 'enum' && types[ofOne][1].includes(spelled(value)))) ? `: did you mean { ${one}: ${shown(value)} }?` : ''
-        wrong(where, `an object with ${some(Object.keys(of))}${meant}`, value)
+        // (`server.explode(server.highestBlock(at), 4)`)
+        const isHeight = typeof value === 'number' && ['BlockPos', 'Location'].includes(name)
+        wrong(where, isHeight ? `a place: that would be { ...at, y: ${value} }` : `an object with ${some(Object.keys(of))}${meant}`, value)
       }
       if (short && value[short] === undefined) value = inFull(value, where)
       if (name === 'ItemStack') value = withComponents(value, of)

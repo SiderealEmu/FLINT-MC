@@ -21,7 +21,8 @@ function partOf(said, where) {
   const [, name, dots, kind] = /^([^:.]*)(\.\.\.)?(?::(.*))?$/.exec(said.trim()) ?? []
   if (!name) throw new TypeError(`${where}: "${said}" needs a name, and what it takes behind a colon: <to:player>, <mode:on|off>`)
   if (dots) return { name, takes: 'rest' }
-  if (kind === undefined) return { name, takes: kindOf(name) ?? 'text' }
+  // (`/mute <player> <time>`: nobody means days of 20 minutes there.)
+  if (kind === undefined) return { name, takes: name === 'time' ? 'duration' : (kindOf(name) ?? 'text') }
   const takes = kindOf(kind.trim())
   if (takes) return { name, takes }
   const [, least, most] = /^(-?\d+(?:\.\d+)?)\.\.(-?\d+(?:\.\d+)?)$/.exec(kind) ?? []
@@ -69,7 +70,7 @@ export function formsOfArgs(args, where) {
 }
 
 /**
- * All ways to write what a text says: with everything, and without what may be left out at the end. `<reason:text>` at the
+ * All ways to write what a text says: with everything, and without what may be left out at the end. `<reason:text>` or `<reason>` at the
  * end takes all that is typed there: into `last` goes its name.
  */
 export function formsOf(text, where, last) {
@@ -83,7 +84,8 @@ export function formsOf(text, where, last) {
     if (needed === undefined && left === undefined && all.includes('|')) throw new TypeError(`${where}: what is chosen needs a name: <what:${all}>`)
     parts.push(needed === undefined && left === undefined ? { name: all } : partOf(needed ?? left, where))
   }
-  if (/:\s*(text|string)\s*[>\]]\s*$/.test(text)) {
+  // (`/kick <player> [reason]`: nobody means one word.)
+  if (/:\s*(text|string)\s*[>\]]\s*$|[<[]\s*(reason|message|msg|text)\s*[>\]]\s*$/i.test(text) && parts.at(-1).takes === 'text') {
     parts.at(-1).takes = 'rest'
     last.push(parts.at(-1).name)
   }

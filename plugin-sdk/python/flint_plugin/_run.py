@@ -377,6 +377,7 @@ class _Plugin:
     def disable(self):
         for run in on._handlers.get("disable", ()):
             call("on.disable", run)
+        call("keeping what is in the storage", _keep.look_at_all)
 
 
 # (What is there now stays: it need not be looked through again and again for what can go.)

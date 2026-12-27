@@ -238,6 +238,11 @@ export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors' | 'settin
   /** Commands by their names. One that always says the same can be just the text. */
   commands?: Record<string, Command | (Command & CommandWords) | NonNullable<Command['run']> | string>
   /**
+   * Rights that the server's owner can give and take (`/perm`): `{ 'gems.give': { description: 'Give gems away', default: 'op' } }`.
+   * They begin with the plugin's id. One that only stands at a command (`permission`) need not be here.
+   */
+  permissions?: Record<string, string | PermissionLike> | string[]
+  /**
    * Words that anybody's texts can hold in braces, by what stands behind the plugin's id and a dot:
    * in a plugin `bank`, `words: { balance: player => coins(player) }` is what `{bank.balance}`
    * stands for. (`fillIn` puts them into a text.)
@@ -263,6 +268,8 @@ export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors' | 'settin
    * `true`, `5`, `0.5` and `'Hello'` are short for a toggle, a whole number, a number and a text.
    */
   settings?: Record<string, PluginSetting | PluginSettingAsOthers | boolean | number | string | string[] | PluginSettingNames<number> | PluginSettingNames<string>>
+  /** What is in the `storage` at first, as long as nothing else is there: `storage: { wins: {} }`. */
+  storage?: Record<string, unknown>
   /** Work for other cores, by its name: `job` has it done, in a copy of the plugin that knows nothing of what this one keeps. */
   jobs?: Record<string, Job>
   /**
@@ -274,8 +281,17 @@ export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors' | 'settin
   land?: Record<string, (chunk: LandChunk) => void> | ((chunk: LandChunk) => void)
   /** The server starts, or the plugin is loaded again. If this throws, the plugin does not run. */
   enable?(): void | Promise<void>
+  /** The same as `enable`. */
+  onEnable?(): void | Promise<void>
   /** The server stops, or the plugin is loaded again: the last chance to save something. */
   disable?(): void
+  /** The same as `disable`. */
+  onDisable?(): void
+}
+export interface PermissionLike {
+  description?: string
+  /** Who has it when the owner said nothing about it: `'everyone'`, operators (`'op'`), or an operator level. Without this: operators. */
+  default?: 'everyone' | 'op' | boolean | number
 }
 /** A piece of work. What it is given and gives back is whatever JSON can say, or bytes. */
 export type Job = (input: any, at: { progress(part: unknown): void }) => unknown

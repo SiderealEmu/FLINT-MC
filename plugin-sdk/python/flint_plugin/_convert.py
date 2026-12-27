@@ -788,7 +788,9 @@ def record(name: str, fields):
             else:
                 value = other(value)
             if value is None:
-                wrong(where, f"{'an' if name[0] in 'AEIOU' else 'a'} {name}", given)
+                # (`server.explode(server.highest_block(at), 4)`)
+                is_height = name in ("BlockPos", "Location") and type(given) in (int, float)
+                wrong(where, f"a place: that would be (at.x, {given}, at.z, at.dimension)" if is_height else f"{'an' if name[0] in 'AEIOU' else 'a'} {name}", given)
         out = value
         for field, to in parts:
             now = getattr(value, field)

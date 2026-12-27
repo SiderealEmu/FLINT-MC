@@ -7,8 +7,18 @@ from difflib import get_close_matches
 #: What to say to whoever wants what these do not have.
 kept = {
     "db": "did you mean db.all(sql, ...) or db.get(sql, ...), which ask, or db.run(sql, ...), which changes something?",
-    "storage": 'it is like a dict, so did you mean storage["visits"] = 3, storage.get("visits", 0) or del storage["visits"]?',
+    "storage": 'it is like a dict, and keeps itself, so did you mean storage["visits"] = 3, storage.get("visits", 0) or del storage["visits"]?',
 }
+
+
+def belongs(name: str) -> str | None:
+    """Where events and commands go, for whoever has another server's way in mind."""
+    word = name.lower().replace("_", "")
+    if re.fullmatch(r"on|once|listener|listen|subscribe|events?|(add|register|plugin)(event)?(events|listeners?|handlers?)?|(event)(listener|handler)", word):
+        return "an event is told to a function below its name, such as `@on.join` above `def join(player): ...`"
+    if re.fullmatch(r"(add|register|create|define)?commands?|cmd|command(executor|handler)", word):
+        return "`@command` above `def heal(player: Player): ...` makes /heal"
+    return None
 
 
 def hint(name: str, known, table: dict, call=lambda one: f"server.{one}") -> str | None:
@@ -38,6 +48,8 @@ def nameless(name: str, line: str, given, known, table: dict) -> str | None:
         return '`about(name="Rubies", version="1.0.0")` says what the plugin is called, and needs no `plugin`'
     if name.lower().strip("_") in ("log", "logger", "logging", "console"):
         return '`print(...)` writes into the log, and `server.log("warn", ...)` a warning'
+    if said := belongs(name):
+        return said
     if called := [name] if name in known else get_close_matches(name, known, 2, 0.88):
         return f"did you mean {', '.join(f'server.{one}' for one in called)}?"
     asked = re.findall(rf"\b{re.escape(name)}\.(\w+)", line)

@@ -13,14 +13,20 @@ export function whereTheyAre(params) {
   const [at, only] = ['at', 'only'].map(name => params.indexOf(name))
   return at >= 0 && only > at ? [at, only] : []
 }
+// (A number is asked nothing: `2` would be entity 2.)
+const isSpot = value => (Array.isArray(value) ? value.length === 3 && value.every(one => typeof one === 'number') : typeof value === 'object' && typeof (value?.location ?? value)?.x === 'number')
 /** `player.playSound('block.bell.use')` is heard where they are, and by them alone; that of a mob by everybody near. */
 function there(one, values, at, only, params) {
+  // (`player.playSound('block.chest.open', pos)`, or the place first: somewhere else, and by them alone as well.)
+  const found = values.slice(0, at + 1).findIndex(isSpot)
+  const place = found < 0 ? one : values[found]
+  if (found >= 0) values = values.filter((_, i) => i !== found)
   const [before, after] = [values.slice(0, at), values.slice(at)]
   const last = after.at(-1)
   const isNamed = last !== null && typeof last === 'object' && Object.keys(last).some(key => params.includes(key))
-  if (!only) return [...before, one, ...after]
-  if (isNamed) return [...before, one, ...after.slice(0, -1), { ...last, only: one }]
-  return [...before, one, ...Array.from({ length: only - at - 1 }, (_, i) => after[i]), one]
+  if (!only) return [...before, place, ...after]
+  if (isNamed) return [...before, place, ...after.slice(0, -1), { ...last, only: one }]
+  return [...before, place, ...Array.from({ length: only - at - 1 }, (_, i) => after[i]), one]
 }
 
 /** `${player} joined` */
@@ -85,7 +91,9 @@ export function dresser({ types, theirs, functions }, server, places) {
       } else if (parts.length) known.set(type, value => parts.forEach(([name, dress]) => dress(value[name])))
     } else if (sort === 'variant') {
       const cases = Object.fromEntries(inside(Object.entries(members).map(([name, of]) => [name, of && dresses(of)])))
-      if (Object.keys(cases).length) known.set(type, value => cases[value.tag]?.(value.val))
+      // (`${location.dimension}` is its id.)
+      if (Object.hasOwn(sorts, type)) known.set(type, value => void Object.setPrototypeOf(value, sorts[type]))
+      else if (Object.keys(cases).length) known.set(type, value => cases[value.tag]?.(value.val))
     }
     return known.get(type)
   }

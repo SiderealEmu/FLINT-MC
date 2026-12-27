@@ -9,7 +9,7 @@ import flint_server as _raw
 from componentize_py_types import Err as _Err
 
 from . import _convert, _parts, types as _types
-from ._meant import hint as _hint
+from ._meant import belongs as _belongs, hint as _hint
 
 __all__ = list(_tables.functions)
 
@@ -45,6 +45,9 @@ def _whole(params) -> tuple | None:
     """The record that a call takes last, and what it begins with, if that is a text. (Places are said in other ways.)"""
     type = params[-1][1] if params else None
     type = type[1] if isinstance(type, tuple) and type[0] == "option" else type
+    if type == "Form":
+        # (`player.show_form(title="Shop", buttons=["Buy"])`: which one it is is seen by what it has.)
+        return type, None
     if not isinstance(type, str) or type in ("BlockPos", "Location", "Vec3") or _tables.types.get(type, ("",))[0] != "record":
         return None
     begins = _tables.types[type][1][0]
@@ -150,7 +153,7 @@ def __getattr__(name):
     # (What the file names is what the server's owner is told that the plugin may do.)
     if name in _tables.unnamed:
         raise AttributeError(f"server.{name} was found nowhere in the plugin's code when it was built, so its file does not ask for it. Write the name out: server.{name}(...)")
-    said = None if name.startswith("__") else _hint(name, __all__, _tables.instead)
+    said = None if name.startswith("__") else _belongs(name) or _hint(name, __all__, _tables.instead)
     raise AttributeError(f"the server has no `{name}`{f': {said}' if said else ''}")
 
 
@@ -174,14 +177,24 @@ def _info(said):
     return log
 
 
+def _is_spot(value) -> bool:
+    if isinstance(value, (tuple, list)):
+        return len(value) >= 3 and all(isinstance(one, (int, float)) for one in value[:3])
+    return hasattr(getattr(value, "location", value), "x")
+
+
 def _there(call, only):
+    at = 2 if call.__name__.endswith("_as") else 1
+
     def there(self, *values, **named):
-        return call(values[0], self, *values[1:], **named, **({"only": self} if only else {}))
+        # (`player.play_sound("block.chest.open", pos)`, or the place first: somewhere else, and for them alone as well.)
+        found = next((i for i, value in enumerate(values[: at + 1]) if _is_spot(value)), None)
+        place = named.pop("at", self) if found is None else values[found]
+        if found is not None:
+            values = values[:found] + values[found + 1 :]
+        return call(*values[:at], place, *values[at:], **named, **({"only": self} if only else {}))
 
-    def there_as(self, *values, **named):
-        return call(*values[:2], self, *values[2:], **named, **({"only": self} if only else {}))
-
-    return there_as if call.__name__.endswith("_as") else there
+    return there
 
 
 def _slot_of(player, slot) -> int:
@@ -255,6 +268,17 @@ def _by_any(get):
     return get_player
 
 
+def _in_column(highest):
+    # (`server.highest_block(player)`: in the column where they stand.)
+    def highest_block(dimension, *column, **named):
+        if column or named:
+            return highest(dimension, *column, **named)
+        at = _convert.convert("BlockPos", dimension, "highest_block: pos")
+        return highest(at.dimension, at.x, at.z)
+
+    return highest_block
+
+
 def _by_name(set_time):
     # (`server.set_time_of_day("noon")`: as `/time set` has them.)
     named = {"day": 1000, "noon": 6000, "sunset": 12000, "night": 13000, "midnight": 18000, "sunrise": 23000}
@@ -277,6 +301,9 @@ def _of_parts(send):
 def _of_words(say, in_parts: str):
     # (`player.send_message({"text": "[yes]", "click_event": {...}})`; and a list of texts is so many lines.)
     def send_message(*values, **named):
+        if in_parts == "broadcast_parts" and len(values) > 1:
+            node = repr(values[1]) if isinstance(values[1], str) and "." in values[1] else "node"
+            raise TypeError(f"broadcast takes 1 value, the message, and everybody reads it. For some alone: for p in server.online_players(): if p.has_permission({node}): p.send_message(message)")
         message = named["message"] if "message" in named else values[-1] if values else None
         if type(message) is str:
             return say(*values, **named)
@@ -297,6 +324,18 @@ def _of_words(say, in_parts: str):
     return send_message
 
 
+def _hides(hide):
+    # (`other.hide_player(player)`, as others have it, would hide the other one from everybody.)
+    def hide_player(player, seen_by=None):
+        if isinstance(seen_by, (int, _types.Player, _types.Entity)) or isinstance(seen_by, str) and re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}", seen_by):
+            raise TypeError("hide_player hides the player it is called on, `player.hide_player()`, from everybody but who has the permission `seen_by`. For some alone they are out of sight with `player.keep_out_of_view([other.uuid])`")
+        return hide(player, seen_by)
+
+    return hide_player
+
+
+if "hide_player" in globals():
+    hide_player = _hides(globals()["hide_player"])
 for _say, _in_parts in (("send_message", "send_parts"), ("broadcast", "broadcast_parts")):
     if _in_parts in globals():
         globals()[_in_parts] = _of_parts(globals()[_in_parts])
@@ -304,6 +343,8 @@ for _say, _in_parts in (("send_message", "send_parts"), ("broadcast", "broadcast
         globals()[_say] = _of_words(globals()[_say], _in_parts)
 if "set_time_of_day" in globals():
     set_time_of_day = _by_name(globals()["set_time_of_day"])
+if "highest_block" in globals():
+    highest_block = _in_column(globals()["highest_block"])
 if "get_player" in globals():
     get_player = _by_any(globals()["get_player"])
 if "log" in globals():

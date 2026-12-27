@@ -89,6 +89,8 @@ test('names that are only elsewhere are told with what belongs in their place', 
     assert.equal(undefinedName('xyzzy'), undefined)
     assert.match(undefinedName('logger'), /`console.log\(\.\.\.\)` writes into the log/)
     assert.match(missing('server', 'on'), /there is no server.on: events are functions of the plugin/)
+    for (const name of ['on', 'events', 'registerEvents', 'addEventListener']) assert.match(undefinedName(name), new RegExp(`^there is no ${name}: events are functions of the plugin, such as onJoin`))
+    for (const name of ['command', 'registerCommand', 'Command']) assert.match(undefinedName(name), new RegExp(`^there is no ${name}: commands belong to the plugin, such as commands: {`))
     assert.equal(missing('server', 'broadcast'), undefined)
     assert.match(nothingAt('event', 'player'), /^there is no event.player: an event is told of everything by itself, such as onJoin/)
     assert.equal(nothingAt('shop', 'data'), undefined)
