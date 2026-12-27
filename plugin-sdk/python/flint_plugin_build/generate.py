@@ -283,6 +283,10 @@ class Stubs:
             return f"Player | Entity | EntityId | {said}"  # (`BY_UUID` in flint_plugin/_convert.py.)
         if name == "template-placing" and member.name == "turn":
             return f"{said} | Literal[0, 90, 180, 270]"
+        # (`_OF_WORDS` in flint_plugin/_convert.py; what is called a name is mostly no words, but an id.)
+        words = member.name in ("message", "title", "subtitle", "lore", "reason", "header", "footer", "motd", "hover") or member.name == "name" and name in ("item-stack", "npc", "set-list-name", "set-entity-name")
+        if words and "str" in said and not name.startswith("custom-") and name != "log":
+            return f"Mapping[str, Any] | Sequence[str | Mapping[str, Any]] | {said}"
         if member.name in self.defaults.get("data", {}).get(name, ()):
             return f"Mapping[str, object] | {said}"
         return f"str | {said}" if member.name in self.defaults.get("times", {}).get(name, ()) else said

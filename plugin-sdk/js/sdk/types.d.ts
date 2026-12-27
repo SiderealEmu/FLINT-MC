@@ -6,6 +6,26 @@ export type Bytes = Uint8Array | ArrayBuffer | string | object
 export type HasId = number | { id: number }
 /** A stack of items, or the id of one: `'minecraft:diamond'`. */
 export type ItemLike = string | ItemStackLike
+/** Words with colours: a text with `§` codes, or as the game's `/tellraw` has them. What a click does and what the mouse shows are there in messages. */
+export type Words = string | ColoredWords | (string | ColoredWords)[]
+export interface ColoredWords {
+  text: string
+  color?: ColorName | `#${string}`
+  bold?: boolean
+  italic?: boolean
+  underlined?: boolean
+  strikethrough?: boolean
+  obfuscated?: boolean
+  /** What follows, like this one unless it says otherwise. */
+  extra?: (string | ColoredWords)[]
+  /** `'/trade accept'`, an address, or `{ suggestCommand: '/msg Ada ' }`. */
+  click?: string | Click
+  click_event?: { action: 'run_command' | 'suggest_command' | 'open_url' | 'copy_to_clipboard'; command?: string; value?: string; url?: string }
+  clickEvent?: ColoredWords['click_event']
+  hover?: Words
+  hover_event?: { action: 'show_text'; value?: Words; contents?: Words }
+  hoverEvent?: ColoredWords['hover_event']
+}
 /** A place in the world is asked these. (`{ ...place }` has only the numbers.) */
 interface Place {
   /** How many blocks it is to there. `Infinity` if that is another dimension. */
@@ -142,7 +162,7 @@ export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
    * a list of players, a place, an item... A part that was not typed is not there. The call has them by these names as well
    * (`run({ player, to, amount })`), and they follow it, without `forms` the words of `args`: `run({ player }, name = 'home')`.
    */
-  run?(call: CommandCall & { given: Record<string, any>; reply(message: string): void; refuse(why: string): void } & Record<string, any>, ...given: any[]): boolean | string | string[] | void | Promise<boolean | string | string[] | void>
+  run?(call: CommandCall & { given: Record<string, any>; reply(message: Words): void; refuse(why: string): void } & Record<string, any>, ...given: any[]): boolean | Words | void | Promise<boolean | Words | void>
   /** Words that could stand where the last of `args` is; the SDK leaves out those that do not fit. */
   complete?(call: CommandCall): string[] | void
 }
@@ -151,7 +171,7 @@ export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
  * '<name>', run() {} } }` is `/home`, `/home set` and `/home delete <name>`. `args` has what follows these words.
  */
 export interface CommandWords {
-  [word: string]: Command | CommandWords | ((...of: Parameters<NonNullable<Command['run']>>) => boolean | string | string[] | void | Promise<boolean | string | string[] | void>) | CommandSpecLike[keyof CommandSpecLike] | Command['forms']
+  [word: string]: Command | CommandWords | ((...of: Parameters<NonNullable<Command['run']>>) => boolean | Words | void | Promise<boolean | Words | void>) | CommandSpecLike[keyof CommandSpecLike] | Command['forms']
 }
 
 export interface Word {
@@ -392,26 +412,29 @@ export function fillIn(text: string, about?: Player | number | null): string
  */
 export const settings: Record<string, any>
 
-/** Asks which button: its number, from 0. `undefined`: they closed the form or left. */
-export function ask(player: HasId, form: { buttons: ButtonForm } | ButtonForm): Promise<number | undefined>
+/** The buttons of a form that `ask` shows: each can say what it does, `{ text: 'Home', onClick: ({ player }) => goHome(player) }`. */
+export type AskedButtons = (NonNullable<ButtonForm['buttons']>[number] | (Exclude<NonNullable<ButtonForm['buttons']>[number], string> & { onClick?: (answer: { player: Player; button: number }) => unknown }))[]
+export type AskedForm = Omit<ButtonForm, 'buttons'> & { buttons: AskedButtons }
+/** Asks which button: its number, from 0, after its `onClick`. `undefined`: they closed the form or left. */
+export function ask(player: HasId, form: { buttons: AskedForm } | AskedForm): Promise<number | undefined>
 /** Asks yes or no. `undefined`: they left. */
 export function ask(player: HasId, form: { confirm: ConfirmForm } | ConfirmForm): Promise<boolean | undefined>
 /** The same with no more than a question: `await ask(player, 'Sure?')`. */
 export function ask(player: HasId, title: string, more?: Omit<ConfirmForm, 'title'>): Promise<boolean | undefined>
 /** Which button, with no more than a question: `await ask(player, 'Where to?', ['Home', 'Spawn'])`. */
-export function ask(player: HasId, title: string, buttons: ButtonForm['buttons'] | Omit<ButtonForm, 'title'>): Promise<number | undefined>
+export function ask(player: HasId, title: string, buttons: AskedButtons | Omit<AskedForm, 'title'>): Promise<number | undefined>
 /** Asks for texts, numbers and choices: one value for each field. `undefined`: they closed the form or left. */
 export function ask(player: HasId, form: { input: InputForm } | InputForm): Promise<(string | number | boolean | undefined)[] | undefined>
 
 export interface Player {
-  /** Asks them which button: its number, from 0. `undefined`: they closed the form or left. */
-  ask(form: { buttons: ButtonForm } | ButtonForm): Promise<number | undefined>
+  /** Asks them which button: its number, from 0, after its `onClick`. `undefined`: they closed the form or left. */
+  ask(form: { buttons: AskedForm } | AskedForm): Promise<number | undefined>
   /** Asks yes or no. `undefined`: they left. */
   ask(form: { confirm: ConfirmForm } | ConfirmForm): Promise<boolean | undefined>
   /** The same with no more than a question: `await player.ask('Sure?')`. */
   ask(title: string, more?: Omit<ConfirmForm, 'title'>): Promise<boolean | undefined>
   /** Which button, with no more than a question: `await player.ask('Where to?', ['Home', 'Spawn'])`. */
-  ask(title: string, buttons: ButtonForm['buttons'] | Omit<ButtonForm, 'title'>): Promise<number | undefined>
+  ask(title: string, buttons: AskedButtons | Omit<AskedForm, 'title'>): Promise<number | undefined>
   /** Asks for texts, numbers and choices: one value for each field. `undefined`: they closed the form or left. */
   ask(form: { input: InputForm } | InputForm): Promise<(string | number | boolean | undefined)[] | undefined>
   /** Shows them an item menu: see `openMenu`. */

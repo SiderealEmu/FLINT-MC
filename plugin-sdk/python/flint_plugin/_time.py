@@ -1,11 +1,12 @@
 """Doing things later, and waiting for answers. A tick is a twentieth of a second."""
 
 from collections.abc import Callable, Mapping
+from inspect import iscoroutine
 from typing import TypeVar, overload
 
-from . import _convert, server
+from . import _convert, on, server
 from ._loop import Later, call, land_of, later, loop, wait_for
-from .types import ChunkPos, ConfirmForm, EntityId, FormResponse, Player, RayTarget
+from .types import ButtonForm, ChunkPos, ConfirmForm, EntityId, FormResponse, Player, RayTarget
 
 F = TypeVar("F", bound=Callable)
 
@@ -85,11 +86,28 @@ async def ask(player, form=None, buttons=None, **form_of):
         form = {"title": form, **form_of} if form_of.keys() - {"body"} else ConfirmForm(form, **form_of)
     elif form is not None and form_of:
         form, form_of = None, {**(form if isinstance(form, Mapping) else vars(form)), **form_of}
-    match await wait_for("form", server.show_form(player, form_of if form is None else form), getattr(player, "id", player)):
+    does = {}
+    match await wait_for("form", server.show_form(player, _without_doing(form_of if form is None else form, does)), getattr(player, "id", player)):
         case FormResponse.Values(values):
             return [getattr(one, "value", None) for one in values]
         case FormResponse.Button(value) | FormResponse.Confirmed(value):
+            if value in does and iscoroutine(answer := does[value](player, value)):
+                await answer
             return value
+
+
+def _without_doing(form, does: dict):
+    """`buttons=[{"text": "Home", "on_click": go_home}]`: what a button does goes into `does`, and is no part of what they see."""
+    has = form if isinstance(form, Mapping) else vars(form) if isinstance(form, ButtonForm) else {}
+    buttons = has.get("buttons")
+    if not isinstance(buttons, (list, tuple)) or not any(isinstance(one, Mapping) and one.get("on_click") is not None for one in buttons):
+        return form
+    for i, one in enumerate(buttons):
+        if isinstance(one, Mapping) and one.get("on_click") is not None:
+            does[i] = on._fitted(one["on_click"], ["player", "button"]) if callable(one["on_click"]) else None
+            if does[i] is None:
+                raise TypeError("ask: on_click of a button has to be a function that takes some of player, button")
+    return {**has, "buttons": [{key: own for key, own in one.items() if key != "on_click"} if isinstance(one, Mapping) else one for one in buttons]}
 
 
 def _look(player, range, stops):

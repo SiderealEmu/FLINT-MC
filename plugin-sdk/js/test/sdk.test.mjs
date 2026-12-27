@@ -706,7 +706,7 @@ test('buttons with their pictures, and fields under other names', async () => {
   assert.deepEqual(calls[1][2].val.pictures, [{ tag: 'item', val: 'bread' }])
   assert.deepEqual(calls.slice(2).map(call => call[2]), [
     'showForm: form.buttons has "content", which means nothing there: did you mean body? It can have title, body, buttons, pictures',
-    'showForm: form.buttons.buttons[0] has "image", which means nothing there: it can have text, picture',
+    'showForm: form.buttons.buttons[0] has "image", which means nothing there: did you mean picture? It can have text, picture',
     'showForm: form is { title }, not one of buttons, confirm, input (showForm takes player, form)',
     'showForm: form.confirm has "message", which means nothing there: did you mean body? It can have title, body, yes, no',
     'setBossBar: bar has "percent", which means nothing there: did you mean progress? It can have title, progress, color, style',
@@ -1619,6 +1619,82 @@ test('a question and a menu with no more than a title and what is in them', asyn
   assert.deepEqual(all.filter(([call]) => call === 'showMenu').map(([, , { title, rows, items }]) => [title, rows, items.map(({ slot, item }) => [slot, item.id])]), [
     ['Shop', 1, [[0, 'bread'], [1, 'apple']]], ['Shop', 2, [[13, 'bread']]], ['Shop', 2, [[0, 'bread']]], ['Shop', 3, [[0, 'bread']]],
   ])
+})
+
+test('words as the game has them', async () => {
+  const { plugin, take } = await run(`import { server } from 'flint-plugin'
+  const yes = { text: '[yes]', color: 'green', bold: true, click_event: { action: 'run_command', command: '/yes' }, hover_event: { action: 'show_text', value: { text: 'Go', color: 'gold' } } }
+  export default {
+    onJoin(player) {
+      player.sendMessage({ text: 'Hi ', color: '#eb7010', extra: ['there ', { text: 'you', color: 'aqua', italic: true }] })
+      player.sendMessage({ text: 'Will you? ', extra: [yes] })
+      player.sendMessage(['Will you? ', { text: '[rules]', clickEvent: { action: 'open_url', value: 'https://example.org' } }])
+      player.sendMessage([{ text: '[no]', color: 'red', click: '/no' }, ' or'])
+      server.sendParts(player, ['Well? ', yes, { text: '[write]', click: { suggestCommand: '/msg' } }])
+      server.broadcast(['one', 'two'])
+      server.broadcast({ text: 'all', color: 'dark_red' })
+      player.sendTitle({ text: 'Boss', color: 'darkPurple' }, 'here')
+      player.giveItem({ id: 'stick', name: { text: 'Wand', color: 'gold' }, lore: [{ text: 'old', italic: true }, 'thing'] })
+      player.sendMessage({ text: 5, x: 1 })
+    },
+    commands: {
+      ask: () => yes,
+      say: () => ({ text: 'said', color: 'red' }),
+      wrong: ({ player }) => player.sendMessage({ text: 'x', click_event: { action: 'change_page', value: '2' } }),
+      colour: ({ player }) => player.sendMessage({ text: 'x', color: 'greenish' }),
+    },
+  }`)
+  plugin.enable()
+  plugin.events.onJoin({ ...player })
+  const own = call => (call === 'giveItem' ? 1 : 0)
+  const said = () => plain(take()).filter(([call]) => /^(send|broadcast|reply|give|log)/.test(call)).map(([call, ...values]) => [call, ...values.slice(call.startsWith('broadcast') || call === 'reply' ? 0 : 1)].slice(0, 2 + own(call)))
+  const yes = { text: '§a§l[yes]', hover: '§6Go', click: { tag: 'run-command', val: '/yes' } }
+  assert.deepEqual(plain(said()), plain([
+    ['sendMessage', '§cHi there §r§b§oyou'],
+    ['sendParts', [{ text: 'Will you? ' }, yes]],
+    ['sendParts', [{ text: 'Will you? ' }, { text: '[rules]', click: { tag: 'open-url', val: 'https://example.org' } }]],
+    ['sendParts', [{ text: '§c[no]', click: { tag: 'run-command', val: '/no' } }, { text: '§c or', click: { tag: 'run-command', val: '/no' } }]],
+    ['sendParts', [{ text: 'Well? ' }, yes, { text: '[write]', click: { tag: 'suggest-command', val: '/msg' } }]],
+    ['broadcast', 'one'], ['broadcast', 'two'], ['broadcast', '§4all'],
+    ['sendTitle', '§5Boss'],
+    ['giveItem', { id: 'stick', count: 1, name: '§6Wand', lore: ['§oold', 'thing'], damage: 0, enchantments: [] }],
+    ['sendMessage', '{"text":5,"x":1}'],
+  ]))
+  const answer = name => (plugin.events.onCommand({ tag: 'player', val: { ...player } }, name, []), JSON.stringify(said()).replaceAll('\\"', '"'))
+  assert.match(answer('ask'), /sendParts.*\[yes\]/)
+  assert.match(answer('say'), /reply","§csaid/)
+  assert.match(answer('wrong'), /a click has the action "change_page", and here one can run_command, suggest_command/)
+  assert.match(answer('colour'), /color is "greenish", and texts have black, /)
+})
+
+test('a button of a question says what it does', async () => {
+  let form = 0
+  const { plugin, take } = await run(`import { ask, server } from 'flint-plugin'
+  export default {
+    commands: {
+      async asks({ player }) {
+        const told = []
+        const which = await player.ask({ title: 'Go', buttons: ['No', { text: 'Home', onClick: async ({ player, button }) => { await null; told.push(player.name + button) } }, { text: 'Spawn', onClick: player => told.push(player.name) }] })
+        console.log(which, told)
+      },
+      image: ({ player }) => player.ask({ title: 'Go', buttons: [{ text: 'Sword', image: 'iron_sword' }] }),
+      shows: ({ player }) => server.showForm(player, { title: 'Go', buttons: [{ text: 'Home', onClick() {} }] }),
+      words: ({ player }) => player.ask('Go', [{ text: 'Home', onClick: 'home' }]),
+    },
+  }`, { showForm: () => ++form })
+  plugin.enable()
+  const answered = (call, button) => {
+    plugin.events.onCommand({ tag: 'player', val: { ...player } }, 'asks', [])
+    const shown = plain(take()).find(([name]) => name === 'showForm')[2]
+    assert.deepEqual(shown.val.buttons, ['No', 'Home', 'Spawn'])
+    plugin.events.onFormResponse(player, form, { tag: 'button', val: button })
+    return take().filter(([name]) => name === 'log').map(([, , said]) => said)
+  }
+  assert.deepEqual([0, 1, 2].map(button => answered('asks', button)), [['0 []'], [`1 ["${player.name}1"]`], [`2 ["${player.name}"]`]])
+  for (const [name, said] of [['image', 'buttons[0] has "image", which means nothing there: did you mean picture?'], ['shows', 'calls a button\'s onClick'], ['words', 'ask: onClick is what to do then']]) {
+    plugin.events.onCommand({ tag: 'player', val: { ...player } }, name, [])
+    assert.ok(JSON.stringify(take()).replaceAll('\\"', '"').includes(said), name)
+  }
 })
 
 test('what a player looks at', async () => {

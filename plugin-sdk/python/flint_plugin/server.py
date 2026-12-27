@@ -8,7 +8,7 @@ import _flint_tables as _tables
 import flint_server as _raw
 from componentize_py_types import Err as _Err
 
-from . import _convert, types as _types
+from . import _convert, _parts, types as _types
 from ._meant import hint as _hint
 
 __all__ = list(_tables.functions)
@@ -265,6 +265,43 @@ def _by_name(set_time):
     return set_time_of_day
 
 
+def _of_parts(send):
+    def send_parts(*values, **named):
+        if "parts" in named:
+            return send(*values, **{**named, "parts": _parts.as_parts(named["parts"])})
+        return send(*values[:-1], *(_parts.as_parts(one) for one in values[-1:]), **named)
+
+    return send_parts
+
+
+def _of_words(say, in_parts: str):
+    # (`player.send_message({"text": "[yes]", "click_event": {...}})`; and a list of texts is so many lines.)
+    def send_message(*values, **named):
+        message = named["message"] if "message" in named else values[-1] if values else None
+        if type(message) is str:
+            return say(*values, **named)
+
+        def to(send, one, name="message"):
+            if "message" in named:
+                return send(*values, **{key: own for key, own in named.items() if key != "message"}, **{name: one})
+            return send(*values[:-1], one, **named)
+
+        if (pieces := _parts.clickable(message)) is not None:
+            return to(globals().get(in_parts) or __getattr__(in_parts), pieces, "parts")
+        if isinstance(message, (list, tuple)) and message and all(isinstance(line, str) for line in message):
+            for line in message:
+                to(say, line)
+            return None
+        return say(*values, **named)
+
+    return send_message
+
+
+for _say, _in_parts in (("send_message", "send_parts"), ("broadcast", "broadcast_parts")):
+    if _in_parts in globals():
+        globals()[_in_parts] = _of_parts(globals()[_in_parts])
+    if _say in globals():
+        globals()[_say] = _of_words(globals()[_say], _in_parts)
 if "set_time_of_day" in globals():
     set_time_of_day = _by_name(globals()["set_time_of_day"])
 if "get_player" in globals():

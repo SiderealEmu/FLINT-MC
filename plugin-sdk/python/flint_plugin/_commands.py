@@ -8,7 +8,7 @@ import typing
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 
-from . import _cooldown, server
+from . import _cooldown, _parts, server
 from ._convert import convert, in_ticks
 from ._time import ticks
 from .types import BlockPos, CommandPart, CommandSender, CommandTakes, Dimension, Entity, ItemStack, Location, Player
@@ -64,7 +64,7 @@ class CommandCall:
 
     def reply(self, message: str) -> None:
         """Answers whoever ran it, also later."""
-        if self._now:
+        if self._now and not (self.player and _parts.clickable(message)):
             server.reply(message)
         elif self.player:
             server.send_message(self.player, message)
@@ -353,8 +353,8 @@ class Command:
     @staticmethod
     def _said(call: CommandCall, result):
         # A text that comes back is the answer, and so are several, each a line.
-        lines = [result] if isinstance(result, str) else result
-        if not isinstance(lines, (list, tuple)) or not all(isinstance(line, str) for line in lines):
+        lines = [result] if isinstance(result, str) or _parts.are_words(result) else result
+        if not isinstance(lines, (list, tuple)) or not all(isinstance(line, str) or _parts.are_words(line) for line in lines):
             return result
         for line in lines:
             call.reply(line)

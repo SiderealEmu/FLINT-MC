@@ -352,6 +352,9 @@ export function declarations(api) {
     if (saying && member.name === 'spread' && real(api, member.type).name === 'vec3') return `number | ${is}`
     if (saying && member.name === 'color') return is.replace(/^number\b/, 'number | ColorName | `#${string}`')
     if (saying && name === 'template-placing' && member.name === 'turn') return `${is} | 0 | 90 | 180 | 270`
+    // (`ofWords` in sdk/convert.js; what is called a name is mostly no words, but an id.)
+    const words = /^(message|title|subtitle|lore|reason|header|footer|motd|hover)$/.test(member.name) || (member.name === 'name' && /^(item-stack|npc|set-list-name|set-entity-name)$/.test(name))
+    if (saying && words && !name.startsWith('custom-') && name !== 'log') return is.replace(/\bstring\b(?!\[)/, 'Words').replace('string[]', 'Words[]')
     // (`uuidOf` in sdk/convert.js)
     const somebody = '{ uuid: string } | number'
     if (saying && ((name === 'follow-task' && member.name === 'whom') || (name === 'fighter' && member.name === 'defends') || (name === 'mob-task' && member.name === 'follow'))) return `${is} | ${somebody}`

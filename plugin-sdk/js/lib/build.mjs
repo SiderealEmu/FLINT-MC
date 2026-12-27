@@ -92,8 +92,9 @@ function origins(map, folder) {
 
 const looks = ['lookingAt', 'targetBlock', 'targetEntity']
 const stands = ['npcs', 'holograms']
+const clicks = ['click', 'clickEvent', 'click_event', 'hover', 'hoverEvent', 'hover_event']
 /** Calls that the SDK has in it for all plugins, and what one uses of it that needs them. */
-const behind = { eyeLocation: looks, findPlayer: ['getPlayer'], getBlock: ['onUse'], httpSend: ['fetch'], inventory: ['equipment'], isInPlay: stands, mergeEntityData: ['holograms'], playerByUuid: ['getPlayer'], raycast: looks, setEquipment: ['npcs'], setInventory: ['clearInventory'], setSaved: stands, setSlot: ['setEquipment'], showForm: ['ask'], socketOpen: ['WebSocket'], spawnEntity: ['holograms'], spawnNpc: ['npcs'], tcpConnect: ['tcp'], tcpListen: ['tcp'] }
+const behind = { broadcastParts: clicks, eyeLocation: looks, findPlayer: ['getPlayer'], getBlock: ['onUse'], httpSend: ['fetch'], inventory: ['equipment'], isInPlay: stands, mergeEntityData: ['holograms'], playerByUuid: ['getPlayer'], raycast: looks, sendParts: clicks, setEquipment: ['npcs'], setInventory: ['clearInventory'], setSaved: stands, setSlot: ['setEquipment'], showForm: ['ask'], socketOpen: ['WebSocket'], spawnEntity: ['holograms'], spawnNpc: ['npcs'], tcpConnect: ['tcp'], tcpListen: ['tcp'] }
 
 /**
  * Whether a plugin made of these files calls something of the server, by the call's name in JavaScript: its file

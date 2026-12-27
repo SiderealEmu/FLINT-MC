@@ -15,6 +15,7 @@ import { clicked, closed } from './menus.js'
 import { close, notOfCall } from './names.js'
 import { runJobs } from './promise.js'
 import { ownOf } from './own.js'
+import { areWords, clickable } from './parts.js'
 import { recipesOf } from './recipes.js'
 import { dresses, nowRunning, server, sorts } from './server.js'
 import { plain } from './shapes.js'
@@ -298,7 +299,7 @@ function runCommand(sender, name, args) {
   const player = sender.tag === 'player' ? sender.val : undefined
   let now = true
   const reply = message => {
-    if (now) server.reply(message)
+    if (now && !(player && clickable(message))) server.reply(message)
     else if (player) server.sendMessage(player, message)
     else server.log('info', message)
   }
@@ -311,7 +312,7 @@ function runCommand(sender, name, args) {
   const heard = said => {
     if (said === false) turn?.back()
     // (`return lines`: each is a line.)
-    const lines = typeof said === 'string' ? [said] : Array.isArray(said) && said.every(line => typeof line === 'string') ? said : undefined
+    const lines = typeof said === 'string' || areWords(said) ? [said] : Array.isArray(said) && said.every(line => typeof line === 'string') ? said : undefined
     return lines ? lines.forEach(reply) : said
   }
   // (The server asks for what the whole command needs.)

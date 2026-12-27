@@ -158,6 +158,100 @@ class Says(unittest.TestCase):
             ("Shop", 1, [(0, "bread"), (1, "apple")]), ("Shop", 2, [(13, "bread")]), ("Shop", 2, [(0, "bread")]), ("Shop", 3, [(0, "bread")]),
         ])  # fmt: skip
 
+    def test_words_as_the_game_has_them(self):
+        run = Run(
+            '''
+            from flint_plugin import *
+
+            YES = {"text": "[yes]", "color": "green", "bold": True, "click_event": {"action": "run_command", "command": "/yes"}, "hover_event": {"action": "show_text", "value": {"text": "Go", "color": "gold"}}}
+
+            @on.join
+            def join(player):
+                player.send_message({"text": "Hi ", "color": "#eb7010", "extra": ["there ", {"text": "you", "color": "aqua", "italic": True}]})
+                player.send_message({"text": "Will you? ", "extra": [YES]})
+                player.send_message(["Will you? ", {"text": "[rules]", "clickEvent": {"action": "open_url", "value": "https://example.org"}}])
+                player.send_message(message=[{"text": "[no]", "color": "red", "click": "/no"}, " or"])
+                server.send_parts(player, ["Well? ", YES, {"text": "[write]", "click": {"suggest_command": "/msg"}}])
+                player.send_message([MessagePart("Hm ", hover="?"), "yes"])
+                server.broadcast(["one", "two"])
+                server.broadcast({"text": "all", "color": "dark_red"})
+                player.send_title({"text": "Boss", "color": "dark purple"}, "here")
+                player.give_item({"id": "stick", "name": {"text": "Wand", "color": "gold"}, "lore": [{"text": "old", "italic": True}, "thing"]})
+                player.send_message({"text": 5, "x": 1})
+            @command
+            def ask():
+                return YES
+            @command
+            def say():
+                return {"text": "said", "color": "red"}
+            @command
+            def wrong(player: Player):
+                player.send_message({"text": "x", "click_event": {"action": "change_page", "value": "2"}})
+            @command
+            def colour(player: Player):
+                player.send_message({"text": "x", "color": "greenish"})
+            '''
+        )
+        run.enable()
+        steve, t = run.player(), run.types
+        part, Click = t.MessagePart, t.Click
+        yes = part("§a§l[yes]", "§6Go", Click.RunCommand("/yes"))
+        run.events.on_join(steve)
+        said = run.take()
+        self.assertEqual([call for call in said if call[0] == "log"], [])
+        self.assertEqual([call[-1] for call in said if call[0] == "send_message"], ["§cHi there §r§b§oyou", '{"text": 5, "x": 1}'])
+        self.assertEqual([call[-1] for call in said if call[0] == "send_parts"], [
+            [part("Will you? "), yes],
+            [part("Will you? "), part("[rules]", None, Click.OpenUrl("https://example.org"))],
+            [part("§c[no]", None, Click.RunCommand("/no")), part("§c or", None, Click.RunCommand("/no"))],
+            [part("Well? "), yes, part("[write]", None, Click.SuggestCommand("/msg"))],
+            [part("Hm ", "?"), part("yes")],
+        ])  # fmt: skip
+        self.assertEqual([call[-1] for call in said if call[0] == "broadcast"], ["one", "two", "§4all"])
+        self.assertEqual(next(call for call in said if call[0] == "send_title")[2], "§5Boss")
+        wand = next(call for call in said if call[0] == "give_item")[2]
+        self.assertEqual((wand.name, wand.lore), ("§6Wand", ["§oold", "thing"]))
+        self.assertEqual(run.command("ask", steve)[0][-1], [yes])
+        self.assertEqual(run.command("say", steve)[0], ("reply", "§csaid"))
+        self.assertIn("a click has the action 'change_page', and here one can run_command, suggest_command", run.command("wrong", steve)[-1][-1])
+        self.assertIn("color is 'greenish', and texts have black, ", run.command("colour", steve)[-1][-1])
+
+    def test_a_button_of_a_question_says_what_it_does(self):
+        run = Run(
+            '''
+            from flint_plugin import *
+
+            told = []
+
+            async def go(player, button):
+                told.append((player.name, button))
+
+            @command
+            async def asks(player: Player):
+                which = await player.ask(title="Go", buttons=["No", {"text": "Home", "on_click": go}, {"text": "Spawn", "on_click": lambda player: told.append(player.name)}])
+                server.broadcast(f"{which} {told}")
+                told.clear()
+            @command
+            async def image(player: Player):
+                await player.ask("Go", [{"text": "Sword", "image": "iron_sword"}])
+            @command
+            def shows(player: Player):
+                server.show_form(player, {"title": "Go", "buttons": [{"text": "Home", "on_click": go}]})
+            @command
+            async def words(player: Player):
+                await player.ask("Go", [{"text": "Home", "on_click": "home"}])
+            ''',
+            show_form=lambda player, form: 1,
+        )
+        run.enable()
+        steve = run.player()
+        for button, said in enumerate(["0 []", f"1 {[(steve.name, 1)]}", f"2 {[steve.name]}"]):
+            self.assertEqual(run.command("asks", steve)[0][2].value.buttons, ["No", "Home", "Spawn"])
+            run.events.on_form_response(steve, 1, run.types.FormResponse.Button(button))
+            self.assertEqual(text(run.take(), "broadcast"), said)
+        for name, said in [("image", "buttons[0] has 'image', which means nothing there: did you mean picture?"), ("shows", "calls a button's on_click"), ("words", "on_click of a button has to be a function")]:
+            self.assertIn(said, run.command(name, steve)[-1][-1])
+
     def test_what_a_player_looks_at(self):
         t, steve = self.t, self.run_.player()
         at = t.BlockPos(0, 65, 3)
@@ -296,7 +390,7 @@ class Says(unittest.TestCase):
         self.assertEqual(self.run_.take()[-1][2].value.pictures, [t.ButtonPicture.Icon("gem")])
         wrongs = {
             "show_form: form.value has 'content', which means nothing there: did you mean body?": {"title": "Shop", "content": "Buy!", "buttons": ["Bread"]},
-            "show_form: form.value.buttons[0] has 'image', which means nothing there: it can have text, picture": {"title": "Shop", "buttons": [{"text": "Bread", "image": "x"}]},
+            "show_form: form.value.buttons[0] has 'image', which means nothing there: did you mean picture? It can have text, picture": {"title": "Shop", "buttons": [{"text": "Bread", "image": "x"}]},
         }
         for said, wrong in wrongs.items():
             with self.assertRaises(TypeError) as caught:
@@ -1262,7 +1356,7 @@ class Waiting(unittest.TestCase):
         run.command("ask-me", steve)
         run.events.on_form_response(steve, 1, t.FormResponse.Confirmed(True))
         run.events.on_form_response(steve, 2, t.FormResponse.Values([t.FormValue.Text("Bob")]))
-        self.assertEqual(text(run.take(), "send_message"), 'True\n["Bob"]')
+        self.assertEqual(text(run.take(), "send_message"), 'True\nBob')
         run.command("ask-me", steve)
         run.take()
         run.events.on_quit(steve)

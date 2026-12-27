@@ -1,5 +1,5 @@
 // Asking a player something, and what else the SDK itself can do for one: `player.ask({ ... })`, `player.openMenu({ ... })`.
-import { openMenu } from './menus.js'
+import { doing, openMenu } from './menus.js'
 import { askedByIds, server, sorts } from './server.js'
 import { waitFor } from './waiting.js'
 
@@ -15,7 +15,25 @@ export function ask(player, form, more) {
     // (No more than that is asked with yes or no.)
     if (Object.keys(form).every(key => key === 'title' || key === 'body')) form = { confirm: form }
   }
-  return waitFor('form', server.showForm(player, form), typeof player === 'number' ? player : player.id)
+  const does = []
+  const answer = waitFor('form', server.showForm(player, withoutDoing(form, does)), typeof player === 'number' ? player : player.id)
+  return does.length ? answer.then(button => Promise.resolve(does[button]?.({ player, button })).then(() => button)) : answer
+}
+
+/** `buttons: [{ text: 'Home', onClick() { ... } }]`: what a button does goes into `does`, and is no part of what they see. */
+function withoutDoing(form, does) {
+  const buttons = form?.buttons
+  if (buttons && !Array.isArray(buttons)) return Array.isArray(buttons.buttons) ? { ...form, buttons: withoutDoing(buttons, does) } : form
+  if (!buttons?.some(button => button?.onClick !== undefined)) return form
+  return {
+    ...form,
+    buttons: buttons.map((button, i) => {
+      if (button?.onClick === undefined) return button
+      const { onClick, ...rest } = button
+      does[i] = doing(onClick, 'onClick', 'ask', ['player', 'button'])
+      return rest
+    }),
+  }
 }
 
 // (What they look at, from their eyes on.)

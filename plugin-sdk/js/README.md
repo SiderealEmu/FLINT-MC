@@ -169,8 +169,11 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   `'overworld'`.)
 - What can only be one thing need not be named: `{ title: 'Shop', buttons: ['Buy', 'Sell'] }` is a form with buttons, as
   `{ buttons: { title: 'Shop', buttons: ['Buy', 'Sell'] } }` is. A button can have its picture beside it:
-  `buttons: ['Bread', { text: 'Sword', picture: 'iron_sword' }]`. With no more than a title it is shorter still: `await player.ask('Sure?')`,
+  `buttons: ['Bread', { text: 'Sword', picture: 'iron_sword' }]`, and with `ask` what it does: `{ text: 'Home', onClick: ({ player }) => goHome(player) }`. With no more than a title it is shorter still: `await player.ask('Sure?')`,
   `await player.ask('Where to?', ['Home', 'Spawn'])`, `player.openMenu('Shop', ['bread', 'apple'], ({ slot }) => sell(slot))`.
+- Words can be as the game's `/tellraw` has them, wherever players read them: `player.sendMessage({ text: 'Hi ', color: 'gold', extra: ['there'] })`, the name
+  of an item, a title, what a command answers. In a message a click can do something, too: `[yes, ' or ', no]` with
+  `{ text: '[yes]', color: 'green', click: '/yes', hover: 'Off we go' }`, or with the game's own `click_event`. A list of plain texts is so many lines.
 - A colour is a name of the chat's or a dye's, `'#ff8800'` or `0xff8800`: `player.fadeScreen('black', 10, 20, 10)`, `{ id: 'leather_boots', color: 'red' }`.
 - What an item does, what a recipe takes and what lies in the land can stand beside the name:
   `{ name: 'bun', texture, food: { nutrition: 2, saturation: 0.4 } }`, `{ name: 'bun', shapeless: ['wheat', 'egg'], output: 'bun' }`.

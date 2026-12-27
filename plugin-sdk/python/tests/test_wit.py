@@ -21,7 +21,7 @@ class Made(unittest.TestCase):
         stubs = generate.Stubs(API, build.defaults())
         for name in ("types", "server", "on"):
             compile(getattr(stubs, name)(), f"{name}.pyi", "exec")
-        self.assertIn("def send_message(player: HasId, message: str) -> None:", stubs.server())
+        self.assertIn("def send_message(player: HasId, message: Mapping[str, Any] | Sequence[str | Mapping[str, Any]] | str) -> None:", stubs.server())
         self.assertIn("def __init__(self, x: int, y: int, z: int, dimension: DimensionLike = 'overworld') -> None: ...", stubs.types())
 
 

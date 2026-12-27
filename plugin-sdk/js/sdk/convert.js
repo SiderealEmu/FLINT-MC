@@ -4,6 +4,7 @@
 import { speaks, types } from 'flint:tables'
 import { close } from './names.js'
 import { asRecipe } from './recipes.js'
+import { areWords, inCodes } from './parts.js'
 import { calledHere, inParts, isObject, isPlain, placed } from './shapes.js'
 import { utf8 } from './text.js'
 
@@ -73,10 +74,13 @@ const notThere = (where, key, fields, name, value) => {
   if (typeof value === 'function' && ['ItemMenu', 'MenuItem', 'ItemStack'].includes(name) && /^on(Click|Close)$/.test(key)) {
     throw new TypeError(`${where} has a function "${key}", and nobody calls it there: a menu that player.openMenu(...) shows calls what an item's onClick, its own onClick and its onClose do`)
   }
+  if (typeof value === 'function' && name === 'Button') {
+    throw new TypeError(`${where} has a function "${key}", and nobody calls it there: \`await player.ask({ title, buttons })\` calls a button's onClick, and gives the number of the button`)
+  }
   // (`spawnNpc(at, { name: 'Bob', onClick() { ... } })`)
   const besides = name === 'Npc' ? 'onInteractEntity(player, entity, hand) { ... }, and who always stands there can have it: npcs: { bob: { at: [0, 64, 0], onClick(player) { ... } } }' : 'onJoin(player) { ... }'
   if (typeof value === 'function') throw new TypeError(`${where} has a function "${key}", and nobody calls it there: events stand beside the plugin's name, such as ${besides}`)
-  const own = calledHere(name, key)
+  const own = name === 'Button' ? (/^(image|icon|img|texture|item)/i.test(key) ? 'picture' : 'text') : calledHere(name, key)
   // (Most of what an item can have is in its components.)
   if (isObject(own)) {
     const [[field, value]] = name === 'ItemStack' ? [['components', own]] : Object.entries(own)
@@ -86,6 +90,8 @@ const notThere = (where, key, fields, name, value) => {
   const [meant] = own ? [own] : close(key, Object.keys(fields))
   throw new TypeError(`${where} has "${key}", which means nothing there: ${meant ? `did you mean ${meant}? It` : 'it'} can have ${Object.keys(fields).join(', ')}`)
 }
+// Where words can stand that have colours: a message, a title, the name of an item, a line under it.
+const ofWords = /\b(message|title|subtitle|name|displayName|lore|text|label|description|body|prefix|suffix|motd|lines|reason|header|footer|hover|pages|placeholder)(\[\d+\])?$/
 // Colours by their names: those of the chat, and the dyes' for what the chat does not have.
 const colours = {
   black: 0x000000, darkblue: 0x0000aa, darkgreen: 0x00aa00, darkaqua: 0x00aaaa, darkred: 0xaa0000, darkpurple: 0xaa00aa, gold: 0xffaa00, gray: 0xaaaaaa, darkgray: 0x555555,
@@ -231,7 +237,7 @@ const withPictures = (form, where) => {
   const buttons = form.buttons.map((button, i) => {
     if (!isPlain(button)) return { text: button }
     const odd = Object.keys(button).find(key => key !== 'text' && key !== 'picture')
-    if (odd !== undefined) notThere(where === null ? null : nth(inside(where, 'buttons'), i), odd, { text: 1, picture: 1 })
+    if (odd !== undefined) notThere(where === null ? null : nth(inside(where, 'buttons'), i), odd, { text: 1, picture: 1 }, 'Button', button[odd])
     return button
   })
   return { ...form, buttons: buttons.map(({ text }) => text), pictures: buttons.map(({ picture }, i) => picture ?? form.pictures?.[i]) }
@@ -641,6 +647,11 @@ const simple = {
     if (['number', 'bigint', 'boolean'].includes(typeof value)) return String(value)
     // (A player is no text: some call has its values in another order.)
     if (isPlain(value) && typeof value.id === 'number' && typeof value.uuid === 'string' && !/(data|value|payload|details|body)$/i.test(where ?? '')) wrong(where, 'a text', value)
+    // (`{ text: 'Hi', color: 'gold' }` is words, where words belong.)
+    if (areWords(value)) {
+      if (where === null) throw again
+      if (ofWords.test(where)) return inCodes(value)
+    }
     // Files of JSON are read as what they hold.
     if (isPlain(value) || Array.isArray(value)) return JSON.stringify(value)
     return wrong(where, 'a text', value)

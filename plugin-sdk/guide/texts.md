@@ -105,6 +105,9 @@ p.send_parts(&[
 ])?;
 ```
 
+In JavaScript and Python any message can have them, `player.sendMessage(['Ada wants to trade. ', { text: '[Accept]', color: 'green', click: '/trade accept',
+hover: 'Opens the trade' }])`, and the texts of the game's `/tellraw` (`click_event`, `hover_event`, `extra`) are taken as they are.
+
 A click runs the command as the player, with their permissions: anyone can type it too, so
 check in the command whether they may. Other clicks put text into the chat line
 (`suggests`), offer to open a web page (`opens`) or copy something (`copies`).

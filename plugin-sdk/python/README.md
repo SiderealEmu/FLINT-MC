@@ -130,9 +130,13 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - What has a name or a number and one thing more can be a dict: `enchantments={"sharpness": 5}`,
   `open_menu(player, title="Shop", rows=1, items={0: "diamond", 8: "bread"})`,
   `server.set_inventory(player, {0: "iron_sword", 39: "iron_helmet"})`.
-- A button of a form can have its picture beside it: `buttons=["Bread", {"text": "Sword", "picture": "iron_sword"}]`.
+- A button of a form can have its picture beside it: `buttons=["Bread", {"text": "Sword", "picture": "iron_sword"}]`,
+  and with `player.ask` what it does: `{"text": "Home", "on_click": go_home}` calls `go_home(player)`.
 - With no more than a title a question and a menu are shorter still: `await player.ask("Sure?")`,
   `await player.ask("Where to?", ["Home", "Spawn"])`, `player.open_menu("Shop", ["bread", "apple"], sell)`.
+- Words can be as the game's `/tellraw` has them, wherever players read them: `player.send_message({"text": "Hi ", "color": "gold", "extra": ["there"]})`,
+  the name of an item, a title, what a command answers. In a message a click can do something, too:
+  `{"text": "[yes]", "color": "green", "click": "/yes", "hover": "Off we go"}`, or with the game's own `click_event`. A list of plain texts is so many lines.
 - A colour is a name of the chat's or a dye's, `"#ff8800"` or `0xFF8800`: `player.fade_screen("black", 10, 20, 10)`,
   `{"id": "leather_boots", "color": "red"}`.
 - `player.target_block(20)` and `player.target_entity(20)` are what they look at, or `None`.

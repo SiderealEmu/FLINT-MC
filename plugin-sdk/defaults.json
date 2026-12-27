@@ -132,6 +132,7 @@
     "room-for": "has-room has-space has-inventory-space can-fit can-hold inventory-full is-inventory-full first-empty has-free-slot",
     "set-inventory": "set-contents set-items set-inventory-contents set-inventory-items load-inventory restore-inventory",
     "take-item": "remove-item remove-items consume-item clear-item",
+    "wear-item": "damage-item damage-held-item damage-tool use-durability take-durability remove-durability lower-durability",
     "give-item": "add-item give give-items add-items give-to",
     "set-held-slot": "set-hotbar-slot set-selected-slot select-slot",
     "an item is its id, or what is in it: `id`, `count`, `name`, `lore`, `enchantments`. {give-item} and {set-slot} take it like that": "create-item new-item item make-item item-stack new-item-stack create-item-stack item-builder set-lore set-item-name set-item-lore set-item-meta get-item-meta rename-item rename enchant enchant-item add-enchantment set-custom-model-data set-unbreakable",

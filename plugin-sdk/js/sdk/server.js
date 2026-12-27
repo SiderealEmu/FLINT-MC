@@ -3,6 +3,7 @@ import * as host from 'flint:server'
 import { functions, gives, instead, theirs, types, unnamed } from 'flint:tables'
 import { dresser } from './asked.js'
 import { asPlace, convert, converterOfAll, dimensionId, known } from './convert.js'
+import { asParts, clickable } from './parts.js'
 import { plain } from './shapes.js'
 import { elsewhere, things } from './names.js'
 import { spotsWith } from './spots.js'
@@ -33,6 +34,18 @@ for (const name in functions) {
 const times = { day: 1000, noon: 6000, sunset: 12000, night: 13000, midnight: 18000, sunrise: 23000 }
 const { setTimeOfDay } = server
 if (setTimeOfDay) server.setTimeOfDay = (...given) => setTimeOfDay(...given.map(time => (Object.hasOwn(times, time) ? times[time] : time)))
+// (`player.sendMessage({ text: '[yes]', click_event: { ... } })`; and a list of texts is so many lines.)
+for (const [say, inParts] of [['sendMessage', 'sendParts'], ['broadcast', 'broadcastParts']]) {
+  const { [say]: plainly, [inParts]: parts } = server
+  if (parts) server[inParts] = (...given) => parts(...given.slice(0, -1), asParts(given.at(-1)))
+  if (!plainly) continue
+  server[say] = (...given) => {
+    const [message, pieces] = [given.at(-1), clickable(given.at(-1))]
+    if (pieces) return server[inParts](...given.slice(0, -1), pieces)
+    if (Array.isArray(message) && message.length && message.every(line => typeof line === 'string')) return message.forEach(line => plainly(...given.slice(0, -1), line))
+    return plainly(...given)
+  }
+}
 // (`server.getPlayer(uuid)`, `server.getPlayer('Steve')`)
 const { getPlayer } = server
 if (getPlayer) {

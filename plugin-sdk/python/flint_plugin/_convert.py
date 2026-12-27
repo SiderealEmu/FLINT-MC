@@ -12,6 +12,7 @@ import _flint_tables as tables
 import flint_types as raw
 from componentize_py_types import Err, Ok
 
+from ._parts import are_words, in_codes
 from ._shapes import Wrongs, amounts, as_block, as_item, as_pool, fields_of, in_entry, placed
 
 # Where a value belongs is worked out only when something is wrong with it: the first time round
@@ -160,10 +161,19 @@ def in_json(value, where) -> str:
         return wrong(where, "something JSON can say", value)
 
 
+# Where words can stand that have colours: a message, a title, the name of an item, a line under it.
+_OF_WORDS = re.compile(r"\b(message|title|subtitle|name|display_name|lore|text|label|description|body|prefix|suffix|motd|lines|reason|header|footer|hover|pages|placeholder)(\[\d+\])?$")
+
+
 def text(value, where):
     if type(value) is not str:
         if isinstance(value, str):
             value = str(value)
+        elif are_words(value):
+            # (`{"text": "Hi", "color": "gold"}` is words, where words belong.)
+            if where is None:
+                raise Again
+            value = in_codes(value) if _OF_WORDS.search(where) else in_json(value, where)
         elif isinstance(value, (Mapping, list, tuple, bool)):
             value = in_json(value, where)
         elif isinstance(value, (int, float, Exception)):
@@ -270,7 +280,7 @@ def with_pictures(form, where):
             if odd := [key for key in button if key not in ("text", "picture")]:
                 if where is None:
                     raise Again
-                raise TypeError(f"{where}.buttons[{i}] has {odd[0]!r}, which means nothing there: it can have text, picture")
+                raise not_there("Button", odd[0], button[odd[0]], f"{where}.buttons[{i}]", ("text", "picture"))
             pictures[i] = button.get("picture") or pictures[i]
             button = button.get("text")
         texts.append(button)
@@ -686,6 +696,11 @@ def not_there(name: str, key, value, where, names) -> TypeError:
     """What to say of a `key` that means nothing."""
     if name == "Npc" and callable(value):
         return TypeError(f"{where} has a function {key!r}, and nobody calls it there: @on.interact_entity before a function (player, entity, hand) hears of clicks, and @npc(at=..., name=...) before one (player) makes somebody who always stands there")
+    if name == "Button":
+        if callable(value):
+            return TypeError(f"{where} has a function {key!r}, and nobody calls it there: `await player.ask(title=..., buttons=[...])` calls a button's on_click, and gives the number of the button")
+        meant = "picture" if str(key).lower().startswith(("image", "icon", "img", "texture", "item")) else "text"
+        return TypeError(f"{where} has {key!r}, which means nothing there: did you mean {meant}? It can have {', '.join(names)}")
     if name in ABOUT and callable(value):
         (kind, usual), word = ABOUT[name], str(key).removeprefix("on_")
         # (`on_break` of a block is `on.block_break`.)
@@ -872,7 +887,9 @@ def variant(name: str, cases):
     fields = {getattr(raw, type): {field for field, *_ in tables.types[type][1]} for type in held}
     ways = [f"{name}.{case}{'' if type is None else '(...)'}" for case, _, type in cases]
     with_fields = {of_case[case] for case, _, type in cases if type in held}
-    by_case = {spelled(case): of_case[case] for case, _, type in cases if type is not None}
+    # (`{"run_command": "/yes"}` is `Click.RunCommand("/yes")`.)
+    in_one = lambda word: spelled(word).replace("_", "")
+    by_case = {in_one(case): of_case[case] for case, _, type in cases if type is not None}
     named = by_id.get(name, lambda value: None)
     wanted = f"one of {some(ways)}{' or the id of a dimension there is' if name in by_id else ''}"
 
@@ -887,7 +904,7 @@ def variant(name: str, cases):
             return convert(of(value), where)
         if isinstance(value, Mapping) and value:
             # `{"type": "dropdown", "label": "Why?", "options": ["Spam"]}`: which of them it is stands beside what it has.
-            if isinstance(said := value.get("type"), str) and (of := by_case.get(ROWS.get(spelled(said), spelled(said)) if name == "FormField" else spelled(said))):
+            if isinstance(said := value.get("type"), str) and (of := by_case.get(in_one(ROWS.get(spelled(said), said) if name == "FormField" else said))):
                 rest = {key: one for key, one in value.items() if key != "type"}
                 if name == "FormField" and of in with_fields and "default" in rest:
                     # (`"default": "Spam"` is one of the `options`.)
@@ -895,7 +912,7 @@ def variant(name: str, cases):
                     rest = {"initial": options.index(initial) if initial in options else initial, **rest}
                 return convert(of(next(iter(rest.values())) if len(rest) == 1 and of not in with_fields else rest), where)
             # `{"food": ...}` is `ItemBehaviour.Food(...)`.
-            if len(value) == 1 and (of := by_case.get(spelled(str(next(iter(value)))))):
+            if len(value) == 1 and (of := by_case.get(in_one(str(next(iter(value)))))):
                 return convert(of(next(iter(value.values()))), where)
             # `{"title": ..., "buttons": [...]}` can only be a form with buttons.
             fits = [cls for cls in speaks_for if fields[cls].issuperset(value)]

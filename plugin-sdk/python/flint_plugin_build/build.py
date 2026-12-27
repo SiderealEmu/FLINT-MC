@@ -114,7 +114,8 @@ class Built:
 # Calls that the SDK has in it for all plugins (one only in what it says), and what one uses of it that needs them.
 LOOKS = ["looking_at", "target_block", "target_entity"]
 STANDS = ["npc(", "hologram("]
-BEHIND: dict[str, list[str]] = {"create_world": [], "eye_location": LOOKS, "get_block": ["on_use", "on_interact"], "spawn_npc": ["npc("], "set_equipment": ["npc("], "spawn_entity": ["hologram("], "merge_entity_data": ["hologram("], "set_saved": STANDS, "is_in_play": STANDS, "http_send": ["fetch"], "inventory": ["equipment"], "player_by_uuid": ["get_player"], "raycast": LOOKS, "set_inventory": ["clear_inventory"], "set_slot": ["set_equipment"], "show_form": ["ask"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
+CLICKS = ["click", "clickEvent", "click_event", "hover", "hoverEvent", "hover_event", "MessagePart"]
+BEHIND: dict[str, list[str]] = {"broadcast_parts": CLICKS, "send_parts": CLICKS, "create_world": [], "eye_location": LOOKS, "get_block": ["on_use", "on_interact"], "spawn_npc": ["npc("], "set_equipment": ["npc("], "spawn_entity": ["hologram("], "merge_entity_data": ["hologram("], "set_saved": STANDS, "is_in_play": STANDS, "http_send": ["fetch"], "inventory": ["equipment"], "player_by_uuid": ["get_player"], "raycast": LOOKS, "set_inventory": ["clear_inventory"], "set_slot": ["set_equipment"], "show_form": ["ask"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
 
 
 def named_in(folder: Path) -> Callable[[str], bool]:
