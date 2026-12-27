@@ -292,6 +292,9 @@ export function nothingThere({ types, kinds, told, stops, gives, reads, theirs, 
       // (`attacker.heal(4)`, `server.spawnEntity('pig', at).addPassenger(player)`)
       const meant = kind === 's32' && called && i === path.length - 1 && asks(`entity.${field}(`, undefined, true)
       if (meant) return meant.replace(/\bentity\.(?=\w)/g, `${of}.`)
+      // (`boss.isAlive`)
+      const said = kind === 's32' && !called && asks(`entity.${field}(`, undefined, true)
+      if (said && !/did you mean/.test(said)) return said.replace(/\bentity\.(?=\w)/g, `${of}.`)
       const other = mayBe && (reads.Entity[field.toLowerCase()] ?? reads.Player[field.toLowerCase()])
       if (other) return `there is no ${of}.${field}: did you mean ${of}.${other}?`
       // (`onDeath(player, killer)`)

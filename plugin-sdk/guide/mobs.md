@@ -199,7 +199,7 @@ server::merge_entity_data(boss, "{glowing:true,ai:false}")?;
   within what it can have.) `maxHealth` and `scale` are its attributes.
 - An item is just named, in `item` of an `item_display` and in `equipment`: `{ hand: 'bow', helmet: 'gems:crown' }`; a block as in
   commands, `block_state: 'oak_log[axis=x]'`. (Not in the `data` of a mob of your own: it is read before there are any items.)
-- The `color` of a sheep is `'red'`, the `size` of a slime `3`.
+- The `color` of a sheep is `'red'`, the `size` of a slime `3`, and the `value` of an `experience_orb` is how much it gives.
 - A firework is a `firework_rocket` with `colors` (`['red', '#ffcc00']`), and if you like `fade` (colours too), `shape` (`small_ball`,
   `large_ball`, `star`, `creeper`, `burst`), `trail`, `twinkle` and `flight` (1 to 3 as in the game; 0: it goes off where it is). Several
   bursts at once are a list, `explosions: [{ colors: ['red'] }, { colors: ['blue'], shape: 'star' }]`.

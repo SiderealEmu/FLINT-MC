@@ -160,7 +160,7 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   like is asked for each time, `boss.health`, `killer?.name`, `boss.location`, and is `undefined` once they are gone.
 - Where somebody's name or UUID is asked for, the player will do: `server.setOperator(player, 4)`, `player.addScore('kills')`.
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
-- Where ticks are asked for, a time will do: `server.addEffect(player, { id: 'speed', duration: '10s' })`,
+- Where ticks are asked for, a time will do: `server.addEffect(player, { id: 'speed', duration: '10s' })` (or `'infinite'`),
   `server.sendTitle(player, 'Go!', '', '0.5s', '1m')`.
 - What a call takes last can be named, and in any order: `server.sendTitle(player, 'Go!', { stay: '1m' })`,
   `server.spawnParticle('crit', player, { count: 50, spread: 1 })`.

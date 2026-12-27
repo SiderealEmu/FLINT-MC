@@ -366,6 +366,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   assert.deepEqual([bob('a:keeper')[0][3], bob('default')[0][3]], [{ tag: 'custom', val: 'a:keeper' }, { tag: 'default' }])
   assert.deepEqual(say('times of day', s => (s.setTimeOfDay('noon'), s.setTimeOfDay(5))), [['setTimeOfDay', 6000], ['setTimeOfDay', 5]])
   assert.deepEqual(say('an effect', (s, p) => s.addEffect(p, 'speed', '10s', 1))[0][2], { id: 'speed', amplifier: 1, duration: 200, particles: true })
+  for (const time of ['infinite', Infinity, -1]) assert.equal(say('an effect for ever', (s, p) => s.addEffect(p, 'speed', time))[0][2].duration, -1)
   assert.deepEqual(say('other spellings', (s, p) => (s.setGameMode(p, 'Creative'), s.swingArm(p, 'MAIN_HAND'))).map(c => c[2]), ['creative', 'main-hand'])
   assert.deepEqual(say('a form', (s, p) => s.showForm(p, { title: 'Hi', buttons: ['a'] }))[0][2], { tag: 'buttons', val: { title: 'Hi', body: '', buttons: ['a'], pictures: [] } })
   const rows = `[{ type: 'label', text: 'Hi' }, { type: 'text', label: 'Who?' }, { type: 'select', label: 'Why?', options: ['Lag', 'Spam'], default: 'Spam' }, { type: 'checkbox', label: 'Alone', default: true }, { type: 'slider', label: 'How?', min: 1, max: 9 }]`
@@ -404,7 +405,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   assert.deepEqual(errors.splice(0).map(line => line.slice('onJoin failed: TypeError: '.length)), [
     'teleport takes 2 values (entity, to), not 4: a place is one value, such as [0, 64, 0]',
     "giveItem takes 2 values (player, item), not 4: { id: 'diamond', count: 5 } is one value",
-    "addEffect: effect.duration is \"long\", not a number of ticks or a time such as '30s', '10m' or '1h 30m'",
+    "addEffect: effect.duration is \"long\", not a number of ticks or a time such as '30s', '10m' or '1h 30m', or 'infinite'",
     'showForm: form is { title }, not one of buttons, confirm, input (showForm takes player, form)',
   ])
   say('', (s, p) => s.addEffect(p, { id: 'speed', ticks: 100 }))

@@ -573,7 +573,10 @@ const lists = {
   },
   time([, of]) {
     const to = converter(of)
-    return (value, where) => to(typeof value === 'string' ? (inTicks(value) ?? wrong(where, `a number of ticks or ${aTime}`, value)) : value, where)
+    // (An effect that never runs out: `-1` in the game.)
+    const endless = value => of === 's32' && (value === Infinity || /^(infinite|infinity|forever|permanent)$/i.test(value))
+    const wanted = `a number of ticks or ${aTime}${of === 's32' ? ", or 'infinite'" : ''}`
+    return (value, where) => to(endless(value) ? -1 : typeof value === 'string' ? (inTicks(value) ?? wrong(where, wanted, value)) : value, where)
   },
   option([, of]) {
     const to = converter(of)

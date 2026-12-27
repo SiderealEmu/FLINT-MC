@@ -372,6 +372,8 @@ class Says(unittest.TestCase):
         self.assertEqual([(one.slot, one.item.id) for one in shop.items], [(0, "diamond"), (8, "bread")])
         self.assertEqual(self.sent("send_title", 1, "Hi", "", "0.5s", "1m")[3:], [10, 1200, 20])
         self.assertEqual(self.sent("add_effect", 1, t.Effect("speed", duration="10s"))[1].duration, 200)
+        for time in ("infinite", float("inf"), -1):
+            self.assertEqual(self.sent("add_effect", 1, {"id": "speed", "duration": time})[1].duration, -1)
         self.assertEqual(self.sent("show_form", 1, {"title": "Hi", "buttons": ["a"]})[1], t.Form.Buttons(t.ButtonForm("Hi", buttons=["a"])))
 
     def test_a_dimension_is_its_id_as_well(self):

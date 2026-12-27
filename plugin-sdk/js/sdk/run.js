@@ -515,18 +515,19 @@ export function enable() {
   try {
     // (All that is wrong with them is told at once.)
     const wrong = new Set()
-    const register = (what, spec) => {
+    // (Each call by its name, or the plugin's file would not ask for it: `namedIn` in lib/build.mjs.)
+    const register = add => {
       try {
-        server[what](spec)
+        add()
       } catch (error) {
         wrong.add(error.message)
       }
     }
-    for (const spec of permissions) register('registerPermission', spec)
+    for (const spec of permissions) register(() => server.registerPermission(spec))
     const known = new Set(permissions.map(({ node }) => node))
     for (const [name, { spec, parts }] of commands) {
-      for (const { words, permission: node, opLevel: defaultLevel } of parts) if (words.length && node && !known.has(node)) register('registerPermission', { node, description: `/${[name, ...words].join(' ')}`, defaultLevel })
-      register('registerCommand', spec)
+      for (const { words, permission: node, opLevel: defaultLevel } of parts) if (words.length && node && !known.has(node)) register(() => server.registerPermission({ node, description: `/${[name, ...words].join(' ')}`, defaultLevel }))
+      register(() => server.registerCommand(spec))
     }
     if (wrong.size) throw new Error([...wrong].join('\n  '))
     for (const [name, { description }] of words) server.registerWord({ name, description })

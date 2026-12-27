@@ -433,9 +433,12 @@ def time_of(of):
     to = converter(of)
 
     def convert(value, where):
+        # (An effect that never runs out: `-1` in the game.)
+        if of == "s32" and (value == math.inf or isinstance(value, str) and value.lower() in ("infinite", "infinity", "forever", "permanent")):
+            return -1
         if isinstance(value, str):
             if (ticks := in_ticks(value)) is None:
-                wrong(where, f"a number of ticks or {A_TIME}", value)
+                wrong(where, f"a number of ticks or {A_TIME}" + (', or "infinite"' if of == "s32" else ""), value)
             return to(ticks, where)
         return to(value, where)
 

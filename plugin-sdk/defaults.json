@@ -181,6 +181,8 @@
     "set-weather": "weather set-storm set-rain set-raining set-thunder set-thundering start-rain stop-rain set-clear-weather toggle-rain toggle-downfall",
     "get-weather": "is-raining is-thundering has-storm",
     "spawn-entity": "spawn spawn-mob summon summon-entity summon-mob create-entity spawn-creature spawn-animal spawn-monster add-entity spawn-armor-stand spawn-armour-stand",
+    "experience that lies there is an entity, {spawn-entity} of `experience_orb` with its `value`": "drop-experience drop-exp drop-xp spawn-experience spawn-exp spawn-xp spawn-experience-orb spawn-xp-orb experience-orb",
+    "`health` is 0 once they are dead, and there is none once they are gone": "is-alive alive is-dead dead is-valid valid is-removed removed exists",
     "a firework is an entity, {spawn-entity} of `firework_rocket` with its `colors`, `shape`, `trail`, `twinkle` and `flight`": "firework fireworks spawn-firework launch-firework shoot-firework create-firework firework-effect",
     "remove-entity": "kill-entity despawn despawn-entity delete-entity destroy-entity despawn-mob remove-mob",
     "it is given that to do: {set-task} with `{ follow: { whom: player.uuid } }`, which can say `near`, `far` and `jumps_after`, too": "follow follow-player follow-entity set-follow start-following make-follow follow-owner set-follow-target set-following",

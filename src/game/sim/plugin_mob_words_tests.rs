@@ -26,6 +26,8 @@ fn plain_words_are_the_games() {
         ("cow", "{baby:0b}", "{IsBaby:0b}"),
         ("sheep", "{color:'red'}", "{Color:14b}"),
         ("slime", "{size:3}", "{Size:3}"),
+        ("experience_orb", "{value:50}", "{Value:50s}"),
+        ("experience_orb", "{amount:100000d}", "{Value:32767s}"),
         ("text_display", "{text:'Hi',seeThrough:1b,lineWidth:300,glowColorOverride:5}", "{text:'Hi',see_through:1b,line_width:300,glow_color_override:5}"),
         ("block_display", "{block_state:'oak_log[axis=x]'}", "{block_state:{id:'minecraft:oak_log',properties:{axis:'x'}}}"),
         ("falling_block", "{BlockState:'sand',Time:1}", "{BlockState:'minecraft:sand',Time:1}"),
