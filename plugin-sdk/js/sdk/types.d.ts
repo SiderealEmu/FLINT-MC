@@ -182,6 +182,15 @@ export type PluginSettingTakes =
   | { numbers: Record<string, number> }
   /** Names with a text each: servers and their addresses. */
   | { words: Record<string, string> }
+/** The same as others write it. */
+export type PluginSettingAsOthers = {
+  type?: 'boolean' | 'integer' | 'number' | 'string' | 'password' | 'enum' | 'duration' | 'list'
+  default?: boolean | number | string | string[]
+  min?: number
+  max?: number
+  options?: string[]
+  description?: string
+}
 /** Names with a number each, such as a place, or with a text each say what they are without `numbers` and `words`. */
 export type PluginSettingNames<Of> = Record<string, Of> & {
   [own in 'about' | 'toggle' | 'whole' | 'number' | 'text' | 'secret' | 'choice' | 'time' | 'texts' | 'numbers' | 'words' | 'least' | 'most' | 'initial' | 'default']?: never
@@ -233,7 +242,7 @@ export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors' | 'settin
    *
    * `true`, `5`, `0.5` and `'Hello'` are short for a toggle, a whole number, a number and a text.
    */
-  settings?: Record<string, PluginSetting | boolean | number | string | string[] | PluginSettingNames<number> | PluginSettingNames<string>>
+  settings?: Record<string, PluginSetting | PluginSettingAsOthers | boolean | number | string | string[] | PluginSettingNames<number> | PluginSettingNames<string>>
   /** Work for other cores, by its name: `job` has it done, in a copy of the plugin that knows nothing of what this one keeps. */
   jobs?: Record<string, Job>
   /**

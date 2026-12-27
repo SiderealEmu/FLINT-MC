@@ -1057,6 +1057,24 @@ class Events(unittest.TestCase):
             Run("from flint_plugin import *\nSettings(a=None)")
         self.assertIn("the setting a is None, and has to be True or False, a number", str(caught.exception))
 
+    def test_settings_as_others_write_them(self):
+        run = Run('''
+            from flint_plugin import *
+            Settings(
+                tax={"default": 0.05, "min": 0, "max": 1, "description": "Lost on the way"}, homes={"type": int, "default": 3, "min": 1}, share={"default": 1, "max": 2.5},
+                rate={"type": "float", "default": 2}, mode={"options": ["a", "b"], "default": "b"}, wait={"type": "duration", "default": "5s"}, key={"type": "password", "default": ""}, hi={"default": "Hello"},
+                prices={"default": 5, "ruby": 20},
+            )
+        ''')
+        said = {one.name: (type(one.takes).__name__.rpartition("_")[2], one.takes.value, one.about, one.secret) for one in run.plugin.info().settings}
+        number = lambda value: (value.initial, value.least, value.most)
+        self.assertEqual((said["tax"][0], number(said["tax"][1]), said["tax"][2]), ("Number", (0.05, 0, 1), "Lost on the way"))
+        self.assertEqual([(said[name][0], number(said[name][1])) for name in ("homes", "share", "rate")], [("Whole", (3, 1, None)), ("Number", (1, None, 2.5)), ("Number", (2, None, None))])
+        self.assertEqual((said["mode"][1].initial, said["mode"][1].options, said["wait"][1], said["key"][3], said["hi"][:2]), ("b", ["a", "b"], 100, True, ("Text", "Hello")))
+        self.assertEqual(said["prices"][0], "Numbers")
+        with self.assertRaisesRegex(RuntimeError, "the setting a does not say what it is at first"):
+            Run("from flint_plugin import *\nSettings(a={'default': None, 'min': 1})")
+
 
 class Commands(unittest.TestCase):
     def setUp(self):

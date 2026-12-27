@@ -1062,13 +1062,28 @@ test('settings', async () => {
   for (const [spec, said] of [
     [`{ whole: 3, last: 1 }`, /settings\['a'\] has "last", which means nothing there: it can have whole, about, least, most/],
     [`{ about: 'x' }`, /settings\['a'\] has to have one of toggle, whole.*words$/],
-    [`{ default: 5, min: 1 }`, /words: did you mean { whole: 5 }\?$/],
-    [`{ type: 'number', default: 0.5 }`, /did you mean { number: 0.5 }\?$/],
+    [`{ type: 'number', min: 1 }`, /has to have one of toggle, whole.*words$/],
+    [`{ default: 5, step: 1 }`, /has "step", which means nothing there: it can have whole, about, least, most$/],
     [`{ whole: 5, min: 1 }`, /has "min", which means nothing there: did you mean least\? It can have whole, about/],
     [`{ time: '5s', to: { x: 1, y: 2 } }`, /has "to", which means nothing there: it can have time, about$/],
     [`{ length: 5, title: 'x' }`, /\(Several settings under one name are written 'a.length': ...\)$/],
     [`{ time: 'soon' }`, /settings\['a'\] is "soon", not a time such as '30s'/],
   ]) await assert.rejects(run(`export default { settings: { a: ${spec} } }`), said)
+})
+
+test('settings as others write them', async () => {
+  const { plugin } = await run(`export default { settings: {
+    tax: { default: 0.05, min: 0, max: 1, description: 'Lost on the way' }, homes: { type: 'integer', default: 3, minimum: 1 }, share: { default: 1, max: 2.5 }, rate: { type: 'number', default: 2 },
+    on: { type: 'boolean', default: true }, hi: { value: 'Hello' }, mode: { type: 'enum', values: ['a', 'b'], default: 'b' }, side: { options: ['x', 'y'] }, wait: { type: 'duration', default: '5s' },
+    key: { type: 'password' }, worlds: { default: ['a'] }, prices: { bread: 5, ruby: 20 },
+  } }`)
+  const plain = value => JSON.parse(JSON.stringify(value, (_, one) => (typeof one === 'bigint' ? Number(one) : one)))
+  const given = (tag, initial, least, most) => ({ tag, val: { initial, least, most } })
+  assert.deepEqual(plugin.info().settings.map(({ name, about, takes, secret }) => [name, plain(takes), ...(about || secret ? [about || secret] : [])]), plain([
+    ['tax', given('number', 0.05, 0, 1), 'Lost on the way'], ['homes', given('whole', 3, 1)], ['share', given('number', 1, undefined, 2.5)], ['rate', given('number', 2)],
+    ['on', { tag: 'toggle', val: true }], ['hi', { tag: 'text', val: 'Hello' }], ['mode', { tag: 'choice', val: { initial: 'b', options: ['a', 'b'] } }], ['side', { tag: 'choice', val: { initial: 'x', options: ['x', 'y'] } }],
+    ['wait', { tag: 'time', val: 100 }], ['key', { tag: 'text', val: '' }, true], ['worlds', { tag: 'texts', val: ['a'] }], ['prices', { tag: 'numbers', val: [['bread', 5], ['ruby', 20]] }],
+  ]))
 })
 
 test('what places are asked', async () => {
