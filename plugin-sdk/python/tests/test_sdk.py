@@ -417,7 +417,7 @@ class Says(unittest.TestCase):
             Run("""
                 from flint_plugin import *
                 content(
-                    items={"a": {"icon": "x", "cooldown": 5}, "b": {"texture": "x", "on_use": lambda player: None}},
+                    items={"a": {"icon": "x", "cooldown": 5}, "b": {"texture": "x", "use": lambda player: None}},
                     blocks={"c": {"texture": "x", "odd": 1, "strange": 2, "hardness": "much"}},
                 )
             """)
@@ -425,12 +425,38 @@ class Says(unittest.TestCase):
         self.assertEqual([line for line in said if line.startswith("content.")], [
             "content.items.a has 'icon', which means nothing there: did you mean texture?",
             "content.items.a has 'cooldown', which means nothing there: server.set_item_cooldown, said where it is used, has it wait",
-            "content.items.b has a function 'on_use', and nobody calls it there: @on.interact(item='b') before a function, beside `content`, hears of it",
+            "content.items.b has a function 'use', and nobody calls it there: @on.interact(item='b') before a function, beside `content`, hears of it",
             "content.blocks.c has 'odd', 'strange', which mean nothing there: ",
             "content.blocks.c.hardness is 'much', not a number",
         ])
         with self.assertRaisesRegex(RuntimeError, r"content\(\) has no 'advancements': a data pack's files among the `world_files` bring them, and server.show_toast"):
             Run("from flint_plugin import *\ncontent(advancements={})")
+
+    def test_a_thing_hears_of_itself(self):
+        run = Run("""
+            from flint_plugin import *
+            def eat(player, item): server.broadcast(f"eaten {item.id}")
+            content(
+                items={"wand": {"texture": "x", "on_use": lambda player: server.broadcast(f"used by {player.name}"), "on_hit": lambda player, blow: server.broadcast("hit")}, "pie": {"texture": "x", "nutrition": 2, "on_eat": eat}},
+                blocks=[{"id": "altar", "texture": "x", "on_use": lambda player, block: server.broadcast("clicked"), "on_block_break": lambda player, block: server.broadcast(f"broken {block}")}],
+                mobs={"king": {"made_like": "zombie", "on_death": lambda entity, killer: server.broadcast("dead")}},
+            )
+        """, get_block="test:altar")
+        t, plugin, steve = run.types, run.plugin, run.player()
+        self.assertEqual([one.name for one in plugin.content().items], ["wand", "pie"])
+        plugin.enable()
+        run.take()
+        stack = lambda id: t.ItemStack(id, 1)
+        events, at = run.events, t.BlockPos(1, 2, 3)
+        events.on_interact(steve, t.Hand.MAIN_HAND, stack("test:wand"), None)
+        events.on_interact(steve, t.Hand.MAIN_HAND, stack("test:pie"), None)
+        events.on_interact(steve, t.Hand.MAIN_HAND, None, at)
+        events.on_consume(steve, stack("test:pie"))
+        events.on_block_break(steve, at, "test:altar")
+        events.on_block_break(steve, at, "minecraft:stone")
+        self.assertEqual(text(run.take(), "broadcast").split("\n"), ["used by Steve", "clicked", "eaten test:pie", "broken test:altar"])
+        with self.assertRaisesRegex(RuntimeError, r"content.items: there is no on_right_click of a: did you mean on_use\?\n.*there is no on_splat of a: an item can have on_use, on_hit"):
+            Run("from flint_plugin import *\ncontent(items={'a': {'texture': 'x', 'on_right_click': print, 'on_splat': print}})")
 
     def test_words_of_a_command(self):
         run = Run(

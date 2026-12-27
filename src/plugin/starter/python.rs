@@ -27,6 +27,7 @@ const FILES: &[(&str, &str)] = files! {
     "flint_plugin/_run.py"
     "flint_plugin/_spots.py"
     "flint_plugin/_settings.py"
+    "flint_plugin/_own.py"
     "flint_plugin/_shapes.py"
     "flint_plugin/_standing.py"
     "flint_plugin/_time.py"

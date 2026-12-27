@@ -547,6 +547,11 @@ content(
 
 Whatever of it cannot be meant is told all at once when the plugin is built, with what is meant most likely.
 
+What an item, a block or a mob does itself can stand with it: `"on_use": use_wand` is `@on.interact(item="wand")` before that
+function. An item has `on_use`, `on_hit`, `on_eat`, `on_drink`, `on_drop`, `on_pickup`, `on_release` and `on_break`; a block
+`on_use`, `on_hit`, `on_break` and `on_place`; a mob `on_use`, `on_spawn`, `on_damage` and `on_death`; and all of them every
+other event that names one.
+
 **Your files run once, when the plugin is built**, and what they made is kept in the `.wasm`: big tables and pictures cost the
 server no time at the start. The server is not there yet then: ask it things from `on.enable` on. `file("name")` reads one
 of the plugin's own files at that time.
