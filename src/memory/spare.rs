@@ -1,7 +1,11 @@
-//! Large blocks that were given back lie ready for the next who needs one.
+//! Large blocks come from the system and go back to it, and some lie ready for the next who needs one.
 //!
 //! A block of more than 64 KiB has pages of its own ([`super::Alloc`]): new from the system each
-//! time, given back when it is freed. That is right for memory, and dear when it goes on and on: the system
+//! time, given back when it is freed. (mimalloc can do that too, but it puts each at a new address,
+//! 8 MiB after the last, and for every 512 MiB of addresses it keeps a table of 64 KiB for good:
+//! 1 KiB for each block there ever was. Here the system says where, and that is beside the others.)
+//!
+//! That is right for memory, and dear when it goes on and on: the system
 //! clears every page anew, one fault after the other, and each time some are taken away all cores have to hear
 //! of it. Threads that make land take four or five such blocks for each chunk, and spent a sixth of
 //! their time on that.
@@ -32,8 +36,40 @@ pub fn whole(size: usize) -> usize {
     size.next_multiple_of(STEP)
 }
 
+/// The sizes, in steps, of the first row.
+const FIRST: usize = 2;
+
 fn row(size: usize) -> &'static [Place; EACH] {
-    &ROWS[size.div_ceil(STEP) - 2]
+    &ROWS[size.div_ceil(STEP) - FIRST]
+}
+
+/// A new block of so many bytes, all of them zero. Null: the system has none.
+pub fn new(size: usize) -> *mut u8 {
+    super::shelf::map(whole(size)).map_or(std::ptr::null_mut(), |at| at as *mut u8)
+}
+
+/// The system has the block at `p` back.
+///
+/// # Safety
+/// It is one of so many bytes from here, and nobody uses it any more.
+pub unsafe fn gone(p: *mut u8, size: usize) {
+    unsafe {
+        if libc::munmap(p.cast(), whole(size)) != 0 {
+            // (That makes two of one stretch of memory, and there may be no more of those than the
+            // system allows. What was in it goes all the same.)
+            libc::madvise(p.cast(), whole(size), libc::MADV_DONTNEED);
+        }
+    }
+}
+
+/// The block at `p` with room for `to` bytes, here or elsewhere: what is in it moves along without
+/// being copied. None: it is where and as it was.
+///
+/// # Safety
+/// It is one of so many bytes from here, and only what comes back is used from now on.
+pub unsafe fn resized(p: *mut u8, size: usize, to: usize) -> Option<*mut u8> {
+    let at = unsafe { libc::mremap(p.cast(), whole(size), whole(to), libc::MREMAP_MAYMOVE) };
+    (at != libc::MAP_FAILED).then_some(at.cast())
 }
 
 /// A block of so many bytes, with whatever was in it.
@@ -56,15 +92,16 @@ pub fn give(p: *mut u8, size: usize) -> bool {
     })
 }
 
-/// Calls for those that nobody took since the last time, or for `all` of them: they are no longer here.
-pub fn tidy(all: bool, free: impl Fn(*mut u8)) {
-    for place in ROWS.iter().flatten() {
+/// Those that nobody took since the last time, or `all` of them, go back to the system.
+pub fn tidy(all: bool) {
+    for (steps, place) in (FIRST..).zip(&ROWS).flat_map(|(n, row)| row.iter().map(move |p| (n, p))) {
         if place.block.load(Ordering::Relaxed).is_null() || !(all || place.old.swap(true, Ordering::Relaxed)) {
             continue;
         }
         let block = place.block.swap(std::ptr::null_mut(), Ordering::Acquire);
         if !block.is_null() {
-            free(block);
+            // SAFETY: it lay here, so nobody has it.
+            unsafe { gone(block, steps * STEP) };
         }
     }
 }
@@ -73,6 +110,42 @@ pub fn tidy(all: bool, free: impl Fn(*mut u8)) {
 mod tests {
     use super::super::Alloc;
     use std::alloc::{GlobalAlloc, Layout};
+
+    /// Blocks that are made and freed one after the other lie in the same few places. (Something is
+    /// kept for good for each stretch of addresses that ever had one: mimalloc went through 16 GB here.)
+    #[test]
+    fn places_are_used_again() {
+        let mut stretches = std::collections::BTreeSet::new();
+        for i in 0..2000usize {
+            let l = Layout::from_size_align(70_000 + i % 7 * 65_536, 8).unwrap();
+            // SAFETY: each block is used with its own size and given back once.
+            unsafe {
+                let p = Alloc.alloc(l);
+                assert!(!p.is_null());
+                p.write(1);
+                stretches.insert(p as usize >> 29);
+                Alloc.dealloc(p, l);
+            }
+        }
+        assert!(stretches.len() < 8, "{} stretches of 512 MB", stretches.len());
+    }
+
+    /// Blocks that grow and shrink past all sizes there are: what was in them moves along, whether it is copied or not.
+    #[test]
+    fn what_grows_keeps_what_it_has() {
+        let mut rng = fastrand::Rng::with_seed(5);
+        let mut kept: Vec<Vec<u32>> = vec![Vec::new(); 40];
+        for _ in 0..3000 {
+            let v = &mut kept[rng.usize(..40)];
+            let to = rng.usize(..600 * 1024 / 4);
+            v.truncate(to);
+            v.shrink_to_fit();
+            v.reserve_exact(to - v.len());
+            v.extend(v.len() as u32..to as u32);
+            assert!(v.iter().step_by(509).zip((0..).step_by(509)).all(|(&is, was)| is == was));
+        }
+        assert!(kept.iter().all(|v| v.iter().zip(0..).all(|(&is, was)| is == was)));
+    }
 
     /// Threads that take, fill, lengthen and give back large blocks while others tidy up: nobody
     /// else writes into a block, and what has to be zero is.
@@ -112,7 +185,7 @@ mod tests {
                             }
                         }
                         if turn % 97 == 0 {
-                            super::super::spares(rng.bool());
+                            super::tidy(rng.bool());
                         }
                     }
                     kept.into_iter().for_each(|(p, n, _)| unsafe { Alloc.dealloc(p, of(n)) });
