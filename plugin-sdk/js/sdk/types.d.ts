@@ -59,6 +59,8 @@ export interface GameRecipe {
   name?: string
   type?: 'shaped' | 'shapeless' | 'smelting' | 'blasting' | 'smoking' | 'campfire_cooking' | 'stonecutting' | 'smithing' | `minecraft:${string}`
   pattern?: string[]
+  /** The same as `pattern`. */
+  shape?: string[]
   key?: Record<string, string>
   ingredients?: string[]
   /** What is cooked or cut. */
@@ -66,7 +68,10 @@ export interface GameRecipe {
   template?: string
   base?: string
   addition?: string
-  result: string | { id: string; count?: number }
+  result?: string | { id: string; count?: number }
+  /** The same as `result`. */
+  output?: string
+  count?: number
   /** How long it takes there: 200 ticks in a furnace, half as long in a blast furnace or smoker, three times on a campfire. */
   cookingtime?: Time
   experience?: number

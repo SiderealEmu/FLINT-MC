@@ -37,10 +37,15 @@ fn close(name: &str, all: impl IntoIterator<Item = String>) -> Vec<String> {
         return Vec::new();
     }
     let most = (wanted.len() / 4).max(1);
+    // (`quests:wand` is `story:wand`, where the plugin is called `story`.)
+    let bare = letters(name, false);
     let near = |id: String| {
         let own = letters(&id, whose);
         let far = if own.len().abs_diff(wanted.len()) > most { usize::MAX } else { apart(&wanted, &own) };
-        (far <= most).then_some((far, id))
+        match far <= most {
+            true => Some((far, id)),
+            false => (whose && letters(&id, false) == bare).then_some((most + 1, id)),
+        }
     };
     let mut found: Vec<(usize, String)> = all.into_iter().filter_map(near).collect();
     found.sort();
@@ -164,6 +169,8 @@ mod tests {
         assert_eq!(component("customData"), "there is no item component customData: did you mean minecraft:custom_data?");
         assert_eq!(item(""), "unknown item ");
         assert_eq!(not_among("no".into(), "minecraft:rubby", &["gems:ruby".to_string()]), "no: did you mean gems:ruby?");
+        assert_eq!(not_among("no".into(), "quests:wand", &["story:wand".to_string(), "story:sword".to_string()]), "no: did you mean story:wand?");
+        assert_eq!(not_among("no".into(), "gems:rubby", &["gems:ruby".to_string(), "a:rubby".to_string()]), "no: did you mean gems:ruby, a:rubby?");
         assert_eq!(item(&"x".repeat(5000)).len(), 5013);
     }
 

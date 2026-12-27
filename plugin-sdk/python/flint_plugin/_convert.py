@@ -404,6 +404,10 @@ def as_recipe(value: dict) -> dict:
         if kind in value and "type" not in value:
             own = value.pop(kind)
             value |= {"type": kind, **(own if isinstance(own, Mapping) and not {"item", "tag"} & set(own) else {"ingredient": own})}
+    # (Others call them `shape` and `keys`.)
+    for ours, theirs in (("pattern", "shape"), ("key", "keys")):
+        if ours not in value and isinstance(value.get(theirs), (list, tuple, Mapping)):
+            value[ours] = value.pop(theirs)
     kind = value.pop("type", None) or ("shaped" if "pattern" in value else "shapeless" if "ingredients" in value else None)
     if kind is None:
         return value

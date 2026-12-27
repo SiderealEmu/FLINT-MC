@@ -211,7 +211,7 @@ test('what is left out is filled in', async () => {
   const unnamed = await run("export default { content: { recipes: [{ result: 'my:ruby', cooking: { ingredient: 'dirt' } }, { ingredients: ['dirt'], result: { id: 'ruby', count: 2 } }, { name: 'ruby_3', shapeless: ['a'], output: 'b' }, { shapeless: ['b'], output: 'ruby' }] } }")
   assert.deepEqual(unnamed.plugin.content().recipes.map(({ name, output }) => [name, output]), [['ruby', 'my:ruby'], ['ruby_2', 'ruby'], ['ruby_3', 'b'], ['ruby_4', 'ruby']])
   const typed = await run(`export default { content: { recipes: [
-    { type: 'minecraft:crafting_shaped', pattern: ['#'], key: { '#': { item: 'stick' } }, result: { item: 'a', count: 2 }, group: 'x' },
+    { type: 'minecraft:crafting_shaped', shape: ['#'], key: { '#': { item: 'stick' } }, result: { item: 'a', count: 2 }, group: 'x' },
     { type: 'shapeless', ingredients: [{ tag: 'planks' }, 'stick'], result: 'a' },
     { shaped: ['#'], key: { '#': 'stick' }, output: 'a' },
     { type: 'blasting', ingredient: 'a', result: 'b', cookingtime: 100, experience: 0.5 },
@@ -228,7 +228,7 @@ test('what is left out is filled in', async () => {
   ])
   await assert.rejects(run("export default { content: { recipes: [{ type: 'crafting_special_x', result: 'b' }] } }"), /"crafting_special_x" is none of shaped, shapeless/)
   const cooked = await run(`export default { content: { recipes: [
-    { name: 'a', pattern: ['R', 'S'], key: { R: 'ruby', S: 'stick' }, result: 'wand' },
+    { name: 'a', shape: ['R', 'S'], key: { R: 'ruby', S: 'stick' }, output: 'wand' },
     { name: 'b', ingredients: ['redstone', 'diamond'], result: { id: 'ruby', count: 2 } },
     { name: 'c', shapeless: ['a'], output: 'b', count: 3 },
   ] } }`)

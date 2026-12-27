@@ -484,7 +484,7 @@ class Events(unittest.TestCase):
         # Recipes as the game's files have them.
         first, second, *more = Run("""
             from flint_plugin import *
-            content(recipes={"a": {"pattern": ["R", "S"], "key": {"R": "ruby", "S": "stick"}, "result": "wand"}})
+            content(recipes={"a": {"shape": ["R", "S"], "keys": {"R": "ruby", "S": "stick"}, "result": "wand"}})
             content(recipes=[{"name": "b", "ingredients": ["redstone", "diamond"], "result": {"id": "ruby", "count": 2}}])
             content(recipes=[{"shapeless": ["dirt"], "output": "b"}, {"ingredients": ["stick"], "result": "my:ruby"}])
         """).plugin.content().recipes

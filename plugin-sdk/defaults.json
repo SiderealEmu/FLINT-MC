@@ -239,6 +239,8 @@
     "attack": ["on-blow", "on-entity-damage", "on-damage"],
     "break": ["on-block-break"],
     "click": ["on-interact", "on-interact-entity", "on-menu-click"],
+    "click-entity": ["on-interact-entity"],
+    "click-npc": ["on-interact-entity"],
     "close": ["on-close-container", "on-menu-close"],
     "crouch": ["on-toggle-sneak"],
     "destroy": ["on-block-break"],
@@ -266,6 +268,8 @@
     "mob-death": ["on-entity-death"],
     "mob-kill": ["on-entity-death"],
     "mob-spawn": ["on-entity-spawn"],
+    "npc-click": ["on-interact-entity"],
+    "npc-interact": ["on-interact-entity"],
     "place": ["on-block-place"],
     "pvp": ["on-damage", "on-blow"],
     "right-click": ["on-interact", "on-interact-entity"],
@@ -380,7 +384,7 @@
       "alias": "aliases",
       "desc help about": "description"
     },
-    "custom-item": { "icon image picture": "texture", "type kind": { "tool": { "kind": "sword", "tier": "iron" } }, "stack-size max-stack-size max-count stack": "max-stack", "title label": "display-name", "id identifier": "name", "glow glowing enchanted": "glint",
+    "custom-item": { "icon image picture base base-item material model look item": "texture", "type kind": { "tool": { "kind": "sword", "tier": "iron" } }, "stack-size max-stack-size max-count stack": "max-stack", "title label": "display-name", "id identifier": "name", "glow glowing enchanted": "glint",
       "durability max-damage uses": { "held": { "durability": 100, "speed": 1 } }, "damage attack-damage sword": { "tool": { "kind": "sword", "tier": "iron", "attackDamage": 7 } }, "edible nutrition": { "food": { "nutrition": 4, "saturation": 0.5 } }, "armor": "armour",
       "tooltip": { "traits": { "description": ["Very old"] } }, "fuel burn-time": { "traits": { "burns": 200 } }
     },
