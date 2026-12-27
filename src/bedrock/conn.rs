@@ -97,6 +97,8 @@ const REPLAY: Duration = Duration::from_millis(1000);
 const REPLAY_ALL: Duration = Duration::from_secs(5);
 /// For how many entities at a time.
 const REPLAY_AT_ONCE: usize = 100;
+/// What is so near (in blocks) is surely drawn (`held::Told::is_due`).
+const BESIDE: f64 = 32.0;
 /// Emotes that come faster than this are left out: everybody near is sent each.
 const EMOTE_EVERY: Duration = Duration::from_millis(500);
 /// A batch that others' compressed parts go into has its own packets as they are up to this size.
@@ -434,8 +436,9 @@ struct Conn {
     delayed_links: Vec<(Instant, i32, Vec<u8>)>,
     /// Displays whose animations are played again, and when (`flush_replays`).
     replays: Vec<(Instant, i32)>,
-    /// All those there are: when the next round of them starts, and who is left of this one.
-    replay_round: (Instant, Vec<i32>),
+    /// All those there are: when the next round of them starts, who is left of this one, and
+    /// which one it is.
+    replay_round: (Instant, Vec<i32>, u32),
     /// Blocks that moved.
     steps: steps::Steps,
     /// The illusioners in view, and their copies.
@@ -817,7 +820,7 @@ impl Conn {
             my_shoulders: [None; 2],
             delayed_links: Vec::new(),
             replays: Vec::new(),
-            replay_round: (Instant::now() + REPLAY_ALL, Vec::new()),
+            replay_round: (Instant::now() + REPLAY_ALL, Vec::new(), 0),
             steps: Default::default(),
             mirrors: HashMap::new(),
             heads: Default::default(),
@@ -2482,10 +2485,16 @@ impl Conn {
     fn flush_replays(&mut self) {
         let now = Instant::now();
         if now >= self.replay_round.0 && self.replay_round.1.is_empty() {
+            let (nth, me) = (self.replay_round.2.wrapping_add(1), self.pos);
             let mut all: Vec<i32> = self.mobs.iter().filter(|(_, m)| m.held.is_some()).map(|(id, _)| id).collect();
+            all.retain(|id| {
+                let Some(m) = self.mobs.get_mut(id) else { return false };
+                let beside = (m.pos[0] - me.x).powi(2) + (m.pos[1] - me.y).powi(2) + (m.pos[2] - me.z).powi(2) < BESIDE * BESIDE;
+                m.held.as_mut().is_some_and(|told| told.is_due(beside, nth.wrapping_add(*id as u32)))
+            });
             // (Those of a ship one after the other: what they are told is the same.)
             all.sort_unstable_by_key(|id| std::cmp::Reverse(*id));
-            self.replay_round = (now + REPLAY_ALL, all);
+            self.replay_round = (now + REPLAY_ALL, all, nth);
         }
         let round = &mut self.replay_round.1;
         if !round.is_empty() {
@@ -2987,7 +2996,8 @@ impl Conn {
         if std::mem::take(&mut shown.anew) {
             // (First of all: the new actor may have the number of one that was to go.)
             out.splice(..0, self.steps.forget(id).into_iter().map(super::mobs::remove));
-            if shown.held.is_some() {
+            if let Some(told) = shown.held.as_mut() {
+                told.came();
                 self.replays.push((Instant::now() + REPLAY, id));
             }
             // Who rides it, and what it rides, is linked again.
