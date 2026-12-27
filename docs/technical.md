@@ -227,7 +227,13 @@ what it sends.
   32 packets go out at once (Chrome's number for QUIC) instead of 10. Who comes back sees the first land after 4.0
   seconds instead of 5.1 over a line with a quarter of a second there and back, after 1.6 instead of 2.0 on a mobile
   one, 0.67 instead of 0.82 at home (30 ms), 1.1 instead of 1.4 over 4 Mbit; about 2.6 seconds of the first
-  are the steps that the game itself takes one by one until it says its first word. An address whose
+  are the steps that the game itself takes one by one until it says its first word. What the line to a player carried
+  is kept for a day, by address and in memory only ([`nethernet/lines.rs`](../src/bedrock/nethernet/lines.rs)): whoever
+  comes back is sent half of what the line held then in the first round trip that has land in it, instead of finding out again by doubling
+  (Careful Resume, RFC 9959), and a line that has become slower since is noticed within that trip. The offer to join may
+  follow over the connection on which the game asked for the server's details. With both, over the line with a quarter of a
+  second, who comes back has the land around them after 3.7 seconds instead of 4.8 and the view of 16 chunks after
+  4.6 instead of 5.6. An address whose
   connection ends before the player is in the world is asked step by step from then on. The packets are the same ones
   either way, byte by byte ([`quick_join_bedrock.sh`](../.github/scripts/quick_join_bedrock.sh)).
 - **Land a Bedrock player already has is only named** (`client_cache = true` under `[bedrock]`, off by
@@ -3497,7 +3503,8 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Bad connections:** `tools/link_bench.py` puts a player (Java, NetherNet or RakNet) behind a
   simulated line (home, Wi-Fi with 1% loss, mobile, slow, far away) and measures how long the
   world takes to load and how late everything else comes meanwhile. The SCTP library's tests
-  send 6 MB over such lines with a clock of their own (`vendor/sctp-proto/tests/bad_lines.rs`).
+  send 6 MB over such lines with a clock of their own (`vendor/sctp-proto/tests/bad_lines.rs`), and 2 MB to players who come back,
+  also when their line is not what it was. `--visits 4` lets the player come back over the same line.
 - **Live updates:** Java, Bedrock (RakNet, also encrypted) and NetherNet bots, and a
   split-screen console with three players, stay connected
   through two updates in a row and through one that is called off; the checks are listed in

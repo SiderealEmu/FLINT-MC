@@ -16,15 +16,18 @@
 
 pub mod identity;
 pub mod lan;
+mod lines;
 pub mod signaling;
 
 use super::Datagram;
 use super::link::Piece;
 use p384::PublicKey;
 use parking_lot::Mutex;
+use sctp_proto::{Known, with_known};
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 use std::time::Instant;
 use str0m::channel::ChannelId;
 use str0m::change::SdpOffer;
@@ -58,6 +61,8 @@ pub struct NetherNet {
     pending: Mutex<HashMap<String, (mpsc::Sender<Datagram>, usize)>>,
     /// Addresses to advertise besides the ones a client reached us at (bedrock.public_address).
     pub public: Vec<IpAddr>,
+    /// What the lines to earlier players carried; None without `quick_join`.
+    lines: Option<lines::Lines>,
     /// Our network ID on the LAN discovery channel.
     pub network_id: u64,
 }
@@ -71,11 +76,11 @@ pub enum Refused {
 }
 
 impl NetherNet {
-    pub fn new(key: identity::ServerKey, public: Vec<IpAddr>) -> Self {
+    pub fn new(key: identity::ServerKey, public: Vec<IpAddr>, quick_join: bool) -> Self {
         str0m::crypto::from_feature_flags().install_process_default();
         let provider = str0m::crypto::from_feature_flags();
         let cert = provider.dtls_provider.generate_certificate().expect("DTLS certificate");
-        Self { cert, key, pending: Mutex::new(HashMap::new()), public, network_id: fastrand::u64(1..) }
+        Self { cert, key, pending: Mutex::new(HashMap::new()), public, lines: quick_join.then(Default::default), network_id: fastrand::u64(1..) }
     }
 
     /// Answer an SDP offer. `addrs` are the addresses to advertise as our ICE candidates
@@ -140,7 +145,9 @@ impl NetherNet {
         if local.is_empty() {
             return Err(Refused::Offer("no address to offer the client".into()));
         }
-        let answer = rtc.sdp_api().accept_offer(sdp).map_err(|e| Refused::Offer(e.to_string()))?;
+        // Where we begin DTLS, we begin SCTP as well, and that is made here.
+        let line = self.lines.as_ref().map(|l| l.to(client.ip(), now)).unwrap_or_default();
+        let answer = with_known(&line, || rtc.sdp_api().accept_offer(sdp)).map_err(|e| Refused::Offer(e.to_string()))?;
         let mut answer = answer.to_sdp_string();
         if assert {
             let line = format!("a=identity:{}\r\n", self.key.assertion(&identity::fingerprints_json(&answer)));
@@ -169,6 +176,7 @@ impl NetherNet {
             closed: false,
             last_recv: now,
             key,
+            line: Some(line),
         };
         Ok((answer, session))
     }
@@ -301,16 +309,26 @@ pub struct Session {
     pub last_recv: Instant,
     /// The key the client's identity assertion was signed with; its login must name it.
     pub key: Option<PublicKey>,
+    /// What is known of the line to the client, until SCTP has begun with it.
+    line: Option<Arc<Known>>,
 }
 
 impl Session {
+    /// All that may begin the SCTP association goes through here: it is to know the line.
+    fn rtc<R>(&mut self, f: impl FnOnce(&mut Rtc) -> R) -> R {
+        match &self.line {
+            Some(line) => with_known(line, || f(&mut self.rtc)),
+            None => f(&mut self.rtc),
+        }
+    }
+
     /// Feed one datagram; whole game batches (starting with 0xFE) are appended to `out`.
     pub fn receive(&mut self, d: &Datagram, out: &mut Vec<Vec<u8>>) {
         let now = Instant::now();
         let Some(dest) = self.local.iter().find(|a| a.is_ipv4() == d.from.is_ipv4()).or(self.local.first()).copied() else { return };
         let Ok(recv) = Receive::new(Protocol::Udp, d.from, dest, &d.data) else { return };
         self.last_recv = now;
-        if let Err(e) = self.rtc.handle_input(Input::Receive(now, recv)) {
+        if let Err(e) = self.rtc(|r| r.handle_input(Input::Receive(now, recv))) {
             log::debug!("NetherNet {}: {e}", self.peer);
             self.closed = true;
             return;
@@ -363,7 +381,7 @@ impl Session {
 
     fn poll(&mut self, msgs: &mut Vec<Vec<u8>>) {
         loop {
-            match self.rtc.poll_output() {
+            match self.rtc(|r| r.poll_output()) {
                 Ok(Output::Timeout(t)) => {
                     self.timeout = Some(t);
                     break;
@@ -404,6 +422,7 @@ impl Session {
             Event::ChannelOpen(id, label) => match label.as_str() {
                 RELIABLE => {
                     self.reliable = Some(id);
+                    self.line = None;
                     self.pump();
                 }
                 UNRELIABLE => self.unreliable = Some(id),
@@ -452,7 +471,7 @@ impl Session {
         // Also when there is something new to send: SCTP goes by the time it was last told,
         // and paces and measures with it.
         if self.dirty || self.timeout.is_some_and(|t| t <= now) {
-            if let Err(e) = self.rtc.handle_input(Input::Timeout(now)) {
+            if let Err(e) = self.rtc(|r| r.handle_input(Input::Timeout(now))) {
                 log::debug!("NetherNet {}: {e}", self.peer);
                 self.closed = true;
             }
@@ -509,6 +528,29 @@ impl Session {
 mod tests {
     use super::*;
     use crate::bedrock::skin::SkinData;
+
+    /// Whoever begins the SCTP association, it knows what the line to the player's address carried.
+    #[test]
+    fn connections_know_the_line_from_before() {
+        let dir = std::env::temp_dir().join(format!("flint-nethernet-line-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let key = identity::ServerKey::load_or_create(&dir.join("key.pem")).unwrap();
+        let nn = NetherNet::new(key, Vec::new(), true);
+        let client: SocketAddr = "10.0.0.7:4000".parse().unwrap();
+        let mut rtc = Rtc::builder().build(Instant::now());
+        rtc.add_local_candidate(Candidate::host(client, "udp").unwrap());
+        let mut api = rtc.sdp_api();
+        api.add_channel(RELIABLE.into());
+        let offer = api.apply().unwrap().0.to_sdp_string();
+        assert!(offer.contains("a=setup:actpass"));
+        let (_, mut session) = nn.answer(&offer, &["10.0.0.1:19132".parse().unwrap()], true, false, client).ok().unwrap();
+        session.line = None;
+        let known = nn.lines.as_ref().unwrap().to(client.ip(), Instant::now());
+        assert_eq!(Arc::strong_count(&known), 3, "the map, this one and the association");
+        drop(session);
+        assert_eq!(Arc::strong_count(&known), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// However a batch is cut into pieces, the same fragments go out.
     #[test]

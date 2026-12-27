@@ -3,7 +3,7 @@
 or loses packets, and looks at how long the world takes to load and how late everything else
 comes meanwhile.
 
-    link_bench.py OUT SERVER_BINARY[=LABEL] ... [--links a,b] [--players java,bedrock,raknet] [--rounds N] [--secs N]
+    link_bench.py OUT SERVER_BINARY[=LABEL] ... [--links a,b] [--players java,bedrock,raknet] [--rounds N] [--secs N] [--visits N]
 
 Linux and root only (network namespaces and /dev/net/tun). Needs, once:
 
@@ -16,9 +16,10 @@ and in turns. Its console says the time 20 times a second; the player notes how 
 lines is when it comes. Columns: seconds until the chunks near the player (50) and all of them
 were there; the age of the lines in ms while chunks were still coming (median, 95th percentile,
 worst) and afterwards; MB sent down, and packets lost on purpose / dropped by the line's full
-buffer. OUT/flint.toml is used as the server's settings if it exists; OUT/cache as its cache.
+buffer. With --visits the player comes back so many times over each line: what the server
+remembers of a line shows from the second time on. OUT/flint.toml is used as the server's settings if it exists; OUT/cache as its cache.
 """
-import argparse, json, os, re, shutil, signal, socket, statistics, struct, subprocess, sys, threading, time, zlib
+import argparse, itertools, json, os, re, shutil, signal, socket, statistics, struct, subprocess, sys, threading, time, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BADLINK, BOT = HERE + '/bench/target/release/badlink', HERE + '/nethernet_bot/nethernet_bot'
@@ -195,7 +196,7 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument('out'); a.add_argument('servers', nargs='+')
     a.add_argument('--links', default='home,wifi,mobile,slow,far'); a.add_argument('--players', default='java,bedrock')
-    a.add_argument('--rounds', type=int, default=2); a.add_argument('--secs', type=int, default=20)
+    a.add_argument('--rounds', type=int, default=2); a.add_argument('--secs', type=int, default=20); a.add_argument('--visits', type=int, default=1)
     a = a.parse_args()
     out = os.path.abspath(a.out)
     conf = settings(out)
@@ -219,9 +220,9 @@ def main():
                 if n == 0:
                     one(s, 'java', 'free', out, 30)  # makes the world
                 for link in a.links.split(','):
-                    for kind in a.players.split(','):
-                        r = one(s, kind, link, out, a.secs * (2 if link == 'slow' else 1), SEED + n)
-                        raw.write(json.dumps({'server': label, 'player': kind, 'line': link, 'round': n, **r}) + '\n'); raw.flush()
+                    for kind, visit in itertools.product(a.players.split(','), range(a.visits)):
+                        r = one(s, kind, link, out, a.secs * (2 if link == 'slow' else 1), SEED + n * a.visits + visit)
+                        raw.write(json.dumps({'server': label, 'player': kind, 'line': link, 'round': n, 'visit': visit, **r}) + '\n'); raw.flush()
                         v = summary(r)
                         if not v:
                             print(f'{label:10} {kind:8} {link:7} {r.get("error", "no chunks")!r}', flush=True)

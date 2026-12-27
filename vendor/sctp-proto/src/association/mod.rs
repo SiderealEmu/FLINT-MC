@@ -61,6 +61,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 use thiserror::Error;
 
+pub(crate) mod known;
 pub(crate) mod state;
 pub(crate) mod stats;
 pub(crate) mod stream;
@@ -472,7 +473,7 @@ impl Association {
 
             mtu,
             cwnd,
-            path: Path::new(mtu),
+            path: Path::knowing(mtu),
             remote_addr,
             local_ip,
 

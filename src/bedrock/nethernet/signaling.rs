@@ -9,7 +9,7 @@
 
 use super::Refused;
 use crate::bedrock::Hub;
-use crate::net::door::Door;
+use crate::net::door::{Door, Ticket};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,6 +24,11 @@ const MAX_BODY: usize = 64 * 1024;
 const MAX_CONCURRENT: usize = 512;
 const MAX_EACH: usize = 16;
 const TIMEOUT: Duration = Duration::from_secs(10);
+/// Who has asked for the server's details may join over the same connection, which saves a round
+/// trip (with HTTPS two or three). Clients are told that it stays open for the first of these, and
+/// it does for the second: an offer on its way finds it open.
+const STAYS_OPEN: u64 = 4;
+const KEPT_OPEN: Duration = Duration::from_secs(6);
 
 /// How often the certificate's files are looked at for a renewed one.
 const CERT_CHECK: Duration = Duration::from_secs(60);
@@ -162,16 +167,16 @@ pub async fn serve(hub: Arc<Hub>, listener: TcpListener, tls: Option<Arc<Certifi
         let Some(ticket) = door.ticket(peer.ip()) else { continue };
         let (hub, tls) = (hub.clone(), tls.as_ref().and_then(|c| c.acceptor()));
         tokio::spawn(async move {
-            let _place = (permit, ticket);
+            let _place = permit;
             let _ = stream.set_nodelay(true);
-            if tokio::time::timeout(TIMEOUT, connection(hub, stream, peer, tls)).await.is_err() {
+            if tokio::time::timeout(TIMEOUT, connection(hub, stream, peer, tls, &ticket)).await.is_err() {
                 log::debug!("signaling {peer}: timed out");
             }
         });
     }
 }
 
-async fn connection(hub: Arc<Hub>, stream: TcpStream, peer: SocketAddr, tls: Option<tokio_rustls::TlsAcceptor>) {
+async fn connection(hub: Arc<Hub>, stream: TcpStream, peer: SocketAddr, tls: Option<tokio_rustls::TlsAcceptor>, ticket: &Ticket) {
     let local = stream.local_addr().ok();
     let mut first = [0u8; 1];
     if stream.peek(&mut first).await.unwrap_or(0) == 0 {
@@ -181,7 +186,7 @@ async fn connection(hub: Arc<Hub>, stream: TcpStream, peer: SocketAddr, tls: Opt
         // A TLS ClientHello.
         match tls {
             Some(acceptor) => match acceptor.accept(stream).await {
-                Ok(s) => request(hub, s, peer, local).await,
+                Ok(s) => request(hub, s, peer, local, ticket).await,
                 Err(e) => log::debug!("signaling {peer}: TLS: {e}"),
             },
             None => {
@@ -192,19 +197,21 @@ async fn connection(hub: Arc<Hub>, stream: TcpStream, peer: SocketAddr, tls: Opt
             }
         }
     } else {
-        request(hub, stream, peer, local).await;
+        request(hub, stream, peer, local, ticket).await;
     }
 }
 
 struct Request {
+    /// The client can ask more over the same connection.
+    more: bool,
     method: String,
     path: String,
     host: Option<String>,
     body: Vec<u8>,
 }
 
-async fn read_request<S: AsyncRead + Unpin>(s: &mut S) -> Option<Request> {
-    let mut buf = Vec::with_capacity(2048);
+/// `buf`: what has come of this request already; afterwards, of the next.
+async fn read_request<S: AsyncRead + Unpin>(s: &mut S, buf: &mut Vec<u8>) -> Option<Request> {
     let head_end = loop {
         if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
             break i + 4;
@@ -223,6 +230,7 @@ async fn read_request<S: AsyncRead + Unpin>(s: &mut S) -> Option<Request> {
     let mut lines = head.split("\r\n");
     let mut start = lines.next()?.split(' ');
     let (method, path) = (start.next()?.to_string(), start.next()?.to_string());
+    let mut more = start.next() == Some("HTTP/1.1");
     let (mut len, mut host) = (0usize, None);
     for l in lines {
         let Some((k, v)) = l.split_once(':') else { continue };
@@ -231,6 +239,8 @@ async fn read_request<S: AsyncRead + Unpin>(s: &mut S) -> Option<Request> {
             len = v.parse().ok()?;
         } else if k.eq_ignore_ascii_case("host") {
             host = Some(v.to_string());
+        } else if k.eq_ignore_ascii_case("connection") {
+            more &= !v.split(',').any(|w| w.trim().eq_ignore_ascii_case("close"));
         } else if k.eq_ignore_ascii_case("transfer-encoding") && !v.eq_ignore_ascii_case("identity") {
             return None; // chunked bodies are not used by clients
         }
@@ -238,7 +248,9 @@ async fn read_request<S: AsyncRead + Unpin>(s: &mut S) -> Option<Request> {
     if len > MAX_BODY {
         return None;
     }
-    let mut body = buf[head_end..].to_vec();
+    buf.drain(..head_end);
+    let next = buf.split_off(len.min(buf.len()));
+    let mut body = std::mem::replace(buf, next);
     while body.len() < len {
         let mut chunk = vec![0u8; len - body.len()];
         let n = s.read(&mut chunk).await.ok()?;
@@ -247,11 +259,16 @@ async fn read_request<S: AsyncRead + Unpin>(s: &mut S) -> Option<Request> {
         }
         body.extend_from_slice(&chunk[..n]);
     }
-    body.truncate(len);
-    Some(Request { method, path, host, body })
+    Some(Request { more, method, path, host, body })
 }
 
+/// The last answer over this connection.
 async fn respond<S: AsyncWrite + Unpin>(s: &mut S, status: u16, ty: &str, body: &[u8]) {
+    answer(s, status, ty, body, false).await;
+    let _ = s.shutdown().await;
+}
+
+async fn answer<S: AsyncWrite + Unpin>(s: &mut S, status: u16, ty: &str, body: &[u8], more: bool) {
     let reason = match status {
         200 => "OK",
         400 => "Bad Request",
@@ -261,17 +278,48 @@ async fn respond<S: AsyncWrite + Unpin>(s: &mut S, status: u16, ty: &str, body: 
         503 => "Service Unavailable",
         _ => "Error",
     };
-    let head = format!("HTTP/1.1 {status} {reason}\r\nContent-Type: {ty}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+    let then = if more { format!("keep-alive\r\nKeep-Alive: timeout={STAYS_OPEN}") } else { "close".into() };
+    let head = format!("HTTP/1.1 {status} {reason}\r\nContent-Type: {ty}\r\nContent-Length: {}\r\nConnection: {then}\r\n\r\n", body.len());
     let mut out = Vec::with_capacity(head.len() + body.len());
     out.extend_from_slice(head.as_bytes());
     out.extend_from_slice(body);
     let _ = s.write_all(&out).await;
     let _ = s.flush().await;
-    let _ = s.shutdown().await;
 }
 
-async fn request<S: AsyncRead + AsyncWrite + Unpin>(hub: Arc<Hub>, mut s: S, peer: SocketAddr, local: Option<SocketAddr>) {
-    let Some(req) = read_request(&mut s).await else {
+fn is_join(path: &str) -> bool {
+    matches!(path.split('?').next(), Some("/v1/join" | "/v1/join/"))
+}
+
+async fn request<S: AsyncRead + AsyncWrite + Unpin>(hub: Arc<Hub>, mut s: S, peer: SocketAddr, local: Option<SocketAddr>, ticket: &Ticket) {
+    let mut buf = Vec::with_capacity(2048);
+    let mut read = read_request(&mut s, &mut buf).await;
+    // The details can be asked for again and again, and an offer may follow.
+    while let Some(req) = read.as_ref().filter(|r| r.more && r.method == "GET" && is_join(&r.path) && hub.cfg.bedrock.quick_join) {
+        let mut gate = crate::upgrade::gate();
+        // During a live update offers are the next process's. And many who only look (a school
+        // behind one address) must not keep others out.
+        if ticket.crowded() || *gate.borrow_and_update() != crate::upgrade::Gate::Open {
+            break;
+        }
+        log::trace!("signaling {peer}: {} {}", req.method, req.path);
+        answer(&mut s, 200, "application/json", hub.status_json().as_bytes(), true).await;
+        if buf.is_empty() {
+            let mut first = [0u8; 1];
+            let n = tokio::select! {
+                n = tokio::time::timeout(KEPT_OPEN, s.read(&mut first)) => n,
+                _ = gate.changed() => return,
+            };
+            // Nothing more: most connections end here.
+            let Ok(Ok(1)) = n else {
+                let _ = s.shutdown().await;
+                return;
+            };
+            buf.push(first[0]);
+        }
+        read = read_request(&mut s, &mut buf).await;
+    }
+    let Some(req) = read else {
         respond(&mut s, 400, "text/plain", b"Bad request").await;
         return;
     };
@@ -384,6 +432,28 @@ mod tests {
     fn pem(what: &str, der: &[u8]) -> String {
         use base64::Engine;
         format!("-----BEGIN {what}-----\n{}\n-----END {what}-----\n", base64::engine::general_purpose::STANDARD.encode(der))
+    }
+
+    /// The offer may come right behind the question for the details, or in pieces.
+    #[tokio::test]
+    async fn requests_follow_each_other() {
+        let all = b"GET /v1/join?id=1 HTTP/1.1\r\nHost: a:1\r\n\r\nPOST /v1/join/7 HTTP/1.1\r\nhost: b\r\ncontent-length: 5\r\n\r\nofferGET / HTTP/1.1\r\nConnection: Close\r\n\r\nGET / HTTP/1.0\r\n\r\n";
+        for piece in [1, 7, 60, 4096] {
+            let (mut us, mut client) = tokio::io::duplex(64);
+            tokio::spawn(async move {
+                for p in all.chunks(piece) {
+                    client.write_all(p).await.unwrap();
+                }
+            });
+            let mut buf = Vec::new();
+            let mut got = Vec::new();
+            while let Some(r) = read_request(&mut us, &mut buf).await {
+                got.push((r.method, r.path, r.host.unwrap_or_default(), r.body, r.more));
+            }
+            let told = |m: &str, p: &str, h: &str, b: &[u8], more| (m.to_string(), p.to_string(), h.to_string(), b.to_vec(), more);
+            assert_eq!(got, [told("GET", "/v1/join?id=1", "a:1", b"", true), told("POST", "/v1/join/7", "b", b"offer", true), told("GET", "/", "", b"", false), told("GET", "/", "", b"", false)]);
+            assert!(buf.is_empty());
+        }
     }
 
     /// A certificate that turns up, or is renewed, while the server runs is used without a

@@ -52,6 +52,15 @@ impl Door {
     }
 }
 
+impl Ticket {
+    /// A quarter of the places for this address are taken, or of all: nobody should stay longer
+    /// than they have to.
+    pub fn crowded(&self) -> bool {
+        let out = self.door.out.lock();
+        4 * out.all > self.door.all || 4 * out.by.get(&self.whose).copied().unwrap_or(0) > self.door.each
+    }
+}
+
 impl Drop for Ticket {
     fn drop(&mut self) {
         let mut out = self.door.out.lock();
@@ -66,7 +75,7 @@ impl Drop for Ticket {
 }
 
 /// Whose address this is. A household has a whole /64 of IPv6 addresses.
-fn network(ip: IpAddr) -> IpAddr {
+pub fn network(ip: IpAddr) -> IpAddr {
     match ip.to_canonical() {
         IpAddr::V6(v) if !v.is_loopback() => {
             let s = v.segments();
@@ -100,5 +109,12 @@ mod tests {
         // This machine is only held to the limit for all.
         let own: Vec<Ticket> = std::iter::from_fn(|| door.ticket(ip("127.0.0.1"))).collect();
         assert_eq!(own.len(), 5);
+        let door = Door::new(8, 40);
+        let some: Vec<Ticket> = (0..3).map(|_| door.ticket(ip("203.0.113.1")).unwrap()).collect();
+        assert!(some[0].crowded() && !door.ticket(ip("203.0.113.2")).unwrap().crowded());
+        drop(some);
+        let one = door.ticket(ip("203.0.113.1")).unwrap();
+        let _two = door.ticket(ip("203.0.113.1"));
+        assert!(!one.crowded());
     }
 }
