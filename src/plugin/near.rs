@@ -22,20 +22,23 @@ fn apart(a: &[u8], b: &[u8]) -> usize {
 }
 
 /// What counts of an id: `keepInventory` is `keep_inventory`.
-fn letters(id: &str) -> Vec<u8> {
-    id.strip_prefix("minecraft:").unwrap_or(id).bytes().filter(u8::is_ascii_alphanumeric).map(|b| b.to_ascii_lowercase()).collect()
+fn letters(id: &str, whose: bool) -> Vec<u8> {
+    let bare = if whose { id.strip_prefix("minecraft:") } else { id.split_once(':').map(|(_, name)| name) };
+    bare.unwrap_or(id).bytes().filter(u8::is_ascii_alphanumeric).map(|b| b.to_ascii_lowercase()).collect()
 }
 
 /// Up to three of `all` that are but a few letters off, the nearest first.
 fn close(name: &str, all: impl IntoIterator<Item = String>) -> Vec<String> {
-    let wanted = letters(name);
+    // (`ruby` may be `gems:ruby`.)
+    let whose = name.contains(':');
+    let wanted = letters(name, whose);
     // (Nobody means a text of a thousand letters.)
     if wanted.is_empty() || wanted.len() > 100 {
         return Vec::new();
     }
     let most = (wanted.len() / 4).max(1);
     let near = |id: String| {
-        let own = letters(&id);
+        let own = letters(&id, whose);
         let far = if own.len().abs_diff(wanted.len()) > most { usize::MAX } else { apart(&wanted, &own) };
         (far <= most).then_some((far, id))
     };

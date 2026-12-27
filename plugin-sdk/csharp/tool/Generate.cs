@@ -161,7 +161,7 @@ sealed partial class Generate
                 return $"({string.Join(", ", value.EnumerateArray().Select((v, i) => Said(t.Of[i]!, v)))})";
             case "named":
                 string name = names.Type(t);
-                if (value.ValueKind == JsonValueKind.Array) return "0";
+                if (value.ValueKind == JsonValueKind.Array) return value.GetArrayLength() == 0 ? "0" : Flags(t, value);
                 if (value.ValueKind == JsonValueKind.String) return $"{name}.{Names.Part(t.Name, value.GetString()!)}";
                 return $"new() {{ {string.Join(", ", value.EnumerateObject().Select(p => $"{Names.Part(t.Name, p.Name)} = {Said(api.Of(t).Members.First(m => m.Name == p.Name).Type!, p.Value)}"))} }}";
             default:

@@ -133,7 +133,7 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 
 | In the guide | In JavaScript |
 | --- | --- |
-| `Item { name, max_stack, .. }`, `CustomItem::new(..).max_stack(16)` | an object: `{ name: 'ruby', displayName: 'Ruby', texture: ruby, maxStack: 16 }`. What you leave out is what the Rust SDK starts from. |
+| `Item { name, max_stack, .. }`, `CustomItem::new(..).max_stack(16)` | an object: `{ name: 'ruby', texture: ruby, maxStack: 16 }`. What you leave out is what the Rust SDK starts from, and without a `displayName` the `name` is it: `ruby_ore` is called "Ruby Ore". |
 | `Direction::North`, `Rarity::Epic` | a text: `'north'`, `'epic'`, `'main-hand'` (names of several words have a `-`) |
 | `ItemBehaviour::Food(FoodSpec::new(2, 0.4))` | an object with one key: `{ food: { nutrition: 2, saturation: 0.4 } }`; a case without anything inside is a text: `'plain'` |
 | the same, told *to* the plugin | `{ tag: 'player', val: ... }`: look at `tag`, then `val` |
@@ -145,6 +145,8 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 
 - Where a player or an entity is asked for, give the object or its `id`.
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
+- One thing alone will do for a list of one: `lore: 'Very old'`, `needs: { id: 'bank' }`.
+- What a block drops, or a chest holds, can be just named: `drops: 'ruby'`, `drops: ['ruby', { item: 'stick', chance: 0.5 }]`.
 - Where a place is asked for, any place will do: `server.getBlock(player.location)`, `server.getBlock([1, 64, 3])` or
   `[1, 64, 3, 'nether']`, and whoever is there: `server.spawnEntity('minecraft:pig', player)`. Without a `dimension` it is
   the overworld.
@@ -453,7 +455,7 @@ const home = db.get('SELECT * FROM homes WHERE owner = ? AND name = ?', player.u
 
 `content` holds lists, by the names of [`Content`](../guide/items.md#items-of-your-own): `items`, `blocks`, `recipes`,
 `loot`, `sounds`, `mobs`, `land`, `worldFiles` and so on. `tags` is there for ease:
-`tags: [{ kind: 'block', tag: 'minecraft:logs', members: ['my-plugin:log'] }]`.
+`tags: [{ kind: 'block', tag: 'logs', members: ['ruby_log'] }]`. [Short names](../guide/items.md#items-of-your-own) will do.
 
 Pictures, sounds, texts and JSON files can be imported (`.png`, `.ogg`, `.nbt`, `.bin` as bytes; `.txt`, `.sql`, `.html`,
 `.css`, `.svg`, `.mcfunction` as text; `.json` as what it holds).

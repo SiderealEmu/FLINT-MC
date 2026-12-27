@@ -348,6 +348,13 @@ func (g *maker) said(t *typ, value any) string {
 	case "named":
 		n := g.named(t)
 		name := pascal(t.name)
+		if flags, ok := value.([]any); ok {
+			var of []string
+			for _, flag := range flags {
+				of = append(of, name+pascal(flag.(string)))
+			}
+			return strings.Join(of, " | ")
+		}
 		fields, ok := value.(map[string]any)
 		if !ok {
 			i := slices.IndexFunc(n.members, func(m *member) bool { return m.name == value })

@@ -25,6 +25,34 @@ test('what is left out is filled in', async () => {
   assert.deepEqual(items[0].behaviour, { tag: 'food', val: { nutrition: 2, saturation: 1, eatTicks: 32, alwaysEdible: false, drink: false, effects: [] } })
   assert.deepEqual(items[0].traits, { description: [], rarity: 'common', burns: 100, composts: 0, leaves: { tag: 'nothing' }, leavesEaten: undefined, fireproof: false })
   assert.deepEqual(recipes[0], { name: 'ruby', input: { tag: 'shaped', val: { pattern: ['##'], key: [['#', 'minecraft:stone']] } }, output: 'test:ruby', count: 1 })
+  const short = await run(`export default {
+    content: {
+      items: [{ name: 'ruby_soup', texture: 'x', traits: { leaves: 'bowl', description: 'Hot' } }],
+      blocks: [
+        { name: 'a', texture: 'x', drops: 'ruby' },
+        { name: 'b', displayName: 'Bee', texture: 'x', drops: ['ruby', { item: 'stick', chance: 0.5 }] },
+        { name: 'c', texture: 'x', drops: { item: 'ruby', max: 2 } },
+        { name: 'd', texture: 'x', drops: 'nothing' },
+        { name: 'e', texture: 'x', drops: { items: ['ruby'] } },
+      ],
+      loot: [{ table: 'chests/a', edits: [{ addPool: { entries: 'ruby' } }] }],
+      enchantments: { name: 'zap', fits: 'bow', excludes: ['power'] },
+    },
+  }`)
+  const made = short.plugin.content()
+  const ruby = { item: 'ruby', min: 1, max: 1 }
+  assert.deepEqual([made.items[0].displayName, made.items[0].traits.leaves], ['Ruby Soup', { tag: 'item', val: 'bowl' }])
+  assert.deepEqual([made.items[0].traits.description, made.enchantments[0].fits], [['Hot'], ['bow']])
+  assert.deepEqual(plain(made.blocks.map(b => [b.displayName, b.drops])), [
+    ['A', { tag: 'items', val: ruby }],
+    ['Bee', { tag: 'several', val: [ruby, { ...ruby, item: 'stick', chance: 0.5 }] }],
+    ['C', { tag: 'items', val: { ...ruby, max: 2 } }],
+    ['D', { tag: 'nothing' }],
+    ['E', { tag: 'several', val: [ruby] }],
+  ])
+  const { displayName, maxLevel, found, weight } = made.enchantments[0]
+  assert.deepEqual([displayName, maxLevel, found, weight], ['Zap', 1, { table: true, loot: true, trades: true, gear: true }, 5])
+  assert.deepEqual(made.loot[0].edits[0].val.entries, [{ item: 'ruby', weight: 1, minCount: 1, maxCount: 1 }])
   const text = file => Buffer.from(file.contents).toString()
   assert.deepEqual(worldFiles.map(f => [f.path, text(f), f.mode]), [
     ['a.json', '{"a":[1]}', 'replace'],
@@ -63,7 +91,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   assert.deepEqual(errors, [
     'onJoin failed: TypeError: sendMessage: message is missing: a text belongs there (sendMessage takes player, message)',
     'onJoin failed: TypeError: getBlock: pos.z is missing: a whole number from -2147483648 to 2147483647 belongs there',
-    'onJoin failed: TypeError: giveItem: item has "cout", which means nothing there: it can have id, count, name, lore, enchantments, damage, components',
+    'onJoin failed: TypeError: giveItem: item has "cout", which means nothing there: did you mean count? It can have id, count, name, lore, enchantments, damage, components',
     'onJoin failed: TypeError: setWeather: weather is "sunny", not one of clear, rain, thunder (setWeather takes weather, duration)',
     'onJoin failed: TypeError: log takes 2 values (level, message), not 3',
     'onJoin failed: TypeError: schedule: delay is -1, not a whole number from 0 to 4294967295 (schedule takes delay, period)',

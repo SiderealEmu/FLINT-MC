@@ -1237,6 +1237,7 @@ impl Runtime {
                 (pack.packed(), pack.rest())
             });
             if let Some(mut c) = told {
+                super::short_names::write_out(&p.info.id, &mut c);
                 game_pictures::fill(&p.info.id, &mut c, &crate::vanilla::client::find, &mut away, &mut out.notes);
                 moving::cut(&p.info.id, &mut c, &mut out.notes);
                 out.names.push((p.info.id.clone(), p.info.name.clone()));

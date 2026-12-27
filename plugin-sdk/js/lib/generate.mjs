@@ -21,8 +21,11 @@ const { calls: ends, ...defaults } = JSON.parse(readFileSync(join(api, 'defaults
 const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner', 'player', 'shooter', 'target', 'vehicle', 'viewer', 'who'])
 
 /** What stands for these as well. */
-const ALSO = { dimension: '  | `${string}:${string}`\n' }
-const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point' }
+const ALSO = { dimension: '  | `${string}:${string}`\n', 'block-drops': '  | BlockDrop | Array<BlockDrop | string> | (string & {})\n', leftover: '  | (string & {})\n' }
+const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point', 'block-drop': 'string', 'loot-entry': 'string' }
+/** What scripts may leave out though the API wants it, and what it is then. */
+const titled = { 'display-name': "as its `name` says: 'Ruby Ore' for `ruby_ore`" }
+const SPARED = { 'custom-item': titled, 'custom-block': titled, 'custom-mob': titled, 'custom-enchantment': titled, drawing: { dimension: 'where `at` is, or the overworld' } }
 
 const known = (api, type) => {
   const found = api.types.get(type.name)
@@ -195,6 +198,8 @@ export function declarations(api) {
         const inner = ts(of, saying)
         if (saying && item.name === 'enchantment') return `${inner}[] | Record<string, number>`
         const list = /[|{]/.test(inner) ? `Array<${inner}>` : `${inner}[]`
+        // One alone will do.
+        if (saying && ['string', 'named'].includes(item.is)) return `${list} | ${inner}`
         // Pairs can be written as an object.
         if (saying && item.is === 'tuple' && item.of.length === 2 && ['string', 'char'].includes(item.of[0].is)) return `${list} | Record<string, ${ts(item.of[1], saying)}>`
         return list
@@ -216,7 +221,8 @@ export function declarations(api) {
     if (kind === 'variant') {
       const cases = members.map(m => {
         const val = m.type && ts(m.type, saying)
-        const said = saying && (val ? ` | { ${/-/.test(m.name) ? quoted(m.name) : m.name}: ${val} }` : ` | ${quoted(m.name)}`)
+        const keys = /-/.test(m.name) ? [camel(m.name), quoted(m.name)] : [m.name]
+        const said = saying && (val ? keys.map(key => ` | { ${key}: ${val} }`).join('') : ` | ${quoted(m.name)}`)
         return `${comment(m.doc, '  ')}  | { tag: ${quoted(m.name)}${val ? `, val: ${val}` : ''} }${said || ''}\n`
       })
       return `${head}export type ${as} =\n${cases.join('')}${(saying && ALSO[name]) || ''}`
@@ -225,11 +231,13 @@ export function declarations(api) {
       const left = saying ? whenLeftOut(api, name, m) : undefined
       const none = real(api, m.type).is === 'option'
       const doc = [...m.doc]
+      const spared = saying ? SPARED[name]?.[m.name] : undefined
+      if (spared) doc.push('', `@default ${spared}`)
       if (left !== undefined && left !== null && left !== false && !(Array.isArray(left) && !left.length)) {
         doc.push(...(doc.length ? [''] : []), `@default ${left.sameAs ? `the same as \`${left.sameAs}\`` : JSON.stringify(left).replaceAll('"', "'")}`)
       }
       const is = none ? ts(real(api, m.type).of, saying) : ts(m.type, saying)
-      return `${comment(doc, '  ')}  ${camel(m.name)}${left !== undefined || none ? '?' : ''}: ${is}\n`
+      return `${comment(doc, '  ')}  ${camel(m.name)}${left !== undefined || none || spared ? '?' : ''}: ${is}\n`
     })
     return `${head}export interface ${as} {\n${fields.join('')}}\n`
   }

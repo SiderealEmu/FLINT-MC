@@ -104,6 +104,7 @@ mod scripts;
 pub mod server_menu;
 pub mod shapes;
 pub mod shields;
+mod short_names;
 pub mod skins;
 pub mod sounds;
 pub mod sparks;

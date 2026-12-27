@@ -54,7 +54,7 @@ impl Sim {
 
     /// Set an attribute's base value for a plugin.
     pub(in crate::game::sim) fn set_attr_base(&mut self, id: i32, name: &str, base: f64) -> Result<(), String> {
-        let at = attr_named(name).ok_or_else(|| format!("there is no attribute {name}"))?;
+        let at = attr_named(name).ok_or_else(|| crate::plugin::near::attribute(name))?;
         match self.attr_view(id, at) {
             Err(()) => return Err(format!("entity {id} is not alive, so it has no attributes")),
             Ok(None) => return Err(format!("entity {id} has no attribute {name}")),

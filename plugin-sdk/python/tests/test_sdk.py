@@ -185,11 +185,25 @@ class Events(unittest.TestCase):
             from flint_plugin import *
             about(name="Gems", needs=["bank"])
             content(items=[CustomItem("ruby", "Ruby", "PNG")], tags={"block": {"logs": ["test:log"]}})
-            content(items=[{"name": "opal", "display_name": "Opal", "texture": b"PNG"}])
+            content(items=[{"name": "opal_soup", "texture": b"PNG", "traits": ItemTraits(leaves="bowl", description="Hot")}])
+            content(blocks=[
+                CustomBlock("a", "A", b"", drops="ruby"),
+                CustomBlock("b", "B", b"", drops=["ruby", BlockDrop("stick", chance=0.5)]),
+                CustomBlock("c", "C", b"", drops="nothing"),
+            ])
+            content(enchantments=CustomEnchantment("zap", "Zap", fits="bow"))
         """)
         info, adds = run.plugin.info(), run.plugin.content()
+        from flint_plugin import types as t
+
         self.assertEqual((info.id, info.version, info.name, [need.id for need in info.needs]), ("test", "1.0.0", "Gems", ["bank"]))
-        self.assertEqual([(item.name, item.texture) for item in adds.items], [("ruby", b"PNG"), ("opal", b"PNG")])
+        self.assertEqual([(item.name, item.texture) for item in adds.items], [("ruby", b"PNG"), ("opal_soup", b"PNG")])
+        self.assertEqual((adds.items[1].display_name, adds.items[1].traits.leaves), ("Opal Soup", t.Leftover.Item("bowl")))
+        zap = adds.enchantments[0]
+        self.assertEqual((zap.fits, adds.items[1].traits.description), (["bow"], ["Hot"]))
+        self.assertEqual((zap.max_level, zap.weight, zap.found), (1, 5, ~t.EnchantmentFound(0)))
+        ruby = t.BlockDrop("ruby")
+        self.assertEqual([block.drops for block in adds.blocks], [t.BlockDrops.Items(ruby), t.BlockDrops.Several([ruby, t.BlockDrop("stick", chance=0.5)]), t.BlockDrops.NOTHING])
         self.assertEqual([(file.path, file.contents) for file in adds.world_files], [("minecraft/tags/block/logs.json", b'{"values": ["test:log"]}')])
 
 

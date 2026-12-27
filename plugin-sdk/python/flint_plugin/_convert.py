@@ -156,6 +156,9 @@ def list_of(of):
     to = converter(of)
     pairs = type(of) is tuple and of[0] == "tuple" and len(of) == 3
     least, most = bounds.get(of, (0, -1)) if type(of) is str else (0, -1)
+    # One alone is a list of one: `lore="Shiny"`.
+    named = type(of) is str and of in tables.types
+    alone = (str, Mapping, getattr(raw, of)) if named else str if of == "string" else ()
 
     def convert(value, where):
         if type(value) is not list:
@@ -164,6 +167,8 @@ def list_of(of):
             # `{"sharpness": 5}`
             elif of == "Enchantment" and isinstance(value, Mapping):
                 value = [{"id": id, "level": level} for id, level in value.items()]
+            elif isinstance(value, alone):
+                value = [value]
             elif isinstance(value, (str, bytes, Mapping)):
                 wrong(where, "a list", value)
             else:
@@ -244,10 +249,15 @@ def as_place(name: str, count: int):
     return convert
 
 
+TITLED = {"CustomItem", "CustomBlock", "CustomMob", "CustomEnchantment"}
+
+
 # Types that take more than their own fields.
 also_takes = {
     "PluginNeed": lambda value: raw.PluginNeed(id=value) if isinstance(value, str) else None,
     "ItemStack": lambda value: raw.ItemStack(id=value) if isinstance(value, str) else None,
+    "BlockDrop": lambda value: raw.BlockDrop(item=value) if isinstance(value, str) else None,
+    "LootEntry": lambda value: raw.LootEntry(item=value) if isinstance(value, str) else None,
     "BlockPos": as_place("BlockPos", 3),
     "Location": as_place("Location", 3),
     "Vec3": as_place("Vec3", 3),
@@ -273,7 +283,13 @@ def record(name: str, fields):
                     if key not in names:
                         if where is None:
                             raise Again
-                        raise TypeError(f"{where} has {key!r}, which means nothing there: it can have {some(names)}")
+                        from difflib import get_close_matches
+
+                        meant = get_close_matches(str(key), names, 1)
+                        raise TypeError(f"{where} has {key!r}, which means nothing there: {f'did you mean {meant[0]}? It' if meant else 'it'} can have {some(names)}")
+                if name in TITLED and isinstance(value.get("name"), str):
+                    # (`ruby_ore` is a Ruby Ore.)
+                    value = {"display_name": value["name"].replace("_", " ").title(), **value}
                 value = cls(**value)
             else:
                 value = other(value)
@@ -319,6 +335,17 @@ def dimension_id(of) -> str:
 by_id = {"Dimension": dimension_named}
 
 
+def drops_named(value):
+    """What a block drops as it is: `drops="ruby"`, `drops=["ruby", BlockDrop("stick", chance=0.5)]`."""
+    if isinstance(value, str):
+        return raw.BlockDrops_Items(value)
+    return raw.BlockDrops_Several(value) if isinstance(value, (list, tuple)) else None
+
+
+# (`leaves="bowl"`)
+as_named = {"BlockDrops": drops_named, "Leftover": lambda value: raw.Leftover_Item(value) if isinstance(value, str) else None}
+
+
 def variant(name: str, cases):
     of_case = {case: getattr(raw, f"{name}_{of}", None) or getattr(raw, f"{name}_{of}_") for case, of, _ in cases}
     with_something = {of_case[case]: converter(type) for case, _, type in cases if type is not None}
@@ -342,6 +369,8 @@ def variant(name: str, cases):
             return convert(of(value), where)
         if isinstance(value, str) and (found := plain.get(spelled(value)) or named(value)) is not None:
             return found
+        if name in as_named and (new := as_named[name](value)) is not None:
+            return convert(new, where)
         return wrong(where, wanted, value)
 
     return convert

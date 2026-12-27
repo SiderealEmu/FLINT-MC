@@ -2,6 +2,7 @@
 // shorter ways to say a thing are spelled out, and whatever cannot be meant is told in words. (A
 // wrong value that got past here would stop the plugin.)
 import { types } from 'flint:tables'
+import { close } from './names.js'
 import { utf8 } from './text.js'
 
 const whole = {
@@ -33,7 +34,8 @@ const wrong = (where, wanted, value) => {
 }
 const notThere = (where, key, fields) => {
   if (where === null) throw again
-  throw new TypeError(`${where} has "${key}", which means nothing there: it can have ${Object.keys(fields).join(', ')}`)
+  const [meant] = close(key, Object.keys(fields))
+  throw new TypeError(`${where} has "${key}", which means nothing there: ${meant ? `did you mean ${meant}? It` : 'it'} can have ${Object.keys(fields).join(', ')}`)
 }
 // A number that stands for a player or another entity, as the names of these say.
 const people = { player: 'findPlayer', viewer: 'findPlayer', only: 'findPlayer' }
@@ -60,7 +62,20 @@ const asPlace = value => {
   if (Array.isArray(value)) return value.length === 3 || value.length === 4 ? { x: value[0], y: value[1], z: value[2], dimension: value[3] } : value
   return isObject(value) && value.x === undefined && isObject(value.location) ? value.location : value
 }
-const alsoTakes = { ItemStack: value => (typeof value === 'string' ? { id: value } : value), BlockPos: asPlace, Location: asPlace, Vec3: asPlace }
+const asItem = value => (typeof value === 'string' ? { item: value } : value)
+// What has no `displayName` is called as its `name` says: `ruby_ore` is a Ruby Ore.
+const titled = value => {
+  if (!isObject(value) || typeof value.name !== 'string' || value.displayName !== undefined) return value
+  return { ...value, displayName: value.name.replaceAll('_', ' ').replace(/(^| )[a-z]/g, c => c.toUpperCase()) }
+}
+const alsoTakes = {
+  CustomItem: titled, CustomBlock: titled, CustomMob: titled, CustomEnchantment: titled,
+  ItemStack: value => (typeof value === 'string' ? { id: value } : value),
+  BlockDrop: asItem, LootEntry: asItem,
+  BlockPos: asPlace, Location: asPlace, Vec3: asPlace,
+  // (It is drawn in the dimension its place is in.)
+  Drawing: value => (isObject(value) && value.dimension === undefined ? { ...value, dimension: asPlace(value.at)?.dimension ?? 'overworld' } : value),
+}
 const loose = new Set(['BlockPos', 'Location', 'Vec3'])
 
 // A dimension can be given by its id, with `minecraft:` left out or not. (server.js says which there are.)
@@ -71,6 +86,14 @@ const byId = {
     const id = name.includes(':') ? name : `minecraft:${name}`
     return vanilla[id] ?? known.dimensions().find(d => d.id === id)?.dimension
   },
+}
+// What a block drops, and what is left of an item, can be named as it is: `drops: 'ruby'`, `leaves: 'bowl'`.
+const asNamed = {
+  BlockDrops: value => {
+    if (Array.isArray(value) || Array.isArray(value?.items)) return { several: value.items ?? value }
+    return typeof value === 'string' || (isObject(value) && value.item !== undefined) ? { items: value } : value
+  },
+  Leftover: value => (typeof value === 'string' ? { item: value } : value),
 }
 /** The id of a dimension: `minecraft:the_nether`. */
 export function dimensionId(of) {
@@ -108,7 +131,7 @@ const kinds = {
     const all = new Map(Object.entries(cases).map(([tag, type]) => [tag, type === null ? null : converter(type)]))
     const wanted = `one of ${some(Object.keys(cases))}${byId[name] ? ' or the id of a dimension there is' : ''}`
     return (given, where) => {
-      const value = typeof given === 'string' && !all.has(given) ? (byId[name]?.(given) ?? given) : given
+      const value = all.has(given) ? given : typeof given === 'string' && byId[name] ? (byId[name](given) ?? given) : (asNamed[name]?.(given) ?? given)
       let [tag, val] = [value, undefined]
       if (isObject(value)) {
         ;({ tag, val } = value)
@@ -148,12 +171,15 @@ const lists = {
     const fits = Object.hasOwn(arrays, of) ? arrays[of] : null
     // Pairs of a name and something can be an object or a map.
     const pairs = of[0] === 'tuple' && of.length === 3
+    // One alone is a list of one: `lore: 'Shiny'`.
+    const alone = value => (of === 'string' || Object.hasOwn(types, of)) && (typeof value === 'string' || isPlain(value))
     return (value, where) => {
       if (fits && value instanceof fits) return value
       // `{ sharpness: 5 }`
       if (of === 'Enchantment' && isPlain(value)) value = Object.entries(value).map(([id, level]) => ({ id, level }))
       if (pairs && !Array.isArray(value)) value = value instanceof Map ? [...value] : isPlain(value) ? Object.entries(value) : value
       if (ArrayBuffer.isView(value) || value instanceof Set) value = [...value]
+      else if (alone(value)) value = [value]
       if (!Array.isArray(value)) wrong(where, 'a list', value)
       return value.map((item, i) => to(item, nth(where, i)))
     }

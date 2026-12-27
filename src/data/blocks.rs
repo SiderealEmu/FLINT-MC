@@ -1893,6 +1893,21 @@ impl Rd {
 }
 
 #[inline]
+/// Whether the game itself has a block of this name (without `minecraft:`). This does not build
+/// the registry, so it may be asked before plugins' blocks are in (`install_custom`).
+pub fn is_games(name: &str) -> bool {
+    let mut r = Rd { b: BLOCKS_BIN, i: 0 };
+    (0..r.u16()).any(|_| {
+        let own = r.s();
+        r.i += 4;
+        for _ in 0..r.u8() {
+            r.s();
+            (0..r.u8()).for_each(|_| _ = r.s());
+        }
+        own == name
+    })
+}
+
 pub fn registry() -> &'static Registry {
     static R: OnceLock<Registry> = OnceLock::new();
     R.get_or_init(|| {

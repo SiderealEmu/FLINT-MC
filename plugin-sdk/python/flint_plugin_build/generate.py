@@ -150,6 +150,9 @@ class Stubs:
             pairs = inner.kind == "tuple" and len(inner.of) == 2 and inner.of[0].kind in ("string", "char")
             if inner.kind == "named" and inner.name == "enchantment":
                 return f"Mapping[str, int] | {words}"
+            if inner.kind == "named":
+                # One alone will do.
+                return f"{words} | {self.of(inner, True)}"
             return f"Mapping[str, {self.of(inner.of[1], True)}] | {words}" if pairs else words
         return "float" if kind.startswith("f") else "int"
 
@@ -361,6 +364,10 @@ def disable(run: Callable[[], Any], /) -> Callable[..., Any]:
 # What stands for these as well.
 LOOSE = {
     "item-stack": ["str"],
+    "block-drop": ["str"],
+    "block-drops": ["Sequence[BlockDropLike]", "str"],
+    "leftover": ["str"],
+    "loot-entry": ["str"],
     "block-area": ["Area"],
     "plugin-need": ["str"],
     "dimension": ["str"],

@@ -591,14 +591,14 @@ impl Plugin for Gems {
                 CustomItem::new("ruby_tonic", "Ruby Tonic", include_bytes!("../assets/ruby_tonic.png"))
                     .max_stack(1)
                     .food(FoodSpec::new(0, 0.0).drink().always_edible().effect(Effect::new("minecraft:haste", 60, 1), 1.0))
-                    .leaves_eaten("minecraft:glass_bottle"),
+                    .leaves_eaten("glass_bottle"),
             )
             .item(
                 CustomItem::new("strong_ruby_tonic", "Strong Ruby Tonic", include_bytes!("../assets/ruby_tonic.png"))
                     .max_stack(1)
                     .glint()
                     .food(FoodSpec::new(0, 0.0).drink().always_edible().effect(Effect::new("minecraft:haste", 60, 3), 1.0))
-                    .leaves_eaten("minecraft:glass_bottle"),
+                    .leaves_eaten("glass_bottle"),
             )
             // Like vanilla's ores: hardness 3, an iron pickaxe or better, and it drops
             // its gems rather than itself.
@@ -718,7 +718,7 @@ impl Plugin for Gems {
             // A flower that glows a little, and stands where the game's own flowers do.
             // Bone meal turns it into a bush, two blocks high, if it has room above it, and makes
             // the bush drop another one.
-            .block(CustomBlock::plant("ruby_rose", "Ruby Rose", include_bytes!("../assets/ruby_rose.png")).light(3).bone_meal_turns_into("gems:ruby_rose_bush"))
+            .block(CustomBlock::plant("ruby_rose", "Ruby Rose", include_bytes!("../assets/ruby_rose.png")).light(3).bone_meal_turns_into("ruby_rose_bush"))
             .block(
                 CustomBlock::tall_plant(
                     "ruby_rose_bush",
@@ -734,13 +734,13 @@ impl Plugin for Gems {
             .block(
                 CustomBlock::plant("ruby_wheat", "Ruby Seeds", include_bytes!("../assets/ruby_wheat_0.png"))
                     .item_texture(include_bytes!("../assets/ruby_seeds.png"))
-                    .grows_on(["minecraft:farmland"])
+                    .grows_on(["farmland"])
                     .property(
                         "age",
                         [
                             BlockValue::new("0"),
                             BlockValue::new("1").texture(include_bytes!("../assets/ruby_wheat_1.png")),
-                            BlockValue::new("2").texture(include_bytes!("../assets/ruby_wheat_2.png")).drops(RUBY, 1, 2).drops("gems:ruby_wheat", 1, 3),
+                            BlockValue::new("2").texture(include_bytes!("../assets/ruby_wheat_2.png")).drops(RUBY, 1, 2).drops("ruby_wheat", 1, 3),
                         ],
                     )
                     .grows("age", 8)
@@ -793,11 +793,11 @@ impl Plugin for Gems {
                     .item_traits(ItemTraits::new().burns(300)),
             )
             // (`logs_that_burn` is in `logs`: the item makes campfires, smokers and charcoal too.)
-            .tag(TagKind::Block, "minecraft:logs_that_burn", &["gems:ruby_log"])
-            .tag(TagKind::Item, "minecraft:logs_that_burn", &["gems:ruby_log"])
+            .tag(TagKind::Block, "minecraft:logs_that_burn", &["ruby_log"])
+            .tag(TagKind::Item, "minecraft:logs_that_burn", &["ruby_log"])
             .block(
                 CustomBlock::leaves("ruby_leaves", "Ruby Leaves", include_bytes!("../assets/ruby_leaves.png"))
-                    .may_drop("gems:ruby_sapling", 0.05)
+                    .may_drop("ruby_sapling", 0.05)
                     .may_drop(RUBY, 0.01)
                     .item_traits(ItemTraits::new().composts(0.3)),
             )
@@ -881,7 +881,7 @@ impl Plugin for Gems {
             .land(LandAddition::ore("ruby_ore").replaces("#minecraft:stone_ore_replaceables", RUBY_ORE).size(6).veins(4.0).heights_around_middle(-32, 48))
             .land(
                 LandAddition::ore("nether_ruby_ore")
-                    .replaces("minecraft:netherrack", RUBY_ORE)
+                    .replaces("netherrack", "ruby_ore")
                     .dimension(Dimension::Nether)
                     .size(9)
                     .veins(6.0)
@@ -914,7 +914,7 @@ impl Plugin for Gems {
             // into a ruby; a ruby on a stick makes the wand; a block of redstone cuts
             // into rubies.
             .recipe(CustomRecipe::shaped("ruby_block", &["###", "###", "###"]).key('#', RUBY).makes(RUBY_BLOCK, 1))
-            .recipe(CustomRecipe::shaped("ruby_bricks", &["#R", "R#"]).key('#', "minecraft:bricks").key('R', RUBY).makes("gems:ruby_bricks", 4))
+            .recipe(CustomRecipe::shaped("ruby_bricks", &["#R", "R#"]).key('#', "bricks").key('R', RUBY).makes("ruby_bricks", 4))
             .recipe(CustomRecipe::shaped("ruby_door", &["##", "##", "##"]).key('#', RUBY).makes("gems:ruby_door", 3))
             .recipe(CustomRecipe::shaped("ruby_trapdoor", &["#I#", "#I#"]).key('#', RUBY).key('I', "minecraft:iron_ingot").makes("gems:ruby_trapdoor", 2))
             .recipe(CustomRecipe::shaped("ruby_gate", &["/#/", "/#/"]).key('#', RUBY).key('/', "minecraft:stick").makes("gems:ruby_gate", 1))
