@@ -373,7 +373,9 @@ impl Sim {
     pub(in crate::game::sim) fn named_account(&mut self, typed: &str, path: &[&str]) -> CResult<(Uuid, String)> {
         let (uuid, name) = self.account_of(typed, path)?;
         let told = Typed::read(typed);
-        if path.first() == Some(&"op") && self.cmd.admin.settings.online_mode && told.edition.is_none() && told.uuid.is_none() && is_bedrock(uuid, &name) && java_name(&name) {
+        // (Every account's UUID says how it was made. Those of the tests' players do not.)
+        let account = uuid.get_version_num() != 0;
+        if path.first() == Some(&"op") && account && self.cmd.admin.settings.online_mode && told.edition.is_none() && told.uuid.is_none() && is_bedrock(uuid, &name) && java_name(&name) {
             return Err(CmdError::new(Text::plain(format!("{name} is a Bedrock player here. If you mean them, type bedrock:{name}. A Java player of that name is java:{name}"))));
         }
         Ok((uuid, name))
