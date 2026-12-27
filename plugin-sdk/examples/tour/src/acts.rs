@@ -33,7 +33,8 @@ const FOG: &str = r##"{"format_version": "1.16.100", "minecraft:fog_settings": {
 const COLORS: [u32; 8] = [0xffffff, 0xffff00, 0x00ffff, 0x00ff00, 0xff00ff, 0xff0000, 0x0000ff, 0x202020];
 
 pub fn content() -> Content {
-    Content::new().pictures().bedrock_file("fogs/tour_red.json", FOG)
+    let made = Content::new().pictures().bedrock_file("fogs/tour_red.json", FOG);
+    made.glowing_picture("blocks/lava_still", 3, 40).glowing_picture("blocks/lava_flow", 3, 40)
 }
 
 /// Bars of eight colours in a white frame, with a cross from corner to corner: whatever is cut off, stretched or of
