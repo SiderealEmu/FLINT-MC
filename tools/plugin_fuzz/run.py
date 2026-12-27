@@ -233,6 +233,7 @@ def main():
     p.add_argument('--until', type=int, default=0, help='and of the last (0: none)')
     p.add_argument('--skip', default='', help='calls to leave out: explode,runCommandAs')
     p.add_argument('--only', default='', help='the only calls to make')
+    p.add_argument('--part', default='', help='only a part of the functions, each of them more often: 1/12 to 12/12')
     p.add_argument('--answers', type=int, default=20, help='how many of a hundred events get a random answer')
     p.add_argument('--things', type=int, default=0, help='how many random items and blocks of its own the plugin brings')
     p.add_argument('--stay', action='store_true', help='in the world of the last run: with another seed its things have changed')
@@ -254,7 +255,7 @@ def main():
 
     def settings(seed):
         with open(os.path.join(a.dir, 'plugins/mess/config.toml'), 'w') as f:
-            f.write(f'seed = {seed}\nfrom = {a.first}\nuntil = {a.until}\neach = {a.each}\nskip = {lists["skip"]}\nonly = {lists["only"]}\nanswers = {a.answers}\n')
+            f.write(f'seed = {seed}\nfrom = {a.first}\nuntil = {a.until}\neach = {a.each}\nskip = {lists["skip"]}\nonly = {lists["only"]}\npart = "{a.part}"\nanswers = {a.answers}\n')
     settings(a.seed)
     with open(os.path.join(a.dir, 'flint.toml'), 'w') as f:
         f.write(CONFIG.format(java=a.java, bedrock=a.bedrock))

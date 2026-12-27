@@ -142,11 +142,16 @@ const short = v => {
   return text.length > 700 ? `${text.slice(0, 700)}...` : text
 }
 const never = new Set(['log', 'kick', 'transfer', 'addBan', 'setServerSetting', 'setAllowed', 'setOperator', 'cancelTask', 'schedule', 'httpSend'])
+// What the others need something of: in every part of the functions (--part).
+const makes = new Set(['spawnEntity', 'setBlock', 'giveItem', 'setSlot', 'setAttribute', 'teleport'])
 let n = 0
 const said = new Map()
 
 function mess() {
-  const all = settings.only.length ? settings.only : Object.keys(functions).filter(f => !never.has(f) && !settings.skip.includes(f))
+  const [part, parts] = settings.part.split('/').map(Number)
+  const all = settings.only.length
+    ? settings.only
+    : Object.keys(functions).filter((f, i) => !never.has(f) && !settings.skip.includes(f) && (!parts || i % parts === part % parts || makes.has(f)))
   players = server.onlinePlayers()
   if (players.length) {
     const { x, y, z, dimension } = pick(players).location
@@ -215,6 +220,7 @@ export default plugin({
     until: { whole: 0 },
     each: { whole: 5 },
     only: { texts: [], about: "Only these calls" },
+    part: { text: '', about: 'Only every so many of the functions: 3/12' },
     skip: { texts: [], about: "Not these" },
     answers: { whole: 0, about: 'How many of a hundred events get a random answer' },
   },
