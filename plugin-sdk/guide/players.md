@@ -170,6 +170,9 @@ player.join_team("arena.red")?;
 - Bedrock knows no teams of its own: its players see the colours and the words around the
   names, and the rules hold for them too, but for who sees which name: there, a name is
   hidden from everybody or from nobody.
+- **A tag** (`/tag`) is a word that a player or a mob has, for commands and data packs to find them by:
+  `player.add_tag("arena.red")?` and then `@a[tag=arena.red]`, also in `server::select`. `has_tag`, `remove_tag` and `tags` go with it, in
+  JavaScript `player.addTag('arena.red')`. The world keeps them, so take away what is over.
 
 ## Records, borders and finding places
 

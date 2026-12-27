@@ -64,6 +64,36 @@ const notThere = (where, key, fields, name, value) => {
   const [meant] = own ? [own] : close(key, Object.keys(fields))
   throw new TypeError(`${where} has "${key}", which means nothing there: ${meant ? `did you mean ${meant}? It` : 'it'} can have ${Object.keys(fields).join(', ')}`)
 }
+/** `value` where an item's component is written like `sample`: `0xff0000`, `{ potion: 'strength' }`. Undefined: it is something else. */
+function asSample(sample, value) {
+  if (Array.isArray(sample)) return Array.isArray(value) ? value : isObject(value) || isObject(sample[0]) ? undefined : [value]
+  if (!isObject(sample)) return typeof sample === 'number' && /^#[0-9a-f]{6}$/i.test(value) ? parseInt(value.slice(1), 16) : typeof value === typeof sample ? value : undefined
+  if (isPlain(value)) return value
+  const [[only, inner] = [], ...more] = Object.entries(sample)
+  if (only === undefined) return value === true ? {} : undefined
+  const own = more.length || (Array.isArray(inner) && typeof inner[0] !== typeof value) ? undefined : asSample(inner, value)
+  return own === undefined ? undefined : { [only]: own }
+}
+/** `{ id: 'leather_boots', color: '#ff0000', unbreakable: true }`: most of what an item can have is in its components, and can stand beside the rest. */
+function withComponents(item, of) {
+  let [out, own] = [item, {}]
+  for (const [key, value] of Object.entries(item)) {
+    const sample = Object.hasOwn(of, key) || value === undefined ? undefined : calledHere('ItemStack', key)
+    if (!isObject(sample)) continue
+    const [[component, like]] = Object.entries(sample)
+    // (Data of its own has names. What other servers call flags and textures is something else here.)
+    const other = component === 'custom_data' ? !isPlain(value) : (isObject(like) && 'hidden_components' in like) || key === 'texture'
+    const is = other ? undefined : asSample(like, value)
+    if (is === undefined && !(component === 'unbreakable' && value === false)) continue
+    if (out === item) out = { ...item }
+    delete out[key]
+    if (is !== undefined) own[`minecraft:${component}`] = is
+  }
+  if (out === item || !Object.keys(own).length) return out
+  const has = out.components
+  out.components = typeof has === 'string' ? `{${[has.trim().slice(1, -1), inData(own).slice(1, -1)].filter(Boolean).join()}}` : { ...has, ...own }
+  return out
+}
 // A number that stands for a player or another entity, as the names of these say.
 const people = { player: 'findPlayer', viewer: 'findPlayer', only: 'findPlayer' }
 const entities = ['attacker', 'entity', 'id', 'ignore', 'owner', 'shooter', 'target', 'vehicle', 'who']
@@ -251,6 +281,7 @@ const kinds = {
         wrong(where, `an object with ${some(Object.keys(of))}${meant}`, value)
       }
       if (short && value[short] === undefined) value = inFull(value, where)
+      if (name === 'ItemStack') value = withComponents(value, of)
       if (dyed && value[dyed[0]] === undefined && value[dyed[1]] !== undefined) {
         const { [dyed[1]]: color, ...rest } = value
         value = { ...rest, [dyed[0]]: color }

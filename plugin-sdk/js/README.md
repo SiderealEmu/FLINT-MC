@@ -184,8 +184,10 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 - What has a name or a number and one thing more can be an object: `enchantments: { sharpness: 5 }`,
   `openMenu(player, { title: 'Shop', rows: 1, items: { 0: 'diamond', 8: 'bread' } })`,
   `server.setInventory(player, { 0: 'iron_sword', 39: 'iron_helmet' })`.
-- The game's data ([what else an item has](../guide/items.md#what-else-an-item-has), a mob's or a chest's) is an object when
-  you say it, `components: { unbreakable: {} }`, `server.spawnEntity('pig', at, { NoAI: true })`, and a text when you are told it:
+- [What else an item has](../guide/items.md#what-else-an-item-has) stands beside its name:
+  `{ id: 'leather_boots', color: '#ff0000', unbreakable: true, customData: { door: 3 } }`.
+- The game's data (an item's `components`, a mob's or a chest's) is an object when
+  you say it, `components: { tool: { ... } }`, `server.spawnEntity('pig', at, { NoAI: true })`, and a text when you are told it:
   `snbt(server.entityData(mob)).Health` reads one, and `itemData(item).door` what you keep on an item.
 - An entity's data can be said in [plain words](../guide/mobs.md#an-entitys-data-in-plain-words), too: `server.spawnEntity('zombie', at, { name: '§cBoss', health: 200, scale: 2, baby: false,
   equipment: { hand: 'iron_sword' } })`, or `{ block_state: 'stone' }` for a `block_display`.

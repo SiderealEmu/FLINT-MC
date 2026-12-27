@@ -150,9 +150,9 @@ class Says(unittest.TestCase):
         self.assertEqual(said(lambda: self.server.teleport(1, 0, 64, 0)), "TypeError: teleport takes 2 values (entity, to), not 4: (0, 64, 0) is one value")
         self.assertIn("did you mean storage[\"visits\"] = 3", said(lambda: self.run_.sdk.storage.set("a", 1)))
         self.assertEqual(said(lambda: self.server.sendMessage(steve, "Hi")), "AttributeError: the server has no `sendMessage`: did you mean server.send_message?")
-        self.assertIn('did you mean components={\'unbreakable\': {}}?', said(lambda: self.server.give_item(1, {"id": "stick", "unbreakable": True})))
+        self.assertIn('did you mean components={\'trim\': ', said(lambda: self.server.give_item(1, {"id": "stick", "trim": "gold"})))
         self.assertIn("did you mean count?", said(lambda: self.server.give_item(1, {"id": "stick", "amount": 3})))
-        self.assertTrue(said(lambda: self.t.ItemStack("stick", glow=True)).endswith("'glow': did you mean components={'enchantment_glint_override': True}?"))
+        self.assertTrue(said(lambda: self.t.ItemStack("stick", data=5)).endswith("'data': did you mean components={'custom_data': {'door': 3}}?"))
         # What other servers call it.
         self.assertEqual(said(lambda: self.server.ban_player("Steve")), "AttributeError: the server has no `ban_player`: did you mean server.add_ban?")
         self.assertEqual(said(lambda: self.server.kick_player(steve)), "AttributeError: the server has no `kick_player`: did you mean server.kick?")
@@ -1348,6 +1348,64 @@ class Keeping(unittest.TestCase):
         self.assertEqual([says("jail", long="7d"), says("jail")], [["12096000"], ["None"]])
         complete = lambda name, *args: run.events.on_complete(t.CommandSender.CONSOLE, name, list(args))
         self.assertEqual([complete("mute", "Steve", ""), complete("mute", "Steve", "1"), complete("jail", "1h")], [["30s", "10m", "1h", "1d", "7d"], ["1s", "1m", "1h", "1d"], ["1h"]])
+
+    def test_what_an_item_can_have_stands_beside_its_name(self):
+        run = Run('''
+            from flint_plugin import *
+            from flint_plugin import _loop
+
+            @on.join
+            def joins(player):
+                def gives(item):
+                    try:
+                        player.give_item(item() if callable(item) else item)
+                    except TypeError as error:
+                        server.log("info", _loop.trace(error).splitlines()[0])
+
+                gives({"id": "leather_boots", "color": "#ff0000", "unbreakable": True, "glow": False, "count": 2})
+                gives(ItemStack("potion", potion="strength", max_stack_size=16, custom_model_data=7, hide_tooltip=True, unbreakable=False))
+                gives({"id": "stone", "custom_data": {"a": 1}, "components": {"rarity": "epic"}})
+                gives(ItemStack("stone", color=5, components=' {"minecraft:lore":[]} '))
+                gives({"id": "stone", "color": 5, "components": "{}"})
+                gives({"id": "player_head", "owner": "Steve", "attributes": [{"type": "armor"}], "rarity": "rare"})
+                for odd in ({"color": "red"}, {"flags": ["HIDE_ENCHANTS"]}, {"data": 5}, {"texture": "ruby.png"}, {"attributes": {"armor": 5}}, {"colours": 1}):
+                    gives({"id": "stone", **odd})
+                    gives(lambda: ItemStack("stone", **odd))
+        ''')
+        run.enable()
+        run.events.on_join(run.player())
+        all = run.take()
+        self.assertEqual([(asked[2].count, asked[2].components) for asked in all if asked[0] == "give_item"], [
+            (2, '{"minecraft:dyed_color":16711680,"minecraft:unbreakable":{},"minecraft:enchantment_glint_override":0b}'),
+            (1, '{"minecraft:potion_contents":{"potion":"strength"},"minecraft:max_stack_size":16,"minecraft:custom_model_data":{"floats":[7]},"minecraft:tooltip_display":{"hide_tooltip":1b}}'),
+            (1, '{"rarity":"epic","minecraft:custom_data":{"a":1}}'),
+            (1, '{"minecraft:lore":[],"minecraft:dyed_color":5}'),
+            (1, '{"minecraft:dyed_color":5}'),
+            (1, '{"minecraft:profile":"Steve","minecraft:attribute_modifiers":[{"type":"armor"}],"minecraft:rarity":"rare"}'),
+        ])  # fmt: skip
+        said = [asked[2] for asked in all if asked[0] == "log"]
+        hints = ["components={'dyed_color'", "components={'tooltip_display'", "components={'custom_data'", "components={'item_model'", "components={'attribute_modifiers'", "colours"]
+        self.assertEqual(len(said), 2 * len(hints), said)
+        for i, line in enumerate(said):
+            self.assertIn(hints[i // 2], line)
+
+    def test_the_tags_of_a_player_and_what_only_mobs_can_keep(self):
+        run = Run('''
+            from flint_plugin import *
+
+            @on.join
+            def joins(player):
+                server.log("info", f"{player.add_tag('red')} {player.has_tag('red')} {player.tags()} {player.remove_tag('red')}")
+
+            @on.quit
+            def quits(player):
+                player.set_data("coins", 5)
+        ''', add_entity_tag=True, has_entity_tag=True, entity_tags=["red"], remove_entity_tag=False)
+        run.enable()
+        run.events.on_join(run.player())
+        self.assertEqual([asked[0] for asked in run.take()], ["add_entity_tag", "has_entity_tag", "entity_tags", "remove_entity_tag", "log"])
+        run.events.on_quit(run.player())
+        self.assertIn("server.set_data and server.get_data keep something at a block or a mob, and a table something of each player", text(run.take(), "log"))
 
     def test_an_open_menu_shows_something_else(self):
         run = Run(

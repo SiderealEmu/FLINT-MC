@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.150.0;
+package flint:plugin@0.151.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -6126,6 +6126,16 @@ interface server {
     set-attribute: func(entity: s32, name: string, base: f64) -> result<_, string>;
     /// Give an entity a name shown above it, or take it away.
     set-entity-name: func(id: s32, name: option<string>);
+    /// The game's own tags of an entity or a player (`/tag`), by which commands and data packs find
+    /// them: `@a[tag=red]`. The world keeps them, and they are not this plugin's alone. (The lists of
+    /// kinds of items, blocks and mobs that `has-tag` asks are called tags as well.)
+    entity-tags: func(id: s32) -> list<string>;
+    has-entity-tag: func(id: s32, tag: string) -> bool;
+    /// Whether they did not have it yet. Fails for what is no word of letters, digits, `_`, `-`, `.` and
+    /// `+`, and for more than 1024 of them.
+    add-entity-tag: func(id: s32, tag: string) -> result<bool, string>;
+    /// Whether they had it.
+    remove-entity-tag: func(id: s32, tag: string) -> bool;
     /// Blocks per tick.
     velocity: func(id: s32) -> option<vec3>;
     /// Blocks per tick. A player, and the boat or the mount a player steers, is moved by that

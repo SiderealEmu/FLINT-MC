@@ -389,6 +389,8 @@ class Stubs:
                 left = None
                 said += " | None"
             params.append(said if left is MISSING else f"{said} = {self.default(m.type, left)}")
+        if named.name == "item-stack":
+            params += [*([] if starred else ["*"]), *(f"{name}: {type} = ..." for name, type in BESIDE_AN_ITEM.items())]
         return f"    def __init__({', '.join(params)}) -> None: ...\n"
 
     def params(self, f, without: Collection[str] = ()) -> str:
@@ -490,6 +492,11 @@ def of_ids(said: str) -> str:
 
 HEAD = "# Made by `flint-plugin types` from flint.wit: do not change it here.\n"
 # (`mob.set_equipment(head="iron_helmet")`)
+# What stands among an item's components, and can be said beside the rest (`component_of` in _convert.py).
+BESIDE_AN_ITEM = {
+    "unbreakable": "bool", "color": "int | str", "glow": "bool", "rarity": 'Literal["common", "uncommon", "rare", "epic"]', "potion": "str", "max_stack_size": "int", "max_damage": "int", "item_model": "str",
+    "custom_model_data": "int | float | Mapping[str, Any]", "hide_tooltip": "bool", "profile": "str | Mapping[str, Any]", "attributes": "Sequence[Mapping[str, Any]]", "trim": "Mapping[str, Any]", "custom_data": "Mapping[str, Any]",
+}  # fmt: skip
 WORN = ", ".join(f"{slot}: ItemStackLike | str | None = ..." for slot in ("hand", "off_hand", "head", "chest", "legs", "feet"))
 # What the SDK itself can do for a player.
 OF_PLACES = {

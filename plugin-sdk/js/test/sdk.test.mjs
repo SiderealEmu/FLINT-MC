@@ -270,7 +270,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   say('', s => s.sendMessage(7))
   say('', s => s.getBlock({ x: 1, y: 2 }))
   say('', (s, p) => s.giveItem(p, { id: 'a', cout: 1 }))
-  say('', (s, p) => s.giveItem(p, { id: 'a', unbreakable: true }))
+  say('', (s, p) => s.giveItem(p, { id: 'a', trim: 'gold' }))
   say('', (s, p) => s.giveItem(p, { id: 'a', amount: 3 }))
   say('', s => s.setWeather('sunny'))
   say('', s => s.broadcast('a', 'b'))
@@ -279,7 +279,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
     'onJoin failed: TypeError: sendMessage: message is missing: a text belongs there (sendMessage takes player, message)',
     'onJoin failed: TypeError: getBlock: pos.z is missing: a whole number from -2147483648 to 2147483647 belongs there',
     'onJoin failed: TypeError: giveItem: item has "cout", which means nothing there: did you mean count? It can have id, count, name, lore, enchantments, damage, components',
-    'onJoin failed: TypeError: giveItem: item has "unbreakable", which means nothing there: did you mean components: {"unbreakable":{}}?',
+    'onJoin failed: TypeError: giveItem: item has "trim", which means nothing there: did you mean components: {"trim":{"material":"gold","pattern":"coast"}}?',
     'onJoin failed: TypeError: giveItem: item has "amount", which means nothing there: did you mean count? It can have id, count, name, lore, enchantments, damage, components',
     'onJoin failed: TypeError: setWeather: weather is "sunny", not one of clear, rain, thunder (setWeather takes weather, duration)',
     'onJoin failed: TypeError: broadcast takes 1 value (message), not 2',
@@ -1289,6 +1289,45 @@ test('waiting for ticks, forms and the web', async () => {
   assert.deepEqual(logged(), ['["https://a/: no such host",{"y":"é"}]'])
   events.onWake(player)
   assert.match(logged()[0], /^onWake failed: Error: nobody listens/)
+})
+
+test('what an item can have stands beside its name', async () => {
+  const { plugin, take } = await run(`export default {
+    onJoin(player) {
+      const gives = item => { try { player.giveItem(item) } catch (error) { console.log(error.message) } }
+      gives({ id: 'leather_boots', color: '#ff0000', unbreakable: true, glow: false, count: 2 })
+      gives({ id: 'potion', potion: 'strength', 'max-stack-size': 16, customModelData: 7, hideTooltip: true, unbreakable: false })
+      gives({ id: 'stone', customData: { a: 1 }, components: { rarity: 'epic' } })
+      gives({ id: 'stone', color: 5, components: ' {"minecraft:lore":[]} ' })
+      gives({ id: 'stone', color: 5, components: '{}' })
+      gives({ id: 'player_head', owner: 'Steve', attributes: [{ type: 'armor' }], rarity: 'rare' })
+      for (const odd of [{ color: 'red' }, { flags: ['HIDE_ENCHANTS'] }, { data: 5 }, { texture: 'ruby.png' }, { attributes: { armor: 5 } }, { colours: 1 }]) gives({ id: 'stone', ...odd })
+    },
+  }`)
+  plugin.enable()
+  plugin.events.onJoin(player)
+  const all = plain(take())
+  assert.deepEqual(all.filter(([call]) => call === 'giveItem').map(([, , { count, components }]) => [count, components]), [
+    [2, '{"minecraft:dyed_color":16711680,"minecraft:unbreakable":{},"minecraft:enchantment_glint_override":false}'],
+    [1, '{"minecraft:potion_contents":{"potion":"strength"},"minecraft:max_stack_size":16,"minecraft:custom_model_data":{"floats":[7]},"minecraft:tooltip_display":{"hide_tooltip":true}}'],
+    [1, '{"rarity":"epic","minecraft:custom_data":{"a":1}}'],
+    [1, '{"minecraft:lore":[],"minecraft:dyed_color":5}'],
+    [1, '{"minecraft:dyed_color":5}'],
+    [1, '{"minecraft:profile":"Steve","minecraft:attribute_modifiers":[{"type":"armor"}],"minecraft:rarity":"rare"}'],
+  ])
+  const said = all.filter(([call]) => call === 'log').map(([, , line]) => line)
+  const hints = ['components: {"dyed_color"', 'components: {"tooltip_display"', 'components: {"custom_data"', 'components: {"item_model"', 'components: {"attribute_modifiers"', '"colours", which means nothing']
+  assert.equal(said.length, hints.length)
+  hints.forEach((hint, i) => assert.ok(said[i].includes(hint), said[i]))
+})
+
+test('the tags of a player', async () => {
+  const { plugin, take } = await run(`export default {
+    onJoin(player) { console.log(player.addTag('red'), player.hasTag('red'), player.tags().length, player.removeTag('red')) },
+  }`, { addEntityTag: true, hasEntityTag: true, entityTags: ['red'], removeEntityTag: false })
+  plugin.enable()
+  plugin.events.onJoin(player)
+  assert.deepEqual(plain(take()).map(one => one.slice(0, 3)), [['addEntityTag', 7, 'red'], ['hasEntityTag', 7, 'red'], ['entityTags', 7], ['removeEntityTag', 7, 'red'], ['log', 'info', 'true true 1 false']])
 })
 
 test('an open menu shows something else', async () => {

@@ -65,3 +65,33 @@ fn a_boss_has_the_health_it_was_given() {
     Host::merge_entity_data(&mut *s, half, "{health:5}").unwrap();
     assert_eq!(s.api_entity(half).map(|e| (e.health, e.max_health)), Some((5.0, 50.0)));
 }
+
+#[test]
+fn tags_are_the_ones_commands_find() {
+    let mut s = sim("mob-tags");
+    let (player, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let cow = Host::spawn_entity(&mut *s, "cow", at(4.5), None).unwrap();
+    let arrow = Host::spawn_entity(&mut *s, "arrow", at(6.5), None).unwrap();
+    for id in [player, cow, arrow] {
+        assert_eq!([Host::add_entity_tag(&mut *s, id, "red"), Host::add_entity_tag(&mut *s, id, "red")], [Ok(true), Ok(false)]);
+        assert!(Host::has_entity_tag(&mut *s, id, "red") && !Host::has_entity_tag(&mut *s, id, "re"));
+        assert_eq!(Host::entity_tags(&mut *s, id), ["red"]);
+    }
+    let found = |s: &mut Sim| {
+        let mut found: Vec<i32> = Host::select(&mut *s, "@e[tag=red]", at(0.5), None).unwrap().iter().map(|e| e.id).collect();
+        found.sort();
+        found
+    };
+    let mut all = vec![player, cow, arrow];
+    all.sort();
+    assert_eq!(found(&mut s), all);
+    assert_eq!([Host::remove_entity_tag(&mut *s, cow, "red"), Host::remove_entity_tag(&mut *s, cow, "red")], [true, false]);
+    all.retain(|id| *id != cow);
+    assert_eq!(found(&mut s), all);
+    for i in 1..=1024 {
+        assert_eq!(Host::add_entity_tag(&mut *s, cow, &format!("t{i}")), Ok(true));
+    }
+    assert!(Host::add_entity_tag(&mut *s, cow, "one.more").is_err_and(|e| e.contains("1024")));
+    // Nobody is there.
+    assert_eq!((Host::add_entity_tag(&mut *s, 9999, "red"), Host::entity_tags(&mut *s, 9999)), (Ok(false), vec![]));
+}
