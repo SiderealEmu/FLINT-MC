@@ -17,7 +17,7 @@ fn class(s: u16) -> &'static str {
 }
 
 fn water_tick(l: &mut Region, p: P, s: u16) {
-    if prop_bool(s, "waterlogged") {
+    if !facts().fluid(s).is_empty() && prop_bool(s, "waterlogged") {
         let w = blocks().s_water;
         l.schedule_fluid_tick(p, w, WATER_DELAY);
     }
@@ -28,7 +28,15 @@ pub fn leaf_distance(s: u16) -> i32 {
     if in_tag(s, tag("prevents_nearby_leaf_decay")) {
         return 0;
     }
-    prop_int(s, "distance").unwrap_or(7)
+    distance(s).unwrap_or(7)
+}
+
+/// `prop_int(s, "distance")`.
+fn distance(s: u16) -> Option<i32> {
+    /// One more than that, by state; 0 for those that have none.
+    static ALL: OnceLock<Vec<u8>> = OnceLock::new();
+    let all = ALL.get_or_init(|| (0..facts().states() as u16).map(|s| prop_int(s, "distance").map_or(0, |d| d as u8 + 1)).collect());
+    (all[s as usize] as i32).checked_sub(1).filter(|d| *d >= 0)
 }
 
 /// Head and body blocks of growing plants: (head, body, grows up, schedules water ticks).
@@ -62,11 +70,14 @@ fn vine_supports(l: &Region, p: P, d: Dir) -> bool {
 /// the region's random (growing plants).
 pub fn update_shape(l: &mut Region, s: u16, p: P, d: Dir, ns: u16) -> u16 {
     let air = blocks().s_air;
+    if is_air(s) {
+        return s;
+    }
     let b = block_of(s);
     match class(s) {
         "LeavesBlock" | "FallingParticlesLeavesBlock" | "MangroveLeavesBlock" | "TintedParticleLeavesBlock" | "UntintedParticleLeavesBlock" => {
             water_tick(l, p, s);
-            if prop_int(s, "distance") != Some(leaf_distance(ns) + 1) {
+            if distance(s) != Some(leaf_distance(ns) + 1) {
                 l.schedule_block_tick(p, s, 1);
             }
             s

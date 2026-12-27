@@ -551,6 +551,30 @@ impl Ore {
         let mut placed = 0;
         // The block met last and what it becomes: most of a vein is in one kind of stone.
         let mut last: Option<(u16, Option<u16>)> = None;
+        // Nothing hangs on chance or on what is beside a block: whole columns at once.
+        if self.by_state && self.discard <= 0.0 {
+            let mut becomes: Option<(u16, Option<(u16, i16)>)> = None;
+            for gx in tminx..=tmaxx {
+                for gz in tminz..=tmaxz {
+                    let (ymin, ymax) = spans[(gx * size_xz + gz) as usize];
+                    let (x, z) = (x_start + gx, z_start + gz);
+                    let column = P::new(x, ymin, z);
+                    if ymin > ymax || !l.can_write(column) || !l.shows(column) {
+                        continue;
+                    }
+                    let (lx, lz, slot) = (l.col(x), l.col(z), l.slot(x, z));
+                    placed += l.chunks[slot].replace_up(lx, lz, ymin, ymax, |s| match becomes {
+                        Some((of, to)) if of == s => to,
+                        _ => {
+                            let to = self.targets.iter().find(|(t, _)| t.test(s, column, r)).map(|t| (t.1, is_air(s) as i16 - is_air(t.1) as i16));
+                            becomes = Some((s, to));
+                            to
+                        }
+                    });
+                }
+            }
+            return placed > 0;
+        }
         for gx in tminx..=tmaxx {
             let x = x_start + gx;
             let row = gx * size_xz;
