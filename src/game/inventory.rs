@@ -258,6 +258,11 @@ impl Inventory {
         now
     }
 
+    /// Whether `take_changed` may come to something.
+    pub fn may_have_changed(&self, screen: u8) -> bool {
+        self.changed & ((1 << CRAFT) - 1) != 0 || screen != self.screen
+    }
+
     /// The slots before `end` that hold something.
     fn filled(&self, end: usize) -> u64 {
         (0..end).filter(|&i| !self.slots[i].is_empty()).fold(0, |m, i| m | 1 << i)

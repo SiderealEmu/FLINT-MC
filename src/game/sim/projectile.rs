@@ -650,7 +650,7 @@ impl Sim {
     pub(super) fn tick_projectiles(&mut self) {
         self.entities_have_their_turns(super::turns::Who::Shots);
         if !self.turns_due {
-            self.projectile_pickups();
+            self.projectile_pickups(None);
         }
     }
 
@@ -2769,27 +2769,11 @@ impl Sim {
 
     // ---------- pickup ----------
 
-    /// `AbstractArrow.playerTouch` for every player: stuck arrows and tridents within reach
+    /// `AbstractArrow.playerTouch` for every player (or one): stuck arrows and tridents within reach
     /// go into their inventory.
-    pub(super) fn projectile_pickups(&mut self) {
-        let mut players: Vec<(i32, Aabb, bool, uuid::Uuid)> = self
-            .players
-            .values()
-            .filter(|p| p.alive() && p.picks_up())
-            .map(|p| {
-                (
-                    p.snap.id,
-                    p.bb().inflate(1.0, 0.5, 1.0),
-                    p.gamemode == 1,
-                    p.snap.uuid,
-                )
-            })
-            .collect();
-        if players.is_empty() {
-            return;
-        }
-        // (Who joined first has their turn first.)
-        players.sort_unstable_by_key(|p| p.0);
+    pub(super) fn projectile_pickups(&mut self, only: Option<i32>) {
+        let players: Vec<(i32, Aabb, bool, uuid::Uuid)> =
+            self.takers(only).into_iter().filter_map(|id| self.players.get(&id)).map(|p| (p.snap.id, p.bb().inflate(1.0, 0.5, 1.0), p.gamemode == 1, p.snap.uuid)).collect();
         let mut taken = Vec::new();
         for (pid, reach, creative, uuid) in players {
             for m in self.mobs.list.near(&reach) {

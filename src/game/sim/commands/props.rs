@@ -263,7 +263,6 @@ impl Sim {
     /// Vanilla's per-connection tick: the spam counters run down, and players idle for longer
     /// than `player-idle-timeout` minutes are kicked (but not while they watch the credits).
     pub(in crate::game::sim) fn tick_connections(&mut self) {
-        self.update_stat_scores();
         let minutes = self.cmd.admin.settings.player_idle_timeout;
         let idle_limit = (minutes > 0).then(|| std::time::Duration::from_secs(minutes as u64 * 60));
         let now = Instant::now();
@@ -337,10 +336,6 @@ pub(in crate::game::sim) struct ConnState {
     /// (`/controlscheme`), by number.
     pub camera: Option<u8>,
     pub scheme: u8,
-    /// What the scoreboard criteria health, food, air, armor, xp and level last saw
-    /// (vanilla `lastHealthScore` and its kin), and whether the player was dead then.
-    pub scores: [i32; 6],
-    pub gone: bool,
     /// A tab completion the client waits for, and whether it had one this tick.
     pub asked: Option<(i32, String)>,
     pub answered: bool,
@@ -367,8 +362,6 @@ impl Default for ConnState {
             kicked: false,
             camera: None,
             scheme: 0,
-            scores: [i32::MIN; 6],
-            gone: false,
             asked: None,
             answered: false,
             lists: None,

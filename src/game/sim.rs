@@ -3707,8 +3707,10 @@ impl Sim {
             self.find_areas(&ticked, apart);
             let parts = self.parts(&ticked);
             if apart && parts.len() > 1 {
-                // (Plugins see all levels tick, then all players. Not where players are in areas.)
-                to_the_end = !self.plugins.running() || parts.iter().any(|p| p.area > 0);
+                // (Plugins see all levels tick, then all players. Not where players are in areas. Functions see
+                // them in the order they joined in, whichever level they are in.)
+                let noticed = self.turns_are_noticed() && self.players.all().any(|p| Some(p.snap.dim) != self.players.all().next().map(|p| p.snap.dim));
+                to_the_end = !self.plugins.running() && !noticed || parts.iter().any(|p| p.area > 0);
                 self.tick_side_by_side(&parts, to_the_end);
             } else {
                 ticked.clear();
@@ -3766,6 +3768,7 @@ impl Sim {
         self.looks.in_level = false;
         self.ask_of_new();
         self.enter_lightly(Dim::Overworld);
+        self.update_stat_scores();
         self.tick_advancements();
         self.tick_history();
         // Spam counters and the idle kick.
@@ -3898,25 +3901,27 @@ impl Sim {
     /// connections once every level is through: what they do and what the world does to them.
     fn players_have_their_turns(&mut self, levels: &[Dim], runs: bool) {
         self.turns_due = false;
+        // Where nobody notices it, level by level, and what ends a turn comes when all have had theirs.
+        let noticed = self.turns_are_noticed();
         // (Listed first: whoever goes through a portal has had its turn.)
-        let mut turns = Vec::with_capacity(levels.len());
-        for &d in levels {
+        let mut turns = Vec::with_capacity(self.players.len());
+        for (i, &d) in levels.iter().enumerate() {
             self.enter(d);
             // (The order of the connections: who joined first takes what two could take.)
-            let mut ids: Vec<i32> = self.players.keys().copied().collect();
-            ids.sort_unstable();
-            if !ids.is_empty() {
-                turns.push((d, ids));
-            }
+            turns.extend(self.players.keys().map(|&id| (if noticed { 0 } else { i }, id, d)));
         }
-        for (d, ids) in turns {
+        turns.sort_unstable_by_key(|t| (t.0, t.1));
+        let mut by_x: Vec<(Dim, player_meets::ByX)> = Vec::with_capacity(1);
+        for (i, &(_, id, d)) in turns.iter().enumerate() {
             self.enter(d);
-            let by_x = self.players_by_x(runs);
-            for id in ids {
-                // (On the way through a portal, or in land that is not there yet.)
-                if self.trip_goes_on(id) || !self.has_land(id) {
-                    continue;
-                }
+            let near = by_x.iter().position(|b| b.0 == d).unwrap_or_else(|| {
+                by_x.push((d, self.players_by_x(runs)));
+                by_x.len() - 1
+            });
+            // (On the way through a portal, or in land that is not there yet.)
+            if !self.trip_goes_on(id) && self.has_land(id) {
+                let by_x = &by_x[near].1;
+                let began = self.turn_begins(id);
                 self.doing(id, |s| {
                     s.sleep_tick(id);
                     s.on_foot(id, |s| {
@@ -3933,7 +3938,7 @@ impl Sim {
                     s.player_stats_tick(id);
                     s.player_fall_flying(id);
                     s.player_surroundings(id);
-                    s.player_meets(id, &by_x);
+                    s.player_meets(id, by_x);
                     s.player_food_tick(id);
                     s.stance_tick(id);
                     s.player_shoulders(id);
@@ -3945,9 +3950,51 @@ impl Sim {
                     // Last: a portal may take the player to another level.
                     s.player_portal_tick(id);
                 });
+                if noticed && self.players.get_here(&id).is_some() {
+                    self.pickups(Some(id));
+                    self.projectile_pickups(Some(id));
+                    self.turn_ends(id);
+                    // `ServerGamePacketListenerImpl.tickPlayer` puts them back where they were (a teleport is known
+                    // there), so who got on something is on the seat with its next turn.
+                    if let (Some((was, from)), Some(p)) = (began, self.players.get_mut(&id))
+                        && p.vehicle.is_some()
+                        && p.vehicle != was
+                    {
+                        (p.snap.pos.x, p.snap.pos.y, p.snap.pos.z) = (from.x, from.y, from.z);
+                    }
+                }
             }
-            self.pickups();
-            self.projectile_pickups();
+            if !noticed && turns.get(i + 1).is_none_or(|t| t.2 != d) {
+                self.pickups(None);
+                self.projectile_pickups(None);
+            }
+        }
+    }
+
+    /// The start of a player's own turn (`Player.tick`): neither spectators nor riders stand. What they ride and
+    /// where they are by then.
+    fn turn_begins(&mut self, id: i32) -> Option<(Option<i32>, Pos)> {
+        let p = self.players.get_mut(&id)?;
+        p.melee.grounded &= p.gamemode != 3 && p.vehicle.is_none();
+        Some((p.vehicle, p.snap.pos))
+    }
+
+    /// Whether functions may run as players have their own turns, and so find out in which order things are done there.
+    fn turns_are_noticed(&self) -> bool {
+        self.adv_runs_functions() || crate::game::enchant_fx::any()
+    }
+
+    /// The end of a player's own turn (`ServerPlayer.doTick`): the scores that follow them, then what
+    /// advancements ask.
+    fn turn_ends(&mut self, id: i32) {
+        let tick = self.tick;
+        let Some(p) = self.players.get_mut(&id).filter(|p| p.turn_ended != tick) else { return };
+        p.turn_ended = tick;
+        self.in_ent_level(id, |s| s.combat_tick(id));
+        self.follow_player(id);
+        // (`ServerPlayer.tick`: what is earned behind the death screen shows after it.)
+        if self.players.get(&id).is_some_and(|p| !p.body_gone()) {
+            self.adv_player_tick(id);
         }
     }
 
@@ -4408,6 +4455,7 @@ impl Sim {
     #[cfg(test)]
     fn whole_player_tick(&mut self, id: i32) {
         self.player_in_level(id);
+        self.turn_begins(id);
         self.player_base_tick(id);
         self.player_surroundings(id);
         self.player_food_tick(id);
@@ -6830,13 +6878,27 @@ impl Sim {
     fn tick_entities(&mut self) {
         self.entities_have_their_turns(turns::Who::Lights);
         if !self.turns_due {
-            self.pickups();
+            self.pickups(None);
         }
     }
 
-    fn pickups(&mut self) {
+    /// Those who pick up what lies around them, of all players here or of one. Who joined first has their turn first.
+    pub(super) fn takers(&self, only: Option<i32>) -> Vec<i32> {
+        let picks = |p: &Player| p.alive() && p.picks_up();
+        match only {
+            Some(id) => self.players.get_here(&id).filter(|p| picks(p)).map(|p| p.snap.id).into_iter().collect(),
+            None => {
+                let mut ids: Vec<i32> = self.players.values().filter(|p| picks(p)).map(|p| p.snap.id).collect();
+                ids.sort_unstable();
+                ids
+            }
+        }
+    }
+
+    /// What lies around players goes to them (all, or only one).
+    fn pickups(&mut self, only: Option<i32>) {
         // (player, item) pairs a plugin said no to this tick.
-        let denied = self.plugin_pickups();
+        let denied = self.plugin_pickups(only);
         let ask_xp = self.plugins.wants(crate::plugin::Ev::Experience);
         let mut gained: Vec<(i32, i32)> = Vec::new();
         let (ask_mend, mut mending) = (self.plugins.wants(crate::plugin::Ev::Mend), Vec::new());
@@ -6844,10 +6906,8 @@ impl Sim {
         let mut events = Vec::new();
         // Items someone threw: who took them, who threw them, and the stack.
         let mut thrown: Vec<(i32, Uuid, ItemStack)> = Vec::new();
-        let mut takers: Vec<i32> = self.players.values().filter(|p| p.alive() && p.picks_up()).map(|p| p.snap.id).collect();
-        // (Who joined first has their turn first.)
-        takers.sort_unstable();
-        for id in takers {
+        let mut taken: Vec<(i32, u16, i32)> = Vec::new();
+        for id in self.takers(only) {
             let Some(p) = self.players.get_mut(&id) else { continue };
             let body = p.bb();
             // `Player.aiStep`: a rider reaches around the mount too.
@@ -6888,7 +6948,7 @@ impl Sim {
                         if let Some(t) = thrower {
                             thrown.push((p.snap.id, t, stack.clone()));
                         }
-                        p.stat_later(super::stats::Stat::item(super::stats::PICKED_UP, stack.id), stack.count as i32);
+                        taken.push((p.snap.id, stack.id, stack.count as i32));
                         events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: stack.count, orb: None });
                         removed.push(eid);
                     }
@@ -6921,6 +6981,9 @@ impl Sim {
         }
         if !removed.is_empty() {
             self.broadcast(Event::EntitiesRemoved(removed));
+        }
+        for (id, item, n) in taken {
+            self.award_item_stat(id, super::stats::PICKED_UP, item, n);
         }
         for (id, thrower, stack) in thrown {
             self.thrown_item_taken(id, thrower, &stack);

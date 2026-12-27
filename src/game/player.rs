@@ -323,6 +323,12 @@ pub struct Player {
     /// holds the player queues with `stat_later`.
     pub stats: Box<super::stats::Stats>,
     pub stats_later: Vec<(super::stats::Stat, i32)>,
+    /// What the scoreboard criteria health, food, air, armor, xp and level last saw
+    /// (vanilla `lastHealthScore` and its kin), and whether the player was dead then.
+    pub scores_seen: [i32; 6],
+    pub scores_of_dead: bool,
+    /// The last tick in which their own turn was over with all that ends it (`Sim::turn_ends`).
+    pub turn_ended: u64,
     /// What was counted since plugins heard of it, and what was in the slots then, while one listens
     /// (sim/plugin_counts.rs).
     pub counted: std::collections::BTreeMap<super::stats::Stat, i32>,
@@ -828,6 +834,9 @@ impl Player {
             warden: Default::default(),
             stats: Default::default(),
             stats_later: Vec::new(),
+            scores_seen: [i32::MIN; 6],
+            scores_of_dead: false,
+            turn_ended: u64::MAX,
             counted: Default::default(),
             carried: None,
             wear_later: Vec::new(),
@@ -1271,6 +1280,11 @@ impl Player {
     /// The chunk the player is in.
     pub fn chunk(&self) -> (i32, i32) {
         ((self.snap.pos.x.floor() as i32) >> 4, (self.snap.pos.z.floor() as i32) >> 4)
+    }
+
+    /// Whether `inventory_news` may come to something.
+    pub fn has_inventory_news(&self) -> bool {
+        self.inv.may_have_changed(if self.menu.kind == super::menu::MenuKind::Inventory { 0 } else { self.menu.window })
     }
 
     /// The slots that changed since the last look (`Inventory::take_changed`). New items may teach

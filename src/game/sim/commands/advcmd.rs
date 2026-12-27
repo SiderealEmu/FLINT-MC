@@ -519,15 +519,12 @@ impl Sim {
         let mut ids: Vec<i32> = self.cmd.adv.players.keys().copied().collect();
         ids.sort_unstable();
         for id in ids {
-            if !self.has_land(id) {
-                continue;
+            if self.has_land(id) {
+                self.turn_ends(id);
+                if self.players.get(&id).is_some_and(|p| !p.body_gone()) {
+                    self.adv_new_recipes(id);
+                }
             }
-            self.in_ent_level(id, |s| s.combat_tick(id));
-            // (`ServerPlayer.tick`: what is earned behind the death screen shows after it.)
-            if self.players.get(&id).is_some_and(|p| p.body_gone()) {
-                continue;
-            }
-            self.adv_player_tick(id);
         }
     }
 
