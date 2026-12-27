@@ -252,6 +252,7 @@ impl Navigation {
     /// (at most `FAR` blocks), not only as far as the mob would look by itself.
     pub fn way_to(&mut self, m: &Mob, cx: &Cx, to: [f64; 3]) -> Option<Path> {
         const FAR: f64 = 96.0;
+        let to = super::errand::in_world(cx, to);
         let away = (0..3).map(|i| (to[i].floor() + 0.5 - m.pos[i]).powi(2)).sum::<f64>().sqrt();
         let usual = self.required_len;
         self.required_len = usual.max((away * 2.0 + 32.0).min(FAR) as f32);

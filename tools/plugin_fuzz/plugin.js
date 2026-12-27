@@ -173,7 +173,11 @@ function mess() {
       if (/^(Type|Range)Error/.test(String(error))) server.log('warn', `MY OWN: ${name} ${String(error).slice(0, 200)}`)
     }
     const took = Date.now() - from
-    if (took > 100) server.log('warn', `SLOW ${took} ms: #${settings.from + n - 1} ${name} ${short(args)}`)
+    if (took > 100) {
+      server.log('warn', `SLOW ${took} ms: #${settings.from + n - 1} ${name} ${short(args)}`)
+      const who = typeof args[0] === 'number' && server.getEntity(args[0])
+      if (who) server.log('warn', `  ${short(who)} scale ${server.attribute(who.id, 'minecraft:scale')} sight ${server.attribute(who.id, 'minecraft:follow_range')}`)
+    }
     const s = said.get(name) ?? { ok: 0, no: 0, why: '' }
     end === 'ok' ? s.ok++ : (s.no++, (s.why = end))
     said.set(name, s)
