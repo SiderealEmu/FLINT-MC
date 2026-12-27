@@ -73,6 +73,23 @@ fn a_command_run_quietly() {
     assert!(s.players.contains_key(&id) && s.cmd.asked.is_none());
 }
 
+/// Things a plugin puts into the world by way of `/summon` are not told to operators either.
+#[test]
+fn what_a_plugin_spawns_is_not_told() {
+    let mut s = sim("spawns-quietly");
+    calm(&mut s);
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    make_operator(&mut s, id);
+    while rx.try_recv().is_ok() {}
+    let at = pl::Location { dimension: pl::Dimension::Overworld, x: 4.5, y: -50.0, z: 0.5, yaw: 0.0, pitch: 0.0 };
+    for (kind, data) in [("falling_block", "{BlockState:{Name:\"minecraft:sand\"},Time:1}"), ("experience_orb", "{Value:3s}"), ("tnt", "{fuse:60s}"), ("item", "{Item:{id:\"minecraft:stone\",count:1}}")] {
+        let made = pl::Host::spawn_entity(&mut *s, &format!("minecraft:{kind}"), at.clone(), Some(data));
+        assert!(made.is_ok_and(|e| s.entities.contains_key(&e)), "{kind}");
+    }
+    let read = std::iter::from_fn(|| rx.try_recv().ok()).filter(|e| matches!(&**e, Event::Message { .. })).count();
+    assert_eq!(read, 0, "the operator reads of them");
+}
+
 /// `minecraft:pardon` is the game's own `/pardon` where a plugin has one of that name.
 #[test]
 fn the_games_own_command_beside_a_plugins() {
