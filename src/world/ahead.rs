@@ -115,9 +115,9 @@ impl World {
         // (As `insert` and `save_chunk` would do it.)
         let now = self.game_time();
         let mut due = ticks::Ticks::default();
-        due.load_chunk(pos, &chunk.extra.see(), now);
+        due.load_chunk(pos, &chunk.extra.see());
         if let Some(fresh) = &chunk.fresh {
-            due.add_fresh(pos, fresh, self.dim, now);
+            due.add_fresh(pos, fresh, self.dim);
         }
         let mut chunk = chunk.clone();
         chunk.extra.open().insert(UNSEEN, Tag::Byte(1));

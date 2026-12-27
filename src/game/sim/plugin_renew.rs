@@ -81,7 +81,7 @@ impl Sim {
                 if !self.goes_between(r.dim, corner, corner.map(|v| v + 15.0)) || self.dim() != r.dim {
                     self.enter(r.dim);
                 }
-                if !self.world.load_if_ready(pos) || r.entities && !self.entities_came((pos.x, pos.z)) {
+                if !self.world.load_if_ready(pos) || r.entities && !self.entities_loaded((pos.x, pos.z)) {
                     break;
                 }
                 r.left.pop_front();

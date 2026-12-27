@@ -250,6 +250,14 @@ impl World {
         if opened.is_empty() { Vec::new() } else { self.bared_by(&opened, false) }
     }
 
+    /// These places were rock until just now, and all have been told already what they hid (`bared_by`).
+    pub fn bared_already(&self, places: &[[i32; 3]]) {
+        for p in places {
+            let tracks = self.at(ChunkPos::of_block(p[0], p[2]));
+            tracks.opened.0.lock().retain(|o| o != p);
+        }
+    }
+
     /// What would lie hidden no more if there were no rock at these places, where there is some now or was until
     /// just now. `too`: with what is hidden there itself.
     pub fn bared_by(&self, opened: &[[i32; 3]], too: bool) -> Vec<SectionChange> {

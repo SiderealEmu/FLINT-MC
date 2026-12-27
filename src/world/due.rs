@@ -24,6 +24,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 const PATIENCE: u32 = 5;
 /// or when so many changes wait: one tick must not have the work of many big ones.
 const MANY: u32 = 40_000;
+/// So many are worth another thread's time.
+const ASIDE: u32 = 1_000;
 
 #[derive(Default)]
 pub(super) struct Due {
@@ -210,14 +212,28 @@ impl World {
         });
     }
 
-    /// At the end of a tick: light what has been due for some time, or if it is very much.
-    pub fn light_up_in_time(&self) {
+    /// At the end of a tick: light what has been due for some time, or if it is very much. True: there is
+    /// so much of that that it is left to a thread that has time, for `light_up_aside`.
+    #[must_use]
+    pub fn light_up_in_time(&self) -> bool {
+        let mut much = false;
         self.each(|t| {
             let due = &t.due;
-            if due.waits.load(Ordering::Acquire) && (due.ticks.fetch_add(1, Ordering::Relaxed) + 1 >= PATIENCE || due.many.load(Ordering::Relaxed) >= MANY) {
-                self.light_what_is_due(due);
+            if due.waits.load(Ordering::Acquire) {
+                let many = due.many.load(Ordering::Relaxed);
+                if due.ticks.fetch_add(1, Ordering::Relaxed) + 1 >= PATIENCE || many >= MANY {
+                    if many >= ASIDE { much = true } else { self.light_what_is_due(due) }
+                }
             }
         });
+        much
+    }
+
+    /// Light everything that is due, on a thread that has time between the ticks, as vanilla's light engine has
+    /// its own. Who asks for light meanwhile waits for it, as always.
+    pub fn light_up_aside(&self) {
+        let _still = self.stays_split();
+        self.light_up();
     }
 
     /// Bring the light of a chunk up to date before it is read.
@@ -652,13 +668,11 @@ mod tests {
         let waits = |w: &World| w.here.due.waits.load(Ordering::Acquire);
         w.set_block(8, 100, 8, lamp);
         for _ in 1..PATIENCE {
-            w.light_up_in_time();
-            assert!(waits(&w));
+            assert!(!w.light_up_in_time() && waits(&w));
         }
-        w.light_up_in_time();
-        assert!(!waits(&w));
+        assert!(!w.light_up_in_time() && !waits(&w));
         w.set_block(8, 100, 8, ids::AIR);
-        w.light_up_in_time();
+        assert!(!w.light_up_in_time());
         // (Far away nothing is due.)
         assert_eq!(w.block_light(40, 100, 40), 0);
         assert!(waits(&w) && w.here.due.around(ChunkPos { x: 1, z: -1 }) && !w.here.due.around(ChunkPos { x: 2, z: 2 }));
@@ -666,6 +680,20 @@ mod tests {
         assert!(!lit);
         assert_eq!(w.block_light(17, 100, 8), 0);
         assert!(!waits(&w) && !w.here.due.around(ChunkPos { x: 0, z: 0 }));
+        check(&w);
+        // Very much is not lit there and then, but left to another thread; who asks while that is at it gets the same.
+        for i in 0..ASIDE as i32 {
+            w.set_block(i & 15, 80 + (i >> 8), i >> 4 & 15, if i % 7 == 0 { lamp } else { registry().block("stone").unwrap().default });
+        }
+        for _ in 1..PATIENCE {
+            assert!(!w.light_up_in_time() && waits(&w));
+        }
+        assert!(w.light_up_in_time() && waits(&w));
+        std::thread::scope(|s| {
+            s.spawn(|| w.light_up_aside());
+            assert_eq!(w.block_light(0, 80, 0), 15);
+        });
+        assert!(!waits(&w));
         check(&w);
         drop(w);
         let _ = std::fs::remove_dir_all(dir);

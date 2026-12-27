@@ -13,7 +13,9 @@ use crate::world::{GenOptions, World, dim};
 use std::path::Path;
 
 fn game(dir: &Path) -> TestSim {
-    sim_of(World::open_with(dir, 1, 256, &GenOptions::flat()).unwrap(), dir.join("none"))
+    let mut s = sim_of(World::open_with(dir, 1, 256, &GenOptions::flat()).unwrap(), dir.join("none"));
+    s.run_tick(); // (What is held before the first one is there with all that is around it.)
+    s
 }
 
 fn new(name: &str, ground: WorldGround) -> NewWorld {
