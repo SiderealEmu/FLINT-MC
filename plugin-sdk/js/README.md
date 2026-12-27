@@ -156,8 +156,8 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   and `player.targetBlock(20)?.pos` and `player.targetEntity(20)` are what they look at. What stands without brackets, such as `player.health`, is what the server said when it gave you the
   player, and stays as it was.
 - What is spawned is given back as a number, its `id`, and so is the `killer` or the `attacker` of an event. Those can be asked the same:
-  `const boss = server.spawnEntity('zombie', at)`, `boss.addEffect('strength', '5m')`, `killer?.giveItem('diamond')`. What they are like
-  the server knows: `server.getEntity(boss)?.health`.
+  `const boss = server.spawnEntity('zombie', at)`, `boss.addEffect('strength', '5m')`, `killer?.giveItem('diamond')`. What they are
+  like is asked for each time, `boss.health`, `killer?.name`, `boss.location`, and is `undefined` once they are gone.
 - Where somebody's name or UUID is asked for, the player will do: `server.setOperator(player, 4)`, `player.addScore('kills')`.
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
 - Where ticks are asked for, a time will do: `server.addEffect(player, { id: 'speed', duration: '10s' })`,
@@ -248,7 +248,7 @@ export default plugin({
 ```
 
 - An item has `onUse`, `onHit`, `onEat`, `onDrink`, `onDrop`, `onPickup`, `onRelease` and `onBreak`; a block `onUse`, `onHit`,
-  `onBreak` and `onPlace`; a mob `onUse`, `onSpawn`, `onDamage` and `onDeath`.
+  `onBreak` and `onPlace`; a mob `onUse`, `onSpawn` (also when the plugin spawns it), `onDamage` and `onDeath`.
 - Every other event that names an item, a block or a mob can stand there by its own name (`onCraft`, `onRedstone`,
   `onTarget`), and so can what is done with the item in the hand: `onBlockBreak`, `onInteractEntity`.
 - It is asked before the plugin's own function for that event, which is not asked if this one returns something.
@@ -648,9 +648,10 @@ players take `player.uuid`: names change. What stands behind the table's own nam
 `{ coins: 0, friends: [] }`, or a function that makes it of its key; without it that is `undefined`. What you put in is copied:
 numbers, texts, `true` and `false`, lists, objects, places and items.
 
-For single things there are `storage.get(name, otherwise)`, `storage.set(name, value)`, `has`, `delete` and `keys(beginning)`. A list or an
-object from there has to be set again to be kept, once you changed it. All of it together can be 8 MiB. For more, and to look for
-things, there is the [database](../guide/data.md#a-database):
+A single thing is kept by its name, `storage.round = (storage.round ?? 0) + 1`, and what is changed in it is kept as in a table:
+`storage.wins ??= {}`, and then `storage.wins[player.uuid] = 1`. There are `storage.get(name, otherwise)`, `storage.set(name, value)`,
+`has`, `delete` and `keys(beginning)` as well; `get` gives a copy, which has to be set again to be kept, once you changed it. All of it
+together can be 8 MiB. For more, and to look for things, there is the [database](../guide/data.md#a-database):
 
 <!-- code: function reply(line: string) {} -->
 ```js

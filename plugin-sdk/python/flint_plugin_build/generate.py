@@ -279,6 +279,8 @@ class Stubs:
             return f"float | {said}"
         if member.name == "color" and said.startswith("int"):
             return f"str | {said}"
+        if (name, member.name) in (("follow-task", "whom"), ("fighter", "defends")):
+            return f"Player | Entity | EntityId | {said}"  # (`BY_UUID` in flint_plugin/_convert.py.)
         if name == "template-placing" and member.name == "turn":
             return f"{said} | Literal[0, 90, 180, 270]"
         if member.name in self.defaults.get("data", {}).get(name, ()):
@@ -365,6 +367,12 @@ class Stubs:
         if name in OF_PLACES:
             return OF_PLACES[name]
         both = {**those.get("Player", {}), **those.get("Entity", {})} if name == "EntityId" else those.get(name, {})
+        if name == "EntityId":
+            fields = {}
+            for member in (member for of in ("entity", "player") for member in self.api.types[of].members):
+                is_ = self.of(member.type, False).removesuffix(" | None")
+                fields.setdefault(snake(member.name), is_ if member.name == "id" else f"{is_} | None")
+            out += "".join(f"    @property\n    def {field}(self) -> {is_}: ...\n" for field, is_ in fields.items())
         for brief, f in [*both.items(), *((snake(f.name), f) for f in self.api.functions if both and is_there(f))]:
             result = f.result.of[0] if f.result and f.result.kind == "result" else f.result
             params = self.params(f, ("at", "only") if is_there(f) else (f.params[0].name,))
@@ -446,7 +454,7 @@ class Stubs:
         all = ["EntityId", "Ok", "Err", *(pascal(named.name) for named in self.api.types.values() if named.kind != "alias")]
         parts = [HEAD, TYPES.replace("__all__ = []", f"__all__ = {all!r}")]
         parts += [self.named(named) for named in self.api.types.values() if named.kind != "alias"]
-        about = "The number of an entity, as `server.spawn_entity(...)` gives it. It is asked what the entity is asked: `boss.add_effect('speed', '10s')`."
+        about = "The number of an entity, as `server.spawn_entity(...)` gives it. It is asked what the entity is asked: `boss.add_effect('speed', '10s')`. What it is like, `boss.health`, is asked for anew each time, and is `None` once it is gone."
         parts.append(f'class EntityId(int):\n    """{about}"""\n{self.asked("EntityId")}')
         return "\n".join(parts)
 

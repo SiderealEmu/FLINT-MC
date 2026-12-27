@@ -13,7 +13,7 @@ __all__ = ["EntityId", "Err", "Ok", *_tables.types]
 
 class EntityId(int):
     """The number of an entity, as `server.spawn_entity(...)` gives it. It is asked what the entity is asked:
-    `boss.add_effect("speed", "10s")`. (server.py gives it that.)"""
+    `boss.add_effect("speed", "10s")`, and what it is like, `boss.health`. (server.py gives it that.)"""
 
 
 

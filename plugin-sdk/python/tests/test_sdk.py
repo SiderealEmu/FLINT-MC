@@ -439,9 +439,14 @@ class Says(unittest.TestCase):
             content(
                 items={"wand": {"texture": "x", "on_use": lambda player: server.broadcast(f"used by {player.name}"), "on_hit": lambda player, blow: server.broadcast("hit")}, "pie": {"texture": "x", "nutrition": 2, "on_eat": eat}},
                 blocks=[{"id": "altar", "texture": "x", "on_use": lambda player, block: server.broadcast("clicked"), "on_block_break": lambda player, block: server.broadcast(f"broken {block}")}],
-                mobs={"king": {"made_like": "zombie", "on_death": lambda entity, killer: server.broadcast("dead")}},
+                mobs={"king": {"made_like": "zombie", "on_death": lambda entity, killer: server.broadcast("dead"), "on_spawn": lambda mob: server.broadcast(f"here {mob.id}")}},
             )
-        """, get_block="test:altar")
+
+            @on.quit
+            def quit():
+                server.broadcast(f"is {server.spawn_entity('king', (1, 2, 3))}")
+                server.spawn_entity("pig", (1, 2, 3))
+        """, get_block="test:altar", spawn_entity=lambda kind, *_: 3 if kind == "king" else 4, get_entity=lambda id: run.types.Entity(id, "u", "test:king" if id == 3 else "minecraft:pig", None, 1.0, 1.0, None, None))
         t, plugin, steve = run.types, run.plugin, run.player()
         self.assertEqual([one.name for one in plugin.content().items], ["wand", "pie"])
         plugin.enable()
@@ -454,9 +459,71 @@ class Says(unittest.TestCase):
         events.on_consume(steve, stack("test:pie"))
         events.on_block_break(steve, at, "test:altar")
         events.on_block_break(steve, at, "minecraft:stone")
-        self.assertEqual(text(run.take(), "broadcast").split("\n"), ["used by Steve", "clicked", "eaten test:pie", "broken test:altar"])
+        events.on_quit(steve)
+        self.assertEqual(text(run.take(), "broadcast").split("\n"), ["used by Steve", "clicked", "eaten test:pie", "broken test:altar", "here 3", "is 3"])
         with self.assertRaisesRegex(RuntimeError, r"content.items: there is no on_right_click of a: did you mean on_use\?\n.*there is no on_splat of a: an item can have on_use, on_hit"):
             Run("from flint_plugin import *\ncontent(items={'a': {'texture': 'x', 'on_right_click': print, 'on_splat': print}})")
+
+    def test_whom_a_mob_follows_or_defends_can_be_said_by_themselves(self):
+        run = Run(
+            '''
+            from flint_plugin import *
+            from flint_plugin.types import FollowTask
+
+            @on.join
+            def joined(player):
+                for task in ({"follow": player}, {"follow": "u"}, {"follow": {"whom": player, "near": 2}}, {"follow": EntityId(4)}, {"follow": FollowTask(player)}):
+                    EntityId(5).set_task(task)
+                server.set_fighter(5, {"foes": ["zombie"], "defends": player, "way": "own-way"})
+            ''',
+            get_player=None,
+            get_entity=lambda id: run.types.Entity(id, f"z{id}", "a", None, 1.0, 1.0, None, None),
+        )
+        run.enable()
+        steve = run.player()
+        run.events.on_join(steve)
+        told = [one for one in run.take() if not one[0].startswith("get_")]
+        self.assertEqual([(one[2].value.whom, one[2].value.near) for one in told[:-1]], [(steve.uuid, 3), ("u", 3), (steve.uuid, 2), ("z4", 3), (steve.uuid, 3)])
+        self.assertEqual((told[-1][0], told[-1][2].defends), ("set_fighter", steve.uuid))
+
+    def test_what_lacks_its_brackets_is_told(self):
+        run = Run(
+            '''
+            from flint_plugin import *
+
+            @on.join
+            def joined(player):
+                return len(server.online_players)
+
+            @on.quit
+            def left(player):
+                for item in player.inventory: pass
+            '''
+        )
+        run.enable()
+        run.events.on_join(run.player())
+        run.events.on_quit(run.player())
+        said = [one[2].splitlines()[0] for one in run.take() if one[0] == "log"]
+        self.assertRegex(said[0], r"^on.join failed: TypeError: .*: server.online_players is a function, and what it gives is server.online_players\(\)$")
+        self.assertRegex(said[1], r"^on.quit failed: TypeError: .*: player.inventory is a function, and what it gives is player.inventory\(\)$")
+
+    def test_items_of_a_menu_that_go_by_their_slots(self):
+        run = Run(
+            '''
+            from flint_plugin import *
+
+            @on.join
+            def joined(player):
+                player.open_menu(title="Pets", rows=1, items={1: {"item": "cod", "name": "Cat", "on_click": lambda: player.kick("cat")}, 2: {"id": "bone"}, 3: "egg"})
+            ''',
+            show_menu=5,
+        )
+        run.enable()
+        run.events.on_join(run.player())
+        [menu] = [one[2] for one in run.take() if one[0] == "show_menu"]
+        self.assertEqual([(one.slot, one.item.id, one.item.name) for one in menu.items], [(1, "cod", "Cat"), (2, "bone", None), (3, "egg", None)])
+        run.events.on_menu_click(run.player(), 5, 1, run.types.MenuClick.PRIMARY)
+        self.assertEqual([one[0] for one in run.take()], ["kick"])
 
     def test_words_of_a_command(self):
         run = Run(
@@ -1281,6 +1348,8 @@ class Waiting(unittest.TestCase):
                 killer.add_score("kills", 1)
                 killer.clear_inventory()
                 server.send_message(killer, f"{boss + 1} {type(killer) is int} {[boss]}")
+                server.send_message(killer, f"{boss.id} {boss.health} {boss.kind} {boss.location.x} {killer.name} {killer.op_level} {EntityId(99).health} {[boss]}")
+                server.explode(boss, 4)
                 EntityId(99).play_sound("x")
             ''',
             spawn_entity=lambda *_: 12,
@@ -1292,6 +1361,8 @@ class Waiting(unittest.TestCase):
         run.enable()
         run.events.on_entity_death(zombie, 1)
         asked = [one for one in run.take() if not one[0].startswith(("get_", "spawn_"))]
+        blast = asked.pop(-2)
+        self.assertEqual((asked.pop(-2)[2], blast[0], blast[1].x), ("12 20.0 minecraft:zombie 5 Steve 0 None [12]", "explode", 5))
         self.assertEqual(
             [(call, more[1].x if call == "play_sound" else more[0]) for call, *more in asked],
             [("add_effect", 12), ("remove_entity", 12), ("play_sound", 5), ("give_item", 1), ("play_sound", steve.location.x), ("add_score", "Steve"), ("set_inventory", 1), ("send_message", 1), ("log", "error")],
@@ -1831,6 +1902,21 @@ class Keeping(unittest.TestCase):
         storage["a"] = {"b": [1, None]}
         storage.setdefault("n", 5)
         self.assertEqual((kept, storage["a"], storage.get("c", 3), "n" in storage, len(storage), sorted(storage)), ({"a": '{"b":[1,null]}', "n": "5"}, {"b": [1, None]}, 3, True, 2, ["a", "n"]))
+        # (What is changed in it is kept, as in a table.)
+        row = storage["a"]
+        row["b"].append(2)
+        storage.setdefault("wins", {})[run.player()] = 1
+        run.sdk._loop.loop.run_ready()  # (As at the end of every event.)
+        self.assertEqual(kept, {"a": '{"b":[1,null,2]}', "n": "5", "wins": '{"00000001-0000":1}'})
+        storage["a"] = row
+        row.c = 1
+        storage["wins"] = {}
+        run.sdk._loop.loop.run_ready()
+        self.assertEqual((kept.pop("wins"), kept["a"], storage["a"] is row), ("{}", '{"b":[1,null,2],"c":1}', True))
+        storage["a"] = {}
+        row.d = 1
+        run.sdk._loop.loop.run_ready()
+        self.assertEqual((kept["a"], storage["a"]), ("{}", {}))
         del storage["a"]
         self.assertRaises(KeyError, lambda: storage["a"])
         # Places and items, as they are.

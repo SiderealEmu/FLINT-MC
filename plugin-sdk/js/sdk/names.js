@@ -1,4 +1,5 @@
 // What somebody may have meant who wrote a name that there is not.
+import { changes } from './asked.js'
 
 /** How many letters have to change, come or go (two that changed places are one) to make `b` of `a`. */
 function apart(a, b) {
@@ -114,8 +115,6 @@ export function missing(of, name) {
   const said = hint(name, all, of === 'server' && elsewhere.calls, one => `${of}.${one}`)
   return `there is no ${of}.${name}${said ? `: ${said}` : all.length < 9 ? `, but ${all.join(', ')}` : ''}`
 }
-
-const changes = { health: 'setHealth', food: 'setFood', level: 'setExperience', gameMode: 'setGameMode', location: 'teleport', heldItem: 'setSlot' }
 
 /** What to write for `player.health = 20`, which changes nothing: it is only what the server said. */
 export function onlyTold(of, name) {

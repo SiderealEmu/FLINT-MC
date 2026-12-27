@@ -200,6 +200,10 @@ def _with_ids(call):
     return ask
 
 
+def _now(name):
+    return lambda id: getattr(get_player(int(id)) or get_entity(int(id)), name, None)
+
+
 def _who(name):
     # (Their name, their UUID or where they are is what the call takes.)
     def ask(id, *values, **named):
@@ -291,3 +295,6 @@ for _of in ("Player", "Entity"):
     for _brief, _name in _tables.theirs.get(_of, {}).items():
         for _one in (_name, _brief):
             setattr(_types.EntityId, _one, globals()[_name] if _tables.functions[_name][0][0][1] == "s32" else _who(_one))
+    # (`boss.health`: what they are like now, and None once they are gone.)
+    for _name, *_ in _tables.types[_of][1]:
+        setattr(_types.EntityId, _name, property(int if _name == "id" else _now(_name)))

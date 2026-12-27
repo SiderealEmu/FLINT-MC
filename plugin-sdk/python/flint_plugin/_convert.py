@@ -604,6 +604,10 @@ def as_recipe(value: dict) -> dict:
 TITLED = {"CustomItem", "CustomBlock", "CustomMob", "CustomEnchantment"}
 
 
+# Whom a mob follows or defends goes by their UUID, and whoever has them has that.
+BY_UUID = {"FollowTask": "whom", "Fighter": "defends"}
+
+
 # Types that take more than their own fields.
 also_takes = {
     "BlockPos": as_place("BlockPos", 3),
@@ -648,6 +652,10 @@ def with_slots(menu: dict) -> dict:
     items = menu.get("items")
     if isinstance(items, (list, tuple)):
         items = [placed(i, one) for i, one in enumerate(items) if one is not None]
+        menu = {**menu, "items": items}
+    elif isinstance(items, Mapping) and "item" not in items:
+        # (`{4: {"item": "bread", "name": "Lunch"}}`)
+        items = {slot: placed(slot, one)["item"] if isinstance(one, Mapping) and "id" not in one and "item" in one else one for slot, one in items.items()}
         menu = {**menu, "items": items}
     if "rows" in menu and menu.get("open") is not True:
         return menu
@@ -697,12 +705,15 @@ def record(name: str, fields):
     parts = [(field, converter(type)) for field, type, *_ in fields]
     if name == "BlockPos":
         parts = [(field, (lambda value, where, to=to: to(in_block(value), where)) if field in "xyz" else to) for field, to in parts]
+    if name in BY_UUID:
+        parts = [(field, (lambda value, where, to=to: to(getattr(value, "uuid", value), where)) if field == BY_UUID[name] else to) for field, to in parts]
     names = [field for field, *_ in fields]
     other = also_takes.get(name, lambda value: None)
     # What needs nothing but a name or a text can be just that: `"diamond"` is one diamond, `"sharpness"` its level I.
     must = [field for field in fields if len(field) == 2]
     if len(must) == 1 and must[0][1] == "string":
-        other = lambda value: cls(**{must[0][0]: value}) if isinstance(value, str) else None
+        # (`{"follow": player}` is `{"follow": {"whom": player.uuid}}`.)
+        other = lambda value: cls(**{must[0][0]: value}) if isinstance(value, str) or (name in BY_UUID and hasattr(value, "uuid")) else None
     short = tables.speaks.get(name)
     ways = {spelled(case) for case, _, type in tables.types[dict((field, type) for field, type, *_ in fields)[short]][1] if type is not None} if short else ()
 

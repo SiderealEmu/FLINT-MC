@@ -44,13 +44,13 @@ export function trace(error) {
   const why = (error.message === 'not a function' ? (notCalled(code) ?? asks(code)) : nothing && (undefinedName(nothing) ?? asks(code, nothing))) ?? error.message
   // (`for (const player of server.onlinePlayers)`)
   const unasked = /not iterable|not a function/.test(error.message) && [...(code ?? '').matchAll(/(?<![\w$.])server\.(\w+)(?!\w|\s*\()/g)].map(([, name]) => name).find(name => typeof things.server?.[name] === 'function')
-  const lacks = unasked ? `server.${unasked} is a function, and what it answers is server.${unasked}()` : unread(code, /^cannot read property '?([\w$]+)'? of (?:undefined|null)/.exec(error.message)?.[1])
+  const lacks = unasked ? `server.${unasked} is a function, and what it answers is server.${unasked}()` : notKept(code, error.message) ?? unread(code, /^cannot read property '?([\w$]+)'? of (?:undefined|null)/.exec(error.message)?.[1])
   if (code) stack[0] += `  ${code.length > 120 ? `${code.slice(0, 120)}...` : code}`
   return [`${error.name}: ${why}${lacks ? `: ${lacks}` : ''}`, ...stack].join('\n') + cause
 }
 /** What to write for `storage('homes')`. */
 const how = {
-  storage: "storage.get('homes') reads what is kept by that name, and storage.set('homes', ...) keeps it",
+  storage: "storage.homes is what is kept by that name, and storage.homes = ... keeps it",
   settings: 'settings.radius is the setting of that name',
   server: "it has functions, such as server.broadcast('hi')",
 }
@@ -95,11 +95,18 @@ export function asks(code = '', only, isRead = false) {
   // (Players have it, but an id has not.)
   const [, id, its] = others.find(([, , name]) => Object.hasOwn(server, name)) ?? []
   return (
-    calls.map(([, of, name]) => missing(of, name)).find(Boolean) ??
+    // (`storage.wins` is whatever the plugin keeps by that name.)
+    calls.map(([, of, name, called]) => (called || of !== 'storage') && missing(of, name)).find(Boolean) ??
     (of ? `there is no ${of}.${name}: ${meant(name) || `did you mean ${calledFor(of, name)}?`}` : others.map(([, of, name, called]) => (called || isRead) && !isTheirs(name) && askedOf(of, name, one => calledFor(of, one))).find(Boolean)) ??
     others.map(([, of, name, called]) => called && isSomebody(of) && !isTheirs(name) && likeTheirs(of, name)).find(Boolean) ??
     (id ? `there is no ${id}.${its}: did you mean server.${its}(${id}${functions[its].length > 1 ? ', ...' : ''})?` : undefined)
   )
+}
+/** `storage.wins[player.uuid] = 1`, before there is a `storage.wins`. */
+function notKept(code = '', message) {
+  if (!/^cannot (read|set) property .* of undefined/.test(message)) return undefined
+  const name = [...code.matchAll(/(?<![\w$.])storage\s*\.\s*(\w+)\s*[.[]/g)].map(([, name]) => name).find(name => !(name in things.storage))
+  return name && `nothing is kept yet as storage.${name}: \`storage.${name} ??= {}\` before it makes it (or \`??= []\`, for a list)`
 }
 /** Why nothing is there of which a line of code wants to know `property`: `player.data.kills`. */
 function unread(code = '', property) {

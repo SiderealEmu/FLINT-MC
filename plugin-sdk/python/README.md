@@ -97,7 +97,7 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - Where a player or an entity is asked for, give the object or its `id`.
 - What is spawned is given back as an `EntityId`, a number, and so is the `killer` or the `attacker` of an event. Those can be asked what a
   mob or a player is asked: `boss = server.spawn_entity("zombie", at)`, `boss.add_effect("strength", "5m")`, `killer.give_item("diamond")`.
-  What they are like the server knows: `server.get_entity(boss).health`.
+  What they are like is asked for each time, `boss.health`, `killer.name`, `boss.location`, and is `None` once they are gone.
 - What the server does with a player or an entity, they can be asked themselves: `player.send_message("Hi")` is
   `server.send_message(player, "Hi")`, and `mob.set_health(5)` is `server.set_health(mob, 5)`. Whom it is about need not be
   said again: `mob.remove()` is `server.remove_entity(mob)`, `player.run_command("spawn")` is
@@ -495,8 +495,8 @@ What stands behind the table's own name is what a row is that is not there yet: 
 texts, lists, dicts, places and items.
 
 For single things `storage` is a dict itself: `storage["round"] = 3`, `storage.get("round", 0)`, `storage["spawn"] = player.location`. A list or a dict
-from there has to be put back to be kept, once you changed it. All of it together can be 8 MiB. For more, and to look for things, there is
-the [database](../guide/data.md#a-database):
+from there keeps itself like the row of a table: `storage.setdefault("wins", {})`, and then `storage["wins"][player] = 1`. All of it together
+can be 8 MiB. For more, and to look for things, there is the [database](../guide/data.md#a-database):
 
 ```python
 db.batch("CREATE TABLE IF NOT EXISTS homes (owner TEXT, name TEXT, x REAL, y REAL, z REAL, PRIMARY KEY (owner, name))")
@@ -549,8 +549,8 @@ Whatever of it cannot be meant is told all at once when the plugin is built, wit
 
 What an item, a block or a mob does itself can stand with it: `"on_use": use_wand` is `@on.interact(item="wand")` before that
 function. An item has `on_use`, `on_hit`, `on_eat`, `on_drink`, `on_drop`, `on_pickup`, `on_release` and `on_break`; a block
-`on_use`, `on_hit`, `on_break` and `on_place`; a mob `on_use`, `on_spawn`, `on_damage` and `on_death`; and all of them every
-other event that names one.
+`on_use`, `on_hit`, `on_break` and `on_place`; a mob `on_use`, `on_spawn` (also when the plugin spawns it), `on_damage` and
+`on_death`; and all of them every other event that names one.
 
 **Your files run once, when the plugin is built**, and what they made is kept in the `.wasm`: big tables and pictures cost the
 server no time at the start. The server is not there yet then: ask it things from `on.enable` on. `file("name")` reads one

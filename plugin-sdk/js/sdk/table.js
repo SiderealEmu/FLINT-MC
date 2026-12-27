@@ -11,6 +11,15 @@ export function placed(value) {
 /** What JSON says, with its places. */
 export const read = text => JSON.parse(text, text.includes('"dimension"') ? (_, value) => (value === null || typeof value !== 'object' ? value : placed(value)) : undefined)
 
+/** (What `server.storageSet` put there need not be JSON.) */
+export function readAny(text) {
+  try {
+    return read(text)
+  } catch {
+    return text
+  }
+}
+
 /** Why a value cannot be kept, if so. */
 function whyNot(value) {
   if (typeof value === 'number') return Number.isFinite(value) ? undefined : `${value}, which is no number (was something undefined?)`
@@ -92,13 +101,32 @@ const tables = new Map()
  */
 export function table(name, fresh) {
   if (typeof name !== 'string' || !name) throw new TypeError("storage.table: it takes a name, `const homes = storage.table('homes')`")
-  if (tables.has(name)) return tables.get(name)
+  if (!tables.has(name)) tables.set(name, rowsOf(name, `${name}/`, fresh).made)
+  return tables.get(name)
+}
+
+/** What stands in the storage by a name of its own, as rows: `storage.wins ??= {}`, and then `storage.wins[player.uuid] = 1`. */
+export function single() {
+  const { made, save, due, rows, newly } = rowsOf('storage', '')
+  // (Nobody asks what all of it is called: that would be every row of every table, too.)
+  const known = key => rows[key] !== undefined || (!due.has(key) && server.storageGet(key) !== undefined)
+  /** Whoever goes past the rows puts something else there. */
+  const forget = key => {
+    due.delete(key)
+    newly.delete(key)
+    delete rows[key]
+  }
+  return { rows: made, save, known, forget }
+}
+
+/** `begins`: how the names of its rows begin in the storage; without anything, they are what stands there by itself. */
+function rowsOf(name, begins, fresh) {
   // There is one of each row that was looked at, or what one part of the plugin does to it would be lost to the others.
   const rows = Object.create(null)
   // Those that were made for who looked, and are not in the table before something is changed in them.
   const newly = new Map()
   const due = new Set()
-  const inStorage = key => `${name}/${key}`
+  const inStorage = key => begins + key
 
   function save() {
     for (const key of due) {
@@ -127,11 +155,11 @@ export function table(name, fresh) {
   }
   /** Finds out what all rows are called: from then on `rows` is asked for that itself, which is a good deal faster. */
   function find() {
-    for (const kept of server.storageKeys(inStorage(''))) rows[kept.slice(name.length + 1)] ??= unread
+    for (const kept of server.storageKeys(begins)) rows[kept.slice(begins.length)] ??= unread
     for (const trap of ['has', 'ownKeys', 'getOwnPropertyDescriptor']) delete traps[trap]
   }
   const put = (key, row) => {
-    if (traps.has) find()
+    if (traps.has && begins) find()
     newly.delete(key)
     if (row === undefined) delete rows[key]
     else rows[key] = row
@@ -139,9 +167,10 @@ export function table(name, fresh) {
   }
   const get = key => {
     if (newly.has(key)) return newly.get(key)
-    if (traps.has || key in rows) {
+    // (One that was just deleted is still there until that is saved.)
+    if (key in rows || (traps.has && !due.has(key))) {
       const text = server.storageGet(inStorage(key))
-      if (text !== undefined) return (rows[key] = hold(key, read(text)))
+      if (text !== undefined) return (rows[key] = hold(key, begins ? read(text) : readAny(text)))
       delete rows[key]
     }
     const row = hold(key, kept(typeof fresh === 'function' ? fresh(key) : fresh, () => `what a new row of storage.table('${name}', ...) is`))
@@ -176,6 +205,5 @@ export function table(name, fresh) {
     getOwnPropertyDescriptor: first('getOwnPropertyDescriptor'),
   }
   const made = new Proxy(rows, traps)
-  tables.set(name, made)
-  return made
+  return { made, save, due, rows, newly }
 }

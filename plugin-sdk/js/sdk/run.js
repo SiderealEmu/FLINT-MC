@@ -46,6 +46,7 @@ const besides = {
   clashes: ['conflicts', 'incompatible'],
   commands: ['command'],
   settings: ['config', 'configuration', 'setting', 'defaultConfig'],
+  "every('5s', () => { ... }) in `enable`": ['tick', 'ticks', 'schedule', 'scheduled', 'timer', 'timers', 'tasks', 'interval', 'intervals', 'cron', 'every'],
   content: ['contents'],
   npcs: ['npc', 'people'],
   holograms: ['hologram', 'floatingTexts', 'floatingText'],
@@ -136,6 +137,25 @@ together(tell => {
   if (!later) tell(() => standing?.check())
 })
 for (const [event, what, fits, run] of standing.heard) ownEvents.set(event, [...(ownEvents.get(event) ?? []), { what, fits, run }])
+
+// A plugin is not asked about what it does itself, but its own mobs hear when they begin, whoever spawns them.
+const { spawnEntity } = server
+const beginnings = ownEvents.get('onEntitySpawn')
+if (beginnings) {
+  server.spawnEntity = (...given) => {
+    const id = spawnEntity(...given)
+    const entity = server.getEntity(id)
+    for (const { what, fits, run } of beginnings) {
+      if (!entity || !fits([entity])) continue
+      try {
+        run.call(plugin, entity)?.then?.(undefined, error => failed(what, error))
+      } catch (error) {
+        failed(what, error)
+      }
+    }
+    return id
+  }
+}
 
 const commands = commandsOf(plugin.commands ?? {})
 
@@ -328,6 +348,8 @@ function runCommand(sender, name, args) {
   // (Of `flag <flag>` the second is the one that has a name.)
   const isWord = ([name], i) => part.fixed.has(name) && !(name in part.none && said.findLastIndex(([other]) => other === name) === i)
   const told = part.typed ? said.filter((one, i) => !isWord(one, i)).map(([, value]) => value) : part.whole ? [args] : args
+  // (`args.amount` is as good as `amount`.)
+  for (const name in given) if (!(name in args)) Object.defineProperty(args, name, { value: given[name], writable: true, configurable: true })
   // Whoever wrote the command thought of players only.
   const noPlayer = error => {
     turn?.back()

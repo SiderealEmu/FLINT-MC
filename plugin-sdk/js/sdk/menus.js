@@ -1,5 +1,5 @@
 // Item menus whose clicks somebody waits for.
-import { convert, inFull, inSlots } from './convert.js'
+import { bySlots, convert, inFull, inSlots } from './convert.js'
 import { paramsOf } from './names.js'
 import { server } from './server.js'
 
@@ -40,7 +40,7 @@ function shows(menu, does) {
   let items = menu?.items
   if (!items || typeof items !== 'object') return menu
   if ('item' in items) items = [items]
-  if (!Array.isArray(items)) return { ...menu, items: Object.fromEntries(Object.entries(items).map(([slot, item]) => [slot, plain(slot, item)])) }
+  if (!Array.isArray(items)) return { ...menu, items: Object.fromEntries(Object.entries(bySlots(items)).map(([slot, item]) => [slot, plain(slot, item)])) }
   return {
     ...menu,
     items: inSlots(items).map(({ onClick, ...there }) => {

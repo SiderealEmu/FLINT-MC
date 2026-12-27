@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .generate import Stubs, asked_of_them, briefly, instead_of, is_there, read_defaults, read_otherwise, tables
-from .reads import brought_in, reads_in
+from .reads import as_values, brought_in, reads_in
 from .wit import Api, pascal, read_wit, snake, wit_of
 
 HERE = Path(__file__).resolve().parent
@@ -243,6 +243,11 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
         theirs = any(isinstance(node, ast.Name) and node.id == "server" and isinstance(node.ctx, ast.Store) or isinstance(node, ast.arg) and node.arg == "server" for node in nodes)
         if theirs or not ours & {"server", "*"}:
             continue
+        # (`for player in server.online_players`)
+        values = as_values(tree)
+        for node in nodes:
+            if node in values and isinstance(node.value, ast.Name) and node.value.id == "server" and node.attr in known:
+                odd.append((file, node.lineno, f"server.{node.attr} is a function, and what it gives is server.{node.attr}()"))
         for node in nodes:
             call = node.func if isinstance(node, ast.Call) else None
             if not isinstance(call, ast.Attribute) or not isinstance(call.value, ast.Name) or call.value.id != "server":

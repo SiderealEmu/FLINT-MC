@@ -182,6 +182,7 @@
     "spawn-entity": "spawn spawn-mob summon summon-entity summon-mob create-entity spawn-creature spawn-animal spawn-monster add-entity spawn-armor-stand spawn-armour-stand",
     "a firework is an entity, {spawn-entity} of `firework_rocket` with its `colors`, `shape`, `trail`, `twinkle` and `flight`": "firework fireworks spawn-firework launch-firework shoot-firework create-firework firework-effect",
     "remove-entity": "kill-entity despawn despawn-entity delete-entity destroy-entity despawn-mob remove-mob",
+    "it is given that to do: {set-task} with `{ follow: { whom: player.uuid } }`, which can say `near`, `far` and `jumps_after`, too": "follow follow-player follow-entity set-follow start-following make-follow follow-owner set-follow-target set-following",
     "{set-health} to 0 kills, and {remove-entity} takes a mob away": "kill kill-player kill-mob slay",
     "a `{!damage}` that returns false lets nothing hurt them": "set-invulnerable invulnerable set-invincible god god-mode set-god-mode",
     "a `{!chat}` that returns false lets them say nothing": "mute mute-player unmute silence set-muted",

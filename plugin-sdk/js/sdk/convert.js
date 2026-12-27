@@ -250,10 +250,20 @@ export const inSlots = items =>
     const { slot = i, ...item } = one
     return { slot, item }
   })
+/** Those that go by their slots: `{ 4: { item: 'bread', name: 'Lunch', onClick } }` is `{ 4: { id: 'bread', ... } }`. */
+export const bySlots = items => {
+  if (!isPlain(items) || items.item !== undefined) return items
+  const stack = one => {
+    if (!isPlain(one) || !(typeof one.item === 'string' || isPlain(one.item)) || one.id !== undefined) return one
+    const { item, ...more } = one
+    return { ...(typeof item === 'string' ? { id: item } : item), ...more }
+  }
+  return Object.fromEntries(Object.entries(items).map(([slot, one]) => [slot, stack(one)]))
+}
 // (A menu has as many rows as it needs.)
 const withSlots = menu => {
   if (!isObject(menu)) return menu
-  const items = Array.isArray(menu.items) ? inSlots(menu.items) : menu.items
+  const items = Array.isArray(menu.items) ? inSlots(menu.items) : bySlots(menu.items)
   if (menu.rows !== undefined && menu.open !== true) return items === menu.items ? menu : { ...menu, items }
   const named = isObject(items) && !Array.isArray(items) && items.item === undefined ? (items instanceof Map ? [...items.keys()] : Object.keys(items)) : []
   const slots = [items, menu.open].flat().map(one => (typeof one === 'number' ? one : one?.slot)).concat(named).map(Number).filter(slot => slot >= 0)
@@ -269,7 +279,12 @@ function towards(at, to) {
   const [dx, dy, dz] = [there.x - from.x, there.y - from.y, there.z - from.z]
   return { ...from, dimension: from.dimension ?? there.dimension, yaw: (Math.atan2(-dx, dz) * 180) / Math.PI, pitch: (Math.atan2(-dy, Math.hypot(dx, dz)) * 180) / Math.PI }
 }
+/** Whom a mob follows or defends goes by their UUID, and whoever has them has that. */
+const uuidOf = one => ((isObject(one) || typeof one === 'number') && one.uuid) || one
 const alsoTakes = {
+  // (`{ follow: player }` is `{ follow: { whom: player.uuid } }`.)
+  FollowTask: value => (uuidOf(value) !== value ? { whom: uuidOf(value) } : isPlain(value) && value.whom ? { ...value, whom: uuidOf(value.whom) } : value),
+  Fighter: value => (isPlain(value) && value.defends ? { ...value, defends: uuidOf(value.defends) } : value),
   ItemMenu: withSlots,
   OpenSlot: value => (typeof value === 'number' ? { slot: value } : value),
   ButtonForm: withPictures,

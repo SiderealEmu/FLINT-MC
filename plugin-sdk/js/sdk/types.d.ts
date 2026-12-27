@@ -572,6 +572,8 @@ export const storage: {
    * row is `undefined`. What you put in is copied: numbers, texts, `true` and `false`, lists, objects and places.
    */
   table<T = any>(name: string, fresh?: T | ((key: string) => T)): { [key: string]: T }
+  /** One thing by its name, which keeps itself like the row of a table: `storage.wins ??= {}`, and then `storage.wins[player.uuid] = 1`. */
+  [name: string]: any
 }
 
 export type DbLike = string | number | bigint | boolean | null | undefined | Uint8Array

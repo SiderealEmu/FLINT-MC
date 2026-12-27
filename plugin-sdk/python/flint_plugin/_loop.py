@@ -53,6 +53,8 @@ def trace(error: BaseException) -> str:
             said += f": did you mean {meant}?" if (meant := called_here(*found.groups())) else ""
         elif "in 'await' expression" in said or "can't be awaited" in said:
             said += ": the server answers at once, without `await`. What takes its time is `await ask(player, form)`, `await sleep(20)`, `await fetch(url)`"
+        elif isinstance(error, TypeError) and re.search(r"'(function|method)'", said) and (meant := _uncalled(error)):
+            said += f": {meant}"
         elif isinstance(error, NameError) and error.name and (meant := _instead_of(error)):
             said = f"NameError: there is no {error.name}: {meant}"
         lines.append(short(re.sub(r"^flint_plugin\.\w+\.", "", said)))
@@ -64,6 +66,16 @@ def trace(error: BaseException) -> str:
         if error is not None:
             lines.append("because of:")
     return "\n".join(lines[:-1] if lines[-1] == "because of:" else lines)
+
+
+def _uncalled(error) -> str | None:
+    """What lacks its brackets where a value was wanted: `for player in server.online_players`."""
+    line = next((frame.line for frame in reversed(traceback.extract_tb(error.__traceback__, limit=-30)) if not frame.filename.startswith((_SDK, "<", "/python/"))), None)
+    theirs = {brief for calls in _tables.theirs.values() for both in calls.items() for brief in both}
+    for of, name in re.findall(r"(?<![\w.])((?:\w+\.)*\w+)\.(\w+)\b(?!\s*\()", line or ""):
+        if name in _tables.functions if of == "server" else name in theirs:
+            return f"{of}.{name} is a function, and what it gives is {of}.{name}()"
+    return None
 
 
 def _call(name, of=None) -> str:
@@ -81,6 +93,8 @@ def _of_somebody(name, somebody) -> str | None:
     word, own = name.lower().replace("_", ""), _tables.reads.get(of, {})
     if word in own:
         return f"did you mean {own[word]}?"
+    if of == "EntityId" and (meant := _tables.reads["Entity"].get(word) or _tables.reads["Player"].get(word)):
+        return f"did you mean {meant}?"
     if type(somebody) is int and (word in _tables.reads["Entity"] or name in ("uuid", "kind", "location", "health", "name")):
         return "that number is the id of a player or another entity, and server.get_entity(id) says who that is"
     if type(somebody) is int and (call := next((theirs[name] for theirs in _tables.theirs.values() if name in theirs), None)):

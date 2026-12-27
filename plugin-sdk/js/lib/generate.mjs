@@ -352,6 +352,9 @@ export function declarations(api) {
     if (saying && member.name === 'spread' && real(api, member.type).name === 'vec3') return `number | ${is}`
     if (saying && member.name === 'color') return is.replace(/^number\b/, 'number | ColorName | `#${string}`')
     if (saying && name === 'template-placing' && member.name === 'turn') return `${is} | 0 | 90 | 180 | 270`
+    // (`uuidOf` in sdk/convert.js)
+    const somebody = '{ uuid: string } | number'
+    if (saying && ((name === 'follow-task' && member.name === 'whom') || (name === 'fighter' && member.name === 'defends') || (name === 'mob-task' && member.name === 'follow'))) return `${is} | ${somebody}`
     if (saying && data[name]?.includes(member.name)) return is.replace(/\bstring\b/, /^(custom-mob|disguise|spawn-entity|merge-entity-data)$/.test(name) ? 'string | EntityData' : 'string | GameData')
     return saying && times[name]?.includes(member.name) ? is.replace(/\bnumber\b/, 'Time') : is
   }
@@ -493,9 +496,13 @@ export function declarations(api) {
     const there = api.functions.filter(f => whereTheyAre(f.params.map(p => p.name)).length).map(f => callOf(f, true, ['at', 'only']))
     parts.push(`export interface ${of} {\n${[...all.filter(f => !fields.includes(briefly(camel(f.name)))).map(f => callOf(f, true)), ...there].join('')}}\n`)
   }
-  const toldOf = of => api.types.get(of).members.map(m => quoted(camel(m.name))).join(' | ')
-  parts.push(`/** The number of an entity, as \`server.spawnEntity(...)\` gives it. It is asked what the entity is asked: \`boss.addEffect('speed', '10s')\`. */
-export type EntityId = number & Omit<Entity, ${toldOf('entity')}> & Omit<Player, ${toldOf('player')}>\n`)
+  const fieldsOf = of => api.types.get(of).members.map(m => camel(m.name))
+  const toldOf = (of, but = []) => fieldsOf(of).filter(name => !but.includes(name)).map(quoted).join(' | ')
+  parts.push(`/** The number of an entity, as \`server.spawnEntity(...)\` gives it. It is asked what the entity is asked: \`boss.addEffect('speed', '10s')\`.
+ *  What it is like, \`boss.health\`, is asked for anew each time, and is \`undefined\` once it is gone. */
+export type EntityId = number & { readonly id: number }
+  & Readonly<Partial<Pick<Entity, ${toldOf('entity', ['id'])}>>> & Readonly<Partial<Pick<Player, ${toldOf('player', fieldsOf('entity'))}>>>
+  & Omit<Entity, ${toldOf('entity')}> & Omit<Player, ${toldOf('player')}>\n`)
   const events = api.events.map(e => {
     const answer = ts(e.result, true)
     // (What a case takes says by itself that it is meant: `onDamage: () => 2`.)

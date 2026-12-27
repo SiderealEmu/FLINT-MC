@@ -1,9 +1,11 @@
 """What an item, a block or a mob of a plugin hears of itself: `items={"wand": {"texture": ..., "on_use": use}}`. It is
 an event of the plugin that is only told of that one, as with `@on.interact(item="wand")`."""
 
+import asyncio
 from collections.abc import Mapping
 
-from . import _convert, on
+from . import _convert, on, server
+from ._loop import failed, loop
 from ._shapes import Wrongs, word_of
 
 #: By what an event is chosen for each sort of things, and what events are called there besides their own names.
@@ -45,9 +47,29 @@ def _hears(sort: str, name, thing, wrongs):
         event = short.get(key, key.removeprefix("on_"))
         if what in _convert.tables.about.get(event, ()):
             getattr(on, event)(**{what: name})(run)
+            if event == "entity_spawn":
+                _begins(on._handlers[event][-1], f"{key} of {name}")
             continue
         with wrongs:
             like = _OTHERS.get(word_of(key))
             meant = f"did you mean {like}? It" if like in short else a_thing
             raise TypeError(f"content.{sort}: there is no {key} of {name}: {meant} can have {', '.join(short)} and the events that name one")
     return {key: one for key, one in thing.items() if key not in own} if own else thing
+
+
+def _begins(run, what: str):
+    """A plugin is not asked about what it does itself, but its own mobs hear when they begin, whoever spawns them."""
+    if not (spawn := getattr(server, "spawn_entity", None)):
+        return  # (No file of the plugin's names it.)
+
+    def spawn_entity(*given, **named):
+        id = spawn(*given, **named)
+        if entity := server.get_entity(id):
+            try:
+                if asyncio.iscoroutine(said := run(entity)):
+                    loop.create_task(said, name=what)
+            except Exception as error:
+                failed(what, error)
+        return id
+
+    server.spawn_entity = spawn_entity

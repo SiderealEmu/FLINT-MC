@@ -42,6 +42,14 @@ def _read(text: str):
     return json.loads(text, object_hook=Kept)
 
 
+def _read_any(text: str):
+    # (What `server.storage_set` put there need not be JSON.)
+    try:
+        return _read(text)
+    except ValueError:
+        return text
+
+
 def _key(of) -> str:
     """What a row is called: a player's by their uuid."""
     name = of if isinstance(of, str) else getattr(of, "uuid", str(of) if type(of) is int else None)
@@ -285,12 +293,22 @@ class Table(MutableMapping):
 _tables = {}
 
 
+def _text(value) -> str:
+    return json.dumps(value, default=_plain, ensure_ascii=False, separators=(",", ":"))
+
+
 class Storage(MutableMapping):
     """Small things to keep, by name, as in a dict: whatever JSON can say, and places, items and the like.
 
-    `storage["round"] = 3`, `storage.get(player.uuid, 0)`, `storage["spawn"] = player.location`. A list or a dict that
-    you change has to be put back to be kept, but for those of a `table`.
+    `storage["round"] = 3`, `storage.get(player.uuid, 0)`, `storage["spawn"] = player.location`. A list or a dict from
+    there keeps itself, like the row of a `table`: `storage.setdefault("wins", {})[player] = 1`.
     """
+
+    def __init__(self):
+        # Lists and dicts that were looked at: `(mark, the row)`, and those that were changed since they were kept. (There is one of
+        # each, or what one part of the plugin does to it would be lost to the others.)
+        self._rows = {}
+        self._due = {}
 
     def table(self, name: str, fresh=_NONE) -> Table:
         """A table that keeps itself, for the top of a file: what you change in it is there after a restart, without
@@ -307,30 +325,64 @@ class Storage(MutableMapping):
         return _tables[name]
 
     def __getitem__(self, name: str):
+        name = _key(name)
+        if name in self._rows:
+            return self._rows[name][1]
         kept = server.storage_get(name)
         if kept is None:
             raise KeyError(name)
-        try:
-            return _read(kept)
-        except ValueError:
-            return kept
+        value = _read_any(kept)
+        if not isinstance(value, (dict, list)):
+            return value
+        mark = object()
+
+        def changed():
+            # (Who still has one that was deleted or replaced changes nothing.)
+            if self._rows.get(name, (None, None))[0] is mark:
+                if not self._due:
+                    loop.call_soon(self._save)
+                self._due[name] = True
+
+        self._rows[name] = mark, _watched(value, f"storage[{name!r}]", changed)
+        return self._rows[name][1]
+
+    def _save(self):
+        while self._due:
+            name, _ = self._due.popitem()
+            try:
+                server.storage_set(name, _text(self._rows[name][1]))
+            except server.ServerError as error:
+                failed(f"keeping storage[{name!r}]", error)
 
     def __setitem__(self, name: str, value):
-        server.storage_set(name, json.dumps(value, default=_plain, ensure_ascii=False, separators=(",", ":")))
+        name = _key(name)
+        server.storage_set(name, _text(value))
+        self._due.pop(name, None)
+        # (`storage["wins"] = wins`, by somebody who has it from here and thinks of saving.)
+        if name in self._rows and self._rows[name][1] is not value:
+            del self._rows[name]
 
     def __delitem__(self, name: str):
+        name = _key(name)
         if server.storage_get(name) is None:
             raise KeyError(name)
+        self._rows.pop(name, None)
+        self._due.pop(name, None)
         server.storage_delete(name)
 
     def __contains__(self, name) -> bool:
-        return server.storage_get(name) is not None
+        return server.storage_get(_key(name)) is not None
 
     def __iter__(self):
         return iter(server.storage_keys(""))
 
     def __len__(self) -> int:
         return len(server.storage_keys(""))
+
+    def setdefault(self, name: str, otherwise=None):
+        if name not in self:
+            self[name] = otherwise
+        return self[name]
 
     def keys(self, prefix: str = ""):
         return server.storage_keys(prefix)
