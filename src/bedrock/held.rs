@@ -77,6 +77,9 @@ const OFTEN: Duration = Duration::from_millis(700);
 const LED: [(u32, &str, f64); 3] = [(43, "q.mark_variant", 90.0), (104, "q.skin_id", 0.0), (2, "q.variant", -180.0)];
 /// How many of them are a degree.
 const FINE: f64 = 100.0;
+/// A turn of less than this (in hundredths of a degree) waits for more: a ship on the waves turns
+/// a little all the time, and hundreds of blocks would hear of it ten times a second.
+const LITTLE: i32 = 10;
 /// How fast a led body gets to a new angle: this share of what is left, in a second. (About as
 /// fast as clients bring an actor to its new place.)
 const FOLLOW: f64 = 15.0;
@@ -886,6 +889,9 @@ impl Told {
             same = pose.leads(&self.pose);
         }
         let old = (was.is_some()).then(|| self.pose.numbers());
+        if same && was == Some(by_left) && old.is_some_and(|old| close(old, pose.numbers())) {
+            return;
+        }
         if same {
             // (What the client has: small differences must not add up.)
             (pose.head, pose.size, pose.way, pose.hand) = (self.pose.head, self.pose.size, self.pose.way, self.pose.hand);
@@ -948,9 +954,24 @@ impl Told {
 
     /// Everything a client needs that has just got the fox.
     pub fn play(&self, id: i32) -> Vec<(u32, Vec<u8>)> {
-        let numbers = self.led.and_then(|_| self.numbers(id, None));
-        PLAYING.iter().map(|p| animate(id, *p, "")).chain(numbers).chain([self.set(id)]).collect()
+        let mut all: Vec<_> = self.again(id).collect();
+        if let Some(numbers) = self.led.and_then(|_| self.numbers(id, None)) {
+            all.insert(PLAYING.len(), numbers);
+        }
+        all
     }
+
+    /// What of that a client may have missed: it keeps an actor's numbers, but no animations of
+    /// one that it does not draw yet.
+    pub fn again(&self, id: i32) -> impl Iterator<Item = (u32, Vec<u8>)> {
+        PLAYING.into_iter().map(move |p| animate(id, p, "")).chain([self.set(id)])
+    }
+}
+
+/// Whether a body led by either numbers looks the same.
+fn close(a: [i32; 3], b: [i32; 3]) -> bool {
+    let round = (360.0 * FINE) as i32;
+    a.into_iter().zip(b).all(|(a, b)| ((a - b + round / 2).rem_euclid(round) - round / 2).abs() < LITTLE)
 }
 
 /// An armour stand's head turned by this much more than its pose has it.
@@ -1478,6 +1499,17 @@ pub(super) mod tests {
             near(drawn_at(state("rail", &[("shape", "north_south")]), q, [0.0; 3]), add([0.0, 0.5, 0.0], apply(&m, [0.0, -0.46875, 0.0])), 2e-3);
         }
         // An open trap door stands on the side it hangs from: its lower side goes there.
+        // A little turn waits until it is worth telling, and is told whole then.
+        let mut told = Told::piece(&standing(state("stone", &[]), turn(1, 0.0)).unwrap());
+        let mut tell = |deg: f32| {
+            let mut out = Vec::new();
+            told.turn_piece(1, &standing(state("stone", &[]), turn(1, deg)).unwrap(), &mut out);
+            (out.len(), told.pose.numbers()[2])
+        };
+        let first = tell(0.0).1;
+        assert_eq!([0.04, 0.08].map(|d| tell(d)), [(0, first); 2]);
+        let (n, now) = tell(0.12);
+        assert!(n == 1 && matches!((now - first).rem_euclid(36000), 11..=13 | 35987..=35989), "{n}: {first} to {now}");
         let hinge = drawn_at(state("oak_trapdoor", &[("facing", "north"), ("half", "bottom"), ("open", "true")]), turn(1, 0.0), [0.0, -0.5, 0.0]);
         near(hinge, [0.0, 0.5, 0.5], 2e-3);
         // A slab on a slab is a whole block; torches on a wall have an item too.
