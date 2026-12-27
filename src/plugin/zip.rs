@@ -4,6 +4,7 @@
 //! they are added), so a pack's hash only changes when its content does and clients keep
 //! using the copy they already downloaded.
 
+use super::earlier_pack::Earlier;
 use crate::skin::image::Image;
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
@@ -22,11 +23,18 @@ pub struct Zip {
     /// Folders already written (packs name the folders of their files, as zip tools do).
     dirs: Vec<String>,
     files: std::collections::BTreeSet<String>,
+    /// For a pack that older Java clients read as well.
+    pub earlier: Option<Earlier>,
 }
 
 impl Zip {
     pub fn new() -> Zip {
         Zip::default()
+    }
+
+    /// A pack for Java's game in all versions that may join.
+    pub fn for_java() -> Zip {
+        Zip { earlier: Some(Earlier::default()), ..Zip::default() }
     }
 
     /// Add a picture of a block or an item for Java's game, sized so that it halves well.
@@ -37,6 +45,13 @@ impl Zip {
     /// Add a file, with its folders. Text shrinks under deflate; data that does not
     /// (PNG is compressed already) is stored as it is.
     pub fn file(&mut self, name: &str, data: &[u8]) {
+        match self.earlier.as_mut().and_then(|e| e.file(name, data)) {
+            Some(files) => files.iter().for_each(|(name, data)| self.put(name, data)),
+            None => self.put(name, data),
+        }
+    }
+
+    fn put(&mut self, name: &str, data: &[u8]) {
         // (Which of two of one name counts is up to who reads the pack.)
         if !self.files.insert(name.to_string()) {
             debug_assert!(false, "a pack has two files {name}");

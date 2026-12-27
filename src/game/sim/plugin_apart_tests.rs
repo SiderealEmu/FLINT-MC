@@ -5,7 +5,7 @@ use super::redstone_tests::{TestSim, sim, st};
 use super::update::fl;
 use super::*;
 use crate::data::blocks::registry;
-use crate::data::java_blocks::{is_apart, is_known_by_look, shown, shown_moving};
+use crate::data::java_blocks::{apart_table, is_apart, is_known_by_look, shown, shown_moving};
 use crate::game::mirage::Mirages;
 use crate::game::mob::decor::moving;
 use crate::game::mob::types_gen::{id as ty, meta};
@@ -19,7 +19,7 @@ fn state(name: &str, way: u16) -> u16 {
 }
 
 fn drawn(s: &TestSim, mirages: &Mirages) -> Vec<([i32; 3], u16, [i32; 3])> {
-    drawn_in(&s.world, mirages, ChunkPos { x: 0, z: 0 }).into_iter().map(|(pos, Look { state, from })| (pos, state, from)).collect()
+    drawn_in(&s.world, mirages, ChunkPos { x: 0, z: 0 }, apart_table().unwrap()).into_iter().map(|(pos, Look { state, from })| (pos, state, from)).collect()
 }
 
 fn read_floats<const N: usize>(r: &mut Reader) -> [f32; N] {
@@ -72,21 +72,21 @@ fn blocks_past_the_last_state_are_shown_by_entities() {
     let pack = crate::plugin::zip::read(&all.java.zip);
     let file = |name: &str| pack.iter().find(|(n, _)| n == name).map(|(_, b)| String::from_utf8_lossy(b).into_owned()).unwrap_or_else(|| panic!("no {name}"));
     assert!(file("assets/m/items/look/machine.json").contains("m:block/machine"));
-    assert!(file("assets/m/models/item/look/window.json").contains("m:block/window"));
-    let number = all.look_number("m:look/window").unwrap();
-    assert!(file(&format!("assets/minecraft/models/item/{}.json", crate::data::items::ITEMS[stack.id as usize].name)).contains(&number.to_string()));
+    // Older clients know it by a number, of an item that has a tint if the look does.
+    let then = |look: &str| {
+        let (number, dyed) = all.look_number(look).unwrap();
+        let item = if dyed { crate::plugin::earlier_pack::DYED } else { crate::data::items::ITEMS[stack.id as usize].name };
+        let numbers: serde_json::Value = serde_json::from_str(&file(&format!("assets/minecraft/models/item/{item}.json"))).unwrap();
+        numbers["overrides"].as_array().unwrap().iter().find(|o| o["predicate"]["custom_model_data"] == number).unwrap()["model"].clone()
+    };
+    assert_eq!((then("m:look/window"), then("flint:cracks/9")), ("m:block/window".into(), "flint:block/cracks/9".into()));
     // So are the cracks in it, which have the tint of its picture where the client knows of that.
     let cracks = all.cracks_apart(state("m:machine", 3), 4, true);
     let looks = |stack: &ItemStack| stack.component("item_model").and_then(|t| t.as_str()).map(str::to_string);
     assert_eq!(looks(&cracks).as_deref(), Some("flint:cracks/4"));
     assert!(cracks.component("custom_model_data").is_some() && all.cracks_apart(state("m:machine", 3), 4, false).component("custom_model_data").is_none());
-    assert!(
-        file("assets/flint/items/cracks/4.json").contains("flint:block/cracks/4")
-            && file("assets/flint/models/item/cracks/9.json").contains("flint:block/cracks/9")
-    );
+    assert!(file("assets/flint/items/cracks/4.json").contains("flint:block/cracks/4"));
     assert!(file("assets/flint/models/block/cracks/4.json").contains("minecraft:block/destroy_stage_4"));
-    let last = all.look_number("flint:cracks/9").unwrap();
-    assert!((all.look_number("m:look/window").unwrap()..last - 9).all(|n| all.looks.iter().any(|l| all.look_number(l) == Some(n))));
     let carrier = file("assets/minecraft/blockstates/note_block.json");
     assert_eq!(carrier.matches("flint:block/hollow").count(), 1);
 

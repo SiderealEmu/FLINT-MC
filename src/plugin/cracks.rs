@@ -21,13 +21,8 @@ fn name(stage: u8) -> String {
     format!("{NAME}{stage}")
 }
 
-/// Which picture an `item_model` is.
-pub fn stage_of(id: &str) -> Option<usize> {
-    id.strip_prefix(NAME)?.parse().ok()
-}
-
-/// The names of the models, for clients that know no item definitions.
-pub fn models() -> impl Iterator<Item = String> {
+/// The names of the models.
+fn models() -> impl Iterator<Item = String> {
     (0..STAGES).map(|stage| format!("flint:block/cracks/{stage}"))
 }
 
@@ -95,8 +90,7 @@ mod tests {
     fn a_stack_names_its_picture() {
         let of = |s: ItemStack| s.component("item_model").and_then(|t| t.as_str()).map(str::to_string).unwrap();
         assert_eq!(of(stack(5, 3, None)), "flint:cracks/3");
-        assert_eq!(stage_of(&of(stack(5, 3, Some(1)))), Some(3));
-        assert_eq!((stage_of("flint:cracks/x"), stage_of("gems:look/s3")), (None, None));
+        assert_eq!(of(stack(5, 3, Some(1))), "flint:cracks/3");
         assert!(stack(5, 3, None).component("custom_model_data").is_none());
     }
 }

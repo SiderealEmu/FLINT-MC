@@ -67,10 +67,10 @@ pub fn by_name(name: &str) -> Option<u16> {
 
 /// `BlockParticleOption(ParticleTypes.BLOCK, state)`: crumbs of a block.
 pub fn of_block(state: u16) -> Particle {
-    // (Where a Java client's look of it is an entity's, bits of what that holds; and of some others
+    // (Where some Java client's look of it is an entity's, bits of what that holds; and of some others
     // the client would take the wrong ones.)
     let own = crate::plugin::content::get().filter(|_| crate::data::blocks::registry().is_custom(state));
-    let held = own.and_then(|c| if crate::data::java_blocks::is_apart(state) { c.look_apart(state).map(|look| look.0) } else { c.bits(state) });
+    let held = own.and_then(|c| if crate::data::java_blocks::is_held_apart(state) { c.look_apart(state).map(|look| look.0) } else { c.bits(state) });
     if let (Some(stack), Some(ty)) = (held, by_name("minecraft:item")) {
         let mut java = Vec::new();
         java.var(ty as i32);

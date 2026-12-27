@@ -109,7 +109,7 @@ pub fn glide(m: &mut Mob, patch: &Compound) -> bool {
 /// Settle whether Java clients are to know it as an item display (`Synced.apart`).
 pub fn settle_look(m: &mut Mob) {
     if m.ty == id::BLOCK_DISPLAY {
-        let apart = crate::data::java_blocks::is_apart(block_state(m));
+        let apart = crate::data::java_blocks::is_held_apart(block_state(m));
         m.data.set_apart(apart);
     }
 }
