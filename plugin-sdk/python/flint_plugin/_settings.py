@@ -25,8 +25,8 @@ class Settings(Mapping):
     `settings["welcome"] = False` changes one, in the owner's file, too. They are there from `on.enable`
     on, also in jobs and where land is made.
 
-    `Settings(welcome="Hi", max_homes=3, sounds=True)` names several, whose first values say what they are, and
-    `settings.max_homes` is `settings["max_homes"]`."""
+    `Settings(welcome="Hi", max_homes=3, sounds=True)` names several, whose first values say what they are (or
+    `tax={"default": 0.05, "min": 0, "max": 1, "description": "..."}`), and `settings.max_homes` is `settings["max_homes"]`."""
 
     _kinds: dict[str, str]
     _said: list[dict[str, Any]]
@@ -39,12 +39,35 @@ class Settings(Mapping):
         if "_kinds" not in vars(self):
             vars(self).update(_kinds={}, _said=[])
         for name, first in initial.items():
+            if isinstance(first, Mapping) and first.keys() & {"default", "initial", "options", "choices"} and first.keys() <= _OTHERS:
+                self._as_others(name, dict(first))
+                continue
             kind = next((kind for of, kind in _KINDS if isinstance(first, of)), None)
             if kind == "numbers" and first and all(isinstance(one, str) for one in first.values()):
                 kind = "words"
             if kind is None:
                 raise TypeError(f"the setting {name} is {first!r}, and has to be True or False, a number, a text, a list of texts, or a dict of numbers or texts")
             getattr(self, kind)(name, first)
+
+    def _as_others(self, name: str, said: dict[str, Any]):
+        """`{"type": "float", "default": 0.05, "min": 0, "max": 1, "description": "..."}`"""
+        about = said.get("description") or said.get("about") or ""
+        first = said.get("default", said.get("initial"))
+        least, most = said.get("min", said.get("least")), said.get("max", said.get("most"))
+        options = said.get("options") or said.get("choices")
+        kind = said.get("type")
+        kind = _TYPED.get(getattr(kind, "__name__", str(kind)).lower()) or next((kind for of, kind in _KINDS if isinstance(first, of)), None)
+        if options:
+            self.choice(name, options, about, initial=first)
+        elif kind == "secret":
+            self.secret(name, about)
+        elif first is None or kind is None:
+            raise TypeError(f"the setting {name} does not say what it is at first: {{'default': 5}}")
+        elif kind in ("whole", "number"):
+            whole = kind == "whole" if "type" in said else all(one is None or type(one) is int for one in (first, least, most))
+            (self.whole if whole else self.number)(name, first, about, least=least, most=most)
+        else:
+            getattr(self, kind)(name, first, about)
 
     def __bool__(self) -> bool:
         return True
@@ -135,6 +158,12 @@ class Settings(Mapping):
         return "settings"
 
 
+# How others say a setting, and what they call its kinds.
+_OTHERS = {"type", "default", "initial", "min", "max", "least", "most", "options", "choices", "description", "about"}
+_TYPED = {
+    **{kind: kind for kind in ("toggle", "whole", "number", "text", "secret", "time", "texts", "numbers", "words")},
+    "bool": "toggle", "boolean": "toggle", "int": "whole", "integer": "whole", "float": "number", "str": "text", "string": "text", "password": "secret", "duration": "time", "list": "texts", "dict": "numbers",
+}  # fmt: skip
 # How a setting is made whose first value is one of these.
 _KINDS = ((bool, "toggle"), (int, "whole"), (float, "number"), (str, "text"), ((list, tuple), "texts"), (Mapping, "numbers"))
 

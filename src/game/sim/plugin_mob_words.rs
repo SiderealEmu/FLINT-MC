@@ -262,17 +262,36 @@ impl Besides {
 
 /// Turns the plain words in the data of a `kind` (without `minecraft:`) into the game's.
 pub(super) fn in_the_games_words(kind: &str, data: &mut Compound) -> Result<Besides, String> {
-    turn(kind, data, true)
+    turn(kind, data, None)
 }
 
-/// The same while the server starts, when nobody may ask for blocks and items yet: those have to be written as the game has them.
-pub(crate) fn before_the_start(kind: &str, data: &mut Compound) -> Result<(), String> {
-    turn(kind, data, false)?.write(data);
+/// The same while the server starts, when nobody may ask for blocks and the items of plugins yet: blocks have to be written as the
+/// game has them, and an item that is not the game's is one of the plugin `whose`.
+pub(crate) fn before_the_start(whose: &str, kind: &str, data: &mut Compound) -> Result<(), String> {
+    turn(kind, data, Some(whose))?.write(data);
     Ok(())
 }
 
-fn turn(kind: &str, data: &mut Compound, things: bool) -> Result<Besides, String> {
-    let item = |value: Tag| if things { item(value) } else { Ok(value) };
+/// `early`: the plugin whose data it is, while the server starts.
+fn turn(kind: &str, data: &mut Compound, early: Option<&str>) -> Result<Besides, String> {
+    let item = |value: Tag| match (early, &value) {
+        (Some(whose), Tag::String(id)) => {
+            let own = !id.contains(':') && crate::data::items::item_id(id).is_none();
+            let mut one = Compound::new();
+            one.insert(
+                "id",
+                Tag::String(match own {
+                    _ if id.contains(':') => id.clone(),
+                    true => format!("{whose}:{id}"),
+                    false => format!("minecraft:{id}"),
+                }),
+            );
+            one.insert("count", Tag::Int(1));
+            Ok(Tag::Compound(one))
+        }
+        (Some(_), _) => Ok(value),
+        (None, _) => item(value),
+    };
     let mut besides = Besides::default();
     // (Displays are told where to go many times a second: nothing to turn in that.)
     if data.0.iter().all(|(k, _)| k == "transformation" || k == "text" || (k != "block_state" && NAMES.contains(&k.as_str()))) {
@@ -307,7 +326,7 @@ fn turn(kind: &str, data: &mut Compound, things: bool) -> Result<Besides, String
             }
             "BlockState" | "block_state" | "blockState" => {
                 let is = match &value {
-                    Tag::String(block) if things => crate::world::chunk::state_tag(block_state(block.as_str())?),
+                    Tag::String(block) if early.is_none() => crate::world::chunk::state_tag(block_state(block.as_str())?),
                     _ => value,
                 };
                 turned.insert(if key == "blockState" { "block_state" } else { key }, is);

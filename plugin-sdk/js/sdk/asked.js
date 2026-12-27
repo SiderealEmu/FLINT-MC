@@ -26,6 +26,9 @@ function there(one, values, at, only, params) {
 /** `${player} joined` */
 const named = Object.create(Object.prototype, { toString: { value() { return this.name }, writable: true, configurable: true } })
 
+/** What sets what the server said of somebody. */
+export const changes = { health: 'setHealth', food: 'setFood', level: 'setExperience', gameMode: 'setGameMode', location: 'teleport', heldItem: 'setSlot' }
+
 /**
  * What puts the calls to the players and entities in a value of the server's: `dresses(type)` is a function for values
  * of this type, or undefined if there are none in them. The records stay what they are: the calls are in what they
@@ -89,10 +92,12 @@ export function dresser({ types, theirs, functions }, server, places) {
   /**
    * Whoever has only the id of somebody asks the same: `server.spawnEntity('zombie', at)` is a number, and so is the
    * `killer` of an event, and `zombie.addEffect('speed', '10s')` is `server.addEffect(zombie, 'speed', '10s')`.
+   * `zombie.health` and all else that is known of them is asked for anew each time, and is undefined once they are gone.
    */
   function askedByIds() {
+    const now = id => server.getPlayer(id) ?? server.getEntity(id)
     const who = (id, name) => {
-      const found = server.getPlayer(id) ?? server.getEntity(id)
+      const found = now(id)
       if (!found) throw new Error(`${name}: nobody has the id ${id} (any more)`)
       return found
     }
@@ -103,6 +108,17 @@ export function dresser({ types, theirs, functions }, server, places) {
         const value = { [name](...values) { return isById ? sort[name].apply(Number(this), values) : who(Number(this), name)[name](...values) } }[name]
         Object.defineProperty(Number.prototype, name, { value, writable: true, configurable: true })
       }
+    }
+    for (const name in { ...types.Player[1], ...types.Entity[1] }) {
+      Object.defineProperty(Number.prototype, name, {
+        get() {
+          return name === 'id' ? Number(this) : now(Number(this))?.[name]
+        },
+        set() {
+          throw new Error(`${name} is only what the server said, and to set it changes nothing in the game${changes[name] ? `: ${changes[name]}(...) does` : ''}`)
+        },
+        configurable: true,
+      })
     }
   }
   return { sorts, dresses, askedByIds }

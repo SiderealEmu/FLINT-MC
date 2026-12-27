@@ -49,7 +49,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.152.0";
+pub const API_VERSION: &str = "0.153.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -5443,6 +5443,10 @@ impl server::Host for State {
 
     fn is_loaded(&mut self, pos: BlockPos) -> bool {
         self.seeing(pos.dimension, pos.x, pos.z).is_loaded(pos)
+    }
+
+    fn is_in_play(&mut self, pos: BlockPos) -> bool {
+        self.beside(pos).is_in_play(pos)
     }
 
     fn block_hardness(&mut self, block: String) -> Option<f32> {

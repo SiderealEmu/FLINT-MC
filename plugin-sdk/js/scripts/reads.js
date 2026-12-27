@@ -272,6 +272,15 @@ export function nothingThere({ types, kinds, told, gives, reads, theirs, there }
       if (ids[kind] === field) id = 'id'
       kind = members[field][0]
     } else {
+      // (`killer.name`, `server.spawnEntity('zombie', at).location.x`: whoever has only the id asks the same.)
+      const mayBe = kind === 's32' && (i === 0 || /^(id|by|cloud|dragon|source|target|thrower)$/.test(path[i - 1]))
+      const theirOwn = mayBe && [types.Entity[1], types.Player[1]].find(members => Object.hasOwn(members, field))
+      if (theirOwn) {
+        id = field === 'kind' && 'id'
+        kind = theirOwn[field][0]
+        of += `.${field}`
+        continue
+      }
       const [is, own] = kind === 'string' || sort === 'enum' ? ['a text', String] : ['s32', 'u32', 'u8', 'f32', 'f64'].includes(kind) ? ['a number', Number] : Array.isArray(kind) && kind[0] === 'list' && !/^[usf]\d/.test(kind[1]) ? ['a list', Array] : []
       if (!own || texts || field in own.prototype) return undefined
       // (`server.spawnEntity('zombie', at).addEffect('speed')`: whoever has only the id asks the same.)
@@ -279,14 +288,11 @@ export function nothingThere({ types, kinds, told, gives, reads, theirs, there }
       // (`attacker.heal(4)`, `server.spawnEntity('pig', at).addPassenger(player)`)
       const meant = kind === 's32' && called && i === path.length - 1 && asks(`entity.${field}(`, undefined, true)
       if (meant) return meant.replace(/\bentity\.(?=\w)/g, `${of}.`)
-      const mayBe = kind === 's32' && (i === 0 || /^(id|owner|target|vehicle|shooter)$/.test(path[i - 1]))
-      const isId = mayBe && (Object.hasOwn(types.Entity[1], field) || reads.Entity[field.toLowerCase()])
-      // (`killer.heldItem`: only players have one.)
-      const players = mayBe && !isId && (Object.hasOwn(types.Player[1], field) ? field : reads.Player[field.toLowerCase()])
-      const who = isId ? `, the id of an entity: server.getEntity(${of}) says who that is` : players ? `, the id of an entity: server.getPlayer(${of}) is the player, if it is one, and has ${players}` : ''
+      const other = mayBe && (reads.Entity[field.toLowerCase()] ?? reads.Player[field.toLowerCase()])
+      if (other) return `there is no ${of}.${field}: did you mean ${of}.${other}?`
       // (`onDeath(player, killer)`)
-      const asked = isEvent && !who && i === 0 && [name, field].find(one => told[what[0]][0] === 'player' && one !== 'player' && isAsked(theirs, there, 'Player', one))
-      return `there is no ${of}.${field}: ${of} is ${is}${who}${all}${asked ? `, and player.${asked}() says that` : ''}`
+      const asked = isEvent && i === 0 && [name, field].find(one => told[what[0]][0] === 'player' && one !== 'player' && isAsked(theirs, there, 'Player', one))
+      return `there is no ${of}.${field}: ${of} is ${is}${all}${asked ? `, and player.${asked}() says that` : ''}`
     }
     of += `.${field}`
   }

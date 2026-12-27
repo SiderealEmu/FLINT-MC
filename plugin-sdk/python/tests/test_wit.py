@@ -21,7 +21,7 @@ class Made(unittest.TestCase):
         stubs = generate.Stubs(API, build.defaults())
         for name in ("types", "server", "on"):
             compile(getattr(stubs, name)(), f"{name}.pyi", "exec")
-        self.assertIn("def send_message(player: HasId, message: str) -> None:", stubs.server())
+        self.assertIn("def send_message(player: HasId, message: Mapping[str, Any] | Sequence[str | Mapping[str, Any]] | str) -> None:", stubs.server())
         self.assertIn("def __init__(self, x: int, y: int, z: int, dimension: DimensionLike = 'overworld') -> None: ...", stubs.types())
 
 
@@ -69,9 +69,10 @@ class Unknown(unittest.TestCase):
 
         self.assertEqual(odd("join", "player.hp, player.health, player.location.world, player.name.upper(), player.held_item.amount", "player"), [f"there is no player.{a}: did you mean player.{b}?" for a, b in (("held_item.amount", "held_item.count"), ("hp", "health"), ("location.world", "location.dimension"))])
         self.assertEqual(
-            odd("damage", "who.foo, attacker.name, cause.type, amount.real", "who", "attacker", "cause", "amount"),
+            odd("damage", "who.foo, attacker.name, attacker.nam, attacker.location.world, cause.type, amount.real", "who", "attacker", "cause", "amount"),
             [
-                "there is no attacker.name: attacker is a number, the id of an entity: server.get_entity(attacker) says who that is (on.damage tells player, amount, cause, attacker)",
+                "there is no attacker.location.world: did you mean attacker.location.dimension?",
+                "there is no attacker.nam: attacker is a number (on.damage tells player, amount, cause, attacker)",
                 "there is no cause.type: cause is a text (on.damage tells player, amount, cause, attacker)",
                 "there is no who.foo: it has id, uuid, name, edition, location, game_mode, health, max_health, food, level, op_level, held_item, sneaking (on.damage tells player, amount, cause, attacker)",
             ],
@@ -80,7 +81,7 @@ class Unknown(unittest.TestCase):
             odd("damage", "attacker.heal(3), attacker.item_in_hand, attacker.set_health(3), player.device", "player", "attacker"),
             [
                 "there is no attacker.heal: did you mean attacker.set_health(...)?",
-                "there is no attacker.item_in_hand: attacker is a number, the id of an entity: server.get_player(attacker) is the player, if it is one (on.damage tells player, amount, cause, attacker)",
+                "there is no attacker.item_in_hand: did you mean attacker.held_item?",
                 "there is no player.device: a player has it: `edition`, and server.get_client says more (on.damage tells player, amount, cause, attacker)",
             ],
         )
@@ -90,6 +91,12 @@ class Unknown(unittest.TestCase):
             said = self.odd(f"{own}@on.entity_death\ndef x(entity): return entity.item.id == '{name}'")
             self.assertEqual(said, [f"plugin.py:4: entity.item.id is never '{name}': it is the whole id, '{whole}'"])
         self.assertEqual(odd("join", "player.game_mode == 'Survival' or player.game_mode == 'god'", "player"), ["player.game_mode is never 'god', but one of survival, creative, adventure, spectator"])
+        # What lacks its brackets.
+        self.assertEqual(
+            odd("death", "a = [i for i in player.inventory if i]; len(server.online_players); player.location.block.x; f'{player.killer}'; player.kick(player.name)", "player"),
+            [f"{one} is a function, and what it gives is {one}()" for one in ("player.inventory", "player.killer", "player.location.block", "server.online_players")],
+        )
+        self.assertEqual(odd("join", "after(5, player.clear_effects); run = player.kick; [player.inventory() for i in server.online_players()]", "player"), [])
         for code in ("player = other; player.hp", "[player.hp for player in other]", "f = lambda player: player.hp", "player.location.dimension == 'nether'", "player.__class__"):
             self.assertEqual(odd("join", code, "player"), [], code)
         self.assertEqual(self.odd("from flint_plugin import *\ndef x(player): player.hp"), [])

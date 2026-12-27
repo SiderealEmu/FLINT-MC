@@ -183,12 +183,14 @@ test('what is read of players and entities that is nowhere', async () => {
     'there is no player.heldItem.amount: did you mean player.heldItem.count?',
   ])
   assert.deepEqual(odd("onEntityDeath: (e, killer) => { if (killer && e.type === 'a') e.kind.startsWith('b'); setTimeout(() => e.pos, 5) }"), ['there is no e.type: did you mean e.kind?', 'there is no e.pos: did you mean e.location?'])
-  const [more, name] = odd('onDamage(player, amount, cause, attacker) { cause.type; attacker?.name; attacker + 1; amount.toFixed(2) }')
-  assert.match(name, /^there is no attacker.name: attacker is a number, the id of an entity: server.getEntity\(attacker\) says/)
-  assert.equal(more, 'there is no cause.type: cause is a text (onDamage is told player, amount, cause, attacker)')
+  assert.deepEqual(odd("onDamage(player, amount, cause, attacker) { cause.type; attacker?.name; attacker.location.world; attacker.kind === 'pig'; attacker + 1; amount.toFixed(2) }").sort(), [
+    "attacker.kind is never 'pig': it is the whole id, 'minecraft:pig'",
+    'there is no attacker.location.world: did you mean attacker.location.dimension?',
+    'there is no cause.type: cause is a text (onDamage is told player, amount, cause, attacker)',
+  ])
   assert.deepEqual([...new Set(odd("onDamage(player, amount, cause, attacker) { attacker.heal(3); attacker?.itemInHand?.id; player.data.coins }, onJoin(player) { server.spawnEntity('pig', player).heal(3) }"))], [
     'there is no attacker.heal: did you mean attacker.setHealth(...)?',
-    'there is no attacker.itemInHand: attacker is a number, the id of an entity: server.getPlayer(attacker) is the player, if it is one, and has heldItem (onDamage is told player, amount, cause, attacker)',
+    'there is no attacker.itemInHand: did you mean attacker.heldItem?',
     "player.data is a function, and keeps nothing: what a plugin keeps of each player is a table, storage.table('coins', 0)",
     'there is no server.spawnEntity(...).heal: did you mean server.spawnEntity(...).setHealth(...)?',
   ])

@@ -1,4 +1,5 @@
 // What somebody may have meant who wrote a name that there is not.
+import { changes } from './asked.js'
 
 /** How many letters have to change, come or go (two that changed places are one) to make `b` of `a`. */
 function apart(a, b) {
@@ -115,8 +116,6 @@ export function missing(of, name) {
   return `there is no ${of}.${name}${said ? `: ${said}` : all.length < 9 ? `, but ${all.join(', ')}` : ''}`
 }
 
-const changes = { health: 'setHealth', food: 'setFood', level: 'setExperience', gameMode: 'setGameMode', location: 'teleport', heldItem: 'setSlot' }
-
 /** What to write for `player.health = 20`, which changes nothing: it is only what the server said. */
 export function onlyTold(of, name) {
   if (!(Object.hasOwn(changes, name) || name === 'opLevel') || !/^(p|pl)$|player|entity|mob|victim|target|killer|attacker/i.test(of)) return undefined
@@ -141,13 +140,17 @@ export function askedOf(of, name, call) {
 
 /** What a function calls the things it is given: `heal(player, args) { ... }`. `undefined`: one is taken apart there. (`player2` is a
  * `player` in a function within another, once a plugin is built.) */
-export function paramsOf(run) {
-  const source = Function.prototype.toString.call(run)
-  const [params = ''] = [/^(?:async\s+)?([\w$]+)\s*=>/, /^[^(]*\(([^)]*)/].map(form => form.exec(source)?.[1]).filter(found => found !== undefined)
-  // (What waits for something is written another way before the engine gets it: `heal() { return $async(this, arguments, function* (player) {`.)
-  const own = /^\s*(\.\.\.\$a\s*)?$/.test(params) ? (/^[^(]*\([^)]*\)\s*(?:=>|\{\s*return)\s*\$async\([^(]*\(([^)]*)/.exec(source)?.[1] ?? '') : params
-  return own
+export const paramsOf = run =>
+  between(run)
     .replace(/\{[^}]*\}|\[[^\]]*\]/g, '')
     .split(',')
     .map(one => /^\s*([\w$]+?)\d*(?![\w$])/.exec(one)?.[1])
+/** Whether it takes what it is told in one, by its names: `({ player, npc }) => ...`. */
+export const takesParts = run => /^\s*\{/.test(between(run))
+/** What stands between the brackets of a function. */
+function between(run) {
+  const source = Function.prototype.toString.call(run)
+  const [params = ''] = [/^(?:async\s+)?([\w$]+)\s*=>/, /^[^(]*\(([^)]*)/].map(form => form.exec(source)?.[1]).filter(found => found !== undefined)
+  // (What waits for something is written another way before the engine gets it: `heal() { return $async(this, arguments, function* (player) {`.)
+  return /^\s*(\.\.\.\$a\s*)?$/.test(params) ? (/^[^(]*\([^)]*\)\s*(?:=>|\{\s*return)\s*\$async\([^(]*\(([^)]*)/.exec(source)?.[1] ?? '') : params
 }

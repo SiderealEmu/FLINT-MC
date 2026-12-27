@@ -156,8 +156,8 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   and `player.targetBlock(20)?.pos` and `player.targetEntity(20)` are what they look at. What stands without brackets, such as `player.health`, is what the server said when it gave you the
   player, and stays as it was.
 - What is spawned is given back as a number, its `id`, and so is the `killer` or the `attacker` of an event. Those can be asked the same:
-  `const boss = server.spawnEntity('zombie', at)`, `boss.addEffect('strength', '5m')`, `killer?.giveItem('diamond')`. What they are like
-  the server knows: `server.getEntity(boss)?.health`.
+  `const boss = server.spawnEntity('zombie', at)`, `boss.addEffect('strength', '5m')`, `killer?.giveItem('diamond')`. What they are
+  like is asked for each time, `boss.health`, `killer?.name`, `boss.location`, and is `undefined` once they are gone.
 - Where somebody's name or UUID is asked for, the player will do: `server.setOperator(player, 4)`, `player.addScore('kills')`.
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
 - Where ticks are asked for, a time will do: `server.addEffect(player, { id: 'speed', duration: '10s' })`,
@@ -169,8 +169,11 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   `'overworld'`.)
 - What can only be one thing need not be named: `{ title: 'Shop', buttons: ['Buy', 'Sell'] }` is a form with buttons, as
   `{ buttons: { title: 'Shop', buttons: ['Buy', 'Sell'] } }` is. A button can have its picture beside it:
-  `buttons: ['Bread', { text: 'Sword', picture: 'iron_sword' }]`. With no more than a title it is shorter still: `await player.ask('Sure?')`,
+  `buttons: ['Bread', { text: 'Sword', picture: 'iron_sword' }]`, and with `ask` what it does: `{ text: 'Home', onClick: ({ player }) => goHome(player) }`. With no more than a title it is shorter still: `await player.ask('Sure?')`,
   `await player.ask('Where to?', ['Home', 'Spawn'])`, `player.openMenu('Shop', ['bread', 'apple'], ({ slot }) => sell(slot))`.
+- Words can be as the game's `/tellraw` has them, wherever players read them: `player.sendMessage({ text: 'Hi ', color: 'gold', extra: ['there'] })`, the name
+  of an item, a title, what a command answers. In a message a click can do something, too: `[yes, ' or ', no]` with
+  `{ text: '[yes]', color: 'green', click: '/yes', hover: 'Off we go' }`, or with the game's own `click_event`. A list of plain texts is so many lines.
 - A colour is a name of the chat's or a dye's, `'#ff8800'` or `0xff8800`: `player.fadeScreen('black', 10, 20, 10)`, `{ id: 'leather_boots', color: 'red' }`.
 - What an item does, what a recipe takes and what lies in the land can stand beside the name:
   `{ name: 'bun', texture, food: { nutrition: 2, saturation: 0.4 } }`, `{ name: 'bun', shapeless: ['wheat', 'egg'], output: 'bun' }`.
@@ -248,7 +251,7 @@ export default plugin({
 ```
 
 - An item has `onUse`, `onHit`, `onEat`, `onDrink`, `onDrop`, `onPickup`, `onRelease` and `onBreak`; a block `onUse`, `onHit`,
-  `onBreak` and `onPlace`; a mob `onUse`, `onSpawn`, `onDamage` and `onDeath`.
+  `onBreak` and `onPlace`; a mob `onUse`, `onSpawn` (also when the plugin spawns it), `onDamage` and `onDeath`.
 - Every other event that names an item, a block or a mob can stand there by its own name (`onCraft`, `onRedstone`,
   `onTarget`), and so can what is done with the item in the hand: `onBlockBreak`, `onInteractEntity`.
 - It is asked before the plugin's own function for that event, which is not asked if this one returns something.
@@ -420,6 +423,7 @@ for (const { at, what } of buildingParts(corner, castle, { turn: 'right' })) {
 Each has its name, a `run` and, if you like, `description`, `usage`, `aliases`, `opLevel`, `permission`,
 `cooldown` and `complete`. `cooldown: '1d'` is how long each player waits until they can use it again: they are told how long that
 still is. It outlasts a restart, and does not begin when `run` returns `false`, says `refuse('No room')` or fails.
+`op: true` is the same as `opLevel: 2`: for operators.
 
 <!-- code: function homesOf(who: Player): string[] { return [] } function known(name: string): boolean { return true }
   function goHome(who: Player, name: string) {} -->
@@ -512,6 +516,47 @@ commands: {
 
 Each is a command of its own, with all that one can have, and words behind it again. `args` begins after its words. Who may not
 use the whole command gets to none of them, and `opLevel` and `permission` of one say who may use that one.
+
+## People and floating texts
+
+A shopkeeper and a sign in the air need no more than to be said. They are there as long as the plugin runs:
+
+```js
+import { plugin } from 'flint-plugin'
+
+let best = ['Steve 12', 'Alex 9']
+
+export default plugin({
+  name: 'Market',
+  version: '1.0.0',
+  npcs: {
+    keeper: {
+      at: { x: 10, y: 64, z: 3, yaw: 90 }, // or [10, 64, 3], or [10, 64, 3, 'nether']
+      name: '§6Otto',
+      skin: 'Notch',
+      watches: 8, // looks at the nearest player in 8 blocks
+      holds: 'diamond_sword',
+      onClick(player, npc) {
+        npc.swingArm()
+        player.sendMessage('Welcome!')
+      },
+    },
+  },
+  holograms: {
+    welcome: { at: [0, 66, 0], text: ['§6Welcome', 'to my server'] },
+    best: { at: [5, 66, 0], text: () => ['§eBest players', ...best], every: '10s' }, // asked again and again
+  },
+})
+```
+
+- Whole numbers for `x` and `z` are the middle of that block.
+- A person can have all that [`Npc`](../guide/mobs.md#people-who-are-no-players) has, `equipment: { head: 'golden_helmet' }`, and
+  `onHit` and `onSpawn` beside `onClick`. A text can have all that is said of a `text_display`: `scale: 2`, `see_through: true`,
+  `background: 0`.
+- The world does not keep them. If somebody does away with one, or its chunk goes and comes back, the plugin puts it there
+  again within a few seconds. So none stands there twice, and none is left behind when the plugin is gone.
+- For those whose places are found out only while the plugin runs, there are `server.spawnNpc` and
+  `server.spawnEntity('text_display', at, { text: 'Hi', billboard: 'center' })`.
 
 ## Settings for the server's owner
 
@@ -606,9 +651,10 @@ players take `player.uuid`: names change. What stands behind the table's own nam
 `{ coins: 0, friends: [] }`, or a function that makes it of its key; without it that is `undefined`. What you put in is copied:
 numbers, texts, `true` and `false`, lists, objects, places and items.
 
-For single things there are `storage.get(name, otherwise)`, `storage.set(name, value)`, `has`, `delete` and `keys(beginning)`. A list or an
-object from there has to be set again to be kept, once you changed it. All of it together can be 8 MiB. For more, and to look for
-things, there is the [database](../guide/data.md#a-database):
+A single thing is kept by its name, `storage.round = (storage.round ?? 0) + 1`, and what is changed in it is kept as in a table:
+`storage.wins ??= {}`, and then `storage.wins[player.uuid] = 1`. There are `storage.get(name, otherwise)`, `storage.set(name, value)`,
+`has`, `delete` and `keys(beginning)` as well; `get` gives a copy, which has to be set again to be kept, once you changed it. All of it
+together can be 8 MiB. For more, and to look for things, there is the [database](../guide/data.md#a-database):
 
 <!-- code: function reply(line: string) {} -->
 ```js
@@ -627,7 +673,34 @@ What the game counts itself needs no keeping: `player.statistic('deaths')`, `pla
 
 `content` holds lists, by the names of [`Content`](../guide/items.md#items-of-your-own): `items`, `blocks`, `recipes`,
 `loot`, `sounds`, `mobs`, `land`, `worldFiles` and so on. `tags` is there for ease:
-`tags: [{ kind: 'block', tag: 'logs', members: ['ruby_log'] }]`. [Short names](../guide/items.md#items-of-your-own) will do.
+`tags: { block: { logs: ['ruby_log'] } }`. [Short names](../guide/items.md#items-of-your-own) will do.
+
+All that is to be said of a thing can stand beside its name, and need not be in the part of it where the server looks for it:
+
+```js
+import { plugin } from 'flint-plugin'
+import ruby from './ruby.png'
+import crate from './crate.png'
+import crateTop from './crate_top.png'
+
+export default plugin({
+  content: {
+    items: {
+      ruby,
+      ruby_sword: { texture: ruby, attackDamage: 8, durability: 900, lore: 'Very sharp' },
+      ruby_pickaxe: { texture: ruby, tool: 'pickaxe', tier: 'diamond', durability: 1800 },
+      ruby_helmet: { texture: ruby, armor: 3 },
+      pie: { texture: ruby, nutrition: 8, eatTicks: '1s' },
+    },
+    blocks: { crate: { textures: { top: crateTop, side: crate }, hardness: 2, inventory: 27, drops: { item: 'ruby', count: [1, 3] } } },
+    mobs: { knight: { madeLike: 'zombie', health: 100, damage: 12, equipment: { hand: 'iron_sword' } } },
+    loot: { 'chests/simple_dungeon': [{ item: 'ruby', chance: 0.1, count: [1, 2] }] },
+    recipes: { ruby_sword: { shape: ['R', 'R', 'S'], ingredients: { R: 'ruby', S: 'stick' }, output: 'ruby_sword' } },
+  },
+})
+```
+
+Whatever of it cannot be meant is told all at once when the plugin is read, with what is meant most likely.
 
 Pictures, sounds, texts and JSON files can be imported (`.png`, `.ogg`, `.nbt`, `.bin` as bytes; `.txt`, `.sql`, `.html`,
 `.css`, `.svg`, `.mcfunction` as text; `.json` as what it holds).

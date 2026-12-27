@@ -1,5 +1,5 @@
 // Item menus whose clicks somebody waits for.
-import { convert, inFull, inSlots } from './convert.js'
+import { bySlots, convert, inFull, inSlots } from './convert.js'
 import { paramsOf } from './names.js'
 import { server } from './server.js'
 
@@ -11,14 +11,14 @@ const newest = new Map()
 /** What there is to say of a click, and of the end of a menu. */
 const all = { onClick: ['player', 'slot', 'item', 'click', 'menu'], onClose: ['player', 'items', 'menu'] }
 
-/** What is to be done for a click or as a menu goes, if it takes what it is given. */
-function doing(run, name) {
-  if (typeof run !== 'function') throw new TypeError(`openMenu: ${name} is what to do then. A function belongs there: ${name}({ player${name === 'onClick' ? ', slot, item' : ', items'} }) { ... }`)
+/** What is to be done for a click or as a menu goes, if it takes what it is given: what `call` tells it of. */
+export function doing(run, name, call = 'openMenu', given = all[name]) {
+  if (typeof run !== 'function') throw new TypeError(`${call}: ${name} is what to do then. A function belongs there: ${name}({ ${given.slice(0, name === 'onClick' ? 3 : 2).join(', ')} }) { ... }`)
   // (`onClick: (player, slot) => ...`: it is given what it names.)
   const names = paramsOf(run)
-  if (names[0] === 'player' && names.every(one => all[name].includes(one))) return told => run(...names.map(one => told[one]))
+  if (names[0] === 'player' && names.every(one => given.includes(one))) return told => run(...names.map(one => told[one]))
   if (run.length > 1 || /^\s*(?:async\s+)?(?:function\b\s*)?\w*\s*\(?\s*player\d*\s*(?:[,)]|=>)/.test(String(run))) {
-    throw new TypeError(`openMenu: ${name} is given one thing with all that it may want: ${name}: ${name === 'onClick' ? '({ player, slot, item, click, menu })' : '({ player, items, menu })'} => ...`)
+    throw new TypeError(`${call}: ${name} is given one thing with all that it may want: ${name}: ({ ${given.join(', ')} }) => ...`)
   }
   return run
 }
@@ -40,7 +40,7 @@ function shows(menu, does) {
   let items = menu?.items
   if (!items || typeof items !== 'object') return menu
   if ('item' in items) items = [items]
-  if (!Array.isArray(items)) return { ...menu, items: Object.fromEntries(Object.entries(items).map(([slot, item]) => [slot, plain(slot, item)])) }
+  if (!Array.isArray(items)) return { ...menu, items: Object.fromEntries(Object.entries(bySlots(items)).map(([slot, item]) => [slot, plain(slot, item)])) }
   return {
     ...menu,
     items: inSlots(items).map(({ onClick, ...there }) => {

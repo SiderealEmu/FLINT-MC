@@ -50,13 +50,41 @@ const BESIDE_AN_ITEM = `  /** This and what follows are among its \`components\`
 const BESIDE = {
   'camera-shot': '  /** What it looks at from there: a place, a player or a mob. */\n  lookAt?: LocationLike | Somewhere\n',
   border: '  /** Its middle: `[0, 0]`, a place, a player. */\n  center?: LocationLike | Somewhere | [x: number, z: number]\n',
+  // (What sdk/shapes.js puts where it belongs.)
+  'custom-item': "  /** The same as `armour: { protection }`, or as `armour`. */\n  armor?: number | ArmourSpec\n  /** Where armour is worn: `armour: { piece }`. */\n  slot?: 'head' | 'chest' | 'legs' | 'feet' | ArmourPiece\n",
+  'custom-block': `  /** Its pictures by its sides, in place of \`texture\`: \`{ top, side }\`, \`{ all, front }\`. */
+  textures?: { [side in 'all' | 'side' | 'top' | 'bottom' | 'end' | 'front' | 'back' | 'left' | 'right']?: Bytes }
+  /** The same as \`look: 'see-through'\`. */
+  transparent?: boolean
+  /** The same as \`hardness: -1\`. */
+  unbreakable?: boolean
+  /** The same as \`holds: { slots, opens: true }\`. */
+  inventory?: number
+`,
+  'custom-mob': `  /** Its attribute \`max_health\`. */
+  health?: number
+  /** Its attribute \`attack_damage\`. */
+  damage?: number
+  /** Its attribute \`movement_speed\`. */
+  speed?: number
+  /** Its attribute \`scale\`. */
+  scale?: number
+  /** What it wears and holds, among its \`data\`: \`{ hand: 'iron_sword', helmet: 'golden_helmet' }\`. */
+  equipment?: { [slot: string]: string | GameData }
+`,
+  'command-spec': '  /** The same as `opLevel: 2`: only for operators. */\n  op?: boolean\n',
+  'block-drop': '  /** `min` and `max`: `2`, or `[1, 3]`. */\n  count?: number | [least: number, most: number]\n',
+  'loot-entry': '  /** `minCount` and `maxCount`: `2`, or `[1, 3]`. */\n  count?: number | [least: number, most: number]\n',
+  'loot-pool': '  /** The only thing among its `entries`: `{ item, chance: 0.1, count: [1, 2] }`. */\n  item?: string\n  count?: number | [least: number, most: number]\n',
 }
+/** What of a thing can stand under its name alone: `items: { ruby: 'item/emerald' }`. */
+const SOLE = { 'custom-item': 'Bytes', 'custom-block': 'Bytes', 'custom-sound': 'Bytes' }
 /** What stands for these as well. */
 const ALSO = { 'button-picture': '  | (string & {})\n', dimension: '  | `${string}:${string}`\n', 'block-drops': '  | BlockDrop | Array<BlockDrop | string> | (string & {})\n', leftover: '  | (string & {})\n', 'npc-skin': '  | (string & {})\n', 'world-ground': "  | 'flat' | (string & {})\n" }
 const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point', flight: 'boolean', 'open-slot': 'number' }
 /** What scripts may leave out though the API wants it, and what it is then. */
 const titled = { 'display-name': "as its `name` says: 'Ruby Ore' for `ruby_ore`" }
-const SPARED = { 'custom-item': titled, 'custom-block': titled, 'custom-mob': titled, 'custom-enchantment': titled, drawing: { dimension: 'where `at` is, or the overworld' }, 'item-menu': { rows: 'as many as its slots need' } }
+const SPARED = { 'custom-item': titled, 'custom-block': { ...titled, texture: 'one of its `textures`' }, 'custom-mob': titled, 'custom-enchantment': titled, drawing: { dimension: 'where `at` is, or the overworld' }, 'item-menu': { rows: 'as many as its slots need' } }
 
 const known = (api, type) => {
   const found = api.types.get(type.name)
@@ -189,7 +217,7 @@ export function tables(api, unnamed = []) {
 /** What people call the fields of a record, or the last values of a call, with what is right, or with components for an item. */
 function saidOtherwise(api) {
   const name = of => (api.types.has(of) ? pascal(of) : camel(of))
-  const words = own => Object.entries(own).flatMap(([names, is]) => names.replaceAll('-', '').split(' ').map(one => [one, typeof is === 'string' ? camel(is) : is]))
+  const words = own => Object.entries(own).flatMap(([names, is]) => names.replaceAll('-', '').split(' ').map(one => [one, typeof is === 'string' ? inOurNames(is) : is]))
   return Object.fromEntries(Object.entries(otherwise).map(([of, own]) => [name(of), Object.fromEntries(words(own))]))
 }
 
@@ -198,9 +226,9 @@ function saidOtherwise(api) {
  * names functions as `{set-slot}`, those of the SDKs as `{+target-block}`, fields as `{.op-level}` and events as `{!chat}`). With each the others' names for it,
  * in small letters.
  */
+const inOurNames = text => (/^[a-z- ]+$/.test(text) ? text.split(' ').map(camel).join(' ') : text.replace(/\{([.!+]?)([a-z-]+)\}/g, (_, what, name) => (what === '.' || what === '+' ? camel(name) : what ? camel(`on-${name}`) : `server.${camel(name)}`)))
 export function insteadOf() {
-  const say = text => (/^[a-z- ]+$/.test(text) ? text.split(' ').map(camel).join(' ') : text.replace(/\{([.!+]?)([a-z-]+)\}/g, (_, what, name) => (what === '.' || what === '+' ? camel(name) : what ? camel(`on-${name}`) : `server.${camel(name)}`)))
-  return Object.fromEntries(Object.entries(instead).map(([meant, theirs]) => [say(meant), theirs.replaceAll('-', '')]))
+  return Object.fromEntries(Object.entries(instead).map(([meant, theirs]) => [inOurNames(meant), theirs.replaceAll('-', '')]))
 }
 
 // ----- the types -----
@@ -301,8 +329,8 @@ export function declarations(api) {
         // What has a name and more to it can stand under its name.
         if (saying && name?.name === 'name' && real(api, name.type).is === 'string') {
           // (`{ id: 'ruby', name: 'Ruby' }`)
-          const one = SPARED[item.name] === titled ? `${inner} | WithId<${inner}>` : inner
-          return `Array<${one}> | ${one} | Record<string, Omit<${inner}, 'name'> & { name?: string }>`
+          const one = SPARED[item.name]?.['display-name'] ? `${inner} | WithId<${inner}>` : inner
+          return `Array<${one}> | ${one} | Record<string, ${SOLE[item.name] ? `(Omit<${inner}, 'name'> & { name?: string }) | ${SOLE[item.name]}` : `Omit<${inner}, 'name'> & { name?: string }`}>`
         }
         // One alone will do.
         if (saying && (['string', 'named'].includes(item.is) || share(item))) return `${list} | ${inner}`
@@ -324,6 +352,12 @@ export function declarations(api) {
     if (saying && member.name === 'spread' && real(api, member.type).name === 'vec3') return `number | ${is}`
     if (saying && member.name === 'color') return is.replace(/^number\b/, 'number | ColorName | `#${string}`')
     if (saying && name === 'template-placing' && member.name === 'turn') return `${is} | 0 | 90 | 180 | 270`
+    // (`ofWords` in sdk/convert.js; what is called a name is mostly no words, but an id.)
+    const words = /^(message|title|subtitle|lore|reason|header|footer|motd|hover)$/.test(member.name) || (member.name === 'name' && /^(item-stack|npc|set-list-name|set-entity-name)$/.test(name))
+    if (saying && words && !name.startsWith('custom-') && name !== 'log') return is.replace(/\bstring\b(?!\[)/, 'Words').replace('string[]', 'Words[]')
+    // (`uuidOf` in sdk/convert.js)
+    const somebody = '{ uuid: string } | number'
+    if (saying && ((name === 'follow-task' && member.name === 'whom') || (name === 'fighter' && member.name === 'defends') || (name === 'mob-task' && member.name === 'follow'))) return `${is} | ${somebody}`
     if (saying && data[name]?.includes(member.name)) return is.replace(/\bstring\b/, /^(custom-mob|disguise|spawn-entity|merge-entity-data)$/.test(name) ? 'string | EntityData' : 'string | GameData')
     return saying && times[name]?.includes(member.name) ? is.replace(/\bnumber\b/, 'Time') : is
   }
@@ -372,7 +406,19 @@ export function declarations(api) {
     // `food: { ... }` of an item is its `behaviour: { food: { ... } }`.
     const short = saying && members.find(m => m.name === speaks[name])
     for (const one of short ? known(api, short.type).members.filter(one => one.type) : []) {
-      fields.push(`${comment([`The same as \`${camel(short.name)}: { ${camel(one.name)} }\`.`], '  ')}  ${camel(one.name)}?: ${ts(one.type, true)}\n`)
+      fields.push(`${comment([`The same as \`${camel(short.name)}: { ${camel(one.name)} }\`.`], '  ')}  ${camel(one.name)}?: ${ts(one.type, true)}${name === 'custom-item' ? ({ tool: ' | ToolKind', armour: ' | ArmourPiece' }[one.name] ?? '') : ''}\n`)
+    }
+    // (What only one of those parts has can stand beside the name as well: `inParts` in sdk/shapes.js.)
+    if (saying && name === 'custom-item') {
+      const parts = known(api, short.type).members.filter(one => one.type?.is === 'named' && known(api, one.type).kind === 'record').map(one => [one, known(api, one.type).members])
+      const taken = new Set([...members, ...known(api, { is: 'named', name: 'item-traits' }).members, ...known(api, short.type).members].map(one => one.name))
+      const only = one => !taken.has(one.name) && parts.filter(([, own]) => own.some(({ name }) => name === one.name)).length === 1
+      for (const [part, own] of parts) {
+        for (const one of own.filter(only)) {
+          const type = real(api, one.type).is === 'option' ? real(api, one.type).of : one.type
+          fields.push(`${comment([`The same as \`${camel(part.name)}: { ${camel(one.name)} }\`.`], '  ')}  ${camel(one.name)}?: ${timed(part.type.name, one, ts(type, true), true)}\n`)
+        }
+      }
     }
     // (So do its traits: `asItem` in sdk/convert.js.)
     for (const one of saying && name === 'custom-item' ? known(api, { is: 'named', name: 'item-traits' }).members : []) {
@@ -453,9 +499,13 @@ export function declarations(api) {
     const there = api.functions.filter(f => whereTheyAre(f.params.map(p => p.name)).length).map(f => callOf(f, true, ['at', 'only']))
     parts.push(`export interface ${of} {\n${[...all.filter(f => !fields.includes(briefly(camel(f.name)))).map(f => callOf(f, true)), ...there].join('')}}\n`)
   }
-  const toldOf = of => api.types.get(of).members.map(m => quoted(camel(m.name))).join(' | ')
-  parts.push(`/** The number of an entity, as \`server.spawnEntity(...)\` gives it. It is asked what the entity is asked: \`boss.addEffect('speed', '10s')\`. */
-export type EntityId = number & Omit<Entity, ${toldOf('entity')}> & Omit<Player, ${toldOf('player')}>\n`)
+  const fieldsOf = of => api.types.get(of).members.map(m => camel(m.name))
+  const toldOf = (of, but = []) => fieldsOf(of).filter(name => !but.includes(name)).map(quoted).join(' | ')
+  parts.push(`/** The number of an entity, as \`server.spawnEntity(...)\` gives it. It is asked what the entity is asked: \`boss.addEffect('speed', '10s')\`.
+ *  What it is like, \`boss.health\`, is asked for anew each time, and is \`undefined\` once it is gone. */
+export type EntityId = number & { readonly id: number }
+  & Readonly<Partial<Pick<Entity, ${toldOf('entity', ['id'])}>>> & Readonly<Partial<Pick<Player, ${toldOf('player', fieldsOf('entity'))}>>>
+  & Omit<Entity, ${toldOf('entity')}> & Omit<Player, ${toldOf('player')}>\n`)
   const events = api.events.map(e => {
     const answer = ts(e.result, true)
     // (What a case takes says by itself that it is meant: `onDamage: () => 2`.)
@@ -487,7 +537,7 @@ export function strayDefaults(api) {
   // (`armour` of an item is a case of its `behaviour`.)
   const caseOf = (of, name) => speaks[of] && known(api, api.types.get(of).members.find(m => m.name === speaks[of]).type).members.some(m => m.name === name)
   const strayFields = Object.entries(otherwise).flatMap(([of, own]) =>
-    Object.entries(own).flatMap(([names, is]) => [...(typeof is === 'string' && !has(of, is) && !caseOf(of, is) ? [is] : []), ...names.split(' ').filter(one => has(of, one))]).map(one => `${of}.${one}`))
+    Object.entries(own).flatMap(([names, is]) => [...(typeof is === 'string' && !is.includes(' ') && !has(of, is) && !caseOf(of, is) ? [is] : []), ...names.split(' ').filter(one => has(of, one))]).map(one => `${of}.${one}`))
   const strayReads = Object.entries(reads).flatMap(([of, own]) => Object.entries(own).flatMap(([names, is]) => [...(has(of, is.split('.')[0]) ? [] : [is]), ...names.split(' ').filter(one => has(of, one))]).map(one => `${of}.${one}`))
   const strayAsked = Object.values(notAskedOf).flatMap(names => names.split(' ').filter(name => !calls.has(name)))
   const straySpeaks = Object.entries(speaks).filter(([of, field]) => !has(of, field)).map(([of, field]) => `${of}.${field}`)

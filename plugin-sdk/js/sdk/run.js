@@ -7,7 +7,7 @@ import { events as known, kinds, others, told as toldOf, types } from 'flint:tab
 import './ask.js'
 import { commandsOf, functionsOf, partAt } from './commands.js'
 import { turnOf } from './cooldown.js'
-import { convert, inTicks, known as spoken, plain } from './convert.js'
+import { convert, inTicks, known as spoken, together } from './convert.js'
 import { heard, over, pack, unpack } from './jobs.js'
 import { LandChunk } from './land.js'
 import { socketNews, tcpNews } from './lines.js'
@@ -15,8 +15,11 @@ import { clicked, closed } from './menus.js'
 import { close, notOfCall } from './names.js'
 import { runJobs } from './promise.js'
 import { ownOf } from './own.js'
+import { areWords, clickable } from './parts.js'
 import { recipesOf } from './recipes.js'
 import { dresses, nowRunning, server, sorts } from './server.js'
+import { plain } from './shapes.js'
+import { standingOf } from './standing.js'
 import { asWritten, known as settings, settings as asTheyAre, settingsOf } from './settings.js'
 import { dueTask, startEarly } from './time.js'
 import { arrived, gone, landOf } from './waiting.js'
@@ -44,7 +47,10 @@ const besides = {
   clashes: ['conflicts', 'incompatible'],
   commands: ['command'],
   settings: ['config', 'configuration', 'setting', 'defaultConfig'],
+  "every('5s', () => { ... }) in `enable`": ['tick', 'ticks', 'schedule', 'scheduled', 'timer', 'timers', 'tasks', 'interval', 'intervals', 'cron', 'every'],
   content: ['contents'],
+  npcs: ['npc', 'people'],
+  holograms: ['hologram', 'floatingTexts', 'floatingText'],
   'enable() { ... }': ['init', 'initialize', 'start', 'setup', 'load', 'main', 'enabled', 'ready'],
   'disable() { ... }': ['stop', 'unload', 'shutdown', 'disabled'],
   'onJoin(player) { ... } and the other events, each beside `enable`': ['events', 'event', 'listeners', 'handlers', 'listen'],
@@ -101,9 +107,11 @@ function tagFile({ kind, tag, members }, i) {
   const [, namespace = 'minecraft', name] = /^#?(?:([^:]*):)?(.*)$/.exec(tag)
   return { path: `${namespace}/tags/${folders[kind]}/${name}.json`, contents: { values: members } }
 }
+// (`tags: { item: { gems: ['diamond'] } }`)
+const tagsIn = tags => (Array.isArray(tags) ? tags : Object.entries(tags).flatMap(([kind, own]) => Object.entries(own).map(([tag, members]) => ({ kind, tag, members: [members].flat() }))))
 function contentOf({ tags = [], worldFiles = [], ...rest }) {
   const files = new Map()
-  for (const file of tags.map(tagFile)) {
+  for (const file of tagsIn(tags).map(tagFile)) {
     const there = files.get(file.path)
     if (there) there.contents.values.push(...file.contents.values)
     else files.set(file.path, { ...file, contents: { values: [...file.contents.values] } })
@@ -114,13 +122,41 @@ function contentOf({ tags = [], worldFiles = [], ...rest }) {
 const contentGiven = () => (typeof plugin.content === 'function' ? plugin.content() : plugin.content) ?? {}
 // (That of a pack is read when the server asks for it, and not kept here: see scripts/pack.js.)
 const later = plugin.content?.later === true
-const [ours, ownEvents] = later ? [undefined, new Map()] : ownOf(contentGiven(), self.id, { kinds, told: toldOf }, at => server.getBlock(at))
 const withNames = adds => {
   for (const { name } of [...adds.items, ...adds.blocks, ...adds.mobs]) spoken.things.set(name, `${self.id}:${name}`)
   spoken.skins = new Set(adds.skins.map(skin => skin.name))
   return adds
 }
-const adds = later ? undefined : withNames(contentOf(ours))
+let [ownEvents, adds, standing] = [new Map()]
+together(tell => {
+  if (!later) {
+    const [ours, theirs] = ownOf(contentGiven(), self.id, { kinds, told: toldOf }, at => server.getBlock(at), tell)
+    ownEvents = theirs
+    tell(() => (adds = withNames(contentOf(ours))))
+  }
+  tell(() => (standing = standingOf(plugin)))
+  if (!later) tell(() => standing?.check())
+})
+for (const [event, what, fits, run] of standing.heard) ownEvents.set(event, [...(ownEvents.get(event) ?? []), { what, fits, run }])
+
+// A plugin is not asked about what it does itself, but its own mobs hear when they begin, whoever spawns them.
+const { spawnEntity } = server
+const beginnings = ownEvents.get('onEntitySpawn')
+if (beginnings) {
+  server.spawnEntity = (...given) => {
+    const id = spawnEntity(...given)
+    const entity = server.getEntity(id)
+    for (const { what, fits, run } of beginnings) {
+      if (!entity || !fits([entity])) continue
+      try {
+        run.call(plugin, entity)?.then?.(undefined, error => failed(what, error))
+      } catch (error) {
+        failed(what, error)
+      }
+    }
+    return id
+  }
+}
 
 const commands = commandsOf(plugin.commands ?? {})
 
@@ -263,7 +299,7 @@ function runCommand(sender, name, args) {
   const player = sender.tag === 'player' ? sender.val : undefined
   let now = true
   const reply = message => {
-    if (now) server.reply(message)
+    if (now && !(player && clickable(message))) server.reply(message)
     else if (player) server.sendMessage(player, message)
     else server.log('info', message)
   }
@@ -276,7 +312,7 @@ function runCommand(sender, name, args) {
   const heard = said => {
     if (said === false) turn?.back()
     // (`return lines`: each is a line.)
-    const lines = typeof said === 'string' ? [said] : Array.isArray(said) && said.every(line => typeof line === 'string') ? said : undefined
+    const lines = typeof said === 'string' || areWords(said) ? [said] : Array.isArray(said) && said.every(line => typeof line === 'string') ? said : undefined
     return lines ? lines.forEach(reply) : said
   }
   // (The server asks for what the whole command needs.)
@@ -313,6 +349,8 @@ function runCommand(sender, name, args) {
   // (Of `flag <flag>` the second is the one that has a name.)
   const isWord = ([name], i) => part.fixed.has(name) && !(name in part.none && said.findLastIndex(([other]) => other === name) === i)
   const told = part.typed ? said.filter((one, i) => !isWord(one, i)).map(([, value]) => value) : part.whole ? [args] : args
+  // (`args.amount` is as good as `amount`.)
+  for (const name in given) if (!(name in args)) Object.defineProperty(args, name, { value: given[name], writable: true, configurable: true })
   // Whoever wrote the command thought of players only.
   const noPlayer = error => {
     turn?.back()
@@ -479,6 +517,7 @@ export function enable() {
     for (const reason of runJobs()) failed('enable', reason)
     if (error) throw error[0]
     started = true
+    standing.start(call)
   } catch (error) {
     throw trace(error)
   }

@@ -2,8 +2,8 @@
 import { version } from 'flint:tables'
 import { convert, dimensionId } from './convert.js'
 import { things } from './names.js'
-import { server } from './server.js'
-import { read, table } from './table.js'
+import { isRunning, server } from './server.js'
+import { readAny, single, table } from './table.js'
 import { landOf, waitFor } from './waiting.js'
 
 export { Area } from './area.js'
@@ -39,32 +39,41 @@ export function whenLoaded(from, to = from) {
   return waitFor('land', landOf(chunks))
 }
 
+const kept = single()
 const store = {
   get(key, otherwise) {
-    const kept = server.storageGet(key)
-    if (kept === undefined) return otherwise
-    try {
-      return read(kept)
-    } catch {
-      return kept
-    }
+    kept.save()
+    const text = server.storageGet(key)
+    return text === undefined ? otherwise : readAny(text)
   },
-  set: (key, value) => server.storageSet(key, JSON.stringify(value)),
-  has: key => server.storageGet(key) !== undefined,
-  delete: key => server.storageDelete(key),
-  keys: (prefix = '') => server.storageKeys(prefix),
+  set(key, value) {
+    const text = JSON.stringify(value)
+    kept.forget(key)
+    server.storageSet(key, text)
+  },
+  has: key => kept.known(key),
+  delete(key) {
+    kept.forget(key)
+    server.storageDelete(key)
+  },
+  keys(prefix = '') {
+    kept.save()
+    return server.storageKeys(prefix)
+  },
   table,
 }
-/** Small things to keep, by name: numbers, texts, lists, objects, whatever JSON can say. */
+/** Small things to keep, by name: numbers, texts, lists, objects, whatever JSON can say. `storage.wins ??= {}` is one of
+ *  them, too, and keeps itself like the row of a table. */
 export const storage = new Proxy(store, {
-  get(all, name) {
-    if (name in all || typeof name !== 'string' || ['then', 'toJSON'].includes(name)) return all[name]
-    throw new TypeError(`there is no storage.${name}: storage.get('${name}') reads what is kept by that name`)
+  get: (all, name) => (name in all || typeof name !== 'string' || ['then', 'toJSON'].includes(name) ? all[name] : kept.rows[name]),
+  set(all, name, value) {
+    if (name in all) throw new TypeError(`storage.${name} is a function: storage.set('${name}', ...) keeps something by that name`)
+    kept.rows[name] = value
+    return true
   },
-  // (It would be gone with the next start.)
-  set(_, name) {
-    throw new TypeError(`storage.${name} = ... keeps nothing: storage.set('${name}', ...) does`)
-  },
+  deleteProperty: (all, name) => (name in all ? false : delete kept.rows[name]),
+  // (What looks for mistakes asks as well, before there is a server.)
+  has: (all, name) => name in all || (typeof name === 'string' && isRunning() && kept.known(name)),
 })
 
 const toDb = value => {

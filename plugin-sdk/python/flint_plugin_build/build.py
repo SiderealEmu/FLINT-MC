@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .generate import Stubs, asked_of_them, briefly, instead_of, is_there, read_defaults, read_otherwise, tables
-from .reads import brought_in, reads_in
+from .reads import as_values, brought_in, reads_in
 from .wit import Api, pascal, read_wit, snake, wit_of
 
 HERE = Path(__file__).resolve().parent
@@ -113,7 +113,9 @@ class Built:
 
 # Calls that the SDK has in it for all plugins (one only in what it says), and what one uses of it that needs them.
 LOOKS = ["looking_at", "target_block", "target_entity"]
-BEHIND: dict[str, list[str]] = {"create_world": [], "eye_location": LOOKS, "get_block": [], "http_send": ["fetch"], "inventory": ["equipment"], "player_by_uuid": ["get_player"], "raycast": LOOKS, "set_inventory": ["clear_inventory"], "set_slot": ["set_equipment"], "show_form": ["ask"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
+STANDS = ["npc(", "hologram("]
+CLICKS = ["click", "clickEvent", "click_event", "hover", "hoverEvent", "hover_event", "MessagePart"]
+BEHIND: dict[str, list[str]] = {"broadcast_parts": CLICKS, "send_parts": CLICKS, "create_world": [], "eye_location": LOOKS, "get_block": ["on_use", "on_interact"], "spawn_npc": ["npc("], "set_equipment": ["npc("], "spawn_entity": ["hologram("], "merge_entity_data": ["hologram("], "set_saved": STANDS, "is_in_play": STANDS, "http_send": ["fetch"], "inventory": ["equipment"], "player_by_uuid": ["get_player"], "raycast": LOOKS, "set_inventory": ["clear_inventory"], "set_slot": ["set_equipment"], "show_form": ["ask"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
 
 
 def named_in(folder: Path) -> Callable[[str], bool]:
@@ -132,6 +134,7 @@ def named_in(folder: Path) -> Callable[[str], bool]:
                 if re.search(r"\b(getattr|vars|dir)\(\s*server\b|\bserver\.__", text):
                     return lambda name: True
                 words.update(re.findall(r"\w+", text))
+                words.update(re.findall(r"(?<!\.)\b(?:npc|hologram)\(", text))
                 asked.update(re.findall(r"\.\s*(\w+)\s*\(", text))  # (`mob.remove()` is `server.remove_entity(mob)`.)
                 if re.search(r"\binteract\([^)]*\bblock\s*=", text):
                     words.add("get_block")  # (Which block that is, is asked of the server: flint_plugin/on.py.)
@@ -241,6 +244,11 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
         theirs = any(isinstance(node, ast.Name) and node.id == "server" and isinstance(node.ctx, ast.Store) or isinstance(node, ast.arg) and node.arg == "server" for node in nodes)
         if theirs or not ours & {"server", "*"}:
             continue
+        # (`for player in server.online_players`)
+        values = as_values(tree)
+        for node in nodes:
+            if node in values and isinstance(node.value, ast.Name) and node.value.id == "server" and node.attr in known:
+                odd.append((file, node.lineno, f"server.{node.attr} is a function, and what it gives is server.{node.attr}()"))
         for node in nodes:
             call = node.func if isinstance(node, ast.Call) else None
             if not isinstance(call, ast.Attribute) or not isinstance(call.value, ast.Name) or call.value.id != "server":

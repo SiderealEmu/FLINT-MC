@@ -17,6 +17,32 @@ OF_CALLS = {"player", "args", "given", "command", "sender", "reply", "refuse"}
 OF_PYTHON = {"string": str, "f32": float, "f64": float, "list": list, "bool": bool} | dict.fromkeys(("s32", "u32", "u8", "u16", "s64", "u64"), int)
 
 
+# What wants a value and is given one, and never a function.
+_OF_VALUES = {"all", "any", "dict", "enumerate", "float", "int", "iter", "len", "list", "max", "min", "next", "print", "reversed", "round", "set", "sorted", "str", "sum", "tuple", "zip"}
+
+
+def as_values(tree: ast.AST) -> set[ast.Attribute]:
+    """What stands where only a value makes sense: `player.inventory` in `for item in player.inventory`, which lacks its `()`."""
+    found = []
+    for node in ast.walk(tree):
+        match node:
+            case ast.For() | ast.AsyncFor() | ast.comprehension():
+                found.append(node.iter)
+            case ast.Call(func=ast.Name(id=name)) if name in _OF_VALUES:
+                found += node.args
+            case ast.FormattedValue() | ast.Subscript() | ast.Attribute():
+                found.append(node.value)
+            case ast.Compare():
+                found += [node.left, *node.comparators]
+            case ast.BinOp():
+                found += [node.left, node.right]
+            case ast.UnaryOp():
+                found.append(node.operand)
+            case ast.If() | ast.While() | ast.IfExp():
+                found.append(node.test)
+    return {node for node in found if isinstance(node, ast.Attribute)}
+
+
 def reads_in(tree: ast.AST, api: Api, reads: dict[str, dict[str, str]], asked: Callable[[str, str, str], str | None], block: Callable[[int, str, str], None]) -> Iterator[tuple[int, str]]:
     """What to say of a file, with the lines. `reads`: what others call what there is to read. `asked(sort, name, what)`:
     empty if a player or an entity can be asked that, or what somebody meant. `block(line, name, text)` hears of the blocks that something is compared with: only
@@ -67,11 +93,10 @@ def _of(run, event: str | None, params, calls, api: Api, reads, asked, block):
         if not isinstance(node, ast.Attribute) or not (of := type_of(node.value)):
             return None
         type, name, _ = of
-        type = _whole(api, type)
-        if not type or type.kind != "named" or (record := api.known(type)).kind != "record":
-            return None
-        member = next((member for member in record.members if snake(member.name) == node.attr), None)
-        return member and (api.real(member.type), f"{name}.{node.attr}", "id" if (record.name, member.name) in IDS else member.name == "block")
+        for record in _records(api, _whole(api, type), name):
+            if member := next((member for member in record.members if snake(member.name) == node.attr), None):
+                return api.real(member.type), f"{name}.{node.attr}", "id" if (record.name, member.name) in IDS else member.name == "block"
+        return None
 
     def one_of(node, at: str):
         of = type_of(node)
@@ -91,6 +116,7 @@ def _of(run, event: str | None, params, calls, api: Api, reads, asked, block):
         elif isinstance(node, (ast.For, ast.comprehension)):
             stands_for(node.target, one_of(node.iter, ""))
 
+    values = as_values(run)
     call = takes[0] if is_command and takes and takes[0] not in things and takes[0] not in times else None
     ofs = {snake(member.name) for member in api.types["player"].members}
     for node in ast.walk(run):
@@ -102,6 +128,8 @@ def _of(run, event: str | None, params, calls, api: Api, reads, asked, block):
         if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and (of := type_of(node.value)):
             if said := _missing(api, reads, asked, _whole(api, of[0]), of[1], node.attr):
                 yield node.lineno, said + ("" if "did you mean" in said or not event or of[1].split(".")[0] not in given else told)
+            elif node in values and _is_asked(api, asked, _whole(api, of[0]), of[1], node.attr):
+                yield node.lineno, f"{of[1]}.{node.attr} is a function, and what it gives is {of[1]}.{node.attr}()"
         for side, texts in _compared(node):
             if not (of := type_of(side)):
                 continue
@@ -135,10 +163,28 @@ def brought_in(tree: ast.AST) -> set[str]:
     return {name.value for name in names if isinstance(name, ast.Constant) and isinstance(name.value, str)}
 
 
+# (A name that a plugin gave, what a call gave, or a field with somebody's id.)
+_OF_SOMEBODY = re.compile(r"^\w+$|[)\]]$|\.(id|by|cloud|dragon|source|target|thrower)$")
+
+
 def _whole(api: Api, type: Type | None) -> Type | None:
     while type and type.kind == "option":
         type = api.real(type.of[0])
     return type
+
+
+def _records(api: Api, type: Type | None, name: str) -> list:
+    """The records whose fields something of this type has."""
+    if type and type.kind == "s32" and _OF_SOMEBODY.search(name):
+        # (`killer.name`, `boss.location.x`: whoever has only the id asks the same.)
+        return [api.types["entity"], api.types["player"]]
+    return [record] if type and type.kind == "named" and (record := api.known(type)).kind == "record" else []
+
+
+def _is_asked(api: Api, asked, type: Type | None, name: str, attr: str) -> bool:
+    """Whether that is a function of theirs, and nothing that is just there."""
+    records = _records(api, type, name)
+    return not any(snake(member.name) == attr for record in records for member in record.members) and any(asked(pascal(record.name), name, attr) == "" for record in records)
 
 
 def _missing(api: Api, reads, asked, type: Type | None, name: str, attr: str) -> str | None:
@@ -151,13 +197,15 @@ def _missing(api: Api, reads, asked, type: Type | None, name: str, attr: str) ->
             return None
         if type.kind == "s32" and "" in (asked("Entity", name, attr), asked("Player", name, attr)):
             return None  # (`server.spawn_entity("zombie", at).add_effect("speed")`: whoever has only the id asks the same.)
-        is_id = type.kind == "s32" and ("." not in name or name.rpartition(".")[2] in ("id", "owner", "target", "vehicle", "shooter")) and (attr in reads["Entity"] or attr in ("name", "kind", "uuid", "location", "health"))
-        ids = type.kind == "s32" and re.search(r"\)$|(^|\.)(attacker|by|entity|killer|shooter|source|target|thrower|vehicle)$", name)
-        is_player = ids and not is_id and (attr in [snake(member.name) for member in api.types["player"].members] or attr.lower().replace("_", "") in reads["Player"])
-        if ids and not is_id and not is_player and (meant := asked("Entity", name, attr)):
-            return f"{said}: {meant}"  # (`attacker.heal(4)`)
-        what = {str: "a text", list: "a list", bytes: "bytes"}.get(own, "a number")
-        return f"{said}: {name} is {what}" + (f", the id of an entity: server.get_entity({name}) says who that is" if is_id else f", the id of an entity: server.get_player({name}) is the player, if it is one" if is_player else "")
+        if theirs := _records(api, type, name):
+            if any(snake(member.name) == attr for record in theirs for member in record.members):
+                return None
+            word = attr.lower().replace("_", "")
+            if meant := reads["Entity"].get(word) or reads["Player"].get(word):
+                return f"{said}: did you mean {name}.{meant}?"
+            if meant := asked("Entity", name, attr):
+                return f"{said}: {meant}"  # (`attacker.heal(4)`)
+        return f"{said}: {name} is {({str: 'a text', list: 'a list', bytes: 'bytes'}.get(own, 'a number'))}"
     known = api.known(type)
     if known.kind != "record" or attr in (fields := [snake(member.name) for member in known.members]):
         return None

@@ -182,17 +182,17 @@ def tables(api: Api, defaults: dict, unnamed: Iterable[str] = ()) -> str:
 
 
 def said_otherwise(api: Api, defaults: dict) -> dict[str, dict]:
-    """What people call the fields of a record, with what is right, or with components for an item."""
+    """What people call the fields of a record, with what is right (a name, or a sentence), or with a sample of where it belongs."""
 
-    def right(of, own):
-        if of == "item-stack" and not isinstance(own, str):
-            return own
-        # (`{"held": ...}` is about the behaviour of an item. Python has classes for what belongs there.)
-        field = snake(own if isinstance(own, str) else next(iter(own)))
-        return field if any(snake(m.name) == field for m in api.types[of].members) else snake(defaults["speaks-for"][of])
+    def right(own):
+        if isinstance(own, str):
+            return in_our_names(own) if " " in own else snake(own)
+        if isinstance(own, list):
+            return [right(one) if isinstance(one, dict) else one for one in own]
+        return {re.sub("(?<=[a-z])(?=[A-Z])", "_", key).lower(): right(one) if isinstance(one, (dict, list)) else one for key, one in own.items()}
 
     return {
-        pascal(of): {name.replace("-", ""): right(of, own) for names, own in fields.items() for name in names.split()}
+        pascal(of): {name.replace("-", ""): right(own) for names, own in fields.items() for name in names.split()}
         for of, fields in defaults.get("said-otherwise", {}).items()
         if of in api.types
     }
@@ -203,18 +203,20 @@ def read_otherwise(defaults: dict) -> dict[str, dict[str, str]]:
     return {pascal(of): {name.replace("-", ""): snake(is_) for names, is_ in own.items() for name in names.split()} for of, own in defaults.get("read-otherwise", {}).items()}
 
 
-def instead_of(defaults: dict) -> dict[str, str]:
-    """What does here what other servers' functions do: names of functions with spaces between them, or a sentence. With
-    each the others' names for it, in small letters without `_`."""
+def in_our_names(text: str) -> str:
+    """Names of functions with spaces between them, or a sentence that has some, as Python writes them."""
 
     def name(found):
         what, one = found.groups()
         return snake(one) if what in (".", "+") else f"on.{snake(one)}" if what else f"server.{snake(one)}"
 
-    def say(meant):
-        return snake(meant) if re.fullmatch("[a-z- ]+", meant) else re.sub(r"\{([.!+]?)([a-z-]+)\}", name, meant)
+    return snake(text) if re.fullmatch("[a-z- ]+", text) else re.sub(r"\{([.!+]?)([a-z-]+)\}", name, text)
 
-    return {say(meant): theirs.replace("-", "") for meant, theirs in defaults.get("instead", {}).items()}
+
+def instead_of(defaults: dict) -> dict[str, str]:
+    """What does here what other servers' functions do: names of functions with spaces between them, or a sentence. With
+    each the others' names for it, in small letters without `_`."""
+    return {in_our_names(meant): theirs.replace("-", "") for meant, theirs in defaults.get("instead", {}).items()}
 
 
 # ----- what editors read -----
@@ -277,8 +279,14 @@ class Stubs:
             return f"float | {said}"
         if member.name == "color" and said.startswith("int"):
             return f"str | {said}"
+        if (name, member.name) in (("follow-task", "whom"), ("fighter", "defends")):
+            return f"Player | Entity | EntityId | {said}"  # (`BY_UUID` in flint_plugin/_convert.py.)
         if name == "template-placing" and member.name == "turn":
             return f"{said} | Literal[0, 90, 180, 270]"
+        # (`_OF_WORDS` in flint_plugin/_convert.py; what is called a name is mostly no words, but an id.)
+        words = member.name in ("message", "title", "subtitle", "lore", "reason", "header", "footer", "motd", "hover") or member.name == "name" and name in ("item-stack", "npc", "set-list-name", "set-entity-name")
+        if words and "str" in said and not name.startswith("custom-") and name != "log":
+            return f"Mapping[str, Any] | Sequence[str | Mapping[str, Any]] | {said}"
         if member.name in self.defaults.get("data", {}).get(name, ()):
             return f"Mapping[str, object] | {said}"
         return f"str | {said}" if member.name in self.defaults.get("times", {}).get(name, ()) else said
@@ -363,6 +371,12 @@ class Stubs:
         if name in OF_PLACES:
             return OF_PLACES[name]
         both = {**those.get("Player", {}), **those.get("Entity", {})} if name == "EntityId" else those.get(name, {})
+        if name == "EntityId":
+            fields = {}
+            for member in (member for of in ("entity", "player") for member in self.api.types[of].members):
+                is_ = self.of(member.type, False).removesuffix(" | None")
+                fields.setdefault(snake(member.name), is_ if member.name == "id" else f"{is_} | None")
+            out += "".join(f"    @property\n    def {field}(self) -> {is_}: ...\n" for field, is_ in fields.items())
         for brief, f in [*both.items(), *((snake(f.name), f) for f in self.api.functions if both and is_there(f))]:
             result = f.result.of[0] if f.result and f.result.kind == "result" else f.result
             params = self.params(f, ("at", "only") if is_there(f) else (f.params[0].name,))
@@ -444,7 +458,7 @@ class Stubs:
         all = ["EntityId", "Ok", "Err", *(pascal(named.name) for named in self.api.types.values() if named.kind != "alias")]
         parts = [HEAD, TYPES.replace("__all__ = []", f"__all__ = {all!r}")]
         parts += [self.named(named) for named in self.api.types.values() if named.kind != "alias"]
-        about = "The number of an entity, as `server.spawn_entity(...)` gives it. It is asked what the entity is asked: `boss.add_effect('speed', '10s')`."
+        about = "The number of an entity, as `server.spawn_entity(...)` gives it. It is asked what the entity is asked: `boss.add_effect('speed', '10s')`. What it is like, `boss.health`, is asked for anew each time, and is `None` once it is gone."
         parts.append(f'class EntityId(int):\n    """{about}"""\n{self.asked("EntityId")}')
         return "\n".join(parts)
 
@@ -667,7 +681,7 @@ def stray_defaults(api: Api, defaults: dict) -> list[str]:
         if of in (speaks := defaults.get("speaks-for", {})):
             field = next(m for m in api.types[of].members if m.name == speaks[of])
             own = [*own, *(m.name for m in api.known(field.type).members)]
-        stray += [f"{of}.{one}" for names, right in fields.items() for one in [*([right] if isinstance(right, str) and right not in own else ()), *(name for name in names.split() if name in own)]]
+        stray += [f"{of}.{one}" for names, right in fields.items() for one in [*([right] if isinstance(right, str) and " " not in right and right not in own else ()), *(name for name in names.split() if name in own)]]
     for of, fields in defaults.get("read-otherwise", {}).items():
         stray += [f"{of}.{one}" for names, is_ in fields.items() for one in [*([] if is_.split(".")[0] in all[of] else [is_]), *(name for name in names.split() if name in all[of])]]
     told = {e.name for e in api.events} | {"enable", "disable", "every"}
