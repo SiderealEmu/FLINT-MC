@@ -146,6 +146,22 @@ class Says(unittest.TestCase):
             t.Dimension.MOON
         self.assertEqual([one for one in self.run_.take() if one != ("dimensions",)], [])
 
+    def test_buttons_with_their_pictures(self):
+        t = self.t
+        self.server.show_form(3, {"title": "Shop", "buttons": ["Bread", {"text": "Sword", "picture": "iron_sword"}]})
+        form = self.run_.take()[-1][2].value
+        self.assertEqual((form.buttons, form.pictures), (["Bread", "Sword"], [None, t.ButtonPicture.Item("iron_sword")]))
+        self.server.show_form(3, t.ButtonForm("Shop", "", [{"text": "Gem", "picture": t.ButtonPicture.Icon("gem")}]))
+        self.assertEqual(self.run_.take()[-1][2].value.pictures, [t.ButtonPicture.Icon("gem")])
+        wrongs = {
+            "show_form: form.value has 'content', which means nothing there: did you mean body?": {"title": "Shop", "content": "Buy!", "buttons": ["Bread"]},
+            "show_form: form.value.buttons[0] has 'image', which means nothing there: it can have text, picture": {"title": "Shop", "buttons": [{"text": "Bread", "image": "x"}]},
+        }
+        for said, wrong in wrongs.items():
+            with self.assertRaises(TypeError) as caught:
+                self.server.show_form(3, wrong)
+            self.assertIn(said, str(caught.exception))
+
     def test_words_of_a_command(self):
         run = Run(
             """

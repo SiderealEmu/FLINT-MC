@@ -131,10 +131,30 @@ def text(value, where):
     return value if value.isascii() else value.encode("utf-8", "replace").decode()
 
 
-def of_item(key: str) -> str | None:
-    """What to write for something an item has under another name, or in its components."""
-    own = tables.of_items.get(key.lower().replace("_", "").replace("-", ""))
-    return own and f"did you mean {own if isinstance(own, str) else f'components={own!r}'}?"
+def called_here(name: str, key: str) -> str | None:
+    """What to write for something a record has under another name. (Most of what an item can have is in its components.)"""
+    own = tables.otherwise.get(name, {}).get(key.lower().replace("_", "").replace("-", ""))
+    return own if own is None or isinstance(own, str) else f"components={own!r}"
+
+
+def with_pictures(form, where):
+    """A button can have its picture beside it: `{"text": "Sword", "picture": "iron_sword"}`."""
+    has = form if isinstance(form, dict) else vars(form)
+    buttons = has.get("buttons")
+    if not isinstance(buttons, (list, tuple)) or not any(isinstance(button, Mapping) for button in buttons):
+        return form
+    texts, pictures = [], list(has.get("pictures") or ())
+    pictures += [None] * (len(buttons) - len(pictures))
+    for i, button in enumerate(buttons):
+        if isinstance(button, Mapping):
+            if odd := [key for key in button if key not in ("text", "picture")]:
+                if where is None:
+                    raise Again
+                raise TypeError(f"{where}.buttons[{i}] has {odd[0]!r}, which means nothing there: it can have text, picture")
+            pictures[i] = button.get("picture") or pictures[i]
+            button = button.get("text")
+        texts.append(button)
+    return raw.ButtonForm(**{**has, "buttons": texts, "pictures": pictures})
 
 
 def in_data(value) -> str:
@@ -333,6 +353,8 @@ def record(name: str, fields):
     other = also_takes.get(name, lambda value: None)
 
     def convert(value, where):
+        if name == "ButtonForm" and isinstance(value, (dict, cls)):
+            value = with_pictures(value, where)
         if type(value) is not cls:
             given = value
             if isinstance(value, dict):
@@ -342,9 +364,8 @@ def record(name: str, fields):
                             raise Again
                         from difflib import get_close_matches
 
-                        if name == "ItemStack" and (said := of_item(str(key))):
-                            raise TypeError(f"{where} has {key!r}, which means nothing there: {said}")
-                        meant = get_close_matches(str(key), names, 1)
+                        own = called_here(name, str(key))
+                        meant = [own] if own else get_close_matches(str(key), names, 1)
                         raise TypeError(f"{where} has {key!r}, which means nothing there: {f'did you mean {meant[0]}? It' if meant else 'it'} can have {some(names)}")
                 if name in TITLED and isinstance(value.get("name"), str):
                     # (`ruby_ore` is a Ruby Ore.)
@@ -405,7 +426,7 @@ def drops_named(value):
 
 
 # (`leaves="bowl"`)
-as_named = {"BlockDrops": drops_named, "Leftover": lambda value: raw.Leftover_Item(value) if isinstance(value, str) else None}
+as_named = {"BlockDrops": drops_named, "ButtonPicture": lambda value: raw.ButtonPicture_Item(value) if isinstance(value, str) else None, "Leftover": lambda value: raw.Leftover_Item(value) if isinstance(value, str) else None}
 
 
 def variant(name: str, cases):
@@ -433,6 +454,11 @@ def variant(name: str, cases):
         if isinstance(value, Mapping) and value:
             # `{"title": ..., "buttons": [...]}` can only be a form with buttons.
             fits = [cls for cls in speaks_for if fields[cls].issuperset(value)]
+            if len(fits) != 1:
+                # (What is most like `{"title": ..., "content": ..., "buttons": ...}` is told what is wrong with it.)
+                shared = sorted(((len(fields[cls].intersection(value)), i) for i, cls in enumerate(speaks_for)), reverse=True)
+                if shared and shared[0][0] > (shared[1][0] if len(shared) > 1 else 0):
+                    fits = [list(speaks_for)[shared[0][1]]]
             if len(fits) == 1:
                 return convert(speaks_for[fits[0]](value), where)
         if isinstance(value, str) and (found := plain.get(spelled(value)) or named(value)) is not None:

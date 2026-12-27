@@ -150,7 +150,8 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 - What a call takes last can be named, and in any order: `server.sendTitle(player, 'Go!', { stay: '1m' })`,
   `server.spawnParticle('crit', player, { count: 50, spread: 1 })`.
 - What can only be one thing need not be named: `{ title: 'Shop', buttons: ['Buy', 'Sell'] }` is a form with buttons, as
-  `{ buttons: { title: 'Shop', buttons: ['Buy', 'Sell'] } }` is.
+  `{ buttons: { title: 'Shop', buttons: ['Buy', 'Sell'] } }` is. A button can have its picture beside it:
+  `buttons: ['Bread', { text: 'Sword', picture: 'iron_sword' }]`.
 - One thing alone will do for a list of one: `lore: 'Very old'`, `needs: { id: 'bank' }`.
 - What has a name or a number and one thing more can be an object: `enchantments: { sharpness: 5 }`,
   `openMenu(player, { title: 'Shop', rows: 1, items: { 0: 'diamond', 8: 'bread' } })`,

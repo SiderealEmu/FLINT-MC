@@ -110,6 +110,7 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - What has a name or a number and one thing more can be a dict: `enchantments={"sharpness": 5}`,
   `open_menu(player, title="Shop", rows=1, items={0: "diamond", 8: "bread"})`,
   `server.set_inventory(player, {0: "iron_sword", 39: "iron_helmet"})`.
+- A button of a form can have its picture beside it: `buttons=["Bread", {"text": "Sword", "picture": "iron_sword"}]`.
 - What a block drops, or a chest holds, can be just named: `drops="ruby"`,
   `drops=["ruby", BlockDrop("stick", chance=0.5)]`.
 - What is as usual can be left out at the end of a call: `server.send_title(player, "Go!")`,

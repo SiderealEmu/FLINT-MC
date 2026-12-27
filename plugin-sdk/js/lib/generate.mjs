@@ -15,13 +15,13 @@ export const witPath = join(api, 'wit', 'flint.wit')
 // from too. A list, a flag and an optional field are not there: they are empty, false and none
 // unless that file says otherwise. Whatever else is missing in it has to be given. (`calls`: the
 // same of what calls take at their end.)
-const { calls: ends, times, data, 'of-items': ofItems, elsewhere, instead, ...defaults } = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
+const { calls: ends, times, data, 'said-otherwise': otherwise, elsewhere, instead, ...defaults } = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
 
 /** The numbers of players and other entities: these take the player or the entity as well. */
 const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner', 'player', 'shooter', 'target', 'vehicle', 'viewer', 'who'])
 
 /** What stands for these as well. */
-const ALSO = { dimension: '  | `${string}:${string}`\n', 'block-drops': '  | BlockDrop | Array<BlockDrop | string> | (string & {})\n', leftover: '  | (string & {})\n' }
+const ALSO = { 'button-picture': '  | (string & {})\n', dimension: '  | `${string}:${string}`\n', 'block-drops': '  | BlockDrop | Array<BlockDrop | string> | (string & {})\n', leftover: '  | (string & {})\n' }
 const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point', 'block-drop': 'string', 'loot-entry': 'string' }
 /** What scripts may leave out though the API wants it, and what it is then. */
 const titled = { 'display-name': "as its `name` says: 'Ruby Ore' for `ruby_ore`" }
@@ -116,8 +116,15 @@ export function tables(api, unnamed = []) {
   const events = Object.fromEntries(api.events.map(e => [camel(e.name), compact(api, e.result)]))
   // What else plugins may call an event, as other servers do.
   const others = Object.fromEntries(Object.entries(elsewhere).map(([word, meant]) => [camel(word), meant.map(camel)]))
-  const out = { version: api.version, types, functions, events, others, unnamed, instead: insteadOf(), ofItems: Object.entries(ofItems).map(([names, own]) => [names.replaceAll('-', '').split(' '), own]) }
+  const out = { version: api.version, types, functions, events, others, unnamed, instead: insteadOf(), otherwise: saidOtherwise(api) }
   return Object.entries(out).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)}\n`).join('')
+}
+
+/** What people call the fields of a record, or the last values of a call, with what is right, or with components for an item. */
+function saidOtherwise(api) {
+  const name = of => (api.types.has(of) ? pascal(of) : camel(of))
+  const words = own => Object.entries(own).flatMap(([names, is]) => names.replaceAll('-', '').split(' ').map(one => [one, typeof is === 'string' ? camel(is) : is]))
+  return Object.fromEntries(Object.entries(otherwise).map(([of, own]) => [name(of), Object.fromEntries(words(own))]))
 }
 
 /**
@@ -234,6 +241,7 @@ export function declarations(api) {
   }
 
   const timed = (name, member, is, saying) => {
+    if (saying && name === 'button-form' && member.name === 'buttons') return 'Array<string | { text: string, picture?: ButtonPicture }>'
     if (saying && member.name === 'spread' && real(api, member.type).name === 'vec3') return `number | ${is}`
     if (saying && data[name]?.includes(member.name)) return is.replace(/\bstring\b/, 'string | GameData')
     return saying && times[name]?.includes(member.name) ? is.replace(/\bnumber\b/, 'Time') : is
@@ -334,8 +342,10 @@ export function strayDefaults(api) {
     const events = [...meant.matchAll(/\{!([a-z-]+)\}/g)].map(([, name]) => `on-${name}`)
     return [...ours.filter(name => !calls.has(name)), ...events.filter(name => !told.has(name)), ...theirs.split(' ').filter(name => calls.has(name))]
   })
+  const strayFields = Object.entries(otherwise).flatMap(([of, own]) =>
+    Object.entries(own).flatMap(([names, is]) => [...(typeof is === 'string' && !has(of, is) ? [is] : []), ...names.split(' ').filter(one => has(of, one))]).map(one => `${of}.${one}`))
   const stray = Object.entries(defaults).flatMap(([type, fields]) => Object.keys(fields).filter(field => !all.get(type)?.has(field)).map(field => `${type}.${field}`))
   // (Only the last values of a call can be left out.)
   const last = new Map(api.functions.map(f => [f.name, new Set(f.params.filter((_, i, left = whenLeftOff(api, f)) => left[i] !== undefined).map(p => p.name))]))
-  return [...stray, ...strayTimes, ...strayWords, ...strayCalls, ...Object.entries(ends).flatMap(([call, values]) => Object.keys(values).filter(value => !last.get(call)?.has(value)).map(value => `${call}(${value})`))]
+  return [...stray, ...strayFields, ...strayTimes, ...strayWords, ...strayCalls, ...Object.entries(ends).flatMap(([call, values]) => Object.keys(values).filter(value => !last.get(call)?.has(value)).map(value => `${call}(${value})`))]
 }

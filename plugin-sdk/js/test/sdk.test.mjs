@@ -138,7 +138,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   say('', (s, p) => s.sendMessage([p], 'x'))
   say('', (s, p) => s.teleport(p, { x: 1, y: 2, z: 3, world: 'nether' }))
   assert.deepEqual(errors.map(line => line.slice('onJoin failed: TypeError: '.length)), [
-    'addEffect: effect has "ticks", which means nothing there: it can have id, amplifier, duration, particles',
+    'addEffect: effect has "ticks", which means nothing there: did you mean duration? It can have id, amplifier, duration, particles',
     'giveItem: player is "Holder", not a player or its id: ask server.findPlayer(...) for it (giveItem takes player, item)',
     'removeEntity: id is "63e21151-f282-3ed8-b57c-75da3ac886a3", not an entity or its id: ask server.entityByUuid(...) for it',
     'playSound: sound is { id, name, uuid, opLevel, location }, not a text (playSound takes sound, at, volume, pitch, only)',
@@ -210,6 +210,34 @@ test('how a command is written, as its help says it', async () => {
   for (const [said, why] of Object.entries(wrongs)) await assert.rejects(forms(said), why)
 })
 
+test('buttons with their pictures, and fields under other names', async () => {
+  const { plugin, take } = await run(`import { server } from 'flint-plugin'
+  export default {
+    onJoin(player) {
+      server.showForm(player, { title: 'Shop', buttons: ['Bread', { text: 'Sword', picture: 'iron_sword' }, { text: 'Gem', picture: { icon: 'gem' } }] })
+      server.showForm(player, { buttons: { title: 'Shop', buttons: ['Bread'], pictures: ['bread'] } })
+      const wrongs = [
+        () => server.showForm(player, { title: 'Shop', content: 'Buy!', buttons: ['Bread'] }), () => server.showForm(player, { title: 'Shop', buttons: [{ text: 'Bread', image: 'bread' }] }),
+        () => server.showForm(player, { title: 'Sure?' }), () => server.showForm(player, { title: 'Sure?', message: 'Really', yes: 'Y', no: 'N' }), () => server.setBossBar(player, 'x', { title: 'x', percent: 0.5 }),
+      ]
+      for (const wrong of wrongs) try { wrong(); console.log('no') } catch (error) { console.log(error.message) }
+    },
+  }`)
+  plugin.enable()
+  plugin.events.onJoin(player)
+  const calls = plain(take())
+  const form = { title: 'Shop', body: '', buttons: ['Bread', 'Sword', 'Gem'], pictures: [null, { tag: 'item', val: 'iron_sword' }, { tag: 'icon', val: 'gem' }] }
+  assert.deepEqual(calls[0], ['showForm', 7, { tag: 'buttons', val: form }])
+  assert.deepEqual(calls[1][2].val.pictures, [{ tag: 'item', val: 'bread' }])
+  assert.deepEqual(calls.slice(2).map(call => call[2]), [
+    'showForm: form.buttons has "content", which means nothing there: did you mean body? It can have title, body, buttons, pictures',
+    'showForm: form.buttons.buttons[0] has "image", which means nothing there: it can have text, picture',
+    'showForm: form is { title }, not one of buttons, confirm, input (showForm takes player, form)',
+    'showForm: form.confirm has "message", which means nothing there: did you mean body? It can have title, body, yes, no',
+    'setBossBar: bar has "percent", which means nothing there: did you mean progress? It can have title, progress, color, style',
+  ])
+})
+
 test('some slots of many', async () => {
   const { plugin, take } = await run(`import { server } from 'flint-plugin'
   export default {
@@ -261,7 +289,7 @@ test('what a call takes besides can be named', async () => {
   ])
   assert.deepEqual(calls.slice(5).map(call => call[2]), [
     'sendTitle takes no "fadein": did you mean fadeIn? What can be named there is subtitle, fadeIn, stay, fadeOut',
-    'spawnParticle takes no "amount": what can be named there is count, spread, speed, only',
+    'spawnParticle takes no "amount": did you mean count? What can be named there is count, spread, speed, only',
     'setVelocity: velocity is 1, not an object with x, y, z (setVelocity takes id, velocity)',
     'setEquipment: item has "item", which means nothing there: did you mean id? It can have id, count, name, lore, enchantments, damage, components',
     'spawnNpc: npc.skin is "Steve", not one of default, player, custom, textures: did you mean { player: "Steve" } or { custom: "Steve" }?',

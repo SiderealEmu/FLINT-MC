@@ -1,7 +1,7 @@
 // What a plugin says, made into exactly what the server takes: what was left out is filled in,
 // shorter ways to say a thing are spelled out, and whatever cannot be meant is told in words. (A
 // wrong value that got past here would stop the plugin.)
-import { ofItems, types } from 'flint:tables'
+import { otherwise, types } from 'flint:tables'
 import { close } from './names.js'
 import { utf8 } from './text.js'
 
@@ -42,11 +42,15 @@ const inTicks = time => {
 /** So many ticks: a number of them, or `'30s'`, `'10m'`, `'1h 30m'`. */
 export const ticks = (time, where) => (typeof time === 'string' ? (inTicks(time) ?? wrong(where, aTime, time)) : time)
 
-const notThere = (where, key, fields) => {
+/** What is right for somebody who says `key` about a `name`, a record or a call. */
+const calledHere = (name, key) => {
+  const [own, word] = [otherwise[name] ?? {}, key.toLowerCase().replace(/[-_]/g, '')]
+  return Object.hasOwn(own, word) ? own[word] : undefined
+}
+const notThere = (where, key, fields, name) => {
   if (where === null) throw again
+  const own = calledHere(name, key)
   // (Most of what an item can have is in its components.)
-  const word = key.toLowerCase().replace(/[-_]/g, '')
-  const own = fields === types.ItemStack?.[1] ? ofItems.find(([names]) => names.includes(word))?.[1] : undefined
   if (isObject(own)) throw new TypeError(`${where} has "${key}", which means nothing there: did you mean components: ${JSON.stringify(own)}?`)
   const [meant] = own ? [own] : close(key, Object.keys(fields))
   throw new TypeError(`${where} has "${key}", which means nothing there: ${meant ? `did you mean ${meant}? It` : 'it'} can have ${Object.keys(fields).join(', ')}`)
@@ -82,7 +86,19 @@ const titled = value => {
   if (!isObject(value) || typeof value.name !== 'string' || value.displayName !== undefined) return value
   return { ...value, displayName: value.name.replaceAll('_', ' ').replace(/(^| )[a-z]/g, c => c.toUpperCase()) }
 }
+// A button can have its picture beside it: `{ text: 'Sword', picture: 'iron_sword' }`.
+const withPictures = (form, where) => {
+  if (!Array.isArray(form?.buttons) || !form.buttons.some(isPlain)) return form
+  const buttons = form.buttons.map((button, i) => {
+    if (!isPlain(button)) return { text: button }
+    const odd = Object.keys(button).find(key => key !== 'text' && key !== 'picture')
+    if (odd !== undefined) notThere(where === null ? null : nth(inside(where, 'buttons'), i), odd, { text: 1, picture: 1 })
+    return button
+  })
+  return { ...form, buttons: buttons.map(({ text }) => text), pictures: buttons.map(({ picture }, i) => picture ?? form.pictures?.[i]) }
+}
 const alsoTakes = {
+  ButtonForm: withPictures,
   CustomItem: titled, CustomBlock: titled, CustomMob: titled, CustomEnchantment: titled,
   ItemStack: value => (typeof value === 'string' ? { id: value } : value),
   BlockDrop: asItem, LootEntry: asItem,
@@ -107,6 +123,7 @@ const asNamed = {
     if (Array.isArray(value) || Array.isArray(value?.items)) return { several: value.items ?? value }
     return typeof value === 'string' ? { items: value } : value
   },
+  ButtonPicture: value => (typeof value === 'string' ? { item: value } : value),
   Leftover: value => (typeof value === 'string' ? { item: value } : value),
 }
 /** The id of a dimension: `minecraft:the_nether`. */
@@ -130,17 +147,17 @@ const kinds = {
     })
     const [first, strict] = [alsoTakes[name] ?? itself, !loose.has(name)]
     return (given, where) => {
-      const value = typeof given === 'number' && isSpread(name, where) ? { x: given, y: given, z: given } : first(given)
+      const value = typeof given === 'number' && isSpread(name, where) ? { x: given, y: given, z: given } : first(given, where)
       if (!isObject(value) || Array.isArray(value)) wrong(where, `an object with ${some(Object.keys(of))}`, value)
       // (Who wrote `ticks` for `duration` is told of that, and not that `duration` is missing.)
-      if (strict && where !== null) for (const key in value) if (!Object.hasOwn(of, key) && value[key] !== undefined) notThere(where, key, of)
+      if (strict && where !== null) for (const key in value) if (!Object.hasOwn(of, key) && value[key] !== undefined) notThere(where, key, of, name)
       const out = {}
       for (const { field, left, to } of fields) {
         let own = value[field]
         if (own === undefined && left !== undefined) own = left?.sameAs ? value[left.sameAs] : left
         out[field] = to(own, where === null ? null : inside(where, field))
       }
-      if (strict) for (const key in value) if (!(key in out) && value[key] !== undefined) notThere(where, key, of)
+      if (strict) for (const key in value) if (!(key in out) && value[key] !== undefined) notThere(where, key, of, name)
       // (Somewhere else than meant would be worse than nothing.)
       if (!strict && 'dimension' in out && value.world !== undefined) notThere(where, 'world', of)
       return out
@@ -159,6 +176,12 @@ const kinds = {
       const fits = records.filter(([, of]) => said.length && said.every(key => Object.hasOwn(of, key)))
       return fits.length === 1 ? { tag: fits[0][0], val: value } : undefined
     }
+    // (What is most like `{ title, content, buttons }` is told what is wrong with it.)
+    const mostLike = value => {
+      const shared = ([tag, of]) => [Object.keys(value).filter(key => Object.hasOwn(of, key)).length, tag]
+      const [[most, tag] = [0], [next] = [0]] = records.map(shared).sort(([a], [b]) => b - a)
+      return most > next ? { tag, val: value } : undefined
+    }
     return (given, where) => {
       let value = given
       if (typeof given === 'string' && !all.has(given)) value = all.get(spelled(given)) === null ? spelled(given) : ((byId[name] ?? asNamed[name])?.(given) ?? given)
@@ -169,7 +192,7 @@ const kinds = {
         if (tag === undefined) {
           const [key, ...more] = Object.keys(value)
           if (key !== undefined && !more.length && all.has(spelled(key))) [tag, val] = [spelled(key), value[key]]
-          else ({ tag, val } = speaksFor(value) ?? wrong(where, wanted, value))
+          else ({ tag, val } = speaksFor(value) ?? mostLike(value) ?? wrong(where, wanted, value))
         }
       }
       const to = all.get(tag)
@@ -371,7 +394,7 @@ export function converterOfAll(name, params) {
     if (!(only || said.some(one => names.includes(one))) || said.some(one => Object.hasOwn(own, one))) return values
     const odd = said.find(one => !names.includes(one))
     if (odd !== undefined) {
-      const [meant] = close(odd, names)
+      const [meant] = [calledHere(name, odd) ?? close(odd, names)].flat()
       throw new TypeError(`${name} takes no "${odd}": ${meant ? `did you mean ${meant}? What` : 'what'} can be named there is ${names.join(', ')}`)
     }
     return [...values.slice(0, at), ...names.map(one => last[one])]
