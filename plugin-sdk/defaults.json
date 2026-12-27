@@ -196,6 +196,7 @@
     "set-flight": "fly set-flying set-allow-flight allow-flight can-fly set-can-fly set-fly set-fly-speed enable-flight toggle-fly set-may-fly",
     "hold-still": "freeze freeze-player unfreeze immobilize set-immobile set-frozen lock-player",
     "hide-player": "vanish set-vanished hide hide-entity",
+    "keep-out-of-view": "hide-player-from hide-from",
     "show-player": "unvanish show show-entity",
     "move-camera": "spectate set-spectator-target set-camera camera set-spectating",
     "shake-camera": "shake shake-screen screen-shake",

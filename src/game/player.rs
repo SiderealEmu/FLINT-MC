@@ -371,6 +371,8 @@ pub struct Player {
     /// A plugin took them out of the others' sight: of everyone (`Some(None)`), or of
     /// everyone without a permission.
     pub hidden: Option<Option<String>>,
+    /// Whose games do not show their body, and nothing else is different (a plugin's doing). Sorted.
+    pub out_of_view_of: Vec<uuid::Uuid>,
     /// Who and what takes no notice of them (a plugin's doing).
     pub unnoticed_by: Onlookers,
     /// Why the server sent them away, if it did: they are gone in a moment.
@@ -859,6 +861,7 @@ impl Player {
             area: 0,
             watching: None,
             hidden: None,
+            out_of_view_of: Vec::new(),
             unnoticed_by: Onlookers::empty(),
             kicked: None,
             language: "en_us".into(),

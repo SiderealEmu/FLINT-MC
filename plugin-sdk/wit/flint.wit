@@ -5615,13 +5615,24 @@ interface server {
     /// game's setting still counts, and so does what their device and their line can take. None: as the
     /// server says. It lasts until it is changed, until they leave or until the plugin stops.
     set-view-distance: func(player: s32, chunks: option<u32>);
+    /// Leave a player out of what some others see, by their UUIDs: for them the body is not there on
+    /// the screen (nor what it wears and holds), and nothing else changes. They are in the player
+    /// list, in chat, on the locator bar and in commands as ever, and are heard. For what is only in the way of a picture: whoever looks through a doorway into another
+    /// place does not see who really stands behind it. The list takes the place of the one before
+    /// (empty: everybody sees them again); who is in it need not be online. It lasts until it is
+    /// changed, until the player leaves or until the plugin stops. `hide-player` hides all of a
+    /// player, and `set-seen-by` is for other entities. Fails if there is no such player.
+    keep-out-of-view: func(player: s32, of: list<string>) -> result<_, string>;
+    /// Whom `keep-out-of-view` keeps a player from.
+    out-of-view-of: func(player: s32) -> list<string>;
     /// Say who and what takes no notice of a player: with `hide-player`, a moderator who is
     /// really gone. It takes the place of what was said before (nothing: all notice them as
     /// ever). It lasts until it is changed, until they leave or until the plugin stops.
     set-unnoticed-by: func(player: s32, by: onlookers);
     /// Who and what takes no notice of a player.
     unnoticed-by: func(player: s32) -> onlookers;
-    /// Whether `viewer` may see `player` (false only for one hidden from them).
+    /// Whether `viewer` may see `player` (false only for one hidden from them, or kept out of their
+    /// view).
     can-see: func(viewer: s32, player: s32) -> bool;
     /// Whether a player stays connected while Flint moves on to a newer version of itself (or to a
     /// backup of its world). All plugins stop and start again then: the old ones see `on-quit` of
@@ -5725,7 +5736,7 @@ interface server {
     /// ever. (An item can still be picked up by anyone who walks over it, unless its data names
     /// an `Owner`.) None: everybody sees it, as at first. Set in the same call that makes the
     /// entity, nobody else catches a glimpse of it. The world keeps it with the entity. Fails for
-    /// players: that is `hide-player`.
+    /// players: that is `hide-player`, or `keep-out-of-view`.
     set-seen-by: func(entity: s32, players: option<list<string>>) -> result<_, string>;
     /// Who sees an entity, as `set-seen-by` said it. None: everybody.
     seen-by: func(entity: s32) -> option<list<string>>;

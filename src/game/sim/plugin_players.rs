@@ -123,6 +123,15 @@ impl Sim {
         }
     }
 
+    /// Leave a player's body out of what these others see (`track_players` does it).
+    pub(super) fn plug_keep_out_of_view(&mut self, id: i32, of: Vec<String>) -> Result<(), String> {
+        let mut uuids = of.iter().map(|u| Uuid::parse_str(u).map_err(|_| format!("{u} is not a UUID"))).collect::<Result<Vec<_>, _>>()?;
+        uuids.sort_unstable();
+        uuids.dedup();
+        self.players.get_mut(&id).ok_or("no such player")?.out_of_view_of = uuids;
+        Ok(())
+    }
+
     /// Who and what takes no notice of a player from now on.
     pub(super) fn plug_unnoticed(&mut self, id: i32, by: pl::Onlookers) {
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -442,6 +451,7 @@ impl Sim {
             }
             self.end_own_clocks(id);
             self.plug_hide(id, None);
+            let _ = self.plug_keep_out_of_view(id, Vec::new());
             self.plug_unnoticed(id, pl::Onlookers::empty());
             self.plug_list_name(id, None);
         }

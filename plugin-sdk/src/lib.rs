@@ -2069,6 +2069,12 @@ impl Player {
     pub fn show(&self) {
         server::show_player(self.id)
     }
+    /// Leave their body, and nothing else, out of what these others see, by their UUIDs (empty:
+    /// everybody sees them): see [`server::keep_out_of_view`].
+    pub fn keep_out_of_view<S: ToString>(&self, of: &[S]) -> Result<(), String> {
+        let uuids: Vec<String> = of.iter().map(|u| u.to_string()).collect();
+        server::keep_out_of_view(self.id, &uuids)
+    }
     /// Whether they see their own body when they look down, where the plugin's content has it
     /// ([`Content::own_body`]). They do until they are told otherwise, on every join anew.
     pub fn show_own_body(&self, shown: bool) {

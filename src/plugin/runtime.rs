@@ -4153,6 +4153,17 @@ impl server::Host for State {
         self.did(Deed::Hidden(player), true);
     }
 
+    fn keep_out_of_view(&mut self, player: i32, of: Vec<String>) -> Result<(), String> {
+        let some = !of.is_empty();
+        self.lightly().keep_out_of_view(player, of)?;
+        self.did(Deed::OutOfView(player), some);
+        Ok(())
+    }
+
+    fn out_of_view_of(&mut self, player: i32) -> Vec<String> {
+        self.lightly().out_of_view_of(player)
+    }
+
     fn show_player(&mut self, player: i32) {
         self.host().show_player(player);
         self.did(Deed::Hidden(player), false);

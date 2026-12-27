@@ -34,6 +34,9 @@ p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))
   to the others *after* `on_announce`, so hide them there to have nobody catch a glimpse.
   `online_players` still lists them: ask `can_see` before you tell one player about
   another.
+- **Out of the picture:** `p.keep_out_of_view(&[&other.uuid])` leaves a player's body out of what one other
+  sees, and nothing else: they stay in the player list, in chat and in commands. For whoever looks through a
+  doorway into another place and must not see who really stands behind it.
 - **Unnoticed:** hiding is for the eyes alone: mobs still attack a hidden player, commands
   find them, a pressure plate gives them away. `p.set_unnoticed_by(Onlookers::all())` ends that,
   or name what you mean: `Onlookers::MOBS`, `BLOCKS` (plates, tripwires, sculk), `ITEMS` (nothing is
