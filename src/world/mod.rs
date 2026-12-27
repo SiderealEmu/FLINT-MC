@@ -57,6 +57,7 @@ pub mod sites;
 mod slim;
 pub mod ticks;
 mod tight;
+mod veil;
 pub mod view;
 pub mod walks;
 #[cfg(test)]
@@ -81,7 +82,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
@@ -148,6 +149,9 @@ const NOBODY_NEAR: i32 = 2;
 
 /// At most so many chunks are packed harder at once (`stow::Keep::harden`).
 const HARDENED: usize = 1000;
+/// And so many that stay open are laid close together (`stow::Keep::veil`, `close_up`): for a moment both copies
+/// take memory, up to 10 KB each.
+const CLOSED_UP: usize = 1000;
 
 /// For so many rounds of `World::stow_idle` (five seconds each) nobody may have looked at a chunk that
 /// is packed harder, if the game goes on elsewhere. (Who walks and sees 16 chunks far leaves none alone
@@ -203,6 +207,8 @@ pub struct LiveChunk {
     /// The `edit` after which its contents were laid out in cubes (`Chunk::settle`), or one
     /// of `FRESH` and `STAYING`.
     settled: AtomicU64,
+    /// For how many rounds of `World::stow_idle` it has been so and not stowed away (`CALM`).
+    calm: AtomicU8,
     /// It was only looked into to finish what its generation left to do.
     in_passing: AtomicBool,
     /// It was made ahead and nobody has come to it yet (`ahead`).
@@ -247,6 +253,10 @@ fn only_one_near(views: &[view::View], p: ChunkPos) -> bool {
 /// seen once. Many chunks are only loaded to be sent, and are stowed away the second time.
 const FRESH: u64 = u64::MAX;
 const STAYING: u64 = u64::MAX - 1;
+/// A chunk that stays open and as it is for so many rounds (50 s) has what its rock is made of packed
+/// (`Chunk::veil`), and what was looked up of that is let go of after as many. Whoever only comes through
+/// is gone by then.
+const CALM: u8 = 10;
 
 impl LiveChunk {
     fn is_encoded(&self) -> bool {
@@ -280,6 +290,7 @@ impl LiveChunk {
             edit: AtomicU64::new(0),
             relit: Default::default(),
             settled: AtomicU64::new(FRESH),
+            calm: AtomicU8::new(0),
             unseen: AtomicBool::new(false),
             in_passing: AtomicBool::new(false),
             odds: Default::default(),
@@ -1977,6 +1988,7 @@ impl World {
             }
             self.light_up_around(pos);
         };
+        let chunk = chunk.unveiled();
         let (out, hiding) = self.buried(pos, &chunk);
         let (out, plain_from) = if self.has_plain_air() { high_air::leave_out(&chunk, out) } else { (out, high_air::NOWHERE) };
         let e = Arc::new(JavaChunk { hiding, plain_from, ..JavaChunk::build(out.as_ref().unwrap_or(&chunk), self.compression_level, worth_it(&live.java_uses), self.java_raw_below) });
@@ -2026,7 +2038,7 @@ impl World {
             return e;
         }
         let edits = live.edits.load(Ordering::Acquire);
-        let chunk = live.chunk.glance();
+        let chunk = live.chunk.glance().unveiled();
         let (out, hiding) = self.buried(pos, &chunk);
         let e = Arc::new(BedrockChunk { hiding, ..BedrockChunk::build(out.as_ref().unwrap_or(&chunk), self.compression_level, worth_it(&live.bedrock_uses), pos) });
         live.keep_encoded(&live.bedrock, &e, edits);
@@ -2989,7 +3001,7 @@ impl World {
         if !l.dirty.swap(false, Ordering::AcqRel) {
             return;
         }
-        let chunk = l.chunk.glance();
+        let chunk = l.chunk.glance().unveiled();
         if chunk.extra.see().get(pipeline::MISSING).is_some() {
             return;
         }
@@ -3157,7 +3169,7 @@ impl World {
         let now = self.look_at_clock();
         let views = self.views.all();
         let alone = |p: ChunkPos| only_one_near(&views, p);
-        let (mut n, mut hard) = (0, 0);
+        let (mut n, mut hard, mut closed_up) = (0, 0, 0);
         for shard in &self.shards {
             let all: Vec<(ChunkPos, Arc<LiveChunk>)> = shard.read().iter().map(|(p, l)| (*p, l.clone())).collect();
             for (pos, l) in all {
@@ -3165,6 +3177,7 @@ impl World {
                 // generation left to do. Nobody will look into it again.)
                 let done = l.in_passing.swap(false, Ordering::Relaxed) && self.only_seen(pos);
                 if l.chunk.stow() || done && l.chunk.put_away() {
+                    l.calm.store(0, Ordering::Relaxed);
                     n += 1;
                 } else {
                     // Near players: it stays as it can be read, but what was built or lit
@@ -3172,8 +3185,26 @@ impl World {
                     let (edit, was) = (l.edit.load(Ordering::Acquire), l.settled.load(Ordering::Relaxed));
                     if was == FRESH {
                         l.settled.store(STAYING, Ordering::Relaxed);
-                    } else if was != edit && l.chunk.settle(self.spot(pos)) {
-                        l.settled.store(edit, Ordering::Relaxed);
+                    } else if was != edit {
+                        l.calm.store(0, Ordering::Relaxed);
+                        if l.chunk.settle(self.spot(pos)) {
+                            l.settled.store(edit, Ordering::Relaxed);
+                        }
+                    } else {
+                        // (From `CALM` on it was done, and is counted on from there.)
+                        let calm = l.calm.load(Ordering::Relaxed) + 1;
+                        let now = if calm < CALM || calm > CALM && closed_up >= CLOSED_UP {
+                            calm.min(CALM * 2)
+                        } else if calm == CALM {
+                            // (Somebody may have it in their hands: the next time, then.)
+                            let done = closed_up < CLOSED_UP && l.chunk.veil(self.spot(pos), false);
+                            closed_up += done as usize;
+                            CALM - !done as u8
+                        } else {
+                            closed_up += l.chunk.close_up() as usize;
+                            if calm >= CALM * 2 && l.chunk.veil(self.spot(pos), true) { CALM } else { calm.min(CALM * 2) }
+                        };
+                        l.calm.store(now, Ordering::Relaxed);
                     }
                 }
                 let quiet = now.saturating_sub(l.sent.load(Ordering::Relaxed));

@@ -25,6 +25,7 @@ use super::missing::Missing;
 use super::region::Raw;
 use super::ticks::Fresh;
 use super::tight;
+use super::veil::Veil;
 use super::zoomed::Spot;
 use crate::memory::Cold;
 use crate::nbt::{self, Compound};
@@ -201,6 +202,25 @@ impl Keep {
         let Some(mut g) = self.what.try_write() else { return false };
         match &mut *g {
             What::Open(c) => Arc::get_mut(c).map(|c| c.settle(Some(at))).is_some(),
+            What::Stowed(_) => false,
+        }
+    }
+
+    /// Pack what the rock of a chunk is made of that stays open (`Chunk::veil`), or if that was done, let go of
+    /// what was looked up in it but is not asked for any more. False if somebody has the chunk in their hands.
+    pub fn veil(&self, at: Spot, done: bool) -> bool {
+        let Some(mut g) = self.what.try_write() else { return false };
+        match &mut *g {
+            What::Open(c) => Arc::get_mut(c).map(|c| if done { c.close_veils() } else { c.veil(at) }).is_some(),
+            What::Stowed(_) => true,
+        }
+    }
+
+    /// For one that stays open and as it is (`Chunk::close_up`), unless somebody has it in their hands.
+    pub fn close_up(&self) -> bool {
+        let Some(mut g) = self.what.try_write() else { return false };
+        match &mut *g {
+            What::Open(c) => Arc::get_mut(c).is_some_and(Chunk::close_up),
             What::Stowed(_) => false,
         }
     }
@@ -420,7 +440,7 @@ pub struct Stowed {
 
 impl Stowed {
     /// None if something in it would not come out as it is.
-    fn pack(c: &Chunk) -> Option<Stowed> {
+    pub(super) fn pack(c: &Chunk) -> Option<Stowed> {
         let mut out = take_buffer();
         Self::write(c, &mut out)?;
         let body = Small::of(&out, c.sections.len());
@@ -476,7 +496,7 @@ impl Stowed {
         Some(())
     }
 
-    fn unpack(&self) -> Chunk {
+    pub(super) fn unpack(&self) -> Chunk {
         let raw = self.body.unpack();
         let mut r = Reader::new(&raw);
         r.yard = Some(r.u32() as usize).filter(|n| *n > 0).map(Yard::new);
@@ -513,6 +533,8 @@ impl Stowed {
 pub(super) const BRICKS: u8 = 0x80;
 /// The same of biomes kept as cells.
 pub(super) const CELLS: u8 = 0x81;
+/// Of blocks whose rock is packed (`Veil`): which places of the palette are rock, then both pieces.
+pub(super) const VEILED: u8 = 0x82;
 
 /// The cubes written so far.
 #[derive(Default)]
@@ -530,6 +552,11 @@ impl<'a> Cubes<'a> {
             out.extend([0, 0, i as u8]);
             return;
         }
+        self.put_new(raw, out);
+    }
+
+    /// The same, all of it whether it was there before or not.
+    fn put_new(&mut self, raw: &'a [u16], out: &mut Vec<u8>) {
         self.seen.push(raw);
         self.room += Yard::room(raw.len());
         out.extend((raw.len() as u16).to_le_bytes());
@@ -545,6 +572,12 @@ pub(super) fn put_blocks(v: &Blocks, out: &mut Vec<u8>) {
 }
 
 fn put_with<'a>(v: &'a Blocks, out: &mut Vec<u8>, cubes: &mut Cubes<'a>) {
+    if let Some(v) = v.veil() {
+        out.push(VEILED);
+        let (kinds, pieces) = v.parts();
+        out.extend(kinds.to_le_bytes());
+        return pieces.into_iter().for_each(|b| cubes.put_new(b.raw(), out));
+    }
     if let Some(b) = v.bricks() {
         out.push(BRICKS);
         return cubes.put(b.raw(), out);
@@ -611,6 +644,10 @@ impl<'a> Reader<'a> {
         }
         if bits == CELLS {
             return Blocks::cells(self.bricks());
+        }
+        if bits == VEILED {
+            let kinds = u64::from_le_bytes(self.array());
+            return Blocks::behind(Veil::from_parts(kinds, [self.bricks(), self.bricks()]));
         }
         let n = self.u16();
         if bits == 0 {
@@ -741,8 +778,11 @@ mod tests {
                 cells += settled.sections.iter().filter(|s| s.biomes.zoomed().is_some()).count();
                 smaller += settled.sections.iter().filter(|s| s.blocks.bricks().is_some()).count();
                 let stowed = Stowed::pack(&settled).unwrap().unpack();
+                let mut moved = settled.clone();
+                moved.move_close();
                 assert_eq!(whole(&stowed), whole(&settled));
-                for c in [&settled, &stowed] {
+                assert_eq!(whole(&moved), whole(&settled));
+                for c in [&settled, &stowed, &moved] {
                     assert_eq!(format!("{:?}", c.to_nbt(3, -4)), format!("{:?}", plain.to_nbt(3, -4)));
                     assert_eq!(encode::java_tail(c), encode::java_tail(&plain));
                     for (a, b) in c.sections.iter().zip(plain.sections.iter()) {

@@ -264,7 +264,7 @@ impl LiveChunk {
             let Some(layer) = nth(&layers.open, dice.int(all) as u32) else { break };
             let y = layer as i32 + min_y();
             let tries = if layers.open[layer] >= 32 { TRIES } else { 0 };
-            let tried = (0..tries).map(|_| dice.int(256)).find(|i| !starts_in_rock(c.at(i & 15, y, i >> 4)) && y <= upto(i & 15, i >> 4));
+            let tried = (0..tries).map(|_| dice.int(256)).find(|i| !c.tell(i & 15, y, i >> 4, starts_in_rock) && y <= upto(i & 15, i >> 4));
             let i = match tried {
                 Some(i) => i,
                 None => {
@@ -289,7 +289,7 @@ impl LiveChunk {
         for _ in 0..1 << 22 {
             let (x, z) = (dice.int(16), dice.int(16));
             let y = dice.int(upto(x, z) - floor + 1) + floor;
-            if y > floor && !starts_in_rock(c.at(x, y, z)) {
+            if y > floor && !c.tell(x, y, z, starts_in_rock) {
                 return Some(([x, y, z], dice));
             }
         }

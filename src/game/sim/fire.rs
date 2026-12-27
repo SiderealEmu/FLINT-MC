@@ -124,23 +124,28 @@ fn offset(p: P, d: u8, n: i32) -> P {
 }
 
 /// Whether lava at `p` lights nothing with these dice (`Sim::lava_random_tick`), whatever the rules
-/// say. `at` tells the block of a place: `Some(None)` where there are none, `None` if it cannot say.
-pub(super) fn lava_rests(p: P, dice: &mut Rng, at: impl Fn(P) -> Option<Option<u16>>) -> bool {
-    let burns = |q: P| at(q).is_none_or(|s| s.is_some_and(|s| behavior::ignited_by_lava(kind::block(s))));
+/// say. `at` tells whether the block of a place is of some sort: `Some(None)` where there are none, `None`
+/// if it cannot say.
+pub(super) fn lava_rests(p: P, dice: &mut Rng, at: impl Fn(P, &dyn Fn(u16) -> bool) -> Option<Option<bool>>) -> bool {
+    let burns = |q: P| at(q, &|s| behavior::ignited_by_lava(kind::block(s))).is_none_or(|s| s == Some(true));
+    let stopping = crate::data::items::tags().block("blocks_lava_fire_spread");
     let passes = dice.int(3);
     let mut t = p;
     for _ in 0..passes {
         t = [t[0] + dice.int(3) - 1, t[1] + 1, t[2] + dice.int(3) - 1];
-        match at(t) {
+        match at(t, &is_air) {
             None => return false,
             Some(None) => return true,
-            Some(Some(s)) if is_air(s) => {
+            Some(Some(true)) => {
                 if ALL_DIRS.iter().any(|&d| burns(rel(t, d))) {
                     return false;
                 }
             }
-            Some(Some(s)) if in_tag("blocks_lava_fire_spread", s) => return true,
-            _ => {}
+            Some(Some(false)) => {
+                if stopping.is_some_and(|tag| at(t, &|s| tag.contains(kind::block(s))) == Some(Some(true))) {
+                    return true;
+                }
+            }
         }
     }
     passes > 0 || (0..3).all(|_| !burns([p[0] + dice.int(3) - 1, p[1], p[2] + dice.int(3) - 1]))

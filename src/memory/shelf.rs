@@ -18,6 +18,14 @@
 //! There are a few such rows. All threads use the first, so that what is kept lies close
 //! together. One that finds it busy goes on to the next and stays there for a while: nobody waits.
 //! What is given back while its row is busy is left on a pile for whoever comes next.
+//!
+//! Between blocks of all sizes some room is always left that is too small for the next one: a sixth
+//! of all this memory. No allocator can help that, for it may not move what it gave out. The server
+//! can: the land around players is most of what lies here, and stays for as long as they do. So
+//! where much is left between the blocks of a stretch ([`is_sparse`]), whoever knows of a block there
+//! that will stay copies it to a row of its own ([`take_close`]), where one is laid beside the other
+//! and a stretch is only begun if it is empty. (Garbage collectors empty thinly filled regions in the
+//! same way, and Redis the pages of its allocator.)
 
 use super::lasting::{self, Ground};
 use std::alloc::Layout;
@@ -37,9 +45,11 @@ const SIZES: std::ops::RangeInclusive<usize> = 2048..=LONGEST * STEP;
 const ROWS: usize = 8;
 /// And so many more for what the start of the server makes, which lie in a file (see [`lasting`]).
 const LASTING: usize = 2 * lasting::PARTS;
+/// And the last one for what stays and was laid close together (`take_close`).
+const CLOSE: usize = ROWS + LASTING;
 /// How much address space is asked for, for all rows. Only what is written to takes memory. (A
 /// system that counts it all the same says no, and mimalloc has everything.)
-const ROOM: usize = (ROWS + LASTING) * LENGTH;
+const ROOM: usize = (CLOSE + 1) * LENGTH;
 const LENGTH: usize = 8 << 30;
 
 /// Where the rows begin, one after the other: `UNKNOWN` before the first block, `NOWHERE` if
@@ -48,7 +58,7 @@ static START: AtomicUsize = AtomicUsize::new(UNKNOWN);
 const UNKNOWN: usize = 0;
 const NOWHERE: usize = 1;
 
-static SHELVES: [Shelf; ROWS + LASTING] = [const { Shelf { row: Mutex::new(Row::NONE), pile: AtomicPtr::new(std::ptr::null_mut()) } }; ROWS + LASTING];
+static SHELVES: [Shelf; CLOSE + 1] = [const { Shelf { row: Mutex::new(Row::NONE), pile: AtomicPtr::new(std::ptr::null_mut()) } }; CLOSE + 1];
 
 // (Apart from each other, so that threads at two of them do not get in each other's way.)
 #[repr(align(128))]
@@ -90,6 +100,8 @@ struct Row {
     tight: *mut u8,
     /// So many words of `taken` were ever used.
     used: usize,
+    /// Behind the last block of `take_next`.
+    next: usize,
     /// The part of the file it lies in, if it does.
     ground: Option<Ground>,
 }
@@ -160,6 +172,7 @@ impl Row {
         idle: Bits(std::ptr::null_mut()),
         tight: std::ptr::null_mut(),
         used: 0,
+        next: 0,
         ground: None,
     };
 
@@ -172,7 +185,7 @@ impl Row {
         let (a, b) = (steps / 64 * 8, steps.div_ceil(per_page * 64) * 8);
         let bits = map(a + b + b + steps / STRETCH)?;
         let at = |i: usize| Bits((bits + i) as *mut u64);
-        Some(Row { start, steps, per_page, taken: at(0), there: at(a), idle: at(a + b), tight: (bits + a + b + b) as *mut u8, used: 0, ground: None })
+        Some(Row { start, steps, per_page, taken: at(0), there: at(a), idle: at(a + b), tight: (bits + a + b + b) as *mut u8, used: 0, next: 0, ground: None })
     }
 
     fn tight(&mut self) -> &mut [u8] {
@@ -225,6 +238,25 @@ impl Row {
         self.mark(at, n);
         // (What went back to the system says there what the file says.)
         Some((at, false))
+    }
+
+    /// Take `n` steps right behind those taken last this way, or from the first stretch on that has nothing in it.
+    fn take_next(&mut self, n: usize) -> Option<(usize, bool)> {
+        if self.free_after(self.next) < n {
+            let stretch = (0..self.steps / STRETCH).find(|&s| self.tight()[s] == 0 && (s * WORDS..(s + 1) * WORDS).all(|i| *self.taken.word(i) == 0))?;
+            self.next = stretch * STRETCH;
+        }
+        let at = self.next;
+        self.next += n;
+        Some((at, self.mark(at, n)))
+    }
+
+    /// Whether a sixteenth of the memory that the stretch around a step takes is not used.
+    fn is_sparse(&mut self, at: usize) -> bool {
+        let first = at / STRETCH * STRETCH;
+        let taken: u32 = (first / 64..(first + STRETCH) / 64).map(|i| self.taken.word(i).count_ones()).sum();
+        let there = (first / self.per_page..(first + STRETCH) / self.per_page).filter(|&p| self.there.has(p)).count();
+        there * self.per_page > taken as usize * 16 / 15
     }
 
     /// These steps are taken now. Whether they are all zero.
@@ -409,7 +441,7 @@ fn start() -> usize {
                 let Some(new) = Row::new(start + i * LENGTH, LENGTH, page) else { return false };
                 **row = new;
                 // (The trays have the first part of the file.)
-                row.ground = (i >= ROWS).then(|| Ground::new(start + i * LENGTH, LENGTH, (i - ROWS + 1) * LENGTH));
+                row.ground = (ROWS..CLOSE).contains(&i).then(|| Ground::new(start + i * LENGTH, LENGTH, (i - ROWS + 1) * LENGTH));
                 true
             })
         });
@@ -450,6 +482,25 @@ pub fn take(size: usize) -> Option<(*mut u8, bool)> {
     }
     // All are busy, or full.
     SHELVES[..ROWS].iter().find_map(|s| take(s.row()))
+}
+
+/// The same for something that is there already and will stay (see above).
+pub fn take_close(size: usize) -> Option<*mut u8> {
+    if start() == NOWHERE {
+        return None;
+    }
+    let mut row = SHELVES[CLOSE].row();
+    let (at, _) = row.take_next(size.div_ceil(STEP))?;
+    Some((row.start + at * STEP) as *mut u8)
+}
+
+/// Whether much of the memory around a block is not used, so that it had better lie elsewhere. (No if
+/// somebody is busy there.)
+pub fn is_sparse(p: *mut u8) -> bool {
+    row_of(p).and_then(Shelf::try_row).is_some_and(|mut row| {
+        let at = (p as usize - row.start) / STEP;
+        row.is_sparse(at)
+    })
 }
 
 /// Which row a block is from, if any.
@@ -665,5 +716,47 @@ mod tests {
                 println!("{threads} threads, {live} blocks: {a:.0} ns a block here, {b:.0} by mimalloc");
             }
         }
+    }
+
+    /// What will stay lies block behind block, and only where nothing else is, or has left again.
+    #[test]
+    fn what_stays_lies_close_together() {
+        let mut rng = fastrand::Rng::with_seed(6);
+        let mut row = Row::new(0, 8 << 20, 4096).unwrap();
+        let mut blocks: BTreeMap<usize, usize> = BTreeMap::new();
+        for turn in 0..20_000 {
+            if blocks.len() < 300 && rng.u8(..10) < 6 {
+                let n = rng.usize(8..60);
+                let Some((at, _)) = row.take_next(n) else { continue };
+                let before = blocks.range(..at + n).next_back().map(|(&b, &n)| b + n);
+                assert!(before.is_none_or(|end| end <= at), "turn {turn}: nothing is given out twice");
+                assert!(blocks.insert(at, n).is_none());
+                assert!(at / STRETCH == (at + n - 1) / STRETCH);
+            } else if let Some((&at, &n)) = blocks.range(rng.usize(..row.steps)..).next() {
+                blocks.remove(&at);
+                row.give(at, n);
+            }
+        }
+        let taken: usize = (0..row.steps / 64).map(|i| row.taken.word(i).count_ones() as usize).sum();
+        assert_eq!(taken, blocks.values().sum::<usize>());
+        assert!((0..row.steps).all(|i| !row.taken.has(i) || blocks.range(..=i).next_back().is_some_and(|(at, n)| i < at + n)));
+    }
+
+    /// Where every other block has gone it is sparse, but not where they lie close.
+    #[test]
+    fn it_is_told_where_much_is_left_between() {
+        let mut row = Row::new(0, 4 << 20, 4096).unwrap();
+        let blocks: Vec<usize> = (0..200).map(|_| row.take_next(30).unwrap().0).collect();
+        assert!(blocks[1..100].iter().zip(&blocks).all(|(b, a)| *b == a + 30));
+        assert!(!row.is_sparse(blocks[0]) && !row.is_sparse(blocks[199]));
+        blocks.iter().step_by(4).filter(|&&at| at < STRETCH).for_each(|&at| row.give(at, 30));
+        assert!(row.is_sparse(blocks[1]) && !row.is_sparse(blocks[199]));
+        // What goes where all is empty goes back to the system, and is begun anew.
+        blocks.iter().enumerate().filter(|(i, at)| i % 4 != 0 && **at < STRETCH).for_each(|(_, &at)| row.give(at, 30));
+        while let Some((first, n)) = row.next_empty(&mut 0, true) {
+            row.went(first, n, true);
+        }
+        row.next = STRETCH * 2;
+        assert_eq!(row.take_next(30), Some((0, true)));
     }
 }
