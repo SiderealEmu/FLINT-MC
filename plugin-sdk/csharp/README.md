@@ -279,6 +279,8 @@ one each tick, so that nobody notices.
 - Packages from NuGet work if they are plain .NET, without parts for one system.
 - Texts and numbers are written the same way on every server (`InvariantGlobalization`).
 - `Console.WriteLine` writes into the server's log, as `Log.Info` does. `Log.Warn` and `Log.Error` say how bad it is.
+- A plugin may have 64 MB of memory (`max_memory_mb` in the server's `flint.toml`), some 40 of them for its objects. When those are
+  full, `new` for something large throws an `OutOfMemoryException`. Many small objects that fill it end the plugin.
 - `DateTime.Now` is the real time in UTC; ticks are what the game goes by.
 - .NET runs plugins without its compiler for the processor (it interprets them), so long sums take many times as long as in Rust. What
   plugins mostly do, calling the server now and then, is not noticed. `/plugins times <plugin> 10` on the console shows what takes long.

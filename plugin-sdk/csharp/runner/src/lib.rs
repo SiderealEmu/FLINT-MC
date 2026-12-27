@@ -38,6 +38,7 @@ unsafe extern "C" {
     fn mono_marshal_ilgen_init();
     fn mono_method_builder_ilgen_init();
     fn mono_sgen_mono_ilgen_init();
+    fn mono_gc_params_set(settings: Text);
     fn mono_trace_init();
     fn mono_trace_set_log_handler(say: unsafe extern "C" fn(Text, Text, Text, c_int, Ptr), with: Ptr);
     fn mono_debug_init(format: c_int);
@@ -162,6 +163,9 @@ unsafe fn start() -> Ptr {
         mono_trace_init();
         mono_trace_set_log_handler(say, null_mut());
         mono_debug_init(LINES);
+        if let Some(heap) = for_objects() {
+            mono_gc_params_set(c(&format!("max-heap-size={heap}")));
+        }
         mono_jit_init_version(c"flint".as_ptr(), null());
         mono_thread_set_main(mono_thread_current());
         mono_add_internal_call(c"Flint.Host::Call".as_ptr(), flint_call as Ptr);
@@ -182,12 +186,30 @@ unsafe fn start() -> Ptr {
     }
 }
 
+/// How many bytes of the memory that the server lets the plugin have are for .NET's objects. When those are full, whoever
+/// wants a large one more is told so with an `OutOfMemoryException`, which a plugin can live with. When the memory itself is
+/// full, Mono may be in the middle of tidying up, and ends. (An older server does not say how much memory there is.)
+fn for_objects() -> Option<usize> {
+    const PAGE: usize = 65536;
+    /// What Mono needs besides: some 10 MB for itself from the start, and the rest while it works.
+    const BESIDES: usize = 16 << 20;
+    /// Mono takes no less: four times what it has for new objects.
+    const LEAST: usize = 16 << 20;
+    let all: usize = std::env::var("FLINT_MAX_MEMORY").ok()?.parse().ok()?;
+    let left = all.checked_sub(core::arch::wasm32::memory_size(0) * PAGE + BESIDES)?;
+    (left >= LEAST).then_some(left / PAGE * PAGE)
+}
+
 unsafe extern "C" fn keep(_: Ptr, _: Ptr) {}
 
-/// What Mono finds wrong is printed, which goes to the server's log.
-unsafe extern "C" fn say(_domain: Text, _level: Text, message: Text, _fatal: c_int, _with: Ptr) {
+/// What Mono finds wrong is printed, which goes to the server's log. After some of it Mono cannot go on, and leaves it to
+/// whoever listens to end the program: it would stand still for good.
+unsafe extern "C" fn say(_domain: Text, _level: Text, message: Text, fatal: c_int, _with: Ptr) {
     if !message.is_null() {
         println!("{}", unsafe { CStr::from_ptr(message) }.to_string_lossy().trim());
+    }
+    if fatal != 0 {
+        std::process::abort();
     }
 }
 

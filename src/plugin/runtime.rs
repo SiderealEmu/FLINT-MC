@@ -3448,6 +3448,8 @@ impl Maker {
         let mut wasi = WasiCtx::builder();
         let errors = Prints::errors(&self.info.id);
         wasi.stdout(Prints::output(&self.info.id)).stderr(errors.clone()).allow_blocking_current_thread(true).wall_clock(OnTheWall);
+        // (For languages that tidy up memory themselves, which have to know when it is time: plugin-sdk/csharp/runner.)
+        wasi.env("FLINT_MAX_MEMORY", self.max_memory.to_string());
         if folder {
             std::fs::create_dir_all(&data).map_err(|e| format!("cannot make its folder {}: {e}", data.display()))?;
             wasi.preopened_dir(&data, "/", FsPerms::ReadWrite).map_err(|e| format!("cannot open its folder {}: {e}", data.display()))?;

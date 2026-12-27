@@ -55,10 +55,11 @@ public sealed class Strain : Plugin
         });
         new Command("wrongjob").Run(async _ => await Jobs.Run(Sum, "many"u8.ToArray()));
         new Command("deep").Run(call => call.Reply($"{Deep(0)}"));
-        new Command("full").Run(_ =>
+        // (Large things. When it is small ones that fill the memory, .NET's own runtime cannot go on, and the plugin ends.)
+        new Command("full").Run(call =>
         {
-            var all = new List<byte[]>();
-            while (true) all.Add(new byte[1 << 20]);
+            var (all, size) = (new List<byte[]>(), int.Parse(call.Arg(0)));
+            while (true) all.Add(new byte[size]);
         });
         new Command("no").Run(_ => Server.GetEntity(123456789)!.Id.ToString());
         new Command("refused").Run(_ => Server.SetBlock(new BlockPos(0, 0, 0), "no_such_block"));
