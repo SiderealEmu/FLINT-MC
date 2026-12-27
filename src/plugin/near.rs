@@ -111,6 +111,12 @@ pub fn attribute(name: &str) -> String {
     meant(format!("there is no attribute {name}"), name, registry("attribute"))
 }
 
+/// There is nothing of this name that an item can have.
+pub fn component(name: &str) -> String {
+    let all = crate::data::items::COMPONENT_TYPES.iter().filter(|n| crate::game::component_format::is_stored(n));
+    meant(format!("there is no item component {name}"), name, all.map(full))
+}
+
 pub fn game_rule(name: &str) -> String {
     meant(format!("unknown game rule {name}"), name, crate::game::rules::RULES.iter().map(|r| full(&r.0)))
 }
@@ -135,6 +141,8 @@ mod tests {
         assert_eq!(sound("block.bell.usee"), "there is no sound block.bell.usee: did you mean minecraft:block.bell.use?");
         assert_eq!(attribute("max_helth"), "there is no attribute max_helth: did you mean minecraft:max_health?");
         assert_eq!(of("biome", "plain", "worldgen/biome"), "there is no biome plain: did you mean minecraft:plains?");
+        assert_eq!(component("minecraft:unbreakble"), "there is no item component minecraft:unbreakble: did you mean minecraft:unbreakable?");
+        assert_eq!(component("customData"), "there is no item component customData: did you mean minecraft:custom_data?");
         assert_eq!(item(""), "unknown item ");
         assert_eq!(item(&"x".repeat(5000)).len(), 5013);
     }

@@ -85,6 +85,8 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   say('', s => s.sendMessage(7))
   say('', s => s.getBlock({ x: 1, y: 2 }))
   say('', (s, p) => s.giveItem(p, { id: 'a', cout: 1 }))
+  say('', (s, p) => s.giveItem(p, { id: 'a', unbreakable: true }))
+  say('', (s, p) => s.giveItem(p, { id: 'a', amount: 3 }))
   say('', s => s.setWeather('sunny'))
   say('', s => s.log('info', 'a', 'b'))
   say('', s => s.schedule(-1, 0))
@@ -92,6 +94,8 @@ test('shorter ways to say it, and mistakes told in words', async () => {
     'onJoin failed: TypeError: sendMessage: message is missing: a text belongs there (sendMessage takes player, message)',
     'onJoin failed: TypeError: getBlock: pos.z is missing: a whole number from -2147483648 to 2147483647 belongs there',
     'onJoin failed: TypeError: giveItem: item has "cout", which means nothing there: did you mean count? It can have id, count, name, lore, enchantments, damage, components',
+    'onJoin failed: TypeError: giveItem: item has "unbreakable", which means nothing there: did you mean components: {"unbreakable":{}}?',
+    'onJoin failed: TypeError: giveItem: item has "amount", which means nothing there: did you mean count? It can have id, count, name, lore, enchantments, damage, components',
     'onJoin failed: TypeError: setWeather: weather is "sunny", not one of clear, rain, thunder (setWeather takes weather, duration)',
     'onJoin failed: TypeError: log takes 2 values (level, message), not 3',
     'onJoin failed: TypeError: schedule: delay is -1, not a whole number from 0 to 4294967295 (schedule takes delay, period)',
@@ -171,6 +175,75 @@ test('a dimension is its id as well', async () => {
   ])
   plugin.events.onJoin(player)
   assert.equal(take().find(([call]) => call === 'log')[2], 'minecraft:the_nether,minecraft:the_nether,mypack:moon,mypack:moon')
+})
+
+test('what a call takes besides can be named', async () => {
+  const { plugin, take } = await run(`import { server } from 'flint-plugin'
+  export default {
+    onJoin(player) {
+      server.sendTitle(player, 'Go!', { stay: '2s' })
+      server.spawnParticle('crit', player.location, { count: 5, spread: 1 })
+      server.spawnParticle('crit', player, 5, 0.5)
+      server.setEquipment(player, 'head', { item: { id: 'diamond', count: 2 }, dropChance: 1 })
+      server.explode({ at: player, power: 2 })
+      const wrongs = [
+        () => server.sendTitle(player, 'Go!', { stay: '2s', fadein: 1 }), () => server.spawnParticle('crit', player, { amount: 5 }), () => server.setVelocity(player, 1),
+        () => server.setEquipment(player, 'head', { item: 'diamond', count: 2 }), () => server.spawnNpc(player, { name: 'Bo', skin: 'Steve' }),
+      ]
+      for (const wrong of wrongs) try { wrong(); console.log('no') } catch (error) { console.log(error.message) }
+    },
+  }`)
+  plugin.enable()
+  plugin.events.onJoin(player)
+  const calls = plain(take())
+  const [at, wide] = [{ ...player.location }, w => ({ x: w, y: w, z: w })]
+  assert.deepEqual(calls.slice(0, 5), [
+    ['sendTitle', 7, 'Go!', '', 10, 40, 20],
+    ['spawnParticle', 'crit', at, 5, wide(1), 0, null],
+    ['spawnParticle', 'crit', at, 5, wide(0.5), 0, null],
+    ['setEquipment', 7, 'head', { id: 'diamond', count: 2, lore: [], enchantments: [], damage: 0 }, 1],
+    ['explode', at, 2, false, false],
+  ])
+  assert.deepEqual(calls.slice(5).map(call => call[2]), [
+    'sendTitle takes no "fadein": did you mean fadeIn? What can be named there is subtitle, fadeIn, stay, fadeOut',
+    'spawnParticle takes no "amount": what can be named there is count, spread, speed, only',
+    'setVelocity: velocity is 1, not an object with x, y, z (setVelocity takes id, velocity)',
+    'setEquipment: item has "item", which means nothing there: did you mean id? It can have id, count, name, lore, enchantments, damage, components',
+    'spawnNpc: npc.skin is "Steve", not one of default, player, custom, textures: did you mean { player: "Steve" } or { custom: "Steve" }?',
+  ])
+})
+
+test("the game's data", async () => {
+  const { plugin, take } = await run(`import { itemData, server, snbt } from 'flint-plugin'
+  export default {
+    onJoin(player) {
+      server.giveItem(player, { id: 'key', components: { custom_data: { door: 3, seen: true, none: null, big: 3e9, at: [1, 2.5], name: 'a "b"\\n' }, unbreakable: {} } })
+      server.spawnEntity('pig', player.location, { NoAI: true })
+      server.mergeEntityData(3, '{Silent:1b}')
+    },
+    onRespawn(player) {
+      const data = snbt('{NoAI:1b,Pos:[1.5d,-60.0d],"od d":\\'say "x"\\',Items:[{Slot:0b,id:"minecraft:stone"}],u:[I;1,-2],long:9223372036854775807L,e:1.0E7f, w : word , }')
+      console.log(JSON.stringify([data.NoAI, data.Pos, data['od d'], data.Items, data.u, String(data.long), data.e, data.w]))
+      console.log(JSON.stringify([itemData({ id: 'key', components: '{"minecraft:custom_data":{door:3}}' }), itemData(undefined), itemData({ id: 'stick' })]))
+      for (const wrong of ['{a:1', '{a}', '[1 2]', '"a', '{a:1}x', '']) try { console.log(snbt(wrong)) } catch (error) { console.log(error.message) }
+    },
+  }`)
+  plugin.enable()
+  plugin.events.onJoin(player)
+  const calls = take()
+  assert.equal(calls[0][2].components, '{"custom_data":{"door":3,"seen":true,"big":3000000000L,"at":[1,2.5],"name":"a \\"b\\"\\n"},"unbreakable":{}}')
+  assert.deepEqual([calls[1][3], calls[2][2]], ['{"NoAI":true}', '{Silent:1b}'])
+  plugin.events.onRespawn(player)
+  assert.deepEqual(take().map(c => c[2]), [
+    '[1,[1.5,-60],"say \\"x\\"",[{"Slot":0,"id":"minecraft:stone"}],[1,-2],"9223372036854775807",10000000,"word"]',
+    '[{"door":3},{},{}]',
+    'snbt: a , or } belongs at 4: {a:1>>>',
+    'snbt: a : belongs at 2: {a>>>}',
+    'snbt: a , or ] belongs at 3: [1 >>>2]',
+    'snbt: a " belongs at 3: "a>>>',
+    'snbt: nothing more belongs at 5: {a:1}>>>x',
+    'snbt: a value belongs at 0: >>>',
+  ])
 })
 
 test('settings', async () => {
@@ -549,6 +622,33 @@ test('waiting for ticks, forms and the web', async () => {
   assert.match(logged()[0], /^onWake failed: Error: nobody listens/)
 })
 
+test('menus and their clicks', async () => {
+  let menus = 0
+  const { plugin, take } = await run(
+    `import { openMenu } from 'flint-plugin'
+    export default {
+      async onJoin(player) {
+        const items = { 0: { id: 'bread', onClick: ({ slot, click, menu }) => console.log(slot, click, menu.number) }, 1: 'stone', 2: { id: 'stick', async onClick() { throw new Error('sold out') } } }
+        for await (const { slot, click } of openMenu(player, { title: 'Shop', rows: 1, items })) console.log(slot, click, 'waited for')
+        console.log('gone')
+        openMenu(player, { title: 'Shop', rows: 1, items: { slot: 3, item: { id: 'bread', onClick: () => console.log('one') } } })
+      },
+    }`,
+    { showMenu: () => ++menus },
+  )
+  const { events } = plugin
+  const calls = () => take().map(c => (c[0] === 'log' ? c[2].split('\n')[0] : c[0] === 'showMenu' ? c[2].items.map(i => [i.slot, i.item.id]) : c[0]))
+  plugin.enable()
+  events.onJoin(player)
+  assert.deepEqual(calls(), [[[0, 'bread'], [1, 'stone'], [2, 'stick']]])
+  for (const slot of [0, 1, 2, 1]) assert.equal(events.onMenuClick(player, 1, slot, 'primary'), 'allow')
+  assert.deepEqual(calls(), ['0 primary 1', '1 primary waited for', "the click on slot 2 failed: Error: sold out", '1 primary waited for'])
+  assert.equal(events.onMenuClose(player, 1, []), 'allow')
+  assert.deepEqual(calls(), ['gone', [[3, 'bread']]])
+  events.onMenuClick(player, 2, 3, 'shift')
+  assert.deepEqual(calls(), ['one'])
+})
+
 test('commands of the plugin object', async () => {
   const { plugin, take } = await run(`export default {
     commands: {
@@ -556,6 +656,8 @@ test('commands of the plugin object', async () => {
       later: async ({ reply }) => { await null; reply('now') },
       Shop: { aliases: ['Home', 'Buy'], run: ({ command }) => command },
       soon: async () => (await null, 'soon'),
+      go: ({ player }, place = 'home', ...more) => \`\${player.name} to \${place} \${more.length}\`,
+      late: async ({ player }) => (await null, player.name),
     },
   }`)
   plugin.enable()
@@ -564,6 +666,8 @@ test('commands of the plugin object', async () => {
     ['registerCommand', { name: 'later', description: '', usage: '/later', aliases: [], opLevel: 0, permission: undefined, forms: [] }],
     ['registerCommand', { name: 'Shop', description: '', usage: '/Shop', aliases: ['Home', 'Buy'], opLevel: 0, permission: undefined, forms: [] }],
     ['registerCommand', { name: 'soon', description: '', usage: '/soon', aliases: [], opLevel: 0, permission: undefined, forms: [] }],
+    ['registerCommand', { name: 'go', description: '', usage: '/go', aliases: [], opLevel: 0, permission: undefined, forms: [] }],
+    ['registerCommand', { name: 'late', description: '', usage: '/late', aliases: [], opLevel: 0, permission: undefined, forms: [] }],
   ])
   const { events } = plugin
   const steve = { tag: 'player', val: player }
@@ -578,6 +682,12 @@ test('commands of the plugin object', async () => {
   assert.deepEqual(take(), [['reply', 'shop'], ['reply', 'buy']])
   assert.equal(events.onCommand(steve, 'soon', []), 'allow')
   assert.deepEqual(take(), [['reply', 'soon']])
+  for (const words of [[], ['mine', 'now']]) events.onCommand(steve, 'go', words)
+  assert.deepEqual(take(), [['reply', 'Steve to home 0'], ['reply', 'Steve to mine 1']])
+  for (const name of ['go', 'late']) {
+    assert.equal(events.onCommand({ tag: 'console' }, name, []), 'allow')
+    assert.match(take()[0][2], new RegExp(`^/${name} failed: TypeError: .*no player ran /${name}`))
+  }
 })
 
 test('commands with parts', async () => {
@@ -595,7 +705,7 @@ test('commands with parts', async () => {
           ['warp', { name: 'place', takes: { name: 'places' } }, { how: { choice: ['fast', 'slow'] } }],
           [],
         ],
-        run: ({ given, reply }) => reply(JSON.stringify(given)),
+        run: ({ given, reply }, to, count) => reply(JSON.stringify([given, to, count])),
       },
     },
   }`, { commandValues })
@@ -617,7 +727,7 @@ test('commands with parts', async () => {
     ],
   ])
   assert.equal(plugin.events.onCommand({ tag: 'console' }, 'gems', ['give', '@a', '3']), 'allow')
-  assert.deepEqual(take().filter(([what]) => what !== 'commandValues'), [['reply', '{"give":"give","to":[{"name":"Steve"}],"count":3}']])
+  assert.deepEqual(take().filter(([what]) => what !== 'commandValues'), [['reply', '[{"give":"give","to":[{"name":"Steve"}],"count":3},[{"name":"Steve"}],3]']])
 })
 
 test('a plugin becomes a component, and its mistakes name its own lines', { timeout: 120_000 }, async () => {

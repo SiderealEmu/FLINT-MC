@@ -1,8 +1,8 @@
 // The server's calls, as `server.sendMessage(player, 'hi')`.
 import * as host from 'flint:server'
-import { functions, unnamed } from 'flint:tables'
+import { functions, instead, unnamed } from 'flint:tables'
 import { converterOfAll, known } from './convert.js'
-import { things } from './names.js'
+import { elsewhere, things } from './names.js'
 
 const state = { running: false }
 
@@ -11,6 +11,7 @@ export const nowRunning = () => void (state.running = true)
 export const isRunning = () => state.running
 
 export const server = (things.server = {})
+elsewhere.calls = instead
 for (const name in functions) {
   const [call, convertAll] = [host[name], converterOfAll(name, functions[name])]
   server[name] = (...values) => {

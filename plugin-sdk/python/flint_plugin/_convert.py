@@ -131,6 +131,29 @@ def text(value, where):
     return value if value.isascii() else value.encode("utf-8", "replace").decode()
 
 
+def of_item(key: str) -> str | None:
+    """What to write for something an item has under another name, or in its components."""
+    own = tables.of_items.get(key.lower().replace("_", "").replace("-", ""))
+    return own and f"did you mean {own if isinstance(own, str) else f'components={own!r}'}?"
+
+
+def in_data(value) -> str:
+    """Data as the game writes it (SNBT), of what a plugin has as a dict."""
+    if isinstance(value, bool):
+        return "1b" if value else "0b"
+    if isinstance(value, int):
+        return str(value) if -(1 << 31) <= value < 1 << 31 else f"{value}L"
+    if isinstance(value, Mapping):
+        return f"{{{','.join(f'{json.dumps(str(name), ensure_ascii=False)}:{in_data(one)}' for name, one in value.items() if one is not None)}}}"
+    if isinstance(value, (list, tuple)):
+        return f"[{','.join(in_data(one) for one in value if one is not None)}]"
+    return json.dumps(value if isinstance(value, float) else str(value), ensure_ascii=False)
+
+
+def game_data(value, where):
+    return in_data(value) if isinstance(value, Mapping) else value if type(value) is str else wrong(where, "the game's data, as a dict or a text", value)
+
+
 def character(value, where):
     if not isinstance(value, str) or len(value) != 1:
         wrong(where, "one character", value)
@@ -155,6 +178,7 @@ simple = {
     "f64": number,
     "bool": boolean,
     "string": text,
+    "snbt": game_data,
     "char": character,
     "bytes": data,
 }
@@ -314,12 +338,17 @@ def record(name: str, fields):
                             raise Again
                         from difflib import get_close_matches
 
+                        if name == "ItemStack" and (said := of_item(str(key))):
+                            raise TypeError(f"{where} has {key!r}, which means nothing there: {said}")
                         meant = get_close_matches(str(key), names, 1)
                         raise TypeError(f"{where} has {key!r}, which means nothing there: {f'did you mean {meant[0]}? It' if meant else 'it'} can have {some(names)}")
                 if name in TITLED and isinstance(value.get("name"), str):
                     # (`ruby_ore` is a Ruby Ore.)
                     value = {"display_name": value["name"].replace("_", " ").title(), **value}
                 value = cls(**value)
+            elif name == "Vec3" and type(value) in (int, float) and where is not None and re.search(r"\bspread$", where):
+                # (`spread=1` is as wide each way.)
+                value = cls(value, value, value)
             else:
                 value = other(value)
             if value is None:

@@ -147,11 +147,16 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
 - Where ticks are asked for, a time will do: `server.addEffect(player, { id: 'speed', duration: '10s' })`,
   `server.sendTitle(player, 'Go!', '', '0.5s', '1m')`.
+- What a call takes last can be named, and in any order: `server.sendTitle(player, 'Go!', { stay: '1m' })`,
+  `server.spawnParticle('crit', player, { count: 50, spread: 1 })`.
 - What can only be one thing need not be named: `{ title: 'Shop', buttons: ['Buy', 'Sell'] }` is a form with buttons, as
   `{ buttons: { title: 'Shop', buttons: ['Buy', 'Sell'] } }` is.
 - One thing alone will do for a list of one: `lore: 'Very old'`, `needs: { id: 'bank' }`.
 - What has a name or a number and one thing more can be an object: `enchantments: { sharpness: 5 }`,
   `openMenu(player, { title: 'Shop', rows: 1, items: { 0: 'diamond', 8: 'bread' } })`.
+- The game's data ([what else an item has](../guide/items.md#what-else-an-item-has), a mob's or a chest's) is an object when
+  you say it, `components: { unbreakable: {} }`, `server.spawnEntity('pig', at, { NoAI: true })`, and a text when you are told it:
+  `snbt(server.entityData(mob)).Health` reads one, and `itemData(item).door` what you keep on an item.
 - What a block drops, or a chest holds, can be just named: `drops: 'ruby'`, `drops: ['ruby', { item: 'stick', chance: 0.5 }]`.
 - Where a place is asked for, any place will do: `server.getBlock(player.location)`, `server.getBlock([1, 64, 3])` or
   `[1, 64, 3, 'nether']`, and whoever is there: `server.spawnEntity('minecraft:pig', player)`. Without a `dimension` it is
@@ -188,7 +193,7 @@ its answer comes too late: decide before the first `await`, in a function that i
 | --- | --- |
 | `await sleep(20)`, `await sleep('10m')` | goes on a second later (20 ticks), or ten minutes |
 | `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `true` or `false`, or a list with what each field holds; `undefined` when they closed it or left |
-| `await shop.click()` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `const shop = openMenu(player, menu)` shows: its `slot` and `click`; `undefined` when it is closed |
+| `await shop.click()` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `const shop = openMenu(player, menu)` shows: its `slot` and `click`; `undefined` when it is closed. All of them: `for await (const { slot } of shop)`; one item's: `items: { 4: { id: 'bread', onClick: () => sell(player) } }` |
 | `await fetch(url, { method, headers, body })` | a [web request](../guide/data.md#web-requests), as in a browser, to the hosts the owner allows |
 | `await tcp.connect(host, port)` | [calls a service](#lines-that-stay-open) that speaks a protocol of its own |
 | `await findPlace(near, 'biome', 'minecraft:desert')` | the nearest [biome, structure or point of interest](../guide/players.md#records-borders-and-finding-places) |
@@ -351,7 +356,7 @@ commands: {
     description: 'Goes home',
     usage: '/home [name]',
     complete: ({ player }) => homesOf(player),        // the SDK leaves out what does not fit
-    run({ player, args: [name = 'home'], reply }) {
+    run({ player, reply }, name = 'home') {           // the words typed, which `args` has, too
       if (!player) return reply('Only for players.')  // the console, a command block
       if (!known(name)) return false                  // shows how it is used
       goHome(player, name)
@@ -364,7 +369,7 @@ commands: {
 
 With `forms` a command says how it is written. Both editions then show and complete its parts, only what fits
 one of the forms gets to `run`, and `given` has what was typed, worked out ([all kinds of
-parts](../guide/texts.md#commands-with-parts)):
+parts](../guide/texts.md#commands-with-parts); with only one form, `run({ player }, to, count)` is shorter):
 
 ```js
 commands: {

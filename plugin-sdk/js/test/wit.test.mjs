@@ -57,6 +57,11 @@ test('calls that there are not are told as a plugin is built', () => {
     assert.deepEqual(more, [])
     assert.match(odd('server.sendMesage(a, b)')[0], /^2: there is no server.sendMesage: did you mean server.sendMessage/)
     assert.match(odd('server.giveEffect(a, b)')[0], /did you mean .*server.addEffect/)
+    // What other servers call it.
+    assert.match(odd('server.banPlayer(a)')[0], /: did you mean server.addBan\?$/)
+    assert.match(odd('server.kickPlayer(a)')[0], /: did you mean server.kick\?$/)
+    assert.match(odd('server.getMaxHealth(a)')[0], /: a player has it, and so has an entity: `maxHealth`$/)
+    assert.match(odd('server.clearInventory(a)')[0], /server.setSlot without an item empties a slot$/)
     assert.match(odd('/* one\n */ server.xyzzy()')[0], /^3: there is no server.xyzzy$/)
     for (const code of ['// server.players()', '/* server.players() */', 'if (server.newCall) server.newCall()', 'my.server.players()', 'server.onlinePlayers()']) assert.deepEqual(odd(code), [], code)
     writeFileSync(file, "import { server } from './mine.js'\nserver.players()")

@@ -1,7 +1,7 @@
 // What a plugin says, made into exactly what the server takes: what was left out is filled in,
 // shorter ways to say a thing are spelled out, and whatever cannot be meant is told in words. (A
 // wrong value that got past here would stop the plugin.)
-import { types } from 'flint:tables'
+import { ofItems, types } from 'flint:tables'
 import { close } from './names.js'
 import { utf8 } from './text.js'
 
@@ -44,7 +44,11 @@ export const ticks = (time, where) => (typeof time === 'string' ? (inTicks(time)
 
 const notThere = (where, key, fields) => {
   if (where === null) throw again
-  const [meant] = close(key, Object.keys(fields))
+  // (Most of what an item can have is in its components.)
+  const word = key.toLowerCase().replace(/[-_]/g, '')
+  const own = fields === types.ItemStack?.[1] ? ofItems.find(([names]) => names.includes(word))?.[1] : undefined
+  if (isObject(own)) throw new TypeError(`${where} has "${key}", which means nothing there: did you mean components: ${JSON.stringify(own)}?`)
+  const [meant] = own ? [own] : close(key, Object.keys(fields))
   throw new TypeError(`${where} has "${key}", which means nothing there: ${meant ? `did you mean ${meant}? It` : 'it'} can have ${Object.keys(fields).join(', ')}`)
 }
 // A number that stands for a player or another entity, as the names of these say.
@@ -70,7 +74,7 @@ const some = names => (names.length > 12 ? `${names.slice(0, 12).join(', ')}...`
 const itself = value => value
 const asPlace = value => {
   if (Array.isArray(value)) return value.length === 3 || value.length === 4 ? { x: value[0], y: value[1], z: value[2], dimension: value[3] } : value
-  return isObject(value) && value.x === undefined && isObject(value.location) ? value.location : value
+  return isObject(value) && value.x === undefined && isObject(value.location) && !Array.isArray(value.location) ? value.location : value
 }
 const asItem = value => (typeof value === 'string' ? { item: value } : value)
 // What has no `displayName` is called as its `name` says: `ruby_ore` is a Ruby Ore.
@@ -111,6 +115,8 @@ export function dimensionId(of) {
   const own = Object.keys(vanilla).find(id => vanilla[id] === tag)
   return own ?? known.dimensions().find(d => d.dimension.val === val)?.id ?? 'minecraft:overworld'
 }
+// (`spread: 1` is as wide each way.)
+const isSpread = (type, where) => type === 'Vec3' && where !== null && /\bspread$/.test(where)
 const floor = value => (typeof value === 'number' ? Math.floor(value) : value)
 
 /** `Creative` is `creative`, `mainHand` and `MAIN_HAND` are `main-hand`. */
@@ -124,7 +130,7 @@ const kinds = {
     })
     const [first, strict] = [alsoTakes[name] ?? itself, !loose.has(name)]
     return (given, where) => {
-      const value = first(given)
+      const value = typeof given === 'number' && isSpread(name, where) ? { x: given, y: given, z: given } : first(given)
       if (!isObject(value) || Array.isArray(value)) wrong(where, `an object with ${some(Object.keys(of))}`, value)
       // (Who wrote `ticks` for `duration` is told of that, and not that `duration` is missing.)
       if (strict && where !== null) for (const key in value) if (!Object.hasOwn(of, key) && value[key] !== undefined) notThere(where, key, of)
@@ -143,6 +149,9 @@ const kinds = {
   variant(name, cases) {
     const all = new Map(Object.entries(cases).map(([tag, type]) => [tag, type === null ? null : converter(type)]))
     const wanted = `one of ${some(Object.keys(cases))}${byId[name] ? ' or the id of a dimension there is' : ''}`
+    // `skin: 'Steve'` may be a player's or one of the plugin's own.
+    const ofText = Object.keys(cases).filter(tag => cases[tag] === 'string')
+    const hint = value => (typeof value === 'string' && ofText.length ? `${wanted}: did you mean ${ofText.map(tag => `{ ${tag}: ${shown(value)} }`).join(' or ')}?` : wanted)
     // `{ title, buttons }` can only be a form with buttons.
     const records = Object.entries(cases).flatMap(([tag, type]) => (types[type]?.[0] === 'record' ? [[tag, types[type][1]]] : []))
     const speaksFor = value => {
@@ -164,7 +173,7 @@ const kinds = {
         }
       }
       const to = all.get(tag)
-      if (to === undefined) wrong(where, wanted, value)
+      if (to === undefined) wrong(where, hint(value), value)
       return to === null ? { tag } : { tag, val: to(val, inside(where, tag)) }
     }
   },
@@ -235,6 +244,15 @@ const lists = {
   },
 }
 
+/** Data as the game writes it (SNBT), of what a plugin has as an object. (What is a text is taken to be some.) */
+function inData(value) {
+  if (typeof value === 'string') return JSON.stringify(value)
+  if (typeof value === 'bigint' || (Number.isInteger(value) && Math.abs(value) > 0x7fffffff && Number.isSafeInteger(value))) return `${value}L`
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) return `[${[...value].filter(one => one != null).map(inData)}]`
+  if (!isObject(value)) return String(value)
+  return `{${Object.entries(value).filter(([, one]) => one != null).map(([name, one]) => `${JSON.stringify(name)}:${inData(one)}`)}}`
+}
+
 const float = (value, where) => {
   if (typeof value === 'bigint') return Number(value)
   if (typeof value !== 'number' || Number.isNaN(value)) wrong(where, 'a number', value)
@@ -277,6 +295,10 @@ const simple = {
     if (isPlain(value) || Array.isArray(value)) return JSON.stringify(value)
     return wrong(where, 'a text', value)
   },
+  snbt(value, where) {
+    if (typeof value === 'string') return value
+    return isPlain(value) ? inData(value) : wrong(where, "the game's data, as an object or a text", value)
+  },
   char(value, where) {
     if (typeof value !== 'string' || [...value].length !== 1) wrong(where, 'one character', value)
     return value
@@ -318,11 +340,41 @@ export const convert = (type, value, where) => converter(type)(value, where)
 
 const asOne = { ItemStack: "{ id: 'diamond', count: 5 }", Effect: "{ id: 'speed', duration: '10s' }" }
 
+/**
+ * What a call takes from the `at`th value on, if an object there may name it: `sendTitle(player, 'Go!', { stay: '2s' })`.
+ * (`undefined`: an object is itself something there.)
+ */
+function namedFrom(params, at) {
+  let [param, type] = params[at]
+  // (An entity has an `id`, too.)
+  if (type === 's32' && (Object.hasOwn(people, param) || entities.includes(param))) return undefined
+  while (type[0] === 'option' || type[0] === 'time') type = type[1]
+  if (Array.isArray(type) || type === 'snbt' || type === 'bytes') return undefined
+  const names = params.slice(at).map(([param]) => param)
+  const own = types[type]?.[1] ?? {}
+  // (Where a number belongs, an object can mean nothing else.)
+  return names.some(name => Object.hasOwn(own, name)) ? undefined : { names, own, only: names.length > 1 && type !== 'string' && !types[type] }
+}
+
 /** Makes all values of a call into what the call is said to take. */
 export function converterOfAll(name, params) {
+  const later = params.map((_, at) => namedFrom(params, at))
+  const spread = values => {
+    const [at, last] = [values.length - 1, values.at(-1)]
+    if (!isPlain(last) || !later[at]) return values
+    const [{ names, own, only }, said] = [later[at], Object.keys(last)]
+    if (!(only || said.some(one => names.includes(one))) || said.some(one => Object.hasOwn(own, one))) return values
+    const odd = said.find(one => !names.includes(one))
+    if (odd !== undefined) {
+      const [meant] = close(odd, names)
+      throw new TypeError(`${name} takes no "${odd}": ${meant ? `did you mean ${meant}? What` : 'what'} can be named there is ${names.join(', ')}`)
+    }
+    return [...values.slice(0, at), ...names.map(one => last[one])]
+  }
   const all = params.map(([param, type, left]) => ({ param, to: converter(type), left: left ?? undefined }))
   const names = params.map(p => p[0]).join(', ')
-  return values => {
+  return given => {
+    const values = spread(given)
     if (values.length > all.length) {
       const at = params.findIndex(([, type], i) => loose.has(type) && typeof values[i] === 'number')
       const one = params.find(([, type], i) => Object.hasOwn(asOne, type) && typeof values[i] === 'string')

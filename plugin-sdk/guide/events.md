@@ -317,7 +317,7 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
 - **Items:** `give_item`, `take_item`, `inventory` and `set_slot` (hotbar 0-8, main 9-35,
   armor 36-39, offhand 40), `held_slot` and `set_held_slot` (which of the hotbar's nine is in the hand), `ender_chest` and `set_ender_slot`, `drop_item` (an item lying
   in the world), `learn_recipe`, `forget_recipe` and `knows_recipe` (the recipe book). An `ItemStack` carries a custom name, lore, enchantments and damage, and
-  every other data component as text, so a plugin can keep its own data on an item.
+  every other data component as text, so a plugin can [keep its own data on an item](items.md#what-else-an-item-has).
   `item_in_use`, `wear_item`, `set_item_cooldown` and `item_cooldown` are about using
   items, `shoot` is about what flies from them: see [items held in use](items.md#items-held-in-use).
 

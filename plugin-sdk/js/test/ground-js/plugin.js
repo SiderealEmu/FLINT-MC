@@ -58,11 +58,11 @@ export default plugin({
         }
         if (!click) return reply(`the first is gone, with ${first.items[0]?.item.count} emeralds`)
         // Another takes its place, which ends the first.
-        const second = openMenu(player, { title: 'Second', rows: 1, items: stone(0) })
+        const second = openMenu(player, { title: 'Second', rows: 1, items: { 0: 'stone', 1: { id: 'bread', onClick: () => reply('bread!') } } })
         const end = await first.click()
         first.close()
         reply(`the first is gone: ${!end}, the second is not`)
-        while ((click = await second.click())) reply(`second: ${click.slot} ${click.click}`)
+        for await (const { slot, click } of second) reply(`second: ${slot} ${click}`)
         server.broadcast('the second is gone')
       },
     },

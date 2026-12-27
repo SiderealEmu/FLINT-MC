@@ -127,14 +127,48 @@ class Says(unittest.TestCase):
         self.assertEqual(said(lambda: self.server.give_item(1, "diamond", 5)), 'TypeError: give_item takes 2 values (player, item), not 3: ItemStack("diamond", 5) is one value')
         self.assertEqual(said(lambda: self.server.teleport(1, 0, 64, 0)), "TypeError: teleport takes 2 values (entity, to), not 4: (0, 64, 0) is one value")
         self.assertIn("did you mean storage[\"visits\"] = 3", said(lambda: self.run_.sdk.storage.set("a", 1)))
-        self.assertEqual(said(lambda: self.server.sendMessage(steve, "Hi")), "AttributeError: the server has no `sendMessage`: did you mean send_message?")
+        self.assertEqual(said(lambda: self.server.sendMessage(steve, "Hi")), "AttributeError: the server has no `sendMessage`: did you mean server.send_message?")
+        self.assertIn('did you mean components={\'unbreakable\': {}}?', said(lambda: self.server.give_item(1, {"id": "stick", "unbreakable": True})))
+        self.assertIn("did you mean count?", said(lambda: self.server.give_item(1, {"id": "stick", "amount": 3})))
+        self.assertTrue(said(lambda: self.t.ItemStack("stick", glow=True)).endswith("'glow': did you mean components={'enchantment_glint_override': True}?"))
+        # What other servers call it.
+        self.assertEqual(said(lambda: self.server.ban_player("Steve")), "AttributeError: the server has no `ban_player`: did you mean server.add_ban?")
+        self.assertEqual(said(lambda: self.server.kick_player(steve)), "AttributeError: the server has no `kick_player`: did you mean server.kick?")
+        self.assertTrue(said(lambda: self.server.mute(steve)).endswith("a `on.chat` that returns false lets them say nothing"))
+        self.assertTrue(said(lambda: steve.heal()).endswith("did you mean server.set_health(entity, ...)?"))
+        self.assertTrue(said(lambda: steve.getMaxHealth()).endswith("a player has it, and so has an entity: `max_health`"))
+        self.assertEqual(said(lambda: Bukkit.broadcastMessage("Hi")), "NameError: there is no Bukkit: did you mean server.broadcast?")  # noqa: F821
         self.assertEqual(said(lambda: steve.nam), "AttributeError: 'types.SimpleNamespace' object has no attribute 'nam'. Did you mean: 'name'?")
         self.assertEqual(said(lambda: self.run_.sdk.after(5, 5)), "TypeError: after: what to do is missing. A function belongs there: after(20, tick)")
-        with self.assertRaisesRegex(AttributeError, "did you mean send_message"):
+        with self.assertRaisesRegex(AttributeError, "did you mean server.send_message"):
             self.server.send_mesage
         with self.assertRaisesRegex(AttributeError, "Dimension has no MOON: it has OVERWORLD"):
             t.Dimension.MOON
         self.assertEqual([one for one in self.run_.take() if one != ("dimensions",)], [])
+
+    def test_as_wide_each_way(self):
+        self.server.spawn_particle("crit", (0, 64, 0), count=5, spread=1)
+        self.assertEqual(self.run_.take()[-1][4], self.t.Vec3(1, 1, 1))
+        with self.assertRaises(TypeError):
+            self.server.set_velocity(3, 1)
+
+    def test_the_games_data(self):
+        sdk, steve = self.run_.sdk, SimpleNamespace(id=1, name="Steve")
+        own = {"custom_data": {"door": 3, "seen": True, "none": None, "big": 3 * 10**9, "at": [1, 2.5], "name": 'a "b"\n'}, "unbreakable": {}}
+        self.server.give_item(steve, {"id": "key", "components": own})
+        self.assertEqual(self.run_.take()[-1][2].components, '{"custom_data":{"door":3,"seen":1b,"big":3000000000L,"at":[1,2.5],"name":"a \\"b\\"\\n"},"unbreakable":{}}')
+        self.server.spawn_entity("pig", (0, 64, 0), {"NoAI": True})
+        self.assertEqual(self.run_.take()[-1][3], '{"NoAI":1b}')
+        data = """{NoAI:1b,Pos:[1.5d,-60.0d],"od d":'say "x"',Items:[{Slot:0b,id:"minecraft:stone"}],u:[I;1,-2],long:9223372036854775807L,e:1.0E7f, w : word , }"""
+        read = {"NoAI": 1, "Pos": [1.5, -60.0], "od d": 'say "x"', "Items": [{"Slot": 0, "id": "minecraft:stone"}], "u": [1, -2], "long": 9223372036854775807, "e": 1e7, "w": "word"}
+        self.assertEqual(sdk.snbt(data), read)
+        self.assertEqual(sdk.snbt(r'"\u00e9\x41\s\uzzzz"'), "éA \ufffd")
+        self.assertEqual(sdk.item_data(SimpleNamespace(components='{"minecraft:custom_data":{door:3}}')), {"door": 3})
+        self.assertEqual([sdk.item_data(None), sdk.item_data(self.t.ItemStack("stick"))], [{}, {}])
+        for wrong, said in {"{a:1": "a , or } belongs at 4", "{a}": "a : belongs at 2", "[1 2]": "a , or ] belongs at 3", '"a': 'a " belongs at 2', "{a:1}x": "nothing more belongs at 5", "": "a value belongs at 0"}.items():
+            with self.assertRaises(ValueError) as caught:
+                sdk.snbt(wrong)
+            self.assertIn(said, str(caught.exception))
 
     def test_what_the_server_cannot_do_raises(self):
         self.run_.answers["remove_world"] = self.t.Err("no such world")

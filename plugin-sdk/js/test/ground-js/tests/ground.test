@@ -33,5 +33,7 @@ test menus whose clicks are waited for
   Alex sees "the first is gone: true, the second is not"
   Alex clicks slot 0
   Alex sees "second: 0 primary"
+  Alex clicks slot 1
+  Alex sees "bread!"
   Alex leaves
   Bea sees "the second is gone"

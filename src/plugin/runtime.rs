@@ -202,6 +202,8 @@ pub struct State {
     let_off: Duration,
     /// The time other plugins worked on their answers for it in this call.
     others: Duration,
+    /// What it was told of that is wrong with its things.
+    odd: super::odd::Told,
 }
 
 /// A plugin's store may hold this much (keys and values).
@@ -264,6 +266,7 @@ impl State {
             depth: 0,
             let_off: Duration::ZERO,
             others: Duration::ZERO,
+            odd: Default::default(),
             id: id.to_string(),
             script: None,
             errors: None,
@@ -3305,8 +3308,10 @@ fn call<R>(
         l.begins();
     }
     p.store.set_epoch_deadline(1);
+    let before = super::odd::begins();
     let r = f(&p.bindings, &mut p.store);
     let st = p.store.data_mut();
+    super::odd::ends(before, &mut st.odd, &st.id);
     st.host.get().has_looked();
     st.host.clear();
     st.used = None;

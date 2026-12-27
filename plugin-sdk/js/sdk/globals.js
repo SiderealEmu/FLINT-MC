@@ -2,7 +2,7 @@
 import { readable } from './places.js'
 import { WebSocket } from './lines.js'
 import { functions } from 'flint:tables'
-import { missing, things, undefinedName } from './names.js'
+import { askedOf, missing, things, undefinedName } from './names.js'
 import { later, Promise } from './promise.js'
 import { isRunning, server } from './server.js'
 import { text, utf8 } from './text.js'
@@ -52,9 +52,14 @@ function codeAt(place = '') {
 const ofSomebody = name => ['player', 'entity', 'mob'].includes(functions[name]?.[0]?.[0])
 /** What a line of code asks of `server` and the like that they do not have, or of others that only the server has. */
 function asks(code = '', only) {
-  const calls = [...code.matchAll(/(?<![\w$.])(\w+)\s*\.\s*(\w+)/g)].filter(([, of]) => !only || of === only)
-  const [, of, name] = calls.find(([, of, name]) => !Object.hasOwn(things, of) && Object.hasOwn(server, name)) ?? []
-  return calls.map(([, of, name]) => missing(of, name)).find(Boolean) ?? (of && `there is no ${of}.${name}: did you mean server.${name}${ofSomebody(name) ? `(${of}, ...)` : ''}?`)
+  const calls = [...code.matchAll(/(?<![\w$.])(\w+)\s*\.\s*(\w+)(\s*\()?/g)].filter(([, of]) => !only || of === only)
+  const others = calls.filter(([, of]) => !Object.hasOwn(things, of))
+  const [, of, name] = others.find(([, , name]) => Object.hasOwn(server, name)) ?? []
+  const written = (of, name) => `server.${name}${ofSomebody(name) ? `(${of}, ...)` : ''}`
+  return (
+    calls.map(([, of, name]) => missing(of, name)).find(Boolean) ??
+    (of ? `there is no ${of}.${name}: did you mean ${written(of, name)}?` : others.map(([, of, name, called]) => called && askedOf(of, name, one => written(of, one))).find(Boolean))
+  )
 }
 /** (A stack that a script puts into a text says where it was in the script's own files as well.) */
 const placed = text => (text.includes('(<input>:') ? readable(text, [], globalThis.__flint_script).join('\n') : text)

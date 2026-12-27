@@ -14,6 +14,8 @@ import traceback
 import _flint_tables as _tables
 
 from . import server
+from ._convert import of_item
+from ._meant import hint
 
 _SOMEBODY = ("player", "entity", "mob")
 _WEB = ": `await fetch(url)` asks web pages"
@@ -36,10 +38,12 @@ def trace(error: BaseException) -> str:
             said = "".join(traceback.format_exception_only(error)).rstrip()
         if isinstance(error, AttributeError):
             # (What the SDK says is enough, and Python knows nothing of what only the server has.)
-            if "did you mean" in str(error):
+            if error.obj is server or "did you mean" in str(error):
                 said = f"AttributeError: {error}"
-            elif error.obj is not server and (meant := _of_somebody(error.name, error.obj)):
-                said = f"AttributeError: {error}: did you mean {' or '.join(meant)}?"
+            elif meant := _of_somebody(error.name, error.obj):
+                said = f"AttributeError: {error}: {meant}"
+        elif found := re.search(r"ItemStack\.__init__\(\) got an unexpected keyword argument '(\w+)'", said):
+            said += f": {meant}" if (meant := of_item(found[1])) else ""
         elif isinstance(error, NameError) and error.name and (meant := _instead_of(error)):
             said = f"NameError: there is no {error.name}: {meant}"
         lines.append(short(re.sub(r"^flint_plugin\.\w+\.", "", said)))
@@ -53,16 +57,23 @@ def trace(error: BaseException) -> str:
     return "\n".join(lines[:-1] if lines[-1] == "because of:" else lines)
 
 
-def _of_somebody(name, somebody) -> list[str]:
+def _call(name) -> str:
+    first = next((param for param, *_ in _tables.functions[name][0]), None)
+    return f"server.{name}({first}, ...)" if first in _SOMEBODY else f"server.{name}"
+
+
+def _of_somebody(name, somebody) -> str | None:
     """What the server does with a player or a mob, for somebody who asked them for it: `player.send_message`."""
     if name in server.__all__:
-        first = next((param for param, *_ in _tables.functions[name][0]), None)
-        return [f"server.{name}({first}, ...)" if first in _SOMEBODY else f"server.{name}"]
-    if len(name) < 3 or not hasattr(somebody, "id"):
-        return []
+        return f"did you mean {_call(name)}?"
+    if not hasattr(somebody, "id"):
+        return None
+    if said := hint(name, (), _tables.instead, _call):
+        return said
     theirs = [one for one, (params, _) in _tables.functions.items() if params and params[0][0] in _SOMEBODY]
     alike = [one for one in theirs if set(name.split("_")) <= set(one.split("_"))]
-    return [f"server.{one}({_tables.functions[one][0][0][0]}, ...)" for one in (alike or difflib.get_close_matches(name, theirs, 3, 0.75))[:3]]
+    meant = [_call(one) for one in (alike or difflib.get_close_matches(name, theirs, 3, 0.75))[:3]]
+    return f"did you mean {' or '.join(meant)}?" if meant else None
 
 
 def _instead_of(error: NameError) -> str | None:
@@ -74,9 +85,11 @@ def _instead_of(error: NameError) -> str | None:
     if called := [error.name] if error.name in server.__all__ else difflib.get_close_matches(error.name, server.__all__, 2, 0.88):
         return f"did you mean {', '.join(f'server.{name}' for name in called)}?"
     line = next((frame.line or "" for frame in reversed(traceback.extract_tb(error.__traceback__, limit=-1))), "")
-    asked = [name for name in re.findall(rf"\b{re.escape(error.name)}\.(\w+)", line) if name in server.__all__]
-    close = [f"server.{name}" for name in asked] or difflib.get_close_matches(error.name, given, 3, 0.75)
-    return f"did you mean {', '.join(close)}?" if close else None
+    asked = re.findall(rf"\b{re.escape(error.name)}\.(\w+)", line)
+    close = [f"server.{name}" for name in asked if name in server.__all__] or difflib.get_close_matches(error.name, given, 3, 0.75)
+    if close:
+        return f"did you mean {', '.join(close)}?"
+    return next(filter(None, (hint(name, (), _tables.instead) for name in (*asked, error.name))), None)
 
 
 def short(text: str) -> str:
