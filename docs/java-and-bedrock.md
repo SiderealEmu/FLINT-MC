@@ -107,7 +107,7 @@ numbers and settings.
 | Emptying a bundle into the world | Hold use, and the stacks come out one after another | One stack for each press. You can also take out part of a stack | **Can't fix**: bundles work differently in the two games |
 | Filling a bottle with water | Looks for water where you aim | Goes by the block you clicked | **Can't fix**: Bedrock tells the server only the block |
 | Being burned, poisoned or hurt by cactus while running | You stop short for a moment | You run on | As in each edition's own game |
-| Attribute changes (by commands, data packs or special items) | All of them work | Speed, jump strength and health work. Some others that your own game has to carry out, such as gravity and step height, do nothing | **Can't fix**: Bedrock's player doesn't have them |
+| Attribute changes (by commands, data packs or special items) | All of them work | Speed, jump strength, digging speed and health work. Some others that your own game has to carry out, such as gravity and step height, do nothing | **Can't fix**: Bedrock's player doesn't have them |
 
 ### Crafting, items and the inventory
 
