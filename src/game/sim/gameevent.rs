@@ -1063,6 +1063,7 @@ impl Sim {
             self.forget_listener(p);
             self.listeners_arrived(vec![p]);
         }
+        self.gateway_read(p);
     }
 
     /// Write a changed listener into its chunk, if its block is still there.

@@ -664,8 +664,9 @@ pub fn tick_death(m: &mut Mob, cx: &mut Cx) {
     if m.death_time >= 20 && !m.removed {
         cx.push(Action::EntityEvent { id: m.id, event: 60 });
         let b = m.b;
-        effects_end(m, cx);
+        // (What a cube falls apart into still has its effects.)
         b.removed_dead(m, cx);
+        effects_end(m, cx);
         m.removed = true;
     }
 }

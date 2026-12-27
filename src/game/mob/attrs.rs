@@ -272,9 +272,9 @@ impl Attrs {
         self.recompute(a);
     }
     /// The attributes of a mob that was read anew (`AttributeInstance.apply`): what `old` has that is
-    /// not saved, from worn things and the like, goes on.
+    /// not saved, from worn things and the like, goes on. (Not a child's speed: whether it is one was read, `setBaby`.)
     pub fn keep_transient(&mut self, old: &Attrs) {
-        for m in old.mods.iter().filter(|m| m.transient) {
+        for m in old.mods.iter().filter(|m| m.transient && m.id != "minecraft:baby") {
             if self.modifier(m.attr, &m.id).is_none() {
                 self.put(m.attr, m.id.clone(), m.amount, m.op, true, m.from_equipment);
             }

@@ -18,7 +18,11 @@ const DARKEN: u8 = 1;
 /// One mob's bar: who sees it and what it shows.
 pub(in crate::game::sim) struct Bar {
     uuid: Uuid,
+    /// How it was shown when it came into the level, was given a name or was read last: with the colours
+    /// of its team then, not with those of one it joined since (`WitherBoss.setCustomName`).
     pub name: Text,
+    /// The custom name it had then.
+    called: Option<Arc<crate::nbt::Tag>>,
     pub progress: f32,
     pub players: Vec<i32>,
 }
@@ -58,8 +62,20 @@ impl Sim {
     /// A mob that has a boss bar joined the level.
     pub(super) fn boss_entered(&mut self, id: i32) {
         let Some(m) = self.mobs.list.get(&id).filter(|m| m.ty == ty::WITHER) else { return };
-        let bar = Bar { uuid: Uuid::new_v4(), name: crate::game::sim::commands::mob_name(m), progress: wither::progress(m), players: Vec::new() };
+        let bar = Bar { uuid: Uuid::new_v4(), name: self.mob_display_name(m), called: m.custom_name.clone(), progress: wither::progress(m), players: Vec::new() };
         self.mobs.bars.insert(id, bar);
+    }
+
+    /// A mob with a boss bar was given a name, or was read anew: its bar says what it is called now.
+    pub(super) fn boss_named(&mut self, id: i32) {
+        let Some(m) = self.mobs.list.get(&id).filter(|_| self.mobs.bars.contains_key(&id)) else { return };
+        let (name, called) = (self.mob_display_name(m), m.custom_name.clone());
+        let Some(bar) = self.mobs.bars.get_mut(&id) else { return };
+        bar.called = called;
+        if bar.name != name {
+            bar.name = name.clone();
+            bar.tell(&self.players, BossOp::Name(name));
+        }
     }
 
     /// The active level goes for good: its bars go from every screen.
@@ -76,17 +92,14 @@ impl Sim {
         if self.mobs.bars.is_empty() {
             return;
         }
+        let named: Vec<i32> = self.mobs.bars.iter().filter(|(id, bar)| self.mobs.list.get(id).is_some_and(|m| m.custom_name != bar.called)).map(|(&id, _)| id).collect();
+        named.into_iter().for_each(|id| self.boss_named(id));
         let Mobs { bars, list, seen, .. } = &mut self.mobs;
         bars.retain(|id, bar| {
             let Some(m) = list.get(id) else {
                 bar.tell(&self.players, BossOp::Remove);
                 return false;
             };
-            let name = crate::game::sim::commands::mob_name(m);
-            if bar.name != name {
-                bar.name = name.clone();
-                bar.tell(&self.players, BossOp::Name(name));
-            }
             let progress = wither::progress(m);
             if bar.progress != progress {
                 bar.progress = progress;

@@ -273,8 +273,27 @@ pub fn anger_from_now(m: &mut Mob, now: i64) {
     }
 }
 
+/// `load` for data written into a mob that is there: some of it does more where it is something new.
+pub fn load_over(c: &Compound, old: &Mob) -> Option<Mob> {
+    let t = types::get(own::named(c.str("id")?)?.0);
+    if !t.has(MobType::SAVE) && !t.has(MobType::SUMMON) {
+        return None;
+    }
+    let mut m = read_from(c, old.id, Some(old))?;
+    if m.ty == super::types_gen::id::SULFUR_CUBE && old.is_baby() && !m.is_baby() {
+        // (Its size is read before its age, `ageBoundaryReached`.)
+        let b = m.b;
+        b.age_boundary_reached(&mut m);
+    }
+    Some(m)
+}
+
 /// `load` for any type, also those that are never saved to disk.
 pub fn read(c: &Compound, id: i32) -> Option<Mob> {
+    read_from(c, id, None)
+}
+
+fn read_from(c: &Compound, id: i32, old: Option<&Mob>) -> Option<Mob> {
     let (ty, mut kind) = own::named(c.str("id")?)?;
     // One of a plugin's own, saved as what it is made like. Its plugin may be gone, or have
     // made it like something else meanwhile.
@@ -283,6 +302,15 @@ pub fn read(c: &Compound, id: i32) -> Option<Mob> {
     // Vanilla reads a missing position as the origin (/summon passengers have none).
     let pos = read_pos(c).unwrap_or_default();
     let mut m = Mob::new_of(ty, kind, id, pos, SpawnReason::Load);
+    if let Some(old) = old.filter(|o| o.ty == ty) {
+        // What is only looked at again when it changes (`setAge`, `onSyncedDataUpdated`).
+        if m.t.is_a(base::AGEABLEMOB) {
+            m.baby_age = old.baby_age;
+            m.data.set_bool(meta::AGEABLE_MOB_BABY, old.is_baby());
+        } else if ty == super::types_gen::id::PHANTOM {
+            m.data.set_int(meta::PHANTOM_ID_SIZE, old.data.int(meta::PHANTOM_ID_SIZE));
+        }
+    }
     m.missing_own = saved.filter(|_| kind.is_none()).map(Into::into);
     m.came_as = c.str(REASON).and_then(SpawnReason::named);
     m.seen_by = read_seen_by(c);
@@ -388,6 +416,9 @@ pub fn keep_unread(old: &Mob, c: &mut Compound) {
         id::TEXT_DISPLAY => ("text", c.get("text").is_some_and(|t| saved.get("text") == Some(t) || crate::game::component_format::text(t).val.is_some())),
         id::MANNEQUIN => ("profile", c.get("profile").and_then(super::decor::mannequin::read_profile).is_some()),
         id::VILLAGER | id::PILLAGER | id::PIGLIN | id::ALLAY => ("Inventory", c.list("Inventory").is_some()),
+        id::SPAWNER_MINECART => ("SpawnData", c.compound("SpawnData").and_then(crate::game::spawner::SpawnData::read).is_some()),
+        // (Data lights a creeper, and never puts it out.)
+        id::CREEPER => ("ignited", c.flag("ignited")),
         _ => return,
     };
     if !read && let Some(t) = saved.get(key) {
@@ -399,6 +430,7 @@ pub fn keep_unread(old: &Mob, c: &mut Compound) {
 /// the data and takes the place of `old`. What is not in the data goes on as it was, and the
 /// viewers hear of what changed, nothing else.
 pub fn carry_on(mut old: Mob, new: &mut Mob) {
+    super::vehicle::minecart::command_read(&old, new);
     // What its kind keeps, if the data says nothing new of that.
     if !matches!(old.kind, super::kinds::Kind::None) {
         let said = save(new);
@@ -422,6 +454,10 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
     let same = load(&save(&old), old.id).map_or_else(|| super::data::Data::new(new.ty), |m| m.data);
     if camel.is_some() && new.pose() != super::data::pose::SITTING {
         // (`LastPoseTick` makes it sit, but not get up.)
+        new.set_pose(old.pose());
+    }
+    if super::sleep::bed(new).is_none() && super::sleep::sleeping(&old) {
+        // (Without its bed in the data it still lies there.)
         new.set_pose(old.pose());
     }
     if new.effects.is_empty() && !old.effects.is_empty() {
@@ -473,7 +509,8 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
     new.tracker = std::mem::take(&mut old.tracker);
     // (Viewers hear of other gear with its next tick, `detectEquipmentUpdates`.)
     new.equipment_dirty = old.equipment_dirty || new.equipment != old.equipment;
-    new.tracker.leash |= new.leash.as_ref().and_then(|l| l.holder()) != old.leash.as_ref().and_then(|l| l.holder());
+    // (A lead that is still in the data finds its holder again with the next tick, and is told then.)
+    new.tracker.leash |= new.leash.is_none() && old.leash.is_some_and(|l| l.holder().is_some());
     new.tracker.force = true;
     new.viewers = std::mem::take(&mut old.viewers);
     new.rng = old.rng.clone();
@@ -513,7 +550,8 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
     new.dead = old.dead;
     if old.has_rare() {
         (new.using, new.stabbed) = (old.using, std::mem::take(&mut old.stabbed));
-        (new.in_boat, new.dry_below, new.leash_spin, new.steer) = (old.in_boat, old.dry_below, old.leash_spin, old.steer.take());
+        (new.in_boat, new.dry_below, new.steer) = (old.in_boat, old.dry_below, old.steer.take());
+        new.glided = old.glided;
         (new.forced_age_timer, new.age_lock_timer, new.jockey) = (old.forced_age_timer, old.age_lock_timer, old.jockey.take());
         (new.errand, new.hunt, new.lit) = (old.errand.take(), old.hunt.take(), old.lit.take());
         (new.stays_until, new.no_jumps_until, new.keeps_job_until) = (old.stays_until, old.no_jumps_until, old.keeps_job_until);

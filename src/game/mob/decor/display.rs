@@ -356,7 +356,7 @@ impl Behavior for Display {
             }
             _ => {
                 m.data.set_int(meta::TEXT_DISPLAY_LINE_WIDTH, int(c, "line_width", DEFAULT_LINE_WIDTH));
-                m.data.set_byte(meta::TEXT_DISPLAY_TEXT_OPACITY, int(c, "text_opacity", -1) as u8);
+                m.data.set_byte(meta::TEXT_DISPLAY_TEXT_OPACITY, c.byte("text_opacity").unwrap_or(-1) as u8);
                 m.data.set_int(meta::TEXT_DISPLAY_BACKGROUND_COLOR, int(c, "background", DEFAULT_BACKGROUND));
                 let mut f = 0;
                 for (k, bit) in [("shadow", style::SHADOW), ("see_through", style::SEE_THROUGH), ("default_background", style::DEFAULT_BACKGROUND)] {

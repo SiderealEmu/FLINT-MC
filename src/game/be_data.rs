@@ -141,14 +141,29 @@ fn cursors(t: &Tag) -> Read {
 /// What a block entity that is there keeps where data says nothing it can read of it
 /// (`ifPresent`).
 pub fn keep_unread(ty: &str, had: impl FnOnce() -> Option<Compound>, c: &mut Compound) {
-    let (key, read) = match ty {
-        "potent_sulfur" => ("countdown", c.int("countdown").is_some()),
-        "test_instance_block" => ("data", c.get("data").is_some_and(|t| codec::read(&TEST, t).val.is_some())),
+    let unread: &[&str] = match ty {
+        "potent_sulfur" if c.int("countdown").is_none() => &["countdown"],
+        "test_instance_block" if c.get("data").is_none_or(|t| codec::read(&TEST, t).val.is_none()) => &["data"],
+        "mob_spawner" if c.compound("SpawnData").and_then(super::spawner::SpawnData::read).is_none() => &["SpawnData"],
+        "vault" => match (c.compound("server_data"), c.compound("shared_data")) {
+            (None, None) => &["server_data", "shared_data"],
+            (None, _) => &["server_data"],
+            (_, None) => &["shared_data"],
+            _ => return,
+        },
         _ => return,
     };
-    if !read && let Some(t) = had().as_ref().and_then(|h| h.get(key)) {
-        c.insert(key, t.clone());
+    let Some(had) = had() else { return };
+    for &key in unread {
+        if let Some(t) = had.get(key) {
+            c.insert(key, t.clone());
+        }
     }
+}
+
+/// Whether `keep_unread` may look at what a block entity had, so that one at work must be stored first.
+pub fn keeps_unread(ty: &str) -> bool {
+    matches!(ty, "mob_spawner" | "vault")
 }
 
 /// Makes of a block entity's fields what vanilla has of them after reading.
