@@ -3327,9 +3327,9 @@ fn java_pack(
         joined.insert(worn::ATLAS.into(), worn::atlas(own_files.get(worn::ATLAS).map(Vec::as_slice)));
     }
     let in_there = |path: &str| joined.contains_key(path) || (!icons.is_empty() && FONTS.contains(&path));
-    for (path, data) in pack_files::beside("Java", own_files, zip.files(), in_there) {
-        zip.file(path, data);
-    }
+    let (last, rest): (Vec<_>, Vec<_>) =
+        pack_files::beside("Java", own_files, zip.files(), in_there).into_iter().partition(|(path, _)| earlier_pack::is_shared(path, CARRIER));
+    rest.into_iter().for_each(|(path, data)| zip.file(path, data));
     joined.iter().for_each(|(path, data)| zip.file(path, data));
     // For older games, by all that is in there.
     let mut earlier = zip.earlier.take().unwrap_or_default();
@@ -3337,7 +3337,16 @@ fn java_pack(
     if java_blocks::any_rods(bodies(blocks)) {
         files.extend(earlier.rods(HOLLOW));
     }
-    files.into_iter().for_each(|(path, v)| zip.file(&path, &json(v)));
+    for (path, v) in files {
+        // (In a folder for newer games, a plugin's own file says what these see.)
+        let own = last.iter().find(|(own, _)| path.strip_suffix(own.as_str()).is_some_and(|folder| folder.ends_with('/')));
+        zip.file(&path, &own.map_or_else(|| json(v), |(_, data)| data.to_vec()));
+    }
+    for (path, data) in last {
+        if !zip.files().contains(path) {
+            zip.file(path, data);
+        }
+    }
     zip.file("pack.mcmeta", &java_meta("What this server's plugins add", earlier.overlays()));
     (JavaPack::of(zip), numbers)
 }

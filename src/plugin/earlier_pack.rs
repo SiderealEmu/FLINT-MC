@@ -23,6 +23,7 @@
 
 use super::content::split;
 use serde_json::{Map, Value as Json, json};
+use std::sync::LazyLock;
 
 /// The first of the numbers that tell older clients what an item looks like.
 const FROM: i32 = 460_000;
@@ -38,6 +39,8 @@ const TURNED: usize = 2;
 const BABIES: usize = 3;
 /// What a baby wears of an armour.
 const BABY: &str = "humanoid_baby";
+/// How the rods look that all games have.
+const RODS: &str = "assets/minecraft/blockstates/lightning_rod.json";
 /// A model that draws nothing, in all versions.
 const NOTHING: &str = "minecraft:block/air";
 
@@ -90,7 +93,7 @@ impl Earlier {
         let oldest = path.starts_with("models/equipment/");
         if oldest || path.starts_with("equipment/") {
             let mut worn: Json = serde_json::from_slice(data).ok()?;
-            worn["layers"].as_object_mut()?.remove(BABY)?;
+            worn.get_mut("layers")?.as_object_mut()?.remove(BABY)?;
             let base = serde_json::to_vec(&worn).unwrap_or_default();
             if oldest {
                 return Some(vec![(name.to_string(), base)]);
@@ -159,8 +162,7 @@ impl Earlier {
         self.folders[SHELVED] = true;
         // (As the game turns them.)
         let ways = [("down", 180, 0), ("east", 90, 90), ("north", 90, 0), ("south", 90, 180), ("up", 0, 0), ("west", 90, 270)];
-        let name = "assets/minecraft/blockstates/lightning_rod.json";
-        [(name.to_string(), hollow), (format!("{}/{name}", FOLDERS[SHELVED].0), "minecraft:block/lightning_rod_on")]
+        [(RODS.to_string(), hollow), (format!("{}/{RODS}", FOLDERS[SHELVED].0), "minecraft:block/lightning_rod_on")]
             .map(|(file, on)| {
                 let one = |power: bool| {
                     ways.map(|(way, x, y)| {
@@ -183,6 +185,12 @@ impl Earlier {
         let all: Vec<Json> = FOLDERS.iter().zip(self.folders).filter(|(_, used)| *used).map(one).collect();
         (!all.is_empty()).then(|| json!({ "entries": all }))
     }
+}
+
+/// Whether it is a file that may have to say something else to older games than to newer ones
+/// (`Earlier::looks`, `Earlier::rods`), so that what a plugin's own file of that name says is for the newer.
+pub fn is_shared(path: &str, carrier: &str) -> bool {
+    path == RODS || path.strip_prefix("assets/minecraft/models/item/").and_then(|p| p.strip_suffix(".json")).is_some_and(|item| item == DYED || item == carrier)
 }
 
 /// The one model that is most like a definition's: what it shows of an item that lies in a slot and is
@@ -208,7 +216,7 @@ fn unshelve(shown: &mut Json) -> bool {
     let is_shelf = |v: &Json| v == "on_shelf";
     let mut any = false;
     if let Some(cases) = shown.get_mut("cases").and_then(Json::as_array_mut) {
-        for when in cases.iter_mut().filter_map(|case| case["when"].as_array_mut()) {
+        for when in cases.iter_mut().filter_map(|case| case.get_mut("when")?.as_array_mut()) {
             let was = when.len();
             when.retain(|v| !is_shelf(v));
             any |= when.len() != was;
@@ -291,8 +299,14 @@ fn numbers(v: &Json) -> Option<V> {
     Some([l[0].as_f64()?, l[1].as_f64()?, l[2].as_f64()?])
 }
 
+/// The angles a game can turn a box by, with sine and cosine: by `Can`.
+static ANGLES: LazyLock<[Vec<[f64; 3]>; 2]> = LazyLock::new(|| {
+    let of = |angle: f64| [angle, angle.to_radians().sin(), angle.to_radians().cos()];
+    [(-2..=2).map(|n| of(n as f64 * 22.5)).collect(), (-45..=45).map(|n| of(n as f64)).collect()]
+});
+
 /// The ways a box can stand with its sides along the axes, as it is first.
-fn stands() -> Vec<M> {
+static STANDS: LazyLock<Vec<M>> = LazyLock::new(|| {
     let mut all = Vec::with_capacity(24);
     for up in [[0, 0], [1, 0], [2, 0], [3, 0], [0, 1], [0, 3]] {
         for y in 0..4 {
@@ -301,7 +315,7 @@ fn stands() -> Vec<M> {
         }
     }
     all
-}
+});
 
 /// A box turned as nearly the same way as a game can turn it: put to stand on another side if that
 /// brings it closer, and turned about one axis from there. Its middle is where it was.
@@ -315,18 +329,18 @@ fn turned(b: &Json, can: Can) -> Option<Json> {
     };
     // What is long is seen to be turned wrong, and what is thin hardly. (But never on its head for nothing.)
     let weight = [0, 1, 2].map(|i| (to[i] - from[i]).max(0.5).powi(2));
-    let off = |m: &M| -> f64 { (0..3).map(|k| weight[k] * (0..3).map(|i| (m[k][i] - exact[k][i]).powi(2)).sum::<f64>()).sum() };
-    let angles: Vec<f64> = match can {
-        Can::Steps => (-2..=2).map(|n| n as f64 * 22.5).collect(),
-        Can::Some => (-45..=45).map(f64::from).collect(),
-    };
-    let mut best = (f64::MAX, ONE, 0, 0.0);
-    for stand in stands() {
+    let mut best = (f64::MIN, ONE, 0, 0.0);
+    for &stand in STANDS.iter() {
         for axis in 0..3 {
-            for &angle in &angles {
-                let off = off(&after(&about(axis, angle), &stand));
-                if off < best.0 - 1e-6 {
-                    best = (off, stand, axis, angle);
+            // How much of each side goes where it should, the more the nearer: `still` whatever the angle, and
+            // of the rest so much by its cosine and its sine. (There are thousands of boxes in some packs.)
+            let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+            let sum = |of: &dyn Fn(V, V) -> f64| (0..3).map(|k| weight[k] * of(stand[k], exact[k])).sum::<f64>();
+            let (still, by_cos, by_sin) = (sum(&|s, e| s[axis] * e[axis]), sum(&|s, e| s[a] * e[a] + s[b] * e[b]), sum(&|s, e| s[a] * e[b] - s[b] * e[a]));
+            for &[angle, sin, cos] in &ANGLES[can as usize] {
+                let near = still + by_cos * cos + by_sin * sin;
+                if near > best.0 + 1e-6 {
+                    best = (near, stand, axis, angle);
                 }
             }
         }
@@ -381,18 +395,16 @@ fn faces(all: &Map<String, Json>, from: V, to: V, stand: &M) -> Json {
         let same = |a: V, b: V| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-6);
         let Some((there, ways)) = SIDES.iter().find(|s| same(s.1[0], looks)) else { continue };
         let quarters = (0..4).find(|&q| same(right(*ways, q), runs)).unwrap_or(0);
-        let mut face = face.clone();
-        if face.get("uv").is_none() {
-            face["uv"] = json!(usual(name, from, to));
+        let Some(mut face) = face.as_object().cloned() else { continue };
+        if !face.contains_key("uv") {
+            face.insert("uv".into(), json!(usual(name, from, to)));
         }
-        if let Some(o) = face.as_object_mut() {
-            o.remove("cullface");
-            o.remove("rotation");
-        }
+        face.remove("cullface");
+        face.remove("rotation");
         if quarters > 0 {
-            face["rotation"] = json!(quarters * 90);
+            face.insert("rotation".into(), json!(quarters * 90));
         }
-        out.insert(there.to_string(), face);
+        out.insert(there.to_string(), Json::Object(face));
     }
     Json::Object(out)
 }
@@ -453,6 +465,21 @@ mod tests {
         assert_eq!(angle(near(json!({ "origin": [8, 8, 8], "axis": "y", "angle": 10 }), Can::Steps)), ("x".into(), 0.0));
         assert_eq!(angle(near(json!({ "origin": [8, 8, 8], "axis": "y", "angle": 20 }), Can::Steps)), ("y".into(), 22.5));
         assert_eq!(angle(near(json!({ "origin": [8, 8, 8], "x": 3, "y": 30, "z": 0 }), Can::Some)), ("y".into(), 30.0));
+        // Nothing a game can do is nearer than what is taken.
+        for (x, y, z) in [(10.0, 20.0, 30.0), (-80.0, 15.0, 100.0), (44.0, -44.0, 44.0), (179.0, 3.0, -91.0), (0.0, 61.0, 0.0)] {
+            let exact = after(&about(2, z), &after(&about(1, y), &about(0, x)));
+            let weight = [64.0, 9.0, 4.0];
+            let off = |m: &M| -> f64 { (0..3).map(|k| weight[k] * (0..3).map(|i| (m[k][i] - exact[k][i]).powi(2)).sum::<f64>()).sum() };
+            for can in [Can::Steps, Can::Some] {
+                let way = angle(near(json!({ "origin": [8, 8, 8], "x": x, "y": y, "z": z }), can));
+                let axis = AXES.iter().position(|a| *a == way.0).unwrap();
+                let least = |all: &mut dyn Iterator<Item = M>| all.map(|m| off(&m)).fold(f64::MAX, f64::min);
+                let mut mine = STANDS.iter().map(|s| after(&about(axis, way.1), s));
+                let ways = |s| (0..3).flat_map(move |axis| ANGLES[can as usize].iter().map(move |a| after(&about(axis, a[0]), s)));
+                let mut any = STANDS.iter().flat_map(ways);
+                assert!((least(&mut mine) - least(&mut any)).abs() < 1e-4, "{x} {y} {z}");
+            }
+        }
         // Its middle stays where it is.
         let b = one(json!({ "origin": [0, 0, 0], "axis": "z", "angle": 33 }));
         assert!(close(corner(&b, [0.5; 3]), corner(&turned(&b, Can::Steps).unwrap(), [0.5; 3])));
@@ -474,6 +501,27 @@ mod tests {
         assert_eq!(all[2], (format!("turned/{at}"), free));
         assert_eq!(names(Some(all)), Some(vec![at.to_string(), somewhat, format!("turned/{at}")]));
         assert_eq!(e.overlays().unwrap()["entries"][1]["formats"]["min_inclusive"], 75);
+    }
+
+    /// Files that plugins bring as they are may say anything.
+    #[test]
+    fn files_with_nonsense_are_let_be() {
+        let turned = json!({ "origin": [8, 8, 8], "x": 10, "y": 20, "z": 30 });
+        let of = |faces: Json| json!({ "elements": [{ "from": [0, 0, 0], "to": [1, 2, 3], "rotation": turned, "faces": faces }] });
+        let bad = [json!(null), json!(3), json!("a"), json!([1, "rotation"]), json!({}), json!([{ "when": 5 }]), json!({ "up": 5, "down": null, "north": [1], "east": "a", "x": {} })];
+        let mut all: Vec<Json> = bad.iter().cloned().chain(bad.iter().map(|b| of(b.clone()))).collect();
+        for key in ["model", "layers", "elements", "cases", "rotation", "from", "faces", "uv"] {
+            all.extend(bad.iter().map(|b| json!({ key: b, "rotation": 1 })));
+            all.extend(bad.iter().map(|b| json!({ "model": { "type": "select", key: b }, "elements": [b, { key: b, "rotation": turned }] })));
+        }
+        for v in all {
+            let mut e = Earlier::default();
+            for path in ["items/a", "models/block/a", "equipment/a", "models/equipment/a"] {
+                e.file(&format!("assets/gems/{path}.json"), &serde_json::to_vec(&v).unwrap());
+                e.file(&format!("assets/gems/{path}.json"), b"\"rotation\" {");
+            }
+            assert!(e.looks("recovery_compass", |_| false).0.number("gems:a").is_some());
+        }
     }
 
     #[test]
