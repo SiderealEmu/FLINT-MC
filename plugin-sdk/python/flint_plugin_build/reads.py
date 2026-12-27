@@ -1,10 +1,11 @@
-"""What a plugin's functions for events read of what they are told that is nowhere (`player.hp`), or compare with what it
+"""What a plugin's functions read of what the server tells and gives them that is nowhere (`player.hp`), or compare with what it
 never is (`block == "stone"`). Python says nothing of the second, and of the first only once it gets there."""
 
 from __future__ import annotations
 
 import ast
 import re
+from collections import Counter
 from collections.abc import Callable, Iterator
 
 from .wit import Api, Type, pascal, snake
@@ -18,41 +19,75 @@ def reads_in(tree: ast.AST, api: Api, reads: dict[str, dict[str, str]], block: C
     """What to say of a file, with the lines. `reads`: what others call what there is to read. `block(line, name, text)`
     hears of the blocks that something is compared with: only a server knows what is right for them."""
     events = {snake(event.name.removeprefix("on-")): event.params for event in api.events}
+    calls = {snake(one.name): one.result for one in api.functions}
+    inner = {id(one) for run in ast.walk(tree) if isinstance(run, (ast.FunctionDef, ast.AsyncFunctionDef)) for one in ast.walk(run) if one is not run}
     for run in ast.walk(tree):
-        if not isinstance(run, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        if not isinstance(run, (ast.FunctionDef, ast.AsyncFunctionDef)) or id(run) in inner:
             continue
-        for on in run.decorator_list:
-            if isinstance(on, ast.Attribute) and isinstance(on.value, ast.Name) and on.value.id == "on" and on.attr in events:
-                yield from _of_event(run, on.attr, events[on.attr], api, reads, block)
+        ons = [on.attr for on in run.decorator_list if isinstance(on, ast.Attribute) and isinstance(on.value, ast.Name) and on.value.id == "on" and on.attr in events]
+        for event in ons or [None]:
+            yield from _of(run, event, events.get(event, ()), calls, api, reads, block)
 
 
-def _of_event(run, event: str, params, api: Api, reads, block):
+def _of(run, event: str | None, params, calls, api: Api, reads, block):
     names = [snake(param.name) for param in params]
-    takes = [one.arg for one in [*run.args.posonlyargs, *run.args.args, *run.args.kwonlyargs]]
+    args = [*run.args.posonlyargs, *run.args.args, *run.args.kwonlyargs]
+    takes = [one.arg for one in args]
     told = f" (on.{event} tells {', '.join(names)})"
     # (As `on.py` gives them out: by their names, and the rest in turn.)
     rest = iter([name for name in names if name not in takes])
     given = {one: params[names.index(name)] for one in takes if (name := one if one in names else next(rest, None))}
-    stored = {node.id for node in ast.walk(run) if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)}
-    stored |= {one.arg for inner in ast.walk(run) if inner is not run and hasattr(inner, "args") and isinstance(inner.args, ast.arguments) for one in [*inner.args.args, *inner.args.kwonlyargs]}
+    things = {one: (api.real(param.type), one, param.name in ("block", "old", "new")) for one, param in given.items()}
+    # (`who: Player` of a command, and `call.player`.)
+    things |= {one.arg: (Type("named", name="player"), one.arg, False) for one in args if isinstance(one.annotation, ast.Name) and one.annotation.id == "Player"}
+    is_command = any("command" in ast.unparse(one).split("(")[0] for one in run.decorator_list)
+    times = Counter(node.id for node in ast.walk(run) if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load))
+    times.update(one.arg for inner in ast.walk(run) if inner is not run and hasattr(inner, "args") and isinstance(inner.args, ast.arguments) for one in [*inner.args.args, *inner.args.kwonlyargs])
+    things = {name: of for name, of in things.items() if name not in times}
 
     def type_of(node) -> tuple[Type | None, str, bool | str] | None:
         """What a node is, how it is written, and whether that is a block or an id."""
-        if isinstance(node, ast.Name) and node.id in given and node.id not in stored:
-            return api.real(given[node.id].type), node.id, given[node.id].name in ("block", "old", "new")
+        if isinstance(node, ast.Name):
+            return things.get(node.id)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == "server":
+            type = api.real(calls.get(node.func.attr))
+            type = api.real(type.of[0]) if type and type.kind == "result" else type
+            return type and (type, f"server.{node.func.attr}(...)", node.func.attr == "get_block")
+        if isinstance(node, ast.Subscript) and isinstance(node.slice, (ast.Constant, ast.UnaryOp)):
+            return one_of(node.value, ast.unparse(node.slice))
+        if is_command and takes and isinstance(node, ast.Attribute) and node.attr == "player" and isinstance(node.value, ast.Name) and node.value.id == takes[0] and takes[0] not in times:
+            return Type("named", name="player"), f"{takes[0]}.player", False
         if not isinstance(node, ast.Attribute) or not (of := type_of(node.value)):
             return None
         type, name, _ = of
         type = _whole(api, type)
-        if not type or type.kind != "named" or (known := api.known(type)).kind != "record":
+        if not type or type.kind != "named" or (record := api.known(type)).kind != "record":
             return None
-        member = next((member for member in known.members if snake(member.name) == node.attr), None)
-        return member and (api.real(member.type), f"{name}.{node.attr}", "id" if (known.name, member.name) in IDS else member.name == "block")
+        member = next((member for member in record.members if snake(member.name) == node.attr), None)
+        return member and (api.real(member.type), f"{name}.{node.attr}", "id" if (record.name, member.name) in IDS else member.name == "block")
+
+    def one_of(node, at: str):
+        of = type_of(node)
+        type = of and _whole(api, of[0])
+        return (api.real(type.of[0]), f"{of[1]}[{at}]", False) if type and type.kind == "list" else None
+
+    def stands_for(target, of):
+        if of and isinstance(target, ast.Name) and times[target.id] == 1:
+            things[target.id] = (of[0], target.id, of[2])
+
+    # What the server gave by a name of the plugin's.
+    for node in ast.walk(run):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            stands_for(node.targets[0], type_of(node.value))
+        elif isinstance(node, ast.NamedExpr):
+            stands_for(node.target, type_of(node.value))
+        elif isinstance(node, (ast.For, ast.comprehension)):
+            stands_for(node.target, one_of(node.iter, ""))
 
     for node in ast.walk(run):
         if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and (of := type_of(node.value)):
             if said := _missing(api, reads, _whole(api, of[0]), of[1], node.attr):
-                yield node.lineno, said + ("" if "did you mean" in said else told)
+                yield node.lineno, said + ("" if "did you mean" in said or not event or of[1].split(".")[0] not in given else told)
         for side, texts in _compared(node):
             if not (of := type_of(side)):
                 continue
@@ -81,17 +116,19 @@ def _missing(api: Api, reads, type: Type | None, name: str, attr: str) -> str | 
         return None
     said = f"there is no {name}.{attr}"
     if type.kind != "named":
-        own = OF_PYTHON.get(type.kind)
+        own = bytes if type.kind == "list" and type.of[0].kind == "u8" else OF_PYTHON.get(type.kind)
         if own is None or hasattr(own, attr):
             return None
-        is_id = type.kind == "s32" and (attr in reads["Entity"] or attr in ("name", "kind", "uuid", "location", "health"))
-        what = {str: "a text", list: "a list"}.get(own, "a number")
+        is_id = type.kind == "s32" and ("." not in name or name.rpartition(".")[2] in ("id", "owner", "target", "vehicle", "shooter")) and (attr in reads["Entity"] or attr in ("name", "kind", "uuid", "location", "health"))
+        what = {str: "a text", list: "a list", bytes: "bytes"}.get(own, "a number")
         return f"{said}: {name} is {what}" + (f", the id of an entity: server.get_entity({name}) says who that is" if is_id else "")
     known = api.known(type)
     if known.kind != "record" or attr in (fields := [snake(member.name) for member in known.members]):
         return None
     if meant := reads.get(pascal(known.name), {}).get(attr.lower().replace("_", "")):
         return f"{said}: did you mean {name}.{meant}?"
+    if known.name in ("player", "entity") and any(snake(one.name) == attr and one.params and one.params[0].name in ("player", "entity") for one in api.functions):
+        return f"{said}: did you mean server.{attr}({name})?"
     if name in ("event", "evt", "ev"):
         return f"{said}: there is no event object, and each value stands by itself"
     return f"{said}: it has {', '.join(fields)}"

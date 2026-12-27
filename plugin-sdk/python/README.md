@@ -189,6 +189,21 @@ not typed is `None` or the default:
 def gems(call, give=None, to=(), count=1, list=None): ...
 ```
 
+A command whose words do different things is a function for each. They are commands of their own, with all that one can
+have, and `/arena` alone shows how it is used unless there is a function for that, too:
+
+```python
+arenas: dict[str, Location] = {}
+
+@command("arena go")
+def go(call, name: str = "main"):
+    server.teleport(call.player, arenas[name])
+
+@command("arena set", op_level=2)
+def set_arena(call, name: str):
+    arenas[name] = call.player.location
+```
+
 `call.reply(...)` answers whoever ran it, also after an `await`; `call.player` is the player, or `None` for the console
 and command blocks. Other completions for a `str` (Java only):
 
@@ -214,6 +229,7 @@ The other options are `description`, `usage` and `permission`; `@command("name")
 | `await shop.click()`, `async for click in shop:` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `shop = open_menu(player, menu)` shows: its `slot` and `click`; `None` when it is closed |
 | `await fetch(url, method="POST", headers={...}, body={...})` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows: `.ok`, `.status`, `.headers`, `.text`, `.json()`, `.body` |
 | `await websocket(url)`, `await tcp.connect(host, port)` | [lines that stay open](#lines-that-stay-open) |
+| `await when_loaded(start, end)` | brings the land from one corner to the other where nobody is near, so that something can be built there, also as the plugin starts. It [stays loaded](../guide/land.md#chunks-that-stay-loaded) until the plugin stops |
 | `await find_place(near, "biome", "minecraft:desert")` | the nearest [biome, structure or point of interest](../guide/players.md#records-borders-and-finding-places) |
 | `await count(x, z)` | has a `@job` [done on another core](#work-on-other-cores) |
 

@@ -293,13 +293,20 @@ def call(what: str, run, *args, late=None):
 _waiting = {}
 
 
-def wait_for(kind: str, number: int, player=None) -> asyncio.Future:
+def wait_for(kind: str, number, player=None) -> asyncio.Future:
+    if kind == "land" and (kind, number) in _waiting:
+        return _waiting[kind, number][0]  # (Two can wait for the same land.)
     future = loop.create_future()
     _waiting[kind, number] = (future, player)
     return future
 
 
-def arrived(kind: str, number: int, answer=None, error: Exception | None = None) -> bool:
+def land_of(chunks) -> tuple:
+    """What chunks go by here."""
+    return tuple((str(chunk.dimension), chunk.x, chunk.z) for chunk in chunks)
+
+
+def arrived(kind: str, number, answer=None, error: Exception | None = None) -> bool:
     """Hands an answer on. False: nobody here waits for that one."""
     future, _ = _waiting.pop((kind, number), (None, None))
     if future is None:

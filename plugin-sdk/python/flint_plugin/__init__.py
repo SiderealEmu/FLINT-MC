@@ -27,7 +27,7 @@ from ._land import Dice, LandChunk, Noise, land
 from ._lines import Response, TcpLine, WebSocket, fetch, tcp, websocket
 from ._menus import OpenMenu, SlotClick, open_menu
 from ._settings import Settings, settings
-from ._time import Later, after, ask, every, find_place, sleep
+from ._time import Later, after, ask, every, find_place, sleep, when_loaded
 from ._words import fill_in, word
 from .server import ServerError
 from .types import *
@@ -44,6 +44,6 @@ __all__ = [
     "about", "after", "Area", "ask", "building_parts", "Command", "command", "CommandCall", "content", "Database", "db", "Dice",
     "dimension_id", "every", "fetch", "file", "fill_in", "find_place", "item_data", "job", "JobError", "land", "LandChunk", "Later", "Noise", "on",
     "open_menu", "OpenMenu", "progress", "Refuse", "Response", "server", "ServerError", "Settings", "settings", "sleep", "SlotClick", "snbt",
-    "Storage", "storage", "tcp", "TcpLine", "WebSocket", "websocket", "word", "Work",
+    "Storage", "storage", "tcp", "TcpLine", "WebSocket", "websocket", "when_loaded", "word", "Work",
 ]
 __all__ += _types.__all__

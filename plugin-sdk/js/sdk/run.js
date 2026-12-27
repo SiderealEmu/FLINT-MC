@@ -4,8 +4,8 @@ import { loggedBefore, shuffle, trace } from './globals.js'
 import * as module from 'flint:user'
 import project from 'flint:project'
 import { events as known, others, told as toldOf, types } from 'flint:tables'
+import { commandsOf, functionsOf, partAt } from './commands.js'
 import { convert } from './convert.js'
-import { formsOf } from './forms.js'
 import { heard, over, pack, unpack } from './jobs.js'
 import { LandChunk } from './land.js'
 import { socketNews, tcpNews } from './lines.js'
@@ -15,7 +15,7 @@ import { runJobs } from './promise.js'
 import { nowRunning, server } from './server.js'
 import { asWritten, known as settings, settingsOf } from './settings.js'
 import { dueTask } from './time.js'
-import { arrived, gone } from './waiting.js'
+import { arrived, gone, landOf } from './waiting.js'
 import { answered } from './web.js'
 import { own, sayWord } from './words.js'
 
@@ -47,7 +47,7 @@ const besides = {
 }
 const wrong = []
 // (What the plugin calls itself, `this.start()`, is its own business.)
-const code = [...Object.values(plugin), ...Object.values(plugin.commands ?? {}).flatMap(one => [one, one?.run])].filter(one => typeof one === 'function').join('\n')
+const code = [...Object.values(plugin), ...functionsOf(plugin.commands ?? {})].filter(one => typeof one === 'function').join('\n')
 for (const name of Object.keys(plugin).filter(name => !code.includes(`.${name}`))) {
   const [ours] = Object.entries(besides).find(([, theirs]) => theirs.includes(name)) ?? []
   const event = `on${name[0]?.toUpperCase()}${name.slice(1)}`
@@ -101,30 +101,7 @@ const contentNow = () => contentOf((typeof plugin.content === 'function' ? plugi
 // (That of a pack is read when the server asks for it, and not kept here: see scripts/pack.js.)
 const adds = plugin.content?.later ? undefined : contentNow()
 
-// A part of a command: `'give'` is that word, `{ count: { whole: [1, 64] } }` has a name and what it takes.
-const partOf = part => {
-  if (typeof part === 'string') return { name: part }
-  if (part === null || typeof part !== 'object' || 'takes' in part) return part
-  const [[name, takes] = [], ...more] = Object.entries(part)
-  return name === undefined || more.length ? part : { name, takes }
-}
-/** The ways to write a command: lists of parts, or texts such as `give <to:player> [count:1..64]`. */
-const waysOf = (forms, where) => {
-  if (typeof forms === 'string') return formsOf(forms, where)
-  if (!Array.isArray(forms)) return forms
-  return forms.flatMap((form, i) => (typeof form === 'string' ? formsOf(form, `${where}[${i}]`) : [Array.isArray(form) ? form.map(partOf) : form]))
-}
-const commands = new Map()
-for (const [name, command] of Object.entries(plugin.commands ?? {})) {
-  // (A command that only ever says the same is its text: `rules: 'Be nice.'`.)
-  const { run, complete, forms, ...more } = typeof command === 'function' ? { run: command } : typeof command === 'string' ? { run: () => command } : (command ?? {})
-  if (typeof run !== 'function') throw new TypeError(`commands.${name} has no \`run\``)
-  // (The server knows how one with forms is used.)
-  const written = { usage: forms ? '' : `/${name}`, forms: waysOf(forms, `commands.${name}.forms`), ...more, name }
-  const spec = convert('CommandSpec', written, `commands.${name}`)
-  const words = new Set(spec.forms.flat().filter(part => part.takes.tag === 'word').map(part => part.name))
-  commands.set(name, { run, complete, typed: Boolean(spec.forms.length), words, spec })
-}
+const commands = commandsOf(plugin.commands ?? {})
 
 // The one somebody typed: a command's own name comes before another's alias.
 const lower = name => name.toLowerCase()
@@ -183,6 +160,8 @@ function answer(event, value) {
   if (event === 'onComplete' || event === 'onWord') return value === undefined || value === null ? undefined : convert(type, value, event)
   const yes = event === 'onAsk' ? 'pass' : 'allow'
   try {
+    if (typeof value === 'string' && ['onJoin', 'onQuit', 'onDeath'].includes(event) && !['allow', 'cancel', 'unhandled'].includes(value))
+      throw new TypeError(`what ${event} returns is a text, and nobody reads it: \`onAnnounce(player, kind, message)\` can return { rewrite: '...' } for what all read of it`)
     return convert(type, value === undefined || value === true ? yes : value === false ? 'cancel' : value, `what ${event} returns`)
   } catch (error) {
     failed(event, error)
@@ -219,6 +198,9 @@ function answeredLate(event, value) {
 function runCommand(sender, name, args) {
   const command = commandOf(name)
   if (!command) return undefined
+  const part = partAt(command, args)
+  const words = part.words.length
+  args = args.slice(words)
   const player = sender.tag === 'player' ? sender.val : undefined
   let now = true
   const reply = message => {
@@ -229,10 +211,15 @@ function runCommand(sender, name, args) {
   // A text that comes back is the answer.
   const refuse = why => (now ? server.refuse(why) : reply(`§c${why}`))
   const heard = said => (typeof said === 'string' ? void reply(said) : said)
-  const values = command.typed ? server.commandValues() : []
+  // (The server asks for what the whole command needs.)
+  if (words && player && !(part.permission ? server.hasPermission(player.id, part.permission) : player.opLevel >= part.opLevel)) {
+    server.refuse(`You may not use /${[name, ...part.words].join(' ')}`)
+    return 'allow'
+  }
+  const values = part.typed ? server.commandValues().slice(words) : []
   const given = Object.fromEntries(values.map(({ name, value }) => [name, value.val]))
   // What follows the call: what was typed, without the words that are always the same.
-  const told = command.typed ? values.filter(({ name }) => !command.words.has(name)).map(({ value }) => value.val) : args
+  const told = part.typed ? values.filter(({ name }) => !part.fixed.has(name)).map(({ value }) => value.val) : args
   // Whoever wrote the command thought of players only.
   const noPlayer = error => {
     if (!player && error instanceof TypeError && /undefined|: player is /.test(error.message)) error.message += ` (no player ran /${name}: \`player\` is undefined then)`
@@ -242,8 +229,8 @@ function runCommand(sender, name, args) {
   try {
     done = call(`/${name}`, () => {
       try {
-        const said = command.run.call(plugin, { player, args, given, command: name, reply, refuse }, ...told)
-        return typeof said?.then === 'function' ? said.then(heard).catch(noPlayer) : heard(said)
+        const said = part.run?.call(plugin, { player, args, given, command: name, reply, refuse }, ...told)
+        return typeof said?.then === 'function' ? said.then(heard).catch(noPlayer) : part.run ? heard(said) : false
       } catch (error) {
         noPlayer(error)
       }
@@ -255,10 +242,12 @@ function runCommand(sender, name, args) {
 }
 function completeCommand(sender, name, args) {
   const command = commandOf(name)
-  if (!command?.complete) return undefined
+  const part = command && partAt(command, args.slice(0, -1))
+  if (!part?.complete) return undefined
+  args = args.slice(part.words.length)
   const player = sender.tag === 'player' ? sender.val : undefined
   const typed = (args.at(-1) ?? '').toLowerCase()
-  const found = call(`the completion of /${name}`, () => command.complete.call(plugin, { player, args, command: name }))
+  const found = call(`the completion of /${name}`, () => part.complete.call(plugin, { player, args, command: name }))
   return (found ?? []).map(String).filter(word => word.toLowerCase().startsWith(typed))
 }
 
@@ -285,6 +274,7 @@ const first = {
   onFormResponse: (player, form, response) => (arrived('form', form, formAnswer(response)) ? 'allow' : undefined),
   onMenuClick: (player, menu, slot, click) => tell(`the click on slot ${slot}`, clicked(menu, slot, click)),
   onMenuClose: (player, menu, items) => (closed(menu, items) ? 'allow' : undefined),
+  onChunksReady: chunks => (arrived('land', landOf(chunks), chunks) ? 'allow' : undefined),
   onPlaceFound: (request, found) => (arrived('place', request, found) ? 'allow' : undefined),
   onHttpResponse: (request, response) => (answered(request, response) ? 'allow' : undefined),
   onSocket: (socket, event) => tell('what listens to a web socket', socketNews(socket, event)),
@@ -363,7 +353,10 @@ export function enable() {
   for (const line of early) server.log('info', line)
   for (const line of [...odd, ...(globalThis.__flint_odd ?? []), ...(globalThis.__flint_blocks ?? []).flatMap(neverThat)]) server.log('warn', line)
   try {
-    for (const { spec } of commands.values()) server.registerCommand(spec)
+    for (const [name, { spec, parts }] of commands) {
+      for (const { words, permission: node, opLevel: defaultLevel } of parts) if (words.length && node) server.registerPermission({ node, description: `/${[name, ...words].join(' ')}`, defaultLevel })
+      server.registerCommand(spec)
+    }
     for (const [name, { description }] of words) server.registerWord({ name, description })
     const result = plugin.enable?.()
     // An `enable` that waits for something goes on later: from then on its errors are logged.

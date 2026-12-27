@@ -124,6 +124,8 @@ def _answer(event: str, value):
     if value is None or value is True:
         return _ALLOW[event]
     try:
+        if event in ("join", "quit", "death") and isinstance(value, str) and value.lower() not in ("allow", "cancel", "unhandled"):
+            raise TypeError(f"what is returned for on.{event} is a text, and nobody reads it: `on.announce` can return ChatOutcome.Rewrite(...) for what all read of it")
         return _convert.convert(_flint_tables.events[event][2], "cancel" if value is False else value, f"what is returned for on.{event}")
     except Exception as error:
         failed(f"on.{event}", error)
@@ -168,10 +170,12 @@ def _ask_all(event: str, *args):
 
 
 def _command(sender, name: str, args: list):
-    command = _commands.of(name)
+    command = _commands.of(name, args)
     if not command:
         return None
     asked = _commands.CommandCall(sender, name, args)
+    if command.refused(asked):
+        return Outcome.ALLOW
     try:
         done = call(f"/{name}", command.start, asked)
     finally:
@@ -180,7 +184,7 @@ def _command(sender, name: str, args: list):
 
 
 def _candidates(sender, name: str, args: list):
-    command = _commands.of(name)
+    command = _commands.of(name, args[:-1])
     if not command:
         return None
     typed = args[-1].lower() if args else ""
@@ -210,6 +214,7 @@ def _job_over(job, _, end):
 _first = {
     "command": _command,
     "timer": _timer,
+    "chunks_ready": lambda chunks: _loop.arrived("land", _loop.land_of(chunks), chunks),
     "form_response": lambda player, form, response: _loop.arrived("form", form, response),
     "menu_click": lambda player, menu, slot, click: _menus.clicked(menu, slot, click),
     "menu_close": lambda player, menu, items: _menus.closed(menu, items),
@@ -319,7 +324,10 @@ class _Plugin:
                 if why := _never_that(of, block):
                     server.log("warn", f"{place}: {why}")
             for command in _commands.commands.values():
-                server.register_command(command.spec)
+                if command.words and command.spec.permission:
+                    server.register_permission({"node": command.spec.permission, "description": f"/{command.name}", "default_level": command.spec.op_level})
+            for spec in _commands.specs():
+                server.register_command(spec)
             _words.register()
             _loop.start_early()
             for run in on._handlers.get("enable", ()):

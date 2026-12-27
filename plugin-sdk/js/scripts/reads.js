@@ -42,6 +42,25 @@ function comparedIn(node) {
 }
 
 /**
+ * What the server gave, if that is what an expression is: `{ call: 'onlinePlayers', one: true }` for one of those it gave.
+ * `known`: names that stand for such a thing.
+ */
+function givenBy(node, known) {
+  node = bare(node)
+  if (node?.type === 'Identifier') return known.get(node.name)
+  if (node?.type === 'ArrayExpression' && node.elements.length === 1 && node.elements[0]?.type === 'SpreadElement') return givenBy(node.elements[0].argument, known)
+  if (node?.type === 'MemberExpression' && node.computed) return oneOf(givenBy(node.object, known))
+  if (node?.type !== 'CallExpression') return undefined
+  const [of, path] = pathOf(node.callee)
+  if (of === 'server' && path.length === 1) return { call: path[0], one: false }
+  if (node.callee.type !== 'MemberExpression' || node.callee.computed) return undefined
+  const [all, how] = [givenBy(node.callee.object, known), node.callee.property.name]
+  if (/^(filter|slice|sort|toSorted|reverse|toReversed)$/.test(how)) return all?.one ? undefined : all
+  return /^(at|find|findLast|pop|shift)$/.test(how) ? oneOf(all) : undefined
+}
+const oneOf = all => (all && !all.one ? { ...all, one: true } : undefined)
+
+/**
  * What `run` reads of its parameter `name`: `[position, path, whether it is called, the texts it is compared with]`. Nothing if
  * that is something else further on.
  */
@@ -69,40 +88,51 @@ function readOf(run, param, name) {
 /**
  * What the functions for events and for commands read of what they are told: `[position, what it is, its name, path, whether
  * it is called, the texts it is compared with]`. What it is: `['onJoin', 0]` for the first value of an event, `'Player'` for
- * the `player` of a command, `'block'` for what `server.getBlock` says.
+ * the `player` of a command, `{ call: 'getPlayer', one: false }` for what the server gave.
  */
 export function readsIn(program) {
   const found = []
   const follow = (run, param, what) => {
     const name = param?.type === 'AssignmentPattern' ? param.left.name : param?.name
-    if (name) for (const [at, ...read] of readOf(run, param, name)) found.push([at, what, name, ...read])
+    if (name && what) for (const [at, ...read] of readOf(run, param, name)) found.push([at, what, name, ...read])
   }
-  // The names that stand for a block, wherever they are made.
-  const [asked, others] = [new Set(), new Set()]
-  const isBlock = node => node?.type === 'CallExpression' && pathOf(node.callee).flat().join('.') === 'server.getBlock'
+  // Commands, and the words behind them.
+  const of = command => {
+    if (command?.type === 'ObjectExpression') return command.properties.forEach(own => of(bare(own.value)))
+    const player = isFunction(command) && command.params[0]?.type === 'ObjectPattern' && command.params[0].properties.find(own => named(own) === 'player')
+    if (player) follow(command, player.value, 'Player')
+  }
+  // The names that always stand for what the server gave.
+  const [known, times] = [new Map(), new Map()]
+  const makes = pattern => namesIn(pattern).forEach(name => times.set(name, (times.get(name) ?? 0) + 1))
   each(program, node => {
-    if (node.type === 'VariableDeclarator') for (const name of namesIn(node.id)) (isBlock(bare(node.init)) ? asked : others).add(name)
-    if (isFunction(node)) node.params.forEach(param => namesIn(param).forEach(name => others.add(name)))
-    if (node.type === 'AssignmentExpression' && node.left.type === 'Identifier' && !isBlock(bare(node.right))) others.add(node.left.name)
+    if (node.type === 'VariableDeclarator') makes(node.id)
+    if (isFunction(node)) node.params.forEach(makes)
+    if (node.type === 'AssignmentExpression' && node.left.type === 'Identifier') makes(node.left)
   })
   each(program, node => {
+    if (node.type !== 'VariableDeclarator' || times.get(node.id.name) !== 1) return
+    const given = givenBy(node.init, known)
+    if (given) known.set(node.id.name, given)
+  })
+  // It is read there and then, by a name in its block, in a loop, or by what is done with each.
+  each(program, node => {
     const [what, texts] = comparedIn(node)
-    const [name, path] = pathOf(what)
-    if (isBlock(bare(what))) found.push([node.start, 'block', 'server.getBlock(...)', [], false, texts])
-    else if (path?.length === 0 && asked.has(name) && !others.has(name)) found.push([node.start, 'block', name, [], false, texts])
+    if (what && bare(what).type !== 'Identifier' && givenBy(what, known)) found.push([node.start, givenBy(what, known), 'what the server gave', [], false, texts])
+    if (node.type === 'MemberExpression' && !node.computed && bare(node.object).type !== 'Identifier' && givenBy(node.object, known)) found.push([node.start, givenBy(node.object, known), 'what the server gave', [node.property.name], false])
+    if (node.type === 'BlockStatement' || node.type === 'Program')
+      for (const { id, init } of node.body.flatMap(one => (one.type === 'VariableDeclaration' ? one.declarations : []))) follow({ params: [], body: node }, givenBy(init, known) && id, givenBy(init, known))
+    if (node.type === 'ForOfStatement' && node.left.type === 'VariableDeclaration') follow({ params: [], body: node.body }, node.left.declarations[0].id, oneOf(givenBy(node.right, known)))
+    if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && isFunction(node.arguments[0]) && /^(every|filter|find|findIndex|findLast|flatMap|forEach|map|some|sort|toSorted)$/.test(node.callee.property.name)) {
+      const [run, one] = [node.arguments[0], oneOf(givenBy(node.callee.object, known))]
+      for (const param of run.params.slice(0, /ort/.test(node.callee.property.name) ? 2 : 1)) follow(run, param, one)
+    }
   })
   each(program, node => {
     if (node.type !== 'Property') return
     const [name, value] = [named(node), bare(node.value)]
     if (/^on[A-Z]/.test(name) && isFunction(value)) value.params.forEach((param, i) => follow(value, param, [name, i]))
-    if (name !== 'commands' || value.type !== 'ObjectExpression') return
-    for (const command of value.properties) {
-      const run = bare(command.value)
-      for (const one of isFunction(run) ? [run] : (run?.properties ?? []).filter(own => named(own) === 'run').map(own => bare(own.value))) {
-        const player = one.params?.[0]?.type === 'ObjectPattern' && one.params[0].properties.find(own => named(own) === 'player')
-        if (player) follow(one, player.value, 'Player')
-      }
-    }
+    if (name === 'commands') of(value)
   })
   return found.sort(([a], [b]) => a - b)
 }
@@ -112,14 +142,19 @@ const ids = { Entity: 'kind', ItemStack: 'id', Effect: 'id' }
 
 /**
  * What to say of such a read, if nothing is there, or if it is never what it is compared with. `tables`: `flint:tables`;
- * `asks(code)`: what somebody meant who called something of a player that the server has; `block(name, text)`: hears of the
+ * `asks(code)`: what somebody meant who wants something of a player that the server has; `block(name, text)`: hears of the
  * blocks that something is compared with.
  */
-export function nothingThere({ types, kinds, told, reads }, asks, block, what, name, path, called, texts) {
-  const isEvent = typeof what !== 'string'
-  let kind = isEvent ? kinds[what[0]]?.[what[1]] : what
+export function nothingThere({ types, kinds, told, gives, reads }, asks, block, what, name, path, called, texts) {
+  const isEvent = Array.isArray(what)
+  let kind = isEvent ? kinds[what[0]]?.[what[1]] : typeof what === 'string' ? what : gives[what.call]
+  if (what.one) {
+    while (Array.isArray(kind) && kind[0] === 'option') kind = kind[1]
+    kind = Array.isArray(kind) && kind[0] === 'list' ? kind[1] : undefined
+  }
+  if (name === 'what the server gave') name = `server.${what.call}(...)${what.one ? '[0]' : ''}`
   const all = isEvent ? ` (${what[0]} is told ${told[what[0]]?.join(', ')})` : ''
-  let [of, id] = [name, what === 'block' || (isEvent && ['block', 'old', 'new'].includes(told[what[0]]?.[what[1]]))]
+  let [of, id] = [name, what.call === 'getBlock' || (isEvent && ['block', 'old', 'new'].includes(told[what[0]]?.[what[1]]))]
   for (const [i, field] of path.entries()) {
     while (Array.isArray(kind) && kind[0] === 'option') kind = kind[1]
     const [sort, members] = types[kind] ?? []
@@ -131,15 +166,15 @@ export function nothingThere({ types, kinds, told, reads }, asks, block, what, n
         if (/^(event|evt|ev)$/.test(of)) return `${said}: there is no event object, and each value stands by itself${all}`
         const meant = reads[kind]?.[field.toLowerCase()]
         if (meant) return `${said}: did you mean ${of}.${meant}?`
-        return (called && i === path.length - 1 && i === 0 && asks(`${of}.${field}(`)) || `${said}: it has ${Object.keys(members).join(', ')}${all}`
+        return (i === 0 && asks(`${of}.${field}${called && path.length === 1 ? '(' : ''}`)) || `${said}: it has ${Object.keys(members).join(', ')}${all}`
       }
       id = field === 'block' || ids[kind] === field
       if (ids[kind] === field) id = 'id'
       kind = members[field][0]
     } else {
-      const [is, own] = kind === 'string' || sort === 'enum' ? ['a text', String] : ['s32', 'u32', 'u8', 'f32', 'f64'].includes(kind) ? ['a number', Number] : Array.isArray(kind) && kind[0] === 'list' ? ['a list', Array] : []
+      const [is, own] = kind === 'string' || sort === 'enum' ? ['a text', String] : ['s32', 'u32', 'u8', 'f32', 'f64'].includes(kind) ? ['a number', Number] : Array.isArray(kind) && kind[0] === 'list' && !/^[usf]\d/.test(kind[1]) ? ['a list', Array] : []
       if (!own || texts || field in own.prototype) return undefined
-      const isId = kind === 's32' && (Object.hasOwn(types.Entity[1], field) || reads.Entity[field.toLowerCase()])
+      const isId = kind === 's32' && (i === 0 || /^(id|owner|target|vehicle|shooter)$/.test(path[i - 1])) && (Object.hasOwn(types.Entity[1], field) || reads.Entity[field.toLowerCase()])
       return `there is no ${of}.${field}: ${of} is ${is}${isId ? `, the id of an entity: server.getEntity(${of}) says who that is` : ''}${all}`
     }
     of += `.${field}`

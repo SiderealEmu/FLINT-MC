@@ -25,7 +25,7 @@ const ALSO = { 'button-picture': '  | (string & {})\n', dimension: '  | `${strin
 const PLACES = { location: 'Somewhere', 'block-pos': 'Somewhere', vec3: 'Point', flight: 'boolean' }
 /** What scripts may leave out though the API wants it, and what it is then. */
 const titled = { 'display-name': "as its `name` says: 'Ruby Ore' for `ruby_ore`" }
-const SPARED = { 'custom-item': titled, 'custom-block': titled, 'custom-mob': titled, 'custom-enchantment': titled, drawing: { dimension: 'where `at` is, or the overworld' } }
+const SPARED = { 'custom-item': titled, 'custom-block': titled, 'custom-mob': titled, 'custom-enchantment': titled, drawing: { dimension: 'where `at` is, or the overworld' }, 'item-menu': { rows: 'as many as its slots need' } }
 
 const known = (api, type) => {
   const found = api.types.get(type.name)
@@ -126,9 +126,17 @@ export function tables(api, unnamed = []) {
   // What each is told, by the names in flint.wit.
   const told = Object.fromEntries(api.events.map(e => [camel(e.name), e.params.map(p => camel(p.name))]))
   const kinds = Object.fromEntries(api.events.map(e => [camel(e.name), e.params.map(p => compact(api, p.type))]))
+  // What each call gives. (An error is thrown.)
+  const gives = Object.fromEntries(
+    api.functions.flatMap(({ name, result }) => {
+      const type = result && real(api, result)
+      const given = type?.is === 'result' ? type.ok : type
+      return given ? [[camel(name), compact(api, given)]] : []
+    }),
+  )
   // What else people call what they read of a player, an item...
   const readAs = Object.fromEntries(Object.entries(reads).map(([of, own]) => [pascal(of), Object.fromEntries(Object.entries(own).flatMap(([names, is]) => names.replaceAll('-', '').split(' ').map(one => [one, camel(is)])))]))
-  const out = { version: api.version, types, functions, events, told, kinds, reads: readAs, others, unnamed, instead: insteadOf(), otherwise: saidOtherwise(api), speaks: Object.fromEntries(Object.entries(speaks).map(([of, field]) => [pascal(of), camel(field)])) }
+  const out = { version: api.version, types, functions, events, told, kinds, gives, reads: readAs, others, unnamed, instead: insteadOf(), otherwise: saidOtherwise(api), speaks: Object.fromEntries(Object.entries(speaks).map(([of, field]) => [pascal(of), camel(field)])) }
   return Object.entries(out).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)}\n`).join('')
 }
 
@@ -241,6 +249,8 @@ export function declarations(api) {
         const list = /[|{]/.test(inner) ? `Array<${inner}>` : `${inner}[]`
         // What has a name or a number and one thing more can be written as an object, too.
         const [name, it, ...more] = (item.is === 'named' && api.types.get(item.name).kind === 'record' && api.types.get(item.name).members) || []
+        // (Items of a menu that say no slot lie in a row.)
+        if (saying && inner === 'MenuItemLike') return `(ItemLike | (ItemStackLike & { slot?: number }) | MenuItemLike)[] | MenuItemLike | Record<number, ItemLike>`
         if (saying && it && !more.length && ['string', 'u32'].includes(real(api, name.type).is)) return `${list} | ${inner} | Record<${real(api, name.type).is === 'u32' ? 'number' : 'string'}, ${ts(it.type, saying)}>`
         // One alone will do.
         if (saying && (['string', 'named'].includes(item.is) || share(item))) return `${list} | ${inner}`
@@ -342,7 +352,7 @@ export function declarations(api) {
     const last = f.params.length ? real(api, f.params.at(-1).type) : undefined
     const rest = last?.is === 'option' ? real(api, last.of) : last
     const [begins] = rest?.is === 'named' && known(api, rest).kind === 'record' ? known(api, rest).members : []
-    const apart = begins && real(api, begins.type).is === 'string' ? `  ${camel(f.name)}(${[params(f.params.slice(0, -1), left, f.name).replaceAll('?: ', ': '), `${camel(f.params.some(p => p.name === begins.name) ? f.params.at(-1).name : begins.name)}: string`, `more: Omit<${nameOf(rest.name, true)}, '${camel(begins.name)}'>`].filter(Boolean).join(', ')})${back}` : ''
+    const apart = begins && real(api, begins.type).is === 'string' ? `  ${camel(f.name)}(${[params(f.params.slice(0, -1), left, f.name).replaceAll('?: ', ': '), `${camel(f.params.some(p => p.name === begins.name) ? f.params.at(-1).name : begins.name)}: string`, `more: Omit<${nameOf(rest.name, true)}, '${camel(begins.name)}'>${rest.name === 'item-stack' ? ' | number' : ''}`].filter(Boolean).join(', ')})${back}` : ''
     return `${head}(${params(f.params, left, f.name)})${back}${more}${apart}`
   })
   parts.push(`/** Everything a plugin can ask the server for. */\nexport interface Server {\n${calls.join('')}}\n`)

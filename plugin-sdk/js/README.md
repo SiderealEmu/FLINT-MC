@@ -208,6 +208,7 @@ after an `await` that had to wait comes too late (the log says so): decide befor
 | `await fetch(url, { method, headers, body })` | a [web request](../guide/data.md#web-requests), as in a browser, to the hosts the owner allows |
 | `await tcp.connect(host, port)` | [calls a service](#lines-that-stay-open) that speaks a protocol of its own |
 | `await findPlace(near, 'biome', 'minecraft:desert')` | the nearest [biome, structure or point of interest](../guide/players.md#records-borders-and-finding-places) |
+| `await whenLoaded(from, to)` | brings the land from one corner to the other where nobody is near, so that something can be built there, also in `enable`. It [stays loaded](../guide/land.md#chunks-that-stay-loaded) until the plugin stops |
 | `await job('count', input)` | has [work done on another core](#work-on-other-cores) |
 
 After a wait the world has moved on: a player may have left. `server.getPlayer(player.id)` says
@@ -420,6 +421,27 @@ commands: {
 }
 server.setCommandNames('places', ['mine', 'shop'])   // in enable, and whenever there are others
 ```
+
+A command whose words do different things has a function for each, beside `run` or without one:
+
+<!-- code: const arenas = new Map<string, any>() -->
+```js
+commands: {
+  arena: {
+    description: 'Goes to arenas',
+    run: () => `There are ${arenas.size}`,                    // /arena
+    go: ({ player }, name = 'main') => { server.teleport(player, arenas.get(name)) },   // /arena go, /arena go desert
+    set: {                                                    // /arena set desert
+      opLevel: 2,
+      forms: '<name:text>',
+      run({ player }, name) { arenas.set(name, player.location) },
+    },
+  },
+}
+```
+
+Each is a command of its own, with all that one can have, and words behind it again. `args` begins after its words. Who may not
+use the whole command gets to none of them, and `opLevel` and `permission` of one say who may use that one.
 
 ## Settings for the server's owner
 

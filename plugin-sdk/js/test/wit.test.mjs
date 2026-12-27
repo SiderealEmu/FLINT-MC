@@ -114,8 +114,9 @@ export default plugin({
     three: { forms: [['give', { to: 'players' }, { count: { whole: [1, 64] } }], [{ name: 'on', takes: 'yes-no' }]], run: ({ given }) => server.refuse(String(given.count)) },
     // @ts-expect-error nothing takes that
     four: { forms: [[{ to: 'everybody' }]], run: () => {} },
-    // @ts-expect-error a command has to do something
-    two: {},
+    // @ts-expect-error what a command does is a function
+    two: { run: 5 },
+    five: { description: 'Arenas', join({ player, args }, name = 'main') { return name + args.length + player?.name }, admin: { reset: ({ reply }) => reply('done'), set: { opLevel: 2, forms: '<name:text>', run: ({ given }, name) => given.name + name } } },
   },
   settings: {
     welcome: { toggle: true, about: 'Greet players who join.' },

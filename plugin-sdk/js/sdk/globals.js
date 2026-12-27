@@ -53,23 +53,23 @@ function codeAt(place = '') {
 }
 /** Whether a call of `server` is about a player or a mob, which it takes first. */
 const ofSomebody = name => ['player', 'entity', 'mob'].includes(functions[name]?.[0]?.[0])
+/** How it is called for `of`: `server.ping(player)`, `server.sendMessage(player, ...)`. */
+const calledFor = (of, name) => `server.${name}${ofSomebody(name) ? `(${of}${functions[name].length > 1 ? ', ...' : ''})` : ''}`
 /** What a line of code asks of `server` and the like that they do not have, or of others that only the server has. */
 export function asks(code = '', only) {
   const calls = [...code.matchAll(/(?<![\w$.])(\w+)\s*\.\s*(\w+)(\s*\()?/g)].filter(([, of]) => !only || of === only)
   const others = calls.filter(([, of]) => !Object.hasOwn(things, of))
   const [, of, name] = others.find(([, , name]) => Object.hasOwn(server, name)) ?? []
-  const written = (of, name) => `server.${name}${ofSomebody(name) ? `(${of}, ...)` : ''}`
   return (
     calls.map(([, of, name]) => missing(of, name)).find(Boolean) ??
-    (of ? `there is no ${of}.${name}: did you mean ${written(of, name)}?` : others.map(([, of, name, called]) => called && askedOf(of, name, one => written(of, one))).find(Boolean))
+    (of ? `there is no ${of}.${name}: did you mean ${calledFor(of, name)}?` : others.map(([, of, name, called]) => called && askedOf(of, name, one => calledFor(of, one))).find(Boolean))
   )
 }
 /** Why nothing is there of which a line of code wants to know `property`: `player.data.kills`. */
 function unread(code = '', property) {
   const [, of, name] = [...code.matchAll(/(?<![\w$.])(\w+)\s*\??\.\s*(\w+)\s*\??\.\s*(\w+)/g)].find(([, , , asked]) => asked === property) ?? []
   if (!of) return undefined
-  const called = `server.${name}${ofSomebody(name) ? `(${of}, ...)` : ''}`
-  return Object.hasOwn(server, name) && !Object.hasOwn(things, of) ? `there is no ${of}.${name}: did you mean ${called}?` : nothingAt(of, name, one => `server.${one}${ofSomebody(one) ? `(${of}, ...)` : ''}`)
+  return Object.hasOwn(server, name) && !Object.hasOwn(things, of) ? `there is no ${of}.${name}: did you mean ${calledFor(of, name)}?` : nothingAt(of, name, one => calledFor(of, one))
 }
 /** (A stack that a script puts into a text says where it was in the script's own files as well.) */
 const placed = text => (text.includes('(<input>:') ? readable(text, [], globalThis.__flint_script).join('\n') : text)

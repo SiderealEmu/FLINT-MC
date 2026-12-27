@@ -66,7 +66,7 @@ const isWho = (where, name = where?.slice(where.lastIndexOf(' ') + 1) ?? '') => 
 /** What belongs where a number does: `giveItem: player` is a player. */
 function numbered(where, value, least, most) {
   const name = where?.slice(where.lastIndexOf(' ') + 1)
-  const player = Object.hasOwn(people, name ?? '')
+  const player = Object.hasOwn(people, name ?? '') || where?.startsWith('getPlayer: id')
   if (typeof value === 'number' || value === undefined || (!player && !entities.includes(name))) return `a whole number from ${least} to ${most}`
   const wanted = player ? 'a player or its id' : 'an entity or its id'
   if (typeof value !== 'string') return wanted
@@ -101,7 +101,27 @@ const withPictures = (form, where) => {
   })
   return { ...form, buttons: buttons.map(({ text }) => text), pictures: buttons.map(({ picture }, i) => picture ?? form.pictures?.[i]) }
 }
+/** The items of a menu with their slots: those without a `slot` lie in a row, each where it stands in the list. */
+export const inSlots = items =>
+  items.flatMap((one, i) => {
+    if (one === undefined || one === null) return []
+    if (typeof one === 'string') return { slot: i, item: one }
+    if (Array.isArray(one)) return { slot: one[0], item: one[1] }
+    if (!isPlain(one) || one.item !== undefined) return isPlain(one) && one.slot === undefined ? { slot: i, ...one } : one
+    const { slot = i, ...item } = one
+    return { slot, item }
+  })
+// (A menu has as many rows as it needs.)
+const withSlots = menu => {
+  if (!isObject(menu)) return menu
+  const items = Array.isArray(menu.items) ? inSlots(menu.items) : menu.items
+  if (menu.rows !== undefined) return items === menu.items ? menu : { ...menu, items }
+  const named = isObject(items) && !Array.isArray(items) && items.item === undefined ? (items instanceof Map ? [...items.keys()] : Object.keys(items)) : []
+  const slots = [items, menu.open].flat().map(one => one?.slot).concat(named).map(Number).filter(slot => slot >= 0)
+  return { ...menu, items, rows: Math.floor(slots.reduce((a, b) => Math.max(a, b), 0) / 9) + 1 }
+}
 const alsoTakes = {
+  ItemMenu: withSlots,
   ButtonForm: withPictures,
   CustomItem: titled, CustomBlock: titled, CustomMob: titled, CustomEnchantment: titled,
   BlockPos: asPlace, Location: asPlace, Vec3: asPlace,
@@ -455,7 +475,10 @@ export function converterOfAll(name, params) {
   const [begins, [ofBegin] = []] = kind === 'record' ? Object.entries(fields)[0] : []
   const asOneValue = values => {
     const [first, rest] = values.slice(-2)
-    return values.length === all.length + 1 && ofBegin === 'string' && typeof first === 'string' && isPlain(rest) ? [...values.slice(0, -2), { [begins]: first, ...rest }] : values
+    if (values.length !== all.length + 1 || ofBegin !== 'string' || typeof first !== 'string') return values
+    // (`giveItem(player, 'bread', 3)`)
+    const more = isPlain(rest) ? rest : begins === 'id' && typeof typed(rest, name) === 'number' ? { count: rest } : undefined
+    return more ? [...values.slice(0, -2), { [begins]: first, ...more }] : values
   }
   return given => {
     const values = asOneValue(spread(given))

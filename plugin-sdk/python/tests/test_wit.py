@@ -87,6 +87,22 @@ class Unknown(unittest.TestCase):
             self.assertEqual(build.unknown_in(Path(folder), [], blocks), [])
         self.assertEqual(sorted(blocks), [("plugin.py:4", "block", one) for one in ("a", "b", "stone")] + [("plugin.py:5", "block", one) for one in "cd"])
 
+    def test_what_the_server_gave_is_read_right_as_well(self):
+        def odd(code, head="def x(player):"):
+            return [line.partition(": ")[2] for line in self.odd(f"from flint_plugin import *\nother = []\n{head}\n    " + code.replace("\n", "\n    "))]
+
+        self.assertEqual(
+            odd("b = server.get_block((1, 2, 3))\nb.type\nif p := server.find_player('a'): p.hp\nserver.get_player(1).health.x\np.game_mode == 'god'"),
+            ["there is no b.type: b is a text", "there is no p.hp: did you mean p.health?", "there is no server.get_player(...).health.x: server.get_player(...).health is a number", "p.game_mode is never 'god', but one of survival, creative, adventure, spectator"],
+        )
+        self.assertEqual(
+            odd("all = server.online_players()\nfor p in all: p.hp\n[q.lvl.x for q in server.online_players() if q.level.x]\nall[0].hp\nall.size"),
+            ["there is no p.hp: did you mean p.health?", "there is no q.level.x: q.level is a number", "there is no q.lvl: it has id, uuid, name, edition, location, game_mode, health, max_health, food, level, op_level, held_item, sneaking", "there is no all[0].hp: did you mean all[0].health?", "there is no all.size: all is a list"],
+        )
+        self.assertEqual(odd("call.player.hp, who.hp, call.hp", "@command\ndef x(call, who: Player, how: int):"), ["there is no call.player.hp: did you mean call.player.health?", "there is no who.hp: did you mean who.health?"])
+        for code in ("p = server.get_player(1)\np = other\np.hp", "player.hp", "other[0].hp", "server.http_get.x", "server.write_building(1, 2).decode()", "for p in other: p.hp", "server.nothing().hp"):
+            self.assertEqual([one for one in odd(code) if "server.nothing" not in one], [], code)
+
     def test_names_that_nobody_gave_to_anything_are_told(self):
         self.assertEqual(
             self.odd("from flint_plugin import *\nimport json\n\ndef a(player):\n    log.info(jsn)\n    brodcast(json, player, Player, a, B.c, print)\n\nclass B:\n    c = [d for d in 'x']\n    e: Playr = c"),

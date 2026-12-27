@@ -388,6 +388,7 @@ class Events(unittest.TestCase):
             ("content(itms=[])", "content() has no 'itms', only items, "),
             ("content(items=[CustomItem('a', 'A', b'', max_stack='many')])", "content.items[0].max_stack is 'many', not a whole number"),
             ("about(nam='x')", "about() knows no 'nam'"),
+            ("@command('a b')\ndef a(call): pass\n@command('a')\ndef c(call): pass\n@command('a b')\ndef b(call): pass", "there are two commands `a b`"),
             ("@command\ndef a(call): pass\n@command('a')\ndef b(call): pass", "there are two commands `a`"),
         ]:
             with self.assertRaises(RuntimeError) as caught:
@@ -426,6 +427,93 @@ class Events(unittest.TestCase):
         self.assertEqual([block.drops for block in adds.blocks], [t.BlockDrops.Items(ruby), t.BlockDrops.Several([ruby, t.BlockDrop("stick", chance=0.5)]), t.BlockDrops.NOTHING])
         self.assertEqual([(file.path, file.contents) for file in adds.world_files], [("minecraft/tags/block/logs.json", b'{"values": ["test:log"]}')])
 
+
+    def test_menus_have_the_rows_they_need(self):
+        run = Run(
+            """
+            from flint_plugin import *
+
+            @on.join
+            def joins(player):
+                for items in (["bread", {"id": "apple", "count": 2}, None, {"slot": 12, "id": "stick"}, {"slot": 20, "item": "stone"}, ItemStack("dirt")], {53: "bread"}, []):
+                    server.show_menu(player, {"title": "a", "items": items})
+                open_menu(player, title="a", open=[{"slot": 9, "what": "take"}])
+            """,
+            show_menu=5,
+        )
+        run.plugin.enable()
+        run.events.on_join(run.player())
+        menus = [asked[2] for asked in run.take()]
+        self.assertEqual([(menu.rows, [(one.slot, one.item.id, one.item.count) for one in menu.items]) for menu in menus], [
+            (3, [(0, "bread", 1), (1, "apple", 2), (12, "stick", 1), (20, "stone", 1), (5, "dirt", 1)]),
+            (6, [(53, "bread", 1)]),
+            (1, []),
+            (2, []),
+        ])
+
+    def test_land_that_nobody_is_near(self):
+        run = Run(
+            """
+            from flint_plugin import *
+
+            @on.enable
+            async def start():
+                chunks = await when_loaded((20, 64, -1), (-1, 0, 3))
+                server.log("info", str(len(chunks)))
+                await when_loaded((0, 0, 0))
+            """,
+        )
+        run.plugin.enable()
+        ((_, chunks),) = run.take()
+        self.assertEqual([(chunk.x, chunk.z) for chunk in chunks], [(-1, -1), (-1, 0), (0, -1), (0, 0), (1, -1), (1, 0)])
+        self.assertEqual(run.events.on_chunks_ready(chunks), run.types.Outcome.ALLOW)
+        self.assertEqual([(asked[0], asked[-1] if asked[0] == "log" else len(asked[1])) for asked in run.take()], [("log", "6"), ("hold_chunks", 1)])
+
+    def test_words_behind_a_command(self):
+        run = Run(
+            """
+            from typing import Annotated
+            from flint_plugin import *
+
+            @command("arena join")
+            def join(call, name: str = "main"): return f"{call.player.name} {call.args} {name}"
+
+            @command("arena delete", aliases=["remove"], op_level=2)
+            def delete(call, name: str, count: Annotated[int, range(1, 9)] = 1): return f"{name} {count}"
+
+            @command(description="Arenas")
+            def arena(call, *more: str): return f"arena {more}"
+
+            @command("arena admin info", permission="test.info")
+            def info(call): "Says it"; return "told"
+
+            @command("plain set")
+            def set_it(call): return "set"
+
+            @delete.complete
+            def names(call): return [f"x{call.args}"]
+            """,
+            has_permission=False,
+        )
+        run.plugin.enable()
+        t, V = run.types, run.types.CommandValue
+        node, arena, plain = [asked[1] for asked in run.take()]
+        self.assertEqual((node.node, node.description, node.default_level), ("test.info", "/arena admin info", 0))
+        forms = lambda spec: [" ".join(part.name if part.takes == t.CommandTakes.WORD else f"<{part.name}>" for part in form) for form in spec.forms]
+        self.assertEqual(forms(arena), ["", "<more>", "join", "join <name>", "delete <name>", "delete <name> <count>", "remove <name>", "remove <name> <count>", "admin info"])
+        self.assertEqual((arena.name, arena.description, plain.name, forms(plain)), ("arena", "Arenas", "plain", ["", "set"]))
+        steve, chief = run.player(), run.player(op_level=2)
+        self.assertEqual(run.command("arena", steve), [("reply", "arena ()")])
+        self.assertEqual(run.command("arena a b", steve, more=V.Text("a b")), [("reply", "arena ('a', 'b')")])
+        self.assertEqual(run.command("arena join", steve, join=V.Text("join")), [("reply", "Steve [] main")])
+        self.assertEqual(run.command("arena join x", steve, join=V.Text("join"), name=V.Text("x")), [("reply", "Steve ['x'] x")])
+        self.assertEqual(run.command("arena remove x 2", steve), [("refuse", "You may not use /arena delete")])
+        self.assertEqual(run.command("arena remove x 2", chief, remove=V.Text("remove"), name=V.Text("x"), count=V.Whole(2)), [("reply", "x 2")])
+        self.assertEqual(run.command("arena delete x", delete=V.Text("delete"), name=V.Text("x")), [("reply", "x 1")])
+        self.assertEqual([asked for asked in run.command("arena admin info", steve) if asked[0] != "has_permission"], [("refuse", "You may not use /arena admin info")])
+        self.assertEqual((run.command("plain"), run.answer), ([], t.Outcome.CANCEL))
+        self.assertEqual(run.command("plain set"), [("reply", "set")])
+        self.assertEqual(run.events.on_complete(t.CommandSender.CONSOLE, "arena", ["remove", "x"]), ["x['x']"])
 
     def test_settings(self):
         kept = {}

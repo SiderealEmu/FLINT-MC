@@ -1,8 +1,9 @@
 // What a plugin imports: `import { server, after } from 'flint-plugin'`.
 import { version } from 'flint:tables'
+import { convert, dimensionId } from './convert.js'
 import { things } from './names.js'
 import { server } from './server.js'
-import { waitFor } from './waiting.js'
+import { landOf, waitFor } from './waiting.js'
 
 export { Area } from './area.js'
 export { buildingParts } from './building.js'
@@ -32,6 +33,17 @@ export const ask = (player, form) =>
 
 /** Looks for the nearest biome or structure of a kind and waits for it. `undefined`: there is none. */
 export const findPlace = (near, kind, what) => waitFor('place', server.findPlace(near, kind, what))
+
+/** Brings the land from one corner to the other, and waits until it is there: its chunks, for `server.releaseChunks`. */
+export function whenLoaded(from, to = from) {
+  const [a, b] = [convert('BlockPos', from, 'whenLoaded: from'), convert('BlockPos', to, 'whenLoaded: to')]
+  const [[x, toX], [z, toZ]] = [[a.x, b.x], [a.z, b.z]].map(both => both.map(at => Math.floor(at / 16)).sort((a, b) => a - b))
+  const chunks = []
+  // (One more than a plugin may hold is enough to be told so.)
+  for (let i = x; i <= toX; i++) for (let k = z; k <= toZ && chunks.length <= 1024; k++) chunks.push({ dimension: a.dimension, x: i, z: k })
+  server.holdChunks(chunks)
+  return waitFor('land', landOf(chunks))
+}
 
 const store = {
   get(key, otherwise) {

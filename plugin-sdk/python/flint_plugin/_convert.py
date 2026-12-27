@@ -33,7 +33,7 @@ entities = ("attacker", "entity", "id", "ignore", "owner", "shooter", "target", 
 
 def someone(where, value) -> str:
     """What belongs where a number does: `give_item: player` is a player."""
-    name = (where or "").rpartition(" ")[2]
+    name = "player" if (where or "").startswith("get_player: id") else (where or "").rpartition(" ")[2]
     if name not in people and name not in entities:
         return "a whole number"
     wanted = "a player or its id" if name in people else "an entity or its id"
@@ -366,6 +366,28 @@ also_takes = {
 }
 
 
+def with_slots(menu: dict) -> dict:
+    """A menu whose items say no slot has them in a row, and it has as many rows as it needs."""
+
+    def placed(i, one):
+        if isinstance(one, Mapping) and "item" not in one:
+            return {"slot": one.get("slot", i), "item": {key: own for key, own in one.items() if key != "slot"}}
+        if isinstance(one, Mapping):
+            return {"slot": i, **one}
+        return {"slot": i, "item": one} if isinstance(one, (str, raw.ItemStack)) else one
+
+    items = menu.get("items")
+    if isinstance(items, (list, tuple)):
+        items = [placed(i, one) for i, one in enumerate(items) if one is not None]
+        menu = {**menu, "items": items}
+    if "rows" in menu:
+        return menu
+    slots = list(items) if isinstance(items, Mapping) and "item" not in items else [items] if isinstance(items, Mapping) else items or ()
+    open = menu.get("open", ())
+    slots = [one.get("slot") if isinstance(one, Mapping) else getattr(one, "slot", one[0] if isinstance(one, tuple) and one else one) for one in [*slots, *(open if isinstance(open, (list, tuple)) else [open])]]
+    return {**menu, "rows": max((slot for slot in slots if type(slot) is int), default=0) // 9 + 1}
+
+
 def record(name: str, fields):
     cls = getattr(raw, name)
     parts = [(field, converter(type)) for field, type, *_ in fields]
@@ -398,6 +420,8 @@ def record(name: str, fields):
                         own = called_here(name, str(key))
                         meant = [own] if own else get_close_matches(str(key), names, 1)
                         raise TypeError(f"{where} has {key!r}, which means nothing there: {f'did you mean {meant[0]}? It' if meant else 'it'} can have {some(names)}")
+                if name == "ItemMenu":
+                    value = with_slots(value)
                 if name in TITLED and isinstance(value.get("name"), str):
                     # (`ruby_ore` is a Ruby Ore.)
                     value = {"display_name": value["name"].replace("_", " ").title(), **value}
