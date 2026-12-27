@@ -76,7 +76,19 @@ class Unknown(unittest.TestCase):
                 "there is no who.foo: it has id, uuid, name, edition, location, game_mode, health, max_health, food, level, op_level, held_item, sneaking (on.damage tells player, amount, cause, attacker)",
             ],
         )
+        self.assertEqual(
+            odd("damage", "attacker.heal(3), attacker.item_in_hand, attacker.set_health(3), player.device", "player", "attacker"),
+            [
+                "there is no attacker.heal: did you mean attacker.set_health(...)?",
+                "there is no attacker.item_in_hand: attacker is a number, the id of an entity: server.get_player(attacker) is the player, if it is one (on.damage tells player, amount, cause, attacker)",
+                "there is no player.device: a player has it: `edition`, and server.get_client says more (on.damage tells player, amount, cause, attacker)",
+            ],
+        )
         self.assertEqual(odd("entity_death", "return entity.kind == 'zombie' or entity.kind in ('pig', 'a:b') or entity.name == 'x'", "entity"), [f"entity.kind is never '{kind}': it is the whole id, 'minecraft:{kind}'" for kind in ("pig", "zombie")])
+        own = "from flint_plugin import *\ncontent(items=[CustomItem('ruby', 'R', b''), {'name': 'opal'}], blocks={'ore': {}})\n"
+        for name, whole in {"ruby": "plugin:ruby", "opal": "plugin:opal", "ore": "plugin:ore", "stick": "minecraft:stick"}.items():
+            said = self.odd(f"{own}@on.entity_death\ndef x(entity): return entity.item.id == '{name}'")
+            self.assertEqual(said, [f"plugin.py:4: entity.item.id is never '{name}': it is the whole id, '{whole}'"])
         self.assertEqual(odd("join", "player.game_mode == 'Survival' or player.game_mode == 'god'", "player"), ["player.game_mode is never 'god', but one of survival, creative, adventure, spectator"])
         for code in ("player = other; player.hp", "[player.hp for player in other]", "f = lambda player: player.hp", "player.location.dimension == 'nether'", "player.__class__"):
             self.assertEqual(odd("join", code, "player"), [], code)

@@ -31,14 +31,25 @@ people = ("player", "viewer", "only")
 entities = ("attacker", "entity", "id", "ignore", "owner", "shooter", "target", "vehicle", "who")
 
 
+def _to_all(value: str) -> str | None:
+    """Who writes `"@a"` as in a command, or `"all"`."""
+    if value.lower() in ("@a", "all", "everyone", "everybody", "*"):
+        return "for player in server.online_players(): ... goes through all of them"
+    return f"server.select({value!r}, at) says whom it means" if re.match("@[a-z]", value) else None
+
+
 def someone(where, value) -> str:
     """What belongs where a number does: `give_item: player` is a player."""
     name = "player" if (where or "").startswith("get_player: id") else (where or "").rpartition(" ")[2]
     if name not in people and name not in entities:
         return "a whole number"
     wanted = "a player or its id" if name in people else "an entity or its id"
+    if isinstance(value, (list, tuple, set)):
+        return f"{wanted}, and one at a time: for one in those: ..."
     if not isinstance(value, str):
         return wanted
+    if to_all := _to_all(value):
+        return f"{wanted}: {to_all}"
     uuid = len(value) == 36 and value.count("-") == 4
     if uuid and where.startswith("statistic:"):
         return f"{wanted}: server.statistic_of(uuid, ...) says it of anybody by their UUID"
@@ -143,6 +154,59 @@ def called_here(name: str, key: str) -> str | None:
     """What to write for something a record has under another name. (Most of what an item can have is in its components.)"""
     own = tables.otherwise.get(name, {}).get(key.lower().replace("_", "").replace("-", ""))
     return own if own is None or isinstance(own, str) else f"components={own!r}"
+
+
+def _as_sample(sample, value):
+    """`value` where an item's component is written like `sample`: `0xFF0000`, `{"potion": "strength"}`. None: it is something else."""
+    number = lambda one: isinstance(one, (int, float)) and not isinstance(one, bool)
+    alike = lambda one: type(value) is type(one) or number(value) and number(one)
+    if isinstance(sample, (list, tuple)):
+        return value if isinstance(value, (list, tuple)) else [value] if alike(sample[0]) and not isinstance(value, Mapping) else None
+    if not isinstance(sample, Mapping):
+        if type(sample) is int and isinstance(value, str) and re.fullmatch("#[0-9a-fA-F]{6}", value):
+            return int(value[1:], 16)
+        return value if alike(sample) else None
+    if isinstance(value, Mapping):
+        return value
+    if not sample:
+        return {} if value is True else None
+    ((only, inner), *more) = sample.items()
+    own = None if more else _as_sample(inner, value)
+    return None if own is None else {only: own}
+
+
+def component_of(key: str, value):
+    """What `unbreakable=True` of an item is among its components, where most of what it can have is: a dict. None: it is something else."""
+    word = key.lower().replace("_", "").replace("-", "")
+    sample = tables.otherwise.get("ItemStack", {}).get(word)
+    if sample is None or isinstance(sample, str):
+        return None
+    ((component, like),) = sample.items()
+    if component == "unbreakable" and value is False:
+        return {}
+    # (Data of its own has names. What other servers call flags and textures is something else here.)
+    if not isinstance(value, Mapping) if component == "custom_data" else isinstance(like, Mapping) and "hidden_components" in like or word == "texture":
+        return None
+    own = _as_sample(like, value)
+    return None if own is None else {f"minecraft:{component}": own}
+
+
+def with_components(has, own: dict):
+    """The components of an item, and more of them."""
+    if not own:
+        return has
+    if isinstance(has, str):
+        return f"{{{','.join(filter(None, (has.strip()[1:-1], in_data(own)[1:-1])))}}}"
+    return {**(has or {}), **own}
+
+
+def as_item_stack(value: dict, names) -> dict:
+    """`{"id": "leather_boots", "color": "#ff0000", "unbreakable": True}`: components can stand beside the rest."""
+    own = {key: found for key, one in value.items() if key not in names and (found := component_of(str(key), one)) is not None}
+    if not own:
+        return value
+    all = {name: one for found in own.values() for name, one in found.items()}
+    return {**{key: one for key, one in value.items() if key not in own}, "components": with_components(value.get("components"), all)}
 
 
 def with_pictures(form, where):
@@ -260,7 +324,8 @@ def list_of(of):
             if pairs and isinstance(value, Mapping):
                 value = list(value.items())
             elif by_name and isinstance(value, Mapping) and not any(field in value for field in by_name):
-                value = list(value.items())
+                # (`icons={"coin": {"texture": "gold_nugget"}}` as well, as items have it.)
+                value = [(name, one[by_name[1]] if isinstance(one, Mapping) and [*one] == by_name[1:] else one) for name, one in value.items()]
             elif slots and isinstance(value, Mapping) and all(type(slot) is int and 0 <= slot < 1000 for slot in value):
                 value = [value.get(slot) for slot in range(max(value, default=-1) + 1)]
             elif isinstance(value, alone):
@@ -443,6 +508,7 @@ also_takes = {
     "ChunkPos": as_place("ChunkPos", 2),
     # (`set_flight(player, True)`)
     "Flight": lambda value: raw.Flight(value, False, 1) if isinstance(value, bool) else None,
+    "OpenSlot": lambda value: raw.OpenSlot(value, raw.SlotUse.PUT_AND_TAKE, [], 0) if type(value) is int else None,
     # (An `Area` of the SDK.)
     "BlockArea": lambda value: value._whole() if hasattr(value, "_whole") else None,
 }
@@ -479,12 +545,15 @@ def with_slots(menu: dict) -> dict:
     if isinstance(items, (list, tuple)):
         items = [placed(i, one) for i, one in enumerate(items) if one is not None]
         menu = {**menu, "items": items}
-    if "rows" in menu:
+    if "rows" in menu and menu.get("open") is not True:
         return menu
     slots = list(items) if isinstance(items, Mapping) and "item" not in items else [items] if isinstance(items, Mapping) else items or ()
-    open = menu.get("open", ())
+    open = menu.get("open", ()) if menu.get("open") is not True else ()
     slots = [one.get("slot") if isinstance(one, Mapping) else getattr(one, "slot", one[0] if isinstance(one, tuple) and one else one) for one in [*slots, *(open if isinstance(open, (list, tuple)) else [open])]]
-    return {**menu, "rows": max((slot for slot in slots if type(slot) is int), default=0) // 9 + 1}
+    rows = menu.get("rows", max((slot for slot in slots if type(slot) is int), default=0) // 9 + 1)
+    # (`open=True`: all that hold none of its items.)
+    all = {"open": [slot for slot in range(rows * 9 if rows in range(1, 7) else 0) if slot not in slots]} if menu.get("open") is True else {}
+    return {**menu, "rows": rows, **all}
 
 
 def record(name: str, fields):
@@ -517,6 +586,8 @@ def record(name: str, fields):
                         value = {own if key == same else key: one for key, one in value.items()}
                 if name == "CustomItem":
                     value = as_item(value)
+                if name == "ItemStack":
+                    value = as_item_stack(value, names)
                 if name == "CustomRecipe":
                     value = as_recipe(value)
                 if short and short not in value and (said := next((key for key in value if key not in names and spelled(str(key)) in ways), None)):
@@ -688,7 +759,8 @@ def enum(name: str, cases):
     def convert(value, where):
         if type(value) is cls:
             return value
-        if isinstance(value, str) and (found := known.get(spelled(value)) or known.get(WORN.get(value.lower()))) is not None:
+        # (`notched_10` is `NOTCHED10`.)
+        if isinstance(value, str) and (found := known.get(spelled(value)) or known.get(WORN.get(value.lower())) or known.get(spelled(value).replace("_", ""))) is not None:
             return found
         return wrong(where, f"one of {some(f'{name}.{case}' for case in cases)}", value)
 
@@ -752,18 +824,41 @@ def person(value, where):
     return value.uuid if isinstance(value, raw.Player) else converter("string")(getattr(value, "uuid", value), where)
 
 
+def persons(value, where):
+    """Those who may see something, by their UUIDs or as players: several of them, or one alone. (None: everybody.)"""
+    if value is None:
+        return None
+    return [person(one, where and f"{where}[{i}]") for i, one in enumerate(value if isinstance(value, (list, tuple, set)) else [value])]
+
+
 def converter_of(name: str, param: str, type):
     """What makes a value of a call into what it takes."""
+    if param in ("of", "players") and type in (("list", "string"), ("option", ("list", "string"))):
+        return persons
     return holder if param == "holder" else person if param in ("who", "uuid") and type == "string" and name != "ask" else converter(type)
+
+
+def _turned(params, values) -> list:
+    """`drop_item(location, "bread")`, `set_block("stone", pos)`: elsewhere they stand the other way round."""
+    values, place, thing = list(values), ("BlockPos", "Location", "Vec3"), ("string", "ItemStack")
+    says = lambda value: isinstance(value, (str, raw.ItemStack)) or (isinstance(value, Mapping) and isinstance(value.get("id"), str) and "x" not in value)
+    for i in range(len(params) - 1):
+        one, other = (type[1] if isinstance(type, tuple) and type[0] == "option" else type for _, type, *_ in params[i : i + 2])
+        if one in place and other in thing or one in thing and other in place:
+            wrong, right = (i, i + 1) if one in place else (i + 1, i)
+            if says(values[wrong]) and not isinstance(values[right], (int, type(None))) and not says(values[right]):
+                values[i : i + 2] = values[i + 1], values[i]
+            break
+    return values
 
 
 def convert_all(name: str, params, values) -> tuple:
     """All values of a call, one of which cannot be meant."""
-    out = []
+    out, values = [], _turned(params, values)
     for (param, type_, *_), value in zip(params, values):
         try:
             to = converter_of(name, param, type_)
-            out.append(convert(type_, value, f"{name}: {param}") if to not in (holder, person) else to(value, f"{name}: {param}"))
+            out.append(convert(type_, value, f"{name}: {param}") if to not in (holder, person, persons) else to(value, f"{name}: {param}"))
         except TypeError as error:
             # Which value belongs where, if it was one of the call's own.
             if len(params) > 1 and str(error).startswith((f"{name}: {param} is ", *([f"{name}: {param} "] if "nothing there: it can" in str(error) else []))):

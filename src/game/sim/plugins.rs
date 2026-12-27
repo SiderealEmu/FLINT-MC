@@ -26,7 +26,7 @@ use crate::game::turn;
 use crate::nbt::{Compound, Tag};
 use crate::plugin::models::{self, Look};
 use crate::game::map;
-use crate::plugin::{mods, pictures, sparks};
+use crate::plugin::{mods, own_names, pictures, sparks};
 use crate::plugin::{self as pl, Blast, BlockCause, CommandSender, Ev, Queued, content};
 use crate::text::Text;
 use commands::Origin;
@@ -142,6 +142,13 @@ fn same_picture(a: &pl::ScreenPicture, b: &pl::ScreenPicture) -> bool {
     (a.width, a.height, a.corner as u8, a.x, a.y) == (b.width, b.height, b.corner as u8, b.x, b.y) && a.pixels == b.pixels
 }
 
+/// Whoever says 50 for a half is told, once: a bar goes from 0 to 1. (A little more comes of dividing.)
+fn part_of_whole(what: &str, part: f32) {
+    if part >= 2.0 {
+        crate::plugin::odd::say(format!("how far {what} goes is a number from 0 to 1, and more than 1 was given, which is as good as 1. Of 100 percent, it is `percent / 100`"));
+    }
+}
+
 /// A dimension as plugins are told of it: vanilla's three by name, a data pack's by its place
 /// in the world's list.
 pub(super) fn api_dim(d: Dim) -> pl::Dimension {
@@ -155,6 +162,7 @@ pub(super) fn api_dim(d: Dim) -> pl::Dimension {
 
 /// A block state as plugins write it, with what is in it if they say so.
 pub(crate) fn block_input(block: &str) -> Result<crate::command::args::BlockInput, String> {
+    let block = &*own_names::block(block);
     match crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx::new(4)) {
         Ok(Arg::Block(b)) => Ok(b),
         _ => Err(crate::plugin::near::block(block)),
@@ -171,11 +179,16 @@ pub(super) fn block_state(block: &str) -> Result<u16, String> {
         if let Some(state) = known.get(block) {
             return Ok(*state);
         }
-        let state = block_input(block)?.state;
+        // (`ruby_ore` is another one in each plugin.)
+        let whole = own_names::block(block);
+        if let Some(state) = known.get(&*whole) {
+            return Ok(*state);
+        }
+        let state = block_input(&whole)?.state;
         if known.len() >= MOST {
             known.clear();
         }
-        known.insert(block.into(), state);
+        known.insert(whole.into(), state);
         Ok(state)
     })
 }
@@ -334,6 +347,7 @@ const BOOK_TITLE: usize = 32;
 
 /// One of the item an id names: a plugin's own (`gems:ruby`), or a vanilla one.
 fn item_of(id: &str) -> Result<ItemStack, String> {
+    let id = &*own_names::item(id);
     if let Some((c, it)) = content::get().and_then(|c| Some((c, c.item(id)?))) {
         return Ok(c.stack(it, 1));
     }
@@ -343,12 +357,13 @@ fn item_of(id: &str) -> Result<ItemStack, String> {
 
 pub(crate) fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
     // A plugin's own item (`gems:ruby`), or a vanilla one.
-    let custom = content::get().and_then(|c| Some((c, c.item(&s.id)?)));
+    let called = &*own_names::item(&s.id);
+    let custom = content::get().and_then(|c| Some((c, c.item(called)?)));
     let mut stack = match custom {
         Some((c, it)) => c.stack(it, s.count),
         None => {
-            let name = s.id.strip_prefix("minecraft:").unwrap_or(&s.id);
-            let id = items::item_id(name).filter(|&i| i != 0).ok_or_else(|| crate::plugin::near::item(&s.id))?;
+            let name = called.strip_prefix("minecraft:").unwrap_or(called);
+            let id = items::item_id(name).filter(|&i| i != 0).ok_or_else(|| crate::plugin::near::item(called))?;
             ItemStack::new(id, s.count)
         }
     };
@@ -365,7 +380,7 @@ pub(crate) fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
     if !s.enchantments.is_empty() {
         let mut e = Compound::new();
         for en in &s.enchantments {
-            e.insert(namespaced(&en.id), Tag::Int(en.level as i32));
+            e.insert(namespaced(&own_names::enchantment(&en.id)), Tag::Int(en.level as i32));
         }
         stack.set_component("enchantments", Tag::Compound(e));
     }
@@ -401,7 +416,7 @@ pub(super) fn api_pos([x, y, z]: [i32; 3], d: Dim) -> pl::BlockPos {
 
 /// The state a plugin names: a block id, or a state with some of its properties.
 pub(crate) fn named_state(block: &str) -> Option<u16> {
-    match crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx::new(4)) {
+    match crate::command::args::parse(&Parser::BlockState, &mut Reader::new(&own_names::block(block)), &ParseCtx::new(4)) {
         Ok(Arg::Block(b)) => Some(b.state),
         _ => None,
     }
@@ -1284,7 +1299,7 @@ impl Sim {
     fn plugin_ready_late(&mut self) {
         for id in self.plugins.unready.clone() {
             match self.players.get(&id) {
-                Some(p) if p.carried_over || p.snap.edition == Edition::Java && p.spawn_protection == 0 => self.plugin_ready(id),
+                Some(p) if p.carried_over && !p.told_anew || p.snap.edition == Edition::Java && p.spawn_protection == 0 => self.plugin_ready(id),
                 Some(_) => {}
                 None => self.plugins.unready.retain(|p| *p != id),
             }
@@ -2775,6 +2790,14 @@ impl pl::Host for Sim {
         self.plug_hide(id, Some(seen_by))
     }
 
+    fn keep_out_of_view(&mut self, id: i32, of: Vec<String>) -> Result<(), String> {
+        self.plug_keep_out_of_view(id, of)
+    }
+
+    fn out_of_view_of(&self, id: i32) -> Vec<String> {
+        self.players.get(&id).iter().flat_map(|p| &p.out_of_view_of).map(|u| u.to_string()).collect()
+    }
+
     fn show_own_body(&mut self, id: i32, shown: bool) {
         if let Some(p) = self.players.get(&id).filter(|_| pl::content::get().is_some_and(|c| c.own_body)) {
             p.send(Event::OwnBody { shown });
@@ -2929,7 +2952,8 @@ impl pl::Host for Sim {
     }
 
     fn can_see(&self, viewer: i32, id: i32) -> bool {
-        self.players.get(&viewer).is_none_or(|p| !p.cannot_see.contains(&id))
+        let Some(v) = self.players.get(&viewer) else { return true };
+        !v.cannot_see.contains(&id) && self.players.get(&id).is_none_or(|p| p.out_of_view_of.binary_search(&v.snap.uuid).is_err())
     }
 
     fn carried_over(&self, id: i32) -> bool {
@@ -3122,7 +3146,8 @@ impl pl::Host for Sim {
     fn set_experience(&mut self, id: i32, level: i32, progress: f32) {
         if let Some(p) = self.players.get_mut(&id) {
             p.xp_level = level;
-            p.xp_progress = progress.min(0.9999);
+            part_of_whole("experience", progress);
+            p.xp_progress = progress.min(0.9999).max(0.0);
             p.xp_total = xp_for_level(level) + (p.xp_progress * Player::xp_needed(level) as f32) as i32;
             p.xp_dirty = true;
         }
@@ -3247,6 +3272,7 @@ impl pl::Host for Sim {
 
     fn set_recipe(&mut self, id: i32, recipe: &str, known: bool) -> Result<bool, String> {
         let list = recipe::recipes();
+        let recipe = &*own_names::own(recipe, |n| list.by_name(n).is_some());
         let i = list.by_name(recipe).ok_or_else(|| format!("there is no recipe \"{recipe}\""))?;
         if list.get(i).kind.is_special() {
             return Err(format!("no recipe book lists \"{recipe}\""));
@@ -3262,7 +3288,8 @@ impl pl::Host for Sim {
 
     fn knows_recipe(&self, id: i32, recipe: &str) -> bool {
         let Some(p) = self.players.get(&id) else { return false };
-        recipe::recipes().by_name(recipe).is_some_and(|i| p.book.known.contains(&i))
+        let list = recipe::recipes();
+        list.by_name(&own_names::own(recipe, |n| list.by_name(n).is_some())).is_some_and(|i| p.book.known.contains(&i))
     }
 
     fn take_item(&mut self, id: i32, item: &str, count: u32) -> u32 {
@@ -3468,6 +3495,7 @@ impl pl::Host for Sim {
     }
 
     fn spawn_entity(&mut self, kind: &str, at: pl::Location, data: Option<&str>) -> Result<i32, String> {
+        let kind = &*own_names::mob(kind);
         let short = kind.strip_prefix("minecraft:").unwrap_or(kind);
         let ty = mob::own::type_named(short).ok_or_else(|| crate::plugin::near::entity(kind))?;
         if !mob::types::get(ty).has(mob::MobType::SUMMON) {
@@ -3573,6 +3601,27 @@ impl pl::Host for Sim {
                 m.set_custom_name(name.map(|n| Arc::new(Tag::String(n.to_string()))));
             }
         }
+    }
+
+    fn entity_tags(&mut self, id: i32) -> Vec<String> {
+        if self.plug_find(id) { self.ent_tags(id).iter().map(|tag| tag.to_string()).collect() } else { Vec::new() }
+    }
+
+    fn has_entity_tag(&mut self, id: i32, tag: &str) -> bool {
+        self.plug_find(id) && self.ent_tags(id).iter().any(|one| **one == *tag)
+    }
+
+    fn add_entity_tag(&mut self, id: i32, tag: &str) -> Result<bool, String> {
+        if !self.plug_find(id) {
+            return Ok(false);
+        }
+        let new = self.set_ent_tag(id, tag, true);
+        // (Those who have it, and those who have too many.)
+        if !new && !self.has_entity_tag(id, tag) { Err("nobody can have more than 1024 tags".into()) } else { Ok(new) }
+    }
+
+    fn remove_entity_tag(&mut self, id: i32, tag: &str) -> bool {
+        self.plug_find(id) && self.set_ent_tag(id, tag, false)
     }
 
     fn get_mob(&mut self, id: i32) -> Option<pl::MobState> {
@@ -3790,7 +3839,7 @@ impl pl::Host for Sim {
         if !self.plug_find(id) {
             return 0;
         }
-        let Some(e) = crate::game::enchant::by_key(enchantment.strip_prefix("minecraft:").unwrap_or(enchantment)) else { return 0 };
+        let Some(e) = crate::game::enchant::by_key(&own_names::enchantment(enchantment)) else { return 0 };
         let slots = crate::game::enchant_fx::slots(e.key);
         let highest = |worn: &[ItemStack]| {
             let there = worn.iter().enumerate().filter(|(slot, _)| slots & 1 << slot != 0);
@@ -4569,7 +4618,10 @@ impl pl::Host for Sim {
         match progress {
             None => self.machine_cracks_gone(at),
             Some(_) if registry().info(self.bs(at)).has(flag::AIR) => return Err("there is no block there".into()),
-            Some(p) => self.machine_cracks(at, p),
+            Some(p) => {
+                part_of_whole("the cracks of a block", p);
+                self.machine_cracks(at, p)
+            }
         }
         Ok(())
     }
@@ -4908,9 +4960,10 @@ impl pl::Host for Sim {
             Some(i) => (&particle[..i], Some(parse_snbt(&particle[i..])?)),
             None => (particle, None),
         };
+        let name = &*own_names::particle(name.trim());
         let wrong = |e: String| format!("bad options for {name}: {e}");
         let (dim, pos) = (game_dim(at.dimension), [at.x, at.y, at.z]);
-        let (id, delta, count) = (namespaced(name.trim()), [spread.x as f32, spread.y as f32, spread.z as f32], count as i32);
+        let (id, delta, count) = (namespaced(name), [spread.x as f32, spread.y as f32, spread.z as f32], count as i32);
         let own = sparks::burst(&id, options.as_ref(), force, pos, delta, speed, count).transpose().map_err(wrong)?;
         let ev = Arc::new(match own {
             Some(burst) => CmdEvent::Burst(burst),
@@ -5116,6 +5169,7 @@ impl pl::Host for Sim {
     fn set_boss_bar(&mut self, plugin: &str, id: i32, bar: &str, look: &pl::BossBar) {
         let Some(p) = self.players.get(&id) else { return };
         let mut look = look.clone();
+        part_of_whole("a boss bar", look.progress);
         look.progress = if look.progress.is_finite() { look.progress.clamp(0.0, 1.0) } else { 0.0 };
         let send = |uuid: Uuid, op: BossOp| p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid, op })));
         let (color, style) = (look.color as u8, look.style as u8);

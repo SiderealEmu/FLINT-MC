@@ -19,10 +19,13 @@ function questsOf(day: number): Quest[] {
   return Array.from({ length: Math.min(settings.each_day, left.length) }, () => left.splice(dice.below(left.length), 1)[0])
 }
 
+// (It keeps itself: whatever is changed in here is still so after a restart.)
+const diaries = storage.table<Diary>('diaries', { day: 0, quests: [] })
+
 function diaryOf(player: Player): Diary {
-  const kept = storage.get<Diary>(player.uuid)
   const day = today()
-  return kept?.day === day ? kept : { day, quests: questsOf(day).map(() => ({ times: 0, rewarded: false })) }
+  if (diaries[player.uuid].day !== day) diaries[player.uuid] = { day, quests: questsOf(day).map(() => ({ times: 0, rewarded: false })) }
+  return diaries[player.uuid]
 }
 
 /** A player did something, with one of these. */
@@ -33,7 +36,6 @@ function did(player: Player | undefined, deed: Deed, what: string) {
     const mine = diary.quests[i]
     if (quest.deed !== deed || (quest.what && quest.what !== what) || !mine || mine.times >= quest.times) return
     mine.times++
-    storage.set(player.uuid, diary)
     if (mine.times < quest.times) player.sendActionBar(`§7${quest.title}: ${mine.times} of ${quest.times}`)
     else player.showToast({ title: quest.title, message: 'Done! /quests has your reward', icon: quest.reward[0] })
   })
@@ -69,7 +71,6 @@ export default plugin({
         if (now.day !== day || !its || its.rewarded) return
         if (its.times < quest.times) return reply(`§e${quest.title}: ${quest.how}`)
         its.rewarded = true
-        storage.set(player.uuid, now)
         const [id, count] = quest.reward
         player.giveItem({ id, count })
         reply(`§aYou got ${said(quest.reward)}`)

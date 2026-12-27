@@ -3,6 +3,7 @@ import { version } from 'flint:tables'
 import { convert, dimensionId } from './convert.js'
 import { things } from './names.js'
 import { server } from './server.js'
+import { read, table } from './table.js'
 import { landOf, waitFor } from './waiting.js'
 
 export { Area } from './area.js'
@@ -43,7 +44,7 @@ const store = {
     const kept = server.storageGet(key)
     if (kept === undefined) return otherwise
     try {
-      return JSON.parse(kept)
+      return read(kept)
     } catch {
       return kept
     }
@@ -52,6 +53,7 @@ const store = {
   has: key => server.storageGet(key) !== undefined,
   delete: key => server.storageDelete(key),
   keys: (prefix = '') => server.storageKeys(prefix),
+  table,
 }
 /** Small things to keep, by name: numbers, texts, lists, objects, whatever JSON can say. */
 export const storage = new Proxy(store, {

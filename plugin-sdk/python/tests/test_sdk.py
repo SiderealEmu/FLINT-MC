@@ -1,6 +1,7 @@
 """The SDK as a plugin uses it, with a server that only writes down what it is asked."""
 
 import importlib
+import json
 import time
 import unittest
 from types import SimpleNamespace
@@ -49,7 +50,31 @@ class Says(unittest.TestCase):
         at = steve.location
         self.assertEqual(self.sent("get_block", steve), self.sent("get_block", at))
         self.assertEqual(self.sent("spawn_entity", "pig", steve)[1], at)
+        # The other way round, as elsewhere.
+        self.assertEqual(self.sent("spawn_entity", steve, "pig")[:2], ["pig", at])
+        self.assertEqual(self.sent("drop_item", at, {"id": "bread", "count": 2})[1], at)
+        self.assertEqual(self.sent("set_block", "stone", (1, 2, 3))[1], "stone")
+        for wrong in (("drop_item", "a", "b"), ("drop_item", at, at), ("set_block", (1, 2, 3), None)):
+            with self.assertRaises(TypeError):
+                self.sent(*wrong)
         self.assertEqual(self.sent("walk_to", 3, steve)[1:], [t.Vec3(at.x, at.y, at.z), 1.0])
+
+    def test_who_may_see_something_are_players_or_their_uuids(self):
+        steve = self.run_.player()
+        self.assertEqual(self.sent("set_seen_by", 3, [steve, "u-8"])[1], [steve.uuid, "u-8"])
+        self.assertEqual(self.sent("set_seen_by", 3, steve)[1], [steve.uuid])
+        self.assertIsNone(self.sent("set_seen_by", 3)[1])
+        self.assertEqual(self.sent("keep_out_of_view", 3, (steve,))[1], [steve.uuid])
+        self.assertEqual(self.sent("keep_out_of_view", 3)[1], [])
+
+    def test_a_blocks_state_can_stand_beside_it(self):
+        at = (1, 2, 3)
+        for values, named, block in [
+            ((at, "oak_stairs"), {"facing": "east", "waterlogged": True}, "oak_stairs[facing=east,waterlogged=true]"),
+            ((at, "oak_stairs[half=top]", {"facing": "east"}), {}, "oak_stairs[half=top,facing=east]"),
+            ((at, at, "wheat"), {"age": 7}, "wheat[age=7]"),
+        ]:
+            self.assertEqual(self.sent("fill_blocks" if len(named) == 1 and "age" in named else "set_block", *values, **named)[-1], block)
 
     def test_what_is_usual_can_be_left_out(self):
         t = self.t
@@ -64,6 +89,7 @@ class Says(unittest.TestCase):
             self.sent("set_slot", 1, "mainhand", None)
         with self.assertRaisesRegex(TypeError, r"not a whole number.* \(schedule takes delay, period\): `after\(20, run\)`"):
             self.sent("schedule", 20, print)
+        self.assertEqual(self.sent("give_item", 1, {"id": "sword", "enchantments": {"sharpness": {"level": 5}}})[1].enchantments, [t.Enchantment("sharpness", 5)])
         self.assertEqual(self.sent("give_item", 1, {"id": "sword", "enchantments": {"sharpness": 5}})[1].enchantments, [t.Enchantment("sharpness", 5)])
         # What has a slot and an item, the same way.
         shop = self.sent("show_menu", 1, {"title": "Shop", "rows": 1, "items": {0: "diamond", 8: "bread"}})[1]
@@ -102,6 +128,11 @@ class Says(unittest.TestCase):
         t = self.t
         for wrong, said in [
             (lambda: self.server.send_message("Steve", "hi"), "player is 'Steve', not a player or its id: ask server.find_player(...) for it (send_message takes player, message)"),
+            (lambda: self.server.send_message("@a", "hi"), "player is '@a', not a player or its id: for player in server.online_players(): ... goes through all of them"),
+            (lambda: self.server.add_effect("@e[type=pig]", "speed"), "server.select('@e[type=pig]', at) says whom it means"),
+            (lambda: self.server.send_message([1, 2], "hi"), "not a player or its id, and one at a time: for one in those: ..."),
+            (lambda: self.server.set_block((1, 2, 3), "stone", 5), "set_block takes 2 values (pos, block), not 3"),
+            (lambda: self.server.set_block((1, 2, 3), 5, facing="east"), "set_block: block is 5, not a text"),
             (lambda: self.server.play_sound(1, "chime"), "play_sound: at is 'chime', not a Location (play_sound takes sound, at, volume, pitch, only)"),
             (lambda: self.server.send_message(1 << 40, "hi"), "a whole number from -2147483648 to 2147483647"),
             (lambda: self.server.get_block({"x": 1}), "BlockPos needs `y`"),
@@ -136,14 +167,16 @@ class Says(unittest.TestCase):
         self.assertEqual(said(lambda: storage["a"]), "NameError: there is no storage: write `from flint_plugin import storage` at the top")  # noqa: F821
         self.assertEqual(said(lambda: self.server.give_item(1, "diamond", 5, "D")), 'TypeError: give_item takes 2 values (player, item), not 4: ItemStack("diamond", 5) is one value')
         self.assertEqual(said(lambda: self.run_.sdk._commands.command("pay", args={"to": "player"})), "TypeError: @command takes no args=...: what is typed behind /pay are the parameters of its function, such as `def pay(player, to: Player, amount: int = 1)`")
+        refused = lambda: self.run_.sdk._commands.command("trust <friend:player>")(lambda player, friend: None)
+        self.assertRegex(said(refused), r'^TypeError: @command\("trust <friend:player>"\): what is typed behind /trust are the parameters of its function')
         self.assertEqual(said(lambda: self.server.set_boss_bar(1, "a", "Hello", 0.5, "red")), "TypeError: set_boss_bar takes 3 values (player, id, bar), not 5: bar is one value, BossBar(title=..., progress=..., color=..., style=...)")
         self.assertEqual(said(lambda: self.server.set_time_of_day("dawn")), "TypeError: set_time_of_day: ticks is 'dawn', not a whole number")
         self.assertEqual(said(lambda: self.server.teleport(1, 0, 64, 0)), "TypeError: teleport takes 2 values (entity, to), not 4: (0, 64, 0) is one value")
         self.assertIn("did you mean storage[\"visits\"] = 3", said(lambda: self.run_.sdk.storage.set("a", 1)))
         self.assertEqual(said(lambda: self.server.sendMessage(steve, "Hi")), "AttributeError: the server has no `sendMessage`: did you mean server.send_message?")
-        self.assertIn('did you mean components={\'unbreakable\': {}}?', said(lambda: self.server.give_item(1, {"id": "stick", "unbreakable": True})))
+        self.assertIn('did you mean components={\'trim\': ', said(lambda: self.server.give_item(1, {"id": "stick", "trim": "gold"})))
         self.assertIn("did you mean count?", said(lambda: self.server.give_item(1, {"id": "stick", "amount": 3})))
-        self.assertTrue(said(lambda: self.t.ItemStack("stick", glow=True)).endswith("'glow': did you mean components={'enchantment_glint_override': True}?"))
+        self.assertTrue(said(lambda: self.t.ItemStack("stick", data=5)).endswith("'data': did you mean components={'custom_data': {'door': 3}}?"))
         # What other servers call it.
         self.assertEqual(said(lambda: self.server.ban_player("Steve")), "AttributeError: the server has no `ban_player`: did you mean server.add_ban?")
         self.assertEqual(said(lambda: self.server.kick_player(steve)), "AttributeError: the server has no `kick_player`: did you mean server.kick?")
@@ -550,6 +583,11 @@ class Events(unittest.TestCase):
                 for items in (["bread", {"id": "apple", "count": 2}, None, {"slot": 12, "id": "stick"}, {"slot": 20, "item": "stone"}, ItemStack("dirt")], {53: "bread"}, []):
                     server.show_menu(player, {"title": "a", "items": items})
                 open_menu(player, title="a", open=[{"slot": 9, "what": "take"}])
+
+            @on.quit
+            def quits(player):
+                open_menu(player, title="a", rows=2, items={4: "bread"}, open=True, stash=player.uuid)
+                open_menu(player, title="a", open=[1, 12], keeping="hand-over")
             """,
             show_menu=5,
         )
@@ -562,6 +600,10 @@ class Events(unittest.TestCase):
             (1, []),
             (2, []),
         ])
+        run.events.on_quit(run.player())
+        vault, sale = (asked[2] for asked in run.take())
+        self.assertEqual(([one.slot for one in vault.open], vault.keeping.value), ([slot for slot in range(18) if slot != 4], run.player().uuid))
+        self.assertEqual((sale.rows, [(one.slot, str(one.what), one.only, one.most) for one in sale.open]), (2, [(slot, "put_and_take", [], 0) for slot in (1, 12)]))
 
     def test_land_that_nobody_is_near(self):
         run = Run(
@@ -1310,6 +1352,277 @@ class Keeping(unittest.TestCase):
             run.sdk.on.join(block="stone")
         with self.assertRaisesRegex(TypeError, r"the function below: @on.interact\(item='a'\)"):
             run.sdk.on.interact(print, item="a")
+
+    def test_a_length_of_time_and_a_text_at_the_end(self):
+        run = Run('''
+            from flint_plugin import *
+
+            @command(cooldown="1m")
+            def mute(call, who: Player, long: Duration, reason: str = "none"):
+                return f"{who.name},{long},{reason}"
+
+            @command
+            def jail(call, long: Duration | None = None):
+                return str(long)
+        ''')
+        t, steve = run.types, run.player()
+        run.plugin.enable()
+        specs = [asked[1] for asked in run.take() if asked[0] == "register_command"]
+        self.assertEqual([len(spec.forms) for spec in specs], [2, 2])
+        self.assertEqual([[part.takes for part in spec.forms[-1]] for spec in specs], [[t.CommandTakes.PLAYER, t.CommandTakes.TEXT, t.CommandTakes.REST], [t.CommandTakes.TEXT]])
+
+        def says(name, **values):
+            run.answers["command_values"] = [t.CommandGiven(name, t.CommandValue.Player(one) if name == "who" else t.CommandValue.Text(one)) for name, one in values.items()]
+            run.events.on_command(t.CommandSender.Player(steve), name, [])
+            return [asked[-1] for asked in run.take() if asked[0] in ("reply", "refuse", "log")]
+
+        self.assertEqual(says("mute", who=steve, long="soon"), ['"soon" is not a time such as 30s, 10m, 1h30m or 7d'])
+        self.assertEqual(says("mute", who=steve, long="1h30m", reason='too "loud" again'), ['Steve,108000,too "loud" again'])
+        self.assertEqual([says("jail", long="7d"), says("jail")], [["12096000"], ["None"]])
+        complete = lambda name, *args: run.events.on_complete(t.CommandSender.CONSOLE, name, list(args))
+        self.assertEqual([complete("mute", "Steve", ""), complete("mute", "Steve", "1"), complete("jail", "1h")], [["30s", "10m", "1h", "1d", "7d"], ["1s", "1m", "1h", "1d"], ["1h"]])
+
+    def test_what_an_item_can_have_stands_beside_its_name(self):
+        run = Run('''
+            from flint_plugin import *
+            from flint_plugin import _loop
+
+            @on.join
+            def joins(player):
+                def gives(item):
+                    try:
+                        player.give_item(item() if callable(item) else item)
+                    except TypeError as error:
+                        server.log("info", _loop.trace(error).splitlines()[0])
+
+                gives({"id": "leather_boots", "color": "#ff0000", "unbreakable": True, "glow": False, "count": 2})
+                gives(ItemStack("potion", potion="strength", max_stack_size=16, custom_model_data=7, hide_tooltip=True, unbreakable=False))
+                gives({"id": "stone", "custom_data": {"a": 1}, "components": {"rarity": "epic"}})
+                gives(ItemStack("stone", color=5, components=' {"minecraft:lore":[]} '))
+                gives({"id": "stone", "color": 5, "components": "{}"})
+                gives({"id": "player_head", "owner": "Steve", "attributes": [{"type": "armor"}], "rarity": "rare"})
+                for odd in ({"color": "red"}, {"flags": ["HIDE_ENCHANTS"]}, {"data": 5}, {"texture": "ruby.png"}, {"attributes": {"armor": 5}}, {"colours": 1}):
+                    gives({"id": "stone", **odd})
+                    gives(lambda: ItemStack("stone", **odd))
+        ''')
+        run.enable()
+        run.events.on_join(run.player())
+        all = run.take()
+        self.assertEqual([(asked[2].count, asked[2].components) for asked in all if asked[0] == "give_item"], [
+            (2, '{"minecraft:dyed_color":16711680,"minecraft:unbreakable":{},"minecraft:enchantment_glint_override":0b}'),
+            (1, '{"minecraft:potion_contents":{"potion":"strength"},"minecraft:max_stack_size":16,"minecraft:custom_model_data":{"floats":[7]},"minecraft:tooltip_display":{"hide_tooltip":1b}}'),
+            (1, '{"rarity":"epic","minecraft:custom_data":{"a":1}}'),
+            (1, '{"minecraft:lore":[],"minecraft:dyed_color":5}'),
+            (1, '{"minecraft:dyed_color":5}'),
+            (1, '{"minecraft:profile":"Steve","minecraft:attribute_modifiers":[{"type":"armor"}],"minecraft:rarity":"rare"}'),
+        ])  # fmt: skip
+        said = [asked[2] for asked in all if asked[0] == "log"]
+        hints = ["components={'dyed_color'", "components={'tooltip_display'", "components={'custom_data'", "components={'item_model'", "components={'attribute_modifiers'", "colours"]
+        self.assertEqual(len(said), 2 * len(hints), said)
+        for i, line in enumerate(said):
+            self.assertIn(hints[i // 2], line)
+
+    def test_the_tags_of_a_player_and_what_only_mobs_can_keep(self):
+        run = Run('''
+            from flint_plugin import *
+
+            @on.join
+            def joins(player):
+                server.log("info", f"{player.add_tag('red')} {player.has_tag('red')} {player.tags()} {player.remove_tag('red')}")
+
+            @on.quit
+            def quits(player):
+                player.set_data("coins", 5)
+        ''', add_entity_tag=True, has_entity_tag=True, entity_tags=["red"], remove_entity_tag=False)
+        run.enable()
+        run.events.on_join(run.player())
+        self.assertEqual([asked[0] for asked in run.take()], ["add_entity_tag", "has_entity_tag", "entity_tags", "remove_entity_tag", "log"])
+        run.events.on_quit(run.player())
+        self.assertIn("server.set_data and server.get_data keep something at a block or a mob, and a table something of each player", text(run.take(), "log"))
+
+    def test_an_open_menu_shows_something_else(self):
+        run = Run(
+            '''
+            from flint_plugin import *
+
+            def other(slot, item, menu):
+                server.broadcast(f"{slot} {item and item.id}")
+                menu.set_title("Two")
+
+            @on.join
+            def joins(player):
+                global first
+                first = player.open_menu(title="One", items={4: {"id": "bread", "on_click": lambda: 1 / 0}, 5: "stick"}, on_click=other)
+
+            def again(item, menu):
+                server.broadcast(f"new {item.count}")
+                menu.set_item(6)
+
+            @on.wake
+            def wakes(player):
+                first.set_item(4, "apple")
+                first.set_item(5)
+                first.set_item(6, {"id": "stone", "count": 3, "on_click": again})
+            ''',
+            show_menu=5,
+        )
+        run.plugin.enable()
+        steve, click = run.player(), run.types.MenuClick.PRIMARY
+        run.events.on_join(steve)
+        run.take()
+        run.events.on_wake(steve)
+        self.assertEqual([(asked[0], asked[2], asked[3] and (asked[3].id, asked[3].count)) for asked in run.take()], [("set_menu_item", 4, ("apple", 1)), ("set_menu_item", 5, None), ("set_menu_item", 6, ("stone", 3))])
+        for slot in (4, 5, 6, 6):
+            run.events.on_menu_click(steve, 5, slot, click)
+        self.assertEqual([asked[1] if asked[0] == "broadcast" else asked[0] for asked in run.take()], ["4 minecraft:apple", "set_menu_title", "5 None", "set_menu_title", "new 3", "set_menu_item", "6 None", "set_menu_title"])
+        run.events.on_menu_close(steve, 5, [])
+        run.events.on_wake(steve)
+        self.assertEqual(run.take(), [])
+
+    def test_commands_that_ask_for_nothing(self):
+        run = Run('''
+            from flint_plugin import *
+
+            @command
+            def rules():
+                return ["Be nice.", "Have fun."]
+
+            @command(cooldown=20)
+            async def late():
+                return "Later"
+        ''')
+        run.enable()
+        steve = run.player()
+        self.assertEqual([one[-1] for one in run.command("rules")], ["Be nice.", "Have fun."])
+        self.assertEqual([one[-1] for one in run.command("late", steve) if one[0] == "reply"], ["Later"])
+        with self.assertRaisesRegex(RuntimeError, r"the first parameter of a command is who runs it, and `amount: int = 5` comes after that: `def heal\(player, amount: int = 5\)`"):
+            Run("from flint_plugin import *\n@command\ndef heal(amount: int = 5): pass")
+
+    def test_tables_that_keep_themselves(self):
+        kept = {}
+
+        def start():
+            run = Run(
+                """
+                import json
+                from flint_plugin import *
+
+                coins = storage.table("coins", 0)
+                homes = storage.table("homes", {"list": [], "made": 1})
+                regions = storage.table("regions")
+                old = []
+                steps = {}
+                step = lambda run: steps.setdefault(run.__name__, run)
+
+                @step
+                def first(player):
+                    return ["spawn" in regions, player in homes, homes[player].made, len(homes), coins[player], regions.get("spawn")]
+
+                @step
+                def pay(player):
+                    coins[player] += 5
+                    return coins[player.uuid]
+
+                @step
+                def home(player):
+                    mine = homes[player]
+                    mine.list.append({"name": "cave", "at": player.location})
+                    mine.last = mine["list"][0]
+                    mine.list[0].name = "mine"
+                    mine.list += [3, 1]
+                    mine.list[1:] = sorted(mine.list[1:])
+                    mine[5] = (1, None)
+                    return mine.list[0] is homes[player]["list"][0]
+
+                @step
+                def far(player):
+                    mine = homes[player]
+                    at = mine.list[0].at
+                    return [at.distance(player.location), at.offset(0, 1, 0).y, at.block().y, mine.list[0].name, mine.last.name, mine.list[1:], mine[5], 5 in mine]
+
+                @step
+                def region(player):
+                    regions["the spawn"] = {"min": player.location.block(), "flags": {}}
+                    region = regions["the spawn"]
+                    region.flags.pvp = True
+                    regions["the spawn"] = region
+                    region.flags |= {"build": False}
+                    old.append(region)
+
+                @step
+                def everything(player):
+                    return [dict(regions), {**coins}, list(regions), repr(regions), json.dumps(regions["the spawn"])]
+
+                @step
+                def clear(player):
+                    mine = homes[player]
+                    mine.list = [one for one in mine.list if one == 1]
+                    del mine.last, mine[5]
+                    mine.pop("made")
+                    del regions["the spawn"]
+                    old[0].flags.pvp = False
+                    return ["the spawn" in regions, regions.pop("the spawn", None), len(regions), mine.pop("nothing", 7)]
+
+                @step
+                def odd(player):
+                    import copy, pickle
+                    mine = homes[player]
+                    mine.list.extend([3, 2, 4])
+                    mine.list.sort(reverse=True)
+                    mine.list.remove(3)
+                    mine.setdefault("more", {}).setdefault("deep", [1]).insert(0, 0)
+                    for one in (pickle.loads(pickle.dumps(mine)), copy.deepcopy(mine)):
+                        one.list.append(9)
+                    return [type(one).__name__, type(one.list).__name__, one.more.deep]
+
+                for name, bad in dict(nan=float("nan"), a_set={1}, many="x" * 400).items():
+                    steps[name] = lambda player, bad=bad: homes[player].update(bad=[bad])
+                steps["none"] = lambda player: regions["nothing"]
+                steps["dot"] = lambda player: regions.nothing
+                steps["key"] = lambda player: regions[1.5]
+
+                @command
+                def t(player, step: str):
+                    return json.dumps(steps[step](player))
+                """,
+                storage_get=kept.get,
+                storage_set=keep,
+                storage_delete=lambda key: kept.pop(key, None),
+                storage_keys=lambda prefix: sorted(key for key in kept if key.startswith(prefix)),
+            )
+            run.enable()
+            return run
+
+        def keep(key, value):
+            if len(value) > 400:
+                raise run.sdk.ServerError("the storage is full")
+            kept[key] = value
+
+        def does(step):
+            asked = run.command(f"t {step}", run.player(), step=run.types.CommandValue.Text(step))
+            said = [one[-1] for one in asked if one[0] in ("reply", "refuse", "log")]
+            try:
+                said = json.loads(said[0])
+            except ValueError:
+                pass
+            return said, [one[1] for one in asked if one[0] == "storage_set"]
+
+        run = start()
+        self.assertEqual((does("first"), kept), (([False, False, 1, 0, 0, None], []), {}))
+        self.assertEqual((does("pay")[0], does("pay"), kept), (5, (10, ["coins/00000001-0000"]), {"coins/00000001-0000": "10"}))
+        # However much was changed, it is kept once.
+        self.assertEqual((does("home"), does("region")), ((True, ["homes/00000001-0000"]), (None, ["regions/the spawn"])))
+        run = start()
+        self.assertEqual(does("far")[0], [0, 65, 64, "mine", "cave", [1, 3], [1, None], True])
+        spawn = {"min": {"dimension": "minecraft:overworld", "x": 0, "y": 64, "z": -4}, "flags": {"pvp": True, "build": False}}
+        self.assertEqual(does("everything")[0], [{"the spawn": spawn}, {"00000001-0000": 10}, ["the spawn"], repr({"the spawn": spawn}), json.dumps(spawn)])
+        does("region")
+        self.assertEqual((does("clear")[0], kept["homes/00000001-0000"]), ([False, None, 0, 7], '{"list":[1]}'))
+        self.assertEqual((does("odd")[0], kept["homes/00000001-0000"]), (["Kept", "list", [0, 1]], '{"list":[4,2,1],"more":{"deep":[0,1]}}'))
+        for step, said in dict(nan="cannot be nan, which is no number", a_set="storage keeps numbers", none="KeyError", dot=r"a row of it is `regions\['nothing'\]`", key="or players for names").items():
+            self.assertRegex(does(step)[0][0], said)
+        asked = run.command("t many", run.player(), step=run.types.CommandValue.Text("many"))
+        self.assertRegex(text(asked), r"keeping homes\['00000001-0000'\].*the storage is full")
 
     def test_storage_and_the_database(self):
         kept = {}

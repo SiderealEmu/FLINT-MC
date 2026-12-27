@@ -24,6 +24,7 @@ pub fn blocks_of(kinds: &[String], mut add: impl FnMut(&str, &'static BlockDef) 
     // (Each once: a list that names all of the game's blocks a thousand times would hold the game up.)
     let mut read = FxHashSet::default();
     for kind in kinds.iter().filter(|k| read.insert(k.as_str())) {
+        let kind = &*super::own_names::block(kind);
         if let Some(tag) = kind.strip_prefix('#') {
             let tag = if tag.contains(':') { tag.to_string() } else { format!("minecraft:{tag}") };
             let members = crate::game::predicate::tag_members("block", &tag).ok_or_else(|| format!("there is no block tag #{tag}"))?;

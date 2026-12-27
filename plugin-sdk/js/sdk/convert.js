@@ -33,10 +33,10 @@ const wrong = (where, wanted, value) => {
   if (where === null) throw again
   throw new TypeError(value === undefined ? `${where} is missing: ${wanted} belongs there` : `${where} is ${shown(value)}, not ${wanted}`)
 }
-const aTime = "a time such as '30s', '10m' or '1h 30m'"
+export const aTime = "a time such as '30s', '10m' or '1h 30m'"
 const long = { t: 1, s: 20, m: 1200, h: 72000, d: 1728000, w: 12096000 }
 /** The ticks in `'1h 30m'`; undefined for what is no time. */
-const inTicks = time => {
+export const inTicks = time => {
   const parts = /^\s*(\d+(\.\d+)?\s*[tsmhdw]\s*)+$/.test(time) ? time.match(/\d+(\.\d+)?\s*[tsmhdw]/g) : undefined
   return parts && Math.round(parts.reduce((sum, part) => sum + parseFloat(part) * long[part.at(-1)], 0))
 }
@@ -64,18 +64,53 @@ const notThere = (where, key, fields, name, value) => {
   const [meant] = own ? [own] : close(key, Object.keys(fields))
   throw new TypeError(`${where} has "${key}", which means nothing there: ${meant ? `did you mean ${meant}? It` : 'it'} can have ${Object.keys(fields).join(', ')}`)
 }
+/** `value` where an item's component is written like `sample`: `0xff0000`, `{ potion: 'strength' }`. Undefined: it is something else. */
+function asSample(sample, value) {
+  if (Array.isArray(sample)) return Array.isArray(value) ? value : isObject(value) || isObject(sample[0]) ? undefined : [value]
+  if (!isObject(sample)) return typeof sample === 'number' && /^#[0-9a-f]{6}$/i.test(value) ? parseInt(value.slice(1), 16) : typeof value === typeof sample ? value : undefined
+  if (isPlain(value)) return value
+  const [[only, inner] = [], ...more] = Object.entries(sample)
+  if (only === undefined) return value === true ? {} : undefined
+  const own = more.length || (Array.isArray(inner) && typeof inner[0] !== typeof value) ? undefined : asSample(inner, value)
+  return own === undefined ? undefined : { [only]: own }
+}
+/** `{ id: 'leather_boots', color: '#ff0000', unbreakable: true }`: most of what an item can have is in its components, and can stand beside the rest. */
+function withComponents(item, of) {
+  let [out, own] = [item, {}]
+  for (const [key, value] of Object.entries(item)) {
+    const sample = Object.hasOwn(of, key) || value === undefined ? undefined : calledHere('ItemStack', key)
+    if (!isObject(sample)) continue
+    const [[component, like]] = Object.entries(sample)
+    // (Data of its own has names. What other servers call flags and textures is something else here.)
+    const other = component === 'custom_data' ? !isPlain(value) : (isObject(like) && 'hidden_components' in like) || key === 'texture'
+    const is = other ? undefined : asSample(like, value)
+    if (is === undefined && !(component === 'unbreakable' && value === false)) continue
+    if (out === item) out = { ...item }
+    delete out[key]
+    if (is !== undefined) own[`minecraft:${component}`] = is
+  }
+  if (out === item || !Object.keys(own).length) return out
+  const has = out.components
+  out.components = typeof has === 'string' ? `{${[has.trim().slice(1, -1), inData(own).slice(1, -1)].filter(Boolean).join()}}` : { ...has, ...own }
+  return out
+}
 // A number that stands for a player or another entity, as the names of these say.
 const people = { player: 'findPlayer', viewer: 'findPlayer', only: 'findPlayer' }
 const entities = ['attacker', 'entity', 'id', 'ignore', 'owner', 'shooter', 'target', 'vehicle', 'who']
 const slots = ': 0 to 8 are the hotbar (server.heldSlot(player) is in the hand), 9 to 35 the rest, 36 to 39 the armor from the feet to the head, 40 the other hand'
 const isWho = (where, name = where?.slice(where.lastIndexOf(' ') + 1) ?? '') => Object.hasOwn(people, name) || entities.includes(name)
+/** Who writes `'@a'` as in a command, or `'all'`. */
+const toAll = value =>
+  /^(@a|all|everyone|everybody|\*)$/i.test(value) ? 'for (const player of server.onlinePlayers()) ... goes through all of them' : /^@[a-z]/.test(value) ? `server.select(${shown(value)}, at) says whom it means` : undefined
 /** What belongs where a number does: `giveItem: player` is a player. */
 function numbered(where, value, least, most) {
   const name = where?.slice(where.lastIndexOf(' ') + 1)
   const player = Object.hasOwn(people, name ?? '') || where?.startsWith('getPlayer: id')
   if (typeof value === 'number' || (!player && !entities.includes(name))) return `a whole number from ${least} to ${most}`
   const wanted = player ? 'a player or its id' : 'an entity or its id'
+  if (Array.isArray(value)) return `${wanted}, and one at a time: for (const one of those) ...`
   if (typeof value !== 'string') return wanted
+  if (toAll(value)) return `${wanted}: ${toAll(value)}`
   const uuid = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value)
   if (uuid && where.startsWith('statistic:')) return `${wanted}: server.statisticOf(uuid, ...) says it of anybody by their UUID`
   return `${wanted}: ask server.${uuid ? (player ? 'playerByUuid' : 'entityByUuid') : 'findPlayer'}(...) for it`
@@ -145,13 +180,17 @@ export const inSlots = items =>
 const withSlots = menu => {
   if (!isObject(menu)) return menu
   const items = Array.isArray(menu.items) ? inSlots(menu.items) : menu.items
-  if (menu.rows !== undefined) return items === menu.items ? menu : { ...menu, items }
+  if (menu.rows !== undefined && menu.open !== true) return items === menu.items ? menu : { ...menu, items }
   const named = isObject(items) && !Array.isArray(items) && items.item === undefined ? (items instanceof Map ? [...items.keys()] : Object.keys(items)) : []
-  const slots = [items, menu.open].flat().map(one => one?.slot).concat(named).map(Number).filter(slot => slot >= 0)
-  return { ...menu, items, rows: Math.floor(slots.reduce((a, b) => Math.max(a, b), 0) / 9) + 1 }
+  const slots = [items, menu.open].flat().map(one => (typeof one === 'number' ? one : one?.slot)).concat(named).map(Number).filter(slot => slot >= 0)
+  const { rows = Math.floor(slots.reduce((a, b) => Math.max(a, b), 0) / 9) + 1 } = menu
+  // (`open: true`: all that hold none of its items.)
+  const open = menu.open === true ? { open: Array.from({ length: rows > 0 && rows <= 6 ? rows * 9 : 0 }, (_, i) => i).filter(i => !slots.includes(i)) } : {}
+  return { ...menu, items, rows, ...open }
 }
 const alsoTakes = {
   ItemMenu: withSlots,
+  OpenSlot: value => (typeof value === 'number' ? { slot: value } : value),
   ButtonForm: withPictures,
   CustomItem: asItem, CustomBlock: titled, CustomMob: titled, CustomEnchantment: titled,
   CustomRecipe: asRecipe,
@@ -251,6 +290,7 @@ const kinds = {
         wrong(where, `an object with ${some(Object.keys(of))}${meant}`, value)
       }
       if (short && value[short] === undefined) value = inFull(value, where)
+      if (name === 'ItemStack') value = withComponents(value, of)
       if (dyed && value[dyed[0]] === undefined && value[dyed[1]] !== undefined) {
         const { [dyed[1]]: color, ...rest } = value
         value = { ...rest, [dyed[0]]: color }
@@ -321,7 +361,8 @@ const kinds = {
     return (value, where) => {
       if (cases.includes(value)) return value
       const meant = typeof value === 'string' ? spelled(value) : undefined
-      const also = Object.hasOwn(worn, meant ?? '') ? worn[meant] : meant
+      // (`notched_10` is `notched10`.)
+      const also = Object.hasOwn(worn, meant ?? '') ? worn[meant] : cases.find(name => name === meant?.replaceAll('-', ''))
       return cases.includes(meant) ? meant : cases.includes(also) ? also : wrong(where, `one of ${cases.join(', ')}`, value)
     }
   },
@@ -367,7 +408,8 @@ const lists = {
       if (fits && value instanceof fits) return value
       if (byNumber(value)) value = Object.assign([], value)
       if (underNames(value)) return Object.entries(value).map(([name, it]) => to({ [[titled, asItem].includes(alsoTakes[of]) ? 'id' : 'name']: name, ...it }, inside(where, name)))
-      if (byName(value)) value = Object.entries(value).map(([name, it]) => [nameOf(name), it])
+      // (`icons: { coin: { texture: 'gold_nugget' } }` as well, as items have it.)
+      if (byName(value)) value = Object.entries(value).map(([name, it]) => [nameOf(name), isPlain(it) && Object.keys(it).join() === second[0] ? it[second[0]] : it])
       if (pairs && !Array.isArray(value)) value = value instanceof Map ? [...value] : isPlain(value) ? Object.entries(value) : value
       if (of === 'bytes' && (value instanceof ArrayBuffer || ArrayBuffer.isView(value) || typeof value === 'string')) value = [value]
       if (ArrayBuffer.isView(value) || value instanceof Set) value = [...value]
@@ -533,6 +575,11 @@ const holder = (value, where) => converter('string')(isObject(value) ? (Object.h
 /** Somebody by their name or UUID, or the player themselves. */
 const person = (value, where) => converter('string')((isObject(value) && value.uuid) || value, where)
 
+/** Whether a value of a call says who may see something, by their UUIDs: `setSeenBy(mob, [player])`. */
+const areSeers = (param, type) => ['of', 'players'].includes(param) && String(type).endsWith('list,string')
+/** Several of those, or one alone. */
+const persons = (value, where) => (value === undefined || value === null ? undefined : (Array.isArray(value) ? value : [value]).map((one, i) => person(one, where && `${where}[${i}]`)))
+
 /** The levels of the log, and what else they are called. */
 const levels = { trace: 'trace', debug: 'debug', info: 'info', warn: 'warn', warning: 'warn', error: 'error', err: 'error', severe: 'error', fatal: 'error' }
 
@@ -551,7 +598,7 @@ export function converterOfAll(name, params) {
     }
     return [...values.slice(0, at), ...names.map(one => last[one])]
   }
-  const all = params.map(([param, type, left]) => ({ param, to: param === 'holder' ? holder : ['who', 'uuid'].includes(param) && type === 'string' && name !== 'ask' ? person : converter(type), left: left ?? undefined }))
+  const all = params.map(([param, type, left]) => ({ param, to: param === 'holder' ? holder : ['who', 'uuid'].includes(param) && type === 'string' && name !== 'ask' ? person : areSeers(param, type) ? persons : converter(type), left: left ?? undefined }))
   const names = params.map(p => p[0]).join(', ')
   // What the last value begins with can stand before the rest of it: `giveItem(player, 'bow', { count: 1, lore: 'Old' })`.
   const [, lastType] = params.at(-1) ?? []
@@ -559,7 +606,14 @@ export function converterOfAll(name, params) {
   const [begins, [ofBegin] = []] = kind === 'record' ? Object.entries(fields)[0] : []
   // (`spawnNpc({ name: 'Bob', location: [0, 64, 0] })`)
   const placed = params.length === 2 && params[0][1] === 'Location' && kind === 'record'
+  // (`setBlock(pos, 'oak_stairs', { facing: 'east' })` is `'oak_stairs[facing=east]'`.)
+  const ofState = params.length > 1 && params.at(-1)[0] === 'block' && lastType === 'string'
   const asOneValue = values => {
+    if (ofState && values.length === all.length + 1 && typeof values.at(-2) === 'string' && isPlain(values.at(-1))) {
+      const said = Object.entries(values.at(-1)).map(([key, value]) => `${key}=${value}`)
+      const [, block, more] = /^([^[]*)(?:\[(.*)\])?$/s.exec(values.at(-2)) ?? [, values.at(-2)]
+      return [...values.slice(0, -2), said.length || more ? `${block}[${[more, ...said].filter(Boolean).join()}]` : block]
+    }
     const at = placed && values.length === 1 && isPlain(values[0]) && ['at', 'location', 'position', 'pos'].find(key => values[0][key] !== undefined && !Object.hasOwn(fields, key))
     if (at) return (({ [at]: place, ...what }) => [place, what])(values[0])
     // (`addEffect(player, 'speed', '10s', 1)`)
@@ -571,8 +625,14 @@ export function converterOfAll(name, params) {
     const more = isPlain(rest) ? rest : begins === 'id' && typeof typed(rest, name) === 'number' ? { count: rest } : undefined
     return more ? [...values.slice(0, -2), { [begins]: first, ...more }] : values
   }
+  // (`dropItem(location, 'bread')`, `setBlock('stone', pos)`: elsewhere they stand the other way round.)
+  const [isPlace, isThing] = [type => loose.has(type), type => ['string', 'ItemStack'].includes(type[0] === 'option' ? type[1] : type)]
+  const pair = params.findIndex(([, one], i) => i + 1 < params.length && ((isPlace(one) && isThing(params[i + 1][1])) || (isThing(one) && isPlace(params[i + 1][1]))))
+  const place = pair >= 0 && isPlace(params[pair + 1][1]) ? pair + 1 : pair
+  const says = value => typeof value === 'string' || (isPlain(value) && typeof value.id === 'string' && value.x === undefined)
   return given => {
     const values = asOneValue(spread(given))
+    if (pair >= 0 && says(values[place]) && isObject(values[2 * pair + 1 - place]) && !says(values[2 * pair + 1 - place])) values.splice(pair, 2, values[pair + 1], values[pair])
     // (`server.log('Ready')`, `server.log('Players:', 5)`: as `console.log` does.)
     if (name === 'log' && values.length) {
       const level = values.length > 1 && typeof values[0] === 'string' ? levels[values[0].toLowerCase()] : undefined

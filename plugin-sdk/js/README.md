@@ -95,6 +95,9 @@ This is what `plugin.js` can look like:
 import { ask, plugin, server, sleep, storage } from 'flint-plugin'
 import ruby from './ruby.png'
 
+// What is in a table is still there after a restart.
+const visits = storage.table('visits', 0)
+
 export default plugin({
   content: {
     items: [{ name: 'ruby', displayName: 'Ruby', texture: ruby, traits: { rarity: 'rare' } }],
@@ -111,9 +114,8 @@ export default plugin({
     },
   },
   onJoin(player) {
-    const visits = storage.get(player.uuid, 0) + 1
-    storage.set(player.uuid, visits)
-    player.sendMessage(`§eWelcome, ${player.name}! Visit number ${visits}.`)
+    visits[player.uuid]++
+    player.sendMessage(`§eWelcome, ${player.name}! Visit number ${visits[player.uuid]}.`)
   },
   onBlockBreak: (player, pos, block) => block !== 'minecraft:gold_block',
 })
@@ -177,12 +179,15 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   `needs: 'bank'`, `enchantments: ['power', 'flame']`, `cooking: 'beef'`.
 - What a plugin adds can stand under its name, as commands do: `items: { ruby: { texture: ruby } }`,
   `recipes: { bun: { shapeless: ['wheat', 'egg'], output: 'bun' } }`. A `name` in it is what players see then, as it is
-  beside an `id`: `{ id: 'ruby', name: 'Big Ruby', texture: ruby }`.
+  beside an `id`: `{ id: 'ruby', name: 'Big Ruby', texture: ruby }`. The plugin calls it by that name wherever it asks
+  for something, `player.giveItem('ruby', 3)`, and is told its whole id: `item.id === 'gems:ruby'`.
 - What has a name or a number and one thing more can be an object: `enchantments: { sharpness: 5 }`,
   `openMenu(player, { title: 'Shop', rows: 1, items: { 0: 'diamond', 8: 'bread' } })`,
   `server.setInventory(player, { 0: 'iron_sword', 39: 'iron_helmet' })`.
-- The game's data ([what else an item has](../guide/items.md#what-else-an-item-has), a mob's or a chest's) is an object when
-  you say it, `components: { unbreakable: {} }`, `server.spawnEntity('pig', at, { NoAI: true })`, and a text when you are told it:
+- [What else an item has](../guide/items.md#what-else-an-item-has) stands beside its name:
+  `{ id: 'leather_boots', color: '#ff0000', unbreakable: true, customData: { door: 3 } }`.
+- The game's data (an item's `components`, a mob's or a chest's) is an object when
+  you say it, `components: { tool: { ... } }`, `server.spawnEntity('pig', at, { NoAI: true })`, and a text when you are told it:
   `snbt(server.entityData(mob)).Health` reads one, and `itemData(item).door` what you keep on an item.
 - An entity's data can be said in [plain words](../guide/mobs.md#an-entitys-data-in-plain-words), too: `server.spawnEntity('zombie', at, { name: '§cBoss', health: 200, scale: 2, baby: false,
   equipment: { hand: 'iron_sword' } })`, or `{ block_state: 'stone' }` for a `block_display`.
@@ -193,7 +198,6 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 - The places you are told can be asked themselves: `player.location.distance(spawn)` is how many blocks it is to there (`Infinity` in
   another dimension), `pos.offset(0, 1, 0)` and `pos.next('up')` the block above, `location.block()` the block it is in, `pos.center()`
   its middle, `location.direction()` the way somebody looks, and `location.facing(place)` the same place, turned to look there.
-  (A place that comes out of `storage` has only its numbers: ask the other one, `player.location.distance(home)`.)
 - What is as usual can be left out at the end of a call: `server.sendTitle(player, 'Go!')`, `server.playSound('minecraft:block.bell.use', player)`.
   The types say what it is then.
 - Where a dimension is asked for, its id will do: `{ dimension: 'mypack:moon', x: 1, y: 64, z: 3 }`. To write one down
@@ -257,7 +261,7 @@ after an `await` that had to wait comes too late (the log says so): decide befor
 | --- | --- |
 | `await sleep(20)`, `await sleep('10m')` | goes on a second later (20 ticks), or ten minutes |
 | `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `true` or `false`, or a list with what each field holds (`{ title: 'Report', fields: [{ type: 'text', label: 'Who?' }, { type: 'dropdown', label: 'Why?', options: ['Cheating', 'Spam'] }] }`; `toggle`, `slider` and `label` are the others); `undefined` when they closed it or left |
-| `await shop.click()` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `const shop = openMenu(player, menu)` shows: its `slot` and `click`; `undefined` when it is closed. All of them: `for await (const { slot } of shop)`; one item's: `items: { 4: { id: 'bread', onClick: () => sell(player) } }`. `onClick: ({ player, slot, item }) => ...` beside the menu's `title` hears all others, and `onClose` the end |
+| `await shop.click()` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `const shop = openMenu(player, menu)` shows: its `slot` and `click`; `undefined` when it is closed. `shop.setItem(4, 'bread')` puts something else there, with an `onClick` as well, `shop.setTitle('Page 2')` and `shop.close()` do what they say. All of them: `for await (const { slot } of shop)`; one item's: `items: { 4: { id: 'bread', onClick: () => sell(player) } }`. `onClick: ({ player, slot, item }) => ...` beside the menu's `title` hears all others, and `onClose` the end |
 | `await fetch(url, { method, headers, body })` | a [web request](../guide/data.md#web-requests), as in a browser, to the hosts the owner allows |
 | `await tcp.connect(host, port)` | [calls a service](#lines-that-stay-open) that speaks a protocol of its own |
 | `await findPlace(near, 'biome', 'minecraft:desert')` | the nearest [biome, structure or point of interest](../guide/players.md#records-borders-and-finding-places) |
@@ -435,6 +439,9 @@ commands: {
 (a list of texts are its lines), and a command that always says the same can be just that: `rules: '§eBe nice.'`.
 `refuse('Not enough coins')` beside `reply` says it in red, and the command has failed.
 
+A command that is only for players can be given the player instead of the call: `heal(player) { player.setHealth(20) }`, with what
+was typed behind it, `give(player, item)`. The name says it: it has to be `player`. All others are told then that only players can run it.
+
 With `forms` a command says how it is written. Both editions then show and complete its parts, only what fits
 gets to `run`, and what was typed comes behind the call, worked out: `to` is a player here, `amount` a number.
 
@@ -453,10 +460,13 @@ commands: {
 What stands in `[ ]` may be left out, and words without any brackets are typed as they are. Behind the colon stands one of [the
 kinds of parts](../guide/texts.md#commands-with-parts) (`player`, `players`, `whole`, `number`, `time`, `item`, `block`,
 `position`, `yes-no`...), the least and the most (`1..64`), or words to choose from (`<mode:on|off>`). A name alone is a word, or
-one of a kind that is called so (`<player>`), and `<reason...>` is the rest of the line. The same by names:
+one of a kind that is called so (`<player>`), and `<reason...>`, or `<reason:text>` at the end, is the rest of the line. The same by names:
 `args: { to: 'player', amount: '1..1000', reason: 'text?' }`, where a `?` says what may be left out and a text at the end takes all that is
-typed there. In more words it is `args: { amount: { type: 'whole', min: 1, max: 1000, default: 1 } }`. What was typed has these names in the call
+typed there. A `duration` is typed as `30s`, `10m`, `1h30m` or `7d`, and is in ticks here: `Date.now() + duration * 50` is when it is over. (A `time` is the
+game's: its `d` is a day of the game, 20 minutes.) In more words it is `args: { amount: { type: 'whole', min: 1, max: 1000, default: 1 } }`. What was typed has these names in the call
 as well: `run({ player, to, amount })`.
+
+Shorter still, all of that is the command's name: `'trust <friend:player>': (player, friend) => { ... }`, `'home set [name]': ...`.
 
 Several ways to write it are a list. Each can be a list of parts, too, and `given` has them all by name:
 
@@ -561,9 +571,41 @@ export default plugin({
 
 ## Keeping things
 
-`storage.get(name, otherwise)` and `storage.set(name, value)` keep whatever JSON can say (`storage.has`, `delete` and
-`keys(beginning)` are there, too). For more,
-there is the [database](../guide/data.md#a-database):
+A table keeps itself: what you change in it is still there after a restart, and nothing has to be loaded or saved.
+
+```js
+const coins = storage.table('coins', 0)
+const homes = storage.table('homes', {})
+
+export default plugin({
+  commands: {
+    sethome: {
+      args: '[name]',
+      run({ player, name = 'home' }) {
+        homes[player.uuid][name] = player.location
+        coins[player.uuid] -= 5
+      },
+    },
+    home: {
+      args: '[name]',
+      run({ player, name = 'home' }) {
+        const mine = homes[player.uuid]
+        if (!mine[name]) return `You have ${Object.keys(mine).join(', ') || 'no homes'}`
+        player.teleport(mine[name])
+      },
+    },
+  },
+})
+```
+
+It is used like any object (`delete homes[uuid]`, `uuid in homes`, `Object.entries(homes)`), and its rows go by any name you like. For
+players take `player.uuid`: names change. What stands behind the table's own name is what a row is that is not there yet: `0`,
+`{ coins: 0, friends: [] }`, or a function that makes it of its key; without it that is `undefined`. What you put in is copied:
+numbers, texts, `true` and `false`, lists, objects, places and items.
+
+For single things there are `storage.get(name, otherwise)`, `storage.set(name, value)`, `has`, `delete` and `keys(beginning)`. A list or an
+object from there has to be set again to be kept, once you changed it. All of it together can be 8 MiB. For more, and to look for
+things, there is the [database](../guide/data.md#a-database):
 
 <!-- code: function reply(line: string) {} -->
 ```js

@@ -46,6 +46,8 @@ pub struct Identity {
     /// DeviceOS from the client data (BuildPlatform on the wire), -1 when unknown.
     pub platform: i32,
     pub device_id: String,
+    /// The address its player typed or picked, as the client says it.
+    pub came_by: String,
     /// What the client says it runs on (unsigned: for tuning, never for trust).
     pub device: Device,
     /// True when the identity is signed by Minecraft's services (a multiplayer token that
@@ -285,6 +287,7 @@ pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, Str
             skin_note: None,
             platform: -1,
             device_id: String::new(),
+            came_by: String::new(),
             verified,
             playfab_id: c["mid"].as_str().unwrap_or("").to_string(),
             primary_playfab_id: c[PRIMARY_PLAYFAB_ID].as_str().map(str::to_string),
@@ -315,6 +318,7 @@ pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, Str
     }
     id.platform = cd.claims["DeviceOS"].as_i64().filter(|v| (-1..=64).contains(v)).unwrap_or(-1) as i32;
     id.device_id = cd.claims["DeviceId"].as_str().unwrap_or("").chars().take(64).collect();
+    id.came_by = cd.claims["ServerAddress"].as_str().unwrap_or("").chars().take(300).collect();
     id.device = device_of(&cd.claims, id.platform);
     id.name = id.name.chars().filter(|c| !c.is_control()).take(32).collect();
     if id.name.is_empty() {
@@ -377,6 +381,7 @@ fn legacy_chain(chain: &[String]) -> Result<Identity, String> {
         skin_note: None,
         platform: -1,
         device_id: String::new(),
+        came_by: String::new(),
         verified: false,
         playfab_id: String::new(),
         primary_playfab_id: None,

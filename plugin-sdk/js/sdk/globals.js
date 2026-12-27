@@ -4,7 +4,7 @@ import { WebSocket } from './lines.js'
 import { functions } from 'flint:tables'
 import { briefly } from './asked.js'
 import { known, ticks as inTicks } from './convert.js'
-import { askedOf, close, missing, nothingAt, things, undefinedName } from './names.js'
+import { askedOf, close, elsewhere, hint, missing, nothingAt, things, undefinedName } from './names.js'
 import { later, Promise } from './promise.js'
 import { isRunning, server, sorts } from './server.js'
 import { text, utf8 } from './text.js'
@@ -82,8 +82,12 @@ function likeTheirs(of, name) {
   const meant = close(name, [...new Set(all)])
   return meant.length ? `there is no ${of}.${name}: did you mean ${meant.map(one => `${of}.${one}`).join(', ')}?` : undefined
 }
-/** What a line of code asks of `server` and the like that they do not have, or of others that only the server has. */
-export function asks(code = '', only) {
+/** What a line of code asks of `server` and the like that they do not have, or of others that only the server has. `isRead`: what
+ * is only read as well, if other servers call something so. */
+export function asks(code = '', only, isRead = false) {
+  // (`player.setData('coins', 5)`: only mobs and blocks can keep something. `player.raycast(5)`: it begins at their eyes.)
+  const known = { setData: 'setMetadata', getData: 'setMetadata', dataKeys: 'setMetadata', raycast: 'targetBlock' }
+  const meant = name => Object.hasOwn(known, name) && hint(known[name], [], elsewhere.calls)
   // (`call.player.teleport(...)`, where a command keeps all it is given in one name.)
   const calls = [...code.matchAll(/(?<![\w$.])((?:\w+\s*\.\s*)?player|\w+)\s*\.\s*(\w+)(\s*\()?/g)].filter(([, of]) => !only || of === only)
   const others = calls.filter(([, of]) => !Object.hasOwn(things, of))
@@ -92,7 +96,7 @@ export function asks(code = '', only) {
   const [, id, its] = others.find(([, , name]) => Object.hasOwn(server, name)) ?? []
   return (
     calls.map(([, of, name]) => missing(of, name)).find(Boolean) ??
-    (of ? `there is no ${of}.${name}: did you mean ${calledFor(of, name)}?` : others.map(([, of, name, called]) => called && !isTheirs(name) && askedOf(of, name, one => calledFor(of, one))).find(Boolean)) ??
+    (of ? `there is no ${of}.${name}: ${meant(name) || `did you mean ${calledFor(of, name)}?`}` : others.map(([, of, name, called]) => (called || isRead) && !isTheirs(name) && askedOf(of, name, one => calledFor(of, one))).find(Boolean)) ??
     others.map(([, of, name, called]) => called && isSomebody(of) && !isTheirs(name) && likeTheirs(of, name)).find(Boolean) ??
     (id ? `there is no ${id}.${its}: did you mean server.${its}(${id}${functions[its].length > 1 ? ', ...' : ''})?` : undefined)
   )

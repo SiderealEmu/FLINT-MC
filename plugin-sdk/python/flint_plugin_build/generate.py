@@ -389,6 +389,8 @@ class Stubs:
                 left = None
                 said += " | None"
             params.append(said if left is MISSING else f"{said} = {self.default(m.type, left)}")
+        if named.name == "item-stack":
+            params += [*([] if starred else ["*"]), *(f"{name}: {type} = ..." for name, type in BESIDE_AN_ITEM.items())]
         return f"    def __init__({', '.join(params)}) -> None: ...\n"
 
     def params(self, f, without: Collection[str] = ()) -> str:
@@ -410,6 +412,8 @@ class Stubs:
                 said += ' | Literal["day", "noon", "sunset", "night", "midnight", "sunrise"]'
             if p.name in ("who", "uuid") and type.kind == "string" and f.name != "ask":
                 said = "Player | str"
+            if p.name in ("of", "players") and inner.kind == "list" and self.api.real(inner.of[0]).kind == "string":
+                said = "Sequence[Player | str] | Player | str" + (" | None" if type.kind == "option" else "")
             if type.kind == "named" and self.api.known(type).kind == "flags" and left is not MISSING:
                 shown = " | ".join(f"{pascal(type.name)}.{capitals(flag)}" for flag in left)
             else:
@@ -422,6 +426,9 @@ class Stubs:
             if " = " not in out[-1]:
                 out[-1] += " | str | Mapping[str, Any] = ..."
             out.append({"item-stack": "*count: int, ", "effect": "*duration_and_amplifier: int | str, "}.get(last.name, "") + "**rest: Any")
+        # (`server.set_block(pos, "oak_stairs", facing="east")`)
+        if len(f.params) > 1 and f.params[-1].name == "block" and last.kind == "string":
+            out.append("**state: str | int | bool")
         return ", ".join(out)
 
     def types(self) -> str:
@@ -490,6 +497,11 @@ def of_ids(said: str) -> str:
 
 HEAD = "# Made by `flint-plugin types` from flint.wit: do not change it here.\n"
 # (`mob.set_equipment(head="iron_helmet")`)
+# What stands among an item's components, and can be said beside the rest (`component_of` in _convert.py).
+BESIDE_AN_ITEM = {
+    "unbreakable": "bool", "color": "int | str", "glow": "bool", "rarity": 'Literal["common", "uncommon", "rare", "epic"]', "potion": "str", "max_stack_size": "int", "max_damage": "int", "item_model": "str",
+    "custom_model_data": "int | float | Mapping[str, Any]", "hide_tooltip": "bool", "profile": "str | Mapping[str, Any]", "attributes": "Sequence[Mapping[str, Any]]", "trim": "Mapping[str, Any]", "custom_data": "Mapping[str, Any]",
+}  # fmt: skip
 WORN = ", ".join(f"{slot}: ItemStackLike | str | None = ..." for slot in ("hand", "off_hand", "head", "chest", "legs", "feet"))
 # What the SDK itself can do for a player.
 OF_PLACES = {
@@ -617,6 +629,7 @@ LOOSE = {
     "dimension": ["str"],
     "block-pos": ["Location", "_IsSomewhere", "tuple[float, float, float]", "tuple[float, float, float, DimensionLike]"],
     "flight": ["bool"],
+    "open-slot": ["int"],
     "chunk-pos": ["tuple[int, int]", "tuple[int, int, DimensionLike]"],
     "vec3": ["Location", "BlockPos", "_IsSomewhere", "tuple[float, float, float]"],
     "location": ["BlockPos", "_IsSomewhere", "tuple[float, float, float]", "tuple[float, float, float, DimensionLike]"],

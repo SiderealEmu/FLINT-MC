@@ -2011,6 +2011,21 @@ impl Player {
     pub fn add_score(&self, objective: &str, by: i32) -> Result<i32, String> {
         server::add_score(&self.name, objective, by)
     }
+    /// Give them one of the game's own tags (`@a[tag=red]`). Whether they did not have it yet.
+    pub fn add_tag(&self, tag: &str) -> Result<bool, String> {
+        server::add_entity_tag(self.id, tag)
+    }
+    /// Whether they had it.
+    pub fn remove_tag(&self, tag: &str) -> bool {
+        server::remove_entity_tag(self.id, tag)
+    }
+    pub fn has_tag(&self, tag: &str) -> bool {
+        server::has_entity_tag(self.id, tag)
+    }
+    /// All of the game's tags they have.
+    pub fn tags(&self) -> Vec<String> {
+        server::entity_tags(self.id)
+    }
     /// Put them on a team ([`Team`]), off the one they were on.
     pub fn join_team(&self, team: &str) -> Result<(), String> {
         server::join_team(&self.name, team)
@@ -2068,6 +2083,12 @@ impl Player {
     }
     pub fn show(&self) {
         server::show_player(self.id)
+    }
+    /// Leave their body, and nothing else, out of what these others see, by their UUIDs (empty:
+    /// everybody sees them): see [`server::keep_out_of_view`].
+    pub fn keep_out_of_view<S: ToString>(&self, of: &[S]) -> Result<(), String> {
+        let uuids: Vec<String> = of.iter().map(|u| u.to_string()).collect();
+        server::keep_out_of_view(self.id, &uuids)
     }
     /// Whether they see their own body when they look down, where the plugin's content has it
     /// ([`Content::own_body`]). They do until they are told otherwise, on every join anew.
@@ -2673,6 +2694,21 @@ impl KnownPlayer {
 }
 
 impl Entity {
+    /// Give it one of the game's own tags (`@e[tag=boss]`). Whether it did not have it yet.
+    pub fn add_tag(&self, tag: &str) -> Result<bool, String> {
+        server::add_entity_tag(self.id, tag)
+    }
+    /// Whether it had it.
+    pub fn remove_tag(&self, tag: &str) -> bool {
+        server::remove_entity_tag(self.id, tag)
+    }
+    pub fn has_tag(&self, tag: &str) -> bool {
+        server::has_entity_tag(self.id, tag)
+    }
+    /// All of the game's tags it has.
+    pub fn tags(&self) -> Vec<String> {
+        server::entity_tags(self.id)
+    }
     pub fn is_player(&self) -> bool {
         self.kind == "minecraft:player"
     }

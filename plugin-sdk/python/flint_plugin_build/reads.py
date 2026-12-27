@@ -119,6 +119,22 @@ def _of(run, event: str | None, params, calls, api: Api, reads, asked, block):
                     block(node.lineno, name, text)
 
 
+def brought_in(tree: ast.AST) -> set[str]:
+    """The names of the items, blocks and mobs that stand in a file's `content(...)`."""
+    names = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "content"):
+            continue
+        for all in (word.value for word in node.keywords if word.arg in ("items", "blocks", "mobs")):
+            for one in [all, *getattr(all, "elts", ())]:
+                if isinstance(one, ast.Dict):
+                    # (`{"ruby": {...}}`, and `[{"name": "ruby", ...}]`)
+                    names += one.keys if one is all else (value for key, value in zip(one.keys, one.values) if getattr(key, "value", None) == "name")
+                elif isinstance(one, ast.Call):
+                    names += one.args[:1] or (word.value for word in one.keywords if word.arg == "name")
+    return {name.value for name in names if isinstance(name, ast.Constant) and isinstance(name.value, str)}
+
+
 def _whole(api: Api, type: Type | None) -> Type | None:
     while type and type.kind == "option":
         type = api.real(type.of[0])
@@ -136,8 +152,12 @@ def _missing(api: Api, reads, asked, type: Type | None, name: str, attr: str) ->
         if type.kind == "s32" and "" in (asked("Entity", name, attr), asked("Player", name, attr)):
             return None  # (`server.spawn_entity("zombie", at).add_effect("speed")`: whoever has only the id asks the same.)
         is_id = type.kind == "s32" and ("." not in name or name.rpartition(".")[2] in ("id", "owner", "target", "vehicle", "shooter")) and (attr in reads["Entity"] or attr in ("name", "kind", "uuid", "location", "health"))
+        ids = type.kind == "s32" and re.search(r"\)$|(^|\.)(attacker|by|entity|killer|shooter|source|target|thrower|vehicle)$", name)
+        is_player = ids and not is_id and (attr in [snake(member.name) for member in api.types["player"].members] or attr.lower().replace("_", "") in reads["Player"])
+        if ids and not is_id and not is_player and (meant := asked("Entity", name, attr)):
+            return f"{said}: {meant}"  # (`attacker.heal(4)`)
         what = {str: "a text", list: "a list", bytes: "bytes"}.get(own, "a number")
-        return f"{said}: {name} is {what}" + (f", the id of an entity: server.get_entity({name}) says who that is" if is_id else "")
+        return f"{said}: {name} is {what}" + (f", the id of an entity: server.get_entity({name}) says who that is" if is_id else f", the id of an entity: server.get_player({name}) is the player, if it is one" if is_player else "")
     known = api.known(type)
     if known.kind != "record" or attr in (fields := [snake(member.name) for member in known.members]):
         return None

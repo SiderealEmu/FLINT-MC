@@ -112,7 +112,7 @@ except Exception as _error:
     # (For `flint-plugin build`, which shows what is between the two marks.)
     raise RuntimeError(f"\x02{trace(_error)}\x03") from None
 _words.belong_to(_info.id)
-_convert.things |= {one.name: f"{_info.id}:{one.name}" for one in (*_content.items, *_content.blocks)}
+_convert.things |= {one.name: f"{_info.id}:{one.name}" for one in (*_content.items, *_content.blocks, *_content.mobs)}
 _convert.skins |= {one.name for one in _content.skins}
 
 # ----- answers -----

@@ -179,6 +179,7 @@ fn what_is_typed_reaches_the_plugin_worked_out() {
         ("block oak_stairs[facing=east]", "block: the block minecraft:oak_stairs[facing=east]".into()),
         ("dimension the_nether", "dimension: minecraft:the_nether".into()),
         ("text \"good morning\" dear all", "text: the text \"good morning\" and the text \"dear all\"".into()),
+        ("value red", "value: the text \"red\"".into()),
         ("here", format!("{me} is at 0.50 -60.00 0.50 in minecraft:overworld")),
     ] {
         assert_eq!(what(line), answer, "/parts {line}");

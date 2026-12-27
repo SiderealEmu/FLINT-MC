@@ -157,12 +157,13 @@ impl Sim {
     }
 
     /// What the parts of a command were given, words included, in the order they were typed.
-    fn command_values(&mut self, a: &Args, kinds: &[Parser], src: &Source) -> CResult<Vec<CommandGiven>> {
-        let mut args = a.st.args.iter().zip(kinds).peekable();
+    fn command_values(&mut self, a: &Args, kinds: &[Option<Parser>], src: &Source) -> CResult<Vec<CommandGiven>> {
+        let mut args = a.st.args.iter();
         let mut out = Vec::with_capacity(a.path().len());
-        for word in a.path().iter().skip(1) {
-            let value = match args.next_if(|((name, _), _)| name == word) {
-                Some(((name, arg), kind)) => self.command_value(a, name, arg, kind, src)?,
+        for (word, kind) in a.path().iter().zip(kinds).skip(1) {
+            let arg = kind.as_ref().and_then(|kind| Some((kind, args.next()?)));
+            let value = match arg {
+                Some((kind, (name, arg))) => self.command_value(a, name, arg, kind, src)?,
                 None => CommandValue::Text(word.to_string()),
             };
             out.push(CommandGiven { name: word.to_string(), value });

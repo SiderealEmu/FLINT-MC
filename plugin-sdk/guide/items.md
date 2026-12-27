@@ -23,10 +23,11 @@ impl Plugin for Gems {
 
 - **The id** is the plugin's id and the item's name: plugin `gems` and item `ruby` make
   `gems:ruby`. Use it wherever the API takes an item id (`give`, `take_item`,
-  `drop_item`, `set_slot`, `ItemStack::new("gems:ruby", 3)`), and events report it the
-  same way (`stack.id == "gems:ruby"`). In what a plugin brings (recipes, loot, drops, ore,
-  what a plant grows on) the short name will do: `dirt` is `minecraft:dirt`, `#planks` is
-  `#minecraft:planks`, and `ruby`, which the game does not have, the plugin's own.
+  `drop_item`, `set_slot`, `ItemStack::new("gems:ruby", 3)`). In what a plugin brings (recipes,
+  loot, drops, ore, what a plant grows on) and in what it asks the server for, the short name will
+  do: `dirt` is `minecraft:dirt`, `#planks` is `#minecraft:planks`, and `ruby`, which the game does
+  not have, the plugin's own. That goes for its blocks, mobs, sounds, particles, enchantments,
+  recipes and biomes as well. Events always tell the whole id: `stack.id == "gems:ruby"`.
 - **The picture** is a PNG file's bytes: square, 16x16 like the game's own items (up to
   512x512), or the name of [one of the game's](#the-games-own-pictures). Names use lowercase
   letters, digits and `_`.
@@ -375,7 +376,9 @@ let key = ItemStack::new("tripwire_hook", 1).named("§6Key").components("{custom
 
 `key.component("custom_data.door")` is `Some("3")` then: a text comes as it is, a number as digits, and more than that as
 JSON. `server::read_data` reads any data of the game's so, a mob's (`Health`) or a sign's (`front_text.messages[0]`).
-In JavaScript and Python components are said as an object or a dict, and `itemData(item).door` and
+In JavaScript and Python the usual ones stand beside the name of the item: `{ id: 'leather_boots', color: '#ff0000', unbreakable: true }`,
+`ItemStack("potion", potion="strength")`. So do `glow`, `maxStackSize`, `customModelData`, `itemModel`, `rarity`, `maxDamage`, `hideTooltip`,
+`profile`, `trim`, `attributes` and `customData` (`max_stack_size` and so on in Python). All others are said as an object or a dict in `components`, and `itemData(item).door` and
 `item_data(item)["door"]` read what is yours. Told back as a whole, the names in it are whole:
 `{"minecraft:custom_data":{door:3}}`. A component the game does not
 know, or one with a value that it cannot read, does nothing: the log says so once, and what may have been meant.

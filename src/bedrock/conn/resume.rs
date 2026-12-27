@@ -42,6 +42,8 @@ impl Cipher {
 #[serde(default)]
 pub struct Record {
     peer: String,
+    /// The address its player joined at (come_back.rs).
+    came_by: String,
     uuid: String,
     name: String,
     /// The UUID its client knows itself by, when that is another (its accounts are linked).
@@ -300,6 +302,9 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: Resume, rx: mpsc::Rec
     };
     (c.seal, c.open) = (seal, open);
     c.restore(&rec, uuid);
+    if resume_game.anew {
+        return c.send_out(rx).await;
+    }
     resume_game.id = rec.entity_id;
     c.digging = cracks::Digging::going_on(&resume_game.busy);
     let (tx, events) = crate::game::post::post();
@@ -343,6 +348,7 @@ impl Conn {
         self.uuid = uuid;
         self.own_id = rec.own_id.as_deref().and_then(|u| Uuid::parse_str(u).ok()).unwrap_or(uuid);
         self.name = rec.name.as_str().into();
+        self.came_by = rec.came_by.clone();
         self.profile = rec.profile.as_ref().map(|p| {
             Arc::new(BedrockProfile { xuid: p.xuid.clone(), skin: SkinData::new(&STANDARD_NO_PAD.decode(&p.skin).unwrap_or_default()), platform: p.platform, device_id: p.device_id.clone(), sub: p.sub })
         });
@@ -386,7 +392,7 @@ impl Conn {
         sub.stage = Stage::Spawning;
         sub.restore(rec, uuid);
         sub.digging = cracks::Digging::going_on(&rec.busy);
-        let resume_game = Resume { id: rec.entity_id, sprinting: rec.sprinting, sneaking: rec.sneaking, from: rec.from.as_ref().and_then(|a| a.there()), busy: rec.busy };
+        let resume_game = Resume { id: rec.entity_id, sprinting: rec.sprinting, sneaking: rec.sneaking, from: rec.from.as_ref().and_then(|a| a.there()), busy: rec.busy, anew: false };
         let (tx, events) = crate::game::post::post();
         let skin = sub.java_skin();
         sub.say_language();
@@ -437,6 +443,7 @@ impl Conn {
         let (objectives, boss) = self.shown_by_commands();
         Record {
             peer: self.link.peer().to_string(),
+            came_by: self.came_by.clone(),
             uuid: self.uuid.to_string(),
             own_id: (self.own_id != self.uuid).then(|| self.own_id.to_string()),
             name: self.name.to_string(),
@@ -497,7 +504,7 @@ impl Conn {
         let _reader = crate::text::read_by(self.reads.as_ref());
         self.joined = true;
         if self.split.sub == 0 {
-            self.reg = Some(crate::upgrade::register(Edition::Bedrock));
+            self.reg = Some(crate::upgrade::register(crate::upgrade::Who::Bedrock { returns: false }));
         }
         self.login = None;
         self.link.logged_in();

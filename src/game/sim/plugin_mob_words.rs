@@ -118,6 +118,124 @@ fn item(value: Tag) -> Result<Tag, String> {
     Ok(Tag::Compound(game_stack(&one)?.to_nbt()))
 }
 
+/// Words for one burst of a firework, small and without `_`.
+const BURST: [(&str, &str); 15] = [
+    ("color", "colors"),
+    ("colors", "colors"),
+    ("colour", "colors"),
+    ("colours", "colors"),
+    ("fade", "fade_colors"),
+    ("fadecolor", "fade_colors"),
+    ("fadecolors", "fade_colors"),
+    ("fadecolours", "fade_colors"),
+    ("flicker", "has_twinkle"),
+    ("hastrail", "has_trail"),
+    ("hastwinkle", "has_twinkle"),
+    ("shape", "shape"),
+    ("trail", "has_trail"),
+    ("twinkle", "has_twinkle"),
+    ("type", "shape"),
+];
+/// The shapes of a burst, and what else they are called.
+const SHAPES: [(&str, &str); 11] = [
+    ("ball", "small_ball"),
+    ("balllarge", "large_ball"),
+    ("big", "large_ball"),
+    ("bigball", "large_ball"),
+    ("burst", "burst"),
+    ("creeper", "creeper"),
+    ("large", "large_ball"),
+    ("largeball", "large_ball"),
+    ("small", "small_ball"),
+    ("smallball", "small_ball"),
+    ("star", "star"),
+];
+/// How many bursts one rocket has at most (vanilla: as many).
+const MOST_BURSTS: usize = 256;
+
+/// `'red'` as fireworks have it, `'#ffcc00'`, or the number itself.
+fn colour(value: &Tag) -> Result<i32, String> {
+    let Some(text) = value.as_str() else { return value.as_f64().map(|n| n as i32).ok_or_else(|| "a colour is a name such as 'red', or '#ffcc00'".into()) };
+    if let Some(hex) = text.strip_prefix('#').filter(|hex| hex.len() == 6) {
+        return i32::from_str_radix(hex, 16).map_err(|_| format!("{text} is not a colour such as #ffcc00"));
+    }
+    let dye = crate::game::banner::dye_id(&text.to_ascii_lowercase().replace(' ', "_"));
+    dye.map(|dye| crate::game::recipe::FIREWORK_TINT[dye as usize] as i32)
+        .ok_or_else(|| format!("{text:?} is not a colour: it is one of the dyes', such as 'red' or 'light_blue', or '#ffcc00'"))
+}
+
+/// One burst: `{ colors: ['red', '#ffcc00'], fade: 'white', shape: 'star', trail: true, twinkle: true }`.
+fn burst(words: &Compound) -> Result<Compound, String> {
+    let mut made = Compound::new();
+    for (key, value) in words.0.iter() {
+        let Some((_, name)) = BURST.iter().find(|(word, _)| same(word, key)) else {
+            return Err(format!("{key} means nothing for a firework: a burst has colors, fade, shape, trail and twinkle"));
+        };
+        let value = match (*name, value) {
+            ("colors" | "fade_colors", Tag::List(_, all)) => Tag::IntArray(all.iter().map(colour).collect::<Result<_, _>>()?),
+            ("colors" | "fade_colors", Tag::IntArray(_)) => value.clone(),
+            ("colors" | "fade_colors", one) => Tag::IntArray(vec![colour(one)?]),
+            ("shape", shape) => {
+                let known = shape.as_str().and_then(|shape| SHAPES.iter().find(|(word, _)| same(word, shape)));
+                Tag::String(known.ok_or("the shape of a firework is small_ball, large_ball, star, creeper or burst")?.1.into())
+            }
+            (_, is) => yes(is.as_f64() != Some(0.0)),
+        };
+        made.insert(*name, value);
+    }
+    if made.get("shape").is_none() {
+        made.insert("shape", Tag::String("small_ball".into()));
+    }
+    if made.get("colors").is_none() {
+        made.insert("colors", Tag::IntArray(vec![0xf0f0f0]));
+    }
+    Ok(made)
+}
+
+/// Turns the words for a firework into the rocket that goes off like that: those of one burst, or of several in `explosions`,
+/// and `flight`, how high it goes (0: it goes off where it is).
+fn rocket(data: &mut Compound) -> Result<(), String> {
+    if data.get("FireworksItem").is_some() {
+        return Ok(());
+    }
+    let (mut one, mut all, mut rest, mut flight) = (Compound::new(), Vec::new(), Compound::new(), 1);
+    for (key, value) in std::mem::take(data).0.iter() {
+        if same(key, "flight") || same(key, "power") || same(key, "flight_duration") {
+            flight = value.as_f64().map_or(1, |n| n.clamp(0.0, 127.0) as i32);
+        } else if same(key, "explosions") || same(key, "bursts") {
+            let Tag::List(_, bursts) = value else { return Err(format!("{key} is a list: [{{ colors: ['red'] }}]")) };
+            for words in bursts.iter().take(MOST_BURSTS) {
+                let Tag::Compound(words) = words else { return Err(format!("each of the {key} is such as {{ colors: ['red'] }}")) };
+                all.push(Tag::Compound(burst(words)?));
+            }
+        } else if BURST.iter().any(|(word, _)| same(word, key)) {
+            one.insert(key, value.clone());
+        } else {
+            rest.insert(key, value.clone());
+        }
+    }
+    *data = rest;
+    if !one.0.is_empty() {
+        all.push(Tag::Compound(burst(&one)?));
+    }
+    if all.is_empty() {
+        return Ok(());
+    }
+    let compound = |all: Vec<(&str, Tag)>| {
+        let mut made = Compound::new();
+        all.into_iter().for_each(|(key, value)| made.insert(key, value));
+        Tag::Compound(made)
+    };
+    let fireworks = compound(vec![("flight_duration", Tag::Byte(flight as i8)), ("explosions", Tag::List(10, all))]);
+    let components = compound(vec![("minecraft:fireworks", fireworks)]);
+    data.insert("FireworksItem", compound(vec![("id", Tag::String("minecraft:firework_rocket".into())), ("count", Tag::Int(1)), ("components", components)]));
+    if data.get("LifeTime").is_none() {
+        // (Vanilla's, which add up to 11 ticks to it by chance.)
+        data.insert("LifeTime", Tag::Int(if flight == 0 { 0 } else { 10 * (flight + 1) + 5 }));
+    }
+    Ok(())
+}
+
 /// What the game has no data for, or only together with other data: attributes.
 #[derive(Default)]
 pub(crate) struct Besides {
@@ -159,6 +277,9 @@ fn turn(kind: &str, data: &mut Compound, things: bool) -> Result<Besides, String
     // (Displays are told where to go many times a second: nothing to turn in that.)
     if data.0.iter().all(|(k, _)| k == "transformation" || k == "text" || (k != "block_state" && NAMES.contains(&k.as_str()))) {
         return Ok(besides);
+    }
+    if kind == "firework_rocket" {
+        rocket(data)?;
     }
     let of = std::mem::take(data);
     let shown = kind.ends_with("_display");

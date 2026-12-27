@@ -5,7 +5,7 @@ use super::plugins::state_string;
 use super::*;
 use crate::data::blocks::flag;
 use crate::data::start_files::full;
-use crate::plugin as pl;
+use crate::plugin::{self as pl, own_names};
 use crate::world::worldgen::feature::{
     self,
     level::{P, block_index},
@@ -130,12 +130,14 @@ impl Sim {
     }
 
     pub(super) fn plug_place_feature(&mut self, id: &str, at: pl::BlockPos) -> Result<(), String> {
+        let id = &*own_names::own(id, |n| crate::data::items::datapack_json(&format!("worldgen/feature/{}", n.strip_prefix("minecraft:").unwrap_or(n))).is_some());
         let f = feature::configured_ref(id).map_err(|_| format!("there is no feature {}", full(id)))?;
         let pos = self.plug_block(at)?;
         self.grow_feature(&*f, pos).map_err(why)
     }
 
     pub(super) fn plug_place_structure(&mut self, id: &str, at: pl::BlockPos) -> Result<(), String> {
+        let id = &*own_names::own(id, |n| structure::registry().def(n).is_some());
         let d = structure::registry().def(id).ok_or_else(|| crate::plugin::near::of("structure", &full(id), "worldgen/structure"))?;
         let pos = self.plug_block(at)?;
         self.build_structure(d, pos).map_err(why)

@@ -49,7 +49,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.150.0";
+pub const API_VERSION: &str = "0.152.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -99,10 +99,14 @@ pub fn next_tick() {
 /// A plugin's store data: its sandbox, and what it registered.
 pub struct State {
     id: String,
+    /// Its id again, for whoever is asked by a call of its.
+    whose: &'static str,
     /// The script it runs, if it is one.
     script: Option<Arc<Script>>,
     /// Where it says what went wrong.
     errors: Option<Prints>,
+    /// What the log was told of that lately.
+    repeats: repeats::Repeats,
     /// The version of the plugin API it was built for (the 85 of 0.85), when that is an older one.
     older: Option<u32>,
     /// What the owner forbids it, and what it has done of what they could forbid.
@@ -268,8 +272,10 @@ impl State {
             others: Duration::ZERO,
             odd: Default::default(),
             id: id.to_string(),
+            whose: own_names::whose(id),
             script: None,
             errors: None,
+            repeats: Default::default(),
             older: None,
             forbidden: Powers::NONE,
             done: Powers::NONE,
@@ -3318,7 +3324,9 @@ fn call<R>(
     }
     p.store.set_epoch_deadline(1);
     let before = super::odd::begins();
+    let asked = own_names::asks(p.store.data().whose);
     let r = f(&p.bindings, &mut p.store);
+    own_names::asks(asked);
     let st = p.store.data_mut();
     super::odd::ends(before, &mut st.odd, &st.id);
     st.host.get().has_looked();
@@ -3692,6 +3700,7 @@ impl State {
     /// The full name of a sound. What cannot be one is nothing to play or to stop, and a Java
     /// client that is told such a name leaves the server.
     fn sound_name(&mut self, sound: &str) -> Option<String> {
+        let sound = &*own_names::sound(sound);
         let name = crate::game::codec::identifier(sound).ok();
         let there = name.as_deref().is_some_and(|n| n.strip_prefix("minecraft:").is_none_or(|n| crate::game::wire::sound_id(n).is_some()));
         if !there && self.misnamed.len() < 32 && !self.misnamed.contains(sound) {
@@ -3819,7 +3828,6 @@ impl State {
     }
 }
 
-/// The server functions a plugin calls (its imports).
 /// Where a data pack keeps tags of a kind.
 fn tag_folder(kind: TagKind) -> &'static str {
     match kind {
@@ -3832,14 +3840,12 @@ fn tag_folder(kind: TagKind) -> &'static str {
     }
 }
 
-/// The event a plugin means by `on-block-hit` or `on_block_hit`.
+/// The event a plugin means.
 fn event_named(event: &str) -> Result<Ev, String> {
-    super::times::event(event).ok_or_else(|| match event {
-        e if e.starts_with("on") => format!("there is no event {e} that a plugin can stop hearing of"),
-        e => format!("there is no event {e}: their names begin with on, as on-block-hit does"),
-    })
+    super::times::event(event).ok_or_else(|| format!("there is no event {event} that a plugin can stop hearing of"))
 }
 
+/// The server functions a plugin calls (its imports).
 impl server::Host for State {
     fn log(&mut self, level: LogLevel, message: String) {
         let level = match level {
@@ -3847,7 +3853,10 @@ impl server::Host for State {
             LogLevel::Debug => log::Level::Debug,
             LogLevel::Info => log::Level::Info,
             LogLevel::Warn => log::Level::Warn,
-            LogLevel::Error => log::Level::Error,
+            LogLevel::Error => match self.repeats.told(message, Instant::now()) {
+                Some(line) => return log::error!("[{}] {line}", self.id),
+                None => return,
+            },
         };
         log::log!(level, "[{}] {message}", self.id);
     }
@@ -4148,6 +4157,17 @@ impl server::Host for State {
     fn hide_player(&mut self, player: i32, seen_by: Option<String>) {
         self.host().hide_player(player, seen_by);
         self.did(Deed::Hidden(player), true);
+    }
+
+    fn keep_out_of_view(&mut self, player: i32, of: Vec<String>) -> Result<(), String> {
+        let some = !of.is_empty();
+        self.lightly().keep_out_of_view(player, of)?;
+        self.did(Deed::OutOfView(player), some);
+        Ok(())
+    }
+
+    fn out_of_view_of(&mut self, player: i32) -> Vec<String> {
+        self.lightly().out_of_view_of(player)
     }
 
     fn show_player(&mut self, player: i32) {
@@ -4667,6 +4687,25 @@ impl server::Host for State {
 
     fn set_entity_name(&mut self, id: i32, name: Option<String>) {
         self.touching(id).set_entity_name(id, name.as_deref())
+    }
+
+    fn entity_tags(&mut self, id: i32) -> Vec<String> {
+        self.touching(id).entity_tags(id)
+    }
+
+    fn has_entity_tag(&mut self, id: i32, tag: String) -> bool {
+        self.touching(id).has_entity_tag(id, &tag)
+    }
+
+    fn add_entity_tag(&mut self, id: i32, tag: String) -> Result<bool, String> {
+        if tag.is_empty() || !tag.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.+".contains(&b)) {
+            return Err(format!("{tag:?} cannot be a tag: that is a word of letters, digits, _, -, . and +"));
+        }
+        self.touching(id).add_entity_tag(id, &tag)
+    }
+
+    fn remove_entity_tag(&mut self, id: i32, tag: String) -> bool {
+        self.touching(id).remove_entity_tag(id, &tag)
     }
 
     fn velocity(&mut self, id: i32) -> Option<Vec3> {
@@ -5623,7 +5662,12 @@ impl server::Host for State {
             return false;
         }
         // (A block's state names its block first.)
-        let id = recipes::full_id(id.split('[').next().unwrap_or(""));
+        let id = id.split('[').next().unwrap_or("");
+        let id = recipes::full_id(&match kind {
+            TagKind::Item => own_names::item(id),
+            TagKind::Block => own_names::block(id),
+            _ => id.into(),
+        });
         let tag = recipes::full_id(tag.strip_prefix('#').unwrap_or(&tag));
         let own = matches!(kind, TagKind::Item).then(|| super::content::get().and_then(|c| Some(c.stack(c.item(&id)?, 1)))).flatten();
         own.map_or_else(|| crate::game::predicate::in_tag(tag_folder(kind), &tag, &id), |s| s.in_tag(&tag))
@@ -6184,7 +6228,8 @@ impl server::Host for State {
 
     fn icon(&mut self, id: String) -> Option<String> {
         // Content is the same for the whole run, so this needs nothing of the game.
-        content::get().and_then(|c| c.icon(&id)).map(String::from)
+        let icons = content::get()?;
+        icons.icon(&own_names::own(&id, |n| icons.icon(n).is_some())).map(String::from)
     }
 
     fn start_job(&mut self, name: String, input: Vec<u8>) -> Result<u32, String> {

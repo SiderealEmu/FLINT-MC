@@ -220,6 +220,14 @@ impl Older {
         Some(o)
     }
 
+    /// The client goes back to where it is told of the registries, and forgets the world. It says
+    /// things of play until it answers.
+    fn start_over(&mut self) {
+        let Some(fresh) = Self::new(self.v) else { return };
+        let waiting = std::mem::take(&mut self.waiting);
+        *self = Older { out: Phase::Configuration, inn: self.inn, seed: self.seed, pack: self.pack, waiting, ..*fresh };
+    }
+
     /// A packet of play that only they have, by its name.
     fn packet(&self, name: &str, f: impl FnOnce(&mut Vec<u8>)) -> DResult<Vec<u8>> {
         let mut b = Vec::new();

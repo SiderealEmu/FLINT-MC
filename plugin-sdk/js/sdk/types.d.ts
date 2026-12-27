@@ -6,7 +6,7 @@ export type Bytes = Uint8Array | ArrayBuffer | string | object
 export type HasId = number | { id: number }
 /** A stack of items, or the id of one: `'minecraft:diamond'`. */
 export type ItemLike = string | ItemStackLike
-/** A place in the world is asked these. (`{ ...place }` and what comes out of `storage` have only the numbers.) */
+/** A place in the world is asked these. (`{ ...place }` has only the numbers.) */
 interface Place {
   /** How many blocks it is to there. `Infinity` if that is another dimension. */
   distance(to: LocationLike | BlockPosLike | Vec3 | Somewhere): number
@@ -100,7 +100,7 @@ export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
    * `run`, and `given` has what was typed. Without them it takes any words, in `args`.
    *
    * As a text: `'give <to:player> [count:1..64]'`. What stands in `[ ]` may be left out. Behind the colon is
-   * what is to be typed there: a kind (`player`, `whole`, `block`, `yes-no`, `rest`...), the least and the most, or words to choose
+   * what is to be typed there: a kind (`player`, `whole`, `block`, `yes-no`, `duration`, `rest`...), the least and the most, or words to choose
    * from (`on|off`).
    */
   forms?: string | Array<string | Part[]>
@@ -385,6 +385,13 @@ export interface OpenMenu {
   click(): Promise<SlotClick | undefined>
   /** Every click until the menu is gone: `for await (const { slot } of shop) ...`. */
   [Symbol.asyncIterator](): AsyncIterator<SlotClick, void>
+  /**
+   * Puts something else into a slot, with what a click on it does, or empties it (`undefined`). The menu stays open. Once it is
+   * gone, nothing happens.
+   */
+  setItem(slot: number, item: Clickable | undefined): void
+  /** Another title, for the next page: `setMenuTitle` has the rest. */
+  setTitle(title: string, pictures?: string[]): void
   /** Takes it from the screen. */
   close(): void
 }
@@ -477,6 +484,15 @@ export const storage: {
   has(key: string): boolean
   delete(key: string): void
   keys(prefix?: string): string[]
+  /**
+   * A table that keeps itself, for the top of a file. What you change in it is there after a restart, without saving anything:
+   * `const homes = storage.table('homes', {})`, and then `homes[player.uuid].cave = player.location`. It is used like any object:
+   * `delete homes[uuid]`, `uuid in homes`, `Object.entries(homes)`.
+   *
+   * `fresh` is what a row is that is not there yet (`0`, `{ coins: 0 }`, or a function that makes it of its key); without it such a
+   * row is `undefined`. What you put in is copied: numbers, texts, `true` and `false`, lists, objects and places.
+   */
+  table<T = any>(name: string, fresh?: T | ((key: string) => T)): { [key: string]: T }
 }
 
 export type DbLike = string | number | bigint | boolean | null | undefined | Uint8Array

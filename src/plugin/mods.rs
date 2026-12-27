@@ -6,7 +6,7 @@
 //! loaders have always done.
 
 use parking_lot::Mutex;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 pub const REGISTER: &str = "minecraft:register";
 const UNREGISTER: &str = "minecraft:unregister";
@@ -76,16 +76,16 @@ pub fn listens(before: &[String], channel: &str, data: &[u8]) -> Option<Vec<Stri
         UNREGISTER => false,
         _ => return None,
     };
-    let mut now = before.to_vec();
-    for name in data.split(|b| *b == 0).filter_map(|n| std::str::from_utf8(n).ok()).filter(|n| is_channel(n)) {
-        now.retain(|n| n != name);
-        if on && now.len() < LISTENS_MAX {
-            now.push(name.into());
-        }
+    // (From the back: a name said twice counts where it was said last.)
+    let mut said = HashSet::new();
+    let mut new: Vec<&str> = data.split(|b| *b == 0).rev().filter_map(|n| std::str::from_utf8(n).ok()).filter(|n| is_channel(n) && said.insert(*n)).collect();
+    new.reverse();
+    let mut now: Vec<String> = before.iter().filter(|n| !said.contains(n.as_str())).cloned().collect();
+    if on {
+        now.extend(new.iter().take(LISTENS_MAX.saturating_sub(now.len())).map(|n| n.to_string()));
     }
     Some(now)
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -114,5 +114,10 @@ mod tests {
         assert_eq!(listens(&known, REGISTER, &list(&["x:y".into()])).unwrap(), ["c:d/e", "a:b", "x:y"]);
         assert_eq!(listens(&known, UNREGISTER, b"c:d/e").unwrap(), ["a:b"]);
         assert!(listens(&known, "a:b", b"hello").is_none());
+        // Many names at once.
+        let many: Vec<String> = (0..5000).map(|n| format!("a:{n}")).collect();
+        let known = listens(&known, REGISTER, &list(&many)).unwrap();
+        assert_eq!((known.len(), known[2].as_str(), known[1023].as_str()), (LISTENS_MAX, "a:0", "a:1021"));
+        assert_eq!(listens(&known, UNREGISTER, &list(&many)).unwrap(), ["c:d/e", "a:b"]);
     }
 }

@@ -473,6 +473,7 @@ mod tests {
             skin_note: None,
             platform: 13,
             device_id: String::new(),
+            came_by: String::new(),
             verified: true,
             playfab_id: playfab.into(),
             primary_playfab_id: Some("HOST".into()),

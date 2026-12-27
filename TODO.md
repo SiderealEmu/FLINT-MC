@@ -1108,6 +1108,15 @@ side ([guide](plugin-sdk/README.md), in chapters).
   stand; seen with scripted clients only
 - [x] Plugins find beds, bells, workstations, hives, portals and lodestones near a place, and know which are taken (API 0.146,
   [guide](plugin-sdk/guide/players.md#records-borders-and-finding-places))
+- [x] A plugin's own things by their short names in all that it asks the server for: `ruby` for `gems:ruby`
+  ([guide](plugin-sdk/guide/items.md#items-of-your-own))
+- [x] Tables of a plugin in JavaScript or Python that keep themselves, with nothing to load or save
+  ([guide](plugin-sdk/js/README.md#keeping-things))
+- [x] The game's own tags of players and mobs (`player.addTag('red')`, `@a[tag=red]`; API 0.151,
+  [guide](plugin-sdk/guide/players.md#scores-and-teams))
+- [x] What an item can have stands beside its name in JavaScript and Python: `{ id: 'leather_boots', color: '#ff0000' }`
+  ([guide](plugin-sdk/guide/items.md#what-else-an-item-has))
+- [x] An error that a plugin tells of again and again is written three times and then counted
 - [x] Leaderboards of everybody who was ever on the server, online or not, with one call (`top-statistic`, API 0.150,
   [guide](plugin-sdk/guide/players.md#records-borders-and-finding-places))
 - [x] Resource packs for Java (`.zip`) in the plugins folder, for players of both editions
@@ -1215,7 +1224,8 @@ What has been built since the list began, and the ideas that are left (see
 - [ ] Folia in the weekly benchmark (it joins by itself once it has a build for the version Flint
   supports; Canvas, which is made from it, is in)
 - [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
-  players stay connected ([how it works](docs/live-updates.md))
+  players stay connected ([how it works](docs/live-updates.md)), also when plugins bring other
+  enchantments, biomes, items or blocks
 - [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
   (`multi_core_ticking` in flint.toml turns it off)
 - [x] Multi-core ticking, second part: redstone, water and lava on every core, same results

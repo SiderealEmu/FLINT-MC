@@ -362,6 +362,10 @@ impl Behavior for WanderingTrader {
         cx.push(Action::StartTrading { villager: m.id, player: player.id, main_hand: hand == 0 });
         Interact::Success
     }
+    /// `getBreedOffspring`: none, not even out of an egg (a click with one begins to trade).
+    fn offspring(&self, _a: &mut Mob, _b: Option<&Mob>, _cx: &mut Cx) -> Option<Mob> {
+        None
+    }
     fn ambient_sound(&self, m: &mut Mob) -> (&'static str, &'static str) {
         if villager::trading(m).is_some() { ("entity.wandering_trader.trade", "haggle") } else { ("entity.wandering_trader.ambient", "ambient") }
     }

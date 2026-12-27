@@ -34,6 +34,9 @@ p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))
   to the others *after* `on_announce`, so hide them there to have nobody catch a glimpse.
   `online_players` still lists them: ask `can_see` before you tell one player about
   another.
+- **Out of the picture:** `p.keep_out_of_view(&[&other.uuid])` leaves a player's body out of what one other
+  sees, and nothing else: they stay in the player list, in chat and in commands. For whoever looks through a
+  doorway into another place and must not see who really stands behind it.
 - **Unnoticed:** hiding is for the eyes alone: mobs still attack a hidden player, commands
   find them, a pressure plate gives them away. `p.set_unnoticed_by(Onlookers::all())` ends that,
   or name what you mean: `Onlookers::MOBS`, `BLOCKS` (plates, tripwires, sculk), `ITEMS` (nothing is
@@ -170,6 +173,9 @@ player.join_team("arena.red")?;
 - Bedrock knows no teams of its own: its players see the colours and the words around the
   names, and the rules hold for them too, but for who sees which name: there, a name is
   hidden from everybody or from nobody.
+- **A tag** (`/tag`) is a word that a player or a mob has, for commands and data packs to find them by:
+  `player.add_tag("arena.red")?` and then `@a[tag=arena.red]`, also in `server::select`. `has_tag`, `remove_tag` and `tags` go with it, in
+  JavaScript `player.addTag('arena.red')`. The world keeps them, so take away what is over.
 
 ## Records, borders and finding places
 

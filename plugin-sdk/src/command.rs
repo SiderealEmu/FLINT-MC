@@ -342,7 +342,8 @@ impl Given {
     }
     /// What a part was given, whatever it is.
     pub fn value(&self, part: &str) -> Option<&CommandValue> {
-        self.0.iter().find(|g| g.name == part).map(|g| &g.value)
+        // (Of `flag <flag>` what was typed for the second.)
+        self.0.iter().rfind(|g| g.name == part).map(|g| &g.value)
     }
     /// A word, a choice, a name, a text or the rest of the line.
     pub fn text(&self, part: &str) -> Option<&str> {

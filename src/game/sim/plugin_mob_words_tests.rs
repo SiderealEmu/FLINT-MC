@@ -32,6 +32,17 @@ fn plain_words_are_the_games() {
         ("item_display", "{item:'diamond'}", "{item:{id:'minecraft:diamond',count:1}}"),
         ("zombie", "{equipment:{hand:'iron_sword',helmet:{id:'stone'}}}", "{equipment:{mainhand:{id:'minecraft:iron_sword',count:1},head:{id:'stone'}}}"),
         ("zombie", "{ai:false,glowing:true,effects:[{id:'speed'}]}", "{NoAI:1b,Glowing:1b,active_effects:[{id:'speed'}]}"),
+        (
+            "firework_rocket",
+            "{colors:['red','#ffcc00',5],fade:'white',shape:'star',trail:true,twinkle:false,power:2,silent:1b}",
+            "{Silent:1b,FireworksItem:{id:'minecraft:firework_rocket',count:1,components:{'minecraft:fireworks':{flight_duration:2b,explosions:[{colors:[I;11743532,16763904,5],fade_colors:[I;15790320],shape:'star',has_trail:1b,has_twinkle:0b}]}}},LifeTime:35}",
+        ),
+        (
+            "firework_rocket",
+            "{explosions:[{color:'light_blue',shape:'BALL_LARGE'},{}],flight:0}",
+            "{FireworksItem:{id:'minecraft:firework_rocket',count:1,components:{'minecraft:fireworks':{flight_duration:0b,explosions:[{colors:[I;6719955],shape:'large_ball'},{shape:'small_ball',colors:[I;15790320]}]}}},LifeTime:0}",
+        ),
+        ("firework_rocket", "{LifeTime:20}", "{LifeTime:20}"),
         // What is the game's own stays, and so does what nobody knows.
         ("creeper", "{Fuse:5s,powered:1b,Health:3f,data:{name:'x'}}", "{Fuse:5s,powered:1b,Health:3f,data:{name:'x'}}"),
         ("tnt", "{fuse:60s}", "{fuse:60s}"),
@@ -45,6 +56,15 @@ fn plain_words_are_the_games() {
     assert_eq!(early, parse_snbt("{Silent:1b,equipment:{mainhand:'gems:crown'},attributes:[{id:'minecraft:scale',base:2.0d}]}").unwrap());
     let mut wrong = parse_snbt("{equipment:{hand:'iron_swrod'}}").unwrap();
     assert!(super::plugin_mob_words::in_the_games_words("zombie", &mut wrong).is_err_and(|e| e.contains("iron_sword")));
+    for (data, says) in [
+        ("{colors:['rde']}", "is not a colour"),
+        ("{explosions:[{colour:'red',size:3}]}", "size means nothing"),
+        ("{shape:'heart'}", "small_ball, large_ball"),
+        ("{explosions:3}", "is a list"),
+    ] {
+        let mut wrong = parse_snbt(data).unwrap();
+        assert!(super::plugin_mob_words::in_the_games_words("firework_rocket", &mut wrong).is_err_and(|e| e.contains(says)), "{data}");
+    }
 }
 
 #[test]
@@ -64,4 +84,34 @@ fn a_boss_has_the_health_it_was_given() {
     assert_eq!(s.api_entity(half).map(|e| (e.health, e.max_health, e.name)), Some((50.0, 50.0, Some("Bob".into()))));
     Host::merge_entity_data(&mut *s, half, "{health:5}").unwrap();
     assert_eq!(s.api_entity(half).map(|e| (e.health, e.max_health)), Some((5.0, 50.0)));
+}
+
+#[test]
+fn tags_are_the_ones_commands_find() {
+    let mut s = sim("mob-tags");
+    let (player, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let cow = Host::spawn_entity(&mut *s, "cow", at(4.5), None).unwrap();
+    let arrow = Host::spawn_entity(&mut *s, "arrow", at(6.5), None).unwrap();
+    for id in [player, cow, arrow] {
+        assert_eq!([Host::add_entity_tag(&mut *s, id, "red"), Host::add_entity_tag(&mut *s, id, "red")], [Ok(true), Ok(false)]);
+        assert!(Host::has_entity_tag(&mut *s, id, "red") && !Host::has_entity_tag(&mut *s, id, "re"));
+        assert_eq!(Host::entity_tags(&mut *s, id), ["red"]);
+    }
+    let found = |s: &mut Sim| {
+        let mut found: Vec<i32> = Host::select(&mut *s, "@e[tag=red]", at(0.5), None).unwrap().iter().map(|e| e.id).collect();
+        found.sort();
+        found
+    };
+    let mut all = vec![player, cow, arrow];
+    all.sort();
+    assert_eq!(found(&mut s), all);
+    assert_eq!([Host::remove_entity_tag(&mut *s, cow, "red"), Host::remove_entity_tag(&mut *s, cow, "red")], [true, false]);
+    all.retain(|id| *id != cow);
+    assert_eq!(found(&mut s), all);
+    for i in 1..=1024 {
+        assert_eq!(Host::add_entity_tag(&mut *s, cow, &format!("t{i}")), Ok(true));
+    }
+    assert!(Host::add_entity_tag(&mut *s, cow, "one.more").is_err_and(|e| e.contains("1024")));
+    // Nobody is there.
+    assert_eq!((Host::add_entity_tag(&mut *s, 9999, "red"), Host::entity_tags(&mut *s, 9999)), (Ok(false), vec![]));
 }

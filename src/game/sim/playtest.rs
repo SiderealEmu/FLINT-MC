@@ -882,7 +882,7 @@ impl Play<'_> {
             let (seen, heard, sparks) = (std::mem::take(&mut g.seen), std::mem::take(&mut g.heard), std::mem::take(&mut g.sparks));
             *g = Guest { edition: g.edition, seen, heard, sparks, ..Guest::new(&g.name) };
             let (uuid, saved) = self.known(i);
-            let resume = crate::game::Resume { id, sprinting: p.sprinting, sneaking: p.sneaking, from: None, busy: p.busy };
+            let resume = crate::game::Resume { id, sprinting: p.sprinting, sneaking: p.sneaking, from: None, busy: p.busy, anew: false };
             self.enter(i, uuid, saved, Some(resume))?;
         }
         Ok(())

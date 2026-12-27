@@ -23,7 +23,8 @@ struct Eye {
     /// Nobody sees them: a spectator looking through something else's eyes, or a player whose
     /// dead body has vanished.
     away: bool,
-    /// Those a plugin hides from the player (`Player::cannot_see`).
+    /// Those a plugin hides from the player (`Player::cannot_see`), or keeps out of their view
+    /// (`Player::out_of_view_of`).
     cannot_see: Vec<i32>,
 }
 
@@ -103,6 +104,15 @@ impl Sim {
             })
             .collect();
         eyes.sort_unstable_by_key(|e| e.id);
+        for i in 0..eyes.len() {
+            let p = &self.players[&eyes[i].id];
+            if p.out_of_view_of.is_empty() {
+                continue;
+            }
+            for eye in eyes.iter_mut().filter(|e| p.out_of_view_of.binary_search(&self.players[&e.id].snap.uuid).is_ok()) {
+                eye.cannot_see.push(p.snap.id);
+            }
+        }
         eyes
     }
 

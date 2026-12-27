@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .generate import Stubs, asked_of_them, briefly, instead_of, is_there, read_defaults, read_otherwise, tables
-from .reads import reads_in
+from .reads import brought_in, reads_in
 from .wit import Api, pascal, read_wit, snake, wit_of
 
 HERE = Path(__file__).resolve().parent
@@ -181,7 +181,11 @@ def nameless_in(text: str, given: list[str]) -> list[tuple[int, str]]:
     return [(line, name) for name, line in found.items()]
 
 
-def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]] | None = None) -> list[str]:
+#: How much of what is odd in a plugin's files is told where it cannot be built.
+MOST_ODD = 15
+
+
+def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]] | None = None, id: str = "plugin") -> list[str]:
     """What the plugin's files name that there is not, what they call of `server` that is no call of it, and what they
     read that is nowhere, each with its place. What they look for first (`hasattr(server, "new_call")`) is left out.
     Into `blocks` go those that something is compared with: the place, what is compared, and the block."""
@@ -206,6 +210,7 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
 
     classes = {one.name: {way.name for way in one.body if isinstance(way, ast.FunctionDef)} for one in ast.parse((SDK / "_keep.py").read_text("utf-8")).body if isinstance(one, ast.ClassDef)}
     kept = {"db": classes["Database"], "storage": classes["Storage"] | {*dir(MutableMapping)}}
+    brought = set()
     for file in own_files(folder):
         text = file.read_text("utf-8", "replace")
         try:
@@ -213,6 +218,7 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
         except (SyntaxError, ValueError):
             continue  # (Told when it is run.)
         nodes = list(ast.walk(tree))
+        brought |= brought_in(tree)
         compared = lambda line, name, block, file=file: blocks is None or blocks.append((f"{file.relative_to(folder)}:{line}", name, block))
         odd += dict.fromkeys((file, line, said) for line, said in reads_in(tree, read, others, asked, compared))
         lines = text.splitlines()
@@ -220,6 +226,12 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
             said = meant["nameless"](name, lines[line - 1], given, known, calls)
             odd.append((file, line, f"there is no {name}" + (f": {said}" if said else "")))
         ours = {name.asname or name.name for node in nodes if isinstance(node, ast.ImportFrom) and node.module == "flint_plugin" for name in node.names}
+        # (`from flint_plugin import plugin`)
+        for node in nodes:
+            for name in node.names if isinstance(node, ast.ImportFrom) and node.module == "flint_plugin" and not node.level else ():
+                if name.name not in {*given, "*", "types"} and not (SDK / f"{name.name}.py").exists():
+                    said = meant["nameless"](name.name, "", given, known, calls)
+                    odd.append((file, getattr(name, "lineno", node.lineno), f"flint_plugin has no {name.name}" + (f": {said}" if said else "")))
         # (`db.execute(...)`, as other libraries have it.)
         stored = {node.id for node in nodes if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)} | {node.arg for node in nodes if isinstance(node, ast.arg)}
         for node in nodes:
@@ -235,7 +247,9 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
             if call.attr not in known and not re.search(rf"[\"']{re.escape(call.attr)}[\"']", text):
                 said = meant["hint"](call.attr, known, calls)
                 odd.append((file, node.lineno, f"there is no server.{call.attr}" + (f": {said}" if said else "")))
-    return [f"{file.relative_to(folder)}:{line}: {why}" for file, line, why in sorted(odd)]
+    # (`item.id == "ruby"`)
+    whose = lambda why: re.sub(r"'minecraft:(\w+)'$", lambda one: f"'{id}:{one[1]}'" if one[1] in brought else one[0], why)
+    return [f"{file.relative_to(folder)}:{line}: {whose(why)}" for file, line, why in sorted(odd)]
 
 
 def lay_out(made: Path, read: Api, entry: str, info: dict, named: Callable[[str], bool] = lambda name: True, blocks: list | None = None) -> None:
@@ -273,14 +287,17 @@ def build(where: str | Path) -> Built:
     info, impact = info_of(project, folder, entry), impact_of(project)
     read = api()
     blocks = []
-    odd = unknown_in(folder, [snake(f.name) for f in read.functions] + re.findall(r"^(?:def|class) ([A-Za-z]\w*)", (SDK / "server.py").read_text("utf-8"), re.M), blocks)
+    odd = unknown_in(folder, [snake(f.name) for f in read.functions] + re.findall(r"^(?:def|class) ([A-Za-z]\w*)", (SDK / "server.py").read_text("utf-8"), re.M), blocks, info["id"])
     names = named_in(folder)
     with tempfile.TemporaryDirectory(prefix="flint-plugin-") as made:
         lay_out(Path(made), read, entry, info, lambda name: names(name) or name == "turned_block" and bool(blocks), blocks)
         out = Path(made, "plugin.wasm")
         run = componentize(read, Path(made, "flint.wit"), "componentize", "flint_plugin._run", "-p", made, "-p", folder, "-o", out)
         if run.returncode or not out.exists():
-            raise Problem(told(run.stderr + run.stdout))
+            # (What stops it is seldom all that is wrong.)
+            why = told(run.stderr + run.stdout)
+            besides = "\n".join(line for line in odd[:MOST_ODD] if line.split(": ")[1] not in why)
+            raise Problem(why + (f"\nWhat is odd in the plugin's files:\n{besides}" if besides else ""))
         return Built(out.read_bytes() + impact, info["id"], folder, read.version, odd)
 
 

@@ -8,12 +8,13 @@ use crate::command::args::{NbtPath, PathNode, stored_path};
 use crate::command::reader::Reader;
 use crate::command::snbt;
 use crate::nbt::Tag;
-use crate::plugin::{self as pl, content, near, odd};
+use crate::plugin::{self as pl, content, near, odd, own_names};
 use serde_json::Value;
 
 /// Which stacks are what a plugin calls `item`. A plugin's item is told by what it is, and the id
 /// of a vanilla one never means it, though it is made of one.
 fn stacks_of(item: &str) -> Option<impl Fn(&ItemStack) -> bool + use<>> {
+    let item = &*own_names::item(item);
     let content = content::get();
     let custom = content.and_then(|c| c.item(item));
     let id = items::item_id(item.strip_prefix("minecraft:").unwrap_or(item)).filter(|&i| i != 0);

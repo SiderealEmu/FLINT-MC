@@ -125,6 +125,8 @@ impl Plugin for Warps {
             .form([part::word("block"), part::block("value")])
             .form([part::word("dimension"), part::dimension("value")])
             .form([part::word("text"), part::text("value"), part::rest("and-the-rest")])
+            // (A part may be called what a word before it is.)
+            .form([part::word("value"), part::text("value")])
             .form([part::word("here")])
             .register()?;
         tell_names()?;

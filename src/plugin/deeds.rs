@@ -14,6 +14,8 @@ pub enum Deed {
     /// They lie or crawl (`set-pose`).
     Flat(i32),
     Hidden(i32),
+    /// Some do not see their body (`keep-out-of-view`).
+    OutOfView(i32),
     Unnoticed(i32),
     Time(i32),
     Weather(i32),
@@ -66,6 +68,7 @@ impl Deed {
             Deed::Flight(id)
             | Deed::Flat(id)
             | Deed::Hidden(id)
+            | Deed::OutOfView(id)
             | Deed::Unnoticed(id)
             | Deed::Time(id)
             | Deed::Weather(id)

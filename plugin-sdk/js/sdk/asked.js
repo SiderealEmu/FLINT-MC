@@ -23,6 +23,9 @@ function there(one, values, at, only, params) {
   return [...before, one, ...Array.from({ length: only - at - 1 }, (_, i) => after[i]), one]
 }
 
+/** `${player} joined` */
+const named = Object.create(Object.prototype, { toString: { value() { return this.name }, writable: true, configurable: true } })
+
 /**
  * What puts the calls to the players and entities in a value of the server's: `dresses(type)` is a function for values
  * of this type, or undefined if there are none in them. The records stay what they are: the calls are in what they
@@ -49,7 +52,7 @@ export function dresser({ types, theirs, functions }, server, places) {
       const [at, only] = whereTheyAre(params)
       if (only) add(name, undefined, { [name](...values) { return server[name](...there(this, values, at, of === 'Player' && only, params)) } }[name])
     }
-    sorts[of] = Object.create(Object.prototype, calls)
+    sorts[of] = Object.create(of === 'Player' ? named : Object.prototype, calls)
   }
 
   const known = new Map()
