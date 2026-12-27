@@ -164,7 +164,10 @@ fn on_menu_take(&mut self, player: Player, menu: u32, slot: u32, item: ItemStack
 - With `.stash(name)` the slots show a *stash*: 54 slots under a name that the server keeps
   for the plugin and saves with the world. The same slots can be on any number of screens
   at once, and everybody sees what the others move, so one stash is a guild's vault. A
-  player's `uuid` is a good name for one of their own.
+  player's `uuid` is a good name for one of their own. If no slot is said to be open, all that hold no button are.
+- In JavaScript and Python: `player.openMenu({ title: 'Backpack', rows: 3, stash: player.uuid })`, and
+  `{ title: 'Sell', rows: 3, open: true, keeping: 'hand-over', onClose: ({ player, items }) => sell(player, items) }`,
+  where `open: true` is every slot without an item of the menu, and `open: [11, 13]` these two.
 - `stash::items(name)`, `stash::set(name, slot, item)`, `stash::add(name, slots, item)`,
   `stash::remove(name)` and `stash::names()` reach stashes without a menu: hand out a
   reward to somebody who is not there, empty a vault. Whoever looks at it sees it change.

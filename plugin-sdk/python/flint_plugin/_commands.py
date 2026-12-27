@@ -205,6 +205,8 @@ class Command:
         if permission == "op" or type(permission) is int:
             op_level, permission = op_level or (2 if permission == "op" else permission), None
         self.name = " ".join(name.split()) if name else run.__name__.strip("_").replace("_", "-")
+        if odd := re.match(r"([^<\[]*?)\s*[<\[]", self.name):
+            raise TypeError(f'@command("{name}"): what is typed behind /{odd[1]} are the parameters of its function, such as `def {run.__name__}(player, to: Player, amount: int = 1)`')
         self.cooldown = ticks(cooldown or 0, f"the cooldown of {self.name}")
         #: `home set` is the word `set` of `/home`: the words, and all ways to type them.
         root, *self.words = self.name.split(" ")

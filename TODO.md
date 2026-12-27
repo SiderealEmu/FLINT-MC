@@ -1112,6 +1112,11 @@ side ([guide](plugin-sdk/README.md), in chapters).
   ([guide](plugin-sdk/guide/items.md#items-of-your-own))
 - [x] Tables of a plugin in JavaScript or Python that keep themselves, with nothing to load or save
   ([guide](plugin-sdk/js/README.md#keeping-things))
+- [x] The game's own tags of players and mobs (`player.addTag('red')`, `@a[tag=red]`; API 0.151,
+  [guide](plugin-sdk/guide/players.md#scores-and-teams))
+- [x] What an item can have stands beside its name in JavaScript and Python: `{ id: 'leather_boots', color: '#ff0000' }`
+  ([guide](plugin-sdk/guide/items.md#what-else-an-item-has))
+- [x] An error that a plugin tells of again and again is written three times and then counted
 - [x] Leaderboards of everybody who was ever on the server, online or not, with one call (`top-statistic`, API 0.150,
   [guide](plugin-sdk/guide/players.md#records-borders-and-finding-places))
 - [x] Resource packs for Java (`.zip`) in the plugins folder, for players of both editions

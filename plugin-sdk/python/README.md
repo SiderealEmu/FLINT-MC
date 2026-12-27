@@ -475,8 +475,9 @@ The values can be one tuple or list as well (`(player.uuid, "home")`), or have n
 What the game counts itself needs no keeping: `player.statistic("deaths")`, `player.statistic("mined")` for all blocks, and
 `server.top_statistic(10, "play_time")` for a list of who has the most, online or not (`name`, `uuid`, `value`; a time is in ticks).
 
-On an item stands what its `components` say: `ItemStack("tripwire_hook", name="Key", components={"custom_data": {"door": 3}})`,
-and `item_data(item).get("door")` reads it ([what else an item has](../guide/items.md#what-else-an-item-has)).
+What you keep on an item is its `custom_data`: `ItemStack("tripwire_hook", name="Key", custom_data={"door": 3})`, and
+`item_data(item).get("door")` reads it. So stand `color`, `unbreakable`, `potion` and more beside its name, and all others in
+`components` ([what else an item has](../guide/items.md#what-else-an-item-has)).
 An entity's data can be said in [plain words](../guide/mobs.md#an-entitys-data-in-plain-words), too: `server.spawn_entity("zombie", at, {"name": "§cBoss",
 "health": 200, "equipment": {"hand": "iron_sword"}})`. `snbt(server.entity_data(mob))["Health"]` reads what the game keeps of a mob, or of a chest with `server.block_data(pos)`.
 

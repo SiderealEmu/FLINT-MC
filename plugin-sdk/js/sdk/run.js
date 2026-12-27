@@ -80,6 +80,9 @@ for (const [name, told] of Object.entries(toldOf)) {
 if (typeof plugin.onCommand === 'function' && plugin.commands && !code.includes('registerCommand'))
   odd.push('`onCommand` hears nothing of what is in `commands`, which goes to its `run`: `onPlayerCommand(player, line)` hears of every command that a player types')
 
+// (With what the script reads that is nowhere: `loaded` in scripts/script.js.)
+globalThis.__flint_odd = [...odd, ...(globalThis.__flint_odd ?? [])]
+
 if (wrong.length) throw new TypeError(wrong.join('\n  '))
 
 // ----- who it is and what it adds: made once, when the plugin is built -----
@@ -281,6 +284,10 @@ function runCommand(sender, name, args) {
     server.refuse(`You may not use /${[name, ...part.words].join(' ')}`)
     return 'allow'
   }
+  if (part.forPlayer && !player) {
+    server.refuse('A player is required to run this command here')
+    return 'allow'
+  }
   if (part.cooldown && player) {
     turn = turnOf(player, [name, ...part.called].join(' '), part.cooldown)
     if (turn.wait) {
@@ -305,7 +312,7 @@ function runCommand(sender, name, args) {
   // What follows the call: what was typed, without the words that are always the same.
   // (Of `flag <flag>` the second is the one that has a name.)
   const isWord = ([name], i) => part.fixed.has(name) && !(name in part.none && said.findLastIndex(([other]) => other === name) === i)
-  const told = part.typed ? said.filter((one, i) => !isWord(one, i)).map(([, value]) => value) : args
+  const told = part.typed ? said.filter((one, i) => !isWord(one, i)).map(([, value]) => value) : part.whole ? [args] : args
   // Whoever wrote the command thought of players only.
   const noPlayer = error => {
     turn?.back()
@@ -316,7 +323,8 @@ function runCommand(sender, name, args) {
   try {
     done = call(`/${name}`, () => {
       try {
-        const said = part.run?.call(plugin, callWith({ ...part.none, ...given, player, args, given, command: name, reply, refuse }), ...told)
+        // (`sender.sendMessage('hi')`, as others have it, is the answer.)
+        const said = part.run?.call(plugin, part.forPlayer ? player : callWith({ sendMessage: reply, isPlayer: !!player, ...part.none, ...given, player, args, given, command: name, reply, refuse }), ...told)
         return typeof said?.then === 'function' ? said.then(heard).catch(noPlayer) : part.run ? heard(said) : false
       } catch (error) {
         noPlayer(error)
@@ -341,8 +349,9 @@ function completeCommand(sender, name, args) {
   args = args.slice(part.words.length)
   if (!part.complete) return timesFor(part, args)
   const player = sender.tag === 'player' ? sender.val : undefined
+  if (part.completesFor && !player) return []
   const typed = (args.at(-1) ?? '').toLowerCase()
-  const found = call(`the completion of /${name}`, () => part.complete.call(plugin, callWith({ player, args, command: name })))
+  const found = call(`the completion of /${name}`, () => part.complete.call(plugin, part.completesFor ? player : callWith({ player, args, command: name }), args))
   return (found ?? []).map(String).filter(word => word.toLowerCase().startsWith(typed))
 }
 
@@ -454,7 +463,7 @@ export function enable() {
   for (const line of early) server.log('info', line)
   // (`item.id === 'ruby'`: whose ruby it is, is known by now.)
   const whose = line => line.replace(/'minecraft:(\w+)'$/, (games, name) => (spoken.things.has(name) ? `'${spoken.things.get(name)}'` : games))
-  for (const line of [...odd, ...(globalThis.__flint_odd ?? []).map(whose), ...(globalThis.__flint_blocks ?? []).flatMap(neverThat)]) server.log('warn', line)
+  for (const line of [...globalThis.__flint_odd.map(whose), ...(globalThis.__flint_blocks ?? []).flatMap(neverThat)]) server.log('warn', line)
   try {
     for (const [name, { spec, parts }] of commands) {
       for (const { words, permission: node, opLevel: defaultLevel } of parts) if (words.length && node) server.registerPermission({ node, description: `/${[name, ...words].join(' ')}`, defaultLevel })
