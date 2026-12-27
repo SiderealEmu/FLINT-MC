@@ -234,6 +234,7 @@ class Side:
         what, *more = act
         if what == "rest":  # (Players' ticks go on in a frozen game.)
             time.sleep(more[0])
+            b.send(13)  # (`client_tick_end`: it stands still by now.)
         elif what == "hold":
             b.send(54, struct.pack(">h", more[0]))
         elif what == "use":

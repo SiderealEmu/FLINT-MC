@@ -1280,6 +1280,7 @@ impl Sim {
         if self.breaking_denied_at(id, attacker) {
             return false;
         }
+        self.spines(id, &d);
         // `Entity.kill` of one that does nothing else then (markers, displays): packs do it all the time.
         if kind == DamageKind::Kill
             && let Some(m) = self.mobs.list.get_mut(&id).filter(|m| mob::decor::display::is_inert(m.ty, m.t.base))
@@ -1299,7 +1300,7 @@ impl Sim {
         let by = self.doer_from_afar(attacker);
         let d = mob::Damage { breach: d.breach.max(self.breach_of(d.direct)), ..d };
         let hurt = {
-            let m = self.mobs.list.get_mut(&id).unwrap();
+            let Some(m) = self.mobs.list.get_mut(&id) else { return false };
             let mut cx = env.cx(&region, &scene, &mut out);
             cx.ask_damage = false; // asked above
             (cx.guard, cx.by) = (guard, by);
@@ -1750,6 +1751,9 @@ impl Sim {
                     let guard = if is_mob { self.fx_guard(target, &damage) } else { None };
                     let by = if is_mob { self.doer_from_afar(damage.attacker) } else { None };
                     let damage = mob::Damage { breach: damage.breach.max(self.breach_of(damage.direct)), ..damage };
+                    if is_mob && asked.is_some() {
+                        self.spines(target, &damage);
+                    }
                     if event_only {
                         let (at, deadly) = self.mobs.list.get(&target).map_or((None, false), |m| (Some(m.pos), m.t.is_a(mob::types_gen::base::LIVINGENTITY) && m.health <= 0.0 && (damage.kind.bypasses_invulnerability() || combat::totem(m).is_none())));
                         updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: super::shield::cause(damage.kind, damage.attacker, damage.direct), direct: damage.direct, pos: damage.pos, at, deadly });
@@ -2775,6 +2779,9 @@ impl Sim {
         let denied = self.breaking_denied_at(target, Some(id));
         let weapon = self.players.get(&id).map(|p| p.inv.held()).or_else(|| Some(&self.mobs.list.get(&id)?.equipment[mob::slot::MAINHAND]));
         let bane = weapon.map_or(0, |w| w.enchantment("bane_of_arthropods"));
+        if !denied {
+            self.spines(target, &blow);
+        }
         let env = self.mob_env();
         let scene = self.scene_now();
         let world = self.world.clone();
