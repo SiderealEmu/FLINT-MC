@@ -16,7 +16,9 @@ func init() {
 			e.Console("transfer %s 192.0.2.1 19132", c.Name)
 			c.Ticks(40)
 			e.Phase("reload all")
-			e.Console("reload all")
+			e.Console("op %s", c.Name)
+			c.Ticks(20)
+			c.Command("/reload all")
 			c.Ticks(100)
 		},
 	})
