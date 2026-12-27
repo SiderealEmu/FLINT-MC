@@ -60,3 +60,19 @@ python3 tools/plugin_fuzz/show.py target/release/flint /tmp/published/plugins
 ```
 
 The checks on GitHub do that with the published plugins (`ci.yml`, part 4 of the Bedrock test).
+
+## Packs with mistakes in them
+
+Data packs and resource packs in the plugins folder come from anybody. `bend.py` takes files out of real ones (Mojang's
+client.jar has both kinds), breaks each in one to three places at random, starts the server with them, lets it make land and
+use them, and tells of every start that ended in a crash, took too long or filled the memory:
+
+```sh
+python3 tools/plugin_fuzz/bend.py target/release/flint --cache cache --from client.jar --rounds 100 --seed 3
+python3 tools/plugin_fuzz/bend.py target/release/flint --cache cache --from client.jar --only data/minecraft/worldgen --files 40 --land 4
+python3 tools/plugin_fuzz/bend.py target/release/flint --cache cache --again /tmp/flint_bend/found-3026
+```
+
+It finds out by itself which files did it, and leaves them in a folder (`found-...`), with which `--again` starts once more.
+A server that says what is wrong with a registry and does not start ("refused") is as it should be: so does Mojang's. Those
+files are then left out, and it tries again with the rest.

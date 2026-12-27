@@ -5350,7 +5350,9 @@ pub mod tests {
         let java = super::super::zip::read(&test.java.zip);
         let reg = blocks::registry();
         let bed = reg.block(blocks::TEST_BED).unwrap();
-        let states = parsed(&java, "assets/minecraft/blockstates/magenta_bed.json");
+        let old = parsed(&java, "assets/minecraft/blockstates/magenta_bed.json");
+        assert_eq!(old["variants"][""]["model"], "minecraft:block/bed", "a game that draws beds like mobs");
+        let states = parsed(&java, "beds/assets/minecraft/blockstates/magenta_bed.json");
         assert_eq!(states["variants"].as_object().unwrap().len(), 16);
         for (facing, turned) in [("north", None), ("east", Some(90)), ("south", Some(180)), ("west", Some(270))] {
             for (part, folder) in [("foot", "bed"), ("head", "bed_head")] {

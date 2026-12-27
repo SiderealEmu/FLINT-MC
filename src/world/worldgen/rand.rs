@@ -202,6 +202,10 @@ impl Random {
                     if sample.wrapping_sub(modulo).wrapping_add(bound - 1) >= 0 {
                         return modulo;
                     }
+                    if bound < 0 {
+                        // (Far below zero, no number would ever do.)
+                        return 0;
+                    }
                 }
             }
             Kind::Xoro(x) => {

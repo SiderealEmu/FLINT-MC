@@ -14,6 +14,7 @@
 //! - **Shelves**, which came with 1.21.9: a definition that says how an item lies on one is in the pack
 //!   without that, too. So did the rods that carry plugins' (`Earlier::rods`).
 //! - **Armour of babies**, which came after 1.21.11: older games draw no armour that has a picture for them.
+//! - **Beds**, which are drawn like other blocks since 26.2, and like mobs before.
 //! - **Boxes that are turned.** Since 1.21.11 a model's box may be turned by any angle about all axes,
 //!   from 1.21.6 on by up to 45 degrees about one of them, and before that only by a multiple of
 //!   22.5. A client that meets a box it does not know draws none of the model. Such
@@ -30,13 +31,14 @@ const FROM: i32 = 460_000;
 /// The item that has a tint in all versions.
 pub const DYED: &str = "leather_horse_armor";
 /// Folders with files for games that can turn boxes by up to 45 degrees, that have shelves, that turn
-/// boxes by any angle, and in which babies wear armour, with the first resource pack format of those games
-/// (1.21.6, 1.21.9, 1.21.11, and past that one).
-const FOLDERS: [(&str, u32); 4] = [("turned_somewhat", 63), ("shelved", 69), ("turned", 75), ("babies", 76)];
+/// boxes by any angle, in which babies wear armour, and whose beds have models, with the first resource
+/// pack format of those games (1.21.6, 1.21.9, 1.21.11, past that one, and 26.2).
+const FOLDERS: [(&str, u32); 5] = [("turned_somewhat", 63), ("shelved", 69), ("turned", 75), ("babies", 76), ("beds", 88)];
 const SOMEWHAT: usize = 0;
 const SHELVED: usize = 1;
 const TURNED: usize = 2;
 const BABIES: usize = 3;
+const BEDS: usize = 4;
 /// What a baby wears of an armour.
 const BABY: &str = "humanoid_baby";
 /// How the rods look that all games have.
@@ -69,7 +71,7 @@ pub struct Earlier {
     /// The definitions: name, model, whether it is tinted.
     looks: Vec<(String, Option<String>, bool)>,
     /// Which of the `FOLDERS` have a file.
-    folders: [bool; 4],
+    folders: [bool; FOLDERS.len()],
 }
 
 impl Earlier {
@@ -88,6 +90,12 @@ impl Earlier {
             self.folders[SHELVED] = true;
             let base = serde_json::to_vec(&json!({ "model": unshelved })).unwrap_or_default();
             return Some(vec![(name.to_string(), base), (format!("{}/{name}", FOLDERS[SHELVED].0), data.to_vec())]);
+        }
+        if ns == "minecraft" && path.starts_with("blockstates/") && path.ends_with("_bed") {
+            // (Of the model there, only the crumbs are seen.)
+            self.folders[BEDS] = true;
+            let base = br#"{"variants":{"":{"model":"minecraft:block/bed"}}}"#.to_vec();
+            return Some(vec![(name.to_string(), base), (format!("{}/{name}", FOLDERS[BEDS].0), data.to_vec())]);
         }
         // (1.21.2 and 1.21.3 have it beside the models, and nothing newer looks there.)
         let oldest = path.starts_with("models/equipment/");
