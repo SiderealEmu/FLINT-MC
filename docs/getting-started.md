@@ -135,7 +135,8 @@ op Steve
 ```
 
 It answers `Made Steve a server operator`. If you play on Bedrock, join the server once first, because Flint can't look
-up Bedrock names. A name with a space in it works like any other: `op Two Words`.
+up Bedrock names, and put `bedrock:` before the name: `op bedrock:Steve`. (Somebody else may be called Steve on Java.) A
+name with a space in it needs neither that nor quotes: `op Two Words`.
 
 In the console, the Tab key completes what you type, and the arrow keys bring back earlier lines.
 
