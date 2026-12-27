@@ -19,7 +19,7 @@ impl Sim {
     /// `drop` it falls from the block's top onto what is in it, with `below` onto what is in
     /// the block under it as well. `user` is the player whose item it is. None: no such mob.
     pub(super) fn spawn_from_egg(&mut self, stack: &ItemStack, pos: [i32; 3], reason: SpawnReason, drop: bool, below: bool, user: Option<i32>) -> Option<i32> {
-        let (ty, own) = own::hatched_by(stack).filter(|&(ty, _)| self.can_spawn(ty))?;
+        let (ty, own) = own::made_by(stack).filter(|&(ty, _)| self.can_spawn(ty))?;
         let mut y = pos[1] as f64;
         if drop {
             let t = mob::types::get(ty);

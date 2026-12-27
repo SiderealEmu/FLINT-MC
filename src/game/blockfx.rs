@@ -41,8 +41,9 @@ pub enum Fx {
     /// the dust and the sound from level event 3008; Bedrock clients get the block's
     /// breaking particles and the `brush_completed` sound, as Mojang's server sends them.
     Brushed { pos: [i32; 3], state: u16 },
-    /// A Bedrock player's use of an item ran its full time without an effect (a brush kept
-    /// down for ten seconds): Mojang's server says so with CompletedUsingItem, use method -1.
+    /// A player's use of an item ran its full time without an effect (a brush kept down for
+    /// ten seconds): Java has entity event 9 for it, Mojang's Bedrock server CompletedUsingItem
+    /// with use method -1.
     #[serde(skip)]
     UseRanOut { stack: Box<super::item::ItemStack> },
     /// The jukebox at `pos` has played a song for so many ticks: said once a second, for the

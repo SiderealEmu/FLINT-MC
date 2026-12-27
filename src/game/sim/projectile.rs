@@ -2925,6 +2925,7 @@ impl Sim {
         let t = match name {
             "arrow" | "tipped_arrow" => ty::ARROW,
             "spectral_arrow" => ty::SPECTRAL_ARROW,
+            "trident" => ty::TRIDENT,
             "snowball" => ty::SNOWBALL,
             "egg" | "blue_egg" | "brown_egg" => ty::EGG,
             "experience_bottle" => ty::EXPERIENCE_BOTTLE,
@@ -2953,6 +2954,13 @@ impl Sim {
             if let Some(pr) = pj::proj_mut(&mut m).filter(|_| pj::class(t) == Some(Class::Arrow)) {
                 pr.pickup = Pickup::Allowed;
             }
+            if t == ty::TRIDENT {
+                pj::set_trident(&mut m, stack);
+                // A thrown trident is its own weapon (`getWeaponItem`).
+                if let Some(pr) = pj::proj_mut(&mut m) {
+                    pr.weapon = Some(stack.with_count(1));
+                }
+            }
             pj::shoot(&mut m, d, power, uncertainty);
             Some(m)
         };
@@ -2968,15 +2976,24 @@ impl Sim {
     /// the default sound plays at all.
     pub(super) fn shoot_sound(&mut self, cfg: &serde_json::Value, pos: [f64; 3], bedrock: [f64; 3], launch: bool) {
         let sound = &cfg["sound"];
-        let java: &'static str = match sound["sound"].as_str().map(|s| s.trim_start_matches("minecraft:")) {
-            Some("entity.wind_charge.throw") => "entity.wind_charge.throw",
-            Some("entity.blaze.shoot") => "entity.blaze.shoot",
-            Some("entity.firework_rocket.shoot") => "entity.firework_rocket.shoot",
-            _ if launch => "block.dispenser.launch",
-            _ => return,
-        };
         let volume = float_provider(&sound["volume"], 1.0);
         let pitch = float_provider(&sound["pitch"], 1.2);
+        // (By its name, or as `{sound_id, range}`.)
+        let named = &sound["sound"];
+        let range = named["range"].as_f64().map(|r| r as f32);
+        let name = named.as_str().or_else(|| named["sound_id"].as_str());
+        let java: &'static str = match name.map(|s| s.trim_start_matches("minecraft:")) {
+            Some("entity.wind_charge.throw") if range.is_none() => "entity.wind_charge.throw",
+            Some("entity.blaze.shoot") if range.is_none() => "entity.blaze.shoot",
+            Some("entity.firework_rocket.shoot") if range.is_none() => "entity.firework_rocket.shoot",
+            // One a data pack has chosen.
+            Some(own) => {
+                let id = if own.contains(':') { own.to_string() } else { format!("minecraft:{own}") };
+                return self.fx_sound(&enchant_fx::Heard { id, range }, 4, pos, volume, pitch);
+            }
+            None if launch => "block.dispenser.launch",
+            None => return,
+        };
         // (BDS 1.26.71: a bow or a ghast, at a pitch of 1.2, and nothing of a wind charge's own.
         // A rocket is heard when it sets off.)
         let bedrock_event = match java {
@@ -3290,9 +3307,7 @@ impl Sim {
         if let Some(p) = pj::proj_mut(&mut m) {
             p.weapon = Some(thrown.clone());
         }
-        let loyalty = thrown.enchantment("loyalty").min(127);
-        m.data.set_byte(meta::THROWN_TRIDENT_ID_LOYALTY, loyalty);
-        m.data.set_bool(meta::THROWN_TRIDENT_ID_FOIL, thrown.component("enchantments").is_some());
+        pj::set_trident(&mut m, &thrown);
         pj::shoot_from_rotation(&mut m, &s, s.pitch, s.yaw, 0.0, 2.5, 1.0);
         if creative {
             pj::proj_mut(&mut m).unwrap().pickup = Pickup::CreativeOnly;
@@ -3441,19 +3456,8 @@ fn float_provider(v: &serde_json::Value, default: f32) -> f32 {
     if let Some(n) = v.as_f64() {
         return n as f32;
     }
-    let f = |k: &str| v[k].as_f64().unwrap_or(0.0) as f32;
-    match v["type"].as_str().map(|t| t.trim_start_matches("minecraft:")) {
-        Some("constant") => f("value"),
-        Some("uniform") => f("min_inclusive") + fastrand::f32() * (f("max_exclusive") - f("min_inclusive")),
-        // `TrapezoidFloat.sample`.
-        Some("trapezoid") => {
-            let (min, max, plateau) = (f("min"), f("max"), f("plateau"));
-            let range = max - min;
-            let limbs = (range - plateau) / 2.0;
-            min + fastrand::f32() * (range - limbs) + fastrand::f32() * limbs
-        }
-        _ => default,
-    }
+    let dice = &mut crate::world::worldgen::rand::Random::legacy(fastrand::i64(..));
+    crate::world::worldgen::providers::FloatP::parse(v).map_or(default, |p| p.sample(dice))
 }
 
 pub(super) fn charged(cb: &ItemStack) -> Vec<ItemStack> {

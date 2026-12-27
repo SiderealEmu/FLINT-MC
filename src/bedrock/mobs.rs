@@ -18,6 +18,9 @@ use crate::game::mob::types_gen::{attr, base, id as ty, meta as m};
 use crate::game::mob::{attrs, projectile, slot, types};
 use crate::net::buf::Put;
 
+mod under;
+pub use under::set_near;
+
 /// Bedrock metadata keys used here.
 mod key {
     pub const FLAGS: u32 = 0;
@@ -421,6 +424,10 @@ pub struct Shown {
     pub held: Option<Box<Told>>,
     hand: Option<Box<hand::Told>>,
     own_hand: bool,
+    /// The client has a pack with whole pieces of structures (`hull`: whoever shows the mob says so),
+    /// and this block is seen as a part of one.
+    pub own_hull: bool,
+    under: Option<under::Under>,
     /// The actor was taken away and came anew: who rides it, or it, has to be told again.
     pub anew: bool,
     /// When the client last drew the actor anew (`models::wall_ticks`): a plugin model's
@@ -573,6 +580,8 @@ impl Shown {
             held: None,
             hand: None,
             own_hand,
+            own_hull: false,
+            under: None,
             anew: false,
             seen: crate::plugin::models::wall_ticks(),
             tag: super::display::name_tag(&s.data, form),
@@ -679,6 +688,17 @@ impl Shown {
         if placed {
             (self.pos, self.on_ground) = (shown_pos(self.ty, at.pos), at.on_ground);
         }
+    }
+
+    /// Where it stands and how it is turned, as its moves say it (`move_absolute`).
+    fn stands(&self) -> ([[f64; 3]; 2], [f32; 3], bool) {
+        ([self.pos, self.shift], [self.yaw, self.pitch, self.head_yaw], self.on_ground)
+    }
+
+    /// Whether a move brought nothing new to a client that had it there already (`was`). Java's
+    /// clients are told of who stands still every three seconds, as the way they hear of moves is less sure.
+    fn stayed(&self, u: &MobUpdate, was: ([[f64; 3]; 2], [f32; 3], bool)) -> bool {
+        matches!(u, MobUpdate::Move { sync, near, .. } if !*sync || *near) && self.stands() == was
     }
 
     /// Whether the client has it as it is, not shifted, in a bed or in somebody's hand.
@@ -2819,6 +2839,9 @@ fn byte_angle(deg: f32) -> u8 {
 pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
     let was = shown.pos;
     if shown.display.as_ref().is_none_or(|d| d.piece.is_some()) {
+        if under::update(u, shown, out) {
+            return;
+        }
         update_actor(u, shown, out);
     } else {
         update_display(u, shown, out);
@@ -3002,6 +3025,7 @@ fn form_of(d: &Synced, turn: [f32; 2], carries: bool) -> Form {
 
 fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
     let Some(old) = shown.display.clone() else { return };
+    let was = shown.stands();
     let turned = (shown.yaw, shown.pitch);
     let (id, data, dirty) = match u {
         MobUpdate::Data { id, data, dirty, .. } => (*id, data.clone(), *dirty),
@@ -3094,7 +3118,7 @@ fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)
             }
         }
     }
-    if moved && shown.still.is_none() {
+    if moved && shown.still.is_none() && !shown.stayed(u, was) {
         // (A hand goes at once where Java's display does; what it holds glides by itself.)
         let at_once = shown.hand.is_some() && (jumps || data.get(m::DISPLAY_POS_ROT_INTERPOLATION_DURATION).as_int() == 0);
         out.push(move_absolute(id, shown, at_once || matches!(u, MobUpdate::Move { sync: true, .. })));
@@ -3213,6 +3237,9 @@ pub fn askew(id: i32, shown: &Shown) -> Option<MobUpdate> {
 /// (Else each block of a ship under way would come twice, first as a falling block.)
 pub fn come_held(id: i32, shown: &mut Shown) -> Option<Vec<(u32, Vec<u8>)>> {
     let Some(MobUpdate::Piece { turn, .. }) = askew(id, shown) else { return None };
+    if let Some(out) = under::come(id, turn, shown) {
+        return Some(out);
+    }
     let (data, mut out) = (shown.display.clone()?, Vec::new());
     (shown.turn, shown.second) = (turn, true); // (`hold_piece` takes the other number)
     hold_piece(id, &data, shown, &mut out);
@@ -3278,7 +3305,7 @@ fn let_go(shown: &mut Shown) {
     (shown.held, shown.hand, shown.form) = (None, None, Form::Own);
     // (What it is drawn as by itself.)
     if let Some((data, Piece::Held { state, at, tall })) = shown.display.as_ref().and_then(|d| Some((d, d.piece?))) {
-        shown.display = Some(std::sync::Arc::new(Synced { piece: Some(Piece::Block { state, at, tall, many: true }), ..(**data).clone() }));
+        shown.display = Some(std::sync::Arc::new(Synced { piece: Some(Piece::Block { state, at, tall, many: true, joined: Default::default() }), ..(**data).clone() }));
     }
     shown.still = Some(Still { at: shown.pos, block: (None, -1.0) });
 }
@@ -3310,6 +3337,7 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
         // (Who is shown in another way hears of each move.)
         MobUpdate::Far { .. } => {}
         MobUpdate::Move { id, to, pos, rot, sync, yaw, pitch, head_yaw, on_ground, .. } => {
+            let was = shown.stands();
             if *pos || *sync {
                 shown.pos = shown_pos(shown.ty, *to);
             }
@@ -3323,7 +3351,9 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
                 shown.head_yaw = *head_yaw;
             }
             shown.on_ground = *on_ground;
-            out.push(move_absolute(*id, shown, *sync));
+            if !shown.stayed(u, was) {
+                out.push(move_absolute(*id, shown, *sync));
+            }
         }
         MobUpdate::Head { head_yaw, .. } if shown.faces(*head_yaw) => {}
         MobUpdate::Head { id, head_yaw, .. } => {
@@ -3561,7 +3591,7 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
 /// SetActorData with what changed in an actor's data since the client was last told, if
 /// anything did.
 fn changed_data(id: i32, data: &Synced, dirty: u64, shown: &mut Shown) -> Option<(u32, Vec<u8>)> {
-    let mut meta = metadata_as(data, id, [shown.yaw, shown.pitch], shown.own_hand);
+    let mut meta = metadata_as(data, id, [shown.yaw, shown.pitch], shown.own_hand && shown.under.is_none());
     lie_down(&mut meta, data, shown.pos);
     meta.only_new(&mut shown.sent);
     let mut model = super::display::model_told(data, shown.yaw, shown.seen);
@@ -3605,6 +3635,7 @@ pub fn gone(id: i32, shown: &Shown) -> Vec<(u32, Vec<u8>)> {
     if shown.tag.is_some() {
         out.push(remove(tag_actor(id)));
     }
+    out.extend(shown.plate(id).map(remove));
     if shown.form != Form::Hidden {
         out.push(remove(actor(id, shown)));
     }
@@ -4055,7 +4086,7 @@ mod tests {
         assert!(stays(&d));
         // The blocks of a moving structure, solid ones too.
         for tall in [0.0, 1.0] {
-            d.piece = Some(crate::game::mob::decor::moving::Piece::Block { state: 1, at: [0.0; 3], tall, many: false });
+            d.piece = Some(crate::game::mob::decor::moving::Piece::Block { state: 1, at: [0.0; 3], tall, many: false, joined: Default::default() });
             assert!(stays(&d));
         }
         // An armor stand falls.
@@ -4094,7 +4125,7 @@ mod tests {
     fn a_block_that_moves_comes_anew() {
         use crate::game::mob::decor::moving::Piece;
         let mut d = Synced::new(ty::BLOCK_DISPLAY);
-        d.piece = Some(Piece::Block { state: 1, at: [2.0, -0.5, 0.0], tall: 0.0, many: false });
+        d.piece = Some(Piece::Block { state: 1, at: [2.0, -0.5, 0.0], tall: 0.0, many: false, joined: Default::default() });
         let mut s = spawn(d.clone());
         (s.vehicle, s.pos) = (Some(8), [0.5, 64.5, 0.5]);
         let mut shown = Shown::of(&s, false);
@@ -4119,7 +4150,7 @@ mod tests {
         assert_eq!([r.f32_le().unwrap(), r.f32_le().unwrap(), r.f32_le().unwrap()], [3.0, 64.0, 0.5]);
         // As another block, or one to stand on.
         for (state, tall) in [(2, 0.0), (1, 1.0)] {
-            d.piece = Some(Piece::Block { state, at: [2.0, -0.5, 0.0], tall, many: false });
+            d.piece = Some(Piece::Block { state, at: [2.0, -0.5, 0.0], tall, many: false, joined: Default::default() });
             tell(&mut shown, MobUpdate::Data { id: 9, data: d.clone().into(), dirty: 1, health: 0.0, max_health: 0.0 });
             assert_eq!(lags(&shown), Some((8, Lag::Far)));
         }
@@ -4137,7 +4168,7 @@ mod tests {
         let data = |state: u16, tall: f32| {
             let mut d = Synced::new(ty::BLOCK_DISPLAY);
             d.vals[m::BLOCK_DISPLAY_BLOCK_STATE as usize] = Value::State(state);
-            d.piece = Some(Piece::Block { state, at: [2.0, -0.5, 0.0], tall, many: false });
+            d.piece = Some(Piece::Block { state, at: [2.0, -0.5, 0.0], tall, many: false, joined: Default::default() });
             d
         };
         let mut s = spawn(data(stone, 1.0));
@@ -4214,7 +4245,7 @@ mod tests {
         let mut shown = Shown::of(&spawn(d.clone()), false);
         assert!(come_held(9, &mut shown).is_none() && shown.form == Form::Own && actor(9, &shown) == 9);
         // (Nothing holds those of a very large structure.)
-        d.piece = Some(Piece::Block { state: stone, at: [0.0; 3], tall: 0.0, many: true });
+        d.piece = Some(Piece::Block { state: stone, at: [0.0; 3], tall: 0.0, many: true, joined: Default::default() });
         assert!(askew(9, &Shown::of(&spawn(d), false)).is_none());
     }
 
@@ -4319,6 +4350,29 @@ mod tests {
         d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(ItemStack::EMPTY);
         assert_eq!(change(&mut shown, &d, 0), [REMOVE_ACTOR]);
         assert!(gone(9, &shown).is_empty());
+    }
+
+    /// The game says every three seconds where things are that stand still.
+    #[test]
+    fn who_stands_still_is_not_told_of_again() {
+        let mut held = Synced::new(ty::ITEM_DISPLAY);
+        held.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(ItemStack::new(crate::data::items::item_id("apple").unwrap(), 1));
+        for d in [held, Synced::new(ty::ARMOR_STAND)] {
+            let s = spawn(d);
+            let mut shown = Shown::of(&s, false);
+            let mut told = |to: [f64; 3], yaw: f32, sync: bool, near: bool| {
+                let u = MobUpdate::Move { id: 9, ty: s.ty, from: s.pos, to, pos: true, rot: true, sync, near, yaw, pitch: 0.0, head_yaw: yaw, on_ground: true, path: Default::default() };
+                let mut out = Vec::new();
+                update(&u, &mut shown, &mut out);
+                kinds(&out)
+            };
+            assert!(told(s.pos, 0.0, true, true).is_empty(), "{}", types::get(s.ty).name);
+            assert!(told([9.5, 64.0, 8.5], 0.0, false, false).contains(&MOVE_ACTOR_ABSOLUTE));
+            assert!(told([9.5, 64.0, 8.5], 0.0, true, true).is_empty());
+            assert!(told([9.5, 64.0, 8.5], 90.0, true, true).contains(&MOVE_ACTOR_ABSOLUTE));
+            // Set down somewhere, even where it was: a client may have it on the way there.
+            assert!(told([9.5, 64.0, 8.5], 90.0, true, false).contains(&MOVE_ACTOR_ABSOLUTE));
+        }
     }
 
     /// The same for a client that has a hand of Flint's own: one packet a change, and a body that

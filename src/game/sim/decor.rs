@@ -207,16 +207,6 @@ impl Sim {
         true
     }
 
-    /// The armor stand part of `EquipDispenseBehavior`: a stand in the block in front that
-    /// can wear the item in a free slot puts one on.
-    pub(super) fn dispense_onto_stand(&mut self, front: P, stack: &mut ItemStack) -> bool {
-        let bb = Aabb { min: [front[0] as f64, front[1] as f64, front[2] as f64], max: [front[0] as f64 + 1.0, front[1] as f64 + 1.0, front[2] as f64 + 1.0] };
-        let Some((id, slot)) = self.mobs.list.near(&bb).into_iter().find_map(|m| Some((m.id, mob::decor::stand::dispenser_slot(m, stack)?))) else { return false };
-        let one = stack.split(1);
-        self.with_mob(id, |m, cx| mob::decor::stand::set_slot(m, cx, slot, one));
-        true
-    }
-
     /// `Cushion.isBreakingDeniedAtPosFor`: a player may not break a cushion under spawn
     /// protection or past the world border (`ServerLevel.mayInteract` at its block), however
     /// the damage reaches it (a hit, a shot, a blast they set off).

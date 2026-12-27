@@ -44,21 +44,53 @@ fn is_water_bottle(s: &ItemStack) -> bool {
     matches!(super::dispenser::potion_of(s), Some("minecraft:water" | "water"))
 }
 
+/// Whose turn a click on a block is, by the item's class (its `useOn`): only what is left to
+/// `Item.useOn` goes by a data pack's `block_transformer`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Whose {
+    /// Any item without a use of its own.
+    Data,
+    /// A block's item is placed; what cannot be placed here goes by the data.
+    Place,
+    /// An item with a use of its own, which never looks at the data.
+    Own,
+}
+
+impl Whose {
+    pub(super) fn of(s: &ItemStack) -> Whose {
+        let info = s.info();
+        match info.class {
+            "ArmorStandItem" | "BoneMealItem" | "BrushItem" | "CushionItem" | "DebugStickItem" | "EndCrystalItem" | "EnderEyeItem" | "FireChargeItem" | "FireworkRocketItem"
+            | "FlintAndSteelItem" | "HangingEntityItem" | "ItemFrameItem" | "HoneycombItem" | "LeadItem" | "MinecartItem" | "PlaceOnFluidBlockItem" | "PotionItem"
+            | "SplashPotionItem" | "LingeringPotionItem" | "SpawnEggItem" => Whose::Own,
+            _ if info.block != items::NONE => Whose::Place,
+            _ => Whose::Data,
+        }
+    }
+}
+
 /// The transformer a tool or honeycomb carries (the `block_transformer` component, or the
 /// item's own).
 fn transformer_of(s: &ItemStack) -> Option<&str> {
-    if let Some(crate::nbt::Tag::String(id)) = s.component("block_transformer") {
-        return Some(id);
+    if Whose::of(s) == Whose::Own {
+        return (s.info().name == "honeycomb").then_some("honeycomb");
+    }
+    match s.component("block_transformer") {
+        Some(crate::nbt::Tag::String(id)) => return Some(id),
+        _ if s.is_without("block_transformer") => return None,
+        _ => {}
     }
     let info = items::item(s.acts_as());
     match place::tool_class(info.name, info.class) {
         "AxeItem" => Some("axe"),
         "ShovelItem" => Some("shovel"),
         "HoeItem" => Some("hoe"),
-        _ if info.name == "honeycomb" => Some("honeycomb"),
         _ => None,
     }
 }
+
+/// What vanilla's own transformers sound like. Bedrock has sounds of its own for these.
+const TOOL_SOUNDS: [&str; 6] = ["item.axe.strip", "item.axe.scrape", "item.axe.wax_off", "item.honeycomb.wax_on", "item.hoe.till", "item.shovel.flatten"];
 
 /// Bedrock's level event of a block that steams as it dries (`LevelEvent` 3501).
 const BEDROCK_STEAM: i32 = 3501;
@@ -283,8 +315,14 @@ impl Sim {
         self.game_event_at(GameEvent::FluidPlace, p, GameCtx { source: None, state: None });
         self.set_block_flags(p, kind::default_state("mud"), fl::ALL);
         self.used_stat(id, slot);
-        if self.players.get(&id).is_some_and(|pl| pl.gamemode != 1) {
-            self.swap_one(id, slot, stack_of("glass_bottle"));
+        if let Some(pl) = self.players.get(&id).filter(|pl| pl.gamemode != 1) {
+            let used = pl.inv.slots[slot].clone();
+            self.consume_one(id, slot);
+            // (An empty bottle, for one that is drunk. One made to be thrown leaves none, and
+            // what the item's own data says comes with `after_use`.)
+            if let Some(rest) = used.use_remainder().filter(|_| !used.has_own_remainder()) {
+                self.hand_or_give(id, slot, rest);
+            }
         }
         true
     }
@@ -294,13 +332,17 @@ impl Sim {
     /// The held item's `useOn` for the items of this file; true when it did something.
     pub(super) fn item_use_on(&mut self, id: i32, hand: u8, slot: usize, p: P, face: u8, sneaking: bool) -> bool {
         let Some(pl) = self.players.get(&id) else { return false };
-        let stack = pl.inv.slots[slot].clone();
-        let done = if let Some(t) = transformer_of(&stack) {
+        let (stack, shield) = (pl.inv.slots[slot].clone(), pl.inv.slots[inventory::OFFHAND].is_shield());
+        let name = stack.info().name;
+        // (Shears cut a vine's tip before they ask what their data says.)
+        let done = if name == "shears" && self.shear_vine(id, slot, p) {
+            true
+        } else if let Some(t) = transformer_of(&stack) {
             // `playerHasBlockingItemUseIntent`: with a shield in the other hand the tool
             // waits for a sneaking click. (Honeycomb then goes by `HoneycombItem.useOn`, which
             // leaves the block's shape alone.)
-            let waits = hand == 0 && !sneaking && pl.inv.slots[inventory::OFFHAND].is_shield();
-            if waits && stack.info().name != "honeycomb" {
+            let waits = hand == 0 && !sneaking && shield;
+            if waits && name != "honeycomb" {
                 return false;
             }
             let t = t.to_string();
@@ -313,11 +355,16 @@ impl Sim {
             } else if let Some(pl) = self.players.get_mut(&id).filter(|pl| pl.survival_like()) {
                 damage_item(pl, slot, cost.damage.max(0) as u16);
             }
+            if name == "powder_snow_bucket" {
+                // (`SolidBucketItem.useOn`: whatever it did, the snow is out.)
+                if let Some(pl) = self.players.get_mut(&id).filter(|pl| pl.survival_like()) {
+                    pl.inv.set(slot, stack_of("bucket"));
+                }
+            }
             true
         } else {
-            match stack.info().name {
-                "shears" => self.shear_vine(id, slot, p),
-                "potion" if is_water_bottle(&stack) => self.bottle_to_mud(id, slot, p, face),
+            match name {
+                "potion" | "splash_potion" | "lingering_potion" if is_water_bottle(&stack) => self.bottle_to_mud(id, slot, p, face),
                 _ => false,
             }
         };
@@ -332,13 +379,12 @@ impl Sim {
     /// (clicked on `face`) wins. `by`: the player using it; nobody for dispensers. The
     /// caller takes the cost off the item.
     pub(super) fn transform_block(&mut self, id: &str, p: P, face: u8, stack: &ItemStack, by: Option<i32>, reshape: bool) -> Option<Cost> {
-        let world = self.world.clone();
-        let get = |q: P| world.get_block(q[0], q[1], q[2]);
+        let dice = &mut crate::world::worldgen::rand::Random::legacy(fastrand::i64(..));
         for t in transform::transformer(id) {
             if !t.allows_face(face) {
                 continue;
             }
-            let Some(new) = t.new_state(&get, p) else { continue };
+            let Some(new) = t.new_state(&super::enchant_fx::Live(self), dice, p) else { continue };
             let updated = if t.update_from_neighbors && reshape { self.update_from_neighbour_shapes(new, p) } else { new };
             let old = self.bs(p);
             if let Some(table) = &t.loot {
@@ -355,10 +401,14 @@ impl Sim {
                 self.adv_block_used(id, super::commands::triggers::kind::ITEM_USED_ON_BLOCK, p, stack);
             }
             self.set_block_flags(p, updated, fl::ALL_IMMEDIATE);
-            if let Some(s) = t.sound.as_deref() {
-                self.java_sound_except(by, p, s);
+            if let Some(s) = &t.sound {
+                let usual = TOOL_SOUNDS.into_iter().find(|n| s.range.is_none() && s.id.strip_prefix("minecraft:") == Some(n));
+                match usual {
+                    Some(name) => self.java_sound_except(by, p, name),
+                    None => self.fx_sound_except(by, s, 4, center(p)),
+                }
                 // Mojang's server sends no sound but the shovel's.
-                if s == "item.shovel.flatten" {
+                if usual == Some("item.shovel.flatten") {
                     self.broadcast_near(center(p), 16.0, Event::LevelSound { pos: center(p), name: "item.use.on", extra: -1, state: updated, entity: "" });
                 }
             }

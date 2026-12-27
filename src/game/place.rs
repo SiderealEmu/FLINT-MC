@@ -32,6 +32,33 @@ pub struct Ctx {
     pub pitch: f32,
     /// Placing while sneaking (a chest then only joins the chest clicked).
     pub sneaking: bool,
+    /// Which way the dispenser faces that places it (`DirectionalPlaceContext`); None: a player does.
+    pub from: Option<u8>,
+}
+
+impl Ctx {
+    /// A dispenser that faces `facing` puts a block into `at`, as if `face` of what is there had
+    /// been clicked.
+    pub fn dispensed(at: [i32; 3], facing: u8, face: u8) -> Ctx {
+        // `getRotation`: a quarter turn for each `get2DDataValue`, which is -1 of up and down.
+        let yaw = match facing {
+            3 => 0.0,
+            4 => 90.0,
+            2 => 180.0,
+            5 => 270.0,
+            _ => -90.0,
+        };
+        Ctx { x: at[0], y: at[1], z: at[2], face, cursor: [0.5, 0.0, 0.5], yaw, pitch: 90.0, sneaking: false, from: Some(facing) }
+    }
+
+    /// `getHorizontalDirection`.
+    fn side(&self) -> u8 {
+        match self.from {
+            Some(d) if d > UP => d,
+            Some(_) => 2,
+            None => horizontal(self.yaw),
+        }
+    }
 }
 
 #[inline]
@@ -88,6 +115,16 @@ fn counter_clockwise(d: u8) -> u8 {
 /// Directions ordered by how directly the player looks along them (vanilla
 /// `BlockPlaceContext.getNearestLookingDirections`, with the clicked face first).
 fn nearest_looking(c: &Ctx, replace_clicked: bool) -> Vec<u8> {
+    if let Some(d) = c.from {
+        return Vec::from(match d {
+            UP => [0, 1, 2, 5, 3, 4],
+            2 => [0, 2, 5, 4, 1, 3],
+            3 => [0, 3, 5, 4, 1, 2],
+            4 => [0, 4, 3, 1, 2, 5],
+            5 => [0, 5, 3, 1, 2, 4],
+            _ => [0, 2, 5, 3, 4, 1],
+        });
+    }
     let (yaw, pitch) = (c.yaw.to_radians() as f64, c.pitch.to_radians() as f64);
     let v = [-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos()];
     let mut ds: Vec<(f64, u8)> = (0..6u8)
@@ -226,12 +263,13 @@ fn place_scaffolding(world: &World, c: &Ctx, block: u16) -> Option<Vec<Change>> 
     let get = |x: i32, y: i32, z: i32| world.get_block(x, y, z);
     let in_world = |y: i32| world.dim.contains_y(y);
     let takes = |s: u16| name(s) == "scaffolding" || can_be_replaced(s, block);
-    let (px, py, pz) = if takes(get(c.x, c.y, c.z)) { (c.x, c.y, c.z) } else { step(c.x, c.y, c.z, c.face) };
-    if !in_world(py) || !takes(get(px, py, pz)) {
+    let here = takes(get(c.x, c.y, c.z));
+    let (px, py, pz) = if here { (c.x, c.y, c.z) } else { step(c.x, c.y, c.z, c.face) };
+    if !here && c.from.is_some() || !in_world(py) || !takes(get(px, py, pz)) {
         return None;
     }
     let (px, py, pz) = if name(get(px, py, pz)) == "scaffolding" {
-        let dir = if c.sneaking { c.face } else if c.face == UP { horizontal(c.yaw) } else { UP };
+        let dir = if c.sneaking { c.face } else if c.face == UP { c.side() } else { UP };
         let mut q = step(px, py, pz, dir);
         let mut sideways = 0;
         loop {
@@ -465,6 +503,9 @@ fn place_multiface(world: &World, c: &Ctx, block: u16) -> Option<Vec<Change>> {
     let takes = |s: u16| if same(s) { DIR_NAMES.iter().any(|d| r.prop(s, d) == Some("false")) } else { can_be_replaced(s, block) };
     let clicked = world.get_block(c.x, c.y, c.z);
     let replace_clicked = takes(clicked);
+    if !replace_clicked && c.from.is_some() {
+        return None;
+    }
     let (px, py, pz) = if replace_clicked { (c.x, c.y, c.z) } else { step(c.x, c.y, c.z, c.face) };
     if !world.dim.contains_y(py) {
         return None;
@@ -599,6 +640,9 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
         return can_survive(world, c.x, c.y, c.z, s).then(|| vec![(c.x, c.y, c.z, s)]);
     }
     let replace_clicked = can_be_replaced(clicked, block);
+    if !replace_clicked && c.from.is_some() {
+        return None;
+    }
     let (px, py, pz) = if replace_clicked { (c.x, c.y, c.z) } else { step(c.x, c.y, c.z, c.face) };
     let target = world.get_block(px, py, pz);
     if !world.dim.contains_y(py) {
@@ -615,7 +659,7 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
     let water = is_water_source(target);
     let face = c.face;
     let look = nearest_looking(c, replace_clicked);
-    let h = horizontal(c.yaw);
+    let h = c.side();
     let set = |s: u16, k: &str, v: &str| r.with_prop(s, k, v);
     let mut s = block;
 
@@ -838,6 +882,8 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             // A jukebox under a chest plays the chest's discs (`JukeboxBlock.getStateForPlacement`).
             "JukeboxBlock" => s = set(s, "playlist_mode", if super::blockfx::playlist_chest(world.get_block(px, py + 1, pz)) { "true" } else { "false" }),
             "ConcretePowderBlock" => s = super::sim::falling::concrete_placement(&|q| world.get_block(q[0], q[1], q[2]), [px, py, pz], s),
+            // (`getNearestLookingVerticalDirection` asks a player: nothing comes of it without one.)
+            "PointedDripstoneBlock" | "IcicleBlock" | "SulfurSpikeBlock" if c.from.is_some() => return None,
             "PointedDripstoneBlock" | "IcicleBlock" | "SulfurSpikeBlock" => {
                 s = super::sim::speleothem::placement(&|q| world.get_block(q[0], q[1], q[2]), [px, py, pz], s, c.pitch >= 0.0, c.sneaking)?;
             }
@@ -964,6 +1010,7 @@ fn look_any(c: &Ctx) -> u8 {
 fn ceiling_hanging_sign(world: &World, c: &Ctx, block: u16, [px, py, pz]: [i32; 3]) -> u16 {
     let r = registry();
     let above = world.get_block(px, py + 1, pz);
+    // (By the angle, not `side`: a dispenser that looks up or down counts as looking east.)
     let h = horizontal(c.yaw);
     let full_below = r.shapes[r.info(above).shape as usize].iter().any(|b| b[0] <= 0.0 && b[1] <= 0.0 && b[2] <= 0.0 && b[3] >= 1.0 && b[5] >= 1.0);
     let mut attached = !full_below || c.sneaking;

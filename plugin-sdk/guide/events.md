@@ -32,8 +32,17 @@ server::hear_with("on_block_break", &["gems:drill"])?;   // what is in the main 
 ```
 
 This is for `on_interact`, `on_item_release` and `on_consume` (the item that is used) and for `on_block_break`,
-`on_block_hit` and `on_swing` (what is in the main hand). With `on_interact` it leaves out clicks on your own blocks
-with something else in the hand, so don't use it there if you need those. An empty list brings all of them back.
+`on_block_hit` and `on_swing` (what is in the main hand). An empty list brings all of them back.
+
+A plugin with blocks of its own says the same of those, whatever is in the hand:
+
+```rust
+server::hear_on("on_interact", &["gems:*"])?;            // clicks on this plugin's blocks
+server::hear_on("on_block_break", &["#minecraft:beds"])?; // and beds that somebody breaks
+```
+
+This is for `on_interact`, `on_block_hit` and `on_block_break`. Said together with `hear_with` for the same event,
+one of the two is enough: it comes with your items on any block, and on your blocks with any item.
 
 | Method | When | Can cancel |
 | --- | --- | --- |

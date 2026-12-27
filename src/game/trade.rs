@@ -282,11 +282,11 @@ pub fn write_java_offers(offers: &[Offer], level: i32, xp: i32, show_progress: b
 
 // ---------------------------------------------------------------- the data pack's trades
 
-/// `ItemStackTemplate`: {id, count, components} in JSON.
+/// `ItemStackTemplate`: {id, count, components} in JSON. Nothing where there cannot be such a stack.
 fn template(v: &Value) -> ItemStack {
     let Some(id) = v["id"].as_str().and_then(items::item_id) else { return ItemStack::EMPTY };
     let patch = (!v["components"].is_null()).then(|| codec::of_json(|| component_format::patch_of(&v["components"])));
-    ItemStack::with_patch(id, v["count"].as_u64().unwrap_or(1).clamp(1, 99) as u8, patch)
+    super::recipe::made(id, v["count"].as_u64().unwrap_or(1).clamp(1, 99) as u8, None, patch.as_ref())
 }
 
 /// `TradeCost.toItemCost`: the count drawn, plus what the given item adds, kept within a
@@ -299,7 +299,7 @@ fn trade_cost(v: &Value, ctx: &loot::Ctx, additional: i32) -> Option<Cost> {
     // (How many of a plugin's item make a stack is one of its components.)
     let own = one.components.is_some().then(|| one.stack()).filter(|s| crate::plugin::content::item_id_of(s).is_some());
     let max = own.map_or(items::item(item).max_stack, |s| s.max_stack()) as i64;
-    Some(Cost { count: (count as i64 + additional as i64).clamp(0, max) as i32, ..one })
+    Some(Cost { count: i64::from(count.wrapping_add(additional)).clamp(0, max) as i32, ..one })
 }
 
 /// The parts of a trade that the loot code uses, as vanilla's codecs read them: the numbers in an item's data are
@@ -323,7 +323,7 @@ pub fn roll_trade(t: &Value, ctx: &loot::Ctx) -> Option<Offer> {
         let mut others: Vec<&Value> = others.iter().collect();
         while !others.is_empty() {
             let drawn = others.remove(ctx.random.below(others.len()));
-            if let Some(offer) = roll_trade(drawn, ctx) {
+            if let Some(offer) = roll_trade(drawn, ctx).filter(|o| !o.sell.is_empty()) {
                 return Some(offer);
             }
         }
@@ -332,10 +332,8 @@ pub fn roll_trade(t: &Value, ctx: &loot::Ctx) -> Option<Offer> {
     if !t["merchant_predicate"].is_null() && !loot::test_condition(&t["merchant_predicate"], ctx) {
         return None;
     }
+    // (Larger than a stack it is nothing: such an offer is drawn, but nobody is shown it, `roll_group`.)
     let mut result = template(&t["gives"]);
-    if result.is_empty() {
-        return None;
-    }
     if !t["given_item_modifier"].is_null() {
         result = loot::Modifier::of(&t["given_item_modifier"]).apply(ctx, result);
         if result.is_empty() {
@@ -344,15 +342,15 @@ pub fn roll_trade(t: &Value, ctx: &loot::Ctx) -> Option<Offer> {
     }
     let mut additional = 0;
     if let Some(v) = result.component("additional_trade_cost").and_then(Tag::as_i64) {
-        additional += v as i32;
+        additional = v as i32;
         result.remove_component("additional_trade_cost");
     }
-    if let Some(set) = t["double_trade_price_enchantments"].as_str() {
-        let doubled = loot::registry_ids("enchantment", set);
+    if !t["double_trade_price_enchantments"].is_null() {
+        let doubled = of_set("enchantment", &t["double_trade_price_enchantments"]);
         let stored = enchant::read(&result, "stored_enchantments");
         let all = enchant::all();
         if stored.iter().any(|(id, _)| doubled.iter().any(|d| d == all[*id as usize].key)) {
-            additional *= 2;
+            additional = additional.wrapping_mul(2);
         }
     }
     let buy = trade_cost(&t["wants"], ctx, additional).filter(|c| c.count >= 1)?;
@@ -384,8 +382,13 @@ fn groups_of(ts: &Value) -> &[Value] {
 
 /// The trades a trade set, or a group of it, is drawn from.
 fn drawn_from(ts: &Value) -> Vec<String> {
-    match &ts["trades"] {
-        Value::String(s) => loot::registry_ids("villager_trade", s),
+    of_set("villager_trade", &ts["trades"])
+}
+
+/// What a set of a registry's entries holds: a tag, one entry or a list of them.
+fn of_set(registry: &str, set: &Value) -> Vec<String> {
+    match set {
+        Value::String(s) => loot::registry_ids(registry, s),
         Value::Array(l) => l.iter().filter_map(|v| v.as_str()).map(|s| s.strip_prefix("minecraft:").unwrap_or(s).to_string()).collect(),
         _ => Vec::new(),
     }
@@ -412,7 +415,9 @@ fn roll_group(ts: &Value, ctx: &loot::Ctx, offers: &mut Vec<Offer>) {
         let offer = loot::json("villager_trade", &pool[roll]).and_then(|t| roll_trade(&t, ctx));
         match offer {
             Some(o) => {
-                offers.push(o);
+                if !o.sell.is_empty() {
+                    offers.push(o);
+                }
                 found += 1;
                 if !duplicates {
                     pool.remove(roll);
@@ -503,7 +508,7 @@ fn told(id: &str, trader: &str, level: u8, chance: f64) -> Option<Known> {
     let mut any = (*t).clone();
     any["merchant_predicate"] = Value::Null;
     let offers = |t: &Value, tries: i64| -> Vec<Offer> {
-        (1..=tries).filter_map(|seed| roll_trade(t, &loot::Ctx { additional_cost: true, random: loot::Rand::seeded(seed), ..Default::default() })).collect()
+        (1..=tries).filter_map(|seed| roll_trade(t, &loot::Ctx { additional_cost: true, random: loot::Rand::seeded(seed), ..Default::default() })).filter(|o| !o.sell.is_empty()).collect()
     };
     let mut made = offers(&any, if is_fixed(&t) { 1 } else { TRIES });
     if made.is_empty() {
@@ -712,6 +717,30 @@ mod tests {
         // No more than a stack of them.
         t[ONE_OF][0]["wants"]["count"] = 40.into();
         assert_eq!(roll_trade(&t, &loot::Ctx::default()).unwrap().buy.count, 16);
+    }
+
+    /// More than a stack is nothing at all (such an offer is drawn, but not made), and enchantments that double
+    /// a price may be named one by one as well as by a tag.
+    #[test]
+    fn odd_trades_are_worked_out_as_in_vanilla() {
+        let mut t = serde_json::json!({"wants": {"id": "emerald", "count": 3}, "gives": {"id": "iron_sword", "count": 2}});
+        assert!(roll_trade(&t, &loot::Ctx::default()).unwrap().sell.is_empty());
+        let mut offers = Vec::new();
+        roll_group(&serde_json::json!({"trades": ["farmer/1/wheat_emerald"], "amount": 1}), &loot::Ctx::default(), &mut offers);
+        assert_eq!(offers.len(), 1);
+        t["gives"] = serde_json::json!({"id": "book"});
+        t["given_item_modifier"] = serde_json::json!({"type": "enchant_randomly", "options": "mending", "include_additional_cost_component": true});
+        let mut price = |doubled: Value| {
+            t["double_trade_price_enchantments"] = doubled;
+            let o = roll_trade(&t, &loot::Ctx { additional_cost: true, random: loot::Rand::seeded(3), ..Default::default() }).unwrap();
+            assert_eq!(o.sell.component("additional_trade_cost"), None);
+            o.buy.count
+        };
+        let added = price(serde_json::json!(["sharpness"])) - 3;
+        assert!((5..=19).contains(&added), "{added}");
+        for doubled in [serde_json::json!(["sharpness", "minecraft:mending"]), "mending".into(), "#treasure".into()] {
+            assert_eq!(price(doubled), 3 + 2 * added);
+        }
     }
 
     /// A number in the data that a modifier gives is as small as it can be, as in the item itself.

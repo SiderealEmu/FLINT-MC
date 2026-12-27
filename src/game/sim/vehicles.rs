@@ -23,7 +23,7 @@ impl Sim {
     /// fluid within reach), facing the way the player does, unless something is in the way.
     /// `hit` is the spot a Bedrock client says it clicked; Java clients leave the ray to the
     /// server. Returns whether a boat was placed.
-    pub(super) fn use_boat_item(&mut self, id: i32, hand: u8, ty: u16, hit: Option<[f64; 3]>) -> bool {
+    pub(super) fn use_boat_item(&mut self, id: i32, hand: u8, hit: Option<[f64; 3]>) -> bool {
         let Some(p) = self.players.get(&id) else { return false };
         if p.dead || p.gamemode == 3 {
             return false;
@@ -52,7 +52,7 @@ impl Sim {
         if !self.may_interact(id, [at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32]) {
             return false;
         }
-        let Some(m) = self.boat_from_item(ty, &stack, at, yaw, SpawnReason::SpawnItemUse) else { return false };
+        let Some(m) = self.boat_from_item(&stack, at, yaw, SpawnReason::SpawnItemUse) else { return false };
         // level.noCollision(boat, box): blocks, and the entities a boat collides with
         // (solid or pushable ones, the player included).
         let bb = m.bb();
@@ -83,11 +83,8 @@ impl Sim {
     /// The boat an item stack makes (`BoatItem.getBoat`, `PlaceBoatDispenseBehavior`): the
     /// type its `entity_data` names (the item's own boat otherwise), with the item's custom
     /// name and entity data (`EntityType.createDefaultStackConfig`). Not yet in the world.
-    fn boat_from_item(&mut self, ty: u16, stack: &ItemStack, at: [f64; 3], yaw: f32, reason: SpawnReason) -> Option<Mob> {
-        let ty = match mob::from_item::data_type(stack) {
-            Some(t) => t.filter(|&t| boat::is_boat(t))?,
-            None => ty,
-        };
+    fn boat_from_item(&mut self, stack: &ItemStack, at: [f64; 3], yaw: f32, reason: SpawnReason) -> Option<Mob> {
+        let (ty, _) = mob::own::made_by(stack).filter(|m| boat::is_boat(m.0))?;
         let mut m = Mob::new(ty, self.alloc_id(), at, reason);
         mob::from_item::apply_components(&mut m, stack);
         m = mob::from_item::apply_entity_data(m, stack, true);
@@ -102,11 +99,12 @@ impl Sim {
     }
 
     /// `PlaceBoatDispenseBehavior`: a dispenser sets a boat on the water in front of it (or
-    /// on the water below the air in front), pointing the way the dispenser faces. Returns
-    /// whether a boat was placed; otherwise the item is dropped like any other.
+    /// on the water below the air in front), pointing the way the dispenser faces. Which boat it is
+    /// is up to the item's `entity_data`. Returns whether one was placed; otherwise the item is
+    /// dropped like any other.
     pub(super) fn dispense_boat(&mut self, p: [i32; 3], facing: u8, stack: &ItemStack) -> bool {
         use super::update::{EAST, NORTH, SOUTH, WEST};
-        let Some(ty) = Self::boat_of_item(stack.info().name) else { return false };
+        let Some((ty, _)) = mob::own::made_by(stack).filter(|m| boat::is_boat(m.0)) else { return false };
         let (dx, dy, dz) = place::DIRS[facing as usize];
         let step = [dx, dy, dz];
         let width = mob::types::get(ty).width as f64;
@@ -131,7 +129,7 @@ impl Sim {
             EAST => 270.0,
             _ => 270.0,
         };
-        let Some(m) = self.boat_from_item(ty, stack, at, yaw, SpawnReason::Dispenser) else { return false };
+        let Some(m) = self.boat_from_item(stack, at, yaw, SpawnReason::Dispenser) else { return false };
         self.add_mob(m);
         true
     }

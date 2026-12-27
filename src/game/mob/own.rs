@@ -36,6 +36,13 @@ pub fn hatched_by(s: &ItemStack) -> Option<(u16, Option<&'static OwnMob>)> {
     }
 }
 
+/// The entity an item makes, whatever item it is (`TypedEntityData.getType`): what its
+/// `entity_data` names, which eggs, boats and carts have from the start.
+pub fn made_by(s: &ItemStack) -> Option<(u16, Option<&'static OwnMob>)> {
+    let of_plugin = || hatched_by(s).filter(|(_, own)| own.is_some() && s.component("entity_data").is_none());
+    of_plugin().or_else(|| named(s.whole_component("entity_data")?.as_compound()?.str("id")?))
+}
+
 /// What an entity id stands for: one of the game's types, and the plugin's mob if it is one.
 pub fn named(name: &str) -> Option<(u16, Option<&'static OwnMob>)> {
     match types::by_name(name.strip_prefix("minecraft:").unwrap_or(name)) {

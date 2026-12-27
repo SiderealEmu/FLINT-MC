@@ -73,15 +73,27 @@ impl Sim {
 
     /// A horn held up its full time (`LivingEntity.completeUsingItem`).
     pub(super) fn horn_tick(&mut self, id: i32, used: u64) {
-        let held = self.players.get(&id).and_then(|p| Some((p, p.using.as_ref()?))).map(|(p, u)| if u.hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] });
-        if held.and_then(horn_of).is_none_or(|horn| used >= horn.ticks as u64) {
+        let Some(p) = self.players.get(&id) else { return };
+        let Some(u) = p.using.as_ref() else { return };
+        let held = if u.hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
+        if horn_of(held).is_none_or(|horn| used >= horn.ticks as u64) {
+            self.use_ran_out(id);
             self.stop_using(id);
         }
     }
 
+    /// `ServerPlayer.completeUsingItem`: a Java client is told that what it holds up has been
+    /// in use for as long as it can be.
+    pub(super) fn use_ran_out(&self, id: i32) {
+        let Some(p) = self.players.get(&id).filter(|p| p.snap.edition == Edition::Java) else { return };
+        let Some(u) = p.using.as_ref() else { return };
+        let stack = if u.hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
+        p.send(Event::Fx(Fx::UseRanOut { stack: Box::new(stack.clone()) }));
+    }
+
     /// A horn lowered, at its end or before: Bedrock clients are told the use is over.
     pub(super) fn horn_ends(&self, id: i32, u: &Using) {
-        let Some(p) = self.players.get(&id).filter(|_| items::item(u.item).name == "goat_horn") else { return };
+        let Some(p) = self.players.get(&id).filter(|p| p.snap.edition == Edition::Bedrock && items::item(u.item).name == "goat_horn") else { return };
         let stack = if u.hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
         p.send(Event::Fx(Fx::UseRanOut { stack: Box::new(stack.clone()) }));
     }

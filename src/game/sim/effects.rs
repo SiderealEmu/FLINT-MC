@@ -336,9 +336,9 @@ impl Sim {
                 Consume::Teleport { diameter, directional } => self.teleport_randomly(id, *diameter as f64, *directional),
                 Consume::Sound(s) => {
                     // `PlaySoundConsumeEffect`: at the middle of the block it stands in.
-                    let (Some(p), Some(java)) = (self.players.get(&id), crate::game::item_ways::kept_sound(s.strip_prefix("minecraft:").unwrap_or(s))) else { continue };
+                    let Some(p) = self.players.get(&id) else { continue };
                     let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z].map(|c| c.floor() + 0.5);
-                    self.broadcast_near(pos, 16.0, Event::MobSound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0, source: 7, entity: "minecraft:player", baby: false, block: 0 });
+                    self.sound_as(PLAYERS, None, pos, s, 1.0, 1.0);
                 }
             }
         }

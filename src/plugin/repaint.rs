@@ -135,6 +135,12 @@ pub fn on_bedrock(java: &str) -> Option<&'static str> {
     Some(table.twins[*table.java.get(java)?].bedrock.as_str())
 }
 
+/// The same, only where Bedrock's lies as Java's does and is as solid.
+pub fn same_on_bedrock(java: &str) -> Option<&'static str> {
+    let twin = &table().twins[*table().java.get(java)?];
+    (twin.how == How::Same).then_some(twin.bedrock.as_str())
+}
+
 /// Whether Java's game has a picture of this name, though Bedrock has none like it.
 fn only_java(name: &str) -> bool {
     table().only_java.contains(name)

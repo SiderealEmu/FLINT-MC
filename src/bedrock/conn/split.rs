@@ -332,6 +332,7 @@ impl Conn {
         sub.look_pack = self.look_pack;
         sub.look_parts = self.look_parts;
         sub.own_hand = self.own_hand;
+        sub.own_hull = self.own_hull;
         sub.titles.on = self.titles.on;
         // No key exchange and no resource packs for a sub-client: login success, then the game.
         sub.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_LOGIN_SUCCESS));

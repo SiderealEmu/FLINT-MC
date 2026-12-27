@@ -141,14 +141,13 @@ pub fn try_set(s: u16, name: &str, value: &str) -> u16 {
     }
 }
 
-/// `withPropertiesOf`: copies the properties both states have.
+/// `withPropertiesOf`: copies the properties both states have. (Those with the same values: the `facing` of
+/// a barrel, which can look up, is another one than that of stairs.)
 pub fn with_properties_of(s: u16, from: u16) -> u16 {
     let r = registry();
-    let mut out = s;
-    for (k, v) in r.props(from) {
-        out = try_set(out, k, v);
-    }
-    out
+    let (of, to) = (&r.block_of(from).props, &r.block_of(s).props);
+    let same = |k: &str| to.iter().any(|p| p.name == k && of.iter().any(|q| q.name == k && q.values == p.values));
+    r.props(from).fold(s, |out, (k, v)| if same(k) { r.with_prop(out, k, v) } else { out })
 }
 
 impl StateP {

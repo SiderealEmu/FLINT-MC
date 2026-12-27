@@ -47,7 +47,7 @@ const DRAWN: f64 = 0.9375 / 16.0;
 /// Seconds an animation takes to take the body over, and to give it back before its end.
 const FADE_IN: f32 = 0.08;
 const FADE_OUT: f32 = 0.15;
-const CHANNEL: &str = "flint:animations";
+pub const CHANNEL: &str = "flint:animations";
 const PLAY_CHANNEL: &str = "flint:animate";
 /// The channel the companion mod answers on that it plays them, with the version it read.
 const ANSWER_CHANNEL: &str = "flint:animated";
@@ -319,7 +319,16 @@ pub fn play_payload(id: i32, play: Option<usize>) -> Vec<u8> {
     b
 }
 
-/// Whether a configuration custom payload is the companion mod's answer that it plays them.
+/// The payload that says there are none any more.
+pub fn no_moves() -> Vec<u8> {
+    let mut b = Vec::new();
+    b.str(CHANNEL);
+    b.var(VERSION);
+    b.var(0);
+    b
+}
+
+/// Whether a custom payload is the companion mod's answer that it plays them.
 pub fn answers(data: &[u8]) -> bool {
     let mut r = crate::net::buf::Reader::new(data);
     matches!((r.str(64), r.var()), (Ok(ANSWER_CHANNEL), Ok(VERSION)))

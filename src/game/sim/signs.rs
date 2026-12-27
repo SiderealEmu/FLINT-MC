@@ -299,7 +299,7 @@ impl Sim {
     /// `sign_text_front`, `sign_text_back` and `waxed` components (blank and unwaxed on a
     /// plain sign), whatever block entity data the item also had. Then `setPlacedBy`: the
     /// editor opens on the front.
-    pub(super) fn sign_placed(&mut self, id: i32, pos: P, stack: &ItemStack) {
+    pub(super) fn sign_placed(&mut self, by: Option<i32>, pos: P, stack: &ItemStack) {
         let Some((ty, mut be)) = self.sign_entity(pos) else { return };
         for (front, component) in [(true, "sign_text_front"), (false, "sign_text_back")] {
             let text = match stack.component(component) {
@@ -310,7 +310,10 @@ impl Sim {
         }
         be.insert("is_waxed", Tag::Byte(stack.component("waxed").is_some() as i8));
         self.sign_store(pos, ty, be.clone());
-        if be.int("is_waxed").unwrap_or(0) == 0 && SignText::read(&be, true).editable(self.filters(id)) {
+        if let Some(id) = by
+            && be.int("is_waxed").unwrap_or(0) == 0
+            && SignText::read(&be, true).editable(self.filters(id))
+        {
             self.sign_open(id, pos, true);
         }
     }

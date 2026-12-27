@@ -111,6 +111,8 @@ pub struct Record {
     look_parts: Option<crate::looks::bedrock::Parts>,
     /// Which hand for displays the client has in its packs (`hand::mark`), 0 for none.
     own_hand: u64,
+    /// The same of whole pieces of moving structures (`hull::mark`).
+    own_hull: u64,
     /// The pack that draws pictures, if the client has it: its id (another server may have
     /// another one, which this client does not).
     pictures: String,
@@ -413,6 +415,7 @@ impl Conn {
             if m.form != super::Form::Hidden {
                 actors.push(crate::bedrock::mobs::actor(i, m) as i64);
             }
+            actors.extend(m.plate(i).map(|p| p as i64));
             if m.tag.is_some() {
                 actors.push(crate::bedrock::mobs::tag_actor(i) as i64);
             }
@@ -479,6 +482,7 @@ impl Conn {
             look_parts: Some(self.look_parts),
             keeps_land: self.keep.on,
             own_hand: if self.own_hand { super::super::hand::mark() } else { 0 },
+            own_hull: if self.own_hull { super::super::hull::mark() } else { 0 },
             pictures: if self.titles.on { pictures::pack().id.to_string() } else { String::new() },
             held_still: self.flight.still,
             in_scene: self.in_scene,
@@ -509,6 +513,7 @@ impl Conn {
         self.look_pack = look;
         self.look_parts = rec.look_parts.or(parts).unwrap_or_default();
         self.own_hand = rec.own_hand == super::super::hand::mark();
+        self.own_hull = rec.own_hull != 0 && rec.own_hull == super::super::hull::mark();
         self.tell_look();
         self.titles.on = !rec.pictures.is_empty() && rec.pictures == pictures::pack().id.to_string();
         if self.titles.on {

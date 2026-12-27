@@ -370,10 +370,7 @@ impl Sim {
     /// `entity_data` names (the item's own cart otherwise), with the stack's custom name
     /// and, for carts anyone may fill in, the rest of that data. Not yet in the world.
     fn cart_from_item(&mut self, stack: &ItemStack, at: [f64; 3], op: bool) -> Option<Mob> {
-        let ty = match mob::from_item::data_type(stack) {
-            Some(t) => t.filter(|&t| mc::is_minecart(t))?,
-            None => mc::of_item(stack.info().name)?,
-        };
+        let (ty, _) = mob::own::made_by(stack).filter(|m| mc::is_minecart(m.0))?;
         let mut m = Mob::new(ty, self.alloc_id(), at, SpawnReason::Dispenser);
         mob::from_item::apply_components(&mut m, stack);
         m = mob::from_item::apply_entity_data(m, stack, op);

@@ -172,3 +172,27 @@ fn a_plugin_hears_of_clicks_with_its_items() {
     assert_eq!(console(&mut s, "holding"), "Ok(())");
     assert_eq!([clicks(&mut s, ""), clicks(&mut s, "stone")], [1, 1]);
 }
+
+#[test]
+fn a_plugin_hears_of_clicks_on_its_blocks() {
+    let Some(mut s) = world("hear_on", "misbehave") else { return };
+    let (id, _rx) = join(&mut s, [2.5, -60.0, 2.5]);
+    let (stone, bell) = ([4, -60, 2], [4, -60, 3]);
+    for (at, block) in [(stone, "stone"), (bell, "bell")] {
+        s.world.set_block(at[0], at[1], at[2], crate::data::blocks::registry().block(block).unwrap().default);
+    }
+    let clicks = |s: &mut Sim, on: Option<[i32; 3]>| {
+        let calls = |s: &Sim| s.plugins.runtime().unwrap().loads().0[0].game.iter().find(|(what, _)| what.name() == "on_interact").map_or(0, |c| c.1.calls as u32);
+        let was = calls(s);
+        assert!(s.plugin_interact(id, 0, on));
+        calls(s) - was
+    };
+    let all = |s: &mut Sim| [Some(stone), Some(bell), None].map(|on| clicks(s, on));
+    assert_eq!(all(&mut s), [1, 1, 1], "all of them unless it says so");
+    assert_eq!(console(&mut s, "clicked bell"), "Ok(())");
+    assert_eq!(all(&mut s), [0, 1, 0]);
+    assert_eq!(console(&mut s, "clicked stonk"), "Err(\"there is no block stonk\")");
+    assert_eq!(all(&mut s), [0, 1, 0]);
+    assert_eq!(console(&mut s, "clicked"), "Ok(())");
+    assert_eq!(all(&mut s), [1, 1, 1]);
+}

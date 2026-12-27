@@ -2507,7 +2507,7 @@ impl Plugins {
     /// Other blocks are in the tags now.
     pub fn tags_changed(&mut self) {
         if let Some(rt) = &mut self.rt {
-            rt.changes_anew();
+            rt.kinds_anew();
         }
         self.refresh();
     }

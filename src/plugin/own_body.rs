@@ -21,7 +21,7 @@ use crate::skin::flatten::JavaSkin;
 use serde_json::{Value, json};
 use std::fmt::Write;
 
-const CHANNEL: &str = "flint:own_body";
+pub const CHANNEL: &str = "flint:own_body";
 const VERSION: i32 = 1;
 
 /// Where the eyes are in the model, in its pixels: 1.62 blocks up, at the size players have.
