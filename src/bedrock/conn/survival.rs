@@ -1902,9 +1902,10 @@ impl Conn {
     }
 
     /// The size of the player's own body, which the client collides with. A client shrinks
-    /// its player when it dies and does not grow it back by itself: Mojang's server sends
-    /// 0.2 x 0.2 at the death and 0.6 x 1.8 after the respawn. Without the second one the
-    /// player walks part of the way into blocks from then on (and suffocates in them).
+    /// its player when it dies or lies down in a bed and does not grow it back by itself:
+    /// Mojang's server sends 0.2 x 0.2 then and 0.6 x 1.8 after the respawn or on getting up.
+    /// Without the second one the player walks part of the way into blocks from then on (and
+    /// suffocates in them).
     pub(super) fn own_size(&mut self, width: f32, height: f32) {
         let id = self.id;
         self.send(SET_ACTOR_DATA, |b| {
@@ -2495,6 +2496,13 @@ impl Conn {
             b.uvar(0);
             b.uvar64(0);
         });
+        // The client shrinks its own player in bed too, and has to be told that it is up again.
+        if id == self.id {
+            match bed {
+                Some(_) => self.own_size(0.2, 0.2),
+                None => self.own_size(0.6, 1.8),
+            }
+        }
     }
 
     /// The player's own spawn point moved to a bed or anchor (SetSpawnPosition, player
