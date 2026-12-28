@@ -3,7 +3,8 @@
 Status: **built, and part of 0.9.** Mobs, redstone, water and lava think ahead on every core, the
 overworld, the Nether and the End tick side by side, and so do areas of one world that are far apart
 ([what is built](#what-is-built)). The rest of this page is the plan it came from, with what may
-still follow: more cores for a crowd in one place, and worlds over several machines. The
+still follow: worlds over several machines. More cores for a crowd in one place were
+[tried and measured](#a-crowd-in-one-place). The
 [coding rules](#coding-rules-for-every-thread-starting-now) at the end apply to all code.
 
 It is on by default. `multi_core_ticking = false` in flint.toml turns it off, and
@@ -806,6 +807,48 @@ together gain nothing and lose nothing. An empty cell was not measured. The play
 machine, and took very little of its processor. This table compares numbers of threads with one version of
 Flint. The tables above compare versions, on another machine, so the two do not go together.
 
+### A crowd in one place
+
+Folia and its relatives give a crowd in one place one core. Here its thinking is shared out: what stays on one core are the mobs
+whose thoughts were in vain, because somebody shoved them or moved where they looked, and the bookkeeping. In December 2026 it was
+measured what sharing out these mobs too would bring, with one player in the middle of a farm: 156 pens with 50 animals each,
+7,800 in all, four virtual cores.
+
+**How much is left to one core.** In pens that have settled 10 to 13 of 100 turns, in the first minute, while all still shove
+their way apart, 35 to 40.
+
+**What was tried: second thoughts.** After the first thoughts it is known who will shove whom and who moves where. Whoever is
+touched by that thinks again, on all cores, on a picture in which those before it have had their turns already, and waits for
+those before it that are thinking again themselves. (Block-STM and Calvin run transactions in a given order like this.) Mobs shoved
+a moment ago skip the first thought. In their turns the thoughts are checked as ever, so the world stays the same: the first version
+passed the test with 24 kinds of mobs, every thought compared with the turn itself. Later ones were only timed.
+
+**What it brought.** 1 to 3 of 100 turns were left to one core. But the tick was as long as before in settled pens and in a horde of
+1,200 zombies, and only about 8 to 10 in 100 shorter in restless pens. A thought costs a core about twice as much as the turn itself
+(the copy, the notes, memory that another core wrote last), so four cores gain little on what one does in place, and finding out who
+waits for whom takes time too. By the times measured it might be 15 to 20 in 100 with eight cores or more; that was not tried. It would have
+been some 800 lines at the heart of the mobs' tick, so it was left out.
+
+**What was built instead** helps with one core as well. Every mob asks in every tick who touches it, and looked at everybody in
+the 16 x 16 blocks around it for that. Their boxes now lie side by side in single precision, a hair too large, and eight are
+compared at once (src/game/mob/boxes.rs); only who is left is looked at exactly. Each column also knows which types it has, so a
+zombie that looks for villagers passes over columns with zombies only.
+
+Milliseconds a tick, the middle of three to seven runs in turns, one player in each scene, four virtual cores. Runs differ by
+some hundredths:
+
+| Scene | One core before | Now | Four cores before | Now |
+|---|---:|---:|---:|---:|
+| 156 pens of 50 animals | 40.0 | 33.5 | 31.2 | 27.3 |
+| 1,200 zombies pushing at 40 villagers behind fences | 7.0 | 6.0 | 6.4 | 5.5 |
+| 900 cows in one pen | 4.8 | 3.7 | 4.8 | 3.8 |
+| 1,890 packed farm animals | 8.8 | 8.1 | 7.1 | 6.4 |
+| 30 redstone machines | 2.3 | 2.3 | 2.4 | 2.4 |
+| Natural land, nothing built | 1.1 | 1.1 | 1.1 | 1.1 |
+
+So several cores do help a single player too, but only beside many mobs. Where one core is enough, one core does the work, and
+machines alone gain nothing from more of them.
+
 ## Build stages
 
 Each stage ships on its own, keeps the one-core result, and is checked by the tests above.
@@ -816,7 +859,7 @@ Each stage ships on its own, keeps the one-core result, and is checked by the te
 | 1. Think in parallel | Mob thinking, what clients are told of mobs, spawning, which blocks have a random tick (all **built**); who sees which mob, encoding on all cores | Low: no shared writes |
 | 2. Light pass and levels | Light in one pass after the tick and the three levels side by side when nothing travels (both **built**); light on all cores | Medium |
 | 3 and 4. Areas | Areas of one world side by side, with their entities, machines, random ticks and players' turns (**built**, instead of the ledger and tickets planned above: simpler, and as exact) | High: the core of the work |
-| Later, if a crowd in one place needs it | Ledger and tickets: wrappers, guard, undo record, a scheduler within one area | High |
+| Not planned ([why](#a-crowd-in-one-place)) | Ledger and tickets: wrappers, guard, undo record, a scheduler within one area | High |
 | 5. Machines | Shards, ghost rims, moving borders, front tier | Its own project |
 
 Targets to accept a stage (to be measured, not promised): with one worker, no more than a
