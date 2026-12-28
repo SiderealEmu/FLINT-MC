@@ -40,6 +40,7 @@ mod cmd;
 mod farewell;
 mod held;
 mod lists_again;
+mod low_pictures;
 mod mod_told;
 mod new_mount;
 mod pack_again;
@@ -1842,6 +1843,8 @@ struct Play {
     /// client forget them before it sends its own.
     tab: HashSet<Uuid>,
     bossbars: bossbars::BossBars,
+    /// Pictures over the hearts and the hunger bar.
+    low: low_pictures::Low,
     /// The picture a plugin fills the screen with.
     full: full_picture::Full,
     objectives: HashSet<String>,
@@ -1968,6 +1971,7 @@ impl Play {
             debug: 0,
             tab: HashSet::new(),
             bossbars: Default::default(),
+            low: Default::default(),
             full: Default::default(),
             objectives: HashSet::new(),
             teams: HashSet::new(),
@@ -2060,7 +2064,7 @@ impl Play {
         second.tick().await;
         let (mut received, mut average) = (0u32, 0f32);
         loop {
-            let deadline = self.tune_deadline().into_iter().chain(self.slow_tap).chain(self.sparks.deadline()).min();
+            let deadline = self.tune_deadline().into_iter().chain(self.slow_tap).chain(self.sparks.deadline()).chain(self.low.deadline()).min();
             // Whoever says too much is not listened to for a moment (`Pace`).
             let deaf = self.c.pace.wait();
             tokio::select! {
@@ -2160,6 +2164,7 @@ impl Play {
             self.stay_turn();
             self.sparks_turn();
             self.slow_tap_over();
+            self.low_turn();
             self.c.flush().await?;
             if self.kicked {
                 return Ok(());

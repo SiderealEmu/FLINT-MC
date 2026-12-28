@@ -117,7 +117,7 @@
     "a player has it, and so has an entity: `uuid`": "get-uuid get-unique-id uuid",
     "a player has it, and so has an entity: `name`. By their UUID {get-known-player} has it, also of somebody who is away": "get-name get-player-name player-name get-offline-player-name offline-name",
     "an entity has it: `kind`": "get-entity-type get-mob-type",
-    "a player has it: `food`": "get-food get-food-level get-hunger get-saturation",
+    "a player has it: `food`, and {get-hunger} says how much saturation is behind it": "get-food get-food-level get-saturation get-exhaustion",
     "a player has it: `level`": "get-level get-exp get-xp get-experience get-experience-level get-total-experience",
     "a player has it: `{.game-mode}`": "get-game-mode",
     "a player has it: `sneaking`": "is-sneaking is-crouching is-shifting",

@@ -95,6 +95,23 @@ pub fn change(pictures: &[ScreenPicture], there: bool) -> Option<BossOp> {
     }
 }
 
+pub fn same(a: &ScreenPicture, b: &ScreenPicture) -> bool {
+    (a.width, a.height, a.corner as u8, a.x, a.y) == (b.width, b.height, b.corner as u8, b.x, b.y) && a.pixels == b.pixels
+}
+
+/// Whether a picture lies over the hearts or the hunger bar.
+pub fn on_a_bar(p: &ScreenPicture) -> bool {
+    matches!(p.corner, ScreenCorner::Hearts | ScreenCorner::HungerBar)
+}
+
+/// The row of hearts and that of drumsticks: their size, how far their upper left corners are from
+/// the middle of the screen, and in which row of the font they begin when it is written above the
+/// hotbar. (`Gui`: the rows are 39 pixels from the bottom, that text's line 72 and not 3 from the top.)
+pub const BAR_SIZE: [u8; 2] = [81, 9];
+const HEARTS_LEFT: i32 = -91;
+const HUNGER_LEFT: i32 = 10;
+const BAR_ROW: usize = 72 - 39 + 3;
+
 /// The boss bar that carries a picture over the whole screen.
 pub const FULL_BAR: Uuid = Uuid::from_u128(0xF117_B1C7_BA27_0000_0000_0000_0000_0000);
 
@@ -198,7 +215,12 @@ pub fn check(p: &ScreenPicture) -> Result<(), String> {
     if p.pixels.len() != n {
         return Err(format!("{}x{} is {n} pixels, not {}", p.width, p.height, p.pixels.len()));
     }
-    if p.y > DOWN {
+    if on_a_bar(p) {
+        let [w, h] = BAR_SIZE.map(i32::from);
+        if p.x < 0 || p.x > w || p.x + i32::from(p.width) > w || i32::from(p.y) + i32::from(p.height) > h {
+            return Err(format!("a picture over the hearts or the hunger bar lies within {w}x{h} pixels, not {}x{} at {} {}", p.width, p.height, p.x, p.y));
+        }
+    } else if p.y > DOWN {
         return Err(format!("a picture starts at most {DOWN} pixels from the top, not {}", p.y));
     }
     let mut colors: Vec<u32> = p.pixels.iter().filter(|c| solid(**c)).map(|c| c & 0xff_ffff).collect();
@@ -250,6 +272,29 @@ fn solid(argb: u32) -> bool {
     argb >> 31 == 1
 }
 
+/// The text above the hotbar that draws the (checked) pictures over the bars, together with what is
+/// written there, `words` wide. That text stands in the middle, so its half has to be known.
+pub fn low_text(pictures: &[ScreenPicture], words: Option<(&Text, i32)>) -> Text {
+    let mut parts = Vec::new();
+    // Behind the words, which begin half their width (cut to a whole pixel) left of the middle.
+    let end = words.map_or(0, |(_, wide)| wide - wide / 2);
+    let mut at = end;
+    for p in pictures {
+        let left = if matches!(p.corner, ScreenCorner::Hearts) { HEARTS_LEFT } else { HUNGER_LEFT };
+        draw(&Grid { width: p.width as usize, height: p.height as usize, pixels: &p.pixels, scale: 1 }, left + p.x, BAR_ROW + p.y as usize, &mut at, &mut parts);
+    }
+    let marks = line(parts, at, end);
+    let Some((words, _)) = words else { return marks };
+    let mut root = Compound::new();
+    root.insert("text", Tag::String(String::new()));
+    let words = match &words.0 {
+        Tag::String(s) => part(s.clone(), None),
+        t => t.clone(),
+    };
+    root.insert("extra", Tag::List(10, vec![words, marks.0]));
+    Text(Tag::Compound(root))
+}
+
 /// The line of text that draws (checked) pictures, a later one over the ones before.
 pub fn text<'a>(pictures: impl Iterator<Item = &'a ScreenPicture>) -> Text {
     let mut parts = Vec::new();
@@ -257,13 +302,14 @@ pub fn text<'a>(pictures: impl Iterator<Item = &'a ScreenPicture>) -> Text {
     for p in pictures {
         let w = p.width as i32;
         let left = match p.corner {
+            ScreenCorner::Hearts | ScreenCorner::HungerBar => continue,
             ScreenCorner::TopLeft => -HALF + p.x.clamp(-1000, 1000),
             ScreenCorner::Top => p.x.clamp(-1000, 1000) - w / 2,
             ScreenCorner::TopRight => HALF - p.x.clamp(-1000, 1000) - w,
         };
         draw(&Grid { width: p.width as usize, height: p.height as usize, pixels: &p.pixels, scale: 1 }, left, p.y as usize, &mut at, &mut parts);
     }
-    line(parts, at)
+    line(parts, at, 0)
 }
 
 /// The same for a (checked) picture that fills the screen: it begins at the very top, in the
@@ -301,14 +347,14 @@ pub fn full_text(p: &FullPicture) -> Text {
     let mut parts = vec![part(s, Some(AROUND))];
     let opaque: Vec<u32> = p.pixels.iter().map(|c| c | 0xff00_0000).collect();
     draw(&Grid { width: p.width as usize, height: p.height as usize, pixels: &opaque, scale }, left, 0, &mut at, &mut parts);
-    line(parts, at)
+    line(parts, at, 0)
 }
 
-/// The whole line, its pen brought back from `at`.
-fn line(mut parts: Vec<Tag>, mut at: i32) -> Text {
-    // Back to where it began: a title without a width stands on the middle of the screen.
+/// The whole line, its pen brought back from `at` to where it began.
+fn line(mut parts: Vec<Tag>, mut at: i32, began: i32) -> Text {
+    // A title without a width stands on the middle of the screen.
     let mut s = String::new();
-    go(&mut s, &mut at, 0);
+    go(&mut s, &mut at, began);
     parts.push(part(s, None));
     let mut root = Compound::new();
     root.insert("text", Tag::String(String::new()));
@@ -435,6 +481,27 @@ pub(crate) mod tests {
         }
     }
 
+    /// The pixels of a text above the hotbar that stands in the middle and begins with words so
+    /// wide, by their place from the middle and the row of the font.
+    pub fn draw_low(t: &Text, words: i32) -> Vec<(i32, i32)> {
+        let c = t.0.as_compound().unwrap();
+        let marks = if words == 0 { c } else { c.list("extra").unwrap()[1].as_compound().unwrap() };
+        let mut at = words - words / 2;
+        let mut out = Vec::new();
+        for ch in marks.list("extra").unwrap().iter().flat_map(|p| p.as_compound().unwrap().str("text").unwrap().chars()) {
+            if (ch as usize) < 0x4E00 {
+                at += pen_move(ch as usize);
+            } else {
+                let n = ch as usize - 0x4E00;
+                assert_eq!((HEIGHTS[n % 24 / 6], WIDTHS[n % 6]), (1, 1));
+                out.push((at, (n / 24) as i32));
+                at += 2;
+            }
+        }
+        assert_eq!(at, words - words / 2, "nothing is any wider for it");
+        out
+    }
+
     /// The same for a picture over the whole screen: its pixels, which of the rest of the 240 rows
     /// below it is dark, and where the squares begin.
     pub fn draw_full(t: &Text) -> (BTreeMap<(i32, i32), u32>, Vec<(char, i32)>) {
@@ -554,6 +621,7 @@ pub(crate) mod tests {
                 ScreenCorner::TopLeft => -HALF + x,
                 ScreenCorner::Top => x - w as i32 / 2,
                 ScreenCorner::TopRight => HALF - x - w as i32,
+                _ => unreachable!(),
             };
             let want: BTreeMap<(i32, i32), u32> = (0..w * h)
                 .filter(|i| pixels[*i] >> 31 == 1)

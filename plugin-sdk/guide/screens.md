@@ -666,6 +666,13 @@ server::give_item(p.id, &item)?;
   `can_show_pictures` says who has it (from a moment after joining on). The corners are
   those of a 16:9 window at the GUI scale the game picks by itself; in a wider window the
   picture stands a little further in.
+- **Over the hearts and the hunger bar:** `ScreenCorner::Hearts` and `ScreenCorner::HungerBar` put a picture of
+  at most 81x9 exactly over these rows, to say more with them (what a food would fill, a poison to come). Signs are 8
+  apart, hearts from the left and drumsticks from the right, and each row takes two pictures. They do not count
+  among the four. The rows are there in survival and adventure mode only, and Java shows a mount's hearts in place
+  of the hunger bar: take the picture away then. On Java these pictures come with the text above the
+  hotbar (`send_action_bar`), which stands beside them if it is in plain English letters; with others the pictures
+  are gone while it shows.
 - The whole picture travels with every change (a map of 64x64 pixels is some 5 to 15 KB
   before packing), so change it a few times a second at most, and draw long runs of one
   colour where you can.

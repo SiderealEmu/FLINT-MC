@@ -137,6 +137,13 @@ static VOXEL_SHAPES_RAW: &[u8] = include_bytes!("../../assets/bedrock_voxel_shap
 /// Recorded from Bedrock Dedicated Server 1.26.71.1 with `tools/nethernet_bot blocks`.
 static BLOCK_DEFINITIONS: &[u8] = include_bytes!("../../assets/bedrock_block_definitions.bin");
 
+fn creative_batch(d: &mut Deflater) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.uvar(CREATIVE_CONTENT);
+    b.extend_from_slice(&super::item::creative_content());
+    compress_one(d, &b)
+}
+
 /// Data shared by all Bedrock connections, built once.
 pub struct Shared {
     /// Xbox Live token signing keys (online mode only).
@@ -149,7 +156,8 @@ pub struct Shared {
     /// somebody spoke them.
     item_registries: parking_lot::Mutex<BTreeMap<String, Vec<u8>>>,
     biomes: Vec<u8>,
-    creative: Vec<u8>,
+    /// The creative inventory, with the lines plugins put below items' names (`item_lines::state`).
+    creative: parking_lot::Mutex<(u64, Vec<u8>)>,
     ahead: ahead::Ahead,
 }
 
@@ -162,9 +170,6 @@ impl Shared {
         let mut d = Deflater::new(9);
         let oidc = cfg.online_mode.then(|| Arc::new(super::auth::OidcKeys::new(super::VERSION_NAME)));
         let encrypt_offline = std::env::var("FLINT_TEST_BEDROCK_ENCRYPTION").is_ok_and(|v| v == "1");
-        let mut creative = Vec::new();
-        creative.uvar(CREATIVE_CONTENT);
-        creative.extend_from_slice(&super::item::creative_content());
         // (Everybody gets these too: made now, before somebody waits for them.)
         super::recipes::table();
         Self {
@@ -173,9 +178,18 @@ impl Shared {
             item_registry: item_registry_in(&mut d, "en_us"),
             item_registries: Default::default(),
             biomes: compress_one(&mut d, &biomes),
-            creative: compress_one(&mut d, &creative),
+            creative: parking_lot::Mutex::new((crate::plugin::item_lines::state(), creative_batch(&mut d))),
             ahead: ahead::Ahead::new(cfg.bedrock.quick_join),
         }
+    }
+
+    fn creative(&self) -> Vec<u8> {
+        let state = crate::plugin::item_lines::state();
+        let mut made = self.creative.lock();
+        if made.0 != state {
+            *made = (state, creative_batch(&mut Deflater::new(9)));
+        }
+        made.1.clone()
     }
 
     /// The ItemRegistry batch for a player whose game has this language. (The game takes what
@@ -1846,7 +1860,7 @@ impl Conn {
         self.recipes_due.get_or_insert_with(Instant::now);
         self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_PLAYER_SPAWN));
         self.flush_batch();
-        let creative = self.shared.creative.clone();
+        let creative = self.shared.creative();
         self.send_raw_batch(creative);
     }
 
