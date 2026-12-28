@@ -138,11 +138,11 @@ class Play:
         self.both(*(f'fill 0 {y} {z0} {x1} {y} {z1} barrier strict' for y in range(LOW, top + 1, HIGH)), *(f'fill {x} {LOW} {z0} {x} {top} {z1} barrier strict' for x in range(0, x1 + 1, WIDE)),
                   *(f'fill 0 {LOW} {z} {x1} {top} {z} barrier strict' for z in range(z0, z1 + 1, WIDE)))
         self.both(f'execute positioned 0.0 0.0 {z0}.0 run function struck:{name}_set')
+        # (Who watches: an observer that switches a lamp.)
+        for dx, block in ((-1, 'observer[facing=east]'), (-2, 'waxed_copper_bulb')) if os.environ.get('WATCH') else ():
+            self.both(f'execute positioned {dx}.0 0.0 {z0}.0 run function struck:{name}_beside ' + json.dumps({'block': block + ' strict'}))
         for (dx, dy, dz), block in BESIDE.get(shot, []):
             self.both(f'execute positioned {dx}.0 {dy}.0 {z0 + dz}.0 run function struck:{name}_' + ('same' if block == '=' else 'beside ' + json.dumps({'block': block})))
-        # (Who watches: an observer that switches a lamp.)
-        for dx, block in ((1, 'observer[facing=west]'), (2, 'waxed_copper_bulb')) if os.environ.get('WATCH') else ():
-            self.both(f'execute positioned {dx}.0 0.0 {z0}.0 run function struck:{name}_beside ' + json.dumps({'block': block + ' strict'}))
         kind, data = SHOTS.get(shot, ('', ''))
         dx, dy, dz = way
         motion = '' if shot in FALL else f'Motion:[0.0,{-1.0 if way is DOWN else 0.1},{0.0 if way is DOWN else 1.0}]'
