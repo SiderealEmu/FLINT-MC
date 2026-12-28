@@ -109,7 +109,8 @@ impl Sim {
         if in_tag("support_override_snow_layer", below) {
             return true;
         }
-        super::fluids::face_full(below, UP) || (block_name(below) == "snow" && kind::get_int(below, "layers") == 8)
+        let body = self.world.moved_holds(rel(p, DOWN)).unwrap_or(below); // (What a piston moves has the form of the block.)
+        super::fluids::face_full(body, UP) || (block_name(below) == "snow" && kind::get_int(below, "layers") == 8)
     }
 
     /// `Block.handlePrecipitation`: only cauldrons do anything.

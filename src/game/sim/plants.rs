@@ -1543,7 +1543,7 @@ impl Sim {
         let air = || ids::AIR;
         Some(match plant(state) {
             Plant::Crop(_) => {
-                if self.raw_brightness(p) >= 8 && in_tag("supports_crops", self.bs(rel(p, DOWN))) {
+                if self.world.light_before(p[0], p[1], p[2]) >= 8 && in_tag("supports_crops", self.bs(rel(p, DOWN))) {
                     state
                 } else {
                     air()

@@ -347,14 +347,14 @@ impl Sim {
             true
         } else if let Some(t) = transformer_of(&stack) {
             // `playerHasBlockingItemUseIntent`: with a shield in the other hand the tool
-            // waits for a sneaking click. (Honeycomb then goes by `HoneycombItem.useOn`, which
-            // leaves the block's shape alone.)
-            let waits = hand == 0 && !sneaking && shield;
-            if waits && name != "honeycomb" {
+            // waits for a sneaking click. (Honeycomb goes by `HoneycombItem.useOn`, which waits for
+            // nothing and leaves the block's shape alone.)
+            let comb = name == "honeycomb";
+            if hand == 0 && !sneaking && shield && !comb {
                 return false;
             }
             let t = t.to_string();
-            if self.transform_block(&t, p, face, &stack, Some((id, slot)), !waits).is_none() {
+            if self.transform_block(&t, p, face, &stack, Some((id, slot)), !comb).is_none() {
                 return false;
             }
             self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);

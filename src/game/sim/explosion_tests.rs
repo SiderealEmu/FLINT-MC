@@ -107,6 +107,21 @@ fn adventurers_light_tnt_with_what_may_break_it() {
     }
 }
 
+/// The block is asked first, unless who clicks sneaks: then the steel looks for a place for its fire.
+#[test]
+fn who_sneaks_does_not_light_tnt() {
+    let mut s = sim("tnt_sneaking");
+    let (tnt, floor) = ([0, -60, 0], [0, -61, 0]);
+    s.command_setblock(tnt, "tnt");
+    let (id, _rx) = join(&mut s, [2.5, -60.0, 0.5]);
+    let sel = s.players[&id].inv.selected;
+    s.players.get_mut(&id).unwrap().inv.set(sel, stack("flint_and_steel", 1));
+    s.use_item_on(id, 0, tnt[0], tnt[1], tnt[2], 0, [0.5, 0.0, 0.5], true);
+    assert_eq!((name_at(&s, tnt), name_at(&s, floor)), ("tnt", "grass_block"), "there is no room for a fire below it");
+    s.use_item_on(id, 0, tnt[0], tnt[1], tnt[2], 0, [0.5, 0.0, 0.5], false);
+    assert_eq!((name_at(&s, tnt), primed(&s).len()), ("air", 1));
+}
+
 #[test]
 fn tnt_stays_put_when_the_rule_says_so() {
     let mut s = sim("tnt_rule");
