@@ -290,6 +290,7 @@ pub(super) const FLAG2_BLOCKING: i64 = 72 - 64;
 const FLAG2_TRANSITION_BLOCKING: i64 = 73 - 64;
 /// Its shield stopped a blow (BDS sets the one for a damaged shield, 75, with it, also when the shield is new).
 const FLAGS2_GUARDED: i64 = 1 << (74 - 64) | 1 << (75 - 64);
+pub(super) const KEY_SCALE: u32 = 38;
 pub(super) const KEY_WIDTH: u32 = 53;
 pub(super) const KEY_HEIGHT: u32 = 54;
 
@@ -1921,6 +1922,38 @@ impl Conn {
         });
     }
 
+    /// How big the player is (the `scale` attribute). The client makes its body's size bigger or
+    /// smaller by it, so that size is told as ever (as by Mojang's server, for which a pack made
+    /// players twice as big). One that does not know that it is bigger walks into blocks.
+    pub(super) fn own_scale_event(&mut self, list: &[crate::game::attribute::Attr]) {
+        if let Some(scale) = list.iter().find(|a| a.id == crate::game::attribute::SCALE) {
+            self.tell_own_scale(scale.value() as f32);
+        }
+    }
+
+    fn tell_own_scale(&mut self, scale: f32) {
+        if std::mem::replace(&mut self.own_scale, scale) == scale {
+            return;
+        }
+        let id = self.id;
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(id as u64);
+            b.uvar(1);
+            meta(b, KEY_SCALE, META_T_F32);
+            b.f32_le(scale);
+            b.uvar(0);
+            b.uvar(0);
+            b.uvar64(0);
+        });
+    }
+
+    /// Alive again, in a new body: as big as any player's. (If it is to be bigger, that is told
+    /// with its attributes.)
+    pub(super) fn own_new_body(&mut self) {
+        self.own_size(0.6, 1.8);
+        self.tell_own_scale(1.0);
+    }
+
     /// Where recovery compasses point: the player's last death.
     pub(super) fn tell_last_death(&mut self) {
         let Some((dim, [x, y, z])) = self.last_death else { return };
@@ -1968,7 +2001,7 @@ impl Conn {
             b.uvar64(id as u64);
         });
         self.own_data();
-        self.own_size(0.6, 1.8);
+        self.own_new_body();
         self.teleport(pos);
         self.center = None;
         self.update_chunks();
@@ -2498,6 +2531,7 @@ impl Conn {
         });
         // The client shrinks its own player in bed too, and has to be told that it is up again.
         if id == self.id {
+            self.abed = bed.is_some();
             match bed {
                 Some(_) => self.own_size(0.2, 0.2),
                 None => self.own_size(0.6, 1.8),
