@@ -102,9 +102,10 @@ your editor shows it.
 | `Result<T, String>` | the `T`. What went wrong is a `ServerException`. |
 
 - What the server gives are records: `item with { Count = 3 }` is another one, and two that say the same are equal.
+  A `Player` or an `Entity` is equal to every other of the same one, also after they left and came back: `playing.Contains(player)`,
+  `wins[player]`. What it says is how they were when it was made.
 - Where a player or an entity is asked for, a `Player`, an `Entity` and an `EntityId` all do.
-- A `Player` says how they were when it was made. Keep `player.Uuid` or `player.Id`, and ask `Server.GetPlayer(id)` how they are
-  now (`null` if they left).
+- `Server.GetPlayer(player)` says how they are now (`null` if they left).
 - What is as usual can be left out at the end of a call: `player.SendTitle("Go!")`. Your editor shows what it is then.
 - `new Location(8, 64, -3)` and `new BlockPos(8, 64, -3)` are places in the overworld, `... { Dimension = Dimension.Named("the_nether")! }`
   one elsewhere. They have `Offset`, `Next`, `Center`, `Block` and `Distance`.

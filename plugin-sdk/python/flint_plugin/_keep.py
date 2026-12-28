@@ -8,7 +8,7 @@ from collections.abc import Mapping, MutableMapping
 from dataclasses import is_dataclass
 from enum import Enum, Flag
 
-from . import _meant, server
+from . import _meant, _people, server
 from ._convert import convert
 from ._loop import failed, loop, looks
 from .types import DbValue, Dimension
@@ -73,8 +73,8 @@ def _watched(value, where: str, row, lent=True):
     elif isinstance(value, Mapping):
         copy = _Dict(value, where, row, lent)
     else:
-        # (A place, an item or a player.)
-        copy = _watched(_plain(value), where, row, lent)
+        # (A place, an item or a player. A player is kept as they are now, and not followed.)
+        copy = _watched(_plain(value), where, row, lent := lent and not isinstance(value, _people.SOMEBODY))
     if lent and isinstance(copy, (_List, _Dict)) and not isinstance(value, (tuple, _List, _Dict)):
         _Lent(value, copy, row)
     return copy
@@ -209,6 +209,8 @@ def _is_as(one, copy) -> bool:
     """Whether something and its copy are the same."""
     if one is copy:
         return True
+    if isinstance(one, _people.SOMEBODY):
+        return isinstance(copy, dict) and copy.get("uuid") == one.uuid
     if isinstance(copy, (_Dict, _List)):
         return copy._from is not None and copy._from.given is one or isinstance(one, (_Dict, _List, tuple)) and _watched(one, "", None, False) == copy
     if one is None or isinstance(one, (str, int, float)) and not isinstance(one, Enum):

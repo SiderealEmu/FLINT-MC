@@ -400,6 +400,10 @@ func (g *maker) zero(t *typ) string {
 
 func (g *maker) record(n *named, name string, out *strings.Builder) {
 	fmt.Fprintf(out, "%stype %s struct {\n", doc(n.doc, ""), name)
+	if n.name == "player" || n.name == "entity" {
+		// (`playing[player]` would look for one who stands where they stood: Go is to say so when it is built.)
+		out.WriteString("\t// (Two of them are never compared as a whole, nor is one the key of a map: compare UUID or ID.)\n\t_ [0]func()\n")
+	}
 	var needed []*member
 	var start strings.Builder
 	for _, m := range n.members {

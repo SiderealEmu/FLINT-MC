@@ -17,7 +17,7 @@ export const witPath = join(api, 'wit', 'flint.wit')
 // from too. A list, a flag and an optional field are not there: they are empty, false and none
 // unless that file says otherwise. Whatever else is missing in it has to be given. (`calls`: the
 // same of what calls take at their end.)
-const { calls: ends, times, data, 'said-otherwise': otherwise, 'read-otherwise': reads, 'speaks-for': speaks, 'gives-ids': { 'of-entities': givesIds }, 'not-asked-of': notAskedOf, elsewhere, instead, ...defaults } = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
+const { calls: ends, times, data, 'said-otherwise': otherwise, 'read-otherwise': reads, 'speaks-for': speaks, 'gives-ids': { 'of-entities': givesIds }, 'changes-them': { calls: changesThem }, 'not-asked-of': notAskedOf, elsewhere, instead, ...defaults } = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
 
 /** The numbers of players and other entities: these take the player or the entity as well. */
 const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner', 'player', 'shooter', 'target', 'vehicle', 'viewer', 'who'])
@@ -212,7 +212,7 @@ export function tables(api, unnamed = []) {
   const readAs = Object.fromEntries(Object.entries(reads).map(([of, own]) => [pascal(of), Object.fromEntries(Object.entries(own).flatMap(([names, is]) => names.replaceAll('-', '').split(' ').map(one => [one, camel(is)])))]))
   const theirs = Object.fromEntries(Object.entries(askedOfThem(api)).map(([of, all]) => [of, all.map(f => camel(f.name))]))
   const there = api.functions.filter(f => whereTheyAre(f.params.map(p => p.name)).length).map(f => camel(f.name))
-  const out = { version: api.version, types, functions, events, told, stops, kinds, gives, theirs, there, reads: readAs, others, unnamed, instead: insteadOf(), otherwise: saidOtherwise(api), speaks: Object.fromEntries(Object.entries(speaks).map(([of, field]) => [pascal(of), camel(field)])) }
+  const out = { version: api.version, types, functions, events, told, stops, kinds, gives, theirs, there, givesIds: givesIds.map(camel), changesThem: changesThem.map(camel), reads: readAs, others, unnamed, instead: insteadOf(), otherwise: saidOtherwise(api), speaks: Object.fromEntries(Object.entries(speaks).map(([of, field]) => [pascal(of), camel(field)])) }
   return Object.entries(out).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)}\n`).join('')
 }
 
@@ -366,7 +366,8 @@ export function declarations(api) {
 
   function declare(type, saying) {
     const { kind, name, members, doc } = type
-    const head = comment(doc)
+    // (Here they are asked for again whenever they are looked at later: sdk/people.js.)
+    const head = comment(doc.map(line => line.replace(/, as (they were|it was) when the call was made/, '')))
     const as = nameOf(name, saying)
     if (kind === 'enum') return `${head}export type ${as} = ${members.map(m => quoted(m.name)).join(' | ')}\n`
     if (kind === 'flags') {
@@ -546,5 +547,5 @@ export function strayDefaults(api) {
   const stray = Object.entries(defaults).flatMap(([type, fields]) => Object.keys(fields).filter(field => !all.get(type)?.has(field)).map(field => `${type}.${field}`))
   // (Only the last values of a call can be left out.)
   const last = new Map(api.functions.map(f => [f.name, new Set(f.params.filter((_, i, left = whenLeftOff(api, f)) => left[i] !== undefined).map(p => p.name))]))
-  return [...stray, ...givesIds.filter(name => !calls.has(name)), ...strayAsked, ...strayFields, ...strayReads, ...straySpeaks, ...strayTimes, ...strayWords, ...strayCalls, ...Object.entries(ends).flatMap(([call, values]) => Object.keys(values).filter(value => !last.get(call)?.has(value)).map(value => `${call}(${value})`))]
+  return [...stray, ...[...givesIds, ...changesThem].filter(name => !calls.has(name)), ...strayAsked, ...strayFields, ...strayReads, ...straySpeaks, ...strayTimes, ...strayWords, ...strayCalls, ...Object.entries(ends).flatMap(([call, values]) => Object.keys(values).filter(value => !last.get(call)?.has(value)).map(value => `${call}(${value})`))]
 }

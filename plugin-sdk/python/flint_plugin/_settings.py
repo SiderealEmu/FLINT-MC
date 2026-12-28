@@ -1,11 +1,31 @@
 """What the server's owner can set about the plugin."""
 
-from collections.abc import Mapping, Sequence
-from typing import Any
+from collections.abc import Callable, Mapping, Sequence
+from functools import wraps
+from typing import Any, TypeVar
 
 from . import server
 from ._time import ticks
 from .types import ChoiceSetting, NumberSetting, SettingTakes, SettingValue, WholeSetting
+
+
+#: What `settings.whole("homes", 3, description="...", min=1)` calls them here.
+_ELSEWHERE = {
+    **dict.fromkeys(("description", "comment", "help"), "about"),
+    **dict.fromkeys(("min", "minimum"), "least"),
+    **dict.fromkeys(("max", "maximum"), "most"),
+    **dict.fromkeys(("choices", "values"), "options"),
+    "default": "initial",
+}
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def _as_elsewhere(add: _F) -> _F:
+    @wraps(add)
+    def added(self, *values, **named):
+        return add(self, *values, **{_ELSEWHERE.get(name, name): value for name, value in named.items()})
+
+    return added  # type: ignore[return-value]
 
 
 class Settings(Mapping):
@@ -76,6 +96,8 @@ class Settings(Mapping):
         if name in vars(self).get("_kinds", ()):
             return self[name]
         there = f", only {', '.join(self)}" if vars(self).get("_kinds") else ""
+        if meant := {**_TYPED, **dict.fromkeys(("enum", "select", "option"), "choice")}.get(name):
+            there = f": did you mean settings.{meant}(name, ...)?"
         raise AttributeError(f"there is no setting {name!r}{there}")
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -92,42 +114,52 @@ class Settings(Mapping):
         self._kinds[name] = "Text" if kind == "Choice" else kind
         self._said.append({"name": name, "about": about, "takes": getattr(SettingTakes, kind)(initial), "secret": secret})
 
+    @_as_elsewhere
     def toggle(self, name: str, initial: bool, about: str = ""):
         """On or off."""
         self._add(name, about, "Toggle", initial)
 
+    @_as_elsewhere
     def whole(self, name: str, initial: int, about: str = "", *, least: int | None = None, most: int | None = None):
         """A number without a point."""
         self._add(name, about, "Whole", WholeSetting(initial, least, most))
 
+    @_as_elsewhere
     def number(self, name: str, initial: float, about: str = "", *, least: float | None = None, most: float | None = None):
         """Any number."""
         self._add(name, about, "Number", NumberSetting(initial, least, most))
 
+    @_as_elsewhere
     def text(self, name: str, initial: str = "", about: str = ""):
         self._add(name, about, "Text", initial)
 
+    @_as_elsewhere
     def secret(self, name: str, about: str = ""):
         """A password, a token: a text that neither the game nor the log shows. It is empty at first."""
         self._add(name, about, "Text", "", True)
 
+    @_as_elsewhere
     def choice(self, name: str, options: Sequence[str], about: str = "", *, initial: str | None = None):
         """One of these words: the first, unless `initial` says another."""
         options = list(options)
         self._add(name, about, "Choice", ChoiceSetting(initial if initial is not None else options[0], options))
 
+    @_as_elsewhere
     def time(self, name: str, initial: str | int, about: str = ""):
         """`"30s"`, `"10m"`, `"1h 30m"`, `"7d"`, or a number of ticks (20 a second). It is read as ticks."""
         self._add(name, about, "Time", ticks(initial, f"the setting {name}"))
 
+    @_as_elsewhere
     def texts(self, name: str, initial: Sequence[str] = (), about: str = ""):
         """A list of texts."""
         self._add(name, about, "Texts", initial)
 
+    @_as_elsewhere
     def numbers(self, name: str, initial: Mapping[str, float] = {}, about: str = ""):
         """Names with a number each: prices of items. It is read as a dict."""
         self._add(name, about, "Numbers", initial)
 
+    @_as_elsewhere
     def words(self, name: str, initial: Mapping[str, str] = {}, about: str = ""):
         """Names with a text each: servers and their addresses. It is read as a dict."""
         self._add(name, about, "Words", initial)

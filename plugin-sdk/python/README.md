@@ -98,12 +98,17 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - What is spawned is given back as an `EntityId`, a number, and so is the `killer` or the `attacker` of an event. Those can be asked what a
   mob or a player is asked: `boss = server.spawn_entity("zombie", at)`, `boss.add_effect("strength", "5m")`, `killer.give_item("diamond")`.
   What they are like is asked for each time, `boss.health`, `killer.name`, `boss.location`, and is `None` once they are gone.
+- A player is one object as long as your plugin runs, and a mob as long as you keep it: `player == last`, `player in playing` and
+  `wins[player]` say what you expect, also of a player who left and came back, and `killer == player` compares the id with them. What
+  you write on them, `player.streak = 3`, is there the next time, until the server stops (`storage` keeps things for longer).
+- What they are like is so now: whom you keep for later, or have when an `await` is over, is asked for again as soon as you look at
+  `player.health`. `copy(player)` does so as well: note what you want to compare with, `before = player.location`. Who is gone stays as they were last.
 - What the server does with a player or an entity, they can be asked themselves: `player.send_message("Hi")` is
   `server.send_message(player, "Hi")`, and `mob.set_health(5)` is `server.set_health(mob, 5)`. Whom it is about need not be
   said again: `mob.remove()` is `server.remove_entity(mob)`, `player.run_command("spawn")` is
   `server.run_command_as(player, "spawn")`. `player.play_sound("block.bell.use")` and
   `player.spawn_particle("heart", count=5)` are for them alone, where they stand or at a place that comes second; those of a mob for everybody near. What stands
-  without brackets, such as `player.health`, is what the server said when it gave you the player, and stays as it was.
+  without brackets, such as `player.health`, is what they are like.
 - Where an item stack is asked for, `"minecraft:diamond"` is one diamond.
 - Where a place is asked for, any place will do: `server.get_block(player.location)`, `server.get_block((1, 64, 3))` or
   `(1, 64, 3, "nether")`, and whoever is there: `server.spawn_entity("minecraft:pig", player)`. Without a dimension it is the overworld, and in the classes the dimension comes last:

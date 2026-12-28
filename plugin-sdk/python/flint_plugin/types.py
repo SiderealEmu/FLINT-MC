@@ -5,7 +5,7 @@ import _flint_tables as _tables
 import flint_types as _raw
 from componentize_py_types import Err, Ok
 
-from . import _convert, _spots
+from . import _convert, _people, _spots
 
 _NEEDED = type("Needed", (), {"__repr__": lambda self: "(needed)"})()
 __all__ = ["EntityId", "Err", "Ok", *_tables.types]
@@ -163,5 +163,7 @@ _dimensions |= Dimension._cases  # noqa: F821
 for _type, (_kind, _of) in _tables.types.items():
     if _kind == "record" and _of and any(len(field) == 3 for field in _of):
         _init(globals()[_type], _of)
+for _type in ("Player", "Entity"):
+    _people.give(_type, globals()[_type], [field for field, *_ in _tables.types[_type][1]])
 del _type, _kind, _of
 _spots.give(Location, BlockPos, Vec3)  # noqa: F821

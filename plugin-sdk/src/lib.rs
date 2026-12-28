@@ -47,6 +47,8 @@ pub mod bindings {
         export_macro_name: "__export_plugin_world",
         default_bindings_module: "flint_plugin::bindings",
         additional_derives: [PartialEq],
+        // (One player is equal to another record of the same one: below.)
+        additional_derives_ignore: ["player", "entity"],
     });
 }
 
@@ -1788,6 +1790,32 @@ impl BossBar {
     pub fn style(mut self, style: BarStyle) -> BossBar {
         self.style = style;
         self
+    }
+}
+
+/// Whether it is the same player, however they were when each of the two was made: `playing.contains(&player)`.
+impl PartialEq for Player {
+    fn eq(&self, other: &Player) -> bool {
+        self.uuid == other.uuid
+    }
+}
+impl Eq for Player {}
+impl std::hash::Hash for Player {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.uuid.hash(state);
+    }
+}
+
+/// Whether it is the same mob or thing, however it was when each of the two was made.
+impl PartialEq for Entity {
+    fn eq(&self, other: &Entity) -> bool {
+        self.uuid == other.uuid
+    }
+}
+impl Eq for Entity {}
+impl std::hash::Hash for Entity {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.uuid.hash(state);
     }
 }
 
@@ -7658,5 +7686,35 @@ pub mod rt {
         fn on_job_progress(job: u32, name: String, data: Vec<u8>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_job_progress(job, name, data))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_player_is_the_same_one_however_they_were() {
+        let location = Location::in_dimension(Dimension::Overworld, 0.5, 64.0, 0.5);
+        let steve = Player {
+            id: 3,
+            uuid: "a".into(),
+            name: "Steve".into(),
+            edition: Edition::Java,
+            location,
+            game_mode: GameMode::Survival,
+            health: 20.0,
+            max_health: 20.0,
+            food: 20,
+            level: 0,
+            op_level: 0,
+            held_item: None,
+            sneaking: false,
+        };
+        // (Back with another id, hurt.)
+        let back = Player { id: 9, health: 4.0, ..steve.clone() };
+        let alex = Player { uuid: "b".into(), ..steve.clone() };
+        let playing = std::collections::HashSet::from([steve]);
+        assert!(playing.contains(&back) && !playing.contains(&alex));
     }
 }

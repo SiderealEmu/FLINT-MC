@@ -5,6 +5,7 @@ import { api } from '../lib/build.mjs'
 import { tables as tablesOf } from '../lib/generate.mjs'
 import { lowered } from '../scripts/lower.js'
 import { nothingThere } from '../scripts/reads.js'
+import { neverTheSame } from '../scripts/same.js'
 import { typeless } from '../scripts/typeless.js'
 
 /** What a module exports, with `given` for what it imports. */
@@ -171,6 +172,42 @@ test('what the server would look for, and is not exported', () => {
   assert.deepEqual(idle('function onJoin(player) {}\nconst onQuit = player => 1, onLoad = 5\nconst commands = {}\nfunction help() {}'), ['1,onJoin,false', '2,onQuit,false', '3,commands,false'])
   assert.deepEqual(idle('function onJoin(player) {}\nexport default { enable() {} }'), ['1,onJoin,true'])
   for (const own of ['export function onJoin(player) {}', 'function onJoin() {}\nexport default { onJoin }', 'const commands = {}\nexport { commands }', 'let { onJoin } = all, onQuit']) assert.deepEqual(idle(own), [], own)
+})
+
+test('what is taken for the same, and never is', async () => {
+  const tables = await import(`data:text/javascript,${encodeURIComponent(tablesOf(api()))}`)
+  const odd = code => neverTheSame(tables, lowered(code).same).map(([line, why]) => `${line} ${why}`)
+  assert.deepEqual(
+    odd(`let boss, first
+    const mobs = new Set(), playing = new Set()
+    export function onJoin(player) { first = player; playing.add(player); boss = server.spawnEntity('pig', player); mobs.add(boss) }
+    export function onDamage(player, amount, cause, attacker) { if (attacker === first || player !== first) playing.delete(attacker) }
+    export function onEntityDeath(mob, killer) {
+      if (mob === boss || mob.id === boss) mobs.delete(mob)
+      mobs.has(mob.id)
+      for (const one of server.onlinePlayers()) if (killer == one || one === first || one.id === killer) playing.has(one)
+      const by = server.onlinePlayers().find(p => p === killer)
+    }
+    export function onMount(rider, vehicle) { if (rider !== first || vehicle === boss?.id) return false }`),
+    [
+      '4 attacker is an id and first is a player, which are never the same: did you mean attacker === first.id?',
+      '4 playing holds players, and attacker is an id: did you mean playing.delete(server.getPlayer(attacker))?',
+      '6 mob is an entity and boss is an id, which are never the same: did you mean mob.id === boss?',
+      '6 mobs holds ids, and mob is an entity: did you mean mobs.delete(mob.id)?',
+      '8 killer is an id and one is a player, which are never the same: did you mean killer == one.id?',
+      '9 p is a player and killer is an id, which are never the same: did you mean p.id === killer?',
+      '11 rider is an entity and first is a player, which are never the same: did you mean rider.id !== first.id?',
+      '11 vehicle is an entity and boss.id is an id, which are never the same: did you mean vehicle.id === boss.id?',
+    ],
+  )
+  // Whatever may be something else is left alone.
+  for (const code of [
+    'let a = server.spawnEntity("pig", 1); a = 5; export function onEntityDeath(mob, killer) { mob === a; killer === 7; mob === undefined }',
+    'const ids = [1, 2]; export function onEntityDeath(mob, killer) { ids.includes(killer); ids.includes(mob); killer === other(mob) }',
+    'let a = b, b = a; a === b; export const x = { onDeath(player, message) { player === message; player === this } }',
+    'const all = []; all.push(server.getEntity(5)); all.push(server.spawnEntity("pig", 1)); export function onEntityDeath(mob) { all.includes(mob) }',
+  ])
+    assert.deepEqual(odd(code), [], code)
 })
 
 test('what is read of players and entities that is nowhere', async () => {
