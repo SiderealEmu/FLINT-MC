@@ -1,5 +1,5 @@
 // Item menus whose clicks somebody waits for.
-import { bySlots, convert, inFull, inSlots } from './convert.js'
+import { bySlots, convert, inFull, inSlots, withMore } from './convert.js'
 import { paramsOf } from './names.js'
 import { server } from './server.js'
 
@@ -74,8 +74,10 @@ class OpenMenu {
     return !this.#left && newest.get(this.#player) === this
   }
 
-  setItem(slot, item) {
+  setItem(slot, item, more) {
     if (!this.#isThere) return
+    // (`shop.setItem(4, lot.item, { lore: 'Sold', onClick: buy })`, `shop.setItem(4, 'bread', buy)`)
+    if (more !== undefined) item = withMore(item, typeof more === 'function' ? { onClick: more } : more)
     const { onClick, ...rest } = item !== null && typeof item === 'object' ? item : {}
     const does = onClick === undefined ? undefined : doing(onClick, 'onClick')
     const stack = item === undefined || item === null ? undefined : convert('ItemStack', onClick === undefined ? item : rest, 'setItem: item')

@@ -181,6 +181,13 @@ whenDone(() => {
 export function lookAtAll() {
   for (const one of [...given, ...held]) seen(one)
 }
+// What puts the rows that were changed into the storage, for each table.
+const saves = []
+/** Everything that is changed by now goes into the storage at once, and not when whoever runs is done. */
+export function saveAll() {
+  lookAtAll()
+  for (const save of saves) save()
+}
 
 // ----- What a table gives out -----
 
@@ -298,6 +305,7 @@ function rowsOf(name, begins, fresh) {
       }
     }
   }
+  saves.push(save)
   const change = key => {
     if (!due.size) later(save)
     due.add(key)

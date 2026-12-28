@@ -75,6 +75,8 @@ class Unknown(unittest.TestCase):
         event = "an event is told to a function below its name, such as `@on.join` above `def join(player): ...`"
         command = "`@command` above `def heal(player: Player): ...` makes /heal"
         self.assertEqual(odd("@event\ndef a(): pass\n@add_command\ndef b(): pass\nserver.on('join', a)"), [f"plugin.py:2: there is no event: {event}", f"plugin.py:4: there is no add_command: {command}", f"plugin.py:6: there is no server.on: {event}"])
+        self.assertEqual(odd("def a(): raise CommandError('x')"), ['plugin.py:2: there is no CommandError: `raise Refuse("Not now")` tells whoever typed a command why not, in red'])
+        self.assertEqual(odd("def a(): return Material.STONE"), ['plugin.py:2: there is no Material: blocks, items, mobs, sounds, effects and the like are their ids: `"diamond_sword"`'])
         self.assertEqual(odd("@on('playerQuit')\ndef a(): pass"), ["plugin.py:2: `on` is no function: `@on.quit` above a function has it hear of that event"])
         # Nobody calls it.
         self.assertEqual(odd("def on_join(player): player.kick('a')"), ["plugin.py:2: nobody calls on_join: `@on.join` above it makes it hear of that event"])
@@ -86,6 +88,7 @@ class Unknown(unittest.TestCase):
             return [line.partition(": ")[2] for line in self.odd(f"from flint_plugin import *\nother = 1\n@on.{event}\ndef x({', '.join(more)}):\n    {code}")]
 
         self.assertEqual(odd("join", "player.hp, player.health, player.location.world, player.name.upper(), player.held_item.amount", "player"), [f"there is no player.{a}: did you mean player.{b}?" for a, b in (("held_item.amount", "held_item.count"), ("hp", "health"), ("location.world", "location.dimension"))])
+        self.assertEqual(odd("interact", "item.data['door']", "player", "hand", "item"), ["there is no item.data: did you mean item_data(item)?"])
         self.assertEqual(
             odd("damage", "who.foo, attacker.name, attacker.nam, attacker.location.world, cause.type, amount.real", "who", "attacker", "cause", "amount"),
             [
@@ -115,6 +118,15 @@ class Unknown(unittest.TestCase):
             odd("death", "a = [i for i in player.inventory if i]; len(server.online_players); player.location.block.x; f'{player.killer}'; player.kick(player.name)", "player"),
             [f"{one} is a function, and what it gives is {one}()" for one in ("player.inventory", "player.killer", "player.location.block", "server.online_players")],
         )
+        # What somebody has is asked of them.
+        self.assertEqual(
+            odd("join", "player.inventory.add_item('bread'); player.inventory.clear(); player.get_inventory().contains('bread'); player.inventory()[0]", "player"),
+            [
+                "there is no player.get_inventory.contains: did you mean player.count_items(...)?",
+                "there is no player.inventory.add_item: did you mean player.give_item(...)?",
+                "there is no player.inventory.clear: did you mean player.clear_inventory()?",
+            ],
+        )
         self.assertEqual(odd("join", "after(5, player.clear_effects); run = player.kick; [player.inventory() for i in server.online_players()]", "player"), [])
         for code in ("player = other; player.hp", "[player.hp for player in other]", "f = lambda player: player.hp", "player.location.dimension == 'nether'", "player.__class__"):
             self.assertEqual(odd("join", code, "player"), [], code)
@@ -137,7 +149,7 @@ class Unknown(unittest.TestCase):
 
         self.assertEqual(
             odd("b = server.get_block((1, 2, 3))\nb.type\nif p := server.find_player('a'): p.hp\nserver.get_player(1).health.x\np.game_mode == 'god'"),
-            ["there is no b.type: b is a text", "there is no p.hp: did you mean p.health?", "there is no server.get_player(...).health.x: server.get_player(...).health is a number", "p.game_mode is never 'god', but one of survival, creative, adventure, spectator"],
+            ['there is no b.type: a block is a text, "minecraft:oak_stairs[facing=north,half=bottom]", so b.startswith("minecraft:oak_stairs") or "half=bottom" in b', "there is no p.hp: did you mean p.health?", "there is no server.get_player(...).health.x: server.get_player(...).health is a number", "p.game_mode is never 'god', but one of survival, creative, adventure, spectator"],
         )
         self.assertEqual(
             odd("all = server.online_players()\nfor p in all: p.hp\n[q.lvl.x for q in server.online_players() if q.level.x]\nall[0].hp\nall.size"),
@@ -175,6 +187,21 @@ class Unknown(unittest.TestCase):
             "def top(a, b=1):\n    global x\n    x = 1\n    return [c for c in (a, b)]\nprint(x)",
         ):
             self.assertEqual(self.odd(code), [], code)
+
+    def test_calls_without_their_brackets_are_told(self):
+        self.assertEqual(
+            self.odd(
+                "from flint_plugin import *\nplayers = server.online_players\nGame(server.online_players, tick=server.current_tick)\nawait_all(*server.teams)\n\n"
+                "def Game(*a, **b): ...\ndef await_all(*a): ...\nafter(20, server.save_world)\nevery(20, server.broadcast)\nall = server.online_players\nall()\nf = [server.online_players]"
+            ),
+            [f"plugin.py:{line}: server.{name} is a function, and what it gives is server.{name}()" for line, name in ((2, "online_players"), (3, "current_tick"), (3, "online_players"), (4, "teams"))],
+        )
+
+    def test_the_package_by_its_own_name(self):
+        code = "import flint_plugin as flint\nfrom flint_plugin import types\nflint.server.broadcast('x'); flint.types; flint.Player; flint.%s"
+        self.assertEqual(self.odd(code % "storage"), [])
+        self.assertRegex(self.odd(code % "run(x())")[0], r"^plugin.py:3: flint_plugin has no run: `asyncio.create_task\(turn\(\)\)` starts")
+        self.assertRegex(self.odd(code % "command_handler")[0], r"^plugin.py:3: flint_plugin has no command_handler")
 
 
 class Builds(unittest.TestCase):

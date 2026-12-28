@@ -512,7 +512,7 @@ export interface OpenMenu {
    * Puts something else into a slot, with what a click on it does, or empties it (`undefined`). The menu stays open. Once it is
    * gone, nothing happens.
    */
-  setItem(slot: number, item: Clickable | undefined): void
+  setItem(slot: number, item: Clickable | undefined, more?: (Omit<ItemStackLike, 'id'> & { onClick?: OnClick }) | OnClick | number): void
   /** Another title, for the next page: `setMenuTitle` has the rest. */
   setTitle(title: string, pictures?: string[]): void
   /** Takes it from the screen. */

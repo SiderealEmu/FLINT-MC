@@ -3203,6 +3203,75 @@ fn a_plugin_in_javascript_runs_as_any_other() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `storage.homes ??= {}` at the top of a script's file, where nothing runs yet: each copy of the script does that,
+/// and only what the one that is enabled does stays.
+#[test]
+fn a_script_keeps_things_at_the_top_of_its_file() {
+    if !super::scripts::tests::can_run() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("flint-plugins-keeps-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let code = "storage.homes ??= { first: 1 }
+const homes = storage.homes, before = storage.starts ?? 0
+storage.starts = before + 1
+storage.list ??= []
+storage.list.push(storage.starts)
+const visits = storage.table('visits', 0)
+visits.all++
+db.run('CREATE TABLE IF NOT EXISTS seen (n INTEGER)')
+db.run('INSERT INTO seen VALUES (?)', storage.starts)
+if (homes.broken) homes.broken.gone.away
+const says = () => JSON.stringify([homes, storage.starts, storage.list, visits.all, db.all('SELECT n FROM seen').map(row => row.n)])
+export default {
+  jobs: { count: given => given + 1 },
+  commands: {
+    async keeps({ reply, args }) {
+      if (args[0]) homes[args[0]] = await job('count', 6)
+      reply(says())
+    },
+  },
+}";
+    std::fs::write(dir.join("keeps.js"), code).unwrap();
+    let load = || {
+        let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
+        rt.content();
+        rt
+    };
+    let says = |rt: &mut Runtime, g: &mut Mock, words: &[&str]| {
+        let cmds = rt.take_commands().unwrap_or_else(|| panic!("no commands"));
+        let steve = g.get(1).unwrap();
+        assert!(rt.on_command(g, command(&cmds, "keeps"), CommandSender::Player(steve), &args(words)));
+        wait_for(rt, g, 1)
+    };
+    let mut g = Mock { land: Some(Arc::new(Plains)), ..Mock::new() };
+    let mut first = load();
+    first.enable_all(&mut g);
+    g.take();
+    assert_eq!(says(&mut first, &mut g, &["cave"]), [r#"msg 1 [{"first":1,"cave":7},1,[1],1,[1]]"#]);
+    // (As in a live update: the next server's plugins are ready while those of the old one still run and keep things.)
+    let mut second = load();
+    first.disable_all(&mut g);
+    drop(first);
+    second.enable_all(&mut g);
+    g.take();
+    assert_eq!(says(&mut second, &mut g, &[]), [r#"msg 1 [{"first":1,"cave":7},2,[1,2],2,[1,2]]"#]);
+    second.disable_all(&mut g);
+    drop(second);
+    // What is wrong with it only now, with what is there, is told as anything else.
+    let kept = dir.join("keeps").join("storage.json");
+    let text = std::fs::read_to_string(&kept).unwrap();
+    std::fs::write(&kept, text.replace("cave", "broken")).unwrap();
+    let mut third = load();
+    third.enable_all(&mut g);
+    assert!(!third.list()[0].2);
+    let why = third.standings()[0].why.clone();
+    assert!(why.as_ref().is_some_and(|why| why.contains("away")), "{why:?}");
+    assert!(std::fs::read_to_string(&kept).unwrap().contains(r#""starts":"2""#));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The example written in Python, which comes along in its file:
 ///   pip install ./plugin-sdk/python
 ///   flint-plugin build plugin-sdk/python/examples/quiz --out plugin-sdk/target/wasm32-wasip2/release/quiz.wasm

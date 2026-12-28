@@ -15,7 +15,7 @@ import _flint_tables as _tables
 
 from . import server
 from ._convert import called_here
-from ._meant import hint, nameless
+from ._meant import hint, nameless, of_inventory
 
 _SOMEBODY = ("player", "entity", "mob")
 _WEB = ": `await fetch(url)` asks web pages"
@@ -49,7 +49,7 @@ def trace(error: BaseException) -> str:
             # (What the SDK says is enough, and Python knows nothing of what only the server has.)
             if error.obj is server or "did you mean" in str(error):
                 said = f"AttributeError: {error}"
-            elif meant := _of_somebody(error.name, error.obj):
+            elif meant := _of_inventory(error) or _of_somebody(error.name, error.obj):
                 said = f"AttributeError: {error}: {meant}"
         elif found := re.search(r"(\w+)\.__init__\(\) got an unexpected keyword argument '(\w+)'", said):
             said += f": did you mean {meant}?" if (meant := called_here(*found.groups())) else ""
@@ -82,6 +82,19 @@ def _uncalled(error) -> str | None:
     return None
 
 
+def _of_inventory(error: AttributeError) -> str | None:
+    """`player.inventory().add("bread")`, `inv.clear()`: what somebody has is no thing of its own, but asked of them."""
+    line = next((frame.line or "" for frame in reversed(traceback.extract_tb(error.__traceback__, limit=-30)) if not frame.filename.startswith((_SDK, "<", "/python/"))), "")
+    if error.obj is None:
+        # (`[item.id for item in player.inventory()]`)
+        return "an empty slot is None in that list" if re.search(r"\b(inventory|ender_chest|container|equipment)\(", line) else None
+    if not re.search(rf"\b(inv|equipment|\w*inventory)\s*(\(\s*\))?\s*\.\s*{error.name}\b", line):
+        return None
+    # (Whether or not the plugin's code names it: `_tables.theirs` has only what it does.)
+    call = lambda one: f"player.{one}({'' if one in ('clear_inventory', 'held_slot', 'inventory') else '...'})"
+    return of_inventory(error.name, [*_tables.theirs["Player"].values(), "clear_inventory"], _tables.instead, call)
+
+
 def _call(name, of=None) -> str:
     # (Nothing more than its name is kept of a call that the plugin's code names nowhere.)
     params = _tables.functions[name][0] if name in _tables.functions else None
@@ -96,7 +109,7 @@ def _of_somebody(name, somebody) -> str | None:
     of = type(somebody).__name__
     word, own = name.lower().replace("_", ""), _tables.reads.get(of, {})
     if word in own:
-        return f"did you mean {own[word]}?"
+        return f"did you mean {own[word]}?".replace("()", "(item)")
     if of == "EntityId" and (meant := _tables.reads["Entity"].get(word) or _tables.reads["Player"].get(word)):
         return f"did you mean {meant}?"
     if type(somebody) is int and (word in _tables.reads["Entity"] or name in ("uuid", "kind", "location", "health", "name")):

@@ -4,7 +4,7 @@ import { WebSocket } from './lines.js'
 import { functions } from 'flint:tables'
 import { briefly } from './asked.js'
 import { known, ticks as inTicks } from './convert.js'
-import { askedOf, close, elsewhere, hint, missing, nothingAt, things, undefinedName } from './names.js'
+import { askedOf, close, elsewhere, hint, missing, nothingAt, ofInventory, things, undefinedName } from './names.js'
 import { later, Promise } from './promise.js'
 import { isRunning, server, sorts } from './server.js'
 import { text, utf8 } from './text.js'
@@ -41,12 +41,14 @@ export function trace(error) {
   const code = codeAt(stack[0])
   // (The engine does not say what it is that is no function.)
   const [, nothing] = (error instanceof ReferenceError && /^'?([\w$]+)'? is not defined$/.exec(error.message)) || []
-  const why = (error.message === 'not a function' ? (notCalled(code) ?? asks(code)) : nothing && (undefinedName(nothing) ?? asks(code, nothing))) ?? error.message
+  const why = (error.message === 'not a function' ? (notCalled(code) ?? asks(code) ?? onlyOf(code)) : nothing && (undefinedName(nothing) ?? asks(code, nothing))) ?? error.message
   // (`for (const player of server.onlinePlayers)`)
   const unasked = /not iterable|not a function/.test(error.message) && [...(code ?? '').matchAll(/(?<![\w$.])server\.(\w+)(?!\w|\s*\()/g)].map(([, name]) => name).find(name => typeof things.server?.[name] === 'function')
   const lacks = unasked ? `server.${unasked} is a function, and what it answers is server.${unasked}()` : notKept(code, error.message) ?? unread(code, /^cannot read property '?([\w$]+)'? of (?:undefined|null)/.exec(error.message)?.[1])
+  // (`player.inventory().map(item => item.id)`)
+  const isEmpty = !lacks && /^cannot read property .* of undefined/.test(error.message) && /\b(inventory|enderChest|container|equipment)\s*\(/.test(code ?? '')
   if (code) stack[0] += `  ${code.length > 120 ? `${code.slice(0, 120)}...` : code}`
-  return [`${error.name}: ${why}${lacks ? `: ${lacks}` : ''}`, ...stack].join('\n') + cause
+  return [`${error.name}: ${why}${lacks ? `: ${lacks}` : isEmpty ? ": an empty slot is undefined in that list, and any other is the item, such as { id: 'minecraft:bread', count: 3 }" : ''}`, ...stack].join('\n') + cause
 }
 /** What to write for `storage('homes')`. */
 const how = {
@@ -57,6 +59,17 @@ const how = {
 function notCalled(code = '') {
   const [, what] = /(?<![\w$.])(storage|settings|server)\s*\(/.exec(code) ?? []
   return what && `${what} is no function: ${how[what]}`
+}
+const own = one => Object.entries(Object.getOwnPropertyDescriptors(one.prototype)).flatMap(([name, { value }]) => (typeof value === 'function' && name !== 'constructor' ? name : []))
+const kinds = { text: own(String), list: own(Array), Map: own(Map), Set: own(Set), Date: own(Date) }
+/** `text.match(...)` of a number, the only call in its line: what has a `match`. */
+function onlyOf(code = '') {
+  const [call, another] = code.replace(/(['"`]).*?\1/g, '').matchAll(/([\w$.?]*[\w$\])])\s*\??\.\s*([\w$]+)\s*\(|(?<![\w$.])(?!(?:if|for|while|switch|return|catch|function)\b)[\w$]+\s*\(/g)
+  if (!call?.[2] || another) return
+  const [, of, name] = call
+  const has = Object.keys(kinds).filter(kind => kinds[kind].includes(name) && !Object.hasOwn(Object.prototype, name))
+  const named = /^[\w$.]+$/.test(of) && of
+  if (has.length) return `${named || 'what stands before it'} has no ${name}(...) here: a ${has.join(' or a ')} has one${named && has[0] === 'text' ? `, and String(${of}) makes a text of it` : ''}`
 }
 /** The line of a script's own file that a line of a stack names. */
 function codeAt(place = '') {
@@ -91,9 +104,18 @@ export function asks(code = '', only, isRead = false) {
   // (`call.player.teleport(...)`, where a command keeps all it is given in one name.)
   const calls = [...code.matchAll(/(?<![\w$.])((?:\w+\s*\.\s*)?player|\w+)\s*\.\s*(\w+)(\s*\()?/g)].filter(([, of]) => !only || of === only)
   const others = calls.filter(([, of]) => !Object.hasOwn(things, of))
+  // (`player.inventory.addItem('bread')`, and `inv.addItem('bread')`.)
+  const theirs = one => one === 'clearInventory' || (Object.hasOwn(functions, one) && isTheirs(one))
+  const isTheirInventory = /(?<![\w$.])(?:((?:\w+\s*\.\s*)?\w+)\s*\.\s*)?(inv|(?:get)?equipment|\w*inventory)\s*(?:\(\s*\))?\s*\.\s*(\w+)/gi
+  for (const [, of, had, word] of only ? [] : code.matchAll(isTheirInventory)) {
+    if (Object.hasOwn(things, of ?? had)) continue
+    const inside = ofInventory(of ? `${of}.${had}` : had, word, elsewhere.calls, theirs, one => (functions[one] ? calledFor(isSomebody(of ?? '') ? of : 'player', one) : `${of ?? 'player'}.${one}()`))
+    if (inside) return inside
+  }
   const [, of, name] = others.find(([, , name]) => Object.hasOwn(server, name) && !isTheirs(name)) ?? []
   // (Players have it, but an id has not.)
-  const [, id, its] = others.find(([, , name]) => Object.hasOwn(server, name)) ?? []
+  const [, id, its, brackets] = others.find(([, , name]) => Object.hasOwn(server, name)) ?? []
+  if (id && !brackets && isSomebody(id) && isTheirs(its)) return `${id}.${its} is a function, and what it answers is ${calledFor(id, its)}`
   return (
     // (`storage.wins` is whatever the plugin keeps by that name.)
     calls.map(([, of, name, called]) => (called || of !== 'storage') && missing(of, name)).find(Boolean) ??

@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import re
 import time
 import unittest
 from types import SimpleNamespace
@@ -54,6 +55,13 @@ class Says(unittest.TestCase):
         self.assertEqual(self.sent("spawn_entity", steve, "pig")[:2], ["pig", at])
         self.assertEqual(self.sent("drop_item", at, {"id": "bread", "count": 2})[1], at)
         self.assertEqual(self.sent("set_block", "stone", (1, 2, 3))[1], "stone")
+        # Three numbers are a place.
+        self.assertEqual(self.sent("teleport", 3, 1, 2.5, 3), self.sent("teleport", 3, (1, 2.5, 3)))
+        self.assertEqual(self.sent("set_block", 1, 2, 3, "stone"), self.sent("set_block", (1, 2, 3), "stone"))
+        self.assertEqual(self.sent("drop_item", 1, 2, 3, "bread"), self.sent("drop_item", "bread", (1, 2, 3)))
+        self.assertEqual(self.sent("drop_item", "bread", 1, 2, 3), self.sent("drop_item", "bread", (1, 2, 3)))
+        with self.assertRaises(TypeError):
+            self.sent("teleport", 3, 1, 2)
         for wrong in (("drop_item", "a", "b"), ("drop_item", at, at), ("set_block", (1, 2, 3), None)):
             with self.assertRaises(TypeError):
                 self.sent(*wrong)
@@ -449,7 +457,7 @@ class Says(unittest.TestCase):
         self.assertRegex(said(refused), r'^TypeError: @command\("trust <friend:player>"\): what is typed behind /trust are the parameters of its function')
         self.assertEqual(said(lambda: self.server.set_boss_bar(1, "a", "Hello", 0.5, "red")), "TypeError: set_boss_bar takes 3 values (player, id, bar), not 5: bar is one value, BossBar(title=..., progress=..., color=..., style=...)")
         self.assertEqual(said(lambda: self.server.set_time_of_day("dawn")), "TypeError: set_time_of_day: ticks is 'dawn', not a whole number")
-        self.assertEqual(said(lambda: self.server.teleport(1, 0, 64, 0)), "TypeError: teleport takes 2 values (entity, to), not 4: (0, 64, 0) is one value")
+        self.assertEqual(said(lambda: self.server.teleport(1, 0, 64)), "TypeError: teleport takes 2 values (entity, to), not 3: (0, 64, 0) is one value")
         self.assertIn("did you mean storage[\"visits\"] = 3", said(lambda: self.run_.sdk.storage.set("a", 1)))
         self.assertEqual(said(lambda: self.server.sendMessage(steve, "Hi")), "AttributeError: the server has no `sendMessage`: did you mean server.send_message?")
         self.assertIn('did you mean components={\'trim\': ', said(lambda: self.server.give_item(1, {"id": "stick", "trim": "gold"})))
@@ -689,6 +697,33 @@ class Says(unittest.TestCase):
         said = [one[2].splitlines()[0] for one in run.take() if one[0] == "log"]
         self.assertRegex(said[0], r"^on.join failed: TypeError: .*: server.online_players is a function, and what it gives is server.online_players\(\)$")
         self.assertRegex(said[1], r"^on.quit failed: TypeError: .*: player.inventory is a function, and what it gives is player.inventory\(\)$")
+
+    def test_what_somebody_has_is_asked_of_them(self):
+        run = Run(
+            '''
+            from flint_plugin import *
+
+            @command
+            def adds(player: Player): player.inventory().add("bread")
+            @command
+            def clears(player: Player):
+                inv = player.inventory()
+                inv.clear_all_items()
+            @command
+            def sets(player: Player): player.inventory.set_item(3, "bread")
+            @command
+            def ids(player: Player): [item.id for item in player.inventory()]
+            ''',
+            inventory=[None],
+        )
+        run.enable()
+        for name, said in {
+            "adds": "'list' object has no attribute 'add': did you mean player.give_item(...)?",
+            "clears": "'list' object has no attribute 'clear_all_items'",
+            "sets": "has no attribute 'set_item': did you mean player.set_slot(...)?",
+            "ids": "'NoneType' object has no attribute 'id': an empty slot is None in that list",
+        }.items():
+            self.assertRegex(text(run.command(name, run.player()), "log").splitlines()[0], re.escape(said) + "$")
 
     def test_items_of_a_menu_that_go_by_their_slots(self):
         run = Run(
@@ -1181,11 +1216,13 @@ class Events(unittest.TestCase):
                 player.show_toast(title="Hi", icon="bread")
                 player.show_toast("Hi", icon="bread")
                 server.set_objective(name="kills", display="Kills")
+                player.give_item(ItemStack("bread", 2, lore=["Old"]), name="Fresh", color="#ff0000")
+                player.give_item(ItemStack("bread", 2, lore=["Old"]), 5)
 
             @command
             def wrong(player: Player): player.give_item("bread", cout=3)
             @command
-            def wronger(player: Player): player.give_item(ItemStack("bread"), count=3)
+            def wronger(player: Player): player.give_item(ItemStack("bread"), cout=3)
             @command
             def many(player: Player): player.give_item("bread", 3, "Fresh")
             @command
@@ -1206,9 +1243,11 @@ class Events(unittest.TestCase):
         self.assertEqual((given[8][2].id, given[8][2].duration, given[8][2].amplifier), ("speed", 200, 2))
         self.assertEqual([(asked[0], asked[-1].title, asked[-1].icon) for asked in given[9:11]], [("show_toast", "Hi", "bread")] * 2)
         self.assertEqual((given[11][0], given[11][1].name, given[11][1].display), ("set_objective", "kills", "Kills"))
+        self.assertEqual([(one.id, one.count, one.name, one.lore) for *_, one in given[12:14]], [("bread", 2, "Fresh", ["Old"]), ("bread", 5, None, ["Old"])])
+        self.assertIn("dyed_color", given[12][2].components)
         for name, said in {
             "wrong": "give_item: item has 'cout', which means nothing there: did you mean count?",
-            "wronger": "give_item got 'count': that belongs in the item itself, such as ItemStack(\"diamond\", 5)",
+            "wronger": "give_item: item has 'cout', which means nothing there: did you mean count?",
             "many": "give_item takes 2 values (player, item), not 4",
             "none": "give_item takes item as well: player, item",
             "bar": "'Player' object has no attribute 'show_boss_bar': did you mean player.set_boss_bar(...)?",
@@ -2033,7 +2072,7 @@ class Keeping(unittest.TestCase):
             def wakes(player):
                 first.set_item(4, "apple")
                 first.set_item(5)
-                first.set_item(6, {"id": "stone", "count": 3, "on_click": again})
+                first.set_item(6, ItemStack("stone"), count=3, on_click=again)
             ''',
             show_menu=5,
         )
@@ -2346,6 +2385,40 @@ class Keeping(unittest.TestCase):
             self.assertRegex(does(step)[0][0], said)
         asked = run.command("t many", run.player(), step=run.types.CommandValue.Text("many"))
         self.assertRegex(text(asked), r"keeping homes\['00000001-0000'\].*the storage is full")
+
+    def test_what_is_kept_can_stand_at_the_top(self):
+        kept = {"lots": '[{"price":5}]', "wins": '{"a":1}', "other": '"text"'}
+        run = Run(
+            """
+from flint_plugin import *
+lots = storage.setdefault("lots", [])
+wins = storage.setdefault("wins", {"z": 1})
+homes = storage.setdefault("homes", {"first": {}})
+homes["first"]["x"] = 1
+other = storage.setdefault("other", [])
+
+@on.enable
+def enable():
+    lots[0]["price"] += 1
+    lots.append({"price": 7})
+    wins["b"] = 2
+    homes["second"] = 2
+
+@command
+def says(call):
+    wins["c"] = wins is storage["wins"]
+    server.broadcast(repr([lots, storage["wins"], homes, other, storage["other"]]))
+""",
+            storage_get=kept.get, storage_set=kept.__setitem__, storage_delete=kept.pop, storage_keys=lambda prefix: [k for k in kept if k.startswith(prefix)],
+        )  # fmt: skip
+        self.assertEqual(len(kept), 3)
+        run.enable()
+        said = next(asked[1] for asked in run.command("says", run.player()) if asked[0] == "broadcast")
+        self.assertEqual(said, repr([[{"price": 6}, {"price": 7}], {"a": 1, "b": 2, "c": True}, {"first": {"x": 1}, "second": 2}, [], "text"]))
+        self.assertEqual(kept, {"lots": '[{"price":6},{"price":7}]', "wins": '{"a":1,"b":2,"c":true}', "other": '"text"', "homes": '{"first":{"x":1},"second":2}'})
+        for code in ('storage.get("lots", [])', 'storage["lots"]', 'storage.setdefault("n", 0)'):
+            with self.assertRaisesRegex(RuntimeError, "storage_get was called while the plugin was being built.*At the top can stand `homes = storage.setdefault"):
+                Run(f"from flint_plugin import *\nx = {code}")
 
     def test_storage_and_the_database(self):
         kept = {}

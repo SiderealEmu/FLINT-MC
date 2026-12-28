@@ -24,7 +24,7 @@ _state = {"running": False}
 
 def _too_early(name):
     raise RuntimeError(f"server.{name} was called while the plugin was being built. Nothing runs before `on.enable`: call it there or in an event"
-        + ('. (A table can stand at the top: `homes = storage.table("homes", {})`)' if name.startswith("storage_") else ""))
+        + ('. (At the top can stand `homes = storage.setdefault("homes", {})` and `homes = storage.table("homes", {})`)' if name.startswith("storage_") else ""))
 
 
 # What is one value and not several: `give_item(player, ItemStack("diamond", 5))`.
@@ -62,13 +62,13 @@ def _together(name, params, whole, values, own):
     more = values[count:]
     if first is _nothing and not own:
         raise TypeError(f"{name} takes {params[-1][0]} as well: {', '.join(param for param, *_ in params)}")
-    if isinstance(first, str) and begins:
+    if isinstance(first, str) and begins or type == "ItemStack" and first is not _nothing:
         row = {"ItemStack": ["count"], "Effect": ["duration", "amplifier"]}.get(type, [])
         if len(more) == 1 and isinstance(more[0], dict):
             own, more = {**more[0], **own}, []
         elif len(more) <= len(row) and all(isinstance(one, (int, str)) for one in more):
             own, more = {**dict(zip(row, more)), **own}, []
-        first = {begins: first}
+        first = {begins: first} if isinstance(first, str) else _convert.with_more(first, own)
     if more:
         _too_many(name, params, values)
     if first is _nothing or first is None:
@@ -107,6 +107,15 @@ def _in_data(name, params, values, own):
     return {**data, **own}
 
 
+def _as_place(name, params, at, values) -> list:
+    """`player.teleport(0, 64, 0)`: a number alone is no place, so three of them can only be one."""
+    # (`server.drop_item(0, 64, 0, "bread")`: it can stand before what it is about.)
+    for first in (at, at - 1):
+        if 0 <= first <= len(values) - 3 - at + first and all(type(one) in (int, float) for one in values[first:first + 3]):
+            return [*values[:first], tuple(values[first:first + 3]), *values[first + 3:]]
+    _too_many(name, params, values)
+
+
 _nothing = object()
 
 
@@ -114,15 +123,18 @@ def _make(name, params, fallible):
     whole = _whole(params)
     stands = len(params) > 1 and params[-1][:2] == ("block", "string")
     likes = len(params) > 1 and params[-1][1] in ("snbt", ("option", "snbt"))
-    known = {"in_state": _in_state, "in_data": _in_data, "too_many": _too_many, "together": _together, "whole": whole, "nothing": _nothing, "call": _people.changing(getattr(_raw, name)) if name in _tables.changes_them else getattr(_raw, name), "state": _state, "too_early": _too_early, "Again": _convert.Again, "Err": _Err, "ServerError": ServerError, "convert_all": _convert.convert_all, "params": params}
+    known = {"in_state": _in_state, "in_data": _in_data, "too_many": _too_many, "as_place": _as_place, "together": _together, "whole": whole, "nothing": _nothing, "call": _people.changing(getattr(_raw, name)) if name in _tables.changes_them else getattr(_raw, name), "state": _state, "too_early": _too_early, "Again": _convert.Again, "Err": _Err, "ServerError": ServerError, "convert_all": _convert.convert_all, "params": params}
     said, given = [], []
     for i, (param, type, *left) in enumerate(params):
         said.append(f"{param}={left[0]!r}" if left else f"{param}=nothing" if (whole or likes) and i == len(params) - 1 else param)
         known[f"to_{i}"] = _convert.converter_of(name, param, type)
         given.append(f"to_{i}({param}, None)")
     values = "".join(f"{param}, " for param, *_ in params)
+    place = next((i for i, (_, type, *_) in enumerate(params) if type in ("BlockPos", "Location", "Vec3")), None)
+    takes_own = whole or stands or likes
     lines = [
-        f"def {name}({', '.join([*said, '*more', *(['**own'] if whole or stands or likes else [])])}):",
+        f"def {name}({', '.join([*said, '*more', *(['**own'] if takes_own else [])])}):",
+        *([f"    if more and type({params[place][0]}) in (int, float): return {name}(*as_place({name!r}, params, {place}, [{values}*more]){', **own' if takes_own else ''})"] if place is not None else []),
         f"    if more or own or {params[-1][0]} is nothing: {params[-1][0]} = together({name!r}, params, whole, [{values}*more], own)"
         if whole
         else f"    if more or own: block = in_state({name!r}, params, [{values}*more], own)"

@@ -398,12 +398,12 @@ test('shorter ways to say it, and mistakes told in words', async () => {
     'showForm: form.input.fields[0].type is "colour", not one of label, text, toggle, dropdown, slider',
     'showForm: form.input.fields[0].toggle has "value", which means nothing there: did you mean initial? It can have label, initial',
   ])
-  say('', (s, p) => s.teleport(p, 0, 64, 0))
+  say('', (s, p) => s.teleport(p, 0, 64))
   say('', (s, p) => s.giveItem(p, 'diamond', 5, 0))
   say('', (s, p) => s.addEffect(p, { id: 'speed', duration: 'long' }))
   say('', (s, p) => s.showForm(p, { title: 'Hi' }))
   assert.deepEqual(errors.splice(0).map(line => line.slice('onJoin failed: TypeError: '.length)), [
-    'teleport takes 2 values (entity, to), not 4: a place is one value, such as [0, 64, 0]',
+    'teleport takes 2 values (entity, to), not 3: a place is one value, such as [0, 64, 0]',
     "giveItem takes 2 values (player, item), not 4: { id: 'diamond', count: 5 } is one value",
     "addEffect: effect.duration is \"long\", not a number of ticks or a time such as '30s', '10m' or '1h 30m', or 'infinite'",
     'showForm: form is { title }, not one of buttons, confirm, input (showForm takes player, form)',
@@ -897,6 +897,11 @@ test('what needs only its name can be just that', async () => {
       server.dropItem(player, { id: 'bow', count: 2 })
       server.spawnEntity([1, 2, 3], 'pig', { NoAI: true })
       server.setBlock('stone', [1, 2, 3])
+      player.teleport(1, 2.5, 3)
+      server.setBlock(1, 2, 3, 'stone')
+      server.dropItem(1, 2, 3, 'bow')
+      player.giveItem({ id: 'bread', count: 2, lore: ['Old'] }, { name: 'Fresh', color: '#ff0000' })
+      player.giveItem({ id: 'bread', count: 2, lore: ['Old'] }, 5)
     },
   }`)
   assert.equal(plugin.content().recipes[0].input.val.ingredient, 'beef')
@@ -914,6 +919,12 @@ test('what needs only its name can be just that', async () => {
   // The other way round, as elsewhere.
   assert.deepEqual(calls.slice(8, 10).map(([, item, at]) => [item.id, item.count, at.x]), [['bow', 1, player.location.x], ['bow', 2, player.location.x]])
   assert.deepEqual([calls[10][1], calls[10][2].y, calls[11][1].z, calls[11][2]], ['pig', 2, 3, 'stone'])
+  // Three numbers are a place.
+  const xyz = ({ x, y, z }) => [x, y, z]
+  assert.deepEqual([calls[12][1], xyz(calls[12][2]), calls[13][0], xyz(calls[13][1]), calls[13][2], calls[14][1].id, xyz(calls[14][2])], [7, [1, 2.5, 3], 'setBlock', [1, 2, 3], 'stone', 'bow', [1, 2, 3]])
+  // What more there is to say of an item stands beside it.
+  assert.deepEqual(calls.slice(15, 17).map(([, , item]) => [item.count, item.name, item.lore]), [[2, 'Fresh', ['Old']], [5, undefined, ['Old']]])
+  assert.match(calls[15][2].components, /dyed_color/)
 })
 
 test('some slots of many', async () => {
@@ -1422,7 +1433,7 @@ test('what is to be done later may be said before the plugin runs', async () => 
   plugin.events.onTimer(1)
   plugin.events.onJoin({ id: 1 })
   assert.deepEqual(take(), [['log', 'info', 'boom'], ['log', 'info', 'tick'], ['cancelTask', 1]])
-  await assert.rejects(run("import { storage } from 'flint-plugin'\nconst all = storage.get('homes')\nexport default { enable() {} }"), /storage.get was called before the plugin runs.*A table can stand at the top/)
+  await assert.rejects(run("import { storage } from 'flint-plugin'\nconst all = storage.get('homes')\nexport default { enable() {} }"), /storage.get was called before the plugin runs.*At the top can stand `storage.homes/)
 })
 
 test('waiting for ticks, forms and the web', async () => {
@@ -1817,7 +1828,7 @@ test('an open menu shows something else', async () => {
       onWake() {
         first.setItem(4, 'apple')
         first.setItem(5)
-        first.setItem(6, { id: 'stone', count: 3, onClick: ({ item, menu }) => { console.log('new', item.count); menu.setItem(6, undefined) } })
+        first.setItem(6, { id: 'stone' }, { count: 3, onClick: ({ item, menu }) => { console.log('new', item.count); menu.setItem(6, undefined) } })
       },
       onQuit() { first.setItem(1, { item: 'bread' }) },
     }`,
@@ -1987,6 +1998,33 @@ test('single things keep themselves, too', async () => {
     ['storage["best"] cannot be a Map (`Object.fromEntries(map)` makes an object of it): a table keeps numbers, texts, true and false, lists and objects'],
   ])
   assert.deepEqual([...kept], [['wins', '{"d":1,"e":2}'], ['homes/x', '1'], ['round', '1']])
+})
+
+test('single things at the top of a plugin that is built', async () => {
+  const kept = new Map([['wins', '{"a":1}'], ['log', '["old"]'], ['round', '4'], ['mode', '"hard"'], ['now', '{"b":1}']])
+  const host = { storageGet: key => kept.get(key), storageSet: (key, value) => void kept.set(key, value), storageDelete: key => void kept.delete(key), storageKeys: () => [...kept.keys()] }
+  const make = code => run(`import { server, storage } from 'flint-plugin'\n${code}`, host)
+  const { plugin, take } = await make(`const wins = (storage.wins ??= { z: 1 }), log = (storage.log = storage.log || [])
+  storage.round ??= 0
+  const homes = (storage.homes ??= { first: 1 })
+  homes.second = 2
+  if (!('mode' in storage)) storage.mode = ''
+  storage.now = {}
+  storage.best = storage.best ?? []
+  export default { enable() {
+    wins.b = 2
+    log.push('new')
+    storage.round++
+    homes.third = 3
+    storage.best.push(1)
+  }, onJoin() { wins.c = 3; server.broadcast(JSON.stringify([storage.wins, storage.log, storage.homes])) } }`)
+  plugin.enable()
+  plugin.events.onJoin(player)
+  assert.deepEqual(JSON.parse(plain(take()).find(([call]) => call === 'broadcast')[1]), [{ a: 1, b: 2, c: 3 }, ['old', 'new'], { first: 1, second: 2, third: 3 }])
+  assert.deepEqual(Object.fromEntries(kept), { wins: '{"a":1,"b":2,"c":3}', log: '["old","new"]', round: '5', mode: '"hard"', now: '{}', homes: '{"first":1,"second":2,"third":3}', best: '[1]' })
+  // Nobody knows there yet what was kept.
+  for (const code of ['const spawn = storage.spawn', 'storage.starts = (storage.starts ?? 0) + 1', "const all = storage.homes ?? {}"])
+    await assert.rejects(make(`${code}\nexport default { enable() {} }`), /storage.get was called before the plugin runs.*`storage.homes \?\?= {}`/, code)
 })
 
 test('what is in the storage at first', async () => {
@@ -2234,6 +2272,10 @@ test('a plugin becomes a component, and its mistakes name its own lines', { time
 
 test('a plugin that exports nothing is told so', async () => {
   await assert.rejects(run(`import { plugin } from 'flint-plugin'\nplugin({ onJoin() {} })`), /the plugin exports nothing: it has to `export default plugin/)
+  // (Something that is run again and again needs nothing else.)
+  const only = await run(`import { every, server } from 'flint-plugin'\nevery(20, () => server.broadcast('Vote for us!'))`)
+  only.plugin.enable()
+  assert.equal(only.take()[0][0], 'schedule')
   // Or what it exports is not looked at.
   const { plugin, take } = await run(`export const commands = {}\nexport function onQuit() {}\nexport function helper() {}\nexport function onJoin() {}\nexport default { onJoin }`)
   plugin.enable()
@@ -2305,4 +2347,32 @@ test('a player is one thing, and tells how they are now', async () => {
   here.delete(4)
   assert.deepEqual(told('onEntitySpawn', pig(4, 7)), ['2,7,true,3'])
   assert.match(told('onToggleSneak')[0], /health is only what the server said, and to set it changes nothing in the game: setHealth\(\.\.\.\) does/)
+})
+
+test('what the engine says of a line of a script is said in the words of the plugin', async () => {
+  const lines = [
+    ['const m = text.match(/^(\\d+)$/)', 'text has no match(...) here: a text has one, and String(text) makes a text of it'],
+    ["who.inventory().addItem('bread')", 'there is no who.inventory.addItem: did you mean player.giveItem(...)?'],
+    ['const inv = player.inventory(); inv.clear()', 'there is no inv.clear: did you mean player.clearInventory()?'],
+    ['p.inventory.filter(Boolean)', 'p.inventory is a function, and what it answers is p.inventory()'],
+    ['list.push(first(1))', 'not a function'],
+    ['player.inventory().map(s => s.id)', "cannot read property 'id' of undefined: an empty slot is undefined in that list, and any other is the item, such as { id: 'minecraft:bread', count: 3 }"],
+  ]
+  const { plugin, take } = await run(`
+  const lines = ${JSON.stringify(lines.map(([code]) => code))}
+  let at = 0
+  export default {
+    onJoin() {
+      const code = lines[at++]
+      Object.assign(globalThis, { __flint_text: () => code, __flint_script: [[1, 'a.js', 1]] })
+      const error = new TypeError(code.includes('=> s.id') ? "cannot read property 'id' of undefined" : 'not a function')
+      error.stack = '    at x (<input>:1:5)'
+      throw error
+    },
+  }`)
+  plugin.enable()
+  for (const [code, said] of lines) {
+    plugin.events.onJoin(player)
+    assert.deepEqual(take().at(-1)[2].split('\n'), [`onJoin failed: TypeError: ${said}`, `    at x (a.js:1)  ${code}`])
+  }
 })

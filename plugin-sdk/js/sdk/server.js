@@ -9,11 +9,18 @@ import { plain } from './shapes.js'
 import { elsewhere, things } from './names.js'
 import { spotsWith } from './spots.js'
 
-const state = { running: false }
+const state = { running: false, early: false }
 
 /** From here on the plugin runs in a server (and is no longer being built). */
 export const nowRunning = () => void (state.running = true)
 export const isRunning = () => state.running
+/** Whether a script is read just now, at the top of whose file things can be kept already. */
+export const early = is => void (state.early = is)
+export const canKeep = () => state.running || state.early
+export const tooEarly = name =>
+  new Error(
+    `${/^storage[A-Z]/.test(name) ? `storage.${name[7].toLowerCase()}${name.slice(8)}` : `server.${name}`} was called before the plugin runs. Nothing can be before \`enable\`: call it there or in an event${name === 'storageGet' ? ". (At the top can stand `storage.homes ??= {}` and `const homes = storage.table('homes')`)" : ''}`,
+  )
 
 export const server = (things.server = {})
 elsewhere.calls = instead
@@ -29,7 +36,7 @@ for (const name in functions) {
   const [call, convertAll, dress] = [host[name], converterOfAll(name, functions[name]), gives[name] && dresses(gives[name])]
   server[name] = (...values) => {
     const given = convertAll(values)
-    if (!state.running) throw new Error(`${/^storage[A-Z]/.test(name) ? `storage.${name[7].toLowerCase()}${name.slice(8)}` : `server.${name}`} was called before the plugin runs. Nothing can be before \`enable\`: call it there or in an event${name === 'storageGet' ? ". (A table can stand at the top: `const homes = storage.table('homes')`)" : ''}`)
+    if (!state.running && !(state.early && /^(storage|db)[A-Z]/.test(name))) throw tooEarly(name)
     if (changing.has(name)) return changed(values[0], call, given)
     if (!dress) return call(...given)
     const answer = call(...given)

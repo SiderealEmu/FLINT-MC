@@ -665,6 +665,38 @@ fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, _face
   or entity. No player's game is sent any of it.
 - Pistons cannot push a block that keeps data or holds items.
 
+### Signs of the game
+
+A shop whose offer stands on a sign needs three things: hear what a player writes (`on_sign_change`), give it back in
+colours, and read it when somebody clicks:
+
+```rust
+fn on_sign_change(&mut self, player: Player, _pos: BlockPos, _front: bool, lines: Vec<String>) -> SignOutcome {
+    // (On Bedrock a player can write colours, too: `§1[Buy]`.)
+    if !lines[0].ends_with("[Buy]") {
+        return SignOutcome::Allow;
+    }
+    if player.op_level < 2 {
+        return SignOutcome::Cancel;
+    }
+    SignOutcome::Rewrite(vec!["§1[Buy]".into(), lines[1].clone(), lines[2].clone()])
+}
+
+fn on_interact(&mut self, player: Player, _hand: Hand, _item: Option<ItemStack>, block: Option<BlockPos>) -> Outcome {
+    let lines = block.and_then(|pos| server::sign_lines(pos, false));
+    let Some(lines) = lines.filter(|lines| lines[0] == "§1[Buy]") else { return Outcome::Allow };
+    player.send_message(&format!("That is {} for {}", lines[1], lines[2]));
+    // (Or the game lets them write on it.)
+    Outcome::Cancel
+}
+```
+
+- `set_sign_lines(pos, &["§1[Buy]".into(), "16 bread".into()], false)` writes on a sign that is there, on its back with `true`. In
+  JavaScript and Python the front is meant if nothing is said: `server.signLines(pos)`, `server.set_sign_lines(pos, ["§1[Buy]", "16 bread"])`.
+- Look at every sign that is written, as above, and a line `§1[Buy]` is always yours.
+- [`signs.js`](../js/examples/signs.js) is a whole shop, as a script.
+- Dye, glow and wax are in the sign's data: `server::merge_block_data(pos, "{is_waxed:1b}")` keeps players from writing on it.
+
 ### Blocks with properties of their own
 
 A machine that glows while it works, a plant that

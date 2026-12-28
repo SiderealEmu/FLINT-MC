@@ -152,7 +152,7 @@ one of the two is enough: it comes with your items on any block, and on your blo
 | `on_projectile_hit` | an arrow, trident, snowball or other projectile hit a block or an entity (`ProjectileHit`) | it flies on through the entity as if nobody were there; a block does nothing (a target gives no signal, a pot does not break), but still stops it, and a potion, an egg, a pearl or a wind charge breaks without doing anything |
 | `on_portal` | a player, mob or item is about to go through a portal (`to` is where it leads) | yes (it stays) |
 | `on_portal_open` | a portal is about to be made: somebody lit its frame, or needs one at the other end (`blocks` are all that change for it) | yes |
-| `on_sign_change` | a player finished writing on a sign | yes, or other lines (`SignOutcome::Rewrite`) |
+| `on_sign_change` | a player finished writing on a [sign](blocks.md#signs-of-the-game) | yes, or other lines, in colours (`SignOutcome::Rewrite`) |
 | `on_book_sign` | a player is signing a book and quill | yes (it stays a book and quill) |
 | `on_explode` | something is about to explode | `Cancel`, or `KeepBlocks` (hurts, breaks nothing) |
 | `on_push` | a blast, a wind charge or a mace's smash is about to push somebody or something, hurt or not | yes (it stays where it is) |
@@ -388,7 +388,7 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   mobs (`Effect::new("minecraft:speed", seconds, amplifier)`).
 - **Blocks:** `get_block` (air where the land is still to be made; `is_loaded` tells), `set_block`,
   `set_block_property`, `break_block` (with or without drops),
-  `block_data` and `merge_block_data` (signs, spawners and other block entities),
+  `sign_lines` and `set_sign_lines` ([signs](blocks.md#signs-of-the-game)), `block_data` and `merge_block_data` (spawners and other block entities),
   `container`, `set_container_slot` and `set_container` (chests, barrels, hoppers, furnaces, jukeboxes,
   campfires, bookshelves, shelves, pots and lecterns, and blocks of your own that hold
   items),

@@ -63,6 +63,15 @@ export function hint(name, all, table, call = one => `server.${one}`) {
   return meant.length ? `did you mean ${meant.map(call).join(', ')}?` : undefined
 }
 
+/** `player.inventory.addItem('bread')`, `player.getInventory().clear()`: what somebody has is no thing of its own, but asked of them. */
+export function ofInventory(of, word, table, isTheirs, call) {
+  const isWhole = /item|inventory|hand|slot|contents|helmet|chestplate|leggings|boots|armou?r|full$|^first/i.test(word)
+  const name = isWhole ? word : `${word}${/^(clear|empty|get)$/.test(word) ? 'Inventory' : 'Item'}`
+  const said = isTheirs(name) ? `did you mean ${call(name)}?` : hint(name, [], table, call)
+  return said && `there is no ${of}.${word}: ${said}`
+}
+export const isInventory = name => /^(get)?(inventory|equipment|armou?r)$/i.test(name)
+
 /** What the SDK has that a plugin asks for things by name: `server`, `db`, `storage` and `console`. */
 export const things = {}
 /** What other servers call what `server` does. */
@@ -78,8 +87,31 @@ const notHere = {
   window: 'plugins run in the server and not in a web page',
   Buffer: 'bytes are a Uint8Array: `utf8(text)` makes them of a text, `text(bytes)` the other way',
   XMLHttpRequest: '`await fetch(address)` asks a web page',
+  world: "`server` does it, and a place says in which world: `server.setBlock({ x: 0, y: 64, z: 0, dimension: 'overworld' }, 'stone')`",
+  Location: 'a place is `{ x: 0, y: 64, z: 0 }`',
+  Material: "blocks, items, mobs, sounds, effects and the like are their ids: `'diamond_sword'`",
+  ItemStack: "an item is its id, or `{ id: 'diamond', count: 3, name: '§bGem' }`",
+  ChatColor: "colours are codes in the text, `'§aGreen'`, or `{ text: 'Green', color: 'green' }`",
+  Component: "a text is just that, `{ text: '[Yes]', color: 'green', click: '/yes' }` if more belongs to it, and a list of them makes one line",
+  Bukkit: '`server` does what the game does',
+  Player: "players come with events and commands, `player`, and `server.findPlayer('Alex')` and `server.onlinePlayers()` give them",
+  Entity: "mobs and all else that moves come with events, `mob`, and `server.spawnEntity('pig', at)` and `server.entitiesNear(at, 10)` give them",
+  wait: '`await sleep(20)` waits so many ticks, `after(20, f)` runs something then, and `every(20, f)` again and again',
+  random: '`Math.random()` is one, and `new Dice(seed)` throws the same again',
 }
 const same = { exports: 'module', document: 'window', fs: 'process', __dirname: 'process' }
+for (const [name, others] of Object.entries({
+  world: 'World level Level overworld dimension',
+  Location: 'Vector Vector3 Vec3 Vec3d BlockPos Position Pos',
+  Material: 'Materials Block Blocks BlockType BlockTypes Item Items ItemType ItemTypes MinecraftBlockTypes MinecraftItemTypes EntityType EntityTypes Sound Sounds Particle Particles PotionEffect PotionEffectType Effect Effects Enchantment Enchantments Biome GameMode',
+  ItemStack: 'ItemBuilder ItemMeta',
+  ChatColor: 'Color Colors Colour TextFormat TextColor NamedTextColor Formatting',
+  Component: 'TextComponent Text RawText RawMessage MiniMessage',
+  Bukkit: 'Server Minecraft MinecraftServer mc game Game api API system System',
+  wait: 'delay setTicks Timer Task Scheduler BukkitRunnable runTaskLater runTaskTimer',
+  random: 'Random rand randint randomInt ThreadLocalRandom',
+}))
+  for (const other of others.split(' ')) same[other] = name
 
 /** What there is in place of a module that a script cannot import. */
 export function inPlaceOf(module) {
@@ -99,7 +131,9 @@ const belongs = name =>
     ? 'events are functions of the plugin, such as onJoin(player) { ... } beside its name'
     : /^((add|register|create|define)?commands?|cmd|Command(Executor)?)$/i.test(name)
       ? 'commands belong to the plugin, such as commands: { heal: ({ player }) => { ... } } beside its name'
-      : undefined
+      : /^(Command|Usage|Argument|Player|User)\w*(Error|Exception)$/.test(name)
+        ? "a command says why not with `refuse('Not now')`, which stands beside `reply`"
+        : undefined
 
 /** What to say of `export function onJoin(player) { ... }` beside an `export default { ... }`, which is all that is looked at. */
 export const besideMain = (module, events) =>
@@ -107,13 +141,16 @@ export const besideMain = (module, events) =>
     .filter(name => module.default[name] === undefined && (Object.hasOwn(events, name) || ['commands', 'content', 'enable', 'holograms', 'jobs', 'npcs', 'permissions', 'settings'].includes(name)))
     .map(name => `\`${name}\` is nothing to the server where it stands: with an \`export default { ... }\` it belongs in there`)
 
+/** Whether a name is one that others have, and plugins have something else for: `process`, `Material`. */
+export const isElsewhere = name => Object.hasOwn(notHere, same[name] ?? name)
+
 /** What to write in place of a name that stands alone and means nothing. */
 export function undefinedName(name) {
   if (belongs(name)) return `there is no ${name}: ${belongs(name)}`
   if (/^_*(log|logger|logging|print|println)$/i.test(name)) return `there is no ${name}: \`console.log(...)\` writes into the log, and \`console.warn(...)\` a warning`
   const why = notHere[same[name] ?? name]
   if (why) return `there is no ${name} here: ${why}`
-  const called = Object.keys(things.server).filter(one => apart(name.toLowerCase(), one.toLowerCase()) <= Math.floor(name.length / 5))
+  const called = Object.keys(things.server ?? {}).filter(one => apart(name.toLowerCase(), one.toLowerCase()) <= Math.floor(name.length / 5))
   const meant = [...called.map(one => `server.${one}`), ...close(name, written)].slice(0, 3)
   const said = meant.length ? `did you mean ${meant.join(', ')}?` : hint(name, [], elsewhere.calls)
   return said && `there is no ${name}: ${said}`

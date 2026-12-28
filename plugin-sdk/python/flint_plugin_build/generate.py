@@ -695,7 +695,7 @@ def stray_defaults(api: Api, defaults: dict) -> list[str]:
             own = [*own, *(m.name for m in api.known(field.type).members)]
         stray += [f"{of}.{one}" for names, right in fields.items() for one in [*([right] if isinstance(right, str) and " " not in right and right not in own else ()), *(name for name in names.split() if name in own)]]
     for of, fields in defaults.get("read-otherwise", {}).items():
-        stray += [f"{of}.{one}" for names, is_ in fields.items() for one in [*([] if is_.split(".")[0] in all[of] else [is_]), *(name for name in names.split() if name in all[of])]]
+        stray += [f"{of}.{one}" for names, is_ in fields.items() for one in [*([] if is_.split(".")[0] in all[of] or is_.endswith("()") else [is_]), *(name for name in names.split() if name in all[of])]]
     told = {e.name for e in api.events} | {"enable", "disable", "every"}
     stray += [f"{word}: {one}" for word, meant in defaults.get("elsewhere", {}).items() for one in meant if one not in told or f"on-{word}" in told]
     calls, happens = {f.name for f in api.functions}, {e.name for e in api.events}

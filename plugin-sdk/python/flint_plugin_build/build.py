@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .generate import Stubs, asked_of_them, briefly, instead_of, is_there, read_defaults, read_otherwise, tables
-from .reads import as_values, brought_in, reads_in
+from .reads import as_values, brought_in, handed_on, reads_in
 from .wit import Api, pascal, read_wit, snake, wit_of
 
 HERE = Path(__file__).resolve().parent
@@ -198,6 +198,7 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
     theirs = {of: {brief: snake(call.name) for brief, call in asked.items()} for of, asked in asked_of_them(read, defaults()).items()}
 
     there = {snake(call.name) for call in read.functions if is_there(call)}
+    getters = {snake(call.name) for call in read.functions if call.result and not call.params}
     spots, places = runpy.run_path(str(SDK / "_spots.py")), {of: type(of, (), {}) for of in ("Location", "BlockPos")}
     spots["give"](*places.values(), None)
 
@@ -208,6 +209,8 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
             if sort == "BlockPos" and what in ("type", "block", "block_type", "name", "id", "kind", "material", "state", "data"):
                 return f"server.get_block({name}) says what stands there"
             return "" if hasattr(places[sort], what) else meant_by and f"did you mean {name}.{meant_by}?"
+        if sort == "Inventory":
+            return meant["of_inventory"](what, [*theirs["Player"], "clear_inventory"], calls, lambda one: f"{name}.{one}({'' if one == 'clear_inventory' else '...'})")
         if (own := theirs.get(sort)) is None:
             return None
         if what in own or what in own.values() or what in there or (sort == "Player" and what in ("ask", "open_menu", "clear_inventory", *LOOKS)):
@@ -238,6 +241,12 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
             if isinstance(run, (ast.FunctionDef, ast.AsyncFunctionDef)) and not run.decorator_list and run.name.startswith("on_") and run.name[3:] in events:
                 if sum(len(re.findall(rf"\b{run.name}\b", one)) for one in texts) == 1:
                     odd.append((file, run.lineno, f"nobody calls {run.name}: `@on.{run.name[3:]}` above it makes it hear of that event"))
+        # (`import flint_plugin as flint`, and then `flint.run(...)`)
+        whole = {name.asname or name.name for node in nodes if isinstance(node, ast.Import) for name in node.names if name.name == "flint_plugin"}
+        for node in nodes:
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in whole and node.attr not in {*given, "types"} and not (SDK / f"{node.attr}.py").exists() and not node.attr.startswith("_"):
+                said = meant["nameless"](node.attr, "", (), known, calls)
+                odd.append((file, node.lineno, f"flint_plugin has no {node.attr}" + (f": {said}" if said else "")))
         ours = {name.asname or name.name for node in nodes if isinstance(node, ast.ImportFrom) and node.module == "flint_plugin" for name in node.names}
         # (`from flint_plugin import plugin`)
         for node in nodes:
@@ -261,9 +270,11 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
         if theirs or not ours & {"server", "*"}:
             continue
         # (`for player in server.online_players`)
-        values = as_values(tree)
+        values, handed = as_values(tree), handed_on(tree)
         for node in nodes:
-            if node in values and isinstance(node.value, ast.Name) and node.value.id == "server" and node.attr in known:
+            if not isinstance(node, ast.Attribute) or not isinstance(node.value, ast.Name) or node.value.id != "server":
+                continue
+            if (node in values and node.attr in known) or (node in handed and node.attr in getters):
                 odd.append((file, node.lineno, f"server.{node.attr} is a function, and what it gives is server.{node.attr}()"))
         for node in nodes:
             call = node.func if isinstance(node, ast.Call) else None

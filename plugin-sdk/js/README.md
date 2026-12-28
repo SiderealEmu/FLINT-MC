@@ -34,7 +34,8 @@ work on it, let the server take every change at once: `watch = true` under `[plu
 in the log, with its file, its line and the code there, and until it is mended the plugin does not run. A call that there
 is not is told as soon as the script is read: `welcome.js:4: there is no server.players: did you mean server.onlinePlayers?`
 So is what events and commands are told and is nowhere (`player.hp`) or never so (`block === 'stone'`: a block is its whole
-id, `minecraft:stone`, and its state, `minecraft:oak_log[axis=y]`).
+id, `minecraft:stone`, and its state, `minecraft:oak_log[axis=y]`), a name that nobody made (`playr`, or `Material` and `World`
+from other servers, with what does it here), and a call without its brackets: `for (const player of server.onlinePlayers)`.
 
 - Everything on this page that comes from `flint-plugin` (`server`, `sleep`, `ask`, `storage`, `db`, `settings`, ...) is there
   without an `import`, and with one too: the same file can become a plugin that is built.
@@ -59,6 +60,7 @@ all plugins: `/plugins get https://example.org/welcome.js`. It runs on servers w
 [`examples/museum.js`](examples/museum.js) shows everything that the plugins of your server bring, in a world of its own, and
 [`examples/dragon.js`](examples/dragon.js) brings the dragon of the End back an hour after it was beaten.
 [`examples/lamps.js`](examples/lamps.js) has blocks of its own in a single file: their pictures are the game's.
+[`examples/signs.js`](examples/signs.js) has shops on signs.
 [`examples/quests.ts`](examples/quests.ts), in TypeScript, gives everybody three quests a day and rewards for them.
 
 ## A first plugin
@@ -271,17 +273,18 @@ after an `await` that had to wait comes too late (the log says so): decide befor
 | --- | --- |
 | `await sleep(20)`, `await sleep('10m')` | goes on a second later (20 ticks), or ten minutes |
 | `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `true` or `false`, or a list with what each field holds (`{ title: 'Report', fields: [{ type: 'text', label: 'Who?' }, { type: 'dropdown', label: 'Why?', options: ['Cheating', 'Spam'] }] }`; `toggle`, `slider` and `label` are the others); `undefined` when they closed it or left |
-| `await shop.click()` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `const shop = openMenu(player, menu)` shows: its `slot` and `click`; `undefined` when it is closed. `shop.setItem(4, 'bread')` puts something else there, with an `onClick` as well, `shop.setTitle('Page 2')` and `shop.close()` do what they say. All of them: `for await (const { slot } of shop)`; one item's: `items: { 4: { id: 'bread', onClick: () => sell(player) } }`. `onClick: ({ player, slot, item }) => ...` beside the menu's `title` hears all others, and `onClose` the end |
+| `await shop.click()` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `const shop = openMenu(player, menu)` shows: its `slot` and `click`; `undefined` when it is closed. `shop.setItem(4, 'bread')` puts something else there, `shop.setItem(4, stack, { lore: 'Sold', onClick })` with more that is said of it, `shop.setTitle('Page 2')` and `shop.close()` do what they say. All of them: `for await (const { slot } of shop)`; one item's: `items: { 4: { id: 'bread', onClick: () => sell(player) } }`. `onClick: ({ player, slot, item }) => ...` beside the menu's `title` hears all others, and `onClose` the end |
 | `await fetch(url, { method, headers, body })` | a [web request](../guide/data.md#web-requests), as in a browser, to the hosts the owner allows |
 | `await tcp.connect(host, port)` | [calls a service](#lines-that-stay-open) that speaks a protocol of its own |
 | `await findPlace(near, 'biome', 'minecraft:desert')` | the nearest [biome, structure or point of interest](../guide/players.md#records-borders-and-finding-places) |
 | `await whenLoaded(from, to)` | brings the land from one corner to the other where nobody is near, so that something can be built there, also in `enable`. It [stays loaded](../guide/land.md#chunks-that-stay-loaded) until the plugin stops |
 | `await job('count', input)` | has [work done on another core](#work-on-other-cores) |
 
-After a wait the world has moved on: a player may have left. `server.getPlayer(player.id)` says
-how they are now, or `undefined`. It finds them by their `uuid` and by their name as well.
+After a wait the world has moved on: a player may have left, and `server.getPlayer(player.id)` is `undefined` then.
+It finds players by their `uuid` and by their name as well.
 
-`after(20, f)` and `every('10m', f)` run something later or again and again, and `cancel(task)` ends it.
+`after(20, f)` and `every('10m', f)` run something later or again and again, and `cancel(task)` ends it. A script can be no more
+than that: `every('10m', () => server.broadcast('Vote for us!'))` is a whole one.
 `setTimeout` and `setInterval` are there too, in milliseconds or as `'5m'`, but nothing runs between two ticks.
 
 ## Lines that stay open
@@ -657,9 +660,11 @@ numbers, texts, `true` and `false`, lists, objects, places and items. An object 
 as with any object: after `homes[uuid] = mine`, `mine.cave = player.location` is kept as well.
 
 A single thing is kept by its name, `storage.round = (storage.round ?? 0) + 1`, and what is changed in it is kept as in a table:
-`storage.wins ??= {}`, and then `storage.wins[player.uuid] = 1`. (`storage: { wins: {} }` beside the plugin's name says the same once for
-all.) There are `storage.get(name, otherwise)`, `storage.set(name, value)`,
-`has`, `delete` and `keys(beginning)` as well; `get` gives a copy, which has to be set again to be kept, once you changed it. All of it
+`storage.wins ??= {}`, and then `storage.wins[player.uuid] = 1`. That can stand at the top of the file as well,
+`const wins = (storage.wins ??= {})`. (A script can look at all that it kept there, and set up its database. The file of a plugin that is
+built is read as it is built, where nobody knows yet what was kept: what looks at it belongs in `enable`.) `storage: { wins: {} }`
+beside the plugin's name says once for all what is there to begin with. There are `storage.get(name, otherwise)`,
+`storage.set(name, value)`, `has`, `delete` and `keys(beginning)` as well; `get` gives a copy, which has to be set again to be kept, once you changed it. All of it
 together can be 8 MiB. For more, and to look for things, there is the [database](../guide/data.md#a-database):
 
 <!-- code: function reply(line: string) {} -->

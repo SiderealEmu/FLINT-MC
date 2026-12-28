@@ -68,6 +68,8 @@ struct Guest {
     scores: BTreeMap<(String, String), (i32, String)>,
     list: Vec<String>,
     form: Option<(u32, Arc<Form>, Vec<Value>)>,
+    /// The sign they may write on, and whether it is its front.
+    sign: Option<([i32; 3], bool)>,
     menu: String,
     /// What a merchant has to offer, on their screen.
     offers: Arc<Vec<crate::game::trade::Offer>>,
@@ -204,6 +206,7 @@ impl Guest {
             scores: BTreeMap::new(),
             list: Vec::new(),
             form: None,
+            sign: None,
             menu: String::new(),
             offers: Default::default(),
             menu_pictures: Vec::new(),
@@ -236,6 +239,7 @@ impl Guest {
                 }
             }
             Event::Fx(crate::game::blockfx::Fx::OpenBook { .. }) => see(Spot::Book, plain(&self.book.join("\n"))),
+            Event::Fx(crate::game::blockfx::Fx::OpenSign { pos, front, .. }) => self.sign = Some((*pos, *front)),
             Event::YouDied { message, .. } => see(Spot::Death, told(message)),
             Event::Velocity(v) => (self.speed, self.on_ground) = (*v, false),
             Event::TabList { header, footer } => self.list = vec![told(header), told(footer)],
@@ -792,6 +796,17 @@ impl Play<'_> {
                     return Err(format!("this form has nothing to send: {}", offer(&form)));
                 }
                 self.answer(i, Answer::Values(values))
+            }
+            Act::Write(lines) => {
+                use crate::game::blockfx::Act as Does;
+                let open = self.until(|s| Ok(s.guests[i].sign.take()))?;
+                let (pos, front) = open.ok_or_else(|| format!("no sign is open to {name}: they place one, or use one that nobody waxed"))?;
+                let act = match self.guests[i].edition {
+                    Edition::Java => Does::SignText { pos, front, lines: std::array::from_fn(|n| lines.get(n).cloned().unwrap_or_default()) },
+                    // (Its game sends both sides, and only the open one counts.)
+                    Edition::Bedrock => Does::BedrockSign { pos, front: lines.join("\n"), back: lines.join("\n") },
+                };
+                self.send(ToGame::Act { id, act })
             }
             Act::Close if self.guests[i].form.is_some() => self.answer(i, Answer::Closed),
             Act::Close => {
@@ -1758,6 +1773,7 @@ mod tests {
             "examples/dragon.js",
             "examples/lamps.js",
             "examples/quests.ts",
+            "examples/signs.js",
             "test/scripts/every.js",
             "../packs/frostfall.zip",
         ] {
