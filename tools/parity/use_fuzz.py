@@ -277,7 +277,7 @@ def play(side, clicks):
                 for _ in range(5):
                     r(f'tp {ME} {" ".join(map(str, there))} {d.yaw} {d.pitch}')
                     if side.player.stand(there): break
-                else: raise RuntimeError('never got there')
+                else: raise RuntimeError(f'never got to box {k}, the one before: {clicks[k - 1]}')
             side.player.turn(d)
             r(f'function b:u{k}_{i}')
             time.sleep(0.01)
