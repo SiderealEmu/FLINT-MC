@@ -555,8 +555,9 @@ func (g *maker) server() (functions, host, elsewhere string) {
 			}
 		}
 		if far {
-			fmt.Fprintf(&code, "\tback := m.room(%d, %d)\n", g.abi.size(f.result), g.abi.align(f.result))
-			given = append(given, "back")
+			// (With the `_` it is no name of a value: `back` says which side of a sign.)
+			fmt.Fprintf(&code, "\tback_ := m.room(%d, %d)\n", g.abi.size(f.result), g.abi.align(f.result))
+			given = append(given, "back_")
 			flat = append(slices.Clone(flat), "uint32")
 		}
 		call := "host" + name + "(" + strings.Join(given, ", ") + ")"
@@ -566,7 +567,7 @@ func (g *maker) server() (functions, host, elsewhere string) {
 		case far && f.result.is("result"):
 			answer = g.result(f.result)
 		case far:
-			answer = "\tresult := " + g.abi.load(f.result, "back") + "\n"
+			answer = "\tresult := " + g.abi.load(f.result, "back_") + "\n"
 		default:
 			call = "a0 := " + call
 			answer = "\tresult := " + g.abi.lift(f.result, []string{"a0"}) + "\n"
@@ -669,9 +670,9 @@ func (g *maker) result(t *typ) string {
 	if t.of[0] != nil {
 		out = "\tvar result " + g.goType(t.of[0]) + "\n"
 	}
-	out += "\tvar err error\n\tif get[uint8](back) != 0 {\n\t\terr = Refused(" + g.abi.load(t.of[1], plus("back", at)) + ")\n\t}"
+	out += "\tvar err error\n\tif get[uint8](back_) != 0 {\n\t\terr = Refused(" + g.abi.load(t.of[1], plus("back_", at)) + ")\n\t}"
 	if t.of[0] != nil {
-		out += " else {\n\t\tresult = " + g.abi.load(t.of[0], plus("back", at)) + "\n\t}"
+		out += " else {\n\t\tresult = " + g.abi.load(t.of[0], plus("back_", at)) + "\n\t}"
 	}
 	return out + "\n"
 }

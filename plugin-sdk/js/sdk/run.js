@@ -8,7 +8,7 @@ import './ask.js'
 import { commandsOf, functionsOf, partAt, permissionsOf } from './commands.js'
 import { turnOf } from './cooldown.js'
 import { convert, inTicks, known as spoken, together } from './convert.js'
-import { storage } from './index.js'
+import { askedInVain, nowKept, storage } from './index.js'
 import { heard, over, pack, unpack } from './jobs.js'
 import { LandChunk } from './land.js'
 import { socketNews, tcpNews } from './lines.js'
@@ -30,6 +30,7 @@ import { answered } from './web.js'
 import { own, sayWord } from './words.js'
 
 if (!Object.keys(module).length && !isAnythingEarly()) throw new TypeError('the plugin exports nothing: it has to `export default plugin({ ... })`')
+askedInVain()
 const plugin = module.default ?? module
 if (plugin === null || typeof plugin !== 'object') throw new TypeError('the plugin has to `export default` an object')
 
@@ -536,6 +537,7 @@ export function enable() {
     }
     if (wrong.size) throw new Error([...wrong].join('\n  '))
     for (const [name, { description }] of words) server.registerWord({ name, description })
+    nowKept()
     for (const [name, value] of Object.entries(begins)) if (!(name in storage)) storage[name] = value
     startEarly()
     const result = (plugin.enable ?? plugin.onEnable)?.call(plugin)

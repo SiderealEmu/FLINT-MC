@@ -564,6 +564,8 @@ class Storage(MutableMapping):
         # each, or what one part of the plugin does to it would be lost to the others.)
         self._rows = {}
         self._due = {}
+        # What was put there while the plugin was built.
+        self._begun = {}
 
     def table(self, name: str, fresh=_NONE) -> Table:
         """A table that keeps itself, for the top of a file: what you change in it is there after a restart, without
@@ -598,6 +600,8 @@ class Storage(MutableMapping):
         return row.value
 
     def _change(self, name: str):
+        if not server._state["running"]:
+            return
         if not self._due:
             loop.call_soon(self._save)
         self._due[name] = True
@@ -643,9 +647,30 @@ class Storage(MutableMapping):
         return len(server.storage_keys(""))
 
     def setdefault(self, name: str, otherwise=None):
+        if not server._state["running"] and isinstance(otherwise, (dict, list)):
+            # (`lots = storage.setdefault("lots", [])` at the top of a file, where no server is: `begin` finds out what was kept.)
+            if name not in self._begun:
+                self._begun[_key(name)] = self._hold(_key(name), otherwise)
+            return self._begun[name]
         if name not in self:
             self[name] = otherwise
         return self[name]
+
+    def _begin(self):
+        """The plugin runs in a server now: what somebody has since the top of a file becomes what was kept."""
+        for name, given in self._begun.items():
+            text = server.storage_get(name)
+            kept = given if text is None else _read_any(text)
+            if text is None:
+                self._change(name)
+            elif isinstance(kept, dict) and isinstance(given, dict):
+                dict.clear(given)
+                dict.update(given, _watched(kept, given._of[0], self._rows[name]))
+            elif isinstance(kept, list) and isinstance(given, list):
+                list.__setitem__(given, slice(None), _watched(kept, given._of[0], self._rows[name]))
+            else:
+                del self._rows[name]
+        self._begun = {}
 
     def keys(self, prefix: str = ""):
         return server.storage_keys(prefix)

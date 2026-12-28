@@ -243,8 +243,12 @@ const withPictures = (form, where) => {
   return { ...form, buttons: buttons.map(({ text }) => text), pictures: buttons.map(({ picture }, i) => picture ?? form.pictures?.[i]) }
 }
 /** `{ slot: 4, item: 'bread', count: 3, name: 'Lunch' }`: what more there is to say of the item can stand beside it. */
-const besideItem = ({ slot, item, onClick, ...more }) =>
-  Object.keys(more).length && (typeof item === 'string' || isPlain(item)) ? { item: { ...(typeof item === 'string' ? { id: item } : item), ...more } } : {}
+const besideItem = ({ slot, item, onClick, ...more }) => (Object.keys(more).length ? { item: withMore(item, more) } : {})
+/** An item with what else is said of it beside it: `giveItem(player, stack, { lore: 'Mine' })`, `giveItem(player, stack, 3)`. */
+export const withMore = (item, more) => {
+  if (typeof item !== 'string' && !isPlain(item)) return item
+  return { ...(typeof item === 'string' ? { id: item } : item), ...(typeof more === 'number' ? { count: more } : more) }
+}
 /** The items of a menu with their slots: those without a `slot` lie in a row, each where it stands in the list. */
 export const inSlots = items =>
   items.flatMap((one, i) => {
@@ -262,7 +266,7 @@ export const bySlots = items => {
   const stack = one => {
     if (!isPlain(one) || !(typeof one.item === 'string' || isPlain(one.item)) || one.id !== undefined) return one
     const { item, ...more } = one
-    return { ...(typeof item === 'string' ? { id: item } : item), ...more }
+    return withMore(item, more)
   }
   return Object.fromEntries(Object.entries(items).map(([slot, one]) => [slot, stack(one)]))
 }
@@ -780,6 +784,7 @@ export function converterOfAll(name, params) {
     const [id, duration, amplifier, ...others] = lastType === 'Effect' ? values.slice(all.length - 1) : []
     if (typeof id === 'string' && duration !== undefined && !isObject(duration) && !others.length) return [...values.slice(0, all.length - 1), { id, duration, ...(amplifier !== undefined && { amplifier }) }]
     const [first, rest] = values.slice(-2)
+    if (values.length === all.length + 1 && lastType === 'ItemStack' && isPlain(first) && (isPlain(rest) || typeof rest === 'number')) return [...values.slice(0, -2), withMore(first, rest)]
     if (values.length !== all.length + 1 || ofBegin !== 'string' || typeof first !== 'string') return values
     // (`giveItem(player, 'bread', 3)`)
     const more = isPlain(rest) ? rest : begins === 'id' && typeof typed(rest, name) === 'number' ? { count: rest } : undefined
@@ -790,7 +795,11 @@ export function converterOfAll(name, params) {
   const pair = params.findIndex(([, one], i) => i + 1 < params.length && ((isPlace(one) && isThing(params[i + 1][1])) || (isThing(one) && isPlace(params[i + 1][1]))))
   const place = pair >= 0 && isPlace(params[pair + 1][1]) ? pair + 1 : pair
   const says = value => typeof value === 'string' || (isPlain(value) && typeof value.id === 'string' && value.x === undefined)
+  // (`player.teleport(0, 64, 0)`: a number alone is no place, so three of them can only be one.)
+  const spots = [params.findIndex(([, type]) => loose.has(type)), pair].filter(at => at >= 0)
   return given => {
+    const spot = given.length > params.length ? spots.find(at => given.length >= at + 3 && given.slice(at, at + 3).every(one => typeof one === 'number')) : undefined
+    if (spot !== undefined) given = [...given.slice(0, spot), given.slice(spot, spot + 3), ...given.slice(spot + 3)]
     const values = asOneValue(spread(given))
     if (pair >= 0 && says(values[place]) && isObject(values[2 * pair + 1 - place]) && !says(values[2 * pair + 1 - place])) values.splice(pair, 2, values[pair + 1], values[pair])
     // (`server.log('Ready')`, `server.log('Players:', 5)`: as `console.log` does.)
@@ -802,7 +811,7 @@ export function converterOfAll(name, params) {
     if (values.length > all.length) {
       const at = params.findIndex(([, type], i) => loose.has(type) && typeof values[i] === 'number')
       const one = params.find(([, type], i) => Object.hasOwn(asOne, type) && typeof values[i] === 'string')
-      const hint = at >= 0 ? `: a place is one value, such as [${values.slice(at, at + 3).map(shown).join(', ')}]` : one ? `: ${asOne[one[1]]} is one value` : name !== 'registerCommand' && ofBegin ? `: ${params.at(-1)[0]} is one value: { ${Object.keys(fields).slice(0, 4).map(field => `${field}: ...`).join(', ')} }` : name === 'registerCommand' ? ": a command can stand beside the plugin's name, `commands: { heal: ({ player }) => { ... } }`" : ''
+      const hint = at >= 0 ? `: a place is one value, such as [0, 64, 0]` : one ? `: ${asOne[one[1]]} is one value` : name !== 'registerCommand' && ofBegin ? `: ${params.at(-1)[0]} is one value: { ${Object.keys(fields).slice(0, 4).map(field => `${field}: ...`).join(', ')} }` : name === 'registerCommand' ? ": a command can stand beside the plugin's name, `commands: { heal: ({ player }) => { ... } }`" : ''
       throw new TypeError(`${name} takes ${all.length} value${all.length === 1 ? '' : 's'} (${names}), not ${values.length}${hint}`)
     }
     return all.map(({ param, to, left }, i) => {

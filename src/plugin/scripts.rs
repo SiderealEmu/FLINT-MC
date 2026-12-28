@@ -348,7 +348,7 @@ impl Script {
 }
 
 /// What the plugin that runs scripts asks: `flint:script/source`, as plugin-sdk/js/scripts/build.mjs has it.
-pub fn add_to_linker<T: 'static>(linker: &mut Linker<T>, script: fn(&T) -> Option<&Arc<Script>>) -> wasmtime::Result<()> {
+pub fn add_to_linker<T: 'static>(linker: &mut Linker<T>, script: fn(&T) -> Option<&Arc<Script>>, reads: fn(&mut T, bool)) -> wasmtime::Result<()> {
     let of = move |t: &T| script(t).cloned().ok_or_else(|| wasmtime::Error::msg("only Flint itself runs scripts"));
     let mut source = linker.instance("flint:script/source")?;
     source.func_wrap("name", move |s: Of<T>, ()| Ok((of(s.data())?.id.clone(),)))?;
@@ -361,6 +361,10 @@ pub fn add_to_linker<T: 'static>(linker: &mut Linker<T>, script: fn(&T) -> Optio
     })?;
     source.func_wrap("failed", move |s: Of<T>, (why,): (String,)| {
         *of(s.data())?.failed.lock() = Some(why);
+        Ok(())
+    })?;
+    source.func_wrap("reads", move |mut s: Of<T>, (begins,): (bool,)| {
+        reads(s.data_mut(), begins);
         Ok(())
     })?;
     source.func_wrap("pack", move |s: Of<T>, ()| {

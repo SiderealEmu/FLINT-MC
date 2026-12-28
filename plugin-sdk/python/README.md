@@ -150,10 +150,12 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - What is as usual can be left out at the end of a call: `server.send_title(player, "Go!")`,
   `server.play_sound("minecraft:block.bell.use", player)`. `server.pyi` says what it is then.
 - A record can also be written as a dict: `{"id": "minecraft:bread", "count": 3}`, and where it comes last, by its parts:
-  `player.show_toast(title="Hi", icon="bread")`, `player.add_effect("speed", "10s", 1)`, `player.give_item("bread", 3)`.
+  `player.show_toast(title="Hi", icon="bread")`, `player.add_effect("speed", "10s", 1)`, `player.give_item("bread", 3)`,
+  `player.give_item(stack, name="Mine")`.
 - A name the API does not have, or a value it cannot take, is an error in the log that says what is wrong, what the
   call takes and in which line of your file. Nothing else stops because of it. `flint-plugin build` names calls of
-  `server` that there are not beforehand.
+  `server` that there are not beforehand, names that nobody made, and calls without their brackets
+  (`for player in server.online_players`).
 
 ## Events
 
@@ -306,7 +308,7 @@ def best_players():
 | --- | --- |
 | `await sleep(20)`, `await sleep("10m")` | goes on a second later (20 ticks), or ten minutes |
 | `await ask(player, form)`, `await player.ask(title="Where to?", buttons=["Home", "Spawn"])` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `True` or `False`, or a list with what each field holds (`{"title": "Report", "fields": [{"type": "text", "label": "Who?"}, {"type": "dropdown", "label": "Why?", "options": ["Cheating", "Spam"]}]}`; `toggle`, `slider` and `label` are the others); `None` when they closed it or left |
-| `await shop.click()`, `async for click in shop:` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `shop = open_menu(player, menu)` shows: its `slot` and `click`; `None` when it is closed. `shop.set_item(4, "bread")` puts something else there, with an `on_click` as well, `shop.set_title("Page 2")` and `shop.close()` do what they say. One item's: `items={4: {"id": "bread", "on_click": sell}}`. `on_click=sell` beside the menu's `title` hears all others, with `def sell(player, slot, item)`, and `on_close` the end |
+| `await shop.click()`, `async for click in shop:` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `shop = open_menu(player, menu)` shows: its `slot` and `click`; `None` when it is closed. `shop.set_item(4, "bread")` puts something else there, `shop.set_item(4, stack, lore="Sold", on_click=buy)` with more that is said of it, `shop.set_title("Page 2")` and `shop.close()` do what they say. One item's: `items={4: {"id": "bread", "on_click": sell}}`. `on_click=sell` beside the menu's `title` hears all others, with `def sell(player, slot, item)`, and `on_close` the end |
 | `await fetch(url, method="POST", headers={...}, body={...})` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows: `.ok`, `.status`, `.headers`, `.text`, `.json()`, `.body` |
 | `await websocket(url)`, `await tcp.connect(host, port)` | [lines that stay open](#lines-that-stay-open) |
 | `await when_loaded(start, end)` | brings the land from one corner to the other where nobody is near, so that something can be built there, also as the plugin starts. It [stays loaded](../guide/land.md#chunks-that-stay-loaded) until the plugin stops |
@@ -506,8 +508,9 @@ texts, lists, dicts, dataclasses, places and items. A list or a dict that you st
 after `homes[player] = mine`, `mine["cave"] = player.location` is kept as well.
 
 For single things `storage` is a dict itself: `storage["round"] = 3`, `storage.get("round", 0)`, `storage["spawn"] = player.location`, and `storage.round` is `storage["round"]`. A list or a dict
-from there keeps itself like the row of a table: `storage.setdefault("wins", {})`, and then `storage["wins"][player] = 1`. All of it together
-can be 8 MiB. For more, and to look for things, there is the [database](../guide/data.md#a-database):
+from there keeps itself like the row of a table: `storage.setdefault("wins", {})`, and then `storage["wins"][player] = 1`. That can
+stand at the top of the file as well, `wins = storage.setdefault("wins", {})`: a plugin's file is read as it is built, where nobody knows yet
+what was kept, and `wins` is that once the plugin is enabled. All of it together can be 8 MiB. For more, and to look for things, there is the [database](../guide/data.md#a-database):
 
 ```python
 db.batch("CREATE TABLE IF NOT EXISTS homes (owner TEXT, name TEXT, x REAL, y REAL, z REAL, PRIMARY KEY (owner, name))")

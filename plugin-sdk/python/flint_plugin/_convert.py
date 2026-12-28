@@ -649,6 +649,15 @@ def in_full(item):
     return item
 
 
+def with_more(item, more):
+    """An item with what else is said of it beside it: `give_item(player, stack, lore="Mine")`."""
+    if isinstance(item, str):
+        return {"id": item, **more}
+    if isinstance(item, raw.ItemStack):
+        item = {key: value for key, value in vars(item).items() if value is not None and value != []}
+    return {**item, **more} if isinstance(item, Mapping) else item
+
+
 def with_slots(menu: dict) -> dict:
     """A menu whose items say no slot has them in a row, and it has as many rows as it needs."""
 
@@ -658,8 +667,7 @@ def with_slots(menu: dict) -> dict:
         if isinstance(one, Mapping):
             # (`{"slot": 4, "item": "bread", "count": 3}`: what more there is to say of the item can stand beside it.)
             more = {key: own for key, own in one.items() if key not in ("slot", "item")}
-            item = {"id": one["item"]} if isinstance(one["item"], str) else one["item"]
-            return {"slot": one.get("slot", i), "item": {**item, **more} if more and isinstance(item, Mapping) else one["item"]}
+            return {"slot": one.get("slot", i), "item": with_more(one["item"], more) if more else one["item"]}
         return {"slot": i, "item": one} if isinstance(one, (str, raw.ItemStack)) else one
 
     items = menu.get("items")

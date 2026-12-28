@@ -3,7 +3,7 @@
 
 import { briefly } from '../sdk/asked.js'
 import { otherwise, spotsWith } from '../sdk/spots.js'
-import { notOfCall } from '../sdk/names.js'
+import { isInventory, notOfCall, ofInventory } from '../sdk/names.js'
 
 const isEventName = name => /^(event|evt|ev|e)$/.test(name)
 export const isFunction = node => /Function/.test(node?.type)
@@ -18,7 +18,7 @@ export function each(node, look, parent) {
 }
 
 /** The names that a pattern makes. */
-const namesIn = pattern => {
+export const namesIn = pattern => {
   const names = new Set()
   each(pattern, (node, parent) => {
     if (node.type === 'Identifier' && !(parent?.type === 'Property' && parent.key === node && !parent.shorthand)) names.add(node.name)
@@ -216,7 +216,7 @@ const ids = { Entity: 'kind', ItemStack: 'id', Effect: 'id' }
  * `asks(code)`: what somebody meant who wants something of a player that the server has; `block(name, text)`: hears of the
  * blocks that something is compared with.
  */
-export function nothingThere({ types, kinds, told, stops, gives, reads, theirs, there }, asks, block, what, name, path, called, texts, table) {
+export function nothingThere({ types, functions, kinds, told, stops, gives, reads, theirs, there, instead }, asks, block, what, name, path, called, texts, table) {
   if (what === 'Table') {
     if (path[0] in {}) return undefined
     const ways = { get: `${name}[key]`, set: `${name}[key] = value`, has: `key in ${name}`, delete: `delete ${name}[key]`, keys: `Object.keys(${name})`, entries: `Object.entries(${name})` }
@@ -255,7 +255,12 @@ export function nothingThere({ types, kinds, told, stops, gives, reads, theirs, 
       if (!Object.hasOwn(members, field) && isAsked(theirs, there, kind, field)) {
         // (`player.data.coins = 5`)
         if (field === 'data' && kind === 'Player' && !called) return `${of}.data is a function, and keeps nothing: what a plugin keeps of each player is a table, storage.table('coins', 0)`
-        return called && i === path.length - 1 ? undefined : `${of}.${field} is a function, and what it answers is ${of}.${field}(...)`
+        const isTheirs = name => isAsked(theirs, there, kind, name)
+        const call = name => (isTheirs(name) ? `${of}.${briefly(name)}(${functions[name]?.length > 1 ? '...' : ''})` : `server.${name}`)
+        const inside = isInventory(field) && path[i + 1] && ofInventory(`${of}.${field}`, path[i + 1], instead, isTheirs, call)
+        if (inside) return inside
+        const whole = theirs[kind]?.find(name => name === field || briefly(name) === field)
+        return called && i === path.length - 1 ? undefined : `${of}.${field} is a function, and what it answers is ${of}.${field}(${functions[whole]?.length === 1 ? '' : '...'})`
       }
       if (!Object.hasOwn(members, field) && texts) return undefined // (It is told as something that is read.)
       if (!Object.hasOwn(members, field)) {
@@ -266,7 +271,8 @@ export function nothingThere({ types, kinds, told, stops, gives, reads, theirs, 
         if (asked) return `${said}: did you mean ${asked}`
         const word = field.toLowerCase()
         const meant = reads[kind]?.[word] ?? (Object.hasOwn(places, kind) && Object.hasOwn(otherwise, word) ? otherwise[word] : undefined)
-        if (meant) return `${said}: did you mean ${of}.${meant}?`
+        // (`item.data.door`: `itemData(item).door`.)
+        if (meant) return `${said}: did you mean ${meant.endsWith('()') ? `${meant.slice(0, -1)}${of})` : `${of}.${meant}`}?`
         // (`block.type`: it is only where one is.)
         if (kind === 'BlockPos' && /^(type|block|blocktype|name|id|kind|material|state|data)$/.test(word)) return `${said}: server.getBlock(${of}) says what stands there`
         const isLast = path.length === 1
@@ -297,6 +303,10 @@ export function nothingThere({ types, kinds, told, stops, gives, reads, theirs, 
       if (said && !/did you mean/.test(said)) return said.replace(/\bentity\.(?=\w)/g, `${of}.`)
       const other = mayBe && (reads.Entity[field.toLowerCase()] ?? reads.Player[field.toLowerCase()])
       if (other) return `there is no ${of}.${field}: did you mean ${of}.${other}?`
+      // (`server.getBlock(pos).type`)
+      if (is === 'a text' && i === 0 && (what.call === 'getBlock' || (isEvent && id))) {
+        return `there is no ${of}.${field}: a block is a text, 'minecraft:oak_stairs[facing=north,half=bottom]', so ${of}.startsWith('minecraft:oak_stairs') or ${of}.includes('half=bottom')`
+      }
       // (`onDeath(player, killer)`)
       const asked = isEvent && i === 0 && [name, field, /^attacker$/.test(field) && 'killer'].find(one => told[what[0]][0] === 'player' && one !== 'player' && isAsked(theirs, there, 'Player', one))
       return `there is no ${of}.${field}: ${of} is ${is}${all}${asked ? `, and player.${asked}() says that` : ''}`

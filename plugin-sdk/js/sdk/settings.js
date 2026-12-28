@@ -1,6 +1,6 @@
 // What the server's owner can set about the plugin: named in `settings` of the plugin object, read
 // and changed as fields of `settings` here.
-import { server } from './server.js'
+import { isRunning, server } from './server.js'
 import { ticks } from './convert.js'
 
 // How each kind is written, and what the server takes for it.
@@ -98,6 +98,8 @@ export const asWritten = name => written.get(name) ?? name
 const settingOf = asked => {
   const name = known.has(asked) ? asked : inFile(asked)
   const kind = known.get(name)
+  // (`const RADIUS = settings.radius` at the top of a file.)
+  if (kind === undefined && !isRunning()) throw new TypeError(`settings.${asked} is not known before the plugin runs, and may change while it does: read it where it is needed, inside of a function`)
   if (kind === undefined) throw new TypeError(`the plugin names no setting "${asked}"${known.size ? `, only ${[...known.keys()].map(asWritten).join(', ')}` : ''}`)
   return [name, kind]
 }

@@ -1118,6 +1118,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
   ([guide](plugin-sdk/guide/items.md#what-else-an-item-has))
 - [x] Plugins read and write what stands on signs, in colours (`sign-lines`, `set-sign-lines`, API 0.154, [guide](plugin-sdk/guide/blocks.md#signs-of-the-game)),
   and their tests can write on one (`Alex writes "[Shop]" "16 bread"`)
+- [x] What a plugin keeps can stand at the top of its file, `storage.homes ??= {}` and `homes = storage.setdefault("homes", {})`, and
+  names that nobody made and calls without their brackets are told before it runs
+  ([guide](plugin-sdk/js/README.md#keeping-things))
 - [x] A player or mob is one thing in JavaScript and Python, however often the server tells of them, and says how they are now:
   `killer === player`, a `Map` by player, `player.kills++`; in Java, C# and Rust two of the same one are equal
   ([guide](plugin-sdk/js/README.md#how-things-are-named-and-written))

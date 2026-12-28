@@ -6,8 +6,10 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { briefly } from '../sdk/asked.js'
-import { hint, onlyTold } from '../sdk/names.js'
+import { hint, isElsewhere, onlyTold, things, undefinedName } from '../sdk/names.js'
 import { readable } from '../sdk/places.js'
+import { lowered } from '../scripts/lower.js'
+import { oddIn } from '../scripts/odd.js'
 import { declarations, insteadOf, tables, witPath } from './generate.mjs'
 import { camel, readWit, witOf } from './wit.mjs'
 
@@ -129,7 +131,7 @@ export function namedIn(files) {
  */
 export function unknownIn(files, all) {
   const [odd, calls] = [[], insteadOf()]
-  for (const file of files.filter(file => !file.startsWith(sdk) && /\.[cm]?[jt]sx?$/.test(file) && !/[\\/]node_modules[\\/]/.test(file))) {
+  for (const file of ownOf(files)) {
     // (A comment stays as long as it is, in lines.)
     const text = readFileSync(file, 'utf8').replace(/\/\*[^]*?\*\/|(?<![:'"`\\])\/\/.*/g, comment => comment.replace(/[^\n]/g, ''))
     for (const { 1: of, 2: name, index } of text.matchAll(/(?<![\w$.])(\w+)\.(\w+)\s*(?:[-+*/]?=(?![=>])|\+\+|--)/g)) {
@@ -144,6 +146,34 @@ export function unknownIn(files, all) {
     }
   }
   return odd
+}
+
+/** The files of code that are the plugin's own. */
+const ownOf = files => files.filter(file => !file.startsWith(sdk) && /\.[cm]?[jt]sx?$/.test(file) && !/[\\/]node_modules[\\/]/.test(file))
+
+/**
+ * What else looks wrong in the plugin's own files of plain JavaScript, as scripts are told of it. (TypeScript has its own eyes.)
+ *
+ * @param {string[]} files
+ * @param {{ [table: string]: any }} known What `flint:tables` holds.
+ */
+export function oddOf(files, known) {
+  things.server ??= Object.fromEntries(Object.keys(known.functions).map(name => [name, true]))
+  // (Node.js has things that the server has not.)
+  const isThere = name => name in globalThis && !isElsewhere(name)
+  const exported = [...readFileSync(join(sdk, 'index.js'), 'utf8').matchAll(/^export (?:\w+ (\w+)|\{([^}]*)\})/gm)].flatMap(([, one, all]) => one ?? all.split(',').map(name => name.trim()))
+  const meant = name => (exported.includes(name) ? `there is no ${name}: \`import { ${name} } from 'flint-plugin'\` brings it` : undefinedName(name))
+  return ownOf(files)
+    .filter(file => /\.[cm]?js$/.test(file))
+    .flatMap(file => {
+      let module
+      try {
+        module = lowered(readFileSync(file, 'utf8'))
+      } catch {
+        return [] // (Whatever is wrong with it, the bundler says it.)
+      }
+      return oddIn(known, module, { isThere, meant }).map(([line, why]) => `${file}:${line}: ${why}`)
+    })
 }
 
 /**
@@ -168,7 +198,8 @@ export async function build(folder) {
   const start = join(sdk, 'run.js')
   const { files } = await bundled(start, folder, read, given)
   const isNamed = namedIn(files)
-  const odd = unknownIn(files, read.functions.map(f => camel(f.name)))
+  const known = await import(`data:text/javascript,${encodeURIComponent(tables(read))}`)
+  const odd = [...unknownIn(files, read.functions.map(f => camel(f.name))), ...oddOf(files, known)]
   const [named, unnamed] = [true, false].map(is => read.functions.filter(f => isNamed(camel(f.name)) === is))
   const made = mkdtempSync(join(tmpdir(), 'flint-plugin-'))
   try {

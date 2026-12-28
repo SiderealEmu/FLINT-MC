@@ -32,6 +32,8 @@ package flint:script {
     keep: func(made: string);
     /// Why the script cannot run.
     failed: func(why: string);
+    /// Its own lines begin to run, those outside of its functions, or have come to their end.
+    reads: func(begins: bool);
 
     /// It is a data pack or a resource pack for Java's game: what it is called, as JSON. And then what the server makes of it,
     /// with what there is to say of that. Its files stay with the server.

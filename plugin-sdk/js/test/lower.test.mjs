@@ -4,6 +4,8 @@ import test from 'node:test'
 import { api } from '../lib/build.mjs'
 import { tables as tablesOf } from '../lib/generate.mjs'
 import { lowered } from '../scripts/lower.js'
+import { things, undefinedName } from '../sdk/names.js'
+import { neverThere } from '../scripts/nowhere.js'
 import { nothingThere } from '../scripts/reads.js'
 import { neverTheSame } from '../scripts/same.js'
 import { typeless } from '../scripts/typeless.js'
@@ -279,8 +281,14 @@ test('what is read of players and entities that is nowhere', async () => {
   assert.deepEqual(reads.map(([line, what, , path]) => [line, [what].flat()[0], path[0]]), [[1, 'onJoin', 'hp'], [2, 'Player', 'xp']])
   // Players and entities are asked themselves.
   assert.deepEqual([...new Set(odd("onJoin(player) { player.sendMessage('hi'); player.inventory()[0]; server.onlinePlayers()[0]?.hide(player); player.inventory.length }, onEntityDeath(mob) { mob.remove(); mob.sendMessage }"))], [
-    'player.inventory is a function, and what it answers is player.inventory(...)',
+    'player.inventory is a function, and what it answers is player.inventory()',
     'there is no mob.sendMessage: it has id, uuid, kind, location, health, maxHealth, name, item (onEntityDeath is told entity, killer)',
+  ])
+  // What somebody has is asked of them.
+  assert.deepEqual(odd("onJoin(player) { player.inventory.addItem('bread'); player.inventory.clear(); player.inventory.contains('bread') }").filter(why => !why.includes('is a function')), [
+    'there is no player.inventory.addItem: did you mean player.giveItem(...)?',
+    'there is no player.inventory.clear: did you mean player.clearInventory()?',
+    'there is no player.inventory.contains: did you mean player.countItems(...)?',
   ])
   // A command is given its call, or the player if it says so.
   assert.deepEqual(odd("commands: { a: player => player.sendMessage('x' + player.location.x), b(player) { player.hp; player.reply('x') }, c(sender, args) { sender.sendMessage(args[0]) } }").map(why => why.split(':')[0]), ['there is no player.hp', 'there is no player.reply'])
@@ -296,11 +304,12 @@ test('what is read of players and entities that is nowhere', async () => {
   // What the server gave.
   const given = code => odd(`onJoin(x) { ${code} }`)
   assert.deepEqual(given("const b = server.getBlock(x); b.type; server.getPlayer(1).hp; server.getPlayer(1)?.health; let p = server.findPlayer('a'); p?.gameMode === 'Creative'; p.name.size"), [
-    'there is no b.type: b is a text',
+    "there is no b.type: a block is a text, 'minecraft:oak_stairs[facing=north,half=bottom]', so b.startsWith('minecraft:oak_stairs') or b.includes('half=bottom')",
     'there is no server.getPlayer(...).hp: did you mean server.getPlayer(...).health?',
     "p.gameMode is never 'Creative', but one of survival, creative, adventure, spectator",
     'there is no p.name.size: p.name is a text',
   ])
+  assert.deepEqual(odd('onInteract(player, hand, item) { if (item?.data) return false }'), ['there is no item.data: did you mean itemData(item)?'])
   assert.deepEqual(given('for (const p of server.onlinePlayers()) p.hp; server.onlinePlayers().filter(q => q.xp).sort((a, b) => a.name.length - b.level.x).map(r => r.name)'), [
     'there is no p.hp: did you mean p.health?', 'there is no q.xp: did you mean q.level?', 'there is no b.level.x: b.level is a number'])
   assert.deepEqual(given('const all = [...server.onlinePlayers()]; all[0].hp; all.find(p => p.name).hp; all.size; all.length; all.at(0).name; all.forEach(p => { p.hp = 1; p.hp })'), [
@@ -314,5 +323,44 @@ test('what is read of players and entities that is nowhere', async () => {
   ])
   // What may be something else.
   for (const code of ['onJoin(player) { player = {}; player.hp }', 'onJoin(player) { for (const player of all) player.hp }', 'onJoin(player) { player.hp = 5; return player.hp }', 'onJoin(player) { this.player.hp; player[hp] }', 'onOdd(player) { player.hp }', 'enable(player) { player.hp }', 'onJoin(player) { all.map(player => player.hp) }', 'onJoin({ name }) { name.x }'])
+    assert.deepEqual(odd(code), [], code)
+})
+
+test('names that nobody made, and what is not asked for', async t => {
+  things.server = { broadcast: 1, onlinePlayers: 1, scoreboard: 1 }
+  t.after(() => delete things.server)
+  const tables = await import(`data:text/javascript,${encodeURIComponent(tablesOf(api()))}`)
+  const odd = code => neverThere(tables, name => ['server', 'reply', 'storage', 'every'].includes(name) || name in globalThis, undefinedName, lowered(code).nowhere).map(([line, why]) => `${line} ${why}`)
+  assert.deepEqual(
+    odd(`const players = server.onlinePlayers
+    let score = 0
+    export function onJoin(player) { playr.kick('no'); scoer += 1; count = 2; World.of(player) }
+    export const commands = { top() { for (const one of server.onlinePlayers) reply(one.name); return new Set(server.onlinePlayers) } }
+    const much = server.currentTick + 5, many = server.onlinePlayers.length, said = \`\${server.currentTick}\``),
+    [
+      '1 server.onlinePlayers is a function, and what it answers is server.onlinePlayers()',
+      '3 there is no playr: did you mean player?',
+      '3 there is no scoer: did you mean score?',
+      '3 there is no count yet: `let count` makes it, there or at the top of the file',
+      `3 ${undefinedName('World')}`,
+      '4 server.onlinePlayers is a function, and what it answers is server.onlinePlayers()',
+      '4 server.onlinePlayers is a function, and what it answers is server.onlinePlayers()',
+      '5 server.currentTick is a function, and what it answers is server.currentTick()',
+      '5 server.onlinePlayers is a function, and what it answers is server.onlinePlayers()',
+      '5 server.currentTick is a function, and what it answers is server.currentTick()',
+    ],
+  )
+  assert.equal(odd('import { server } from "flint-plugin"; server.onlinePlayers.length').length, 1)
+  // Whatever is there, in whichever way it was made, and functions that are meant themselves.
+  for (const code of [
+    'import { a as b } from "./c.js"; import * as d from "./c.js"; import e from "./c.js"; b(d.x, e); export { b as f }; export * from "./c.js"',
+    'const { a, b: { c = 5 }, ...d } = {}, [e, , ...f] = []; a + c + d + e + f; g(); function g({ h }, i = h, ...j) { return h + i + j.length + arguments.length }',
+    'class A { b = 1; #c = 2; d() { return this.#c + this.b } static e = 5 }; new A(); const F = class G { h() { return G } }; F.e; ({ i: 5, j() {}, get k() { return 1 } }).i',
+    'outer: for (const a of [1]) { for (let b = 0; b < 1; b++) continue outer; break outer } try { a() } catch (error) { console.log(error) } function a() {}',
+    'typeof Material === "undefined" || Material.x; new Map([[NaN, undefined], [Infinity, null]]); globalThis.x; JSON.parse("1"); let y; y = 5; (z => z)(1)',
+    'import { server as mc } from "flint-plugin"; mc.broadcast("x"); import { server } from "./mine.js"; server.onlinePlayers.length',
+    'every(20, server.saveWorld); if (server.onlinePlayers) reply("x"); const all = server.onlinePlayers; all().length; const o = { all: server.onlinePlayers }; typeof server.onlinePlayers',
+    'const f = server.onlinePlayers ?? (() => []); server.broadcast.name; server.onlinePlayers.call(server); function g(server) { return server.onlinePlayers.length }',
+  ])
     assert.deepEqual(odd(code), [], code)
 })

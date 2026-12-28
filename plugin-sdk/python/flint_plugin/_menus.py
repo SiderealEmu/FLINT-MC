@@ -88,13 +88,15 @@ class OpenMenu:
         # (The server changes the menu that is on the screen, which may be another one by now.)
         return self._left is None and _newest.get(self._player) is self
 
-    def set_item(self, slot: int, item=None) -> None:
+    def set_item(self, slot: int, item=None, **more) -> None:
         """Puts something else into a slot, with what a click on it does (`on_click`), or empties it. The menu stays open.
         Once it is gone, nothing happens."""
         if not self._is_there():
             return
         does = {}
         if item is not None:
+            # (`shop.set_item(4, lot.item, lore="Sold", on_click=buy)`)
+            item = _convert.with_more(item, more) if more else item
             item = _convert.convert("ItemStack", _plain(slot, item, does), "set_item: item")
         server.set_menu_item(self._player, slot, item)
         self._does.pop(slot, None)

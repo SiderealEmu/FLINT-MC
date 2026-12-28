@@ -25,6 +25,7 @@ instead_of = {
     "`server` does what the game does": "bukkit minecraft minecraftserver mc game api mcapi bot",
     "`await sleep(20)` waits so many ticks, `after(20, f)` runs something then, and `@every(20)` above a function again and again": "wait delay timer scheduler schedule bukkitrunnable runtask "
     "runtasklater runtasktimer",
+    "`asyncio.create_task(turn())` starts a function that waits, and what is outside of functions runs at the start": "run start main create_task createtask spawn ensure_future ensurefuture gather loop",
 }
 
 
@@ -56,6 +57,12 @@ def hint(name: str, known, table: dict, call=lambda one: f"server.{one}") -> str
     read = [one for one in known if one.replace("_", "") == f"get{word}"]
     meant = list(dict.fromkeys((*read, *found.split()))) if found else get_close_matches(name, known, 3)
     return f"did you mean {', '.join(map(call, meant))}?" if meant else None
+
+
+def of_inventory(word: str, known, table: dict, call) -> str | None:
+    """`player.inventory.add("bread")`: what somebody has is no thing of its own, but asked of them."""
+    name = word if re.search("item|inventory|hand|slot|contents|helmet|chestplate|leggings|boots|armou?r|full$|^first", word, re.I) else f"{word}_{'inventory' if word in ('clear', 'empty', 'get') else 'item'}"
+    return f"did you mean {call(name)}?" if name in known else hint(name, (), table, call)
 
 
 def nameless(name: str, line: str, given, known, table: dict) -> str | None:

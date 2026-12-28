@@ -125,11 +125,13 @@
     "a player has it: `edition`, and {get-client} says more": "is-bedrock is-java is-bedrock-player is-floodgate-player get-edition get-platform get-device",
     "a player has it: `{.held-item}`": "get-item-in-hand get-item-in-main-hand get-held-item item-in-hand get-hand main-hand get-main-hand",
     "{set-slot} puts it there: slots 36 to 39 are feet to head, 40 is the other hand": "set-armor set-armour set-armor-contents set-helmet set-chestplate set-leggings set-boots set-offhand set-item-in-off-hand get-armor get-armor-contents get-helmet get-chestplate",
-    "set-slot": "set-item set-inventory-item put-item set-item-in-hand set-item-in-main-hand set-held-item set-hotbar",
+    "set-slot": "set-item set-inventory-item put-item set-hotbar",
+    "{set-slot} puts it there: {held-slot} says which slot is in their hand": "set-item-in-hand set-item-in-main-hand set-held-item set-hand set-main-hand set-hand-item",
+    "held-slot": "selected-slot get-selected-slot selected-slot-index get-held-item-slot held-item-slot get-held-slot hotbar-slot current-slot",
     "{set-inventory} with an empty list ([]) takes everything they have, and {set-slot} without an item empties a slot": "clear-inventory clear-items clear-inv empty-inventory reset-inventory",
-    "inventory": "get-inventory get-items get-contents",
+    "inventory": "get-inventory get-items get-contents get-item get-item-at get-slot get-item-in-slot get-stack-in-slot",
     "count-items": "has-item has-items count-item contains-item get-item-count item-count amount-of-item get-item-amount",
-    "room-for": "has-room has-space has-inventory-space can-fit can-hold inventory-full is-inventory-full first-empty has-free-slot",
+    "room-for": "has-room has-space has-inventory-space can-fit can-hold inventory-full is-inventory-full is-full first-empty has-free-slot",
     "set-inventory": "set-contents set-items set-inventory-contents set-inventory-items load-inventory restore-inventory",
     "take-item": "remove-item remove-items consume-item clear-item",
     "wear-item": "damage-item damage-held-item damage-tool use-durability take-durability remove-durability lower-durability",
@@ -347,7 +349,7 @@
     },
     "item-stack": {
       "amount quantity size": "count", "type material item type-id": "id", "display-name title custom-name name-tag": "name", "description": "lore", "enchants": "enchantments",
-      "data nbt custom-data": "components"
+      "data nbt custom-data tag tags persistent-data persistent-data-container": "item-data()"
     },
     "location": { "world level": "dimension", "yaw-angle rotation": "yaw" }
   },

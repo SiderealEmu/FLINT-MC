@@ -33,6 +33,7 @@ use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
 use wasmtime_wasi::{FsPerms, WasiCtx, WasiCtxView, WasiView};
 
 mod closely;
+mod early;
 mod renew;
 
 pub use closely::Sight;
@@ -153,6 +154,8 @@ pub struct State {
     /// The store changed since it was saved, and when it was last saved.
     storage_dirty: bool,
     storage_saved: Instant,
+    /// What a script does with it, and with its database, as it is read.
+    early: early::Early,
     /// Its settings. (None as it is first asked who it is.)
     config: Option<Arc<Config>>,
     /// What the plugin says in several languages (`translate`).
@@ -305,6 +308,7 @@ impl State {
             storage_file: None,
             storage_dirty: false,
             storage_saved: Instant::now(),
+            early: Default::default(),
             config: None,
             texts: Arc::default(),
             outbox: Vec::new(),
@@ -329,8 +333,9 @@ impl State {
 
     /// The plugin's database, opened (or made) the first time.
     fn db(&mut self) -> Result<&mut db::Database, String> {
+        let pretends = self.pretends();
         if self.db.is_none() {
-            let file = self.db_file.clone().ok_or("the database is not available here")?;
+            let file = if pretends { Some(PathBuf::from(":memory:")) } else { self.db_file.clone() }.ok_or("the database is not available here")?;
             let (max_mb, budget) = (self.db_max_mb, self.timeout);
             // (A new one is flushed to the disk several times.)
             let db = self.away_from_the_world(|| db::Database::open(&file, max_mb, budget))?;
@@ -731,7 +736,7 @@ fn linker(engine: &Engine) -> wasmtime::Result<Linker<State>> {
     wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
     Bindings::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)?;
     java::add_to_linker(&mut linker, |s| &mut s.heap)?;
-    scripts::add_to_linker(&mut linker, |s| s.script.as_ref())?;
+    scripts::add_to_linker(&mut linker, |s| s.script.as_ref(), State::reads_script)?;
     no_sleep(&mut linker)?;
     no_links(&mut linker)?;
     Ok(linker)
@@ -1393,6 +1398,13 @@ impl Runtime {
             }
             let mut lent = self.plugins.at_mut(i);
             let p = &mut *lent;
+            if let Err(why) = p.reads_again() {
+                log::error!("plugin {} did not start: {why}", p.info.id);
+                p.why = Some(why);
+                drop(lent);
+                self.tell_peers();
+                continue;
+            }
             // Its store, as it is on disk now: the plugins may have been loaded a while ago
             // (in a live update, while the old server's plugins were still running and
             // saving).
@@ -6352,11 +6364,15 @@ impl server::Host for State {
     }
 
     fn storage_get(&mut self, key: String) -> Option<String> {
+        self.pretends();
         self.storage.get(&key).cloned()
     }
 
     fn storage_set(&mut self, key: String, value: String) -> Result<(), String> {
-        self.not_in_a_job()?;
+        let real = !self.pretends();
+        if real {
+            self.not_in_a_job()?;
+        }
         let old = self.storage.get(&key).map_or(0, |v| key.len() + v.len());
         let new = key.len() + value.len();
         if self.storage_bytes - old + new > STORAGE_MAX {
@@ -6364,18 +6380,20 @@ impl server::Host for State {
         }
         self.storage_bytes = self.storage_bytes - old + new;
         self.storage.insert(key, value);
-        self.storage_dirty = true;
+        self.storage_dirty |= real;
         Ok(())
     }
 
     fn storage_delete(&mut self, key: String) {
+        let real = !self.pretends();
         if let Some(v) = self.storage.remove(&key) {
             self.storage_bytes -= key.len() + v.len();
-            self.storage_dirty = true;
+            self.storage_dirty |= real;
         }
     }
 
     fn storage_keys(&mut self, prefix: String) -> Vec<String> {
+        self.pretends();
         self.storage.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)).map(|(k, _)| k.clone()).collect()
     }
 

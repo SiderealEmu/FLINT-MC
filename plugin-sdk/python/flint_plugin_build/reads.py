@@ -17,6 +17,7 @@ OF_CALLS = {"player", "args", "given", "command", "sender", "reply", "refuse"}
 OF_PYTHON = {"string": str, "f32": float, "f64": float, "list": list, "bool": bool} | dict.fromkeys(("s32", "u32", "u8", "u16", "s64", "u64"), int)
 
 
+_INVENTORY = re.compile("(get_?)?(inventory|equipment|armou?r)", re.I)
 # What wants a value and is given one, and never a function.
 _OF_VALUES = {"all", "any", "dict", "enumerate", "float", "int", "iter", "len", "list", "max", "min", "next", "print", "reversed", "round", "set", "sorted", "str", "sum", "tuple", "zip"}
 
@@ -41,6 +42,20 @@ def as_values(tree: ast.AST) -> set[ast.Attribute]:
             case ast.If() | ast.While() | ast.IfExp():
                 found.append(node.test)
     return {node for node in found if isinstance(node, ast.Attribute)}
+
+
+def handed_on(tree: ast.AST) -> set[ast.Attribute]:
+    """What is given to a call, or kept by a name that nobody calls: `players = server.online_players`. (For what takes
+    no values and gives something: a function that is meant itself, `after(20, server.save_world)`, gives nothing.)"""
+    called = {node.func.id for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+    found = []
+    for node in ast.walk(tree):
+        match node:
+            case ast.Call():
+                found += [*node.args, *(one.value for one in node.keywords)]
+            case ast.Assign(targets=[ast.Name(id=name)]) | ast.AnnAssign(target=ast.Name(id=name)) if name not in called:
+                found.append(node.value)
+    return {node.value if isinstance(node, ast.Starred) else node for node in found if isinstance(node, (ast.Attribute, ast.Starred))}
 
 
 def reads_in(tree: ast.AST, api: Api, reads: dict[str, dict[str, str]], asked: Callable[[str, str, str], str | None], block: Callable[[int, str, str], None]) -> Iterator[tuple[int, str]]:
@@ -118,6 +133,14 @@ def _of(run, event: str | None, params, can_stop: bool, calls, api: Api, reads, 
             stands_for(node.target, one_of(node.iter, ""))
 
     values = as_values(run)
+    # (`player.inventory.add_item("bread")`, `player.get_inventory().clear()`)
+    whose = set()
+    for node in ast.walk(run):
+        had = isinstance(node, ast.Attribute) and (node.value.func if isinstance(node.value, ast.Call) else node.value)
+        if isinstance(had, ast.Attribute) and _INVENTORY.fullmatch(had.attr) and (of := type_of(had.value)) and of[0].kind == "named" and of[0].name == "player":
+            if said := asked("Inventory", of[1], node.attr):
+                whose.add(had)
+                yield node.lineno, f"there is no {of[1]}.{had.attr}.{node.attr}: {said}"
     call = takes[0] if is_command and takes and takes[0] not in things and takes[0] not in times else None
     ofs = {snake(member.name) for member in api.types["player"].members}
     no_event = event and next((one for one in takes if one in ("event", "evt", "ev", "e") and one in given and not names[takes.index(one)].startswith(one)), None)
@@ -131,10 +154,10 @@ def _of(run, event: str | None, params, can_stop: bool, calls, api: Api, reads, 
             continue
         if call and isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == call and (node.attr in ofs or asked("Player", call, node.attr) == ""):
             yield node.lineno, f"{call} is the call of /{run.name}, which has no `{node.attr}`: did you mean `def {run.name}({call}: Player)`, which is given the player?"
-        if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and (of := type_of(node.value)):
-            if said := _missing(api, reads, asked, _whole(api, of[0]), of[1], node.attr):
+        if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and node not in whose and (of := type_of(node.value)):
+            if said := _missing(api, reads, asked, _whole(api, of[0]), of[1], node.attr, of[2] is True):
                 # (`def death(player, killer):`)
-                words = (of[1], node.attr, "killer" if node.attr == "attacker" else "") if event and names[0] == "player" and of[1] in given else ()
+                words = (of[1], node.attr, "killer" if node.attr == "attacker" else "") if event and names[0] == "player" and of[1] in given and "did you mean" not in said else ()
                 says = next((one for one in words if one.isidentifier() and one != "player" and asked("Player", "player", one) == ""), None)
                 yield node.lineno, said + ("" if "did you mean" in said or not event or of[1].split(".")[0] not in given else told) + (f", and player.{says}() says that" if says else "")
             elif node in values and _is_asked(api, asked, _whole(api, of[0]), of[1], node.attr):
@@ -196,7 +219,7 @@ def _is_asked(api: Api, asked, type: Type | None, name: str, attr: str) -> bool:
     return not any(snake(member.name) == attr for record in records for member in record.members) and any(asked(pascal(record.name), name, attr) == "" for record in records)
 
 
-def _missing(api: Api, reads, asked, type: Type | None, name: str, attr: str) -> str | None:
+def _missing(api: Api, reads, asked, type: Type | None, name: str, attr: str, is_block: bool = False) -> str | None:
     if not type or attr.startswith("__"):
         return None
     said = f"there is no {name}.{attr}"
@@ -214,12 +237,15 @@ def _missing(api: Api, reads, asked, type: Type | None, name: str, attr: str) ->
                 return f"{said}: did you mean {name}.{meant}?"
             if meant := asked("Entity", name, attr):
                 return f"{said}: {meant}"  # (`attacker.heal(4)`)
+        if own is str and is_block:
+            return f'{said}: a block is a text, "minecraft:oak_stairs[facing=north,half=bottom]", so {name}.startswith("minecraft:oak_stairs") or "half=bottom" in {name}'
         return f"{said}: {name} is {({str: 'a text', list: 'a list', bytes: 'bytes'}.get(own, 'a number'))}"
     known = api.known(type)
     if known.kind != "record" or attr in (fields := [snake(member.name) for member in known.members]):
         return None
     if meant := reads.get(pascal(known.name), {}).get(attr.lower().replace("_", "")):
-        return f"{said}: did you mean {name}.{meant}?"
+        # (`item.data`: `item_data(item)`.)
+        return f"{said}: did you mean {f'{meant[:-1]}{name})' if meant.endswith('()') else f'{name}.{meant}'}?"
     if (meant := asked(pascal(known.name), name, attr)) is not None:
         return meant and f"{said}: {meant}"
     return f"{said}: it has {', '.join(fields)}"
