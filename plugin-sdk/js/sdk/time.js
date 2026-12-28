@@ -17,6 +17,8 @@ function schedule(...times) {
   early.push([first, again])
   return -early.length
 }
+/** Whether something is to be run already, which can be all that a plugin does. */
+export const isAnythingEarly = () => tasks.size > 0
 /** The plugin runs from now on. */
 export function startEarly() {
   for (const [i, when] of early.entries()) {

@@ -2234,6 +2234,10 @@ test('a plugin becomes a component, and its mistakes name its own lines', { time
 
 test('a plugin that exports nothing is told so', async () => {
   await assert.rejects(run(`import { plugin } from 'flint-plugin'\nplugin({ onJoin() {} })`), /the plugin exports nothing: it has to `export default plugin/)
+  // (Something that is run again and again needs nothing else.)
+  const only = await run(`import { every, server } from 'flint-plugin'\nevery(20, () => server.broadcast('Vote for us!'))`)
+  only.plugin.enable()
+  assert.equal(only.take()[0][0], 'schedule')
   // Or what it exports is not looked at.
   const { plugin, take } = await run(`export const commands = {}\nexport function onQuit() {}\nexport function helper() {}\nexport function onJoin() {}\nexport default { onJoin }`)
   plugin.enable()

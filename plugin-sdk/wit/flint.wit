@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.153.0;
+package flint:plugin@0.154.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -4111,7 +4111,7 @@ interface types {
         /// The sign keeps the text it had.
         cancel,
         /// Put these lines on the sign in place of what the player wrote (four at most;
-        /// missing lines are empty).
+        /// missing lines are empty). Those that you changed may have colours, by `§` codes.
         rewrite(list<string>),
     }
 
@@ -6420,6 +6420,13 @@ interface server {
     block-data: func(pos: block-pos) -> option<string>;
     /// Merge SNBT into a block entity's data (what `/data merge block` does).
     merge-block-data: func(pos: block-pos, data: string) -> result<_, string>;
+    /// The four lines on the front of a sign, or on its back, with their colours as `§` codes.
+    /// None: no sign is there. (A sign that is dyed as a whole has that in its `block-data`.)
+    sign-lines: func(pos: block-pos, back: bool) -> option<list<string>>;
+    /// Write on a sign that is there: its first lines, and those that are missing are empty. They
+    /// may have colours, by `§` codes. Its dye and its glow stay as they are. Players can write on
+    /// it afterwards unless it is waxed (`{is_waxed:1b}` for `merge-block-data`).
+    set-sign-lines: func(pos: block-pos, lines: list<string>, back: bool) -> result<_, string>;
     /// One thing out of the game's data (SNBT) that you were told: an item's `components`, an
     /// `entity-data`, a `block-data`. `path` says where it is, as in `/data get`: `Health`,
     /// `Items[0].id`, `custom_data.door` (a `minecraft:` in front may be left out). A text comes

@@ -1508,6 +1508,12 @@ pub trait Host {
     fn block_data(&mut self, pos: BlockPos) -> Option<String> {
         None
     }
+    fn sign_lines(&mut self, pos: BlockPos, back: bool) -> Option<Vec<String>> {
+        None
+    }
+    fn set_sign_lines(&mut self, pos: BlockPos, lines: &[String], back: bool) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn get_data(&mut self, plugin: &str, on: DataHolder, key: &str) -> Option<String> {
         None
     }

@@ -59,6 +59,7 @@ all plugins: `/plugins get https://example.org/welcome.js`. It runs on servers w
 [`examples/museum.js`](examples/museum.js) shows everything that the plugins of your server bring, in a world of its own, and
 [`examples/dragon.js`](examples/dragon.js) brings the dragon of the End back an hour after it was beaten.
 [`examples/lamps.js`](examples/lamps.js) has blocks of its own in a single file: their pictures are the game's.
+[`examples/signs.js`](examples/signs.js) has shops on signs.
 [`examples/quests.ts`](examples/quests.ts), in TypeScript, gives everybody three quests a day and rewards for them.
 
 ## A first plugin
@@ -278,10 +279,11 @@ after an `await` that had to wait comes too late (the log says so): decide befor
 | `await whenLoaded(from, to)` | brings the land from one corner to the other where nobody is near, so that something can be built there, also in `enable`. It [stays loaded](../guide/land.md#chunks-that-stay-loaded) until the plugin stops |
 | `await job('count', input)` | has [work done on another core](#work-on-other-cores) |
 
-After a wait the world has moved on: a player may have left. `server.getPlayer(player.id)` says
-how they are now, or `undefined`. It finds them by their `uuid` and by their name as well.
+After a wait the world has moved on: a player may have left, and `server.getPlayer(player.id)` is `undefined` then.
+It finds players by their `uuid` and by their name as well.
 
-`after(20, f)` and `every('10m', f)` run something later or again and again, and `cancel(task)` ends it.
+`after(20, f)` and `every('10m', f)` run something later or again and again, and `cancel(task)` ends it. A script can be no more
+than that: `every('10m', () => server.broadcast('Vote for us!'))` is a whole one.
 `setTimeout` and `setInterval` are there too, in milliseconds or as `'5m'`, but nothing runs between two ticks.
 
 ## Lines that stay open

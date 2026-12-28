@@ -75,6 +75,8 @@ class Unknown(unittest.TestCase):
         event = "an event is told to a function below its name, such as `@on.join` above `def join(player): ...`"
         command = "`@command` above `def heal(player: Player): ...` makes /heal"
         self.assertEqual(odd("@event\ndef a(): pass\n@add_command\ndef b(): pass\nserver.on('join', a)"), [f"plugin.py:2: there is no event: {event}", f"plugin.py:4: there is no add_command: {command}", f"plugin.py:6: there is no server.on: {event}"])
+        self.assertEqual(odd("def a(): raise CommandError('x')"), ['plugin.py:2: there is no CommandError: `raise Refuse("Not now")` tells whoever typed a command why not, in red'])
+        self.assertEqual(odd("def a(): return Material.STONE"), ['plugin.py:2: there is no Material: blocks, items, mobs, sounds, effects and the like are their ids: `"diamond_sword"`'])
         self.assertEqual(odd("@on('playerQuit')\ndef a(): pass"), ["plugin.py:2: `on` is no function: `@on.quit` above a function has it hear of that event"])
         # Nobody calls it.
         self.assertEqual(odd("def on_join(player): player.kick('a')"), ["plugin.py:2: nobody calls on_join: `@on.join` above it makes it hear of that event"])

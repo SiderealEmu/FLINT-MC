@@ -87,6 +87,8 @@ test('names that are only elsewhere are told with what belongs in their place', 
     for (const name of ['broadcast', 'brodcast']) assert.equal(undefinedName(name), `there is no ${name}: did you mean server.broadcast?`)
     assert.match(undefinedName('module'), /there is no module here: .*`export default plugin/)
     assert.equal(undefinedName('xyzzy'), undefined)
+    assert.match(undefinedName('Material'), /^there is no Material here: blocks, items, .* are their ids/)
+    assert.match(undefinedName('CommandError'), /`refuse\('Not now'\)`/)
     assert.match(undefinedName('logger'), /`console.log\(\.\.\.\)` writes into the log/)
     assert.match(missing('server', 'on'), /there is no server.on: events are functions of the plugin/)
     for (const name of ['on', 'events', 'registerEvents', 'addEventListener']) assert.match(undefinedName(name), new RegExp(`^there is no ${name}: events are functions of the plugin, such as onJoin`))

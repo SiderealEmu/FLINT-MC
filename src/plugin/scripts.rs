@@ -450,6 +450,7 @@ pub mod tests {
             ("nosy.js", "import './good.js'\nexport default {}", "the files of a script are in the folder nosy beside it"),
             ("named.js", "export default { id: 'other' }", "a script's id is the name of its file, named. It calls itself other"),
             ("empty.js", "", "the script exports nothing"),
+            ("vote.js", "every('10m', () => server.broadcast('Vote for us!'))", "vote 0.1.0 "),
             ("event.js", "export default { onJion() {} }", "there is no event `onJion`"),
             ("calls.js", "export default {\n  enable() { server.players() }\n}", "calls 0.1.0 "),
             ("Big.js", "export default {}", "lowercase"),

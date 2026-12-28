@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.153.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.154.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), one for
 [Go](go/README.md), one for [C#](csharp/README.md), and example plugins.
@@ -483,6 +483,7 @@ server does. The [example plugins](examples) have tests to look at.
 | `Alex hits @e[type=pig]`, `Alex hits 2 -60 0` | |
 | `Alex breaks 2 -60 0` | for as long as that takes |
 | `Alex drops`, `Alex drops all` | what is in the hand |
+| `Alex writes "[Buy]" "16 bread"` | on the sign that they placed or used just now, up to four lines. `check block 2 -60 0 oak_sign{front_text:{messages:["§1[Buy]","16 bread","",""]}}` tells what it says then |
 | `Alex respawns` | |
 
 **Forms and menus**

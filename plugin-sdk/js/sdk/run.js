@@ -24,12 +24,12 @@ import { plain } from './shapes.js'
 import { standingOf } from './standing.js'
 import { lookAtAll } from './table.js'
 import { asWritten, known as settings, settings as asTheyAre, settingsOf } from './settings.js'
-import { dueTask, startEarly } from './time.js'
+import { dueTask, isAnythingEarly, startEarly } from './time.js'
 import { arrived, gone, landOf } from './waiting.js'
 import { answered } from './web.js'
 import { own, sayWord } from './words.js'
 
-if (!Object.keys(module).length) throw new TypeError('the plugin exports nothing: it has to `export default plugin({ ... })`')
+if (!Object.keys(module).length && !isAnythingEarly()) throw new TypeError('the plugin exports nothing: it has to `export default plugin({ ... })`')
 const plugin = module.default ?? module
 if (plugin === null || typeof plugin !== 'object') throw new TypeError('the plugin has to `export default` an object')
 

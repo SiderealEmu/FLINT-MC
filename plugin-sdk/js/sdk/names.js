@@ -78,8 +78,29 @@ const notHere = {
   window: 'plugins run in the server and not in a web page',
   Buffer: 'bytes are a Uint8Array: `utf8(text)` makes them of a text, `text(bytes)` the other way',
   XMLHttpRequest: '`await fetch(address)` asks a web page',
+  world: "`server` does it, and a place says in which world: `server.setBlock({ x: 0, y: 64, z: 0, dimension: 'overworld' }, 'stone')`",
+  Location: 'a place is `{ x: 0, y: 64, z: 0 }`',
+  Material: "blocks, items, mobs, sounds, effects and the like are their ids: `'diamond_sword'`",
+  ItemStack: "an item is its id, or `{ id: 'diamond', count: 3, name: '§bGem' }`",
+  ChatColor: "colours are codes in the text, `'§aGreen'`, or `{ text: 'Green', color: 'green' }`",
+  Component: "a text is just that, `{ text: '[Yes]', color: 'green', click: '/yes' }` if more belongs to it, and a list of them makes one line",
+  Bukkit: '`server` does what the game does',
+  wait: '`await sleep(20)` waits so many ticks, `after(20, f)` runs something then, and `every(20, f)` again and again',
+  random: '`Math.random()` is one, and `new Dice(seed)` throws the same again',
 }
 const same = { exports: 'module', document: 'window', fs: 'process', __dirname: 'process' }
+for (const [name, others] of Object.entries({
+  world: 'World level Level overworld dimension',
+  Location: 'Vector Vector3 Vec3 Vec3d BlockPos Position Pos',
+  Material: 'Materials Block Blocks BlockType BlockTypes Item Items ItemType ItemTypes MinecraftBlockTypes MinecraftItemTypes EntityType EntityTypes Sound Sounds Particle Particles PotionEffect PotionEffectType Effect Effects Enchantment Enchantments Biome GameMode',
+  ItemStack: 'ItemBuilder ItemMeta',
+  ChatColor: 'Color Colors Colour TextFormat TextColor NamedTextColor Formatting',
+  Component: 'TextComponent Text RawText RawMessage MiniMessage',
+  Bukkit: 'Server Minecraft MinecraftServer mc game Game api API system System',
+  wait: 'delay setTicks Timer Task Scheduler BukkitRunnable runTaskLater runTaskTimer',
+  random: 'Random rand randint randomInt ThreadLocalRandom',
+}))
+  for (const other of others.split(' ')) same[other] = name
 
 /** What there is in place of a module that a script cannot import. */
 export function inPlaceOf(module) {
@@ -99,7 +120,9 @@ const belongs = name =>
     ? 'events are functions of the plugin, such as onJoin(player) { ... } beside its name'
     : /^((add|register|create|define)?commands?|cmd|Command(Executor)?)$/i.test(name)
       ? 'commands belong to the plugin, such as commands: { heal: ({ player }) => { ... } } beside its name'
-      : undefined
+      : /^(Command|Usage|Argument|Player|User)\w*(Error|Exception)$/.test(name)
+        ? "a command says why not with `refuse('Not now')`, which stands beside `reply`"
+        : undefined
 
 /** What to say of `export function onJoin(player) { ... }` beside an `export default { ... }`, which is all that is looked at. */
 export const besideMain = (module, events) =>

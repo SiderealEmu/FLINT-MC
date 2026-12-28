@@ -4420,6 +4420,16 @@ impl pl::Host for Sim {
         self.data_put_root(&target, root).map_err(|e| e.msg().to_plain())
     }
 
+    fn sign_lines(&mut self, pos: pl::BlockPos, back: bool) -> Option<Vec<String>> {
+        let at = self.plug_block_itself(pos).ok()?;
+        self.sign_says(at, !back)
+    }
+
+    fn set_sign_lines(&mut self, pos: pl::BlockPos, lines: &[String], back: bool) -> Result<(), String> {
+        let at = self.plug_block_itself(pos)?;
+        self.write_sign(at, !back, lines)
+    }
+
     fn get_data(&mut self, plugin: &str, on: pl::DataHolder, key: &str) -> Option<String> {
         self.kept_data(on, |data| kept_by(data, plugin)?.str(key).map(String::from))
     }
@@ -5488,7 +5498,7 @@ impl Sim {
             Some(Some(list)) => {
                 let mut out: [String; 4] = Default::default();
                 for (slot, line) in out.iter_mut().zip(list) {
-                    *slot = line.chars().take(384).collect();
+                    *slot = super::signs::one_line(&line);
                 }
                 Some(out)
             }
