@@ -13,7 +13,7 @@ import { heard, over, pack, unpack } from './jobs.js'
 import { LandChunk } from './land.js'
 import { socketNews, tcpNews } from './lines.js'
 import { clicked, closed } from './menus.js'
-import { besideMain, close, notOfCall } from './names.js'
+import { close, notOfCall, paramsOf } from './names.js'
 import { runJobs } from './promise.js'
 import { ownOf } from './own.js'
 import { areWords, clickable } from './parts.js'
@@ -27,11 +27,12 @@ import { asWritten, known as settings, settings as asTheyAre, settingsOf } from 
 import { dueTask, isAnythingEarly, startEarly } from './time.js'
 import { arrived, gone, landOf } from './waiting.js'
 import { answered } from './web.js'
+import { addsNothing, wholeOf } from './whole.js'
 import { own, sayWord } from './words.js'
 
 if (!Object.keys(module).length && !isAnythingEarly()) throw new TypeError('the plugin exports nothing: it has to `export default plugin({ ... })`')
 askedInVain()
-const plugin = module.default ?? module
+const plugin = wholeOf(module)
 if (plugin === null || typeof plugin !== 'object') throw new TypeError('the plugin has to `export default` an object')
 
 const about = ['id', 'name', 'version', 'description', 'authors', 'needs', 'clashes', 'offers', 'asked', 'updates']
@@ -49,6 +50,7 @@ const besides = {
   authors: ['author'],
   needs: ['depend', 'depends', 'dependencies', 'requires', 'softDepend', 'softdepend', 'loadAfter'],
   clashes: ['conflicts', 'incompatible'],
+  "asked: 'first', for a plugin that forbids things? There are no priorities": ['priority', 'loadOrder'],
   commands: ['command'],
   settings: ['config', 'configuration', 'setting', 'defaultConfig'],
   "every('5s', () => { ... }) in `enable`": ['tick', 'ticks', 'schedule', 'scheduled', 'timer', 'timers', 'tasks', 'interval', 'intervals', 'cron', 'every'],
@@ -61,14 +63,15 @@ const besides = {
   'onJoin(player) { ... } and the other events, each beside `enable`': ['events', 'event', 'listeners', 'handlers', 'listen'],
 }
 const wrong = []
-odd.push(...besideMain(module, known))
 // (What the plugin calls itself, `this.start()`, is its own business.)
 const code = [...Object.values(plugin), ...functionsOf(plugin.commands ?? {})].filter(one => typeof one === 'function').join('\n')
 for (const name of Object.keys(plugin).filter(name => !code.includes(`.${name}`))) {
   const [ours] = Object.entries(besides).find(([, theirs]) => theirs.includes(name)) ?? []
   const event = `on${name[0]?.toUpperCase()}${name.slice(1)}`
-  const meant = ours ?? (typeof plugin[name] === 'function' && Object.hasOwn(known, event) ? event : undefined)
-  if (meant) odd.push(`\`${name}\` beside \`enable\` is the plugin's own and nothing to the server: did you mean ${meant}?`)
+  // (`export const info = { name: 'Shop', depends: ['bank'] }`)
+  const said = ['info', 'meta', 'metadata', 'manifest', 'pluginInfo'].includes(name) ? about.filter(one => [one, ...(besides[one] ?? [])].some(its => Object.hasOwn(Object(plugin[name]), its))) : []
+  const meant = said.length ? `${said.join(', ')}, each by itself` : ours ?? (typeof plugin[name] === 'function' && Object.hasOwn(known, event) ? event : undefined)
+  if (meant) odd.push(`\`${name}\` beside \`enable\` is the plugin's own and nothing to the server: did you mean ${meant}${meant.includes('?') ? '' : '?'}`)
 }
 for (const name of Object.keys(plugin)) {
   const event = Object.keys(known).find(event => event.toLowerCase() === name.toLowerCase())
@@ -80,7 +83,7 @@ for (const name of Object.keys(plugin)) {
   }
   const theirs = (name === 'tags' || Object.hasOwn(types.Content[1], name)) && !code.includes(`.${name}`) && plugin[name] && Object.values(plugin[name])
   if (theirs?.length && theirs.every(one => one && typeof one === 'object')) {
-    odd.push(`nothing comes of \`${name}\` beside \`enable\`: what a plugin adds belongs in \`content: { ${name}: ${Array.isArray(plugin[name]) ? '[...]' : '{ ... }'} }\``)
+    odd.push(addsNothing(name, plugin[name]))
   }
 }
 
@@ -106,7 +109,13 @@ const who = { ...project, ...said, settings: settingsOf(plugin.settings ?? {}) }
 const self = convert('PluginInfo', { ...who, name: who.name ?? who.id }, 'the plugin')
 
 for (const { name, takes } of self.settings) settings.set(name, takes.tag === 'choice' ? 'text' : takes.tag)
-// (`this.settings.radius` is what the owner made of it, too.)
+// (`export const settings = { radius: 5 }`, and `settings.radius` further down: that object is what the owner made of it, too.)
+if (plugin.settings && !Array.isArray(plugin.settings) && !Object.isSealed(plugin.settings)) {
+  for (const name of Object.keys(plugin.settings)) {
+    Object.defineProperty(plugin.settings, name, { get: () => asTheyAre[name], set: value => void (asTheyAre[name] = value), enumerable: true, configurable: true })
+  }
+}
+// (`this.settings.radius` as well.)
 if (plugin.settings && Object.getOwnPropertyDescriptor(plugin, 'settings')?.writable && !Object.isFrozen(plugin)) plugin.settings = asTheyAre
 // (`storage: { wins: {} }`: what is in the storage as long as nothing else is. `this.storage` is all that is.)
 const begins = Object.getPrototypeOf(plugin.storage ?? 0) === Object.prototype && plugin.storage !== storage ? plugin.storage : {}
@@ -392,17 +401,27 @@ function timesFor({ times, forms }, args) {
   const typed = args[at] ?? ''
   return /^\d+$/.test(typed) ? [...'smhd'].map(unit => typed + unit) : ['30s', '10m', '1h', '1d', '7d'].filter(time => time.startsWith(typed))
 }
+/** The part that somebody is typing. (A place is three words.) */
+function typedNow({ forms }, args) {
+  const [form, at] = [forms.at(-1) ?? [], args.length - 1]
+  if (form.slice(0, at).some(({ takes }) => takes.tag.endsWith('position'))) return undefined
+  return form[at] ?? (['rest', 'text'].includes(form.at(-1)?.takes.tag) ? form.at(-1) : undefined)
+}
 function completeCommand(sender, name, args) {
   const command = commandOf(name)
   const part = command && partAt(command, args.slice(0, -1))
   if (!part) return undefined
   args = args.slice(part.words.length)
-  if (!part.complete) return timesFor(part, args)
+  const complete = part.complete ?? part.completes[typedNow(part, args)?.name]
+  if (!complete) return timesFor(part, args)
   const player = sender.tag === 'player' ? sender.val : undefined
-  if (part.completesFor && !player) return []
-  const typed = (args.at(-1) ?? '').toLowerCase()
-  const found = call(`the completion of /${name}`, () => part.complete.call(plugin, part.completesFor ? player : callWith({ player, args, command: name }), args))
-  return (found ?? []).map(String).filter(word => word.toLowerCase().startsWith(typed))
+  // (`complete: player => ...`, `complete: text => ...`)
+  const [who] = paramsOf(complete)
+  if (who === 'player' && !player) return []
+  const typed = args.at(-1) ?? ''
+  const first = who === 'player' ? player : ['text', 'word', 'typed', 'prefix', 'current', 'partial', 'input'].includes(who) ? typed : callWith({ player, args, command: name })
+  const found = call(`the completion of /${name}`, () => complete.call(plugin, first, args))
+  return [...(found ?? [])].map(String).filter(word => word.toLowerCase().startsWith(typed.toLowerCase()))
 }
 
 const formAnswer = ({ tag, val }) => (tag === 'closed' ? undefined : tag === 'values' ? val.map(value => (value.tag === 'empty' ? undefined : value.val)) : val)

@@ -60,12 +60,18 @@ class Says(unittest.TestCase):
         self.assertEqual(self.sent("set_block", 1, 2, 3, "stone"), self.sent("set_block", (1, 2, 3), "stone"))
         self.assertEqual(self.sent("drop_item", 1, 2, 3, "bread"), self.sent("drop_item", "bread", (1, 2, 3)))
         self.assertEqual(self.sent("drop_item", "bread", 1, 2, 3), self.sent("drop_item", "bread", (1, 2, 3)))
+        self.assertEqual(self.sent("spawn_particle", "flame", 1, 2, 3), self.sent("spawn_particle", "flame", (1, 2, 3)))
+        self.assertEqual(self.sent("spawn_particle", "flame", 1, 2, 3, 5), self.sent("spawn_particle", "flame", (1, 2, 3), count=5))
         with self.assertRaises(TypeError):
             self.sent("teleport", 3, 1, 2)
         for wrong in (("drop_item", "a", "b"), ("drop_item", at, at), ("set_block", (1, 2, 3), None)):
             with self.assertRaises(TypeError):
                 self.sent(*wrong)
         self.assertEqual(self.sent("walk_to", 3, steve)[1:], [t.Vec3(at.x, at.y, at.z), 1.0])
+        self.assertEqual(self.sent("join_team", "red", steve), ["Steve", "red"])
+        self.assertEqual(self.sent("send_message", "Hi", steve), [1, "Hi"])
+        self.assertEqual(self.sent("set_score", "kills", steve, 3), ["Steve", "kills", 3])
+        self.assertEqual(self.sent("give_item", {"id": "bread"}, steve)[0], 1)
 
     def test_who_may_see_something_are_players_or_their_uuids(self):
         steve = self.run_.player()
@@ -282,13 +288,23 @@ class Says(unittest.TestCase):
             @command
             def go(player):
                 player.teleport(player, speed=3)
+
+            @command
+            def pig(player):
+                server.spawn_entity(type="pig", at=player.location)
+
+            @command
+            def ding(player):
+                server.play_sound("a.ding", player.location, viewer=player)
             '''
         )
-        [spec, _] = [call[1] for call in run.enable() if call[0] == "register_command"]
+        [spec, *_] = [call[1] for call in run.enable() if call[0] == "register_command"]
         self.assertEqual((spec.permission, spec.op_level), ("staff.mute", 2))
         [[_, _, form]] = run.command("mute", run.player())
         self.assertEqual((form.value.title, form.value.body), ("Stats", "Kills: 3"))
         self.assertIn("unexpected keyword argument 'speed': it takes entity, to", run.command("go", run.player())[0][-1])
+        self.assertIn("missing 1 required positional argument: 'kind': it takes kind, at, data", run.command("pig", run.player())[0][-1])
+        self.assertIn("unexpected keyword argument 'viewer': did you mean only? It takes sound, at, volume, pitch, only", run.command("ding", run.player())[0][-1])
         for options, why in (({"help": "x"}, "@command takes no help=...: what can be named there is description"), ({"default": "staff"}, "default is 'staff', not 'everyone'")):
             with self.assertRaisesRegex(TypeError, why):
                 run.sdk.command("x", **options)(lambda player: None)
@@ -413,7 +429,7 @@ class Says(unittest.TestCase):
     def test_what_cannot_be_meant_is_told(self):
         t = self.t
         for wrong, said in [
-            (lambda: self.server.send_message("Steve", "hi"), "player is 'Steve', not a player or its id: ask server.find_player(...) for it (send_message takes player, message)"),
+            (lambda: self.server.send_message("Steve", "hi"), "player is 'Steve', not a player or its id: ask server.find_player(...) for it. And send_message is for one of them: for player in server.online_players(): ... goes through all (send_message takes player, message)"),
             (lambda: self.server.send_message("@a", "hi"), "player is '@a', not a player or its id: for player in server.online_players(): ... goes through all of them"),
             (lambda: self.server.add_effect("@e[type=pig]", "speed"), "server.select('@e[type=pig]', at) says whom it means"),
             (lambda: self.server.send_message([1, 2], "hi"), "not a player or its id, and one at a time: for one in those: ..."),
@@ -713,17 +729,40 @@ class Says(unittest.TestCase):
             def sets(player: Player): player.inventory.set_item(3, "bread")
             @command
             def ids(player: Player): [item.id for item in player.inventory()]
+            @command
+            def moves(player: Player): player.location.block().add(0, 1, 0)
+            @command
+            def heals(player: Player): player.health = 20
+            @command
+            def feeds(player: Player): player.food += 1
+            @command
+            def hurts(player: Player):
+                boss = server.spawn_entity("pig", player)
+                boss.health = 5
+            @command
+            def counts(player: Player):
+                player.kills = 3
+                server.broadcast(str(player.kills))
+            @command
+            def shines(player: Player): server.spawn_particle("flame", 1, 2, 3, count=5)
             ''',
             inventory=[None],
+            spawn_entity=5,
         )
         run.enable()
+        self.assertIn(("broadcast", "3"), [one[:2] for one in run.command("counts", run.player())])
         for name, said in {
             "adds": "'list' object has no attribute 'add': did you mean player.give_item(...)?",
             "clears": "'list' object has no attribute 'clear_all_items'",
             "sets": "has no attribute 'set_item': did you mean player.set_slot(...)?",
+            "heals": "health is only what the server said, and to set it changes nothing in the game: set_health(...) does",
+            "feeds": "food is only what the server said, and to set it changes nothing in the game: set_food(...) does",
+            "hurts": "health is only what the server said, and to set it changes nothing in the game: set_health(...) does",
+            "shines": "spawn_particle() got multiple values for argument 'count': a place is one value, such as (0, 64, 0)",
+            "moves": "'BlockPos' object has no attribute 'add': did you mean offset(0, 1, 0)?",
             "ids": "'NoneType' object has no attribute 'id': an empty slot is None in that list",
         }.items():
-            self.assertRegex(text(run.command(name, run.player()), "log").splitlines()[0], re.escape(said) + "$")
+            self.assertRegex(text(run.command(name, run.player(food=5)), "log").splitlines()[0], re.escape(said) + "$")
 
     def test_items_of_a_menu_that_go_by_their_slots(self):
         run = Run(
@@ -1150,6 +1189,18 @@ class Events(unittest.TestCase):
         self.assertEqual(run.command("plain set"), [("reply", "set"), ("reply", "twice")])
         self.assertEqual(run.events.on_complete(t.CommandSender.CONSOLE, "arena", ["remove", "x"]), ["x['x']"])
 
+    def test_the_tables_of_a_database_can_be_made_at_the_top(self):
+        run = Run('''
+            from flint_plugin import *
+            db.batch("CREATE TABLE a (b)")
+            db.run("INSERT INTO a VALUES (?)", "x")
+            @on.enable
+            def ready(): server.log(db.run("DELETE FROM a"))
+        ''', db_execute=3)
+        self.assertEqual([(call, text) for call, text, *_ in run.enable() if call != "log"], [("db_batch", "CREATE TABLE a (b)"), ("db_execute", "INSERT INTO a VALUES (?)"), ("db_execute", "DELETE FROM a")])
+        with self.assertRaisesRegex(RuntimeError, "server.db_query was called while the plugin was being built"):
+            Run('from flint_plugin import *\nrows = db.all("SELECT 1")')
+
     def test_settings(self):
         kept = {}
         run = Run('''
@@ -1253,7 +1304,7 @@ class Events(unittest.TestCase):
             "bar": "'Player' object has no attribute 'show_boss_bar': did you mean player.set_boss_bar(...)?",
             "mob": "that number is the id of a player or another entity: did you mean server.set_health(entity, ...)?",
         }.items():
-            self.assertIn(said, text(run.command(name, run.player()), "log"))
+            self.assertIn(said, text(run.command(name, run.player(food=5)), "log"))
 
     def test_settings_by_what_they_begin_with(self):
         kept = {}
@@ -1403,6 +1454,50 @@ class Commands(unittest.TestCase):
         self.assertEqual([ask("reward", ""), ask("reward", "al"), ask("reward", "Alex", "")], [["Steve", "Alex"], ["Alex"], []])
         self.assertEqual([ask("light", "o"), ask("nothing", "")], [["on", "off"], None])
         self.assertEqual([ask("note", "o"), ask("note", "x", "")], [["on", "off", "out"], ["on", "off", "out"]])
+
+    def test_what_completes_takes_the_call_the_text_or_nothing(self):
+        run = Run(
+            """
+            from flint_plugin import *
+
+            @command
+            def rank(player: Player, name: str): pass
+
+            @rank.complete
+            def ranks(): return ["mod", "vip"]
+
+            @command
+            def kit(player: Player, name: str): pass
+
+            @kit.complete
+            def kits(text): return [one for one in ("start", "stone", "food") if one.startswith(text)]
+
+            @command
+            def warp(player: Player, to: Player, place: str = "spawn", *why): pass
+
+            @warp.complete("place")
+            def places(who: Player, typed): return [who.name, typed + "x", "shop"]
+
+            @warp.complete("why")
+            def reasons(): return ["bored", "lost"]
+
+            try:
+                rank.complete("nam")
+            except TypeError as error:
+                said = str(error)
+
+            @on.enable
+            def tells(): server.broadcast(said)
+            """
+        )
+        said = next(one[1] for one in run.enable() if one[0] == "broadcast")
+        ask = lambda *words: run.events.on_complete(run.types.CommandSender.CONSOLE, words[0], list(words[1:]))
+        self.assertEqual([ask("rank", ""), ask("kit", "st")], [["mod", "vip"], ["start", "stone"]])
+        self.assertEqual([ask("warp", "B"), ask("warp", "Bo", ""), ask("warp", "Bo", "shop", "l"), ask("warp", "Bo", "shop", "too", "b")], [[], [], ["lost"], ["bored"]])
+        steve = run.types.CommandSender.Player(run.player("Steve"))
+        self.assertEqual([run.events.on_complete(steve, "warp", ["Bo", word]) for word in ("", "s")], [["Steve", "x", "shop"], ["Steve", "sx", "shop"]])
+        self.assertEqual(said, '@rank.complete(\'nam\'): what is typed for /rank is name')
+
 
 
 class Words(unittest.TestCase):
@@ -1567,7 +1662,7 @@ class Waiting(unittest.TestCase):
         run.enable()
         run.take()
         t, steve = run.types, run.player()
-        steve.location = t.Location(1, 64, 3, yaw=90)
+        steve.__dict__["location"] = t.Location(1, 64, 3, yaw=90)
         run.events.on_block_break(steve, t.BlockPos(1, 64, 3), "minecraft:stone", None)
         self.assertEqual(
             [(call, more[1]) for call, *more in run.take()],
@@ -1790,8 +1885,8 @@ class Keeping(unittest.TestCase):
             """,
             get_player=lambda id: here.get(id),
             get_entity=lambda id: here.get(id),
-            set_health=lambda id, health: setattr(here[id], "health", health),
-            run_command=lambda line: setattr(here[7], "location", t.Location(9, 64, 0)) or [],
+            set_health=lambda id, health: here[id].__dict__.update(health=health),
+            run_command=lambda line: here[7].__dict__.update(location=t.Location(9, 64, 0)) or [],
         )
         t, here = run.types, {}
         # (As the tests keep them: nobody whom the SDK knows.)
@@ -1954,10 +2049,12 @@ class Keeping(unittest.TestCase):
         self.assertEqual(said("interact", steve, t.Hand.MAIN_HAND, None, t.BlockPos(4, 5, 6)), ("ALLOW", ["clicked 4"]))
         self.assertEqual(said("interact", steve, t.Hand.OFF_HAND, None, t.BlockPos(4, 5, 6)), ("ALLOW", []))
         self.assertEqual(said("block_break", steve, t.BlockPos(4, 5, 6), "minecraft:wheat[age=7]"), ("ALLOW", []))
-        steve.held_item = t.ItemStack("test:pick")
+        steve.__dict__["held_item"] = t.ItemStack("test:pick")
         self.assertEqual(said("block_break", steve, t.BlockPos(4, 5, 6), "minecraft:wheat[age=7]"), ("ALLOW", ["minecraft:wheat[age=7]"]))
         self.assertEqual(said("block_break", steve, t.BlockPos(4, 5, 6), "minecraft:wheat[age=6]"), ("ALLOW", []))
         self.assertEqual(said("join", steve), ("ALLOW", ["hello"]))
+        with self.assertRaisesRegex(TypeError, r'on.join\(priority=...\): there are no priorities, .*asked=.first'):
+            run.sdk.on.join(priority="high")
         with self.assertRaisesRegex(TypeError, r"on.join is told of everything: only item=... can say of which"):
             run.sdk.on.join(block="stone")
         with self.assertRaisesRegex(TypeError, r"the function below: @on.interact\(item='a'\)"):
@@ -2100,13 +2197,18 @@ class Keeping(unittest.TestCase):
             @command(cooldown=20)
             async def late():
                 return "Later"
+
+            @command
+            def restart(seconds: int = 10, why: str = ""):
+                return f"{seconds} {why}"
         ''')
         run.enable()
-        steve = run.player()
+        steve, t = run.player(), run.types
+        self.assertEqual([one[-1] for one in run.command("restart", seconds=t.CommandValue.Whole(5), why=t.CommandValue.Text("news")) if one[0] == "reply"], ["5 news"])
         self.assertEqual([one[-1] for one in run.command("rules")], ["Be nice.", "Have fun."])
         self.assertEqual([one[-1] for one in run.command("late", steve) if one[0] == "reply"], ["Later"])
-        with self.assertRaisesRegex(RuntimeError, r"the first parameter of a command is who runs it, and `amount: int = 5` comes after that: `def heal\(player, amount: int = 5\)`"):
-            Run("from flint_plugin import *\n@command\ndef heal(amount: int = 5): pass")
+        with self.assertRaisesRegex(RuntimeError, r"the first parameter of a command is who runs it, and `player: str` comes after that: `def heal\(player, player: str\)`"):
+            Run("from flint_plugin import *\n@command\ndef heal(player: str): pass")
 
     def test_the_storage_by_names(self):
         kept = {}

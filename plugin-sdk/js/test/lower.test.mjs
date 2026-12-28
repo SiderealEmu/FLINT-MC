@@ -282,8 +282,10 @@ test('what is read of players and entities that is nowhere', async () => {
   // Players and entities are asked themselves.
   assert.deepEqual([...new Set(odd("onJoin(player) { player.sendMessage('hi'); player.inventory()[0]; server.onlinePlayers()[0]?.hide(player); player.inventory.length }, onEntityDeath(mob) { mob.remove(); mob.sendMessage }"))], [
     'player.inventory is a function, and what it answers is player.inventory()',
-    'there is no mob.sendMessage: it has id, uuid, kind, location, health, maxHealth, name, item (onEntityDeath is told entity, killer)',
+    'there is no mob.sendMessage: only players have it, and server.getPlayer(mob.id) is the player, if it is one',
   ])
+  // What the words above a command name is typed as well.
+  assert.deepEqual(odd("commands: { 'set <block:block>': { permission: 'a.b', run: ({ player, block }) => block + player.name } }"), [])
   // What somebody has is asked of them.
   assert.deepEqual(odd("onJoin(player) { player.inventory.addItem('bread'); player.inventory.clear(); player.inventory.contains('bread') }").filter(why => !why.includes('is a function')), [
     'there is no player.inventory.addItem: did you mean player.giveItem(...)?',
@@ -320,6 +322,29 @@ test('what is read of players and entities that is nowhere', async () => {
     "entity.kind is never 'zombie': it is the whole id, 'minecraft:zombie'",
     "player.gameMode is never 'Survival', but one of survival, creative, adventure, spectator (onJoin is told player)",
     "player.location.dimension is no text, and never 'nether': dimensionId(player.location.dimension) is one, such as 'minecraft:overworld'",
+  ])
+  // What a plugin keeps: of one kind, wherever it is put there.
+  const inFile = code => lowered(code).reads.map(([line, ...read]) => [line, nothingThere(tables, () => undefined, () => {}, ...read)]).filter(([, why]) => why).map(([line, why]) => `${line} ${why}`)
+  const kept = `let boss, other = null, mixed, count = 0
+    class Boss {
+      mob = null
+      constructor(at) { this.mob = server.spawnEntity('pig', at); this.phase = 1; this.phase.x; this.either = server.getBlock(at); this.either = 5 }
+      tick() { if (this.mob.hp < 5 || this.mob.kind === 'pig') this.mob.health = 9; this.mob.addEffect('speed'); this.either.x }
+    }
+    export function onJoin(player) { boss = server.spawnEntity('pig', player); boss.health = 5; mixed = server.spawnEntity('pig', player); mixed = new Boss(); count += boss.health }
+    export function onQuit() { boss?.hp; boss = null; other.hp; mixed.hp; count.x; [].map(count => count.hp) }`
+  assert.deepEqual(inFile(kept), [
+    '5 there is no this.mob.hp: did you mean this.mob.health?',
+    "5 this.mob.kind is never 'pig': it is the whole id, 'minecraft:pig'",
+    '5 this.mob.health is only what the server said, and to set it changes nothing in the game: this.mob.setHealth(...) does',
+    '7 boss.health is only what the server said, and to set it changes nothing in the game: boss.setHealth(...) does',
+    '8 there is no boss.hp: did you mean boss.health?',
+  ])
+  assert.deepEqual(inFile("let one\nfunction a() { one = server.getBlock(at) }\nfunction b(one) { one.x }\nfunction c() { one.type }"), [])
+  // The plugin's own is wherever it was put, and nobody calls their own `hp`.
+  assert.deepEqual(odd("onJoin(player) { player.mined ??= 0 }, onQuit(player) { player.mined.x; player.mind }, onChat(player) { player.gamemode = 1 }, onDeath(player) { player.gamemode }").map(why => why.split(/[:,]/)[0]), [
+    'there is no player.mind',
+    'there is no player.gamemode',
   ])
   // What may be something else.
   for (const code of ['onJoin(player) { player = {}; player.hp }', 'onJoin(player) { for (const player of all) player.hp }', 'onJoin(player) { player.hp = 5; return player.hp }', 'onJoin(player) { this.player.hp; player[hp] }', 'onOdd(player) { player.hp }', 'enable(player) { player.hp }', 'onJoin(player) { all.map(player => player.hp) }', 'onJoin({ name }) { name.x }'])

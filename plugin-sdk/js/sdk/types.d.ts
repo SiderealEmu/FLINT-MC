@@ -132,6 +132,8 @@ export interface CommandArg {
   max?: number
   /** One of these words. */
   choices?: string[]
+  /** What could stand there, for a `text`: words that players are shown while they type (Java only), others may be typed as well. */
+  complete?: string[] | ((call: CommandCall) => Iterable<string | number>)
 }
 /** A command: what it does (`run`), and what else belongs to it. Functions beside `run` are words behind it (`CommandWords`). */
 export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
@@ -403,10 +405,12 @@ export function plugin<T extends Plugin>(is: T & ThisType<T>): T
 
 /** A number of ticks (twentieths of a second), or `'30s'`, `'10m'`, `'1h 30m'`. */
 export type Time = number | string
-/** Runs something once, this long from now. Returns the task's number. */
-export function after<A extends unknown[]>(time: Time, run: (...args: A) => unknown, ...args: A): number
-/** Runs something again and again, every so often. Returns the task's number. */
-export function every<A extends unknown[]>(time: Time, run: (...args: A) => unknown, ...args: A): number
+/** The number of a task, which can be cancelled. */
+export type Task = number & { cancel(): void }
+/** Runs something once, this long from now. `cancel(task)` or `task.cancel()` ends it. */
+export function after<A extends unknown[]>(time: Time, run: (...args: A) => unknown, ...args: A): Task
+/** Runs something again and again, every so often. `cancel(task)` or `task.cancel()` ends it. */
+export function every<A extends unknown[]>(time: Time, run: (...args: A) => unknown, ...args: A): Task
 /** Ends a task of `after` or `every`. */
 export function cancel(task: number): void
 /** `await sleep(20)` goes on a second later. The game goes on meanwhile, so look players up again. */

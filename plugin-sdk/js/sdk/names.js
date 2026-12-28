@@ -97,9 +97,14 @@ const notHere = {
   Player: "players come with events and commands, `player`, and `server.findPlayer('Alex')` and `server.onlinePlayers()` give them",
   Entity: "mobs and all else that moves come with events, `mob`, and `server.spawnEntity('pig', at)` and `server.entitiesNear(at, 10)` give them",
   wait: '`await sleep(20)` waits so many ticks, `after(20, f)` runs something then, and `every(20, f)` again and again',
+  refuse: "a command is given it: `({ player, args, reply, refuse }) => ...`",
+  Menu: "`openMenu(player, { title: 'Shop', rows: 1, items: { 0: 'diamond', 8: 'bread' } })` shows a chest to click in",
+  Form: "`await ask(player, { title: 'Where to?', buttons: ['Home', 'Spawn'] })` asks with a form",
+  Scoreboard: "`player.setSidebar('Title', ['one', 'two'])` shows lines at the edge of the screen",
+  BossBar: "`player.setBossBar('wave', 'Wave 3')` shows one, and `player.removeBossBar('wave')` takes it away",
   random: '`Math.random()` is one, and `new Dice(seed)` throws the same again',
 }
-const same = { exports: 'module', document: 'window', fs: 'process', __dirname: 'process' }
+const same = { reply: 'refuse', args: 'refuse', exports: 'module', document: 'window', fs: 'process', __dirname: 'process' }
 for (const [name, others] of Object.entries({
   world: 'World level Level overworld dimension',
   Location: 'Vector Vector3 Vec3 Vec3d BlockPos Position Pos',
@@ -109,6 +114,10 @@ for (const [name, others] of Object.entries({
   Component: 'TextComponent Text RawText RawMessage MiniMessage',
   Bukkit: 'Server Minecraft MinecraftServer mc game Game api API system System',
   wait: 'delay setTicks Timer Task Scheduler BukkitRunnable runTaskLater runTaskTimer',
+  Menu: 'Inventory InventoryMenu InventoryHolder Gui GUI ChestGui ChestGUI ChestMenu ItemMenu MenuBuilder createInventory',
+  Form: 'ActionFormData ModalFormData MessageFormData ActionForm ModalForm SimpleForm CustomForm FormBuilder',
+  Scoreboard: 'Sidebar ScoreboardManager',
+  BossBar: 'Bossbar bossbar createBossBar',
   random: 'Random rand randint randomInt ThreadLocalRandom',
 }))
   for (const other of others.split(' ')) same[other] = name
@@ -134,12 +143,6 @@ const belongs = name =>
       : /^(Command|Usage|Argument|Player|User)\w*(Error|Exception)$/.test(name)
         ? "a command says why not with `refuse('Not now')`, which stands beside `reply`"
         : undefined
-
-/** What to say of `export function onJoin(player) { ... }` beside an `export default { ... }`, which is all that is looked at. */
-export const besideMain = (module, events) =>
-  Object.keys(module.default ? module : {})
-    .filter(name => module.default[name] === undefined && (Object.hasOwn(events, name) || ['commands', 'content', 'enable', 'holograms', 'jobs', 'npcs', 'permissions', 'settings'].includes(name)))
-    .map(name => `\`${name}\` is nothing to the server where it stands: with an \`export default { ... }\` it belongs in there`)
 
 /** Whether a name is one that others have, and plugins have something else for: `process`, `Material`. */
 export const isElsewhere = name => Object.hasOwn(notHere, same[name] ?? name)
@@ -167,11 +170,18 @@ export function missing(of, name) {
   return `there is no ${of}.${name}${said ? `: ${said}` : all.length < 9 ? `, but ${all.join(', ')}` : ''}`
 }
 
+// What nobody calls something of their own that they keep with a player.
+const never = { hp: 'health', hunger: 'food', foodlevel: 'food', gamemode: 'gameMode', position: 'location' }
+/** Whether `player[name] = ...` makes something of the plugin's own. */
+export const isOwn = name => !Object.hasOwn(never, name.toLowerCase())
 /** What to write for `player.health = 20`, which changes nothing: it is only what the server said. */
-export function onlyTold(of, name) {
-  if (!(Object.hasOwn(changes, name) || name === 'opLevel') || !/^(p|pl)$|player|entity|mob|victim|target|killer|attacker/i.test(of)) return undefined
+export function onlySaid(of, name) {
+  if (!isOwn(name) && !Object.hasOwn(changes, name)) return `there is no ${of}.${name}, and to set it changes nothing in the game: ${onlySaid(of, never[name.toLowerCase()]).split(': ')[1]}`
+  if (!Object.hasOwn(changes, name) && name !== 'opLevel') return undefined
   return `${of}.${name} is only what the server said, and to set it changes nothing in the game: ${name === 'opLevel' ? `server.setOperator(${of}.name, ...)` : `${of}.${changes[name]}(...)`} does`
 }
+/** The same for a name that tells nothing but what it sounds like. */
+export const onlyTold = (of, name) => (/^(p|pl)$|player|entity|mob|victim|target|killer|attacker/i.test(of) ? onlySaid(of, name) : undefined)
 
 /** What `of.name` is not, if something of it was asked for (`event.player.name`). `undefined`: nothing comes to mind. */
 export function nothingAt(of, name, call) {

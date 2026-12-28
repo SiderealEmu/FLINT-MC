@@ -7,6 +7,7 @@ import { known, ticks as inTicks } from './convert.js'
 import { askedOf, close, elsewhere, hint, missing, nothingAt, ofInventory, things, undefinedName } from './names.js'
 import { later, Promise } from './promise.js'
 import { isRunning, server, sorts } from './server.js'
+import { otherwise } from './spots.js'
 import { text, utf8 } from './text.js'
 import { after, cancel, every } from './time.js'
 import { fetch } from './web.js'
@@ -39,16 +40,26 @@ export function trace(error) {
   const stack = readable(error.stack ?? '', globalThis.__flint_lines ?? [], globalThis.__flint_script)
   const cause = error.cause === undefined ? '' : `\nbecause of ${trace(error.cause)}`
   const code = codeAt(stack[0])
+  if (code) stack[0] += `  ${code.length > 120 ? `${code.slice(0, 120)}...` : code}`
+  let said = error.message
+  try {
+    said = meant(error, code)
+  } catch {
+    // (What looks for what was meant can be wrong as well, and must not hide what happened.)
+  }
+  return [`${error.name}: ${said}`, ...stack].join('\n') + cause
+}
+/** What an error says, with what was meant if that can be known. */
+function meant(error, code) {
   // (The engine does not say what it is that is no function.)
   const [, nothing] = (error instanceof ReferenceError && /^'?([\w$]+)'? is not defined$/.exec(error.message)) || []
-  const why = (error.message === 'not a function' ? (notCalled(code) ?? asks(code) ?? onlyOf(code)) : nothing && (undefinedName(nothing) ?? asks(code, nothing))) ?? error.message
+  const why = (error.message === 'not a function' ? (notCalled(code) ?? asks(code) ?? ofPlace(code) ?? onlyOf(code)) : nothing && (undefinedName(nothing) ?? asks(code, nothing))) ?? error.message
   // (`for (const player of server.onlinePlayers)`)
   const unasked = /not iterable|not a function/.test(error.message) && [...(code ?? '').matchAll(/(?<![\w$.])server\.(\w+)(?!\w|\s*\()/g)].map(([, name]) => name).find(name => typeof things.server?.[name] === 'function')
   const lacks = unasked ? `server.${unasked} is a function, and what it answers is server.${unasked}()` : notKept(code, error.message) ?? unread(code, /^cannot read property '?([\w$]+)'? of (?:undefined|null)/.exec(error.message)?.[1])
   // (`player.inventory().map(item => item.id)`)
   const isEmpty = !lacks && /^cannot read property .* of undefined/.test(error.message) && /\b(inventory|enderChest|container|equipment)\s*\(/.test(code ?? '')
-  if (code) stack[0] += `  ${code.length > 120 ? `${code.slice(0, 120)}...` : code}`
-  return [`${error.name}: ${why}${lacks ? `: ${lacks}` : isEmpty ? ": an empty slot is undefined in that list, and any other is the item, such as { id: 'minecraft:bread', count: 3 }" : ''}`, ...stack].join('\n') + cause
+  return `${why}${lacks ? `: ${lacks}` : isEmpty ? ": an empty slot is undefined in that list, and any other is the item, such as { id: 'minecraft:bread', count: 3 }" : ''}`
 }
 /** What to write for `storage('homes')`. */
 const how = {
@@ -59,6 +70,11 @@ const how = {
 function notCalled(code = '') {
   const [, what] = /(?<![\w$.])(storage|settings|server)\s*\(/.exec(code) ?? []
   return what && `${what} is no function: ${how[what]}`
+}
+/** `player.location.block().add(1, 0, 1)`: what a place is asked by another name. */
+function ofPlace(code = '') {
+  const [, of = 'pos', word] = [...code.matchAll(/(?:(?<![\w$])(\w*(?:pos|loc|location|spot))|\.\s*(?:block|center|offset|next)\s*\([^()]*\))\s*(?=\.\s*(\w+)\s*\()/gi)].find(([, , word]) => Object.hasOwn(otherwise, word.toLowerCase())) ?? []
+  return word && `there is no ${of}.${word}: did you mean ${of}.${otherwise[word.toLowerCase()]}?`
 }
 const own = one => Object.entries(Object.getOwnPropertyDescriptors(one.prototype)).flatMap(([name, { value }]) => (typeof value === 'function' && name !== 'constructor' ? name : []))
 const kinds = { text: own(String), list: own(Array), Map: own(Map), Set: own(Set), Date: own(Date) }

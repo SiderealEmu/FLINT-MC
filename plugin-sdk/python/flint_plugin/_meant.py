@@ -22,6 +22,11 @@ instead_of = {
     'a text is just that, `{"text": "[Yes]", "color": "green", "click": "/yes"}` if more belongs to it, and a list of them makes one line': "component textcomponent text rawtext "
     "rawmessage minimessage button clickable",
     '`action: Literal["on", "off"]` (with `from typing import Literal`) is a parameter that takes one of these words': "choice choices oneof option options greedy",
+    '`player.open_menu(title="Shop", rows=1, items={0: "diamond", 8: "bread"})` shows a chest to click in': "menu inventory inventorymenu inventoryholder gui chestgui chestmenu itemmenu menubuilder "
+    "createinventory",
+    '`await player.ask("Where to?", ["Home", "Spawn"])` asks with a form': "form actionform modalform simpleform customform actionformdata modalformdata messageformdata formbuilder",
+    '`player.set_sidebar("Title", ["one", "two"])` shows lines at the edge of the screen': "scoreboard sidebar scoreboardmanager",
+    '`player.set_boss_bar("wave", "Wave 3")` shows one, and `player.remove_boss_bar("wave")` takes it away': "bossbar createbossbar",
     "`server` does what the game does": "bukkit minecraft minecraftserver mc game api mcapi bot",
     "`await sleep(20)` waits so many ticks, `after(20, f)` runs something then, and `@every(20)` above a function again and again": "wait delay timer scheduler schedule bukkitrunnable runtask "
     "runtasklater runtasktimer",
@@ -57,6 +62,23 @@ def hint(name: str, known, table: dict, call=lambda one: f"server.{one}") -> str
     read = [one for one in known if one.replace("_", "") == f"get{word}"]
     meant = list(dict.fromkeys((*read, *found.split()))) if found else get_close_matches(name, known, 3)
     return f"did you mean {', '.join(map(call, meant))}?" if meant else None
+
+
+# What sets what the server said of somebody.
+_CHANGES = {"health": "set_health", "food": "set_food", "level": "set_experience", "game_mode": "set_game_mode", "location": "teleport", "held_item": "set_slot"}
+
+
+# What nobody calls something of their own that they keep with a player.
+NEVER = {"hp": "health", "hunger": "food", "food_level": "food", "gamemode": "game_mode", "position": "location"}
+
+
+def only_said(name: str, of: str = "") -> str:
+    """What to write for `player.health = 20`, which changes nothing: it is only what the server said."""
+    whose = f"{of}." if of else ""
+    if name in NEVER:
+        return f"there is no {whose}{name}, and to set it changes nothing in the game: {only_said(NEVER[name], of).split(': ')[1]}"
+    does = f"server.set_operator({of or 'player'}.name, ...)" if name == "op_level" else name in _CHANGES and f"{whose}{_CHANGES[name]}(...)"
+    return f"{whose}{name} is only what the server said, and to set it changes nothing in the game{f': {does} does' if does else ''}"
 
 
 def of_inventory(word: str, known, table: dict, call) -> str | None:

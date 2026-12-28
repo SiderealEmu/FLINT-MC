@@ -739,6 +739,21 @@ class Row(dict):
         raise AttributeError(f"the row has no {name}: it has {', '.join(self)}")
 
 
+# `db.run("CREATE TABLE ...")` at the top of a plugin, where no server is: done as it is enabled, each time.
+_statements = []
+
+
+def _change(run):
+    if server._state["running"]:
+        return run()
+    _statements.append(run)
+
+
+def _begin():
+    while _statements:
+        _statements.pop(0)()
+
+
 class Database:
     """The plugin's own database (SQLite): `db.all("SELECT * FROM homes WHERE owner = ?", player.uuid)`."""
 
@@ -754,11 +769,12 @@ class Database:
 
     def run(self, sql: str, *values) -> int:
         """Changes something; returns how many rows."""
-        return server.db_execute(sql, _placed(sql, values))
+        given = _placed(sql, values)
+        return _change(lambda: server.db_execute(sql, given))
 
     def batch(self, sql: str) -> None:
         """Several statements at once, such as those that make the tables."""
-        server.db_batch(sql)
+        _change(lambda: server.db_batch(sql))
 
     def __getattr__(self, name):
         raise AttributeError(f"db has no `{name}`: {_meant.kept['db']}")

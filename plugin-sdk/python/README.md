@@ -253,7 +253,7 @@ def set_arena(player: Player, name: str):
     arenas[name] = player.location
 ```
 
-What comes first is the call. `call.reply(...)` answers whoever ran it, also after an `await`; `call.player` is the player,
+What comes first is the call, unless it is said to be something typed (`def restart(seconds: int = 10)`). `call.reply(...)` answers whoever ran it, also after an `await`; `call.player` is the player,
 or `None` for the console and command blocks; `call.args` has the words as they were typed. A function that takes a
 `player` first (`def go(player)`, or anything that is said to be a `Player`) is given the player who runs it, and the console is told that only players can. Other completions for a `str` (Java only):
 
@@ -265,6 +265,8 @@ def home(call, name: str = "home"): ...
 def homes(call):
     return [row["name"] for row in db.all("SELECT name FROM homes WHERE owner = ?", call.player.uuid)]
 ```
+
+Such a function may take the `call`, the `player` or what is `typed` so far, and `@home.complete("name")` is for one of several parameters.
 
 `@command(cooldown="1d")` is how long each player waits until they can use it again: they are told how long that still is. It outlasts a
 restart, and does not begin when the function returns `False`, does `raise Refuse("No room")` or fails.
@@ -518,6 +520,8 @@ db.run("INSERT OR REPLACE INTO homes VALUES (?, ?, ?, ?, ?)", player.uuid, "home
 for row in db.all("SELECT name, x FROM homes WHERE owner = ?", player.uuid): ...
 found = db.get("SELECT * FROM homes WHERE owner = ? AND name = ?", player.uuid, "home")  # found["x"] or found.x; or None
 ```
+
+What makes the tables can stand at the top of the file: `db.batch` and `db.run` there are done each time the plugin starts, before all else.
 
 The values can be one tuple or list as well (`(player.uuid, "home")`), or have names: `WHERE owner = :owner`, `{"owner": player.uuid}`.
 

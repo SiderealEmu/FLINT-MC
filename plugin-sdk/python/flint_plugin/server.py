@@ -9,7 +9,7 @@ import flint_server as _raw
 from componentize_py_types import Err as _Err
 
 from . import _convert, _parts, _people, types as _types
-from ._meant import belongs as _belongs, hint as _hint
+from ._meant import belongs as _belongs, hint as _hint, only_said as _only_said
 
 __all__ = list(_tables.functions)
 
@@ -107,13 +107,15 @@ def _in_data(name, params, values, own):
     return {**data, **own}
 
 
-def _as_place(name, params, at, values) -> list:
-    """`player.teleport(0, 64, 0)`: a number alone is no place, so three of them can only be one."""
+def _as_place(at, values) -> list | None:
+    """`player.teleport(0, 64, 0)`, `server.spawn_particle("flame", x, y, z, 5)`: a number alone is no place, so three of
+    them can only be one."""
+    values = [value for value in values if value is not _nothing]
     # (`server.drop_item(0, 64, 0, "bread")`: it can stand before what it is about.)
     for first in (at, at - 1):
         if 0 <= first <= len(values) - 3 - at + first and all(type(one) in (int, float) for one in values[first:first + 3]):
             return [*values[:first], tuple(values[first:first + 3]), *values[first + 3:]]
-    _too_many(name, params, values)
+    return None
 
 
 _nothing = object()
@@ -125,16 +127,19 @@ def _make(name, params, fallible):
     likes = len(params) > 1 and params[-1][1] in ("snbt", ("option", "snbt"))
     known = {"in_state": _in_state, "in_data": _in_data, "too_many": _too_many, "as_place": _as_place, "together": _together, "whole": whole, "nothing": _nothing, "call": _people.changing(getattr(_raw, name)) if name in _tables.changes_them else getattr(_raw, name), "state": _state, "too_early": _too_early, "Again": _convert.Again, "Err": _Err, "ServerError": ServerError, "convert_all": _convert.convert_all, "params": params}
     said, given = [], []
+    place = next((i for i, (_, type, *_) in enumerate(params) if type in ("BlockPos", "Location", "Vec3")), None)
+    # (What was given behind a place, and what is as usual.)
+    left_out = {param: left[0] for i, (param, _, *left) in enumerate(params) if left and place is not None and i > place}
     for i, (param, type, *left) in enumerate(params):
-        said.append(f"{param}={left[0]!r}" if left else f"{param}=nothing" if (whole or likes) and i == len(params) - 1 else param)
+        said.append(f"{param}=nothing" if param in left_out else f"{param}={left[0]!r}" if left else f"{param}=nothing" if (whole or likes) and i == len(params) - 1 else param)
         known[f"to_{i}"] = _convert.converter_of(name, param, type)
         given.append(f"to_{i}({param}, None)")
     values = "".join(f"{param}, " for param, *_ in params)
-    place = next((i for i, (_, type, *_) in enumerate(params) if type in ("BlockPos", "Location", "Vec3")), None)
     takes_own = whole or stands or likes
     lines = [
         f"def {name}({', '.join([*said, '*more', *(['**own'] if takes_own else [])])}):",
-        *([f"    if more and type({params[place][0]}) in (int, float): return {name}(*as_place({name!r}, params, {place}, [{values}*more]){', **own' if takes_own else ''})"] if place is not None else []),
+        *([f"    if type({params[place][0]}) in (int, float) and (all := as_place({place}, [{values}*more])): return {name}(*all{', **own' if takes_own else ''})"] if place is not None else []),
+        *[f"    if {param} is nothing: {param} = {usual!r}" for param, usual in left_out.items()],
         f"    if more or own or {params[-1][0]} is nothing: {params[-1][0]} = together({name!r}, params, whole, [{values}*more], own)"
         if whole
         else f"    if more or own: block = in_state({name!r}, params, [{values}*more], own)"
@@ -227,7 +232,10 @@ def _with_ids(call):
 
 
 def _now(name):
-    return lambda id: getattr(get_player(int(id)) or get_entity(int(id)), name, None)
+    def refused(id, value):
+        raise AttributeError(_only_said(name))
+
+    return property(int if name == "id" else lambda id: getattr(get_player(int(id)) or get_entity(int(id)), name, None), refused)
 
 
 def _who(name):
@@ -284,6 +292,8 @@ def _by_any(get):
 def _in_column(highest):
     # (`server.highest_block(player)`: in the column where they stand.)
     def highest_block(dimension, *column, **named):
+        if len(column) == 1 and not named and type(dimension) in (int, float):
+            dimension, column = (dimension, 0, *column), ()  # (`server.highest_block(x, z)`: in the overworld, as any place without a dimension.)
         if column or named:
             return highest(dimension, *column, **named)
         at = _convert.convert("BlockPos", dimension, "highest_block: pos")
@@ -388,4 +398,4 @@ for _of in ("Player", "Entity"):
             setattr(_types.EntityId, _one, globals()[_name] if _tables.functions[_name][0][0][1] == "s32" else _who(_one))
     # (`boss.health`: what they are like now, and None once they are gone.)
     for _name, *_ in _tables.types[_of][1]:
-        setattr(_types.EntityId, _name, property(int if _name == "id" else _now(_name)))
+        setattr(_types.EntityId, _name, _now(_name))

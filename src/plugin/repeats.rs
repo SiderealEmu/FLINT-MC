@@ -16,6 +16,7 @@ const MOST: usize = 32;
 pub struct Repeats(Vec<Error>);
 
 struct Error {
+    /// `shape` of what it says.
     text: Box<str>,
     last: Instant,
     since: Instant,
@@ -27,11 +28,12 @@ struct Error {
 impl Repeats {
     /// What to write in the log of an error that comes `now`.
     pub fn told(&mut self, text: String, now: Instant) -> Option<String> {
-        let Some(i) = self.0.iter().position(|e| *e.text == *text) else {
+        let shape = shape(&text);
+        let Some(i) = self.0.iter().position(|e| *e.text == *shape) else {
             if self.0.len() == MOST {
                 self.0.remove(0);
             }
-            self.0.push(Error { text: text.as_str().into(), last: now, since: now, times: 1, kept_back: 0 });
+            self.0.push(Error { text: shape.into(), last: now, since: now, times: 1, kept_back: 0 });
             return Some(text);
         };
         let error = &mut self.0[i];
@@ -56,6 +58,20 @@ impl Repeats {
         error.times = WRITTEN + 1;
         Some(format!("{before} times more: {}", first_line(&text)))
     }
+}
+
+/// A text without its numbers, but for those of lines (`plugin.js:53`): what fails every tick may say each time how far it was.
+fn shape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '0'..='9' if out.ends_with('#') => {}
+            '0'..='9' if !out.ends_with(|c: char| c == ':' || c.is_ascii_digit()) => out.push('#'),
+            '.' | '-' if out.ends_with('#') => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn first_line(text: &str) -> &str {
@@ -91,8 +107,21 @@ mod tests {
             assert_eq!(errors.told("oh".into(), start + Duration::from_secs(s)).as_deref(), Some("oh"), "after {s} s");
         }
         for i in 0..100 {
-            assert!(errors.told(format!("oh {i}"), start).is_some());
+            assert!(errors.told(format!("oh, {}", "x".repeat(i)), start).is_some());
         }
         assert!(errors.0.len() <= MOST);
+    }
+
+    #[test]
+    fn what_says_another_number_each_time_is_the_same() {
+        let start = Instant::now();
+        let mut errors = Repeats::default();
+        let told = |at: f32, line: u32| format!("at is {at}, not a place (helix.js:{line})");
+        for at in [7.25, 7.5, 12.0] {
+            assert_eq!(errors.told(told(at, 53), start), Some(told(at, 53)));
+        }
+        assert!(errors.told(told(8.75, 53), start).is_some_and(|line| line.starts_with("the same again")));
+        assert_eq!(errors.told(told(9.0, 53), start), None);
+        assert_eq!(errors.told(told(9.0, 54), start), Some(told(9.0, 54)));
     }
 }

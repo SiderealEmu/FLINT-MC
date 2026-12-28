@@ -16,6 +16,7 @@ import _flint_tables as _tables
 from . import server
 from ._convert import called_here
 from ._meant import hint, nameless, of_inventory
+from ._spots import OTHERWISE
 
 _SOMEBODY = ("player", "entity", "mob")
 _WEB = ": `await fetch(url)` asks web pages"
@@ -45,22 +46,10 @@ def trace(error: BaseException) -> str:
         else:
             said = "".join(traceback.format_exception_only(error)).rstrip()
             said += next((f": {why}" for what, why in _NOT_HERE.items() if what in said), "")
-        if isinstance(error, AttributeError):
-            # (What the SDK says is enough, and Python knows nothing of what only the server has.)
-            if error.obj is server or "did you mean" in str(error):
-                said = f"AttributeError: {error}"
-            elif meant := _of_inventory(error) or _of_somebody(error.name, error.obj):
-                said = f"AttributeError: {error}: {meant}"
-        elif found := re.search(r"(\w+)\.__init__\(\) got an unexpected keyword argument '(\w+)'", said):
-            said += f": did you mean {meant}?" if (meant := called_here(*found.groups())) else ""
-        elif (found := re.search(r"\b(\w+)\(\) got an unexpected keyword argument", said)) and _tables.functions.get(found[1], (None,))[0]:
-            said += f": it takes {', '.join(param for param, *_ in _tables.functions[found[1]][0])}"
-        elif "in 'await' expression" in said or "can't be awaited" in said:
-            said += ": the server answers at once, without `await`. What takes its time is `await ask(player, form)`, `await sleep(20)`, `await fetch(url)`"
-        elif isinstance(error, TypeError) and re.search(r"'(function|method)'", said) and (meant := _uncalled(error)):
-            said += f": {meant}"
-        elif isinstance(error, NameError) and error.name and (meant := _instead_of(error)):
-            said = f"NameError: there is no {error.name}: {meant}"
+        try:
+            said = _meant(error, said)
+        except Exception:
+            pass  # (What looks for what was meant can be wrong as well, and must not hide what happened.)
         lines.append(short(re.sub(r"^flint_plugin\.\w+\.", "", said)))
         for frame in reversed(traceback.extract_tb(error.__traceback__, limit=-30)):
             if not frame.filename.startswith((_SDK, "<", "/python/")):
@@ -70,6 +59,30 @@ def trace(error: BaseException) -> str:
         if error is not None:
             lines.append("because of:")
     return "\n".join(lines[:-1] if lines[-1] == "because of:" else lines)
+
+
+def _meant(error: BaseException, said: str) -> str:
+    """What an error says, with what was meant if that can be known."""
+    if isinstance(error, AttributeError):
+        # (What the SDK says is enough, and Python knows nothing of what only the server has.)
+        if error.obj is server or "did you mean" in str(error):
+            said = f"AttributeError: {error}"
+        elif error.name and (meant := _of_inventory(error) or _of_somebody(error.name, error.obj)):
+            said = f"AttributeError: {error}: {meant}"
+    elif found := re.search(r"(\w+)\.__init__\(\) got an unexpected keyword argument '(\w+)'", said):
+        said += f": did you mean {meant}?" if (meant := called_here(*found.groups())) else ""
+    elif (found := re.search(r"\b(\w+)\(\) (?:got an unexpected keyword argument '(\w+)'|missing \d+ required)", said)) and _tables.functions.get(found[1], (None,))[0]:
+        meant = found[2] and called_here(*found.groups())
+        said += f": {f'did you mean {meant}? It' if meant else 'it'} takes {', '.join(param for param, *_ in _tables.functions[found[1]][0])}"
+    elif (found := re.search(r"\b(\w+)\(\) got multiple values for argument", said)) and any(type in ("BlockPos", "Location", "Vec3") for _, type, *_ in _tables.functions.get(found[1], ((),))[0]):
+        said += ": a place is one value, such as (0, 64, 0)"
+    elif "in 'await' expression" in said or "can't be awaited" in said:
+        said += ": the server answers at once, without `await`. What takes its time is `await ask(player, form)`, `await sleep(20)`, `await fetch(url)`"
+    elif isinstance(error, TypeError) and re.search(r"'(function|method)'", said) and (meant := _uncalled(error)):
+        said += f": {meant}"
+    elif isinstance(error, NameError) and error.name and (meant := _instead_of(error)):
+        said = f"NameError: there is no {error.name}: {meant}"
+    return said
 
 
 def _uncalled(error) -> str | None:
@@ -85,7 +98,7 @@ def _uncalled(error) -> str | None:
 def _of_inventory(error: AttributeError) -> str | None:
     """`player.inventory().add("bread")`, `inv.clear()`: what somebody has is no thing of its own, but asked of them."""
     line = next((frame.line or "" for frame in reversed(traceback.extract_tb(error.__traceback__, limit=-30)) if not frame.filename.startswith((_SDK, "<", "/python/"))), "")
-    if error.obj is None:
+    if "'NoneType' object" in str(error):
         # (`[item.id for item in player.inventory()]`)
         return "an empty slot is None in that list" if re.search(r"\b(inventory|ender_chest|container|equipment)\(", line) else None
     if not re.search(rf"\b(inv|equipment|\w*inventory)\s*(\(\s*\))?\s*\.\s*{error.name}\b", line):
@@ -107,6 +120,13 @@ def _call(name, of=None) -> str:
 def _of_somebody(name, somebody) -> str | None:
     """What the server does with a player or a mob, for somebody who asked them for it: `player.send_message`."""
     of = type(somebody).__name__
+    if of == "function" and somebody.__name__ == "content" and somebody.__module__ == "flint_plugin._about":
+        return f"`content({name}={{...}})` adds them"
+    if of in ("BlockPos", "Location", "Vec3"):
+        meant = OTHERWISE.get(name.lower().replace("_", ""))
+        return meant and hasattr(somebody, re.match(r"\w+", meant)[0]) and f"did you mean {meant}?" or None
+    if of == "Entity" and name in _tables.theirs["Player"]:
+        return "only players have it, and server.get_player(id) is the player, if it is one"
     word, own = name.lower().replace("_", ""), _tables.reads.get(of, {})
     if word in own:
         return f"did you mean {own[word]}?".replace("()", "(item)")

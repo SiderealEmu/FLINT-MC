@@ -51,7 +51,7 @@ export function made(mains, pathOf, given = []) {
     }
     for (const [line, of, name] of sets) {
       const why = onlyTold(of, name)
-      if (why) odd.push(`${file}:${line}: ${why}`)
+      if (why && !odd.includes(`${file}:${line}: ${why}`)) odd.push(`${file}:${line}: ${why}`)
     }
     for (const [line, of] of forms) {
       const [shown, asked] = of === 'server' ? ['server.showForm(player, ...)', 'ask(player, ...)'] : [`${of ?? 'player'}.showForm(...)`, `${of ?? 'player'}.ask(...)`]

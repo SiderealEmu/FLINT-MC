@@ -17,6 +17,8 @@ export function oddIn(tables, { reads, same, nowhere }, { isThere, meant, asks =
   }
   // (`player.inventory.addItem('bread')` reads `player.inventory` as well.)
   const inside = odd.map(([line, why]) => `${line} ${/^there is no ([\w$.]+)\.[\w$]+: /.exec(why)?.[1]} is a function,`)
-  const told = odd.filter(([line, why]) => !inside.some(one => `${line} ${why}`.startsWith(one)))
+  // (`onInteract({ player, pos })`: what is read of the event that there is not.)
+  const events = odd.filter(([, why]) => /^there is no event object/.test(why)).map(([line]) => line)
+  const told = odd.filter(([line, why]) => !inside.some(one => `${line} ${why}`.startsWith(one)) && !(events.includes(line) && /^there is no \w+\.\w+: /.test(why)))
   return [...told, ...neverTheSame(tables, same), ...neverThere(tables, isThere, meant, nowhere)]
 }

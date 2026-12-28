@@ -29,7 +29,8 @@ export default {
 ```
 
 That is a whole plugin: `/plugins` lists it, and it can do all that others can. Its id is the file's name, so that is
-lowercase letters, digits, `-` and `_`; `version`, `description`, `needs` and the like can stand in the object. While you
+lowercase letters, digits, `-` and `_`; `version`, `description`, `needs` and the like can stand in the object. Its parts can
+be exported one by one as well: `export const commands = { ... }`, `export function onJoin(player) { ... }`. While you
 work on it, let the server take every change at once: `watch = true` under `[plugins]` in `flint.toml`. A mistake in it is told
 in the log, with its file, its line and the code there, and until it is mended the plugin does not run. A call that there
 is not is told as soon as the script is read: `welcome.js:4: there is no server.players: did you mean server.onlinePlayers?`
@@ -283,7 +284,7 @@ after an `await` that had to wait comes too late (the log says so): decide befor
 After a wait the world has moved on: a player may have left, and `server.getPlayer(player.id)` is `undefined` then.
 It finds players by their `uuid` and by their name as well.
 
-`after(20, f)` and `every('10m', f)` run something later or again and again, and `cancel(task)` ends it. A script can be no more
+`after(20, f)` and `every('10m', f)` run something later or again and again, and `cancel(task)` or `task.cancel()` ends it. A script can be no more
 than that: `every('10m', () => server.broadcast('Vote for us!'))` is a whole one.
 `setTimeout` and `setInterval` are there too, in milliseconds or as `'5m'`, but nothing runs between two ticks.
 
@@ -448,6 +449,8 @@ commands: {
   },
 }
 ```
+
+With `args` (below), each part can say what could stand there by itself: `args: { name: { type: 'text', complete: ({ player }) => homesOf(player) } }`.
 
 `reply` answers whoever ran it, also after an `await`. A text that `run` returns is an answer as well: `ping: () => 'pong'`
 (a list of texts are its lines), and a command that always says the same can be just that: `rules: '§eBe nice.'`.
@@ -662,7 +665,8 @@ as with any object: after `homes[uuid] = mine`, `mine.cave = player.location` is
 A single thing is kept by its name, `storage.round = (storage.round ?? 0) + 1`, and what is changed in it is kept as in a table:
 `storage.wins ??= {}`, and then `storage.wins[player.uuid] = 1`. That can stand at the top of the file as well,
 `const wins = (storage.wins ??= {})`. (A script can look at all that it kept there, and set up its database. The file of a plugin that is
-built is read as it is built, where nobody knows yet what was kept: what looks at it belongs in `enable`.) `storage: { wins: {} }`
+built is read as it is built, where nobody knows yet what was kept: what looks at it belongs in `enable`. `db.run` and `db.batch` can stand
+at its top, too: they are done each time it starts.) `storage: { wins: {} }`
 beside the plugin's name says once for all what is there to begin with. There are `storage.get(name, otherwise)`,
 `storage.set(name, value)`, `has`, `delete` and `keys(beginning)` as well; `get` gives a copy, which has to be set again to be kept, once you changed it. All of it
 together can be 8 MiB. For more, and to look for things, there is the [database](../guide/data.md#a-database):

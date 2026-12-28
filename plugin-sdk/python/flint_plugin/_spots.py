@@ -11,7 +11,7 @@ OTHERWISE = {
     **{one: 'next("up")' for one in ("above", "up")},
     **{one: 'next("down")' for one in ("below", "down")},
     **{one: f'next("{one}")' for one in ("north", "south", "east", "west")},
-    **{one: "distance(to)" for one in ("distanceto", "distancesquared", "dist")},
+    **{one: "distance(there)" for one in ("distanceto", "distancesquared", "dist")},
     **{one: "block()" for one in ("getblock", "toblock", "toblocklocation", "blockpos", "floor")},
     **{"getdirection": "direction()", "lookat": "facing(to)", "tocenterlocation": "center()", "middle": "center()"},
 }

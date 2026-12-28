@@ -32,9 +32,9 @@ function partOf(said, where) {
 }
 
 /** `{ type: 'whole', min: 1, max: 64 }`, as others say it, in a text: `whole` or `1..64`; `{ choices: ['on', 'off'] }`: `on|off`. */
-function kindIn(name, { type, optional, required, default: left, min, max, choices, ...more }, where) {
+function kindIn(name, { type, optional, required, default: left, min, max, choices, complete, ...more }, where) {
   const [odd] = Object.keys(more).filter(key => !['name', 'description'].includes(key))
-  if (odd) throw new TypeError(`${where}.${name} has "${odd}", which means nothing there: it can have type, optional, default, min, max, choices`)
+  if (odd) throw new TypeError(`${where}.${name} has "${odd}", which means nothing there: it can have type, optional, default, min, max, choices, complete`)
   if (choices) return choices.join('|')
   const kind = kindOf(type ?? (min === undefined && max === undefined ? 'text' : 'whole'))
   if (min === undefined && max === undefined) return kind === 'text' ? type ?? 'text' : typeof kind === 'string' ? kind : type
@@ -43,21 +43,29 @@ function kindIn(name, { type, optional, required, default: left, min, max, choic
   return { [Object.keys(kind)[0]]: [min ?? own[0], max ?? own[1]] }
 }
 
+// What `complete` is called elsewhere.
+const completing = ['suggestions', 'suggest', 'suggests', 'autocomplete', 'autoComplete', 'tabComplete', 'completions', 'completer']
+
 /**
  * The same said by the names of the parts, one behind the other: `{ to: 'player', amount: '1..1000', reason: 'text?' }`.
  * What ends in a `?` may be left out. `{ amount: { type: 'whole', default: 1 } }` and `[{ name: 'to', type: 'player' }]` work as well.
  * `left`: what the parts are that were left out. `last`: the name of the text at the end, which takes all that is typed there.
+ * `completes`: what gives the words that could stand for a part, `{ home: { complete: ({ player }) => homesOf(player) } }`.
  */
 export function formsOfArgs(args, where) {
-  const [parts, ways, left] = [[], [], {}]
+  const [parts, ways, left, completes] = [[], [], {}, {}]
   let last = []
-  // (`['to:player', 'reason']`)
+  // (`['to:player', 'reason']`, and `['<to:player>', '[reason]']`)
+  const bare = one => (typeof one === 'string' ? one.replace(/^<([^<>]*)>$/, '$1').replace(/^\[([^:]*)(:?)(.*)\]$/, '$1?$2$3') : one)
   const said = one => (typeof one === 'string' ? [one.split(':')[0], one.includes(':') ? one.slice(one.indexOf(':') + 1) : undefined] : [one?.name, one])
-  for (const [called, given] of Array.isArray(args) ? args.map(said) : Object.entries(args)) {
+  for (const [called, given] of Array.isArray(args) ? args.map(bare).map(said) : Object.entries(args)) {
     if (typeof called !== 'string') throw new TypeError(`${where}: each needs a name, such as { name: 'to', type: 'player' }`)
     const name = called.replace(/\?$/, '')
-    const inWords = isObject(given) && ['type', 'min', 'max', 'choices', 'default', 'optional', 'required', 'name'].some(key => Object.hasOwn(given, key) && !(key === 'name' && Object.keys(given).length === 1 && !Array.isArray(args)))
-    const kind = Array.isArray(given) ? given.join('|') : inWords ? kindIn(name, given, where) : given
+    const inWords = isObject(given) && ['type', 'min', 'max', 'choices', 'default', 'optional', 'required', 'complete', ...completing, 'name'].some(key => Object.hasOwn(given, key) && !(key === 'name' && Object.keys(given).length === 1 && !Array.isArray(args)))
+    const other = inWords && completing.find(one => Object.hasOwn(given, one))
+    const own = other ? (({ [other]: complete, ...more }) => ({ complete, ...more }))(given) : given
+    const kind = Array.isArray(given) ? given.join('|') : inWords ? kindIn(name, own, where) : given
+    if (inWords && own.complete) completes[name] = typeof own.complete === 'function' ? own.complete : () => own.complete
     if (inWords && given.default !== undefined) left[name] = given.default
     if (name !== called || (typeof kind === 'string' && kind.endsWith('?')) || (inWords && (given.optional || given.required === false || given.default !== undefined))) ways.push([...parts])
     else if (ways.length) throw new TypeError(`${where}: "${name}" follows something that may be left out, so it may be as well`)
@@ -66,7 +74,7 @@ export function formsOfArgs(args, where) {
     last = parts.at(-1).takes === 'text' && plain !== 'word' ? [name] : []
   }
   if (last.length) parts.at(-1).takes = 'rest'
-  return { forms: [...ways, parts], left, last }
+  return { forms: [...ways, parts], left, last, completes }
 }
 
 /**
