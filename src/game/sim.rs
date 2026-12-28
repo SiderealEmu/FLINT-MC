@@ -3219,17 +3219,31 @@ impl Sim {
 
     /// `PlayerList.canPlayerLogin`: bans, the whitelist, the player limit.
     fn login_refusal(&mut self, uuid: Uuid, name: &str, ip: Option<std::net::IpAddr>, full: bool) -> Option<Text> {
-        // (Who is banned as one of two linked accounts is not let in as the other.)
-        let banned = |s: &mut Sim, a: super::links::Account| s.cmd.admin.ban_refusal(a.uuid, &a.name);
-        let linked = self.cmd.control.links.of(uuid);
         let reason = match self.cmd.admin.login_refusal(uuid, name, ip, full) {
             Some(r) => r,
-            None => linked.and_then(|l| banned(self, l.java).or_else(|| banned(self, l.bedrock)))?,
+            None => self.linked_ban(uuid)?,
         };
         let admin = &self.cmd.admin;
         let hint = if admin.knocked.first().is_some_and(|k| k.0 == uuid) { format!(" (whitelist add {} lets them in)", admin.typed_name(uuid, name)) } else { String::new() };
         log::info!("{name} was refused: {}{hint}", reason.to_plain());
         Some(reason)
+    }
+
+    /// Who is banned as one of two linked accounts is not let in as the other.
+    fn linked_ban(&mut self, uuid: Uuid) -> Option<Text> {
+        let l = self.cmd.control.links.of(uuid)?;
+        [l.java, l.bedrock].iter().find_map(|a| self.cmd.admin.ban_refusal(a.uuid, &a.name))
+    }
+
+    /// Why somebody who was let in before may not go on: what makes players who are online leave (a
+    /// ban of them, of their address or of the account theirs is linked to, an enforced whitelist).
+    fn sent_away_since(&mut self, uuid: Uuid, name: &str, ip: Option<std::net::IpAddr>) -> Option<Text> {
+        if self.cmd.admin.settings.enforce_whitelist {
+            return self.login_refusal(uuid, name, ip, false);
+        }
+        let admin = &mut self.cmd.admin;
+        let reason = admin.ban_refusal(uuid, name).or_else(|| ip.and_then(|ip| admin.ip_ban_refusal(&ip.to_string())));
+        reason.or_else(|| self.linked_ban(uuid))
     }
 
     /// `ServerLoginPacketListenerImpl.verifyLoginAndFinishConnectionSetup`.
@@ -3341,9 +3355,9 @@ impl Sim {
             let _ = reply.send(Err(reason));
             return;
         }
-        // (Somebody banned them while their game heard everything anew.)
+        // (What makes players who are online leave holds for them too.)
         if resume.is_some_and(|r| r.anew)
-            && let Some(reason) = self.cmd.admin.ban_refusal(uuid, &name)
+            && let Some(reason) = self.sent_away_since(uuid, &name, ip)
         {
             let _ = reply.send(Err(reason));
             return;
