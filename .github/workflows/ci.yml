@@ -431,9 +431,9 @@ jobs:
           # give vanilla Java's damage and knockback (docs/combat.md). Bedrock has no world
           # border to compare with, so Flint's stand-in is checked alone too, and so is the
           # resource pack with Java's look (src/looks). A player who got out of bed must be told that
-          # its body is as big as before (siesta), or it suffocates beside the next block.
+          # its body is as big as before (siesta, sizes), or it suffocates beside the next block.
           if [ ${{ matrix.part }} = 1 ]; then
-            ./bedrock_diff run -flint "$FLINT" -only pvpj,border,siesta -out out_pvpj
+            ./bedrock_diff run -flint "$FLINT" -only pvpj,border,siesta,sizes -out out_pvpj
             BEDROCK_DIFF_FLINT_CONFIG=$'[looks]\nstyle = "java"' ./bedrock_diff run -flint "$FLINT" -only look -out out_look || {
               # (Whether a file of Mojang's did not arrive is only said there.)
               grep -hE "WARN|ERROR" out_look/*/server-output.txt; exit 1

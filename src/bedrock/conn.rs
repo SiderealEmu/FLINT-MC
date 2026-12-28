@@ -517,6 +517,10 @@ struct Conn {
     own_swirls: i64,
     /// Whether the client was told last that its own player crawls.
     own_crawl: bool,
+    /// How big the client knows its own player to be (the `scale` attribute).
+    own_scale: f32,
+    /// The client has its player in a bed.
+    abed: bool,
     /// Something of the own body changed before the player was in the world: told once it is.
     own_late: bool,
     jump_effect: Option<(u8, i32, u8, std::time::Instant)>,
@@ -784,6 +788,8 @@ impl Conn {
             jump_effect: None,
             own_swirls: 0,
             own_crawl: false,
+            own_scale: 1.0,
+            abed: false,
             own_late: false,
             air: MAX_AIR,
             look: Default::default(),
@@ -3480,6 +3486,9 @@ impl Conn {
             });
         }
         self.own_data();
+        if respawn {
+            self.own_new_body();
+        }
         if Dim::all().any(|d| !d.is_vanilla()) {
             self.tell_last_death(); // it may not count where two are one to the client
         }
@@ -4244,6 +4253,7 @@ impl Conn {
             Event::Attributes { id, list, speed } if *id == self.id => {
                 self.speed_event(*speed, list);
                 self.jump_event(list);
+                self.own_scale_event(list);
             }
             Event::Look { id, look } | Event::LookAgain { id, look } => self.look_event(*id, look.clone()),
             Event::Air { air } => self.air_event(*air),
@@ -4551,10 +4561,9 @@ fn list_entry(p: &PlayerSnapshot) -> Listed {
 /// An empty ItemInstance.
 /// The entity metadata a player body needs: flags, name tag, air and its size.
 fn put_player_metadata(b: &mut Vec<u8>, name: &str, body: &survival::Body, effects: i64) {
-    use survival::{KEY_FLAGS_TWO, KEY_HEIGHT, KEY_WIDTH};
+    use survival::{KEY_FLAGS_TWO, KEY_HEIGHT, KEY_SCALE, KEY_WIDTH};
     const KEY_NAME: u32 = 4;
     const KEY_AIR: u32 = 7;
-    const KEY_SCALE: u32 = 38;
     const KEY_MAX_AIR: u32 = 42;
     const KEY_ALWAYS_SHOW_NAME: u32 = 81;
     b.uvar(10);
