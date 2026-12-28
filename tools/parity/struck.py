@@ -4,7 +4,7 @@ Flint side by side over RCON.
 
   struck.py VANILLA_RCON FLINT_RCON PASSWORD REPORTS VANILLA_DIR FLINT_DIR [shot,shot.. | shots | beside | ticked]
 
-  A world that is played in twice wants AREA=200 the second time. STATES=48 (of a block with more states only so many, drawn by SEED)  ONLY=tnt,.. (blocks)  STEPS=30 (ticks)  COPIES=12  SHOW=1 (all of it)  DICE=1 (what differs at first)  EACH=1 (plays all again)
+  A world that is played in twice wants AREA=200 the second time. STATES=48 (of a block with more states only so many, drawn by SEED)  ONLY=tnt,.. (blocks)  STEPS=30 (ticks)  COPIES=12  SHOW=1 (all of it)  WATCH=1 (an observer that switches a lamp stands beside each)  DICE=1 (what differs at first)  EACH=1 (plays all again)
 
 Each state stands on a stone in a barrier box of its own, put there without any updates, and is hit from above and from the side,
 or gets a neighbour, or random ticks, in a frozen game. Compared are the blocks, their data, waiting ticks and everything that lies about. What differs is played again
@@ -140,6 +140,9 @@ class Play:
         self.both(f'execute positioned 0.0 0.0 {z0}.0 run function struck:{name}_set')
         for (dx, dy, dz), block in BESIDE.get(shot, []):
             self.both(f'execute positioned {dx}.0 {dy}.0 {z0 + dz}.0 run function struck:{name}_' + ('same' if block == '=' else 'beside ' + json.dumps({'block': block})))
+        # (Who watches: an observer that switches a lamp.)
+        for dx, block in ((1, 'observer[facing=west]'), (2, 'waxed_copper_bulb')) if os.environ.get('WATCH') else ():
+            self.both(f'execute positioned {dx}.0 0.0 {z0}.0 run function struck:{name}_beside ' + json.dumps({'block': block + ' strict'}))
         kind, data = SHOTS.get(shot, ('', ''))
         dx, dy, dz = way
         motion = '' if shot in FALL else f'Motion:[0.0,{-1.0 if way is DOWN else 0.1},{0.0 if way is DOWN else 1.0}]'

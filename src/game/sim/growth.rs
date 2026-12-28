@@ -410,24 +410,42 @@ impl Sim {
         if let Some(mega) = pick(g.mega, &mut r) {
             if let Some((dx, dz)) = self.two_by_two(state, p) {
                 let seed = r.next_long();
-                return self.tree_in_region(p, p, |l, rr| {
+                let four = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(ox, oz)| [p[0] + dx + ox, p[1], p[2] + dz + oz]);
+                let grew = self.tree_in_region(p, p, |l, rr| {
                     rr.set_seed(seed);
-                    for (ox, oz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                        remove_sapling(l, gp([p[0] + dx + ox, p[1], p[2] + dz + oz]));
+                    for q in four {
+                        remove_sapling(l, gp(q));
                     }
-                    place_configured(mega, l, rr, gp([p[0] + dx, p[1], p[2] + dz]))
+                    place_configured(mega, l, rr, gp(four[0]))
                 });
+                if !grew {
+                    self.saplings_are_back(&four);
+                }
+                return grew;
             }
         }
         let flowers = self.has_flowers(p);
         let list = if flowers && !g.flowers.is_empty() { g.flowers } else { g.trees };
         let Some(name) = pick(list, &mut r) else { return false };
         let seed = r.next_long();
-        self.tree_in_region(p, p, |l, rr| {
+        let grew = self.tree_in_region(p, p, |l, rr| {
             rr.set_seed(seed);
             remove_sapling(l, gp(p));
             place_configured(name, l, rr, gp(p))
-        })
+        });
+        if !grew {
+            self.saplings_are_back(&[p]);
+        }
+        grew
+    }
+
+    /// `TreeGrower.resetSaplings`: vanilla takes saplings away before their tree is tried and puts
+    /// them back when it finds no room. Nobody sees them gone, but what is beside them is asked:
+    /// an observer notices, water beside a wet one has another turn.
+    fn saplings_are_back(&mut self, saplings: &[P]) {
+        for &p in saplings {
+            self.update_neighbour_shapes(self.bs(p), p, fl::INVISIBLE | fl::SKIP_BE_SIDE_EFFECTS, UPDATE_LIMIT - 1);
+        }
     }
 
     /// A plugin's sapling turns into one of its trees, if there is room for that one; four in a
@@ -614,11 +632,11 @@ impl Sim {
             }
             "MushroomBlock" => {
                 let name = if registry().block_of(state).name == "red_mushroom" { "huge_red_mushroom" } else { "huge_brown_mushroom" };
-                self.tree_in_region(p, p, |l, r| {
-                    let rest = crate::game::fluid::legacy_block(state);
-                    l.set(gp(p), rest, 3);
-                    place_configured(name, l, r, gp(p))
-                });
+                // It is gone while it is tried, for all to see.
+                self.remove_block(p, false);
+                if !self.tree_in_region(p, p, |l, r| place_configured(name, l, r, gp(p))) {
+                    self.set_and_update(p, state);
+                }
             }
             "NetherFungusBlock" => {
                 let name = if registry().block_of(state).name == "warped_fungus" { "warped_fungus_planted" } else { "crimson_fungus_planted" };

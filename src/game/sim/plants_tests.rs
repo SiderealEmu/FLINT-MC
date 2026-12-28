@@ -300,6 +300,14 @@ fn budding_amethyst_grows_a_cluster() {
     let up = [0, -57, 0];
     assert_eq!(s.name(up), "amethyst_cluster");
     assert_eq!(s.prop(up, "facing"), "up");
+    // It grows into falling water too, and is dry there; into water that runs it does not grow.
+    s.command_setblock([0, -58, 9], "budding_amethyst");
+    s.command_setblock([1, -58, 9], "water[level=8]");
+    s.command_setblock([-1, -58, 9], "water[level=1]");
+    s.tick_at([0, -58, 9], 400);
+    assert!(s.name([1, -58, 9]).contains("amethyst"), "{}", s.name([1, -58, 9]));
+    assert_eq!(s.prop([1, -58, 9], "waterlogged"), "false");
+    assert_eq!(s.name([-1, -58, 9]), "water");
 }
 
 #[test]

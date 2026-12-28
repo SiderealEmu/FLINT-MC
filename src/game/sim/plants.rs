@@ -1516,7 +1516,8 @@ impl Sim {
         let b = kind::block(s);
         let f = fluid::of(s);
         let facing = || kind::get_dir(s, "facing") == Some(d);
-        let next = if is_air(s) || (b == n.water && f.source) {
+        // (`FluidState.isFull`: water that falls is full too.)
+        let next = if is_air(s) || (b == n.water && f.amount == 8) {
             Some(n.buds[0])
         } else if b == n.buds[0] && facing() {
             Some(n.buds[1])
