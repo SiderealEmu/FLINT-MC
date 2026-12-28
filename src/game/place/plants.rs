@@ -85,6 +85,12 @@ fn vine_faces(world: &impl View, p: P, state: u16) -> [bool; 5] {
     VINE_FACES.map(|(d, n)| registry().prop(state, n) == Some("true") && stays(d))
 }
 
+/// `is(FluidTags.WATER) && isFull()`: a source, or water that falls.
+pub(super) fn full_water(state: u16) -> bool {
+    let f = crate::game::fluid::of(state);
+    f.kind == crate::data::behavior::WATER && f.amount == 8
+}
+
 /// `getStateForPlacement` of these plants at `p`, where `target` is now: None for any other
 /// block, Some(None) when it can't go there.
 pub(super) fn placed(world: &World, look: &[u8], p: P, target: u16, block: u16) -> Option<Option<u16>> {
@@ -92,10 +98,8 @@ pub(super) fn placed(world: &World, look: &[u8], p: P, target: u16, block: u16) 
     let at = |q: P| world.get_block(q.x, q.y, q.z);
     let default = crate::game::kind::default_state;
     let cls = class(block);
-    // `is(FluidTags.WATER) && isFull()`.
-    let full_water = || crate::game::fluid::of(target).kind == crate::data::behavior::WATER && crate::game::fluid::of(target).amount == 8;
     if let Some((grow, head, body)) = column(cls) {
-        if head == "kelp" && !full_water() {
+        if head == "kelp" && !full_water(target) {
             return Some(None);
         }
         let next = at(p.rel(grow));
@@ -106,7 +110,7 @@ pub(super) fn placed(world: &World, look: &[u8], p: P, target: u16, block: u16) 
         }));
     }
     Some(match cls {
-        "SeagrassBlock" => full_water().then_some(block),
+        "SeagrassBlock" => full_water(target).then_some(block),
         "BambooStalkBlock" => {
             let below = at(p.below());
             if crate::game::fluid::of(target).kind != 0 || !in_tag("supports_bamboo", below) {

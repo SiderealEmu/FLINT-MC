@@ -40,6 +40,19 @@ impl Sim {
         }
     }
 
+    /// The egg jumped away from a blow that would have broken it: the tool mines the air it left
+    /// (`ServerPlayerGameMode.destroyBlock`), which counts as its use, and shears wear by it.
+    pub(super) fn mines_the_air_it_left(&mut self, id: i32) {
+        let Some(p) = self.players.get(&id) else { return };
+        let (held, slot) = (p.inv.held(), p.inv.selected);
+        let Some(wear) = held.tool().map(|t| t.damage_per_block()) else { return };
+        let (tool, shears) = (held.id, held.info().class == "ShearsItem");
+        if shears && wear > 0 {
+            self.tool_wears(id, slot, wear);
+        }
+        self.mined_stats(id, 0, false, Some(tool));
+    }
+
     /// `MossyCarpetBlock.setPlacedBy`: a layer above it on some of the walls around.
     pub(super) fn moss_carpet_placed(&mut self, p: P) {
         use crate::world::worldgen::feature::{basic, level as wl};

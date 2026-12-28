@@ -5,7 +5,8 @@
     found.py play <vanilla game>:<rcon> <flint game>:<rcon> REPORTS [-d "DEED;..."]
     found.py play <flint game>:<rcon> <another flint's game>:<rcon>:<bedrock port> REPORTS    (there Ann plays on Bedrock)
                                                                     (a "-" for a server: only the other one)
-                                                                    (-m [baby]: every living thing is clicked instead, -b: every block, -i: every item used, -k: every living thing hit and killed;
+                                                                    (-m [baby]: every living thing is clicked instead, -b: every block, -i: every item used, -k: every living thing hit and killed,
+                                                                    -x: every block mined at a blow, by hand, with a pickaxe and with shears;
                                                                     -o with one of these: items and clicks of the other hand)
     found.py compare <vanilla world> <flint world> [second vanilla world]    (after `save-all flush` on all)
 
@@ -50,8 +51,9 @@ SCORES = {
 COUNTED = {"used": "held", "broken": "held", "dropped": "held", "picked_up": "held", "mined": "block", "killed": "mob"}
 WHO = ("attacker", "victim", "damaging_entity")
 # The blocks in front of Ann are looked at too: each time they are copied into a row of chunks which are there but do not
-# tick (two away from what is kept loaded), PER copies to a chunk, where `compare` finds them in the saved world.
+# tick (two away from what is kept loaded), PER copies to a chunk, LONG chunks, where `compare` finds them in the saved world.
 FRONT, SHELF, PER = ((-1, 1), (-61, -58), (1, 4)), (1600, -64, 32), (5, 94, 4)
+LONG = 28
 # What a player does, step by step: commands, what pack_play.py's client sends, and how many ticks go by. `$` is
 # what lies in the hand; each of them is done with one of it, with three, and by a player in creative mode.
 HAND = "item replace entity Ann weapon.mainhand with "
@@ -263,7 +265,7 @@ def pack(jar, folder, *only):
     fn("begin", [f"$scoreboard players set @a f.{k}.$({of}) 0" for k, of in COUNTED.items()])
     at = "storage f:f said[-1]"
     # (Number n of the copies is at x, y, z of chunk c.)
-    fn("load", [*files["data/f/function/load.mcfunction"].splitlines(), "scoreboard objectives add f.shot dummy", f"execute in overworld run forceload add {SHELF[0]} 0 {SHELF[0] + 63} 0",
+    fn("load", [*files["data/f/function/load.mcfunction"].splitlines(), "scoreboard objectives add f.shot dummy", f"execute in overworld run forceload add {SHELF[0]} 0 {SHELF[0] + LONG * 16 - 1} 0",
                 *(f"scoreboard players set #{n} f.shot {n}" for n in {3, 4, 16, *PER})])
     op = lambda *of: [f"scoreboard players operation #{a} f.shot {o} #{b} f.shot" for a, o, b in of]
     fn("shot", ["scoreboard players add #n f.shot 1", f"execute store result {at}.shot int 1 run scoreboard players get #n f.shot", *op(("c", "=", "n")),
@@ -336,7 +338,7 @@ def shots(world):
     import world_swap as ws
     path = next(iter(glob.glob(f"{world}/dimensions/minecraft/overworld/region/r.3.0.mca") or glob.glob(f"{world}/region/r.3.0.mca")), None)
     there, land = ws.chunks(path) if path else {}, {}
-    for c in range(4):
+    for c in range(LONG):
         if read := there.get((SHELF[0] // 16 + c) % 32 + SHELF[2] // 16 * 32):
             chunk = read()
             data = {(b["x"], b["y"], b["z"]): b for b in chunk.get("block_entities", ())}
@@ -427,12 +429,23 @@ def every_mob(reports):
             yield f"{i} to a {'young ' * young}{kind}", [MOB.format(kind, ",Age:-9999,IsBaby:1b" if young else ""), 1, HAND + i + ("" if i in single else " 3"), ("touch", kind), 1, ("rest", 0.1), ("touch", kind), 2, ("close",)]
 
 
+def all_blocks(reports):
+    return sorted(k.removeprefix("minecraft:") for k in json.load(open(f"{reports}/registries.json"))["minecraft:block"]["entries"])
+
+
 def every_block(reports):
     """Every block clicked with an empty hand, a stick and a block (`play … -b`)."""
     not_there = "air cave_air void_air water lava moving_piston end_portal end_gateway nether_portal".split()
-    for block in sorted(k.removeprefix("minecraft:") for k in json.load(open(f"{reports}/registries.json"))["minecraft:block"]["entries"]):
+    for block in all_blocks(reports):
         for i in () if block in not_there else ("air", "stick", "stone 3"):
             yield f"{i} at a {block}", [f"setblock 0 -60 2 {block}", 1, HAND + i, UP, 1, ("rest", 0.1), FACE, 2, ("close",)]
+
+
+def every_break(reports):
+    """Every block mined at a blow (`play … -x`)."""
+    for block in all_blocks(reports):
+        for i in () if block in ("air", "cave_air", "void_air", "water", "lava", "moving_piston") else ("air", "netherite_pickaxe", "shears"):
+            yield f"{block} mined with {i}", ["attribute Ann block_break_speed base set 1024", "gamerule block_drops true", f"setblock 0 -60 2 {block}", 1, HAND + i, ("rest", 0.05), ("dig", (0, -60, 2)), 2, "attribute Ann block_break_speed base reset"]
 
 
 def every_item(reports):
@@ -460,7 +473,7 @@ def play(v, f, reports, only=()):
         pp.tf.Bot.kinds[reg.removeprefix("minecraft:")] = {e["protocol_id"]: n for n, e in x["entries"].items()}
     pp.javabot.HOST = "127.0.0.1"
     todo = []
-    for name, acts in {"-m": every_mob, "-b": every_block, "-i": every_item, "-k": every_fight}.get(next((a for a in sys.argv if a in ("-m", "-b", "-i", "-k")), ""), lambda _: deeds())(reports):
+    for name, acts in {"-m": every_mob, "-b": every_block, "-i": every_item, "-k": every_fight, "-x": every_break}.get(next((a for a in sys.argv if a in ("-m", "-b", "-i", "-k", "-x")), ""), lambda _: deeds())(reports):
         if name.endswith("(Java)") and (v + f).count(":") - (v != "-") - (f != "-"):
             continue
         if "-o" in sys.argv:

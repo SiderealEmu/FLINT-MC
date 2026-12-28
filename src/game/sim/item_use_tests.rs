@@ -228,6 +228,11 @@ fn a_sponge_drinks_water_around_it() {
     let left = (-3..=3).flat_map(|x| (-3..=3).map(move |z| [x, -61, z])).filter(|&p| block(&s, p).starts_with("water")).count();
     // 49 blocks, of which the four corners are seven steps from the sponge.
     assert_eq!(left, 4);
+    // Out of a rail up a slope, too, which nothing holds and which is gone by then.
+    s.set_block(8, -61, 0, st("stone", &[]), false);
+    s.set_block(8, -60, 0, st("rail", &[("shape", "ascending_west"), ("waterlogged", "true")]), false);
+    s.set_block_flags([9, -60, 0], st("sponge", &[]), fl::ALL);
+    assert_eq!((block(&s, [9, -60, 0]), block(&s, [8, -60, 0])), ("wet_sponge".to_string(), "air".to_string()));
 }
 
 #[test]
