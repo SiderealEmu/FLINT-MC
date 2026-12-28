@@ -230,7 +230,7 @@ fn check<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], size: [f64;
         let special = blocks::special(s);
         let whole = cell(p);
         let shape = part_that_counts(s, special, who.fallen(), &whole);
-        let block = shape.as_ref().is_none_or(|o| comes_through(&at_from, d, o));
+        let block = shape.as_ref().is_none_or(|o| comes_through(&at_from, d, o)) || matches!(special, Special::WaterCauldron | Special::LavaCauldron) && walls(s, &whole).any(|o| comes_through(&at_from, d, &o));
         let f = fluid::of(s);
         let in_fluid = comes_through_fluid(v, f, p, &at_from, d);
         if !(block || in_fluid) || !seen.add(p) {
@@ -268,6 +268,13 @@ fn part_that_counts(state: u16, special: Special, fallen: f64, whole: &Aabb) -> 
         let o = whole.min;
         Aabb { min: [o[0] + b[0], o[1] + b[1], o[2] + b[2]], max: [o[0] + b[3], o[1] + b[4], o[2] + b[5]] }
     })
+}
+
+/// The boxes of the block itself in the cell `whole`: an arrow that sticks in a cauldron's side is in it as well
+/// (`LayeredCauldronBlock.FILLED_SHAPES`).
+fn walls(state: u16, whole: &Aabb) -> impl Iterator<Item = Aabb> {
+    let (r, o) = (registry(), whole.min);
+    r.shapes[r.info(state).shape as usize].iter().map(move |b| Aabb { min: std::array::from_fn(|a| o[a] + b[a] as f64), max: std::array::from_fn(|a| o[a] + b[a + 3] as f64) })
 }
 
 /// `Entity.collidedWithFluid`: a box that goes `d` from `bb` touches the fluid at `p`.

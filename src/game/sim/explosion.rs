@@ -266,7 +266,7 @@ impl Sim {
         }
         if fire {
             for &p in &blocks {
-                if fastrand::i32(0..3) == 0 && registry().info(self.bs(p)).has(flag::AIR) && place::full_cube(self.bs(rel(p, DOWN))) {
+                if fastrand::i32(0..3) == 0 && registry().info(self.bs(p)).has(flag::AIR) && crate::data::behavior::solid_render(self.bs(rel(p, DOWN))) {
                     let s = self.fire_state_at(p);
                     self.set_and_update(p, s);
                 }

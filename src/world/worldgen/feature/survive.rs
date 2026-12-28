@@ -78,6 +78,10 @@ pub trait View {
     fn support(&self, p: P) -> u16 {
         self.get(p)
     }
+    /// The block to ask what its body is like (`getCollisionShape`): for one that a piston moves a block of that shape.
+    fn body(&self, p: P) -> u16 {
+        self.get(p)
+    }
     fn sturdy(&self, p: P, d: Dir) -> bool {
         facts().sturdy(self.support(p), d)
     }
@@ -151,6 +155,9 @@ impl View for crate::world::World {
     }
     fn support(&self, p: P) -> u16 {
         crate::world::World::support(self, p.x, p.y, p.z)
+    }
+    fn body(&self, p: P) -> u16 {
+        self.moved_holds([p.x, p.y, p.z]).unwrap_or_else(|| self.get(p))
     }
     fn raw_brightness(&self, p: P) -> i32 {
         crate::world::World::raw_brightness(self, p.x, p.y, p.z, 0)
@@ -299,7 +306,7 @@ pub fn can_survive(l: &impl View, p: P, s: u16) -> bool {
             } else if in_tag(b, tg.snow_override) {
                 true
             } else {
-                facts().collision_face_full(b, Dir::Up) || (block_of(b) == block_of(s) && prop_int(b, "layers") == Some(8))
+                facts().collision_face_full(l.body(p.below()), Dir::Up) || (block_of(b) == block_of(s) && prop_int(b, "layers") == Some(8))
             }
         }
         "FireBlock" => super::shape_blocks::fire_survives(l, p),

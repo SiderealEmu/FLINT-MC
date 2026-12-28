@@ -358,3 +358,22 @@ fn broken_ores_leave_experience() {
     step(&mut s, 2);
     assert_eq!((name_at(&s, [1, -60, 1]), orbs(&mut s)), ("air", false), "a crystal somebody broke");
 }
+
+/// A blast that lights fires does so on what fills its block to the eye, not on glass, barriers and the like (`isSolidRender`).
+#[test]
+fn a_blast_lights_no_fire_on_what_one_sees_through() {
+    let mut s = sim("blast-fire");
+    let mut fires = |floor: &str| {
+        let ground = || (-5..=5).flat_map(|x| (-5..=5).map(move |z| [x, -60, z]));
+        for p in ground() {
+            s.command_setblock(rel(p, DOWN), floor);
+            s.command_setblock(p, "air");
+        }
+        for _ in 0..4 {
+            s.explode([0.5, -59.9, 0.5], 2.0, true, Interaction::Block, None, None);
+        }
+        ground().filter(|&p| name_at(&s, p) == "fire").count()
+    };
+    assert!(fires("bedrock") > 3);
+    assert_eq!(fires("barrier"), 0);
+}

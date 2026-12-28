@@ -334,8 +334,7 @@ impl Sim {
         };
         Some(match class_of(state) {
             "PitcherCropBlock" if int(state, "age") < 3 => {
-                let below = self.bs(rel(p, DOWN));
-                if self.raw_brightness(p) >= 8 && in_tag("supports_crops", below) { state } else { crate::data::generated::AIR }
+                if crate::game::place::can_survive(&self.world, p[0], p[1], p[2], state) { state } else { crate::data::generated::AIR }
             }
             "ChorusFlowerBlock" => {
                 if dir != UP && !self.chorus_flower_survives(p) {
