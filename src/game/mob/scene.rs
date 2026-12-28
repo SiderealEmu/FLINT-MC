@@ -2,6 +2,7 @@
 //! sensing, whom they run into) while each one changes only itself. It is brought up to date
 //! after every turn (sim/picture.rs): each mob sees the others as they are by then.
 
+use super::boxes::Boxes;
 use super::notes::{self, Changes, Notes, part};
 use crate::game::item_ways::MobVisibility;
 use crate::game::physics::Aabb;
@@ -65,6 +66,10 @@ pub enum Kinds {
 }
 
 impl Kinds {
+    #[inline]
+    fn all(self) -> bool {
+        matches!(self, Kinds::Any)
+    }
     #[inline]
     pub fn has(self, ty: u16) -> bool {
         match self {
@@ -236,7 +241,7 @@ pub struct Scene {
     ents: Vec<Ent>,
     index: FxHashMap<i32, u32>,
     gone: FxHashMap<i32, u32>,
-    grid: FxHashMap<(i32, i32), Vec<u32>>,
+    grid: FxHashMap<(i32, i32), Boxes>,
     players: Vec<u32>,
     /// The entities others collide with (few, so movers just walk this list).
     solids: Vec<u32>,
@@ -601,7 +606,8 @@ impl Scene {
         s.index.reserve(s.ents.len());
         for (i, e) in s.ents.iter().enumerate() {
             s.index.insert(e.id, i as u32);
-            s.grid.entry(cell(e.pos)).or_default().push(i as u32);
+            let c = cell(e.pos);
+            s.grid.entry(c).or_default().push(i as u32, e.ty, &e.bb, c);
             if e.player {
                 s.players.push(i as u32);
             }
@@ -714,7 +720,8 @@ impl Scene {
         for x in x0..=x1 {
             for z in z0..=z1 {
                 if let Some(list) = self.grid.get(&(x, z)) {
-                    found.extend(list.iter().map(|&i| &self.ents[i as usize]).filter(|e| e.bb.intersects(area) && (e.alive() || always_pushable(e.ty)) && e.id != but));
+                    let near = list.touching(area, (x, z)).map(|(i, _)| &self.ents[i as usize]);
+                    found.extend(near.filter(|e| e.id != but && e.bb.intersects(area) && (e.alive() || always_pushable(e.ty))));
                 }
             }
         }
@@ -728,11 +735,11 @@ impl Scene {
     pub fn bumps(&self, area: &Aabb, but: i32, want: impl Fn(&Ent) -> bool) -> bool {
         notes::area(area);
         let ([x0, z0], [x1, z1]) = cells_of(area);
-        let meets = |&i: &u32| {
+        let meets = |(i, _): (u32, u16)| {
             let e = &self.ents[i as usize];
             e.id != but && e.bb.intersects(area) && (e.alive() || always_pushable(e.ty)) && want(e)
         };
-        (x0..=x1).any(|x| (z0..=z1).any(|z| self.grid.get(&(x, z)).is_some_and(|l| l.iter().any(meets))))
+        (x0..=x1).any(|x| (z0..=z1).any(|z| self.grid.get(&(x, z)).is_some_and(|l| l.touching(area, (x, z)).any(meets))))
     }
 
     /// An entity as it is now: changed, new or back. The scene is then as if it had been made
@@ -747,7 +754,7 @@ impl Scene {
             }
         };
         let old = &self.ents[i as usize];
-        let (before, was_solid) = (cell(old.pos), old.has(Ent::SOLID));
+        let (before, box_before, ty_before, was_solid) = (cell(old.pos), old.bb, old.ty, old.has(Ent::SOLID));
         let there = self.index.get(&id) == Some(&i) || self.index.insert(id, i).is_some();
         if self.changes.on && (!there || *old != e) {
             let c = &mut self.changes;
@@ -764,10 +771,10 @@ impl Scene {
             self.gone.remove(&id);
         }
         if there && before != now {
-            leave(self.grid.entry(before).or_default(), i);
+            self.grid.entry(before).or_default().take_out(i);
         }
-        if !there || before != now {
-            join(self.grid.entry(now).or_default(), i);
+        if !there || before != now || box_before != e.bb || ty_before != e.ty {
+            self.grid.entry(now).or_default().put(i, e.ty, &e.bb, now);
         }
         if there && was_solid && !e.has(Ent::SOLID) {
             leave(&mut self.solids, i);
@@ -812,7 +819,7 @@ impl Scene {
             c.place(cell(e.pos), e.bb, e.ty);
             c.parts |= part::PRESENT | if e.player { part::PLAYERS } else { 0 } | if e.has(Ent::SOLID) { part::SOLIDS } else { 0 };
         }
-        leave(self.grid.entry(cell(self.ents[i as usize].pos)).or_default(), i);
+        self.grid.entry(cell(self.ents[i as usize].pos)).or_default().take_out(i);
         leave(&mut self.solids, i);
         leave(&mut self.players, i);
     }
@@ -910,7 +917,7 @@ impl Scene {
     pub fn near_of<'a>(&'a self, area: &Aabb, kinds: Kinds) -> impl Iterator<Item = &'a Ent> + 'a {
         let wide = area.inflate(REACH, REACH, REACH);
         notes::area_of(&wide, kinds);
-        self.in_cells(area).filter(move |e| kinds.has(e.ty) && e.bb.intersects(&wide))
+        self.in_cells(area, &wide, kinds).filter(move |e| e.bb.intersects(&wide))
     }
 
     /// Entities of some kinds whose box overlaps `area`, in the order of `near`. Better than that
@@ -919,13 +926,13 @@ impl Scene {
     pub fn search<'a>(&'a self, area: &Aabb, kinds: Kinds) -> impl Iterator<Item = &'a Ent> + 'a {
         notes::area_of(area, kinds);
         let area = *area;
-        self.in_cells(&area).filter(move |e| kinds.has(e.ty) && e.bb.intersects(&area))
+        self.in_cells(&area, &area, kinds).filter(move |e| e.bb.intersects(&area))
     }
 
     /// In tests: `ok` takes nobody around that `kinds` leaves out.
     #[cfg(test)]
     pub fn check_kinds(&self, area: &Aabb, kinds: Kinds, ok: impl Fn(&Ent) -> bool) {
-        if let Some(e) = self.in_cells(area).find(|e| !kinds.has(e.ty) && ok(e)) {
+        if let Some(e) = self.in_cells(area, area, Kinds::Any).find(|e| !kinds.has(e.ty) && ok(e)) {
             panic!("{kinds:?} leaves out one that is looked for: {e:?}");
         }
     }
@@ -934,13 +941,17 @@ impl Scene {
     pub fn touching<'a>(&'a self, area: &Aabb) -> impl Iterator<Item = &'a Ent> + 'a {
         notes::area(area);
         let area = *area;
-        self.in_cells(&area).filter(move |e| e.bb.intersects(&area))
+        self.in_cells(&area, &area, Kinds::Any).filter(move |e| e.bb.intersects(&area))
     }
 
-    fn in_cells<'a>(&'a self, area: &Aabb) -> impl Iterator<Item = &'a Ent> + use<'a> {
+    /// Those of some kinds in the cells a search in `area` goes through whose box touches `near`, and
+    /// perhaps a few that only come close to it.
+    fn in_cells<'a>(&'a self, area: &Aabb, near: &Aabb, kinds: Kinds) -> impl Iterator<Item = &'a Ent> + use<'a> {
+        let near = *near;
         let ([x0, z0], [x1, z1]) = cells_of(area);
         let cells = (x0..=x1).flat_map(move |x| (z0..=z1).map(move |z| (x, z)));
-        cells.filter_map(move |k| self.grid.get(&k)).flatten().map(move |&i| &self.ents[i as usize])
+        let found = cells.filter_map(move |k| self.grid.get(&k).filter(|c| kinds.all() || c.has(|ty| kinds.has(ty))).map(|c| c.touching(&near, k)));
+        found.flatten().filter(move |(_, ty)| kinds.has(*ty)).map(move |(i, _)| &self.ents[i as usize])
     }
 
     /// All that a query can tell, in the order it tells it (tests compare scenes by it).
@@ -949,7 +960,7 @@ impl Scene {
         let ids = |list: &[u32]| list.iter().map(|&i| self.ents[i as usize].id).collect::<Vec<_>>();
         let mut out: Vec<String> = self.ents.iter().filter(|e| self.index.contains_key(&e.id)).map(|e| format!("{e:?}")).collect();
         out.push(format!("players {:?} solids {:?}", ids(&self.players), ids(&self.solids)));
-        let mut grid: Vec<_> = self.grid.iter().filter(|c| !c.1.is_empty()).map(|(k, v)| format!("{k:?} {:?}", ids(v))).collect();
+        let mut grid: Vec<_> = self.grid.iter().filter(|c| !c.1.all().is_empty()).map(|(k, v)| format!("{k:?} {:?}", ids(&v.all()))).collect();
         let items = self.item_grid.iter().filter(|c| !c.1.is_empty());
         grid.extend(items.map(|(k, v)| format!("items {k:?} {:?}", v.iter().map(|&i| self.items[i as usize].id).collect::<Vec<_>>())));
         grid.sort_unstable();
