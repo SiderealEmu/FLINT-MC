@@ -11,7 +11,7 @@ true-to-vanilla gameplay, console split screen and plugins that work on both edi
 Website: **[flintmc.app](https://flintmc.app)**
 
 > [!WARNING]
-> **Flint is in early, heavy development, and there are still lots of issues.** Expect bugs
+> **Flint is a beta in heavy development, and there are still lots of issues.** Expect bugs
 > and small differences from vanilla, and keep a backup of any world you open with it. The
 > [to-do list](TODO.md) shows what's left.
 
@@ -171,9 +171,10 @@ shows what's left.
 New to running a server? The [setup guide](docs/getting-started.md) goes through every step, from the
 download to backups and plugins. In short:
 
-1. **Download** the [development build](https://github.com/SiderealEmu/FLINT-MC/releases/tag/dev-build)
-   for Windows, Linux or a Mac with Apple silicon. It is the newest version that passed every
-   check. On Linux and macOS, make the file runnable with `chmod +x`. You can also build Flint
+1. **Download** the [latest release](https://github.com/SiderealEmu/FLINT-MC/releases/latest)
+   for Windows, Linux or a Mac with Apple silicon. On Linux and macOS, make the file runnable with
+   `chmod +x`. If you want what is newest, take the [development build](https://github.com/SiderealEmu/FLINT-MC/releases/tag/dev-build):
+   it is made from the newest code that passed every check. You can also build Flint
    yourself with `cargo build --release` (Rust 1.97 or newer).
 2. **Run it.** The first start creates a `flint.toml` settings file and downloads Minecraft's
    official server files from Mojang once (about 65 MB). It also measures your machine for a second

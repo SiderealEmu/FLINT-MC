@@ -1964,8 +1964,8 @@ being worked on now.
 
 ## Running and configuration
 
-Download the [development build](https://github.com/SiderealEmu/FLINT-MC/releases/tag/dev-build)
-for your platform (the newest commit of `main` that passed every CI check), or build it yourself:
+Download the [latest release](https://github.com/SiderealEmu/FLINT-MC/releases/latest) or the [development build](https://github.com/SiderealEmu/FLINT-MC/releases/tag/dev-build)
+(the newest commit of `main` that passed every CI check) for your platform, or build it yourself:
 
 ```sh
 cargo build --release
