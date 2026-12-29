@@ -2908,6 +2908,12 @@ fn a_plugin_of_an_older_api_runs() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What plugins may not do is still called what it was when that was written (`no_links`).
+#[test]
+fn the_sandbox_is_put_together() {
+    linker(&engine().unwrap()).map(|_| ()).unwrap();
+}
+
 #[test]
 fn bad_plugin_files_are_refused() {
     let Some(dir) = folder("refused", &["hello"]) else { return };

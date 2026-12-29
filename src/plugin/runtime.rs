@@ -799,11 +799,18 @@ fn no_sleep(linker: &mut Linker<State>) -> wasmtime::Result<()> {
 /// themselves, but the server would, which keeps files there for them (`storage.json`).
 fn no_links(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     use wasmtime_wasi::p2::bindings::sync::filesystem::types::{Descriptor, ErrorCode};
-    linker.allow_shadowing(true);
     type Asked = (wasmtime::component::Resource<Descriptor>, String, String);
-    linker
-        .instance("wasi:filesystem/types@0.2.12")?
-        .func_wrap("[method]descriptor.symlink-at", |_, _: Asked| Ok((Err::<(), _>(ErrorCode::NotPermitted),)))?;
+    let refuse = |linker: &mut Linker<State>| {
+        let mut files = linker.instance("wasi:filesystem/types@0.2.12")?;
+        files.func_wrap("[method]descriptor.symlink-at", |_, _: Asked| Ok((Err::<(), _>(ErrorCode::NotPermitted),)))
+    };
+    // (There has to be such a call already. If a newer wasmtime has it under another name, this one
+    // would take the place of none, and nobody would notice.)
+    if refuse(linker).is_ok() {
+        wasmtime::bail!("wasmtime's own call that makes links has another name now: see no_links");
+    }
+    linker.allow_shadowing(true);
+    refuse(linker)?;
     linker.allow_shadowing(false);
     Ok(())
 }
