@@ -2266,6 +2266,31 @@ interface types {
         layer: u8,
     }
 
+    /// Places for items on screens that a plugin draws (`drawn-text.over`): each can show any item
+    /// there is, the game's and plugins', as an inventory does, blocks with depth. Only Java's
+    /// players have them, in the pack.
+    record item-board {
+        /// Its name within the plugin: lowercase letters, digits and `_`. The plugin `gems` with
+        /// one named `shelf` makes `gems:shelf`.
+        name: string,
+        /// How large the text is that it lies over: as wide as `drawn-text.width`, and 9 high for
+        /// each of its lines.
+        width: u32,
+        height: u32,
+        /// Up to 64. All boards of all plugins have 256 at most; those that are alike count once, so
+        /// plugins can share a library that brings one.
+        places: list<item-place>,
+    }
+
+    /// One place of an `item-board`.
+    record item-place {
+        /// Where its upper left corner lies on the text.
+        x: s32,
+        y: s32,
+        /// How wide and high an item is there, from 4 to 128. In an inventory it is 16.
+        size: f32,
+    }
+
     /// Which volume slider a sound goes by. (Bedrock has no master and voice sounds of their
     /// own: they go by the sliders for friendly creatures and for players.)
     enum sound-category {
@@ -3140,6 +3165,8 @@ interface types {
         icons: list<custom-icon>,
         /// Pictures for item menus (`item-menu.pictures`).
         menu-pictures: list<menu-picture>,
+        /// Places for items on screens that the plugin draws (`drawn-text.over`).
+        item-boards: list<item-board>,
         recipes: list<custom-recipe>,
         /// Changes to the game's loot tables.
         loot: list<loot-change>,
@@ -3480,7 +3507,7 @@ interface types {
         permission: option<string>,
     }
 
-    /// A text and buttons to pick from (1 to 32). A button's second line, if it has one, says what
+    /// A text and buttons to pick from (1 to 128). A button's second line, if it has one, says what
     /// it is for: Java shows it when the button is pointed at, Bedrock below the first.
     record button-form {
         title: string,
@@ -3489,6 +3516,62 @@ interface types {
         /// The pictures of the buttons, in the same order. It may be shorter than the list of
         /// buttons: those after its end have none.
         pictures: list<option<button-picture>>,
+        /// What players of Java's game see in place of all that, if they have the server's
+        /// resource pack and the version of the game the server is made for: a screen the plugin draws
+        /// itself. The others get the title, the text and the buttons, and so do all on Bedrock,
+        /// where a pack says how forms look (`ui/server_form.json`). A press on a button is the same
+        /// answer from everybody.
+        drawn: option<drawn-text>,
+    }
+
+    /// A screen of Java's that is drawn with letters: those of the plugin's own fonts
+    /// (`pack-file`) can be pictures as large as the screen, or move the pen. Every stretch of it
+    /// can be a button.
+    record drawn-text {
+        /// How wide its lines are, from 1 to 1024: a line is not broken before that. All should be
+        /// this wide, as each stands in the middle. On most screens there is room for about 400
+        /// by 200.
+        width: u32,
+        /// One after another. A line is 9 high and ends with "\n". Up to 8192, with 65536
+        /// characters together.
+        pieces: list<drawn-piece>,
+        /// What is on the button below, which leaves the screen and answers `closed`, as Escape
+        /// does. Empty: the game's own "Cancel".
+        close: list<drawn-piece>,
+        /// How wide that button is, 20 to 400.
+        close-width: u32,
+        /// Something that lies over the text.
+        over: option<drawn-over>,
+    }
+
+    record drawn-piece {
+        text: string,
+        /// The id of a font in the packs (`gems:signs`). None: the game's.
+        font: option<string>,
+        /// `#rrggbb` or the name of one of the game's 16. None: white.
+        color: option<string>,
+        /// The button of the form that a click here presses, counted from 0.
+        button: option<u32>,
+        /// Shown when it is pointed at. It may have several lines.
+        hint: option<string>,
+    }
+
+    variant drawn-over {
+        /// A look for items (`assets/gems/items/wheel.json` is `gems:wheel`) that is drawn larger
+        /// than its place (`oversized_in_gui`): it can move and have depth. Its middle lies half the
+        /// text's width and 6.5 to the right of the text's left edge, and 30.5 below its last line; 16
+        /// wide is one block.
+        model(string),
+        /// Items in the places of a board.
+        items(board-items),
+    }
+
+    record board-items {
+        /// `gems:shelf`: an `item-board`, of this plugin or another.
+        board: string,
+        /// What lies in its places, in the same order: ids of items (`minecraft:diamond`,
+        /// `gems:ruby`). Empty: nothing.
+        items: list<string>,
     }
 
     /// A question with two answers.

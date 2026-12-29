@@ -51,6 +51,7 @@ pub mod formula;
 pub mod hung;
 pub mod impact;
 pub mod in_hand;
+pub mod item_boards;
 pub mod item_looks;
 pub mod item_uses;
 mod java;
@@ -2182,6 +2183,9 @@ pub type Marks = std::collections::BTreeMap<i32, std::collections::BTreeMap<(Str
 #[derive(Default)]
 pub struct Screens {
     pub forms: std::collections::BTreeMap<i32, OpenForm>,
+    /// Who has a screen before them that a plugin draws. Java's game leaves it there when they
+    /// answer, until it is told otherwise.
+    pub drawn: std::collections::BTreeSet<i32>,
     pub menus: std::collections::BTreeMap<i32, OpenMenu>,
     /// Boss bars by (plugin, the plugin's name for the bar): the id clients know the bar
     /// by, and how it looks.

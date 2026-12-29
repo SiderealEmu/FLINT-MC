@@ -58,8 +58,9 @@ pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, AwayPlayer, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops,
     BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockSeat, BlockShape, BlockTurn, BlockValue, Book, BlockRange, BossBar, ChangeRule,
     BrewingInput, ButtonForm, ButtonPicture, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandGiven, CommandPart, CommandSender, CommandSpec,
-    CommandTakes, CommandValue, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem, CustomMob, CustomModel,
+    BoardItems, CommandTakes, CommandValue, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem, CustomMob, CustomModel,
     CustomPainting, CustomParticle, CustomRecipe, CustomSkin, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField,
+    DrawnOver, DrawnPiece, DrawnText, ItemBoard, ItemPlace,
     Edition, Effect, Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, FullPicture,
     GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel,
     LoginOutcome, LootChange, LootEdit, LootEntry, LootOutcome, LootPool, MapMarker, MenuClick, MenuItem, MenuPicture, MobChange, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore,
@@ -341,7 +342,7 @@ pub mod prelude {
         SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
         Turn, Vec3, Weather, WeatherArea, WebSocket, Workstation, WornLook,
     };
-    pub use crate::{BlockEffect, BlockNews, Controls, Dice, Drawing, DrawingShape, FollowedBlock, Grant, GroupMember, LandChunk, MenuEntry, MenuPicture, Noise, PlayerClient, PointOfInterest, PlayerGroup, ScreenEffect, Setting, SettingValue, StructureHere};
+    pub use crate::{BlockEffect, BlockNews, Controls, Dice, Drawing, DrawingShape, DrawnPiece, DrawnText, FollowedBlock, Grant, GroupMember, ItemBoard, LandChunk, MenuEntry, MenuPicture, Noise, PlayerClient, PointOfInterest, PlayerGroup, ScreenEffect, Setting, SettingValue, StructureHere};
     pub use crate::{ClockTime, Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
     pub use crate::{HeardAs, HeardSound, Hearer, PlayedSound, SoundsOutcome};
     pub use crate::{block_property, db, http, part, permission, settings, stash, tcp, template, words};
@@ -1282,7 +1283,7 @@ impl Form {
     /// A text with buttons under it; add them with [`Form::button`]. The answer is
     /// [`FormResponse::Button`] with the button's place, counted from 0.
     pub fn menu(title: &str, body: &str) -> Form {
-        Form::Buttons(ButtonForm { title: title.to_string(), body: body.to_string(), buttons: Vec::new(), pictures: Vec::new() })
+        Form::Buttons(ButtonForm { title: title.to_string(), body: body.to_string(), buttons: Vec::new(), pictures: Vec::new(), drawn: None })
     }
     /// A question with two answers. The answer is [`FormResponse::Confirmed`].
     pub fn confirm(title: &str, body: &str, yes: &str, no: &str) -> Form {
@@ -1300,6 +1301,14 @@ impl Form {
     pub fn button(mut self, text: &str) -> Form {
         if let Form::Buttons(b) = &mut self {
             b.buttons.push(text.to_string());
+        }
+        self
+    }
+    /// Java players with the server's pack see this in place of a [`Form::menu`]'s text and
+    /// buttons; its pieces press them ([`DrawnPiece::presses`]).
+    pub fn drawn(mut self, drawn: DrawnText) -> Form {
+        if let Form::Buttons(b) = &mut self {
+            b.drawn = Some(drawn);
         }
         self
     }
@@ -2982,6 +2991,7 @@ impl Content {
             blocks: Vec::new(),
             icons: Vec::new(),
             menu_pictures: Vec::new(),
+            item_boards: Vec::new(),
             recipes: Vec::new(),
             loot: Vec::new(),
             models: Vec::new(),
@@ -3209,6 +3219,11 @@ impl Content {
         self.menu_pictures.push(picture);
         self
     }
+    /// Add places for items to lie in on a screen that the plugin draws ([`DrawnText::items`]).
+    pub fn item_board(mut self, board: ItemBoard) -> Content {
+        self.item_boards.push(board);
+        self
+    }
     pub fn item(mut self, item: CustomItem) -> Content {
         self.items.push(item);
         self
@@ -3332,6 +3347,77 @@ impl MenuPicture {
     /// Which of a menu's pictures lies over which: 0 (at the bottom) to 7.
     pub fn layer(mut self, layer: u8) -> MenuPicture {
         self.layer = layer;
+        self
+    }
+}
+
+impl ItemBoard {
+    /// Places for items over a text `width` wide and `height` high (9 for each line), added with
+    /// [`ItemBoard::place`].
+    pub fn new(name: &str, width: u32, height: u32) -> ItemBoard {
+        ItemBoard { name: name.to_string(), width, height, places: Vec::new() }
+    }
+    /// A place `size` wide and high (16 in an inventory), with its upper left corner here.
+    pub fn place(mut self, x: i32, y: i32, size: f32) -> ItemBoard {
+        self.places.push(ItemPlace { x, y, size });
+        self
+    }
+}
+
+impl DrawnText {
+    /// A screen for Java players drawn with letters, its lines `width` wide.
+    pub fn new(width: u32) -> DrawnText {
+        DrawnText { width, pieces: Vec::new(), close: Vec::new(), close_width: 150, over: None }
+    }
+    /// Something more on it, behind what is there.
+    pub fn piece(mut self, piece: DrawnPiece) -> DrawnText {
+        self.pieces.push(piece);
+        self
+    }
+    /// The next line. Each is 9 high.
+    pub fn line(self) -> DrawnText {
+        self.piece(DrawnPiece::new("\n"))
+    }
+    /// What the button below is like that leaves the screen.
+    pub fn close(mut self, width: u32, pieces: Vec<DrawnPiece>) -> DrawnText {
+        (self.close, self.close_width) = (pieces, width);
+        self
+    }
+    /// A look for items lies over it, which can move and have depth.
+    pub fn model(mut self, id: &str) -> DrawnText {
+        self.over = Some(DrawnOver::Model(id.to_string()));
+        self
+    }
+    /// These items lie over it, in the places of a board ([`Content::item_board`]).
+    pub fn items(mut self, board: &str, items: Vec<String>) -> DrawnText {
+        self.over = Some(DrawnOver::Items(BoardItems { board: board.to_string(), items }));
+        self
+    }
+}
+
+impl DrawnPiece {
+    /// White words in the game's own font.
+    pub fn new(text: &str) -> DrawnPiece {
+        DrawnPiece { text: text.to_string(), font: None, color: None, button: None, hint: None }
+    }
+    /// In a font of the packs (`gems:signs`).
+    pub fn font(mut self, id: &str) -> DrawnPiece {
+        self.font = Some(id.to_string());
+        self
+    }
+    /// `#rrggbb` or one of the game's 16 (`gold`).
+    pub fn color(mut self, color: &str) -> DrawnPiece {
+        self.color = Some(color.to_string());
+        self
+    }
+    /// A click here presses the form's button with this number, counted from 0.
+    pub fn presses(mut self, button: u32) -> DrawnPiece {
+        self.button = Some(button);
+        self
+    }
+    /// Shown when it is pointed at.
+    pub fn hint(mut self, hint: &str) -> DrawnPiece {
+        self.hint = Some(hint.to_string());
         self
     }
 }

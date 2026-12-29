@@ -3948,10 +3948,14 @@ impl Play {
             Event::BlockLight(list) => self.plugin_block_light(list),
             // A plugin's form is an inline dialog (`Dialog.STREAM_CODEC`: 0, then the
             // definition), whose buttons answer with a custom click.
-            Event::Form { id, form } => self.c.send(cb::SHOW_DIALOG, |b| {
-                b.var(0);
-                crate::nbt::write_network(&form.java(*id), b);
-            }),
+            Event::Form { id, form } => {
+                let newest = self.has_pack && self.c.protocol() == super::PROTOCOL;
+                let dialog = if newest { form.java_with_pack(*id) } else { form.java(*id) };
+                self.c.send(cb::SHOW_DIALOG, |b| {
+                    b.var(0);
+                    crate::nbt::write_network(&dialog, b);
+                })
+            }
             Event::CloseForm => self.c.send(cb::CLEAR_DIALOG, |_| {}),
             Event::Flight(f) => {
                 self.flight = *f;

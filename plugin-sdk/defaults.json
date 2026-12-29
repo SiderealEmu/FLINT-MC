@@ -13,6 +13,8 @@
   "boss-bar": { "progress": 1, "color": "purple", "style": "solid" },
   "building": { "entities": [], "offset": [0, 0, 0], "name": "", "author": "", "unknown": [] },
   "button-form": { "body": "", "pictures": [] },
+  "drawn-text": { "close": [], "close-width": 150 },
+  "item-place": { "size": 16 },
   "camera-shot": { "ticks": 0, "ease": "smooth", "stay": 0 },
   "chunk-pos": { "dimension": "overworld" },
   "command-part": { "takes": "word" },
