@@ -130,7 +130,7 @@ impl ServerMenu {
 pub fn form(menu: &[Shown], close: String) -> Form {
     let words = |s: &Shown| if s.about.is_empty() { s.title.clone() } else { format!("{}\n{}", s.title, s.about) };
     let buttons = menu.iter().map(words).chain([close]).collect();
-    Form::Buttons { title: TITLE.into(), body: String::new(), buttons, pictures: menu.iter().map(|s| s.picture.clone()).collect() }
+    Form::Buttons { title: TITLE.into(), body: String::new(), buttons, pictures: menu.iter().map(|s| s.picture.clone()).collect(), drawn: None }
 }
 
 /// The menu as a page of Bedrock's settings, which can hold no buttons: what there is, and a list

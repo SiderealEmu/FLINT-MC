@@ -197,6 +197,7 @@ pub mod tests {
             blocks,
             icons: Vec::new(),
             menu_pictures: Vec::new(),
+            item_boards: Vec::new(),
             recipes: Vec::new(),
             loot: Vec::new(),
             models,

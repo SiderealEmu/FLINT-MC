@@ -468,7 +468,7 @@ fn game_form(f: pl::Form) -> form::Form {
     match f {
         pl::Form::Buttons(b) => {
             let pictures = b.pictures.into_iter().map(|p| p.map(Picture::from)).collect();
-            form::Form::Buttons { title: b.title, body: b.body, buttons: b.buttons, pictures }
+            form::Form::Buttons { title: b.title, body: b.body, buttons: b.buttons, pictures, drawn: b.drawn.map(|d| Box::new(form::Drawn(d))) }
         }
         pl::Form::Confirm(c) => form::Form::Confirm { title: c.title, body: c.body, yes: c.yes, no: c.no },
         pl::Form::Input(i) => form::Form::Input {
@@ -999,7 +999,7 @@ impl Sim {
         if self.server_menu_paged(id, number, &raw) {
             return;
         }
-        let Some(open) = self.plugins.screens.forms.get(&id) else { return };
+        let Some(open) = self.plugins.screens.forms.get(&id) else { return self.drawn_form_over(id) };
         if open.number != number {
             return;
         }
@@ -1030,6 +1030,18 @@ impl Sim {
         }
         let Some(p) = self.api_player(id) else { return };
         self.with_plugins(|rt, h| rt.on_form_response(h, plugin, &p, number, &answer));
+        // What a plugin draws stays on the screen until something else comes in its place.
+        self.drawn_form_over(id);
+    }
+
+    /// Take the drawn screen away that a player answered, if nothing else was shown since.
+    fn drawn_form_over(&mut self, id: i32) {
+        if !self.plugins.screens.forms.contains_key(&id)
+            && self.plugins.screens.drawn.remove(&id)
+            && let Some(p) = self.players.get(&id)
+        {
+            p.send(Event::CloseForm);
+        }
     }
 
     /// Put a form on a player's screen. Its number.
@@ -1044,7 +1056,11 @@ impl Sim {
         self.plugins.dialogs.open.remove(&id);
         self.plugins.screens.next += 1;
         let number = self.plugins.screens.next;
+        self.plugins.screens.drawn.remove(&id);
         if let Some(p) = self.players.get(&id) {
+            if form.is_drawn() && p.snap.edition == Edition::Java {
+                self.plugins.screens.drawn.insert(id);
+            }
             p.send(Event::Form { id: number, form: form.clone() });
         }
         self.plugins.screens.forms.insert(id, pl::OpenForm { number, plugin: plugin.to_string(), form });
@@ -1061,6 +1077,7 @@ impl Sim {
             return;
         }
         let open = self.plugins.screens.forms.remove(&id).unwrap();
+        self.plugins.screens.drawn.remove(&id);
         if let Some(p) = self.players.get(&id) {
             p.send(Event::CloseForm);
         }
@@ -1323,6 +1340,7 @@ impl Sim {
         if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty() && sc.marks.is_empty()) {
             sc.menus.remove(&id);
             sc.forms.remove(&id);
+            sc.drawn.remove(&id);
             sc.no_pages(id);
             sc.bars.remove(&id);
             sc.sidebars.remove(&id);
