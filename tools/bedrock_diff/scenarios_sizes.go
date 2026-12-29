@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -148,7 +149,8 @@ func init() {
 			}
 			// What Mojang's server has not got: the scale attribute (with a pack that makes players
 			// twice as big it says scale 2, and the size as ever), and a live update.
-			big := func(name string, want float32) {
+			// (Others see it as big: who was there before, and who comes later.)
+			big := func(name string, want float32, others ...*Client) {
 				got := float32(1)
 				a.State(func() {
 					if v, ok := a.Meta[protocol.EntityDataKeyScale].(float32); ok {
@@ -156,18 +158,35 @@ func init() {
 					}
 				})
 				e.Check(name, got == want, "scale %.3g", got)
+				for _, o := range others {
+					seen := protocol.EntityMetadata{}
+					o.State(func() {
+						if en := o.Ents[a.RuntimeID]; en != nil {
+							maps.Copy(seen, en.Meta)
+						}
+					})
+					got, _ := seen[protocol.EntityDataKeyScale].(float32)
+					e.Check(name+", as "+o.Name+" sees", got == want && seen[protocol.EntityDataKeyWidth] == float32(0.6), "scale %.3g, %v wide", got, seen[protocol.EntityDataKeyWidth])
+				}
 			}
+			waker := e.Join("Waker")
+			e.Place(waker, fx+3, fz)
 			e.Place(a, fx, fz)
 			e.Phase("the scale attribute")
 			e.Console("attribute %s scale base set 2", a.Name)
 			a.Ticks(10)
-			big("told that it is twice as big", 2)
+			late := e.Join("Latecomer")
+			e.Place(late, fx+3, fz+2)
+			late.Ticks(10)
+			big("told that it is twice as big", 2, waker, late)
+			e.Console("attribute %s scale base set 0.5", a.Name)
+			a.Ticks(10)
+			big("told that it is half as big", 0.5, waker, late)
 			e.Console("attribute %s scale base reset", a.Name)
 			a.Ticks(10)
-			big("told that it is as big as ever", 1)
+			big("told that it is as big as ever", 1, waker, late)
 			e.Console("time set midnight")
 			e.Console("gamerule players_sleeping_percentage 100")
-			e.Join("Waker")
 			e.Console("setblock %d -60 %d red_bed[part=foot,facing=south]", x-2, z-1)
 			e.Console("setblock %d -60 %d red_bed[part=head,facing=south]", x-2, z)
 			a.Ticks(10)
