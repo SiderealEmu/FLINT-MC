@@ -373,6 +373,11 @@ pub(super) fn lies(look: &crate::game::effect::Look) -> bool {
     look.stance.pose == crate::game::stance::pose::SLEEPING
 }
 
+/// How big a player is told to be (the `scale` attribute).
+pub(super) fn scale_of(p: &crate::game::PlayerSnapshot) -> f32 {
+    p.attrs.iter().find(|a| a.id == crate::game::attribute::SCALE).map_or(1.0, |a| a.value() as f32)
+}
+
 const ACTING_USES: u8 = 1;
 const ACTING_SPINS: u8 = 2;
 const ACTING_BLOCKS: u8 = 4;
@@ -1932,10 +1937,27 @@ impl Conn {
     }
 
     fn tell_own_scale(&mut self, scale: f32) {
-        if std::mem::replace(&mut self.own_scale, scale) == scale {
-            return;
+        if std::mem::replace(&mut self.own_scale, scale) != scale {
+            self.tell_scale(self.id, scale);
         }
-        let id = self.id;
+    }
+
+    /// Another player grew or shrank (`own_scale_event`).
+    pub(super) fn other_scale_event(&mut self, id: i32, list: &[crate::game::attribute::Attr]) {
+        let Some(new) = list.iter().find(|a| a.id == crate::game::attribute::SCALE) else { return };
+        let Some(o) = self.others.get_mut(&id) else { return };
+        let old = scale_of(o);
+        // (Kept for when its body is shown later.)
+        let attrs = std::sync::Arc::make_mut(&mut o.attrs);
+        attrs.retain(|a| a.id != new.id);
+        attrs.push(new.clone());
+        let scale = scale_of(o);
+        if scale != old && self.stage == Stage::Playing {
+            self.tell_scale(id, scale);
+        }
+    }
+
+    fn tell_scale(&mut self, id: i32, scale: f32) {
         self.send(SET_ACTOR_DATA, |b| {
             b.uvar64(id as u64);
             b.uvar(1);

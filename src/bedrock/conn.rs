@@ -2348,7 +2348,7 @@ impl Conn {
             b.f32_le(p.pos.yaw); // head yaw
             super::item::write_instance(b, &p.equipment[0], 0); // held item
             b.zz32(gm);
-            put_player_metadata(b, p.shown_name.as_ref().unwrap_or(&p.name), &body, p.look.bedrock);
+            put_player_metadata(b, p.shown_name.as_ref().unwrap_or(&p.name), &body, survival::scale_of(p), p.look.bedrock);
             b.uvar(0); // entity properties: ints
             b.uvar(0); // floats
             // Ability data
@@ -4255,6 +4255,7 @@ impl Conn {
                 self.jump_event(list);
                 self.own_scale_event(list);
             }
+            Event::Attributes { id, list, .. } => self.other_scale_event(*id, list),
             Event::Look { id, look } | Event::LookAgain { id, look } => self.look_event(*id, look.clone()),
             Event::Air { air } => self.air_event(*air),
             Event::Totem { id } => self.totem_event(*id),
@@ -4560,7 +4561,7 @@ fn list_entry(p: &PlayerSnapshot) -> Listed {
 
 /// An empty ItemInstance.
 /// The entity metadata a player body needs: flags, name tag, air and its size.
-fn put_player_metadata(b: &mut Vec<u8>, name: &str, body: &survival::Body, effects: i64) {
+fn put_player_metadata(b: &mut Vec<u8>, name: &str, body: &survival::Body, scale: f32, effects: i64) {
     use survival::{KEY_FLAGS_TWO, KEY_HEIGHT, KEY_SCALE, KEY_WIDTH};
     const KEY_NAME: u32 = 4;
     const KEY_AIR: u32 = 7;
@@ -4574,7 +4575,7 @@ fn put_player_metadata(b: &mut Vec<u8>, name: &str, body: &survival::Body, effec
     meta(b, KEY_AIR, META_T_I16);
     b.i16_le(300);
     meta(b, KEY_SCALE, META_T_F32);
-    b.f32_le(1.0);
+    b.f32_le(scale);
     meta(b, KEY_MAX_AIR, META_T_I16);
     b.i16_le(300);
     meta(b, KEY_WIDTH, META_T_F32);
