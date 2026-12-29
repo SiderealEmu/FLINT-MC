@@ -280,7 +280,8 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   ```
 
 - **Players:** `online_players`, `get_player`, `find_player`, `player_by_uuid`, `kick`,
-  `teleport` (also across dimensions), `set_game_mode`, `set_health`, `set_food`,
+  `teleport` (also across dimensions), `set_game_mode`, `set_health`, `set_food`, `get_hunger`
+  (hunger, saturation and how tired they are),
   `add_exhaustion` (tires them, which costs hunger), `set_experience`, `give_experience`,
   `set_frozen_ticks`, `breath`, `set_breath`, `absorption` (golden hearts), `set_absorption`,
   `rest_after_hurt`, `set_rest_after_hurt`, `attack_strength` ([fights](players.md#fights); all of them for mobs too), `ping`, `language` (see [Several languages](texts.md#several-languages)).

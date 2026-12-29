@@ -138,6 +138,7 @@ impl Sim {
     }
 
     fn off_all_screens(&mut self, plugin: &str) {
+        crate::plugin::item_lines::gone(Some(plugin));
         let sc = &self.plugins.screens;
         // Things with names, of which a player may have several.
         fn named<T>(of: &BTreeMap<i32, BTreeMap<(String, String), T>>, plugin: &str) -> Vec<(i32, String)> {

@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.154.0;
+package flint:plugin@0.155.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -659,6 +659,29 @@ interface types {
         max-stack: u8,
         /// The creative tab it is in; none for what is in no tab (a command block, a barrier).
         tab: option<creative-tab>,
+        /// What eating or drinking one gives, if it is food.
+        food: option<item-food>,
+    }
+
+    /// What eating something gives (`item-info`).
+    record item-food {
+        /// Hunger it fills, half a drumstick each: 5 for bread.
+        nutrition: u8,
+        /// Saturation it gives: 6 for bread. A player never has more of it than hunger.
+        saturation: f32,
+        /// It can be eaten with a full hunger bar.
+        always-edible: bool,
+    }
+
+    /// How hungry a player is (`server.get-hunger`).
+    record hunger {
+        /// What the hunger bar shows, 0 to 20.
+        food: u8,
+        /// What is used up before the bar goes down, 0 to 20. The game shows it nowhere.
+        saturation: f32,
+        /// How tired they are. At 4 a point of saturation goes, or one of the bar when there is
+        /// none left, and it begins again.
+        exhaustion: f32,
     }
 
     /// Where a recipe is made (`recipe-info`).
@@ -3656,7 +3679,14 @@ interface types {
     }
 
     /// Where on the screen a picture goes.
-    enum screen-corner { top-left, top, top-right }
+    enum screen-corner {
+        top-left, top, top-right,
+        /// Over the row of ten hearts above the hotbar: 81 pixels wide and 9 high, 8 from heart to
+        /// heart, the first at the left. (Those that a player has beyond ten stand above it.)
+        hearts,
+        /// Over the row of ten drumsticks, which is as large. The first is at the right.
+        hunger-bar,
+    }
 
     /// A small picture on a player's screen, drawn over the game like the hotbar is.
     record screen-picture {
@@ -3671,7 +3701,8 @@ interface types {
         pixels: list<u32>,
         corner: screen-corner,
         /// How far from the corner, in the same pixels: inwards from the side (for `top`:
-        /// to the right of the middle, negative to the left), and down from the top.
+        /// to the right of the middle, negative to the left), and down from the top. Over the
+        /// hearts and the hunger bar: from the row's upper left. Nothing reaches out of the row.
         x: s32,
         y: u8,
     }
@@ -5034,7 +5065,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{body-pose, spawn-group, spawning, found-way, dragon-state, biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, ranked, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, point-of-interest, advancement, advancement-progress, known-command};
+    use types.{body-pose, hunger, spawn-group, spawning, found-way, dragon-state, biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, ranked, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, point-of-interest, advancement, advancement-progress, known-command};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -5431,6 +5462,11 @@ interface server {
     /// change waits while a title is on the screen. Fails when the player cannot see
     /// pictures (`can-show-pictures`), or
     /// says what is wrong with the picture.
+    ///
+    /// The hearts and the hunger bar are there in survival and adventure mode only, and Java has a
+    /// mount's hearts in place of the hunger bar: it is the plugin that takes its picture away then.
+    /// On Java such a picture comes with the text above the hotbar, and is gone for the two or three
+    /// seconds that one with other letters than English ones shows there.
     show-picture: func(player: s32, id: string, picture: screen-picture) -> result<_, string>;
     hide-picture: func(player: s32, id: string);
     /// Fill a player's screen with a picture, for a map to look over, a board to play on: it covers
@@ -5785,6 +5821,8 @@ interface server {
     set-health: func(entity: s32, health: f32);
     /// Hunger, 0 to 20.
     set-food: func(player: s32, food: u8);
+    /// How hungry a player is, with what the game does not show. None: there is no such player.
+    get-hunger: func(player: s32) -> option<hunger>;
     /// Tire a player, as running and jumping do: every 4.0 takes a point of saturation, or
     /// of hunger once that is used up (a jump is 0.05, a hit 0.1). Nothing for players who
     /// do not get hungry (creative mode).
@@ -6561,6 +6599,13 @@ interface server {
     /// Every item there is: the game's in the order of the creative inventory, then those in no
     /// tab, then the plugins' own, plugin by plugin. It stays the same while the server runs.
     items: func() -> list<item-info>;
+    /// Lines that players of both editions read below an item's name, the game's (`minecraft:bread`)
+    /// or a plugin's, wherever they see one: below what the item itself says. They are only shown
+    /// and are not part of any stack. At most 8 of up to 128 characters, grey unless `§` codes in
+    /// them say otherwise, and with icons. An empty list takes them away, and they go with the
+    /// plugin. Whoever has the item already reads them when it is sent to them again, so say them
+    /// in `enable`. Fails for an item nobody has.
+    set-item-lines: func(item: string, lines: list<string>) -> result<_, string>;
     /// The recipes that make an item (`minecraft:stick`, `gems:ruby`), whoever brought them.
     /// Not the few that have no fixed result: fireworks, copied books and maps, banners on
     /// shields, dyed armour, armour trims, repairs in the grid.

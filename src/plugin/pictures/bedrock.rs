@@ -38,8 +38,9 @@ const CLEAR: u32 = PAGES * 256 - 1;
 /// there is filled with clear pixels.
 const AWAY: i32 = 96;
 
-/// The marks, by corner: left, middle, right. As in the pack's `ui/hud_screen.json`.
-const MARKS: [&str; 3] = ["flint_pic_l_", "flint_pic_m_", "flint_pic_r_"];
+/// The marks, by corner: left, middle, right, over the hearts and over the hunger bar. As in the
+/// pack's `ui/hud_screen.json`.
+const MARKS: [&str; 5] = ["flint_pic_l_", "flint_pic_m_", "flint_pic_r_", "flint_pic_h_", "flint_pic_u_"];
 
 /// The mark of the picture that fills the screen, and its place behind the corners.
 const FULL_MARK: &str = "flint_pic_f_";
@@ -104,6 +105,8 @@ fn corner(p: &ScreenPicture) -> usize {
         ScreenCorner::TopLeft => 0,
         ScreenCorner::Top => 1,
         ScreenCorner::TopRight => 2,
+        ScreenCorner::Hearts => 3,
+        ScreenCorner::HungerBar => 4,
     }
 }
 
@@ -116,12 +119,17 @@ fn rows(at: usize, pictures: &[&ScreenPicture]) -> String {
     let middle = |p: &ScreenPicture| p.x.clamp(-AWAY, AWAY) - p.width as i32 / 2;
     let half = pictures.iter().map(|p| (-middle(p)).max(middle(p) + p.width as i32)).max().unwrap_or(0);
     let wide = pictures.iter().map(|p| side(p).0 + side(p).1).max().unwrap_or(0);
-    let w = if at == 1 { half * 2 } else { wide } as usize;
+    // (Over a bar it is as wide as that: the hunger bar's is put down by its right end.)
+    let w = match at {
+        1 => half * 2,
+        3.. => super::BAR_SIZE[0] as i32,
+        _ => wide,
+    } as usize;
     let h = pictures.iter().map(|p| p.y as usize + p.height as usize).max().unwrap_or(0);
     let mut cells = vec![CLEAR; w * h];
     for p in pictures {
         let left = match at {
-            0 => side(p).0,
+            0 | 3.. => side(p).0,
             1 => half + middle(p),
             _ => wide - side(p).0 - side(p).1,
         } as usize;
@@ -149,7 +157,7 @@ pub struct Titles {
     /// The client has the pack.
     pub on: bool,
     /// The last is the picture that fills the screen.
-    corners: [Corner; 4],
+    corners: [Corner; MARKS.len() + 1],
     /// Until when a real title shows.
     busy: Option<Instant>,
     /// The line has no room for a picture before then.
