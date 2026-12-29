@@ -1118,6 +1118,10 @@ side ([guide](plugin-sdk/README.md), in chapters).
   ([guide](plugin-sdk/guide/items.md#what-else-an-item-has))
 - [x] Plugins read and write what stands on signs, in colours (`sign-lines`, `set-sign-lines`, API 0.154, [guide](plugin-sdk/guide/blocks.md#signs-of-the-game)),
   and their tests can write on one (`Alex writes "[Shop]" "16 bread"`)
+- [x] Plugins draw over the hearts and the hunger bar, know a player's saturation and what each food gives, and put lines under
+  any item's name (`hearts` and `hunger-bar`, `get-hunger`, `set-item-lines`, API 0.155, [guide](plugin-sdk/guide/screens.md#pictures-and-maps))
+- [x] Plugins draw a form's whole screen for Java themselves, with buttons anywhere and items over it (`button-form.drawn`, `item-board`,
+  API 0.156, [guide](plugin-sdk/guide/screens.md#screens-the-plugin-draws-itself))
 - [x] What a plugin keeps can stand at the top of its file, `storage.homes ??= {}` and `homes = storage.setdefault("homes", {})`, and
   names that nobody made and calls without their brackets are told before it runs
   ([guide](plugin-sdk/js/README.md#keeping-things))

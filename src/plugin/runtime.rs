@@ -50,7 +50,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.154.0";
+pub const API_VERSION: &str = "0.156.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -4477,6 +4477,14 @@ impl server::Host for State {
 
     fn set_food(&mut self, player: i32, food: u8) {
         self.meeting(player).set_food(player, food.min(20))
+    }
+
+    fn get_hunger(&mut self, player: i32) -> Option<Hunger> {
+        self.meeting(player).hunger(player)
+    }
+
+    fn set_item_lines(&mut self, item: String, lines: Vec<String>) -> Result<(), String> {
+        super::item_lines::set(&self.id, &item, lines)
     }
 
     fn respawn_point(&mut self, player: i32) -> Option<Location> {

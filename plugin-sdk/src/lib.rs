@@ -71,6 +71,7 @@ pub use bindings::flint::plugin::types::{
 };
 
 pub use bindings::flint::plugin::types::{BodyPose, ClockTime, Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
+pub use bindings::flint::plugin::types::{Hunger, ItemFood};
 pub use bindings::flint::plugin::types::{HeardAs, HeardSound, Hearer, PlayedSound, SoundsOutcome};
 pub use bindings::flint::plugin::types::{BlockNews, FollowedBlock, Grant, GroupMember, PlayerGroup, WordSpec};
 pub use bindings::flint::plugin::types::{ChoiceSetting, NumberSetting, Setting, SettingTakes, SettingValue, WholeSetting};
@@ -344,6 +345,7 @@ pub mod prelude {
     };
     pub use crate::{BlockEffect, BlockNews, Controls, Dice, Drawing, DrawingShape, DrawnPiece, DrawnText, FollowedBlock, Grant, GroupMember, ItemBoard, LandChunk, MenuEntry, MenuPicture, Noise, PlayerClient, PointOfInterest, PlayerGroup, ScreenEffect, Setting, SettingValue, StructureHere};
     pub use crate::{ClockTime, Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
+    pub use crate::{Hunger, ItemFood};
     pub use crate::{HeardAs, HeardSound, Hearer, PlayedSound, SoundsOutcome};
     pub use crate::{block_property, db, http, part, permission, settings, stash, tcp, template, words};
 }
