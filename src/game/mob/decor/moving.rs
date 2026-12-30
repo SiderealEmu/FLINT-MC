@@ -608,6 +608,12 @@ pub fn next_pos(m: &Mob) -> [f64; 3] {
     of(m).map_or(m.pos, |s| s.ahead(m.pos, 1).0)
 }
 
+/// Whether that is farther for one tick than any structure is driven (`drive-structure`): only a
+/// plugin that sends it to a place can have it go so fast.
+pub fn rushes(from: [f64; 3], to: [f64; 3]) -> bool {
+    [0, 1, 2].iter().any(|&i| (to[i] - from[i]).abs() > 10.5)
+}
+
 /// Move a structure one tick on; `go`: it can go on, else it waits where it is. True when it
 /// has just got to where it was sent.
 pub fn tick(m: &mut Mob, go: bool) -> bool {

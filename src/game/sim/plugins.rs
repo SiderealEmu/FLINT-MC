@@ -4117,6 +4117,12 @@ impl pl::Host for Sim {
         if !(dim.min_y() as f64..dim.max_y() as f64).contains(&to.y) || to.x.abs() >= 3e7 || to.z.abs() >= 3e7 {
             return Err("outside the world".into());
         }
+        // (It may get to the land of others at once, before the areas are looked at again.)
+        let part = |from: f64, to: f64| from + (to - from) / ticks.max(1) as f64;
+        if self.mobs.list.get(&id).is_some_and(|m| moving::rushes(m.pos, [part(m.pos[0], to.x), part(m.pos[1], to.y), part(m.pos[2], to.z)])) {
+            self.about_to_look();
+            self.plug_find(id);
+        }
         self.send_structure(id, [to.x, to.y, to.z], turn::normal([turn.x, turn.y, turn.z, turn.w]), ticks)
     }
 

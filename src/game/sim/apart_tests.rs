@@ -778,6 +778,56 @@ fn structures_leave_the_areas_as_they_are() {
     assert!(heard(0).1 == 1 && heard(1).1 == 1, "both hear that it is gone");
 }
 
+/// A structure that a plugin sends to the land of others within a tick or two pushes whoever stands
+/// there, as in a level that is whole.
+#[test]
+fn structures_that_rush_arrive_on_others() {
+    use crate::plugin::{Dimension, Host, Location, StructureBlock, Turn, Vec3};
+    for ticks in [1, 3] {
+        let end = [true, false].map(|whole| {
+            let mut s = sim("areas-rush");
+            (s.sides.whole, s.sides.split_small) = (whole, true);
+            (s.s.simulation_distance, s.s.view_distance) = (3, 5);
+            s.rules.set("spawn_mobs", 0);
+            s.next_id = 5000;
+            let _told: Vec<(i32, Rx)> = [0.5, 1200.5].map(|x| join(&mut s, Dim::Overworld, [x, -60.0, 0.5])).into();
+            for (x, z) in [0, 74].into_iter().flat_map(|c| (-1..=2).flat_map(move |x| (-1..=1).map(move |z| (c + x, z)))) {
+                while !s.world.load_if_ready(crate::world::ChunkPos { x, z }) {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+            let blocks: Vec<_> = (0..9).map(|i| StructureBlock { x: i % 3 - 1, y: 0, z: i / 3 - 1, block: "minecraft:stone".into() }).collect();
+            let id = Host::spawn_structure(&mut *s, &blocks, Location { dimension: Dimension::Overworld, x: 4.5, y: -57.5, z: 0.5, yaw: 0.0, pitch: 0.0 }).unwrap();
+            Host::set_structure_solid(&mut *s, id, true).unwrap();
+            // (The wall stops it soon.)
+            (-60..-54).for_each(|y| _ = s.world.set_block(1192, y, 0, st("stone", &[])));
+            let stand = s.summon_nbt("armor_stand", [1190.5, -60.0, 0.5], &Default::default()).unwrap();
+            for _ in 0..3 {
+                s.run_tick();
+            }
+            assert_eq!(s.scattered(Dim::Overworld), !whole);
+            // As the runtime says it for one that has time.
+            s.about_to_touch(id);
+            Host::move_structure(&mut *s, id, Vec3 { x: 1190.5, y: -59.5, z: 0.5 }, Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, ticks).unwrap();
+            s.has_looked();
+            for _ in 0..ticks {
+                s.run_tick();
+                assert!(!s.scattered(Dim::Overworld), "it rushes from area to area");
+            }
+            s.enter(Dim::Overworld);
+            assert_eq!(s.mobs.list[&id].pos[0], 1190.5);
+            let there = s.mobs.list[&stand].pos;
+            for _ in 0..4 {
+                s.run_tick();
+            }
+            assert_eq!(s.scattered(Dim::Overworld), !whole, "it has arrived");
+            there
+        });
+        assert_ne!(end[0], [1190.5, -60.0, 0.5], "it has met nobody");
+        assert_eq!(end[0], end[1]);
+    }
+}
+
 /// A plugin that asks who is near a place leaves the areas as they are.
 #[test]
 fn questions_about_a_place_keep_the_areas() {

@@ -436,7 +436,8 @@ impl Sim {
     }
 
     /// Whether each moving structure of a level has all the land it can touch in one area, as those
-    /// are to be. (It stops who runs into it and takes along who stands on it, far from its middle.)
+    /// are to be. (It stops who runs into it and takes along who stands on it, far from its middle.) One
+    /// that a plugin sends a long way in the next tick may arrive on anybody's land.
     pub(super) fn structures_fit(&self, d: Dim, area: impl Fn(ChunkPos) -> usize) -> bool {
         // (So far what comes near it may come in a tick.)
         const AROUND: f64 = 16.0;
@@ -448,7 +449,7 @@ impl Sim {
                 let of = |v: f64| (chunk(v - far).div_euclid(TILE), chunk(v + far).div_euclid(TILE));
                 let mut land = Tiles { x: of(m.pos[0]), z: of(m.pos[2]) }.each().map(&area);
                 let first = land.next();
-                !mobs.solids.leapt(m.id, m.pos) && land.all(|a| Some(a) == first)
+                !mob::decor::moving::rushes(m.pos, mob::decor::moving::next_pos(m)) && !mobs.solids.leapt(m.id, m.pos) && land.all(|a| Some(a) == first)
             })
         })
     }
