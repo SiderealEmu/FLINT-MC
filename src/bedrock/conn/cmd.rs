@@ -377,9 +377,12 @@ impl Conn {
         if !self.room_for_picture() {
             return self.titles.hold(now + Duration::from_millis(50));
         }
-        if let Some(title) = self.titles.next(now) {
+        if let Some((subtitle, title)) = self.titles.next(now) {
             if let Some(times) = self.titles.picture() {
                 self.title(5, "", times);
+            }
+            if let Some(subtitle) = subtitle {
+                self.title(3, &subtitle, [-1; 3]);
             }
             self.title(2, &title, [-1; 3]);
         }
@@ -698,6 +701,9 @@ impl Conn {
                     && let Some(times) = self.titles.title(Instant::now())
                 {
                     self.title(5, "", times);
+                }
+                if *kind != TitleKind::ActionBar && self.titles.clear_under() && *kind == TitleKind::Title {
+                    self.title(3, "", [-1; 3]);
                 }
                 self.title(action, &text.to_bedrock(), [-1; 3]);
             }
