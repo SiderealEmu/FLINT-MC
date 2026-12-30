@@ -3862,6 +3862,7 @@ impl Sim {
             }
         }
         self.looks.in_level = false;
+        self.waypoints_told();
         self.ask_of_new();
         self.enter_lightly(Dim::Overworld);
         self.update_stat_scores();
@@ -3989,7 +3990,7 @@ impl Sim {
         self.track_lights();
         // The level's locator bar connections (vanilla updates them as entities move).
         if !area {
-            self.tick_waypoints();
+            self.waypoints_begin();
         }
     }
 
