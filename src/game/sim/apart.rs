@@ -513,6 +513,9 @@ pub(super) struct Sides {
     pub restless: bool,
     /// The same for areas, when plugins look at whole levels in most ticks and they have to be put together.
     looked: Spells,
+    /// How much sooner (ms) the last tick in areas was done than their turns one after another would
+    /// have been.
+    saves: f32,
     /// How often plugins looked at whole levels in this tick (or would have, had they been in
     /// areas), and in the last.
     pub looks: u32,
@@ -520,9 +523,10 @@ pub(super) struct Sides {
 }
 
 impl Sides {
-    /// Areas were put together for a plugin in this tick.
-    pub fn looked_at(&mut self, tick: u64) {
-        self.looked.tick(tick, 1.0);
+    /// Areas were put together for a plugin in this tick, which took so long (ms).
+    pub fn looked_at(&mut self, tick: u64, took: f32) {
+        // (To take them apart again takes as long.)
+        self.looked.tick(tick, if self.saves > 0.0 { 2.0 * took / self.saves } else { 1.0 });
     }
 
     /// Whether plugins look at the levels so often that areas are not worth it right now.
@@ -689,6 +693,10 @@ impl Sim {
             let cores = parts.len().min(crew().helpers() + 1) as f32;
             sides.rest.tick(self.tick, waited / (began.elapsed().as_secs_f32() * cores).max(1e-6));
         }
+        if !split.is_empty() {
+            let turns: f32 = relay.sims.iter().filter_map(|s| s.lock().as_ref().map(|s| s.apart_took)).sum();
+            sides.saves = turns - (waited + began.elapsed().as_secs_f32()) * 1000.0;
+        }
         for piece in s.pieces.iter_mut().filter_map(Option::take) {
             self.put_in(piece);
         }
@@ -734,6 +742,7 @@ impl Sim {
         self.sides = sides;
         // Everybody in a level is on the bar, in whichever area.
         for d in split {
+            self.shades_of_areas(d);
             self.in_all_areas(d, |s| s.tick_waypoints());
         }
     }

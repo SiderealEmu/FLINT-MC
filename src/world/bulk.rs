@@ -185,7 +185,7 @@ impl World {
         if self.follow.any() {
             for &(i, old) in &out.was {
                 let (x, y, z) = place(i);
-                self.follow.changed([x0 + x, sy * 16 + y, z0 + z], old, states[i as usize]);
+                self.follow.changed(|| self.area().unwrap_or(0), [x0 + x, sy * 16 + y, z0 + z], old, states[i as usize]);
             }
         }
         // What is around those that are something else to walk on.

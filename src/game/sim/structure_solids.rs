@@ -88,6 +88,8 @@ const WALKS: u8 = {
 const BACK: f64 = 0.3;
 const HASTE: f64 = 0.3;
 const THERE: f64 = 0.02;
+/// A structure that is so much further off than it was has leapt.
+const LEAP: f64 = 8.0;
 /// Further off than this they were put somewhere else.
 const ELSEWHERE: f64 = 3.0;
 /// What a client saw so many ticks ago tells nothing of where it is, and one that has not answered so many
@@ -128,6 +130,22 @@ pub struct Solids {
 impl Solids {
     pub fn is_empty(&self) -> bool {
         self.trail.is_empty() && self.feet.is_empty()
+    }
+
+    /// Structures and players who go to other areas take along what is known of them.
+    pub(super) fn hand_over(&mut self, deal: &areas::Deal, to: &mut areas::Levels) {
+        for (id, t) in self.trail.extract_if(.., |id, _| deal.one(*id).is_some()) {
+            areas::here(to, deal.one(id).expect("it goes")).mobs.solids.trail.insert(id, t);
+        }
+        for (id, f) in self.feet.extract_if(.., |id, _| deal.one(*id).is_some()) {
+            areas::here(to, deal.one(id).expect("they go")).mobs.solids.feet.insert(id, f);
+        }
+    }
+
+    /// Whether a structure is somewhere else at once than where its last tick left it. (Whoever stands
+    /// on it goes there too.)
+    pub(super) fn leapt(&self, id: i32, pos: P3) -> bool {
+        self.trail.get(&id).and_then(|t| t.back()).is_some_and(|s| mob::motion::len2(minus(s.pos, pos)) > LEAP * LEAP)
     }
 
     /// Which block of which structure an entity stands for that only this player has. (For one

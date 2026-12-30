@@ -228,11 +228,14 @@ impl Sim {
         if new_tick {
             s.new_tick(now as i64);
             s.sequences = Some(self.sequences.clone());
-            s.ships = self.ships();
             s.set_ticking(self.ticking_chunks());
             for id in s.villagers_there() {
                 s.put_kin(id, self.mobs.list.get(&id).filter(|m| !m.removed).map(|m| &**m));
             }
+        }
+        // (One that was made, moved or taken away since is there for the next turn, whoever's it is.)
+        if new_tick || mobs.iter().any(|id| self.mobs.moving.contains_key(id) || s.ships.iter().any(|h| h.id == *id)) {
+            s.ships = self.ships();
         }
         let players: Cow<[i32]> = players.map_or_else(|| self.players.keys().copied().collect(), Into::into);
         let mut moved = new_tick || !players.is_empty() || lights.is_none();
@@ -307,6 +310,7 @@ mod tests {
     use super::*;
     use crate::game::mob::Leash;
     use crate::game::mob::Rng;
+    use crate::plugin::Host;
 
     /// Whatever happens between two looks, the kept picture tells what a new one would, in the
     /// same order (`scene_now` compares them itself in tests).
@@ -328,7 +332,7 @@ mod tests {
                 let ids: Vec<i32> = s.mobs.list.keys().copied().collect();
                 let (a, b) = (ids[rng.int(ids.len() as i32) as usize], ids[rng.int(ids.len() as i32) as usize]);
                 let to = place(&mut rng);
-                match rng.int(12) {
+                match rng.int(14) {
                     0 => _ = s.summon_nbt(kinds[rng.int(10) as usize], to, &Default::default()),
                     1 => s.mobs.list.get_mut(&a).unwrap().removed = true,
                     2 => {
@@ -362,6 +366,15 @@ mod tests {
                     }
                     8 => _ = s.start_riding(a, b, true),
                     9 => _ = s.with_mob(a, |m, _| m.solid = !m.solid),
+                    // Solid structures come, move, turn and let everybody through again.
+                    10 => _ = super::super::structure_solid_tests::raft(&mut s, to, 1),
+                    11 => {
+                        let on = rng.int(2) == 0;
+                        if let Some(&raft) = s.mobs.moving.keys().nth(rng.int(3) as usize) {
+                            _ = s.set_structure_solid(raft, on);
+                            s.mobs.list.get_mut(&raft).into_iter().for_each(|m| m.pos = to);
+                        }
+                    }
                     _ => s.mobs.list.get_mut(&a).unwrap().pos = to,
                 }
             }

@@ -2549,6 +2549,19 @@ impl pl::Host for Sim {
             self.about_to_look();
         }
     }
+    fn about_to_select(&mut self, selector: &str, at: pl::Location) {
+        match commands::select::only_between(selector, [Some(at.x), Some(at.y), Some(at.z)]) {
+            Some((from, to)) => self.about_to_look_around(at.dimension, from, to),
+            None => self.about_to_look(),
+        }
+    }
+    fn about_to_run(&mut self, line: &str) {
+        // (The server's own commands begin in the overworld: it is entered whatever comes next.)
+        match commands::select::only_asks(line) {
+            Some((from, to)) => self.about_to_look_around(pl::Dimension::Overworld, from, to),
+            None => self.about_to_look(),
+        }
+    }
     fn about_to_tell(&mut self, d: pl::Dimension, from: [f64; 2], to: [f64; 2]) {
         self.stay_in(None);
         // (Between two ticks all players are at hand.)

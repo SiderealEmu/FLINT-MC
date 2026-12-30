@@ -755,6 +755,10 @@ pub trait Host {
     /// About what is between two places (x and z), or it does something that nobody farther away
     /// feels.
     fn about_to_look_around(&mut self, _d: Dimension, _from: [f64; 2], _to: [f64; 2]) {}
+    /// About those that a selector means, from a place.
+    fn about_to_select(&mut self, _selector: &str, _at: Location) {}
+    /// A command is about to do what it does.
+    fn about_to_run(&mut self, _line: &str) {}
     /// It has something for all who are between two places.
     fn about_to_tell(&mut self, _d: Dimension, _from: [f64; 2], _to: [f64; 2]) {}
     /// The plugin is done.

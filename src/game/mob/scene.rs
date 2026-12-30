@@ -969,6 +969,7 @@ impl Scene {
         out.push(format!("open {:?} moves {:?} riders {:?}", self.open, self.moves, self.riders));
         out.push(format!("traders {:?} llamas {:?}", self.traders, self.llamas));
         out.push(format!("villagers {:?}", self.villagers));
+        out.extend(self.ships.iter().map(|s| format!("ship {} {:?} {:?} {:?}", s.id, Arc::as_ptr(&s.shape), s.pos, s.turn)));
         out
     }
 

@@ -429,12 +429,28 @@ impl Sim {
         if self.sides.whole || self.sides.looked_at_often(self.tick) || self.plugins_look_all_the_time() || self.replays.stages.contains(&d) {
             return false;
         }
-        let first = if d == self.dim() { Some(&self.mobs) } else { self.levels[d.index()].as_ref().map(|l| &l.mobs) };
-        let Some(first) = first else { return false };
         // (Once it is split a few less will do.)
         let least = if self.areas[d.index()].is_some() { LEAST_MOBS / 2 } else { LEAST_MOBS };
-        let mobs: Vec<&mobs::Mobs> = std::iter::once(first).chain(self.other_parts(d).map(|l| &l.mobs)).collect();
-        (self.sides.split_small || mobs.iter().map(|m| m.list.len()).sum::<usize>() >= least) && mobs.iter().all(|m| m.stands_still())
+        let mobs: Vec<&mobs::Mobs> = self.mobs_of(d).collect();
+        !mobs.is_empty() && (self.sides.split_small || mobs.iter().map(|m| m.list.len()).sum::<usize>() >= least) && mobs.iter().all(|m| m.shades.were_read())
+    }
+
+    /// Whether each moving structure of a level has all the land it can touch in one area, as those
+    /// are to be. (It stops who runs into it and takes along who stands on it, far from its middle.)
+    pub(super) fn structures_fit(&self, d: Dim, area: impl Fn(ChunkPos) -> usize) -> bool {
+        // (So far what comes near it may come in a tick.)
+        const AROUND: f64 = 16.0;
+        self.mobs_of(d).all(|mobs| {
+            mobs.moving.keys().filter_map(|id| mobs.list.get(id)).all(|m| {
+                let Some(s) = mob::decor::moving::of(m) else { return true };
+                let far = s.radius() + AROUND;
+                let chunk = |v: f64| (v / 16.0).floor() as i32;
+                let of = |v: f64| (chunk(v - far).div_euclid(TILE), chunk(v + far).div_euclid(TILE));
+                let mut land = Tiles { x: of(m.pos[0]), z: of(m.pos[2]) }.each().map(&area);
+                let first = land.next();
+                !mobs.solids.leapt(m.id, m.pos) && land.all(|a| Some(a) == first)
+            })
+        })
     }
 
     fn reach_of_players(&self) -> Reach {
@@ -477,7 +493,7 @@ impl Sim {
                 }
             }
         }
-        if same && self.all_at_home(d) {
+        if same && self.all_at_home(d) && self.structures_fit(d, |t| self.areas[i].as_ref().map_or(0, |a| a.split.area(ChunkPos { x: t.x * TILE, z: t.z * TILE }))) {
             return;
         }
         for &(id, c) in &players {
@@ -495,6 +511,9 @@ impl Sim {
             return self.make_whole(d);
         }
         let tiles = number(islands, self.areas[i].as_ref().map(|a| &*a.split));
+        if !self.structures_fit(d, |t| tiles.get(&t).map_or(0, |&a| a as usize)) {
+            return self.make_whole(d);
+        }
         let areas = tiles.values().copied().max().unwrap_or(0) as usize;
         // Who sees land that is not theirs.
         let mut onlookers = vec![Vec::new(); areas + 1];
@@ -573,6 +592,12 @@ impl Sim {
     /// The parts of a level that are not where the level itself would be.
     fn other_parts(&self, d: Dim) -> impl Iterator<Item = &Level> {
         self.areas.get(d.index()).and_then(|a| a.as_ref()).filter(|a| a.here.is_some()).into_iter().flat_map(|a| a.parts.iter().flatten()).map(|l| &**l)
+    }
+
+    /// The mobs of a level, by the areas it is in just now. (None: it is not open.)
+    pub(super) fn mobs_of(&self, d: Dim) -> impl Iterator<Item = &mobs::Mobs> {
+        let first = if d == self.dim() { Some(&self.mobs) } else { self.levels[d.index()].as_ref().map(|l| &l.mobs) };
+        first.into_iter().chain(self.other_parts(d).map(|l| &l.mobs))
     }
 
     /// Every level that is open but not the active one, whole or in parts, with those parts of the
@@ -698,7 +723,7 @@ impl Sim {
     fn plugins_look_all_the_time(&self) -> bool {
         let p = &self.plugins;
         let still = p.disguises.is_empty() && p.screens.marks.is_empty() && p.screens.scenes.is_empty() && p.playing.is_empty() && p.cracks.is_empty() && p.contents.is_empty();
-        p.running() && (!still || self.world.follow.any())
+        p.running() && !still
     }
 
     /// A plugin is about to look at what is in a level: all of them are whole for that until the
@@ -720,8 +745,9 @@ impl Sim {
         if !Dim::all().any(|d| self.scattered(d)) {
             return;
         }
+        let began = std::time::Instant::now();
         self.all_whole();
-        self.sides.looked_at(self.tick);
+        self.sides.looked_at(self.tick, began.elapsed().as_secs_f32() * 1000.0);
     }
 
     /// Say that what comes has to do with nothing but the active area of this level.
@@ -786,8 +812,7 @@ impl Sim {
     pub(super) fn all_structures(&self) -> Vec<i32> {
         let mut ids = Vec::new();
         for d in self.open_levels() {
-            let first = if d == self.dim() { Some(&self.mobs) } else { self.levels[d.index()].as_ref().map(|l| &l.mobs) };
-            for mobs in first.into_iter().chain(self.other_parts(d).map(|l| &l.mobs)) {
+            for mobs in self.mobs_of(d) {
                 ids.extend(mobs.moving.keys().copied().filter(|id| mobs.list.get(id).is_some_and(|m| !m.removed)));
             }
         }

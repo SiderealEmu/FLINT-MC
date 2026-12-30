@@ -594,7 +594,8 @@ impl Sim {
     fn find(&mut self, look: &Look, every_dim: bool, found: &mut Vec<Hit>) {
         #[cfg(test)]
         let before = found.clone();
-        if !self.find_kept(look, every_dim, found) {
+        // (What is kept is of a whole level.)
+        if self.scattered(self.dim()) || !self.find_kept(look, every_dim, found) {
             return self.find_here(look, every_dim, found);
         }
         #[cfg(test)]
@@ -1550,6 +1551,32 @@ fn sel_pos(sel: &Selector, src: &Source) -> [f64; 3] {
         }
     }
     pos
+}
+
+/// The land (x and z) with everybody that a selector can mean and all it asks about them, if that is
+/// known beforehand. `from`: the place it is asked from, as far as that is known.
+pub(in crate::game::sim) fn only_between(selector: &str, from: [Option<f64>; 3]) -> Option<([f64; 2], [f64; 2])> {
+    let mut r = crate::command::reader::Reader::new(selector);
+    let sel = crate::command::selector::parse(&mut r, true).ok()?;
+    // (A predicate may ask about anything.)
+    let near = sel.include_entities && !sel.current && matches!(sel.target, Target::Selector(_)) && !sel.filters.iter().any(|f| matches!(f, Filter::Predicate(..)));
+    if r.can_read() || !near {
+        return None;
+    }
+    let own = sel.seldom().pos;
+    let [x, _, z] = [0, 1, 2].map(|i| own[i].or(from[i]));
+    let area = sel_aabb(&sel, [x?, 0.0, z?])?;
+    let (from, to) = ([area.min[0], area.min[2]], [area.max[0], area.max[2]]);
+    from.iter().chain(&to).all(|v| v.abs() < 3.0e7).then_some((from, to))
+}
+
+/// The same for a command of the server's that does nothing but ask whether there is an entity in the
+/// overworld: `execute [in minecraft:overworld] if entity @e[x=.., z=.., distance=..]`.
+pub(in crate::game::sim) fn only_asks(line: &str) -> Option<([f64; 2], [f64; 2])> {
+    let rest = line.strip_prefix('/').unwrap_or(line).strip_prefix("execute ")?;
+    let rest = rest.strip_prefix("in minecraft:overworld ").or(rest.strip_prefix("in overworld ")).unwrap_or(rest);
+    let selector = rest.strip_prefix("if entity ").or(rest.strip_prefix("unless entity "))?;
+    only_between(selector, [None; 3])
 }
 
 /// Whether vanilla's search of a box ends in an error. It goes through the chunk sections of the box
