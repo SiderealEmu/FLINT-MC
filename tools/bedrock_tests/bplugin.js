@@ -1767,7 +1767,24 @@ async function gemCart(c, run, eye, rid) {
   c.got.text = []; pushes = 0
   pull(); await steps(40); pull(); await steps(10)
   const [rode, to] = [me.x - from, await cartX()]
+  const legs = (c.got.animate_entity || []).filter(p => p.controller === 'flint.aboard').map(p => p.animation.split('.').pop())
+  check('their legs stand still as long as it goes', short(legs.slice(-2)) === short(['aboard', 'rest']), short(legs))
   check('a player who stands on it rides along', pushes >= 25 && to - from > 2.5 && Math.abs(rode - (to - from)) < 0.45, short([from, to, rode, pushes]))
+  // A menu aboard opens on the chest of an unseen cart that rides on the player: a chest in the world would stay behind.
+  const shown = (c.got.add_entity || []).length
+  c.got.container_open = []; c.got.set_entity_link = []; c.got.update_block = []; c.got.inventory_content = []
+  if (!(await run('/shop', 600)).some(t => /unknown/i.test(t))) {
+    const box = (c.got.add_entity || []).slice(shown).find(p => p.entity_type === 'minecraft:chest_minecart')
+    const open = (c.got.container_open || [])[0] || {}, link = ((c.got.set_entity_link || [])[0] || {}).link || {}
+    const items = (c.got.inventory_content || []).find(p => p.window_id === open.window_id) || { input: [] }
+    check('a menu aboard opens on a chest that goes along, not on a block', box && String(open.runtime_entity_id) === String(box.unique_id) && value(box, 'nametag') === '§8Shop' && value(box, 'container_base_size') === 27 &&
+      String(link.ridden_entity_id) === String(rid) && String(link.rider_entity_id) === String(box.unique_id) && items.input.length === 27 && !(c.got.update_block || []).length,
+      short([box && [box.unique_id, box.metadata], open, link, items.input.length, c.got.update_block]))
+    const went = (c.got.remove_entity || []).length
+    c.queue('container_close', { window_id: open.window_id, window_type: 'container', server: false })
+    await sleep(400)
+    check('and it goes when the menu is closed', box && (c.got.remove_entity || []).slice(went).some(p => String(p.entity_id_self) === String(box.unique_id)), short((c.got.remove_entity || []).slice(went)))
+  }
   await run(`/kill @e[type=block_display,x=${x},y=${y},z=${z},distance=..20]`, 500)
   // (They come and go with the distance as well.)
   const boxes = [barrel, lever, ...(c.got.add_entity || []).filter(p => p.entity_type === 'minecraft:armor_stand')].map(p => String(p.unique_id))

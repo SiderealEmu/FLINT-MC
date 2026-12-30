@@ -227,6 +227,9 @@ impl Sim {
                 play: Some(play),
             });
         }
+        if self.mobs.solids.feet.get(&id).is_some_and(|f| f.stands_still()) {
+            out.push(Event::StandsAboard { id, on: true });
+        }
         if let Some(bed) = p.sleep.bed {
             out.push(Event::Sleeping { id, bed: Some(bed) });
         }

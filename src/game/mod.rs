@@ -750,6 +750,10 @@ pub enum Event {
     /// (`plugin::player_moves`), or is done with it (None).
     #[serde(skip)]
     PlayerMove { id: i32, play: Option<usize> },
+    /// A player stands still, by themselves, on a structure that takes them along, or does no more. (For `Bedrock`: its
+    /// game has everybody walk who gets from one place to another.)
+    #[serde(skip)]
+    StandsAboard { id: i32, on: bool },
     /// Whether this player sees their own body when they look down (`plugin::own_body`).
     #[serde(skip)]
     OwnBody { shown: bool },
@@ -880,7 +884,7 @@ pub enum Event {
     /// A container screen opened (the inventory screen is never opened by the server).
     /// `title` is a custom name (text component) when the block has one.
     #[serde(skip)]
-    OpenScreen { window: u8, kind: menu::MenuKind, block: Option<[i32; 3]>, title: Option<crate::nbt::Tag>, /// The vehicle whose chest this is (chest boats).
+    OpenScreen { window: u8, kind: menu::MenuKind, block: Option<[i32; 3]>, title: Option<crate::nbt::Tag>, /// The vehicle whose chest this is (chest boats). The player: a plugin's menu for one who is on the move (`goes_along`).
         entity: Option<i32> },
     /// The offers of the trading screen in `window` (`ClientboundMerchantOffersPacket`):
     /// sent when it opens and when the prices change. `merchant` is the villager and

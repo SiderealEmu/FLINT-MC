@@ -2495,7 +2495,22 @@ pub fn shoulder_parrot(actor: i32, player: i32, variant: u8, left: bool, pos: [f
 /// small to see and below the player, whose passenger it is so that it stays near. Geyser does
 /// the same. Returns the AddActor and the SetActorLink.
 pub fn shopkeeper(actor: i32, player: i32, pos: [f32; 3]) -> (Vec<u8>, Vec<u8>) {
-    let mut meta = metadata(&crate::game::mob::data::Data::new(ty::VILLAGER).snapshot(), actor, [0.0; 2]);
+    companion(ty::VILLAGER, actor, player, pos, |_| {})
+}
+
+/// The same for a chest screen of somebody who is on the move: a cart with a chest of so many slots
+/// that is called so.
+pub fn chest_along(actor: i32, player: i32, pos: [f32; 3], slots: i32, name: &str) -> (Vec<u8>, Vec<u8>) {
+    companion(ty::CHEST_MINECART, actor, player, pos, |meta| {
+        meta.entries.retain(|e| ![key::CONTAINER_SIZE, key::NAME].contains(&e.0));
+        meta.put(key::CONTAINER_SIZE, META_T_I32, |b| b.zz32(slots));
+        meta.put(key::NAME, META_T_STRING, |b| b.str(name));
+    })
+}
+
+fn companion(kind: u16, actor: i32, player: i32, pos: [f32; 3], also: impl FnOnce(&mut Meta)) -> (Vec<u8>, Vec<u8>) {
+    let mut meta = metadata(&crate::game::mob::data::Data::new(kind).snapshot(), actor, [0.0; 2]);
+    also(&mut meta);
     const NONE: [u32; 3] = [key::SCALE, key::WIDTH, key::HEIGHT];
     meta.entries.retain(|e| !NONE.contains(&e.0));
     for k in NONE {
@@ -2504,7 +2519,7 @@ pub fn shopkeeper(actor: i32, player: i32, pos: [f32; 3]) -> (Vec<u8>, Vec<u8>) 
     let mut b = Vec::with_capacity(160);
     b.zz64(actor as i64);
     b.uvar64(actor as u64);
-    b.str(types::get(ty::VILLAGER).bedrock);
+    b.str(types::get(kind).bedrock);
     b.vec3(pos[0], pos[1] - 3.0, pos[2]);
     b.vec3(0.0, 0.0, 0.0);
     for _ in 0..4 {
@@ -2874,6 +2889,11 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
 /// The actor that shows the name over entity `id`.
 pub fn tag_actor(id: i32) -> i32 {
     id ^ 0x4000_0000
+}
+
+/// The actor of the chest that goes along with a player (`chest_along`).
+pub fn menu_actor(player: i32) -> i32 {
+    tag_actor(player) ^ SECOND
 }
 
 pub fn remove(id: i32) -> (u32, Vec<u8>) {

@@ -85,6 +85,16 @@ fn backlog_room(bytes: usize, span: Duration) -> usize {
     (room as usize).clamp(*BACKLOG.start(), *BACKLOG.end())
 }
 
+/// What a client's answer (`NETWORK_STACK_LATENCY`) is to.
+pub(super) enum Asked {
+    /// How far away it is, or whether it has a menu's chest.
+    Latency,
+    /// `Event::Fence`.
+    Fence(u32),
+    /// `Event::Stamp`.
+    Stamp(u32),
+}
+
 impl Conn {
     /// The client asked for a view distance (`max`: the most it can take, 0 when not said).
     pub(super) fn chunk_radius_request(&mut self, want: i32, max: i32) {
@@ -226,7 +236,7 @@ impl Conn {
         } else if now + early >= self.tune.next_probe && self.tune.unanswered < 2 {
             self.tune.probe = Some(now);
             self.tune.next_probe = now + PROBE_EVERY;
-            self.ask_latency(None);
+            self.ask_latency(Asked::Latency);
         }
         if !self.tune.tuner.epoch_due(now) {
             return;
@@ -274,23 +284,23 @@ impl Conn {
     }
 
     /// Asks the client's game for an answer, which comes after those to all questions before.
-    pub(super) fn ask_latency(&mut self, stamp: Option<u32>) {
+    pub(super) fn ask_latency(&mut self, what: Asked) {
         // (One that never answers.)
         if self.pings.len() >= 64 {
             self.pings.clear();
         }
-        self.pings.push_back(stamp);
+        self.pings.push_back(what);
         self.send(NETWORK_STACK_LATENCY, |b| {
             b.i64_le(0);
             b.bool(true); // needs a response
         });
     }
 
-    /// `Event::Fence`. (Who shares a screen is not asked: the primary's game answers for the
+    /// `Event::Fence` and `Event::Stamp`. (Who shares a screen is not asked: the primary's game answers for the
     /// connection. The anti-cheat gives them longer.)
-    pub(super) fn ask_when_seen(&mut self, stamp: u32) {
+    pub(super) fn ask_when_seen(&mut self, what: Asked) {
         if self.split.sub == 0 && self.stage == Stage::Playing {
-            self.ask_latency(Some(stamp));
+            self.ask_latency(what);
         }
     }
 

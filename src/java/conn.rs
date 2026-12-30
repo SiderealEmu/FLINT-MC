@@ -4288,6 +4288,7 @@ impl Play {
                     self.player_move(*id, *play);
                 }
             }
+            Event::StandsAboard { .. } => {} // for Bedrock
             Event::ItemBroke { id, slot } => {
                 // Entity events 47..=52: main hand, offhand, head, chest, legs, feet.
                 let ev = [47, 48, 52, 51, 50, 49][(*slot as usize).min(5)];

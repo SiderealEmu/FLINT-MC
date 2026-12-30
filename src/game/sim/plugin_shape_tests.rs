@@ -608,3 +608,37 @@ fn a_shape_is_kept() {
     let m = &s.mobs.list[&id];
     assert_eq!((m.kind_id(), m.body.is_some(), c.bones.len()), ("zoo:beetle", true, BONES as usize));
 }
+
+/// Whoever is taken along by a ship does not walk because of that, but by what they do themselves.
+#[test]
+fn sailors_stand_still_on_a_ship_that_sails() {
+    let (mut s, _content) = zoo("shape_sails");
+    let (_, rx) = join(&mut s, [0.5, -60.0, 8.5]);
+    let mut c = Client::new(rx);
+    let raft = super::structure_solid_tests::raft(&mut s, [0.5, -57.5, 0.5], 6);
+    let id = new(&mut s, "zoo:crab", 0.5, 0.5, Some("{NoAI:1b}"));
+    s.mobs.list.get_mut(&id).unwrap().pos[1] = -57.0;
+    let sail = |s: &mut Sim, degrees: f64| {
+        let v = |x, y, z| pl::Vec3 { x, y, z };
+        s.drive_structure(raft, pl::StructureMotion { velocity: v(0.2, 0.0, 0.1), axis: v(0.0, 1.0, 0.0), degrees }).unwrap();
+    };
+    let ticks = |s: &mut Sim, c: &mut Client, n: u32, by: f64| {
+        let mut walked = 0;
+        for _ in 0..n {
+            s.structures_tick();
+            s.mobs.list.get_mut(&id).unwrap().pos[2] += by;
+            step(s, c, 1);
+            walked += shape(s, id).walks as u32;
+        }
+        walked
+    };
+    ticks(&mut s, &mut c, 5, 0.0);
+    let from = s.mobs.list[&id].pos;
+    for degrees in [0.0, 1.0] {
+        sail(&mut s, degrees);
+        assert_eq!(ticks(&mut s, &mut c, 40, 0.0), 0, "{degrees} degrees");
+    }
+    assert!(s.mobs.list[&id].pos[0] > from[0] + 10.0, "it went along");
+    sail(&mut s, 0.0);
+    assert!(ticks(&mut s, &mut c, 20, -0.1) > 15, "it walks aft");
+}

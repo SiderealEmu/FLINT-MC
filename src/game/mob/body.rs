@@ -160,6 +160,8 @@ pub struct Body {
     age: u32,
     /// Where it was a tick ago, and how long it has not gone anywhere.
     at: [f64; 3],
+    /// How far what it stands on took it along since then.
+    carried: [f64; 3],
     still: u8,
     walks: bool,
     /// When it began to walk or stand.
@@ -202,6 +204,7 @@ impl Body {
             first: None,
             age: 0,
             at,
+            carried: [0.0; 3],
             still: STANDS,
             walks: false,
             since: 0,
@@ -529,6 +532,13 @@ impl Mob {
     }
 }
 
+/// The floor took a mob along: it does not walk because of that.
+pub fn carried(m: &mut Mob, by: [f64; 3]) {
+    if let Some(b) = m.rare_mut().and_then(|r| r.body.as_mut()) {
+        b.carried = [0, 1, 2].map(|i| b.carried[i] + by[i]);
+    }
+}
+
 /// One tick of a mob's movements, before its viewers are told anything.
 pub fn tick(m: &mut Mob) {
     let Some(shape) = m.body.as_deref().map(|b| b.shape) else { return };
@@ -548,8 +558,9 @@ pub fn tick(m: &mut Mob) {
     let Some(b) = m.rare_mut().and_then(|r| r.body.as_deref_mut()) else { return };
     b.age += 1;
     b.cues.clear();
-    let went = (at[0] - b.at[0]).powi(2) + (at[2] - b.at[2]).powi(2);
-    let rose = at[1] - b.at[1];
+    let took = std::mem::take(&mut b.carried);
+    let own = [0, 1, 2].map(|i| at[i] - b.at[i] - took[i]);
+    let (went, rose) = (own[0].powi(2) + own[2].powi(2), own[1]);
     b.at = at;
     // (Not when it was carried off or put somewhere else, as a new one is.)
     let by_itself = went < 4.0 && b.age > 1 && !rides;
