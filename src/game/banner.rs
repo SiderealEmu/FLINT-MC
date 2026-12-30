@@ -159,17 +159,31 @@ pub fn layers_tag(layers: &[(u16, u8)]) -> Tag {
 
 /// Whether these are the ominous banner's layers (Bedrock draws that one from its `Type`).
 pub fn is_ominous(layers: &[(u16, u8)]) -> bool {
-    const OMINOUS: [(&str, &str); 8] = [
-        ("rhombus", "cyan"),
-        ("stripe_bottom", "light_gray"),
-        ("stripe_center", "gray"),
-        ("border", "light_gray"),
-        ("stripe_middle", "black"),
-        ("half_horizontal", "light_gray"),
-        ("circle", "light_gray"),
-        ("border", "black"),
-    ];
     layers.len() == OMINOUS.len() && layers.iter().zip(OMINOUS).all(|(&(p, d), (pn, dn))| patterns()[p as usize] == pn && DYES[d as usize] == dn)
+}
+
+const OMINOUS: [(&str, &str); 8] = [
+    ("rhombus", "cyan"),
+    ("stripe_bottom", "light_gray"),
+    ("stripe_center", "gray"),
+    ("border", "light_gray"),
+    ("stripe_middle", "black"),
+    ("half_horizontal", "light_gray"),
+    ("circle", "light_gray"),
+    ("border", "black"),
+];
+
+/// The other way of [`bedrock_patterns`]: the layers of a banner's data there, if it has any.
+pub fn from_bedrock(c: &Compound) -> Option<Vec<(u16, u8)>> {
+    if c.int("Type") == Some(1) {
+        return OMINOUS.iter().map(|(p, d)| Some((pattern_id(p)?, dye_id(d)?))).collect();
+    }
+    let layer = |p: &Tag| {
+        let p = p.as_compound()?;
+        Some((by_bedrock_code(p.str("Pattern")?)?, (15 - p.int("Color")?).clamp(0, 15) as u8))
+    };
+    let layers: Vec<_> = c.list("Patterns")?.iter().filter_map(layer).collect();
+    (!layers.is_empty()).then_some(layers)
 }
 
 /// Bedrock's `Patterns` list (colours count down from 15) and `Type` for these layers.

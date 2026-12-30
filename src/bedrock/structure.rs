@@ -2,7 +2,7 @@
 //! Export button writes them to a file, and its Load mode draws them. Laid out as Mojang's
 //! server 1.26.71 answers.
 
-use super::item::disk_nbt;
+use super::item::saved_nbt as disk_nbt;
 use crate::command::snbt::to_snbt;
 use crate::data::{bedrock_states, blocks::registry};
 use crate::game::container::read_items;

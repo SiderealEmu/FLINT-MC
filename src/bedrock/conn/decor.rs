@@ -134,7 +134,7 @@ fn frame_actor(glow: bool, pos: BlockAt, item: &ItemStack, rotation: i32) -> Com
 
 /// Bedrock's name for a painting: the older pictures are spelled `SkullAndRoses`, the
 /// newer ones as in Java.
-fn motive(variant: i32) -> String {
+pub(crate) fn motive(variant: i32) -> String {
     const OLD: [&str; 30] = [
         "kebab",
         "aztec",
