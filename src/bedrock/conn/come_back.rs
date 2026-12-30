@@ -13,7 +13,7 @@
 //! The game keeps their place meanwhile (game/sim/returning.rs).
 
 use super::*;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 
 /// How long it may take until they are back: leaving the world, new packs, a slow line.
 const PATIENCE: Duration = Duration::from_secs(120);

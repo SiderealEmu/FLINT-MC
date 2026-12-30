@@ -257,10 +257,6 @@ impl Raid {
         let i = list.iter().position(|m| m.id == id)?;
         Some(list.remove(i))
     }
-
-    fn wave_of(&self, id: i32) -> Option<i32> {
-        self.waves.iter().find(|(_, l)| l.iter().any(|m| m.id == id)).map(|(&w, _)| w)
-    }
 }
 
 fn uuid_of(t: &Tag) -> Option<Uuid> {
@@ -1300,15 +1296,12 @@ fn raid_raider(t: u16, raid: i32, wave: i32, pos: [i32; 3], odds: f32, leader: b
 #[cfg(test)]
 #[derive(Debug)]
 pub(in crate::game::sim) struct RaidState {
-    pub cooldown: i32,
     pub total_health: f32,
     /// (wave, mob id), by wave.
     pub members: Vec<(i32, i32)>,
     pub heroes: Vec<Uuid>,
     pub bar_players: Vec<i32>,
     pub bar_progress: f32,
-    pub bar_visible: bool,
-    pub ticks_active: i64,
 }
 
 #[cfg(test)]
@@ -1316,14 +1309,11 @@ impl Sim {
     pub(in crate::game::sim) fn raid_state(&self, id: i32) -> Option<RaidState> {
         let r = self.mobs.raids.list.get(&id)?;
         Some(RaidState {
-            cooldown: r.cooldown,
             total_health: r.total_health,
             members: r.waves.iter().flat_map(|(&w, l)| l.iter().map(move |m| (w, m.id))).collect(),
             heroes: r.heroes.clone(),
             bar_players: r.bar.players.clone(),
             bar_progress: r.bar.progress,
-            bar_visible: r.bar.visible,
-            ticks_active: r.ticks_active,
         })
     }
 

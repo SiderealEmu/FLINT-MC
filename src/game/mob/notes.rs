@@ -77,10 +77,10 @@ impl Notes {
     /// Bring what will be compared to this core.
     #[inline]
     pub fn fetch(&self) {
-        self.areas.first().map_or((), crate::game::crew::fetch);
-        self.item_areas.first().map_or((), crate::game::crew::fetch);
-        self.ids.first().map_or((), crate::game::crew::fetch);
-        self.chunks.first().map_or((), crate::game::crew::fetch);
+        self.areas.first().into_iter().for_each(crate::game::crew::fetch);
+        self.item_areas.first().into_iter().for_each(crate::game::crew::fetch);
+        self.ids.first().into_iter().for_each(crate::game::crew::fetch);
+        self.chunks.first().into_iter().for_each(crate::game::crew::fetch);
     }
 
     /// Take over what `new` has, in no more room than that needs: every mob keeps its notes.

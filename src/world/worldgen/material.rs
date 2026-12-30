@@ -199,6 +199,7 @@ struct Case {
     block: Option<u16>,
 }
 
+#[cfg(test)]
 pub(crate) fn block_state(s: &str) -> Result<u16, String> {
     let (name, props) = match s.split_once('[') {
         Some((n, p)) => (n, p.trim_end_matches(']')),

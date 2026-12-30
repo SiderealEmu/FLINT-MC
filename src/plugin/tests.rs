@@ -1740,7 +1740,7 @@ fn plugins_look_after_single_players() {
     let mut rt = start(&dir, &mut g);
     let cmds = rt.take_commands().expect("commands");
     let steve = g.get(1).unwrap();
-    let mut run = |rt: &mut Runtime, g: &mut Mock, name: &str, a: &[&str]| {
+    let run = |rt: &mut Runtime, g: &mut Mock, name: &str, a: &[&str]| {
         assert!(rt.on_command(g, command(&cmds, name), CommandSender::Player(steve.clone()), &args(a)));
         g.take()
     };
@@ -2687,7 +2687,7 @@ fn sandbox_holds_against_a_misbehaving_plugin() {
     let mut rt = Runtime::load(&Settings { timeout_ms: 300, ..settings(&dir) }).unwrap();
     rt.enable_all(&mut g);
     let cmds = rt.take_commands().unwrap();
-    let mut run = |rt: &mut Runtime, g: &mut Mock, name: &str| {
+    let run = |rt: &mut Runtime, g: &mut Mock, name: &str| {
         let t = Instant::now();
         rt.on_command(g, command(&cmds, name), CommandSender::Console, &[]);
         (g.take(), t.elapsed())
@@ -2972,7 +2972,7 @@ fn graves_keep_what_the_dead_had() {
     let sword = stack("minecraft:diamond_sword", 1);
 
     // A bond takes something in the hand, and three levels.
-    let mut bind = |rt: &mut Runtime, g: &mut Mock, held_item: Option<ItemStack>, level: i32| {
+    let bind = |rt: &mut Runtime, g: &mut Mock, held_item: Option<ItemStack>, level: i32| {
         let who = Player { held_item, level, ..steve.clone() };
         assert!(rt.on_command(g, command(&cmds, "soulbound"), CommandSender::Player(who), &[]));
         (g.take().join("|"), g.inv.get(&1).and_then(|inv| inv[0].clone()))

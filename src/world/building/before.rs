@@ -6,7 +6,7 @@ use crate::data::blocks::registry;
 use crate::data::items;
 use crate::game::banner::DYES;
 use crate::nbt::{Compound, Tag};
-use crate::world::worldgen::feature::level::{has_prop, prop_value, with_prop};
+use crate::world::worldgen::feature::level::with_prop;
 
 /// What these files were written by: 1.12.2.
 const VERSION: i32 = 1343;

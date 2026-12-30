@@ -3491,10 +3491,10 @@ impl Worlds {
         opening.store(true, Ordering::Release);
         *self.others[d.index() - 1].failed.lock() = None;
         let copies: Vec<usize> = source.iter().flat_map(|s| [s.from, d]).filter(|&d| d != dim::Dim::Overworld).map(|d| d.index() - 1).collect();
-        copies.iter().for_each(|&i| drop(self.others[i].copies.fetch_add(1, Ordering::AcqRel)));
+        copies.iter().for_each(|&i| _ = self.others[i].copies.fetch_add(1, Ordering::AcqRel));
         let copying = source.is_some();
         let undo = copies.clone();
-        let done = |w: &Worlds, copies: &[usize]| copies.iter().for_each(|&i| drop(w.others[i].copies.fetch_sub(1, Ordering::AcqRel)));
+        let done = |w: &Worlds, copies: &[usize]| copies.iter().for_each(|&i| _ = w.others[i].copies.fetch_sub(1, Ordering::AcqRel));
         let (held, begun) = std::sync::mpsc::channel();
         let opens = std::thread::Builder::new().name("open-world".into()).spawn(move || {
             let place = &worlds.others[d.index() - 1];
@@ -3851,7 +3851,7 @@ mod tests {
         let blocks = |w: &World, p| w.read_chunk(p, |c| (0..height()).flat_map(|y| (0..256).map(move |i| (y, i))).map(|(y, i)| c.get(i & 15, y, i >> 4)).collect::<Vec<_>>());
         let was = blocks(&w, broken);
         w.save_all();
-        (0..3).for_each(|_| drop(w.unload_idle(0)));
+        (0..3).for_each(|_| _ = w.unload_idle(0));
         let raw = w.store.lock().read_raw(broken.x, broken.z).unwrap().unwrap();
         let mut c = nbt::read_root(&raw.unpack().unwrap()).unwrap();
         let Some(Tag::List(_, sections)) = c.get_mut("sections") else { panic!("it has sections") };
@@ -3864,7 +3864,7 @@ mod tests {
         assert_eq!(old::how_far(&bytes), Some(old::Done::Full));
         w.store.lock().write(broken.x, broken.z, &bytes).unwrap();
         assert!(blocks(&w, beside).contains(&ids::GRASS_BLOCK));
-        (0..3).for_each(|_| drop(w.unload_idle(0)));
+        (0..3).for_each(|_| _ = w.unload_idle(0));
         assert!(blocks(&w, broken) == was);
         let _ = std::fs::remove_dir_all(&dir);
     }

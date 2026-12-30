@@ -297,6 +297,7 @@ pub const HURT_BY_FALL: i32 = 5;
 
 /// The damage cause a Bedrock hurt event carries (the client picks a burning, drowning or
 /// freezing player's cry by it). Numbers from Mojang's server (bedrock_diff `hurtcause`).
+#[allow(non_upper_case_globals)] // the kinds are named as vanilla names them
 pub fn hurt_cause(kind: DamageKind) -> i32 {
     use crate::game::damage::kinds::*;
     match kind {
@@ -3897,7 +3898,7 @@ mod tests {
             data.set_int(m::ENTITY_POSE, pose::SLEEPING);
             data.set(m::LIVING_ENTITY_SLEEPING_POS, Value::Pos(Some([100, 64, 8])));
             data.set_bed_facing(Some(facing));
-            let mut told = |shown: &mut Shown, u: &MobUpdate| {
+            let told = |shown: &mut Shown, u: &MobUpdate| {
                 let mut out = Vec::new();
                 update(u, shown, &mut out);
                 out.iter().map(|(pid, _)| *pid).filter(|p| *p != UPDATE_ATTRIBUTES).collect::<Vec<_>>()
@@ -4167,7 +4168,7 @@ mod tests {
         let mut s = spawn(d.clone());
         (s.vehicle, s.pos) = (Some(8), [0.5, 64.5, 0.5]);
         let mut shown = Shown::of(&s, false);
-        let mut tell = |shown: &mut Shown, u: MobUpdate| {
+        let tell = |shown: &mut Shown, u: MobUpdate| {
             let mut out = Vec::new();
             update(&u, shown, &mut out);
             assert!(out.is_empty());
@@ -4376,7 +4377,7 @@ mod tests {
         change(&mut often, &d, 0);
         d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.0, 0.0, 1.0]);
         assert_eq!(change(&mut often, &d, 0), [SET_ACTOR_DATA]);
-        let mut change = |shown: &mut Shown, d: &Synced, dirty: u64| {
+        let change = |shown: &mut Shown, d: &Synced, dirty: u64| {
             shown.held.as_mut().unwrap().calm();
             change(shown, d, dirty)
         };

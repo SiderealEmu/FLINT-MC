@@ -1257,7 +1257,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                                     let _ = reply.send(());
                                     return;
                                 }
-                                Some(ToGame::Stop { reply }) | Some(ToGame::Save { reply }) => {
+                                Some(ToGame::Stop { reply }) => {
                                     let _ = reply.send(());
                                 }
                                 Some(ToGame::ServerCommand { reply, .. }) => {
@@ -1378,6 +1378,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
 }
 
 impl Sim {
+    #[cfg(test)]
     fn new(world: Arc<World>, online: Arc<AtomicUsize>, settings: Settings) -> Sim {
         Sim::with_worlds(crate::world::Worlds::new(world), online, settings)
     }
@@ -3156,13 +3157,6 @@ impl Sim {
                 }
             }
             ToGame::Stop { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } => {} // handled by the game loop
-            ToGame::Save { reply } => {
-                self.each_level(|s| s.save_mobs(true));
-                self.save_all_blocking();
-                self.save_cmd();
-                crate::files::settle(true);
-                let _ = reply.send(());
-            }
             ToGame::Hold { dirs, reply } => _ = reply.send(self.this_moment(dirs)),
             ToGame::KeepHistory(pen) => self.log = Some(Box::new(history::Scribe::new(pen))),
             ToGame::Tell { who, text } => {
@@ -6597,6 +6591,7 @@ impl Sim {
         p.health_dirty = true;
         let at = p.died_here();
         p.send(Event::YouDied { message: Arc::new(message.clone()), at });
+        self.forgiven_in_death(id);
         self.player_loot(id, blow);
         let (pos, drops, xp) = self.part_with_belongings(id, keep, blow.attacker);
         if shown {
@@ -6621,6 +6616,22 @@ impl Sim {
         self.plugin_death(id, &message.to_plain());
         self.combat_recheck(id);
         self.env_sync(id);
+    }
+
+    /// `ServerPlayer.tellNeutralMobsThatIDied`: with forgive_dead_players, the neutral mobs around are no
+    /// longer angry at the player who died.
+    fn forgiven_in_death(&mut self, id: i32) {
+        if !self.rules.bool("forgive_dead_players") {
+            return;
+        }
+        let Some((uuid, at)) = self.players.get(&id).map(|p| (p.snap.uuid, [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z].map(f64::floor))) else { return };
+        let area = Aabb { min: [at[0] - 32.0, at[1] - 10.0, at[2] - 32.0], max: [at[0] + 33.0, at[1] + 11.0, at[2] + 33.0] };
+        let angry: Vec<i32> = self.mobs.list.near_that(&area, None, |m| m.angry_at == Some(uuid)).into_iter().map(|m| m.id).collect();
+        for m in angry {
+            if let Some(m) = self.mobs.list.get_mut(&m) {
+                mob::kinds::tame::stop_being_angry(m);
+            }
+        }
     }
 
     /// What a new body knows nothing of (`PlayerList.respawn` makes a new player), after death

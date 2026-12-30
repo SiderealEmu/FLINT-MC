@@ -303,7 +303,7 @@ fn players_are_ready_once_they_see_the_world() {
     s.handle(ToGame::Loaded { id: first });
     assert!(sees(&told(&mut s, &mut rx)).is_empty());
 
-    let mut comes = |s: &mut TestSim, edition: Edition| {
+    let comes = |s: &mut TestSim, edition: Edition| {
         let (id, _) = join(s, [0.5, -60.0, 4.5]);
         s.players.get_mut(&id).unwrap().snap.edition = edition;
         s.players.get_mut(&id).unwrap().spawn_protection = 60;

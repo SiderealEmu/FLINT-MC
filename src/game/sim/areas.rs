@@ -15,9 +15,9 @@
 
 use super::levels::Level;
 use super::*;
-use crate::world::areas::{Split, TILE, tile_of};
+use crate::world::areas::{Split, TILE};
 use rustc_hash::FxHashMap;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hash};
 
 /// The levels of all areas, that of what is in none of them first. (One that is not here is being

@@ -295,7 +295,7 @@ mod tests {
         let items = vec![("gems".to_string(), item("ruby", "Ruby"))];
         let mut left = Vec::new();
         // (One like another costs nothing.)
-        let mut like = |name: &str, size: f32| {
+        let like = |name: &str, size: f32| {
             let mut b = board(name, 64);
             b.1.places[0].size = size;
             b

@@ -45,7 +45,7 @@ pub enum Carried {
     /// It was built for this version, or is no Flint plugin at all.
     AsItIs,
     /// It was built for the version named, and is wrapped up for this one.
-    From(String, Vec<u8>),
+    From(#[allow(dead_code)] String, Vec<u8>),
 }
 
 /// The older version a plugin was built for, if any, from the versions of the plugin API there are

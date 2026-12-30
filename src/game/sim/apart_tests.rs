@@ -118,7 +118,7 @@ fn picture(s: &mut Sim, places: &[Place], way: Way, tick: usize, heard: &mut [Rx
             s.enter(d);
         }
         let mut dice = Vec::new();
-        s.in_each_area(d, |s| dice.push(fastrand::get_seed()));
+        s.in_each_area(d, |_| dice.push(fastrand::get_seed()));
         if let Some(Some(a)) = s.areas.get(d.index()) {
             if a.here.is_none() {
                 dice.extend(a.parts.iter().flatten().map(|l| l.dice));

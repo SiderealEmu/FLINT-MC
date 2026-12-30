@@ -595,16 +595,16 @@ mod tests {
     }
 
     /// A key as Minecraft's authorization service has them, and its public half as Flint keeps it.
-    fn service_key() -> (rsa::RsaPrivateKey, RsaKey) {
+    fn service_key() -> (rsa::PrivateKey, RsaKey) {
         use p384::elliptic_curve::common::getrandom::SysRng;
         use rsa::traits::PublicKeyParts;
-        let key = rsa::RsaPrivateKey::new(&mut SysRng, 2048).unwrap();
+        let key = rsa::PrivateKey::new(&mut SysRng, 2048).unwrap();
         // With zeros in front, which a key service may leave there.
         let public = rsa_key([&[0], &key.n_bytes()[..]].concat(), [&[0], &key.e_bytes()[..]].concat());
         (key, public)
     }
 
-    fn rs256(key: &rsa::RsaPrivateKey, said: &str) -> Vec<u8> {
+    fn rs256(key: &rsa::PrivateKey, said: &str) -> Vec<u8> {
         use rsa::sha2::Digest as _;
         key.sign(rsa::Pkcs1v15Sign::new::<rsa::sha2::Sha256>(), &rsa::sha2::Sha256::digest(said)).unwrap()
     }

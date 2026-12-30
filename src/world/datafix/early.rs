@@ -4,7 +4,7 @@
 //! names of blocks: a file that does not say its version goes through them, too.
 
 use super::items::id;
-use super::{blocks, compound, on, rename, string, walk, Do, Do::{All, BlockEntity, Each, Entity, Rename}, Fields, Kind::*};
+use super::{blocks, compound, rename, string, walk, Do, Do::{All, BlockEntity, Each, Entity, Rename}, Fields, Kind::*};
 use crate::nbt::{Compound, Tag};
 
 type Names = &'static [(&'static str, &'static str)];

@@ -338,7 +338,7 @@ mod tests {
         let at = [0, -60, 0];
         s.set_block_flags(at, sprout, fl::ALL);
         s.console_command("setblock 0 -59 0 minecraft:stone", false);
-        let mut feed = |s: &mut Sim, y: i32| {
+        let feed = |s: &mut Sim, y: i32| {
             s.use_item_on(id, 0, 0, y, 0, 1, [0.5, 0.5, 0.5], false);
             s.players[&id].inv.held().count
         };
@@ -499,7 +499,7 @@ mod tests {
         }
         s.set_block_flags(row(2), st("oak_leaves", &[("distance", "2"), ("persistent", "false"), ("waterlogged", "false")]), fl::ALL);
         s.set_block_flags([0, -50, 9], leaves("true"), fl::ALL);
-        let mut all = |s: &mut Sim| {
+        let all = |s: &mut Sim| {
             for x in (1..8).filter(|&x| x != 2) {
                 let state = s.bs(row(x));
                 if state == leaves("false") {

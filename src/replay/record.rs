@@ -235,11 +235,6 @@ impl Recorder {
         self.state.done.load(Relaxed)
     }
 
-    /// How large the file is by now.
-    pub fn size(&self) -> u64 {
-        self.state.size.load(Relaxed)
-    }
-
     #[cfg(test)]
     pub fn gate(&self) -> Arc<parking_lot::Mutex<()>> {
         self.state.gate.clone()

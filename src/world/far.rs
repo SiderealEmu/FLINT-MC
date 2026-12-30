@@ -613,7 +613,7 @@ mod tests {
         assert!(Arc::ptr_eq(&shown, &direct));
         // A tower is built on it, at its very side.
         let (gold, base) = (crate::data::blocks::registry().block("gold_block").unwrap().default, real.heightmaps.get(chunk::HM_WORLD_SURFACE, 0) as i32 + crate::world::min_y());
-        (base..base + 60).for_each(|y| drop(w.set_block(center.x * 16, y, center.z * 16, gold)));
+        (base..base + 60).for_each(|y| _ = w.set_block(center.x * 16, y, center.z * 16, gold));
         let real = w.read_chunk(center, |c| c.clone());
         // Saved and unloaded, it is shown from disk without being loaded again.
         assert!(w.save_all() >= 1);

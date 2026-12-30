@@ -1593,11 +1593,6 @@ impl TemplatePiece {
             w.set(j.pos, final_state(nbt).unwrap_or(blocks().s_air), 3);
         }
     }
-
-    pub fn move_by(&mut self, dx: i32, dy: i32, dz: i32) {
-        self.b.bb.move_by(dx, dy, dz);
-        self.pos = self.pos.offset(dx, dy, dz);
-    }
 }
 
 #[cfg(test)]

@@ -16,14 +16,14 @@ This guide walks you through setting up a Flint server from scratch so both Java
 7. [Open your server to the internet](#7-open-your-server-to-the-internet)
 8. [Enable block history and rollbacks](#8-enable-block-history-and-rollbacks)
 9. [Add plugins](#9-add-plugins)
-10. [Update Flint](#10-update-flint)
+10. [Update Flint](#10-update)
 11. [Troubleshooting](#11-troubleshooting)
 
 ## 1. Download Flint
 
 Create a dedicated folder for your server (e.g., `~/Flint`). Flint stores its world, config, logs, plugins, and backups inside this directory.
 
-On macOS, skip ahead to [Step 2 (macOS)](#macos) — downloading via Terminal avoids macOS quarantine warnings. On Windows or Linux, grab the binary from the [latest release](https://github.com/SiderealEmu/FLINT-MC/releases/latest) under **Assets**:
+On macOS, skip ahead to [Step 2 (macOS)](#mac) — downloading via Terminal avoids macOS quarantine warnings. On Windows or Linux, grab the binary from the [latest release](https://github.com/SiderealEmu/FLINT-MC/releases/latest) under **Assets**:
 
 | Platform | File |
 | --- | --- |

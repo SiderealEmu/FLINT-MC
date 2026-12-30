@@ -521,9 +521,6 @@ impl Scoreboard {
         self.dirty |= had;
         Some((had, *left))
     }
-    pub fn has_holder(&self, holder: &Holder) -> bool {
-        self.holders.contains_key(holder)
-    }
     pub fn no_holders(&self) -> bool {
         self.holders.is_empty()
     }
@@ -578,7 +575,7 @@ impl Scoreboard {
         let i = self.sides.teams.iter().position(|t| t.name == name)?;
         let sides = self.sides();
         let t = sides.teams.remove(i);
-        t.members.iter().for_each(|m| drop(sides.on.remove(&Holder::of(m))));
+        t.members.iter().for_each(|m| _ = sides.on.remove(&Holder::of(m)));
         sides.on.values_mut().filter(|at| **at > i).for_each(|at| *at -= 1);
         self.team_order.remove(name);
         self.dirty = true;

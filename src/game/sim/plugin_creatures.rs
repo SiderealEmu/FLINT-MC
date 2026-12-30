@@ -4,8 +4,8 @@
 
 use super::*;
 use crate::game::mob::kinds::{animal, horse, tame};
-use crate::game::mob::types_gen::{attr, base, id as ty};
-use crate::game::mob::{Leash, Mob, MobType, convert, leash, pickup, slot};
+use crate::game::mob::types_gen::{base, id as ty};
+use crate::game::mob::{Leash, Mob, convert, leash, pickup, slot};
 use crate::plugin::{self as pl, Ev};
 
 /// Longer than anything in the game takes, and still a number of ticks everywhere.

@@ -83,7 +83,6 @@ struct B {
     replaceable_by_mushrooms: &'static Bits,
     supports_bamboo: &'static Bits,
     beneath_bamboo: &'static Bits,
-    base_stone: &'static Bits,
 }
 
 use crate::data::reloaded::Reloaded;
@@ -111,7 +110,6 @@ fn b() -> &'static B {
         replaceable_by_mushrooms: tag("replaceable_by_mushrooms"),
         supports_bamboo: tag("supports_bamboo"),
         beneath_bamboo: tag("beneath_bamboo_podzol_replaceable"),
-        base_stone: tag("base_stone_overworld"),
     })
 }
 
