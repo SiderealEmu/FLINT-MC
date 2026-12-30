@@ -58,6 +58,7 @@ pub fn ignite(m: &mut Mob) {
     m.data.set_bool(meta::CREEPER_IS_IGNITED, true);
 }
 /// The current swell (0 to the fuse length).
+#[cfg(test)]
 pub fn swell(m: &mut Mob) -> i32 {
     *state(m).0
 }

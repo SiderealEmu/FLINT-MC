@@ -370,14 +370,11 @@ pub fn in_tag(s: u16, t: &Bits) -> bool {
 /// Block indices and tags the feature code checks often.
 pub struct Blocks {
     pub air: u16,
-    pub cave_air: u16,
-    pub void_air: u16,
     pub water: u16,
     pub lava: u16,
     pub bedrock: u16,
     pub leaves: &'static Bits,
     pub logs: &'static Bits,
-    pub dirt: &'static Bits,
     pub s_air: u16,
     pub s_cave_air: u16,
     pub s_void_air: u16,
@@ -389,14 +386,11 @@ pub fn blocks() -> &'static Blocks {
     static B: Reloaded<Blocks> = Reloaded::new();
     B.get_or_init(|| Blocks {
         air: block_index("air"),
-        cave_air: block_index("cave_air"),
-        void_air: block_index("void_air"),
         water: block_index("water"),
         lava: block_index("lava"),
         bedrock: block_index("bedrock"),
         leaves: tag("leaves"),
         logs: tag("logs"),
-        dirt: tag("dirt"),
         s_air: default_state("air"),
         s_cave_air: default_state("cave_air"),
         s_void_air: default_state("void_air"),
@@ -1077,7 +1071,7 @@ impl<'a> Region<'a> {
     }
 }
 
-/// Debugging aid for tests: FLINT_TRACE=x0,y0,z0,x1,y1,z1 prints every write in that box.
+// Debugging aid for tests: FLINT_TRACE=x0,y0,z0,x1,y1,z1 prints every write in that box.
 #[cfg(test)]
 thread_local! {
     /// What is placing blocks now (feature or structure), for FLINT_TRACE.
@@ -1370,12 +1364,6 @@ impl Bin {
             Bin::Tree(t) => t.order.len(),
         }
     }
-    fn to_vec(&self) -> Vec<P> {
-        match self {
-            Bin::List(v) => v.clone(),
-            Bin::Tree(t) => t.points().collect(),
-        }
-    }
 }
 
 impl JSet {
@@ -1456,19 +1444,6 @@ impl JSet {
         if self.members.len() > self.buckets.len() * 3 / 4 {
             self.grow();
         }
-        true
-    }
-
-    /// Removes a position (tree bins keep their order; vanilla's re-balancing on removal is
-    /// not modelled, no feature removes from these sets).
-    pub fn remove(&mut self, p: P) -> bool {
-        if !self.members.remove(&p) {
-            return false;
-        }
-        let i = Self::spread(p) & (self.buckets.len() - 1);
-        let mut v = self.buckets[i].to_vec();
-        v.retain(|q| *q != p);
-        self.buckets[i] = Bin::List(v);
         true
     }
 

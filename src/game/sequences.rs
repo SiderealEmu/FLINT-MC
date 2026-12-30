@@ -371,7 +371,7 @@ mod tests {
     #[test]
     fn loot_comes_as_in_vanilla() {
         let s = Arc::new(world());
-        let mut roll = |table: &str| -> Vec<(u8, &'static str)> {
+        let roll = |table: &str| -> Vec<(u8, &'static str)> {
             let ctx = loot::Ctx { origin: Some([0.5, 100.5, 0.5]), random: s.dice(), ..Default::default() };
             loot::roll(table, &ctx).iter().map(|i| (i.count, i.info().name)).collect()
         };

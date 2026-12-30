@@ -302,7 +302,7 @@ mod tests {
     #[test]
     fn a_sprint_out_of_a_frozen_game() {
         let mut t = sim("frozen-sprint");
-        let mut ran = |t: &mut crate::game::sim::Sim, c: &str| {
+        let ran = |t: &mut crate::game::sim::Sim, c: &str| {
             t.console_command(c, false);
             (0..12).filter(|_| t.tick_rate_begin()).count()
         };

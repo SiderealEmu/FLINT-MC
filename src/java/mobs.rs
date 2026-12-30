@@ -14,11 +14,9 @@ use crate::plugin::{content, models};
 
 /// Clientbound play packet ids (26.4.1) used only here.
 pub mod id {
-    pub const ANIMATE: i32 = 3;
     pub const DAMAGE_EVENT: i32 = 26;
     pub const ENTITY_POSITION_SYNC: i32 = 36;
     pub const TELEPORT_ENTITY: i32 = 129;
-    pub const HURT_ANIMATION: i32 = 44;
     pub const MOVE_ENTITY_POS: i32 = 55;
     pub const MOVE_ENTITY_POS_ROT: i32 = 56;
     pub const MOVE_MINECART_ALONG_TRACK: i32 = 57;
@@ -370,7 +368,7 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
                 b.var(*id);
                 if *pos {
                     // 26.x VecDelta: three shorts of 1/4096 block, for each step if there are any.
-                    let mut delta = |b: &mut Vec<u8>, from: [f64; 3], to: [f64; 3]| {
+                    let delta = |b: &mut Vec<u8>, from: [f64; 3], to: [f64; 3]| {
                         for k in 0..3 {
                             // VecDeltaCodec: Math.round(v * 4096).
                             let enc = |v: f64| (v * 4096.0 + 0.5).floor() as i64;

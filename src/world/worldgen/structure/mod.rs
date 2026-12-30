@@ -495,7 +495,7 @@ impl State {
         let mut r = Random::legacy(0);
         r.set_large_feature_with_salt(self.seed, gx, gz, s.salt);
         let limit = spacing - separation;
-        let mut eval = |r: &mut Random| if triangular { (r.next_int_bound(limit) + r.next_int_bound(limit)) / 2 } else { r.next_int_bound(limit) };
+        let eval = |r: &mut Random| if triangular { (r.next_int_bound(limit) + r.next_int_bound(limit)) / 2 } else { r.next_int_bound(limit) };
         let x = eval(&mut r);
         let z = eval(&mut r);
         (gx * spacing + x, gz * spacing + z)
@@ -1028,6 +1028,7 @@ pub fn generate_anywhere(g: &Generator, d: usize, cx: i32, cz: i32) -> Option<St
 
 /// The structure starts of a chunk (`createStructures`): at most one per structure (a later
 /// set's start replaces an earlier one of the same structure, as in vanilla's map).
+#[cfg(test)]
 pub fn starts(g: &Generator, state: &State, cx: i32, cz: i32) -> Vec<Start> {
     starts_of_steps(g, state, cx, cz, u32::MAX)
 }

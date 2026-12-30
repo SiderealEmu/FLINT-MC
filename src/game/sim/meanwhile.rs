@@ -20,7 +20,7 @@ use super::*;
 use crate::game::crew::{Crew, Later, crew};
 use crate::game::mob::poi::Poi;
 use crate::game::mob::view::Region;
-use crate::game::mob::{self, Mob, Scene};
+use crate::game::mob::{Mob, Scene};
 use parking_lot::{Mutex, RwLock};
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::{Deref, DerefMut};

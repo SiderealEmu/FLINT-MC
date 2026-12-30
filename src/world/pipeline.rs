@@ -100,7 +100,7 @@ struct Slot {
 
 enum Job {
     /// Find which chunks a request needs and queue their steps.
-    Plan(ChunkPos, u64),
+    Plan(ChunkPos),
     Terrain(ChunkPos),
     Features(ChunkPos),
     Full(ChunkPos),
@@ -331,11 +331,8 @@ fn around(p: ChunkPos, r: i32) -> impl Iterator<Item = ChunkPos> {
 }
 
 impl Pipeline {
-    pub fn new(generator: Generator, threads: usize) -> Arc<Self> {
-        Self::with_structures(generator, threads, true)
-    }
-
     /// `structures`: whether new chunks get structures (villages, temples, ...).
+    #[cfg(test)]
     pub fn with_structures(generator: Generator, threads: usize, structures: bool) -> Arc<Self> {
         Self::for_dim(generator, threads, structures, super::dim::Dim::Overworld)
     }
@@ -591,7 +588,7 @@ impl Pipeline {
             g.wanted.insert(pos, AHEAD);
             g.ahead = Some(pos);
         }
-        self.run(Job::Plan(pos, AHEAD));
+        self.run(Job::Plan(pos));
         loop {
             let go = go_on();
             let mut g = self.inner.lock();
@@ -672,6 +669,7 @@ impl Pipeline {
     }
 
     /// Whether a request for this chunk is outstanding.
+    #[cfg(test)]
     pub fn is_wanted(&self, pos: ChunkPos) -> bool {
         self.inner.lock().wanted.contains_key(&pos)
     }
@@ -864,8 +862,8 @@ impl Pipeline {
     /// The most urgent step that can run now, marking the chunks it uses busy.
     /// `held`: but for chunks that only players in a hurry are near.
     fn next_job(g: &mut Inner, held: bool) -> Option<Job> {
-        if let Some((p, prio)) = g.plan_q.pop_front() {
-            return Some(Job::Plan(p, prio));
+        if let Some((p, _)) = g.plan_q.pop_front() {
+            return Some(Job::Plan(p));
         }
         if let Some(j) = Self::next_step(g, 0..if held { PASSED } else { AHEAD }) {
             return Some(j);
@@ -1009,7 +1007,7 @@ impl Pipeline {
     /// One step.
     fn run(&self, job: Job) {
         match job {
-            Job::Plan(pos, _) => {
+            Job::Plan(pos) => {
                 // (Its rank may be another by now, or the request was called off: `trim`.)
                 let Some(prio) = self.inner.lock().wanted.get(&pos).copied() else { return };
                 // Generated before and dropped here: the world has it (memory or disk).

@@ -42,7 +42,6 @@ pub(super) struct BlockHit {
     pub pos: [f64; 3],
     pub block: P,
     pub face: u8,
-    pub inside: bool,
     /// Not a block, but the end of the world (`BlockHitResult.isWorldBorderHit`).
     pub border: bool,
     /// Not a block of the world, but one of a moving structure (`block` is the place behind
@@ -249,7 +248,7 @@ fn or_border(world: &World, from: [f64; 3], to: [f64; 3], hit: Option<BlockHit>)
     let to = hit.map_or(to, |h| h.pos);
     let Some(pos) = world.border().stops(from, to) else { return hit };
     let face = facing_back([from[0] - to[0], from[1] - to[1], from[2] - to[2]]);
-    Some(BlockHit { pos, block: pos.map(|v| v.floor() as i32), face, inside: false, border: true, aboard: None })
+    Some(BlockHit { pos, block: pos.map(|v| v.floor() as i32), face, border: true, aboard: None })
 }
 
 pub(super) fn arrow_tip(m: &Mob) -> Aabb {
@@ -323,7 +322,7 @@ pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64
         let tp = [from[0] + diff[0] * 0.001, from[1] + diff[1] * 0.001, from[2] + diff[2] * 0.001];
         let inside = boxes.iter().any(|b| (0..3).all(|a| tp[a] - o[a] >= b[a] as f64 && tp[a] - o[a] < b[a + 3] as f64));
         if inside {
-            return Some(BlockHit { pos: tp, block: p, face: facing_back(diff), inside: true, border: false, aboard: None });
+            return Some(BlockHit { pos: tp, block: p, face: facing_back(diff), border: false, aboard: None });
         }
         let mut best: Option<(f64, u8)> = None;
         for b in boxes {
@@ -335,7 +334,7 @@ pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64
                 }
             }
         }
-        best.map(|(t, f)| BlockHit { pos: [from[0] + diff[0] * t, from[1] + diff[1] * t, from[2] + diff[2] * t], block: p, face: f, inside: false, border: false, aboard: None })
+        best.map(|(t, f)| BlockHit { pos: [from[0] + diff[0] * t, from[1] + diff[1] * t, from[2] + diff[2] * t], block: p, face: f, border: false, aboard: None })
     };
     let lerp = |t: f64, a: f64, b: f64| a + t * (b - a);
     let (tx, ty_, tz) = (lerp(-1.0e-7, to[0], from[0]), lerp(-1.0e-7, to[1], from[1]), lerp(-1.0e-7, to[2], from[2]));

@@ -20,6 +20,7 @@ pub struct Orientation {
 }
 
 impl Orientation {
+    #[cfg(test)]
     pub fn new(up: u8, front: u8, right: bool) -> Orientation {
         debug_assert_ne!(axis(up), axis(front));
         Orientation { up, front, right }

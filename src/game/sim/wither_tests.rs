@@ -259,7 +259,7 @@ fn what_it_kills_leaves_a_wither_rose() {
     let mut t = quiet("wither-rose");
     let (p, _rx) = join(&mut t, [20.5, -60.0, 0.5]);
     let w = wither(&mut t, [0.5, -60.0, 0.5], "{NoAI:1b}");
-    let mut kill = |t: &mut Sim, x: f64| {
+    let kill = |t: &mut Sim, x: f64| {
         let c = t.summon_nbt("cow", [x, -60.0, 6.5], &nbt("{NoAI:1b,Health:1f,DeathLootTable:\"minecraft:empty\"}")).unwrap();
         assert!(t.hurt_mob(c, 8.0, DamageKind::WitherSkull, Some(w)));
     };

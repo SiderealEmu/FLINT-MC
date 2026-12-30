@@ -200,6 +200,7 @@ impl Sim {
     }
 
     /// Whether a player is blocking now (`isBlocking`).
+    #[cfg(test)]
     pub(super) fn is_blocking(&self, id: i32) -> bool {
         self.blocking_with(id).is_some()
     }

@@ -74,13 +74,13 @@ impl Xoroshiro {
     }
 }
 
-/// A vanilla `RandomSource`: either the legacy LCG or Xoroshiro, with its own gaussian state.
 #[cfg(test)]
 thread_local! {
     /// Tests: print every bit draw (`next(bits)`) while set.
     pub static TRACE_RNG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// A vanilla `RandomSource`: either the legacy LCG or Xoroshiro, with its own gaussian state.
 #[derive(Clone, Debug)]
 pub struct Random {
     kind: Kind,

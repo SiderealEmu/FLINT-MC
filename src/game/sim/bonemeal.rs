@@ -44,17 +44,6 @@ fn two_to_five() -> i32 {
     2 + fastrand::i32(0..4)
 }
 
-/// `NetherVines.getBlocksToGrowWhenBonemealed`.
-fn nether_vine_count() -> i32 {
-    let mut p = 1.0f64;
-    let mut n = 0;
-    while fastrand::f64() < p {
-        p *= 0.826;
-        n += 1;
-    }
-    n
-}
-
 impl Sim {
     /// `BoneMealItem.growCrop`: true if the block takes bone meal (the item is used up even
     /// when the growth roll fails).

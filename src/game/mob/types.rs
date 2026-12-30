@@ -2,7 +2,6 @@
 
 use crate::data::reloaded::Reloaded;
 use super::types_gen::{TAGS, TYPES};
-use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// Vanilla `MobCategory`: what counts towards which natural spawning cap.

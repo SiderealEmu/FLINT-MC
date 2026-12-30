@@ -1,7 +1,7 @@
 //! Buildings that plugins copy, write as files, read again and put down (`plugin_buildings.rs`).
 
 use super::plugins::state_string;
-use super::redstone_tests::{TestSim, sim, st};
+use super::redstone_tests::{TestSim, sim};
 use super::*;
 use crate::game::mob::types_gen::id as ty;
 use crate::plugin::{

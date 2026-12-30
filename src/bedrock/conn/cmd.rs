@@ -18,8 +18,6 @@ const BOSS_HIDE: u8 = 2;
 const BOSS_PROGRESS: u8 = 4;
 const BOSS_TITLE: u8 = 5;
 const AVAILABLE_COMMANDS: u32 = 76;
-const PLAY_SOUND: u32 = 86;
-const STOP_SOUND: u32 = 87;
 const SET_TITLE: u32 = 88;
 const REMOVE_OBJECTIVE: u32 = 106;
 const SET_DISPLAY_OBJECTIVE: u32 = 107;
@@ -786,7 +784,7 @@ impl Conn {
                 let mine: Vec<crate::world::ChunkPos> = list.iter().map(|(p, _)| *p).filter(|p| self.loaded.contains(p) || self.keep.is_coming(p)).collect();
                 if !mine.is_empty() {
                     // (Those that are not ready yet follow, as chunks the client lacks.)
-                    mine.iter().for_each(|p| drop(self.chunk_again(p)));
+                    mine.iter().for_each(|p| _ = self.chunk_again(p));
                     self.send_chunks(&mine);
                 }
             }

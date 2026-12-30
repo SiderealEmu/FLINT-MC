@@ -2009,13 +2009,6 @@ impl Sim {
         self.broadcast_near(at, 16.0 * volume.max(1.0) as f64, Event::Sound { java, bedrock, pos: at, volume, pitch });
     }
 
-    /// `play` for something player `by` did: that player's Java client made the sound itself.
-    fn play_by(&self, by: Option<i32>, p: P, java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) {
-        let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
-        let java_player = by.filter(|id| self.players.get(id).is_some_and(|p| p.snap.edition == Edition::Java));
-        self.broadcast_near_except(java_player, at, 16.0 * volume.max(1.0) as f64, Event::Sound { java, bedrock, pos: at, volume, pitch });
-    }
-
     /// `play` whose Bedrock sound carries the block's runtime id (door, button and pressure
     /// plate sounds pick the block's own sound set from it).
     pub(super) fn play_block(&self, p: P, java: &'static str, bedrock: &'static str, state: u16, volume: f32, pitch: f32) {

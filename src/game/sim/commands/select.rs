@@ -493,7 +493,7 @@ impl Sim {
         }
         if levels.len() < 2 {
             let mut found = Vec::new();
-            self.find(&look, src, players_everywhere(sel), &mut found);
+            self.find(&look, players_everywhere(sel), &mut found);
             return Ok(look.pick(found));
         }
         // Each level's entities in turn, overworld first (vanilla `getAllLevels`).
@@ -504,7 +504,7 @@ impl Sim {
             self.enter(d);
             // (The chunk asked for last was another level's.)
             look.land.set(NOWHERE);
-            self.find(&look, src, false, &mut found);
+            self.find(&look, false, &mut found);
             if found.len() >= look.limit {
                 break;
             }
@@ -591,7 +591,7 @@ impl Sim {
     }
 
     /// `find_here`, or what is kept of the last times (roster.rs).
-    fn find(&mut self, look: &Look, src: &Source, every_dim: bool, found: &mut Vec<Hit>) {
+    fn find(&mut self, look: &Look, every_dim: bool, found: &mut Vec<Hit>) {
         #[cfg(test)]
         let before = found.clone();
         if !self.find_kept(look, every_dim, found) {
@@ -607,7 +607,7 @@ impl Sim {
                 Order::Nearest | Order::Furthest => look.pick(found.clone()) == look.pick(new.clone()),
                 _ => ids(found) == ids(&new),
             };
-            assert!(same, "{:?} as {:?} at {:?} finds {:?}, not {:?}", look.sel, src.entity, src.pos, ids(found), ids(&new));
+            assert!(same, "{:?} at {:?} finds {:?}, not {:?}", look.sel, look.pos, ids(found), ids(&new));
         }
     }
 

@@ -742,7 +742,7 @@ struct EndPodium {
 impl Place for EndPodium {
     fn place(&self, _: &Features, l: &mut Region, _: &mut Random, o: P) -> bool {
         let (bedrock, end_stone, air) = (default_state("bedrock"), default_state("end_stone"), blocks().s_air);
-        let mut put = |l: &mut Region, p: P, s: u16, drop: bool| {
+        let put = |l: &mut Region, p: P, s: u16, drop: bool| {
             if !drop || block_of(l.get(p)) != block_of(s) {
                 l.set3(p, s);
             }

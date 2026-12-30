@@ -207,7 +207,7 @@ impl Job {
             let mut own = b.data.remove(&(i as u32)).unwrap_or_default();
             let at = [spot.x * 16 + (i as i32 & 15), low + (i as i32 >> 8), spot.z * 16 + (i as i32 >> 4 & 15)];
             own.insert("id", Tag::String(format!("minecraft:{kind}")));
-            ["x", "y", "z"].into_iter().zip(at).for_each(|(k, v)| drop(own.insert(k, Tag::Int(v))));
+            ["x", "y", "z"].into_iter().zip(at).for_each(|(k, v)| _ = own.insert(k, Tag::Int(v)));
             renumber(&mut own, &self.maps);
             c.block_entities.insert(be_key(at[0] & 15, at[1], at[2] & 15), own);
         }

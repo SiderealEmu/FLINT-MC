@@ -60,7 +60,7 @@ use super::skins::{self, OwnSkin};
 use super::sounds::{self, Sound};
 use super::sparks::{self, Kind};
 use super::worn;
-use super::runtime::bindings::flint::plugin::types::{BlockSeat, PlantBoneMeal, Tree as PluginTree, Vec3};
+use super::runtime::bindings::flint::plugin::types::{BlockSeat, PlantBoneMeal, Tree as PluginTree};
 use super::fonts;
 use super::whole;
 use super::zip::Zip;
@@ -542,6 +542,7 @@ pub struct Registry {
     /// By id: the `k`th is the `k`th plugin block of the block registry.
     pub blocks: Vec<Block>,
     /// What entities hold to be the looks of blocks on Java (`Block::look_apart`), by name.
+    #[allow(dead_code)] // for tests
     pub looks: Vec<String>,
     /// The tint of the cracks in each block that has such a look (`cracks::tint`), by its place in
     /// `blocks`.
@@ -3708,6 +3709,7 @@ fn bedrock_pack(
 
 #[cfg(test)]
 pub mod tests {
+    use super::super::runtime::bindings::flint::plugin::types::Vec3;
     use super::*;
 
     /// A one-colour square PNG (what a plugin would `include_bytes!`).

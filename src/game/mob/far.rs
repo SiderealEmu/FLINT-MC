@@ -26,7 +26,6 @@ pub const EVERY: u16 = 6;
 /// What a move says anew: a bit for x, y, z, pitch, yaw, the head's yaw, and whether it stands on
 /// something (which is always said, and alone makes a move worth telling).
 pub type News = u8;
-pub const PLACE: News = 0b111;
 pub const TURN: News = 0b11000;
 pub const HEAD: News = 0b100000;
 pub const GROUND: News = 0b1000000;

@@ -14,9 +14,6 @@ use super::blocks::{Custom, custom_of, flag, registry};
 /// The property that says which of its places a state is.
 pub const PART: &str = "part";
 
-/// The most places one block can take: those around its first one, and that.
-pub const MOST: usize = 27;
-
 type P = [i32; 3];
 
 /// How far one of a block's places is from its first, for one that faces this way. (Its front is
@@ -104,6 +101,7 @@ impl Whole {
 
     /// Whether all of it is there, by what stands in its places (None: nobody knows, and that is
     /// no reason to take it for gone).
+    #[cfg(test)]
     pub fn stands(self, p: P, there: impl Fn(P) -> Option<u16>) -> bool {
         self.all(self.first(p)).enumerate().all(|(part, (at, _))| there(at).is_none_or(|s| self.goes_with(s) == Some(part)))
     }

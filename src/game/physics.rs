@@ -51,14 +51,6 @@ impl Aabb {
     pub fn offset(&self, d: [f64; 3]) -> Aabb {
         Aabb { min: [self.min[0] + d[0], self.min[1] + d[1], self.min[2] + d[2]], max: [self.max[0] + d[0], self.max[1] + d[1], self.max[2] + d[2]] }
     }
-    /// Expand towards a movement (the swept box).
-    fn expand_towards(&self, d: [f64; 3]) -> Aabb {
-        let mut b = *self;
-        for a in 0..3 {
-            if d[a] < 0.0 { b.min[a] += d[a] } else { b.max[a] += d[a] }
-        }
-        b
-    }
 }
 
 /// Collision boxes of the blocks a box touches, in world coordinates, for nobody in
@@ -123,44 +115,6 @@ pub fn settled_y(world: &World, pos: [i32; 3], width: f64, height: f64, below: b
     let area = Aabb { min: [x, y + 1.0 + drop, z], max: [x + 1.0, y + 1.0, z + 1.0] };
     y + 1.0 + block_boxes(world, &area).iter().fold(drop, |d, o| clip(1, &start, o, d))
 }
-
-pub struct Moved {
-    pub delta: [f64; 3],
-    pub on_ground: bool,
-    pub hit: [bool; 3],
-}
-
-/// Move a box through the world, stopping at blocks. Y first, then the larger horizontal axis.
-pub fn move_box(world: &World, b: &Aabb, d: [f64; 3]) -> Moved {
-    move_box_for(world, &Who::NONE, b, d)
-}
-
-/// `move_box` for an entity some blocks treat in their own way, and that the world border
-/// stops.
-pub fn move_box_for(world: &World, who: &Who, b: &Aabb, d: [f64; 3]) -> Moved {
-    let area = b.expand_towards(d);
-    let mut boxes = block_boxes_for(world, who, &area);
-    boxes.extend(who.walls(world.border(), &area));
-    let mut cur = *b;
-    let mut out = [0.0; 3];
-    let order = if d[0].abs() < d[2].abs() { [1, 2, 0] } else { [1, 0, 2] };
-    for axis in order {
-        let mut m = d[axis];
-        if m == 0.0 {
-            continue;
-        }
-        for o in &boxes {
-            m = clip(axis, &cur, o, m);
-        }
-        let mut step = [0.0; 3];
-        step[axis] = m;
-        cur = cur.offset(step);
-        out[axis] = m;
-    }
-    let hit = [out[0] != d[0], out[1] != d[1], out[2] != d[2]];
-    Moved { delta: out, on_ground: hit[1] && d[1] < 0.0, hit }
-}
-
 
 #[cfg(test)]
 mod tests {

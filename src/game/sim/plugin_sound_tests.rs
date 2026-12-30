@@ -189,7 +189,7 @@ fn a_blast_and_its_bang_are_told_apart() {
     s.plugin_sounds();
     let told = console(&mut s, "told");
     assert!(told.starts_with("minecraft:entity.generic.explode SoundCategory::Block from None carries 64 "), "{told}");
-    let mut hear = |rx: &mut Rx| {
+    let hear = |rx: &mut Rx| {
         let (mut blasts, mut bangs) = (Vec::new(), 0);
         while let Ok(ev) = rx.try_recv() {
             match &*ev {

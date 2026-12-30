@@ -54,6 +54,7 @@ fn st(m: &mut Mob) -> &mut State {
 }
 
 /// The items it has collected.
+#[cfg(test)]
 pub fn collected(m: &Mob) -> ItemStack {
     state(m).map_or(ItemStack::EMPTY, |s| s.inventory.clone())
 }
