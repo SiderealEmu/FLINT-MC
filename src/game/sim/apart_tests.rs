@@ -783,7 +783,7 @@ fn structures_leave_the_areas_as_they_are() {
 #[test]
 fn structures_that_rush_arrive_on_others() {
     use crate::plugin::{Dimension, Host, Location, StructureBlock, Turn, Vec3};
-    for ticks in [1, 3] {
+    for ticks in [1, 2] {
         let end = [true, false].map(|whole| {
             let mut s = sim("areas-rush");
             (s.sides.whole, s.sides.split_small) = (whole, true);
@@ -806,6 +806,10 @@ fn structures_that_rush_arrive_on_others() {
                 s.run_tick();
             }
             assert_eq!(s.scattered(Dim::Overworld), !whole);
+            // (It waits before land that is not there. This is halfway.)
+            while !s.world.load_if_ready(crate::world::ChunkPos { x: 37, z: 0 }) {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
             // As the runtime says it for one that has time.
             s.about_to_touch(id);
             Host::move_structure(&mut *s, id, Vec3 { x: 1190.5, y: -59.5, z: 0.5 }, Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, ticks).unwrap();
