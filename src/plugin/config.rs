@@ -820,8 +820,11 @@ impl Config {
 
     /// The file has changed: what it says counts from now on. The names of the settings that are
     /// not what they were.
-    pub fn reread(&self, file: OnDisk) -> Vec<String> {
+    pub fn reread(&self, seen: OnDisk) -> Vec<String> {
         let mut now = self.now.lock();
+        // (The watcher looked a moment ago. What was set in the game since is in the file by now, and
+        // is not to be undone by what it held before.)
+        let file = if now.file == seen { seen } else { on_disk(&self.file) };
         let mut changed = std::mem::take(&mut now.untold);
         for name in self.look_again(&mut now, file) {
             if !changed.contains(&name) {
@@ -1034,6 +1037,18 @@ dirt = 0.5
         assert!(text.contains("[prices]\ndirt = 1 # cheap\n\"minecraft:iron_ingot\" = 2.5\n"), "{text}");
         // (Nothing of that is told to the plugin again as the watcher sees the file.)
         assert_eq!(h.0.reread(on_disk(h.0.file())), Vec::<String>::new());
+    }
+
+    /// The watcher reads the file, somebody sets something in the game, and only then the game
+    /// hears of what the watcher read.
+    #[test]
+    fn what_the_watcher_read_before_a_change_does_not_undo_it() {
+        let h = Here::new("before", Some("rate = 2\n"), list());
+        let seen = on_disk(h.0.file());
+        assert_eq!(h.put("rate", "5"), Ok(true));
+        assert_eq!(h.0.reread(seen), Vec::<String>::new());
+        assert_eq!(h.is("rate"), "5");
+        assert!(h.text().contains("rate = 5\n"), "{}", h.text());
     }
 
     #[test]
