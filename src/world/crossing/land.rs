@@ -163,7 +163,7 @@ fn compound<'a>(b: &mut &'a [u8]) -> Option<&'a [u8]> {
         take(b, n as usize).map(drop)
     }
     fn skip(b: &mut &[u8], kind: u8, deep: u32) -> Option<()> {
-        let mut many = |b: &mut &[u8], of: usize| {
+        let many = |b: &mut &[u8], of: usize| {
             let n = usize::try_from(int(b)?).ok()?;
             take(b, n.checked_mul(of)?).map(drop)
         };
@@ -357,7 +357,7 @@ fn biome(id: i32) -> Option<u8> {
             (&[162], "windswept_gravelly_hills"),
             (&[164], "windswept_savanna"),
         ] {
-            ids.iter().for_each(|id| drop(all.insert(*id, r.biome(java).unwrap_or(0))));
+            ids.iter().for_each(|id| _ = all.insert(*id, r.biome(java).unwrap_or(0)));
         }
         // (The End is one biome there and five here.)
         let first = r.biome("the_end").unwrap_or(0);

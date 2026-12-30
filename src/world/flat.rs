@@ -326,7 +326,7 @@ fn gson(v: &Value) -> String {
 /// generation settings are made: layers that do not block motion count as air.
 #[cfg(test)]
 pub fn base_column(template: &Chunk) -> Vec<u16> {
-    (template.dim.min_y()..template.dim.max_y()).map(|y| template.at(0, y, 0)).map(|s| if chunk::motion_blocking(s) { s } else { ids::AIR }).collect()
+    (template.dim.min_y()..template.dim.max_y()).map(|y| template.at(0, y, 0)).map(|s| if super::chunk::motion_blocking(s) { s } else { ids::AIR }).collect()
 }
 
 #[cfg(test)]
