@@ -28,6 +28,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// So many mobs are thought at a time: the helpers look for other work after each lot.
 const LOT: usize = 8;
+/// About so many a helper gets through until the mobs have their turns.
+const MOBS_EACH: usize = 48;
 
 /// What is out on loan.
 struct Out {
@@ -113,7 +115,7 @@ impl Loans {
         *round.out.write() = Some(out);
         round.stop.store(false, Ordering::Relaxed);
         self.any.store(true, Ordering::Relaxed);
-        let later = crew.soon(left, {
+        let later = crew.soon_by((left * LOT).div_ceil(MOBS_EACH), left, {
             let round = round.clone();
             move |_| round.go_on()
         });
