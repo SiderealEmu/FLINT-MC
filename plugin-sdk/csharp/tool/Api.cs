@@ -29,7 +29,17 @@ sealed record Named(string Kind, string Name, IReadOnlyList<string> Doc, IReadOn
     public bool Is(string kind) => Kind == kind;
 }
 
-sealed record Function(string Name, IReadOnlyList<string> Doc, IReadOnlyList<Member> Params, WitType? Result);
+sealed record Function(string Name, IReadOnlyList<string> Doc, IReadOnlyList<Member> Params, WitType? Result)
+{
+    /// <summary>What it was called once, or null.</summary>
+    public string? Was => Doc.FirstOrDefault(l => l.StartsWith("@was: "))?[6..];
+
+    /// <summary>Whether it can fail, and gives nothing else back.</summary>
+    public bool OnlyDone => Result is { Kind: "result" } r && r.Of[0] == null;
+
+    /// <summary>Whether it is an event that nobody can call off, so that there is nothing to answer.</summary>
+    public bool OnlyTold => Result is { Kind: "named", Name: "heard" };
+}
 
 /// <summary>
 /// The plugin API as <c>flint.wit</c> describes it: its types, functions and events with their comments.

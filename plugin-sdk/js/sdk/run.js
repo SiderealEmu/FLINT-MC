@@ -150,7 +150,7 @@ const withNames = adds => {
 let [ownEvents, adds, standing] = [new Map()]
 together(tell => {
   if (!later) {
-    const [ours, theirs] = ownOf(contentGiven(), self.id, { kinds, told: toldOf }, at => server.getBlock(at), tell)
+    const [ours, theirs] = ownOf(contentGiven(), self.id, { kinds, told: toldOf }, at => server.block(at), tell)
     ownEvents = theirs
     tell(() => (adds = withNames(contentOf(ours))))
   }
@@ -248,14 +248,28 @@ function inItsCase(type, value) {
 const noAnswer = (type, value) =>
   value === undefined || value === null || typeof value === 'number' || typeof value === 'bigint' || value instanceof Map || value instanceof Set || (Array.isArray(value) && types[type]?.[0] === 'enum')
 
+const notSaid = event => `what ${event} returns is a text, and nobody reads it: \`onAnnounce(player, kind, message)\` can return { rewrite: '...' } for what all read of it`
+const notStopped = new Set()
+/** `onQuit: () => false`: said once. */
+function cannotStop(event) {
+  if (notStopped.has(event)) return
+  notStopped.add(event)
+  const before = { onJoin: '`onLogin` can keep somebody out', onDeath: '`onDying` can save them', onEntityDeath: '`onDying` can save them' }[event]
+  server.log('warn', `${event} only tells, and what it returns stops nothing${before ? `: ${before}` : ''}`)
+}
+
 /** What a handler returned, as the answer the event wants. Nothing: let it happen. */
 function answer(event, value) {
   const type = known[event]
   if (event === 'onComplete' || event === 'onWord') return value === undefined || value === null ? undefined : convert(type, value, event)
+  // (Nobody asked: it has happened already, or happens in any case.)
+  if (type === 'Heard') {
+    if (value === false || value === 'cancel') cannotStop(event)
+    else if (typeof value === 'string' && ['onJoin', 'onQuit', 'onDeath'].includes(event) && !['allow', 'unhandled'].includes(value)) failed(event, new TypeError(notSaid(event)))
+    return value === 'unhandled' ? value : 'heard'
+  }
   const yes = event === 'onAsk' ? 'pass' : 'allow'
   try {
-    if (typeof value === 'string' && ['onJoin', 'onQuit', 'onDeath'].includes(event) && !['allow', 'cancel', 'unhandled'].includes(value))
-      throw new TypeError(`what ${event} returns is a text, and nobody reads it: \`onAnnounce(player, kind, message)\` can return { rewrite: '...' } for what all read of it`)
     value = inItsCase(type, value)
     return convert(type, value === true || noAnswer(type, value) ? yes : value === false ? 'cancel' : value, `what ${event} returns`)
   } catch (error) {
@@ -281,6 +295,7 @@ const tooLate = new Set()
 function answeredLate(event, value) {
   if (tooLate.has(event) || value === undefined || value === true) return
   try {
+    if (known[event] === 'Heard') return
     convert(known[event], value === false ? 'cancel' : inItsCase(known[event], value), event)
   } catch {
     return // (It never was an answer.)

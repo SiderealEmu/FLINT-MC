@@ -32,11 +32,11 @@ public final class Timers {
         if (RUNNING.remove(task) != null) Server.cancelTask(task);
     }
 
-    static Outcome due(int task) {
+    static boolean due(int task) {
         Timers due = RUNNING.get(task);
-        if (due == null) return null;
+        if (due == null) return false;
         if (!due.again) RUNNING.remove(task);
         due.run.run();
-        return Outcome.ALLOW;
+        return true;
     }
 }

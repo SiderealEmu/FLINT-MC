@@ -54,6 +54,8 @@ impl Sim {
     }
 
     fn server_word(&self, name: &str, about: Option<i32>) -> String {
+        // (Where they are it may be another time than elsewhere.)
+        let place = about.and_then(|id| self.players.get(&id)).map(|p| p.snap.dim);
         match name {
             // (Whom somebody does not see is not given away to them.)
             "server.online" => {
@@ -65,11 +67,11 @@ impl Sim {
             "server.tps" => format!("{:.1}", self.cmd.tick.per_second()),
             "server.version" => crate::java::VERSION_NAME.into(),
             "server.time" => {
-                let t = Host::time_of_day(self);
+                let t = Host::time_of_day(self, place.map(super::plugins::api_dim));
                 format!("{:02}:{:02}", (t / 1000 + 6) % 24, t % 1000 * 60 / 1000)
             }
-            "server.day" => (self.clock_ticks(crate::game::time::OVERWORLD) / 24000).to_string(),
-            _ => match Host::weather(self) {
+            "server.day" => (place.map_or_else(|| self.time.day_time(), |d| self.time.day_time_in(d)) / 24000).to_string(),
+            _ => match Host::weather(self, place.map(super::plugins::api_dim)) {
                 pl::Weather::Clear => "clear".into(),
                 pl::Weather::Rain => "rain".into(),
                 pl::Weather::Thunder => "thunder".into(),

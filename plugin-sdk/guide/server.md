@@ -18,11 +18,10 @@ impl Plugin for Homes {
         ])
     }
 
-    fn on_join(&mut self, player: Player) -> Outcome {
+    fn on_join(&mut self, player: Player) {
         if settings::toggle("welcome") {
             player.send_message("Welcome!");
         }
-        Outcome::Allow
     }
 }
 ```
@@ -149,7 +148,7 @@ Plugins read them with `player.value("prefix")`, which goes by the same order as
 with `{player.prefix}` in a text (below). `set_value` says something about a player, such as a title
 they earned. `player.groups()`, `join_group` and `leave_group` are for shops that sell ranks and
 the like, and `join_group_for("vip", true, Duration::from_secs(30 * 86400))` for those that sell them by the
-month: who buys it again has it a month longer (`group_ends` says until when). `server::groups`, `set_group`, `remove_group`, `get_member`, `set_member`, `endings` and `set_ending` are all
+month: who buys it again has it a month longer (`group_ends` says until when). `server::groups`, `set_group`, `remove_group`, `member`, `set_member`, `endings` and `set_ending` are all
 there is, for players who are away as well. An owner can forbid a plugin to change permissions and
 groups (`/plugins forbid shop operators`).
 

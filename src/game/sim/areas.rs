@@ -637,6 +637,7 @@ impl Sim {
             self.levels[from.index()] = Some(l);
         }
         (self.players.dim, self.players.area) = (d, area as u16);
+        self.rules_here();
         self.forced.active = i;
     }
 

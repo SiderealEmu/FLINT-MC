@@ -184,7 +184,8 @@ one of the two is enough: it comes with your items on any block, and on your blo
 | `on_offer_taken` | a player took an offer of the trade screen the plugin opened (see [trade screens](screens.md#trade-screens)) | |
 | `on_place_found` | the nearest structure, biome or point of interest a plugin looked for (see [records, borders and finding places](players.md#records-borders-and-finding-places)) | |
 
-Return `Outcome::Allow` to let it happen or `Outcome::Cancel` to stop it. When several
+Where the last column is empty the event only tells you something, and its function returns nothing. The others ask:
+return `Outcome::Allow` to let it happen or `Outcome::Cancel` to stop it. When several
 plugins handle the same event, the first `Cancel` wins. Whom of them it asks first is told in
 [plugins that go together](../README.md#plugins-that-go-together).
 
@@ -387,7 +388,7 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   water a Java player still swims, slowly. (The gems example's `/gems steer`.)
 - **Effects:** `add_effect`, `remove_effect`, `clear_effects`, `effects`, for players and
   mobs (`Effect::new("minecraft:speed", seconds, amplifier)`).
-- **Blocks:** `get_block` (air where the land is still to be made; `is_loaded` tells), `set_block`,
+- **Blocks:** `block` (air where the land is still to be made; `is_loaded` tells), `set_block`,
   `set_block_property`, `break_block` (with or without drops),
   `sign_lines` and `set_sign_lines` ([signs](blocks.md#signs-of-the-game)), `block_data` and `merge_block_data` (spawners and other block entities),
   `container`, `set_container_slot` and `set_container` (chests, barrels, hoppers, furnaces, jukeboxes,
@@ -432,8 +433,9 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   entity on a line, with the point where it meets it and the side of the block.
 - **World:** `time_of_day` and `set_time_of_day`, `game_time`, `get_weather` and
   `set_weather`, `game_rule` and `set_game_rule` (`keepInventory` and the other names from before
-  1.21.11 do as well), `spawn_location` and `set_spawn_location`,
-  `explode`, `strike_lightning`, `make_vibration` (a noise that only sculk and wardens hear), `play_sound`, `stop_sound`, `spawn_particle` (the game's, or
+  1.21.11 do as well), `get_difficulty` and `set_difficulty`, each for the whole server or
+  [for one dimension](land.md#a-world-with-rules-of-its-own), `spawn_location` and `set_spawn_location`,
+  `explode` (`by` whom: they get the credit for whom it kills), `strike_lightning`, `make_vibration` (a noise that only sculk and wardens hear), `play_sound`, `stop_sound`, `spawn_particle` (the game's, or
   [your own](sounds.md#particles-of-your-own)), `set_block_effects` ([blocks that smoke, spark and
   hum](sounds.md#blocks-that-smoke-spark-and-hum)).
 - **Server:** `get_server_info` (versions, seed, view distance, player limit) and
@@ -478,6 +480,31 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   whoever knows it: see [words that stand for something](texts.md#words-that-stand-for-something).
 - **Logging:** `info!`, `warn!`, `error!` write to the server log, labelled with the
   plugin's id.
+
+## When a call fails
+
+What can fail returns a `Result`, and its `Error` says why. `?` hands it on: a command then tells it in red to whoever typed it.
+Its `message` is for people. Its `kind` is for the plugin:
+
+| `ErrorKind` | What it means |
+| --- | --- |
+| `Gone` | the player has left, the entity died, the world was removed. Mostly nothing to worry about |
+| `NotLoaded` | the place is in land that is not loaded: [`hold_chunks`](land.md#chunks-that-stay-loaded) first |
+| `NotAllowed` | the server's owner does not let this plugin do it ([permissions](../README.md#what-a-plugin-may-do)) |
+| `Other` | everything else: a name there is none of, a number out of its range |
+
+<!-- code: let pos: BlockPos -->
+```rust
+match server::set_block(pos, "stone") {
+    Err(e) if e.is_not_loaded() => player.send_message("Nobody is near enough to that place."),
+    done => done?,
+}
+```
+
+The methods of a `Player` or an `Entity` that return nothing, such as `player.send_message`, do nothing for somebody who has
+just left. `player.teleport` and `entity.damage` say `false` or `None` then. In the other languages it is the same, each in its
+own way: JavaScript, Python, Java and C# throw an error with a `kind`, and only for somebody who is gone the call gives back
+`false` in its place. In Go every such call returns an `error`.
 
 ## Later, and waiting for an answer
 
@@ -692,15 +719,14 @@ fn on_sign_change(&mut self, _player: Player, _pos: BlockPos, _front: bool, line
 
 fn on_piston(&mut self, _pos: BlockPos, _direction: Direction, _extending: bool, blocks: Vec<BlockPos>) -> Outcome {
     // Nothing pushes or pulls an emerald block.
-    if blocks.iter().any(|&b| server::get_block(b) == "minecraft:emerald_block") {
+    if blocks.iter().any(|&b| server::block(b) == "minecraft:emerald_block") {
         return Outcome::Cancel;
     }
     Outcome::Allow
 }
 
-fn on_chunk_load(&mut self, chunk: ChunkPos, new: bool) -> Outcome {
+fn on_chunk_load(&mut self, chunk: ChunkPos, new: bool) {
     info!("chunk {} {} is in play{}", chunk.x, chunk.z, if new { " (just made)" } else { "" });
-    Outcome::Allow
 }
 ```
 
@@ -733,12 +759,11 @@ fn run_job(name: String, input: Vec<u8>) -> Result<Vec<u8>, String> {
     Ok(n.to_string().into_bytes())
 }
 
-fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) -> Outcome {
+fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) {
     match end {
         Ok(found) => info!("{name}: {}", String::from_utf8_lossy(&found)),
         Err(why) => warn!("job {job} failed: {why}"),
     }
-    Outcome::Allow
 }
 ```
 

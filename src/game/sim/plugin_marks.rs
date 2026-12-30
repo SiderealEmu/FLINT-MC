@@ -55,7 +55,7 @@ fn gone(m: &OwnMark) -> Option<WaypointMsg> {
 
 impl Sim {
     pub(super) fn plug_set_mark(&mut self, plugin: &str, id: i32, name: &str, mark: &pl::Mark) -> Result<(), String> {
-        let Some(p) = self.players.get(&id) else { return Err("no such player".into()) };
+        let Some(p) = self.players.get(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
         let packed = draws_icons(p);
         let look = Arc::new(look(mark, packed));
         let sc = &mut self.plugins.screens;

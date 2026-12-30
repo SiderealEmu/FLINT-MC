@@ -96,7 +96,7 @@ fn chunks(stage: Dimension, plot: i32) -> Vec<ChunkPos> {
 }
 
 /// Their items go into a stash, and where they are into the storage: both last, whatever happens.
-fn keep(p: &Player) -> Result<(), String> {
+fn keep(p: &Player) -> Result<(), Error> {
     if storage::get(&home(p)).is_some() {
         return Ok(());
     }
@@ -313,7 +313,7 @@ impl Guide {
                 let there = format!("in {} as {} positioned {} {} {} rotated 0 0", from.dimension.id(), p.uuid, from.x, from.y, from.z);
                 wrong = server::run_quietly(&format!("execute {there} run {line}")).err().map(|why| format!("/{line}: {why}"));
             }
-            Step::Types(line) => server::run_command_as(p.id, &line),
+            Step::Types(line) => _ = server::run_command_as(p.id, &line),
             Step::Shows(what) => {
                 wrong = acts::show(p, from, &what).err().map(|e| format!("shows {what}: {e}"));
             }
@@ -520,37 +520,34 @@ impl Plugin for Guide {
         }
     }
 
-    fn on_join(&mut self, p: Player) -> Outcome {
+    fn on_join(&mut self, p: Player) {
         // The server ended while they were on the tour.
         if !self.tourists.contains_key(&p.id) {
             give_back(&p, true);
         }
-        Outcome::Allow
     }
 
-    fn on_quit(&mut self, p: Player) -> Outcome {
+    fn on_quit(&mut self, p: Player) {
         if self.tourists.contains_key(&p.id) {
             self.leave(&p, true);
         }
-        Outcome::Allow
     }
 
-    fn on_chunks_ready(&mut self, chunks: Vec<ChunkPos>) -> Outcome {
-        let Some(plot) = chunks.first().map(|c| (c.x * 16 + SIDE).div_euclid(APART)) else { return Outcome::Allow };
-        let Some(id) = self.tourists.iter().find(|(_, t)| t.plot == plot && t.at.is_none()).map(|(id, _)| *id) else { return Outcome::Allow };
+    fn on_chunks_ready(&mut self, chunks: Vec<ChunkPos>) {
+        let Some(plot) = chunks.first().map(|c| (c.x * 16 + SIDE).div_euclid(APART)) else { return };
+        let Some(id) = self.tourists.iter().find(|(_, t)| t.plot == plot && t.at.is_none()).map(|(id, _)| *id) else { return };
         let check = self.tourists[&id].check.is_some();
         if let Some(Err(e)) = server::get_player(id).map(|p| if check { self.next(&p, 0, 1) } else { self.which(&p) }) {
             warn!("the tour: {e}");
         }
-        Outcome::Allow
     }
 
-    fn on_timer(&mut self, task: u32) -> Outcome {
+    fn on_timer(&mut self, task: u32) {
         if task != self.second {
             if let Some(id) = self.tourists.iter().find(|(_, t)| t.timer == Some(task)).map(|(id, _)| *id) {
                 self.go_on(id);
             }
-            return Outcome::Allow;
+            return;
         }
         let there = |t: &Tourist| t.at.is_some_and(|(tour, stop)| !self.tours[tour].stops[stop].land);
         for (id, plot) in self.tourists.iter().filter(|(_, t)| there(t)).map(|(id, t)| (*id, t.plot)).collect::<Vec<_>>() {
@@ -563,17 +560,15 @@ impl Plugin for Guide {
                 p.teleport(from);
             }
         }
-        Outcome::Allow
     }
 
-    fn on_form_response(&mut self, p: Player, form: u32, response: FormResponse) -> Outcome {
+    fn on_form_response(&mut self, p: Player, form: u32, response: FormResponse) {
         let page = self.tourists.get_mut(&p.id).and_then(|t| if t.page.as_ref().is_some_and(|(n, _)| *n == form) { t.page.take() } else { None });
         if let Some((_, page)) = page {
             if let Err(why) = self.answer(&p, page, response) {
                 p.send_message(&format!("{}{why}", color::RED));
             }
         }
-        Outcome::Allow
     }
 
     fn on_interact(&mut self, p: Player, _hand: Hand, item: Option<ItemStack>, _block: Option<BlockPos>) -> Outcome {

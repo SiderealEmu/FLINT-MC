@@ -57,13 +57,16 @@ pub fn in_texts<'a>(call: &str, texts: impl IntoIterator<Item = &'a str>) {
 }
 
 /// The `a` of `&aHello` or of `Coins: &a5`, if nothing says that it is anything else (`Q&A`, `&amp;`, `R &b`).
-fn foreign_colour(text: &str) -> Option<char> {
+fn foreign_colour(text: &str) -> Option<String> {
     text.match_indices('&').find_map(|(at, _)| {
         let mut rest = text[at + 1..].chars();
+        if let Some(rgb) = crate::text::take_exact(&mut rest) {
+            return Some(format!("#{rgb:06x}"));
+        }
         let code = rest.next().filter(|c| matches!(c, '0'..='9' | 'a'..='f' | 'k'..='o' | 'r'))?;
         let starts = text[..at].chars().next_back().is_none_or(|c| c.is_whitespace() || "[(<>".contains(c));
         let word = rest.as_str().trim_start_matches(|c: char| c.is_ascii_alphanumeric());
-        (starts && !word.starts_with(';') && rest.next().is_some_and(|c| !c.is_whitespace())).then_some(code)
+        (starts && !word.starts_with(';') && rest.next().is_some_and(|c| !c.is_whitespace())).then(|| code.to_string())
     })
 }
 
@@ -95,18 +98,20 @@ mod tests {
     #[test]
     fn colours_as_others_write_them() {
         for (text, code) in [
-            ("&aYou can fly", Some('a')),
-            ("Coins: &65", Some('6')),
-            ("[&cMod] Ann", Some('c')),
-            ("&l&aHi", Some('l')),
+            ("&aYou can fly", Some("a")),
+            ("Coins: &65", Some("6")),
+            ("[&cMod] Ann", Some("c")),
+            ("&l&aHi", Some("l")),
             ("&é &", None),
             ("Q&a", None),
             ("R &b", None),
             ("&amp; &lt;b&gt;", None),
             ("https://a.example/?a=1&b=2", None),
             ("§aHi & bye", None),
+            ("&#ff8800Gold", Some("#ff8800")),
+            ("&#ff88 no", None),
         ] {
-            assert_eq!(foreign_colour(text), code, "{text}");
+            assert_eq!(foreign_colour(text).as_deref(), code, "{text}");
         }
         let before = begins();
         in_texts("send-message", ["fine", "&aHi", "[object Object] left"]);

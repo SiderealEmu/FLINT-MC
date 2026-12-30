@@ -33,7 +33,7 @@ fn is_on(block: &str) -> bool {
 fn rain(at: BlockPos, rains: u32) {
     for (x, z) in (-REACH..=REACH).flat_map(|x| (-REACH..=REACH).map(move |z| (x, z))) {
         let ground = at.offset(x, -1, z);
-        let block = server::get_block(ground);
+        let block = server::block(ground);
         if block.starts_with("minecraft:farmland") && block_property(&block, "moisture") != Some("7") {
             let _ = server::set_block(ground, "minecraft:farmland[moisture=7]");
         }
@@ -41,7 +41,7 @@ fn rain(at: BlockPos, rains: u32) {
     let side = (2 * REACH + 1) as u32;
     let place = rains.wrapping_mul(31) % (side * side);
     let plant = at.offset((place % side) as i32 - REACH, 0, (place / side) as i32 - REACH);
-    if server::has_tag(TagKind::Block, &server::get_block(plant), "minecraft:crops") {
+    if server::has_tag(TagKind::Block, &server::block(plant), "minecraft:crops") {
         plant.bone_meal();
     }
     let over = Location { dimension: at.dimension, x: at.x as f64 + 0.5, y: at.y as f64 + 1.2, z: at.z as f64 + 0.5, yaw: 0.0, pitch: 0.0 };
@@ -68,20 +68,18 @@ impl Plugin for Sprinklers {
         Ok(Sprinklers::default())
     }
 
-    fn on_followed_blocks(&mut self, blocks: Vec<FollowedBlock>) -> Outcome {
+    fn on_followed_blocks(&mut self, blocks: Vec<FollowedBlock>) {
         for b in blocks {
             match b.news {
                 BlockNews::Here | BlockNews::Turned => _ = self.all.insert(b.pos, is_on(&b.block)),
                 BlockNews::Gone | BlockNews::Away => _ = self.all.remove(&b.pos),
             }
         }
-        Outcome::Allow
     }
 
-    fn on_timer(&mut self, _task: u32) -> Outcome {
+    fn on_timer(&mut self, _task: u32) {
         self.rains += 1;
         self.all.iter().filter(|(_, on)| **on).for_each(|(at, _)| rain(*at, self.rains));
-        Outcome::Allow
     }
 
     fn on_interact(&mut self, player: Player, hand: Hand, _item: Option<ItemStack>, block: Option<BlockPos>) -> Outcome {

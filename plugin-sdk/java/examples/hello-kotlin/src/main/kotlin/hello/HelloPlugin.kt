@@ -12,11 +12,10 @@ class HelloPlugin : Plugin() {
         Log.info("ready")
     }
 
-    override fun onJoin(player: Player): Outcome {
+    override fun onJoin(player: Player) {
         // (They were here all along when the server has only been updated.)
-        if (player.carriedOver()) return Outcome.ALLOW
+        if (player.carriedOver()) return
         val edition = if (player.edition() == Edition.JAVA) "Java" else "Bedrock"
         player.sendMessage("§aWelcome, ${player.name()}! §7You joined from $edition Edition.")
-        return Outcome.ALLOW
     }
 }

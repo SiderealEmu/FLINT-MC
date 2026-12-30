@@ -92,7 +92,7 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 | `Option<String>`: `None` | `None`, or left out |
 | `Vec<u8>`, `include_bytes!("ruby.png")` | `bytes`, `file("ruby.png")`, a text, or a dict or list, which becomes JSON |
 | a list of pairs, `&[("a", 1)]` | a dict, `{"a": 1}`, or a list of pairs |
-| `Result<T, String>` | the `T`; what cannot be done raises a `ServerError` that says why |
+| `Result<T, Error>` | the `T`; what cannot be done raises a `ServerError` that says why, with a [`kind`](../guide/events.md#when-a-call-fails): `error.kind == "not-loaded"`. For somebody who has left, calls that answer nothing else answer `False` and raise nothing |
 
 - Where a player or an entity is asked for, give the object or its `id`.
 - What is spawned is given back as an `EntityId`, a number, and so is the `killer` or the `attacker` of an event. Those can be asked what a
@@ -110,7 +110,7 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
   `player.spawn_particle("heart", count=5)` are for them alone, where they stand or at a place that comes second; those of a mob for everybody near. What stands
   without brackets, such as `player.health`, is what they are like.
 - Where an item stack is asked for, `"minecraft:diamond"` is one diamond.
-- Where a place is asked for, any place will do: `server.get_block(player.location)`, `server.get_block((1, 64, 3))` or
+- Where a place is asked for, any place will do: `server.block(player.location)`, `server.block((1, 64, 3))` or
   `(1, 64, 3, "nether")`, and whoever is there: `server.spawn_entity("minecraft:pig", player)`. Without a dimension it is the overworld, and in the classes the dimension comes last:
   `BlockPos(1, 64, 3, "nether")`. The id of a dimension will do too, `(1, 64, 3, "mypack:moon")`, and
   `dimension_id(player.location.dimension)` is the one to write down or to compare.
@@ -144,6 +144,7 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
   `{"text": "[yes]", "color": "green", "click": "/yes", "hover": "Off we go"}`, or with the game's own `click_event`. A list of plain texts is so many lines.
 - A colour is a name of the chat's or a dye's, `"#ff8800"` or `0xFF8800`: `player.fade_screen("black", 10, 20, 10)`,
   `{"id": "leather_boots", "color": "red"}`.
+  In a text `§#ff8800` stands before what has it, and `gradient("Welcome", "#ff0000", "#ffff00")` goes from one to the other.
 - `player.target_block(20)` and `player.target_entity(20)` are what they look at, or `None`.
 - What a block drops, or a chest holds, can be just named: `drops="ruby"`,
   `drops=["ruby", BlockDrop("stick", chance=0.5)]`.
@@ -587,7 +588,7 @@ into the same `venv`, and what you import goes into the plugin.
 
 ## What it costs
 
-Python is a good deal slower than Rust. On the machine this was written on, a call such as `server.get_block` takes about
+Python is a good deal slower than Rust. On the machine this was written on, a call such as `server.block` takes about
 6 microseconds and a loop of a million steps some 65 milliseconds. That is plenty for commands, menus, shops, claims and
 most games. For work on every block of a chunk, use the calls that do many at once (`Area`, `server.fill_blocks`,
 `server.read_chunk`), jobs, or Rust.

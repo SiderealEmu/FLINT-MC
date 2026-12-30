@@ -29,12 +29,12 @@ fn names() -> Vec<String> {
 }
 
 /// Tell the server which warps there are now: from here on they are completed.
-fn tell_names() -> Result<(), String> {
+fn tell_names() -> Result<(), Error> {
     server::set_command_names(PLACES, &names())
 }
 
-fn keep(name: &str, at: &Location) -> Result<(), String> {
-    // (The id of the dimension: its number may be another after a restart.)
+fn keep(name: &str, at: &Location) -> Result<(), Error> {
+    // (The id of the dimension, for people who look into the file.)
     let line = format!("{} {} {} {} {} {}", at.dimension.id(), at.x, at.y, at.z, at.yaw, at.pitch);
     storage::set(&key(name), line)?;
     tell_names()

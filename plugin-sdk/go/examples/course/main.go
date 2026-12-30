@@ -38,10 +38,9 @@ func init() {
 		Enable: enable,
 	})
 	flint.OnPlatePress(pressed)
-	flint.OnQuit(func(player flint.Player) flint.Outcome {
+	flint.OnQuit(func(player flint.Player) {
 		delete(runs, player.ID)
 		delete(putting, player.ID)
-		return flint.Allow
 	})
 }
 

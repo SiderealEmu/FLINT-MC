@@ -31,12 +31,11 @@ public static class Timers
         return one;
     }
 
-    private static Outcome Due(int task)
+    private static void Due(int task)
     {
-        if (!running.TryGetValue(task, out var due)) return Outcome.Unhandled;
+        if (!running.TryGetValue(task, out var due)) return;
         if (!due.Again) running.Remove(task);
         due.Run();
-        return Outcome.Allow;
     }
 
     internal static void Cancel(int task)
@@ -72,11 +71,9 @@ internal sealed class Asked<T>
         return answer.Task;
     }
 
-    public Outcome Arrived(int number, T answer)
+    public void Arrived(int number, T answer)
     {
-        if (!waiting.Remove(number, out var asked)) return Outcome.Unhandled;
-        asked.SetResult(answer);
-        return Outcome.Allow;
+        if (waiting.Remove(number, out var asked)) asked.SetResult(answer);
     }
 }
 
@@ -92,7 +89,7 @@ public static class Forms
         Events.FormResponse += (player, form, response) =>
         {
             open.Remove((player.Id, form));
-            return asked.Arrived(form, response);
+            asked.Arrived(form, response);
         };
         Events.Quit += player =>
         {
@@ -154,11 +151,9 @@ public static class Menus
         return open;
     }
 
-    private static Outcome Told(int menu, Action<OpenMenu> tell)
+    private static void Told(int menu, Action<OpenMenu> tell)
     {
-        if (!shown.TryGetValue(menu, out var open)) return Outcome.Unhandled;
-        tell(open);
-        return Outcome.Allow;
+        if (shown.TryGetValue(menu, out var open)) tell(open);
     }
 }
 

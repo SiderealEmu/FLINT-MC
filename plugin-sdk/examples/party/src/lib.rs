@@ -60,7 +60,7 @@ impl Party {
             }
         }
         server::spawn_particle(PUFF, mouth, 5, Vec3 { x: 0.1, y: 0.1, z: 0.1 }, 0.01, None)?;
-        server::play_sound("minecraft:entity.firework_rocket.blast", mouth, 1.0, 1.4, None);
+        _ = server::play_sound("minecraft:entity.firework_rocket.blast", mouth, 1.0, 1.4, None);
         Ok(())
     }
 }
@@ -137,7 +137,7 @@ impl Plugin for Party {
         Outcome::Cancel
     }
 
-    fn on_timer(&mut self, _task: u32) -> Outcome {
+    fn on_timer(&mut self, _task: u32) {
         let dice = self.dice.get_or_insert_with(|| Dice::at(0, 0, 0, 0));
         self.lights.retain(|id, left| {
             let Some(p) = server::get_player(*id) else { return false };
@@ -146,7 +146,6 @@ impl Plugin for Party {
             *left = left.saturating_sub(OFTEN);
             *left > 0
         });
-        Outcome::Allow
     }
 }
 

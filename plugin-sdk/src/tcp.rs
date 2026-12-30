@@ -1,6 +1,6 @@
 //! TCP lines, for plugins that speak a protocol of their own.
 
-use crate::server;
+use crate::{Error, server};
 
 /// A TCP line: to a service the plugin called, or from somebody who called a port it listens on
 /// ([`tcp::listen`](crate::tcp::listen)). What comes from it is told to
@@ -9,7 +9,7 @@ use crate::server;
 ///
 /// <!-- code: self.inbox: TcpInbox -->
 /// ```ignore
-/// fn on_tcp(&mut self, line: TcpLine, event: TcpEvent) -> Outcome {
+/// fn on_tcp(&mut self, line: TcpLine, event: TcpEvent) {
 ///     match event {
 ///         TcpEvent::Open => { let _ = line.send("hello\n"); }
 ///         TcpEvent::Caller(who) => info!("{} calls port {}", who.address, who.port),
@@ -19,7 +19,6 @@ use crate::server;
 ///         }
 ///         TcpEvent::Closed(why) => {}
 ///     }
-///     Outcome::Allow
 /// }
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -27,15 +26,15 @@ pub struct TcpLine(pub u32);
 
 impl TcpLine {
     /// Start calling a service.
-    pub fn connect(host: &str, port: u16) -> Result<TcpLine, String> {
+    pub fn connect(host: &str, port: u16) -> Result<TcpLine, Error> {
         server::tcp_connect(host, port, false).map(TcpLine)
     }
     /// The same with TLS: encrypted, and the service has to show a certificate for its name.
-    pub fn connect_tls(host: &str, port: u16) -> Result<TcpLine, String> {
+    pub fn connect_tls(host: &str, port: u16) -> Result<TcpLine, Error> {
         server::tcp_connect(host, port, true).map(TcpLine)
     }
     /// Send bytes or text, at most 1 MiB at a time.
-    pub fn send(&self, data: impl AsRef<[u8]>) -> Result<(), String> {
+    pub fn send(&self, data: impl AsRef<[u8]>) -> Result<(), Error> {
         server::tcp_send(self.0, data.as_ref())
     }
     /// Hang up once what was sent is out.
@@ -73,7 +72,7 @@ impl TcpInbox {
 
 /// Listen on a port of the server's machine for whoever calls. Every call is a [`TcpLine`]. The
 /// owner has to allow it: `votes = ["listen 8192"]` under `[plugins.network]`.
-pub fn listen(port: u16) -> Result<(), String> {
+pub fn listen(port: u16) -> Result<(), Error> {
     server::tcp_listen(port)
 }
 

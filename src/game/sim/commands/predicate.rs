@@ -154,7 +154,7 @@ pub(in crate::game::sim) fn test_cond(s: Option<&Sim>, c: &Cond, ctx: &LootCtx, 
         }
         Cond::Time { clock, period, value } => {
             let Some(sim) = s else { return false };
-            let mut t = envattr::clock_by_id(clock).map_or(0, |i| sim.clock_ticks(i));
+            let mut t = envattr::clock_by_id(clock).map_or(0, |i| sim.time.clock_in(sim.dim(), i).total);
             if let Some(p) = period {
                 if *p != 0 {
                     t %= p;

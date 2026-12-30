@@ -38,7 +38,7 @@ async fn wish(player: Player) -> Result<(), String> {
     let player = server::get_player(player.id).ok_or("they left before it came true")?;
     match which {
         0 => player.give_stack(&ItemStack::new("minecraft:diamond", 1).named("§bA wish"))?,
-        1 => match tasks::place(player.block_pos().find_biome("minecraft:desert")).await? {
+        1 => match tasks::place(Ok(player.block_pos().find_biome("minecraft:desert")?)).await? {
             Some(found) => player.send_message(&format!("§eThere is sand around {} {}.", found.pos.x, found.pos.z)),
             None => player.send_message("§eThere is no desert anywhere near."),
         },

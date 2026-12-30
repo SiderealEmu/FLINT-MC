@@ -38,16 +38,15 @@ impl Plugin for Outlook {
         Ok(Outlook { waiting: HashMap::new() })
     }
 
-    fn on_mod_message(&mut self, player: Player, _channel: String, data: Vec<u8>) -> Outcome {
+    fn on_mod_message(&mut self, player: Player, _channel: String, data: Vec<u8>) {
         // What comes from a game may be anything, and as often as it likes.
         let busy = self.waiting.values().filter(|(p, _)| *p == player.id).count() >= 16;
         if busy || chunk(&data).is_none() {
-            return Outcome::Allow;
+            return;
         }
         if let Ok(job) = server::start_job("heights", &data) {
             self.waiting.insert(job, (player.id, true));
         }
-        Outcome::Allow
     }
 
     fn on_command(&mut self, sender: CommandSender, _command: String, _args: Vec<String>) -> Outcome {
@@ -82,15 +81,14 @@ impl Plugin for Outlook {
         Ok(lines.collect::<Vec<_>>().join("\n").into_bytes())
     }
 
-    fn on_job_done(&mut self, job: u32, _name: String, end: Result<Vec<u8>, String>) -> Outcome {
-        let Some((player, their_mod)) = self.waiting.remove(&job) else { return Outcome::Unhandled };
+    fn on_job_done(&mut self, job: u32, _name: String, end: Result<Vec<u8>, String>) {
+        let Some((player, their_mod)) = self.waiting.remove(&job) else { return };
         match end {
             Ok(land) if their_mod => _ = server::send_to_mod(player, CHANNEL, &land),
-            Ok(words) => String::from_utf8_lossy(&words).lines().for_each(|l| server::send_message(player, l)),
-            Err(why) if !their_mod => server::send_message(player, &format!("§c{why}")),
+            Ok(words) => String::from_utf8_lossy(&words).lines().for_each(|l| _ = server::send_message(player, l)),
+            Err(why) if !their_mod => _ = server::send_message(player, &format!("§c{why}")),
             Err(why) => flint_plugin::warn!("a mod asked for land: {why}"),
         }
-        Outcome::Allow
     }
 }
 

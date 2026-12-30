@@ -33,10 +33,20 @@ internal static unsafe class Host
     /// <summary>The server's words on why it did not do something.</summary>
     public static ServerException Refused(byte* at)
     {
-        string why = Text(*(byte**)at, *(int*)(at + 4));
+        var kind = (ErrorKind)(*at);
+        string why = Text(*(byte**)(at + 4), *(int*)(at + 8));
         Release();
-        return new ServerException(why);
+        return new ServerException(kind, why);
     }
+
+    /// <summary>False if the call was for somebody who is not there. Everything else is thrown.</summary>
+    public static bool Gone(byte* at)
+    {
+        var error = Refused(at);
+        return error.Kind == ErrorKind.Gone ? false : throw error;
+    }
+
+    public static int[]? Numbers(IReadOnlyList<EntityId>? of) => of?.Select(one => one.Value).ToArray();
 }
 
 /// <summary>
@@ -122,8 +132,13 @@ internal static unsafe class Room
     public static T[] Numbers<T>(byte* at, int length) where T : unmanaged => new ReadOnlySpan<T>(at, length).ToArray();
 }
 
-/// <summary>The server did not do what it was asked for. The message says why.</summary>
-public sealed class ServerException(string why) : Exception(why);
+/// <summary>The server did not do what it was asked for. The message says why, and the kind what a plugin can do about it.</summary>
+public sealed class ServerException(ErrorKind kind, string why) : Exception(why)
+{
+    public ServerException(string why) : this(ErrorKind.Other, why) { }
+
+    public ErrorKind Kind { get; } = kind;
+}
 
 /// <summary>What came out of something: a value, or why there is none.</summary>
 public sealed record Result<T>(T Value, string? Error)

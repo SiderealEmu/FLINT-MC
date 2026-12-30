@@ -3899,8 +3899,8 @@ impl Conn {
                 self.send(CLIENTBOUND_CLOSE_FORM, |_| {});
             }
             Event::Toast { title, message, .. } => self.send(TOAST_REQUEST, |b| {
-                b.str(title);
-                b.str(message);
+                b.str(&crate::text::for_bedrock(title));
+                b.str(&crate::text::for_bedrock(message));
             }),
             Event::Book { window, book } => self.book_open(*window, book),
             Event::Cmd(ev) => self.cmd_event(ev),
@@ -4573,7 +4573,7 @@ fn list_entry(p: &PlayerSnapshot) -> Listed {
     b.u8(0); // legacy action byte: add
     b.b_uuid(&p.uuid);
     b.zz64(p.id as i64);
-    b.str(p.list_name.as_ref().unwrap_or(&p.name));
+    b.str(&crate::text::for_bedrock(p.list_name.as_ref().unwrap_or(&p.name)));
     b.str(bp.map_or("", |b| b.xuid.as_str()));
     b.str(""); // PlayFab id
     b.str(""); // platform chat id

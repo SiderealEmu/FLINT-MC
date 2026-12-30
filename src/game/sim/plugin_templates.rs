@@ -80,7 +80,7 @@ pub(super) fn remove(plugin: &str, name: &str) -> Result<bool, String> {
 /// What the player of `/place` would read, for a plugin.
 fn why(key: &'static str) -> String {
     match key {
-        "argument.pos.unloaded" => "the land there is not loaded".into(),
+        "argument.pos.unloaded" => pl::fails::NOT_LOADED.into(),
         _ => "it cannot stand there".into(),
     }
 }

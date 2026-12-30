@@ -29,15 +29,14 @@ func enable() error {
 	return nil
 }
 
-func welcome(player flint.Player) flint.Outcome {
+func welcome(player flint.Player) {
 	// (They were here all along when the server has only been updated.)
 	if player.CarriedOver() {
-		return flint.Allow
+		return
 	}
 	edition := "Bedrock"
 	if player.Edition == flint.EditionJava {
 		edition = "Java"
 	}
 	player.SendMessage("§aWelcome, " + player.Name + "! §7You joined from " + edition + " Edition.")
-	return flint.Allow
 }

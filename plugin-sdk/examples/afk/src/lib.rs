@@ -79,7 +79,7 @@ impl Plugin for Afk {
         Ok(Afk::default())
     }
 
-    fn on_timer(&mut self, _task: u32) -> Outcome {
+    fn on_timer(&mut self, _task: u32) {
         let (after, kick) = (seconds("after"), seconds("kick"));
         for p in server::online_players() {
             let away = self.away.contains_key(&p.id);
@@ -91,7 +91,6 @@ impl Plugin for Afk {
                 self.leaves(&p, "");
             }
         }
-        Outcome::Allow
     }
 
     fn on_command(&mut self, sender: CommandSender, _command: String, _args: Vec<String>) -> Outcome {
@@ -108,16 +107,14 @@ impl Plugin for Afk {
         Outcome::Allow
     }
 
-    fn on_menu_entry(&mut self, player: Player, _entry: String) -> Outcome {
+    fn on_menu_entry(&mut self, player: Player, _entry: String) {
         if !self.away.contains_key(&player.id) {
             self.leaves(&player, "taking a break");
         }
-        Outcome::Allow
     }
 
-    fn on_quit(&mut self, player: Player) -> Outcome {
+    fn on_quit(&mut self, player: Player) {
         self.away.remove(&player.id);
-        Outcome::Allow
     }
 }
 

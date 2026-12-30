@@ -281,6 +281,11 @@ fn a_world_can_be_a_copy() {
     let first = count(&mut s, base);
     assert_eq!(first.len(), 1);
 
+    // Rules and a time of its own.
+    s.set_game_rule("pvp", Some("false"), Some(base)).unwrap();
+    s.set_game_rule("advance_time", Some("false"), Some(base)).unwrap();
+    s.set_time_of_day(Some(18000), Some(base)).unwrap();
+
     let made = s.create_world("pit", &copy_of(base, "round")).unwrap();
     s.hold_chunks("pit", &chunk(made)).unwrap();
     // What happens there from now on is not in the copy, and it cannot go before that is done.
@@ -302,6 +307,8 @@ fn a_world_can_be_a_copy() {
     let second = count(&mut s, made);
     assert!(second.len() == 1 && second != first, "{first:?} {second:?}");
     assert_eq!(s.cmd.borders.of(known(made)).edges().max, [30.0; 2]);
+    let night = |d| (Host::game_rule(&*s, "pvp", d).unwrap(), Host::time_of_day(&*s, d) == 18000);
+    assert_eq!((night(Some(made)), night(None)), (("false".into(), true), ("true".into(), false)));
 
     // The first one's pig stood in a chunk whose entities were still being read; this one's does not.
     let again = s.create_world("pit", &copy_of(made, "again")).unwrap();

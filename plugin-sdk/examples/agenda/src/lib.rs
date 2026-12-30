@@ -77,7 +77,7 @@ impl Agenda {
             };
             match server::schedule_at(&[&time]) {
                 Ok(timer) => self.tasks.push(Task { name, time, command, timer }),
-                Err(e) => self.mistakes.push(e),
+                Err(e) => self.mistakes.push(e.into()),
             }
         }
         self.plan_stop();
@@ -95,7 +95,7 @@ impl Agenda {
         }
         match server::next_time(&times) {
             Ok(at) => self.stops = at.map(|at| (at, at.saturating_sub(now()))),
-            Err(e) => self.mistakes.push(e),
+            Err(e) => self.mistakes.push(e.into()),
         }
         if self.stops.is_some() && self.second.is_none() {
             self.second = Some(server::schedule(20, 20));
@@ -173,9 +173,8 @@ impl Plugin for Agenda {
         Ok(agenda)
     }
 
-    fn on_settings_change(&mut self, _settings: Vec<String>) -> Outcome {
+    fn on_settings_change(&mut self, _settings: Vec<String>) {
         self.read();
-        Outcome::Allow
     }
 
     fn on_command(&mut self, sender: CommandSender, _command: String, _args: Vec<String>) -> Outcome {
@@ -183,25 +182,23 @@ impl Plugin for Agenda {
         Outcome::Allow
     }
 
-    fn on_timer(&mut self, timer: u32) -> Outcome {
+    fn on_timer(&mut self, timer: u32) {
         if self.second == Some(timer) {
             self.count_down();
         } else if let Some(t) = self.tasks.iter().find(|t| t.timer == timer) {
             flint_plugin::info!("{}: /{}", t.name, t.command);
             server::run_command(&t.command);
         }
-        Outcome::Allow
     }
 
     /// (`on_join` would be too early for it: they still look at a loading screen then.)
-    fn on_ready(&mut self, player: Player) -> Outcome {
+    fn on_ready(&mut self, player: Player) {
         if let Some((name, at)) = self.coming().first() {
             let left = at.saturating_sub(now());
             if left < 3600 {
                 player.send_title(name, &format!("in {}, at {}", long(left), ClockTime::at(*at).time()));
             }
         }
-        Outcome::Allow
     }
 }
 

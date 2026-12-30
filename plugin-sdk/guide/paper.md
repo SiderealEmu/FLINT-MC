@@ -128,7 +128,10 @@ Those with the same name are left out: `BlockBreakEvent` is `on_block_break`. Th
 | `World.getBlockAt(..).setType`, `getHighestBlockAt`, `getChunkAtAsync` | `server::set_block`, `server::highest_block`, `server::hold_chunks` with `on_chunks_ready` |
 | `World.regenerateChunk` | `server::renew_land`, for any box of blocks ([Land as it was the first time](land.md#land-as-it-was-the-first-time)) |
 | `Chunk.getStructures`, `World.getStructures` | `BlockPos::structures` |
-| `World.spawnEntity`, `dropItem`, `strikeLightning`, `createExplosion` | `server::spawn_entity`, `drop_item`, `strike_lightning`, `explode` |
+| `World.spawnEntity`, `dropItem`, `strikeLightning`, `createExplosion` with its source | `server::spawn_entity`, `drop_item`, `strike_lightning`, `explode` |
+| `World.setGameRule`, `setDifficulty`, `setTime`, `setStorm` of one world | the same calls as for the server, [with that dimension](land.md#a-world-with-rules-of-its-own) |
+| `LivingEntity.damage` with a `DamageSource` | [`damage_with`](players.md#fights) |
+| `TextColor.color(0xff8800)`, MiniMessage's `<gradient>` | [`§#ff8800`, `color::gradient`](texts.md#colours) |
 | `Material.values`, `Registry`, `Bukkit.getTags`, `Tag` | `server::registry` and `items`, `tags`, `tag_members`, `has_tag` |
 | `Bukkit.getCommandMap`, `getHelpMap` | `server::commands`, of all plugins and the game, or those one player may use |
 | `Player.sendBlockChange` | `Player::show_block`, which stays until you take it back |

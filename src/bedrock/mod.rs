@@ -180,7 +180,7 @@ const LAN_ALL: usize = 64;
 fn listed(entry: &crate::game::ListEntry, game_type: i32, guid: impl std::fmt::Display, port: u16) -> String {
     let (name, level) = entry.lines();
     let mode = ["Survival", "Creative", "Adventure"][game_type as usize];
-    let (name, level) = (name.replace(';', ""), level.unwrap_or(LEVEL_NAME).replace(';', ""));
+    let (name, level) = (name.replace(';', ""), level.as_deref().unwrap_or(LEVEL_NAME).replace(';', ""));
     // (The 1: devices that may only play with their own kind may join too.)
     format!("MCPE;{name};{PROTOCOL};{VERSION_NAME};{};{};{guid};{level};{mode};1;{port};{port};0;", entry.online, entry.max_players)
 }
@@ -203,7 +203,7 @@ impl Hub {
             "name": name,
             "protocol": PROTOCOL,
             "version": VERSION_NAME,
-            "level": second.unwrap_or(LEVEL_NAME),
+            "level": second.as_deref().unwrap_or(LEVEL_NAME),
             "players": entry.online,
             "maxPlayers": entry.max_players,
             "gameType": self.game_type(),

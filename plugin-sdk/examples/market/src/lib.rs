@@ -136,18 +136,18 @@ impl Plugin for Market {
                 Ok(format!("{on_the_way} on the way"))
             }
             (Some("close"), _) => Ok(format!("{} went home", keepers(p).iter().filter(|k| server::remove_entity(k.id)).count())),
-            (Some("save"), _) => template::save("stall", at, at.offset(4, 3, 4), true).map(|_| "That is what a stall looks like".into()),
+            (Some("save"), _) => template::save("stall", at, at.offset(4, 3, 4), true).map(|_| "That is what a stall looks like".into()).map_err(String::from),
             (Some("show"), Some(how)) => {
                 p.show_real_blocks();
-                template::show(p, STALL, at, how).map(|_| "Like this? /market build".into())
+                template::show(p, STALL, at, how).map(|_| "Like this? /market build".into()).map_err(String::from)
             }
             (Some("build"), Some(how)) => {
                 p.show_real_blocks();
-                template::place(STALL, at, how).map(|_| "A new stall is open".into())
+                template::place(STALL, at, how).map(|_| "A new stall is open".into()).map_err(String::from)
             }
             (Some("garden"), _) => {
                 let here = p.block_pos();
-                if here.bone_meal() { Ok("It grows".into()) } else { here.place_feature("minecraft:cherry").map(|_| "A tree for the market".into()) }
+                if here.bone_meal() { Ok("It grows".into()) } else { here.place_feature("minecraft:cherry").map(|_| "A tree for the market".into()).map_err(String::from) }
             }
             (Some("restock"), _) => {
                 self.swords_sold = 0;
@@ -178,12 +178,11 @@ impl Plugin for Market {
         Outcome::Cancel
     }
 
-    fn on_blow(&mut self, player: Player, blow: Blow) -> Outcome {
+    fn on_blow(&mut self, player: Player, blow: Blow) {
         if let Some(who) = blow.target.filter(is_keeper) {
             _ = who.swing_arm(Hand::OffHand);
             player.send_message("§6Otto§r: Hands off!");
         }
-        Outcome::Allow
     }
 
     fn on_offers(&mut self, _villager: Entity, mut offers: Vec<TradeOffer>) -> OffersOutcome {
@@ -198,7 +197,7 @@ impl Plugin for Market {
         OffersOutcome::Change(offers)
     }
 
-    fn on_offer_taken(&mut self, player: Player, menu: u32, offer: u32) -> Outcome {
+    fn on_offer_taken(&mut self, player: Player, menu: u32, offer: u32) {
         if offer == SWORD {
             self.swords_sold += 1;
             server::broadcast(&format!("{} bought one of the market's swords", player.name));
@@ -206,12 +205,10 @@ impl Plugin for Market {
             let offers = self.offers();
             self.customers.iter().filter(|(m, _)| **m != menu).for_each(|(_, c)| _ = c.set_trades(&offers));
         }
-        Outcome::Allow
     }
 
-    fn on_menu_close(&mut self, _player: Player, menu: u32, _items: Vec<MenuItem>) -> Outcome {
+    fn on_menu_close(&mut self, _player: Player, menu: u32, _items: Vec<MenuItem>) {
         self.customers.remove(&menu);
-        Outcome::Allow
     }
 }
 

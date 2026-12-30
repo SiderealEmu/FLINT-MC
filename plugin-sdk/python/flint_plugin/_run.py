@@ -118,11 +118,25 @@ _convert.skins |= {one.name for one in _content.skins}
 
 # ----- answers -----
 
-_ALLOW = {name: _convert.convert(answer, "pass" if name == "ask" else "allow", name) for name, (_, _, answer) in _flint_tables.events.items() if name not in ("complete", "word", "run_job", "make_chunk")}
+_ALLOW = {name: _convert.convert(answer, "pass" if name == "ask" else "heard" if answer == "Heard" else "allow", name) for name, (_, _, answer) in _flint_tables.events.items() if name not in ("complete", "word", "run_job", "make_chunk")}
 _UNHANDLED = {name: _convert.convert(_flint_tables.events[name][2], "unhandled", name) for name in _ALLOW}
 
 
 _NUMBERS = ("f32", "f64", "u8", "u16", "u32", "u64", "s32", "s64")
+
+
+# What only tells of something.
+_told = {event for event, (_, _, answer) in _flint_tables.events.items() if answer == "Heard"}
+_not_stopped = set()
+
+
+def _cannot_stop(event: str):
+    """`return False` for on.quit: said once."""
+    if event in _not_stopped:
+        return
+    _not_stopped.add(event)
+    before = {"join": ": `on.login` can keep somebody out", "death": ": `on.dying` can save them", "entity_death": ": `on.dying` can save them"}.get(event, "")
+    server.log("warn", f"on.{event} only tells, and what it returns stops nothing{before}")
 
 
 def _in_its_case(event: str, value):
@@ -144,9 +158,14 @@ def _answer(event: str, value):
     """What a function returned, as the answer the event wants. Nothing: let it happen."""
     if value is None or value is True:
         return _ALLOW[event]
+    if event in _told:
+        # (Nobody asked: it has happened already, or happens in any case.)
+        if value is False or value == "cancel":
+            _cannot_stop(event)
+        elif event in ("join", "quit", "death") and isinstance(value, str) and value.lower() not in ("allow", "heard", "unhandled"):
+            failed(f"on.{event}", TypeError(f"what is returned for on.{event} is a text, and nobody reads it: `on.announce` can return ChatOutcome.Rewrite(...) for what all read of it"))
+        return _ALLOW[event]
     try:
-        if event in ("join", "quit", "death") and isinstance(value, str) and value.lower() not in ("allow", "cancel", "unhandled"):
-            raise TypeError(f"what is returned for on.{event} is a text, and nobody reads it: `on.announce` can return ChatOutcome.Rewrite(...) for what all read of it")
         return _convert.convert(_flint_tables.events[event][2], "cancel" if value is False else _in_its_case(event, value), f"what is returned for on.{event}")
     except Exception as error:
         failed(f"on.{event}", error)
@@ -171,7 +190,7 @@ _too_late = set()
 
 def _answered_late(event: str, value):
     """What an `async` function had to say after all, and nobody could wait for."""
-    if event in _too_late or value is None or value is True:
+    if event in _too_late or event in _told or value is None or value is True:
         return
     try:
         _convert.convert(_flint_tables.events[event][2], "cancel" if value is False else _in_its_case(event, value), event)
@@ -276,7 +295,7 @@ def _event(name: str):
             failed(f"on.{name}", error)
             mine = None
         if mine:
-            return mine if type(mine) is type(Outcome.ALLOW) else _ALLOW[name]
+            return mine if type(mine) is type(_ALLOW[name]) else _ALLOW[name]
         # (Not "unhandled": the next one may well be for the SDK.)
         return _answer(name, _ask_all(name, *args)) if theirs else _ALLOW[name]
 

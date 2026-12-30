@@ -25,7 +25,7 @@ func (p BlockPos) Center() Location {
 }
 
 // Block is the block that is there, such as `minecraft:oak_stairs[facing=east,...]`.
-func (p BlockPos) Block() string { return GetBlock(p) }
+func (p BlockPos) Block() string { return Block(p) }
 
 // SetBlock puts a block there.
 func (p BlockPos) SetBlock(block string) error { return SetBlock(p, block) }

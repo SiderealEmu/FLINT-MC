@@ -39,7 +39,7 @@ impl Parlour {
         let sofa = sofa.ok_or("Sit down first.")?;
         let seat = server::sitters(sofa).iter().position(|who| who.is_none()).ok_or("There is no room beside you.")?;
         let mut guests = server::entities_near(at, NEAR);
-        guests.retain(|e| server::get_mob(e.id).is_some() && server::vehicle(e.id).is_none());
+        guests.retain(|e| server::mob(e.id).is_some() && server::vehicle(e.id).is_none());
         let far = |e: &Entity| (e.location.x - at.x).hypot(e.location.z - at.z);
         let guest = guests.into_iter().min_by(|a, b| far(a).total_cmp(&far(b))).ok_or("There is nobody here to ask.")?;
         server::sit_down(guest.id, sofa, seat as u32)?;
@@ -90,10 +90,10 @@ impl Plugin for Parlour {
 
     fn on_interact(&mut self, player: Player, hand: Hand, _item: Option<ItemStack>, block: Option<BlockPos>) -> Outcome {
         // (Of the clock's two places, `block` is always the lower one.)
-        let clock = block.filter(|at| hand == Hand::MainHand && !player.sneaking && server::get_block(*at).starts_with(CLOCK));
+        let clock = block.filter(|at| hand == Hand::MainHand && !player.sneaking && server::block(*at).starts_with(CLOCK));
         let Some(at) = clock else { return Outcome::Allow };
-        player.send_action_bar(&format!("It is {}.", clock_time(server::time_of_day() as u64)));
-        server::play_sound("minecraft:block.note_block.hat", at.center(), 0.6, 0.8, None);
+        player.send_action_bar(&format!("It is {}.", clock_time(server::time_of_day(Some(at.dimension)) as u64)));
+        _ = server::play_sound("minecraft:block.note_block.hat", at.center(), 0.6, 0.8, None);
         Outcome::Cancel
     }
 

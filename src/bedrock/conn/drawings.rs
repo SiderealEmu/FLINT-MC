@@ -67,7 +67,7 @@ fn packet(d: &Drawn, had: u32, dim: i32) -> (u32, Vec<u8>) {
         b.vec3(to[0] as f32, to[1] as f32, to[2] as f32);
     }
     if let Some((at, words)) = &d.words {
-        let text = wrap_lines(words, WIDE);
+        let text = wrap_lines(&crate::text::for_bedrock(words), WIDE);
         let more = text.matches('\n').count() as f64;
         // They stand on the place, as Java's do (`display::place`).
         let up = JAVA_LINE * (more + 1.0) - ANCHOR_OFFSET - EXTRA_LINE_OFFSET * more;

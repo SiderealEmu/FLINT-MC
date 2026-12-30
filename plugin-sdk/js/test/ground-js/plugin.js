@@ -86,12 +86,12 @@ export default plugin({
 
         floor.replace('oak_planks', 'glass')
         const changed = floor.place(at(-20, 110, -20), { turn: 'right' })
-        reply(`placed: ${changed}, ${server.getBlock(at(20 - 18, 111, -20 + 23))}`)
+        reply(`placed: ${changed}, ${server.block(at(20 - 18, 111, -20 + 23))}`)
 
         const house = server.readBuilding(server.writeBuilding({ area: floor }, 'schematic'))
         const all = buildingParts(at(-20, 120, -20), house)
         const sum = all.reduce((sum, part) => sum + server.placeBuilding(part.at, part.what, {}), 0)
-        reply(`built: ${sum} in ${all.length} parts, ${server.getBlock(at(3, 121, -2))}`)
+        reply(`built: ${sum} in ${all.length} parts, ${server.block(at(3, 121, -2))}`)
         server.removeWorld(world)
       },
     },

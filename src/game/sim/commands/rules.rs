@@ -21,7 +21,7 @@ impl Sim {
         let Some(i) = find(short) else { return Err(CmdError::key("command.unknown.argument")) };
         let is_bool = RULES[i].1;
         let show = |v: i32| if is_bool { (v != 0).to_string() } else { v.to_string() };
-        let cur = self.rules.get(short);
+        let cur = self.rules.server(short);
         let Some(arg) = a.get("value") else {
             ok!(self, src, Text::tr("commands.gamerule.query", vec![t(short), t(show(cur))]), false);
             return Ok(cur);
@@ -48,9 +48,10 @@ impl Sim {
             self.advance_time_changed();
         }
         if rule == "limited_crafting" {
-            self.players.all_mut().for_each(|p| p.limited_crafting = v != 0);
+            let r = &self.rules;
+            self.players.all_mut().filter(|p| !r.has_own(p.snap.dim, rule)).for_each(|p| p.limited_crafting = v != 0);
         }
-        self.broadcast_all(Event::Cmd(Arc::new(command_out::CmdEvent::GameRule { rule: rule.to_string(), value: v })));
+        self.tell_rule(rule, v);
     }
 }
 

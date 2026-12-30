@@ -139,15 +139,13 @@ impl Plugin for Hub {
         Ok(hub)
     }
 
-    fn on_settings_change(&mut self, _settings: Vec<String>) -> Outcome {
+    fn on_settings_change(&mut self, _settings: Vec<String>) {
         self.places = places();
         self.tell_menu();
-        Outcome::Allow
     }
 
-    fn on_menu_entry(&mut self, player: Player, _entry: String) -> Outcome {
+    fn on_menu_entry(&mut self, player: Player, _entry: String) {
         tasks::start(choose(player));
-        Outcome::Allow
     }
 }
 

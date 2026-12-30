@@ -641,7 +641,7 @@ impl Sim {
         let now = self.now();
         Env {
             tick: self.world.game_time(),
-            day_time: self.time.day_time(),
+            day_time: self.time.day_time_in(self.dim()),
             difficulty: match self.s.difficulty {
                 0 => Difficulty::Peaceful,
                 1 => Difficulty::Easy,

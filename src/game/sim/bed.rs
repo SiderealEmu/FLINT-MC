@@ -871,7 +871,10 @@ impl Sim {
             return;
         }
         if self.rules.bool("advance_time") {
-            if let Some(clock) = dimtype::get(d).clock {
+            if self.time.own_clock(d).is_some() {
+                self.time.move_own_to_marker(d, "wake_up_from_sleep");
+                self.tell_time_in(d);
+            } else if let Some(clock) = dimtype::get(d).clock {
                 self.move_clock_to(clock, "wake_up_from_sleep");
             }
         }
@@ -881,7 +884,8 @@ impl Sim {
         for id in sleepers {
             self.stop_sleep_in_bed(id, false, false);
         }
-        if self.rules.bool("advance_weather") && self.is_raining() {
+        // (Weather that plugins say there is stays as they have it.)
+        if self.rules.bool("advance_weather") && self.is_raining() && self.time.skies.of(d).is_none() {
             let was = self.time.weather;
             self.time.reset_weather_cycle();
             self.plugin_weather(was);

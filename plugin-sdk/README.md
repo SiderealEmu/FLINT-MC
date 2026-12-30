@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.156.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.157.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), one for
 [Go](go/README.md), one for [C#](csharp/README.md), and example plugins.
@@ -362,9 +362,8 @@ impl Plugin for MyPlugin {
         Ok(MyPlugin)
     }
 
-    fn on_join(&mut self, player: Player) -> Outcome {
+    fn on_join(&mut self, player: Player) {
         player.send_message(&format!("§aWelcome, {}!", player.name));
-        Outcome::Allow
     }
 }
 
@@ -675,15 +674,15 @@ names (`minecraft:oak_stairs[facing=east]`, `minecraft:zombie`,
 
 | About | Read |
 | --- | --- |
-| [Hear of things and act](guide/events.md) | [Events](guide/events.md#events), [Only the changes you need](guide/events.md#only-the-changes-you-need), [Calls](guide/events.md#calls), [Later, and waiting for an answer](guide/events.md#later-and-waiting-for-an-answer), [Times of the day](guide/events.md#times-of-the-day), [Many blocks at once](guide/events.md#many-blocks-at-once), [Whole chunks](guide/events.md#whole-chunks), [Breaking blocks for a player](guide/events.md#breaking-blocks-for-a-player), [Work on other cores](guide/events.md#work-on-other-cores) |
-| [Commands and texts](guide/texts.md) | [Commands with parts](guide/texts.md#commands-with-parts), [Words to click on](guide/texts.md#words-to-click-on), [Words that stand for something](guide/texts.md#words-that-stand-for-something), [Icons in text](guide/texts.md#icons-in-text), [Several languages](guide/texts.md#several-languages) |
+| [Hear of things and act](guide/events.md) | [Events](guide/events.md#events), [Only the changes you need](guide/events.md#only-the-changes-you-need), [Calls](guide/events.md#calls), [When a call fails](guide/events.md#when-a-call-fails), [Later, and waiting for an answer](guide/events.md#later-and-waiting-for-an-answer), [Times of the day](guide/events.md#times-of-the-day), [Many blocks at once](guide/events.md#many-blocks-at-once), [Whole chunks](guide/events.md#whole-chunks), [Breaking blocks for a player](guide/events.md#breaking-blocks-for-a-player), [Work on other cores](guide/events.md#work-on-other-cores) |
+| [Commands and texts](guide/texts.md) | [Commands with parts](guide/texts.md#commands-with-parts), [Colours](guide/texts.md#colours), [Words to click on](guide/texts.md#words-to-click-on), [Words that stand for something](guide/texts.md#words-that-stand-for-something), [Icons in text](guide/texts.md#icons-in-text), [Several languages](guide/texts.md#several-languages) |
 | [What players see](guide/screens.md) | [Menus and the screen](guide/screens.md#menus-and-the-screen), [The server's menu](guide/screens.md#the-servers-menu), [What only one player sees](guide/screens.md#what-only-one-player-sees), [Marks on the locator bar](guide/screens.md#marks-on-the-locator-bar), [Scenes: the camera and the dark](guide/screens.md#scenes-the-camera-and-the-dark), [Pictures and maps](guide/screens.md#pictures-and-maps), [Fog for one Bedrock player](guide/screens.md#fog-for-one-bedrock-player), [Fog and sky for one Java player](guide/screens.md#fog-and-sky-for-one-java-player), [The server list](guide/screens.md#the-server-list) |
 | [Players](guide/players.md) | [Looking after players](guide/players.md#looking-after-players), [What the anti-cheat finds](guide/players.md#what-the-anti-cheat-finds), [Scores and teams](guide/players.md#scores-and-teams), [Records, borders and finding places](guide/players.md#records-borders-and-finding-places), [All that they carry](guide/players.md#all-that-they-carry), [Fights](guide/players.md#fights), [Protecting land](guide/players.md#protecting-land), [Disguises](guide/players.md#disguises), [Skins for players](guide/players.md#skins-for-players), [Animations for players](guide/players.md#animations-for-players), [Sitting, lying down, crawling](guide/players.md#sitting-lying-down-crawling), [Players see their own body](guide/players.md#players-see-their-own-body), [Clicks on a phone](guide/players.md#clicks-on-a-phone) |
 | [Items](guide/items.md) | [Items of your own](guide/items.md#items-of-your-own), [The game's own pictures](guide/items.md#the-games-own-pictures), [Food, tools, armour and shields](guide/items.md#food-tools-armour-and-shields), [Items held in use](guide/items.md#items-held-in-use), [Larger in the hand](guide/items.md#larger-in-the-hand), [What an item is good for, and what its tooltip says](guide/items.md#what-an-item-is-good-for-and-what-its-tooltip-says), [What else an item has](guide/items.md#what-else-an-item-has), [Enchanting and repairing](guide/items.md#enchanting-and-repairing), [Enchantments of your own](guide/items.md#enchantments-of-your-own), [Recipes](guide/items.md#recipes), [Where things come from](guide/items.md#where-things-come-from) |
 | [Blocks](guide/blocks.md) | [Blocks of your own](guide/blocks.md#blocks-of-your-own), [Pictures that move](guide/blocks.md#pictures-that-move), [Redstone](guide/blocks.md#redstone), [Blocks light goes through](guide/blocks.md#blocks-light-goes-through), [Models and shapes](guide/blocks.md#models-and-shapes), [Stairs and slabs](guide/blocks.md#stairs-and-slabs), [Doors, trapdoors and fence gates](guide/blocks.md#doors-trapdoors-and-fence-gates), [Fences, walls and panes](guide/blocks.md#fences-walls-and-panes), [What lies flat: rugs, pressure plates and rails](guide/blocks.md#what-lies-flat-rugs-pressure-plates-and-rails), [What hangs, and what one climbs: ladders, chains, lanterns and boards](guide/blocks.md#what-hangs-and-what-one-climbs-ladders-chains-lanterns-and-boards), [Buttons, levers and torches](guide/blocks.md#buttons-levers-and-torches), [What a block sounds like](guide/blocks.md#what-a-block-sounds-like), [Blocks that stand in water](guide/blocks.md#blocks-that-stand-in-water), [Blocks that hold items](guide/blocks.md#blocks-that-hold-items), [Blocks that keep data](guide/blocks.md#blocks-that-keep-data), [Blocks with properties of their own](guide/blocks.md#blocks-with-properties-of-their-own), [The optional companion mod](guide/blocks.md#the-optional-companion-mod), [Furniture: blocks larger than a block, and seats](guide/blocks.md#furniture-blocks-larger-than-a-block-and-seats), [Plants and crops](guide/blocks.md#plants-and-crops), [Trees](guide/blocks.md#trees), [Liquids of your own](guide/blocks.md#liquids-of-your-own) |
 | [Machines and structures](guide/machines.md) | [Models that turn and spin](guide/machines.md#models-that-turn-and-spin), [Machines](guide/machines.md#machines), [Structures that move](guide/machines.md#structures-that-move) |
 | [Mobs and people](guide/mobs.md) | [Mobs of your own](guide/mobs.md#mobs-of-your-own), [Guards and companions](guide/mobs.md#guards-and-companions), [Pets, young ones and leads](guide/mobs.md#pets-young-ones-and-leads), [People who are no players](guide/mobs.md#people-who-are-no-players), [Raids](guide/mobs.md#raids) |
-| [The land](guide/land.md) | [Worlds of your own](guide/land.md#worlds-of-your-own), [Land as it was the first time](guide/land.md#land-as-it-was-the-first-time), [Ores and plants in the land](guide/land.md#ores-and-plants-in-the-land), [Weather in one place](guide/land.md#weather-in-one-place), [Templates, trees and structures](guide/land.md#templates-trees-and-structures), [Buildings from other programs](guide/land.md#buildings-from-other-programs), [World generation and other data pack files](guide/land.md#world-generation-and-other-data-pack-files), [The Nether without a loading screen](guide/land.md#the-nether-without-a-loading-screen), [Biomes that look different for a time](guide/land.md#biomes-that-look-different-for-a-time) |
+| [The land](guide/land.md) | [Worlds of your own](guide/land.md#worlds-of-your-own), [with rules of their own](guide/land.md#a-world-with-rules-of-its-own), [Land as it was the first time](guide/land.md#land-as-it-was-the-first-time), [Ores and plants in the land](guide/land.md#ores-and-plants-in-the-land), [Weather in one place](guide/land.md#weather-in-one-place), [Templates, trees and structures](guide/land.md#templates-trees-and-structures), [Buildings from other programs](guide/land.md#buildings-from-other-programs), [World generation and other data pack files](guide/land.md#world-generation-and-other-data-pack-files), [The Nether without a loading screen](guide/land.md#the-nether-without-a-loading-screen), [Biomes that look different for a time](guide/land.md#biomes-that-look-different-for-a-time) |
 | [Changing the game itself](guide/game.md) | [Loot](guide/game.md#loot), [What is left behind](guide/game.md#what-is-left-behind), [The game's own screens](guide/game.md#the-games-own-screens), [How many mobs there are, and the dragon](guide/game.md#how-many-mobs-there-are-and-the-dragon), [What the game does by itself](guide/game.md#what-the-game-does-by-itself) |
 | [Sound and looks](guide/sounds.md) | [Sounds of your own](guide/sounds.md#sounds-of-your-own), [Changing what players hear](guide/sounds.md#changing-what-players-hear), [Music discs, goat horns and paintings](guide/sounds.md#music-discs-goat-horns-and-paintings), [Particles of your own](guide/sounds.md#particles-of-your-own), [Blocks that smoke, spark and hum](guide/sounds.md#blocks-that-smoke-spark-and-hum), [Files of your own in the resource packs](guide/sounds.md#files-of-your-own-in-the-resource-packs), [Mods in players' games](guide/sounds.md#mods-in-players-games) |
 | [The server and its owner](guide/server.md) | [Settings for the server's owner](guide/server.md#settings-for-the-servers-owner), [Permissions](guide/server.md#permissions), [Running the server](guide/server.md#running-the-server) |
@@ -763,8 +762,10 @@ a new case (an `enum` or `variant` in the API).
 
 If you change the API in Flint itself:
 
-1. Only add: functions, events, types, fields and cases, each where it belongs. Take nothing away,
-   and give nothing another name or type.
+1. Only add: functions, events, types, fields and cases, each where it belongs, and new parameters
+   as options. Take nothing away, and give nothing another type but where the translator can make
+   the old one of it (`src/plugin/older.rs` says when). What gets another name says in its comment
+   what it was: `@was: get-block`. The SDKs keep that name too.
 2. Give the package the next number (in `wit/flint.wit`, `Cargo.toml` here, and `API_VERSION` in
    `src/plugin/runtime.rs`). A version that has been on `main` never changes.
 3. To older plugins a new field is off, none or empty. If that would be wrong for it, or if it is a
@@ -821,9 +822,8 @@ def welcome(player):
 
 ```go
 func init() {
-	flint.OnJoin(func(player flint.Player) flint.Outcome {
+	flint.OnJoin(func(player flint.Player) {
 		player.SendMessage("§eWelcome, " + player.Name + "!")
-		return flint.Allow
 	})
 }
 ```

@@ -161,14 +161,14 @@ impl Gems {
 
     /// An ore is crushed (if it is still there): its rubies take its place, one row down.
     fn crushed(&mut self, pos: BlockPos) {
-        let Some(slots) = server::container(pos).filter(|_| server::get_block(pos).starts_with(CRUSHER)) else { return };
+        let Some(slots) = server::container(pos).filter(|_| server::block(pos).starts_with(CRUSHER)) else { return };
         if let Some((ore, out)) = next_ore(&slots) {
             let left = slots[ore].clone().map(|s| ItemStack { count: s.count - 1, ..s }).filter(|s| s.count > 0);
             let rubies = slots[out].as_ref().map_or(0, |s| s.count) + CRUSHED;
             let _ = server::set_container_slot(pos, ore as u32, left.as_ref());
             let _ = server::set_container_slot(pos, out as u32, Some(&ItemStack::new(RUBY, rubies)));
             let top = Location { y: pos.y as f64 + 1.1, ..middle(pos) };
-            server::play_sound("minecraft:block.grindstone.use", top, 0.5, 1.4, None);
+            _ = server::play_sound("minecraft:block.grindstone.use", top, 0.5, 1.4, None);
             let _ = server::spawn_particle("minecraft:crit", top, 8, Vec3 { x: 0.25, y: 0.1, z: 0.25 }, 0.1, None);
         }
         self.crush(pos);
@@ -194,7 +194,7 @@ impl Dig {
     /// Digs on; false when it is done or there is nothing left to dig.
     fn bite(&mut self) -> bool {
         let front = self.cutter.next(self.facing);
-        if server::get_block(front) != self.block || !server::get_block(self.cutter).starts_with(GEM_CUTTER) {
+        if server::block(front) != self.block || !server::block(self.cutter).starts_with(GEM_CUTTER) {
             let _ = server::show_cracks(front, None);
             return false;
         }
@@ -308,7 +308,7 @@ impl Ride {
         self.at.x += left * cos - ahead * sin;
         self.at.z += left * sin + ahead * cos;
         self.at.y += up;
-        server::teleport(self.cog, self.at);
+        _ = server::teleport(self.cog, self.at);
     }
 }
 
@@ -331,7 +331,7 @@ fn fell(player: &Player, first: BlockPos, log: &str) {
         next += 1;
         for (y, x, z) in (0..=1).flat_map(|y| (-1..=1).flat_map(move |x| (-1..=1).map(move |z| (y, x, z)))) {
             let beside = BlockPos { x: at.x + x, y: at.y + y, z: at.z + z, ..at };
-            if !trunk.contains(&beside) && kind(&server::get_block(beside)) == kind(log) {
+            if !trunk.contains(&beside) && kind(&server::block(beside)) == kind(log) {
                 trunk.push(beside);
             }
         }
@@ -398,7 +398,7 @@ fn serve(p: &Player, take: bool) -> Result<String, String> {
     if take {
         let Some(item) = server::extract_item(b.pos, None, 64, None)? else { return Ok(format!("There is nothing in {}", b.block)) };
         let told = format!("Took {} {} out of {}", item.count, item.id, b.block);
-        return server::give_item(p.id, &item).map(|_| told);
+        return Ok(server::give_item(p.id, &item).map(|_| told)?);
     }
     let held = p.held_item.clone().ok_or("Your hand is empty")?;
     let left = server::insert_item(b.pos, &held, None)?;
@@ -409,7 +409,7 @@ fn serve(p: &Player, take: bool) -> Result<String, String> {
 
 /// The blocks of one kind that hang together with the one at `start`, 64 at most.
 fn same_kind(start: BlockPos) -> Vec<BlockPos> {
-    let kind = |p: BlockPos| server::get_block(p).split('[').next().unwrap_or("").to_string();
+    let kind = |p: BlockPos| server::block(p).split('[').next().unwrap_or("").to_string();
     let wanted = kind(start);
     let mut found = vec![start];
     let mut next = 0;
@@ -502,7 +502,7 @@ fn use_cart(p: &Player, click: &StructureClick) -> Result<String, String> {
 /// A click on a wind rose: its arrow turns to the side that was clicked, and a click on the
 /// top lights it or puts it out. False when the block is something else.
 fn turn_wind_rose(click: BlockClick) -> bool {
-    let block = server::get_block(click.pos);
+    let block = server::block(click.pos);
     if !block.starts_with(WIND_ROSE) {
         return false;
     }
@@ -511,7 +511,7 @@ fn turn_wind_rose(click: BlockClick) -> bool {
         side => ("points", side.name()),
     };
     let _ = server::set_block_property(click.pos, name, value);
-    server::play_sound("minecraft:block.grindstone.use", click.pos.center(), 0.5, 1.6, None);
+    _ = server::play_sound("minecraft:block.grindstone.use", click.pos.center(), 0.5, 1.6, None);
     true
 }
 
@@ -1055,7 +1055,7 @@ impl Plugin for Gems {
                 });
                 server::reply(&match on {
                     None => "§dNothing within 20 blocks".to_string(),
-                    Some(on) if words.is_empty() => server::get_data(on, "note").map_or("§dNo note there".to_string(), |note| format!("§dIt says: {note}")),
+                    Some(on) if words.is_empty() => server::data(on, "note").map_or("§dNo note there".to_string(), |note| format!("§dIt says: {note}")),
                     Some(on) => server::set_data(on, "note", Some(&words)).map_or_else(|e| format!("§c{e}"), |()| "§dNoted".to_string()),
                 });
             }
@@ -1119,7 +1119,7 @@ impl Plugin for Gems {
                 }
             }
             // The plugin's own sound, for everyone near; or silence for the player.
-            Some("chime") => server::play_sound(CHIME, p.location, 1.0, 1.0, None),
+            Some("chime") => _ = server::play_sound(CHIME, p.location, 1.0, 1.0, None),
             Some("hush") => p.stop_sound(CHIME),
             Some("keys") => {
                 let Some(k) = server::held_keys(p.id) else { return Outcome::Allow };
@@ -1161,7 +1161,7 @@ impl Plugin for Gems {
                 let near = server::entities_near(p.location, 16.0).into_iter().find(|e| e.kind == GUARD);
                 let done = match near {
                     Some(guard) => guard.play("salute").map(|_| format!("§6The clockwork guard (entity {}) salutes", guard.id)),
-                    None => guard(&p).map(|id| format!("§6A clockwork guard (entity {id}). Give it armour!")),
+                    None => guard(&p).map(|id| format!("§6A clockwork guard (entity {id}). Give it armour!")).map_err(Into::into),
                 };
                 server::reply(&done.unwrap_or_else(|e| format!("§c{e}")));
             }
@@ -1221,7 +1221,7 @@ impl Plugin for Gems {
 
     /// Blocks on their way are there: down they go, or back when something is in the way.
     /// (Not this plugin's own, or from before a restart: it does not know where from.)
-    fn on_structure_arrive(&mut self, id: i32) -> Outcome {
+    fn on_structure_arrive(&mut self, id: i32) {
         if let Some(from) = self.moving.remove(&id) {
             if let Err(e) = server::land_structure(id) {
                 server::log(flint_plugin::LogLevel::Info, &format!("back again: {e}"));
@@ -1229,7 +1229,6 @@ impl Plugin for Gems {
                 let _ = server::move_structure(id, from, Turn::NONE, 40);
             }
         }
-        Outcome::Allow
     }
 
     /// The ruby plate goes down under players who carry a ruby, and nobody else.
@@ -1243,11 +1242,10 @@ impl Plugin for Gems {
         Outcome::Cancel
     }
 
-    fn on_structure_click(&mut self, player: Player, click: StructureClick) -> Outcome {
+    fn on_structure_click(&mut self, player: Player, click: StructureClick) {
         if self.carts.contains(&click.target.pos.structure) {
             player.send_message(&use_cart(&player, &click).map_or_else(|e| format!("§c{e}"), |s| format!("§d{s}")));
         }
-        Outcome::Allow
     }
 
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
@@ -1302,7 +1300,7 @@ impl Plugin for Gems {
             }
         }
         // `face` is the side of the clicked block: that block is one step back.
-        if block == RUBY_BLOCK && server::get_block(pos.next(face.opposite())) == RUBY_BLOCK {
+        if block == RUBY_BLOCK && server::block(pos.next(face.opposite())) == RUBY_BLOCK {
             let (x, y, z) = face.step();
             let mid = middle(pos);
             let at = Location { x: mid.x - x as f64 * 0.5, y: mid.y - y as f64 * 0.5, z: mid.z - z as f64 * 0.5, ..mid };
@@ -1315,11 +1313,11 @@ impl Plugin for Gems {
     /// A gem cutter that gets a redstone signal digs the block in front of it, or cuts a
     /// ruby out of thin air when there is none, and gives off a signal of its own for a
     /// second.
-    fn on_redstone(&mut self, pos: BlockPos, block: String, power: u8, was: u8) -> Outcome {
+    fn on_redstone(&mut self, pos: BlockPos, block: String, power: u8, was: u8) {
         if block.starts_with(GEM_CUTTER) && was == 0 && power > 0 {
             let out = in_front(pos, &block);
             let at = Location { y: out.y as f64 + 0.2, ..middle(out) };
-            let there = server::get_block(out);
+            let there = server::block(out);
             match server::get_block_info(&there) {
                 Some(info) if !info.replaceable => {
                     let dug = self.digging.values().any(|d| d.cutter == pos);
@@ -1334,7 +1332,7 @@ impl Plugin for Gems {
                     let _ = server::drop_item(&ItemStack::new(RUBY, 1), at);
                 }
             }
-            server::play_sound("minecraft:ui.stonecutter.take_result", at, 1.0, 1.0, None);
+            _ = server::play_sound("minecraft:ui.stonecutter.take_result", at, 1.0, 1.0, None);
             if server::set_redstone_output(pos, 15).is_ok() {
                 self.cutting.insert(server::schedule(20, 0), pos);
             }
@@ -1346,7 +1344,6 @@ impl Plugin for Gems {
                 }
             }
         }
-        Outcome::Allow
     }
 
     /// Whoever strikes the ruby shield burns for it.
@@ -1357,7 +1354,7 @@ impl Plugin for Gems {
         Outcome::Allow
     }
 
-    fn on_timer(&mut self, task: u32) -> Outcome {
+    fn on_timer(&mut self, task: u32) {
         if let Some(ride) = self.rides.get_mut(&task) {
             let rider = ride.pilot.or_else(|| server::passengers(ride.cog).first().copied());
             match rider.and_then(server::get_player) {
@@ -1384,16 +1381,14 @@ impl Plugin for Gems {
         if let Some(cog) = self.spinning.remove(&task) {
             let _ = server::spin_model(cog, ModelAxis::Y, 0.0);
         }
-        Outcome::Allow
     }
 
     /// Something was put into a gem crusher or taken out of it, or it is back in play with its
     /// chunk: it may have an ore to crush now, or room for rubies.
-    fn on_contents_change(&mut self, pos: BlockPos, block: String) -> Outcome {
+    fn on_contents_change(&mut self, pos: BlockPos, block: String) {
         if block.starts_with(CRUSHER) {
             self.crush(pos);
         }
-        Outcome::Allow
     }
 
     /// The wand turns a ruby into a burst of speed.
@@ -1428,15 +1423,15 @@ impl Plugin for Gems {
     }
 
     /// The ruby bow shoots when it is let go.
-    fn on_item_release(&mut self, player: Player, item: ItemStack, hand: Hand, ticks: u32, _finished: bool) -> Outcome {
+    fn on_item_release(&mut self, player: Player, item: ItemStack, hand: Hand, ticks: u32, _finished: bool) {
         if item.id != BOW {
-            return Outcome::Allow;
+            return;
         }
         // As a bow: all of its power after a second, and none for a quick tug.
         let drawn = (ticks as f32 / 20.0).min(1.0);
         let power = (drawn * drawn + 2.0 * drawn) / 3.0;
         if power < 0.1 {
-            return Outcome::Allow;
+            return;
         }
         // Power: a quarter more and another for each level, as with the game's own bow.
         let strength = match item.enchantment("minecraft:power") {
@@ -1447,21 +1442,20 @@ impl Plugin for Gems {
         if drawn == 1.0 {
             shot = shot.critical();
         }
-        let Ok(arrow) = player.shoot(&shot) else { return Outcome::Allow };
+        let Ok(arrow) = player.shoot(&shot) else { return };
         if drawn == 1.0 {
             let _ = server::set_data(DataHolder::Entity(arrow), "burst", Some("yes"));
         }
-        server::play_sound("minecraft:entity.arrow.shoot", player.location, 1.0, 0.8 + power * 0.5, None);
+        _ = server::play_sound("minecraft:entity.arrow.shoot", player.location, 1.0, 0.8 + power * 0.5, None);
         let _ = server::wear_item(player.id, hand, 1);
         let _ = server::set_item_cooldown(player.id, BOW, 20);
-        Outcome::Allow
     }
 
     /// An arrow from a full draw of the ruby bow bursts into sparks.
     fn on_projectile_hit(&mut self, projectile: Entity, _shooter: Option<i32>, _hit: ProjectileHit) -> Outcome {
         if projectile.data("burst").is_some() {
             let _ = server::spawn_particle("minecraft:crit", projectile.location, 30, Vec3 { x: 0.2, y: 0.2, z: 0.2 }, 0.3, None);
-            server::play_sound("minecraft:block.amethyst_block.break", projectile.location, 1.0, 1.2, None);
+            _ = server::play_sound("minecraft:block.amethyst_block.break", projectile.location, 1.0, 1.2, None);
         }
         Outcome::Allow
     }
@@ -1476,9 +1470,8 @@ impl Plugin for Gems {
         Outcome::Cancel
     }
 
-    fn on_quit(&mut self, player: Player) -> Outcome {
+    fn on_quit(&mut self, player: Player) {
         self.last_use.remove(&player.id);
-        Outcome::Allow
     }
 }
 

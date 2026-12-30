@@ -1,7 +1,8 @@
 //! Worlds a plugin makes while the server runs, and removes again.
 //!
 //! - `/arena` takes you into the arena, a world with nothing in it but a floor of glass that
-//!   the plugin lays the first time somebody asks;
+//!   the plugin lays the first time somebody asks. It has rules of its own: it is noon there for
+//!   good, and nobody loses what they carry, whatever it is elsewhere;
 //! - `/arena new` throws that world away, with everything that was built or dropped in it, and
 //!   makes another;
 //! - `/match` begins a match for everybody who is in the arena: in a copy of it, as it is
@@ -42,11 +43,18 @@ fn home_key(p: &Player) -> String {
     format!("home:{}", p.uuid)
 }
 
+/// What is another way in the arena than on the rest of the server. (Its copies have it as well.)
+const RULES: [(&str, &str); 3] = [("advance_time", "false"), ("keep_inventory", "true"), ("spawn_mobs", "false")];
+
 impl Arena {
     /// The arena, made if it is not there, with its chunks asked for: nobody may be in it, and
     /// `on_chunks_ready` goes on when they are there.
-    fn prepare() -> Result<(), String> {
+    fn prepare() -> Result<(), Error> {
         let world = NewWorld::empty("arena").open()?;
+        for (rule, value) in RULES {
+            server::set_game_rule(rule, Some(value), Some(world))?;
+        }
+        server::set_time_of_day(Some(6000), Some(world))?;
         server::hold_chunks(&world.chunks((-FLOOR, -FLOOR), (FLOOR, FLOOR)))
     }
 
@@ -191,18 +199,18 @@ impl Plugin for Arena {
         Ok(Arena::default())
     }
 
-    fn on_chunks_ready(&mut self, chunks: Vec<ChunkPos>) -> Outcome {
-        let Some(world) = chunks.first().map(|c| c.dimension) else { return Outcome::Allow };
+    fn on_chunks_ready(&mut self, chunks: Vec<ChunkPos>) {
+        let Some(world) = chunks.first().map(|c| c.dimension) else { return };
         if let Some(game) = self.game.as_ref().filter(|g| g.world == world) {
             if let Err(e) = self.fight(game) {
                 warn!("the match does not begin: {e}");
             }
             server::release_chunks(&chunks);
-            return Outcome::Allow;
+            return;
         }
         // A new one has no floor yet. (Better to look than to write down that it was laid: the
         // server's owner can start with another world, and the plugin's notes stay.)
-        if server::get_block(world.block(0, HEIGHT, 0)) == "minecraft:air" {
+        if server::block(world.block(0, HEIGHT, 0)) == "minecraft:air" {
             if let Err(e) = server::fill_blocks(world.block(-FLOOR, HEIGHT, -FLOOR), world.block(FLOOR, HEIGHT, FLOOR), "minecraft:glass") {
                 warn!("the arena has no floor: {e}");
             }
@@ -215,17 +223,15 @@ impl Plugin for Arena {
                 }
             }
         }
-        Outcome::Allow
     }
 
-    fn on_timer(&mut self, task: u32) -> Outcome {
+    fn on_timer(&mut self, task: u32) {
         if self.again == Some(task) {
             self.again = None;
             if let Err(e) = Arena::prepare() {
                 warn!("no new arena: {e}");
             }
         }
-        Outcome::Allow
     }
 
     fn on_command(&mut self, sender: CommandSender, command: String, args: Vec<String>) -> Outcome {

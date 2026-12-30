@@ -35,7 +35,7 @@ impl Vats {
             return;
         }
         entity.remove();
-        server::play_sound("minecraft:block.fire.extinguish", entity.location, 0.4, 1.6, None);
+        _ = server::play_sound("minecraft:block.fire.extinguish", entity.location, 0.4, 1.6, None);
         for made in refined(item).iter().flat_map(|made| [made, made]) {
             if let Err(why) = server::drop_item(made, entity.location) {
                 warn!("the acid keeps what it made: {why}");
@@ -69,7 +69,7 @@ impl Plugin for Vats {
         Ok(Vats)
     }
 
-    fn on_fluid_touch(&mut self, entity: Entity, _pos: BlockPos, fluid: String, eyes: bool) -> Outcome {
+    fn on_fluid_touch(&mut self, entity: Entity, _pos: BlockPos, fluid: String, eyes: bool) {
         match (fluid.as_str(), &entity.item) {
             (ACID, Some(item)) => self.dissolve(&entity, item),
             // Twice as bad for who is in over their head.
@@ -82,7 +82,6 @@ impl Plugin for Vats {
             }
             _ => {}
         }
-        Outcome::Allow
     }
 }
 

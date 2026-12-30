@@ -1,6 +1,6 @@
 //! Boxes of blocks that are read and put down all at once.
 
-use crate::{AreaPlacing, BlockArea, BlockPos, TemplateMirror, TemplateTurn, server};
+use crate::{AreaPlacing, BlockArea, BlockPos, Error, TemplateMirror, TemplateTurn, server};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -55,7 +55,7 @@ impl BlockArea {
         BlockArea { width, height, depth, palette: vec![String::new()], blocks: vec![0; count], data: Vec::new() }
     }
     /// All the blocks from one corner to the other, with what is in the chests there.
-    pub fn read(from: BlockPos, to: BlockPos) -> Result<BlockArea, String> {
+    pub fn read(from: BlockPos, to: BlockPos) -> Result<BlockArea, Error> {
         server::read_blocks(from, to)
     }
 
@@ -210,11 +210,11 @@ impl BlockArea {
     /// Put it into the world, its corner with the smallest x, y and z at `at`, and say how many
     /// blocks changed. All stays just as it was put (water does not flow) until something touches
     /// it.
-    pub fn place(&self, at: BlockPos) -> Result<u32, String> {
+    pub fn place(&self, at: BlockPos) -> Result<u32, Error> {
         self.place_as(at, AreaPlacing::default())
     }
     /// The same, turned, mirrored or with updates.
-    pub fn place_as(&self, at: BlockPos, how: AreaPlacing) -> Result<u32, String> {
+    pub fn place_as(&self, at: BlockPos, how: AreaPlacing) -> Result<u32, Error> {
         server::set_blocks(at, self, how)
     }
     /// How far it goes along x, y and z once it is turned.

@@ -94,7 +94,7 @@ impl Plugin for Bakery {
         Outcome::Allow
     }
 
-    fn on_timer(&mut self, task: u32) -> Outcome {
+    fn on_timer(&mut self, task: u32) {
         // (Whoever has left meanwhile pays for nothing: see `on_quit`.)
         if let Some((p, loaves)) = self.oven.remove(&task).and_then(|(id, loaves)| Some((server::get_player(id)?, loaves))) {
             match self.hand_over(&p, loaves) {
@@ -102,13 +102,11 @@ impl Plugin for Bakery {
                 Err(why) => p.send_message(&format!("{}{why}", color::RED)),
             }
         }
-        Outcome::Allow
     }
 
-    fn on_quit(&mut self, player: Player) -> Outcome {
+    fn on_quit(&mut self, player: Player) {
         self.oven.retain(|_, (id, _)| *id != player.id);
         let _ = economy("release", &player.uuid);
-        Outcome::Allow
     }
 }
 

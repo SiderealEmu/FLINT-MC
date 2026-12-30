@@ -190,19 +190,19 @@ impl Sim {
         const NAMES: [&str; 4] = crate::config::DIFFICULTIES;
         let path = a.path();
         let Some(&name) = path.get(1) else {
-            let d = self.s.difficulty;
+            let d = self.difficulty_of_all();
             ok!(self, src, Text::tr("commands.difficulty.query", vec![Text::key(&format!("options.difficulty.{}", NAMES[d as usize & 3]))]), false);
             return Ok(d as i32);
         };
         let d = NAMES.iter().position(|n| *n == name).unwrap_or(1) as u8;
         let text = Text::key(&format!("options.difficulty.{name}"));
-        if self.s.difficulty == d {
+        if self.difficulty_of_all() == d {
             return Err(CmdError::tr("commands.difficulty.failure", vec![text]));
         }
         self.keep_typed(src, "difficulty", name);
         // Vanilla `setDifficulty`: a hardcore world stays on hard (the reply says otherwise).
         let d = if self.cmd.admin.settings.hardcore { 3 } else { d };
-        self.s.difficulty = d;
+        self.set_difficulty_of_all(d);
         self.tell_difficulty();
         ok!(self, src, Text::tr("commands.difficulty.success", vec![text]), true);
         Ok(0)

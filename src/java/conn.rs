@@ -449,7 +449,7 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
             return Ok(());
         }
         let entry = game.list_entry();
-        if let Some(reply) = legacy_status(&c.rd.buf, &entry.motd, entry.online, entry.max_players, &cfg.allowed_connection_ids) {
+        if let Some(reply) = legacy_status(&c.rd.buf, &crate::text::plainly_coded(&entry.motd), entry.online, entry.max_players, &cfg.allowed_connection_ids) {
             c.sock.write_all(&reply).await?;
             c.sock.flush().await?;
             return Ok(());
@@ -2398,7 +2398,7 @@ impl Play {
         // `sendServerStatus`.
         if let Some((motd, icon)) = self.listed.take() {
             self.c.send(cb::SERVER_DATA, |b| {
-                crate::nbt::write_network(&crate::nbt::Tag::String(motd), b);
+                crate::text::Text::plain(motd).write_java(b);
                 b.bool(icon.is_some());
                 if let Some(icon) = icon {
                     b.var(icon.len() as i32);

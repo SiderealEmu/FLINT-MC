@@ -97,14 +97,14 @@ fn what_a_plugin_makes_a_rule_is_not_told() {
     let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
     make_operator(&mut s, id);
     while rx.try_recv().is_ok() {}
-    pl::Host::set_game_rule(&mut *s, "random_tick_speed", "7").unwrap();
-    pl::Host::set_game_rule(&mut *s, "minecraft:keep_inventory", "true").unwrap();
+    pl::Host::set_game_rule(&mut *s, "random_tick_speed", Some("7"), None).unwrap();
+    pl::Host::set_game_rule(&mut *s, "minecraft:keep_inventory", Some("true"), None).unwrap();
     // The names of older versions do as well, where the value means the same.
-    pl::Host::set_game_rule(&mut *s, "doDaylightCycle", "false").unwrap();
-    assert_eq!(["doDaylightCycle", "advance_time", "disableRaids"].map(|r| pl::Host::game_rule(&*s, r)), [Some("false".into()), Some("false".into()), None]);
-    assert!(pl::Host::set_game_rule(&mut *s, "disableRaids", "true").is_err_and(|e| e.contains("raids now")));
+    pl::Host::set_game_rule(&mut *s, "doDaylightCycle", Some("false"), None).unwrap();
+    assert_eq!(["doDaylightCycle", "advance_time", "disableRaids"].map(|r| pl::Host::game_rule(&*s, r, None)), [Some("false".into()), Some("false".into()), None]);
+    assert!(pl::Host::set_game_rule(&mut *s, "disableRaids", Some("true"), None).is_err_and(|e| e.contains("raids now")));
     assert_eq!((s.rules.get("random_tick_speed"), s.rules.get("keep_inventory")), (7, 1));
-    assert!(pl::Host::set_game_rule(&mut *s, "random_tick_speed", "-7").is_err_and(|e| !e.is_empty()));
+    assert!(pl::Host::set_game_rule(&mut *s, "random_tick_speed", Some("-7"), None).is_err_and(|e| !e.is_empty()));
     assert_eq!(s.rules.get("random_tick_speed"), 7);
     let read = std::iter::from_fn(|| rx.try_recv().ok()).filter(|e| matches!(&**e, Event::Message { .. })).count();
     assert_eq!(read, 0, "the operator reads of them");

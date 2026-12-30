@@ -7,7 +7,6 @@ use crate::game::menu::Trade;
 use crate::game::mob::kinds::villager;
 use crate::game::mob::types_gen::id as ty;
 use crate::game::trade::{self, Cost, Offer};
-use crate::nbt::Tag;
 use crate::plugin::{self as pl, Ev, News};
 
 /// The most offers one merchant has.
@@ -68,7 +67,7 @@ impl Sim {
 
     pub(super) fn plug_open_trades(&mut self, plugin: &str, id: i32, title: &str, offers: &[pl::TradeOffer]) -> Result<u32, String> {
         let offers = game_offers(offers)?;
-        let gone = || "that player is not online".to_string();
+        let gone = || pl::fails::NO_PLAYER.to_string();
         if self.players.get(&id).ok_or_else(gone)?.dead {
             return Err("that player is dead".into());
         }
@@ -83,7 +82,7 @@ impl Sim {
         menu.work.trade = Some(Box::new(Trade { merchant: trade::NOBODY, offers, level: 1, ..Default::default() }));
         p.menu = menu;
         p.using = None;
-        let title = Tag::String(title.to_string());
+        let title = Text::plain(title).0;
         p.send(Event::OpenScreen { window, kind: MenuKind::Merchant, block: None, title: Some(title.clone()), entity: None });
         self.plugins.screens.menus.insert(id, pl::OpenMenu { number, plugin: plugin.to_string(), window, hand_over: false, title });
         self.send_shop(id);
@@ -155,7 +154,7 @@ impl Sim {
     /// A villager or a wandering trader, with what they sell made up.
     fn plug_merchant(&mut self, id: i32) -> Result<&mut mob::Mob, String> {
         if !self.plug_find(id) {
-            return Err("no such entity".into());
+            return Err(pl::fails::NO_ENTITY.into());
         }
         self.ensure_offers(id);
         match self.mobs.list.get_mut(&id) {
