@@ -706,7 +706,9 @@ impl Sim {
     pub(super) fn sleeper_read(&mut self, id: i32) {
         let Some(m) = self.mobs.list.get_mut(&id) else { return };
         let Some(bed) = mob::sleep::bed(m) else { return };
-        if let Some(h) = mob::sleep::sleep_height(&mob::view::Region::new(&self.world), bed) {
+        let view = mob::view::Region::new(&self.world);
+        if let Some(h) = mob::sleep::sleep_height(&view, bed) {
+            mob::sleep::face(m, &view);
             m.pos = [bed[0] as f64 + 0.5, bed[1] as f64 + h + 0.125, bed[2] as f64 + 0.5];
             return;
         }
