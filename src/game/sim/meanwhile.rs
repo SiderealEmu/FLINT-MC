@@ -175,6 +175,7 @@ impl Sim {
         // (Of a tick that went no further.)
         drop(self.thought_meanwhile());
         let mobs = self.mobs.list.busy_ones();
+        self.mobs.luck.in_company(self.players.len());
         let Some(crew) = self.mobs.luck.begin(mobs) else { return };
         let env = self.mob_env();
         let mut kept = self.lend_picture();
