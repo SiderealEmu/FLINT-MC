@@ -161,6 +161,86 @@ fn creatures_are_the_same_there() {
     }
 }
 
+/// What Mojang's server wants to be told, or the creatures run about like mad and cannot be tamed.
+#[test]
+fn creatures_say_what_they_are_made_of() {
+    crate::vanilla::ensure().unwrap();
+    let there = |e: &str| crate::bedrock::saved_being(&nbt(e), [0.0; 3], 5).unwrap();
+    let made = |c: &Compound| c.list("definitions").unwrap().iter().filter_map(Tag::as_str).map(String::from).collect::<Vec<_>>();
+    let is = |c: &Compound, name: &str| crate::world::building::being::attribute(c, name).map(|a| a.0);
+    let cow = there("{id:'minecraft:cow'}");
+    assert_eq!((made(&cow), is(&cow, "movement"), is(&cow, "health")), (["+minecraft:cow", "+minecraft:cow_adult"].map(String::from).to_vec(), Some(0.25), Some(10.0)));
+    let zombie = there("{id:'minecraft:zombie',IsBaby:1b}");
+    assert!(made(&zombie).contains(&"+minecraft:zombie_baby".into()));
+    assert_eq!(is(&zombie, "movement"), Some(0.35));
+    let cat = there("{id:'minecraft:cat',variant:'minecraft:calico',Tame:1b}");
+    assert!(["+minecraft:cat_adult", "+minecraft:cat_tame", "+minecraft:cat_calico"].iter().all(|d| made(&cat).contains(&d.to_string())), "{cat:?}");
+    // Every horse has a speed of its own, there and here.
+    let horse = there("{id:'minecraft:horse',attributes:[{id:'minecraft:movement_speed',base:0.3},{id:'minecraft:jump_strength',base:0.9},{id:'minecraft:max_health',base:27.0}]}");
+    assert_eq!((is(&horse, "movement"), is(&horse, "horse.jump_strength"), is(&horse, "health")), (Some(0.3), Some(0.9), Some(27.0)));
+    assert_eq!(told::living(&horse).and_then(|h| h.list("attributes").map(<[Tag]>::len)), Some(3));
+    let llama = there("{id:'minecraft:trader_llama',Strength:3}");
+    assert!(made(&llama).contains(&"+minecraft:strength_3".into()));
+    assert_eq!((is(&llama, "movement"), llama.int("MarkVariant")), (Some(0.25), Some(1)));
+    // A server leaves out what is as it was at the start.
+    let pig = nbt("{identifier:'minecraft:pig',Attributes:[{Name:'minecraft:health',Base:10.0f}]}");
+    assert_eq!(told::living(&pig).and_then(|p| p.float("Health")), Some(10.0));
+}
+
+/// Treasure that nobody has found is called otherwise there.
+#[test]
+fn unopened_chests() {
+    crate::vanilla::ensure().unwrap();
+    let of = |name: &str| crate::data::blocks::registry().state(name, |_| None).unwrap();
+    for (ours, theirs) in [
+        ("chests/buried_treasure", "chests/buriedtreasure"),
+        ("chests/shipwreck_map", "chests/shipwreck"),
+        ("chests/simple_dungeon", "chests/simple_dungeon"),
+        ("chests/village/village_weaponsmith", "chests/village/village_weaponsmith"),
+        ("chests/village/village_plains_house", "chests/village/village_plains_house"),
+        ("archaeology/trail_ruins_rare", "entities/trail_ruins_brushable_block_rare"),
+    ] {
+        let mut there = Compound::new();
+        told::treasure_there(&nbt(&format!("{{LootTable:'minecraft:{ours}',LootTableSeed:7L}}")), &mut there);
+        assert_eq!((there.str("LootTable"), there.int("LootTableSeed")), (Some(format!("loot_tables/{theirs}.json").as_str()), Some(7)));
+        let mut back = Compound::new();
+        told::treasure(&there, &mut back);
+        assert_eq!(back.str("LootTable"), Some(format!("minecraft:{ours}").as_str()));
+    }
+    let there = crate::bedrock::saved_block_actor(of("chest"), Some(&nbt("{LootTable:'minecraft:chests/shipwreck_supply'}")), [1, 2, 3]).unwrap();
+    assert_eq!(there.str("LootTable"), Some("loot_tables/chests/shipwrecksupply.json"));
+    let there = crate::bedrock::saved_block_actor(of("vault"), None, [1, 2, 3]).unwrap();
+    let config = there.compound("config").unwrap();
+    assert_eq!((there.str("id"), there.int("y"), config.str("loot_table")), (Some("Vault"), Some(2), Some("loot_tables/chests/trial_chambers/reward.json")));
+    assert_eq!(config.compound("key_item").and_then(|k| k.str("Name")), Some("minecraft:trial_key"));
+}
+
+/// Mojang's server falls over biomes that are "as below" once there were several, and over a flag that is not set.
+#[test]
+fn biomes_are_told_in_full() {
+    let mut c = Chunk::empty_in(1, Dim::Overworld);
+    let mut mixed = vec![0; 4096];
+    mixed[5] = 1;
+    c.sections[4].biomes = crate::world::chunk::Blocks::from_compact(vec![1, 2], Some(mixed.into()), 1);
+    let raw = &land::biomes(&c, 0, 24, &[70; 256])[512..];
+    let mut at = 0;
+    let mut kinds = Vec::new();
+    while at < raw.len() {
+        assert_eq!(raw[at] & 1, 1);
+        assert_ne!(raw[at], 0xff);
+        let bits = (raw[at] >> 1) as usize;
+        let n = if bits == 0 { 1 } else {
+            at += 4096usize.div_ceil(32 / bits) * 4;
+            let n = i32::from_le_bytes(raw[at + 1..at + 5].try_into().unwrap());
+            at += 4;
+            n as usize
+        };
+        at += 1 + n * 4;
+        kinds.push(n);
+    }
+    assert_eq!((at, kinds.len(), kinds.iter().sum::<usize>()), (raw.len(), 24, 25));
+}
+
 /// A world of this server's in FLINT_WORLD_TO_EXPORT goes to Bedrock and back, and what differs is told.
 #[test]
 #[ignore]

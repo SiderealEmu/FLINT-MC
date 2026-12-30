@@ -21,7 +21,7 @@ fn dimension(name: Option<&str>) -> Dim {
 pub fn there(e: &Compound, who: Uuid, usual: i32) -> Compound {
     let mut c = Compound::new();
     c.insert("identifier", Tag::String("minecraft:player".into()));
-    c.insert("definitions", Tag::List(8, vec![Tag::String("+".into())]));
+    c.insert("definitions", Tag::List(8, vec![Tag::String("+minecraft:player".into())]));
     c.insert("format_version", Tag::String("1.12.0".into()));
     c.insert("UniqueID", Tag::Long(number(who)));
     let pos = e.numbers::<3>("Pos").unwrap_or([0.0, 32767.0, 0.0]);
@@ -35,12 +35,14 @@ pub fn there(e: &Compound, who: Uuid, usual: i32) -> Compound {
     let most = most_health(e, 20.0);
     let level = e.int("XpLevel").unwrap_or(0).clamp(0, 24_791) as i32;
     let all = vec![
-        attribute("minecraft:health", float("Health", most), most),
-        attribute("minecraft:player.hunger", float("foodLevel", 20.0), 20.0),
-        attribute("minecraft:player.saturation", float("foodSaturationLevel", 5.0), 20.0),
-        attribute("minecraft:player.exhaustion", float("foodExhaustionLevel", 0.0).min(20.0), 20.0),
-        attribute("minecraft:player.level", level as f32, 24_791.0),
-        attribute("minecraft:player.experience", float("XpP", 0.0).clamp(0.0, 1.0), 1.0),
+        attribute("minecraft:health", float("Health", most), most, most),
+        // (Without it they would run seven times as fast.)
+        attribute("minecraft:movement", 0.1, 0.1, f32::MAX),
+        attribute("minecraft:player.hunger", float("foodLevel", 20.0), 20.0, 20.0),
+        attribute("minecraft:player.saturation", float("foodSaturationLevel", 5.0), 5.0, 20.0),
+        attribute("minecraft:player.exhaustion", float("foodExhaustionLevel", 0.0).min(20.0), 0.0, 20.0),
+        attribute("minecraft:player.level", level as f32, 0.0, 24_791.0),
+        attribute("minecraft:player.experience", float("XpP", 0.0).clamp(0.0, 1.0), 0.0, 1.0),
     ];
     c.insert("Attributes", Tag::List(10, all));
     c.insert("PlayerLevel", Tag::Int(level));
@@ -53,6 +55,21 @@ pub fn there(e: &Compound, who: Uuid, usual: i32) -> Compound {
     }
     // (5: as the world has it. Spectators are 6 there.)
     let mode = e.int("playerGameType").unwrap_or(usual as i64) as i32;
+    let mut may = Compound::new();
+    let creative = mode == 1;
+    for k in ["attackmobs", "attackplayers", "build", "doorsandswitches", "mine", "opencontainers"] {
+        may.insert(k, Tag::Byte((mode != 3) as i8));
+    }
+    for (k, on) in [("flying", mode == 3), ("instabuild", creative), ("invulnerable", creative || mode == 3), ("mayfly", creative || mode == 3)] {
+        may.insert(k, Tag::Byte(on as i8));
+    }
+    for k in ["lightning", "op", "teleport"] {
+        may.insert(k, Tag::Byte(0));
+    }
+    for (k, v) in [("flySpeed", 0.05), ("verticalFlySpeed", 1.0), ("walkSpeed", 0.1)] {
+        may.insert(k, Tag::Float(v));
+    }
+    c.insert("abilities", Tag::Compound(may));
     c.insert("PlayerGameMode", Tag::Int(if mode == usual { 5 } else if mode == 3 { 6 } else { mode }));
     let items = read_items(e.list("Inventory"), 36);
     let slot = e.int("SelectedItemSlot").unwrap_or(0).clamp(0, 8) as usize;

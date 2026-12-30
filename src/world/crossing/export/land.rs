@@ -263,7 +263,7 @@ impl Job {
         // (Up to the highest with anything in it.)
         let top = sections.iter().rposition(|s| s.2).map_or(1, |n| n + 1);
         out.extend(sections.into_iter().take(top).map(|(y, b, _)| (spot.section_key(y), b)));
-        out.push((spot.key(tag::DATA_3D), self.biomes(c, first, count, &heights)));
+        out.push((spot.key(tag::DATA_3D), biomes(c, first, count, &heights)));
         if !actors.is_empty() {
             out.push((spot.key(tag::BLOCK_ACTORS), actors));
         }
@@ -278,33 +278,32 @@ impl Job {
         }
         out
     }
+}
 
-    /// How high the land is and which biomes there are.
-    fn biomes(&self, c: &Chunk, first: usize, count: usize, heights: &[i16; 256]) -> Vec<u8> {
-        let mut out: Vec<u8> = heights.iter().flat_map(|h| h.to_le_bytes()).collect();
-        let mut last = None;
-        for n in 0..count {
-            let (kinds, idx) = c.sections[first + n].biomes.compact();
-            let now = (kinds.iter().map(|b| i32::from(biome_looks::bedrock_number(*b)).max(-1)).map(|n| if n < 0 { 1 } else { n }).collect::<Vec<i32>>(), idx);
-            if last.as_ref() == Some(&now) {
-                out.push(0xff);
-                continue;
+/// How high the land is and which biomes there are.
+pub(super) fn biomes(c: &Chunk, first: usize, count: usize, heights: &[i16; 256]) -> Vec<u8> {
+    let mut out: Vec<u8> = heights.iter().flat_map(|h| h.to_le_bytes()).collect();
+    for n in 0..count {
+        let (kinds, idx) = c.sections[first + n].biomes.compact();
+        let kinds: Vec<i32> = kinds.iter().map(|b| i32::from(biome_looks::bedrock_number(*b))).map(|n| if n < 0 { 1 } else { n }).collect();
+        // (There is a short form, 0xff, for a section that is like the one below. Mojang's server crashes
+        // on it if anything else comes after.)
+        match idx {
+            Some(idx) if kinds.len() > 1 => {
+                let head = out.len();
+                pack(&idx, kinds.len(), &mut out);
+                // (Numbers follow, not names.)
+                out[head] |= 1;
+                out.extend((kinds.len() as i32).to_le_bytes());
+                kinds.iter().for_each(|k| out.extend(k.to_le_bytes()));
             }
-            match &now {
-                (kinds, Some(idx)) if kinds.len() > 1 => {
-                    pack(idx, kinds.len(), &mut out);
-                    out.extend((kinds.len() as i32).to_le_bytes());
-                    kinds.iter().for_each(|k| out.extend(k.to_le_bytes()));
-                }
-                (kinds, _) => {
-                    out.push(1);
-                    out.extend(kinds[0].to_le_bytes());
-                }
+            _ => {
+                out.push(1);
+                out.extend(kinds[0].to_le_bytes());
             }
-            last = Some(now);
         }
-        out
     }
+    out
 }
 
 /// What is still to happen to blocks and fluids.
