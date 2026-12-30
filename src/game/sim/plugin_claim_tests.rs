@@ -45,7 +45,7 @@ fn trial(name: &str) -> Option<Trial> {
     let said = drain(&mut ro).iter().any(|e| matches!(&**e, Event::Message { text, .. } if text.to_plain().contains("your land now, 13 by 13")));
     assert!(said, "the owner has a claim");
     // The owner is out of the way.
-    Host::teleport(&mut *s, owner, pl::Location { dimension: pl::Dimension::Overworld, x: 60.5, y: -60.0, z: 8.5, yaw: 0.0, pitch: 0.0 });
+    Host::teleport(&mut *s, owner, pl::Location { dimension: pl::Dimension::Overworld, x: 60.5, y: -60.0, z: 8.5, yaw: 0.0, pitch: 0.0 }).unwrap();
     Some(Trial { s, owner, stranger, rx: [ro, rs], base: None })
 }
 
@@ -135,7 +135,7 @@ impl Trial {
         let id = self.stranger;
         let there = self.s.players[&id].snap.pos;
         if [there.x, there.y, there.z] != at || (there.yaw, there.pitch) != (yaw, pitch) {
-            Host::teleport(&mut *self.s, id, pl::Location { dimension: pl::Dimension::Overworld, x: at[0], y: at[1], z: at[2], yaw, pitch });
+            Host::teleport(&mut *self.s, id, pl::Location { dimension: pl::Dimension::Overworld, x: at[0], y: at[1], z: at[2], yaw, pitch }).unwrap();
         }
         let p = self.s.players.get_mut(&id).unwrap();
         (p.health, p.dead) = (20.0, false);

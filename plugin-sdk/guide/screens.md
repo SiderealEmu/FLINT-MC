@@ -33,14 +33,13 @@ player.show_form(&form)?;
 `tasks::ask(&player, &form).await?` is the answer.)
 
 ```rust
-fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse) -> Outcome {
+fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse) {
     match response {
         FormResponse::Button(n) => { /* the n-th button of a menu, from 0 */ }
         FormResponse::Confirmed(yes) => { /* a question */ }
         FormResponse::Values(values) => { /* one FormValue for each field, in order */ }
         FormResponse::Closed => { /* closed without an answer */ }
     }
-    Outcome::Allow
 }
 ```
 
@@ -175,9 +174,8 @@ let bench = ItemMenu::new("Gilding bench", 3)
 player.show_menu(&bench)?;
 
 /// Something was put in or taken out: work out what the bench makes now.
-fn on_menu_change(&mut self, player: Player, menu: u32, slots: Vec<u32>) -> Outcome {
+fn on_menu_change(&mut self, player: Player, menu: u32, slots: Vec<u32>) {
     player.set_menu_item(15, gilded(&player).as_ref());   // reads player.menu_item(11) and (13)
-    Outcome::Allow
 }
 
 /// The player is about to take the result: take what it costs, or say no.
@@ -267,9 +265,8 @@ let offers = [
 ];
 let menu = player.open_trades("The Market", &offers)?;
 
-fn on_offer_taken(&mut self, player: Player, menu: u32, offer: u32) -> Outcome {
+fn on_offer_taken(&mut self, player: Player, menu: u32, offer: u32) {
     // They have paid and have what they bought; `offer` is its place in the list.
-    Outcome::Allow
 }
 ```
 
@@ -368,12 +365,11 @@ fn enable() -> Result<Self, String> {
     Ok(Shop)
 }
 
-fn on_menu_entry(&mut self, player: Player, entry: String) -> Outcome {
+fn on_menu_entry(&mut self, player: Player, entry: String) {
     match entry.as_str() {
         "shop" => _ = player.show_menu(&shop()),
         _ => _ = player.show_form(&prices()),
     }
-    Outcome::Allow
 }
 ```
 
@@ -418,9 +414,8 @@ self.words = words.uuid;                                 // server::entity_by_uu
 ```
 
 ```rust
-fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String, attack: bool) -> Outcome {
+fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String, attack: bool) {
     player.show_block(pos, None).ok();
-    Outcome::Allow
 }
 ```
 

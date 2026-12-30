@@ -43,6 +43,7 @@ pub mod earlier_pack;
 pub mod effects;
 pub mod enchants;
 mod evs;
+pub mod fails;
 pub mod fences;
 pub mod flats;
 pub mod follow;
@@ -877,7 +878,16 @@ pub trait Host {
     fn transfer(&mut self, id: i32, host: &str, port: u16) -> bool {
         false
     }
-    fn teleport(&mut self, id: i32, to: Location);
+    /// Whether player `id` is online.
+    fn is_here(&self, id: i32) -> bool {
+        true
+    }
+    /// Whether there is an entity `id`, or a player.
+    fn is_there(&mut self, id: i32) -> bool {
+        true
+    }
+    /// Its id from then on.
+    fn teleport(&mut self, id: i32, to: Location) -> Result<i32, String>;
     fn set_game_mode(&mut self, id: i32, mode: GameMode);
     fn set_health(&mut self, id: i32, health: f32);
     fn set_food(&mut self, id: i32, food: u8);
@@ -890,7 +900,7 @@ pub trait Host {
         None
     }
     fn hold_still(&mut self, plugin: &str, id: i32, still: bool) {}
-    fn hide_player(&mut self, id: i32, seen_by: Option<String>) {}
+    fn hide_player(&mut self, id: i32, seen_by: Option<Viewers>) {}
     fn show_player(&mut self, id: i32) {}
     fn keep_out_of_view(&mut self, id: i32, of: Vec<String>) -> Result<(), String> {
         Err("not supported".into())
@@ -1181,8 +1191,8 @@ pub trait Host {
     fn remove_entity(&mut self, id: i32) -> bool {
         false
     }
-    fn damage(&mut self, id: i32, amount: f32, attacker: Option<i32>) -> bool {
-        false
+    fn damage(&mut self, id: i32, amount: f32, attacker: Option<i32>, kind: Option<&str>) -> Result<bool, String> {
+        Ok(false)
     }
     fn entity_data(&mut self, id: i32) -> Option<String> {
         None
@@ -1734,14 +1744,17 @@ pub trait Host {
     fn find_place(&mut self, near: BlockPos, kind: PlaceKind, what: &str) -> Result<Finder, String> {
         Err("there is no land here".into())
     }
-    fn time_of_day(&self) -> u32 {
+    /// (Of these, those with a dimension are about what it has for itself, wherever it has that.)
+    fn time_of_day(&self, dimension: Option<Dimension>) -> u32 {
         0
     }
-    fn set_time_of_day(&mut self, ticks: u32) {}
+    fn set_time_of_day(&mut self, ticks: Option<u32>, dimension: Option<Dimension>) -> Result<(), String> {
+        Ok(())
+    }
     fn game_time(&self) -> u64 {
         0
     }
-    fn weather(&self) -> Weather {
+    fn weather(&self, dimension: Option<Dimension>) -> Weather {
         Weather::Clear
     }
     fn biome_looks(&mut self) -> Vec<BiomeLook> {
@@ -1749,25 +1762,37 @@ pub trait Host {
     }
     /// Biomes by their numbers and what `data::biome_looks::find` gave for them.
     fn wear_looks(&mut self, what: &[(u8, u16)]) {}
-    fn set_weather(&mut self, weather: Weather, duration: Option<u32>) {}
-    fn game_rule(&self, name: &str) -> Option<String> {
+    fn set_weather(&mut self, weather: Option<Weather>, duration: Option<u32>, dimension: Option<Dimension>) -> Result<(), String> {
+        Ok(())
+    }
+    fn game_rule(&self, name: &str, dimension: Option<Dimension>) -> Option<String> {
         None
     }
-    fn set_game_rule(&mut self, name: &str, value: &str) -> Result<(), String> {
+    fn set_game_rule(&mut self, name: &str, value: Option<&str>, dimension: Option<Dimension>) -> Result<(), String> {
         Err("not supported".into())
     }
-    fn explode(&mut self, at: Location, power: f32, fire: bool, break_blocks: bool) {}
+    fn difficulty(&self, dimension: Option<Dimension>) -> Difficulty {
+        Difficulty::Normal
+    }
+    fn set_difficulty(&mut self, difficulty: Option<Difficulty>, dimension: Option<Dimension>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn explode(&mut self, at: Location, power: f32, fire: bool, break_blocks: bool, by: Option<i32>) -> Result<(), String> {
+        Ok(())
+    }
     fn make_vibration(&mut self, at: Location, event: &str, by: Option<i32>) -> Result<(), String> {
         Err("not supported".into())
     }
-    fn strike_lightning(&mut self, at: Location, effect_only: bool) {}
-    fn play_sound(&mut self, category: Option<SoundCategory>, sound: &str, at: Location, volume: f32, pitch: f32, only: Option<i32>) {}
+    fn strike_lightning(&mut self, at: Location, effect_only: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn play_sound(&mut self, category: Option<SoundCategory>, sound: &str, at: Location, volume: f32, pitch: f32, only: Option<&[i32]>) {}
     /// Lay aside what a player is about to hear, for `on-sounds` to be asked about it.
     fn shape_sounds(&mut self, player: i32) -> Result<(), String> {
         Err("not supported".into())
     }
     fn stop_sound(&mut self, player: i32, sound: Option<&str>) {}
-    fn spawn_particle(&mut self, shown: Particles, only: Option<i32>) -> Result<(), String> {
+    fn spawn_particle(&mut self, shown: Particles, only: Option<&[i32]>) -> Result<(), String> {
         Ok(())
     }
     /// These blocks give this off by themselves from now on (`effects`).
@@ -3208,7 +3233,9 @@ impl Host for NoServer {
     fn send_title(&mut self, _id: i32, _title: &str, _subtitle: &str, _times: [u32; 3]) {}
     fn reply(&mut self, _to: &CommandSender, _msg: &str) {}
     fn kick(&mut self, _id: i32, _reason: &str) {}
-    fn teleport(&mut self, _id: i32, _to: Location) {}
+    fn teleport(&mut self, id: i32, _to: Location) -> Result<i32, String> {
+        Ok(id)
+    }
     fn set_game_mode(&mut self, _id: i32, _mode: GameMode) {}
     fn set_health(&mut self, _id: i32, _health: f32) {}
     fn set_food(&mut self, _id: i32, _food: u8) {}

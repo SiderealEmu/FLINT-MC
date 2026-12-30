@@ -144,12 +144,21 @@ fn older(docs: &Docs) -> Option<&str> {
     Some(text[text.find("@older:")? + 7..].lines().next()?.trim())
 }
 
+/// What a comment says something was in older versions (`@was: allow, cancel`).
+pub fn was(docs: &Docs) -> Vec<&str> {
+    let text = docs.contents.as_deref().unwrap_or_default();
+    let Some(at) = text.find("@was:") else { return Vec::new() };
+    text[at + 5..].lines().next().unwrap_or_default().split(',').map(str::trim).collect()
+}
+
 /// One of the things a value can be: the case of a variant or an enum, or what an option and a
 /// result are made of.
 struct Case {
     name: String,
     ty: Option<Type>,
     older: Option<String>,
+    /// What older versions had in its place.
+    was: Vec<String>,
 }
 
 pub struct Shim<'a> {
@@ -283,7 +292,12 @@ impl<'a> Shim<'a> {
 
     /// What a value of a type can be, and how the number that says which it is is kept.
     fn cases(&self, id: TypeId) -> Option<(Int, Vec<Case>)> {
-        let case = |name: &str, ty: Option<Type>, docs: Option<&Docs>| Case { name: name.into(), ty, older: docs.and_then(older).map(String::from) };
+        let case = |name: &str, ty: Option<Type>, docs: Option<&Docs>| Case {
+            name: name.into(),
+            ty,
+            older: docs.and_then(older).map(String::from),
+            was: docs.map(was).unwrap_or_default().into_iter().map(String::from).collect(),
+        };
         Some(match self.kind(id) {
             TypeDefKind::Variant(v) => (v.tag(), v.cases.iter().map(|c| case(&c.name, c.ty, Some(&c.docs))).collect()),
             TypeDefKind::Enum(e) => (e.tag(), e.cases.iter().map(|c| case(&c.name, None, Some(&c.docs))).collect()),
@@ -343,12 +357,15 @@ impl<'a> Shim<'a> {
         // What had to be there and may be left out now.
         if let Type::Id(id) = z
             && let TypeDefKind::Option(some) = *self.kind(id)
-            && !matches!(a, Type::Id(id) if matches!(self.kind(id), TypeDefKind::Option(_)))
+            && !matches!(a, Type::Id(id) if matches!(self.kind(id), TypeDefKind::Option(_) | TypeDefKind::Result(_)))
         {
             let (tag, cases) = self.cases(id).ok_or("no option")?;
             let (ty, offset) = self.tag(tag, &cases);
             self.store(b, ty, to, [I::I32Const(1)]);
             return self.turn(b, (a, from), (some, to.plus(offset)));
+        }
+        if self.reshaped(b, (a, from), (z, to))? {
+            return Ok(());
         }
         let (Type::Id(x), Type::Id(y)) = (a, z) else { return Err(format!("{} is {} now", self.name(a), self.name(z))) };
         let f = match self.turns.get(&(x, y)) {
@@ -367,6 +384,56 @@ impl<'a> Shim<'a> {
         b.address(to);
         b.ops.push(Op::Ours(f));
         Ok(())
+    }
+
+    /// The other ways in which a type may have become another one. False if it is none of them.
+    fn reshaped(&mut self, b: &mut Body, (a, from): (Type, At), (z, to): (Type, At)) -> Result<bool, String> {
+        let kind = |s: &Self, t: Type| if let Type::Id(id) = t { Some((id, s.kind(id))) } else { None };
+        // An answer that can fail now: it says what there is where nothing comes of it.
+        if let Some((id, TypeDefKind::Result(r))) = kind(self, a)
+            && !matches!(kind(self, z), Some((_, TypeDefKind::Result(_))))
+            && let Some(ok) = r.ok
+        {
+            let (tag, cases) = self.cases(id).ok_or("no result")?;
+            let (ty, offset) = self.tag(tag, &cases);
+            self.load(b, ty, from);
+            b.go([I::If(BlockType::Empty)]);
+            self.absent(b, z, to, None, None)?;
+            b.go([I::Else]);
+            self.turn(b, (ok, from.plus(offset)), (z, to))?;
+            b.go([I::End]);
+            return Ok(true);
+        }
+        // One of what there can be several of now.
+        if let Some((_, TypeDefKind::List(one))) = kind(self, z)
+            && !matches!(kind(self, a), Some((_, TypeDefKind::List(_))))
+        {
+            let at = b.room(self.bytes(*one), self.align(*one), None);
+            self.turn(b, (a, from), (*one, at))?;
+            self.store(b, Type::U32, to, [I::LocalGet(at.local)]);
+            self.store(b, Type::U32, to.plus(4), [I::I32Const(1)]);
+            return Ok(true);
+        }
+        // A part of what it is now, as the comment of that part says.
+        if let Some((_, TypeDefKind::Record(r))) = kind(self, a)
+            && let Some(i) = r.fields.iter().position(|f| self.same(f.ty, z) && was(&f.docs).contains(&&*self.name(z)))
+        {
+            let at = self.places(&r.fields.iter().map(|f| f.ty).collect::<Vec<_>>())[i];
+            self.turn(b, (r.fields[i].ty, from.plus(at)), (z, to))?;
+            return Ok(true);
+        }
+        // One of the cases of what it is now.
+        if let Some((id, TypeDefKind::Variant(_))) = kind(self, z)
+            && let Some((tag, cases)) = self.cases(id)
+            && let Some(i) = cases.iter().position(|c| c.ty.is_some_and(|t| self.same(a, t)) && c.was.contains(&self.name(a)))
+            && let Some(ty) = cases[i].ty
+        {
+            let (tag, offset) = self.tag(tag, &cases);
+            self.store(b, tag, to, [I::I32Const(i as i32)]);
+            self.turn(b, (a, from), (ty, to.plus(offset)))?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// The function that does it for two types: from the address it is given first to the second.
@@ -455,7 +522,7 @@ impl<'a> Shim<'a> {
         b.go([I::LocalSet(which)]);
         for (i, case) in a.iter().enumerate() {
             let named = |name: &str| z.iter().position(|c| c.name == name);
-            let known = named(&case.name);
+            let known = named(&case.name).or_else(|| z.iter().position(|c| c.was.contains(&case.name)));
             let j = known
                 .or_else(|| case.older.as_deref().and_then(named))
                 .ok_or_else(|| format!("{} is not known to older plugins, and its comment does not say what they see (`@older: ...`)", case.name))?;

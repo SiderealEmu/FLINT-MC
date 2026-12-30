@@ -787,7 +787,11 @@ impl Sim {
         let mut out = Outbox::default();
         if !self.rules.bool("locator_bar") {
             // `breakAllConnections`, in every level.
-            let mut all = if self.knows().is_some() { HashMap::from([(self.dim(), std::mem::take(&mut self.waypoints_here))]) } else { std::mem::take(&mut self.cmd.waypoints.levels) };
+            // (One dimension alone can be without: that is not the others' matter.)
+            let mut all = if self.rules.split() && self.knows().is_none() {
+                let here = self.dim();
+                HashMap::from([(here, self.cmd.waypoints.take_level(here))])
+            } else if self.knows().is_some() { HashMap::from([(self.dim(), std::mem::take(&mut self.waypoints_here))]) } else { std::mem::take(&mut self.cmd.waypoints.levels) };
             for st in all.values_mut() {
                 st.retain(&mut out, |_| false, |_| true);
             }
@@ -807,7 +811,7 @@ impl Sim {
 
     /// Before levels tick side by side: whoever has left a level lets go of its connections.
     pub(in crate::game::sim) fn waypoints_before_levels(&mut self) {
-        if self.rules.bool("locator_bar") {
+        if self.rules.split() || self.rules.bool("locator_bar") {
             let mut out = Outbox::default();
             let players = &self.players;
             for (&d, st) in self.cmd.waypoints.levels.iter_mut() {
@@ -1020,7 +1024,7 @@ mod tests {
                         t.console_command(&format!("waypoint modify p{id} style set s{tick}"), true);
                     }
                     66 => {
-                        let hide = p.hidden.is_none().then_some(None);
+                        let hide = p.hidden.is_none().then_some(SeenBy::Nobody);
                         t.plug_hide(id, hide);
                     }
                     _ => {}

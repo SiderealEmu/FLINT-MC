@@ -87,7 +87,8 @@ func generate(a *api, defaults string) (files map[string][]byte, layout string, 
 		files[name] = made
 	}
 	for _, n := range a.types {
-		layout += g.abi.layout(&typ{kind: "named", name: n.name}) + "\n"
+		// (By the names that flint.wit has.)
+		layout += strings.Replace(g.abi.layout(&typ{kind: "named", name: n.name}), "server-error ", "error ", 1) + "\n"
 	}
 	return files, layout, nil
 }
@@ -104,7 +105,9 @@ func (g *maker) own(name, what string) string {
 // ----- comments -----
 
 func doc(lines []string, indent string, before ...string) string {
-	lines = slices.DeleteFunc(slices.Clone(lines), func(l string) bool { return strings.HasPrefix(l, "@older:") || strings.HasPrefix(l, "-----") })
+	lines = slices.DeleteFunc(slices.Clone(lines), func(l string) bool {
+		return strings.HasPrefix(l, "@older:") || strings.HasPrefix(l, "@was:") || strings.HasPrefix(l, "-----")
+	})
 	lines = append(slices.Clone(before), lines...)
 	for len(lines) > 0 && lines[0] == "" {
 		lines = lines[1:]
@@ -466,16 +469,28 @@ func (g *maker) methods(n *named, name string, out *strings.Builder) {
 		if slices.ContainsFunc(n.members, func(m *member) bool { return pascal(m.name) == own }) {
 			continue
 		}
-		handed := []string{"v"}
-		for _, p := range f.params[1:] {
-			handed = append(handed, camel(p.name))
-		}
-		call := functionName(f.name) + "(" + strings.Join(handed, ", ") + ")"
-		if g.back(f) != "" {
-			call = "return " + call
-		}
+		call := g.call(f, "v")
 		fmt.Fprintf(out, "%sfunc (v %s) %s(%s) %s { %s }\n\n", doc(f.doc, ""), name, own, g.taken(f.params[1:]), g.back(f), call)
+		if f.was != "" {
+			fmt.Fprintf(out, "// Deprecated: it is called %s now.\nfunc (v %s) %s(%s) %s { %s }\n\n", own, name, pascal(f.was), g.taken(f.params[1:]), g.back(f), call)
+		}
 	}
+}
+
+// call is a call of a function with its own parameters, or with these instead of the first ones.
+func (g *maker) call(f *function, handed ...string) string {
+	for _, p := range f.params[len(handed):] {
+		name := camel(p.name)
+		if areBeings(p) {
+			name += "..."
+		}
+		handed = append(handed, name)
+	}
+	call := functionName(f.name) + "(" + strings.Join(handed, ", ") + ")"
+	if g.back(f) != "" {
+		return "return " + call
+	}
+	return call
 }
 
 // ----- what a plugin can ask for -----
@@ -483,10 +498,16 @@ func (g *maker) methods(n *named, name string, out *strings.Builder) {
 // taken is the parameters of a function, as Go writes them.
 func (g *maker) taken(params []*member) string {
 	var out []string
-	for _, p := range params {
+	for i, p := range params {
 		kind := g.goType(p.typ)
-		if isBeing(p) {
+		switch {
+		case isBeing(p):
 			kind = "Being"
+		case areBeings(p):
+			if i < len(params)-1 {
+				panic("`only` is not the last thing that is handed over")
+			}
+			kind = "...Being"
 		}
 		out = append(out, camel(p.name)+" "+kind)
 	}
@@ -496,7 +517,7 @@ func (g *maker) taken(params []*member) string {
 // Functions that give back the numbers of players or other entities.
 var giveIDs = map[string]bool{
 	"attack-target": true, "drop-item": true, "killer": true, "lift-structure": true, "passengers": true, "shoot": true, "sitters": true, "spawn-entity": true,
-	"spawn-model": true, "spawn-npc": true, "spawn-structure": true, "structure-standing": true, "structures": true, "vehicle": true,
+	"spawn-model": true, "spawn-npc": true, "spawn-structure": true, "structure-standing": true, "structures": true, "teleport": true, "vehicle": true,
 }
 
 // back is what a function gives back, as Go writes it.
@@ -602,6 +623,9 @@ func (g *maker) server() (functions, host, elsewhere string) {
 			out.WriteString("\treturn " + g.resulting(f, f.result) + "\n")
 		}
 		out.WriteString("}\n\n")
+		if f.was != "" {
+			fmt.Fprintf(&out, "// Deprecated: it is called %s now.\nfunc %s(%s) %s { %s }\n\n", name, g.own(functionName(f.was), "the function "+f.was), g.taken(f.params), g.back(f), g.call(f))
+		}
 		var kinds []string
 		for i, kind := range flat {
 			kinds = append(kinds, fmt.Sprintf("a%d %s", i, kind))
@@ -634,6 +658,8 @@ func (g *maker) handed(p *member) string {
 		return "numberOf(" + camel(p.name) + ")"
 	case isBeing(p):
 		return "int32(" + camel(p.name) + ".EntityID())"
+	case areBeings(p):
+		return "numbersOf(" + camel(p.name) + ")"
 	}
 	return camel(p.name)
 }
@@ -663,14 +689,14 @@ func (g *maker) holds(t *typ) bool {
 // result writes how what lies in `back` becomes a value and an error.
 func (g *maker) result(t *typ) string {
 	at := g.abi.payload(t)
-	if !t.of[1].is("string") {
-		panic("a function whose error is no text")
+	if !t.of[1].is("named") || t.of[1].name != "server-error" {
+		panic("a function whose error is no `error`")
 	}
 	out := ""
 	if t.of[0] != nil {
 		out = "\tvar result " + g.goType(t.of[0]) + "\n"
 	}
-	out += "\tvar err error\n\tif get[uint8](back_) != 0 {\n\t\terr = Refused(" + g.abi.load(t.of[1], plus("back_", at)) + ")\n\t}"
+	out += "\tvar err error\n\tif get[uint8](back_) != 0 {\n\t\terr = " + g.abi.load(t.of[1], plus("back_", at)) + "\n\t}"
 	if t.of[0] != nil {
 		out += " else {\n\t\tresult = " + g.abi.load(t.of[0], plus("back_", at)) + "\n\t}"
 	}
@@ -696,7 +722,12 @@ func (g *maker) events() string {
 			taken = append(taken, camel(p.name)+" "+g.fieldType(p))
 			called = append(called, camel(p.name))
 		}
+		// (Nobody can call it off, so there is nothing to answer.)
+		onlyTold := e.result.is("named") && e.result.name == "heard"
 		back := g.goType(e.result)
+		if onlyTold {
+			back = ""
+		}
 		does := "func(" + strings.Join(taken, ", ") + ") " + back
 		list := "do" + name
 		fmt.Fprintf(&out, "var %s []%s\n\n", list, does)
@@ -736,7 +767,9 @@ func (g *maker) events() string {
 		// (A plain answer needs no memory.)
 		how := "hear"
 		none, allow := "nil", "nil"
-		if t := e.result; t.is("named") {
+		if t := e.result; onlyTold {
+			how = "tell"
+		} else if t.is("named") {
 			n := g.named(t)
 			for _, c := range n.members {
 				switch c.name {
@@ -758,6 +791,8 @@ func (g *maker) events() string {
 		}
 		if first[e.name] {
 			fmt.Fprintf(&out, "\tanswer := inner%s(%s)\n", pascal(e.name), strings.Join(called, ", "))
+		} else if onlyTold {
+			fmt.Fprintf(&out, "\tanswer := tell(%q, %s, func(do %s) { do(%s) })\n", name, list, does, strings.Join(called, ", "))
 		} else if how == "hear" {
 			fmt.Fprintf(&out, "\tanswer := hear(%q, %s, %s, %s, func(do %s) %s { return do(%s) })\n", name, list, none, allow, does, back, strings.Join(called, ", "))
 		} else {

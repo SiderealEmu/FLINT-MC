@@ -46,7 +46,7 @@ const onlySaid = name => `is only what the server said, and to set it changes no
  * @param server What has the calls.
  * @param places What places are asked (spots.js), by their types.
  */
-export function dresser({ types, theirs, functions }, server, places) {
+export function dresser({ types, theirs, functions, before }, server, places) {
   const [sorts, byId] = [{ ...places }, new Set()]
   for (const [of, names] of Object.entries(theirs)) {
     const calls = {}
@@ -58,6 +58,8 @@ export function dresser({ types, theirs, functions }, server, places) {
     }
     for (const name of names) add(name, name)
     for (const name of names) add(briefly(name), name)
+    // (`player.getClient()`: as it was called before.)
+    for (const [was, name] of Object.entries(before)) if (names.includes(name)) add(briefly(was), name)
     for (const name in functions) {
       const params = functions[name].map(([param]) => param)
       const [at, only] = whereTheyAre(params)

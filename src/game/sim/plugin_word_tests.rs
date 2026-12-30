@@ -55,7 +55,7 @@ fn the_games_own_words() {
     ] {
         assert_eq!(fill(&mut s, text, about), says, "{text}");
     }
-    Host::set_time_of_day(&mut *s, 7750);
+    Host::set_time_of_day(&mut *s, Some(7750), None).unwrap();
     assert_eq!(fill(&mut s, "{server.time}", None), "13:45");
     s.console_command("scoreboard objectives add kills dummy", false);
     s.console_command("scoreboard players set Anna kills 7", false);

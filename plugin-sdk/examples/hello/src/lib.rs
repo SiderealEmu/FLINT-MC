@@ -15,17 +15,16 @@ impl Plugin for Hello {
         Ok(Hello)
     }
 
-    fn on_join(&mut self, player: Player) -> Outcome {
+    fn on_join(&mut self, player: Player) {
         // (Who stays online while Flint updates itself was greeted when they came.)
         if player.carried_over() {
-            return Outcome::Allow;
+            return;
         }
         let edition = match player.edition {
             Edition::Java => "Java",
             Edition::Bedrock => "Bedrock",
         };
         player.send_message(&format!("§aWelcome, {}! §7You joined from {edition} Edition.", player.name));
-        Outcome::Allow
     }
 }
 

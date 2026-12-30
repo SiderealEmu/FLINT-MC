@@ -100,7 +100,7 @@ impl Survey {
         for job in &count.jobs {
             server::cancel_job(*job);
         }
-        server::remove_boss_bar(count.player, "survey");
+        _ = server::remove_boss_bar(count.player, "survey");
         count
     }
 
@@ -118,7 +118,7 @@ impl Count {
             color: BarColor::Green,
             style: BarStyle::Solid,
         };
-        server::set_boss_bar(self.player, "survey", &bar);
+        _ = server::set_boss_bar(self.player, "survey", &bar);
     }
 
     fn tell(&self) {
@@ -194,16 +194,15 @@ impl Plugin for Survey {
         Ok(lines.join("\n").into_bytes())
     }
 
-    fn on_job_progress(&mut self, job: u32, _name: String, data: Vec<u8>) -> Outcome {
+    fn on_job_progress(&mut self, job: u32, _name: String, data: Vec<u8>) {
         if let (Some(i), Ok(chunks)) = (self.whose(job), data.try_into()) {
             self.counts[i].done += u32::from_le_bytes(chunks);
             self.counts[i].show();
         }
-        Outcome::Allow
     }
 
-    fn on_job_done(&mut self, job: u32, _name: String, end: Result<Vec<u8>, String>) -> Outcome {
-        let Some(i) = self.whose(job) else { return Outcome::Allow };
+    fn on_job_done(&mut self, job: u32, _name: String, end: Result<Vec<u8>, String>) {
+        let Some(i) = self.whose(job) else { return };
         let count = &mut self.counts[i];
         count.jobs.retain(|j| *j != job);
         match end {
@@ -219,17 +218,15 @@ impl Plugin for Survey {
             }
             Err(why) => {
                 let count = self.end(i);
-                server::send_message(count.player, &format!("{RED}The survey failed: {why}"));
+                _ = server::send_message(count.player, &format!("{RED}The survey failed: {why}"));
             }
         }
-        Outcome::Allow
     }
 
-    fn on_quit(&mut self, player: Player) -> Outcome {
+    fn on_quit(&mut self, player: Player) {
         if let Some(i) = self.counts.iter().position(|c| c.player == player.id) {
             self.end(i);
         }
-        Outcome::Allow
     }
 }
 

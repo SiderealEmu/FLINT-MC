@@ -146,7 +146,7 @@ impl Plugin for Garrison {
         Outcome::Allow
     }
 
-    fn on_arrive(&mut self, mob: Entity, place: Vec3, there: bool) -> Outcome {
+    fn on_arrive(&mut self, mob: Entity, place: Vec3, there: bool) {
         if let Some(MobTask::Patrol(round)) = mob.task().filter(|_| job(&mob).is_some()) {
             if !there {
                 say(&mob, "I can't get through");
@@ -154,7 +154,6 @@ impl Plugin for Garrison {
                 say(&mob, "All is quiet");
             }
         }
-        Outcome::Allow
     }
 }
 

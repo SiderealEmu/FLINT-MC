@@ -107,6 +107,16 @@ pub struct PlayedOn {
     pub controls: crate::plugin::Controls,
 }
 
+/// Who sees a player all the same that a plugin has hidden.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SeenBy {
+    Nobody,
+    /// Those with a permission.
+    Holders(String),
+    /// These, wherever they are.
+    Only(Vec<uuid::Uuid>),
+}
+
 pub struct Player {
     pub snap: PlayerSnapshot,
     /// The chunk section they are in and since when (`sim/sections.rs`); `id` is the level's.
@@ -370,7 +380,7 @@ pub struct Player {
     pub(in crate::game) watching: Option<Box<super::sim::watch::Watching>>,
     /// A plugin took them out of the others' sight: of everyone (`Some(None)`), or of
     /// everyone without a permission.
-    pub hidden: Option<Option<String>>,
+    pub hidden: Option<SeenBy>,
     /// Whose games do not show their body, and nothing else is different (a plugin's doing). Sorted.
     pub out_of_view_of: Vec<uuid::Uuid>,
     /// Who and what takes no notice of them (a plugin's doing).

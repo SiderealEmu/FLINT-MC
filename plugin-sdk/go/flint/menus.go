@@ -84,23 +84,23 @@ func (m *ShownMenu) Close() {
 	}
 }
 
-func innerOnMenuClick(player Player, menu uint32, slot uint32, click MenuClick) Outcome {
+func innerOnMenuClick(player Player, menu uint32, slot uint32, click MenuClick) Heard {
 	m := onScreen[menu]
 	if m == nil {
-		return hear("OnMenuClick", doOnMenuClick, OutcomeUnhandled, OutcomeAllow, func(do func(Player, uint32, uint32, MenuClick) Outcome) Outcome { return do(player, menu, slot, click) })
+		return tell("OnMenuClick", doOnMenuClick, func(do func(Player, uint32, uint32, MenuClick)) { do(player, menu, slot, click) })
 	}
 	m.clicks = append(m.clicks, SlotClick{slot, click})
 	heard(ofMenus, menu, nil)
-	return OutcomeAllow
+	return HeardHeard
 }
 
-func innerOnMenuClose(player Player, menu uint32, items []MenuItem) Outcome {
+func innerOnMenuClose(player Player, menu uint32, items []MenuItem) Heard {
 	m := onScreen[menu]
 	if m == nil {
-		return hear("OnMenuClose", doOnMenuClose, OutcomeUnhandled, OutcomeAllow, func(do func(Player, uint32, []MenuItem) Outcome) Outcome { return do(player, menu, items) })
+		return tell("OnMenuClose", doOnMenuClose, func(do func(Player, uint32, []MenuItem)) { do(player, menu, items) })
 	}
 	delete(onScreen, menu)
 	m.gone, m.left = true, items
 	heard(ofMenus, menu, nil)
-	return OutcomeAllow
+	return HeardHeard
 }

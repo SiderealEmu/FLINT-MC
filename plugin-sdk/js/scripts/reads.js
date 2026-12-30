@@ -259,7 +259,8 @@ export function readsIn(program) {
 
 const places = spotsWith()
 /** Whether a `kind` is asked for `field` itself: `player.kick(...)`. */
-const isAsked = (theirs, there, kind, field) =>
+const isAsked = ({ theirs, there, before }, kind, field) =>
+  (Object.hasOwn(before, field) && isAsked({ theirs, there, before }, kind, briefly(before[field]))) ||
   (Object.hasOwn(places, kind) && Object.hasOwn(places[kind], field)) ||
   (Object.hasOwn(theirs, kind) && (theirs[kind].some(name => name === field || briefly(name) === field) || there.includes(field) || (kind === 'Player' && ['ask', 'openMenu', 'clearInventory', 'lookingAt', 'targetBlock', 'targetEntity'].includes(field))))
 
@@ -271,7 +272,9 @@ const ids = { Entity: 'kind', ItemStack: 'id', Effect: 'id' }
  * `asks(code)`: what somebody meant who wants something of a player that the server has; `block(name, text)`: hears of the
  * blocks that something is compared with.
  */
-export function nothingThere({ types, functions, kinds, told, stops, gives, reads, theirs, there, instead }, asks, block, what, name, path, called, texts, table, own) {
+export function nothingThere(tables, asks, block, what, name, path, called, texts, table, own) {
+  const { types, functions, kinds, told, stops, gives, reads, theirs, instead, before } = tables
+  if (Object.hasOwn(before, what.call)) what = { ...what, call: before[what.call] }
   if (what === 'Table') {
     if (path[0] in {}) return undefined
     const ways = { get: `${name}[key]`, set: `${name}[key] = value`, has: `key in ${name}`, delete: `delete ${name}[key]`, keys: `Object.keys(${name})`, entries: `Object.entries(${name})` }
@@ -281,7 +284,7 @@ export function nothingThere({ types, functions, kinds, told, stops, gives, read
   if (what === 'CommandCall' && name === undefined) {
     return `there is no ${path[0]} in a command's call: it has player, args, reply and refuse, and by name what its forms name, as in 'trust <${/^\w+$/.test(path[0]) ? path[0] : 'who'}:player>'`
   }
-  if (what === 'CommandCall') return Object.hasOwn(types.Player[1], path[0]) || isAsked(theirs, there, 'Player', path[0]) ? notOfCall(path[0]) : undefined
+  if (what === 'CommandCall') return Object.hasOwn(types.Player[1], path[0]) || isAsked(tables, 'Player', path[0]) ? notOfCall(path[0]) : undefined
   const isEvent = Array.isArray(what)
   // (Said in the same words for all that is read of it, so that it is told once.)
   const noEvent = () => `there is no event object: each value stands by itself, ${what[0]}(${told[what[0]].join(', ')}) { ... }${stops.includes(what[0]) ? ', and `return false` stops it' : ''}`
@@ -301,17 +304,17 @@ export function nothingThere({ types, functions, kinds, told, stops, gives, read
   if (table) return kind === 'Entity' ? `${table}[${name}] is the same row for all of them: did you mean ${table}[${name}.uuid]?` : undefined
   if (name === 'what the server gave') name = `server.${what.call}(...)${what.one ? '[0]' : ''}`
   const all = isEvent ? ` (${what[0]} is told ${told[what[0]]?.join(', ')})` : ''
-  let [of, id] = [name, what.call === 'getBlock' || (isEvent && ['block', 'old', 'new'].includes(told[what[0]]?.[what[1]]))]
+  let [of, id] = [name, what.call === 'block' || (isEvent && ['block', 'old', 'new'].includes(told[what[0]]?.[what[1]]))]
   for (const [i, field] of path.entries()) {
     while (Array.isArray(kind) && kind[0] === 'option') kind = kind[1]
     const [sort, members] = types[kind] ?? []
     if (sort === 'record') {
       if (field in {}) return undefined
       // (`player.sendMessage('hi')`: what it answers is not looked at.)
-      if (!Object.hasOwn(members, field) && isAsked(theirs, there, kind, field)) {
+      if (!Object.hasOwn(members, field) && isAsked(tables, kind, field)) {
         // (`player.data.coins = 5`)
         if (field === 'data' && kind === 'Player' && !called) return `${of}.data is a function, and keeps nothing: what a plugin keeps of each player is a table, storage.table('coins', 0)`
-        const isTheirs = name => isAsked(theirs, there, kind, name)
+        const isTheirs = name => isAsked(tables, kind, name)
         const call = name => (isTheirs(name) ? `${of}.${briefly(name)}(${functions[name]?.length > 1 ? '...' : ''})` : `server.${name}`)
         const inside = isInventory(field) && path[i + 1] && ofInventory(`${of}.${field}`, path[i + 1], instead, isTheirs, call)
         if (inside) return inside
@@ -331,10 +334,10 @@ export function nothingThere({ types, functions, kinds, told, stops, gives, read
         // (`item.data.door`: `itemData(item).door`.)
         if (meant) return `${said}: did you mean ${meant.endsWith('()') ? `${meant.slice(0, -1)}${of})` : `${of}.${meant}`}?`
         // (`block.type`: it is only where one is.)
-        if (kind === 'BlockPos' && /^(type|block|blocktype|name|id|kind|material|state|data)$/.test(word)) return `${said}: server.getBlock(${of}) says what stands there`
+        if (kind === 'BlockPos' && /^(type|block|blocktype|name|id|kind|material|state|data)$/.test(word)) return `${said}: server.block(${of}) says what stands there`
         const isLast = path.length === 1
         // (`server.entitiesNear(at, 10)[0].sendTitle('Hi')`)
-        if (kind === 'Entity' && isAsked(theirs, there, 'Player', field)) return `${said}: only players have it, and server.getPlayer(${of}.id) is the player, if it is one`
+        if (kind === 'Entity' && isAsked(tables, 'Player', field)) return `${said}: only players have it, and server.getPlayer(${of}.id) is the player, if it is one`
         return (i === 0 && asks(`${of}.${field}${called && isLast ? '(' : ''}`, undefined, isLast)) || `${said}: it has ${Object.keys(members).join(', ')}${all}`
       }
       id = field === 'block' || ids[kind] === field
@@ -353,7 +356,7 @@ export function nothingThere({ types, functions, kinds, told, stops, gives, read
       const [is, own] = kind === 'string' || sort === 'enum' ? ['a text', String] : ['s32', 'u32', 'u8', 'f32', 'f64'].includes(kind) ? ['a number', Number] : Array.isArray(kind) && kind[0] === 'list' && !/^[usf]\d/.test(kind[1]) ? ['a list', Array] : []
       if (!own || texts || field in own.prototype) return undefined
       // (`server.spawnEntity('zombie', at).addEffect('speed')`: whoever has only the id asks the same.)
-      if (kind === 's32' && called && i === path.length - 1 && ['Entity', 'Player'].some(sort => isAsked(theirs, there, sort, field))) return undefined
+      if (kind === 's32' && called && i === path.length - 1 && ['Entity', 'Player'].some(sort => isAsked(tables, sort, field))) return undefined
       // (`attacker.heal(4)`, `server.spawnEntity('pig', at).addPassenger(player)`)
       const meant = kind === 's32' && called && i === path.length - 1 && asks(`entity.${field}(`, undefined, true)
       if (meant) return meant.replace(/\bentity\.(?=\w)/g, `${of}.`)
@@ -362,12 +365,12 @@ export function nothingThere({ types, functions, kinds, told, stops, gives, read
       if (said && !/did you mean/.test(said)) return said.replace(/\bentity\.(?=\w)/g, `${of}.`)
       const other = mayBe && (reads.Entity[field.toLowerCase()] ?? reads.Player[field.toLowerCase()])
       if (other) return `there is no ${of}.${field}: did you mean ${of}.${other}?`
-      // (`server.getBlock(pos).type`)
-      if (is === 'a text' && i === 0 && (what.call === 'getBlock' || (isEvent && id))) {
+      // (`server.block(pos).type`)
+      if (is === 'a text' && i === 0 && (what.call === 'block' || (isEvent && id))) {
         return `there is no ${of}.${field}: a block is a text, 'minecraft:oak_stairs[facing=north,half=bottom]', so ${of}.startsWith('minecraft:oak_stairs') or ${of}.includes('half=bottom')`
       }
       // (`onDeath(player, killer)`)
-      const asked = isEvent && i === 0 && [name, field, /^attacker$/.test(field) && 'killer'].find(one => told[what[0]][0] === 'player' && one !== 'player' && isAsked(theirs, there, 'Player', one))
+      const asked = isEvent && i === 0 && [name, field, /^attacker$/.test(field) && 'killer'].find(one => told[what[0]][0] === 'player' && one !== 'player' && isAsked(tables, 'Player', one))
       return `there is no ${of}.${field}: ${of} is ${is}${all}${asked ? `, and player.${asked}() says that` : ''}`
     }
     of += `.${field}`

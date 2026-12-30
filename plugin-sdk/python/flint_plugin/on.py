@@ -83,7 +83,7 @@ def _fits(name, what, wanted):
             from . import server
 
             # (Who clicks a block does so with one hand, and then with the other.)
-            return server.get_block(value) if value is not None and told[hand].name == "MAIN_HAND" else None
+            return server.block(value) if value is not None and told[hand].name == "MAIN_HAND" else None
         if how == "held":
             value = value.held_item
         return value if how == "block" or value is None else value.kind if how == "mob" else value.id

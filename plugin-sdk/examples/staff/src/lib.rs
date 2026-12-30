@@ -165,8 +165,8 @@ impl Staff {
                 format!("You see up to {chunks} chunks far, if your game is set so.")
             }
             ("sky", ["reset"]) => {
-                server::set_player_time(p.id, None);
-                server::set_player_weather(p.id, None);
+                _ = server::set_player_time(p.id, None);
+                _ = server::set_player_weather(p.id, None);
                 "The world's own sky.".into()
             }
             ("sky", [what]) => {
@@ -179,7 +179,7 @@ impl Staff {
                 match weather {
                     Some(w) => server::set_player_weather(p.id, Some(w)),
                     None => server::set_player_time(p.id, Some(PlayerTime { ticks: number(what)?, moving: false })),
-                }
+                }?;
                 format!("Your sky: {what}.")
             }
             ("burn", [name, seconds]) => {
@@ -188,7 +188,7 @@ impl Staff {
             }
             ("chill", [name, seconds]) => {
                 // It thaws by two a tick, and shivers from 140 on.
-                server::set_frozen_ticks(other(name)?.id, number(seconds)?.saturating_mul(40).saturating_add(140));
+                _ = server::set_frozen_ticks(other(name)?.id, number(seconds)?.saturating_mul(40).saturating_add(140));
                 format!("{name} shivers.")
             }
             ("far", []) => match p.ping() {
@@ -291,7 +291,7 @@ impl Staff {
             }
             ("lineup", [way @ ("on" | "off"), id]) => {
                 // Flint asks whether the player may, and tells them how it went.
-                server::run_command_as(p.id, &format!("plugins {way} {id}"));
+                _ = server::run_command_as(p.id, &format!("plugins {way} {id}"));
                 return Ok(None);
             }
             ("scout", [x, z]) => {
@@ -413,20 +413,19 @@ impl Plugin for Staff {
         })
     }
 
-    fn on_timer(&mut self, _task: u32) -> Outcome {
+    fn on_timer(&mut self, _task: u32) {
         self.scouted.retain(|&(who, chunk)| {
             let ready = server::load_chunk(chunk);
             if ready {
                 let (x, z) = (chunk.x * 16 + 8, chunk.z * 16 + 8);
                 let top = server::highest_block(chunk.dimension, x, z).unwrap_or_default();
-                server::send_message(who, &format!("Chunk {} {} is there: the ground at {x} {z} is at {top}.", chunk.x, chunk.z));
+                _ = server::send_message(who, &format!("Chunk {} {} is there: the ground at {x} {z} is at {top}.", chunk.x, chunk.z));
             }
             !ready
         });
         if !self.scouted.is_empty() {
             server::schedule(5, 0);
         }
-        Outcome::Allow
     }
 }
 

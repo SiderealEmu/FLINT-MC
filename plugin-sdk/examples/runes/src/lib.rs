@@ -85,7 +85,7 @@ impl Plugin for Runes {
         if let Some(who) = attacker.filter(|_| cause == "minecraft:player_attack").and_then(server::get_entity) {
             let level = who.enchantment(THIRST);
             if level > 0 {
-                server::set_health(who.id, who.health + level as f32);
+                _ = server::set_health(who.id, who.health + level as f32);
             }
         }
         DamageOutcome::Allow

@@ -160,7 +160,7 @@ impl Sim {
     }
 
     pub(super) fn plug_set_skin(&mut self, plugin: &str, id: i32, skin: Option<&NpcSkin>) -> Result<(), String> {
-        let Some(p) = self.players.get(&id) else { return Err("no such player".into()) };
+        let Some(p) = self.players.get(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
         let Some(skin) = skin else {
             self.undress(id);
             return Ok(());

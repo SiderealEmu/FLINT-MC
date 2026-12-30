@@ -96,7 +96,7 @@ const looks = ['lookingAt', 'targetBlock', 'targetEntity']
 const stands = ['npcs', 'holograms']
 const clicks = ['click', 'clickEvent', 'click_event', 'hover', 'hoverEvent', 'hover_event']
 /** Calls that the SDK has in it for all plugins, and what one uses of it that needs them. */
-const behind = { broadcastParts: clicks, eyeLocation: looks, findPlayer: ['getPlayer'], getBlock: ['onUse'], httpSend: ['fetch'], inventory: ['equipment'], isInPlay: stands, mergeEntityData: ['holograms'], playerByUuid: ['getPlayer'], raycast: looks, sendParts: clicks, setEquipment: ['npcs'], setInventory: ['clearInventory'], setSaved: stands, setSlot: ['setEquipment'], showForm: ['ask'], socketOpen: ['WebSocket'], spawnEntity: ['holograms'], spawnNpc: ['npcs'], tcpConnect: ['tcp'], tcpListen: ['tcp'] }
+const behind = { block: ['onUse'], broadcastParts: clicks, eyeLocation: looks, findPlayer: ['getPlayer'], httpSend: ['fetch'], inventory: ['equipment'], isInPlay: stands, mergeEntityData: ['holograms'], playerByUuid: ['getPlayer'], raycast: looks, sendParts: clicks, setEquipment: ['npcs'], setInventory: ['clearInventory'], setSaved: stands, setSlot: ['setEquipment'], showForm: ['ask'], socketOpen: ['WebSocket'], spawnEntity: ['holograms'], spawnNpc: ['npcs'], tcpConnect: ['tcp'], tcpListen: ['tcp'] }
 
 /**
  * Whether a plugin made of these files calls something of the server, by the call's name in JavaScript: its file
@@ -128,8 +128,9 @@ export function namedIn(files) {
  *
  * @param {string[]} files
  * @param {string[]} all
+ * @param {string[]} before What some of them were called before.
  */
-export function unknownIn(files, all) {
+export function unknownIn(files, all, before = []) {
   const [odd, calls] = [[], insteadOf()]
   for (const file of ownOf(files)) {
     // (A comment stays as long as it is, in lines.)
@@ -140,7 +141,7 @@ export function unknownIn(files, all) {
     }
     if (!/\bimport\s*(type\s*)?\{[^}]*\bserver\b(?!\s+as\b)[^}]*\}\s*from\s*['"]flint-plugin['"]/.test(text)) continue
     for (const { 1: name, index } of text.matchAll(/(?<![\w$.])server\.(\w+)\(/g)) {
-      if (all.includes(name) || new RegExp(`(?<![\\w$.])server\\.${name}\\b(?!\\()`).test(text)) continue
+      if (all.includes(name) || before.includes(name) || new RegExp(`(?<![\\w$.])server\\.${name}\\b(?!\\()`).test(text)) continue
       const said = hint(name, all, calls)
       odd.push(`${file}:${text.slice(0, index).split('\n').length}: there is no server.${name}${said ? `: ${said}` : ''}`)
     }
@@ -158,7 +159,7 @@ const ownOf = files => files.filter(file => !file.startsWith(sdk) && /\.[cm]?[jt
  * @param {{ [table: string]: any }} known What `flint:tables` holds.
  */
 export function oddOf(files, known) {
-  things.server ??= Object.fromEntries(Object.keys(known.functions).map(name => [name, true]))
+  things.server ??= Object.defineProperties({}, Object.fromEntries([...Object.keys(known.functions).map(name => [name, { value: true, enumerable: true }]), ...Object.keys(known.before).map(name => [name, { value: true }])]))
   // (Node.js has things that the server has not.)
   const isThere = name => name in globalThis && !isElsewhere(name)
   const exported = [...readFileSync(join(sdk, 'index.js'), 'utf8').matchAll(/^export (?:\w+ (\w+)|\{([^}]*)\})/gm)].flatMap(([, one, all]) => one ?? all.split(',').map(name => name.trim()))
@@ -198,9 +199,10 @@ export async function build(folder) {
   const start = join(sdk, 'run.js')
   const { files } = await bundled(start, folder, read, given)
   const isNamed = namedIn(files)
+  const isWanted = f => [f.name, ...f.was].some(name => isNamed(camel(name)))
   const known = await import(`data:text/javascript,${encodeURIComponent(tables(read))}`)
-  const odd = [...unknownIn(files, read.functions.map(f => camel(f.name))), ...oddOf(files, known)]
-  const [named, unnamed] = [true, false].map(is => read.functions.filter(f => isNamed(camel(f.name)) === is))
+  const odd = [...unknownIn(files, read.functions.map(f => camel(f.name)), read.functions.flatMap(f => f.was.map(camel))), ...oddOf(files, known)]
+  const [named, unnamed] = [true, false].map(is => read.functions.filter(f => isWanted(f) === is))
   const made = mkdtempSync(join(tmpdir(), 'flint-plugin-'))
   try {
     const wit = join(made, 'flint.wit')

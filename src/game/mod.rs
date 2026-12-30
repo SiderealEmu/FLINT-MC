@@ -1813,9 +1813,9 @@ pub struct ListEntry {
 
 impl ListEntry {
     /// The text as Bedrock lists it: the server's name, and a second line if there is one.
-    pub fn lines(&self) -> (&str, Option<&str>) {
-        let mut l = self.motd.lines();
-        (l.next().unwrap_or(""), l.next())
+    pub fn lines(&self) -> (std::borrow::Cow<'_, str>, Option<std::borrow::Cow<'_, str>>) {
+        let mut l = self.motd.lines().map(crate::text::for_bedrock);
+        (l.next().unwrap_or_default(), l.next())
     }
 }
 

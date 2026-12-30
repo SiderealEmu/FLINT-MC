@@ -236,14 +236,13 @@ Content::new()
             .stage(18, include_bytes!("../assets/ruby_bow_3.png"))
             .durability(500)))
 
-fn on_item_release(&mut self, player: Player, item: ItemStack, hand: Hand, ticks: u32, _finished: bool) -> Outcome {
+fn on_item_release(&mut self, player: Player, item: ItemStack, hand: Hand, ticks: u32, _finished: bool) {
     if item.id == "gems:ruby_bow" && ticks >= 5 {
         let power = (ticks as f32 / 20.0).min(1.0);
         let _ = player.shoot(&Shot::new("minecraft:arrow", 3.0 * power).damage(9.0 * power));
         let _ = server::wear_item(player.id, hand, 1);
         let _ = server::set_item_cooldown(player.id, "gems:ruby_bow", 20);
     }
-    Outcome::Allow
 }
 ```
 

@@ -39,7 +39,7 @@ impl Sim {
     }
 
     pub(super) fn plug_send_parts(&mut self, id: i32, parts: &[MessagePart]) -> Result<(), String> {
-        let p = self.players.get(&id).ok_or("that player is not online")?;
+        let p = self.players.get(&id).ok_or(crate::plugin::fails::NO_PLAYER)?;
         let java = Arc::new(words::java(parts));
         p.send(Self::parts_for(p, &java, &Arc::new(Text::plain(words::plain(parts)))));
         self.chat_line(id, &java, true);
@@ -61,7 +61,7 @@ impl Sim {
     // ---------- names above heads ----------
 
     pub(super) fn plug_name_tag(&mut self, id: i32, tag: Option<NameTag>) -> Result<(), String> {
-        let p = self.players.get_mut(&id).ok_or("that player is not online")?;
+        let p = self.players.get_mut(&id).ok_or(crate::plugin::fails::NO_PLAYER)?;
         if p.name_tag == tag {
             return Ok(());
         }
@@ -180,7 +180,7 @@ impl Sim {
             (None, Some(t)) => words::dressed(&p.snap.name, &t.prefix.to_legacy(), &t.suffix.to_legacy(), team_colour),
             (None, None) => p.snap.name.to_string(),
         };
-        let name: Option<Arc<str>> = (*name != *p.snap.name).then(|| name.into());
+        let name: Option<Arc<str>> = (*name != *p.snap.name).then(|| crate::text::for_bedrock(&name).into());
         if name == p.snap.shown_name {
             return;
         }

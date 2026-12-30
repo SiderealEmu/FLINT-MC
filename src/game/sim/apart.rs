@@ -763,6 +763,7 @@ impl Sim {
         (self.tick, self.turns_due, self.arrivals) = (of.tick, of.turns_due, of.arrivals);
         self.s.clone_from(&of.s);
         self.rules.follow(&of.rules);
+        self.rules_from_elsewhere();
         self.time.clone_from(&of.time);
         self.plugins.keep_up_with(&of.plugins);
         // (Recordings go on: each event says which level it was in.)
@@ -830,6 +831,7 @@ impl Sim {
         let (d, i) = (p.part.dim, p.part.dim.index());
         self.swap_level(&mut p.level);
         (self.players.dim, self.players.area) = (d, p.part.area);
+        self.rules_here();
         self.forced.active = i;
         self.forced.by_dim[i] = p.forced;
         self.players.sleep[i] = p.sleep;
@@ -1045,6 +1047,7 @@ impl Sim {
         self.swap_level(&mut l);
         a.husk = Some(l);
         (self.players.dim, self.players.area) = (d, area);
+        self.rules_here();
         self.forced.active = d.index();
         self.players.touched.all();
         #[cfg(test)]
@@ -1078,6 +1081,7 @@ impl Sim {
             self.players.elsewhere = None;
         }
         (self.players.dim, self.players.area) = (Dim::Overworld, 0);
+        self.rules_here();
         self.forced.active = Dim::Overworld.index();
         self.players.touched.all();
         let (next_id, stride) = (self.next_id, self.stride);

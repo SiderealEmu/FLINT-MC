@@ -66,15 +66,15 @@ impl Atlas {
         let Some(task) = self.looks.iter().find(|(_, l)| l.player == player).map(|(task, _)| *task) else { return };
         self.looks.remove(&task);
         server::cancel_task(task);
-        server::hide_full_picture(player);
-        server::hold_still(player, false);
+        _ = server::hide_full_picture(player);
+        _ = server::hold_still(player, false);
         if self.looks.is_empty() {
             // The land changes, and all this is some megabytes.
             self.seen.clear();
         }
     }
 
-    fn show(&mut self, look: &Look) -> Result<(), String> {
+    fn show(&mut self, look: &Look) -> Result<(), Error> {
         let (x0, z0) = (look.x - WIDE / 2, look.z - HIGH / 2);
         let mut pixels = vec![0x10_1418; (WIDE * HIGH) as usize];
         for cz in z0 >> 4..=(z0 + HIGH - 1) >> 4 {
@@ -144,7 +144,7 @@ fn map_id() -> Result<i32, String> {
     Ok(id)
 }
 
-fn give_map(p: &Player, pixels: &[u32]) -> Result<(), String> {
+fn give_map(p: &Player, pixels: &[u32]) -> Result<(), Error> {
     let id = map_id()?;
     // Every block is two pixels wide on the map.
     let big: Vec<u32> = (0..128 * 128).map(|i| pixels[(i / 256 * SIZE + i % 128 / 2) as usize]).collect();
@@ -183,10 +183,10 @@ impl Plugin for Atlas {
 
     /// The map goes where the keys say. (They are looked at in each tick: a short press is over in
     /// the next.)
-    fn on_timer(&mut self, task: u32) -> Outcome {
-        let Some(look) = self.looks.get(&task) else { return Outcome::Allow };
+    fn on_timer(&mut self, task: u32) {
+        let Some(look) = self.looks.get(&task) else { return };
         let player = look.player;
-        let Some(keys) = server::held_keys(player) else { return Outcome::Allow };
+        let Some(keys) = server::held_keys(player) else { return };
         let way = |plus: bool, minus: bool| (plus as i32 - minus as i32) * STEP;
         let (dx, dz) = (way(keys.right, keys.left), way(keys.backward, keys.forward));
         let next = Look { player, dimension: look.dimension, x: look.x + dx, z: look.z + dz };
@@ -199,34 +199,28 @@ impl Plugin for Atlas {
                 self.looks.insert(task, next);
             }
         }
-        Outcome::Allow
     }
 
-    fn on_toggle_sneak(&mut self, player: Player, sneaking: bool) -> Outcome {
+    fn on_toggle_sneak(&mut self, player: Player, sneaking: bool) {
         if sneaking {
             self.close(player.id);
         }
-        Outcome::Allow
     }
 
-    fn on_hold_slot(&mut self, player: Player, _slot: u32, _was: u32) -> Outcome {
+    fn on_hold_slot(&mut self, player: Player, _slot: u32, _was: u32) {
         self.close(player.id);
-        Outcome::Allow
     }
 
-    fn on_death(&mut self, player: Player, _message: String) -> Outcome {
+    fn on_death(&mut self, player: Player, _message: String) {
         self.close(player.id);
-        Outcome::Allow
     }
 
-    fn on_change_dimension(&mut self, player: Player, _from: Dimension) -> Outcome {
+    fn on_change_dimension(&mut self, player: Player, _from: Dimension) {
         self.close(player.id);
-        Outcome::Allow
     }
 
-    fn on_quit(&mut self, player: Player) -> Outcome {
+    fn on_quit(&mut self, player: Player) {
         self.close(player.id);
-        Outcome::Allow
     }
 
     fn on_command(&mut self, sender: CommandSender, _command: String, args: Vec<String>) -> Outcome {
@@ -236,7 +230,7 @@ impl Plugin for Atlas {
         };
         let what = args.first().map_or("", String::as_str);
         if what == "off" {
-            server::hide_picture(p.id, "atlas");
+            _ = server::hide_picture(p.id, "atlas");
             self.close(p.id);
             return Outcome::Allow;
         }

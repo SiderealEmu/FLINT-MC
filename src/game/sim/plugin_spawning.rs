@@ -63,7 +63,7 @@ impl Sim {
                 return Err(format!("a {} finds no ways", m.t.name));
             }
             // (Its own way is none of our business: it goes on with that.)
-            self.with_mob(id, |m, cx| m.ai.nav.clone().way_to(m, cx, to)).ok_or("no such entity")?
+            self.with_mob(id, |m, cx| m.ai.nav.clone().way_to(m, cx, to)).ok_or(pl::fails::NO_ENTITY)?
         };
         let way = way.ok_or("nothing is loaded there, or they cannot walk from where they are")?;
         let dimension = plugins::api_dim(self.dim());

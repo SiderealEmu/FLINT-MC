@@ -367,10 +367,10 @@ fn server_data(hub: &Hub) -> Vec<u8> {
     let (name, level) = entry.lines();
     let mut b = Vec::with_capacity(96);
     b.push(DATA_VERSION);
-    put_str(&mut b, name);
+    put_str(&mut b, &name);
     put_varint(&mut b, crate::bedrock::PROTOCOL);
     put_str(&mut b, crate::bedrock::VERSION_NAME);
-    put_str(&mut b, level.unwrap_or(crate::bedrock::LEVEL_NAME));
+    put_str(&mut b, level.as_deref().unwrap_or(crate::bedrock::LEVEL_NAME));
     put_varint(&mut b, entry.online as i32);
     put_varint(&mut b, entry.max_players as i32);
     put_varint(&mut b, hub.game_type());

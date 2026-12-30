@@ -230,5 +230,29 @@ public static class Words
         return filled.Append(Others(text[done..], about)).ToString();
     }
 
+    /// <summary>
+    /// A text whose letters go from one colour to the next, each a number such as <c>0xff8800</c>:
+    /// <c>Words.Gradient("Welcome", 0xff0000, 0xffff00)</c>. (A single colour is a code: <c>"§#ff8800Hello"</c>. Bedrock players
+    /// see the nearest of the colours they have.)
+    /// </summary>
+    public static string Gradient(string text, params int[] colours)
+    {
+        Rune[] letters = [.. text.EnumerateRunes()];
+        if (colours.Length == 0) return text;
+        double step = (colours.Length - 1) / (double)Math.Max(1, letters.Length - 1);
+        var made = new StringBuilder();
+        for (int i = 0; i < letters.Length; i++)
+        {
+            if (letters[i].Value != ' ')
+            {
+                int at = Math.Min((int)(i * step), colours.Length - 1), from = colours[at], to = colours[Math.Min(at + 1, colours.Length - 1)];
+                int Mixed(int shift) => (int)Math.Floor((from >> shift & 255) + ((to >> shift & 255) - (from >> shift & 255)) * (i * step - at) + 0.5);
+                made.Append($"§#{Mixed(16):x2}{Mixed(8):x2}{Mixed(0):x2}");
+            }
+            made.Append(letters[i].ToString());
+        }
+        return made.ToString();
+    }
+
     private static string Others(string text, Player? about) => text.Contains('{') ? Server.FillIn(text, about?.Id) : text;
 }

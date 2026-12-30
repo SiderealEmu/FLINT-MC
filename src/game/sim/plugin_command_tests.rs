@@ -56,14 +56,14 @@ fn a_command_run_quietly() {
         said
     };
     assert_eq!(run("setblock 1 -60 1 stone"), r#"Ok(["Changed the block at 1, -60, 1"])"#);
-    assert_eq!(run("setblock 1 -60 1 stone"), r#"Err("Could not set the block")"#);
+    assert_eq!(run("setblock 1 -60 1 stone"), r#"Err(Error { kind: ErrorKind::Other, message: "Could not set the block" })"#);
     assert_eq!(run("execute if block 1 -60 1 stone"), r#"Ok(["Test passed"])"#);
-    assert_eq!(run("execute if block 1 -60 1 dirt"), r#"Err("Test failed")"#);
-    assert!(run("nonsense").starts_with(r#"Err("Unknown or incomplete command"#));
+    assert_eq!(run("execute if block 1 -60 1 dirt"), r#"Err(Error { kind: ErrorKind::Other, message: "Test failed" })"#);
+    assert!(run("nonsense").starts_with(r#"Err(Error { kind: ErrorKind::Other, message: "Unknown or incomplete command"#));
     // The game says nothing of what goes wrong behind `execute as`, but the plugin should know.
-    assert_eq!(run("execute as @a at @s run setblock 1 -60 1 stone"), r#"Err("Could not set the block")"#);
+    assert_eq!(run("execute as @a at @s run setblock 1 -60 1 stone"), r#"Err(Error { kind: ErrorKind::Other, message: "Could not set the block" })"#);
     assert_eq!(run("execute as @a at @s run setblock 2 -60 1 stone"), r#"Ok(["Changed the block at 2, -60, 1"])"#);
-    assert_eq!(run("execute as @e[type=cow] run say moo"), r#"Err("nothing came of it")"#);
+    assert_eq!(run("execute as @e[type=cow] run say moo"), r#"Err(Error { kind: ErrorKind::Other, message: "nothing came of it" })"#);
     // Commands of plugins run once this call is over, those of the server at once.
     assert_eq!(run("circle 1"), "Ok([])");
     // One that is not quiet is told to operators as ever, also after a quiet one.
@@ -97,14 +97,14 @@ fn what_a_plugin_makes_a_rule_is_not_told() {
     let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
     make_operator(&mut s, id);
     while rx.try_recv().is_ok() {}
-    pl::Host::set_game_rule(&mut *s, "random_tick_speed", "7").unwrap();
-    pl::Host::set_game_rule(&mut *s, "minecraft:keep_inventory", "true").unwrap();
+    pl::Host::set_game_rule(&mut *s, "random_tick_speed", Some("7"), None).unwrap();
+    pl::Host::set_game_rule(&mut *s, "minecraft:keep_inventory", Some("true"), None).unwrap();
     // The names of older versions do as well, where the value means the same.
-    pl::Host::set_game_rule(&mut *s, "doDaylightCycle", "false").unwrap();
-    assert_eq!(["doDaylightCycle", "advance_time", "disableRaids"].map(|r| pl::Host::game_rule(&*s, r)), [Some("false".into()), Some("false".into()), None]);
-    assert!(pl::Host::set_game_rule(&mut *s, "disableRaids", "true").is_err_and(|e| e.contains("raids now")));
+    pl::Host::set_game_rule(&mut *s, "doDaylightCycle", Some("false"), None).unwrap();
+    assert_eq!(["doDaylightCycle", "advance_time", "disableRaids"].map(|r| pl::Host::game_rule(&*s, r, None)), [Some("false".into()), Some("false".into()), None]);
+    assert!(pl::Host::set_game_rule(&mut *s, "disableRaids", Some("true"), None).is_err_and(|e| e.contains("raids now")));
     assert_eq!((s.rules.get("random_tick_speed"), s.rules.get("keep_inventory")), (7, 1));
-    assert!(pl::Host::set_game_rule(&mut *s, "random_tick_speed", "-7").is_err_and(|e| !e.is_empty()));
+    assert!(pl::Host::set_game_rule(&mut *s, "random_tick_speed", Some("-7"), None).is_err_and(|e| !e.is_empty()));
     assert_eq!(s.rules.get("random_tick_speed"), 7);
     let read = std::iter::from_fn(|| rx.try_recv().ok()).filter(|e| matches!(&**e, Event::Message { .. })).count();
     assert_eq!(read, 0, "the operator reads of them");

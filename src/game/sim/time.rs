@@ -12,19 +12,20 @@ use std::sync::Arc;
 
 #[allow(dead_code)] // the /time and /weather calls are used by the commands
 impl Sim {
-    /// The `advance_time` rule (clocks stand still when it is off).
+    /// The `advance_time` rule (clocks stand still when it is off), as it is for the server's clocks.
     fn advance_time(&self) -> bool {
-        self.rules.bool("advance_time")
+        self.rules.server("advance_time") != 0
     }
 
     pub(super) fn tick_time(&mut self) {
-        let (advance_time, advance_weather) = (self.advance_time(), self.rules.bool("advance_weather"));
+        let (advance_time, advance_weather) = (self.advance_time(), self.rules.server("advance_weather") != 0);
         let was = self.time.weather;
         let changes = self.time.tick(self.tick, advance_time, advance_weather);
         self.plugin_weather(was);
         if let Some(clocks) = changes.sync {
             self.send_time(clocks);
         }
+        self.own_weather_ends();
         self.tick_skies();
         if let Some(w) = changes.weather {
             let ev = Arc::new(Event::Weather(w));
@@ -40,8 +41,10 @@ impl Sim {
         let ev = Arc::new(Event::Time(t.clone()));
         self.players.overhear_all(&ev);
         for p in self.players.all().filter(|p| !p.at_a_show()) {
-            if p.own_time.is_some() || !p.own_clocks.is_empty() {
-                p.send(Event::Time(Self::time_for(p, t.clone())));
+            if p.own_time.is_some() || !p.own_clocks.is_empty() || self.time.own_clock(p.snap.dim).is_some() {
+                let mut t = t.clone();
+                self.time.as_in(p.snap.dim, &mut t.clocks, self.advance_time());
+                p.send(Event::Time(Self::time_for(p, t)));
             } else {
                 let _ = p.tx.send(ev.clone());
             }
@@ -53,6 +56,13 @@ impl Sim {
         TimeSync { game_time: self.world.game_time() as i64, clocks: self.time.all_clocks(self.advance_time()) }
     }
 
+    /// The same for one who is in a dimension, which may have a clock of its own.
+    pub(super) fn time_told_in(&self, d: Dim) -> TimeSync {
+        let mut t = self.full_time_sync();
+        self.time.as_in(d, &mut t.clocks, self.advance_time());
+        t
+    }
+
     /// Rain and thunder strengths for a joining player, if it is raining (vanilla sends the
     /// weather on join only then).
     pub(super) fn join_weather(&self) -> Option<(f32, f32)> {
@@ -60,6 +70,7 @@ impl Sim {
     }
 
     pub(super) fn save_time(&self) {
+        self.save_own();
         if let Err(e) = self.time.save(&self.world.dir, self.world.game_time() as i64, |d| self.level_settings(d)) {
             log::warn!("could not save the time and weather: {e}");
         }
@@ -73,7 +84,7 @@ impl Sim {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() as i64);
         d.insert("LastPlayed", Tag::Long(now));
         let mut ds = d.compound("difficulty_settings").cloned().unwrap_or_default();
-        let name = ["peaceful", "easy", "normal", "hard"][self.s.difficulty.min(3) as usize];
+        let name = crate::config::DIFFICULTIES[self.difficulty_of_all().min(3) as usize];
         ds.insert("difficulty", Tag::String(name.into()));
         d.insert("difficulty_settings", Tag::Compound(ds));
     }
@@ -184,6 +195,15 @@ impl Sim {
         match self.time.skies.of(dim) {
             None => (self.time.rain_level(), self.time.thunder_strength()),
             Some(_) => self.sky_over(dim, x, z),
+        }
+    }
+
+    /// The weather in a dimension is about to be another than the world's: that is what they saw there
+    /// until now, and it fades from there.
+    pub(super) fn sky_changes_in(&mut self, dim: Dim) {
+        if self.time.skies.of(dim).is_none() {
+            let world = (self.time.rain_level(), self.time.thunder_strength());
+            self.players.all_mut().filter(|p| p.snap.dim == dim && p.sky.is_none()).for_each(|p| p.sky = Some(world));
         }
     }
 

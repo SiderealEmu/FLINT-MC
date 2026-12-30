@@ -1933,7 +1933,7 @@ impl Sim {
                 Saved::Clock(*clock, before)
             }
             EnvDef::Difficulty(d) => {
-                let before = self.s.difficulty;
+                let before = self.difficulty_of_all();
                 self.set_difficulty(*d);
                 Saved::Difficulty(before)
             }
@@ -1944,7 +1944,7 @@ impl Sim {
                 Saved::Unit
             }
             EnvDef::GameRules(rules) => {
-                let before = rules.iter().map(|(k, _)| (k.clone(), self.rules.get(k))).collect();
+                let before = rules.iter().map(|(k, _)| (k.clone(), self.rules.server(k))).collect();
                 self.set_rules(rules);
                 Saved::GameRules(before)
             }
@@ -1987,15 +1987,15 @@ impl Sim {
     }
 
     fn set_difficulty(&mut self, d: u8) {
-        if self.s.difficulty != d {
-            self.s.difficulty = d;
+        if self.difficulty_of_all() != d {
+            self.set_difficulty_of_all(d);
             self.tell_difficulty();
         }
     }
 
     fn set_rules(&mut self, rules: &[(String, i32)]) {
         for (k, v) in rules {
-            if self.rules.get(k) != *v {
+            if self.rules.server(k) != *v {
                 self.rules.set(k, *v);
                 self.apply_rules();
                 self.rule_changed(k, *v);

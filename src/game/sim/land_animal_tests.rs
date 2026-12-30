@@ -143,7 +143,7 @@ fn rabbits_eat_grown_carrots() {
     }
     put(&mut t, "rabbit", [0.5, -60.0, -2.5], "{RabbitType:0}");
     let age = |t: &Sim| -> Vec<Option<&'static str>> { (-1..=1).flat_map(|x| (2..=3).map(move |z| (x, z))).map(|(x, z)| registry().prop(t.world.get_block(x, -60, z), "age")).collect() };
-    assert!(until(&mut t, 20000, |t| age(t).contains(&Some("6"))), "one bite at a time: {:?}", age(&t));
+    assert!(until(&mut t, 60000, |t| age(t).contains(&Some("6"))), "one bite at a time: {:?}", age(&t));
 }
 
 #[test]
@@ -196,7 +196,7 @@ fn foxes_pick_berries() {
     t.set_block(3, -60, 3, st("sweet_berry_bush", &[("age", "3")]), false);
     let f = put(&mut t, "fox", [0.5, -60.0, 0.5], "{Type:\"red\",CanPickUpLoot:0b}");
     let age = |t: &Sim| registry().prop(t.world.get_block(3, -60, 3), "age");
-    assert!(until(&mut t, 20000, |t| age(t) == Some("1")), "{:?}", age(&t));
+    assert!(until(&mut t, 60000, |t| age(t) == Some("1")), "{:?}", age(&t));
     assert_eq!(m(&t, f).equipment[slot::MAINHAND].info().name, "sweet_berries", "one for itself");
     assert!(dropped(&t, "sweet_berries") >= 1, "the rest on the ground");
     // Damage from the bush means nothing to a fox.

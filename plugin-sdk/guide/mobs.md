@@ -321,7 +321,7 @@ somebody who walks, opens doors and swims, to be shown to them for instance:
 ```rust
 let way = server::find_way(player.id, exit.into())?; // up to 96 blocks of it
 for step in way.steps.iter().step_by(2).take(20) {
-    server::spawn_particle("minecraft:happy_villager", step.center(), 1, Vec3 { x: 0.0, y: 0.0, z: 0.0 }, 0.0, Some(player.id))?;
+    server::spawn_particle("minecraft:happy_villager", step.center(), 1, Vec3 { x: 0.0, y: 0.0, z: 0.0 }, 0.0, Some(&[player.id]))?;
 }
 if !way.arrives {
     player.send_message("There is no way all the way there.");

@@ -10,7 +10,7 @@ use super::physics::{self, Aabb};
 use super::place::{self, Ctx};
 use super::gameevent::GameEvent;
 use super::envattr::{self, Attr, Now, Val};
-use super::player::{self, Dig as DigState, Player, Using};
+use super::player::{self, Dig as DigState, Player, SeenBy, Using};
 use super::Answers;
 use super::*;
 use crate::game::kind::{self, Kind};
@@ -216,6 +216,8 @@ mod plugin_yield_tests;
 mod plugin_word_tests;
 #[cfg(test)]
 mod plugin_world_tests;
+#[cfg(test)]
+mod own_rules_tests;
 #[cfg(test)]
 mod plugin_score_tests;
 #[cfg(test)]
@@ -492,6 +494,7 @@ mod plugin_building_tests;
 mod plugin_area_tests;
 #[cfg(test)]
 mod plugin_records_tests;
+mod own_rules;
 mod plugin_words;
 mod plugin_follow;
 #[cfg(test)]
@@ -1100,6 +1103,8 @@ struct Sim {
     cmd: Baton<commands::CmdState>,
     /// The chunks that tickets keep, by level.
     forced: commands::forceload::ForcedLevels,
+    /// What dimensions have for themselves that are not here for now (sim/own_rules.rs).
+    own_left: crate::nbt::Compound,
     /// The locator bars of the one level that this simulation has (apart.rs).
     waypoints_here: commands::waypoint::LevelWaypoints,
     /// Advancement triggers that fire at the end of the tick.
@@ -1412,6 +1417,7 @@ impl Sim {
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.tick = sim.s.first_tick;
         sim.apply_rules();
+        sim.load_own();
         Dim::every().for_each(|d| sim.border_moved(d));
         sim
     }
@@ -1420,7 +1426,7 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: Option<commands::CmdState>, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: Option<super::map::Maps>) -> Sim {
         let world = worlds.overworld.clone();
-        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), games: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, lighting: Vec::new(), levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), repaint: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, returning: Vec::new(), land: Default::default(), blocks: Default::default(), helper: None }
+        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), games: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, lighting: Vec::new(), levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), own_left: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), repaint: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, returning: Vec::new(), land: Default::default(), blocks: Default::default(), helper: None }
     }
 }
 
@@ -3463,7 +3469,7 @@ impl Sim {
         let mut others: Vec<PlayerSnapshot> = self.players.all().filter(|o| !p.cannot_see.contains(&o.snap.id)).map(|o| o.snap.clone()).collect();
         others.sort_unstable_by_key(|o| o.id);
         p.sky = self.time.skies.of(p.snap.dim).map(|_| self.sky_told(p.snap.dim, p.snap.pos.x, p.snap.pos.z));
-        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, flight: p.flight(), own: p.spawn_info(), others, time: self.full_time_sync(), weather: self.weather_for(&p), difficulty: self.s.difficulty, difficulty_locked: self.cmd.admin.settings.difficulty_locked, default_gamemode: self.s.gamemode, rules: self.rules.values() };
+        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, flight: p.flight(), own: p.spawn_info(), others, time: self.time_told_in(p.snap.dim), weather: self.weather_for(&p), difficulty: self.s.difficulty, difficulty_locked: self.cmd.admin.settings.difficulty_locked, default_gamemode: self.s.gamemode, rules: self.rules.values() };
         p.limited_crafting = self.rules.bool("limited_crafting");
         if let Some(r) = resume {
             p.sprinting = r.sprinting;

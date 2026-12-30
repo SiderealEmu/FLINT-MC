@@ -167,13 +167,13 @@ fn write(m: &mut mob::Mob, plugin: &str, npc: &pl::Npc) -> Result<(), String> {
     c.insert("pose", text(POSES.iter().find(|(p, _)| *p == npc.pose).map_or("standing", |(_, n)| n)));
     c.insert("immovable", Tag::Byte(npc.immovable as i8));
     match &npc.description {
-        Some(line) => c.insert("description", text(line)),
+        Some(line) => c.insert("description", Text::plain(line.as_str()).0),
         None => c.insert("hide_description", Tag::Byte(1)),
     }
     let b = m.b;
     b.load(m, &c);
     mannequin::set_watches(m, npc.watches);
-    m.set_custom_name(npc.name.as_ref().map(|n| Arc::new(text(n))));
+    m.set_custom_name(npc.name.as_ref().map(|n| Arc::new(Text::plain(n.as_str()).0)));
     m.data.set_bool(meta::ENTITY_CUSTOM_NAME_VISIBLE, npc.name.is_some());
     m.invulnerable = npc.invulnerable;
     if npc.immovable {
@@ -186,7 +186,7 @@ impl Sim {
     /// A mob, or a person of a plugin's: who can be told to walk and look.
     pub(super) fn plug_walker(&mut self, id: i32) -> Result<(), String> {
         if !self.plug_find(id) {
-            return Err("no such entity".into());
+            return Err(pl::fails::NO_ENTITY.into());
         }
         match self.mobs.list.get(&id) {
             Some(m) if m.t.is_a(base::MOB) || m.ty == ty::MANNEQUIN => Ok(()),

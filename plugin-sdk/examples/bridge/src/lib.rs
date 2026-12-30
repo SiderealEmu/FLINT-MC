@@ -44,7 +44,7 @@ impl Bridge {
             Ok(line) => self.line = Some(line),
             Err(why) => {
                 flint_plugin::warn!("cannot open the bridge: {why}");
-                self.ended = Some(why);
+                self.ended = Some(why.into());
             }
         }
     }
@@ -96,15 +96,14 @@ impl Plugin for Bridge {
         Ok(bridge)
     }
 
-    fn on_settings_change(&mut self, _settings: Vec<String>) -> Outcome {
+    fn on_settings_change(&mut self, _settings: Vec<String>) {
         self.close();
         self.connect();
-        Outcome::Allow
     }
 
-    fn on_socket(&mut self, socket: WebSocket, event: SocketEvent) -> Outcome {
+    fn on_socket(&mut self, socket: WebSocket, event: SocketEvent) {
         if self.line != Some(socket) {
-            return Outcome::Allow; // one that was given up
+            return; // one that was given up
         }
         match event {
             SocketEvent::Open => {
@@ -121,16 +120,14 @@ impl Plugin for Bridge {
                 self.again = Some(server::schedule(self.wait, 0));
             }
         }
-        Outcome::Allow
     }
 
-    fn on_timer(&mut self, task: u32) -> Outcome {
+    fn on_timer(&mut self, task: u32) {
         if self.again == Some(task) {
             self.again = None;
             self.wait = (self.wait * 2).min(LONGEST);
             self.connect();
         }
-        Outcome::Allow
     }
 
     fn on_command(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Outcome {
@@ -153,25 +150,22 @@ impl Plugin for Bridge {
         ChatOutcome::Allow
     }
 
-    fn on_join(&mut self, player: Player) -> Outcome {
+    fn on_join(&mut self, player: Player) {
         // (Who stays while Flint moves on to a newer version of itself neither comes nor goes.)
         if !player.carried_over() {
             self.say(&format!("+ {} is here", player.name));
         }
-        Outcome::Allow
     }
 
-    fn on_quit(&mut self, player: Player) -> Outcome {
+    fn on_quit(&mut self, player: Player) {
         if !player.carried_over() {
             self.say(&format!("- {} left", player.name));
         }
-        Outcome::Allow
     }
 
-    fn on_death(&mut self, player: Player, message: String) -> Outcome {
+    fn on_death(&mut self, player: Player, message: String) {
         let hand = player.killer().and_then(server::get_entity).map(|k| k.name.unwrap_or_else(|| k.kind.trim_start_matches("minecraft:").replace('_', " ")));
         self.say(&format!("x {message}{}", hand.map_or(String::new(), |k| format!(" (the work of {k})"))));
-        Outcome::Allow
     }
 }
 

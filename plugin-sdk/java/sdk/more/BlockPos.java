@@ -20,7 +20,7 @@
 
     /** The block that is there, such as {@code minecraft:oak_stairs[facing=east,...]}; null where the land is not loaded. */
     public String block() {
-        return Server.getBlock(this);
+        return Server.block(this);
     }
 
     public void setBlock(String block) {

@@ -95,7 +95,7 @@ fn ring(p: &Player, args: &[String]) -> Result<(), String> {
     let first = args.first().map(String::as_str);
     if first == Some("off") {
         server::reply(if p.border().is_some() { "The ring is gone" } else { "There is no ring" });
-        return p.set_border(None);
+        return Ok(p.set_border(None)?);
     }
     let size: f64 = first.and_then(|a| a.parse().ok()).ok_or("How many blocks wide?")?;
     let seconds: u32 = args.get(1).map_or(Ok(60), |a| a.parse()).map_err(|_| "How many seconds?")?;
@@ -116,8 +116,8 @@ impl Scout {
 
     /// True if there was a flag.
     fn stop_leading(&mut self, player: i32) -> bool {
-        server::remove_mark(player, FLAG);
-        server::set_compass(player, None);
+        _ = server::remove_mark(player, FLAG);
+        _ = server::set_compass(player, None);
         self.flags.remove(&player).is_some()
     }
 }
@@ -200,9 +200,9 @@ impl Plugin for Scout {
         Outcome::Allow
     }
 
-    fn on_place_found(&mut self, request: u32, found: Option<FoundPlace>) -> Outcome {
-        let Some((uuid, from)) = self.searches.remove(&request) else { return Outcome::Allow };
-        let Some(p) = server::player_by_uuid(&uuid) else { return Outcome::Allow };
+    fn on_place_found(&mut self, request: u32, found: Option<FoundPlace>) {
+        let Some((uuid, from)) = self.searches.remove(&request) else { return };
+        let Some(p) = server::player_by_uuid(&uuid) else { return };
         p.send_message(&match found {
             Some(f) => {
                 // (The search knows no height. As high as they stand, the mark points neither up nor down.)
@@ -215,10 +215,9 @@ impl Plugin for Scout {
             }
             None => format!("{}There is none near enough", color::RED),
         });
-        Outcome::Allow
     }
 
-    fn on_timer(&mut self, _task: u32) -> Outcome {
+    fn on_timer(&mut self, _task: u32) {
         for (player, to) in self.flags.clone() {
             let Some(p) = server::get_player(player) else {
                 self.flags.remove(&player);
@@ -235,7 +234,6 @@ impl Plugin for Scout {
         {
             server::cancel_task(timer);
         }
-        Outcome::Allow
     }
 }
 

@@ -655,7 +655,7 @@ fn short_moves_by_plugins_keep_the_areas() {
     };
     let moves = |s: &mut Sim, id: i32, x: f64| {
         s.about_to_move(id, to(x));
-        Host::teleport(s, id, to(x));
+        Host::teleport(s, id, to(x)).unwrap();
         s.has_looked();
         let apart = s.scattered(Dim::Overworld);
         assert!(s.goes_to(id), "{id} is gone");

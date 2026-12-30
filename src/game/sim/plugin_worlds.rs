@@ -6,6 +6,7 @@
 //! kept in `world::made`. One that a plugin wants gone goes at the end of a tick, when nothing
 //! of the game is in the middle of anything there.
 
+use super::own_rules::there;
 use super::*;
 use crate::plugin::{self as pl, words};
 use crate::world::dim::Dim;
@@ -22,13 +23,6 @@ const FILL: i64 = 32_768;
 
 /// A chunk and the dimension it is in.
 type HeldChunk = (Dim, i32, i32);
-
-/// The world a plugin means, if it is there (still).
-fn there(d: pl::Dimension) -> Result<Dim, String> {
-    let known = plugins::game_dim(d);
-    let same = plugins::api_dim(known) == d;
-    if same && known.there() { Ok(known) } else { Err("there is no such world (any more)".into()) }
-}
 
 /// A superflat dimension's generator, as data packs write it.
 fn flat(layers: &[pl::FlatLayer], biome: &str, w: &pl::NewWorld) -> Value {
@@ -196,6 +190,7 @@ impl Sim {
         let d = made?;
         self.fresh_level(d);
         self.cmd.borders.copy(from, d);
+        self.own_copies(from, d);
         self.border_moved(d);
         self.plugins.copies.push(d);
         Ok(d)
@@ -240,7 +235,7 @@ impl Sim {
     /// A plugin wants one of its worlds gone: it goes with this tick.
     pub(super) fn plug_remove_world(&mut self, plugin: &str, d: Dim) -> Result<(), String> {
         if !d.there() {
-            return Err("there is no such world (any more)".into());
+            return Err(pl::fails::NO_WORLD.into());
         }
         if !d.is_spare() || d.key().split_once(':').is_none_or(|(p, _)| p != plugin) {
             return Err(format!("{} is not a world of this plugin's", d.key()));
@@ -290,6 +285,7 @@ impl Sim {
                 self.enter(Dim::Overworld);
             }
             self.levels[d.index()] = None;
+            self.own_goes(d);
             match self.worlds.unmake(d) {
                 Ok(()) => log::info!("The world {} is gone", d.key()),
                 Err(e) => log::error!("Removing the world {}: {e}", d.key()),
@@ -321,7 +317,7 @@ impl Sim {
         let list: Vec<HeldChunk> = chunks.iter().map(|c| (plugins::game_dim(c.dimension), c.x, c.z)).collect();
         for &(d, x, z) in &list {
             if !d.there() || self.plugins.doomed.contains(&d) {
-                return Err("there is no such world".into());
+                return Err(pl::fails::NO_WORLD.into());
             }
             if x.unsigned_abs() >= 1_875_000 || z.unsigned_abs() >= 1_875_000 {
                 return Err(format!("chunk {x} {z} is outside the world"));

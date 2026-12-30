@@ -3,10 +3,7 @@
 //
 //	func init() {
 //		flint.Register(flint.Plugin{Info: flint.NewPluginInfo("hello", "Hello", "1.0.0")})
-//		flint.OnJoin(func(player flint.Player) flint.Outcome {
-//			player.SendMessage("Welcome!")
-//			return flint.Allow
-//		})
+//		flint.OnJoin(func(player flint.Player) { player.SendMessage("Welcome!") })
 //	}
 //
 //	func main() {}
@@ -118,6 +115,21 @@ func hear[F, A any](name string, all []F, none, allow A, ask func(do F) A) A {
 		answer = allow
 	}
 	return answer
+}
+
+// tell has the functions hear of an event that nobody can call off.
+func tell[F any](name string, all []F, ask func(do F)) Heard {
+	for _, do := range all {
+		guarded(name, func() { ask(do) })
+	}
+	return answerOf(len(all) > 0)
+}
+
+func answerOf(heard bool) Heard {
+	if heard {
+		return HeardHeard
+	}
+	return HeardUnhandled
 }
 
 // hearOpen is hear for events whose answer is a value or nothing.

@@ -21,7 +21,7 @@ class Made(unittest.TestCase):
         stubs = generate.Stubs(API, build.defaults())
         for name in ("types", "server", "on"):
             compile(getattr(stubs, name)(), f"{name}.pyi", "exec")
-        self.assertIn("def send_message(player: HasId, message: Mapping[str, Any] | Sequence[str | Mapping[str, Any]] | str) -> None:", stubs.server())
+        self.assertIn("def send_message(player: HasId, message: Mapping[str, Any] | Sequence[str | Mapping[str, Any]] | str) -> bool:", stubs.server())
         self.assertIn("def __init__(self, x: int, y: int, z: int, dimension: DimensionLike = 'overworld') -> None: ...", stubs.types())
 
 
@@ -98,13 +98,13 @@ class Unknown(unittest.TestCase):
                 "there is no who.foo: it has id, uuid, name, edition, location, game_mode, health, max_health, food, level, op_level, held_item, sneaking (on.damage tells player, amount, cause, attacker)",
             ],
         )
-        self.assertEqual(odd("block_break", "pos.block, pos.offset(0, 1, 0)", "player", "pos", "block"), ["there is no pos.block: server.get_block(pos) says what stands there (on.block_break tells player, pos, block)"])
+        self.assertEqual(odd("block_break", "pos.block, pos.offset(0, 1, 0)", "player", "pos", "block"), ["there is no pos.block: server.block(pos) says what stands there (on.block_break tells player, pos, block)"])
         self.assertEqual(
             odd("damage", "attacker.heal(3), attacker.item_in_hand, attacker.set_health(3), player.device", "player", "attacker"),
             [
                 "there is no attacker.heal: did you mean attacker.set_health(...)?",
                 "there is no attacker.item_in_hand: did you mean attacker.held_item?",
-                "there is no player.device: a player has it: `edition`, and server.get_client says more (on.damage tells player, amount, cause, attacker)",
+                "there is no player.device: a player has it: `edition`, and server.client says more (on.damage tells player, amount, cause, attacker)",
             ],
         )
         self.assertEqual(odd("entity_death", "return entity.kind == 'zombie' or entity.kind in ('pig', 'a:b') or entity.name == 'x'", "entity"), [f"entity.kind is never '{kind}': it is the whole id, 'minecraft:{kind}'" for kind in ("pig", "zombie")])
@@ -143,7 +143,7 @@ count = 0
 class Boss:
     def __init__(self, at):
         self.mob = server.spawn_entity("pig", at)
-        self.phase, self.either = 1, server.get_block(at)
+        self.phase, self.either = 1, server.block(at)
         self.either = 5
     def tick(self):
         if self.mob.hp < 5 or self.mob.kind == "pig":

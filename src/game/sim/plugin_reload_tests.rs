@@ -263,7 +263,7 @@ fn what_one_did_to_players_ends_with_it_alone() {
         s.plug_set_flight(id, pl::Flight { allowed: true, flying: false, speed: 2.0 });
         s.plug_player_time(id, Some(pl::PlayerTime { ticks: 18_000, moving: false }));
         s.plug_player_weather(id, Some(pl::Weather::Thunder));
-        s.plug_hide(id, Some(None));
+        s.plug_hide(id, Some(SeenBy::Nobody));
         s.plug_keep_out_of_view(id, vec![uuid::Uuid::nil().to_string()]).unwrap();
         s.plug_list_name(id, Some("Somebody"));
         s.plug_unnoticed(id, pl::Onlookers::MOBS);

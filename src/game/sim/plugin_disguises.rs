@@ -41,7 +41,7 @@ impl Sim {
         if c.get("Silent").is_none() {
             c.insert("Silent", Tag::Byte(1));
         }
-        let Some(p) = self.players.get(&id) else { return Err("no such player".into()) };
+        let Some(p) = self.players.get(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
         // (Not the player's: that one is on the player list.)
         let uuid = Uuid::from_u128(p.snap.uuid.as_u128() ^ 0xD15E_0000_0000_0000_0000_0000_0000_D15E);
         if t == ty::MANNEQUIN {
@@ -69,7 +69,7 @@ impl Sim {
     pub(super) fn plug_set_disguise(&mut self, plugin: &str, id: i32, d: Option<&pl::Disguise>) -> Result<(), String> {
         let new = d.map(|d| self.costume(plugin, id, d)).transpose()?;
         if !self.players.contains_key(&id) {
-            return Err("no such player".into());
+            return Err(pl::fails::NO_PLAYER.into());
         }
         if new.is_some() || self.plugins.disguises.get(&id).is_some_and(|c| !c.face) {
             let new = new.or_else(|| self.face(id));

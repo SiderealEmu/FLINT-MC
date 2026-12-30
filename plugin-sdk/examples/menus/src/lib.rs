@@ -298,32 +298,37 @@ impl Plugin for Menus {
         Command::new("donations")
             .description("See what was donated")
             .usage("/donations")
-            .run(|_: &mut Menus, call| call.me()?.show_menu(&ItemMenu::new("Donations", 6).take_only(0..54).stash(DONATIONS)).map(|_| ()))?;
+            .run(|_: &mut Menus, call| {
+                call.me()?.show_menu(&ItemMenu::new("Donations", 6).take_only(0..54).stash(DONATIONS))?;
+                Ok(())
+            })?;
         Command::new("backpack").description("Open your backpack").usage("/backpack").run(|_: &mut Menus, call| {
             let p = call.me()?;
-            p.show_menu(&ItemMenu::new("Backpack", 3).open(0..27).stash(&p.uuid)).map(|_| ())
+            p.show_menu(&ItemMenu::new("Backpack", 3).open(0..27).stash(&p.uuid))?;
+            Ok(())
         })?;
         Command::new("gild").description("Open the gilding bench").usage("/gild").run(Menus::bench)?;
         Command::new("hud").description("Show or hide the example HUD").usage("/hud [off]").run(Menus::hud)?;
         Command::new("toast").description("Show yourself a toast").usage("/toast [item]").run(|_: &mut Menus, call| {
             let item = call.args.first().map_or("minecraft:chest", String::as_str);
-            call.me()?.show_toast(&Toast::new(&format!("{}Kit ready", color::GOLD)).message("Type /kits to pick it").icon(item))
+            call.me()?.show_toast(&Toast::new(&format!("{}Kit ready", color::GOLD)).message("Type /kits to pick it").icon(item))?;
+            Ok(())
         })?;
         Command::new("rules").description("Read the server rules").usage("/rules").run(|_: &mut Menus, call| {
             let book = Book::new("Server rules", "Flint")
                 .page(&format!("{}Rules{}\n\n1. Be kind.\n2. No griefing.\n3. Have fun.", color::BOLD, color::RESET))
                 .page("Kits\n\n/kits hands out a starter kit.\n/leave-kit gives it back.")
                 .page(&format!("That is all.\n\n{}Close the book to play.", color::DARK_GREEN));
-            call.me()?.show_book(&book)
+            call.me()?.show_book(&book)?;
+            Ok(())
         })?;
         Ok(Menus::default())
     }
 
-    fn on_menu_change(&mut self, player: Player, menu: u32, _slots: Vec<u32>) -> Outcome {
+    fn on_menu_change(&mut self, player: Player, menu: u32, _slots: Vec<u32>) {
         if self.benches.contains(&menu) {
             player.set_menu_item(GILDED, Self::gild(&player).as_ref());
         }
-        Outcome::Allow
     }
 
     fn on_menu_take(&mut self, player: Player, menu: u32, _slot: u32, item: ItemStack) -> Outcome {
@@ -339,15 +344,13 @@ impl Plugin for Menus {
         Outcome::Allow
     }
 
-    fn on_menu_close(&mut self, _player: Player, menu: u32, _items: Vec<MenuItem>) -> Outcome {
+    fn on_menu_close(&mut self, _player: Player, menu: u32, _items: Vec<MenuItem>) {
         // (What lies on the gilding bench goes back to the player by itself.)
         self.benches.remove(&menu);
-        Outcome::Allow
     }
 
-    fn on_quit(&mut self, player: Player) -> Outcome {
+    fn on_quit(&mut self, player: Player) {
         self.hud.remove(&player.id);
-        Outcome::Allow
     }
 }
 

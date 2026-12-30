@@ -21,7 +21,6 @@ use crate::game::mob::decor::display as shown;
 use crate::game::mob::decor::moving::{self, Motion};
 use crate::game::mob::types_gen::{id as mob_id, meta as dmeta};
 use crate::game::mob::{self, SpawnReason};
-use crate::game::time as wt;
 use crate::game::turn;
 use crate::nbt::{Compound, Tag};
 use crate::plugin::models::{self, Look};
@@ -117,7 +116,7 @@ pub(super) fn strip_codes(s: &str) -> String {
     let mut it = s.chars();
     while let Some(c) = it.next() {
         if c == '§' {
-            it.next();
+            crate::text::skip_code(&mut it);
         } else {
             out.push(c);
         }
@@ -152,7 +151,7 @@ pub(super) fn api_dim(d: Dim) -> pl::Dimension {
         Dim::Overworld => pl::Dimension::Overworld,
         Dim::Nether => pl::Dimension::Nether,
         Dim::End => pl::Dimension::TheEnd,
-        _ => pl::Dimension::Other(d.index() as u32),
+        _ => pl::Dimension::Other(d.number()),
     }
 }
 
@@ -195,7 +194,7 @@ pub(crate) fn game_dim(d: pl::Dimension) -> Dim {
         pl::Dimension::Overworld => Dim::Overworld,
         pl::Dimension::Nether => Dim::Nether,
         pl::Dimension::TheEnd => Dim::End,
-        pl::Dimension::Other(n) => Dim::every().nth(n as usize).unwrap_or(Dim::Overworld),
+        pl::Dimension::Other(n) => Dim::from_number(n),
     }
 }
 
@@ -331,11 +330,11 @@ pub(crate) fn api_stack(s: &ItemStack) -> Option<pl::ItemStack> {
     Some(out)
 }
 
+// (Whoever builds something as their plugin starts hears of it: nobody is anywhere then.)
+pub(super) use crate::plugin::fails::NOT_LOADED;
+
 /// Limits on what a plugin may put on a screen: a toast's lines, and a book as Java's
 /// written book holds it (`WrittenBookContent`: 100 pages, a title of 32 characters).
-/// (Whoever builds something as their plugin starts hears of it: nobody is anywhere then.)
-pub(super) const NOT_LOADED: &str = "that position is not loaded, as nobody is near: `hold-chunks` brings the land there, and `whenLoaded(from, to)` in a script waits for it";
-
 const TOAST_LINE: usize = 256;
 const BOOK_PAGES: usize = 100;
 const BOOK_PAGE: usize = 1024;
@@ -368,10 +367,10 @@ pub(crate) fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
         stack.add_components(KNOWN.with_borrow_mut(|k| k.read(c, read_components))?);
     }
     if let Some(n) = &s.name {
-        stack.set_component("custom_name", Tag::String(n.clone()));
+        stack.set_component("custom_name", Text::plain(n.as_str()).0);
     }
     if !s.lore.is_empty() {
-        stack.set_component("lore", Tag::List(8, s.lore.iter().map(|l| Tag::String(l.clone())).collect()));
+        stack.set_component("lore", crate::text::parts(s.lore.iter().map(|l| Text::plain(l.as_str()).0).collect()));
     }
     if !s.enchantments.is_empty() {
         let mut e = Compound::new();
@@ -793,7 +792,7 @@ impl Sim {
     /// Find a mob for a plugin to tell something: not a player, an item or an armour stand.
     pub(super) fn plug_mob(&mut self, id: i32) -> Result<(), String> {
         if !self.plug_find(id) {
-            return Err("no such entity".into());
+            return Err(pl::fails::NO_ENTITY.into());
         }
         match self.mobs.list.get(&id) {
             Some(m) if m.t.is_a(mob::types_gen::base::MOB) => Ok(()),
@@ -902,7 +901,7 @@ impl Sim {
     }
 
     /// The same, but nobody else hears of it, and the plugin is told whether it worked.
-    fn plug_quiet_command(&mut self, line: &str) -> Result<Vec<String>, String> {
+    pub(super) fn plug_quiet_command(&mut self, line: &str) -> Result<Vec<String>, String> {
         let (saved, failed, asked) = (std::mem::take(&mut self.cmd.out), self.cmd.failed, self.cmd.asked.replace(false));
         let out = self.console_command(line, false);
         let worked = self.cmd.asked == Some(true);
@@ -1616,7 +1615,7 @@ impl Sim {
 
     /// A game rule is about to be another: false when a plugin will not have it.
     pub(super) fn plugin_game_rule(&mut self, name: &str, v: i32) -> bool {
-        let was = self.rules.get(name);
+        let was = self.rules.server(name);
         if !self.plugins.wants(Ev::GameRule) || was == v {
             return true;
         }
@@ -2770,13 +2769,23 @@ impl pl::Host for Sim {
         Sim::kick(self, id, Text::plain(reason));
     }
 
-    fn teleport(&mut self, id: i32, to: pl::Location) {
-        let (d, pos, rot) = (game_dim(to.dimension), [to.x, to.y, to.z], Some([to.yaw, to.pitch]));
-        if d.there() && self.plug_find(id) {
-            self.teleport_to(id, &super::travel::Trip::to(d, pos, rot));
-            // (Vanilla's own teleports leave them as far from their seat as they were.)
-            self.reseat_riders_of(id);
+    fn is_here(&self, id: i32) -> bool {
+        self.players.get(&id).is_some()
+    }
+
+    fn is_there(&mut self, id: i32) -> bool {
+        self.plug_find(id)
+    }
+
+    fn teleport(&mut self, id: i32, to: pl::Location) -> Result<i32, String> {
+        let (d, pos, rot) = (own_rules::there(to.dimension)?, [to.x, to.y, to.z], Some([to.yaw, to.pitch]));
+        if !self.plug_find(id) {
+            return Err(pl::fails::NO_ENTITY.into());
         }
+        let id = self.teleport_to(id, &super::travel::Trip::to(d, pos, rot)).ok_or("it cannot go there")?;
+        // (Vanilla's own teleports leave them as far from their seat as they were.)
+        self.reseat_riders_of(id);
+        Ok(id)
     }
 
     fn set_game_mode(&mut self, id: i32, mode: pl::GameMode) {
@@ -2808,7 +2817,13 @@ impl pl::Host for Sim {
         self.plug_hold_still(id, still)
     }
 
-    fn hide_player(&mut self, id: i32, seen_by: Option<String>) {
+    fn hide_player(&mut self, id: i32, seen_by: Option<pl::Viewers>) {
+        let seen_by = match seen_by {
+            None => SeenBy::Nobody,
+            Some(pl::Viewers::WithPermission(node)) => SeenBy::Holders(node),
+            // (What is no UUID is nobody.)
+            Some(pl::Viewers::Only(who)) => SeenBy::Only(who.iter().filter_map(|u| Uuid::parse_str(u).ok()).collect()),
+        };
         self.plug_hide(id, Some(seen_by))
     }
 
@@ -3002,11 +3017,8 @@ impl pl::Host for Sim {
         let area = |a: pl::WeatherArea| crate::game::skies::Area { x: a.x, z: a.z, radius: a.radius, edge: a.edge, rain: a.rain, thunder: a.thunder };
         let areas = areas.map(|a| a.into_iter().map(area).collect());
         let dim = crate::game::game_dim(dim);
-        let world = (self.time.rain_level(), self.time.thunder_strength());
-        if areas.is_some() && self.time.skies.of(dim).is_none() {
-            // The world's weather is what they saw until now, and it fades from there.
-            let here: Vec<i32> = self.players.all().filter(|p| p.snap.dim == dim && p.sky.is_none()).map(|p| p.snap.id).collect();
-            here.into_iter().filter_map(|id| self.players.get_mut(&id).map(|p| p.sky = Some(world))).count();
+        if areas.is_some() {
+            self.sky_changes_in(dim);
         }
         self.time.skies.set(plugin, dim, areas);
     }
@@ -3260,7 +3272,7 @@ impl pl::Host for Sim {
     fn give_item(&mut self, id: i32, item: &pl::ItemStack) -> Result<(), String> {
         let proto = game_stack(&pl::ItemStack { count: 1, ..item.clone() })?;
         if !self.players.contains_key(&id) {
-            return Err("that player is not online".into());
+            return Err(pl::fails::NO_PLAYER.into());
         }
         self.enter_player(id);
         let max = proto.max_stack().max(1) as u32;
@@ -3303,7 +3315,7 @@ impl pl::Host for Sim {
         if list.get(i).kind.is_special() {
             return Err(format!("no recipe book lists \"{recipe}\""));
         }
-        let p = self.players.get_mut(&id).ok_or("no such player")?;
+        let p = self.players.get_mut(&id).ok_or(pl::fails::NO_PLAYER)?;
         let changed = if known { p.book.add(&[i]) } else { p.book.remove(&[i]) };
         if changed.is_empty() {
             return Ok(false);
@@ -3343,7 +3355,7 @@ impl pl::Host for Sim {
             return Err(format!("slot {slot} is not 0..=40"));
         }
         let stack = slot_stack(item)?;
-        let p = self.players.get_mut(&id).ok_or("that player is not online")?;
+        let p = self.players.get_mut(&id).ok_or(pl::fails::NO_PLAYER)?;
         p.inv.set(slot as usize, stack);
         Ok(())
     }
@@ -3354,7 +3366,7 @@ impl pl::Host for Sim {
 
     fn set_cursor_item(&mut self, id: i32, item: Option<&pl::ItemStack>) -> Result<(), String> {
         let stack = slot_stack(item)?;
-        self.players.get_mut(&id).ok_or("that player is not online")?.inv.set_cursor(stack);
+        self.players.get_mut(&id).ok_or(pl::fails::NO_PLAYER)?.inv.set_cursor(stack);
         Ok(())
     }
 
@@ -3380,7 +3392,7 @@ impl pl::Host for Sim {
 
     fn set_ender_slot(&mut self, id: i32, slot: u8, item: Option<&pl::ItemStack>) -> Result<(), String> {
         let stack = slot_stack(item)?;
-        let p = self.players.get_mut(&id).ok_or("that player is not online")?;
+        let p = self.players.get_mut(&id).ok_or(pl::fails::NO_PLAYER)?;
         let n = p.ender.len();
         *p.ender.get_mut(slot as usize).ok_or_else(|| format!("slot {slot} is not 0..{n}"))? = stack;
         p.ender_version = p.ender_version.wrapping_add(1);
@@ -3581,16 +3593,17 @@ impl pl::Host for Sim {
         true
     }
 
-    fn damage(&mut self, id: i32, amount: f32, attacker: Option<i32>) -> bool {
+    fn damage(&mut self, id: i32, amount: f32, attacker: Option<i32>, kind: Option<&str>) -> Result<bool, String> {
+        let kind = kind.map(|k| DamageKind::by_name(k).ok_or_else(|| pl::near::of("kind of damage", k, "damage_type"))).transpose()?;
         if !self.plug_find(id) {
-            return false;
+            return Err(pl::fails::NO_ENTITY.into());
         }
-        let kind = match attacker {
+        let kind = kind.unwrap_or(match attacker {
             Some(a) if self.players.contains_key(&a) => DamageKind::PlayerAttack,
             Some(_) => DamageKind::MobAttack,
             None => DamageKind::Generic,
-        };
-        if self.players.contains_key(&id) { self.hurt(id, amount, kind, attacker, 0.0) } else { self.hurt_mob(id, amount, kind, attacker) }
+        });
+        Ok(if self.players.contains_key(&id) { self.hurt(id, amount, kind, attacker, 0.0) } else { self.hurt_mob(id, amount, kind, attacker) })
     }
 
     fn entity_data(&mut self, id: i32) -> Option<String> {
@@ -3606,7 +3619,7 @@ impl pl::Host for Sim {
             return Err("a player's data cannot be changed this way".into());
         }
         if !self.plug_find(id) {
-            return Err("no such entity".into());
+            return Err(pl::fails::NO_ENTITY.into());
         }
         let kind = self.mobs.list.get(&id).map_or("", |m| mob::types::get(m.ty).name);
         let besides = in_the_games_words(kind, &mut patch)?;
@@ -3614,7 +3627,7 @@ impl pl::Host for Sim {
         if let Some(e) = self.mobs.list.get_mut(&id) && shown::glide(e, &patch) {
             return Ok(());
         }
-        let mut root = self.ent_nbt(id).ok_or("no such entity")?;
+        let mut root = self.ent_nbt(id).ok_or(pl::fails::NO_ENTITY)?;
         commands::data::merge(&mut root, &patch);
         self.data_put_root(&DataTarget::Entity(id), root).map_err(|e| e.msg().to_plain())?;
         self.has_besides(id, &besides);
@@ -3624,7 +3637,7 @@ impl pl::Host for Sim {
     fn set_entity_name(&mut self, id: i32, name: Option<&str>) {
         if self.plug_find(id) {
             if let Some(m) = self.mob_mut(id) {
-                m.set_custom_name(name.map(|n| Arc::new(Tag::String(n.to_string()))));
+                m.set_custom_name(name.map(|n| Arc::new(Text::plain(n).0)));
             }
         }
     }
@@ -3700,7 +3713,7 @@ impl pl::Host for Sim {
             return Err("a drop chance is 0.0 to 2.0".into());
         }
         if !self.plug_find(id) {
-            return Err("no such entity".into());
+            return Err(pl::fails::NO_ENTITY.into());
         }
         let m = self.mobs.list.get_mut(&id).filter(|m| m.t.has(mob::MobType::LIVING)).ok_or_else(|| format!("entity {id} is not a mob"))?;
         let slot = match slot {
@@ -3720,7 +3733,7 @@ impl pl::Host for Sim {
 
     fn set_touch_button(&mut self, id: i32, text: Option<String>) -> Result<(), String> {
         if !self.plug_find(id) {
-            return Err("there is no such entity".into());
+            return Err(pl::fails::NO_ENTITY.into());
         }
         self.set_own_touch_text(id, text)
     }
@@ -3788,7 +3801,7 @@ impl pl::Host for Sim {
 
     fn walk_to(&mut self, id: i32, to: pl::Vec3, speed: f64) -> Result<bool, String> {
         self.plug_walker(id)?;
-        self.with_mob(id, |m, cx| mob::errand::send(m, cx, [to.x, to.y, to.z], speed)).unwrap_or_else(|| Err("no such entity".into()))
+        self.with_mob(id, |m, cx| mob::errand::send(m, cx, [to.x, to.y, to.z], speed)).unwrap_or_else(|| Err(pl::fails::NO_ENTITY.into()))
     }
 
     fn is_walking(&mut self, id: i32) -> bool {
@@ -3835,7 +3848,7 @@ impl pl::Host for Sim {
 
     fn set_attack_target(&mut self, id: i32, target: Option<i32>) -> Result<(), String> {
         self.plug_mob(id)?;
-        self.with_mob(id, |m, cx| mob::errand::set_target(m, cx, target)).unwrap_or_else(|| Err("no such entity".into()))
+        self.with_mob(id, |m, cx| mob::errand::set_target(m, cx, target)).unwrap_or_else(|| Err(pl::fails::NO_ENTITY.into()))
     }
 
     fn set_task(&mut self, id: i32, task: Option<&pl::MobTask>) -> Result<(), String> {
@@ -3904,7 +3917,7 @@ impl pl::Host for Sim {
 
     fn set_attribute(&mut self, id: i32, name: &str, base: f64) -> Result<(), String> {
         if !self.plug_find(id) {
-            return Err("no such entity".into());
+            return Err(pl::fails::NO_ENTITY.into());
         }
         self.set_attr_base(id, name, base)
     }
@@ -4248,7 +4261,7 @@ impl pl::Host for Sim {
             // Sent again, from the new pose, on the next tick.
             s.due = 0;
         }
-        let e = self.mobs.list.get_mut(&id).ok_or("no such entity")?;
+        let e = self.mobs.list.get_mut(&id).ok_or(pl::fails::NO_ENTITY)?;
         shown::set_item(e, m.stack(reg.carrier, &look));
         turn_model(e, &look, angle, 0);
         Ok(())
@@ -4265,7 +4278,7 @@ impl pl::Host for Sim {
         (look.axis, look.spin) = (axis, degrees);
         let m = reg.model(&look.model).ok_or_else(|| format!("unknown model {}", look.model))?;
         let dim = self.dim();
-        let e = self.mobs.list.get_mut(&id).ok_or("no such entity")?;
+        let e = self.mobs.list.get_mut(&id).ok_or(pl::fails::NO_ENTITY)?;
         shown::set_item(e, m.stack(reg.carrier, &look));
         if degrees == 0.0 {
             // A model that stops stands as it was put (Bedrock clients cannot keep an angle).
@@ -4416,7 +4429,7 @@ impl pl::Host for Sim {
     fn break_block_as(&mut self, plugin: &str, player: i32, pos: pl::BlockPos) -> Result<(), String> {
         let at = self.plug_block(pos)?;
         let dim = self.dim();
-        let p = self.players.get(&player).ok_or("no such player")?;
+        let p = self.players.get(&player).ok_or(pl::fails::NO_PLAYER)?;
         if p.snap.dim != dim {
             return Err("the player is in another dimension".into());
         }
@@ -4485,9 +4498,9 @@ impl pl::Host for Sim {
                     return Err("no data is kept on players: use storage-set with the player's uuid".into());
                 }
                 if !self.plug_find(id) {
-                    return Err("no such entity".into());
+                    return Err(pl::fails::NO_ENTITY.into());
                 }
-                let m = self.mob_mut(id).ok_or("no such entity")?;
+                let m = self.mob_mut(id).ok_or(pl::fails::NO_ENTITY)?;
                 let mut data = m.custom_data.take().map(|d| *d).unwrap_or_default();
                 let done = keep(&mut data, plugin, key, value);
                 m.custom_data = (!data.0.is_empty()).then(|| Box::new(data));
@@ -4700,7 +4713,7 @@ impl pl::Host for Sim {
     }
 
     fn send_to_mod(&mut self, id: i32, channel: &str, data: Vec<u8>) -> Result<(), String> {
-        let p = self.players.get(&id).ok_or("no such player")?;
+        let p = self.players.get(&id).ok_or(pl::fails::NO_PLAYER)?;
         if p.snap.edition != Edition::Java {
             return Err("only Java's game can have mods".into());
         }
@@ -4712,7 +4725,7 @@ impl pl::Host for Sim {
         if !self.can_show_pictures(id) {
             return Err("this player cannot see pictures (those who took the server's resource pack can)".into());
         }
-        let Some(p) = self.players.get(&id) else { return Err("no such player".into()) };
+        let Some(p) = self.players.get(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
         let shown = self.plugins.screens.pictures.entry(id).or_default();
         // (Those over the bars are counted by themselves: a map does not take their place.)
         let full = match picture.corner {
@@ -4747,7 +4760,7 @@ impl pl::Host for Sim {
         if !self.can_show_pictures(id) {
             return Err("this player cannot see pictures (those who took the server's resource pack can)".into());
         }
-        let Some(p) = self.players.get(&id) else { return Err("no such player".into()) };
+        let Some(p) = self.players.get(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
         let full = &mut self.plugins.screens.full_pictures;
         if full.get(&id).is_some_and(|by| by != plugin) {
             return Err("another plugin's picture fills this player's screen".into());
@@ -4887,30 +4900,20 @@ impl pl::Host for Sim {
         self.plug_set_advancement(id, advancement, step, has)
     }
 
-    fn time_of_day(&self) -> u32 {
-        self.clock_ticks(wt::OVERWORLD).rem_euclid(24000) as u32
+    fn time_of_day(&self, dimension: Option<pl::Dimension>) -> u32 {
+        self.plug_time_of_day(dimension)
     }
 
-    fn set_time_of_day(&mut self, ticks: u32) {
-        // Forward to the next time the clock shows this, so days never run backwards.
-        let total = self.clock_ticks(wt::OVERWORLD);
-        let ahead = (ticks as i64 - total.rem_euclid(24000)).rem_euclid(24000);
-        Sim::set_clock(self, wt::OVERWORLD, total + ahead);
+    fn set_time_of_day(&mut self, ticks: Option<u32>, dimension: Option<pl::Dimension>) -> Result<(), String> {
+        self.plug_set_time_of_day(ticks, dimension)
     }
 
     fn game_time(&self) -> u64 {
         self.worlds.overworld.game_time()
     }
 
-    fn weather(&self) -> pl::Weather {
-        let w = &self.time.weather;
-        if w.raining && w.thundering {
-            pl::Weather::Thunder
-        } else if w.raining {
-            pl::Weather::Rain
-        } else {
-            pl::Weather::Clear
-        }
+    fn weather(&self, dimension: Option<pl::Dimension>) -> pl::Weather {
+        self.plug_weather(dimension)
     }
 
     fn biome_looks(&mut self) -> Vec<pl::BiomeLook> {
@@ -4921,51 +4924,39 @@ impl pl::Host for Sim {
         self.plug_wear_looks(what);
     }
 
-    fn set_weather(&mut self, weather: pl::Weather, duration: Option<u32>) {
-        let pick = |range: (i32, i32)| duration.map_or_else(|| wt::sample(range), |d| d as i32);
-        match weather {
-            pl::Weather::Clear => Sim::set_weather(self, pick(wt::RAIN_DELAY), 0, false, false),
-            pl::Weather::Rain => Sim::set_weather(self, 0, pick(wt::RAIN_DURATION), true, false),
-            pl::Weather::Thunder => Sim::set_weather(self, 0, pick(wt::THUNDER_DURATION), true, true),
-        }
+    fn set_weather(&mut self, weather: Option<pl::Weather>, duration: Option<u32>, dimension: Option<pl::Dimension>) -> Result<(), String> {
+        self.plug_set_weather(weather, duration, dimension)
     }
 
-    fn game_rule(&self, name: &str) -> Option<String> {
-        let short = crate::plugin::near::rule_today(name.strip_prefix("minecraft:").unwrap_or(name));
-        let i = crate::game::rules::find(short)?;
-        let v = self.rules.get(short);
-        Some(if crate::game::rules::RULES[i].1 { (v != 0).to_string() } else { v.to_string() })
+    fn game_rule(&self, name: &str, dimension: Option<pl::Dimension>) -> Option<String> {
+        self.plug_game_rule(name, dimension)
     }
 
-    fn set_game_rule(&mut self, name: &str, value: &str) -> Result<(), String> {
-        let short = crate::plugin::near::rule_today(name.strip_prefix("minecraft:").unwrap_or(name));
-        let i = crate::game::rules::find(short).ok_or_else(|| crate::plugin::near::game_rule(name))?;
-        let v = if crate::game::rules::RULES[i].1 {
-            match value {
-                "true" => 1,
-                "false" => 0,
-                _ => return Err(format!("{name} is true or false")),
-            }
-        } else {
-            value.parse::<i32>().map_err(|_| format!("{name} is a whole number"))?
-        };
-        if v != self.rules.get(short) {
-            // Through the command, which also tells clients about the rules they act on.
-            self.plug_quiet_command(&format!("gamerule {short} {value}"))?;
+    fn set_game_rule(&mut self, name: &str, value: Option<&str>, dimension: Option<pl::Dimension>) -> Result<(), String> {
+        self.plug_set_game_rule(name, value, dimension)
+    }
+
+    fn difficulty(&self, dimension: Option<pl::Dimension>) -> pl::Difficulty {
+        self.plug_difficulty(dimension)
+    }
+
+    fn set_difficulty(&mut self, difficulty: Option<pl::Difficulty>, dimension: Option<pl::Dimension>) -> Result<(), String> {
+        self.plug_set_difficulty(difficulty, dimension)
+    }
+
+    fn explode(&mut self, at: pl::Location, power: f32, fire: bool, break_blocks: bool, by: Option<i32>) -> Result<(), String> {
+        if by.is_some_and(|by| !self.plug_find(by)) {
+            return Err(pl::fails::NO_ENTITY.into());
         }
+        self.enter(own_rules::there(at.dimension)?);
+        Sim::explode(self, [at.x, at.y, at.z], power, fire, if break_blocks { Interaction::Tnt } else { Interaction::None }, None, by);
         Ok(())
     }
 
-    fn explode(&mut self, at: pl::Location, power: f32, fire: bool, break_blocks: bool) {
-        if self.plug_enter(at.dimension).is_ok() {
-            Sim::explode(self, [at.x, at.y, at.z], power, fire, if break_blocks { Interaction::Tnt } else { Interaction::None }, None, None);
-        }
-    }
-
-    fn strike_lightning(&mut self, at: pl::Location, effect_only: bool) {
-        if self.plug_enter(at.dimension).is_ok() {
-            Sim::strike_lightning(self, [at.x, at.y, at.z], None, effect_only);
-        }
+    fn strike_lightning(&mut self, at: pl::Location, effect_only: bool) -> Result<(), String> {
+        self.enter(own_rules::there(at.dimension)?);
+        Sim::strike_lightning(self, [at.x, at.y, at.z], None, effect_only);
+        Ok(())
     }
 
     fn stop_sound(&mut self, player: i32, sound: Option<&str>) {
@@ -4973,7 +4964,7 @@ impl pl::Host for Sim {
             p.send(Event::Cmd(Arc::new(CmdEvent::StopSound { category: None, id: sound.map(namespaced) })));
         }
     }
-    fn play_sound(&mut self, category: Option<pl::SoundCategory>, sound: &str, at: pl::Location, volume: f32, pitch: f32, only: Option<i32>) {
+    fn play_sound(&mut self, category: Option<pl::SoundCategory>, sound: &str, at: pl::Location, volume: f32, pitch: f32, only: Option<&[i32]>) {
         let (dim, pos) = (game_dim(at.dimension), [at.x, at.y, at.z]);
         let id = namespaced(sound);
         let own = pl::content::get().and_then(|c| c.sound(&id));
@@ -4983,7 +4974,7 @@ impl pl::Host for Sim {
         let ev = Arc::new(CmdEvent::Sound { id, range: None, category, pos, volume, pitch, seed: fastrand::i64(..) });
         for p in self.players.all() {
             let d: f64 = [p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]].iter().map(|v| v * v).sum();
-            if p.snap.dim == dim && only.is_none_or(|o| o == p.snap.id) && (only.is_some() || d <= range * range) {
+            if p.snap.dim == dim && only.is_none_or(|o| o.contains(&p.snap.id)) && (only.is_some() || d <= range * range) {
                 match only {
                     None => p.send(Event::Cmd(ev.clone())),
                     Some(_) => p.send_unshaped(Event::Cmd(ev.clone())),
@@ -4996,7 +4987,7 @@ impl pl::Host for Sim {
         self.plug_shape_sounds(player)
     }
 
-    fn spawn_particle(&mut self, shown: pl::Particles, only: Option<i32>) -> Result<(), String> {
+    fn spawn_particle(&mut self, shown: pl::Particles, only: Option<&[i32]>) -> Result<(), String> {
         let pl::Particles { particle, at, count, spread, speed, far: force } = shown;
         use crate::game::particle;
         // Options follow the name as SNBT: `minecraft:dust{color:[1.0,0.0,0.0],scale:1.0}`.
@@ -5021,7 +5012,7 @@ impl pl::Host for Sim {
         let range: f64 = if force { 512.0 } else { 32.0 };
         for p in self.players.all() {
             let d: f64 = [p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]].iter().map(|v| v * v).sum();
-            if p.snap.dim == dim && only.is_none_or(|o| o == p.snap.id) && d <= range * range {
+            if p.snap.dim == dim && only.is_none_or(|o| o.contains(&p.snap.id)) && d <= range * range {
                 p.send(Event::Cmd(ev.clone()));
             }
         }
@@ -5034,7 +5025,7 @@ impl pl::Host for Sim {
         let form = Arc::new(game_form(form));
         form.check()?;
         if !self.players.contains_key(&id) {
-            return Err("that player is not online".into());
+            return Err(pl::fails::NO_PLAYER.into());
         }
         Ok(self.open_form(plugin, id, form))
     }
@@ -5058,7 +5049,7 @@ impl pl::Host for Sim {
     fn show_menu(&mut self, plugin: &str, id: i32, menu: pl::ItemMenu) -> Result<u32, String> {
         let mut screen = self.plan_menu(plugin, &menu)?;
         let pictures = pl::menu_pictures::find(&menu.pictures)?;
-        let Some(p) = self.players.get(&id) else { return Err("that player is not online".into()) };
+        let Some(p) = self.players.get(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
         if p.dead {
             return Err("that player is dead".into());
         }
@@ -5069,13 +5060,13 @@ impl pl::Host for Sim {
         self.plugins.screens.next += 1;
         let number = self.plugins.screens.next;
         let along = self.goes_along(id, screen.kind);
-        let Some(p) = self.players.get_mut(&id) else { return Err("that player is not online".into()) };
+        let Some(p) = self.players.get_mut(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
         let window = p.next_window();
         screen.window = window;
         p.menu = screen;
         p.using = None;
         let kind = p.menu.kind;
-        let title = Tag::String(menu.title);
+        let title = Text::plain(menu.title).0;
         if !pictures.is_empty() {
             p.send(Event::MenuPictures(pictures));
         }
@@ -5362,7 +5353,7 @@ impl pl::Host for Sim {
             Some(item) => item_of(item)?,
             None => ItemStack::new(items::item_id("bell").unwrap_or(1), 1),
         };
-        let Some(p) = self.players.get(&id) else { return Err("that player is not online".into()) };
+        let Some(p) = self.players.get(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
         p.send(Event::Toast { title: toast.title.clone(), message: toast.message.clone(), icon });
         Ok(())
     }
@@ -5380,7 +5371,7 @@ impl pl::Host for Sim {
         if book.author.chars().count() > BOOK_TITLE || book.author.chars().any(char::is_control) {
             return Err(format!("a book's author is one line of at most {BOOK_TITLE} characters"));
         }
-        let Some(p) = self.players.get(&id) else { return Err("that player is not online".into()) };
+        let Some(p) = self.players.get(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
         if p.dead {
             return Err("that player is dead".into());
         }
@@ -5391,10 +5382,10 @@ impl pl::Host for Sim {
         let mut c = Compound::new();
         c.insert("title", filterable_tag(Tag::String(book.title.clone()), None));
         c.insert("author", Tag::String(book.author.clone()));
-        c.insert("pages", Tag::List(10, book.pages.iter().map(|p| filterable_tag(Tag::String(p.clone()), None)).collect()));
+        c.insert("pages", Tag::List(10, book.pages.iter().map(|p| filterable_tag(Text::plain(p.as_str()).0, None)).collect()));
         c.insert("resolved", Tag::Byte(1));
         written.set_component("written_book_content", Tag::Compound(c));
-        let Some(p) = self.players.get_mut(&id) else { return Err("that player is not online".into()) };
+        let Some(p) = self.players.get_mut(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
         if p.snap.edition == crate::game::Edition::Bedrock {
             self.book_shown(id, written);
             return Ok(());

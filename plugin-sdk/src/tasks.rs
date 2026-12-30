@@ -29,7 +29,7 @@
 //!
 //! The numbers of what is asked here do not come to the functions of [`Plugin`](crate::Plugin). Everything else does.
 
-use crate::{Form, FormResponse, FoundPlace, HttpRequest, HttpResponse, ItemMenu, MenuClick, MenuItem, Outcome, Player, Plugin, server};
+use crate::{Error, Form, FormResponse, FoundPlace, HttpRequest, HttpResponse, ItemMenu, MenuClick, MenuItem, Outcome, Player, Plugin, server};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -193,7 +193,8 @@ pub struct Answer<T> {
 }
 
 impl<T: 'static> Answer<T> {
-    fn to(asked: Kind, number: Result<u32, String>, player: Option<i32>) -> Answer<T> {
+    fn to<E: Into<String>>(asked: Kind, number: Result<u32, E>, player: Option<i32>) -> Answer<T> {
+        let number = number.map_err(Into::into);
         if let Ok(number) = number {
             KEPT.with_borrow_mut(|k| k.waiting.insert((asked, number), Waiting { answer: None, waker: None, player }));
         }
@@ -232,7 +233,7 @@ impl<T> Drop for Answer<T> {
 
 /// Wait: `tasks::sleep(20).await` goes on a second later.
 pub async fn sleep(ticks: u32) {
-    let _ = Answer::<()>::to(Kind::Timer, Ok(server::schedule(ticks, 0)), None).await;
+    let _ = Answer::<()>::to(Kind::Timer, Ok::<u32, String>(server::schedule(ticks, 0)), None).await;
 }
 
 /// Show a player a form and wait for the answer. It is [`FormResponse::Closed`] also when they leave.
@@ -256,13 +257,13 @@ pub fn job(name: &str, input: &[u8]) -> Answer<Vec<u8>> {
 /// Wait for a place that [`BlockPos::find_structure`](crate::BlockPos::find_structure) or
 /// [`BlockPos::find_biome`](crate::BlockPos::find_biome) looks for: `tasks::place(pos.find_biome("cherry_grove")).await?`.
 /// None: there is none near enough.
-pub fn place(looked_for: Result<u32, String>) -> Answer<Option<FoundPlace>> {
+pub fn place(looked_for: Result<u32, Error>) -> Answer<Option<FoundPlace>> {
     Answer::to(Kind::Place, looked_for, None)
 }
 
 /// Wait for land that `server::renew_land` makes anew: `tasks::land(server::renew_land(low, high, true)).await?` says how many
 /// blocks changed.
-pub fn land(renewed: Result<u32, String>) -> Answer<u32> {
+pub fn land(renewed: Result<u32, Error>) -> Answer<u32> {
     Answer::to(Kind::Land, renewed, None)
 }
 
@@ -337,7 +338,7 @@ impl OpenMenu {
     /// [`Plugin::on_menu_click`](crate::Plugin::on_menu_click) then.)
     pub fn close(&self) {
         if KEPT.with_borrow(|k| k.menus.get(&self.number).is_some_and(|shown| shown.left.is_none())) {
-            server::close_menu(self.player);
+            _ = server::close_menu(self.player);
         }
     }
 }
@@ -409,7 +410,7 @@ pub(crate) fn waits(asked: Kind, number: u32) -> bool {
 }
 
 /// The answer to something that [`waits`].
-pub(crate) fn answered<T: 'static>(asked: Kind, number: u32, answer: Result<T, String>) -> Outcome {
+pub(crate) fn answered<T: 'static>(asked: Kind, number: u32, answer: Result<T, String>) {
     let waker = KEPT.with_borrow_mut(|k| {
         let waiting = k.waiting.get_mut(&(asked, number))?;
         waiting.answer = Some(Box::new(answer));
@@ -419,18 +420,19 @@ pub(crate) fn answered<T: 'static>(asked: Kind, number: u32, answer: Result<T, S
         waker.wake();
     }
     turn();
-    Outcome::Allow
 }
 
-/// A timer rings. None: it is not one of these.
-pub(crate) fn rings(number: u32) -> Option<Outcome> {
+/// A timer rings. Whether it is one of these.
+pub(crate) fn rings(number: u32) -> bool {
     if waits(Kind::Timer, number) {
-        return Some(answered(Kind::Timer, number, Ok(())));
+        answered(Kind::Timer, number, Ok(()));
+        return true;
     }
-    let (mut run, again) = KEPT.with_borrow_mut(|k| {
+    let ours = KEPT.with_borrow_mut(|k| {
         let (run, again) = k.timers.get_mut(&number)?;
         Some((run.take()?, *again))
-    })?;
+    });
+    let Some((mut run, again)) = ours else { return false };
     let end = tell(crate::rt::lend(|me| run(me)));
     let over = !again || end == Outcome::Cancel;
     let kept = KEPT.with_borrow_mut(|k| {
@@ -447,7 +449,7 @@ pub(crate) fn rings(number: u32) -> Option<Outcome> {
         server::cancel_task(number);
     }
     turn();
-    Some(Outcome::Allow)
+    true
 }
 
 /// A player left: they answer nothing any more. Whether anybody else is still being asked, for whom this has to be heard.

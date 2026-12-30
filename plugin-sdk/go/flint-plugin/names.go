@@ -60,7 +60,12 @@ func isBeing(p *member) bool {
 	if t.is("option") {
 		t = t.of[0]
 	}
-	return t.is("s32") && beings[p.name]
+	return t.is("s32") && (beings[p.name] || p.name == "by" && p.typ.is("option"))
+}
+
+// areBeings says whether a parameter is the numbers of several, or nothing for everybody.
+func areBeings(p *member) bool {
+	return p.name == "only" && p.typ.is("option") && p.typ.of[0].is("list") && p.typ.of[0].of[0].is("s32")
 }
 
 // These are players or other entities, too, where a type or an event names them.

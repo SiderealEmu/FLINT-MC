@@ -112,7 +112,7 @@ impl Claims {
 
     /// Which changes of blocks to be asked about (`on_block_change`): those on somebody's land, and none of
     /// the many elsewhere, for which the game then does not have to wait.
-    fn listen(&self) -> Result<(), String> {
+    fn listen(&self) -> Result<(), Error> {
         let on_land = |rule: ChangeRule, c: &Claim| {
             let corner = |x, y, z| BlockPos::in_dimension(c.dimension, x, y, z);
             rule.within(corner(c.west, i32::MIN, c.north), corner(c.east, i32::MAX, c.south))
@@ -122,7 +122,7 @@ impl Claims {
         server::hear_changes(if self.all.is_empty() { &[] } else { std::slice::from_ref(&rule) })
     }
 
-    fn save(&self) -> Result<(), String> {
+    fn save(&self) -> Result<(), Error> {
         storage::set("claims", self.all.iter().map(Claim::line).collect::<Vec<_>>().join("\n"))
     }
 
@@ -202,8 +202,8 @@ impl Plugin for Claims {
                 self.mine(p)
                     .map(|i| self.all.remove(i))
                     .inspect(|_| p.erase_all())
-                    .and_then(|_| self.save())
-                    .and_then(|()| self.listen())
+                    .and_then(|_| Ok(self.save()?))
+                    .and_then(|()| Ok(self.listen()?))
                     .map(|()| "This is nobody's land again".into())
             } else if let Some(name) = given.text("player") {
                 self.trust(p, name, given.has("trust"))
@@ -232,7 +232,7 @@ impl Plugin for Claims {
     fn on_interact(&mut self, player: Player, _hand: Hand, _item: Option<ItemStack>, block: Option<BlockPos>) -> Outcome {
         // What is put against a block outside may stand inside: a boat, a painting, fire.
         let next = server::clicked().map(|c| c.pos.next(c.face));
-        Outcome::allow_if(block.is_none_or(|b| self.may_both(&player, b, &server::get_block(b))) && next.is_none_or(|n| self.may(&player, n)))
+        Outcome::allow_if(block.is_none_or(|b| self.may_both(&player, b, &server::block(b))) && next.is_none_or(|n| self.may(&player, n)))
     }
     fn on_interact_entity(&mut self, player: Player, entity: Entity, _hand: Hand) -> Outcome {
         // (Whose dog runs onto the land of somebody else may call it off.)
@@ -280,7 +280,7 @@ impl Plugin for Claims {
         let from = server::get_origin();
         // Fire does not get about, not even from one block of the claim to the next.
         let burns = |b: &str| b.starts_with("minecraft:fire") || b.starts_with("minecraft:lava");
-        if new.starts_with("minecraft:fire") && !burns(&old) && from.block.is_some_and(|b| burns(&server::get_block(b))) {
+        if new.starts_with("minecraft:fire") && !burns(&old) && from.block.is_some_and(|b| burns(&server::block(b))) {
             return Outcome::Cancel;
         }
         // Water stays on its side of the border, and so does whatever else spreads: from a block that
@@ -296,7 +296,7 @@ impl Plugin for Claims {
     fn on_lightning(&mut self, at: Location, _cause: BoltCause, by: Option<Entity>) -> Outcome {
         // A storm turns villagers to witches and pigs to worse. What a rod draws is as somebody wants it.
         let pos = at.block();
-        let rod = [pos, pos.offset(0, -1, 0)].iter().any(|b| server::get_block(*b).contains("lightning_rod"));
+        let rod = [pos, pos.offset(0, -1, 0)].iter().any(|b| server::block(*b).contains("lightning_rod"));
         Outcome::allow_if(match by {
             Some(by) => self.may_by(Some(by.id), pos),
             None => rod || self.at(pos).is_none(),
@@ -312,7 +312,7 @@ impl Plugin for Claims {
         Outcome::allow_if(self.reaches(pos, pos.next(direction)) && blocks.iter().all(|b| self.reaches(pos, *b) && self.reaches(pos, b.next(to))))
     }
     fn on_dispense(&mut self, pos: BlockPos, _item: ItemStack) -> Outcome {
-        let block = server::get_block(pos);
+        let block = server::block(pos);
         let front = [Direction::Down, Direction::Up, Direction::North, Direction::South, Direction::West, Direction::East]
             .into_iter()
             .find(|d| block.contains(&format!("facing={}", d.name())));

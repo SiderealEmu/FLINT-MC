@@ -119,7 +119,7 @@ impl From<&str> for Text {
 }
 impl From<String> for Text {
     fn from(s: String) -> Self {
-        Text(Tag::String(s))
+        Text::plain(s)
     }
 }
 
@@ -147,8 +147,10 @@ impl Text {
     pub fn empty() -> Text {
         Text(Tag::String(String::new()))
     }
+    /// A text with `§` codes, or without.
     pub fn plain(s: impl Into<String>) -> Text {
-        Text(Tag::String(s.into()))
+        let s = s.into();
+        Text(dyed(&s).unwrap_or(Tag::String(s)))
     }
     /// A translated message (`translatable`), its arguments in order.
     pub fn tr(key: &str, args: Vec<Text>) -> Text {
@@ -335,7 +337,8 @@ impl Text {
         render(&self.0, &mut s, Codes::None.into(), &mut Vec::new());
         s
     }
-    /// The text with Java's legacy `§` formatting codes (what plugins read and write).
+    /// The text with Java's legacy `§` formatting codes, and `§#rrggbb` for other colours (what plugins
+    /// read and write).
     pub fn to_legacy(&self) -> String {
         let mut s = String::new();
         render(&self.0, &mut s, Codes::Java.into(), &mut Vec::new());
@@ -468,6 +471,140 @@ fn tag_plain(t: &Tag) -> String {
     }
 }
 
+/// The colour of `#ff8800` in what follows a `§`, which is taken from it. Any other code is left.
+pub fn take_exact(after: &mut std::str::Chars) -> Option<u32> {
+    let hex = after.as_str().strip_prefix('#')?.get(..6).filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let rgb = u32::from_str_radix(hex, 16).ok()?;
+    after.nth(6);
+    Some(rgb)
+}
+
+/// Take the code that follows a `§`.
+pub fn skip_code(after: &mut std::str::Chars) {
+    if take_exact(after).is_none() {
+        after.next();
+    }
+}
+
+/// A text in which there are colours like `§#ff8800`, as a component: Java's game takes those beside a
+/// text, but not in it. Like every colour's code this one ends what was bold and the like.
+fn dyed(s: &str) -> Option<Tag> {
+    if !s.contains("§#") {
+        return None;
+    }
+    let mut parts: Vec<Tag> = Vec::new();
+    // The piece that is being read: its text, its own colour and ways, or the codes that wait in it for
+    // something to be seen.
+    let (mut now, mut colour, mut ways) = (String::new(), None::<u32>, String::new());
+    let (mut waiting, mut coded) = (String::new(), false);
+    let mut done = |now: &mut String, colour: Option<u32>, ways: &str| {
+        let text = std::mem::take(now);
+        if text.is_empty() {
+            return;
+        }
+        let Some(rgb) = colour else { return parts.push(Tag::String(text)) };
+        let mut c = Compound::new();
+        c.insert("text", Tag::String(text));
+        c.insert("color", Tag::String(format!("#{rgb:06x}")));
+        for (way, name) in [('k', "obfuscated"), ('l', "bold"), ('m', "strikethrough"), ('n', "underlined"), ('o', "italic")] {
+            if ways.contains(way) {
+                c.insert(name, Tag::Byte(1));
+            }
+        }
+        parts.push(Tag::Compound(c));
+    };
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '§' {
+            if !waiting.is_empty() {
+                coded = !waiting.ends_with("§r");
+                now.push_str(&std::mem::take(&mut waiting));
+            }
+            now.push(c);
+            continue;
+        }
+        if let Some(rgb) = take_exact(&mut chars) {
+            done(&mut now, colour, &ways);
+            colour = Some(rgb);
+            (coded, waiting, ways) = (false, String::new(), String::new());
+            continue;
+        }
+        let Some(code) = chars.next() else { continue };
+        let ends = matches!(code.to_ascii_lowercase(), '0'..='9' | 'a'..='f' | 'r');
+        if colour.is_some() && (ends || matches!(code, 'k'..='o')) {
+            done(&mut now, colour, &ways);
+        }
+        match code {
+            'k'..='o' if colour.is_some() => ways.push(code),
+            _ => {
+                if ends {
+                    (colour, ways) = (None, String::new());
+                }
+                // (At a place where nothing is in force there is nothing to end.)
+                if code == 'r' {
+                    waiting.clear();
+                }
+                if code != 'r' || coded {
+                    waiting.extend(['§', code]);
+                }
+            }
+        }
+    }
+    done(&mut now, colour, &ways);
+    Some(match parts.len() {
+        0 => Tag::String(String::new()),
+        1 if matches!(parts[0], Tag::String(_)) => parts.remove(0),
+        // (Nothing of the first is to go on in the others, and a colour for the whole is not for these.)
+        _ => {
+            let mut c = Compound::new();
+            c.insert("text", Tag::String(String::new()));
+            c.insert("extra", self::parts(parts));
+            Tag::Compound(c)
+        }
+    })
+}
+
+/// A text as JSON, for whom gets it so (the server list). One without colours like `§#ff8800` is a string.
+pub fn json(s: &str) -> serde_json::Value {
+    fn of(t: &Tag) -> serde_json::Value {
+        match t {
+            Tag::Compound(c) => c.0.iter().map(|(k, v)| (k.to_string(), of(v))).collect(),
+            Tag::List(_, l) => l.iter().map(of).collect(),
+            Tag::Byte(b) => (*b != 0).into(),
+            other => tag_plain(other).into(),
+        }
+    }
+    of(&Text::plain(s).0)
+}
+
+/// A text for whom knows nothing of colours like `§#ff8800`, but the 16 of both editions.
+pub fn plainly_coded(s: &str) -> std::borrow::Cow<'_, str> {
+    coded_by(s, Codes::Java)
+}
+
+/// A text that goes to a Bedrock client as it stands: in place of colours like `§#ff8800` the code that comes
+/// nearest to them.
+pub fn for_bedrock(s: &str) -> std::borrow::Cow<'_, str> {
+    coded_by(s, Codes::Bedrock)
+}
+
+fn coded_by(s: &str, codes: Codes) -> std::borrow::Cow<'_, str> {
+    if !s.contains("§#") {
+        return s.into();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        out.push(c);
+        if c == '§'
+            && let Some(rgb) = take_exact(&mut chars)
+        {
+            out.push(nearest(rgb, codes));
+        }
+    }
+    out.into()
+}
+
 /// Which `§` codes a text is written with.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Codes {
@@ -497,6 +634,7 @@ impl From<Codes> for Way<'static> {
 
 impl Way<'_> {
     fn put(&self, text: &str, stack: &[Style], out: &mut String) {
+        let text = &*if self.codes == Codes::Bedrock { for_bedrock(text) } else { text.into() };
         match self.signs {
             Some(signs) => signs.write(text, stack.last().and_then(|s| s.font.as_deref()), out),
             None => out.push_str(text),
@@ -550,9 +688,13 @@ const BEDROCK_RGB: [(char, u32); 12] = [
     ('v', 0xeb7114),
 ];
 
-/// The code that comes nearest to a `#rrggbb` colour.
-fn nearest(hex: &str, codes: Codes) -> Option<char> {
-    let want = u32::from_str_radix(hex.strip_prefix('#')?, 16).ok()?;
+/// What a colour written `#rrggbb` is.
+fn rgb(hex: &str) -> Option<u32> {
+    u32::from_str_radix(hex.strip_prefix('#')?, 16).ok()
+}
+
+/// The code that comes nearest to a colour.
+fn nearest(want: u32, codes: Codes) -> char {
     let more = if codes == Codes::Bedrock { &BEDROCK_RGB[..] } else { &[] };
     let far = |c: u32| {
         // Weighted by how much the eye makes of each (the "redmean" distance).
@@ -561,13 +703,21 @@ fn nearest(hex: &str, codes: Codes) -> Option<char> {
         let red = (part(c, 16) + part(want, 16)) / 2;
         ((512 + red) * r * r >> 8) + 4 * g * g + ((767 - red) * b * b >> 8)
     };
-    LEGACY_RGB.iter().chain(more).min_by_key(|(_, rgb)| far(*rgb)).map(|c| c.0)
+    LEGACY_RGB.iter().chain(more).min_by_key(|(_, rgb)| far(*rgb)).map_or('f', |c| c.0)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Colour {
+    /// One with a code.
+    Code(char),
+    /// Any other.
+    Exact(u32),
 }
 
 /// Style codes in effect: colour code and formatting codes.
 #[derive(Clone, Default, PartialEq)]
 pub struct Style {
-    color: Option<char>,
+    color: Option<Colour>,
     bold: bool,
     italic: bool,
     underlined: bool,
@@ -581,13 +731,15 @@ impl Style {
     const PLAIN: Style = Style { color: None, bold: false, italic: false, underlined: false, strike: false, obfuscated: false, font: None };
     /// How both editions draw the name given to an item, and the lines under it.
     pub const ITEM_NAME: Style = Style { italic: true, ..Style::PLAIN };
-    pub const ITEM_LORE: Style = Style { color: Some('5'), italic: true, ..Style::PLAIN };
+    pub const ITEM_LORE: Style = Style { color: Some(Colour::Code('5')), italic: true, ..Style::PLAIN };
 
     fn codes(&self, codes: Codes) -> String {
         let mut s = String::from("§r");
-        if let Some(c) = self.color {
-            s.push('§');
-            s.push(c);
+        match self.color {
+            Some(Colour::Code(c)) => s.extend(['§', c]),
+            Some(Colour::Exact(rgb)) if codes == Codes::Java => s += &format!("§#{rgb:06x}"),
+            Some(Colour::Exact(rgb)) => s.extend(['§', nearest(rgb, codes)]),
+            None => {}
         }
         let lines = codes == Codes::Java;
         for (on, c) in [(self.obfuscated, 'k'), (self.bold, 'l'), (self.strike && lines, 'm'), (self.underlined && lines, 'n'), (self.italic, 'o')] {
@@ -607,7 +759,9 @@ fn render(t: &Tag, out: &mut String, way: Way, stack: &mut Vec<Style>) {
             let parent = stack.last().cloned().unwrap_or_default();
             let mut st = parent.clone();
             if let Some(col) = c.str("color") {
-                st.color = COLORS.iter().find(|(n, _)| *n == col).map(|&(_, code)| code).or_else(|| nearest(col, codes)).or(st.color);
+                let code = COLORS.iter().find(|(n, _)| *n == col).map(|c| c.1);
+                let exact = || rgb(col).map(|rgb| LEGACY_RGB.iter().find(|c| c.1 == rgb).map_or(Colour::Exact(rgb), |c| Colour::Code(c.0)));
+                st.color = code.map(Colour::Code).or_else(exact).or(st.color);
             }
             let flag = |k: &str, cur: bool| c.get(k).and_then(|v| v.as_i64()).map_or(cur, |v| v != 0);
             st.bold = flag("bold", st.bold);
@@ -736,13 +890,34 @@ mod tests {
         let t = |s: &str| Text(crate::command::snbt::parse_str(s).ok().unwrap());
         // Its orange, and no underlining: that code is a colour there.
         assert_eq!(t(r##"{text:"x",color:"#eb7010",underlined:true}"##).to_bedrock(), "§r§vx§r");
-        assert_eq!(t(r##"{text:"x",color:"#eb7010",underlined:true}"##).to_legacy(), "§r§c§nx§r");
+        assert_eq!(t(r##"{text:"x",color:"#eb7010",underlined:true}"##).to_legacy(), "§r§#eb7010§nx§r");
         assert_eq!(t(r#"{text:"x",strikethrough:true}"#).to_bedrock(), "x");
         // An item's name leans, unless it is told not to.
         assert_eq!(t(r#""x""#).to_bedrock_on(Style::ITEM_NAME), "x");
         assert_eq!(t(r#"{text:"x",italic:false}"#).to_bedrock_on(Style::ITEM_NAME), "§rx");
         assert_eq!(t(r#"["a",{text:"x",color:"gold"},"b"]"#).to_bedrock_on(Style::ITEM_LORE), "a§r§6§ox§r§5§ob");
         assert_eq!(t(r#"{translate:"item.minecraft.stick"}"#).to_bedrock(), "Stick");
+    }
+
+    #[test]
+    fn any_colour_stands_beside_a_text() {
+        let t = |s: &str| Text(crate::command::snbt::parse_str(s).ok().unwrap());
+        let both = Text::plain("§lNow: §r§#ff8800hot§l and§#55FF55 cold§r§7 water§r");
+        assert_eq!(both, t(r##"{text:"",extra:["§lNow: ",{text:"hot",color:"#ff8800"},{text:" and",color:"#ff8800",bold:1b},{text:" cold",color:"#55ff55"},"§7 water"]}"##));
+        // (Gold and Bedrock's own green come nearest.)
+        assert_eq!(both.to_bedrock(), "§lNow: §r§vhot§r§r§v§l and§r§r§a cold§r§7 water");
+        assert_eq!(both.to_plain(), "§lNow: hot and cold§7 water");
+        // What is read of it makes the same again, however often.
+        assert_eq!(both.to_legacy(), "§lNow: §r§#ff8800hot§r§r§#ff8800§l and§r§r§a cold§r§7 water");
+        let once = Text::plain("§#ff8800Fire");
+        let read = once.to_legacy();
+        assert_eq!((&*read, Text::plain(&*read)), ("§r§#ff8800Fire§r", once.clone()));
+        // A colour for the whole is for what has none of its own.
+        assert_eq!(once.color("red").to_legacy(), "§r§c§r§#ff8800Fire§r§c§r");
+        // Whatever is no colour stays as it is.
+        assert_eq!([Text::plain("§#ff88"), Text::plain("a §#zzzzzz§")].map(|t| t.to_plain()), ["§#ff88", "a §#zzzzzz"]);
+        assert_eq!(for_bedrock("§#ff0000a§#éb§#00"), "§4a§#éb§#00");
+        assert_eq!(Text::plain("§#ffffff"), Text::empty());
     }
 
     #[test]

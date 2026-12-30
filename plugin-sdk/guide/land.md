@@ -42,8 +42,8 @@ player.teleport(plots.at(0.5, -59.0, 0.5));
   when a new world has the name by then. The name is free again a tick later:
   `server::schedule(1, 0)` and `open` make a fresh one.
   A plugin can only remove its own worlds, and none that has the world spawn in it.
-- The clock, the weather and the game rules are the server's; the world border is the
-  world's own.
+- The world border is the world's own. The clock, the weather, the game rules and the difficulty are the
+  server's until the world gets [its own](#a-world-with-rules-of-its-own).
 - Making a world with terrain takes some tenths of a second, in the background: a plugin
   that sends players there in the same tick makes everybody wait for it. `hold_chunks` and
   `on_chunks_ready` (below) say when it is ready.
@@ -56,7 +56,7 @@ let round = NewWorld::copy("round-7", Dimension::named("arenas:spleef").unwrap()
 ```
 
 `copy` makes a world with everything in it that is in another one at that moment: blocks and
-what is in them, mobs, items lying about, the world border. Build an arena once, by hand if
+what is in them, mobs, items lying about, the world border, the rules it has for itself. Build an arena once, by hand if
 you like, and give every match a copy that can be blown up and removed afterwards. Any
 dimension can be copied, the overworld too, up to a gigabyte of saved land.
 
@@ -68,6 +68,33 @@ dimension can be copied, the overworld too, up to a gigabyte of saved land.
   `set_data` is copied. Players, raids and the dragon fight stay where they are.
 - If it cannot be copied after all (the disk is full), the server's log says why, and the
   world is removed again.
+
+### A world with rules of its own
+
+Game rules, the difficulty, the time and the weather can be others in one dimension than on the rest of the server: an arena in
+which nobody loses what they carry, a lobby where it is noon for good, a mine that is hard while the overworld is easy. The calls
+that set them take a dimension at the end, and `None` there is the whole server:
+
+```rust
+let world = NewWorld::empty("arena").open()?;
+server::set_game_rule("keep_inventory", Some("true"), Some(world))?;
+server::set_game_rule("natural_health_regeneration", Some("false"), Some(world))?;
+server::set_difficulty(Some(Difficulty::Hard), Some(world))?;
+server::set_time_of_day(Some(6000), Some(world))?;                     // noon,
+server::set_game_rule("advance_time", Some("false"), Some(world))?;    // for good
+server::set_weather(Some(Weather::Clear), None, Some(world))?;         // and never rain
+```
+
+- It works in every dimension, in the overworld and in a data pack's as well, and the players there see it: their sky, their
+  health, what is left of them when they die. Whoever goes somewhere else has the rules of that place at once.
+- **Nothing in place of the value** gives it back to the server: `server::set_time_of_day(None, Some(world))`. What the server's
+  owner changes with `/gamerule`, `/difficulty` or `/time` is the server's, and leaves alone what a dimension has for itself.
+- **Asking** takes a dimension too: `server::game_rule("pvp", Some(world))`, `time_of_day`, `get_weather`, `get_difficulty`.
+- **The weather** stays for as many ticks as you say, or without a number for good. In one valley only it is
+  [another matter](#weather-in-one-place).
+- It is saved with the world and there again after a restart, goes with the world when it is removed, and a copy has it from the
+  start.
+- Seven rules are about the server as a whole, and an error says so: `advance_weather` and those about commands.
 
 ### Land you make yourself
 
@@ -160,11 +187,10 @@ fn enable() -> Result<Self, String> {
     Ok(Arena)
 }
 
-fn on_chunks_ready(&mut self, chunks: Vec<ChunkPos>) -> Outcome {
+fn on_chunks_ready(&mut self, chunks: Vec<ChunkPos>) {
     let arena = chunks[0].dimension;
     server::fill_blocks(arena.block(-20, 64, -20), arena.block(20, 64, 20), "glass").ok();
     server::release_chunks(&chunks);                                // built: they may go
-    Outcome::Allow
 }
 ```
 
@@ -185,11 +211,10 @@ chunks at a time:
 ```rust
 self.coming = Some(server::renew_land(low, high, true)?);    // true: with who lived there
 
-fn on_land_renewed(&mut self, number: u32, changed: Result<u32, String>) -> Outcome {
+fn on_land_renewed(&mut self, number: u32, changed: Result<u32, String>) {
     if let (true, Ok(blocks)) = (self.coming == Some(number), changed) {
         server::broadcast(&format!("The quarry is as new: {blocks} blocks came back"));
     }
-    Outcome::Allow
 }
 ```
 

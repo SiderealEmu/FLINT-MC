@@ -42,14 +42,18 @@ class HomesPlugin : Plugin() {
 
     private fun list(player: Player) {
         val names = Db.query("SELECT name FROM homes WHERE owner = ? ORDER BY name", player.uuid()).rows().map { it[0].text() }
-        if (names.isEmpty()) return player.sendMessage("§7You have no home yet: /home set")
-        Forms.ask(player, ButtonForm("Where to?").withButtons(names)) { button -> go(player, names[button]) }
+        if (names.isEmpty()) player.sendMessage("§7You have no home yet: /home set")
+        else Forms.ask(player, ButtonForm("Where to?").withButtons(names)) { button -> go(player, names[button]) }
     }
 
     private fun go(player: Player, name: String) {
         val homes = Db.query("SELECT dimension, x, y, z, yaw FROM homes WHERE owner = ? AND name = ?", player.uuid(), name)
-        val home = homes.rows().firstOrNull() ?: return player.sendMessage("§cYou have no home called $name.")
-        val dimension = Dimension.named(home[0].text()) ?: return player.sendMessage("§cThat world is gone.")
+        val home = homes.rows().firstOrNull()
+        val dimension = home?.let { Dimension.named(it[0].text()) }
+        if (home == null || dimension == null) {
+            player.sendMessage(if (home == null) "§cYou have no home called $name." else "§cThat world is gone.")
+            return
+        }
         val to = Location(dimension, home[1].real(), home[2].real(), home[3].real()).withYaw(home[4].real().toFloat())
         leaving.remove(player.id())?.cancel()
         val wait = Settings.time("wait")
@@ -69,8 +73,7 @@ class HomesPlugin : Plugin() {
         return Outcome.ALLOW
     }
 
-    override fun onQuit(player: Player): Outcome {
+    override fun onQuit(player: Player) {
         leaving.remove(player.id())?.cancel()
-        return Outcome.ALLOW
     }
 }

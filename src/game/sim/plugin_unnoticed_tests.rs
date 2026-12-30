@@ -60,7 +60,7 @@ fn commands_do_not_find_whom_they_are_not_to_find() {
     let own = s.player_source(a).unwrap();
     assert!(!s.out_of_reach(&own, a), "and they themselves do");
     // Whoever may see them finds them as well.
-    s.hide_player(a, Some("staff.vanish".into()));
+    s.hide_player(a, Some(crate::plugin::Viewers::WithPermission("staff.vanish".into())));
     assert_eq!(count(&mut s, "@a"), "Test passed. Count: 2");
     // Plugins stopping undoes it.
     s.plugin_screens_clear();

@@ -19,6 +19,7 @@ use std::path::Path;
 
 use super::envattr;
 use crate::nbt::{Compound, Tag};
+use crate::world::dim::Dim;
 
 /// Vanilla's world clocks, which come first in `envattr::clocks`.
 pub const CLOCKS: [&str; 2] = ["minecraft:overworld", "minecraft:the_end"];
@@ -76,7 +77,7 @@ impl Clock {
         ClockNet { total: self.total, partial: self.partial, rate: if still { 0.0 } else { self.rate } }
     }
 
-    fn to_nbt(self) -> Compound {
+    pub fn to_nbt(self) -> Compound {
         // Optional fields at their defaults are left out, as vanilla's codec does.
         let mut c = Compound::new();
         c.insert("total_ticks", Tag::Long(self.total));
@@ -92,7 +93,7 @@ impl Clock {
         c
     }
 
-    fn from_nbt(c: &Compound) -> Option<Self> {
+    pub fn from_nbt(c: &Compound) -> Option<Self> {
         Some(Clock {
             total: c.long("total_ticks")?,
             partial: c.float("partial_tick").unwrap_or(0.0) as f32,
@@ -185,11 +186,26 @@ pub struct Changes {
     pub weather: Option<WeatherUpdate>,
 }
 
+/// The clock of a dimension that has one for itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OwnClock {
+    pub dim: Dim,
+    /// The clock it is there in place of.
+    pub of: usize,
+    pub is: Clock,
+    /// What the rule `advance_time` is there, if it has that for itself.
+    pub runs: Option<bool>,
+    /// Somebody set it. (Else it is there because of the rule alone.)
+    pub set: bool,
+}
+
 /// The world's clocks and weather.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Time {
     /// In the order of `envattr::clocks`.
     pub clocks: Vec<Clock>,
+    /// The dimensions that go by one of their own, few if any.
+    pub own: Vec<OwnClock>,
     pub weather: Weather,
     /// Where plugins say what weather there is, instead of the above. (Not saved.)
     pub skies: super::skies::Skies,
@@ -201,7 +217,7 @@ pub struct Time {
 
 impl Default for Time {
     fn default() -> Self {
-        Time { clocks: vec![Clock::default(); envattr::clocks().len()], weather: Weather::default(), skies: Default::default(), rain: 0.0, o_rain: 0.0, thunder: 0.0, o_thunder: 0.0 }
+        Time { clocks: vec![Clock::default(); envattr::clocks().len()], own: Vec::new(), weather: Weather::default(), skies: Default::default(), rain: 0.0, o_rain: 0.0, thunder: 0.0, o_thunder: 0.0 }
     }
 }
 
@@ -280,6 +296,44 @@ impl Time {
         self.clocks[OVERWORLD].total
     }
 
+    /// The clock a dimension has for itself.
+    pub fn own_clock(&self, dim: Dim) -> Option<&OwnClock> {
+        self.own.iter().find(|o| o.dim == dim)
+    }
+
+    /// One of the clocks as it is in a dimension.
+    pub fn clock_in(&self, dim: Dim, clock: usize) -> &Clock {
+        self.own_clock(dim).filter(|o| o.of == clock).map_or(&self.clocks[clock], |o| &o.is)
+    }
+
+    /// The clock by which it is day and night in a dimension: its own, or the overworld's.
+    pub fn day_time_in(&self, dim: Dim) -> i64 {
+        self.own_clock(dim).map_or_else(|| self.day_time(), |o| o.is.total)
+    }
+
+    /// Clocks as they are in a dimension, of those of the world.
+    pub fn as_in(&self, dim: Dim, clocks: &mut Clocks, advance_time: bool) {
+        if let Some(o) = self.own_clock(dim) {
+            for (_, c) in clocks.iter_mut().filter(|(i, _)| *i == o.of) {
+                *c = o.is.net(o.runs.unwrap_or(advance_time));
+            }
+        }
+    }
+
+    /// Give a dimension a clock of its own if it has none: it goes on from where the world's is.
+    pub fn own_clock_of(&mut self, dim: Dim, of: usize) -> &mut OwnClock {
+        let i = self.own.iter().position(|o| o.dim == dim).unwrap_or_else(|| {
+            self.own.push(OwnClock { dim, of, is: self.clocks[of], runs: None, set: false });
+            self.own.len() - 1
+        });
+        &mut self.own[i]
+    }
+
+    /// Those that nothing speaks for any more go.
+    pub fn tidy_clocks(&mut self) {
+        self.own.retain(|o| o.set || o.runs.is_some());
+    }
+
     /// One server tick, in vanilla's order: clocks (MinecraftServer.tickChildren), the
     /// once-a-second time sync, then the overworld's weather. The game time goes up after
     /// this, with the level tick. `tick` counts server ticks from 1.
@@ -289,6 +343,9 @@ impl Time {
             for c in &mut self.clocks {
                 c.tick();
             }
+        }
+        for o in self.own.iter_mut().filter(|o| o.runs.unwrap_or(advance_time)) {
+            o.is.tick();
         }
         if tick % 20 == 0 {
             // Vanilla sends no clocks here: clients run them on their own. Bedrock clients can
@@ -420,6 +477,17 @@ impl Time {
         c.total = m.resolve(c.total);
         c.partial = 0.0;
         (MoveResult::Moved, Some(self.changed(clock, advance_time)))
+    }
+
+    /// The same of the clock a dimension has for itself.
+    pub fn move_own_to_marker(&mut self, dim: Dim, marker: &str) -> MoveResult {
+        let Some(o) = self.own.iter_mut().find(|o| o.dim == dim) else { return MoveResult::NoMarker };
+        let Some(m) = envattr::marker(o.of, marker) else { return MoveResult::NoMarker };
+        if m.occurs_at(o.is.total) {
+            return MoveResult::NotMoved;
+        }
+        (o.is.total, o.is.partial) = (m.resolve(o.is.total), 0.0);
+        MoveResult::Moved
     }
 
     /// `/time pause` and `/time resume`.

@@ -491,6 +491,7 @@ impl Sim {
         self.swap_level(&mut l);
         self.levels[from.index()] = Some(l);
         self.players.dim = d;
+        self.rules_here();
         self.players.area = self.area_here(d);
         self.forced.active = d.index();
     }
@@ -680,8 +681,9 @@ impl Sim {
         self.mobs.look_now = true;
         let sky = self.under_new_sky(id);
         let Some(p) = self.players.get(&id) else { return };
-        let (time, weather) = (Self::time_for(p, self.full_time_sync()), self.weather_for(p));
+        let (time, weather) = (Self::time_for(p, self.time_told_in(to)), self.weather_for(p));
         let border = self.border_event(id, to);
+        self.tell_rules_there(id, from, to);
         let Some(p) = self.players.get_mut(&id) else { return };
         let change = DimChange { dim: to, world: self.world.clone(), pos, told, gamemode: p.gamemode, own: p.spawn_info(), why, time, weather };
         p.send(Event::ChangeDimension(Box::new(change)));

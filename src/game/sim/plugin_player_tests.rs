@@ -221,7 +221,7 @@ fn hidden_players_are_gone_for_who_may_not_see_them() {
 
     // Hidden from everyone without a permission: operators see them (it is not declared).
     let (uuid, name) = (s.players[&b].snap.uuid, s.players[&b].snap.name.clone());
-    s.hide_player(a, Some("staff.vanish".into()));
+    s.hide_player(a, Some(crate::plugin::Viewers::WithPermission("staff.vanish".into())));
     assert_eq!(seen(&mut s, &mut rb), gone);
     s.cmd.admin.ops.push(commands::admin::OpEntry { uuid, name: name.to_string(), level: 4, bypasses_limit: false });
     s.tick = 20;
@@ -291,7 +291,7 @@ fn the_locator_bar_does_not_give_hidden_players_away() {
     // Hidden from all but the staff, who are told nothing new.
     let (id, name) = (s.players[&c].snap.uuid, s.players[&c].snap.name.clone());
     s.cmd.admin.ops.push(commands::admin::OpEntry { uuid: id, name: name.to_string(), level: 4, bypasses_limit: false });
-    s.hide_player(a, Some("staff.vanish".into()));
+    s.hide_player(a, Some(crate::plugin::Viewers::WithPermission("staff.vanish".into())));
     assert_eq!(bar(&mut s, &mut rb), [1]);
     assert!(bar(&mut s, &mut rc).is_empty());
     // Walking about does not bring the dot back, not even for a spectator.

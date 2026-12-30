@@ -1201,6 +1201,11 @@ side ([guide](plugin-sdk/README.md), in chapters).
   parts, settings, `flint --new-plugin <folder> go`, an example and a guide ([page](plugin-sdk/go/README.md)).
 - [x] Plugins in C#: an SDK for the ordinary .NET SDK with the whole API, `async`/`await`, commands with parts, settings,
   `flint --new-plugin <folder> csharp`, an example and a guide ([page](plugin-sdk/csharp/README.md)). .NET's runtime is in each.
+- [x] Dimensions with game rules, a difficulty, a time and a weather of their own (an arena where nobody loses what they carry, a
+  lobby at noon); any colour in texts, and texts that go from one to another; harm of any kind the game or a data pack knows, and
+  explosions with somebody to blame.
+- [x] What a plugin asks for fails in one way in all six languages, with a kind it can go by; events that nobody can call off want
+  no answer; a dimension's number stays its own for good.
 
 ## Performance
 
