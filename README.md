@@ -69,17 +69,17 @@ desktop computer and a virtual machine in the cloud, it had the shortest ticks a
 CPU and memory of all servers that did the whole work. The others were vanilla, Fabric with mods for
 speed, Paper, Purpur, Canvas and Pumpkin.
 
-On a desktop computer: 6 cores, 12 threads (AMD Ryzen 5 5500), 31 GB of memory. Measured on December 24, 2026.
+On a desktop computer: 6 cores, 12 threads (AMD Ryzen 5 5500), 31 GB of memory. Measured on December 30, 2026.
 
 | | Flint | Vanilla | Fabric with mods | Paper | Purpur | Canvas | Pumpkin |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Starting up with a new world | **0.02 s** | 7.2 s | 10.4 s | 8.5 s | 9.0 s | 8.6 s | 0.03 s |
-| Until the first player is in the new world | **0.16 s** | 8.7 s | 11.8 s | 10.0 s | 10.6 s | 10.2 s | 0.27 s |
-| Memory with nobody online | **70 MB** | 1,192 MB | 1,230 MB | 1,462 MB | 1,463 MB | 1,461 MB | 93 MB |
-| CPU with 100 players | **19 %** | 504 % | 480 % | 421 % | 420 % | 282 % | 188 % |
-| Memory with 100 players | **154 MB** | 1,568 MB | 1,709 MB | 2,393 MB | 2,084 MB | 1,772 MB | 450 MB |
-| Time per game tick with 100 players | **4.3 ms** | 78.7 ms | 23.1 ms | 27.7 ms | 26.8 ms | 35.0 ms | 13.4 ms |
-| CPU with 10 players flying over new land | **156 %** | 390 % | 311 % | 230 % | 223 % | 243 % | 165 % |
+| Starting up with a new world | **0.03 s** | 7.5 s | 10.4 s | 8.6 s | 8.9 s | 8.6 s | **0.03 s** |
+| Until the first player is in the new world | **0.12 s** | 8.7 s | 11.8 s | 9.8 s | 10.4 s | 9.9 s | 0.25 s |
+| Memory with nobody online | **40 MB** | 1,190 MB | 1,239 MB | 1,452 MB | 1,480 MB | 1,445 MB | 112 MB |
+| CPU with 100 players | **16 %** | 506 % | 480 % | 431 % | 426 % | 291 % | 132 % |
+| Memory with 100 players | **122 MB** | 1,565 MB | 1,921 MB | 2,214 MB | 2,257 MB | 1,741 MB | 480 MB |
+| Time per game tick with 100 players | **3.5 ms** | 79.0 ms | 22.7 ms | 28.1 ms | 28.0 ms | 34.7 ms | 16.4 ms |
+| CPU with 10 players flying over new land | **78 %** | 384 % | 332 % | 235 % | 206 % | 242 % | 210 % |
 
 <details>
 <summary>On a virtual machine in the cloud: 4 vCPUs (Intel(R) Xeon(R) Processor @ 2.10GHz), 16 GB of memory. Measured on December 30, 2026.</summary>

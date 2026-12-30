@@ -3,6 +3,7 @@
 Big machines, blasts, floods and crowds on Flint and other servers. This page is written
 by [`bench/stress.py`](../bench/stress.py); the numbers behind it, with memory and data sent, are in
 [`stress/`](stress). How the servers do with many players is on the [benchmark page](benchmarks.md).
+The same on a desktop computer: [stress-desktop.md](stress-desktop.md).
 
 Measured on 2026-12-30, Minecraft 26.4.1, 3 rounds (the tables show the median):
 
