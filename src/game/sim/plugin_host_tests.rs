@@ -150,7 +150,7 @@ fn players_break_what_plugins_ask_for() {
     let refused = |s: &mut Sim, who, x| Host::break_block_as(s, "gems", who, at(x, -60, 0)).unwrap_err();
     assert_eq!(refused(&mut s, id, 5), "the player cannot break that block");
     assert_eq!(refused(&mut s, id, 9), "there is no block there");
-    assert_eq!(refused(&mut s, 5555, 3), "no such player");
+    assert_eq!(refused(&mut s, 5555, 3), "that player is not online");
     // Not before the tick is over, and not if something else is there by then.
     assert_eq!(s.world.get_block(3, -60, 0), st("coal_ore", &[]));
     s.set_block_flags([6, -60, 0], st("dirt", &[]), fl::ALL);
