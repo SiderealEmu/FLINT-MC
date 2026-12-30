@@ -117,7 +117,9 @@ export function readWit(text) {
       } else {
         expect(':')
         expect('func')
-        functions.push({ name: word, doc: lines, ...signature() })
+        // (What it was called before is no part of what is said about it.)
+        const [was, doc] = [lines.flatMap(line => /^@was: (\S+)$/.exec(line)?.[1] ?? []), lines.filter(line => !line.startsWith('@was: '))]
+        functions.push({ name: word, doc, was, ...signature() })
         expect(';')
       }
       take()

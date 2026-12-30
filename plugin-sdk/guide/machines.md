@@ -96,7 +96,7 @@ block in front of it and puts what it drops into the chest behind it:
 <!-- code: let facing: Direction; self.progress: f32 -->
 ```rust
 let front = pos.next(facing); // facing: Direction::facing(&block), from the block's state
-let there = server::get_block(front);
+let there = server::block(front);
 let Some(info) = server::get_block_info(&there) else { return Ok(()) };
 if info.replaceable || info.hardness < 0.0 {
     return Ok(()); // air, water or grass; or bedrock
@@ -173,7 +173,7 @@ fn enable() -> Result<Self, String> {
     Ok(Self::default())
 }
 
-fn on_followed_blocks(&mut self, blocks: Vec<FollowedBlock>) -> Outcome {
+fn on_followed_blocks(&mut self, blocks: Vec<FollowedBlock>) {
     for b in blocks {
         match b.news {
             // It is there now, or its chunk came into play. / Its state is another one (`true` above).
@@ -182,7 +182,6 @@ fn on_followed_blocks(&mut self, blocks: Vec<FollowedBlock>) -> Outcome {
             BlockNews::Gone | BlockNews::Away => _ = self.machines.remove(&b.pos),
         }
     }
-    Outcome::Allow
 }
 ```
 
@@ -219,11 +218,10 @@ server::move_structure(id, to, Turn::NONE, 80)?;
 ```
 
 ```rust
-fn on_structure_arrive(&mut self, id: i32) -> Outcome {
+fn on_structure_arrive(&mut self, id: i32) {
     if let Err(why) = server::land_structure(id) {
         info!("the platform cannot be put down: {why}"); // something is in its way
     }
-    Outcome::Allow
 }
 ```
 
@@ -331,7 +329,7 @@ barrel.insert(&ItemStack::new("minecraft:coal", 16))?;
 ```
 
 ```rust
-fn on_structure_click(&mut self, player: Player, click: StructureClick) -> Outcome {
+fn on_structure_click(&mut self, player: Player, click: StructureClick) {
     let pos = click.target.pos;
     if click.target.block.starts_with("minecraft:lever") {
         // Off it goes, two blocks a second.
@@ -340,7 +338,6 @@ fn on_structure_click(&mut self, player: Player, click: StructureClick) -> Outco
     } else if let Ok(Some(item)) = pos.extract(None, 1) {
         let _ = player.give_stack(&item);
     }
-    Outcome::Allow
 }
 ```
 

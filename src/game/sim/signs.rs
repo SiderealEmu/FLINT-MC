@@ -238,7 +238,7 @@ impl Sim {
         }
         let mut text = SignText::read(&be, front);
         text.filtered = None;
-        text.messages = std::array::from_fn(|i| Tag::String(lines.get(i).map_or_else(String::new, |l| one_line(l))));
+        text.messages = std::array::from_fn(|i| Text::plain(lines.get(i).map_or_else(String::new, |l| one_line(l))).0);
         sign_fields(&mut be, Some((front, &text)), false);
         self.world.set_block_entity(pos[0], pos[1], pos[2], ty, be);
         self.mark_changed(pos);
@@ -560,11 +560,12 @@ impl Sim {
                 strip_formatting(line)
             };
             let styled = |line: String| {
+                let line = Text::plain(line);
                 if style.0.is_empty() {
-                    return Tag::String(line);
+                    return line.0;
                 }
-                let mut c = style.clone();
-                c.0.insert(0, ("text".to_string(), Tag::String(line)));
+                let mut c = line.into_compound();
+                c.0.extend(style.0.iter().cloned());
                 Tag::Compound(c)
             };
             let hidden = masks.get(i).filter(|_| line == typed[i]).map_or_else(|| line.clone(), |m| m.or_empty(&line));

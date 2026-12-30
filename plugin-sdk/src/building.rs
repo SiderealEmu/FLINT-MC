@@ -1,6 +1,6 @@
 //! Whole buildings: the files of other programs, and pieces of the world with what lives in them.
 
-use crate::{AreaPlacing, BlockArea, BlockPos, Building, BuildingEntity, BuildingFormat, TemplateMirror, TemplateTurn, server};
+use crate::{AreaPlacing, BlockArea, BlockPos, Building, BuildingEntity, BuildingFormat, Error, TemplateMirror, TemplateTurn, server};
 
 /// How wide, high and deep a part of something large is at most: chunks and their sections are
 /// 16 wide, so no part cuts one in two.
@@ -42,34 +42,34 @@ impl From<BlockArea> for Building {
 impl Building {
     /// Read one: `.schem`, `.litematic`, `.schematic`, `.nbt` or `.mcstructure`; Flint sees by itself
     /// which it is.
-    pub fn read(file: &[u8]) -> Result<Building, String> {
+    pub fn read(file: &[u8]) -> Result<Building, Error> {
         server::read_building(file)
     }
     /// The bytes of a file with it.
-    pub fn write(&self, format: BuildingFormat) -> Result<Vec<u8>, String> {
+    pub fn write(&self, format: BuildingFormat) -> Result<Vec<u8>, Error> {
         server::write_building(self, format)
     }
     /// A piece of the world, from one corner to the other, with the mobs, item frames and armor
     /// stands in it.
-    pub fn copy(from: BlockPos, to: BlockPos) -> Result<Building, String> {
+    pub fn copy(from: BlockPos, to: BlockPos) -> Result<Building, Error> {
         server::copy_building(from, to, true)
     }
     /// One of the server's templates (see [`template`](crate::template)).
-    pub fn of_template(id: &str) -> Result<Building, String> {
+    pub fn of_template(id: &str) -> Result<Building, Error> {
         server::template_building(id)
     }
     /// Keep it as the template `<plugin>:<name>`.
-    pub fn save(&self, name: &str) -> Result<(), String> {
+    pub fn save(&self, name: &str) -> Result<(), Error> {
         server::save_building(name, self)
     }
 
     /// Put it into the world, its corner with the smallest x, y and z at `at`, and say how many
     /// blocks changed. One of more than [`BlockArea::MOST`] blocks goes in [`parts`](Building::parts).
-    pub fn place(&self, at: BlockPos) -> Result<u32, String> {
+    pub fn place(&self, at: BlockPos) -> Result<u32, Error> {
         self.place_as(at, AreaPlacing::default())
     }
     /// The same, turned, mirrored or with updates.
-    pub fn place_as(&self, at: BlockPos, how: AreaPlacing) -> Result<u32, String> {
+    pub fn place_as(&self, at: BlockPos, how: AreaPlacing) -> Result<u32, Error> {
         server::place_building(at, self, how)
     }
 

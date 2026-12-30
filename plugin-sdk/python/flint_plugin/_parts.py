@@ -40,21 +40,31 @@ def are_words(value) -> bool:
 
 
 def _code_of(colour) -> str:
-    """The code of a colour: by its name, or the nearest to `#eb7010`."""
+    """The code of a colour: by its name, or `#eb7010`, which is a code as well."""
     if (name := re.sub("[- ]", "_", str(colour)).lower()) in _COLOURS:
         return f"{_COLOURS.index(name):x}"
-    if not re.fullmatch("#[0-9a-fA-F]{6}", str(colour)):
+    if not _is_any_colour(colour):
         raise TypeError(f"color is {colour!r}, and texts have {', '.join(_COLOURS)} or '#ff8800'")
-    wanted = bytes.fromhex(colour[1:])
+    return colour.lower()
 
-    def far(i: int) -> float:
-        # (As the server does it: weighted by how much the eye makes of each.)
-        of = (255, 170, 0) if i == 6 else [(0xAA if i & bit else 0) + (0x55 if i & 8 else 0) for bit in (4, 2, 1)]
-        r, g, b = (one - other for one, other in zip(of, wanted))
-        red = (of[0] + wanted[0]) / 2
-        return (512 + red) * r * r / 256 + 4 * g * g + (767 - red) * b * b / 256
 
-    return f"{min(range(16), key=far):x}"
+def _is_any_colour(value) -> bool:
+    return re.fullmatch("#[0-9a-fA-F]{6}", str(value)) is not None
+
+
+def gradient(text: str, *through: str) -> str:
+    """A text whose letters go from one colour to the next: `gradient("Welcome", "#ff0000", "#ffff00")`. (A single colour is a
+    code: `"§#ff8800Hello"`. Bedrock players see the nearest of the colours they have.)"""
+    if not through or not all(map(_is_any_colour, through)):
+        raise TypeError(f"gradient goes from one colour to others, such as '#ff8800', and they are {through!r}")
+    stops = [bytes.fromhex(colour[1:]) for colour in through]
+    step, out = (len(stops) - 1) / max(1, len(text) - 1), []
+    for i, letter in enumerate(text):
+        at = min(int(i * step), len(stops) - 1)
+        to = stops[min(at + 1, len(stops) - 1)]
+        mixed = bytes(round(one + (other - one) * (i * step - at)) for one, other in zip(stops[at], to))
+        out.append(letter if letter == " " else f"§#{mixed.hex()}{letter}")
+    return "".join(out)
 
 
 def _click_of(value):

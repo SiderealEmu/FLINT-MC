@@ -50,7 +50,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.156.0";
+pub const API_VERSION: &str = "0.157.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -1571,7 +1571,7 @@ impl Runtime {
                     if i == from || !p.enabled || p.failed || !p.wanted.has(Ev::Message) {
                         continue;
                     }
-                    if call(p, host, For::Other("on_message"), None, |b, s| b.flint_plugin_events().call_on_message(s, &sender, &topic, &payload)) == Some(Outcome::Unhandled) {
+                    if call(p, host, For::Other("on_message"), None, |b, s| b.flint_plugin_events().call_on_message(s, &sender, &topic, &payload)) == Some(Told::Unhandled) {
                         p.wanted.set(Ev::Message, false);
                     }
                 }
@@ -2338,7 +2338,7 @@ impl Runtime {
     }
 
     /// An event plugins only hear about.
-    fn tell(&mut self, host: &mut (dyn Host + 'static), ev: Ev, f: impl FnMut(&Bindings, &mut Store<State>) -> wasmtime::Result<Outcome>) {
+    fn tell<O: Into<Told> + Copy>(&mut self, host: &mut (dyn Host + 'static), ev: Ev, f: impl FnMut(&Bindings, &mut Store<State>) -> wasmtime::Result<O>) {
         self.each(host, ev, f, |o| answer(*o));
     }
 
@@ -2698,7 +2698,7 @@ impl Runtime {
             if !p.enabled || p.failed || !p.wanted.has(Ev::ModMessage) || !p.store.data().mod_channels.contains_key(channel) {
                 continue;
             }
-            if call(p, host, For::Other("on_mod_message"), None, |b, s| b.flint_plugin_events().call_on_mod_message(s, player, channel, data)) == Some(Outcome::Unhandled) {
+            if call(p, host, For::Other("on_mod_message"), None, |b, s| b.flint_plugin_events().call_on_mod_message(s, player, channel, data)) == Some(Told::Unhandled) {
                 p.wanted.set(Ev::ModMessage, false);
             }
         }
@@ -3006,7 +3006,7 @@ impl Runtime {
             }
             let rules = &p.store.data().counts;
             let mine: Vec<Counted> = counted.iter().filter(|(stat, _)| rules.as_ref().is_none_or(|r| r.take(*stat))).map(|(_, c)| c.clone()).collect();
-            if !mine.is_empty() && call(p, host, For::Event(Ev::Statistics), None, |b, s| b.flint_plugin_events().call_on_statistics(s, player, &mine)) == Some(Outcome::Unhandled) {
+            if !mine.is_empty() && call(p, host, For::Event(Ev::Statistics), None, |b, s| b.flint_plugin_events().call_on_statistics(s, player, &mine)) == Some(Told::Unhandled) {
                 p.wanted.set(Ev::Statistics, false);
             }
         }
@@ -3304,8 +3304,19 @@ enum Heard<T> {
     Change(T),
 }
 
-fn answer(o: Outcome) -> Answer {
-    if o == Outcome::Unhandled { Answer::Unhandled } else { Answer::Go }
+fn answer(o: impl Into<Told>) -> Answer {
+    if o.into() == Told::Unhandled { Answer::Unhandled } else { Answer::Go }
+}
+
+/// The API's `heard`, which `Heard` here is not.
+use super::Heard as Told;
+
+/// Some events could be called off once, or look as if they could: that a plugin cancels one it is
+/// only told of does nothing.
+impl From<Outcome> for Told {
+    fn from(o: Outcome) -> Told {
+        if o == Outcome::Unhandled { Told::Unhandled } else { Told::Heard }
+    }
 }
 
 /// A cancellable event: the first plugin to cancel stops it.
@@ -3658,23 +3669,24 @@ impl State {
         }
     }
 
-    /// With all who are up to `far` blocks from a place, or with one player only.
-    fn telling(&mut self, at: Location, far: f64, only: Option<i32>) -> &mut dyn Host {
+    /// With all who are up to `far` blocks from a place, or with some players only.
+    fn telling(&mut self, at: Location, far: f64, only: Option<&[i32]>) -> &mut dyn Host {
         let h = self.host.get();
         match only {
-            Some(player) => h.about_to_meet(player),
+            Some(players) => players.iter().for_each(|&p| h.about_to_meet(p)),
             None => h.about_to_tell(at.dimension, [at.x - far, at.z - far], [at.x + far, at.z + far]),
         }
         h
     }
 
-    fn show_particles(&mut self, shown: super::Particles, only: Option<i32>) -> Result<(), String> {
+    fn show_particles(&mut self, shown: super::Particles, only: Option<Vec<i32>>) -> Result<(), Error> {
         let super::Particles { at, spread, speed, far, .. } = shown;
-        if !sane(at) || ![spread.x, spread.y, spread.z].iter().all(|c| c.is_finite()) || !speed.is_finite() {
-            return Err("that position is outside the world".into());
-        }
+        a_place(at)?;
+        a_number(speed)?;
+        a_way(spread)?;
         let count = shown.count.min(if far { MOST_FROM_AFAR } else { 10_000 });
-        self.telling(at, if far { 512.0 } else { 32.0 }, only).spawn_particle(super::Particles { count, ..shown }, only)
+        let only = only.as_deref();
+        Ok(self.telling(at, if far { 512.0 } else { 32.0 }, only).spawn_particle(super::Particles { count, ..shown }, only)?)
     }
 
     /// With nothing that is in the game: what kinds of blocks there are and the like.
@@ -3697,14 +3709,24 @@ impl State {
         }
     }
 
+    /// An error when a player has left.
+    fn here(&mut self, player: i32) -> Result<(), Error> {
+        if self.meeting(player).is_here(player) { Ok(()) } else { Err(Error::gone(fails::NO_PLAYER)) }
+    }
+
+    /// The same of an entity that is gone, or a player.
+    fn there(&mut self, entity: i32) -> Result<(), Error> {
+        if self.touching(entity).is_there(entity) { Ok(()) } else { Err(Error::gone(fails::NO_ENTITY)) }
+    }
+
     /// Whether the plugin may do this: an error when the owner forbids it.
-    fn may(&mut self, power: Power) -> Result<(), String> {
+    fn may(&mut self, power: Power) -> Result<(), Error> {
         // (The owner is told of what a script names, so that is all that it may.)
         if self.script.as_ref().is_some_and(|s| s.asks().wants.is_some_and(|w| !w.has(power))) {
             if self.refused.add(power) {
                 log::warn!("plugin {} wants to {}, but nowhere names a call for that: write it out, as in server.kick(...)", self.id, power.said());
             }
-            return Err("a script has to name what it calls, as in server.kick(...)".into());
+            return Err(Error::not_allowed("a script has to name what it calls, as in server.kick(...)".into()));
         }
         if !self.forbidden.has(power) {
             self.done.add(power);
@@ -3714,7 +3736,7 @@ impl State {
         if self.refused.add(power) {
             log::warn!("plugin {id} wants to {}, which it may not (/plugins allow {id} {name})", power.said());
         }
-        Err(format!("the owner of this server does not let {id} {}", power.said()))
+        Err(Error::not_allowed(format!("the owner of this server does not let {id} {}", power.said())))
     }
 
     /// The full name of a sound. What cannot be one is nothing to play or to stop, and a Java
@@ -3735,14 +3757,15 @@ impl State {
     }
 
     /// `play-sound`, by this slider if one is said.
-    fn sound_by(&mut self, category: Option<SoundCategory>, sound: String, at: Location, volume: f32, pitch: f32, only: Option<i32>) {
-        if sane(at)
-            && volume.is_finite()
-            && pitch.is_finite()
-            && let Some(sound) = self.sound_name(&sound)
-        {
-            self.telling(at, 64.0 * 16.0, only).play_sound(category, &sound, at, volume.clamp(0.0, 64.0), pitch.clamp(0.0, 2.0), only)
-        }
+    fn sound_by(&mut self, category: Option<SoundCategory>, sound: String, at: Location, volume: f32, pitch: f32, only: Option<Vec<i32>>) -> Result<(), Error> {
+        a_place(at)?;
+        a_number(volume)?;
+        a_number(pitch)?;
+        // (Of a name that cannot be a sound's the log tells once.)
+        let sound = self.sound_name(&sound).ok_or_else(|| format!("{sound} is not the name of a sound"))?;
+        let only = only.as_deref();
+        self.telling(at, 64.0 * 16.0, only).play_sound(category, &sound, at, volume.clamp(0.0, 64.0), pitch.clamp(0.0, 2.0), only);
+        Ok(())
     }
 
     /// A sound to play as one can be played, if it can.
@@ -3897,7 +3920,7 @@ impl server::Host for State {
         self.host().player_language(player)
     }
 
-    fn get_client(&mut self, player: i32) -> Option<PlayerClient> {
+    fn client(&mut self, player: i32) -> Option<PlayerClient> {
         self.meeting(player).client(player)
     }
 
@@ -3945,10 +3968,10 @@ impl server::Host for State {
         self.host().get_ban(&who)
     }
 
-    fn add_ban(&mut self, who: String, reason: Option<String>, seconds: Option<u64>, source: Option<String>) -> Result<Ban, String> {
+    fn add_ban(&mut self, who: String, reason: Option<String>, seconds: Option<u64>, source: Option<String>) -> Result<Ban, Error> {
         self.may(Power::Bans)?;
         let source = source.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| self.id.clone());
-        self.host().add_ban(&who, reason, seconds, source)
+        Ok(self.host().add_ban(&who, reason, seconds, source)?)
     }
 
     fn lift_ban(&mut self, who: String) -> bool {
@@ -3959,18 +3982,18 @@ impl server::Host for State {
         self.host().allow_list()
     }
 
-    fn set_allowed(&mut self, who: String, allowed: bool) -> Result<bool, String> {
+    fn set_allowed(&mut self, who: String, allowed: bool) -> Result<bool, Error> {
         self.may(Power::Bans)?;
-        self.host().set_allowed(&who, allowed)
+        Ok(self.host().set_allowed(&who, allowed)?)
     }
 
     fn operators(&mut self) -> Vec<Operator> {
         self.host().operators()
     }
 
-    fn set_operator(&mut self, who: String, level: u8) -> Result<(), String> {
+    fn set_operator(&mut self, who: String, level: u8) -> Result<(), Error> {
         self.may(Power::Operators)?;
-        self.host().set_operator(&who, level)
+        Ok(self.host().set_operator(&who, level)?)
     }
 
     fn player_address(&mut self, player: i32) -> Option<String> {
@@ -3982,44 +4005,44 @@ impl server::Host for State {
         self.host().server_setting(&name)
     }
 
-    fn set_server_setting(&mut self, name: String, value: String) -> Result<(), String> {
+    fn set_server_setting(&mut self, name: String, value: String) -> Result<(), Error> {
         self.may(Power::Settings)?;
         let plugin = self.id.clone();
-        self.host().set_server_setting(&plugin, &name, &value)
+        Ok(self.host().set_server_setting(&plugin, &name, &value)?)
     }
 
     fn get_setting(&mut self, name: String) -> Option<SettingValue> {
         self.config.as_ref()?.get(&name)
     }
 
-    fn set_setting(&mut self, name: String, value: SettingValue) -> Result<(), String> {
-        self.config.as_ref().ok_or("a plugin that says who it is has no settings yet")?.set(&name, value).map(|_| ())
+    fn set_setting(&mut self, name: String, value: SettingValue) -> Result<(), Error> {
+        Ok(self.config.as_ref().ok_or("a plugin that says who it is has no settings yet")?.set(&name, value).map(|_| ())?)
     }
 
     fn get_away_player(&mut self, uuid: String) -> Option<AwayPlayer> {
         self.host().away_player(&uuid)
     }
 
-    fn away_items(&mut self, uuid: String, items: PlayerItems) -> Result<Vec<Option<ItemStack>>, String> {
+    fn away_items(&mut self, uuid: String, items: PlayerItems) -> Result<Vec<Option<ItemStack>>, Error> {
         self.may(Power::Away)?;
-        self.host().away_items(&uuid, items)
+        Ok(self.host().away_items(&uuid, items)?)
     }
 
-    fn set_away_slot(&mut self, uuid: String, items: PlayerItems, slot: u8, item: Option<ItemStack>) -> Result<(), String> {
+    fn set_away_slot(&mut self, uuid: String, items: PlayerItems, slot: u8, item: Option<ItemStack>) -> Result<(), Error> {
         self.may(Power::Away)?;
-        self.host().set_away_slot(&uuid, items, slot, item.as_ref())
+        Ok(self.host().set_away_slot(&uuid, items, slot, item.as_ref())?)
     }
 
-    fn open_away_items(&mut self, viewer: i32, uuid: String, items: PlayerItems, can_change: bool) -> Result<(), String> {
+    fn open_away_items(&mut self, viewer: i32, uuid: String, items: PlayerItems, can_change: bool) -> Result<(), Error> {
         self.may(Power::Away)?;
         self.host().open_away_items(viewer, &uuid, items, can_change)?;
         self.did(Deed::Screen(viewer), true);
         Ok(())
     }
 
-    fn move_away_player(&mut self, uuid: String, to: Location) -> Result<(), String> {
+    fn move_away_player(&mut self, uuid: String, to: Location) -> Result<(), Error> {
         self.may(Power::Away)?;
-        self.host().move_away_player(&uuid, to)
+        Ok(self.host().move_away_player(&uuid, to)?)
     }
 
     fn broadcast(&mut self, message: String) {
@@ -4027,30 +4050,36 @@ impl server::Host for State {
         self.lightly().broadcast(&message)
     }
 
-    fn send_message(&mut self, player: i32, message: String) {
+    fn send_message(&mut self, player: i32, message: String) -> Result<(), Error> {
+        self.here(player)?;
         super::odd::in_texts("send-message", [&*message]);
-        self.meeting(player).send_message(player, &message)
+        self.meeting(player).send_message(player, &message);
+        Ok(())
     }
 
-    fn send_parts(&mut self, player: i32, parts: Vec<MessagePart>) -> Result<(), String> {
+    fn send_parts(&mut self, player: i32, parts: Vec<MessagePart>) -> Result<(), Error> {
         super::words::check(&parts)?;
-        self.meeting(player).send_parts(player, &parts)
+        Ok(self.meeting(player).send_parts(player, &parts)?)
     }
 
-    fn broadcast_parts(&mut self, parts: Vec<MessagePart>) -> Result<(), String> {
+    fn broadcast_parts(&mut self, parts: Vec<MessagePart>) -> Result<(), Error> {
         super::words::check(&parts)?;
         self.lightly().broadcast_parts(&parts);
         Ok(())
     }
 
-    fn send_action_bar(&mut self, player: i32, message: String) {
+    fn send_action_bar(&mut self, player: i32, message: String) -> Result<(), Error> {
+        self.here(player)?;
         super::odd::in_texts("send-action-bar", [&*message]);
-        self.meeting(player).send_action_bar(player, &message)
+        self.meeting(player).send_action_bar(player, &message);
+        Ok(())
     }
 
-    fn send_title(&mut self, player: i32, title: String, subtitle: String, fade_in: u32, stay: u32, fade_out: u32) {
+    fn send_title(&mut self, player: i32, title: String, subtitle: String, fade_in: u32, stay: u32, fade_out: u32) -> Result<(), Error> {
+        self.here(player)?;
         super::odd::in_texts("send-title", [&*title, &*subtitle]);
-        self.meeting(player).send_title(player, &title, &subtitle, [fade_in, stay, fade_out])
+        self.meeting(player).send_title(player, &title, &subtitle, [fade_in, stay, fade_out]);
+        Ok(())
     }
 
     fn reply(&mut self, message: String) {
@@ -4065,10 +4094,11 @@ impl server::Host for State {
         !host.is_empty() && host.len() <= 255 && self.may(Power::Transfers).is_ok() && self.host().transfer(player, host, port)
     }
 
-    fn kick(&mut self, player: i32, reason: String) {
-        if self.may(Power::Bans).is_ok() {
-            self.host().kick(player, &reason)
-        }
+    fn kick(&mut self, player: i32, reason: String) -> Result<(), Error> {
+        self.may(Power::Bans)?;
+        self.here(player)?;
+        self.host().kick(player, &reason);
+        Ok(())
     }
 
     fn get_server_info(&mut self) -> ServerInfo {
@@ -4085,20 +4115,20 @@ impl server::Host for State {
         }
     }
 
-    fn create_world(&mut self, world: NewWorld) -> Result<Dimension, String> {
+    fn create_world(&mut self, world: NewWorld) -> Result<Dimension, Error> {
         self.may(Power::Worlds)?;
         let id = self.id.clone();
-        self.host().create_world(&id, &world)
+        Ok(self.host().create_world(&id, &world)?)
     }
 
-    fn remove_world(&mut self, world: Dimension) -> Result<(), String> {
+    fn remove_world(&mut self, world: Dimension) -> Result<(), Error> {
         let id = self.id.clone();
-        self.host().remove_world(&id, world)
+        Ok(self.host().remove_world(&id, world)?)
     }
 
-    fn hold_chunks(&mut self, chunks: Vec<ChunkPos>) -> Result<(), String> {
+    fn hold_chunks(&mut self, chunks: Vec<ChunkPos>) -> Result<(), Error> {
         let id = self.id.clone();
-        self.host().hold_chunks(&id, &chunks)
+        Ok(self.host().hold_chunks(&id, &chunks)?)
     }
 
     fn release_chunks(&mut self, chunks: Vec<ChunkPos>) {
@@ -4106,17 +4136,17 @@ impl server::Host for State {
         self.host().release_chunks(&id, &chunks)
     }
 
-    fn renew_land(&mut self, from: BlockPos, to: BlockPos, entities: bool) -> Result<u32, String> {
+    fn renew_land(&mut self, from: BlockPos, to: BlockPos, entities: bool) -> Result<u32, Error> {
         let id = self.id.clone();
-        self.lightly().renew_land(&id, from, to, entities)
+        Ok(self.lightly().renew_land(&id, from, to, entities)?)
     }
 
-    fn follow_blocks(&mut self, kinds: Vec<String>, turns: bool) -> Result<(), String> {
+    fn follow_blocks(&mut self, kinds: Vec<String>, turns: bool) -> Result<(), Error> {
         let id = self.id.clone();
-        self.host().follow_blocks(&id, &kinds, turns)
+        Ok(self.host().follow_blocks(&id, &kinds, turns)?)
     }
 
-    fn hear_changes(&mut self, rules: Vec<ChangeRule>) -> Result<(), String> {
+    fn hear_changes(&mut self, rules: Vec<ChangeRule>) -> Result<(), Error> {
         self.not_in_a_job()?;
         self.changes = Some(Arc::new(changes::Rules::read(rules)?));
         // (It wants the event again, whatever it answered before.)
@@ -4141,45 +4171,53 @@ impl server::Host for State {
         self.lightly().player_by_uuid(&uuid)
     }
 
-    fn teleport(&mut self, entity: i32, to: Location) {
-        if sane(to) {
-            let host = self.host.get();
-            host.about_to_move(entity, to);
-            host.teleport(entity, to)
-        }
+    fn teleport(&mut self, entity: i32, to: Location) -> Result<i32, Error> {
+        a_place(to)?;
+        let host = self.host.get();
+        host.about_to_move(entity, to);
+        Ok(host.teleport(entity, to)?)
     }
 
-    fn set_game_mode(&mut self, player: i32, mode: GameMode) {
-        self.host().set_game_mode(player, mode)
+    fn set_game_mode(&mut self, player: i32, mode: GameMode) -> Result<(), Error> {
+        self.here(player)?;
+        self.host().set_game_mode(player, mode);
+        Ok(())
     }
 
-    fn set_health(&mut self, entity: i32, health: f32) {
-        if health.is_finite() {
-            self.touching(entity).set_health(entity, health)
-        }
+    fn set_health(&mut self, entity: i32, health: f32) -> Result<(), Error> {
+        a_number(health)?;
+        self.there(entity)?;
+        self.touching(entity).set_health(entity, health);
+        Ok(())
     }
 
-    fn set_flight(&mut self, player: i32, flight: Flight) {
+    fn set_flight(&mut self, player: i32, flight: Flight) -> Result<(), Error> {
+        self.here(player)?;
         let speed = if flight.speed.is_finite() { flight.speed.clamp(0.0, 10.0) } else { 1.0 };
         self.host().set_flight(player, Flight { speed, ..flight });
         self.did(Deed::Flight(player), true);
+        Ok(())
     }
 
     fn get_flight(&mut self, player: i32) -> Option<Flight> {
         self.meeting(player).flight(player)
     }
 
-    fn hold_still(&mut self, player: i32, still: bool) {
+    fn hold_still(&mut self, player: i32, still: bool) -> Result<(), Error> {
+        self.here(player)?;
         let plugin = self.id.clone();
-        self.host().hold_still(&plugin, player, still)
+        self.host().hold_still(&plugin, player, still);
+        Ok(())
     }
 
-    fn hide_player(&mut self, player: i32, seen_by: Option<String>) {
+    fn hide_player(&mut self, player: i32, seen_by: Option<Viewers>) -> Result<(), Error> {
+        self.here(player)?;
         self.host().hide_player(player, seen_by);
         self.did(Deed::Hidden(player), true);
+        Ok(())
     }
 
-    fn keep_out_of_view(&mut self, player: i32, of: Vec<String>) -> Result<(), String> {
+    fn keep_out_of_view(&mut self, player: i32, of: Vec<String>) -> Result<(), Error> {
         let some = !of.is_empty();
         self.lightly().keep_out_of_view(player, of)?;
         self.did(Deed::OutOfView(player), some);
@@ -4190,49 +4228,59 @@ impl server::Host for State {
         self.lightly().out_of_view_of(player)
     }
 
-    fn show_player(&mut self, player: i32) {
+    fn show_player(&mut self, player: i32) -> Result<(), Error> {
+        self.here(player)?;
         self.host().show_player(player);
         self.did(Deed::Hidden(player), false);
+        Ok(())
     }
 
-    fn show_own_body(&mut self, player: i32, shown: bool) {
+    fn show_own_body(&mut self, player: i32, shown: bool) -> Result<(), Error> {
+        self.here(player)?;
         self.host().show_own_body(player, shown);
         self.did(Deed::OwnBody(player), shown);
+        Ok(())
     }
 
-    fn set_fogs(&mut self, player: i32, fogs: Vec<String>) -> Result<(), String> {
+    fn set_fogs(&mut self, player: i32, fogs: Vec<String>) -> Result<(), Error> {
         if fogs.len() > MOST_FOGS {
-            return Err(format!("{} fogs are more than the {MOST_FOGS} there can be", fogs.len()));
+            return Err(format!("{} fogs are more than the {MOST_FOGS} there can be", fogs.len()).into());
         }
         let fogs: Vec<String> = fogs.iter().map(|f| crate::data::start_files::full(f)).collect();
         if let Some(f) = fogs.iter().find(|f| !is_fog(f)) {
-            return Err(format!("{f:?} is no identifier of a fog, such as minecraft:fog_ocean"));
+            return Err(format!("{f:?} is no identifier of a fog, such as minecraft:fog_ocean").into());
         }
         let plugin = self.id.clone();
         self.meeting(player).set_fogs(&plugin, player, fogs);
         Ok(())
     }
 
-    fn set_compass(&mut self, player: i32, target: Option<BlockPos>) {
+    fn set_compass(&mut self, player: i32, target: Option<BlockPos>) -> Result<(), Error> {
+        self.here(player)?;
         self.meeting(player).set_compass(player, target);
         self.did(Deed::Compass(player), target.is_some());
+        Ok(())
     }
 
-    fn set_view_distance(&mut self, player: i32, chunks: Option<u32>) {
+    fn set_view_distance(&mut self, player: i32, chunks: Option<u32>) -> Result<(), Error> {
+        self.here(player)?;
         self.meeting(player).set_view_distance(player, chunks.map(|c| c.clamp(2, 32)));
         self.did(Deed::View(player), chunks.is_some());
+        Ok(())
     }
 
-    fn set_unnoticed_by(&mut self, player: i32, by: Onlookers) {
+    fn set_unnoticed_by(&mut self, player: i32, by: Onlookers) -> Result<(), Error> {
+        self.here(player)?;
         self.host().set_unnoticed_by(player, by);
         self.did(Deed::Unnoticed(player), by != Onlookers::empty());
+        Ok(())
     }
 
     fn unnoticed_by(&mut self, player: i32) -> Onlookers {
         self.meeting(player).unnoticed_by(player)
     }
 
-    fn show_blocks(&mut self, player: i32, blocks: Vec<ShownBlock>) -> Result<(), String> {
+    fn show_blocks(&mut self, player: i32, blocks: Vec<ShownBlock>) -> Result<(), Error> {
         self.meeting(player).show_blocks(player, &blocks)?;
         for b in blocks {
             self.did(Deed::Block(player, crate::game::game_dim(b.pos.dimension), [b.pos.x, b.pos.y, b.pos.z]), b.block.is_some());
@@ -4240,22 +4288,24 @@ impl server::Host for State {
         Ok(())
     }
 
-    fn show_lights(&mut self, player: i32, lights: Vec<ShownLight>) -> Result<(), String> {
+    fn show_lights(&mut self, player: i32, lights: Vec<ShownLight>) -> Result<(), Error> {
         let plugin = self.id.clone();
-        self.lightly().show_lights(&plugin, player, lights)
+        Ok(self.lightly().show_lights(&plugin, player, lights)?)
     }
 
-    fn draw(&mut self, player: i32, drawings: Vec<Drawing>) -> Result<(), String> {
+    fn draw(&mut self, player: i32, drawings: Vec<Drawing>) -> Result<(), Error> {
         let plugin = self.id.clone();
-        self.meeting(player).draw(&plugin, player, &drawings)
+        Ok(self.meeting(player).draw(&plugin, player, &drawings)?)
     }
 
-    fn erase(&mut self, player: i32, names: Option<Vec<String>>) {
+    fn erase(&mut self, player: i32, names: Option<Vec<String>>) -> Result<(), Error> {
+        self.here(player)?;
         let plugin = self.id.clone();
         self.meeting(player).erase(&plugin, player, names.as_deref());
+        Ok(())
     }
 
-    fn show_sea(&mut self, player: i32, chunks: Vec<ShownSea>) -> Result<(), String> {
+    fn show_sea(&mut self, player: i32, chunks: Vec<ShownSea>) -> Result<(), Error> {
         self.lightly().show_sea(player, &chunks)?;
         // (Taking a sea back is no deed: the chunks it is still in are the rest of one.)
         if chunks.iter().any(|c| c.heights.iter().any(|h| *h != 0)) {
@@ -4264,7 +4314,7 @@ impl server::Host for State {
         Ok(())
     }
 
-    fn show_covered_sea(&mut self, player: i32, covers: Vec<String>, chunks: Vec<CoveredSea>) -> Result<(), String> {
+    fn show_covered_sea(&mut self, player: i32, covers: Vec<String>, chunks: Vec<CoveredSea>) -> Result<(), Error> {
         self.lightly().show_covered_sea(player, &covers, &chunks)?;
         if chunks.iter().any(|c| c.sea.heights.iter().any(|h| *h != 0) || c.cover.iter().any(|n| *n != 0)) {
             self.did(Deed::Sea(player), true);
@@ -4272,21 +4322,23 @@ impl server::Host for State {
         Ok(())
     }
 
-    fn show_storm_leaves(&mut self, player: i32, chunks: Vec<ChunkPos>) -> Result<(), String> {
+    fn show_storm_leaves(&mut self, player: i32, chunks: Vec<ChunkPos>) -> Result<(), Error> {
         self.meeting(player).show_storm_leaves(player, &chunks)?;
         self.did(Deed::StormLeaves(player), !chunks.is_empty());
         Ok(())
     }
 
-    fn show_real_blocks(&mut self, player: i32) {
-        self.meeting(player).show_real_blocks(player)
+    fn show_real_blocks(&mut self, player: i32) -> Result<(), Error> {
+        self.here(player)?;
+        self.meeting(player).show_real_blocks(player);
+        Ok(())
     }
 
-    fn set_seen_by(&mut self, entity: i32, players: Option<Vec<String>>) -> Result<(), String> {
-        self.touching(entity).set_seen_by(entity, players)
+    fn set_seen_by(&mut self, entity: i32, players: Option<Vec<String>>) -> Result<(), Error> {
+        Ok(self.touching(entity).set_seen_by(entity, players)?)
     }
 
-    fn set_saved(&mut self, entity: i32, saved: bool) -> Result<(), String> {
+    fn set_saved(&mut self, entity: i32, saved: bool) -> Result<(), Error> {
         self.touching(entity).set_saved(entity, saved)?;
         self.did(Deed::Entity(entity), !saved);
         Ok(())
@@ -4312,17 +4364,21 @@ impl server::Host for State {
         self.meeting(player).ping(player)
     }
 
-    fn set_player_time(&mut self, player: i32, time: Option<PlayerTime>) {
+    fn set_player_time(&mut self, player: i32, time: Option<PlayerTime>) -> Result<(), Error> {
+        self.here(player)?;
         self.host().set_player_time(player, time);
         self.did(Deed::Time(player), time.is_some());
+        Ok(())
     }
 
-    fn set_player_weather(&mut self, player: i32, weather: Option<Weather>) {
+    fn set_player_weather(&mut self, player: i32, weather: Option<Weather>) -> Result<(), Error> {
+        self.here(player)?;
         self.host().set_player_weather(player, weather);
         self.did(Deed::Weather(player), weather.is_some());
+        Ok(())
     }
 
-    fn set_player_clock(&mut self, player: i32, clock: String, time: Option<PlayerTime>) -> Result<(), String> {
+    fn set_player_clock(&mut self, player: i32, clock: String, time: Option<PlayerTime>) -> Result<(), Error> {
         use crate::game::{envattr, time::OVERWORLD};
         let n = envattr::clock_by_id(&clock).ok_or_else(|| format!("there is no clock {clock}"))?;
         if n == OVERWORLD {
@@ -4333,17 +4389,17 @@ impl server::Host for State {
         Ok(())
     }
 
-    fn set_weather_areas(&mut self, dimension: Dimension, areas: Option<Vec<WeatherArea>>) -> Result<(), String> {
+    fn set_weather_areas(&mut self, dimension: Dimension, areas: Option<Vec<WeatherArea>>) -> Result<(), Error> {
         if let Some(areas) = &areas {
             if areas.len() > 256 {
-                return Err(format!("{} areas are too many: 256 at most", areas.len()));
+                return Err(format!("{} areas are too many: 256 at most", areas.len()).into());
             }
             let fine = |a: &WeatherArea| {
                 let strength = 0.0..=1.0;
                 a.x.is_finite() && a.z.is_finite() && a.radius >= 0.0 && a.radius.is_finite() && a.edge >= 0.0 && strength.contains(&a.rain) && strength.contains(&a.thunder)
             };
             if let Some(a) = areas.iter().find(|a| !fine(a)) {
-                return Err(format!("not an area of weather: {a:?}"));
+                return Err(format!("not an area of weather: {a:?}").into());
             }
         }
         let plugin = self.id.clone();
@@ -4355,21 +4411,27 @@ impl server::Host for State {
         self.lightly().weather_at(at)
     }
 
-    fn set_frozen_ticks(&mut self, entity: i32, ticks: u32) {
-        self.touching(entity).set_frozen_ticks(entity, ticks.min(72_000))
+    fn set_frozen_ticks(&mut self, entity: i32, ticks: u32) -> Result<(), Error> {
+        self.there(entity)?;
+        self.touching(entity).set_frozen_ticks(entity, ticks.min(72_000));
+        Ok(())
     }
 
-    fn set_list_name(&mut self, player: i32, name: Option<String>) {
+    fn set_list_name(&mut self, player: i32, name: Option<String>) -> Result<(), Error> {
+        self.here(player)?;
         self.host().set_list_name(player, name.as_deref());
         self.did(Deed::ListName(player), name.is_some());
+        Ok(())
     }
 
-    fn set_list_order(&mut self, player: i32, order: i32) {
+    fn set_list_order(&mut self, player: i32, order: i32) -> Result<(), Error> {
+        self.here(player)?;
         self.host().set_list_order(player, order);
         self.did(Deed::ListOrder(player), order != 0);
+        Ok(())
     }
 
-    fn set_name_tag(&mut self, player: i32, tag: Option<NameTag>) -> Result<(), String> {
+    fn set_name_tag(&mut self, player: i32, tag: Option<NameTag>) -> Result<(), Error> {
         if let Some(t) = &tag {
             super::words::check_tag(t)?;
         }
@@ -4383,7 +4445,7 @@ impl server::Host for State {
         self.meeting(player).name_tag(player)
     }
 
-    fn set_server_list(&mut self, entry: Option<ServerList>) -> Result<(), String> {
+    fn set_server_list(&mut self, entry: Option<ServerList>) -> Result<(), Error> {
         let listing = entry.map(super::words::listing).transpose()?;
         let some = listing.is_some();
         self.host().set_server_list(listing);
@@ -4395,31 +4457,31 @@ impl server::Host for State {
         self.host().objectives()
     }
 
-    fn set_objective(&mut self, o: Objective) -> Result<(), String> {
+    fn set_objective(&mut self, o: Objective) -> Result<(), Error> {
         super::words::check_board("an objective", &o.name, &[&o.display])?;
-        self.host().set_objective(&o)
+        Ok(self.host().set_objective(&o)?)
     }
 
     fn remove_objective(&mut self, name: String) -> bool {
         self.host().remove_objective(&name)
     }
 
-    fn show_objective(&mut self, place: ScorePlace, objective: Option<String>) -> Result<(), String> {
-        self.host().show_objective(place, objective.as_deref())
+    fn show_objective(&mut self, place: ScorePlace, objective: Option<String>) -> Result<(), Error> {
+        Ok(self.host().show_objective(place, objective.as_deref())?)
     }
 
     fn score(&mut self, holder: String, objective: String) -> Option<i32> {
         self.lightly().score(&holder, &objective)
     }
 
-    fn set_score(&mut self, holder: String, objective: String, value: i32) -> Result<(), String> {
+    fn set_score(&mut self, holder: String, objective: String, value: i32) -> Result<(), Error> {
         super::words::check_holder(&holder)?;
-        self.host().set_score(&holder, &objective, value, false).map(drop)
+        Ok(self.host().set_score(&holder, &objective, value, false).map(drop)?)
     }
 
-    fn add_score(&mut self, holder: String, objective: String, by: i32) -> Result<i32, String> {
+    fn add_score(&mut self, holder: String, objective: String, by: i32) -> Result<i32, Error> {
         super::words::check_holder(&holder)?;
-        self.host().set_score(&holder, &objective, by, true)
+        Ok(self.host().set_score(&holder, &objective, by, true)?)
     }
 
     fn reset_score(&mut self, holder: String, objective: String) -> bool {
@@ -4434,9 +4496,9 @@ impl server::Host for State {
         self.host().teams()
     }
 
-    fn set_team(&mut self, t: Team) -> Result<(), String> {
+    fn set_team(&mut self, t: Team) -> Result<(), Error> {
         super::words::check_board("a team", &t.name, &[&t.display, &t.prefix, &t.suffix])?;
-        self.host().set_team(&t)
+        Ok(self.host().set_team(&t)?)
     }
 
     fn remove_team(&mut self, name: String) -> bool {
@@ -4447,9 +4509,9 @@ impl server::Host for State {
         self.host().team_members(&name)
     }
 
-    fn join_team(&mut self, holder: String, team: String) -> Result<(), String> {
+    fn join_team(&mut self, holder: String, team: String) -> Result<(), Error> {
         super::words::check_holder(&holder)?;
-        self.host().join_team(&holder, &team)
+        Ok(self.host().join_team(&holder, &team)?)
     }
 
     fn leave_team(&mut self, holder: String) -> bool {
@@ -4460,19 +4522,19 @@ impl server::Host for State {
         self.host().team_of(&holder)
     }
 
-    fn open_workstation(&mut self, player: i32, station: Workstation) -> Result<(), String> {
+    fn open_workstation(&mut self, player: i32, station: Workstation) -> Result<(), Error> {
         self.host().open_workstation(player, station)?;
         self.did(Deed::Screen(player), true);
         Ok(())
     }
 
-    fn open_inventory(&mut self, viewer: i32, owner: i32, items: PlayerItems, can_change: bool) -> Result<(), String> {
+    fn open_inventory(&mut self, viewer: i32, owner: i32, items: PlayerItems, can_change: bool) -> Result<(), Error> {
         self.host().open_inventory(viewer, owner, items, can_change)?;
         self.did(Deed::Screen(viewer), true);
         Ok(())
     }
 
-    fn open_disposal(&mut self, player: i32, title: String, rows: u8) -> Result<(), String> {
+    fn open_disposal(&mut self, player: i32, title: String, rows: u8) -> Result<(), Error> {
         self.host().open_disposal(player, &title, rows)?;
         self.did(Deed::Screen(player), true);
         Ok(())
@@ -4482,83 +4544,91 @@ impl server::Host for State {
         self.host().load_chunk(chunk)
     }
 
-    fn set_food(&mut self, player: i32, food: u8) {
-        self.meeting(player).set_food(player, food.min(20))
+    fn set_food(&mut self, player: i32, food: u8) -> Result<(), Error> {
+        self.here(player)?;
+        self.meeting(player).set_food(player, food.min(20));
+        Ok(())
     }
 
     fn get_hunger(&mut self, player: i32) -> Option<Hunger> {
         self.meeting(player).hunger(player)
     }
 
-    fn set_item_lines(&mut self, item: String, lines: Vec<String>) -> Result<(), String> {
-        super::item_lines::set(&self.id, &item, lines)
+    fn set_item_lines(&mut self, item: String, lines: Vec<String>) -> Result<(), Error> {
+        Ok(super::item_lines::set(&self.id, &item, lines)?)
     }
 
     fn respawn_point(&mut self, player: i32) -> Option<Location> {
         self.meeting(player).respawn_point(player)
     }
 
-    fn set_respawn_point(&mut self, player: i32, to: Option<Location>) -> Result<(), String> {
+    fn set_respawn_point(&mut self, player: i32, to: Option<Location>) -> Result<(), Error> {
         if to.is_some_and(|to| !sane(to)) {
             return Err("not a place".into());
         }
-        self.host().set_respawn_point(player, to)
+        Ok(self.host().set_respawn_point(player, to)?)
     }
 
-    fn statistic(&mut self, player: i32, kind: String, what: String) -> Result<i32, String> {
-        self.meeting(player).statistic(player, &kind, &what)
+    fn statistic(&mut self, player: i32, kind: String, what: String) -> Result<i32, Error> {
+        Ok(self.meeting(player).statistic(player, &kind, &what)?)
     }
 
     fn statistics(&mut self, player: i32) -> Vec<(String, String, i32)> {
         self.meeting(player).statistics(player)
     }
 
-    fn statistic_of(&mut self, uuid: String, kind: String, what: String) -> Result<i32, String> {
-        self.host().statistic_of(&uuid, &kind, &what)
+    fn statistic_of(&mut self, uuid: String, kind: String, what: String) -> Result<i32, Error> {
+        Ok(self.host().statistic_of(&uuid, &kind, &what)?)
     }
 
-    fn top_statistic(&mut self, most: u32, kind: String, what: String) -> Result<Vec<Ranked>, String> {
-        self.host().top_statistic(most, &kind, &what)
+    fn top_statistic(&mut self, most: u32, kind: String, what: String) -> Result<Vec<Ranked>, Error> {
+        Ok(self.host().top_statistic(most, &kind, &what)?)
     }
 
     fn has_played_before(&mut self, player: i32) -> bool {
         self.meeting(player).has_played_before(player)
     }
 
-    fn set_statistic(&mut self, player: i32, kind: String, what: String, value: i32) -> Result<(), String> {
-        self.host().set_statistic(player, &kind, &what, value)
+    fn set_statistic(&mut self, player: i32, kind: String, what: String, value: i32) -> Result<(), Error> {
+        Ok(self.host().set_statistic(player, &kind, &what, value)?)
     }
 
     fn advancements(&mut self) -> Vec<Advancement> {
         self.host().advancements()
     }
 
-    fn get_advancement(&mut self, player: i32, id: String) -> Result<AdvancementProgress, String> {
-        self.meeting(player).advancement(player, &id)
+    fn get_advancement(&mut self, player: i32, id: String) -> Result<AdvancementProgress, Error> {
+        Ok(self.meeting(player).advancement(player, &id)?)
     }
 
-    fn grant_advancement(&mut self, player: i32, id: String, criterion: Option<String>) -> Result<bool, String> {
-        self.host().set_advancement(player, &id, criterion.as_deref(), true)
+    fn grant_advancement(&mut self, player: i32, id: String, criterion: Option<String>) -> Result<bool, Error> {
+        Ok(self.host().set_advancement(player, &id, criterion.as_deref(), true)?)
     }
 
-    fn revoke_advancement(&mut self, player: i32, id: String, criterion: Option<String>) -> Result<bool, String> {
-        self.host().set_advancement(player, &id, criterion.as_deref(), false)
+    fn revoke_advancement(&mut self, player: i32, id: String, criterion: Option<String>) -> Result<bool, Error> {
+        Ok(self.host().set_advancement(player, &id, criterion.as_deref(), false)?)
     }
 
-    fn add_exhaustion(&mut self, player: i32, amount: f32) {
-        if amount.is_finite() && amount > 0.0 {
+    fn add_exhaustion(&mut self, player: i32, amount: f32) -> Result<(), Error> {
+        a_number(amount)?;
+        self.here(player)?;
+        if amount > 0.0 {
             self.meeting(player).add_exhaustion(player, amount);
         }
+        Ok(())
     }
 
-    fn set_experience(&mut self, player: i32, level: i32, progress: f32) {
-        if progress.is_finite() {
-            self.meeting(player).set_experience(player, level.max(0), progress.clamp(0.0, 1.0))
-        }
+    fn set_experience(&mut self, player: i32, level: i32, progress: f32) -> Result<(), Error> {
+        a_number(progress)?;
+        self.here(player)?;
+        self.meeting(player).set_experience(player, level.max(0), progress.clamp(0.0, 1.0));
+        Ok(())
     }
 
-    fn give_experience(&mut self, player: i32, points: i32) {
-        self.meeting(player).give_experience(player, points)
+    fn give_experience(&mut self, player: i32, points: i32) -> Result<(), Error> {
+        self.here(player)?;
+        self.meeting(player).give_experience(player, points);
+        Ok(())
     }
 
     fn add_effect(&mut self, entity: i32, effect: Effect) -> bool {
@@ -4569,16 +4639,18 @@ impl server::Host for State {
         self.touching(entity).remove_effect(entity, &id)
     }
 
-    fn clear_effects(&mut self, entity: i32) {
-        self.touching(entity).clear_effects(entity)
+    fn clear_effects(&mut self, entity: i32) -> Result<(), Error> {
+        self.there(entity)?;
+        self.touching(entity).clear_effects(entity);
+        Ok(())
     }
 
     fn effects(&mut self, entity: i32) -> Vec<Effect> {
         self.touching(entity).effects(entity)
     }
 
-    fn give_item(&mut self, player: i32, item: ItemStack) -> Result<(), String> {
-        self.meeting(player).give_item(player, &item)
+    fn give_item(&mut self, player: i32, item: ItemStack) -> Result<(), Error> {
+        Ok(self.meeting(player).give_item(player, &item)?)
     }
 
     fn take_item(&mut self, player: i32, id: String, count: u32) -> u32 {
@@ -4597,68 +4669,68 @@ impl server::Host for State {
         self.meeting(player).inventory(player)
     }
 
-    fn set_inventory(&mut self, player: i32, items: Vec<Option<ItemStack>>) -> Result<(), String> {
-        self.host().set_inventory(player, &items)
+    fn set_inventory(&mut self, player: i32, items: Vec<Option<ItemStack>>) -> Result<(), Error> {
+        Ok(self.host().set_inventory(player, &items)?)
     }
 
     fn read_data(&mut self, data: Option<String>, path: String) -> Option<String> {
         crate::game::sim::read_data(data.as_deref()?, &path)
     }
 
-    fn learn_recipe(&mut self, player: i32, recipe: String) -> Result<bool, String> {
-        self.host().set_recipe(player, &recipe, true)
+    fn learn_recipe(&mut self, player: i32, recipe: String) -> Result<bool, Error> {
+        Ok(self.host().set_recipe(player, &recipe, true)?)
     }
 
-    fn forget_recipe(&mut self, player: i32, recipe: String) -> Result<bool, String> {
-        self.host().set_recipe(player, &recipe, false)
+    fn forget_recipe(&mut self, player: i32, recipe: String) -> Result<bool, Error> {
+        Ok(self.host().set_recipe(player, &recipe, false)?)
     }
 
     fn knows_recipe(&mut self, player: i32, recipe: String) -> bool {
         self.meeting(player).knows_recipe(player, &recipe)
     }
 
-    fn set_slot(&mut self, player: i32, slot: u8, item: Option<ItemStack>) -> Result<(), String> {
-        self.meeting(player).set_slot(player, slot, item.as_ref())
+    fn set_slot(&mut self, player: i32, slot: u8, item: Option<ItemStack>) -> Result<(), Error> {
+        Ok(self.meeting(player).set_slot(player, slot, item.as_ref())?)
     }
 
     fn held_slot(&mut self, player: i32) -> Option<u32> {
         self.meeting(player).held_slot(player)
     }
 
-    fn set_held_slot(&mut self, player: i32, slot: u32) -> Result<(), String> {
-        self.meeting(player).set_held_slot(player, slot)
+    fn set_held_slot(&mut self, player: i32, slot: u32) -> Result<(), Error> {
+        Ok(self.meeting(player).set_held_slot(player, slot)?)
     }
 
     fn ender_chest(&mut self, player: i32) -> Vec<Option<ItemStack>> {
         self.meeting(player).ender_chest(player)
     }
 
-    fn set_ender_slot(&mut self, player: i32, slot: u8, item: Option<ItemStack>) -> Result<(), String> {
-        self.meeting(player).set_ender_slot(player, slot, item.as_ref())
+    fn set_ender_slot(&mut self, player: i32, slot: u8, item: Option<ItemStack>) -> Result<(), Error> {
+        Ok(self.meeting(player).set_ender_slot(player, slot, item.as_ref())?)
     }
 
-    fn set_ender_chest(&mut self, player: i32, items: Vec<Option<ItemStack>>) -> Result<(), String> {
-        self.meeting(player).set_ender_chest(player, &items)
+    fn set_ender_chest(&mut self, player: i32, items: Vec<Option<ItemStack>>) -> Result<(), Error> {
+        Ok(self.meeting(player).set_ender_chest(player, &items)?)
     }
 
     fn container(&mut self, pos: BlockPos) -> Option<Vec<Option<ItemStack>>> {
         self.beside(pos).container(pos)
     }
 
-    fn set_container(&mut self, pos: BlockPos, items: Vec<Option<ItemStack>>) -> Result<(), String> {
-        self.changing(pos).set_container(pos, &items)
+    fn set_container(&mut self, pos: BlockPos, items: Vec<Option<ItemStack>>) -> Result<(), Error> {
+        Ok(self.changing(pos).set_container(pos, &items)?)
     }
 
-    fn set_container_slot(&mut self, pos: BlockPos, slot: u32, item: Option<ItemStack>) -> Result<(), String> {
-        self.changing(pos).set_container_slot(pos, slot, item.as_ref())
+    fn set_container_slot(&mut self, pos: BlockPos, slot: u32, item: Option<ItemStack>) -> Result<(), Error> {
+        Ok(self.changing(pos).set_container_slot(pos, slot, item.as_ref())?)
     }
 
-    fn insert_item(&mut self, pos: BlockPos, item: ItemStack, side: Option<Direction>) -> Result<Option<ItemStack>, String> {
-        self.changing(pos).insert_item(pos, &item, side)
+    fn insert_item(&mut self, pos: BlockPos, item: ItemStack, side: Option<Direction>) -> Result<Option<ItemStack>, Error> {
+        Ok(self.changing(pos).insert_item(pos, &item, side)?)
     }
 
-    fn extract_item(&mut self, pos: BlockPos, id: Option<String>, count: u8, side: Option<Direction>) -> Result<Option<ItemStack>, String> {
-        self.changing(pos).extract_item(pos, id.as_deref(), count, side)
+    fn extract_item(&mut self, pos: BlockPos, id: Option<String>, count: u8, side: Option<Direction>) -> Result<Option<ItemStack>, Error> {
+        Ok(self.changing(pos).extract_item(pos, id.as_deref(), count, side)?)
     }
 
     fn get_entity(&mut self, id: i32) -> Option<Entity> {
@@ -4677,44 +4749,48 @@ impl server::Host for State {
         self.around(center.dimension, [center.x, center.z], radius).entities_near(center, radius)
     }
 
-    fn spawn_entity(&mut self, kind: String, at: Location, data: Option<String>) -> Result<i32, String> {
+    fn spawn_entity(&mut self, kind: String, at: Location, data: Option<String>) -> Result<i32, Error> {
         if !sane(at) {
             return Err("that position is outside the world".into());
         }
         // (Some are made by a command, which may look at everything.)
         let by_command = matches!(kind.strip_prefix("minecraft:").unwrap_or(&kind), "item" | "experience_orb" | "tnt" | "falling_block");
         let host = if by_command { self.host() } else { self.around(at.dimension, [at.x, at.z], 16.0) };
-        host.spawn_entity(&kind, at, data.as_deref())
+        Ok(host.spawn_entity(&kind, at, data.as_deref())?)
     }
 
-    fn drop_item(&mut self, item: ItemStack, at: Location) -> Result<i32, String> {
+    fn drop_item(&mut self, item: ItemStack, at: Location) -> Result<i32, Error> {
         if !sane(at) {
             return Err("that position is outside the world".into());
         }
-        self.around(at.dimension, [at.x, at.z], 16.0).drop_item(&item, at)
+        Ok(self.around(at.dimension, [at.x, at.z], 16.0).drop_item(&item, at)?)
     }
 
     fn remove_entity(&mut self, id: i32) -> bool {
         self.touching(id).remove_entity(id)
     }
 
-    fn damage(&mut self, entity: i32, amount: f32, attacker: Option<i32>) -> bool {
-        amount.is_finite() && amount > 0.0 && (if attacker.is_none() { self.touching(entity) } else { self.host() }).damage(entity, amount, attacker)
+    fn damage(&mut self, entity: i32, amount: f32, attacker: Option<i32>, kind: Option<String>) -> Result<bool, Error> {
+        a_number(amount)?;
+        let host = if attacker.is_none() { self.touching(entity) } else { self.host() };
+        Ok(host.damage(entity, amount.max(0.0), attacker, kind.as_deref())?)
     }
 
     fn entity_data(&mut self, id: i32) -> Option<String> {
         self.touching(id).entity_data(id)
     }
 
-    fn merge_entity_data(&mut self, id: i32, data: String) -> Result<(), String> {
+    fn merge_entity_data(&mut self, id: i32, data: String) -> Result<(), Error> {
         // (With these it may come to be somewhere else.)
         let moves = ["Pos", "Passengers"].iter().any(|k| data.contains(k));
         let host = if moves { self.host() } else { self.touching(id) };
-        host.merge_entity_data(id, &data)
+        Ok(host.merge_entity_data(id, &data)?)
     }
 
-    fn set_entity_name(&mut self, id: i32, name: Option<String>) {
-        self.touching(id).set_entity_name(id, name.as_deref())
+    fn set_entity_name(&mut self, id: i32, name: Option<String>) -> Result<(), Error> {
+        self.there(id)?;
+        self.touching(id).set_entity_name(id, name.as_deref());
+        Ok(())
     }
 
     fn entity_tags(&mut self, id: i32) -> Vec<String> {
@@ -4725,11 +4801,11 @@ impl server::Host for State {
         self.touching(id).has_entity_tag(id, &tag)
     }
 
-    fn add_entity_tag(&mut self, id: i32, tag: String) -> Result<bool, String> {
+    fn add_entity_tag(&mut self, id: i32, tag: String) -> Result<bool, Error> {
         if tag.is_empty() || !tag.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.+".contains(&b)) {
-            return Err(format!("{tag:?} cannot be a tag: that is a word of letters, digits, _, -, . and +"));
+            return Err(format!("{tag:?} cannot be a tag: that is a word of letters, digits, _, -, . and +").into());
         }
-        self.touching(id).add_entity_tag(id, &tag)
+        Ok(self.touching(id).add_entity_tag(id, &tag)?)
     }
 
     fn remove_entity_tag(&mut self, id: i32, tag: String) -> bool {
@@ -4744,59 +4820,59 @@ impl server::Host for State {
         self.touching(id).equipment(id)
     }
 
-    fn set_equipment(&mut self, id: i32, slot: EquipmentSlot, item: Option<ItemStack>, drop_chance: Option<f32>) -> Result<(), String> {
-        self.touching(id).set_equipment(id, slot, item.as_ref(), drop_chance)
+    fn set_equipment(&mut self, id: i32, slot: EquipmentSlot, item: Option<ItemStack>, drop_chance: Option<f32>) -> Result<(), Error> {
+        Ok(self.touching(id).set_equipment(id, slot, item.as_ref(), drop_chance)?)
     }
 
     fn killer(&mut self, id: i32) -> Option<i32> {
         self.touching(id).killer(id)
     }
 
-    fn get_mob(&mut self, id: i32) -> Option<MobState> {
+    fn mob(&mut self, id: i32) -> Option<MobState> {
         self.touching(id).get_mob(id)
     }
 
-    fn set_owner(&mut self, id: i32, player: Option<String>) -> Result<(), String> {
-        self.host().set_owner(id, player.as_deref())
+    fn set_owner(&mut self, id: i32, player: Option<String>) -> Result<(), Error> {
+        Ok(self.host().set_owner(id, player.as_deref())?)
     }
 
-    fn set_sitting(&mut self, id: i32, sitting: bool) -> Result<(), String> {
-        self.host().set_sitting(id, sitting)
+    fn set_sitting(&mut self, id: i32, sitting: bool) -> Result<(), Error> {
+        Ok(self.host().set_sitting(id, sitting)?)
     }
 
-    fn set_baby(&mut self, id: i32, grows_in: Option<u32>) -> Result<(), String> {
-        self.touching(id).set_baby(id, grows_in)
+    fn set_baby(&mut self, id: i32, grows_in: Option<u32>) -> Result<(), Error> {
+        Ok(self.touching(id).set_baby(id, grows_in)?)
     }
 
-    fn set_in_love(&mut self, id: i32, ticks: u32, by: Option<i32>) -> Result<(), String> {
-        self.host().set_in_love(id, ticks, by)
+    fn set_in_love(&mut self, id: i32, ticks: u32, by: Option<i32>) -> Result<(), Error> {
+        Ok(self.host().set_in_love(id, ticks, by)?)
     }
 
-    fn set_lead(&mut self, id: i32, to: Option<LeadEnd>) -> Result<(), String> {
-        self.host().set_lead(id, to)
+    fn set_lead(&mut self, id: i32, to: Option<LeadEnd>) -> Result<(), Error> {
+        Ok(self.host().set_lead(id, to)?)
     }
 
-    fn set_thinks(&mut self, id: i32, thinks: bool) -> Result<(), String> {
-        self.touching(id).set_thinks(id, thinks)
+    fn set_thinks(&mut self, id: i32, thinks: bool) -> Result<(), Error> {
+        Ok(self.touching(id).set_thinks(id, thinks)?)
     }
 
-    fn set_stays(&mut self, id: i32, stays: bool) -> Result<(), String> {
-        self.touching(id).set_stays(id, stays)
+    fn set_stays(&mut self, id: i32, stays: bool) -> Result<(), Error> {
+        Ok(self.touching(id).set_stays(id, stays)?)
     }
 
-    fn set_saddle(&mut self, id: i32, item: Option<ItemStack>) -> Result<(), String> {
-        self.touching(id).set_gear(id, true, item.as_ref())
+    fn set_saddle(&mut self, id: i32, item: Option<ItemStack>) -> Result<(), Error> {
+        Ok(self.touching(id).set_gear(id, true, item.as_ref())?)
     }
 
-    fn set_body_gear(&mut self, id: i32, item: Option<ItemStack>) -> Result<(), String> {
-        self.touching(id).set_gear(id, false, item.as_ref())
+    fn set_body_gear(&mut self, id: i32, item: Option<ItemStack>) -> Result<(), Error> {
+        Ok(self.touching(id).set_gear(id, false, item.as_ref())?)
     }
 
-    fn set_touch_button(&mut self, id: i32, text: Option<String>) -> Result<(), String> {
+    fn set_touch_button(&mut self, id: i32, text: Option<String>) -> Result<(), Error> {
         if text.as_ref().is_some_and(|t| t.chars().count() > 64 || t.chars().any(char::is_control)) {
             return Err("a button holds up to 64 characters in one line".into());
         }
-        self.touching(id).set_touch_button(id, text)
+        Ok(self.touching(id).set_touch_button(id, text)?)
     }
 
     fn touch_button(&mut self, id: i32) -> Option<String> {
@@ -4815,8 +4891,8 @@ impl server::Host for State {
         self.host().raids(dimension)
     }
 
-    fn start_raid(&mut self, at: BlockPos, omen: u32) -> Result<Raid, String> {
-        self.host().start_raid(at, omen)
+    fn start_raid(&mut self, at: BlockPos, omen: u32) -> Result<Raid, Error> {
+        Ok(self.host().start_raid(at, omen)?)
     }
 
     fn stop_raid(&mut self, dimension: Dimension, id: i32) -> bool {
@@ -4827,87 +4903,89 @@ impl server::Host for State {
         self.host().dragon_fight(dimension)
     }
 
-    fn respawn_dragon(&mut self, dimension: Dimension) -> Result<(), String> {
-        self.host().respawn_dragon(dimension)
+    fn respawn_dragon(&mut self, dimension: Dimension) -> Result<(), Error> {
+        Ok(self.host().respawn_dragon(dimension)?)
     }
 
     fn get_spawning(&mut self, dimension: Dimension, group: SpawnGroup) -> Spawning {
         self.lightly().spawning(dimension, group)
     }
 
-    fn set_spawning(&mut self, dimension: Dimension, group: SpawnGroup, to: Option<Spawning>) -> Result<(), String> {
+    fn set_spawning(&mut self, dimension: Dimension, group: SpawnGroup, to: Option<Spawning>) -> Result<(), Error> {
         let deed = self.host().set_spawning(dimension, group, to)?;
         self.did(deed, to.is_some());
         Ok(())
     }
 
-    fn find_way(&mut self, id: i32, to: Vec3) -> Result<FoundWay, String> {
+    fn find_way(&mut self, id: i32, to: Vec3) -> Result<FoundWay, Error> {
         if ![to.x, to.y, to.z].iter().all(|c| c.is_finite()) {
             return Err("that is no place".into());
         }
-        self.touching(id).find_way(id, to)
+        Ok(self.touching(id).find_way(id, to)?)
     }
 
-    fn select(&mut self, selector: String, at: Location, by: Option<i32>) -> Result<Vec<Entity>, String> {
+    fn select(&mut self, selector: String, at: Location, by: Option<i32>) -> Result<Vec<Entity>, Error> {
         if !sane(at) {
             return Err("that is no place in a world".into());
         }
-        self.host().select(&selector, at, by)
+        Ok(self.host().select(&selector, at, by)?)
     }
 
     fn spawn_reason(&mut self, id: i32) -> Option<String> {
         self.touching(id).spawn_reason(id).map(str::to_string)
     }
 
-    fn walk_to(&mut self, id: i32, to: Vec3, speed: f64) -> Result<bool, String> {
+    fn walk_to(&mut self, id: i32, to: Vec3, speed: f64) -> Result<bool, Error> {
         if ![to.x, to.y, to.z, speed].iter().all(|c| c.is_finite()) {
             return Err("that is no place or speed".into());
         }
-        self.touching(id).walk_to(id, to, speed.clamp(0.0, 10.0))
+        Ok(self.touching(id).walk_to(id, to, speed.clamp(0.0, 10.0))?)
     }
 
     fn is_walking(&mut self, id: i32) -> bool {
         self.touching(id).is_walking(id)
     }
 
-    fn stop_walking(&mut self, id: i32) {
-        self.touching(id).stop_walking(id)
+    fn stop_walking(&mut self, id: i32) -> Result<(), Error> {
+        self.there(id)?;
+        self.touching(id).stop_walking(id);
+        Ok(())
     }
 
-    fn look_at(&mut self, id: i32, at: Vec3) -> Result<(), String> {
+    fn look_at(&mut self, id: i32, at: Vec3) -> Result<(), Error> {
         if ![at.x, at.y, at.z].iter().all(|c| c.is_finite()) {
             return Err("that is no place".into());
         }
-        self.touching(id).look_at(id, at)
+        Ok(self.touching(id).look_at(id, at)?)
     }
 
-    fn swing_arm(&mut self, entity: i32, hand: Hand) -> Result<(), String> {
-        self.touching(entity).swing_arm(entity, hand)
+    fn swing_arm(&mut self, entity: i32, hand: Hand) -> Result<(), Error> {
+        Ok(self.touching(entity).swing_arm(entity, hand)?)
     }
 
-    fn spawn_npc(&mut self, at: Location, npc: Npc) -> Result<i32, String> {
+    fn spawn_npc(&mut self, at: Location, npc: Npc) -> Result<i32, Error> {
         if !sane(at) {
             return Err("that position is outside the world".into());
         }
         let plugin = self.id.clone();
-        self.host().spawn_npc(&plugin, at, &npc)
+        Ok(self.host().spawn_npc(&plugin, at, &npc)?)
     }
 
     fn get_npc(&mut self, entity: i32) -> Option<Npc> {
         self.touching(entity).npc(entity)
     }
 
-    fn set_npc(&mut self, entity: i32, npc: Npc) -> Result<(), String> {
+    fn set_npc(&mut self, entity: i32, npc: Npc) -> Result<(), Error> {
         let plugin = self.id.clone();
-        self.touching(entity).set_npc(&plugin, entity, &npc)
+        Ok(self.touching(entity).set_npc(&plugin, entity, &npc)?)
     }
 
     fn attack_target(&mut self, id: i32) -> Option<i32> {
         self.touching(id).attack_target(id)
     }
 
-    fn set_attack_target(&mut self, id: i32, target: Option<i32>) -> Result<(), String> {
-        self.host().set_attack_target(id, target)
+    fn set_attack_target(&mut self, id: i32, target: Option<i32>) -> Result<(), Error> {
+        Ok(self.host().set_attack_target(id, target)?)
     }
 
     fn attribute(&mut self, entity: i32, name: String) -> Option<f64> {
@@ -4918,16 +4996,16 @@ impl server::Host for State {
         self.touching(entity).enchantment_level(entity, &id)
     }
 
-    fn set_task(&mut self, id: i32, task: Option<MobTask>) -> Result<(), String> {
-        self.host().set_task(id, task.as_ref())
+    fn set_task(&mut self, id: i32, task: Option<MobTask>) -> Result<(), Error> {
+        Ok(self.host().set_task(id, task.as_ref())?)
     }
 
-    fn get_task(&mut self, id: i32) -> Option<MobTask> {
+    fn task(&mut self, id: i32) -> Option<MobTask> {
         self.touching(id).get_task(id)
     }
 
-    fn set_fighter(&mut self, id: i32, fighter: Option<Fighter>) -> Result<(), String> {
-        self.host().set_fighter(id, fighter.as_ref())
+    fn set_fighter(&mut self, id: i32, fighter: Option<Fighter>) -> Result<(), Error> {
+        Ok(self.host().set_fighter(id, fighter.as_ref())?)
     }
 
     fn get_fighter(&mut self, id: i32) -> Option<Fighter> {
@@ -4938,56 +5016,55 @@ impl server::Host for State {
         self.touching(entity).get_breath(entity)
     }
 
-    fn set_breath(&mut self, entity: i32, ticks: u32) -> Result<(), String> {
-        self.touching(entity).set_breath(entity, ticks)
+    fn set_breath(&mut self, entity: i32, ticks: u32) -> Result<(), Error> {
+        Ok(self.touching(entity).set_breath(entity, ticks)?)
     }
 
-    fn get_absorption(&mut self, entity: i32) -> f32 {
+    fn absorption(&mut self, entity: i32) -> f32 {
         self.touching(entity).get_absorption(entity)
     }
 
-    fn set_absorption(&mut self, entity: i32, half_hearts: f32) -> Result<(), String> {
+    fn set_absorption(&mut self, entity: i32, half_hearts: f32) -> Result<(), Error> {
         if !(0.0..=2048.0).contains(&half_hearts) {
             return Err("that is no number of half hearts (0 to 2048)".into());
         }
-        self.touching(entity).set_absorption(entity, half_hearts)
+        Ok(self.touching(entity).set_absorption(entity, half_hearts)?)
     }
 
     fn rest_after_hurt(&mut self, entity: i32) -> Option<u32> {
         self.touching(entity).rest_after_hurt(entity)
     }
 
-    fn set_rest_after_hurt(&mut self, entity: i32, ticks: Option<u32>) -> Result<(), String> {
+    fn set_rest_after_hurt(&mut self, entity: i32, ticks: Option<u32>) -> Result<(), Error> {
         if ticks.is_some_and(|t| t > 200) {
             return Err("at most 200 ticks".into());
         }
-        self.touching(entity).set_rest_after_hurt(entity, ticks)
+        Ok(self.touching(entity).set_rest_after_hurt(entity, ticks)?)
     }
 
-    fn set_attribute(&mut self, entity: i32, name: String, base: f64) -> Result<(), String> {
+    fn set_attribute(&mut self, entity: i32, name: String, base: f64) -> Result<(), Error> {
         if !base.is_finite() {
             return Err("that is no value".into());
         }
-        self.touching(entity).set_attribute(entity, &name, base)
+        Ok(self.touching(entity).set_attribute(entity, &name, base)?)
     }
 
-    fn add_velocity(&mut self, id: i32, by: Vec3) {
-        if [by.x, by.y, by.z].iter().all(|c| c.is_finite()) {
-            let c = |c: f64| c.clamp(-10.0, 10.0);
-            self.touching(id).add_velocity(id, Vec3 { x: c(by.x), y: c(by.y), z: c(by.z) })
-        }
+    fn add_velocity(&mut self, id: i32, by: Vec3) -> Result<(), Error> {
+        let by = a_way(by)?;
+        self.there(id)?;
+        self.touching(id).add_velocity(id, by);
+        Ok(())
     }
 
     fn on_ground(&mut self, id: i32) -> bool {
         self.touching(id).on_ground(id)
     }
 
-    fn set_velocity(&mut self, id: i32, v: Vec3) {
-        if [v.x, v.y, v.z].iter().all(|c| c.is_finite()) {
-            // Faster than this and clients (and vanilla) stop believing it.
-            let c = |c: f64| c.clamp(-10.0, 10.0);
-            self.touching(id).set_velocity(id, Vec3 { x: c(v.x), y: c(v.y), z: c(v.z) })
-        }
+    fn set_velocity(&mut self, id: i32, v: Vec3) -> Result<(), Error> {
+        let v = a_way(v)?;
+        self.there(id)?;
+        self.touching(id).set_velocity(id, v);
+        Ok(())
     }
 
     fn set_on_fire(&mut self, id: i32, ticks: u32) -> bool {
@@ -5012,12 +5089,12 @@ impl server::Host for State {
         near.raycast(start, direction, distance, stops, ignore)
     }
 
-    fn set_item_entity(&mut self, id: i32, item: ItemStack) -> Result<(), String> {
-        self.touching(id).set_item_entity(id, &item)
+    fn set_item_entity(&mut self, id: i32, item: ItemStack) -> Result<(), Error> {
+        Ok(self.touching(id).set_item_entity(id, &item)?)
     }
 
-    fn mount(&mut self, id: i32, vehicle: i32) -> Result<(), String> {
-        self.host().mount(id, vehicle)
+    fn mount(&mut self, id: i32, vehicle: i32) -> Result<(), Error> {
+        Ok(self.host().mount(id, vehicle)?)
     }
 
     fn dismount(&mut self, id: i32) -> bool {
@@ -5036,36 +5113,36 @@ impl server::Host for State {
         self.meeting(player).held_keys(player)
     }
 
-    fn spawn_model(&mut self, model: String, at: Location, pose: ModelPose) -> Result<i32, String> {
+    fn spawn_model(&mut self, model: String, at: Location, pose: ModelPose) -> Result<i32, Error> {
         // A bare name is the plugin's own model; another plugin's is that plugin's to use.
         let id = if model.contains(':') { model } else { format!("{}:{model}", self.id) };
         if id.split_once(':').is_none_or(|(ns, _)| ns != self.id) {
-            return Err(format!("{id} is not a model of this plugin's own"));
+            return Err(format!("{id} is not a model of this plugin's own").into());
         }
         if ![at.x, at.y, at.z].iter().all(|c| c.is_finite()) || !pose.x.is_finite() || !pose.y.is_finite() {
             return Err("the place and pose must be numbers".into());
         }
-        self.around(at.dimension, [at.x, at.z], 1.0).spawn_model(&id, at, pose)
+        Ok(self.around(at.dimension, [at.x, at.z], 1.0).spawn_model(&id, at, pose)?)
     }
 
-    fn pose_model(&mut self, id: i32, pose: ModelPose) -> Result<(), String> {
+    fn pose_model(&mut self, id: i32, pose: ModelPose) -> Result<(), Error> {
         self.own_model(id)?;
         if !pose.x.is_finite() || !pose.y.is_finite() {
             return Err("the pose must be numbers".into());
         }
-        self.touching(id).pose_model(id, pose)
+        Ok(self.touching(id).pose_model(id, pose)?)
     }
 
-    fn spin_model(&mut self, id: i32, axis: ModelAxis, degrees: f32) -> Result<(), String> {
+    fn spin_model(&mut self, id: i32, axis: ModelAxis, degrees: f32) -> Result<(), Error> {
         self.own_model(id)?;
         if !degrees.is_finite() {
             return Err("the spin must be a number".into());
         }
         let max = super::models::MAX_SPIN;
-        self.touching(id).spin_model(id, axis, degrees.clamp(-max, max))
+        Ok(self.touching(id).spin_model(id, axis, degrees.clamp(-max, max))?)
     }
 
-    fn play_animation(&mut self, entity: i32, name: String) -> Result<(), String> {
+    fn play_animation(&mut self, entity: i32, name: String) -> Result<(), Error> {
         // (A mob's are its own, whoever plays them.)
         let name = if name.contains(':') {
             name
@@ -5077,101 +5154,101 @@ impl server::Host for State {
         Ok(())
     }
 
-    fn stop_animation(&mut self, entity: i32) -> Result<(), String> {
+    fn stop_animation(&mut self, entity: i32) -> Result<(), Error> {
         self.touching(entity).play_animation(entity, None)?;
         self.did(Deed::Moves(entity), false);
         Ok(())
     }
 
-    fn get_block(&mut self, pos: BlockPos) -> String {
+    fn block(&mut self, pos: BlockPos) -> String {
         self.seeing(pos.dimension, pos.x, pos.z).get_block(pos)
     }
 
-    fn set_block(&mut self, pos: BlockPos, block: String) -> Result<(), String> {
-        self.changing(pos).set_block(pos, &block)
+    fn set_block(&mut self, pos: BlockPos, block: String) -> Result<(), Error> {
+        Ok(self.changing(pos).set_block(pos, &block)?)
     }
 
-    fn fill_blocks(&mut self, from: BlockPos, to: BlockPos, block: String) -> Result<u32, String> {
-        self.host().fill_blocks(from, to, &block)
+    fn fill_blocks(&mut self, from: BlockPos, to: BlockPos, block: String) -> Result<u32, Error> {
+        Ok(self.host().fill_blocks(from, to, &block)?)
     }
 
-    fn read_blocks(&mut self, from: BlockPos, to: BlockPos) -> Result<BlockArea, String> {
-        self.looking_between(from, to, |h| h.read_blocks(from, to))
+    fn read_blocks(&mut self, from: BlockPos, to: BlockPos) -> Result<BlockArea, Error> {
+        Ok(self.looking_between(from, to, |h| h.read_blocks(from, to))?)
     }
 
-    fn set_blocks(&mut self, at: BlockPos, area: BlockArea, how: AreaPlacing) -> Result<u32, String> {
-        self.build(|h| h.set_blocks(at, &area, how))
+    fn set_blocks(&mut self, at: BlockPos, area: BlockArea, how: AreaPlacing) -> Result<u32, Error> {
+        Ok(self.build(|h| h.set_blocks(at, &area, how))?)
     }
 
-    fn turned_block(&mut self, block: String, turn: TemplateTurn, mirror: TemplateMirror) -> Result<String, String> {
-        self.host().turned_block(&block, turn, mirror)
+    fn turned_block(&mut self, block: String, turn: TemplateTurn, mirror: TemplateMirror) -> Result<String, Error> {
+        Ok(self.host().turned_block(&block, turn, mirror)?)
     }
 
-    fn set_block_property(&mut self, pos: BlockPos, name: String, value: String) -> Result<(), String> {
-        self.changing(pos).set_block_property(pos, &name, &value)
+    fn set_block_property(&mut self, pos: BlockPos, name: String, value: String) -> Result<(), Error> {
+        Ok(self.changing(pos).set_block_property(pos, &name, &value)?)
     }
 
     fn whole_block(&mut self, pos: BlockPos) -> Vec<BlockPos> {
         self.beside(pos).whole_block(pos)
     }
 
-    fn sit_down(&mut self, entity: i32, pos: BlockPos, seat: u32) -> Result<(), String> {
-        self.host().sit_down(entity, pos, seat)
+    fn sit_down(&mut self, entity: i32, pos: BlockPos, seat: u32) -> Result<(), Error> {
+        Ok(self.host().sit_down(entity, pos, seat)?)
     }
 
     fn sitters(&mut self, pos: BlockPos) -> Vec<Option<i32>> {
         self.host().sitters(pos)
     }
 
-    fn sit_at(&mut self, entity: i32, at: Location) -> Result<(), String> {
+    fn sit_at(&mut self, entity: i32, at: Location) -> Result<(), Error> {
         if ![at.x, at.y, at.z].iter().all(|v| v.is_finite()) {
             return Err("not a position".into());
         }
         let turn = |v: f32| if v.is_finite() { v } else { 0.0 };
         let at = Location { yaw: turn(at.yaw), pitch: turn(at.pitch), ..at };
-        self.host().sit_at(entity, at)
+        Ok(self.host().sit_at(entity, at)?)
     }
 
-    fn set_pose(&mut self, player: i32, pose: Option<BodyPose>) -> Result<(), String> {
+    fn set_pose(&mut self, player: i32, pose: Option<BodyPose>) -> Result<(), Error> {
         self.host().set_pose(player, pose)?;
         self.did(Deed::Flat(player), pose.is_some());
         Ok(())
     }
 
-    fn get_pose(&mut self, player: i32) -> Option<BodyPose> {
+    fn pose(&mut self, player: i32) -> Option<BodyPose> {
         self.meeting(player).pose(player)
     }
 
-    fn spawn_structure(&mut self, blocks: Vec<StructureBlock>, at: Location) -> Result<i32, String> {
+    fn spawn_structure(&mut self, blocks: Vec<StructureBlock>, at: Location) -> Result<i32, Error> {
         if ![at.x, at.y, at.z].iter().all(|v| v.is_finite()) {
             return Err("not a position".into());
         }
-        self.host().spawn_structure(&blocks, at)
+        Ok(self.host().spawn_structure(&blocks, at)?)
     }
 
-    fn lift_structure(&mut self, blocks: Vec<BlockPos>, middle: BlockPos) -> Result<i32, String> {
-        self.host().lift_structure(&blocks, middle)
+    fn lift_structure(&mut self, blocks: Vec<BlockPos>, middle: BlockPos) -> Result<i32, Error> {
+        Ok(self.host().lift_structure(&blocks, middle)?)
     }
 
-    fn drive_structure(&mut self, id: i32, motion: StructureMotion) -> Result<(), String> {
+    fn drive_structure(&mut self, id: i32, motion: StructureMotion) -> Result<(), Error> {
         let StructureMotion { velocity: v, axis: a, degrees } = motion;
         if ![v.x, v.y, v.z, a.x, a.y, a.z, degrees].iter().all(|v| v.is_finite()) {
             return Err("not a motion".into());
         }
         // As fast as anything a player can follow, and no more than half round in a tick.
         let velocity = Vec3 { x: v.x.clamp(-10.0, 10.0), y: v.y.clamp(-10.0, 10.0), z: v.z.clamp(-10.0, 10.0) };
-        self.host().drive_structure(id, StructureMotion { velocity, axis: a, degrees: degrees.clamp(-180.0, 180.0) })
+        Ok(self.host().drive_structure(id, StructureMotion { velocity, axis: a, degrees: degrees.clamp(-180.0, 180.0) })?)
     }
 
-    fn move_structure(&mut self, id: i32, to: Vec3, turn: Turn, ticks: u32) -> Result<(), String> {
+    fn move_structure(&mut self, id: i32, to: Vec3, turn: Turn, ticks: u32) -> Result<(), Error> {
         if ![to.x, to.y, to.z, turn.x, turn.y, turn.z, turn.w].iter().all(|v| v.is_finite()) {
             return Err("not a position".into());
         }
-        self.host().move_structure(id, to, turn, ticks)
+        Ok(self.host().move_structure(id, to, turn, ticks)?)
     }
 
-    fn land_structure(&mut self, id: i32) -> Result<(), String> {
-        self.host().land_structure(id)
+    fn land_structure(&mut self, id: i32) -> Result<(), Error> {
+        Ok(self.host().land_structure(id)?)
     }
 
     fn get_structure(&mut self, id: i32) -> Option<Structure> {
@@ -5186,16 +5263,16 @@ impl server::Host for State {
         self.lightly().structures()
     }
 
-    fn set_structure_clicks(&mut self, id: i32, blocks: StructureClicks) -> Result<(), String> {
-        self.host().set_structure_clicks(id, &blocks)
+    fn set_structure_clicks(&mut self, id: i32, blocks: StructureClicks) -> Result<(), Error> {
+        Ok(self.host().set_structure_clicks(id, &blocks)?)
     }
 
-    fn set_structure_solid(&mut self, id: i32, solid: bool) -> Result<(), String> {
-        self.host().set_structure_solid(id, solid)
+    fn set_structure_solid(&mut self, id: i32, solid: bool) -> Result<(), Error> {
+        Ok(self.host().set_structure_solid(id, solid)?)
     }
 
-    fn set_structure_hoppers(&mut self, id: i32, reach: bool) -> Result<(), String> {
-        self.host().set_structure_hoppers(id, reach)
+    fn set_structure_hoppers(&mut self, id: i32, reach: bool) -> Result<(), Error> {
+        Ok(self.host().set_structure_hoppers(id, reach)?)
     }
 
     fn structure_standing(&mut self, id: i32) -> Vec<i32> {
@@ -5221,32 +5298,32 @@ impl server::Host for State {
         self.host().structure_block_at(pos)
     }
 
-    fn set_structure_block(&mut self, pos: StructurePos, block: Option<String>) -> Result<(), String> {
-        self.host().set_structure_block(pos, block.as_deref())
+    fn set_structure_block(&mut self, pos: StructurePos, block: Option<String>) -> Result<(), Error> {
+        Ok(self.host().set_structure_block(pos, block.as_deref())?)
     }
 
     fn structure_container(&mut self, pos: StructurePos) -> Option<Vec<Option<ItemStack>>> {
         self.host().structure_container(pos)
     }
 
-    fn set_structure_slot(&mut self, pos: StructurePos, slot: u32, item: Option<ItemStack>) -> Result<(), String> {
-        self.host().set_structure_slot(pos, slot, item.as_ref())
+    fn set_structure_slot(&mut self, pos: StructurePos, slot: u32, item: Option<ItemStack>) -> Result<(), Error> {
+        Ok(self.host().set_structure_slot(pos, slot, item.as_ref())?)
     }
 
-    fn structure_insert(&mut self, pos: StructurePos, item: ItemStack, side: Option<Direction>) -> Result<Option<ItemStack>, String> {
-        self.host().structure_insert(pos, &item, side)
+    fn structure_insert(&mut self, pos: StructurePos, item: ItemStack, side: Option<Direction>) -> Result<Option<ItemStack>, Error> {
+        Ok(self.host().structure_insert(pos, &item, side)?)
     }
 
-    fn structure_extract(&mut self, pos: StructurePos, id: Option<String>, count: u8, side: Option<Direction>) -> Result<Option<ItemStack>, String> {
-        self.host().structure_extract(pos, id.as_deref(), count, side)
+    fn structure_extract(&mut self, pos: StructurePos, id: Option<String>, count: u8, side: Option<Direction>) -> Result<Option<ItemStack>, Error> {
+        Ok(self.host().structure_extract(pos, id.as_deref(), count, side)?)
     }
 
     fn structure_data(&mut self, pos: StructurePos) -> Option<String> {
         self.host().structure_data(pos)
     }
 
-    fn merge_structure_data(&mut self, pos: StructurePos, data: String) -> Result<(), String> {
-        self.host().merge_structure_data(pos, &data)
+    fn merge_structure_data(&mut self, pos: StructurePos, data: String) -> Result<(), Error> {
+        Ok(self.host().merge_structure_data(pos, &data)?)
     }
 
     fn get_fluid(&mut self, pos: BlockPos) -> Option<Fluid> {
@@ -5257,17 +5334,17 @@ impl server::Host for State {
         self.changing(pos).take_fluid(pos)
     }
 
-    fn place_fluid(&mut self, pos: BlockPos, fluid: String) -> Result<bool, String> {
-        self.changing(pos).place_fluid(pos, &fluid)
+    fn place_fluid(&mut self, pos: BlockPos, fluid: String) -> Result<bool, Error> {
+        Ok(self.changing(pos).place_fluid(pos, &fluid)?)
     }
 
     fn break_block(&mut self, pos: BlockPos, drops: bool) -> bool {
         self.changing(pos).break_block(pos, drops)
     }
 
-    fn break_block_as(&mut self, player: i32, pos: BlockPos) -> Result<(), String> {
+    fn break_block_as(&mut self, player: i32, pos: BlockPos) -> Result<(), Error> {
         let id = self.id.clone();
-        self.host().break_block_as(&id, player, pos)
+        Ok(self.host().break_block_as(&id, player, pos)?)
     }
 
     fn block_data(&mut self, pos: BlockPos) -> Option<String> {
@@ -5278,18 +5355,18 @@ impl server::Host for State {
         self.beside(pos).sign_lines(pos, back)
     }
 
-    fn set_sign_lines(&mut self, pos: BlockPos, lines: Vec<String>, back: bool) -> Result<(), String> {
-        self.changing(pos).set_sign_lines(pos, &lines, back)
+    fn set_sign_lines(&mut self, pos: BlockPos, lines: Vec<String>, back: bool) -> Result<(), Error> {
+        Ok(self.changing(pos).set_sign_lines(pos, &lines, back)?)
     }
 
-    fn get_data(&mut self, on: DataHolder, key: String) -> Option<String> {
+    fn data(&mut self, on: DataHolder, key: String) -> Option<String> {
         let id = self.id.clone();
         self.keeping(on).get_data(&id, on, &key)
     }
 
-    fn set_data(&mut self, on: DataHolder, key: String, value: Option<String>) -> Result<(), String> {
+    fn set_data(&mut self, on: DataHolder, key: String, value: Option<String>) -> Result<(), Error> {
         let id = self.id.clone();
-        self.keeping(on).set_data(&id, on, &key, value.as_deref())
+        Ok(self.keeping(on).set_data(&id, on, &key, value.as_deref())?)
     }
 
     fn data_keys(&mut self, on: DataHolder) -> Vec<String> {
@@ -5301,40 +5378,40 @@ impl server::Host for State {
         self.meeting(player).item_in_use(player)
     }
 
-    fn wear_item(&mut self, player: i32, hand: Hand, amount: u16) -> Result<bool, String> {
-        self.host().wear_item(player, hand, amount)
+    fn wear_item(&mut self, player: i32, hand: Hand, amount: u16) -> Result<bool, Error> {
+        Ok(self.host().wear_item(player, hand, amount)?)
     }
 
     fn cursor_item(&mut self, player: i32) -> Option<ItemStack> {
         self.meeting(player).cursor_item(player)
     }
 
-    fn set_cursor_item(&mut self, player: i32, item: Option<ItemStack>) -> Result<(), String> {
-        self.meeting(player).set_cursor_item(player, item.as_ref())
+    fn set_cursor_item(&mut self, player: i32, item: Option<ItemStack>) -> Result<(), Error> {
+        Ok(self.meeting(player).set_cursor_item(player, item.as_ref())?)
     }
 
-    fn boost_glide(&mut self, player: i32, rocket: Option<ItemStack>) -> Result<i32, String> {
-        self.host().boost_glide(player, rocket.as_ref())
+    fn boost_glide(&mut self, player: i32, rocket: Option<ItemStack>) -> Result<i32, Error> {
+        Ok(self.host().boost_glide(player, rocket.as_ref())?)
     }
 
     fn attack_strength(&mut self, player: i32) -> f32 {
         self.meeting(player).attack_strength(player)
     }
 
-    fn set_item_cooldown(&mut self, player: i32, item: String, ticks: u32) -> Result<(), String> {
-        self.meeting(player).set_item_cooldown(player, &item, ticks)
+    fn set_item_cooldown(&mut self, player: i32, item: String, ticks: u32) -> Result<(), Error> {
+        Ok(self.meeting(player).set_item_cooldown(player, &item, ticks)?)
     }
 
     fn item_cooldown(&mut self, player: i32, item: String) -> u32 {
         self.meeting(player).item_cooldown(player, &item)
     }
 
-    fn shoot(&mut self, shooter: i32, shot: Shot) -> Result<i32, String> {
-        self.host().shoot(shooter, &shot)
+    fn shoot(&mut self, shooter: i32, shot: Shot) -> Result<i32, Error> {
+        Ok(self.host().shoot(shooter, &shot)?)
     }
 
-    fn merge_block_data(&mut self, pos: BlockPos, data: String) -> Result<(), String> {
-        self.changing(pos).merge_block_data(pos, &data)
+    fn merge_block_data(&mut self, pos: BlockPos, data: String) -> Result<(), Error> {
+        Ok(self.changing(pos).merge_block_data(pos, &data)?)
     }
 
     fn highest_block(&mut self, dimension: Dimension, x: i32, z: i32) -> Option<i32> {
@@ -5345,27 +5422,27 @@ impl server::Host for State {
         self.beside(pos).redstone_power(pos).min(15)
     }
 
-    fn set_redstone_output(&mut self, pos: BlockPos, power: u8) -> Result<(), String> {
+    fn set_redstone_output(&mut self, pos: BlockPos, power: u8) -> Result<(), Error> {
         if power > 15 {
-            return Err(format!("redstone power is 0 to 15, not {power}"));
+            return Err(format!("redstone power is 0 to 15, not {power}").into());
         }
         // Only a block of the plugin's own: another plugin's machine is that plugin's to run.
         let block = self.seeing(pos.dimension, pos.x, pos.z).get_block(pos);
         if !block.split('[').next().is_some_and(|id| id.split_once(':').is_some_and(|(ns, _)| ns == self.id)) {
-            return Err(format!("{block} is not a block of this plugin's own"));
+            return Err(format!("{block} is not a block of this plugin's own").into());
         }
-        self.changing(pos).set_redstone_output(pos, power)
+        Ok(self.changing(pos).set_redstone_output(pos, power)?)
     }
 
-    fn set_side_redstone_output(&mut self, pos: BlockPos, side: Direction, power: u8) -> Result<(), String> {
+    fn set_side_redstone_output(&mut self, pos: BlockPos, side: Direction, power: u8) -> Result<(), Error> {
         if power > 15 {
-            return Err(format!("redstone power is 0 to 15, not {power}"));
+            return Err(format!("redstone power is 0 to 15, not {power}").into());
         }
         let block = self.seeing(pos.dimension, pos.x, pos.z).get_block(pos);
         if !block.split('[').next().is_some_and(|id| id.split_once(':').is_some_and(|(ns, _)| ns == self.id)) {
-            return Err(format!("{block} is not a block of this plugin's own"));
+            return Err(format!("{block} is not a block of this plugin's own").into());
         }
-        self.changing(pos).set_side_redstone_output(pos, side, power)
+        Ok(self.changing(pos).set_side_redstone_output(pos, side, power)?)
     }
 
     fn side_redstone_power(&mut self, pos: BlockPos, side: Direction) -> u8 {
@@ -5376,8 +5453,8 @@ impl server::Host for State {
         self.seeing(pos.dimension, pos.x, pos.z).biome(pos)
     }
 
-    fn set_biome(&mut self, from: BlockPos, to: BlockPos, biome: String) -> Result<u32, String> {
-        self.host().set_biome(from, to, &biome)
+    fn set_biome(&mut self, from: BlockPos, to: BlockPos, biome: String) -> Result<u32, Error> {
+        Ok(self.host().set_biome(from, to, &biome)?)
     }
 
     fn light(&mut self, pos: BlockPos) -> Option<LightLevel> {
@@ -5389,59 +5466,59 @@ impl server::Host for State {
         self.host().templates()
     }
 
-    fn template_size(&mut self, id: String) -> Result<Vec3, String> {
-        self.host().template_size(&id)
+    fn template_size(&mut self, id: String) -> Result<Vec3, Error> {
+        Ok(self.host().template_size(&id)?)
     }
 
-    fn template_blocks(&mut self, id: String, turn: TemplateTurn, mirror: TemplateMirror) -> Result<Vec<(BlockPos, String)>, String> {
-        self.host().template_blocks(&id, turn, mirror)
+    fn template_blocks(&mut self, id: String, turn: TemplateTurn, mirror: TemplateMirror) -> Result<Vec<(BlockPos, String)>, Error> {
+        Ok(self.host().template_blocks(&id, turn, mirror)?)
     }
 
-    fn place_template(&mut self, id: String, at: BlockPos, how: TemplatePlacing) -> Result<(), String> {
-        self.build(|h| h.place_template(&id, at, how))
+    fn place_template(&mut self, id: String, at: BlockPos, how: TemplatePlacing) -> Result<(), Error> {
+        Ok(self.build(|h| h.place_template(&id, at, how))?)
     }
 
-    fn save_template(&mut self, name: String, from: BlockPos, to: BlockPos, entities: bool) -> Result<(), String> {
+    fn save_template(&mut self, name: String, from: BlockPos, to: BlockPos, entities: bool) -> Result<(), Error> {
         let plugin = self.id.clone();
-        self.build(|h| h.save_template(&plugin, &name, from, to, entities))
+        Ok(self.build(|h| h.save_template(&plugin, &name, from, to, entities))?)
     }
 
-    fn read_building(&mut self, file: Vec<u8>) -> Result<Building, String> {
-        self.away_from_the_world(|| super::buildings::read(&file))
+    fn read_building(&mut self, file: Vec<u8>) -> Result<Building, Error> {
+        Ok(self.away_from_the_world(|| super::buildings::read(&file))?)
     }
 
-    fn write_building(&mut self, what: Building, format: BuildingFormat) -> Result<Vec<u8>, String> {
-        self.away_from_the_world(|| super::buildings::write(&what, format))
+    fn write_building(&mut self, what: Building, format: BuildingFormat) -> Result<Vec<u8>, Error> {
+        Ok(self.away_from_the_world(|| super::buildings::write(&what, format))?)
     }
 
-    fn template_building(&mut self, id: String) -> Result<Building, String> {
-        self.away_from_the_world(|| super::buildings::of_template(&id))
+    fn template_building(&mut self, id: String) -> Result<Building, Error> {
+        Ok(self.away_from_the_world(|| super::buildings::of_template(&id))?)
     }
 
-    fn copy_building(&mut self, from: BlockPos, to: BlockPos, entities: bool) -> Result<Building, String> {
-        self.build(|h| h.copy_building(from, to, entities))
+    fn copy_building(&mut self, from: BlockPos, to: BlockPos, entities: bool) -> Result<Building, Error> {
+        Ok(self.build(|h| h.copy_building(from, to, entities))?)
     }
 
-    fn place_building(&mut self, at: BlockPos, what: Building, how: AreaPlacing) -> Result<u32, String> {
-        self.build(|h| h.place_building(at, &what, how))
+    fn place_building(&mut self, at: BlockPos, what: Building, how: AreaPlacing) -> Result<u32, Error> {
+        Ok(self.build(|h| h.place_building(at, &what, how))?)
     }
 
-    fn save_building(&mut self, name: String, what: Building) -> Result<(), String> {
+    fn save_building(&mut self, name: String, what: Building) -> Result<(), Error> {
         let plugin = self.id.clone();
-        self.build(|h| h.save_building(&plugin, &name, &what))
+        Ok(self.build(|h| h.save_building(&plugin, &name, &what))?)
     }
 
-    fn remove_template(&mut self, name: String) -> Result<bool, String> {
+    fn remove_template(&mut self, name: String) -> Result<bool, Error> {
         let plugin = self.id.clone();
-        self.host().remove_template(&plugin, &name)
+        Ok(self.host().remove_template(&plugin, &name)?)
     }
 
-    fn place_feature(&mut self, id: String, at: BlockPos) -> Result<(), String> {
-        self.build(|h| h.place_feature(&id, at))
+    fn place_feature(&mut self, id: String, at: BlockPos) -> Result<(), Error> {
+        Ok(self.build(|h| h.place_feature(&id, at))?)
     }
 
-    fn place_structure(&mut self, id: String, at: BlockPos) -> Result<(), String> {
-        self.build(|h| h.place_structure(&id, at))
+    fn place_structure(&mut self, id: String, at: BlockPos) -> Result<(), Error> {
+        Ok(self.build(|h| h.place_structure(&id, at))?)
     }
 
     fn bone_meal(&mut self, at: BlockPos) -> bool {
@@ -5452,9 +5529,9 @@ impl server::Host for State {
         self.changing(at).random_tick(at)
     }
 
-    fn find_place(&mut self, near: BlockPos, kind: PlaceKind, what: String) -> Result<u32, String> {
+    fn find_place(&mut self, near: BlockPos, kind: PlaceKind, what: String) -> Result<u32, Error> {
         if self.finding >= FINDS_MAX {
-            return Err(format!("{FINDS_MAX} places are looked for already: wait for an answer"));
+            return Err(format!("{FINDS_MAX} places are looked for already: wait for an answer").into());
         }
         let find = self.host().find_place(near, kind, &what)?;
         let (number, tell) = (self.find_next, self.found.0.clone());
@@ -5464,17 +5541,17 @@ impl server::Host for State {
         Ok(number)
     }
 
-    fn points_of_interest(&mut self, near: BlockPos, radius: u32, what: String) -> Result<Vec<PointOfInterest>, String> {
+    fn points_of_interest(&mut self, near: BlockPos, radius: u32, what: String) -> Result<Vec<PointOfInterest>, Error> {
         let far = radius.min(super::POINTS_FAR);
-        self.around(near.dimension, [near.x as f64, near.z as f64], far as f64 + 16.0).points_of_interest(near, far, &what)
+        Ok(self.around(near.dimension, [near.x as f64, near.z as f64], far as f64 + 16.0).points_of_interest(near, far, &what)?)
     }
 
     fn structures_at(&mut self, pos: BlockPos) -> Vec<StructureHere> {
         self.seeing(pos.dimension, pos.x, pos.z).structures_at(pos)
     }
 
-    fn portal_exit(&mut self, pos: BlockPos) -> Result<Option<BlockPos>, String> {
-        self.build(|h| h.portal_exit(pos))
+    fn portal_exit(&mut self, pos: BlockPos) -> Result<Option<BlockPos>, Error> {
+        Ok(self.build(|h| h.portal_exit(pos))?)
     }
 
     fn is_loaded(&mut self, pos: BlockPos) -> bool {
@@ -5499,18 +5576,18 @@ impl server::Host for State {
         }
     }
 
-    fn look_from_afar(&mut self, chunks: Vec<ChunkPos>) -> Result<Vec<ChunkBlocks>, String> {
+    fn look_from_afar(&mut self, chunks: Vec<ChunkPos>) -> Result<Vec<ChunkBlocks>, Error> {
         self.look_from_farther(chunks, 1)
     }
 
-    fn look_from_farther(&mut self, chunks: Vec<ChunkPos>, step: u32) -> Result<Vec<ChunkBlocks>, String> {
+    fn look_from_farther(&mut self, chunks: Vec<ChunkPos>, step: u32) -> Result<Vec<ChunkBlocks>, Error> {
         if !matches!(step, 1 | 2 | 4 | 8 | 16) {
             return Err("columns are 1, 2, 4, 8 or 16 blocks apart".into());
         }
         let Some((line, seen)) = &self.job else { return Err("land is only looked at from afar in a job (start-job): it takes a while".into()) };
         let Some(first) = chunks.first() else { return Ok(Vec::new()) };
         if chunks.len() > AFAR_MAX {
-            return Err(format!("{AFAR_MAX} chunks at a time"));
+            return Err(format!("{AFAR_MAX} chunks at a time").into());
         }
         let reach = MAX_CHUNK / step as i32;
         if chunks.iter().any(|c| !(-reach..=reach).contains(&c.x) || !(-reach..=reach).contains(&c.z)) {
@@ -5520,16 +5597,16 @@ impl server::Host for State {
             return Err("chunks of one dimension at a time".into());
         }
         let until = self.call_started + self.timeout;
-        seen.reads.look_from_afar(first.dimension, &chunks, step, &|| line.stopped() || Instant::now() >= until)
+        Ok(seen.reads.look_from_afar(first.dimension, &chunks, step, &|| line.stopped() || Instant::now() >= until)?)
     }
 
-    fn open_mod_channel(&mut self, channel: String) -> Result<(), String> {
+    fn open_mod_channel(&mut self, channel: String) -> Result<(), Error> {
         self.not_in_a_job()?;
         if self.mod_channels.contains_key(&channel) {
             return Ok(());
         }
         if self.mod_channels.len() >= mods::CHANNELS_MAX {
-            return Err(format!("a plugin has {} channels at most", mods::CHANNELS_MAX));
+            return Err(format!("a plugin has {} channels at most", mods::CHANNELS_MAX).into());
         }
         let (open, new) = mods::open(&channel)?;
         self.mod_channels.insert(channel.clone(), open);
@@ -5543,14 +5620,14 @@ impl server::Host for State {
         self.meeting(player).mod_channels(player)
     }
 
-    fn send_to_mod(&mut self, player: i32, channel: String, data: Vec<u8>) -> Result<(), String> {
+    fn send_to_mod(&mut self, player: i32, channel: String, data: Vec<u8>) -> Result<(), Error> {
         if !self.mod_channels.contains_key(&channel) {
-            return Err(format!("the plugin has not opened the channel {channel} (open-mod-channel)"));
+            return Err(format!("the plugin has not opened the channel {channel} (open-mod-channel)").into());
         }
         if data.len() > mods::DATA_MAX {
-            return Err(format!("that is more than {} bytes", mods::DATA_MAX));
+            return Err(format!("that is more than {} bytes", mods::DATA_MAX).into());
         }
-        self.host().send_to_mod(player, &channel, data)
+        Ok(self.host().send_to_mod(player, &channel, data)?)
     }
 
     fn saved_regions(&mut self, dimension: Dimension) -> Vec<(i32, i32)> {
@@ -5574,57 +5651,61 @@ impl server::Host for State {
         }
     }
 
-    fn show_picture(&mut self, player: i32, id: String, picture: ScreenPicture) -> Result<(), String> {
+    fn show_picture(&mut self, player: i32, id: String, picture: ScreenPicture) -> Result<(), Error> {
         super::pictures::check(&picture)?;
         let plugin = self.id.clone();
-        self.meeting(player).show_picture(&plugin, player, &id, &picture)
+        Ok(self.meeting(player).show_picture(&plugin, player, &id, &picture)?)
     }
 
-    fn hide_picture(&mut self, player: i32, id: String) {
+    fn hide_picture(&mut self, player: i32, id: String) -> Result<(), Error> {
+        self.here(player)?;
         let plugin = self.id.clone();
-        self.meeting(player).hide_picture(&plugin, player, &id)
+        self.meeting(player).hide_picture(&plugin, player, &id);
+        Ok(())
     }
 
-    fn show_full_picture(&mut self, player: i32, picture: FullPicture) -> Result<(), String> {
+    fn show_full_picture(&mut self, player: i32, picture: FullPicture) -> Result<(), Error> {
         let plugin = self.id.clone();
-        self.meeting(player).show_full_picture(&plugin, player, picture)
+        Ok(self.meeting(player).show_full_picture(&plugin, player, picture)?)
     }
 
-    fn hide_full_picture(&mut self, player: i32) {
+    fn hide_full_picture(&mut self, player: i32) -> Result<(), Error> {
+        self.here(player)?;
         let plugin = self.id.clone();
-        self.meeting(player).hide_full_picture(&plugin, player)
+        self.meeting(player).hide_full_picture(&plugin, player);
+        Ok(())
     }
 
     fn can_show_pictures(&mut self, player: i32) -> bool {
         self.meeting(player).can_show_pictures(player)
     }
 
-    fn new_map(&mut self) -> Result<i32, String> {
+    fn new_map(&mut self) -> Result<i32, Error> {
         let plugin = self.id.clone();
-        self.host().new_map(&plugin)
+        Ok(self.host().new_map(&plugin)?)
     }
 
-    fn draw_map(&mut self, map: i32, x: u8, y: u8, width: u8, height: u8, pixels: Vec<u32>) -> Result<(), String> {
+    fn draw_map(&mut self, map: i32, x: u8, y: u8, width: u8, height: u8, pixels: Vec<u32>) -> Result<(), Error> {
         let (w, h) = (width as usize, height as usize);
         if w == 0 || h == 0 || x as usize + w > 128 || y as usize + h > 128 {
-            return Err(format!("a map is 128 by 128 pixels: {width}x{height} at {x},{y} does not fit"));
+            return Err(format!("a map is 128 by 128 pixels: {width}x{height} at {x},{y} does not fit").into());
         }
         if pixels.len() != w * h {
-            return Err(format!("{width}x{height} is {} pixels, not {}", w * h, pixels.len()));
+            return Err(format!("{width}x{height} is {} pixels, not {}", w * h, pixels.len()).into());
         }
         let plugin = self.id.clone();
-        self.host().draw_map(&plugin, map, x, y, width, &pixels)
+        Ok(self.host().draw_map(&plugin, map, x, y, width, &pixels)?)
     }
 
-    fn set_map_markers(&mut self, map: i32, markers: Vec<MapMarker>) -> Result<(), String> {
+    fn set_map_markers(&mut self, map: i32, markers: Vec<MapMarker>) -> Result<(), Error> {
         if markers.len() > 64 {
-            return Err(format!("a map holds at most 64 markers, not {}", markers.len()));
+            return Err(format!("a map holds at most 64 markers, not {}", markers.len()).into());
         }
         if markers.iter().any(|m| !m.x.is_finite() || !m.y.is_finite() || !m.rotation.is_finite()) {
             return Err("a marker's place and rotation must be numbers".into());
         }
         let plugin = self.id.clone();
-        self.host().set_map_markers(&plugin, map, &markers)
+        Ok(self.host().set_map_markers(&plugin, map, &markers)?)
     }
 
     fn items(&mut self) -> Vec<ItemInfo> {
@@ -5639,22 +5720,22 @@ impl server::Host for State {
         if self.host.there() { super::lists::recipes_using(&item) } else { Vec::new() }
     }
 
-    fn would_make(&mut self, place: RecipePlace, items: Vec<Option<ItemStack>>, width: u8) -> Result<Vec<Product>, String> {
+    fn would_make(&mut self, place: RecipePlace, items: Vec<Option<ItemStack>>, width: u8) -> Result<Vec<Product>, Error> {
         if !self.host.there() {
             return Ok(Vec::new());
         }
-        super::lists::would_make(place, &items, width)
+        Ok(super::lists::would_make(place, &items, width)?)
     }
 
     fn loot_tables(&mut self) -> Vec<String> {
         if self.host.there() { super::finds::tables() } else { Vec::new() }
     }
 
-    fn loot_of(&mut self, table: String) -> Result<Vec<LootLine>, String> {
+    fn loot_of(&mut self, table: String) -> Result<Vec<LootLine>, Error> {
         if !self.host.there() {
             return Err("the server is not running yet".into());
         }
-        super::finds::lines(&table).ok_or_else(|| super::near::of("loot table", &table, "loot_table"))
+        Ok(super::finds::lines(&table).ok_or_else(|| super::near::of("loot table", &table, "loot_table"))?)
     }
 
     fn loot_with(&mut self, item: String) -> Vec<String> {
@@ -5683,14 +5764,14 @@ impl server::Host for State {
         crate::command::suggest::registry_tags(tag_folder(kind))
     }
 
-    fn registry(&mut self, name: String) -> Result<Vec<String>, String> {
+    fn registry(&mut self, name: String) -> Result<Vec<String>, Error> {
         if !self.host.there() {
             return Err("there is no server yet: ask in enable or later".into());
         }
         if name.strip_prefix("minecraft:").unwrap_or(&name) == "dimension" {
             return Ok(self.dimensions().into_iter().map(|d| d.id).collect());
         }
-        super::known::registry(&name)
+        Ok(super::known::registry(&name)?)
     }
 
     fn commands(&mut self, player: Option<i32>) -> Vec<KnownCommand> {
@@ -5737,72 +5818,72 @@ impl server::Host for State {
         self.host().block_boxes(&block, kind)
     }
 
-    fn show_cracks(&mut self, pos: BlockPos, progress: Option<f32>) -> Result<(), String> {
+    fn show_cracks(&mut self, pos: BlockPos, progress: Option<f32>) -> Result<(), Error> {
         if progress.is_some_and(|p| !p.is_finite()) {
             return Err("progress must be a number".into());
         }
-        self.host().show_cracks(pos, progress.map(|p| p.clamp(0.0, 1.0)))
+        Ok(self.host().show_cracks(pos, progress.map(|p| p.clamp(0.0, 1.0)))?)
     }
 
     fn spawn_location(&mut self) -> Location {
         self.knowing().spawn_location()
     }
 
-    fn set_spawn_location(&mut self, to: Location) -> Result<(), String> {
+    fn set_spawn_location(&mut self, to: Location) -> Result<(), Error> {
         if !sane(to) {
             return Err("not a place".into());
         }
-        self.host().set_spawn_location(to)
+        Ok(self.host().set_spawn_location(to)?)
     }
 
     fn get_border(&mut self, dimension: Dimension) -> Option<Border> {
         self.host().border(dimension)
     }
 
-    fn set_border(&mut self, dimension: Dimension, border: Border) -> Result<(), String> {
+    fn set_border(&mut self, dimension: Dimension, border: Border) -> Result<(), Error> {
         check_border(&border)?;
-        self.host().set_border(dimension, &border)
+        Ok(self.host().set_border(dimension, &border)?)
     }
 
     fn player_border(&mut self, player: i32) -> Option<Border> {
         self.meeting(player).player_border(player)
     }
 
-    fn set_player_border(&mut self, player: i32, border: Option<Border>) -> Result<(), String> {
+    fn set_player_border(&mut self, player: i32, border: Option<Border>) -> Result<(), Error> {
         border.as_ref().map_or(Ok(()), check_border)?;
         self.host().set_player_border(player, border.as_ref())?;
         self.did(Deed::Border(player), border.is_some());
         Ok(())
     }
 
-    fn roll_loot(&mut self, table: String, at: Location, who: Option<i32>, luck: f32) -> Result<Vec<ItemStack>, String> {
+    fn roll_loot(&mut self, table: String, at: Location, who: Option<i32>, luck: f32) -> Result<Vec<ItemStack>, Error> {
         if !sane(at) || !luck.is_finite() {
             return Err("not a place, or not a number for the luck".into());
         }
-        self.host().roll_loot(&table, at, who, luck)
+        Ok(self.host().roll_loot(&table, at, who, luck)?)
     }
 
-    fn time_of_day(&mut self) -> u32 {
-        self.lightly().time_of_day()
+    fn time_of_day(&mut self, dimension: Option<Dimension>) -> u32 {
+        self.lightly().time_of_day(dimension)
     }
 
-    fn set_time_of_day(&mut self, ticks: u32) {
-        self.host().set_time_of_day(ticks % 24000)
+    fn set_time_of_day(&mut self, ticks: Option<u32>, dimension: Option<Dimension>) -> Result<(), Error> {
+        Ok(self.host().set_time_of_day(ticks.map(|t| t % 24000), dimension)?)
     }
 
     fn game_time(&mut self) -> u64 {
         self.lightly().game_time()
     }
 
-    fn get_weather(&mut self) -> Weather {
-        self.lightly().weather()
+    fn get_weather(&mut self, dimension: Option<Dimension>) -> Weather {
+        self.lightly().weather(dimension)
     }
 
     fn biome_looks(&mut self) -> Vec<BiomeLook> {
         self.host().biome_looks()
     }
 
-    fn set_biome_looks(&mut self, looks: Vec<(String, Option<String>)>) -> Result<(), String> {
+    fn set_biome_looks(&mut self, looks: Vec<(String, Option<String>)>) -> Result<(), Error> {
         let what = crate::data::biome_looks::find(&looks)?;
         self.host().wear_looks(&what);
         for (biome, look) in what {
@@ -5811,49 +5892,60 @@ impl server::Host for State {
         Ok(())
     }
 
-    fn set_weather(&mut self, weather: Weather, duration: Option<u32>) {
-        self.host().set_weather(weather, duration.map(|d| d.clamp(1, 1_000_000)))
+    fn set_weather(&mut self, weather: Option<Weather>, duration: Option<u32>, dimension: Option<Dimension>) -> Result<(), Error> {
+        Ok(self.host().set_weather(weather, duration.map(|d| d.clamp(1, 1_000_000)), dimension)?)
     }
 
-    fn game_rule(&mut self, name: String) -> Option<String> {
-        self.lightly().game_rule(&name)
+    fn game_rule(&mut self, name: String, dimension: Option<Dimension>) -> Option<String> {
+        self.lightly().game_rule(&name, dimension)
     }
 
-    fn set_game_rule(&mut self, name: String, value: String) -> Result<(), String> {
+    fn set_game_rule(&mut self, name: String, value: Option<String>, dimension: Option<Dimension>) -> Result<(), Error> {
         self.may(Power::Settings)?;
-        self.host().set_game_rule(&name, &value)
+        Ok(self.host().set_game_rule(&name, value.as_deref(), dimension)?)
     }
 
-    fn explode(&mut self, at: Location, power: f32, fire: bool, break_blocks: bool) {
-        if sane(at) && power.is_finite() && power > 0.0 {
-            // Vanilla's biggest (the wither's birth) is 7; much more only stalls the tick. What it
-            // takes depends on who stands there: a slime 50 blocks wide takes a second.
-            self.build(|h| h.explode(at, power.min(32.0), fire, break_blocks))
+    fn get_difficulty(&mut self, dimension: Option<Dimension>) -> Difficulty {
+        self.lightly().difficulty(dimension)
+    }
+
+    fn set_difficulty(&mut self, difficulty: Option<Difficulty>, dimension: Option<Dimension>) -> Result<(), Error> {
+        self.may(Power::Settings)?;
+        Ok(self.host().set_difficulty(difficulty, dimension)?)
+    }
+
+    fn explode(&mut self, at: Location, power: f32, fire: bool, break_blocks: bool, by: Option<i32>) -> Result<(), Error> {
+        a_place(at)?;
+        a_number(power)?;
+        // Vanilla's biggest (the wither's birth) is 7; much more only stalls the tick. What it
+        // takes depends on who stands there: a slime 50 blocks wide takes a second.
+        if power > 0.0 {
+            self.build(|h| h.explode(at, power.min(32.0), fire, break_blocks, by))?;
         }
+        Ok(())
     }
 
-    fn make_vibration(&mut self, at: Location, event: String, by: Option<i32>) -> Result<(), String> {
+    fn make_vibration(&mut self, at: Location, event: String, by: Option<i32>) -> Result<(), Error> {
         if !sane(at) {
             return Err("that is nowhere".into());
         }
-        self.around(at.dimension, [at.x, at.z], 48.0).make_vibration(at, &event, by)
+        Ok(self.around(at.dimension, [at.x, at.z], 48.0).make_vibration(at, &event, by)?)
     }
 
-    fn strike_lightning(&mut self, at: Location, effect_only: bool) {
-        if sane(at) {
-            self.host().strike_lightning(at, effect_only)
-        }
+    fn strike_lightning(&mut self, at: Location, effect_only: bool) -> Result<(), Error> {
+        a_place(at)?;
+        Ok(self.host().strike_lightning(at, effect_only)?)
     }
 
-    fn play_sound(&mut self, sound: String, at: Location, volume: f32, pitch: f32, only: Option<i32>) {
+    fn play_sound(&mut self, sound: String, at: Location, volume: f32, pitch: f32, only: Option<Vec<i32>>) -> Result<(), Error> {
         self.sound_by(None, sound, at, volume, pitch, only)
     }
 
-    fn play_sound_as(&mut self, category: SoundCategory, sound: String, at: Location, volume: f32, pitch: f32, only: Option<i32>) {
+    fn play_sound_as(&mut self, category: SoundCategory, sound: String, at: Location, volume: f32, pitch: f32, only: Option<Vec<i32>>) -> Result<(), Error> {
         self.sound_by(Some(category), sound, at, volume, pitch, only)
     }
 
-    fn shape_sounds(&mut self, player: i32, on: bool) -> Result<(), String> {
+    fn shape_sounds(&mut self, player: i32, on: bool) -> Result<(), Error> {
         self.not_in_a_job()?;
         if on {
             self.meeting(player).shape_sounds(player)?;
@@ -5865,28 +5957,31 @@ impl server::Host for State {
         Ok(())
     }
 
-    fn stop_sound(&mut self, player: i32, sound: Option<String>) {
-        match sound {
-            None => self.host().stop_sound(player, None),
-            Some(s) => {
-                if let Some(s) = self.sound_name(&s) {
-                    self.host().stop_sound(player, Some(&s))
-                }
-            }
-        }
+    fn stop_sound(&mut self, player: i32, sound: Option<String>) -> Result<(), Error> {
+        self.here(player)?;
+        let sound = match sound {
+            // (What cannot be a sound is not heard.)
+            Some(s) => match self.sound_name(&s) {
+                Some(s) => Some(s),
+                None => return Ok(()),
+            },
+            None => None,
+        };
+        self.host().stop_sound(player, sound.as_deref());
+        Ok(())
     }
 
-    fn spawn_particle(&mut self, particle: String, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {
+    fn spawn_particle(&mut self, particle: String, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<Vec<i32>>) -> Result<(), Error> {
         self.show_particles(super::Particles { particle: &particle, at, count, spread, speed, far: false }, only)
     }
 
-    fn spawn_particle_far(&mut self, particle: String, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {
+    fn spawn_particle_far(&mut self, particle: String, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<Vec<i32>>) -> Result<(), Error> {
         self.show_particles(super::Particles { particle: &particle, at, count, spread, speed, far: true }, only)
     }
 
-    fn set_block_effects(&mut self, blocks: String, effects: Vec<BlockEffect>) -> Result<(), String> {
+    fn set_block_effects(&mut self, blocks: String, effects: Vec<BlockEffect>) -> Result<(), Error> {
         let id = self.id.clone();
-        self.lightly().set_block_effects(&id, &blocks, effects)
+        Ok(self.lightly().set_block_effects(&id, &blocks, effects)?)
     }
 
     fn refuse(&mut self, message: String) {
@@ -5903,7 +5998,7 @@ impl server::Host for State {
         self.used.as_ref().map(|u| u.place)
     }
 
-    fn set_command_names(&mut self, name_list: String, names: Vec<String>) -> Result<(), String> {
+    fn set_command_names(&mut self, name_list: String, names: Vec<String>) -> Result<(), Error> {
         self.not_in_a_job()?;
         let names = super::typed::names(&name_list, names)?;
         let list = super::typed::list_name(&self.id, &name_list);
@@ -5911,22 +6006,22 @@ impl server::Host for State {
         Ok(())
     }
 
-    fn register_command(&mut self, spec: CommandSpec) -> Result<(), String> {
+    fn register_command(&mut self, spec: CommandSpec) -> Result<(), Error> {
         self.not_in_a_job()?;
         super::typed::check(&spec.forms)?;
         let spec = CommandSpec { name: spec.name.to_ascii_lowercase(), aliases: spec.aliases.iter().map(|a| a.to_ascii_lowercase()).collect(), ..spec };
         for n in std::iter::once(&spec.name).chain(spec.aliases.iter()) {
             if !valid_name(n) {
-                return Err(format!("\"{n}\" is not a valid command name (lowercase letters, digits, - and _)"));
+                return Err(format!("\"{n}\" is not a valid command name (lowercase letters, digits, - and _)").into());
             }
             if n == "plugins" || n == "perm" || n == "crosssave" || n == "replay" || n == "watch" {
-                return Err(format!("/{n} belongs to the server"));
+                return Err(format!("/{n} belongs to the server").into());
             }
         }
         if let Some(node) = &spec.permission {
             self.own_node(node)?;
             if node.ends_with('*') {
-                return Err(format!("\"{node}\" is a wildcard: a command needs one permission by its own name"));
+                return Err(format!("\"{node}\" is a wildcard: a command needs one permission by its own name").into());
             }
             // A node the plugin has not declared gets the command's level as its default.
             if !self.permissions.iter().any(|p| &p.node == node) {
@@ -5939,11 +6034,11 @@ impl server::Host for State {
         Ok(())
     }
 
-    fn register_permission(&mut self, spec: PermissionSpec) -> Result<(), String> {
+    fn register_permission(&mut self, spec: PermissionSpec) -> Result<(), Error> {
         self.not_in_a_job()?;
         self.own_node(&spec.node)?;
         if spec.node.ends_with('*') {
-            return Err(format!("\"{}\" is a wildcard: declare each permission by its own name", spec.node));
+            return Err(format!("\"{}\" is a wildcard: declare each permission by its own name", spec.node).into());
         }
         let spec = PermissionSpec { default_level: spec.default_level.min(4), description: spec.description.chars().take(256).collect(), ..spec };
         self.permissions.retain(|p| p.node != spec.node);
@@ -5964,41 +6059,41 @@ impl server::Host for State {
         self.host().groups()
     }
 
-    fn set_group(&mut self, group: PlayerGroup) -> Result<(), String> {
+    fn set_group(&mut self, group: PlayerGroup) -> Result<(), Error> {
         self.may(Power::Operators)?;
-        self.host().set_group(group)
+        Ok(self.host().set_group(group)?)
     }
 
-    fn remove_group(&mut self, name: String) -> Result<bool, String> {
+    fn remove_group(&mut self, name: String) -> Result<bool, Error> {
         self.may(Power::Operators)?;
         Ok(self.host().remove_group(&name))
     }
 
-    fn get_member(&mut self, uuid: String) -> GroupMember {
+    fn member(&mut self, uuid: String) -> GroupMember {
         let nobody = || GroupMember { uuid: uuid.clone(), name: String::new(), groups: Vec::new(), permissions: Vec::new(), values: Vec::new() };
         self.host().member(&uuid).unwrap_or_else(nobody)
     }
 
-    fn set_member(&mut self, member: GroupMember) -> Result<(), String> {
+    fn set_member(&mut self, member: GroupMember) -> Result<(), Error> {
         self.may(Power::Operators)?;
-        self.host().set_member(member)
+        Ok(self.host().set_member(member)?)
     }
 
     fn endings(&mut self, uuid: String) -> Vec<(Grant, u64)> {
         self.lightly().endings(&uuid)
     }
 
-    fn set_ending(&mut self, uuid: String, what: Grant, at: Option<u64>) -> Result<(), String> {
+    fn set_ending(&mut self, uuid: String, what: Grant, at: Option<u64>) -> Result<(), Error> {
         self.may(Power::Operators)?;
-        self.host().set_ending(&uuid, what, at)
+        Ok(self.host().set_ending(&uuid, what, at)?)
     }
 
-    fn get_value(&mut self, uuid: String, name: String) -> Option<String> {
+    fn value(&mut self, uuid: String, name: String) -> Option<String> {
         self.host().value_of(&uuid, &name)
     }
 
-    fn set_value(&mut self, uuid: String, name: String, value: Option<String>) -> Result<(), String> {
-        self.host().set_value(&uuid, &name, value.as_deref())
+    fn set_value(&mut self, uuid: String, name: String, value: Option<String>) -> Result<(), Error> {
+        Ok(self.host().set_value(&uuid, &name, value.as_deref())?)
     }
 
     fn fill_in(&mut self, text: String, player: Option<i32>) -> String {
@@ -6010,13 +6105,13 @@ impl server::Host for State {
         filled
     }
 
-    fn register_word(&mut self, spec: WordSpec) -> Result<(), String> {
+    fn register_word(&mut self, spec: WordSpec) -> Result<(), Error> {
         self.not_in_a_job()?;
         if !fill::valid(&spec.name) || !spec.name.starts_with(&format!("{}.", self.id)) {
-            return Err(format!("\"{}\" is no word of this plugin: it starts with \"{}.\", then lowercase letters, digits, - and _ between dots", spec.name, self.id));
+            return Err(format!("\"{}\" is no word of this plugin: it starts with \"{}.\", then lowercase letters, digits, - and _ between dots", spec.name, self.id).into());
         }
         if self.words.len() >= WORDS && !self.words.contains_key(&spec.name) {
-            return Err(format!("a plugin has at most {WORDS} words"));
+            return Err(format!("a plugin has at most {WORDS} words").into());
         }
         self.words.insert(spec.name, spec.description.chars().filter(|c| !c.is_control()).take(256).collect());
         Ok(())
@@ -6042,37 +6137,40 @@ impl server::Host for State {
                 }
                 out
             }
-            Err(why) => vec![why],
+            Err(why) => vec![why.message],
         }
     }
 
-    fn run_quietly(&mut self, line: String) -> Result<Vec<String>, String> {
+    fn run_quietly(&mut self, line: String) -> Result<Vec<String>, Error> {
         self.may(Power::Commands)?;
-        self.build(|h| h.run_quietly(&line))
+        Ok(self.build(|h| h.run_quietly(&line))?)
     }
 
-    fn run_command_as(&mut self, player: i32, line: String) {
-        if self.may(Power::Commands).is_ok() {
-            self.build(|h| h.run_command_as(player, &line))
-        }
+    fn run_command_as(&mut self, player: i32, line: String) -> Result<(), Error> {
+        self.may(Power::Commands)?;
+        self.here(player)?;
+        self.build(|h| h.run_command_as(player, &line));
+        Ok(())
     }
 
-    fn show_form(&mut self, player: i32, form: Form) -> Result<u32, String> {
+    fn show_form(&mut self, player: i32, form: Form) -> Result<u32, Error> {
         let plugin = self.id.clone();
-        self.host().show_form(&plugin, player, form)
+        Ok(self.host().show_form(&plugin, player, form)?)
     }
 
-    fn close_form(&mut self, player: i32) {
+    fn close_form(&mut self, player: i32) -> Result<(), Error> {
+        self.here(player)?;
         let plugin = self.id.clone();
-        self.host().close_form(&plugin, player)
+        self.host().close_form(&plugin, player);
+        Ok(())
     }
 
-    fn set_menu_entry(&mut self, entry: MenuEntry) -> Result<(), String> {
+    fn set_menu_entry(&mut self, entry: MenuEntry) -> Result<(), Error> {
         if let Some(node) = &entry.permission {
             self.own_node(node)?;
         }
         let (plugin, texts) = (self.id.clone(), self.texts.clone());
-        self.lightly().set_menu_entry(&plugin, entry, texts)
+        Ok(self.lightly().set_menu_entry(&plugin, entry, texts)?)
     }
 
     fn remove_menu_entry(&mut self, id: String) -> bool {
@@ -6084,42 +6182,46 @@ impl server::Host for State {
         self.meeting(player).show_server_menu(player)
     }
 
-    fn show_menu(&mut self, player: i32, menu: ItemMenu) -> Result<u32, String> {
+    fn show_menu(&mut self, player: i32, menu: ItemMenu) -> Result<u32, Error> {
         let plugin = self.id.clone();
-        self.host().show_menu(&plugin, player, menu)
+        Ok(self.host().show_menu(&plugin, player, menu)?)
     }
 
-    fn open_trades(&mut self, player: i32, title: String, offers: Vec<TradeOffer>) -> Result<u32, String> {
+    fn open_trades(&mut self, player: i32, title: String, offers: Vec<TradeOffer>) -> Result<u32, Error> {
         let plugin = self.id.clone();
-        self.host().open_trades(&plugin, player, &title, &offers)
+        Ok(self.host().open_trades(&plugin, player, &title, &offers)?)
     }
 
-    fn set_trades(&mut self, player: i32, offers: Vec<TradeOffer>) -> Result<(), String> {
+    fn set_trades(&mut self, player: i32, offers: Vec<TradeOffer>) -> Result<(), Error> {
         let plugin = self.id.clone();
-        self.host().set_trades(&plugin, player, &offers)
+        Ok(self.host().set_trades(&plugin, player, &offers)?)
     }
 
-    fn villager_trades(&mut self, entity: i32) -> Result<Vec<TradeOffer>, String> {
-        self.host().villager_trades(entity)
+    fn villager_trades(&mut self, entity: i32) -> Result<Vec<TradeOffer>, Error> {
+        Ok(self.host().villager_trades(entity)?)
     }
 
-    fn set_villager_trades(&mut self, entity: i32, offers: Vec<TradeOffer>) -> Result<(), String> {
-        self.host().set_villager_trades(entity, &offers)
+    fn set_villager_trades(&mut self, entity: i32, offers: Vec<TradeOffer>) -> Result<(), Error> {
+        Ok(self.host().set_villager_trades(entity, &offers)?)
     }
 
-    fn set_menu_item(&mut self, player: i32, slot: u32, item: Option<ItemStack>) {
+    fn set_menu_item(&mut self, player: i32, slot: u32, item: Option<ItemStack>) -> Result<(), Error> {
+        self.here(player)?;
         let plugin = self.id.clone();
-        self.meeting(player).set_menu_item(&plugin, player, slot, item)
+        self.meeting(player).set_menu_item(&plugin, player, slot, item);
+        Ok(())
     }
 
-    fn set_menu_title(&mut self, player: i32, title: String, pictures: Vec<String>) -> Result<(), String> {
+    fn set_menu_title(&mut self, player: i32, title: String, pictures: Vec<String>) -> Result<(), Error> {
         let plugin = self.id.clone();
-        self.meeting(player).set_menu_title(&plugin, player, title, &pictures)
+        Ok(self.meeting(player).set_menu_title(&plugin, player, title, &pictures)?)
     }
 
-    fn close_menu(&mut self, player: i32) {
+    fn close_menu(&mut self, player: i32) -> Result<(), Error> {
+        self.here(player)?;
         let plugin = self.id.clone();
-        self.host().close_menu(&plugin, player)
+        self.host().close_menu(&plugin, player);
+        Ok(())
     }
 
     fn menu_items(&mut self, player: i32) -> Vec<MenuItem> {
@@ -6127,24 +6229,24 @@ impl server::Host for State {
         self.host().menu_items(&plugin, player)
     }
 
-    fn stash_items(&mut self, name: String) -> Result<Vec<MenuItem>, String> {
+    fn stash_items(&mut self, name: String) -> Result<Vec<MenuItem>, Error> {
         let plugin = self.id.clone();
-        self.host().stash_items(&plugin, &name)
+        Ok(self.host().stash_items(&plugin, &name)?)
     }
 
-    fn set_stash_item(&mut self, name: String, slot: u32, item: Option<ItemStack>) -> Result<(), String> {
+    fn set_stash_item(&mut self, name: String, slot: u32, item: Option<ItemStack>) -> Result<(), Error> {
         let plugin = self.id.clone();
-        self.host().set_stash_item(&plugin, &name, slot, item)
+        Ok(self.host().set_stash_item(&plugin, &name, slot, item)?)
     }
 
-    fn add_to_stash(&mut self, name: String, slots: u32, item: ItemStack) -> Result<Option<ItemStack>, String> {
+    fn add_to_stash(&mut self, name: String, slots: u32, item: ItemStack) -> Result<Option<ItemStack>, Error> {
         let plugin = self.id.clone();
-        self.host().add_to_stash(&plugin, &name, slots, item)
+        Ok(self.host().add_to_stash(&plugin, &name, slots, item)?)
     }
 
-    fn remove_stash(&mut self, name: String) -> Result<bool, String> {
+    fn remove_stash(&mut self, name: String) -> Result<bool, Error> {
         let plugin = self.id.clone();
-        self.host().remove_stash(&plugin, &name)
+        Ok(self.host().remove_stash(&plugin, &name)?)
     }
 
     fn stashes(&mut self) -> Vec<String> {
@@ -6152,28 +6254,34 @@ impl server::Host for State {
         self.host().stashes(&plugin)
     }
 
-    fn set_boss_bar(&mut self, player: i32, id: String, bar: BossBar) {
+    fn set_boss_bar(&mut self, player: i32, id: String, bar: BossBar) -> Result<(), Error> {
+        self.here(player)?;
         super::odd::in_texts("set-boss-bar", [&*bar.title]);
         let plugin = self.id.clone();
-        self.meeting(player).set_boss_bar(&plugin, player, &id, &bar)
+        self.meeting(player).set_boss_bar(&plugin, player, &id, &bar);
+        Ok(())
     }
 
-    fn remove_boss_bar(&mut self, player: i32, id: String) {
+    fn remove_boss_bar(&mut self, player: i32, id: String) -> Result<(), Error> {
+        self.here(player)?;
         let plugin = self.id.clone();
-        self.meeting(player).remove_boss_bar(&plugin, player, &id)
+        self.meeting(player).remove_boss_bar(&plugin, player, &id);
+        Ok(())
     }
 
-    fn set_mark(&mut self, player: i32, name: String, mark: Mark) -> Result<(), String> {
+    fn set_mark(&mut self, player: i32, name: String, mark: Mark) -> Result<(), Error> {
         let plugin = self.id.clone();
-        self.host().set_mark(&plugin, player, &name, &mark)
+        Ok(self.host().set_mark(&plugin, player, &name, &mark)?)
     }
 
-    fn remove_mark(&mut self, player: i32, name: String) {
+    fn remove_mark(&mut self, player: i32, name: String) -> Result<(), Error> {
+        self.here(player)?;
         let plugin = self.id.clone();
-        self.host().remove_mark(&plugin, player, &name)
+        self.host().remove_mark(&plugin, player, &name);
+        Ok(())
     }
 
-    fn set_disguise(&mut self, player: i32, disguise: Option<Disguise>) -> Result<(), String> {
+    fn set_disguise(&mut self, player: i32, disguise: Option<Disguise>) -> Result<(), Error> {
         let plugin = self.id.clone();
         self.host().set_disguise(&plugin, player, disguise.as_ref())?;
         self.did(Deed::Disguise(player), disguise.is_some());
@@ -6184,14 +6292,14 @@ impl server::Host for State {
         self.meeting(player).disguise(player)
     }
 
-    fn set_skin(&mut self, player: i32, skin: Option<NpcSkin>) -> Result<(), String> {
+    fn set_skin(&mut self, player: i32, skin: Option<NpcSkin>) -> Result<(), Error> {
         let plugin = self.id.clone();
         self.host().set_skin(&plugin, player, skin.as_ref())?;
         self.did(Deed::Skin(player), skin.is_some());
         Ok(())
     }
 
-    fn get_skin(&mut self, player: i32) -> Option<NpcSkin> {
+    fn skin(&mut self, player: i32) -> Option<NpcSkin> {
         self.meeting(player).skin(player)
     }
 
@@ -6199,17 +6307,19 @@ impl server::Host for State {
         self.meeting(player).skin_textures(player)
     }
 
-    fn move_camera(&mut self, player: i32, shots: Vec<CameraShot>) -> Result<(), String> {
+    fn move_camera(&mut self, player: i32, shots: Vec<CameraShot>) -> Result<(), Error> {
         let plugin = self.id.clone();
-        self.host().move_camera(&plugin, player, &shots)
+        Ok(self.host().move_camera(&plugin, player, &shots)?)
     }
 
-    fn release_camera(&mut self, player: i32) {
+    fn release_camera(&mut self, player: i32) -> Result<(), Error> {
+        self.here(player)?;
         let plugin = self.id.clone();
-        self.host().release_camera(&plugin, player)
+        self.host().release_camera(&plugin, player);
+        Ok(())
     }
 
-    fn get_camera(&mut self, player: i32) -> Option<Location> {
+    fn camera(&mut self, player: i32) -> Option<Location> {
         self.meeting(player).camera(player)
     }
 
@@ -6219,51 +6329,65 @@ impl server::Host for State {
         there
     }
 
-    fn shake_camera(&mut self, player: i32, strength: f32, ticks: u32) {
+    fn shake_camera(&mut self, player: i32, strength: f32, ticks: u32) -> Result<(), Error> {
+        self.here(player)?;
         let strength = if strength.is_finite() { strength.clamp(0.0, 4.0) } else { 0.0 };
         self.meeting(player).shake_camera(player, strength, if strength > 0.0 { ticks.min(MOST_SHAKING) } else { 0 });
         self.did(Deed::Shaking(player), strength > 0.0 && ticks > 0);
+        Ok(())
     }
 
-    fn set_zoom(&mut self, player: i32, times: f32, ticks: u32) {
+    fn set_zoom(&mut self, player: i32, times: f32, ticks: u32) -> Result<(), Error> {
+        self.here(player)?;
         let times = if times.is_finite() { times.clamp(1.0, 10.0) } else { 1.0 };
         self.meeting(player).set_zoom(player, times, ticks.min(200));
         self.did(Deed::Zoom(player), times > 1.0);
+        Ok(())
     }
 
-    fn set_spyglass(&mut self, player: i32, times: Option<f32>) {
+    fn set_spyglass(&mut self, player: i32, times: Option<f32>) -> Result<(), Error> {
+        self.here(player)?;
         // (The game's own is one of 10.)
         let times = times.filter(|t| t.is_finite() && *t < 10.0).map(|t| t.max(1.0));
         self.meeting(player).set_spyglass(player, times);
         self.did(Deed::Spyglass(player), times.is_some());
+        Ok(())
     }
 
-    fn show_screen_effect(&mut self, player: i32, what: ScreenEffect) {
-        self.meeting(player).show_screen_effect(player, what)
+    fn show_screen_effect(&mut self, player: i32, what: ScreenEffect) -> Result<(), Error> {
+        self.here(player)?;
+        self.meeting(player).show_screen_effect(player, what);
+        Ok(())
     }
 
-    fn set_sidebar(&mut self, player: i32, title: String, lines: Vec<String>) {
+    fn set_sidebar(&mut self, player: i32, title: String, lines: Vec<String>) -> Result<(), Error> {
+        self.here(player)?;
         super::odd::in_texts("set-sidebar", lines.iter().chain([&title]).map(|t| &**t));
         let plugin = self.id.clone();
-        self.meeting(player).set_sidebar(&plugin, player, &title, &lines)
+        self.meeting(player).set_sidebar(&plugin, player, &title, &lines);
+        Ok(())
     }
 
-    fn clear_sidebar(&mut self, player: i32) {
+    fn clear_sidebar(&mut self, player: i32) -> Result<(), Error> {
+        self.here(player)?;
         let plugin = self.id.clone();
-        self.meeting(player).clear_sidebar(&plugin, player)
+        self.meeting(player).clear_sidebar(&plugin, player);
+        Ok(())
     }
 
-    fn set_tab_list(&mut self, player: i32, header: String, footer: String) {
+    fn set_tab_list(&mut self, player: i32, header: String, footer: String) -> Result<(), Error> {
+        self.here(player)?;
         super::odd::in_texts("set-tab-list", [&*header, &*footer]);
-        self.meeting(player).set_tab_list(player, &header, &footer)
+        self.meeting(player).set_tab_list(player, &header, &footer);
+        Ok(())
     }
 
-    fn show_toast(&mut self, player: i32, toast: Toast) -> Result<(), String> {
-        self.meeting(player).show_toast(player, &toast)
+    fn show_toast(&mut self, player: i32, toast: Toast) -> Result<(), Error> {
+        Ok(self.meeting(player).show_toast(player, &toast)?)
     }
 
-    fn show_book(&mut self, player: i32, book: Book) -> Result<(), String> {
-        self.host().show_book(player, &book)
+    fn show_book(&mut self, player: i32, book: Book) -> Result<(), Error> {
+        Ok(self.host().show_book(player, &book)?)
     }
 
     fn icon(&mut self, id: String) -> Option<String> {
@@ -6272,11 +6396,11 @@ impl server::Host for State {
         icons.icon(&own_names::own(&id, |n| icons.icon(n).is_some())).map(String::from)
     }
 
-    fn start_job(&mut self, name: String, input: Vec<u8>) -> Result<u32, String> {
+    fn start_job(&mut self, name: String, input: Vec<u8>) -> Result<u32, Error> {
         self.not_in_a_job()?;
         let (Some((pool, maker)), Some(reads)) = (self.pool.clone(), self.lightly().reads()) else { return Err("the server is not running yet".into()) };
         if input.len() > jobs::DATA_MAX {
-            return Err(format!("what it is to know is bigger than {} MiB", jobs::DATA_MAX >> 20));
+            return Err(format!("what it is to know is bigger than {} MiB", jobs::DATA_MAX >> 20).into());
         }
         let (info, dimensions) = (self.lightly().server_info(), self.lightly().dimensions());
         let seen = Seen { reads, info, dimensions };
@@ -6288,35 +6412,35 @@ impl server::Host for State {
                 maker.job(state, &name, &input)
             }
         };
-        self.jobs.start(&pool, &self.id, name, work)
+        Ok(self.jobs.start(&pool, &self.id, name, work)?)
     }
 
     fn cancel_job(&mut self, job: u32) -> bool {
         self.jobs.cancel(job)
     }
 
-    fn job_progress(&mut self, data: Vec<u8>) -> Result<(), String> {
+    fn job_progress(&mut self, data: Vec<u8>) -> Result<(), Error> {
         let Some((line, _)) = &self.job else { return Err("this is no job".into()) };
         if data.len() > jobs::DATA_MAX {
-            return Err(format!("that is more than {} MiB", jobs::DATA_MAX >> 20));
+            return Err(format!("that is more than {} MiB", jobs::DATA_MAX >> 20).into());
         }
         if line.say(News::Progress(data), Some(self.call_started + self.timeout)) { Ok(()) } else { Err("nobody listens any more".into()) }
     }
 
-    fn hear_statistics(&mut self, names: Vec<String>) -> Result<(), String> {
+    fn hear_statistics(&mut self, names: Vec<String>) -> Result<(), Error> {
         self.not_in_a_job()?;
         self.counts = Some(counts::Rules::read(&names)?);
         self.hears_again(Ev::Statistics, true);
         Ok(())
     }
 
-    fn hear(&mut self, event: String, hears: bool) -> Result<(), String> {
+    fn hear(&mut self, event: String, hears: bool) -> Result<(), Error> {
         self.not_in_a_job()?;
         self.hears_again(event_named(&event)?, hears);
         Ok(())
     }
 
-    fn hear_with(&mut self, event: String, items: Vec<String>) -> Result<(), String> {
+    fn hear_with(&mut self, event: String, items: Vec<String>) -> Result<(), Error> {
         self.not_in_a_job()?;
         let ev = event_named(&event)?;
         self.holding.set(ev, &items)?;
@@ -6324,7 +6448,7 @@ impl server::Host for State {
         Ok(())
     }
 
-    fn hear_on(&mut self, event: String, blocks: Vec<String>) -> Result<(), String> {
+    fn hear_on(&mut self, event: String, blocks: Vec<String>) -> Result<(), Error> {
         self.not_in_a_job()?;
         let ev = event_named(&event)?;
         self.holding.set_blocks(ev, &blocks)?;
@@ -6362,7 +6486,7 @@ impl server::Host for State {
         }
     }
 
-    fn schedule_at(&mut self, times: Vec<String>) -> Result<u32, String> {
+    fn schedule_at(&mut self, times: Vec<String>) -> Result<u32, Error> {
         self.not_in_a_job()?;
         let times = crate::wall::read(&times)?;
         let id = self.next_task;
@@ -6371,7 +6495,7 @@ impl server::Host for State {
         Ok(id)
     }
 
-    fn next_time(&mut self, times: Vec<String>) -> Result<Option<u64>, String> {
+    fn next_time(&mut self, times: Vec<String>) -> Result<Option<u64>, Error> {
         Ok(crate::wall::next(&crate::wall::read(&times)?, crate::wall::secs()).map(|at| at.max(0) as u64))
     }
 
@@ -6384,7 +6508,7 @@ impl server::Host for State {
         self.storage.get(&key).cloned()
     }
 
-    fn storage_set(&mut self, key: String, value: String) -> Result<(), String> {
+    fn storage_set(&mut self, key: String, value: String) -> Result<(), Error> {
         let real = !self.pretends();
         if real {
             self.not_in_a_job()?;
@@ -6392,7 +6516,7 @@ impl server::Host for State {
         let old = self.storage.get(&key).map_or(0, |v| key.len() + v.len());
         let new = key.len() + value.len();
         if self.storage_bytes - old + new > STORAGE_MAX {
-            return Err(format!("the store is full ({} MiB)", STORAGE_MAX >> 20));
+            return Err(format!("the store is full ({} MiB)", STORAGE_MAX >> 20).into());
         }
         self.storage_bytes = self.storage_bytes - old + new;
         self.storage.insert(key, value);
@@ -6413,30 +6537,30 @@ impl server::Host for State {
         self.storage.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)).map(|(k, _)| k.clone()).collect()
     }
 
-    fn db_execute(&mut self, sql: String, params: Vec<DbValue>) -> Result<u64, String> {
+    fn db_execute(&mut self, sql: String, params: Vec<DbValue>) -> Result<u64, Error> {
         let params: Vec<db::Value> = params.into_iter().map(db_in).collect();
-        self.in_db(|db| db.execute(&sql, &params))
+        Ok(self.in_db(|db| db.execute(&sql, &params))?)
     }
 
-    fn db_query(&mut self, sql: String, params: Vec<DbValue>) -> Result<DbRows, String> {
+    fn db_query(&mut self, sql: String, params: Vec<DbValue>) -> Result<DbRows, Error> {
         let params: Vec<db::Value> = params.into_iter().map(db_in).collect();
         let rows = self.in_db(|db| db.query(&sql, &params))?;
         Ok(DbRows { columns: rows.columns, rows: rows.rows.into_iter().map(|r| r.into_iter().map(db_out).collect()).collect() })
     }
 
-    fn db_batch(&mut self, sql: String) -> Result<(), String> {
-        self.in_db(|db| db.batch(&sql))
+    fn db_batch(&mut self, sql: String) -> Result<(), Error> {
+        Ok(self.in_db(|db| db.batch(&sql))?)
     }
 
     fn db_last_insert_id(&mut self) -> i64 {
         self.db.as_ref().map_or(0, |d| d.last_insert_id())
     }
 
-    fn http_send(&mut self, req: HttpRequest) -> Result<u32, String> {
+    fn http_send(&mut self, req: HttpRequest) -> Result<u32, Error> {
         self.not_in_a_job()?;
         self.may(Power::Network)?;
         if self.net_in_flight >= net::IN_FLIGHT_MAX {
-            return Err(format!("{} requests are already under way: wait for an answer", net::IN_FLIGHT_MAX));
+            return Err(format!("{} requests are already under way: wait for an answer", net::IN_FLIGHT_MAX).into());
         }
         let number = self.net_next;
         let job = net::prepare(&self.net_policy, &self.id, number, &req.method, &req.url, req.headers, req.body, req.timeout_ms)?;
@@ -6451,42 +6575,42 @@ impl server::Host for State {
         net::allowed(&self.net_policy, &self.id, &url)
     }
 
-    fn socket_open(&mut self, url: String, headers: Vec<(String, String)>) -> Result<u32, String> {
+    fn socket_open(&mut self, url: String, headers: Vec<(String, String)>) -> Result<u32, Error> {
         self.not_in_a_job()?;
         self.may(Power::Network)?;
-        self.sockets.open(&self.net_policy, &self.id, &url, headers)
+        Ok(self.sockets.open(&self.net_policy, &self.id, &url, headers)?)
     }
 
-    fn socket_send(&mut self, socket: u32, message: SocketMessage) -> Result<(), String> {
+    fn socket_send(&mut self, socket: u32, message: SocketMessage) -> Result<(), Error> {
         let word = match message {
             SocketMessage::Text(t) => sockets::Word::Text(t),
             SocketMessage::Data(d) => sockets::Word::Data(d),
         };
-        self.sockets.send(socket, word)
+        Ok(self.sockets.send(socket, word)?)
     }
 
-    fn socket_close(&mut self, socket: u32, code: u16, reason: String) -> Result<(), String> {
-        self.sockets.close(socket, code, &reason)
+    fn socket_close(&mut self, socket: u32, code: u16, reason: String) -> Result<(), Error> {
+        Ok(self.sockets.close(socket, code, &reason)?)
     }
 
-    fn tcp_connect(&mut self, host: String, port: u16, tls: bool) -> Result<u32, String> {
+    fn tcp_connect(&mut self, host: String, port: u16, tls: bool) -> Result<u32, Error> {
         self.not_in_a_job()?;
         self.may(Power::Network)?;
-        self.lines.connect(&self.net_policy, &self.id, &host, port, tls)
+        Ok(self.lines.connect(&self.net_policy, &self.id, &host, port, tls)?)
     }
 
-    fn tcp_listen(&mut self, port: u16) -> Result<(), String> {
+    fn tcp_listen(&mut self, port: u16) -> Result<(), Error> {
         self.not_in_a_job()?;
         self.may(Power::Network)?;
-        self.lines.listen(&self.net_policy, &self.id, port)
+        Ok(self.lines.listen(&self.net_policy, &self.id, port)?)
     }
 
     fn tcp_stop_listening(&mut self, port: u16) {
         self.lines.stop_listening(port)
     }
 
-    fn tcp_send(&mut self, line: u32, data: Vec<u8>) -> Result<(), String> {
-        self.lines.send(line, data)
+    fn tcp_send(&mut self, line: u32, data: Vec<u8>) -> Result<(), Error> {
+        Ok(self.lines.send(line, data)?)
     }
 
     fn tcp_close(&mut self, line: u32) {
@@ -6497,39 +6621,39 @@ impl server::Host for State {
         web::address(&self.id)
     }
 
-    fn web_folder(&mut self, path: String, folder: String) -> Result<(), String> {
+    fn web_folder(&mut self, path: String, folder: String) -> Result<(), Error> {
         let root = self.storage_file.as_ref().and_then(|f| f.parent()).ok_or("the plugin has no folder here")?;
-        web::site(&self.id).folder(&path, root, &folder)
+        Ok(web::site(&self.id).folder(&path, root, &folder)?)
     }
 
-    fn web_page(&mut self, path: String, content_type: String, body: Option<Vec<u8>>) -> Result<(), String> {
-        web::site(&self.id).page(&path, &content_type, body)
+    fn web_page(&mut self, path: String, content_type: String, body: Option<Vec<u8>>) -> Result<(), Error> {
+        Ok(web::site(&self.id).page(&path, &content_type, body)?)
     }
 
-    fn ask(&mut self, who: String, question: String, details: String) -> Result<Option<String>, String> {
+    fn ask(&mut self, who: String, question: String, details: String) -> Result<Option<String>, Error> {
         if question.len() + details.len() > ASK_MAX {
-            return Err(format!("the question is bigger than {} MiB", ASK_MAX >> 20));
+            return Err(format!("the question is bigger than {} MiB", ASK_MAX >> 20).into());
         }
         if self.depth + 1 >= ASK_DEEP {
-            return Err(format!("{ASK_DEEP} plugins wait for each other's answers already"));
+            return Err(format!("{ASK_DEEP} plugins wait for each other's answers already").into());
         }
         let Some(shelf) = self.shelf.upgrade() else { return Ok(None) };
         let began = Instant::now();
         let r = shelf.ask(self, &who, &question, &details);
         self.not_mine(began);
-        r
+        Ok(r?)
     }
 
-    fn publish(&mut self, topic: String, payload: String) {
-        if let Err(e) = self.not_in_a_job() {
-            log::warn!("plugin {}: message \"{topic}\" dropped: {e}", self.id);
-            return;
+    fn publish(&mut self, topic: String, payload: String) -> Result<(), Error> {
+        self.not_in_a_job()?;
+        if topic.len() + payload.len() > MESSAGE_MAX {
+            return Err(format!("a message is at most {} KiB long", MESSAGE_MAX >> 10).into());
         }
-        if self.outbox.len() >= OUTBOX_MAX || topic.len() + payload.len() > MESSAGE_MAX {
-            log::warn!("plugin {}: message \"{topic}\" dropped (too many waiting, or too big)", self.id);
-            return;
+        if self.outbox.len() >= OUTBOX_MAX {
+            return Err(format!("{OUTBOX_MAX} messages of this plugin wait to be sent already").into());
         }
         self.outbox.push((topic, payload));
+        Ok(())
     }
 }
 
@@ -6577,6 +6701,23 @@ fn check_border(b: &Border) -> Result<(), String> {
 
 fn sane(l: Location) -> bool {
     [l.x, l.y, l.z].iter().all(|v| v.is_finite() && v.abs() < 30_000_000.0) && l.yaw.is_finite() && l.pitch.is_finite()
+}
+
+fn a_place(l: Location) -> Result<(), Error> {
+    if sane(l) { Ok(()) } else { Err(fails::NOWHERE.into()) }
+}
+
+fn a_number(n: f32) -> Result<(), Error> {
+    if n.is_finite() { Ok(()) } else { Err(fails::NO_NUMBER.into()) }
+}
+
+/// A way something flies in, no faster than clients (and vanilla) believe it.
+fn a_way(v: Vec3) -> Result<Vec3, Error> {
+    if ![v.x, v.y, v.z].iter().all(|c| c.is_finite()) {
+        return Err(fails::NO_NUMBER.into());
+    }
+    let c = |c: f64| c.clamp(-10.0, 10.0);
+    Ok(Vec3 { x: c(v.x), y: c(v.y), z: c(v.z) })
 }
 
 impl bindings::flint::plugin::types::Host for State {}

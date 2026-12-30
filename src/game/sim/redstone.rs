@@ -1636,13 +1636,7 @@ impl Sim {
 
     /// `NoteBlock.setInstrument`.
     fn note_instrument(&self, state: u16, p: P) -> u16 {
-        let above = behavior::instrument(self.bs(rel(p, UP)));
-        // Mob heads and custom heads (ordinals 20 and up) work from above the note block.
-        if above >= 20 {
-            return kind::set(state, "instrument", above as usize);
-        }
-        let below = behavior::instrument(self.bs(rel(p, DOWN)));
-        kind::set(state, "instrument", if below >= 20 { 0 } else { below as usize })
+        note_block_beside(state, self.bs(rel(p, DOWN)), self.bs(rel(p, UP)))
     }
 
     /// The instrument a newly placed note block takes.
@@ -2015,13 +2009,6 @@ impl Sim {
         self.broadcast_near(at, 16.0 * volume.max(1.0) as f64, Event::Sound { java, bedrock, pos: at, volume, pitch });
     }
 
-    /// `play` for something player `by` did: that player's Java client made the sound itself.
-    fn play_by(&self, by: Option<i32>, p: P, java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) {
-        let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
-        let java_player = by.filter(|id| self.players.get(id).is_some_and(|p| p.snap.edition == Edition::Java));
-        self.broadcast_near_except(java_player, at, 16.0 * volume.max(1.0) as f64, Event::Sound { java, bedrock, pos: at, volume, pitch });
-    }
-
     /// `play` whose Bedrock sound carries the block's runtime id (door, button and pressure
     /// plate sounds pick the block's own sound set from it).
     pub(super) fn play_block(&self, p: P, java: &'static str, bedrock: &'static str, state: u16, volume: f32, pitch: f32) {
@@ -2154,4 +2141,15 @@ fn open_event(open: bool) -> GameEvent {
 /// `BLOCK_ACTIVATE` or `BLOCK_DEACTIVATE` (levers, buttons, plates).
 fn active_event(on: bool) -> GameEvent {
     if on { GameEvent::BlockActivate } else { GameEvent::BlockDeactivate }
+}
+
+/// `NoteBlock.setInstrument`: a note block as it sounds between these two blocks.
+pub fn note_block_beside(state: u16, below: u16, above: u16) -> u16 {
+    let above = behavior::instrument(above);
+    // Mob heads and custom heads (ordinals 20 and up) work from above the note block.
+    if above >= 20 {
+        return kind::set(state, "instrument", above as usize);
+    }
+    let below = behavior::instrument(below);
+    kind::set(state, "instrument", if below >= 20 { 0 } else { below as usize })
 }

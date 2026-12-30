@@ -15,11 +15,12 @@ export { job } from './jobs.js'
 export { Dice, Noise } from './land.js'
 export { tcp } from './lines.js'
 export { openMenu } from './menus.js'
-export { server } from './server.js'
+export { server, ServerError } from './server.js'
 export { settings } from './settings.js'
 export { after, cancel, every, sleep } from './time.js'
 export { text, utf8 } from './text.js'
 export { fillIn } from './words.js'
+export { gradient } from './parts.js'
 export const apiVersion = version
 
 /** Nothing but its argument: it is there for editors, which then know what belongs in it. */

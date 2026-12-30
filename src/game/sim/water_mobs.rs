@@ -8,7 +8,6 @@ use crate::game::mob::kinds::{bucket, dolphin};
 use crate::game::mob::track::MobUpdate;
 use crate::game::mob::view::Region;
 use crate::game::mob::{self, Mob, SpawnReason};
-use crate::game::physics::Aabb;
 use crate::nbt::{Compound, Tag};
 use crate::world::worldgen::structure::locate;
 

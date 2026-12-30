@@ -244,8 +244,8 @@ test('what is read of players and entities that is nowhere', async () => {
   assert.deepEqual(odd("commands: { a: call => call.player.hp + call.args.x, b(c) { const { player } = c, who = c.player; player.uid; who.heldItem.amount; c.player.heal('x') }, c(call) { call = {}; call.player.hp }, d(call) { call.name } }").map(why => why.split(': ')[0].split(' was')[0]), ['there is no call.player.hp', 'there is no player.uid', 'there is no who.heldItem.amount', 'there is no c.player.heal', 'a command is given its call first, which has no name'])
   assert.equal(odd('onJoin(player) { player.world.boom(player.location, 4) }')[0], 'there is no player.world: did you mean server.explode?')
   assert.deepEqual(odd("onInteract(player, hand, item, block) { if (block.type === 'stone') block.offset(0, 1, 0) }, onBlockBreak(player, pos, block) { pos.block }"), [
-    'there is no block.type: server.getBlock(block) says what stands there',
-    'there is no pos.block: server.getBlock(pos) says what stands there',
+    'there is no block.type: server.block(block) says what stands there',
+    'there is no pos.block: server.block(pos) says what stands there',
   ])
   const noEvent = 'there is no event object: each value stands by itself, onChat(player, message) { ... }, and `return false` stops it'
   for (const code of ['onChat(event) { event.message }', 'onChat(e) { e.message += 1 }', 'onChat: ev => { ev.cancelled = true }', 'onChat: evt => evt.preventDefault()']) assert.equal(odd(code)[0], noEvent)
@@ -302,7 +302,7 @@ test('what is read of players and entities that is nowhere', async () => {
   ])
   // What it is compared with.
   assert.deepEqual(odd("onBlockBreak(player, pos, block) { if (block === 'stone' || 'dirt' != block) return; switch (block) { case 'a': case 'b': } if (['c', 'd'].includes(block)) f(block === other, block.includes('ore')) }"), ['block: stone', 'block: dirt', 'block: a', 'block: b', 'block: c', 'block: d'])
-  assert.deepEqual(odd("a() { if (server.getBlock(pos) === 'x') { const under = server.getBlock(pos); under == 'y'; const over = server.getBlock(pos); over == 'z' } let over = 'z' }"), ['server.getBlock(...): x', 'under: y', 'over: z'])
+  assert.deepEqual(odd("a() { if (server.getBlock(pos) === 'x') { const under = server.getBlock(pos); under == 'y'; const over = server.getBlock(pos); over == 'z' } let over = 'z' }"), ['server.block(...): x', 'under: y', 'over: z'])
   // What the server gave.
   const given = code => odd(`onJoin(x) { ${code} }`)
   assert.deepEqual(given("const b = server.getBlock(x); b.type; server.getPlayer(1).hp; server.getPlayer(1)?.health; let p = server.findPlayer('a'); p?.gameMode === 'Creative'; p.name.size"), [

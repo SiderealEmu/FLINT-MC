@@ -43,7 +43,22 @@ final class Api {
         }
     }
 
-    record Function(String name, List<String> doc, List<Member> params, Type result) {}
+    record Function(String name, List<String> doc, List<Member> params, Type result) {
+        /** What it was called once, or null. */
+        String was() {
+            return doc.stream().filter(l -> l.startsWith("@was: ")).map(l -> l.substring(6)).findFirst().orElse(null);
+        }
+
+        /** Whether it can fail, and gives nothing else back. */
+        boolean onlyDone() {
+            return result != null && result.is("result") && result.first() == null;
+        }
+
+        /** Whether it is an event that nobody can call off, so that there is nothing to answer. */
+        boolean onlyTold() {
+            return result != null && result.is("named") && result.name().equals("heard");
+        }
+    }
 
     String version = "";
     final Map<String, Named> types = new LinkedHashMap<>();

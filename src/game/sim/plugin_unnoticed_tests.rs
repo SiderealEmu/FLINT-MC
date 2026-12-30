@@ -60,7 +60,7 @@ fn commands_do_not_find_whom_they_are_not_to_find() {
     let own = s.player_source(a).unwrap();
     assert!(!s.out_of_reach(&own, a), "and they themselves do");
     // Whoever may see them finds them as well.
-    s.hide_player(a, Some("staff.vanish".into()));
+    s.hide_player(a, Some(crate::plugin::Viewers::WithPermission("staff.vanish".into())));
     assert_eq!(count(&mut s, "@a"), "Test passed. Count: 2");
     // Plugins stopping undoes it.
     s.plugin_screens_clear();
@@ -75,7 +75,7 @@ fn mobs_leave_unnoticed_players_alone() {
     s.set_unnoticed_by(a, Onlookers::MOBS);
     assert!(mobs::player_ent(&s.players[&a], 0).has(Ent::SPECTATOR));
     let zombie = summon(&mut s, "zombie", [6.5, -60.0, 0.5], "NoAI:0b");
-    let mut hunts = |s: &mut TestSim, ticks: usize| {
+    let hunts = |s: &mut TestSim, ticks: usize| {
         for _ in 0..ticks {
             s.tick += 1;
             s.tick_mobs();

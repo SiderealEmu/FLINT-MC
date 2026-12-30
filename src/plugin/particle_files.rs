@@ -284,7 +284,7 @@ impl<'a> Reader<'a> {
         };
         let whole = whole(uv);
         // (Whatever unit the file counts in, here it is the picture's width and height.)
-        let mut within = |r: &mut Self, of: &Map<String, Json>, key: &str, or: [f32; 2]| -> Read<[Steps; 2]> {
+        let within = |r: &mut Self, of: &Map<String, Json>, key: &str, or: [f32; 2]| -> Read<[Steps; 2]> {
             let v = of.get(key).map_or(Ok(or.map(Steps::number)), |v| r.some::<2>(v, key))?;
             let [x, y] = v;
             Ok([(x, whole[0]), (y, whole[1])].map(|(v, by)| v.divided(by)))
@@ -819,10 +819,6 @@ fn curve(effect: &Effect, vars: &mut [f32], rng: &mut fastrand::Rng) {
 }
 
 impl Particle {
-    pub fn life(&self) -> u32 {
-        self.life
-    }
-
     fn run(&mut self, s: &Steps) -> f32 {
         s.run(&mut self.vars, &mut self.rng)
     }

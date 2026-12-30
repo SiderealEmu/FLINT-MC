@@ -16,7 +16,7 @@ use super::super::goals::{nav, nav_of, pos};
 use super::super::nav::{MoveKind, Op};
 use super::super::projectile as pj;
 use super::super::scene::Ent;
-use super::super::types_gen::{attr, id as ty, meta};
+use super::super::types_gen::{attr, id as ty};
 use super::super::{Action, Cx, Mob, Spawned, difficulty, motion, rotlerp, slot, combat};
 use super::zombie::{Extra, baby_turtle_on_land, extra, iron_golem, villager};
 use crate::goal_any;

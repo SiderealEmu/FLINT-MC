@@ -10,6 +10,7 @@ export type ItemLike = string | ItemStackLike
 export type Words = string | ColoredWords | (string | ColoredWords)[]
 export interface ColoredWords {
   text: string
+  /** Bedrock players see the nearest colour that they have. */
   color?: ColorName | `#${string}`
   bold?: boolean
   italic?: boolean
@@ -60,8 +61,19 @@ export type ColorName =
 /** The same where no world belongs to it. */
 export type Point = [x: number, y: number, z: number] | { location: Location }
 
-/** Everything the server can be asked. Calls that cannot be done throw an `Error` that says why. */
+/** Everything the server can be asked. A call that cannot be done throws a `ServerError` that says why. */
 export const server: Server
+/** Why the server did not do something. */
+export class ServerError extends Error {
+  /** `gone`: whom or what it was about is not there (any more); `not-loaded`: the land there is not; `not-allowed`: the owner lets no plugin, or not this one, do that. */
+  readonly kind: 'gone' | 'not-loaded' | 'not-allowed' | 'other'
+}
+
+/**
+ * A text whose letters go from one colour to the next: `gradient('Welcome', '#ff0000', '#ffff00')`. (A single colour is a code: `§#ff8800Hello`.
+ * Bedrock players see the nearest of the colours they have.)
+ */
+export function gradient(text: string, ...through: `#${string}`[]): string
 
 export interface CommandCall {
   /** Who runs it. `undefined`: the console, or a command block. */
@@ -562,7 +574,7 @@ export function job<T = any>(name: string, input?: unknown, progress?: (part: an
 
 /**
  * The id of a dimension: `minecraft:the_nether`, `mypack:moon`. This is what to write down and to compare. Wherever a
- * dimension belongs, its id does as well: `server.getBlock({ dimension: 'mypack:moon', x: 1, y: 64, z: 3 })`.
+ * dimension belongs, its id does as well: `server.block({ dimension: 'mypack:moon', x: 1, y: 64, z: 3 })`.
  */
 export function dimensionId(dimension: DimensionLike): string
 

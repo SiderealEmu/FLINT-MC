@@ -35,7 +35,7 @@ public class Event<THandler> where THandler : Delegate
 
 /// <summary>
 /// Something the plugin can be told of and has a say in. Who returns nothing lets it go on:
-/// <c>Events.Join += player => player.SendMessage("Hello!")</c>. Who returns an answer says what comes of it:
+/// <c>Events.Chat += (player, message) => Log.Info(message)</c>. Who returns an answer says what comes of it:
 /// <c>Events.BlockBreak += (player, pos, block) => Outcome.Cancel</c>.
 /// </summary>
 public sealed class Event<THandler, TAnswer> : Event<THandler> where THandler : Delegate where TAnswer : Delegate

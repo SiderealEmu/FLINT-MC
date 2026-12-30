@@ -107,9 +107,8 @@ hears of it in time to let go of what is not so any more:
 
 <!-- code: struct Shop { owner: String }; self.shops: Vec<Shop> -->
 ```rust
-fn on_plugin_stop(&mut self, id: String, why: PluginEnd) -> Outcome {
+fn on_plugin_stop(&mut self, id: String, why: PluginEnd) {
     self.shops.retain(|shop| shop.owner != id);
-    Outcome::Allow
 }
 ```
 
@@ -145,13 +144,12 @@ let number = HttpRequest::post("https://discord.com/api/webhooks/…")
     .timeout_ms(5000)
     .send()?;
 
-fn on_http_response(&mut self, request: u32, response: Result<HttpResponse, String>) -> Outcome {
+fn on_http_response(&mut self, request: u32, response: Result<HttpResponse, String>) {
     match response {
         Ok(r) if r.ok() => info!("posted: {}", r.text()),
         Ok(r) => warn!("refused: {} {}", r.status, r.text()),
         Err(e) => warn!("no answer: {e}"),
     }
-    Outcome::Allow
 }
 ```
 
@@ -215,7 +213,7 @@ fn enable() -> Result<Self, String> {
     Ok(Link { line: WebSocket::open("wss://chat.example.org/room")? })
 }
 
-fn on_socket(&mut self, socket: WebSocket, event: SocketEvent) -> Outcome {
+fn on_socket(&mut self, socket: WebSocket, event: SocketEvent) {
     match event {
         SocketEvent::Open => { let _ = socket.send("hello"); }
         SocketEvent::Message(SocketMessage::Text(words)) => server::broadcast(&words),
@@ -225,7 +223,6 @@ fn on_socket(&mut self, socket: WebSocket, event: SocketEvent) -> Outcome {
             server::schedule(20 * 10, 0); // try again in ten seconds, in `on_timer`
         }
     }
-    Outcome::Allow
 }
 ```
 
@@ -268,7 +265,7 @@ fn enable() -> Result<Self, String> {
     Ok(Panel { db, inboxes: HashMap::new() })
 }
 
-fn on_tcp(&mut self, line: TcpLine, event: TcpEvent) -> Outcome {
+fn on_tcp(&mut self, line: TcpLine, event: TcpEvent) {
     match event {
         TcpEvent::Open => info!("the database is there"),
         TcpEvent::Caller(who) => {
@@ -285,7 +282,6 @@ fn on_tcp(&mut self, line: TcpLine, event: TcpEvent) -> Outcome {
         }
         TcpEvent::Closed(why) => { self.inboxes.remove(&line); }
     }
-    Outcome::Allow
 }
 ```
 

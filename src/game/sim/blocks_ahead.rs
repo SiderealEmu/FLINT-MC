@@ -377,6 +377,7 @@ impl Sim {
                         s.tick = tick;
                         s.plugins.listens_like(plugins);
                         s.rules.follow(rules);
+                        s.rules.enter(dim);
                         s.cmd.admin.settings.max_chained_neighbor_updates = chained;
                         if let Some(h) = &mut s.helper {
                             h.ground = ground.clone();

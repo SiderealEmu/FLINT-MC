@@ -30,7 +30,7 @@
 //! Asking for a setting that the plugin did not name, or for another kind of value than it has, is
 //! a mistake in the plugin and panics.
 
-use crate::{ChoiceSetting, NumberSetting, PluginInfo, Setting, SettingTakes, SettingValue, WholeSetting, server};
+use crate::{ChoiceSetting, Error, NumberSetting, PluginInfo, Setting, SettingTakes, SettingValue, WholeSetting, server};
 use std::ops::{Bound, RangeBounds};
 
 impl PluginInfo {
@@ -146,7 +146,7 @@ pub fn word_of(setting: &str, name: &str) -> Option<String> {
 
 /// Change a setting, in the owner's file, too: `settings::set("homes.most", 5)`. An error says why
 /// it cannot be that.
-pub fn set(name: &str, value: impl Into<SettingValue>) -> Result<(), String> {
+pub fn set(name: &str, value: impl Into<SettingValue>) -> Result<(), Error> {
     server::set_setting(name, &value.into())
 }
 

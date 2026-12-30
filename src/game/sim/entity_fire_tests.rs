@@ -45,7 +45,7 @@ fn a_burning_item_is_shown_in_flames_from_the_next_tick() {
     s.players.get_mut(&p).unwrap().gamemode = 1;
     let item = drop_item(&mut s, [0.5, -60.0, 0.5], "oak_planks");
     s.entities.get_mut(&item).unwrap().fire = 2;
-    let mut flags = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>| {
+    let flags = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>| {
         let mut seen = Vec::new();
         while let Ok(e) = rx.try_recv() {
             if let Event::EntityFlags(e) = &*e {
@@ -161,7 +161,7 @@ fn invulnerable_items_and_visual_fire() {
     let mut s = sim("efire_invulnerable");
     put(&mut s, [0, -60, 0], "fire");
     put(&mut s, [2, -60, 0], "fire");
-    let mut summon = |s: &mut Sim, x: f64, data: &str| {
+    let summon = |s: &mut Sim, x: f64, data: &str| {
         let before: Vec<i32> = s.entities.keys().copied().collect();
         s.console_command(&format!("summon item {x} -60 0.5 {{Item:{{id:\"minecraft:oak_planks\",count:1}},{data}}}"), false);
         *s.entities.keys().find(|k| !before.contains(k)).expect("summoned")

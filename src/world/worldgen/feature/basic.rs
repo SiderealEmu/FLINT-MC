@@ -622,7 +622,7 @@ impl Place for ScatteredOre {
         let tries = r.next_int_bound(ore.size + 1);
         for i in 0..tries {
             let max = i.min(7);
-            let mut axis = |r: &mut Random| ((r.next_float() - r.next_float()) * max as f32).round() as i32;
+            let axis = |r: &mut Random| ((r.next_float() - r.next_float()) * max as f32).round() as i32;
             let (dx, dy, dz) = (axis(r), axis(r), axis(r));
             let q = o.offset(dx, dy, dz);
             let s = l.get(q);

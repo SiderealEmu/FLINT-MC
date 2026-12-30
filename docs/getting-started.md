@@ -16,14 +16,14 @@ This guide walks you through setting up a Flint server from scratch so both Java
 7. [Open your server to the internet](#7-open-your-server-to-the-internet)
 8. [Enable block history and rollbacks](#8-enable-block-history-and-rollbacks)
 9. [Add plugins](#9-add-plugins)
-10. [Update Flint](#10-update-flint)
+10. [Update Flint](#10-update)
 11. [Troubleshooting](#11-troubleshooting)
 
 ## 1. Download Flint
 
 Create a dedicated folder for your server (e.g., `~/Flint`). Flint stores its world, config, logs, plugins, and backups inside this directory.
 
-On macOS, skip ahead to [Step 2 (macOS)](#macos) — downloading via Terminal avoids macOS quarantine warnings. On Windows or Linux, grab the binary from the [latest release](https://github.com/SiderealEmu/FLINT-MC/releases/latest) under **Assets**:
+On macOS, skip ahead to [Step 2 (macOS)](#mac) — downloading via Terminal avoids macOS quarantine warnings. On Windows or Linux, grab the binary from the [latest release](https://github.com/SiderealEmu/FLINT-MC/releases/latest) under **Assets**:
 
 | Platform | File |
 | --- | --- |
@@ -134,7 +134,37 @@ Keep `online_mode = true` so accounts are verified with Mojang and Xbox Live. Fl
 
 ### Use an existing world
 
-Copy a Java Edition world folder (1.18 or newer) into your Flint folder and set `world = "folder-name"` in `flint.toml`. **Work on a copy** — older Minecraft versions won't be able to open the world once upgraded to 26.4.1. Bedrock worlds are not supported.
+Copy a Java Edition world folder (1.18 or newer) into your Flint folder and set `world = "folder-name"` in `flint.toml`. **Work on a copy** — older Minecraft versions won't be able to open the world once upgraded to 26.4.1.
+
+### Bring a Bedrock world <a id="bring-a-bedrock-world"></a>
+
+Flint takes over worlds of Bedrock Edition and of Mojang's Bedrock Dedicated Server. It makes a new world out of them; the Bedrock world itself is only read and stays as it is.
+
+- **From a phone, console or PC:** export the world in the game (*Edit world → Export world*), put the `.mcworld` file next to Flint, and with the server stopped run:
+
+  ```sh
+  ./flint --import "My World.mcworld" --owner Steve
+  ```
+
+  The new world goes where `world` in `flint.toml` points, which must not exist yet; `--to <folder>` puts it elsewhere. `--owner` is the name of the player whose world it was: a world somebody played alone doesn't say who that was. Without it, the first operator who joins and has never been on the server gets their place, items and bed. Pets only know their owner again if that player has been on this Flint server before the import (or if you give their UUID).
+- **From a Bedrock Dedicated Server:** stop it, copy its whole folder, put Flint into the copy and start it. Flint takes the settings from `server.properties`, players from `allowlist.json` and operators from `permissions.json`, keeps the world as `<name>_bedrock` and opens the new one.
+- **A world folder** (one with `level.dat` and `db`) works with `--import` too, or simply as the folder `world` names.
+
+Carried over: all explored land in the three dimensions with its biomes, the contents of chests and other blocks, mobs, pets, villagers and their trades, dropped items, item frames, maps, players with their items, ender chests, levels and beds, the seed, game rules, difficulty, time, weather and spawn point. New land grows from the same seed and is blended into the old at the edges.
+
+Not carried over: scoreboards, add-ons and what they added, villages' reputation and raids in progress, structure blocks' saved structures, statistics and achievements, and blocks and mobs only Bedrock has (Flint lists them at the end). Land last saved by a Bedrock from before 2018 comes out empty: open the world in today's game and visit it first. Bedrock players are known by their Xbox account; whoever goes on in Java Edition gets their things by [linking the two accounts](cross-save.md).
+
+### Take your world to Bedrock <a id="take-your-world-to-bedrock"></a>
+
+The other way works as well. With the server stopped:
+
+```sh
+./flint --export-bedrock "My World.mcworld" --owner Steve
+```
+
+Flint writes its world as a Bedrock world and leaves its own as it is. Open the `.mcworld` file on a phone, console or PC to import it into the game. For a Bedrock Dedicated Server name a folder instead (`--export-bedrock "worlds/Bedrock level"`): it is ready to go under `worlds`. `--owner` is the player whose place, items and pets whoever opens the world in the game gets; if only one player has ever been in the world, it is them.
+
+It carries over what the import does, in the other direction. Bedrock knows players by their Xbox account: Bedrock players, and Java players who [linked theirs](cross-save.md), find their things again on a Bedrock server, other Java players start anew. Not in the Bedrock world are blocks above the Nether's roof (Bedrock's Nether is 128 high), display entities and markers, plugins' data and advancements; Flint lists what it had to leave out. New land comes from the same seed, but is not blended into the old at the edges.
 
 ### Migrate from Vanilla, Paper, or Spigot <a id="move-here-from-another-server"></a>
 
@@ -142,6 +172,8 @@ Copy a Java Edition world folder (1.18 or newer) into your Flint folder and set 
 2. Put the Flint binary into the copied folder next to `server.properties` and start it.
 
 Flint automatically brings over your Overworld/Nether/End (including Paper/Spigot's `world_nether` and `world_the_end`), player data, ops, whitelist, bans, and data packs, and converts `server.properties` into a new `flint.toml`. Existing start scripts using vanilla flags (`--nogui`, `--port`, `--world`, etc.) continue to work (`./flint --help` lists all flags).
+
+The same works in the folder of a Bedrock Dedicated Server, see [Bring a Bedrock world](#bring-a-bedrock-world).
 
 Paper/Spigot `.jar` plugins and `bukkit.yml`/`spigot.yml` don't transfer; Flint lists any `.jar` files it sees and points to built-in or Flint equivalents ([see the Paper migration guide](../plugin-sdk/guide/paper.md#where-the-well-known-plugins-work-is)). Permissions and groups are built in. *(Proxy setups like Velocity/BungeeCord aren't supported yet.)*
 

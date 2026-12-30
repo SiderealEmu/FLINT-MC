@@ -212,7 +212,7 @@ fn some_things_nobody_looks_like() {
     }
     no(pl::Disguise { data: "{Color:".into(), ..like("sheep") }, a);
     assert!(no(pl::Disguise { skin: Some(pl::NpcSkin::Default), ..like("sheep") }, a).contains("person"));
-    assert!(no(like("sheep"), 77).contains("no such player"));
+    assert!(no(like("sheep"), 77).contains("not online"));
     assert!(drain(&mut rv).is_empty());
     let _ = v;
 }

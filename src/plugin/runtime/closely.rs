@@ -206,7 +206,7 @@ impl Sight {
             }
         }
         self.named |= own.iter().any(Option::is_some);
-        let mut put = |to: &mut HashMap<String, u64>, name: String| *to.entry(name).or_default() += beats;
+        let put = |to: &mut HashMap<String, u64>, name: String| *to.entry(name).or_default() += beats;
         if served || asked.is_some() {
             let caller = own.first().and_then(|n| calls_server(n.as_deref()?));
             put(&mut self.server, asked.or(caller.map(String::from)).unwrap_or_default());

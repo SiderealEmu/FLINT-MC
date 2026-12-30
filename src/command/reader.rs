@@ -175,9 +175,6 @@ impl Reader {
     pub fn remaining(&self) -> String {
         self.slice(self.pos, self.s.len())
     }
-    pub fn remaining_len(&self) -> usize {
-        self.s.len() - self.pos
-    }
     pub fn can_read_n(&self, n: usize) -> bool {
         self.pos + n <= self.s.len()
     }
@@ -202,16 +199,6 @@ impl Reader {
         while self.can_read() && self.peek().is_whitespace() {
             self.pos += 1;
         }
-    }
-    pub fn starts_with(&self, p: &str) -> bool {
-        let mut i = self.pos;
-        for c in p.chars() {
-            if self.s.get(i) != Some(&c) {
-                return false;
-            }
-            i += 1;
-        }
-        true
     }
 
     pub fn is_allowed_number(c: char) -> bool {

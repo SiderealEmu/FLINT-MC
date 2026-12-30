@@ -38,10 +38,10 @@ class Says(unittest.TestCase):
         here = t.BlockPos(1, 64, -3)
         self.assertEqual((here.dimension, here.x), (t.Dimension.OVERWORLD, 1))
         for place in [(1, 64, -3), (1.5, 64.0, -2.5), here, t.Location(1.5, 64, -2.5, 90, 0), {"x": 1, "y": 64, "z": -3}, [1, 64, -3]]:
-            self.assertEqual(self.sent("get_block", place), [here], place)
+            self.assertEqual(self.sent("block", place), [here], place)
         there = t.BlockPos(1, 64, -3, "nether")
-        self.assertEqual(self.sent("get_block", (1, 64, -3, "nether")), [t.BlockPos(1, 64, -3, t.Dimension.NETHER)])
-        self.assertEqual(self.sent("get_block", there), self.sent("get_block", t.BlockPos(t.Dimension.NETHER, 1, 64, -3)))
+        self.assertEqual(self.sent("block", (1, 64, -3, "nether")), [t.BlockPos(1, 64, -3, t.Dimension.NETHER)])
+        self.assertEqual(self.sent("block", there), self.sent("block", t.BlockPos(t.Dimension.NETHER, 1, 64, -3)))
         self.assertEqual(self.sent("read_chunk", (4, 5, "the-end")), [t.ChunkPos(4, 5, t.Dimension.THE_END)])
         self.assertEqual(self.sent("log", "warn", "x"), [t.LogLevel.WARN, "x"])
         self.assertEqual(self.sent("http_send", {"method": "GET", "url": "u", "headers": {"A": "b"}, "body": {"a": 1}})[0].headers, [("A", "b")])
@@ -49,7 +49,7 @@ class Says(unittest.TestCase):
     def test_whoever_is_somewhere_is_a_place(self):
         t, steve = self.t, self.run_.player()
         at = steve.location
-        self.assertEqual(self.sent("get_block", steve), self.sent("get_block", at))
+        self.assertEqual(self.sent("block", steve), self.sent("block", at))
         self.assertEqual(self.sent("spawn_entity", "pig", steve)[1], at)
         # The other way round, as elsewhere.
         self.assertEqual(self.sent("spawn_entity", steve, "pig")[:2], ["pig", at])
@@ -213,7 +213,7 @@ class Says(unittest.TestCase):
         run.events.on_join(steve)
         said = run.take()
         self.assertEqual([call for call in said if call[0] == "log"], [])
-        self.assertEqual([call[-1] for call in said if call[0] == "send_message"], ["§cHi there §r§b§oyou", '{"text": 5, "x": 1}'])
+        self.assertEqual([call[-1] for call in said if call[0] == "send_message"], ["§#eb7010Hi there §r§b§oyou", '{"text": 5, "x": 1}'])
         self.assertEqual([call[-1] for call in said if call[0] == "send_parts"], [
             [part("Will you? "), yes],
             [part("Will you? "), part("[rules]", None, Click.OpenUrl("https://example.org"))],
@@ -235,7 +235,7 @@ class Says(unittest.TestCase):
         self.run_.take()
         steve.hide_player()
         steve.hide_player("gems.see")
-        self.assertEqual([call[2] for call in self.run_.take()], [None, "gems.see"])
+        self.assertEqual([call[2] for call in self.run_.take()], [None, self.t.Viewers.WithPermission("gems.see")])
         for other in (steve, "069a79f4-44e9-4726-a5be-fca90e38aaf5"):
             with self.assertRaisesRegex(TypeError, "hide_player hides the player it is called on"):
                 steve.hide_player(other)
@@ -408,12 +408,12 @@ class Says(unittest.TestCase):
 
         def placed(name):
             self.run_.take()
-            self.server.get_block((1, 64, 3, name))
+            self.server.block((1, 64, 3, name))
             return self.run_.take()[-1][1].dimension
 
         self.assertEqual([placed(name) for name in ("minecraft:the_nether", "the_end", "nether")], [t.Dimension.NETHER, t.Dimension.THE_END, t.Dimension.NETHER])
         self.assertEqual(placed("mypack:moon"), moon)
-        with self.assertRaisesRegex(TypeError, "get_block: pos.dimension is 'mypack:sun', not one of .* or the id of a dimension there is"):
+        with self.assertRaisesRegex(TypeError, "block: pos.dimension is 'mypack:sun', not one of .* or the id of a dimension there is"):
             placed("mypack:sun")
         self.assertEqual([self.run_.sdk.dimension_id(one) for one in ("nether", moon, "mypack:moon")], ["minecraft:the_nether", "mypack:moon", "mypack:moon"])
 
@@ -437,10 +437,10 @@ class Says(unittest.TestCase):
             (lambda: self.server.set_block((1, 2, 3), 5, facing="east"), "set_block: block is 5, not a text"),
             (lambda: self.server.play_sound(1, "chime"), "play_sound: at is 'chime', not a Location (play_sound takes sound, at, volume, pitch, only)"),
             (lambda: self.server.send_message(1 << 40, "hi"), "a whole number from -2147483648 to 2147483647"),
-            (lambda: self.server.get_block({"x": 1}), "BlockPos needs `y`"),
-            (lambda: self.server.get_block(None), "get_block: pos is None, not a BlockPos"),
-            (lambda: self.server.get_block((1, 2, "x")), "get_block: pos.z is 'x', not a whole number"),
-            (lambda: self.server.get_block((1, 2, 3, "moon")), r"get_block: pos.dimension is 'moon', not one of Dimension.OVERWORLD, "),
+            (lambda: self.server.block({"x": 1}), "BlockPos needs `y`"),
+            (lambda: self.server.block(None), "block: pos is None, not a BlockPos"),
+            (lambda: self.server.block((1, 2, "x")), "block: pos.z is 'x', not a whole number"),
+            (lambda: self.server.block((1, 2, 3, "moon")), r"block: pos.dimension is 'moon', not one of Dimension.OVERWORLD, "),
             (lambda: self.server.give_item(1, {"id": "a", "cuont": 2}), "give_item: item has 'cuont', which means nothing there"),
             (lambda: self.server.set_weather("sunny"), "set_weather: weather is 'sunny', not one of Weather.CLEAR"),
             (lambda: t.CustomItem("a", "A", b"", max_stak=3), "unexpected keyword argument 'max_stak'"),
@@ -472,7 +472,7 @@ class Says(unittest.TestCase):
         refused = lambda: self.run_.sdk._commands.command("trust <friend:player>")(lambda player, friend: None)
         self.assertRegex(said(refused), r'^TypeError: @command\("trust <friend:player>"\): what is typed behind /trust are the parameters of its function')
         self.assertEqual(said(lambda: self.server.set_boss_bar(1, "a", "Hello", 0.5, "red")), "TypeError: set_boss_bar takes 3 values (player, id, bar), not 5: bar is one value, BossBar(title=..., progress=..., color=..., style=...)")
-        self.assertEqual(said(lambda: self.server.set_time_of_day("dawn")), "TypeError: set_time_of_day: ticks is 'dawn', not a whole number")
+        self.assertEqual(said(lambda: self.server.set_time_of_day("dawn")), "TypeError: set_time_of_day: ticks is 'dawn', not a whole number (set_time_of_day takes ticks, dimension)")
         self.assertEqual(said(lambda: self.server.teleport(1, 0, 64)), "TypeError: teleport takes 2 values (entity, to), not 3: (0, 64, 0) is one value")
         self.assertIn("did you mean storage[\"visits\"] = 3", said(lambda: self.run_.sdk.storage.set("a", 1)))
         self.assertEqual(said(lambda: self.server.sendMessage(steve, "Hi")), "AttributeError: the server has no `sendMessage`: did you mean server.send_message?")
@@ -653,7 +653,7 @@ class Says(unittest.TestCase):
             def quit():
                 server.broadcast(f"is {server.spawn_entity('king', (1, 2, 3))}")
                 server.spawn_entity("pig", (1, 2, 3))
-        """, get_block="test:altar", spawn_entity=lambda kind, *_: 3 if kind == "king" else 4, get_entity=lambda id: run.types.Entity(id, "u", "test:king" if id == 3 else "minecraft:pig", None, 1.0, 1.0, None, None))
+        """, block="test:altar", spawn_entity=lambda kind, *_: 3 if kind == "king" else 4, get_entity=lambda id: run.types.Entity(id, "u", "test:king" if id == 3 else "minecraft:pig", None, 1.0, 1.0, None, None))
         t, plugin, steve = run.types, run.plugin, run.player()
         self.assertEqual([one.name for one in plugin.content().items], ["wand", "pie"])
         plugin.enable()
@@ -839,12 +839,84 @@ class Says(unittest.TestCase):
             self.assertIn(said, str(caught.exception))
 
     def test_what_the_server_cannot_do_raises(self):
-        self.run_.answers["remove_world"] = self.t.Err("no such world")
-        with self.assertRaisesRegex(self.run_.sdk.ServerError, "^no such world$"):
+        why = lambda kind, message: self.t.Err(self.t.Error(getattr(self.t.ErrorKind, kind), message))
+        answers = self.run_.answers
+        answers["remove_world"] = why("OTHER", "no such world")
+        with self.assertRaisesRegex(self.run_.sdk.ServerError, "^no such world$") as caught:
             self.server.remove_world("overworld")
+        self.assertEqual((caught.exception.kind, str(caught.exception.kind)), ("other", "other"))
+        # Nobody has to look first whether a player is still there.
+        for call in ("send_message", "damage", "teleport", "add_score"):
+            answers[call] = why("GONE", "nobody has this id")
+        self.assertIs(self.server.send_message(1, "hi"), False)
+        self.assertIs(self.server.damage(1, 2), False)
+        self.assertIsNone(self.server.teleport(1, (0, 64, 0)))
+        with self.assertRaises(self.run_.sdk.ServerError) as caught:
+            self.server.add_score("Ada", "kills", 1)
+        self.assertEqual(caught.exception.kind, self.t.ErrorKind.GONE)
+        answers["send_message"] = why("NOT_ALLOWED", "ask the owner")
+        with self.assertRaises(self.run_.sdk.ServerError) as caught:
+            self.server.send_message(1, "hi")
+        self.assertEqual(caught.exception.kind, "not-allowed")
+        answers["send_message"] = None
+        self.assertIs(self.server.send_message(1, "hi"), True)
+
+    def test_what_came_with_0_157(self):
+        steve, ada = self.run_.player(), self.run_.player("Ada", 7)
+        t, last = self.t, lambda: self.run_.take()[-1]
+        for only, those in ((steve, [1]), ([steve, 7], [1, 7]), (None, None)):
+            self.server.play_sound("block.bell.use", steve, only=only)
+            self.assertEqual(last()[-1], those)
+        with self.assertRaisesRegex(TypeError, r"only\[1\] is 'Ada', not a player or its id: ask server.find_player\(...\) for it"):
+            self.server.play_sound("block.bell.use", steve, only=[steve, "Ada"])
+        self.run_.take()
+        for seen_by, is_ in ((None, None), ("staff.vanish", t.Viewers.WithPermission("staff.vanish")), ([ada, "u"], t.Viewers.Only([ada.uuid, "u"]))):
+            steve.hide_player(seen_by)
+            self.assertEqual(last(), ("hide_player", 1, is_))
+        steve.hide_player(only=ada)
+        self.assertEqual(last(), ("hide_player", 1, t.Viewers.Only([ada.uuid])))
+        steve.damage(3, kind="lava")
+        self.assertEqual(last(), ("damage", 1, 3.0, None, "lava"))
+        self.server.explode(steve, 3, by=ada)
+        self.assertEqual(last()[-1], 7)
+        self.server.set_time_of_day("noon", "the_nether")
+        self.assertEqual(last(), ("set_time_of_day", 6000, t.Dimension.NETHER))
+        # As it was called before.
+        self.run_.answers.update(block="minecraft:stone", client="a client")
+        self.assertEqual((self.server.get_block(steve), self.server.get_block is self.server.block), ("minecraft:stone", True))
+        self.assertEqual((steve.get_client(), steve.client(), self.t.EntityId(1).get_client()), ("a client",) * 3)
+        # Any colour.
+        self.run_.take()
+        steve.send_message({"text": "Hi", "color": "#FF8800", "bold": True})
+        self.assertEqual(last(), ("send_message", 1, "§#ff8800§lHi"))
+        self.assertEqual(self.run_.sdk.gradient("a bc", "#ff0000", "#0000ff"), "§#ff0000a §#5500aab§#0000ffc")
 
 
 class Events(unittest.TestCase):
+    def test_what_only_tells_stops_nothing(self):
+        run = Run("""
+            from flint_plugin import *
+
+            @on.join
+            def joined(player):
+                return False
+
+            @on.quit
+            def left(player):
+                return 5
+
+            @on.death
+            def died(player, message):
+                return "cancel"
+        """)
+        run.enable()
+        steve, heard = run.player(), run.types.Heard.HEARD
+        self.assertEqual([run.events.on_join(steve), run.events.on_join(steve), run.events.on_quit(steve), run.events.on_death(steve, "x")], [heard] * 4)
+        self.assertEqual(
+            [said for call, *_, said in run.take() if call == "log"],
+            ["on.join only tells, and what it returns stops nothing: `on.login` can keep somebody out", "on.death only tells, and what it returns stops nothing: `on.dying` can save them"],
+        )
+
     def test_answers(self):
         run = Run("""
             from flint_plugin import *
@@ -877,7 +949,7 @@ class Events(unittest.TestCase):
         self.assertEqual((told("bad"), text(run.take())), (t.Outcome.ALLOW, 'on.block_break failed: ValueError: oh no\n  at plugin.py:14, in second: if block == "bad": raise ValueError("oh no")'))
         self.assertEqual(run.events.on_chat(steve, "hi"), t.ChatOutcome.Rewrite("HI"))
         self.assertEqual((run.events.on_chat(steve, "?"), text(run.take())[:60]), (t.ChatOutcome.ALLOW, "on.chat failed: TypeError: what is returned for on.chat is 5"))
-        self.assertEqual(run.events.on_respawn(steve), t.Outcome.UNHANDLED, "an event it has nothing for")
+        self.assertEqual(run.events.on_respawn(steve), t.Heard.UNHANDLED, "an event it has nothing for")
         self.assertEqual(text(run.disable()), "bye")
 
     def test_functions_take_what_they_name(self):
@@ -1140,7 +1212,7 @@ class Events(unittest.TestCase):
         run.plugin.enable()
         ((_, chunks),) = run.take()
         self.assertEqual([(chunk.x, chunk.z) for chunk in chunks], [(-1, -1), (-1, 0), (0, -1), (0, 0), (1, -1), (1, 0)])
-        self.assertEqual(run.events.on_chunks_ready(chunks), run.types.Outcome.ALLOW)
+        self.assertEqual(run.events.on_chunks_ready(chunks), run.types.Heard.HEARD)
         self.assertEqual([(asked[0], asked[-1] if asked[0] == "log" else len(asked[1])) for asked in run.take()], [("log", "6"), ("hold_chunks", 1)])
 
     def test_words_behind_a_command(self):
@@ -1704,7 +1776,7 @@ class Waiting(unittest.TestCase):
             [(call, more[1].x if call == "play_sound" else more[0]) for call, *more in asked],
             [("add_effect", 12), ("remove_entity", 12), ("play_sound", 5), ("give_item", 1), ("play_sound", steve.location.x), ("add_score", "Steve"), ("set_inventory", 1), ("send_message", 1), ("log", "error")],
         )
-        self.assertEqual((asked[2][-1], asked[4][-1], asked[7][2]), (None, 1, "13 False [12]"))
+        self.assertEqual((asked[2][-1], asked[4][-1], asked[7][2]), (None, [1], "13 False [12]"))
         self.assertTrue(all(type(one) is not t.EntityId for call in asked for one in call))
         self.assertIn("play_sound: nobody has the id 99 (any more)", asked[-1][2])
 
@@ -1949,7 +2021,7 @@ class Keeping(unittest.TestCase):
         player.play_sound((8, 0, 0), "e")
         player.play_sound("f", at=(7, 0, 0))
         mob.play_sound("g", (6, 0, 0))
-        heard = [("a", 0, 1, 1, 7), ("b", 0, 2, 0.5, 7), ("c", 0, 1, 1, None), ("d", 9, 3, 1, 7), ("e", 8, 1, 1, 7), ("f", 7, 1, 1, 7), ("g", 6, 1, 1, None)]
+        heard = [("a", 0, 1, 1, [7]), ("b", 0, 2, 0.5, [7]), ("c", 0, 1, 1, None), ("d", 9, 3, 1, [7]), ("e", 8, 1, 1, [7]), ("f", 7, 1, 1, [7]), ("g", 6, 1, 1, None)]
         self.assertEqual([(what, at.x, *rest) for _, what, at, *rest in (one for one in run.take() if one[0] == "play_sound")], heard)
         player.play_sound_as("music", "h", (5, 0, 0))
         self.assertEqual([(call, sort.name, what, at.x) for call, sort, what, at, *_ in run.take()], [("play_sound_as", "MUSIC", "h", 5)])
@@ -2035,7 +2107,7 @@ class Keeping(unittest.TestCase):
             def dead(entity): server.log("dead")
             @on.join()
             def hello(player): server.log("hello")
-        """, get_block=lambda pos: "minecraft:chest[facing=north]")
+        """, block=lambda pos: "minecraft:chest[facing=north]")
         t, asks = run.types, run.events
         run.plugin.enable()
 
@@ -2052,7 +2124,7 @@ class Keeping(unittest.TestCase):
         steve.__dict__["held_item"] = t.ItemStack("test:pick")
         self.assertEqual(said("block_break", steve, t.BlockPos(4, 5, 6), "minecraft:wheat[age=7]"), ("ALLOW", ["minecraft:wheat[age=7]"]))
         self.assertEqual(said("block_break", steve, t.BlockPos(4, 5, 6), "minecraft:wheat[age=6]"), ("ALLOW", []))
-        self.assertEqual(said("join", steve), ("ALLOW", ["hello"]))
+        self.assertEqual(said("join", steve), ("HEARD", ["hello"]))
         with self.assertRaisesRegex(TypeError, r'on.join\(priority=...\): there are no priorities, .*asked=.first'):
             run.sdk.on.join(priority="high")
         with self.assertRaisesRegex(TypeError, r"on.join is told of everything: only item=... can say of which"):
@@ -2145,7 +2217,7 @@ class Keeping(unittest.TestCase):
         run.events.on_join(run.player())
         self.assertEqual([asked[0] for asked in run.take()], ["add_entity_tag", "has_entity_tag", "entity_tags", "remove_entity_tag", "log"])
         run.events.on_quit(run.player())
-        self.assertIn("server.set_data and server.get_data keep something at a block or a mob, and a table something of each player", text(run.take(), "log"))
+        self.assertIn("server.set_data and server.data keep something at a block or a mob, and a table something of each player", text(run.take(), "log"))
 
     def test_an_open_menu_shows_something_else(self):
         run = Run(
@@ -2729,7 +2801,7 @@ def wake(player):
         for id, hand in ((24, t.Hand.MAIN_HAND), (24, t.Hand.OFF_HAND), (25, t.Hand.MAIN_HAND)):
             self.assertEqual(run.events.on_interact_entity(steve, entity(id), hand), t.Outcome.ALLOW)
         for id in (25, 24):
-            self.assertEqual(run.events.on_blow(steve, t.Blow(**{name: None for name in t.Blow.__dataclass_fields__} | {"target": entity(id)})), t.Outcome.ALLOW)
+            self.assertEqual(run.events.on_blow(steve, t.Blow(**{name: None for name in t.Blow.__dataclass_fields__} | {"target": entity(id)})), t.Heard.HEARD)
         self.assertEqual(asked(), [("send_message", 1, "Hi from 24"), ("send_message", 1, "Ouch")])
         # A text is asked for again, and changed if it is another one.
         run.events.on_timer(71)

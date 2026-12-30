@@ -2,13 +2,14 @@
 //! Export button writes them to a file, and its Load mode draws them. Laid out as Mojang's
 //! server 1.26.71 answers.
 
-use super::item::disk_nbt;
+use super::item::saved_nbt as disk_nbt;
 use crate::command::snbt::to_snbt;
 use crate::data::{bedrock_states, blocks::registry};
 use crate::game::container::read_items;
 use crate::game::item::ItemStack;
 use crate::game::mob::types;
 use crate::nbt::{Compound, Tag};
+use crate::world::building::being_there;
 use crate::world::encode::{bedrock_block_actor, bedrock_water_layer};
 use crate::world::worldgen::structure::template::{EntityInfo, Template};
 use std::collections::HashMap;
@@ -111,7 +112,7 @@ fn items(be: &Compound, slot: impl Fn(usize) -> usize) -> Tag {
 
 /// What Bedrock keeps about a block besides its state: what its clients are shown, and what
 /// lies in it.
-fn block_actor(state: u16, be: Option<&Compound>, at: [i32; 3]) -> Option<Compound> {
+pub fn block_actor(state: u16, be: Option<&Compound>, at: [i32; 3]) -> Option<Compound> {
     let name = registry().block_of(state).name;
     if let (true, Some(be)) = (name.ends_with("command_block"), be) {
         return Some(super::conn::cmd::command_block_actor(at, state, be));
@@ -128,6 +129,17 @@ fn block_actor(state: u16, be: Option<&Compound>, at: [i32; 3]) -> Option<Compou
         "brewing_stand" => "BrewingStand",
         "jukebox" => "Jukebox",
         "note_block" => "Music",
+        "comparator" => "Comparator",
+        "daylight_detector" => "DaylightDetector",
+        "end_portal" => "EndPortal",
+        "end_gateway" => "EndGateway",
+        "bee_nest" | "beehive" => "Beehive",
+        "sculk_sensor" => "SculkSensor",
+        "calibrated_sculk_sensor" => "CalibratedSculkSensor",
+        "sculk_shrieker" => "SculkShrieker",
+        "sculk_catalyst" => "SculkCatalyst",
+        "creaking_heart" => "CreakingHeart",
+        "piston" | "sticky_piston" => "PistonArm",
         _ => "",
     };
     let mut c = match shown {
@@ -148,10 +160,28 @@ fn block_actor(state: u16, be: Option<&Compound>, at: [i32; 3]) -> Option<Compou
         let note = registry().prop(state, "note").and_then(|n| n.parse::<i8>().ok()).unwrap_or(0);
         c.insert("note", Tag::Byte(note));
     }
+    if id == "PistonArm" {
+        // 0 is drawn back, 2 is out.
+        let out = registry().prop(state, "extended") == Some("true");
+        for k in ["AttachedBlocks", "BreakBlocks"] {
+            c.insert(k, Tag::List(3, Vec::new()));
+        }
+        for k in ["LastProgress", "Progress"] {
+            c.insert(k, Tag::Float(out as i8 as f32));
+        }
+        for k in ["NewState", "State"] {
+            c.insert(k, Tag::Byte(out as i8 * 2));
+        }
+        c.insert("Sticky", Tag::Byte((name == "sticky_piston") as i8));
+    }
     let Some(be) = be else { return Some(c) };
-    if matches!(c.str("id"), Some("Chest" | "Barrel" | "ShulkerBox" | "Crafter" | "Hopper" | "Dispenser" | "Dropper" | "Furnace" | "BlastFurnace" | "Smoker")) {
+    if matches!(
+        c.str("id"),
+        Some("Chest" | "Barrel" | "ShulkerBox" | "Crafter" | "Hopper" | "Dispenser" | "Dropper" | "Furnace" | "BlastFurnace" | "Smoker" | "ChiseledBookshelf")
+    ) {
         c.insert("Items", items(be, |i| i));
     }
+    let number = |k: &str| be.int(k).unwrap_or(0);
     match id {
         // Bedrock counts what is brewed in first, then the bottles.
         "BrewingStand" => c.insert("Items", items(be, |i| [1, 2, 3, 0].get(i).copied().unwrap_or(i))),
@@ -160,52 +190,96 @@ fn block_actor(state: u16, be: Option<&Compound>, at: [i32; 3]) -> Option<Compou
                 c.insert("RecordItem", Tag::Compound(disc));
             }
         }
+        "Hopper" => c.insert("TransferCooldown", Tag::Int(number("TransferCooldown") as i32)),
+        "Comparator" => c.insert("OutputSignal", Tag::Int(number("OutputSignal") as i32)),
+        "Furnace" | "BlastFurnace" | "Smoker" => {
+            for (theirs, ours) in [("BurnTime", "lit_time_remaining"), ("BurnDuration", "lit_total_time"), ("CookTime", "cooking_time_spent")] {
+                c.insert(theirs, Tag::Short(number(ours).clamp(0, 32_767) as i16));
+            }
+        }
+        "EndGateway" => {
+            c.insert("Age", Tag::Int(number("Age").clamp(0, i32::MAX as i64) as i32));
+            c.insert("ExitPortal", ints(be.ints::<3>("exit_portal").unwrap_or_default()));
+        }
+        "Beehive" => {
+            let one = |t: &Tag| {
+                let bee = t.as_compound()?;
+                let inside = Compound::of(vec![("id".into(), Tag::String("minecraft:bee".into()))]);
+                let e = EntityInfo { pos: [0.0; 3], block_pos: Default::default(), nbt: bee.compound("entity_data").filter(|e| e.str("id").is_some()).cloned().unwrap_or(inside) };
+                let mut c = Compound::new();
+                c.insert("ActorIdentifier", Tag::String("minecraft:bee<>".into()));
+                c.insert("SaveData", Tag::Compound(entity(&e, 0, at)?));
+                let left = bee.int("min_ticks_in_hive").unwrap_or(600) - bee.int("ticks_in_hive").unwrap_or(0);
+                c.insert("TicksLeftToStay", Tag::Int(left.clamp(1, 2400) as i32));
+                Some(Tag::Compound(c))
+            };
+            let all: Vec<Tag> = be.list("bees").unwrap_or(&[]).iter().filter_map(one).collect();
+            if !all.is_empty() {
+                c.insert("Occupants", Tag::List(10, all));
+            }
+        }
         _ => {}
+    }
+    match id {
+        "BrewingStand" => {
+            c.insert("CookTime", Tag::Short(number("BrewTime").clamp(0, 400) as i16));
+            c.insert("FuelAmount", Tag::Short(number("Fuel").clamp(0, 20) as i16));
+            c.insert("FuelTotal", Tag::Short(20));
+        }
+        // (What was shown of them has no more than what is seen.)
+        _ if name == "decorated_pot" => {
+            if let Some(item) = be.compound("item").and_then(|i| disk_nbt(&ItemStack::from_nbt(i))) {
+                c.insert("item", Tag::Compound(item));
+            }
+        }
+        _ => {}
+    }
+    if let Some(table) = be.str("LootTable") {
+        c.insert("LootTable", Tag::String(format!("loot_tables/{}.json", table.trim_start_matches("minecraft:"))));
+        c.insert("LootTableSeed", Tag::Int(number("LootTableSeed") as i32));
+    }
+    if let Some(n) = be.get("CustomName") {
+        c.insert("CustomName", Tag::String(crate::text::Text(n.clone()).to_bedrock()));
     }
     Some(c)
 }
 
-/// An entity as Bedrock saves it: its kind, place and name and the looks every kind keeps in
-/// the same place. Bedrock gives it the rest as it loads. None for what is no entity there.
+/// An entity as Bedrock saves it. None for what is no entity there.
 fn entity(e: &EntityInfo, i: usize, origin: [i32; 3]) -> Option<Compound> {
-    let name = e.nbt.str("id")?;
-    let ty = types::by_name(name.strip_prefix("minecraft:").unwrap_or(name))?;
-    let kind = types::get(ty);
-    // Displays and their like, and what is a block on Bedrock (frames, leash knots).
-    if kind.name.ends_with("_display") || matches!(kind.name, "player" | "marker" | "interaction" | "item_frame" | "glow_item_frame" | "leash_knot" | "painting") || kind.bedrock.is_empty() {
+    // (A painting takes its place from the block it hangs in: in a file nobody knows that.)
+    if e.nbt.str("id").is_some_and(|id| id.ends_with("painting")) {
+        return None;
+    }
+    let mut c = being(&e.nbt, std::array::from_fn(|a| origin[a] as f64 + e.pos[a]), -1 - i as i64)?;
+    c.insert("Persistent", Tag::Byte(1));
+    Some(c)
+}
+
+/// What Java saves of a creature or a thing as Bedrock saves it, at `at` and by the number `id`.
+pub fn being(e: &Compound, at: [f64; 3], id: i64) -> Option<Compound> {
+    let kind = types::get(types::by_name(e.str("id")?)?);
+    // What is a block on Bedrock (frames).
+    if kind.bedrock.is_empty() || matches!(kind.name, "item_frame" | "glow_item_frame") {
         return None;
     }
     let mut c = Compound::new();
     c.insert("identifier", Tag::String(kind.bedrock.into()));
-    c.insert("UniqueID", Tag::Long(-1 - i as i64));
-    c.insert("Pos", Tag::List(5, (0..3).map(|a| Tag::Float((origin[a] as f64 + e.pos[a]) as f32)).collect()));
-    let turn = |i: usize| e.nbt.list("Rotation").and_then(|l| l.get(i)).and_then(Tag::as_f64).unwrap_or(0.0) as f32;
+    c.insert("UniqueID", Tag::Long(id));
+    c.insert("Pos", Tag::List(5, at.map(|v| Tag::Float(v as f32)).to_vec()));
+    let turn = |i: usize| e.list("Rotation").and_then(|l| l.get(i)).and_then(Tag::as_f64).unwrap_or(0.0) as f32;
     c.insert("Rotation", Tag::List(5, vec![Tag::Float(turn(0)), Tag::Float(turn(1))]));
-    c.insert("Persistent", Tag::Byte(1));
-    if let Some(n) = e.nbt.get("CustomName") {
+    c.insert("Persistent", Tag::Byte((e.flag("PersistenceRequired") || e.get("CustomName").is_some()) as i8));
+    if let Some(n) = e.get("CustomName") {
         c.insert("CustomName", Tag::String(crate::text::Text(n.clone()).to_bedrock()));
-        c.insert("CustomNameVisible", Tag::Byte(e.nbt.flag("CustomNameVisible") as i8));
+        c.insert("CustomNameVisible", Tag::Byte(e.flag("CustomNameVisible") as i8));
     }
-    let baby = e.nbt.int("Age").is_some_and(|a| a < 0) || e.nbt.flag("IsBaby");
-    if baby {
-        // Bedrock keeps what a mob is made of by name, and its age as Java does: a baby
-        // without either grows up as it loads.
+    if e.int("Age").is_some_and(|a| a < 0) || e.flag("IsBaby") {
         c.insert("IsBaby", Tag::Byte(1));
-        if let Some(age) = e.nbt.int("Age") {
+        if let Some(age) = e.int("Age") {
             c.insert("Age", Tag::Int(age as i32));
         }
-        c.insert("definitions", Tag::List(8, ["", "_baby"].map(|g| Tag::String(format!("+{}{g}", kind.bedrock))).to_vec()));
     }
-    match kind.name {
-        "item" => c.insert("Item", Tag::Compound(disk_nbt(&ItemStack::from_nbt(e.nbt.compound("Item")?))?)),
-        "sheep" => {
-            c.insert("Color", Tag::Byte(e.nbt.int("Color").unwrap_or(0) as i8));
-            c.insert("Sheared", Tag::Byte(e.nbt.flag("Sheared") as i8));
-        }
-        "chest_minecart" | "hopper_minecart" => c.insert("ChestItems", items(&e.nbt, |i| i)),
-        _ => {}
-    }
-    Some(c)
+    being_there::tell(kind, e, &mut c).then_some(c)
 }
 
 #[cfg(test)]

@@ -580,7 +580,7 @@ impl Sim {
                 }
                 Ok("true".into())
             }
-            "gamerules" => Ok(array(RULES.iter().filter(|r| enabled(r.0, self.s.features)).map(|r| rule_json(r.0, r.1, self.rules.get(r.0))))),
+            "gamerules" => Ok(array(RULES.iter().filter(|r| enabled(r.0, self.s.features)).map(|r| rule_json(r.0, r.1, self.rules.server(r.0))))),
             "gamerules/update" => {
                 let o = p_obj(&p)?;
                 let key = p_str(field(o, "key")?)?;
@@ -605,7 +605,7 @@ impl Sim {
                 if !enabled(name, self.s.features) {
                     return Err(RpcError::Internal(Some(format!("Tried to access invalid game rule {id}"))));
                 }
-                let old = self.rules.get(name);
+                let old = self.rules.server(name);
                 if !self.set_rule(name, v) {
                     return Err(RpcError::Internal(Some(format!("A plugin keeps game rule {id} as it is"))));
                 }
@@ -647,12 +647,12 @@ impl Sim {
                     log("difficulty", &s);
                     save("difficulty", &crate::config::toml_string(s));
                     let d = if self.cmd.admin.settings.hardcore { 3 } else { d };
-                    if self.s.difficulty != d {
-                        self.s.difficulty = d;
+                    if self.difficulty_of_all() != d {
+                        self.set_difficulty_of_all(d);
                         self.tell_difficulty();
                     }
                 }
-                quote(DIFFICULTIES[self.s.difficulty as usize & 3])
+                quote(DIFFICULTIES[self.difficulty_of_all() as usize & 3])
             }
             "enforce_allowlist" | "use_allowlist" => {
                 let enforce = name == "enforce_allowlist";
@@ -878,7 +878,7 @@ impl Sim {
         self.save_all_blocking();
         self.save_cmd();
         self.cmd.control.notify().send_bare("server/saving");
-        self.worlds.open().iter().for_each(|w| drop(w.save_all()));
+        self.worlds.open().iter().for_each(|w| _ = w.save_all());
         crate::files::settle(true);
         self.cmd.control.notify().send_bare("server/saved");
     }
@@ -965,7 +965,7 @@ fn rule_json(name: &str, is_bool: bool, v: i32) -> String {
 }
 
 /// Vanilla's bounds of the integer game rules: (min, max).
-pub(super) fn rule_bounds(name: &str) -> (i32, Option<i32>) {
+pub(in crate::game::sim) fn rule_bounds(name: &str) -> (i32, Option<i32>) {
     match name {
         "fire_spread_radius_around_player" => (-1, None),
         "max_block_modifications" => (1, None),

@@ -26,7 +26,7 @@ public sealed partial record BlockPos
     /// <summary>The block that is there, such as <c>minecraft:oak_stairs[facing=east,...]</c>.</summary>
     public string Block
     {
-        get => Server.GetBlock(this);
+        get => Server.Block(this);
         set => Server.SetBlock(this, value);
     }
 }

@@ -10,7 +10,7 @@ use super::physics::{self, Aabb};
 use super::place::{self, Ctx};
 use super::gameevent::GameEvent;
 use super::envattr::{self, Attr, Now, Val};
-use super::player::{self, Dig as DigState, Player, Using};
+use super::player::{self, Dig as DigState, Player, SeenBy, Using};
 use super::Answers;
 use super::*;
 use crate::game::kind::{self, Kind};
@@ -22,7 +22,7 @@ use crate::plugin::HealCause;
 use crate::text::Text;
 use crate::world::{ChunkPos, Near, World};
 use containers::{Clock, Containers};
-pub(super) use commands::admin::admin_dir;
+pub(crate) use commands::admin::admin_dir;
 pub(crate) use commands::admin::{date_secs, date_text, now_secs};
 use rustc_hash::FxHashSet;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -216,6 +216,8 @@ mod plugin_yield_tests;
 mod plugin_word_tests;
 #[cfg(test)]
 mod plugin_world_tests;
+#[cfg(test)]
+mod own_rules_tests;
 #[cfg(test)]
 mod plugin_score_tests;
 #[cfg(test)]
@@ -492,6 +494,7 @@ mod plugin_building_tests;
 mod plugin_area_tests;
 #[cfg(test)]
 mod plugin_records_tests;
+mod own_rules;
 mod plugin_words;
 mod plugin_follow;
 #[cfg(test)]
@@ -684,6 +687,7 @@ mod goat_tests;
 #[cfg(test)]
 mod water_mob_tests;
 mod redstone;
+pub(crate) use redstone::note_block_beside;
 mod dust;
 mod ties;
 #[cfg(test)]
@@ -1099,6 +1103,8 @@ struct Sim {
     cmd: Baton<commands::CmdState>,
     /// The chunks that tickets keep, by level.
     forced: commands::forceload::ForcedLevels,
+    /// What dimensions have for themselves that are not here for now (sim/own_rules.rs).
+    own_left: crate::nbt::Compound,
     /// The locator bars of the one level that this simulation has (apart.rs).
     waypoints_here: commands::waypoint::LevelWaypoints,
     /// Advancement triggers that fire at the end of the tick.
@@ -1257,7 +1263,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                                     let _ = reply.send(());
                                     return;
                                 }
-                                Some(ToGame::Stop { reply }) | Some(ToGame::Save { reply }) => {
+                                Some(ToGame::Stop { reply }) => {
                                     let _ = reply.send(());
                                 }
                                 Some(ToGame::ServerCommand { reply, .. }) => {
@@ -1378,6 +1384,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
 }
 
 impl Sim {
+    #[cfg(test)]
     fn new(world: Arc<World>, online: Arc<AtomicUsize>, settings: Settings) -> Sim {
         Sim::with_worlds(crate::world::Worlds::new(world), online, settings)
     }
@@ -1410,6 +1417,7 @@ impl Sim {
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.tick = sim.s.first_tick;
         sim.apply_rules();
+        sim.load_own();
         Dim::every().for_each(|d| sim.border_moved(d));
         sim
     }
@@ -1418,7 +1426,7 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: Option<commands::CmdState>, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: Option<super::map::Maps>) -> Sim {
         let world = worlds.overworld.clone();
-        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), games: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, lighting: Vec::new(), levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), repaint: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, returning: Vec::new(), land: Default::default(), blocks: Default::default(), helper: None }
+        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), games: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, lighting: Vec::new(), levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), own_left: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), repaint: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, returning: Vec::new(), land: Default::default(), blocks: Default::default(), helper: None }
     }
 }
 
@@ -3156,13 +3164,6 @@ impl Sim {
                 }
             }
             ToGame::Stop { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } => {} // handled by the game loop
-            ToGame::Save { reply } => {
-                self.each_level(|s| s.save_mobs(true));
-                self.save_all_blocking();
-                self.save_cmd();
-                crate::files::settle(true);
-                let _ = reply.send(());
-            }
             ToGame::Hold { dirs, reply } => _ = reply.send(self.this_moment(dirs)),
             ToGame::KeepHistory(pen) => self.log = Some(Box::new(history::Scribe::new(pen))),
             ToGame::Tell { who, text } => {
@@ -3340,6 +3341,8 @@ impl Sim {
 
     #[allow(clippy::too_many_arguments)]
     fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>>) {
+        // (Who played a Bedrock world alone has no name in it.)
+        let saved = saved.or_else(|| crate::world::crossing::claim(&self.world.dir, &name, self.cmd.admin.is_op(uuid, &name)));
         // Vanilla reports activity when the session server confirms a login (online mode).
         if resume.is_none() && self.cmd.admin.settings.online_mode {
             self.cmd.control.notify().login_activity();
@@ -3466,7 +3469,7 @@ impl Sim {
         let mut others: Vec<PlayerSnapshot> = self.players.all().filter(|o| !p.cannot_see.contains(&o.snap.id)).map(|o| o.snap.clone()).collect();
         others.sort_unstable_by_key(|o| o.id);
         p.sky = self.time.skies.of(p.snap.dim).map(|_| self.sky_told(p.snap.dim, p.snap.pos.x, p.snap.pos.z));
-        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, flight: p.flight(), own: p.spawn_info(), others, time: self.full_time_sync(), weather: self.weather_for(&p), difficulty: self.s.difficulty, difficulty_locked: self.cmd.admin.settings.difficulty_locked, default_gamemode: self.s.gamemode, rules: self.rules.values() };
+        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, flight: p.flight(), own: p.spawn_info(), others, time: self.time_told_in(p.snap.dim), weather: self.weather_for(&p), difficulty: self.s.difficulty, difficulty_locked: self.cmd.admin.settings.difficulty_locked, default_gamemode: self.s.gamemode, rules: self.rules.values() };
         p.limited_crafting = self.rules.bool("limited_crafting");
         if let Some(r) = resume {
             p.sprinting = r.sprinting;
@@ -6597,6 +6600,7 @@ impl Sim {
         p.health_dirty = true;
         let at = p.died_here();
         p.send(Event::YouDied { message: Arc::new(message.clone()), at });
+        self.forgiven_in_death(id);
         self.player_loot(id, blow);
         let (pos, drops, xp) = self.part_with_belongings(id, keep, blow.attacker);
         if shown {
@@ -6621,6 +6625,22 @@ impl Sim {
         self.plugin_death(id, &message.to_plain());
         self.combat_recheck(id);
         self.env_sync(id);
+    }
+
+    /// `ServerPlayer.tellNeutralMobsThatIDied`: with forgive_dead_players, the neutral mobs around are no
+    /// longer angry at the player who died.
+    fn forgiven_in_death(&mut self, id: i32) {
+        if !self.rules.bool("forgive_dead_players") {
+            return;
+        }
+        let Some((uuid, at)) = self.players.get(&id).map(|p| (p.snap.uuid, [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z].map(f64::floor))) else { return };
+        let area = Aabb { min: [at[0] - 32.0, at[1] - 10.0, at[2] - 32.0], max: [at[0] + 33.0, at[1] + 11.0, at[2] + 33.0] };
+        let angry: Vec<i32> = self.mobs.list.near_that(&area, None, |m| m.angry_at == Some(uuid)).into_iter().map(|m| m.id).collect();
+        for m in angry {
+            if let Some(m) = self.mobs.list.get_mut(&m) {
+                mob::kinds::tame::stop_being_angry(m);
+            }
+        }
     }
 
     /// What a new body knows nothing of (`PlayerList.respawn` makes a new player), after death

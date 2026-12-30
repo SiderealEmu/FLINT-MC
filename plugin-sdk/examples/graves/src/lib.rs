@@ -39,7 +39,7 @@ impl Grave {
         format!("grave/{} {} {} {}", at.dimension.id(), at.x, at.y, at.z)
     }
 
-    fn save(&self) -> Result<(), String> {
+    fn save(&self) -> Result<(), Error> {
         storage::set(&Self::key(self.at), format!("{} {} {} {}", self.uuid, self.experience, self.dug, self.name))
     }
 
@@ -69,7 +69,7 @@ impl Graves {
     fn near(&mut self, pos: BlockPos, blocks: i32) -> Option<&Grave> {
         let is_near = |g: &Grave| g.at.dimension == pos.dimension && [g.at.x - pos.x, g.at.y - pos.y, g.at.z - pos.z].iter().all(|d| d.abs() <= blocks);
         self.0.retain(|g| {
-            let stands = !is_near(g) || server::get_block(g.at).starts_with(GRAVE);
+            let stands = !is_near(g) || server::block(g.at).starts_with(GRAVE);
             if !stands {
                 storage::delete(&Grave::key(g.at));
             }
@@ -89,7 +89,7 @@ impl Graves {
     fn dig(&mut self, p: &Player, items: &[ItemStack], experience: u32) -> Result<BlockPos, String> {
         let feet = p.location.block();
         let free = |pos: &BlockPos| {
-            let block = server::get_block(*pos);
+            let block = server::block(*pos);
             let name = block.trim_start_matches("minecraft:");
             FREE.contains(&name.split('[').next().unwrap_or(name))
         };
@@ -100,7 +100,7 @@ impl Graves {
             if let Err(e) = server::set_container_slot(at, slot as u32, Some(item)) {
                 // (Nothing is lost: it all falls as it always did.)
                 server::set_block(at, "minecraft:air")?;
-                return Err(e);
+                return Err(e.into());
             }
         }
         let grave = Grave { at, uuid: p.uuid.clone(), name: p.name.clone(), experience, dug: server::game_time() };
@@ -121,7 +121,7 @@ fn bind(p: &Player) -> Result<String, String> {
     item.lore.push(BOUND.into());
     server::set_slot(p.id, p.held_slot() as u8, Some(&item))?;
     if p.game_mode != GameMode::Creative {
-        server::set_experience(p.id, p.level - PRICE, 0.0);
+        _ = server::set_experience(p.id, p.level - PRICE, 0.0);
     }
     Ok("Not even death will part you.".into())
 }

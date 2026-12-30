@@ -41,9 +41,12 @@ pub(crate) mod structure;
 
 pub use custom_blocks::look as block_look;
 pub use conn::{Parked, frame_block, resume_relayed};
+pub(crate) use conn::painting_title;
+pub(crate) use mobs::{STAND_POSES, y_offset as mob_y_offset, yaw_offset as mob_yaw_offset};
 pub(crate) use item::creative as creative_inventory;
+pub(crate) use structure::{being as saved_being, block_actor as saved_block_actor};
 pub(crate) use item::{carried_block, disk_nbt as item_disk_nbt};
-pub(crate) use item::from_disk as item_from_disk;
+pub(crate) use item::{from_disk as item_from_disk, saved::map_number, saved::sherds as item_sherds, saved_nbt as item_saved_nbt};
 pub(crate) use item::le;
 pub(crate) use item::potion_of;
 #[cfg(test)]
@@ -180,7 +183,7 @@ const LAN_ALL: usize = 64;
 fn listed(entry: &crate::game::ListEntry, game_type: i32, guid: impl std::fmt::Display, port: u16) -> String {
     let (name, level) = entry.lines();
     let mode = ["Survival", "Creative", "Adventure"][game_type as usize];
-    let (name, level) = (name.replace(';', ""), level.unwrap_or(LEVEL_NAME).replace(';', ""));
+    let (name, level) = (name.replace(';', ""), level.as_deref().unwrap_or(LEVEL_NAME).replace(';', ""));
     // (The 1: devices that may only play with their own kind may join too.)
     format!("MCPE;{name};{PROTOCOL};{VERSION_NAME};{};{};{guid};{level};{mode};1;{port};{port};0;", entry.online, entry.max_players)
 }
@@ -203,7 +206,7 @@ impl Hub {
             "name": name,
             "protocol": PROTOCOL,
             "version": VERSION_NAME,
-            "level": second.unwrap_or(LEVEL_NAME),
+            "level": second.as_deref().unwrap_or(LEVEL_NAME),
             "players": entry.online,
             "maxPlayers": entry.max_players,
             "gameType": self.game_type(),

@@ -287,7 +287,7 @@ fn add_children(i: usize, start: &Start, pieces: &mut Vec<MPiece>, r: &mut Rando
         }
         Kind::Room { .. } => {
             let height_space = (bb.y_span() - 3 - 1).max(1);
-            let mut add = |pieces: &mut Vec<MPiece>, e: BoundingBox| {
+            let add = |pieces: &mut Vec<MPiece>, e: BoundingBox| {
                 if let Kind::Room { entrances } = &mut pieces[i].kind {
                     entrances.push(e);
                 }

@@ -98,13 +98,6 @@ func heard(kind kind, number uint32, answer any) bool {
 	return ok
 }
 
-func outcomeOf(ok bool) Outcome {
-	if ok {
-		return OutcomeAllow
-	}
-	return OutcomeUnhandled
-}
-
 // Sleep waits so many ticks, 20 a second.
 func Sleep(ticks uint32) {
 	canWait("Sleep")
@@ -197,35 +190,35 @@ func (t *Timer) Stop() {
 
 // ----- what the SDK hears of itself -----
 
-func innerOnTimer(number uint32) Outcome {
+func innerOnTimer(number uint32) Heard {
 	if t := timers[number]; t != nil {
 		if !t.again {
 			delete(timers, number)
 		}
 		guarded("a timer", t.do)
-		return OutcomeAllow
+		return HeardHeard
 	}
-	return outcomeOf(heard(ofTimers, number, nil))
+	return answerOf(heard(ofTimers, number, nil))
 }
 
-func innerOnFormResponse(_ Player, form uint32, response FormResponse) Outcome {
-	return outcomeOf(heard(ofForms, form, response))
+func innerOnFormResponse(_ Player, form uint32, response FormResponse) Heard {
+	return answerOf(heard(ofForms, form, response))
 }
 
-func innerOnHTTPResponse(request uint32, answer HTTPResponse, err error) Outcome {
-	return outcomeOf(heard(ofWeb, request, Result[HTTPResponse]{answer, err}))
+func innerOnHTTPResponse(request uint32, answer HTTPResponse, err error) Heard {
+	return answerOf(heard(ofWeb, request, Result[HTTPResponse]{answer, err}))
 }
 
-func innerOnPlaceFound(request uint32, found *FoundPlace) Outcome {
-	return outcomeOf(heard(ofPlaces, request, found))
+func innerOnPlaceFound(request uint32, found *FoundPlace) Heard {
+	return answerOf(heard(ofPlaces, request, found))
 }
 
-func innerOnJobDone(job uint32, _ string, made []byte, err error) Outcome {
-	return outcomeOf(heard(ofJobs, job, Result[[]byte]{made, err}))
+func innerOnJobDone(job uint32, _ string, made []byte, err error) Heard {
+	return answerOf(heard(ofJobs, job, Result[[]byte]{made, err}))
 }
 
-func innerOnQuit(player Player) Outcome {
-	answer := hear("OnQuit", doOnQuit, OutcomeUnhandled, OutcomeAllow, func(do func(Player) Outcome) Outcome { return do(player) })
+func innerOnQuit(player Player) Heard {
+	tell("OnQuit", doOnQuit, func(do func(Player)) { do(player) })
 	// (Who left answers no more.)
 	var left []uint32
 	for of, who := range waiting {
@@ -237,8 +230,5 @@ func innerOnQuit(player Player) Outcome {
 	for _, form := range left {
 		heard(ofForms, form, FormResponse(FormResponseClosed))
 	}
-	if answer == OutcomeUnhandled {
-		return OutcomeAllow
-	}
-	return answer
+	return HeardHeard
 }

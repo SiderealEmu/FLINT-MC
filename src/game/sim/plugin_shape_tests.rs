@@ -221,7 +221,7 @@ fn a_shape_brings_its_bones_from_afar() {
     let mut c = Client::new(rx);
     step(&mut s, &mut c, 3);
     assert!(c.shown.iter().all(|m| m.id != id));
-    s.teleport(id, pl::Location { dimension: pl::Dimension::Overworld, x: 0.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0 });
+    s.teleport(id, pl::Location { dimension: pl::Dimension::Overworld, x: 0.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0 }).unwrap();
     let mut bones = Vec::new();
     for _ in 0..3 {
         step(&mut s, &mut c, 1);

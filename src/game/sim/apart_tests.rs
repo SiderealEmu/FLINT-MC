@@ -118,7 +118,7 @@ fn picture(s: &mut Sim, places: &[Place], way: Way, tick: usize, heard: &mut [Rx
             s.enter(d);
         }
         let mut dice = Vec::new();
-        s.in_each_area(d, |s| dice.push(fastrand::get_seed()));
+        s.in_each_area(d, |_| dice.push(fastrand::get_seed()));
         if let Some(Some(a)) = s.areas.get(d.index()) {
             if a.here.is_none() {
                 dice.extend(a.parts.iter().flatten().map(|l| l.dice));
@@ -655,7 +655,7 @@ fn short_moves_by_plugins_keep_the_areas() {
     };
     let moves = |s: &mut Sim, id: i32, x: f64| {
         s.about_to_move(id, to(x));
-        Host::teleport(s, id, to(x));
+        Host::teleport(s, id, to(x)).unwrap();
         s.has_looked();
         let apart = s.scattered(Dim::Overworld);
         assert!(s.goes_to(id), "{id} is gone");

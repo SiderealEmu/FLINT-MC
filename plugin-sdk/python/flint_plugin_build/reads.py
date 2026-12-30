@@ -64,7 +64,7 @@ def reads_in(tree: ast.AST, api: Api, reads: dict[str, dict[str, str]], asked: C
     a server knows what is right for them."""
     events = {snake(event.name.removeprefix("on-")): event.params for event in api.events}
     stops = {snake(event.name.removeprefix("on-")) for event in api.events if re.search("can be (cancelled|denied)", " ".join(event.doc), re.I)}
-    calls = {snake(one.name): one.result for one in api.functions}
+    calls = {snake(name): one.result for one in api.functions for name in (one.name, *one.was)}
     own = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store)} - asked("Never", "", "")
     kept = _kept(tree, api, calls)
     inner = {id(one) for run in ast.walk(tree) if isinstance(run, (ast.FunctionDef, ast.AsyncFunctionDef)) for one in ast.walk(run) if one is not run}
@@ -77,12 +77,12 @@ def reads_in(tree: ast.AST, api: Api, reads: dict[str, dict[str, str]], asked: C
 
 
 def _given_by(node, api: Api, calls) -> tuple[Type, str, bool] | None:
-    """What `server.get_block(pos)` gives, how that is written, and whether it is a block."""
+    """What `server.block(pos)` gives, how that is written, and whether it is a block."""
     if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == "server"):
         return None
     type = api.real(calls.get(node.func.attr))
     type = api.real(type.of[0]) if type and type.kind == "result" else type
-    return type and (type, f"server.{node.func.attr}(...)", node.func.attr == "get_block")
+    return type and (type, f"server.{node.func.attr}(...)", node.func.attr in ("block", "get_block"))
 
 
 def _kept(tree: ast.AST, api: Api, calls) -> dict[str, tuple[Type, str, bool]]:

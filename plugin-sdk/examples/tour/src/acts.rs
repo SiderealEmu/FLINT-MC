@@ -49,7 +49,7 @@ fn bars(width: usize, height: usize) -> Vec<u32> {
 }
 
 /// `start` is where the player stood at first: +z is ahead of them, +x to their left.
-pub fn show(p: &Player, start: &Location, what: &str) -> Result<(), String> {
+pub fn show(p: &Player, start: &Location, what: &str) -> Result<(), Error> {
     let place = |left: f64, up: f64, ahead: f64| start.offset(left, up, ahead);
     let block = |left: f64, up: f64, ahead: f64| place(left, up, ahead).block();
     match what {
@@ -102,7 +102,7 @@ pub fn show(p: &Player, start: &Location, what: &str) -> Result<(), String> {
             Ok(())
         }
         "closer" => {
-            server::set_zoom(p.id, 2.0, 20);
+            _ = server::set_zoom(p.id, 2.0, 20);
             Ok(())
         }
         "totem" => {
@@ -128,15 +128,15 @@ pub fn show(p: &Player, start: &Location, what: &str) -> Result<(), String> {
             Ok(())
         }
         "night" => {
-            server::set_player_time(p.id, Some(PlayerTime { ticks: 18_000, moving: false }));
+            _ = server::set_player_time(p.id, Some(PlayerTime { ticks: 18_000, moving: false }));
             Ok(())
         }
         "rain" => {
-            server::set_player_weather(p.id, Some(Weather::Rain));
+            _ = server::set_player_weather(p.id, Some(Weather::Rain));
             Ok(())
         }
         "border" => p.set_border(Some(Border::around(start.x, start.z + 6.0, 16.0))),
-        _ => Err(format!("nothing is called {what}")),
+        _ => Err(format!("nothing is called {what}").into()),
     }
 }
 
@@ -144,18 +144,18 @@ pub fn show(p: &Player, start: &Location, what: &str) -> Result<(), String> {
 pub fn undo(p: &Player) {
     p.erase_all();
     let _ = p.set_fogs(&[]);
-    server::hide_picture(p.id, "bars");
-    server::hide_full_picture(p.id);
+    _ = server::hide_picture(p.id, "bars");
+    _ = server::hide_full_picture(p.id);
     p.remove_mark("tour");
     p.set_compass(None);
     p.show_real_blocks();
     let _ = p.show_lights([]);
     p.release_camera();
     p.shake_camera(0.0, 0);
-    server::set_zoom(p.id, 1.0, 0);
+    _ = server::set_zoom(p.id, 1.0, 0);
     p.clear_sidebar();
     p.remove_boss_bar("tour");
-    server::set_player_time(p.id, None);
-    server::set_player_weather(p.id, None);
+    _ = server::set_player_time(p.id, None);
+    _ = server::set_player_weather(p.id, None);
     let _ = p.set_border(None);
 }

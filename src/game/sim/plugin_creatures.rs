@@ -4,8 +4,8 @@
 
 use super::*;
 use crate::game::mob::kinds::{animal, horse, tame};
-use crate::game::mob::types_gen::{attr, base, id as ty};
-use crate::game::mob::{Leash, Mob, MobType, convert, leash, pickup, slot};
+use crate::game::mob::types_gen::{base, id as ty};
+use crate::game::mob::{Leash, Mob, convert, leash, pickup, slot};
 use crate::plugin::{self as pl, Ev};
 
 /// Longer than anything in the game takes, and still a number of ticks everywhere.
@@ -36,7 +36,7 @@ impl Sim {
     /// A mob by its id, with the level it is in made the active one.
     fn creature(&mut self, id: i32) -> Result<&mut Mob, String> {
         self.plug_mob(id)?;
-        self.mobs.list.get_mut(&id).map(|m| &mut **m).filter(|m| !m.removed).ok_or_else(|| "no such entity".into())
+        self.mobs.list.get_mut(&id).map(|m| &mut **m).filter(|m| !m.removed).ok_or_else(|| pl::fails::NO_ENTITY.into())
     }
 
     pub(super) fn plug_get_mob(&mut self, id: i32) -> Option<pl::MobState> {
@@ -119,7 +119,7 @@ impl Sim {
     }
 
     pub(super) fn plug_set_in_love(&mut self, id: i32, ticks: u32, by: Option<i32>) -> Result<(), String> {
-        let cause = by.map(|p| self.players.get(&p).map(|p| p.snap.uuid).ok_or("no such player")).transpose()?;
+        let cause = by.map(|p| self.players.get(&p).map(|p| p.snap.uuid).ok_or(pl::fails::NO_PLAYER)).transpose()?;
         let m = self.creature(id)?;
         if !m.t.is_a(base::ANIMAL) {
             return Err(format!("a {} does not breed", m.t.name));
@@ -143,9 +143,9 @@ impl Sim {
 
     pub(super) fn plug_set_lead(&mut self, id: i32, to: Option<pl::LeadEnd>) -> Result<(), String> {
         if !self.plug_find(id) {
-            return Err("no such entity".into());
+            return Err(pl::fails::NO_ENTITY.into());
         }
-        let m = self.mobs.list.get(&id).filter(|m| !m.removed).ok_or("no such entity")?;
+        let m = self.mobs.list.get(&id).filter(|m| !m.removed).ok_or(pl::fails::NO_ENTITY)?;
         let Some(to) = to else {
             self.leash_drop(id, false);
             return Ok(());

@@ -9,7 +9,6 @@ use crate::command::live::{Lists, Live};
 use crate::command::reader::short_id;
 use crate::command::suggest::{self as complete, Builder};
 use crate::command::tree::{Kind, Parser, Suggest};
-use crate::game::attribute;
 
 /// No answer is longer than this.
 const MOST: usize = 1000;

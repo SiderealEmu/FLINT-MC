@@ -53,7 +53,7 @@ fn shots_of(shots: &[pl::CameraShot], dim: Dim) -> Result<Vec<Shot>, String> {
 
 impl Sim {
     pub(super) fn plug_move_camera(&mut self, plugin: &str, id: i32, shots: &[pl::CameraShot]) -> Result<(), String> {
-        let Some(p) = self.players.get_mut(&id) else { return Err("no such player".into()) };
+        let Some(p) = self.players.get_mut(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
         if p.dead {
             return Err("the player is dead".into());
         }

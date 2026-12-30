@@ -89,6 +89,24 @@ as its last output, and in a function nobody reads it. When a plugin's command h
 plugin's; data packs and command blocks, which were written for the game's, keep that one, and reach
 the plugin's as `<plugin>:<command>`. The example `warps` has a command with every kind of part.
 
+## Colours
+
+Texts have the game's codes on both editions: `§a` is green, `§l` bold, `§r` ends it all. For every other colour there are six
+digits, `§#ff8800`, wherever a code does, in messages, titles, names of items, boards and menus:
+
+```rust
+player.send_message("§#ff8800Orange, §land bold, §rand plain");
+player.send_message(&format!("{}Orange", color::rgb(0xff8800)));
+player.send_title(&color::gradient("Welcome", &[0xff0000, 0xffff00]), "");
+server::reply(&color::codes("&6Gold &#ff8800and orange, as owners write it in a file"));
+```
+
+- Like the other codes for colours it ends what came before: `§l` goes after it.
+- Java players see exactly this colour. **Bedrock's game knows no other colours than its codes**, so its players see the nearest of
+  them: a gradient becomes two or three steps there. Look whether a text is still good to read then.
+- `gradient` is in every language: `gradient('Welcome', '#ff0000', '#ffff00')` in JavaScript and Python, `flint.Gradient` in
+  Go, `Words.gradient` in Java, `Words.Gradient` in C#.
+
 ## Words to click on
 
 A message can be made of pieces, and a piece can do something when a player clicks on it or
@@ -233,9 +251,8 @@ fn content() -> Content {
         .language("de_de", include_str!("../lang/de_de.json"))
 }
 
-fn on_join(&mut self, player: Player) -> Outcome {
+fn on_join(&mut self, player: Player) {
     player.send_translated("welcome", &[&player.name]);
-    Outcome::Allow
 }
 ```
 

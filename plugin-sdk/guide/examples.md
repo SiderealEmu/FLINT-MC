@@ -69,7 +69,7 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   players and their animals get up to, from a bed to a storm, and `/herald forbid containers` (or `sleeping`, `riding`,
   `pressing`, `hunting`...) keeps it from happening: a short example of each of those events.
 - [`arena`](../examples/arena/src/lib.rs) makes worlds while the server runs: an arena with a
-  floor of glass that `/arena new` throws away and makes afresh, `/match`, which has
+  floor of glass, where it is always noon and nobody loses what they carry, that `/arena new` throws away and makes afresh, `/match`, which has
   everybody in it fight in two teams in a copy of it and counts who struck down whom, and
   `/wild <seed>`, a world like the overworld with another seed.
 - [`quarry`](../examples/quarry/src/lib.rs) has a quarry that is never dug out: every hour the ground

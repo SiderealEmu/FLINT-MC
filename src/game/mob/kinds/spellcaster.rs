@@ -60,10 +60,6 @@ pub fn is_casting(m: &Mob) -> bool {
     caster(m).is_some_and(|c| c.ticks > 0)
 }
 
-pub fn spell(m: &Mob) -> Spell {
-    caster(m).map_or(Spell::None, |c| c.spell)
-}
-
 /// `setIsCastingSpell`.
 pub fn set_spell(m: &mut Mob, s: Spell) {
     caster_mut(m).spell = s;

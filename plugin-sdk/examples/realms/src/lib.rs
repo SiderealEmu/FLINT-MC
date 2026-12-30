@@ -278,8 +278,8 @@ impl Plugin for Realms {
         Outcome::Allow
     }
 
-    fn on_chunks_ready(&mut self, chunks: Vec<ChunkPos>) -> Outcome {
-        let Some(world) = chunks.first().map(|c| c.dimension) else { return Outcome::Allow };
+    fn on_chunks_ready(&mut self, chunks: Vec<ChunkPos>) {
+        let Some(world) = chunks.first().map(|c| c.dimension) else { return };
         // On top of whatever is there: the ground, a lake, or the roof of a house.
         let floor = server::highest_block(world, HOME, HOME).unwrap_or(FLOOR);
         for (id, _) in self.going.extract_if(.., |g| g.1 == world) {
@@ -290,7 +290,6 @@ impl Plugin for Realms {
             p.teleport(world.at(HOME as f64 + 0.5, floor as f64 + 1.0, HOME as f64 + 0.5));
         }
         server::release_chunks(&chunks);
-        Outcome::Allow
     }
 
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {

@@ -160,7 +160,7 @@ fn on_prepare_result(&mut self, player: Player, _screen: String, _block: Option<
   [recipes](items.md#recipes) are for.
 - A Bedrock player's game works out the result by itself, and the screen shows that one until
   they take it: then they have yours. What you cancel, they cannot take.
-- **`on_hopper_move`** has `from` and `to` as `DataHolder`s, the same that `server::get_data`
+- **`on_hopper_move`** has `from` and `to` as `DataHolder`s, the same that `server::data`
   takes: blocks, or entities for carts and for an item that lies on a hopper. A hopper that is
   kept from one thing tries the next it has, so this makes a filter too. It comes only when
   there is room for the item. What a plugin's own block may take and give at all is better said

@@ -53,6 +53,17 @@ test A match is fought in a copy
   Steve sees "Red wins, 1 to 0."
   Alex is at 5 -60 5
 
+test Nobody loses what they carry in the arena, whatever it is elsewhere
+  console runs /give Alex minecraft:gold_block
+  Alex runs /arena
+  Alex is at 0 65 0
+  console runs /damage Alex 100 minecraft:magic
+  Alex is dead
+  Alex respawns
+  Alex has 1 minecraft:gold_block
+  console runs /gamerule keep_inventory
+  console sees "false"
+
 test A world of another seed
   Alex runs /wild 7
   check entity @a[name=Alex,nbt={Dimension:"arena:wild"}]

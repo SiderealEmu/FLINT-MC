@@ -128,8 +128,7 @@ pub fn bedrock(s: &ItemStack) -> Vec<String> {
 
 fn java(lines: Vec<String>) -> impl ExactSizeIterator<Item = Tag> {
     lines.into_iter().map(|l| {
-        let mut c = Compound::new();
-        c.insert("text", Tag::String(l));
+        let mut c = crate::text::Text::plain(l).into_compound();
         c.insert("color", Tag::String("gray".into()));
         c.insert("italic", Tag::Byte(0));
         Tag::Compound(c)

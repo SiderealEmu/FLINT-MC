@@ -82,14 +82,13 @@ impl Plugin for Masks {
         Ok(Masks)
     }
 
-    fn on_join(&mut self, p: Player) -> Outcome {
+    fn on_join(&mut self, p: Player) {
         look_at(&p);
-        Outcome::Allow
     }
 
-    fn on_wear(&mut self, p: Player, slot: EquipmentSlot, item: Option<ItemStack>, was: Option<ItemStack>) -> Outcome {
+    fn on_wear(&mut self, p: Player, slot: EquipmentSlot, item: Option<ItemStack>, was: Option<ItemStack>) {
         if slot != EquipmentSlot::Head {
-            return Outcome::Allow;
+            return;
         }
         match behind(item.as_ref()) {
             Some(look) => put_on(&p, &look),
@@ -99,7 +98,6 @@ impl Plugin for Masks {
             }
             None => {}
         }
-        Outcome::Allow
     }
 
     fn on_command(&mut self, sender: CommandSender, _: String, args: Vec<String>) -> Outcome {

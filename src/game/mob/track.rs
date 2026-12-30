@@ -1268,7 +1268,7 @@ mod tests {
         let mut out = Vec::new();
         let p = pos(0.5, -60.0, 0.5, 0.0, true);
         t.changes(&stands(&p), 0, &mut out);
-        let mut step = |t: &mut PlayerTracker, p: &Pos, riding: bool| {
+        let step = |t: &mut PlayerTracker, p: &Pos, riding: bool| {
             let mut out = Vec::new();
             // Two ticks: one that may send, one that never does.
             t.changes(&Body { riding, ..stands(p) }, 0, &mut out);

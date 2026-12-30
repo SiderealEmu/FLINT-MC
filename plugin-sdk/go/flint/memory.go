@@ -269,6 +269,33 @@ func numberOf(of Being) *int32 {
 	return Some(int32(of.EntityID()))
 }
 
+// Beings is several players or other entities, for calls that take any number of them:
+// `flint.PlaySound(sound, at, 1, 1, flint.Beings(near)...)`. Of an empty list it is nobody, not everybody.
+func Beings[B Being](of []B) []Being {
+	out := make([]Being, 0, len(of))
+	for _, one := range of {
+		out = append(out, one)
+	}
+	return out
+}
+
+func numbersOf(of []Being) []int32 {
+	if of == nil {
+		return nil
+	}
+	out := make([]int32, 0, len(of))
+	for _, one := range of {
+		if n := numberOf(one); n != nil {
+			out = append(out, *n)
+		}
+	}
+	// (A `nil` in its place is everybody, as it always was.)
+	if len(of) > 0 && len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // Some is a pointer to a value, for what can be left out: `item.Name = flint.Some("§cRuby")`.
 func Some[T any](value T) *T { return &value }
 
@@ -291,10 +318,20 @@ type Result[T any] struct {
 	Err   error
 }
 
-// Refused is why the server did not do what it was asked.
-type Refused string
+// Error is the message.
+func (e ServerError) Error() string { return e.Message }
 
-func (why Refused) Error() string { return string(why) }
+// Is lets errors.Is ask for a kind: `errors.Is(err, flint.ErrorKindGone)`.
+func (e ServerError) Is(target error) bool {
+	kind, ok := target.(ErrorKind)
+	return ok && kind == e.Kind
+}
+
+// Error is the name of the kind.
+func (v ErrorKind) Error() string { return v.String() }
+
+// Refused is an error of the plugin's own, told as the server tells its own.
+func Refused(message string) error { return ServerError{Kind: ErrorKindOther, Message: message} }
 
 func changed[T any](made T, set []func(*T)) T {
 	for _, change := range set {

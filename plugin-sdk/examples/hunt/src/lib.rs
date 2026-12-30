@@ -34,7 +34,7 @@ impl Hunt {
         p.show_lights(self.left.iter().map(|gold| (gold.offset(0, 1, 0), LIGHT)))?;
         let text = format!("{{billboard:\"center\",text:\"{}\"}}", count(self.left.len()));
         if let Some(words) = server::entity_by_uuid(&self.words) {
-            return server::merge_entity_data(words.id, &text);
+            return Ok(server::merge_entity_data(words.id, &text)?);
         }
         let words = server::spawn_entity("minecraft:text_display", self.over, Some(&text))?;
         let words = server::get_entity(words).ok_or("the words are gone")?;
@@ -63,7 +63,7 @@ fn count(left: usize) -> String {
 
 /// The first free place above something to stand on, near the height the player is at.
 fn ground(at: BlockPos) -> BlockPos {
-    let solid = |p: BlockPos| server::get_block_info(&server::get_block(p)).is_some_and(|i| i.solid);
+    let solid = |p: BlockPos| server::get_block_info(&server::block(p)).is_some_and(|i| i.solid);
     (-3..=3).rev().map(|dy| at.offset(0, dy, 0)).find(|p| !solid(*p) && solid(p.offset(0, -1, 0))).unwrap_or(at)
 }
 
@@ -115,9 +115,9 @@ impl Plugin for Hunts {
         Outcome::Allow
     }
 
-    fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, _block: String, _attack: bool) -> Outcome {
-        let Some(hunt) = self.running.get_mut(&player.uuid) else { return Outcome::Allow };
-        let Some(i) = hunt.left.iter().position(|p| *p == pos) else { return Outcome::Allow };
+    fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, _block: String, _attack: bool) {
+        let Some(hunt) = self.running.get_mut(&player.uuid) else { return };
+        let Some(i) = hunt.left.iter().position(|p| *p == pos) else { return };
         hunt.left.remove(i);
         let _ = player.show_block(pos, None);
         player.play_sound("minecraft:entity.experience_orb.pickup");
@@ -129,12 +129,10 @@ impl Plugin for Hunts {
             let _ = player.give("minecraft:gold_ingot", 1);
             player.send_message(&format!("{}You have found all the gold!", color::GOLD));
         }
-        Outcome::Allow
     }
 
-    fn on_quit(&mut self, player: Player) -> Outcome {
+    fn on_quit(&mut self, player: Player) {
         self.end(&player);
-        Outcome::Allow
     }
 }
 

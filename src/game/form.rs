@@ -9,6 +9,7 @@
 
 use crate::nbt::{Compound, Tag};
 use crate::plugin::pictured::Picture;
+use crate::text::Text;
 use crate::plugin::{DrawnOver, DrawnPiece, DrawnText, item_boards};
 use serde_json::{Value as Json, json};
 
@@ -122,7 +123,15 @@ fn key(i: usize) -> String {
 }
 
 pub(crate) fn text(s: &str) -> Tag {
-    Tag::String(s.to_string())
+    Text::plain(s).0
+}
+
+/// A text as the beginning of a component that says more of it.
+fn told(s: String) -> Vec<(&'static str, Tag)> {
+    match Text::plain(s).0 {
+        t @ Tag::String(_) => vec![("text", t)],
+        coloured => vec![("text", text("")), ("extra", Tag::List(10, vec![coloured]))],
+    }
 }
 
 pub(crate) fn compound(entries: Vec<(&str, Tag)>) -> Tag {
@@ -132,7 +141,7 @@ pub(crate) fn compound(entries: Vec<(&str, Tag)>) -> Tag {
 /// What is on a dialog's button: its words, behind the picture if it has one.
 pub(crate) fn pictured(words: &str, picture: Option<&Option<Picture>>) -> Tag {
     let Some(shown) = picture.and_then(|p| p.as_ref()?.java()) else { return text(words) };
-    let words = if words.is_empty() { Vec::new() } else { vec![compound(vec![("text", Tag::String(format!(" {words}")))])] };
+    let words = if words.is_empty() { Vec::new() } else { vec![compound(told(format!(" {words}")))] };
     compound(vec![("text", text("")), ("extra", Tag::List(10, [shown].into_iter().chain(words).collect()))])
 }
 
@@ -243,7 +252,7 @@ fn check_drawn(d: &DrawnText, buttons: usize) -> Result<(), String> {
 /// written) is not there. `id`: the form's, if they can press its buttons.
 fn drawn_text(pieces: &[DrawnPiece], id: Option<u32>) -> Tag {
     let piece = |p: &DrawnPiece| {
-        let mut t = vec![("text", text(&p.text))];
+        let mut t = told(p.text.clone());
         t.extend(p.font.as_ref().map(|f| ("font", text(f))));
         t.extend(p.color.as_ref().map(|c| ("color", text(c))));
         if let (Some(b), Some(id)) = (p.button, id) {
@@ -586,6 +595,10 @@ impl Form {
 
     /// The form as the JSON a Bedrock client lays out.
     pub fn bedrock(&self) -> String {
+        crate::text::for_bedrock(&self.laid_out()).into_owned()
+    }
+
+    fn laid_out(&self) -> String {
         let own = crate::plugin::content::get().is_some_and(|r| r.restyles_forms());
         let light = |s: &str| if own { s.to_owned() } else { on_light(s) };
         match self {
@@ -1029,7 +1042,7 @@ mod tests {
         let item = body[1].as_compound().unwrap().compound("item").unwrap();
         assert_eq!(item.compound("components").unwrap().get("minecraft:item_model"), Some(&text("kits:wheel")));
 
-        let mut wrong = |change: &dyn Fn(&mut DrawnText)| {
+        let wrong = |change: &dyn Fn(&mut DrawnText)| {
             let mut d = d.clone();
             change(&mut d);
             with_drawn(d).check().unwrap_err()

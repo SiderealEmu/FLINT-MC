@@ -71,7 +71,7 @@ fn a_plugins_world_comes_and_goes() {
 
     // A player goes in. The world goes with the tick, and they are at the world spawn.
     let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
-    s.teleport(p, crate::plugin::Location { dimension: d, x: 5.5, y: 65.0, z: 2.5, yaw: 0.0, pitch: 0.0 });
+    s.teleport(p, crate::plugin::Location { dimension: d, x: 5.5, y: 65.0, z: 2.5, yaw: 0.0, pitch: 0.0 }).unwrap();
     assert_eq!(s.players.get(&p).unwrap().snap.dim, known(d));
     let gone = known(d);
     let left = s.players.get(&p).unwrap().to_nbt();
@@ -101,7 +101,7 @@ fn a_plugins_world_comes_and_goes() {
         (p.load_nbt(saved).map(|at| at.x), p.snap.dim)
     };
     assert_eq!(back(&mut s, left), (None, Dim::Overworld));
-    s.teleport(p, crate::plugin::Location { dimension: d, x: 7.5, y: 65.0, z: 2.5, yaw: 0.0, pitch: 0.0 });
+    s.teleport(p, crate::plugin::Location { dimension: d, x: 7.5, y: 65.0, z: 2.5, yaw: 0.0, pitch: 0.0 }).unwrap();
     let left = s.players.get(&p).unwrap().to_nbt();
     assert_eq!(back(&mut s, left), (Some(7.5), known(d)));
 }
@@ -113,7 +113,7 @@ fn boss_bars_go_with_the_world() {
     let mut s = game(&dir);
     let d = s.create_world("pit", &new("arena", WorldGround::Empty)).unwrap();
     let (p, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
-    s.teleport(p, crate::plugin::Location { dimension: d, x: 5.5, y: 65.0, z: 2.5, yaw: 0.0, pitch: 0.0 });
+    s.teleport(p, crate::plugin::Location { dimension: d, x: 5.5, y: 65.0, z: 2.5, yaw: 0.0, pitch: 0.0 }).unwrap();
     let mut bars = |s: &mut Sim| {
         s.run_tick();
         let mut seen = Vec::new();
@@ -281,6 +281,11 @@ fn a_world_can_be_a_copy() {
     let first = count(&mut s, base);
     assert_eq!(first.len(), 1);
 
+    // Rules and a time of its own.
+    s.set_game_rule("pvp", Some("false"), Some(base)).unwrap();
+    s.set_game_rule("advance_time", Some("false"), Some(base)).unwrap();
+    s.set_time_of_day(Some(18000), Some(base)).unwrap();
+
     let made = s.create_world("pit", &copy_of(base, "round")).unwrap();
     s.hold_chunks("pit", &chunk(made)).unwrap();
     // What happens there from now on is not in the copy, and it cannot go before that is done.
@@ -302,6 +307,8 @@ fn a_world_can_be_a_copy() {
     let second = count(&mut s, made);
     assert!(second.len() == 1 && second != first, "{first:?} {second:?}");
     assert_eq!(s.cmd.borders.of(known(made)).edges().max, [30.0; 2]);
+    let night = |d| (Host::game_rule(&*s, "pvp", d).unwrap(), Host::time_of_day(&*s, d) == 18000);
+    assert_eq!((night(Some(made)), night(None)), (("false".into(), true), ("true".into(), false)));
 
     // The first one's pig stood in a chunk whose entities were still being read; this one's does not.
     let again = s.create_world("pit", &copy_of(made, "again")).unwrap();

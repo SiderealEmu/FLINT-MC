@@ -12,21 +12,28 @@ export const isWords = value => isPlain(value) && typeof value.text === 'string'
 /** One of them, or a list of texts and at least one of them. */
 export const areWords = value => isWords(value) || (Array.isArray(value) && value.some(isWords) && value.every(one => typeof one === 'string' || isWords(one)))
 
-const parts = [16, 8, 0]
-/** The code of a colour: by its name, or the nearest to `#eb7010`. */
+/** The code of a colour: by its name, or `#eb7010`, which is a code as well. */
 function codeOf(colour) {
   const at = colours.indexOf(String(colour).replace(/[- ]/g, '_').replace(/(?<=[a-z])(?=[A-Z])/g, '_').toLowerCase())
   if (at >= 0) return at.toString(16)
-  if (!/^#[0-9a-f]{6}$/i.test(colour)) throw new TypeError(`color is ${JSON.stringify(colour)}, and texts have ${colours.join(', ')} or '#ff8800'`)
-  const wanted = parts.map(by => (Number(`0x${colour.slice(1)}`) >> by) & 255)
-  // (As the server does it: weighted by how much the eye makes of each.)
-  const far = i => {
-    const of = i === 6 ? [255, 170, 0] : [4, 2, 1].map(bit => (i & bit ? 0xaa : 0) + (i & 8 ? 0x55 : 0))
-    const [r, g, b] = of.map((one, at) => one - wanted[at])
-    const red = (of[0] + wanted[0]) / 2
-    return ((512 + red) * r * r) / 256 + 4 * g * g + ((767 - red) * b * b) / 256
-  }
-  return colours.map((_, i) => i).reduce((best, i) => (far(i) < far(best) ? i : best), 0).toString(16)
+  if (!isAnyColour(colour)) throw new TypeError(`color is ${JSON.stringify(colour)}, and texts have ${colours.join(', ')} or '#ff8800'`)
+  return colour.toLowerCase()
+}
+const isAnyColour = is => /^#[0-9a-f]{6}$/i.test(is)
+
+/** A text whose letters go from one colour to the next: `gradient('Welcome', '#ff0000', '#ffff00')`. */
+export function gradient(text, ...through) {
+  const letters = [...String(text)]
+  const wrong = through.find(one => !isAnyColour(one))
+  if (wrong !== undefined || !through.length) throw new TypeError(`gradient goes from one colour to others, such as '#ff8800', and ${wrong === undefined ? 'has none' : `one is ${JSON.stringify(wrong)}`}`)
+  const stops = through.map(one => [1, 3, 5].map(at => parseInt(one.slice(at, at + 2), 16)))
+  const step = (stops.length - 1) / Math.max(1, letters.length - 1)
+  return letters.map((letter, i) => {
+    if (letter === ' ') return letter
+    const at = Math.min(Math.floor(i * step), stops.length - 1)
+    const [from, to] = [stops[at], stops[at + 1] ?? stops[at]]
+    return `§#${from.map((one, k) => Math.round(one + (to[k] - one) * (i * step - at)).toString(16).padStart(2, '0')).join('')}${letter}`
+  }).join('')
 }
 
 const does = { run_command: 'runCommand', suggest_command: 'suggestCommand', open_url: 'openUrl', copy_to_clipboard: 'copy' }

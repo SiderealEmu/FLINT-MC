@@ -59,11 +59,10 @@ public class RubiesPlugin extends Plugin {
     }
 
     @Override
-    public Outcome onJoin(Player player) {
+    public void onJoin(Player player) {
         int visits = Storage.get(player.uuid(), 0) + 1;
         Storage.set(player.uuid(), visits);
         player.sendMessage("§eWelcome, " + player.name() + "! Visit number " + visits + ".");
-        return Outcome.ALLOW;
     }
 
     @Override
@@ -122,7 +121,9 @@ description where your editor shows it.
 | `match event { TcpEvent::Data(bytes) => .. }` | `switch (event) { case TcpEvent.Data d -> d.value() ... }`, or `event.data()`, which is null for another kind of event |
 | `Option<String>`: `None` | `null` |
 | `Vec<u8>`, `include_bytes!("ruby.png")` | `byte[]`, `Resources.bytes("ruby.png")` for a file in `src/main/resources` |
-| `Result<T, String>` | the `T`; what cannot be done throws a `ServerError` that says why |
+| `Result<T, Error>` | the `T`; what cannot be done throws a `ServerError` that says why, with its `kind()` |
+| `Result<(), Error>` | `true`; `false` if the player or the entity is not there any more; anything else throws a `ServerError` |
+| `Some(&[player.id])` for who hears a sound | as many as you like at the end: `Server.playSound(sound, at, 1, 1, player, other)`, or a list of them. Nobody named is everybody. |
 
 - Where a player or an entity is asked for, a `Player` and an `Entity` both do.
 - What is as usual can be left out at the end of a call: `player.sendTitle("Go!")`. The Javadoc says what it is then.
@@ -131,15 +132,38 @@ description where your editor shows it.
   one, also after they left and came back: `playing.contains(player)`, `wins.get(player)`. What it says is how they were when it was
   made: ask `Server.getPlayer(player.id())` how they are now (null if they left).
 
-In Kotlin it is all the same, with `Command("home").run { call -> ... }` and `val name = call.player()?.name()`.
+In Kotlin it is all the same, with `Command("home").run { call -> ... }` and `val name = call.player()?.name()`. (What only says
+whether it was done returns a `Boolean`, so in a function that returns nothing `return player.sendMessage(...)` is two lines.)
+
+## When something does not work
+
+A call that cannot be done throws a `ServerError`. Its message says what is wrong, for the log or for whoever ran the command, and
+its `kind()` what kind of thing it is:
+
+- `ErrorKind.GONE`: the player or the entity is not there any more. Calls that return nothing else say `false` for it and throw
+  nothing, as it is seldom worth a word: `player.sendMessage(...)` to somebody who has just left does nothing. `damage` says `false`
+  too, and `teleport` null;
+- `ErrorKind.NOT_LOADED`: the place is in land that is not loaded;
+- `ErrorKind.NOT_ALLOWED`: the server's owner does not let the plugin do it;
+- `ErrorKind.OTHER`: everything else, such as a block that there is none of.
+
+```java
+try {
+    Server.setBlock(pos, "stone");
+} catch (ServerError error) {
+    if (error.kind() != ErrorKind.NOT_LOADED) throw error;
+    player.sendMessage("Nobody is near enough to that place.");
+}
+```
 
 ## Events
 
 A plugin has the methods of `Events` that it wants to hear of: `onJoin`, `onBlockBreak`, `onChat` and
-[all the others](../guide/events.md#events). What one returns decides:
+[all the others](../guide/events.md#events). Most only tell of what has happened, and return nothing. Where the plugin has a say,
+what the method returns decides:
 
 - `Outcome.ALLOW`: it happens, as if the plugin were not there;
-- `Outcome.CANCEL`: it does not, where the event can be cancelled;
+- `Outcome.CANCEL`: it does not;
 - for those that take more, what they take: `ChatOutcome.rewrite(message.toUpperCase())`, `LoginOutcome.deny("Closed today")`.
 
 A plugin is not even asked about events it has no method for, so they cost nothing.
@@ -216,9 +240,8 @@ public PluginInfo info() {
 }
 
 @Override
-public Outcome onJoin(Player player) {
+public void onJoin(Player player) {
     if (Settings.toggle("welcome")) player.sendMessage("Welcome! You may have " + Settings.whole("homes.most") + " homes.");
-    return Outcome.ALLOW;
 }
 ```
 
@@ -302,7 +325,7 @@ code. What to know:
 
 - A plugin starts in a few hundredths of a second. The first time Flint sees a new file it makes machine code of it, which
   takes a second or two.
-- A call such as `Server.getBlock` takes about 2 microseconds. For many blocks at once use `Server.readBlocks`,
+- A call such as `Server.block` takes about 2 microseconds. For many blocks at once use `Server.readBlocks`,
   `Server.fillBlocks` and the like ([Many blocks at once](../guide/events.md#many-blocks-at-once)).
 - Java's objects are looked after by Flint: those that nobody needs any more go by themselves. At most half of the memory
   that the owner allows (`max_memory_mb` in `[plugins]`, 64 if nothing is said) can be taken by objects that are in use, which is

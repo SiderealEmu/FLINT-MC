@@ -19,7 +19,7 @@ const SMITHED: [&str; 10] = ["_sword", "_spear", "_pickaxe", "_axe", "_shovel", 
 
 /// The other half of a double chest.
 fn other_half(pos: BlockPos) -> Option<BlockPos> {
-    let block = server::get_block(pos);
+    let block = server::block(pos);
     let right = if block.contains("type=right") {
         1
     } else if block.contains("type=left") {
@@ -35,7 +35,7 @@ fn other_half(pos: BlockPos) -> Option<BlockPos> {
 
 /// The UUID and the name of who locked this.
 fn owner(pos: BlockPos) -> Option<(String, String)> {
-    let of = |pos| server::get_data(DataHolder::Block(pos), OWNER);
+    let of = |pos| server::data(DataHolder::Block(pos), OWNER);
     let (uuid, name) = of(pos).or_else(|| of(other_half(pos)?))?.split_once(' ').map(|(u, n)| (u.to_string(), n.to_string()))?;
     Some((uuid, name))
 }
@@ -111,7 +111,7 @@ impl Plugin for Locks {
 
     fn on_hopper_move(&mut self, from: DataHolder, to: DataHolder, item: ItemStack) -> Outcome {
         let whose = |place: DataHolder| if let DataHolder::Block(pos) = place { owner(pos) } else { None };
-        let meant = !matches!(to, DataHolder::Block(_)) || server::get_data(to, ONLY).is_none_or(|only| only == item.id);
+        let meant = !matches!(to, DataHolder::Block(_)) || server::data(to, ONLY).is_none_or(|only| only == item.id);
         Outcome::allow_if(meant && whose(from).is_none_or(|by| whose(to).is_some_and(|to| to == by)))
     }
 

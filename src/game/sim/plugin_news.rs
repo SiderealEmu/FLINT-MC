@@ -235,7 +235,7 @@ impl Sim {
 
     /// A plugin pushes a player who glides, with a rocket that nobody has to have.
     pub(super) fn plug_boost_glide(&mut self, id: i32, rocket: Option<&pl::ItemStack>) -> Result<i32, String> {
-        let p = self.players.get(&id).ok_or("that player is not online")?;
+        let p = self.players.get(&id).ok_or(pl::fails::NO_PLAYER)?;
         if !p.fall_flying {
             return Err("that player does not glide".into());
         }
@@ -249,7 +249,7 @@ impl Sim {
 
     /// A plugin turns a player to another slot of their hotbar.
     pub(super) fn plug_hold_slot(&mut self, id: i32, slot: u32) -> Result<(), String> {
-        let p = self.players.get_mut(&id).ok_or("no such player")?;
+        let p = self.players.get_mut(&id).ok_or(pl::fails::NO_PLAYER)?;
         if slot > 8 {
             return Err(format!("the hotbar has slots 0 to 8, not {slot}"));
         }

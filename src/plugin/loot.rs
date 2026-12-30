@@ -12,10 +12,8 @@
 
 use super::{LootChange, LootEdit, LootPool};
 use crate::data::items;
-use parking_lot::Mutex;
 use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 /// Most changes (tables or folders) all plugins together may make.
 const MAX_CHANGES: usize = 1024;

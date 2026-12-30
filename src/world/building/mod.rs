@@ -3,11 +3,13 @@
 //! 1.13 (`.schematic`), and Bedrock's structure blocks (`.mcstructure`). `read` tells by itself which
 //! it is, and brings what older versions wrote to what it is called today.
 
-mod bedrock;
+pub(in crate::world) mod bedrock;
 mod before;
+pub(in crate::world) mod being;
+pub mod being_there;
 mod java;
 mod old;
-mod settle;
+pub(in crate::world) mod settle;
 #[cfg(test)]
 mod tests;
 mod write;
@@ -71,7 +73,7 @@ pub struct Building {
 }
 
 /// A building of this size with nothing in it.
-fn empty(size: [u32; 3]) -> Result<Building, String> {
+pub(in crate::world) fn empty(size: [u32; 3]) -> Result<Building, String> {
     let n = size.iter().fold(1u64, |n, &s| n.saturating_mul(s as u64));
     if n > MOST {
         return Err(format!("{} x {} x {} blocks are too many: at most {MOST}", size[0], size[1], size[2]));
@@ -186,7 +188,7 @@ impl Building {
 }
 
 /// The block a thing on a wall hangs in: a picture of an even size has its middle between two.
-fn hangs_at(pos: [f64; 3], nbt: &Compound) -> P {
+pub(in crate::world) fn hangs_at(pos: [f64; 3], nbt: &Compound) -> P {
     let mut p = pos;
     if nbt.str("id").is_some_and(|i| i.trim_start_matches("minecraft:") == "painting") {
         let (w, h) = nbt.str("variant").and_then(decor::variant_id).map_or((1, 1), decor::painting_size);

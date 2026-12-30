@@ -543,7 +543,7 @@ impl Sim {
                     holders.first().into_iter().for_each(|h| self.cmd.scores.score_in(at, h, |_, _| ()));
                     self.break_chain(super::scores::READ_ONLY_SCORE);
                 }
-                Some(at) => holders.iter().for_each(|h| drop(self.change_score(at, h, |_| v))),
+                Some(at) => holders.iter().for_each(|h| _ = self.change_score(at, h, |_| v)),
                 None => {}
             },
             StoreTarget::Bossbar { id, max } => self.store_bossbar(id, *max, v),

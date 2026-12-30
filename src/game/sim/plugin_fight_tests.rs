@@ -520,3 +520,33 @@ fn plugins_give_breath_and_golden_hearts() {
     }
     assert!(s.set_absorption(99999, 1.0).is_err() && s.get_absorption(99999) == 0.0);
 }
+
+/// A plugin's own harm has the kind it says, with all that goes with that, and a blast can be
+/// somebody's: they did it to whoever it kills.
+#[test]
+fn plugins_say_what_harms_and_whose_blast_it_is() {
+    let mut s = sim("fight_kinds");
+    let (a, _a) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (v, mut told) = join(&mut s, [2.5, -60.0, 0.5]);
+    survival(&mut s, v);
+    let hurt = |s: &mut TestSim, kind: Option<&str>| {
+        s.players.get_mut(&v).unwrap().invulnerable = 0;
+        Host::damage(&mut **s, v, 4.0, None, kind)
+    };
+    s.console_command("effect give p1001 fire_resistance", false);
+    assert_eq!(hurt(&mut s, Some("minecraft:lava")), Ok(false), "fire does nothing to them");
+    assert_eq!(hurt(&mut s, Some("magic")), Ok(true));
+    assert_eq!(hurt(&mut s, None), Ok(true));
+    assert_eq!(s.players[&v].health, 12.0);
+    let e = hurt(&mut s, Some("lavva")).unwrap_err();
+    assert!(e.contains("kind of damage") && e.contains("lava"), "{e}");
+    assert_eq!(Host::damage(&mut *s, 9999, 4.0, None, None).unwrap_err(), pl::fails::NO_ENTITY);
+
+    let near = pl::Location { dimension: pl::Dimension::Overworld, x: 2.5, y: -60.0, z: 1.5, yaw: 0.0, pitch: 0.0 };
+    s.players.get_mut(&v).unwrap().invulnerable = 0;
+    Host::explode(&mut *s, near, 4.0, false, false, Some(a)).unwrap();
+    assert!(s.players[&v].dead);
+    let died = std::iter::from_fn(|| told.try_recv().ok()).find_map(|e| if let Event::YouDied { message, .. } = &*e { Some(format!("{message:?}")) } else { None }).expect("died");
+    assert!(died.contains("death.attack.explosion.player") && died.contains("p1000"), "{died}");
+    assert_eq!(Host::explode(&mut *s, near, 4.0, false, false, Some(9999)), Err(pl::fails::NO_ENTITY.into()));
+}
