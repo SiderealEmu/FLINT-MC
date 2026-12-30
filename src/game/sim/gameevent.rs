@@ -559,7 +559,11 @@ impl Sim {
     }
 
     fn source_info(&self, id: i32) -> Option<SourceInfo> {
-        if let Some(p) = self.players.get(&id) {
+        // (A noise takes a while: by then they may be in another level, where nobody finds them.)
+        if let Some(p) = self.players.get_near(&id) {
+            if p.snap.dim != self.dim() {
+                return None;
+            }
             return Some(SourceInfo { spectator: !p.stirs_blocks(), careful: p.env.sneaking, dampens: false });
         }
         if let Some(m) = self.mobs.list.get(&id) {
