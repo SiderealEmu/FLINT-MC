@@ -791,9 +791,8 @@ files of less than 1 MB, compiled like Rust's: no interpreter comes along in the
 
 ```java
 @Override
-public Outcome onJoin(Player player) {
+public void onJoin(Player player) {
     player.sendMessage("§eWelcome, " + player.name() + "!");
-    return Outcome.ALLOW;
 }
 ```
 

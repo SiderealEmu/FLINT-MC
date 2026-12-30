@@ -401,6 +401,8 @@ class Stubs:
             if is_there(f):
                 out += f"    @overload\n    def {brief}(self, {self.params(f, ('only',))}) -> bool: ...\n    @overload\n"
             out += f"    def {brief}(self{', ' if params else ''}{params}) -> {self.answer(f)}:" + (f"\n{doc}        ...\n" if doc else " ...\n")
+            for was in f.was:
+                out += f'    @deprecated("It is `{brief}` now.")\n    def {snake(was)}(self{", " if params else ""}{params}) -> {self.answer(f)}: ...\n'
         return out + (OF_PLAYERS if name in ("Player", "EntityId") else "")
 
     def gives_ids(self, f) -> bool:
@@ -509,7 +511,7 @@ class Stubs:
         return text.replace("from .types import ...", f"from .types import ({', '.join(used)})", 1)
 
     def server(self) -> str:
-        parts = [HEAD, '"""Everything a plugin can ask the server for. What cannot be done raises a `ServerError` that says why."""\n\nfrom collections.abc import Mapping, Sequence\nfrom typing import Any, Literal, overload\n\nfrom .types import ...\n\nclass ServerError(Exception):\n    """The server cannot do that; the text says why."""\n    kind: ErrorKind\n    """`error.kind == "gone"`: whom or what it was about is not there (any more)."""\n    def __init__(self, message: str, kind: ErrorKindLike = "other") -> None: ...\n']
+        parts = [HEAD, '"""Everything a plugin can ask the server for. What cannot be done raises a `ServerError` that says why."""\n\nfrom collections.abc import Mapping, Sequence\nfrom typing import Any, Literal, overload\n\nfrom typing_extensions import deprecated\n\nfrom .types import ...\n\nclass ServerError(Exception):\n    """The server cannot do that; the text says why."""\n    kind: ErrorKind\n    """`error.kind == "gone"`: whom or what it was about is not there (any more)."""\n    def __init__(self, message: str, kind: ErrorKindLike = "other") -> None: ...\n']
         for f in self.api.functions:
             doc = self.doc(self.said(f), "    ")
             if f.name == "log":
@@ -523,6 +525,8 @@ class Stubs:
                 parts.append("@overload\ndef set_equipment(id: HasId, slot: Mapping[EquipmentSlotLike, ItemStackLike | str | None], /, *, drop_chance: float | None = None) -> bool: ...\n@overload")
                 parts.append(f"def set_equipment(id: HasId, /, *, {WORN}) -> bool: ...\n@overload")
             parts.append(f"def {snake(f.name)}({self.params(f)}) -> {self.answer(f)}:" + (f"\n{doc}    ...\n" if doc else " ...\n"))
+            # (As it was called before.)
+            parts += [f'@deprecated("It is `{snake(f.name)}` now.")\ndef {snake(was)}({self.params(f)}) -> {self.answer(f)}: ...\n' for was in f.was]
         return self.with_types(parts)
 
     def on(self) -> str:
@@ -634,6 +638,8 @@ __all__ = []
 from collections.abc import Collection, Mapping, Sequence
 from enum import Enum, Flag
 from typing import Any, ClassVar, Generic, Literal, Protocol, TypeAlias, TypeVar, overload
+
+from typing_extensions import deprecated
 
 from ._area import Area
 from ._menus import OpenMenu

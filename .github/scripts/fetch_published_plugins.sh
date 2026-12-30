@@ -4,7 +4,7 @@
 # here: name a newer release below now and then.
 #   .github/scripts/fetch_published_plugins.sh <folder>
 set -eo pipefail
-RELEASE=v0.1.0-beta.3
+RELEASE=v0.1.0-beta.5
 FROM="https://github.com/SiderealEmu/FLINT-MC-PLUGINS/releases/download/$RELEASE"
 
 mkdir -p "$1"
