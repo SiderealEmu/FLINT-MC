@@ -35,7 +35,7 @@ func init() {
 		return strings.Join(out, " ")
 	}
 	scenarios = append(scenarios, &Scenario{
-		Name: "bedtime", What: "six villagers go to bed, somebody comes near while they sleep, and they get up (run with -only)",
+		Name: "bedtime", What: "six villagers go to bed, somebody comes near while they sleep, their chunk is unloaded and loaded, and they get up (run with -only)",
 		Measure: true, Spot: [2]int{2300, 900},
 		Run: func(e *Env) {
 			flint := e.Srv.Kind == "flint"
@@ -146,7 +146,8 @@ func init() {
 					}
 				})
 				for i, l := range out {
-					e.Check(fmt.Sprintf("%s %02d", phase, i), true, "%s", l)
+					// (28 is the bed, of which Mojang's server says nothing: a client keeps it.)
+					e.Check(fmt.Sprintf("%s %02d", phase, i), !strings.Contains(l, " 28="), "%s", l)
 				}
 				i := 0
 				for id, p := range last {
@@ -168,6 +169,19 @@ func init() {
 			e.Place(b, float64(x)+18.5, float64(z)-7.5)
 			b.Ticks(40)
 			tell("somebody comes", b, 0)
+			// Everybody goes far away, so that the chunk is saved, and comes back: those who were
+			// loaded asleep must be told as those who lay down while somebody watched.
+			e.Phase("comes back")
+			b.Close()
+			e.Place(a, float64(x)+1500.5, float64(z)-7.5)
+			a.Ticks(400)
+			mark = a.seq()
+			// (First to where they are seen but stand still, if simulation_distance is 3.)
+			e.Place(a, float64(x)+18.5, float64(z)-59.5)
+			a.Ticks(100)
+			e.Place(a, float64(x)+18.5, float64(z)-7.5)
+			a.Ticks(100)
+			tell("comes back", a, mark)
 			e.Phase("morning")
 			mark = a.seq()
 			e.Console("time set 2500")

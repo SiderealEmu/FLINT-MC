@@ -65,6 +65,15 @@ pub fn lie_down(m: &mut Mob, bed: [i32; 3], facing: Option<u8>) {
     m.data.set_bed_facing(facing);
 }
 
+/// Which way the bed that a sleeper lies in faces, from the blocks: saved data does not say it. Asked
+/// before anybody is shown a sleeper that was just read, since its first tick may be long in coming
+/// (mobs far from every player do not tick).
+pub fn face(m: &mut Mob, v: &dyn BlockView) {
+    if let Some(at) = bed(m) {
+        m.data.set_bed_facing(kind::get_dir(v.block(at[0], at[1], at[2]), "facing"));
+    }
+}
+
 /// The end of `stopSleeping`: standing, with no bed. (Whoever gets up is larger than who sleeps, but stays where
 /// they are.)
 pub fn get_up(m: &mut Mob) {
@@ -101,6 +110,5 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
         wake(m, cx);
         return;
     }
-    let facing = kind::get_dir(cx.view.block(at[0], at[1], at[2]), "facing");
-    m.data.set_bed_facing(facing);
+    face(m, cx.view);
 }

@@ -2194,19 +2194,21 @@ fn sleeping_in(d: &Synced) -> Option<[i32; 3]> {
 
 /// Where Bedrock has a villager that sleeps, and which way it is turned: a little below the
 /// pillow, looking away from it. The client lays it down backwards from there (BDS 1.26.71, for
-/// babies as well; script `bedtime` of tools/bedrock_diff).
+/// babies as well; script `bedtime` of tools/bedrock_diff). One whose bed is not known to face any way
+/// lies on the pillow: it must not pass for a sleeper of another kind, which is told of its bed: the
+/// client would keep that bed for as long as it has the villager.
 fn in_bed(d: &Synced) -> Option<([f64; 3], f32)> {
     if d.ty != ty::VILLAGER {
         return None;
     }
     let [x, y, z] = sleeping_in(d)?.map(f64::from);
     // Vanilla direction indices: north 2, south 3, west 4, east 5.
-    let (dx, dz, yaw) = match d.bed_facing? {
-        2 => (0.0, 1.0, 0.0),
-        3 => (0.0, -1.0, 180.0),
-        4 => (1.0, 0.0, 270.0),
-        5 => (-1.0, 0.0, 90.0),
-        _ => return None,
+    let (dx, dz, yaw) = match d.bed_facing {
+        Some(2) => (0.0, 1.0, 0.0),
+        Some(3) => (0.0, -1.0, 180.0),
+        Some(4) => (1.0, 0.0, 270.0),
+        Some(5) => (-1.0, 0.0, 90.0),
+        _ => (0.0, 0.0, 0.0),
     };
     Some(([x + 0.5 + dx * 0.62, y + 0.6, z + 0.5 + dz * 0.62], yaw))
 }
@@ -3891,6 +3893,22 @@ mod tests {
             data.set_bed_facing(None);
             told(&mut shown, &news(&mut data));
             assert_eq!(place(&shown), stood);
+        }
+    }
+
+    /// Nobody is ever told in which bed a villager lies, also not of one that was just loaded and does
+    /// not know which way its bed faces: Bedrock keeps what it was told once.
+    #[test]
+    fn no_villager_is_told_with_its_bed() {
+        use crate::game::mob::data::{Data, pose};
+        let told_of_bed = |d: &Synced| metadata(d, 9, [0.0; 2]).entries.iter().any(|e| e.0 == key::BED_POSITION);
+        for (kind, told) in [(ty::VILLAGER, false), (ty::CAT, true)] {
+            let mut data = Data::new(kind);
+            data.set_int(m::ENTITY_POSE, pose::SLEEPING);
+            data.set(m::LIVING_ENTITY_SLEEPING_POS, Value::Pos(Some([100, 64, 8])));
+            assert_eq!(told_of_bed(&data.snapshot()), told);
+            data.set_bed_facing(Some(3));
+            assert_eq!(told_of_bed(&data.snapshot()), told);
         }
     }
 
