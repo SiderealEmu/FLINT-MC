@@ -134,8 +134,10 @@ fn state(db: &Path) -> io::Result<Vec<(std::ffi::OsString, u64, Option<SystemTim
     let mut all = Vec::new();
     for f in std::fs::read_dir(db)? {
         let f = f?;
-        let m = f.metadata()?;
-        all.push((f.file_name(), m.len(), m.modified().ok()));
+        // (The file itself is asked: Windows' list of a folder may still tell of a while ago. When a folder
+        // was written it tells late as well, and what is in it is looked at.)
+        let m = std::fs::metadata(f.path())?;
+        all.push((f.file_name(), if m.is_dir() { 0 } else { m.len() }, m.modified().ok().filter(|_| !m.is_dir())));
     }
     all.sort();
     Ok(all)
