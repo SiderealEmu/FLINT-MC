@@ -76,6 +76,19 @@ impl Sim {
         }
     }
 
+    /// `Guardian.hurtServer` begins with this: its spines prick whoever strikes it, before it is
+    /// harmed itself (what functions run by that harm find).
+    pub(super) fn spines(&mut self, id: i32, blow: &mob::Damage) {
+        let Some(m) = self.mobs.list.get(&id).filter(|m| !m.removed && mob::kinds::guardian::pricks(m, blow.kind)) else { return };
+        let (Some(by), pos) = (blow.direct, m.pos) else { return };
+        if self.players.contains_key(&by) {
+            self.eng.damage_from = Some(super::shield::DamageFrom::at(pos, Some(id)));
+            self.hurt(by, 2.0, DamageKind::Thorns, Some(id), 0.0);
+        } else if self.mobs.list.get(&by).is_some_and(|m| m.t.has(mob::types::MobType::LIVING)) {
+            self.hurt_mob(by, 2.0, DamageKind::Thorns, Some(id));
+        }
+    }
+
     pub(super) fn thorns(&mut self, victim: i32, attacker: Option<i32>) {
         let Some(attacker) = attacker else { return };
         let list: Vec<(usize, u8)> = if let Some(p) = self.players.get(&victim) {

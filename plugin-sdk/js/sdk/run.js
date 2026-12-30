@@ -5,25 +5,32 @@ import * as module from 'flint:user'
 import project from 'flint:project'
 import { events as known, kinds, others, told as toldOf, types } from 'flint:tables'
 import './ask.js'
-import { commandsOf, functionsOf, partAt } from './commands.js'
+import { commandsOf, functionsOf, partAt, permissionsOf } from './commands.js'
 import { turnOf } from './cooldown.js'
-import { convert, inTicks, known as spoken, plain } from './convert.js'
+import { convert, inTicks, known as spoken, together } from './convert.js'
+import { askedInVain, nowKept, storage } from './index.js'
 import { heard, over, pack, unpack } from './jobs.js'
 import { LandChunk } from './land.js'
 import { socketNews, tcpNews } from './lines.js'
 import { clicked, closed } from './menus.js'
-import { close, notOfCall } from './names.js'
+import { besideMain, close, notOfCall } from './names.js'
 import { runJobs } from './promise.js'
 import { ownOf } from './own.js'
+import { areWords, clickable } from './parts.js'
+import { begin, end } from './people.js'
 import { recipesOf } from './recipes.js'
 import { dresses, nowRunning, server, sorts } from './server.js'
+import { plain } from './shapes.js'
+import { standingOf } from './standing.js'
+import { lookAtAll } from './table.js'
 import { asWritten, known as settings, settings as asTheyAre, settingsOf } from './settings.js'
-import { dueTask, startEarly } from './time.js'
+import { dueTask, isAnythingEarly, startEarly } from './time.js'
 import { arrived, gone, landOf } from './waiting.js'
 import { answered } from './web.js'
 import { own, sayWord } from './words.js'
 
-if (!Object.keys(module).length) throw new TypeError('the plugin exports nothing: it has to `export default plugin({ ... })`')
+if (!Object.keys(module).length && !isAnythingEarly()) throw new TypeError('the plugin exports nothing: it has to `export default plugin({ ... })`')
+askedInVain()
 const plugin = module.default ?? module
 if (plugin === null || typeof plugin !== 'object') throw new TypeError('the plugin has to `export default` an object')
 
@@ -44,12 +51,17 @@ const besides = {
   clashes: ['conflicts', 'incompatible'],
   commands: ['command'],
   settings: ['config', 'configuration', 'setting', 'defaultConfig'],
+  "every('5s', () => { ... }) in `enable`": ['tick', 'ticks', 'schedule', 'scheduled', 'timer', 'timers', 'tasks', 'interval', 'intervals', 'cron', 'every'],
   content: ['contents'],
+  permissions: ['permission', 'perms'],
+  npcs: ['npc', 'people'],
+  holograms: ['hologram', 'floatingTexts', 'floatingText'],
   'enable() { ... }': ['init', 'initialize', 'start', 'setup', 'load', 'main', 'enabled', 'ready'],
   'disable() { ... }': ['stop', 'unload', 'shutdown', 'disabled'],
   'onJoin(player) { ... } and the other events, each beside `enable`': ['events', 'event', 'listeners', 'handlers', 'listen'],
 }
 const wrong = []
+odd.push(...besideMain(module, known))
 // (What the plugin calls itself, `this.start()`, is its own business.)
 const code = [...Object.values(plugin), ...functionsOf(plugin.commands ?? {})].filter(one => typeof one === 'function').join('\n')
 for (const name of Object.keys(plugin).filter(name => !code.includes(`.${name}`))) {
@@ -60,6 +72,8 @@ for (const name of Object.keys(plugin).filter(name => !code.includes(`.${name}`)
 }
 for (const name of Object.keys(plugin)) {
   const event = Object.keys(known).find(event => event.toLowerCase() === name.toLowerCase())
+  // (All others are called so, too.)
+  if (['onEnable', 'onDisable'].includes(name) && plugin[name.slice(2).toLowerCase()] === undefined) continue
   if (event !== name && (event || /^on[A-Z]/.test(name)) && !(name in known)) {
     const meant = event ? [event] : eventsLike(name)
     wrong.push(`there is no event \`${name}\`${meant.length ? `: did you mean ${meant.join(', ')}?` : ''}`)
@@ -80,6 +94,9 @@ for (const [name, told] of Object.entries(toldOf)) {
 if (typeof plugin.onCommand === 'function' && plugin.commands && !code.includes('registerCommand'))
   odd.push('`onCommand` hears nothing of what is in `commands`, which goes to its `run`: `onPlayerCommand(player, line)` hears of every command that a player types')
 
+// (With what the script reads that is nowhere: `loaded` in scripts/script.js.)
+globalThis.__flint_odd = [...odd, ...(globalThis.__flint_odd ?? [])]
+
 if (wrong.length) throw new TypeError(wrong.join('\n  '))
 
 // ----- who it is and what it adds: made once, when the plugin is built -----
@@ -91,6 +108,9 @@ const self = convert('PluginInfo', { ...who, name: who.name ?? who.id }, 'the pl
 for (const { name, takes } of self.settings) settings.set(name, takes.tag === 'choice' ? 'text' : takes.tag)
 // (`this.settings.radius` is what the owner made of it, too.)
 if (plugin.settings && Object.getOwnPropertyDescriptor(plugin, 'settings')?.writable && !Object.isFrozen(plugin)) plugin.settings = asTheyAre
+// (`storage: { wins: {} }`: what is in the storage as long as nothing else is. `this.storage` is all that is.)
+const begins = Object.getPrototypeOf(plugin.storage ?? 0) === Object.prototype && plugin.storage !== storage ? plugin.storage : {}
+if (plugin.storage === begins && Object.getOwnPropertyDescriptor(plugin, 'storage')?.writable && !Object.isFrozen(plugin)) plugin.storage = storage
 
 const folders = { block: 'block', item: 'item', 'entity-type': 'entity_type', fluid: 'fluid', biome: 'worldgen/biome', 'damage-type': 'damage_type' }
 function tagFile({ kind, tag, members }, i) {
@@ -98,9 +118,11 @@ function tagFile({ kind, tag, members }, i) {
   const [, namespace = 'minecraft', name] = /^#?(?:([^:]*):)?(.*)$/.exec(tag)
   return { path: `${namespace}/tags/${folders[kind]}/${name}.json`, contents: { values: members } }
 }
+// (`tags: { item: { gems: ['diamond'] } }`)
+const tagsIn = tags => (Array.isArray(tags) ? tags : Object.entries(tags).flatMap(([kind, own]) => Object.entries(own).map(([tag, members]) => ({ kind, tag, members: [members].flat() }))))
 function contentOf({ tags = [], worldFiles = [], ...rest }) {
   const files = new Map()
-  for (const file of tags.map(tagFile)) {
+  for (const file of tagsIn(tags).map(tagFile)) {
     const there = files.get(file.path)
     if (there) there.contents.values.push(...file.contents.values)
     else files.set(file.path, { ...file, contents: { values: [...file.contents.values] } })
@@ -111,15 +133,44 @@ function contentOf({ tags = [], worldFiles = [], ...rest }) {
 const contentGiven = () => (typeof plugin.content === 'function' ? plugin.content() : plugin.content) ?? {}
 // (That of a pack is read when the server asks for it, and not kept here: see scripts/pack.js.)
 const later = plugin.content?.later === true
-const [ours, ownEvents] = later ? [undefined, new Map()] : ownOf(contentGiven(), self.id, { kinds, told: toldOf }, at => server.getBlock(at))
 const withNames = adds => {
   for (const { name } of [...adds.items, ...adds.blocks, ...adds.mobs]) spoken.things.set(name, `${self.id}:${name}`)
   spoken.skins = new Set(adds.skins.map(skin => skin.name))
   return adds
 }
-const adds = later ? undefined : withNames(contentOf(ours))
+let [ownEvents, adds, standing] = [new Map()]
+together(tell => {
+  if (!later) {
+    const [ours, theirs] = ownOf(contentGiven(), self.id, { kinds, told: toldOf }, at => server.getBlock(at), tell)
+    ownEvents = theirs
+    tell(() => (adds = withNames(contentOf(ours))))
+  }
+  tell(() => (standing = standingOf(plugin)))
+  if (!later) tell(() => standing?.check())
+})
+for (const [event, what, fits, run] of standing.heard) ownEvents.set(event, [...(ownEvents.get(event) ?? []), { what, fits, run }])
+
+// A plugin is not asked about what it does itself, but its own mobs hear when they begin, whoever spawns them.
+const { spawnEntity } = server
+const beginnings = ownEvents.get('onEntitySpawn')
+if (beginnings) {
+  server.spawnEntity = (...given) => {
+    const id = spawnEntity(...given)
+    const entity = server.getEntity(id)
+    for (const { what, fits, run } of beginnings) {
+      if (!entity || !fits([entity])) continue
+      try {
+        run.call(plugin, entity)?.then?.(undefined, error => failed(what, error))
+      } catch (error) {
+        failed(what, error)
+      }
+    }
+    return id
+  }
+}
 
 const commands = commandsOf(plugin.commands ?? {})
+const permissions = permissionsOf(plugin.permissions ?? {})
 
 // The one somebody typed: a command's own name comes before another's alias.
 const lower = name => name.toLowerCase()
@@ -260,7 +311,7 @@ function runCommand(sender, name, args) {
   const player = sender.tag === 'player' ? sender.val : undefined
   let now = true
   const reply = message => {
-    if (now) server.reply(message)
+    if (now && !(player && clickable(message))) server.reply(message)
     else if (player) server.sendMessage(player, message)
     else server.log('info', message)
   }
@@ -273,12 +324,16 @@ function runCommand(sender, name, args) {
   const heard = said => {
     if (said === false) turn?.back()
     // (`return lines`: each is a line.)
-    const lines = typeof said === 'string' ? [said] : Array.isArray(said) && said.every(line => typeof line === 'string') ? said : undefined
+    const lines = typeof said === 'string' || areWords(said) ? [said] : Array.isArray(said) && said.every(line => typeof line === 'string') ? said : undefined
     return lines ? lines.forEach(reply) : said
   }
   // (The server asks for what the whole command needs.)
   if (words && player && !(part.permission ? server.hasPermission(player.id, part.permission) : player.opLevel >= part.opLevel)) {
     server.refuse(`You may not use /${[name, ...part.words].join(' ')}`)
+    return 'allow'
+  }
+  if (part.forPlayer && !player) {
+    server.refuse('A player is required to run this command here')
     return 'allow'
   }
   if (part.cooldown && player) {
@@ -305,7 +360,9 @@ function runCommand(sender, name, args) {
   // What follows the call: what was typed, without the words that are always the same.
   // (Of `flag <flag>` the second is the one that has a name.)
   const isWord = ([name], i) => part.fixed.has(name) && !(name in part.none && said.findLastIndex(([other]) => other === name) === i)
-  const told = part.typed ? said.filter((one, i) => !isWord(one, i)).map(([, value]) => value) : args
+  const told = part.typed ? said.filter((one, i) => !isWord(one, i)).map(([, value]) => value) : part.whole ? [args] : args
+  // (`args.amount` is as good as `amount`.)
+  for (const name in given) if (!(name in args)) Object.defineProperty(args, name, { value: given[name], writable: true, configurable: true })
   // Whoever wrote the command thought of players only.
   const noPlayer = error => {
     turn?.back()
@@ -316,7 +373,8 @@ function runCommand(sender, name, args) {
   try {
     done = call(`/${name}`, () => {
       try {
-        const said = part.run?.call(plugin, callWith({ ...part.none, ...given, player, args, given, command: name, reply, refuse }), ...told)
+        // (`sender.sendMessage('hi')`, as others have it, is the answer.)
+        const said = part.run?.call(plugin, part.forPlayer ? player : callWith({ sendMessage: reply, isPlayer: !!player, ...part.none, ...given, player, args, given, command: name, reply, refuse }), ...told)
         return typeof said?.then === 'function' ? said.then(heard).catch(noPlayer) : part.run ? heard(said) : false
       } catch (error) {
         noPlayer(error)
@@ -341,8 +399,9 @@ function completeCommand(sender, name, args) {
   args = args.slice(part.words.length)
   if (!part.complete) return timesFor(part, args)
   const player = sender.tag === 'player' ? sender.val : undefined
+  if (part.completesFor && !player) return []
   const typed = (args.at(-1) ?? '').toLowerCase()
-  const found = call(`the completion of /${name}`, () => part.complete.call(plugin, callWith({ player, args, command: name })))
+  const found = call(`the completion of /${name}`, () => part.complete.call(plugin, part.completesFor ? player : callWith({ player, args, command: name }), args))
   return (found ?? []).map(String).filter(word => word.toLowerCase().startsWith(typed))
 }
 
@@ -374,6 +433,8 @@ const first = {
   onHttpResponse: (request, response) => (answered(request, response) ? 'allow' : undefined),
   onSocket: (socket, event) => tell('what listens to a web socket', socketNews(socket, event)),
   onTcp: (line, event) => tell('what listens to a TCP line', tcpNews(line, event)),
+  // (Whoever is back has another id: what is said of them is enough, see people.js.)
+  onJoin: () => undefined,
   onQuit: player => void gone(player.id),
   onJobDone: (job, name, end) => (over(job, end) ? 'allow' : undefined),
   onJobProgress: (job, name, part) => {
@@ -391,7 +452,8 @@ export const events = Object.fromEntries(
     return [
       event,
       (...args) => {
-        for (const [i, dress] of dressed) if (args[i] !== undefined) dress(args[i])
+        begin()
+        for (const [i, dress] of dressed) if (args[i] !== undefined) args[i] = dress(args[i])
         let result = mine?.(...args)
         if (event === 'onSettingsChange') args = [args[0].map(asWritten)]
         // (What the item, the block or the mob says itself comes before what the plugin does.)
@@ -400,6 +462,7 @@ export const events = Object.fromEntries(
         else if (mine) for (const reason of runJobs()) failed(event, reason)
         // (`onChat: (player, message) => `[VIP] ${player.name}: ${message}``: that is the whole line, and not what they wrote.)
         if (event === 'onChat' && typeof result === 'string' && result.includes(args[0].name) && !args[1].includes(args[0].name)) result = { format: result }
+        end()
         return answer(event, result)
       },
     ]
@@ -454,15 +517,30 @@ export function enable() {
   for (const line of early) server.log('info', line)
   // (`item.id === 'ruby'`: whose ruby it is, is known by now.)
   const whose = line => line.replace(/'minecraft:(\w+)'$/, (games, name) => (spoken.things.has(name) ? `'${spoken.things.get(name)}'` : games))
-  for (const line of [...odd, ...(globalThis.__flint_odd ?? []).map(whose), ...(globalThis.__flint_blocks ?? []).flatMap(neverThat)]) server.log('warn', line)
+  for (const line of [...globalThis.__flint_odd.map(whose), ...(globalThis.__flint_blocks ?? []).flatMap(neverThat)]) server.log('warn', line)
   try {
-    for (const [name, { spec, parts }] of commands) {
-      for (const { words, permission: node, opLevel: defaultLevel } of parts) if (words.length && node) server.registerPermission({ node, description: `/${[name, ...words].join(' ')}`, defaultLevel })
-      server.registerCommand(spec)
+    // (All that is wrong with them is told at once.)
+    const wrong = new Set()
+    // (Each call by its name, or the plugin's file would not ask for it: `namedIn` in lib/build.mjs.)
+    const register = add => {
+      try {
+        add()
+      } catch (error) {
+        wrong.add(error.message)
+      }
     }
+    for (const spec of permissions) register(() => server.registerPermission(spec))
+    const known = new Set(permissions.map(({ node }) => node))
+    for (const [name, { spec, parts }] of commands) {
+      for (const { words, permission: node, opLevel: defaultLevel } of parts) if (words.length && node && !known.has(node)) register(() => server.registerPermission({ node, description: `/${[name, ...words].join(' ')}`, defaultLevel }))
+      register(() => server.registerCommand(spec))
+    }
+    if (wrong.size) throw new Error([...wrong].join('\n  '))
     for (const [name, { description }] of words) server.registerWord({ name, description })
+    nowKept()
+    for (const [name, value] of Object.entries(begins)) if (!(name in storage)) storage[name] = value
     startEarly()
-    const result = plugin.enable?.()
+    const result = (plugin.enable ?? plugin.onEnable)?.call(plugin)
     // An `enable` that waits for something goes on later: from then on its errors are logged.
     let started = false
     let error
@@ -470,10 +548,13 @@ export function enable() {
     for (const reason of runJobs()) failed('enable', reason)
     if (error) throw error[0]
     started = true
+    standing.start(call)
   } catch (error) {
     throw trace(error)
   }
 }
 export function disable() {
-  call('disable', () => plugin.disable?.())
+  begin()
+  call('disable', () => (plugin.disable ?? plugin.onDisable)?.call(plugin))
+  call('keeping what is in the storage', lookAtAll)
 }

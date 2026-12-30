@@ -64,7 +64,8 @@ mod everywhere {
 pub use everywhere::{aside, begin, enough, hardly_needed, settle};
 
 #[cfg(feature = "mimalloc")]
-use std::alloc::{GlobalAlloc, Layout};
+use std::alloc::GlobalAlloc;
+use std::alloc::Layout;
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hash};
@@ -114,6 +115,34 @@ pub fn again<T>(work: impl FnOnce() -> T) -> T {
 /// longer and may not be written to in full: the rest of it takes no memory then.
 pub fn untouched<T>(work: impl FnOnce() -> T) -> T {
     with(false, work)
+}
+
+/// Room for something that is there already and will stay for long, to be copied to: beside what else is.
+/// It goes back to the allocator as any other (`dealloc`).
+///
+/// # Safety
+/// As for `GlobalAlloc::alloc`.
+pub unsafe fn close_by(l: Layout) -> *mut u8 {
+    #[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
+    if shelf::fits(l)
+        && let Some(p) = shelf::take_close(l.size())
+    {
+        return p;
+    }
+    // SAFETY: the caller sees to it.
+    unsafe { std::alloc::alloc(l) }
+}
+
+/// Whether a block that will stay had better be copied to one of `close_by`, for a lot of the memory
+/// around it is not used.
+pub fn lies_loosely(p: *mut u8, l: Layout) -> bool {
+    #[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
+    return shelf::fits(l) && shelf::holds(p) && shelf::is_sparse(p);
+    #[cfg(not(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64")))]
+    {
+        _ = (p, l);
+        false
+    }
 }
 
 fn with<T>(again: bool, work: impl FnOnce() -> T) -> T {

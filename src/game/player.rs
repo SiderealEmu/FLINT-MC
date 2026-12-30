@@ -371,6 +371,8 @@ pub struct Player {
     /// A plugin took them out of the others' sight: of everyone (`Some(None)`), or of
     /// everyone without a permission.
     pub hidden: Option<Option<String>>,
+    /// Whose games do not show their body, and nothing else is different (a plugin's doing). Sorted.
+    pub out_of_view_of: Vec<uuid::Uuid>,
     /// Who and what takes no notice of them (a plugin's doing).
     pub unnoticed_by: Onlookers,
     /// Why the server sent them away, if it did: they are gone in a moment.
@@ -385,6 +387,9 @@ pub struct Player {
     pub cannot_see: Vec<i32>,
     /// Whether they were online when a live update (or a backup) took the game's place.
     pub carried_over: bool,
+    /// Their game went through joining again for that (sim/returning.rs): the world is not on their
+    /// screen all along.
+    pub told_anew: bool,
     /// The blocks plugins show this player in place of the real ones, and since when it digs at
     /// one of them, and whether that takes it any time (sim/plugin_mirages.rs).
     pub mirages: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3]), u16>,
@@ -859,6 +864,7 @@ impl Player {
             area: 0,
             watching: None,
             hidden: None,
+            out_of_view_of: Vec::new(),
             unnoticed_by: Onlookers::empty(),
             kicked: None,
             language: "en_us".into(),
@@ -866,6 +872,7 @@ impl Player {
             has_menu: true,
             cannot_see: Vec::new(),
             carried_over: false,
+            told_anew: false,
             mirages: Default::default(),
             seas: Default::default(),
             storm_leaves: Default::default(),
@@ -1296,7 +1303,7 @@ impl Player {
         let screen = if self.menu.kind == super::menu::MenuKind::Inventory { 0 } else { self.menu.window };
         // (Mostly at the end; a crafter has its result behind them.)
         let shown = screen == 0 || self.menu.slots.iter().rev().any(|s| matches!(s.at, super::menu::At::Inv(_)));
-        let news = self.inv.take_changed(screen, shown);
+        let news = self.inv.take_changed(screen, shown, self.menu.kind == super::menu::MenuKind::Crafter);
         if news == 0 {
             return 0;
         }

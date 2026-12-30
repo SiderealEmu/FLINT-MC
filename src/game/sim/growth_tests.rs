@@ -83,8 +83,37 @@ fn saplings_grow_trees() {
     // A sapling under a roof stays a sapling (and keeps its block).
     s.command_setblock([-5, -60, -5], "birch_sapling[stage=1]");
     s.command_setblock([-5, -58, -5], "stone");
+    // Whoever watches it notices the try, as in vanilla, which takes it away and puts it back.
+    s.command_setblock([-4, -60, -5], "observer[facing=west]");
     { let st = s.bs([-5, -60, -5]); s.advance_tree(st, [-5, -60, -5]); }
     assert_eq!(s.nm([-5, -60, -5]), "birch_sapling");
+    s.run(2);
+    assert_eq!(s.prop([-4, -60, -5], "powered"), "true");
+    // Four that find no room are watched too, each of them.
+    for (x, z) in [(-10, 10), (-9, 10), (-10, 11), (-9, 11)] {
+        s.command_setblock([x, -60, z], "spruce_sapling[stage=1]");
+    }
+    s.command_setblock([-9, -57, 11], "stone");
+    s.command_setblock([-8, -60, 11], "observer[facing=west]");
+    { let st = s.bs([-10, -60, 10]); s.advance_tree(st, [-10, -60, 10]); }
+    assert_eq!(s.nm([-9, -60, 11]), "spruce_sapling");
+    s.run(2);
+    assert_eq!(s.prop([-8, -60, 11], "powered"), "true");
+}
+
+#[test]
+fn a_mushroom_without_room_is_seen_to_go_and_come_back() {
+    fastrand::seed(5);
+    let mut s = sim("mushroom-low");
+    s.command_setblock([0, -61, 0], "mycelium");
+    s.command_setblock([0, -60, 0], "red_mushroom");
+    s.command_setblock([0, -58, 0], "stone");
+    s.command_setblock([1, -60, 0], "observer[facing=west]");
+    let st = s.bs([0, -60, 0]);
+    s.growth_perform_bonemeal(st, [0, -60, 0]);
+    assert_eq!(s.nm([0, -60, 0]), "red_mushroom");
+    s.run(2);
+    assert_eq!(s.prop([1, -60, 0], "powered"), "true");
 }
 
 #[test]
@@ -257,6 +286,14 @@ fn pitcher_crops_grow_two_blocks_tall() {
     s.command_setblock([3, -60, 0], "pitcher_crop");
     s.tick_at_random([3, -60, 0], 2000);
     assert_eq!(s.prop([3, -60, 0], "age"), "4");
+    // An upper half without its lower one goes, whatever its age.
+    for age in 0..=4 {
+        s.console_command(&format!("setblock 6 -60 0 pitcher_crop[half=upper,age={age}] strict"), false);
+        assert_eq!(s.nm([6, -60, 0]), "pitcher_crop");
+        s.command_setblock([6, -61, 0], "farmland");
+        assert_eq!(s.nm([6, -60, 0]), "air", "{age}");
+        s.command_setblock([6, -61, 0], "stone");
+    }
 }
 
 #[test]

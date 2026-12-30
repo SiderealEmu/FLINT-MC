@@ -1,4 +1,5 @@
 // What somebody may have meant who wrote a name that there is not.
+import { changes } from './asked.js'
 
 /** How many letters have to change, come or go (two that changed places are one) to make `b` of `a`. */
 function apart(a, b) {
@@ -53,11 +54,23 @@ export function hint(name, all, table, call = one => `server.${one}`) {
   const find = word => known.find(([, theirs]) => theirs.split(' ').includes(word))?.[0]
   const word = name.toLowerCase().replaceAll('_', '')
   const short = word.replace(/players?/, '')
-  const found = find(word) ?? all.find(one => one.toLowerCase() === short) ?? find(short)
+  // (`player.device`: others get it with `getDevice()`. `player.client()`: so does the server.)
+  const found = find(word) ?? all.find(one => [short, `get${word}`].includes(one.toLowerCase())) ?? find(short) ?? find(`get${word}`)
   if (found && !/^[\w ]+$/.test(found)) return found
-  const meant = found?.split(' ') ?? close(name, all)
+  // (`server.border`: they may want to read it or to set it.)
+  const read = all.find(one => one.toLowerCase() === `get${word}`)
+  const meant = found ? [...new Set([...(read ? [read] : []), ...found.split(' ')])] : close(name, all)
   return meant.length ? `did you mean ${meant.map(call).join(', ')}?` : undefined
 }
+
+/** `player.inventory.addItem('bread')`, `player.getInventory().clear()`: what somebody has is no thing of its own, but asked of them. */
+export function ofInventory(of, word, table, isTheirs, call) {
+  const isWhole = /item|inventory|hand|slot|contents|helmet|chestplate|leggings|boots|armou?r|full$|^first/i.test(word)
+  const name = isWhole ? word : `${word}${/^(clear|empty|get)$/.test(word) ? 'Inventory' : 'Item'}`
+  const said = isTheirs(name) ? `did you mean ${call(name)}?` : hint(name, [], table, call)
+  return said && `there is no ${of}.${word}: ${said}`
+}
+export const isInventory = name => /^(get)?(inventory|equipment|armou?r)$/i.test(name)
 
 /** What the SDK has that a plugin asks for things by name: `server`, `db`, `storage` and `console`. */
 export const things = {}
@@ -74,8 +87,31 @@ const notHere = {
   window: 'plugins run in the server and not in a web page',
   Buffer: 'bytes are a Uint8Array: `utf8(text)` makes them of a text, `text(bytes)` the other way',
   XMLHttpRequest: '`await fetch(address)` asks a web page',
+  world: "`server` does it, and a place says in which world: `server.setBlock({ x: 0, y: 64, z: 0, dimension: 'overworld' }, 'stone')`",
+  Location: 'a place is `{ x: 0, y: 64, z: 0 }`',
+  Material: "blocks, items, mobs, sounds, effects and the like are their ids: `'diamond_sword'`",
+  ItemStack: "an item is its id, or `{ id: 'diamond', count: 3, name: '§bGem' }`",
+  ChatColor: "colours are codes in the text, `'§aGreen'`, or `{ text: 'Green', color: 'green' }`",
+  Component: "a text is just that, `{ text: '[Yes]', color: 'green', click: '/yes' }` if more belongs to it, and a list of them makes one line",
+  Bukkit: '`server` does what the game does',
+  Player: "players come with events and commands, `player`, and `server.findPlayer('Alex')` and `server.onlinePlayers()` give them",
+  Entity: "mobs and all else that moves come with events, `mob`, and `server.spawnEntity('pig', at)` and `server.entitiesNear(at, 10)` give them",
+  wait: '`await sleep(20)` waits so many ticks, `after(20, f)` runs something then, and `every(20, f)` again and again',
+  random: '`Math.random()` is one, and `new Dice(seed)` throws the same again',
 }
 const same = { exports: 'module', document: 'window', fs: 'process', __dirname: 'process' }
+for (const [name, others] of Object.entries({
+  world: 'World level Level overworld dimension',
+  Location: 'Vector Vector3 Vec3 Vec3d BlockPos Position Pos',
+  Material: 'Materials Block Blocks BlockType BlockTypes Item Items ItemType ItemTypes MinecraftBlockTypes MinecraftItemTypes EntityType EntityTypes Sound Sounds Particle Particles PotionEffect PotionEffectType Effect Effects Enchantment Enchantments Biome GameMode',
+  ItemStack: 'ItemBuilder ItemMeta',
+  ChatColor: 'Color Colors Colour TextFormat TextColor NamedTextColor Formatting',
+  Component: 'TextComponent Text RawText RawMessage MiniMessage',
+  Bukkit: 'Server Minecraft MinecraftServer mc game Game api API system System',
+  wait: 'delay setTicks Timer Task Scheduler BukkitRunnable runTaskLater runTaskTimer',
+  random: 'Random rand randint randomInt ThreadLocalRandom',
+}))
+  for (const other of others.split(' ')) same[other] = name
 
 /** What there is in place of a module that a script cannot import. */
 export function inPlaceOf(module) {
@@ -89,12 +125,32 @@ export function inPlaceOf(module) {
   return 'a package from npm needs a plugin that is built (`flint-plugin build`)'
 }
 
+/** Where events and commands go, for whoever has another server's way in mind. */
+const belongs = name =>
+  /^(on|once|events?|add(Event)?Listener|listen|subscribe|(register|Plugin)?(Events?|Listeners?))$/.test(name)
+    ? 'events are functions of the plugin, such as onJoin(player) { ... } beside its name'
+    : /^((add|register|create|define)?commands?|cmd|Command(Executor)?)$/i.test(name)
+      ? 'commands belong to the plugin, such as commands: { heal: ({ player }) => { ... } } beside its name'
+      : /^(Command|Usage|Argument|Player|User)\w*(Error|Exception)$/.test(name)
+        ? "a command says why not with `refuse('Not now')`, which stands beside `reply`"
+        : undefined
+
+/** What to say of `export function onJoin(player) { ... }` beside an `export default { ... }`, which is all that is looked at. */
+export const besideMain = (module, events) =>
+  Object.keys(module.default ? module : {})
+    .filter(name => module.default[name] === undefined && (Object.hasOwn(events, name) || ['commands', 'content', 'enable', 'holograms', 'jobs', 'npcs', 'permissions', 'settings'].includes(name)))
+    .map(name => `\`${name}\` is nothing to the server where it stands: with an \`export default { ... }\` it belongs in there`)
+
+/** Whether a name is one that others have, and plugins have something else for: `process`, `Material`. */
+export const isElsewhere = name => Object.hasOwn(notHere, same[name] ?? name)
+
 /** What to write in place of a name that stands alone and means nothing. */
 export function undefinedName(name) {
+  if (belongs(name)) return `there is no ${name}: ${belongs(name)}`
   if (/^_*(log|logger|logging|print|println)$/i.test(name)) return `there is no ${name}: \`console.log(...)\` writes into the log, and \`console.warn(...)\` a warning`
   const why = notHere[same[name] ?? name]
   if (why) return `there is no ${name} here: ${why}`
-  const called = Object.keys(things.server).filter(one => apart(name.toLowerCase(), one.toLowerCase()) <= Math.floor(name.length / 5))
+  const called = Object.keys(things.server ?? {}).filter(one => apart(name.toLowerCase(), one.toLowerCase()) <= Math.floor(name.length / 5))
   const meant = [...called.map(one => `server.${one}`), ...close(name, written)].slice(0, 3)
   const said = meant.length ? `did you mean ${meant.join(', ')}?` : hint(name, [], elsewhere.calls)
   return said && `there is no ${name}: ${said}`
@@ -103,16 +159,13 @@ export function undefinedName(name) {
 /** What is wrong with asking for `things[of][name]`, if there is no such thing. */
 export function missing(of, name) {
   if (!Object.hasOwn(things, of) || name in things[of]) return undefined
-  if (of === 'server' && /^(on|once|addListener|addEventListener|listen|subscribe|register(Events?|Listener))$/.test(name)) return `there is no server.${name}: events are functions of the plugin, such as onJoin(player) { ... } beside its name`
-  if (of === 'server' && /^(command|addCommand)$/.test(name)) return `there is no server.${name}: commands belong to the plugin, such as commands: { heal: ({ player }) => { ... } } beside its name`
+  if (of === 'server' && belongs(name)) return `there is no server.${name}: ${belongs(name)}`
   if (of === 'server' && written.includes(name)) return `there is no server.${name}: \`${name}\` stands by itself, without \`server\``
   if (of === 'db') return `there is no db.${name}: did you mean db.all(sql, ...) or db.get(sql, ...), which ask, or db.run(sql, ...), which changes something?`
   const all = Object.keys(things[of])
   const said = hint(name, all, of === 'server' && elsewhere.calls, one => `${of}.${one}`)
   return `there is no ${of}.${name}${said ? `: ${said}` : all.length < 9 ? `, but ${all.join(', ')}` : ''}`
 }
-
-const changes = { health: 'setHealth', food: 'setFood', level: 'setExperience', gameMode: 'setGameMode', location: 'teleport', heldItem: 'setSlot' }
 
 /** What to write for `player.health = 20`, which changes nothing: it is only what the server said. */
 export function onlyTold(of, name) {
@@ -126,7 +179,7 @@ export function nothingAt(of, name, call) {
   return missing(of, name) ?? askedOf(of, name, call)
 }
 
-/** What to write for `heal(player) { player.setHealth(20) }`, where `player` is the command's call. */
+/** What to write for `heal(call) { call.setHealth(20) }`. */
 export const notOfCall = name => `a command is given its call first, which has no ${name}: \`({ player }) => ...\` takes the player out of it, and that has player.${name}`
 
 /** What to write for `player.heal()` and the like: whom it is about comes first. `undefined`: it may be the plugin's own. */
@@ -134,4 +187,23 @@ export function askedOf(of, name, call) {
   if (!/^(p|pl|e|who|sender|source|bukkit|mc)$|player|entity|mob|victim|target|killer|attacker|world|level/i.test(of)) return undefined
   const said = hint(name, [], elsewhere.calls, call)
   return said && `there is no ${of}.${name}: ${said}`
+}
+
+/** What a function calls the things it is given: `heal(player, args) { ... }`. `undefined`: one is taken apart there. (`player2` is a
+ * `player` in a function within another, once a plugin is built.) */
+export const paramsOf = run =>
+  between(run)
+    .replace(/\{[^}]*\}|\[[^\]]*\]/g, '')
+    .split(',')
+    .map(one => /^\s*([\w$]+?)\d*(?![\w$])/.exec(one)?.[1])
+/** Whether it takes what it is told in one, by its names: `({ player, npc }) => ...`. */
+export const takesParts = run => /^\s*\{/.test(between(run))
+/** What it takes out of what it is told in one: `player, npc`. */
+export const partsTaken = run => /^\s*\{([^}]*)\}/.exec(between(run))?.[1] ?? ''
+/** What stands between the brackets of a function. */
+function between(run) {
+  const source = Function.prototype.toString.call(run)
+  const [params = ''] = [/^(?:async\s+)?([\w$]+)\s*=>/, /^[^(]*\(([^)]*)/].map(form => form.exec(source)?.[1]).filter(found => found !== undefined)
+  // (What waits for something is written another way before the engine gets it: `heal() { return $async(this, arguments, function* (player) {`.)
+  return /^\s*((\.\.\.\$a|_\d+(\s*,\s*_\d+)*)\s*)?$/.test(params) ? (/^[^(]*\([^)]*\)\s*(?:=>|\{\s*return)\s*(?:\$|__)async\w*\([^(]*\(([^)]*)/.exec(source)?.[1] ?? '') : params
 }

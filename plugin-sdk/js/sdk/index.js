@@ -2,8 +2,8 @@
 import { version } from 'flint:tables'
 import { convert, dimensionId } from './convert.js'
 import { things } from './names.js'
-import { server } from './server.js'
-import { read, table } from './table.js'
+import { canKeep, server, tooEarly } from './server.js'
+import { readAny, single, table } from './table.js'
 import { landOf, waitFor } from './waiting.js'
 
 export { Area } from './area.js'
@@ -39,32 +39,75 @@ export function whenLoaded(from, to = from) {
   return waitFor('land', landOf(chunks))
 }
 
+const kept = single()
 const store = {
   get(key, otherwise) {
-    const kept = server.storageGet(key)
-    if (kept === undefined) return otherwise
-    try {
-      return read(kept)
-    } catch {
-      return kept
-    }
+    kept.save()
+    const text = server.storageGet(key)
+    return text === undefined ? otherwise : readAny(text)
   },
-  set: (key, value) => server.storageSet(key, JSON.stringify(value)),
-  has: key => server.storageGet(key) !== undefined,
-  delete: key => server.storageDelete(key),
-  keys: (prefix = '') => server.storageKeys(prefix),
+  set(key, value) {
+    const text = JSON.stringify(value)
+    kept.forget(key)
+    server.storageSet(key, text)
+  },
+  has: key => kept.known(key),
+  delete(key) {
+    kept.forget(key)
+    server.storageDelete(key)
+  },
+  keys(prefix = '') {
+    kept.save()
+    return server.storageKeys(prefix)
+  },
   table,
 }
-/** Small things to keep, by name: numbers, texts, lists, objects, whatever JSON can say. */
+// `storage.wins ??= {}` at the top of a plugin that is built, where no server is: what was asked for there (and where), and
+// what was put there. It becomes what is kept, or the other way round, as the plugin is enabled.
+const [asked, looked, begun] = [new Map(), new Set(), new Map()]
+const early = {
+  get(name) {
+    if (!begun.has(name) && !asked.has(name)) asked.set(name, tooEarly('storageGet'))
+    return begun.get(name)
+  },
+  set(name, value) {
+    // (`storage.starts = (storage.starts ?? 0) + 1`: nobody knows yet how many there were.)
+    if (asked.has(name) && value && typeof value !== 'object') throw asked.get(name)
+    begun.set(name, value)
+  },
+}
+/** (Nobody can say at the top of a plugin that is built what was kept by a name.) */
+export function askedInVain() {
+  for (const [name, error] of asked) if (!begun.has(name)) throw error
+}
+/** The plugin runs in a server now. */
+export function nowKept() {
+  const isObject = value => value !== null && typeof value === 'object'
+  for (const [name, given] of begun) {
+    const now = (asked.has(name) || looked.has(name)) && kept.known(name) ? store.get(name) : undefined
+    if (now === undefined) storage[name] = given
+    else if (isObject(now) && isObject(given) && Array.isArray(now) === Array.isArray(given)) {
+      // (`const wins = (storage.wins ??= {})`: what somebody has of it is what is kept.)
+      if (Array.isArray(given)) given.length = 0
+      for (const key of Object.keys(given)) delete given[key]
+      storage[name] = Object.assign(given, now)
+    }
+  }
+  begun.clear()
+}
+/** Small things to keep, by name: numbers, texts, lists, objects, whatever JSON can say. `storage.wins ??= {}` is one of
+ *  them, too, and keeps itself like the row of a table. */
 export const storage = new Proxy(store, {
-  get(all, name) {
-    if (name in all || typeof name !== 'string' || ['then', 'toJSON'].includes(name)) return all[name]
-    throw new TypeError(`there is no storage.${name}: storage.get('${name}') reads what is kept by that name`)
+  get: (all, name) => (name in all || typeof name !== 'string' || ['then', 'toJSON'].includes(name) ? all[name] : canKeep() ? kept.rows[name] : early.get(name)),
+  set(all, name, value) {
+    if (name in all) throw new TypeError(`storage.${name} is a function: storage.set('${name}', ...) keeps something by that name`)
+    if (canKeep()) kept.rows[name] = value
+    else early.set(name, value)
+    return true
   },
-  // (It would be gone with the next start.)
-  set(_, name) {
-    throw new TypeError(`storage.${name} = ... keeps nothing: storage.set('${name}', ...) does`)
-  },
+  deleteProperty: (all, name) => (name in all ? false : delete kept.rows[name]),
+  // (What looks for mistakes asks as well, before there is a server.)
+  has: (all, name) => name in all || (typeof name === 'string' && (canKeep() ? kept.known(name) : !!looked.add(name) && begun.has(name))),
 })
 
 const toDb = value => {

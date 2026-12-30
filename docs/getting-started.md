@@ -31,7 +31,7 @@ Make a new, empty folder for your server, for example `Flint` in your home folde
 everything in there: the world, the settings and the backups.
 
 On a Mac, go on with [step 2](#mac): the download is part of it. Otherwise, get the file for your system from the
-[download page](https://github.com/SiderealEmu/FLINT-MC/releases/tag/dev-build), under *Assets*:
+[download page](https://github.com/SiderealEmu/FLINT-MC/releases/latest), under *Assets*:
 
 | Your computer | File |
 | --- | --- |
@@ -59,7 +59,7 @@ somewhere else.
 
 ```sh
 cd ~/Flint
-curl -L -o flint https://github.com/SiderealEmu/FLINT-MC/releases/download/dev-build/flint-macos-arm64
+curl -L -o flint https://github.com/SiderealEmu/FLINT-MC/releases/latest/download/flint-macos-arm64
 chmod +x flint
 ./flint
 ```

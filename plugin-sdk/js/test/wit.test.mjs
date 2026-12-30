@@ -3,8 +3,8 @@ import { execFileSync } from 'node:child_process'
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { namedIn, unknownIn, writeTypes } from '../lib/build.mjs'
-import { strayDefaults, witPath } from '../lib/generate.mjs'
+import { namedIn, oddOf, unknownIn, writeTypes } from '../lib/build.mjs'
+import { strayDefaults, tables, witPath } from '../lib/generate.mjs'
 import { camel, readWit, witOf } from '../lib/wit.mjs'
 import { scriptTypes } from '../scripts/types.mjs'
 import { inPlaceOf, missing, nothingAt, things, undefinedName } from '../sdk/names.js'
@@ -80,6 +80,34 @@ test('calls that there are not are told as a plugin is built', () => {
   }
 })
 
+test('what looks wrong in a plugin of plain JavaScript is told as it is built', async () => {
+  const known = await import(`data:text/javascript,${encodeURIComponent(tables(api))}`)
+  const folder = mkdtempSync(join(root, 'test', 'odd-'))
+  const odd = (code, name = 'plugin.js') => {
+    writeFileSync(join(folder, name), code)
+    return oddOf([join(folder, name)], known).map(line => line.replace(`${join(folder, name)}:`, ''))
+  }
+  try {
+    assert.deepEqual(odd("import { server } from 'flint-plugin'\nserver.broadcast(process.env.HOME)\nstorage.a = server.onlinePlayers.length\nplayr.kick()\nexport default { onEntityDeath(mob, killer) { return mob === killer } }"), [
+      '5: mob is an entity and killer is an id, which are never the same: did you mean mob.id === killer?',
+      '2: there is no process here: plugins run in the server and not in Node.js: `settings` are what can be set, `storage` and `db` keep things',
+      "3: there is no storage: `import { storage } from 'flint-plugin'` brings it",
+      '3: server.onlinePlayers is a function, and what it answers is server.onlinePlayers()',
+      '4: there is no playr',
+    ])
+    assert.deepEqual(odd("import { server, storage as kept } from 'flint-plugin'\nkept.a = new Set(server.onlinePlayers())\nexport const b = typeof process"), [])
+    // (Told once, though two things are read.)
+    assert.deepEqual(odd("export default {\n  onJoin(player) {\n    player.inventory.addItem('bread')\n    player.inventory.map(String)\n  },\n}"), [
+      '3: there is no player.inventory.addItem: did you mean player.giveItem(...)?',
+      '4: player.inventory is a function, and what it answers is player.inventory()',
+    ])
+    for (const [code, name] of [['let a: B = c', 'plugin.ts'], ['let let', 'plugin.js']]) assert.deepEqual(odd(code, name), [])
+  } finally {
+    delete things.server
+    rmSync(folder, { recursive: true })
+  }
+})
+
 test('names that are only elsewhere are told with what belongs in their place', () => {
   things.server = { broadcast() {} }
   try {
@@ -87,8 +115,12 @@ test('names that are only elsewhere are told with what belongs in their place', 
     for (const name of ['broadcast', 'brodcast']) assert.equal(undefinedName(name), `there is no ${name}: did you mean server.broadcast?`)
     assert.match(undefinedName('module'), /there is no module here: .*`export default plugin/)
     assert.equal(undefinedName('xyzzy'), undefined)
+    assert.match(undefinedName('Material'), /^there is no Material here: blocks, items, .* are their ids/)
+    assert.match(undefinedName('CommandError'), /`refuse\('Not now'\)`/)
     assert.match(undefinedName('logger'), /`console.log\(\.\.\.\)` writes into the log/)
     assert.match(missing('server', 'on'), /there is no server.on: events are functions of the plugin/)
+    for (const name of ['on', 'events', 'registerEvents', 'addEventListener']) assert.match(undefinedName(name), new RegExp(`^there is no ${name}: events are functions of the plugin, such as onJoin`))
+    for (const name of ['command', 'registerCommand', 'Command']) assert.match(undefinedName(name), new RegExp(`^there is no ${name}: commands belong to the plugin, such as commands: {`))
     assert.equal(missing('server', 'broadcast'), undefined)
     assert.match(nothingAt('event', 'player'), /^there is no event.player: an event is told of everything by itself, such as onJoin/)
     assert.equal(nothingAt('shop', 'data'), undefined)

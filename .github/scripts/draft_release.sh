@@ -4,7 +4,9 @@
 # it sets no tag. The owner reads it on the Releases page and presses "Publish" (or deletes it).
 #   .github/scripts/draft_release.sh 0.9.0 [commit]
 # With a commit it takes the files of the development build that was made from that one, so main
-# can go on while somebody tries it. (GitHub keeps them for 90 days.)
+# can go on while somebody tries it. (GitHub keeps them for 90 days.) A release with only repairs
+# is made beside main, on a branch whose ci.yml checks and builds it as main is, and is merged into
+# main before this: its job "release build" stands for the development build.
 # The files are not built anew: those of a development build have passed every check on all
 # systems. A number is given once: with a tag, a release or a draft of that number there
 # already, nothing happens.
@@ -43,10 +45,10 @@ else
   commit="$(git rev-parse --verify -q "$wanted^{commit}")" || stop "There is no commit $wanted."
   git merge-base --is-ancestor "$commit" HEAD || stop "$wanted is not a commit of main."
   run=
-  for id in $(api "actions/workflows/ci.yml/runs?head_sha=$commit&branch=main&event=push" --jq '.workflow_runs[].id'); do
-    [ "$(api "actions/runs/$id/jobs?per_page=100" --jq '[.jobs[] | select(.name == "development build")][0].conclusion')" != success ] || run=$id
+  for id in $(api "actions/workflows/ci.yml/runs?head_sha=$commit&event=push" --jq '.workflow_runs[].id'); do
+    [ "$(api "actions/runs/$id/jobs?per_page=100" --jq 'any(.jobs[]; (.name == "development build" or .name == "release build") and .conclusion == "success")')" != true ] || run=$id
   done
-  [ -n "$run" ] || stop "No development build was made from $wanted: not every check has passed there."
+  [ -n "$run" ] || stop "No development or release build was made from $wanted: not every check has passed there."
   gh run download "$run" --repo "$GITHUB_REPOSITORY" --pattern 'flint-*' --dir "$work/builds"
   for system in linux-x86_64 linux-arm64 macos-arm64; do
     install -m 755 "$work/builds/flint-$system/flint" "$work/files/flint-$system"

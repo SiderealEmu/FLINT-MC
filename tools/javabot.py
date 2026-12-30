@@ -134,6 +134,7 @@ class Client:
             elif pid == 3: self.send(3); self.state = 'play'
         else:
             if pid == 46: self.send(28, data)
+            elif pid == 121: self.send(16); self.state = 'config'  # told of the registries again
             elif pid == 51: self.id = struct.unpack('>i', data[:4])[0]
             elif pid == 74:
                 tid, j = rvi(data, 0); at = list(struct.unpack('>ddd', data[j:j+24]))

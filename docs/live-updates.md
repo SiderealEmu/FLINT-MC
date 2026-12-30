@@ -2,7 +2,9 @@
 
 Flint can switch to a new version of itself while it runs. Players of both editions stay
 connected: nobody sees a disconnect, a loading screen or a respawn. The game stands still for
-a moment (a tick or two), then carries on in the new version.
+a moment (a tick or two), then carries on in the new version. (When plugins or data packs change
+with it, some players may see a short loading screen:
+[below](#when-plugins-or-data-packs-changed).)
 
 ## Using it
 
@@ -86,25 +88,41 @@ An update starts with the plugins and data packs that are there now, like a rest
 told only when it joins which biomes, enchantments, items, blocks and the like there are, and
 in what order, so what matters is who is online:
 
-- With nobody online the update always goes ahead.
-- With players online it goes ahead as long as those lists mean the same to them: new code in a
-  plugin, other world generation, an enchantment that does something else. What an entry looks
+- As long as those lists mean the same to the players who are online, they notice nothing: new code
+  in a plugin, other world generation, an enchantment that does something else. What an entry looks
   like stays as it was for them until they join again.
+- If the lists changed (a plugin brings a new enchantment or takes a biome away, say), the players
+  whose lists they are get the new ones, and nobody has to leave and join by hand. The line about
+  the update says how many that were: `12 player(s) stayed connected, 5 of whom are told anew what a
+  game hears on joining`. Everybody else goes on as ever.
+  - **Java** games are told the lists again in the connection they have. The player sees a short
+    loading screen, as on the way to another dimension, and is back where they were. What counts for
+    them is the registries of data packs, and for a game older than the server only those of its
+    entries that game knows.
+  - **Bedrock** games read the lists only while they join. So Flint sends them to the address
+    they came from, as `/transfer` does, and the game joins again by itself: the player
+    sees the loading screen of joining. For them the items, blocks and entities of plugins
+    count as well.
+  - Their places on the server are kept until they are back, and nobody is told that they left or
+    joined. What they had on the screen (an open chest, a book) is closed.
 - Java players whose game has the pack built from what plugins add are given the new one if theirs
   would show things as what they are not: when plugins bring items, blocks, sounds or menus that were
   not there, or take some away. Their game loads it as it does when they join, so they see its loading
   screen for a few seconds. (A plugin's block is shown as a spare state of a vanilla one, and
   which state that is is up to all the plugins together.) Whoever said no to the pack is not asked again.
-- If the lists changed (a plugin brings a new enchantment, say) the update is refused, and the
-  message names what changed and the edition of the players it is about. Ask again when they have left, or
-  restart the server. With `watch` there is nothing to do: Flint tries again by itself when they have
-  left. For Java players what counts is the registries of data packs, for Bedrock
-  players also the items, blocks and entities of plugins.
+- Some players cannot be told while they are online: games on Java 1.20.1, a Bedrock console on which
+  several people play, Bedrock players for whom Flint knows no address that leads back to it, and
+  all Bedrock players with `bedrock_rejoin = false` under `[upgrade]`. If their lists changed the
+  update is refused, and the message names what changed and the edition of the players it is
+  about. Ask again when they have left, or restart the server. With `watch` there is nothing to do:
+  Flint tries again by itself when they have left.
 - A game with the [companion mod](../companion/README.md) is told while its player goes on which
   blocks and animations the plugins have now, so it never stands in the way.
 
 The first time, the running server has to know about live updates: a Flint from before this
-feature needs one normal restart to get there.
+feature needs one normal restart to get there. The same goes for telling players new lists: the
+version that runs decides whether an update goes ahead, and one from before December 27, 2026
+refuses it until the players it is about have left.
 
 ### As a systemd service
 
@@ -162,6 +180,8 @@ earlier update while players who were online during it are still connected.
   first. New connections during the pause wait and are answered by the new version.
 - If the new version speaks another Minecraft version than a player's game, that player is
   told to update their game and disconnected; everyone else stays.
+- Players whose lists of enchantments, blocks and the like changed see a loading screen, see
+  [above](#when-plugins-or-data-packs-changed).
 
 ## How it works
 
@@ -193,6 +213,16 @@ binary:
 6. **Resume.** Each connection joins the new game with its old entity id and without a
    login. The client is told to forget what the old game showed it and is shown the new
    game's state: no respawn, no teleport, no loading screen.
+
+A client whose lists changed takes another way in step 6. With its hello the new process says what a
+joining client would hear of it; the old one compares that with what each player heard, and marks
+those who have to hear it anew. A Java client is sent back to the configuration phase of the protocol
+(`start_configuration`), gets registries, tags and packs as if it had just logged in, and is let into
+the world with its old entity id. A Bedrock client gets a Transfer packet to the address its login
+named (`ServerAddress`), or, from the same network, to this machine's address there. The game
+([`returning.rs`](../src/game/sim/returning.rs)) keeps the places of both: two minutes for a Bedrock
+player, for a Java player as long as the connection lasts. Who does not come back has left the
+game then.
 
 ### Where the connections live afterwards
 
@@ -229,10 +259,11 @@ A connection's network end stays with the process that accepted it:
   first still relays, and so on.
 
 The pieces are in [`src/upgrade/`](../src/upgrade): `mod.rs` (the sequence on both sides),
-`relay.rs` (the framed loopback connection), `told.rs` (what players know that a new version
-may not change), `journal.rs` (`live-updates.log`) and `sockets.rs` (socket inheritance, starting
+`relay.rs` (the framed loopback connection), `told.rs` (what players know, and who can be told
+again), `journal.rs` (`live-updates.log`) and `sockets.rs` (socket inheritance, starting
 the process, systemd). The connection side is in `src/java/conn.rs` (`Record`, `Parked`,
-`resume`) and `src/bedrock/conn/resume.rs`.
+`resume`) and `src/bedrock/conn/resume.rs`; for lists that changed in `src/java/conn/lists_again.rs`
+and `src/bedrock/conn/come_back.rs`.
 
 ### Limits
 
@@ -246,6 +277,9 @@ the process, systemd). The connection side is in `src/java/conn.rs` (`Record`, `
   They open the sign again.
 - Java players who are carried over keep the resource pack they have: what a plugin adds in an
   update looks right to them after they join again.
+- Whether every Bedrock device joins again by itself is not tried yet. The packet is the one
+  `/transfer` uses, which Mojang's own server sends too. A game that does not follow it is told after
+  a few seconds to join again. With `bedrock_rejoin = false` nobody is sent away.
 - It needs the same machine: this is not a way to move a server to another host.
 - On Windows the same mechanism is used (inherited socket handles); SIGHUP does not exist
   there, so use the console, RCON or `watch`.
@@ -265,9 +299,13 @@ the process, systemd). The connection side is in `src/java/conn.rs` (`Record`, `
   gets ready, Ctrl+C in a terminal, a closed terminal, and output that nobody reads.
 - [`tools/upgrade_packs_bot.py`](../tools/upgrade_packs_bot.py): plugins and data packs that
   change under the running server, with a player online and without, and what
-  `live-updates.log` says of the updates that go ahead, are refused or fail; what a game with the
-  companion mod is told again, and when a game is given another pack; and the update that waits
-  until a player has left.
+  `live-updates.log` says of the updates that go ahead or fail; that Java players are told new lists in
+  the connection they have, stand where they stood, and nobody hears that they left; what a game with
+  the companion mod is told again, and when a game is given another pack.
+- [`tools/bedrock_tests/brejoin.js`](../tools/bedrock_tests/brejoin.js): blocks that come and go
+  under two Bedrock players, who follow the transfer as the game does, one from the port it had: they are
+  back where they stood with the new lists, and nobody hears of it. With `bedrock_rejoin = false` the
+  update waits until both have left.
 - [`tools/bedrock_tests/bupgrade.js`](../tools/bedrock_tests/bupgrade.js): the same for two
   Bedrock bots over RakNet (42 checks), also with Minecraft's encryption on
   (`FLINT_TEST_BEDROCK_ENCRYPTION=1`), which checks that the cipher state moves.

@@ -4,10 +4,19 @@
 const queue = []
 const unheard = new Set()
 
-/** Runs what is due, until nothing is; returns what failed without anybody listening. */
-export function runJobs() {
+const run = () => {
   for (let i = 0; i < queue.length; i++) queue[i]()
   queue.length = 0
+}
+let look = () => {}
+/** Who looks once nothing is due any more, and may find something. */
+export const whenDone = who => void (look = who)
+
+/** Runs what is due, until nothing is; returns what failed without anybody listening. */
+export function runJobs() {
+  run()
+  look()
+  run()
   const lost = [...unheard].map(promise => promise.reason)
   unheard.clear()
   return lost

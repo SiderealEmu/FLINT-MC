@@ -58,6 +58,13 @@ impl Bricks {
         // SAFETY: `Yard::put` wrote as many, and the block lives as long as anything in it.
         unsafe { std::slice::from_raw_parts(self.0.as_ptr(), self.label(2)) }
     }
+    /// Whether its block of memory had better lie elsewhere (`memory::lies_loosely`).
+    pub fn lies_loosely(&self) -> bool {
+        let head = self.head();
+        // SAFETY: the block is there, as `self` is.
+        let size = unsafe { head.as_ref() }.size as usize;
+        crate::memory::lies_loosely(head.as_ptr().cast(), Yard::layout(size))
+    }
     fn head(&self) -> NonNull<Head> {
         // SAFETY: the block starts so many numbers before this place.
         unsafe { self.0.sub(self.label(1)).cast() }
@@ -118,11 +125,22 @@ impl Yard {
 
     /// `room`: the sum of `Yard::room` of all that will be put in.
     pub fn new(room: usize) -> Yard {
+        // SAFETY: `with` asks for more than 0 bytes.
+        Self::with(room, |l| crate::memory::untouched(|| unsafe { alloc(l) }))
+    }
+
+    /// The same for what lies in a yard already and will stay (`memory::close_by`).
+    pub fn close_by(room: usize) -> Yard {
+        // SAFETY: as in `new`.
+        Self::with(room, |l| unsafe { crate::memory::close_by(l) })
+    }
+
+    fn with(room: usize, alloc: impl FnOnce(Layout) -> *mut u8) -> Yard {
         let size = HEAD + room;
         let layout = Self::layout(size);
         // SAFETY: the size is not 0; the head is written before anybody reads it.
         unsafe {
-            let Some(start) = NonNull::new(crate::memory::untouched(|| alloc(layout)).cast::<Head>()) else { handle_alloc_error(layout) };
+            let Some(start) = NonNull::new(alloc(layout).cast::<Head>()) else { handle_alloc_error(layout) };
             start.write(Head { users: AtomicU32::new(1), size: u32::try_from(size).expect("a few kilobytes") });
             Yard { start, used: HEAD }
         }

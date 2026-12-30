@@ -309,7 +309,8 @@ fn games_name(name: &str) -> Option<String> {
 
 /// The Bedrock item NBT for what Bedrock can show of a Java stack.
 fn user_nbt(s: &ItemStack) -> Option<Compound> {
-    if s.components.is_none() && tooltip::name(s).is_none() {
+    let own_lines = crate::plugin::item_lines::bedrock(s);
+    if s.components.is_none() && tooltip::name(s).is_none() && own_lines.is_empty() {
         return plain_nbt(s);
     }
     let mut c = Compound::new();
@@ -370,7 +371,7 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
     if let Some(Tag::List(_, lore)) = s.component("lore").filter(|_| tooltip::shows(s, "lore")) {
         lines.extend(lore.iter().map(|l| Tag::String(Text(l.clone()).to_bedrock_on(Style::ITEM_LORE))));
     }
-    lines.extend(tooltip::after(s).into_iter().map(Tag::String));
+    lines.extend(tooltip::after(s).into_iter().chain(own_lines).map(Tag::String));
     if !lines.is_empty() {
         display.insert("Lore", Tag::List(8, lines));
     }
@@ -1150,6 +1151,21 @@ pub(crate) mod tests {
     use super::*;
 
     /// Names and lore keep their colours; names of the game itself are translated.
+    #[test]
+    fn plugins_lines_are_told_of_a_plain_stack() {
+        use crate::plugin::item_lines;
+        // (No other test has to do with this item's lines.)
+        let fish = ItemStack::new(items::item_id("pufferfish").unwrap(), 2);
+        assert!(user_nbt(&fish).is_none());
+        let before = item_lines::state();
+        item_lines::set("lines", "minecraft:pufferfish", vec!["Poisonous".into()]).unwrap();
+        assert_ne!(item_lines::state(), before);
+        let nbt = user_nbt(&fish).unwrap();
+        assert_eq!(nbt.compound("display").and_then(|d| d.list("Lore")).map(|l| l[0].as_str()), Some(Some("§r§7Poisonous")));
+        item_lines::set("lines", "minecraft:pufferfish", Vec::new()).unwrap();
+        assert!(user_nbt(&fish).is_none());
+    }
+
     #[test]
     fn names_and_lore_in_bedrocks_codes() {
         let show = |parts: &[(&str, &str)]| {

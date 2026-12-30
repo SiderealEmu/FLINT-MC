@@ -1338,6 +1338,11 @@ pub enum ToGame {
     Speaks { uuid: Uuid, language: String },
     /// What a player plays with: of one who is about to join, or something about it changed.
     PlaysOn { uuid: Uuid, game: Arc<player::PlayedOn> },
+    /// A live update has this player's game join anew: they are on their way back
+    /// (sim/returning.rs).
+    ExpectBack { uuid: Uuid, name: Arc<str>, patience: std::time::Duration },
+    /// They will not come.
+    NotBack { uuid: Uuid },
     /// What somebody who is about to join on Java finds in the server's menu.
     MenuFor { uuid: Uuid, name: String, language: String, reply: oneshot::Sender<crate::plugin::server_menu::Menu> },
     /// A Java player picked something in the server's menu, or wants to see what is in it now.
@@ -1630,7 +1635,7 @@ impl ToGame {
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::Ask { id, .. } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::ExportStructure { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
-            ToGame::Join { .. } | ToGame::Admit { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Hold { .. } | ToGame::KeepHistory(_) | ToGame::Tell { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Complete { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } | ToGame::Filtered { .. } | ToGame::Speaks { .. } | ToGame::PlaysOn { .. } | ToGame::MenuFor { .. } => None,
+            ToGame::Join { .. } | ToGame::Admit { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Hold { .. } | ToGame::KeepHistory(_) | ToGame::Tell { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Complete { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } | ToGame::Filtered { .. } | ToGame::Speaks { .. } | ToGame::PlaysOn { .. } | ToGame::MenuFor { .. } | ToGame::ExpectBack { .. } | ToGame::NotBack { .. } => None,
             ToGame::HasPack { id } | ToGame::HasLook { id } | ToGame::MenuPick { id, .. } | ToGame::MenuPage { id } | ToGame::TextFiltering { id, .. } | ToGame::DebugSubscriptions { id, .. } => Some(*id),
         }
     }
@@ -1646,6 +1651,9 @@ pub struct Resume {
     /// The world is another one than the client saw last (`/backup restore`): where it is.
     pub from: Option<Whereabouts>,
     pub busy: Busy,
+    /// Its client was told everything anew, as if it had just joined: it knows nothing of what it
+    /// had in its hands any more.
+    pub anew: bool,
 }
 
 /// What a player's hands are at as the game stands still for a live update: their client goes

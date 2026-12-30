@@ -1112,6 +1112,23 @@ side ([guide](plugin-sdk/README.md), in chapters).
   ([guide](plugin-sdk/guide/items.md#items-of-your-own))
 - [x] Tables of a plugin in JavaScript or Python that keep themselves, with nothing to load or save
   ([guide](plugin-sdk/js/README.md#keeping-things))
+- [x] The game's own tags of players and mobs (`player.addTag('red')`, `@a[tag=red]`; API 0.151,
+  [guide](plugin-sdk/guide/players.md#scores-and-teams))
+- [x] What an item can have stands beside its name in JavaScript and Python: `{ id: 'leather_boots', color: '#ff0000' }`
+  ([guide](plugin-sdk/guide/items.md#what-else-an-item-has))
+- [x] Plugins read and write what stands on signs, in colours (`sign-lines`, `set-sign-lines`, API 0.154, [guide](plugin-sdk/guide/blocks.md#signs-of-the-game)),
+  and their tests can write on one (`Alex writes "[Shop]" "16 bread"`)
+- [x] Plugins draw over the hearts and the hunger bar, know a player's saturation and what each food gives, and put lines under
+  any item's name (`hearts` and `hunger-bar`, `get-hunger`, `set-item-lines`, API 0.155, [guide](plugin-sdk/guide/screens.md#pictures-and-maps))
+- [x] Plugins draw a form's whole screen for Java themselves, with buttons anywhere and items over it (`button-form.drawn`, `item-board`,
+  API 0.156, [guide](plugin-sdk/guide/screens.md#screens-the-plugin-draws-itself))
+- [x] What a plugin keeps can stand at the top of its file, `storage.homes ??= {}` and `homes = storage.setdefault("homes", {})`, and
+  names that nobody made and calls without their brackets are told before it runs
+  ([guide](plugin-sdk/js/README.md#keeping-things))
+- [x] A player or mob is one thing in JavaScript and Python, however often the server tells of them, and says how they are now:
+  `killer === player`, a `Map` by player, `player.kills++`; in Java, C# and Rust two of the same one are equal
+  ([guide](plugin-sdk/js/README.md#how-things-are-named-and-written))
+- [x] An error that a plugin tells of again and again is written three times and then counted
 - [x] Leaderboards of everybody who was ever on the server, online or not, with one call (`top-statistic`, API 0.150,
   [guide](plugin-sdk/guide/players.md#records-borders-and-finding-places))
 - [x] Resource packs for Java (`.zip`) in the plugins folder, for players of both editions
@@ -1219,7 +1236,8 @@ What has been built since the list began, and the ideas that are left (see
 - [ ] Folia in the weekly benchmark (it joins by itself once it has a build for the version Flint
   supports; Canvas, which is made from it, is in)
 - [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
-  players stay connected ([how it works](docs/live-updates.md))
+  players stay connected ([how it works](docs/live-updates.md)), also when plugins bring other
+  enchantments, biomes, items or blocks
 - [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
   (`multi_core_ticking` in flint.toml turns it off)
 - [x] Multi-core ticking, second part: redstone, water and lava on every core, same results

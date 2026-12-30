@@ -81,6 +81,16 @@ what it sends.
   new land: 266 MB at the peak before, 244 MB now. All cubes of a chunk lie in one block of memory
   that its copies share ([`src/world/bricks.rs`](../src/world/bricks.rs)): as some thirty blocks
   of all sizes they left gaps between them.
+- **What the rock near players is made of is packed.** Two thirds of what the blocks of such a chunk take in
+  memory say which rock is where: a lump of granite here, a vein of iron there. Hardly anybody asks. The searches
+  for places for mobs, random ticks and lava read these sections all the time, but they want to know where there is
+  rock, not which. So once nothing in a chunk has changed for 50 seconds, its shape and its rock lie apart: the
+  shape in cubes, as if all rock were of one kind, and packed beside it which rock each block is
+  ([`src/world/veil.rs`](../src/world/veil.rs)). Whoever needs the block itself, such as a player who digs, gets
+  the one that is there: the section is unpacked for them. The pieces are smaller now and would leave gaps, so
+  chunks that stay are copied close together as well. Thirty players far apart in explored land, after three
+  minutes: 212 MB of data before, 196 MB now, and 241 and 217 MB if they see 16 chunks far. Packing costs
+  CPU time once, 2 to 3% of what those three minutes take. For players who fly nothing changes.
 - **Biomes are kept as what they were made from.** The game chooses a biome for every 4x4x4 blocks and
   then frays the borders, block by block, by a chance that follows from the world's seed. Saved chunks have
   the frayed outcome, up to the top of the sky, and it was a quarter of all that a chunk took in memory. Flint
@@ -142,7 +152,8 @@ what it sends.
   long enough, whatever its size and whichever thread asks, and pages of the system in which
   nothing is left go back to it within a second or two. 100 players in a normal world: 150 MB of
   data before, 123 MB now, and 91 MB in place of 115 after they left, with the same CPU time
-  ([`src/memory/shelf.rs`](../src/memory/shelf.rs)).
+  ([`src/memory/shelf.rs`](../src/memory/shelf.rs)). A row of its own takes the chunks that stay near
+  players, one behind the other.
 - **Small blocks lie on trays of 4 KB that all threads share.** mimalloc's pages are 64 KB, and
   a single small thing left on one keeps all of it: a loot table read while the first players
   joined, or the biomes of a chunk. With 30 players far apart such pages were half empty, some 80 MB. On
@@ -1395,8 +1406,8 @@ what it sends.
   the item there, its songs and paintings are shown by vanilla ones. A file that cannot be
   used stops the start with vanilla's report of every error, since half a pack would leave
   its mark on the world for good; `--safeMode` starts with vanilla's data alone. These files
-  never change while the server runs: `/reload` leaves them alone, and a live update is
-  refused when they differ. `tools/parity/world_packs.py` makes the same pack worlds on
+  never change while the server runs: `/reload` leaves them alone. A live update brings the new ones and
+  tells the games of those who are online again ([Live updates](live-updates.md#when-plugins-or-data-packs-changed)). `tools/parity/world_packs.py` makes the same pack worlds on
   vanilla and Flint and compares blocks, biomes and structures.
   What each of these files may hold is written down as tables, with every limit vanilla has
   (`game/entry_format.rs`, `game/enchant_format.rs`, `game/land_format.rs`,
@@ -1953,8 +1964,8 @@ being worked on now.
 
 ## Running and configuration
 
-Download the [development build](https://github.com/SiderealEmu/FLINT-MC/releases/tag/dev-build)
-for your platform (the newest commit of `main` that passed every CI check), or build it yourself:
+Download the [latest release](https://github.com/SiderealEmu/FLINT-MC/releases/latest) or the [development build](https://github.com/SiderealEmu/FLINT-MC/releases/tag/dev-build)
+(the newest commit of `main` that passed every CI check) for your platform, or build it yourself:
 
 ```sh
 cargo build --release
@@ -2157,7 +2168,7 @@ attack_indicator = "auto" # where Bedrock players see Java's: auto | crosshair |
 [rcon]                    # remote console; stays off without a password
 enabled = false
 bind = "0.0.0.0:25575"
-password = ""
+password = ""             # with one set, other accounts on the machine cannot read this file
 
 [replays]                 # /replay and /watch, see replays.md
 folder = "replays"
@@ -2206,6 +2217,7 @@ cpu_percent = 20          # how much of one CPU core it may use
 [upgrade]                 # live updates, see docs/live-updates.md
 watch = false             # update by itself when the binary on disk changes
 binary = ""               # the binary an update starts; empty = the one that is running
+bedrock_rejoin = true     # when an update changes what a Bedrock game hears on joining, it joins again by itself
 
 [log]                     # logs/latest.log and the older logs beside it, see "Logs" above
 enabled = true

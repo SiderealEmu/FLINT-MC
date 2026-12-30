@@ -118,6 +118,13 @@ fn burning_mobs_lower_the_water_in_a_cauldron() {
     step(&mut t, 5);
     assert_eq!(t.bs(AT), st("water_cauldron", &[("level", "2")]));
     assert!(t.mobs.list[&id].fire_ticks <= 0, "and it no longer burns");
+    // A burning arrow that sticks in its side is in it as well, however low the water stands.
+    let low = [8, -60, 12];
+    t.set_block_flags(low, st("water_cauldron", &[("level", "1")]), 2);
+    let arrow = t.summon_nbt("arrow", [8.5, -59.5, 9.9], &nbt("{Fire:200s,Motion:[0.0d,0.1d,1.0d]}")).unwrap();
+    step(&mut t, 8);
+    assert_eq!(t.bs(low), st("cauldron", &[]));
+    assert!(t.mobs.list[&arrow].fire_ticks <= 0);
 }
 
 #[test]

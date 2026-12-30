@@ -3,6 +3,7 @@
 import { types } from 'flint:tables'
 import { convert, ticks } from './convert.js'
 import { formsOf, formsOfArgs } from './forms.js'
+import { paramsOf, partsTaken } from './names.js'
 
 // A part of a command: `'give'` is that word, `{ count: { whole: [1, 64] } }` has a name and what it takes.
 const partOf = part => {
@@ -24,6 +25,26 @@ const withoutTimes = (forms, times) => {
 }
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+const levels = { everyone: 0, everybody: 0, all: 0, true: 0, op: 2, ops: 2, operator: 2, operators: 2, admin: 4, admins: 4, false: 4 }
+/** The operator level that has something by itself: `'everyone'`, `'op'`, or the level. */
+function levelOf(usual, where) {
+  if (typeof usual !== 'number' && !Object.hasOwn(levels, usual)) throw new TypeError(`${where}.default is ${JSON.stringify(usual)}, not 'everyone', 'op' or the operator level that has it (0 to 4)`)
+  return typeof usual === 'number' ? usual : levels[usual]
+}
+/** `permissions: { 'gems.give': 'Give gems away', 'gems.admin': { description: 'Reload the prices', default: 'op' } }`, as the server takes them. */
+export function permissionsOf(given) {
+  const all = Array.isArray(given) ? given.map(one => [isObject(one) ? (one.node ?? one.name) : one, one]) : Object.entries(given)
+  return all.map(([node, own]) => {
+    const where = `permissions["${node}"]`
+    if (typeof own === 'string') own = own !== node && !Object.hasOwn(levels, own) ? { description: own } : { default: own }
+    else if (!isObject(own)) own = { default: own }
+    const { node: _, name, description, default: usual, ...more } = own
+    if (usual !== undefined && usual !== node) more.defaultLevel ??= levelOf(usual, where)
+    const { opLevel = 2, ...rest } = more
+    return convert('PermissionSpec', { defaultLevel: opLevel, ...rest, node, description }, where)
+  })
+}
 const spec = Object.keys(types.CommandSpec[1])
 /** What stands beside the rest of a command and is a word behind it: a function, or an object that has one. */
 const below = command => Object.entries(isObject(command) ? command : {}).filter(([name, one]) => !['run', 'complete', ...spec].includes(name) && isBelow(one))
@@ -40,6 +61,28 @@ const others = {
 const word = name => ({ name, takes: { tag: 'word' } })
 const rest = { name: 'args', takes: { tag: 'rest' } }
 
+/** Commands and words behind one can be written as they are typed: `'home set'` is `home: { set: ... }`, and `'trust <friend:player>'` is `trust: { forms: '<friend:player>', ... }`. */
+function byWords(all, where) {
+  if (!all.some(([name]) => /\s/.test(name))) return all
+  const whole = command => (typeof command === 'function' ? { run: command } : typeof command === 'string' ? { run: () => command } : command)
+  const both = (one, other, where) => {
+    const out = { ...whole(one) }
+    for (const [name, more] of Object.entries(whole(other) ?? {})) {
+      if (Object.hasOwn(out, name) && !(isBelow(out[name]) && isBelow(more) && name !== 'run')) throw new TypeError(`${where} is there twice: several ways to write a command are a list, forms: ['<to:player>', '<x> <y> <z>']`)
+      out[name] = Object.hasOwn(out, name) ? both(out[name], more, `${where}.${name}`) : more
+    }
+    return out
+  }
+  const out = new Map()
+  for (const [name, command] of all) {
+    const [, words, forms] = /^([^<[]*)(.*)$/s.exec(name)
+    const [first, ...more] = words.trim().split(/\s+/)
+    const own = more.reduceRight((inner, word) => ({ [word]: inner }), forms ? { forms, ...whole(command) } : command)
+    out.set(first, out.has(first) ? both(out.get(first), own, `${where}.${first}`) : own)
+  }
+  return [...out]
+}
+
 /** `command` and all below it, each with the words it is called by, and the ways to write them. `names`: what it is called itself. */
 function partsOf(command, name, where, names) {
   // (A command that only ever says the same is its text: `rules: 'Be nice.'`.)
@@ -50,17 +93,29 @@ function partsOf(command, name, where, names) {
     const { [theirs]: all, ...beside } = more
     more = { ...beside, ...(Array.isArray(all) ? Object.fromEntries(all.map(byName)) : all) }
   }
-  const inner = below(more)
+  let inner = below(more)
   for (const [ours, theirs] of Object.entries(others)) {
     const meant = theirs.find(name => typeof more[name] === 'function')
     if (meant && (ours === 'complete' || (!run && inner.length === 1))) throw new TypeError(`${where} has "${meant}", which means nothing there: did you mean ${ours}?`)
   }
   if (typeof run !== 'function' && (run !== undefined || !inner.length)) throw new TypeError(`${where} has no \`run\``)
   for (const [name] of inner) delete more[name]
+  inner = byWords(inner, where)
   // (`permission: 'op'`: no permission is called so.)
   if (more.permission === 'op' || typeof more.permission === 'number') {
     more.opLevel ??= more.permission === 'op' ? 2 : more.permission
     delete more.permission
+  }
+  // `default: 'op'`, as `plugin.yml` has it.
+  if (['string', 'boolean', 'number'].includes(typeof more.default)) {
+    more.opLevel ??= levelOf(more.default, where)
+    delete more.default
+  }
+  // `op: true`
+  const forOps = ['op', 'opOnly', 'admin', 'adminOnly'].find(key => typeof more[key] === 'boolean')
+  if (forOps) {
+    if (more[forOps]) more.opLevel ??= 2
+    delete more[forOps]
   }
   const cooldown = more.cooldown === undefined ? 0 : ticks(more.cooldown, `${where}.cooldown`)
   delete more.cooldown
@@ -82,7 +137,16 @@ function partsOf(command, name, where, names) {
   const fixed = new Set(spec.forms.flat().filter(part => part.takes.tag === 'word').map(part => part.name))
   // (`run({ player, name = 'home' })`: what is left out is not there, whatever else is called so.)
   const none = Object.fromEntries(spec.forms.flatMap(form => form.filter(part => part.takes.tag !== 'word').map(part => [part.name, undefined])))
-  const parts = names.map(words => ({ words, run, complete, typed, forms: spec.forms, fixed, none, left, last, times, opLevel, permission, cooldown, called: names[0] }))
+  // `heal(player) { player.setHealth(20) }` is given the player, and nobody else can run it. `(call, args)`: all the words, if none is said by name.
+  const [who, what] = run ? paramsOf(run) : []
+  // (`args: '<player> <time>', run({ player, time }) { mute(player) }` mutes whoever runs it.)
+  const takes = run ? partsTaken(run) : ''
+  if (Object.hasOwn(none, 'player') && /\bplayer\b/.test(takes) && !/\b(given|args)\b/.test(takes)) {
+    globalThis.__flint_odd?.push(`${where}: \`player\` in \`run({ player })\` is who runs the command, and not the <player> they name: call that another way, as in <target:player>`)
+  }
+  const [forPlayer, completesFor] = [who === 'player', complete && paramsOf(complete)[0] === 'player']
+  const whole = !typed && /^(args|argv|params)$/.test(what)
+  const parts = names.map(words => ({ words, run, forPlayer, whole, complete, completesFor, typed, forms: spec.forms, fixed, none, left, last, times, opLevel, permission, cooldown, called: names[0] }))
   const ways = typed ? spec.forms : run ? [[], [rest]] : [[]]
   const all = names.flatMap(words => ways.map(way => [...words.map(word), ...way]))
   for (const [name, one] of inner) {
@@ -104,7 +168,7 @@ function byName(command, i) {
 /** A plugin's commands by their names. `parts`: what each is made of, the longest words first. */
 export const commandsOf = all =>
   new Map(
-    (Array.isArray(all) ? all.map(byName) : Object.entries(all)).map(([name, command]) => {
+    byWords(Array.isArray(all) ? all.map(byName) : Object.entries(all).map(([name, command]) => [name.replace(/^\//, ''), command]), 'commands').map(([name, command]) => {
       const { parts, spec } = partsOf(command, name, `commands.${name}`, [[]])
       return [name, { parts: parts.sort((a, b) => b.words.length - a.words.length), spec }]
     }),

@@ -39,7 +39,11 @@ impl Sim {
         }
         let id = self.spawn_mob_with((ty, own), at, reason, Some(fastrand::f32() * 360.0), |mut m| {
             from_item::apply_components(&mut m, stack);
-            from_item::apply_entity_data(m, stack, op)
+            let mut m = from_item::apply_entity_data(m, stack, op);
+            // (`TypedEntityData.loadInto`: its kind at least is read into it, and with that the health
+            // it has, which is no more than its most: a horse draws that after it was made.)
+            m.set_health(m.health);
+            m
         });
         self.spawn_heard(id);
         Some(id)

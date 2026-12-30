@@ -125,8 +125,8 @@ your editor shows it.
 - Where a player or an entity is asked for, a `Player`, an `Entity` and an `ID` all do.
 - Make values with `New...` where there is one. A plain `flint.CustomItem{...}` has 0 and `""` for all that is not said, which is
   seldom what the guide says is there by itself.
-- A `Player` says how they were when it was made. Keep `player.UUID` or `player.ID`, and ask `flint.GetPlayer(id)` how they are
-  now (`nil` if they left).
+- A `Player` says how they were when it was made, so it cannot be compared with `==` or be the key of a map (Go says so when it is
+  built). Keep `player.UUID` or `player.ID`, and ask `flint.GetPlayer(id)` how they are now (`nil` if they left).
 - `flint.At(8, 64, -3)` is a place in the overworld; places have `Offset`, `Next`, `Center`, `Block` and `Distance`.
 
 ## Events

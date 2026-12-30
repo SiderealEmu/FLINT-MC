@@ -95,6 +95,11 @@ impl Sim {
             pl::MenuKeeping::Stash(name) => Some(self.stash(plugin, name)?),
             _ => None,
         };
+        if stash.is_some() && open.is_empty() {
+            // (All that hold no button: a stash nobody could reach into is of no use.)
+            let free = |slot: &usize| !menu.items.iter().any(|it| it.slot as usize == *slot);
+            open.extend((0..n).filter(free).map(|slot| (slot, Some(Filter { only: Vec::new(), most: 99 }))));
+        }
         let mut items = vec![ItemStack::EMPTY; n];
         for it in &menu.items {
             let slot = it.slot as usize;

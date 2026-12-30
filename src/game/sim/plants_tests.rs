@@ -233,6 +233,13 @@ fn grass_spreads_to_lit_dirt_and_dies_under_stone() {
     s.command_setblock([5, -60, 0], "oak_slab[type=top]");
     s.tick_at([5, -61, 0], 1);
     assert_eq!(s.name([5, -61, 0]), "grass_block");
+    // One layer of snow does not hurt grass, though it closes that face; nylium has no such rule.
+    for (x, ground, then) in [(7, "grass_block", "grass_block"), (9, "crimson_nylium", "netherrack"), (11, "warped_nylium", "netherrack")] {
+        s.command_setblock([x, -61, 0], ground);
+        s.command_setblock([x, -60, 0], "snow");
+        s.tick_at([x, -61, 0], 1);
+        assert_eq!(s.name([x, -61, 0]), then);
+    }
 }
 
 /// Turns by chance go to a door's lower half only, and to no chest that stands open.
@@ -293,6 +300,14 @@ fn budding_amethyst_grows_a_cluster() {
     let up = [0, -57, 0];
     assert_eq!(s.name(up), "amethyst_cluster");
     assert_eq!(s.prop(up, "facing"), "up");
+    // It grows into falling water too, and is dry there; into water that runs it does not grow.
+    s.command_setblock([0, -58, 9], "budding_amethyst");
+    s.command_setblock([1, -58, 9], "water[level=8]");
+    s.command_setblock([-1, -58, 9], "water[level=1]");
+    s.tick_at([0, -58, 9], 400);
+    assert!(s.name([1, -58, 9]).contains("amethyst"), "{}", s.name([1, -58, 9]));
+    assert_eq!(s.prop([1, -58, 9], "waterlogged"), "false");
+    assert_eq!(s.name([-1, -58, 9]), "water");
 }
 
 #[test]

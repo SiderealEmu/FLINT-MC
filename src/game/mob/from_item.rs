@@ -189,7 +189,7 @@ pub fn egg_has_baby(m: &Mob, stack: &ItemStack) -> bool {
         && own::hatched_by(stack) == Some((m.ty, m.own))
         && match m.ty {
             // (Their eggs give no offspring at all.)
-            ty::PARROT | ty::CAMEL_HUSK | ty::ZOMBIE_NAUTILUS => false,
+            ty::PARROT | ty::CAMEL_HUSK | ty::ZOMBIE_NAUTILUS | ty::WANDERING_TRADER => false,
             ty::PIGLIN | ty::ZOGLIN => true,
             _ => m.t.is_a(base::ZOMBIE) || (m.t.is_a(base::AGEABLEMOB) && m.b.can_be_a_baby(m)),
         }

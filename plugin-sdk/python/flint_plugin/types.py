@@ -5,7 +5,7 @@ import _flint_tables as _tables
 import flint_types as _raw
 from componentize_py_types import Err, Ok
 
-from . import _convert, _spots
+from . import _convert, _people, _spots
 
 _NEEDED = type("Needed", (), {"__repr__": lambda self: "(needed)"})()
 __all__ = ["EntityId", "Err", "Ok", *_tables.types]
@@ -13,12 +13,36 @@ __all__ = ["EntityId", "Err", "Ok", *_tables.types]
 
 class EntityId(int):
     """The number of an entity, as `server.spawn_entity(...)` gives it. It is asked what the entity is asked:
-    `boss.add_effect("speed", "10s")`. (server.py gives it that.)"""
+    `boss.add_effect("speed", "10s")`, and what it is like, `boss.health`. (server.py gives it that.)"""
 
 
 
 def _missing(self, field):
     raise TypeError(f"{type(self).__name__} needs `{field}`")
+
+
+def _more_of_an_item(self, more):
+    for key, value in more.items():
+        if (own := _convert.component_of(key, value)) is None:
+            # (`_loop.trace` says what was meant.)
+            raise TypeError(f"ItemStack.__init__() got an unexpected keyword argument {key!r}")
+        self.components = _convert.with_components(self.components, own)
+
+
+def _look_at(self, more):
+    if set(more) != {"look_at"}:
+        raise TypeError(f"CameraShot.__init__() got an unexpected keyword argument {next(key for key in more if key != 'look_at')!r}")
+    self.at = _convert.towards(self.at, more["look_at"])
+
+
+def _center(self, more):
+    if set(more) != {"center"}:
+        raise TypeError(f"Border.__init__() got an unexpected keyword argument {next(key for key in more if key != 'center')!r}")
+    self.center_x, self.center_z = _convert.center_of(more["center"])
+
+
+# `ItemStack("leather_boots", color="#ff0000", unbreakable=True)`: these are among its components.
+_MORE = {"ItemStack": _more_of_an_item, "CameraShot": _look_at, "Border": _center}
 
 
 def _init(cls, fields):
@@ -51,6 +75,10 @@ def _init(cls, fields):
         names = [field for field, *_ in fields[1:]]
         params.append(params.pop(0))
         lines.insert(0, f"if type({names[0]}) in DIMENSIONS: {', '.join([*names, 'dimension'])} = {', '.join([*names[1:], 'dimension', names[0]])}")
+    if cls.__name__ in _MORE:
+        params.append("**more")
+        lines.append("if more: more_of(self, more)")
+        known["more_of"] = _MORE[cls.__name__]
     source = f"def __init__(self, {', '.join(params)}):\n" + "".join(f"    {line}\n" for line in lines)
     exec(source, known)
     cls.__init__ = known["__init__"]
@@ -135,5 +163,7 @@ _dimensions |= Dimension._cases  # noqa: F821
 for _type, (_kind, _of) in _tables.types.items():
     if _kind == "record" and _of and any(len(field) == 3 for field in _of):
         _init(globals()[_type], _of)
+for _type in ("Player", "Entity"):
+    _people.give(_type, globals()[_type], [field for field, *_ in _tables.types[_type][1]])
 del _type, _kind, _of
 _spots.give(Location, BlockPos, Vec3)  # noqa: F821

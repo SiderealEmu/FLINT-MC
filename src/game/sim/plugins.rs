@@ -138,8 +138,11 @@ pub(crate) fn state_string(state: u16) -> String {
     s
 }
 
-fn same_picture(a: &pl::ScreenPicture, b: &pl::ScreenPicture) -> bool {
-    (a.width, a.height, a.corner as u8, a.x, a.y) == (b.width, b.height, b.corner as u8, b.x, b.y) && a.pixels == b.pixels
+/// Whoever says 50 for a half is told, once: a bar goes from 0 to 1. (A little more comes of dividing.)
+fn part_of_whole(what: &str, part: f32) {
+    if part >= 2.0 {
+        crate::plugin::odd::say(format!("how far {what} goes is a number from 0 to 1, and more than 1 was given, which is as good as 1. Of 100 percent, it is `percent / 100`"));
+    }
 }
 
 /// A dimension as plugins are told of it: vanilla's three by name, a data pack's by its place
@@ -465,7 +468,7 @@ fn game_form(f: pl::Form) -> form::Form {
     match f {
         pl::Form::Buttons(b) => {
             let pictures = b.pictures.into_iter().map(|p| p.map(Picture::from)).collect();
-            form::Form::Buttons { title: b.title, body: b.body, buttons: b.buttons, pictures }
+            form::Form::Buttons { title: b.title, body: b.body, buttons: b.buttons, pictures, drawn: b.drawn.map(|d| Box::new(form::Drawn(d))) }
         }
         pl::Form::Confirm(c) => form::Form::Confirm { title: c.title, body: c.body, yes: c.yes, no: c.no },
         pl::Form::Input(i) => form::Form::Input {
@@ -996,7 +999,7 @@ impl Sim {
         if self.server_menu_paged(id, number, &raw) {
             return;
         }
-        let Some(open) = self.plugins.screens.forms.get(&id) else { return };
+        let Some(open) = self.plugins.screens.forms.get(&id) else { return self.drawn_form_over(id) };
         if open.number != number {
             return;
         }
@@ -1027,6 +1030,18 @@ impl Sim {
         }
         let Some(p) = self.api_player(id) else { return };
         self.with_plugins(|rt, h| rt.on_form_response(h, plugin, &p, number, &answer));
+        // What a plugin draws stays on the screen until something else comes in its place.
+        self.drawn_form_over(id);
+    }
+
+    /// Take the drawn screen away that a player answered, if nothing else was shown since.
+    fn drawn_form_over(&mut self, id: i32) {
+        if !self.plugins.screens.forms.contains_key(&id)
+            && self.plugins.screens.drawn.remove(&id)
+            && let Some(p) = self.players.get(&id)
+        {
+            p.send(Event::CloseForm);
+        }
     }
 
     /// Put a form on a player's screen. Its number.
@@ -1041,7 +1056,11 @@ impl Sim {
         self.plugins.dialogs.open.remove(&id);
         self.plugins.screens.next += 1;
         let number = self.plugins.screens.next;
+        self.plugins.screens.drawn.remove(&id);
         if let Some(p) = self.players.get(&id) {
+            if form.is_drawn() && p.snap.edition == Edition::Java {
+                self.plugins.screens.drawn.insert(id);
+            }
             p.send(Event::Form { id: number, form: form.clone() });
         }
         self.plugins.screens.forms.insert(id, pl::OpenForm { number, plugin: plugin.to_string(), form });
@@ -1058,6 +1077,7 @@ impl Sim {
             return;
         }
         let open = self.plugins.screens.forms.remove(&id).unwrap();
+        self.plugins.screens.drawn.remove(&id);
         if let Some(p) = self.players.get(&id) {
             p.send(Event::CloseForm);
         }
@@ -1196,6 +1216,7 @@ impl Sim {
 
     /// Take everything plugins show off every screen (they are stopping or reloading).
     pub(super) fn plugin_screens_clear(&mut self) {
+        pl::item_lines::gone(None);
         // Item menus first: closing a screen looks at who shows it.
         let menus: Vec<i32> = self.plugins.screens.menus.keys().copied().collect();
         for id in menus {
@@ -1292,7 +1313,7 @@ impl Sim {
     fn plugin_ready_late(&mut self) {
         for id in self.plugins.unready.clone() {
             match self.players.get(&id) {
-                Some(p) if p.carried_over || p.snap.edition == Edition::Java && p.spawn_protection == 0 => self.plugin_ready(id),
+                Some(p) if p.carried_over && !p.told_anew || p.snap.edition == Edition::Java && p.spawn_protection == 0 => self.plugin_ready(id),
                 Some(_) => {}
                 None => self.plugins.unready.retain(|p| *p != id),
             }
@@ -1319,6 +1340,7 @@ impl Sim {
         if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty() && sc.marks.is_empty()) {
             sc.menus.remove(&id);
             sc.forms.remove(&id);
+            sc.drawn.remove(&id);
             sc.no_pages(id);
             sc.bars.remove(&id);
             sc.sidebars.remove(&id);
@@ -2783,6 +2805,14 @@ impl pl::Host for Sim {
         self.plug_hide(id, Some(seen_by))
     }
 
+    fn keep_out_of_view(&mut self, id: i32, of: Vec<String>) -> Result<(), String> {
+        self.plug_keep_out_of_view(id, of)
+    }
+
+    fn out_of_view_of(&self, id: i32) -> Vec<String> {
+        self.players.get(&id).iter().flat_map(|p| &p.out_of_view_of).map(|u| u.to_string()).collect()
+    }
+
     fn show_own_body(&mut self, id: i32, shown: bool) {
         if let Some(p) = self.players.get(&id).filter(|_| pl::content::get().is_some_and(|c| c.own_body)) {
             p.send(Event::OwnBody { shown });
@@ -2937,7 +2967,8 @@ impl pl::Host for Sim {
     }
 
     fn can_see(&self, viewer: i32, id: i32) -> bool {
-        self.players.get(&viewer).is_none_or(|p| !p.cannot_see.contains(&id))
+        let Some(v) = self.players.get(&viewer) else { return true };
+        !v.cannot_see.contains(&id) && self.players.get(&id).is_none_or(|p| p.out_of_view_of.binary_search(&v.snap.uuid).is_err())
     }
 
     fn carried_over(&self, id: i32) -> bool {
@@ -3121,6 +3152,10 @@ impl pl::Host for Sim {
         }
     }
 
+    fn hunger(&self, id: i32) -> Option<pl::Hunger> {
+        self.players.get(&id).map(|p| pl::Hunger { food: p.food, saturation: p.saturation, exhaustion: p.exhaustion })
+    }
+
     fn add_exhaustion(&mut self, id: i32, amount: f32) {
         if let Some(p) = self.players.get_mut(&id) {
             p.add_exhaustion(amount);
@@ -3130,7 +3165,8 @@ impl pl::Host for Sim {
     fn set_experience(&mut self, id: i32, level: i32, progress: f32) {
         if let Some(p) = self.players.get_mut(&id) {
             p.xp_level = level;
-            p.xp_progress = progress.min(0.9999);
+            part_of_whole("experience", progress);
+            p.xp_progress = progress.min(0.9999).max(0.0);
             p.xp_total = xp_for_level(level) + (p.xp_progress * Player::xp_needed(level) as f32) as i32;
             p.xp_dirty = true;
         }
@@ -3584,6 +3620,27 @@ impl pl::Host for Sim {
                 m.set_custom_name(name.map(|n| Arc::new(Tag::String(n.to_string()))));
             }
         }
+    }
+
+    fn entity_tags(&mut self, id: i32) -> Vec<String> {
+        if self.plug_find(id) { self.ent_tags(id).iter().map(|tag| tag.to_string()).collect() } else { Vec::new() }
+    }
+
+    fn has_entity_tag(&mut self, id: i32, tag: &str) -> bool {
+        self.plug_find(id) && self.ent_tags(id).iter().any(|one| **one == *tag)
+    }
+
+    fn add_entity_tag(&mut self, id: i32, tag: &str) -> Result<bool, String> {
+        if !self.plug_find(id) {
+            return Ok(false);
+        }
+        let new = self.set_ent_tag(id, tag, true);
+        // (Those who have it, and those who have too many.)
+        if !new && !self.has_entity_tag(id, tag) { Err("nobody can have more than 1024 tags".into()) } else { Ok(new) }
+    }
+
+    fn remove_entity_tag(&mut self, id: i32, tag: &str) -> bool {
+        self.plug_find(id) && self.set_ent_tag(id, tag, false)
     }
 
     fn get_mob(&mut self, id: i32) -> Option<pl::MobState> {
@@ -4382,6 +4439,16 @@ impl pl::Host for Sim {
         self.data_put_root(&target, root).map_err(|e| e.msg().to_plain())
     }
 
+    fn sign_lines(&mut self, pos: pl::BlockPos, back: bool) -> Option<Vec<String>> {
+        let at = self.plug_block_itself(pos).ok()?;
+        self.sign_says(at, !back)
+    }
+
+    fn set_sign_lines(&mut self, pos: pl::BlockPos, lines: &[String], back: bool) -> Result<(), String> {
+        let at = self.plug_block_itself(pos)?;
+        self.write_sign(at, !back, lines)
+    }
+
     fn get_data(&mut self, plugin: &str, on: pl::DataHolder, key: &str) -> Option<String> {
         self.kept_data(on, |data| kept_by(data, plugin)?.str(key).map(String::from))
     }
@@ -4532,6 +4599,10 @@ impl pl::Host for Sim {
         self.plug_peek_at_blocks(pos.dimension) && self.world.is_loaded(ChunkPos::of_block(pos.x, pos.z))
     }
 
+    fn is_in_play(&mut self, pos: pl::BlockPos) -> bool {
+        self.plug_peek(pos.dimension) && self.entities_loaded((pos.x >> 4, pos.z >> 4))
+    }
+
     fn block_hardness(&mut self, block: &str) -> Option<f32> {
         Some(registry().info(named_state(block)?).hardness)
     }
@@ -4580,7 +4651,10 @@ impl pl::Host for Sim {
         match progress {
             None => self.machine_cracks_gone(at),
             Some(_) if registry().info(self.bs(at)).has(flag::AIR) => return Err("there is no block there".into()),
-            Some(p) => self.machine_cracks(at, p),
+            Some(p) => {
+                part_of_whole("the cracks of a block", p);
+                self.machine_cracks(at, p)
+            }
         }
         Ok(())
     }
@@ -4633,11 +4707,15 @@ impl pl::Host for Sim {
         }
         let Some(p) = self.players.get(&id) else { return Err("no such player".into()) };
         let shown = self.plugins.screens.pictures.entry(id).or_default();
-        let full = shown.len() >= 4;
+        // (Those over the bars are counted by themselves: a map does not take their place.)
+        let full = match picture.corner {
+            on @ (pl::ScreenCorner::Hearts | pl::ScreenCorner::HungerBar) => shown.values().filter(|p| p.corner == on).count() >= 2,
+            _ => shown.values().filter(|p| !pictures::on_a_bar(p)).count() >= 4,
+        };
         let key = (plugin.to_string(), name.to_string());
         match shown.get(&key) {
-            Some(old) if same_picture(old, picture) => return Ok(()),
-            None if full => return Err("a player has at most 4 pictures on the screen".into()),
+            Some(old) if pl::pictures::same(old, picture) => return Ok(()),
+            None if full => return Err("a player has at most 4 pictures on the screen, and 2 on each bar".into()),
             _ => {}
         }
         shown.insert(key, picture.clone());
@@ -5128,6 +5206,7 @@ impl pl::Host for Sim {
     fn set_boss_bar(&mut self, plugin: &str, id: i32, bar: &str, look: &pl::BossBar) {
         let Some(p) = self.players.get(&id) else { return };
         let mut look = look.clone();
+        part_of_whole("a boss bar", look.progress);
         look.progress = if look.progress.is_finite() { look.progress.clamp(0.0, 1.0) } else { 0.0 };
         let send = |uuid: Uuid, op: BossOp| p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid, op })));
         let (color, style) = (look.color as u8, look.style as u8);
@@ -5442,7 +5521,7 @@ impl Sim {
             Some(Some(list)) => {
                 let mut out: [String; 4] = Default::default();
                 for (slot, line) in out.iter_mut().zip(list) {
-                    *slot = line.chars().take(384).collect();
+                    *slot = super::signs::one_line(&line);
                 }
                 Some(out)
             }

@@ -88,13 +88,15 @@ class OpenMenu:
         # (The server changes the menu that is on the screen, which may be another one by now.)
         return self._left is None and _newest.get(self._player) is self
 
-    def set_item(self, slot: int, item=None) -> None:
+    def set_item(self, slot: int, item=None, **more) -> None:
         """Puts something else into a slot, with what a click on it does (`on_click`), or empties it. The menu stays open.
         Once it is gone, nothing happens."""
         if not self._is_there():
             return
         does = {}
         if item is not None:
+            # (`shop.set_item(4, lot.item, lore="Sold", on_click=buy)`)
+            item = _convert.with_more(item, more) if more else item
             item = _convert.convert("ItemStack", _plain(slot, item, does), "set_item: item")
         server.set_menu_item(self._player, slot, item)
         self._does.pop(slot, None)
@@ -123,9 +125,9 @@ class OpenMenu:
             news.set_result(None)
 
 
-def open_menu(player, menu=None, **menu_of) -> OpenMenu:
-    """Shows an item menu (an `ItemMenu`, or what is in one: `open_menu(player, title="Shop", items=["bread", "apple"])`),
-    whose clicks can be waited for:
+def open_menu(player, menu=None, *more, **menu_of) -> OpenMenu:
+    """Shows an item menu (an `ItemMenu`, or what is in one: `open_menu(player, title="Shop", items=["bread", "apple"])`,
+    `open_menu(player, "Shop", ["bread", "apple"])`), whose clicks can be waited for:
 
         async for click in open_menu(player, shop):
             if click.slot == 11: ...
@@ -134,6 +136,12 @@ def open_menu(player, menu=None, **menu_of) -> OpenMenu:
     `on_click=sell` for all others: `def sell(player, slot, item)` names what it wants of `player`, `slot`, `click`, `item`
     and `menu`. `on_close` hears of the end of the menu: `player`, `items`, `menu`.
     """
+    if isinstance(menu, str):
+        # (What else there is says by what it is what it is for.)
+        beside = {"on_click" if callable(one) else "rows" if isinstance(one, int) else "items": one for one in more}
+        menu, menu_of = None, {"title": menu, **beside, **menu_of}
+    elif menu is not None and menu_of:
+        menu, menu_of = None, {**(menu if isinstance(menu, Mapping) else vars(menu)), **menu_of}
     return OpenMenu(player, menu_of if menu is None else menu)
 
 

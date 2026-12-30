@@ -86,6 +86,8 @@ pub enum Act {
     Press(String),
     Fill(String, String),
     Send,
+    /// The lines of the sign that is open to them.
+    Write(Vec<String>),
     Close,
     /// A slot of the open menu, or (true) of the player's own inventory.
     Click(Pick, Button, bool),
@@ -248,7 +250,7 @@ const SIDES: [&str; 6] = ["bottom", "top", "north", "south", "west", "east"];
 /// What a line about a player can say, for whoever wrote one that is none of them.
 const VERBS: &str = "\
 joins, leaves, says, runs, sees, does not see, hears, does not hear, has, holds, walks to, looks at, sneaks, stands up, jumps, glides, selects, uses, releases, hits, \
-breaks, drops, presses, fills, sends, closes, clicks, buys, respawns, is";
+breaks, drops, presses, fills, sends, writes, closes, clicks, buys, respawns, is";
 
 /// The longest that a line waits: ten minutes.
 const LONGEST_WAIT: f64 = 12_000.0;
@@ -617,6 +619,16 @@ fn act(name: &str, r: &mut Rest) -> Result<Act, String> {
             Act::Fill(field, r.quoted("what goes into a field")?)
         }
         "sends" => Act::Send,
+        "writes" => {
+            let mut lines = Vec::new();
+            while !r.done() {
+                lines.push(r.quoted("each line of a sign")?);
+            }
+            if !(1..=4).contains(&lines.len()) {
+                return Err(format!("{name} writes one to four lines on a sign, each in quotes"));
+            }
+            Act::Write(lines)
+        }
         "closes" => Act::Close,
         "clicks" => {
             let what = r.pick()?;
@@ -760,6 +772,7 @@ mod tests {
         assert_eq!(does("Alex buys \"Red apple\""), Act::Buy(Pick::Named("Red apple".into()), 1));
         assert_eq!(does("Alex buys minecraft:apple 3 times"), Act::Buy(Pick::Item("minecraft:apple".into()), 3));
         assert_eq!(does("Alex fills \"Name\" with \"\""), Act::Fill("Name".into(), String::new()));
+        assert_eq!(does("Alex writes \"[Buy]\" \"\" \"5\""), Act::Write(["[Buy]", "", "5"].map(String::from).into()));
         assert_eq!(one("wait 2.5 seconds"), What::Wait(50));
         let friday = What::Clock(When::Weekly { days: 1 << 4, hour: Some(17), minute: 59 });
         assert_eq!([one("it is 17:59 on a friday"), one("it is Fri 5:59 pm")], [friday.clone(), friday]);
@@ -813,6 +826,8 @@ mod tests {
         wrong("test a\nAlex clicks slot one", "\"one\" is not a slot's number");
         wrong("test a\nAlex buys minecraft:apple 3", "how many times");
         wrong("test a\nAlex buys slot 3", "goods are named");
+        wrong("test a\nAlex writes", "one to four lines");
+        wrong("test a\nAlex writes [Buy]", "each line of a sign stands in quotes");
         wrong("test a\nwait 5", "how many ticks, seconds or minutes");
         wrong("test a\nwait 1 hour", "how many ticks, seconds or minutes");
         wrong("test a\nwait 5000 seconds", "between 1 tick and 10 minutes");

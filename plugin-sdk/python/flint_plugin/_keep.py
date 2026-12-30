@@ -3,13 +3,14 @@
 import json
 import math
 import re
+import sys
 from collections.abc import Mapping, MutableMapping
 from dataclasses import is_dataclass
 from enum import Enum, Flag
 
-from . import _meant, server
+from . import _meant, _people, server
 from ._convert import convert
-from ._loop import failed, loop
+from ._loop import failed, loop, looks
 from .types import DbValue, Dimension
 
 
@@ -42,6 +43,14 @@ def _read(text: str):
     return json.loads(text, object_hook=Kept)
 
 
+def _read_any(text: str):
+    # (What `server.storage_set` put there need not be JSON.)
+    try:
+        return _read(text)
+    except ValueError:
+        return text
+
+
 def _key(of) -> str:
     """What a row is called: a player's by their uuid."""
     name = of if isinstance(of, str) else getattr(of, "uuid", str(of) if type(of) is int else None)
@@ -50,8 +59,9 @@ def _key(of) -> str:
     return name
 
 
-def _watched(value, where: str, changed):
-    """A copy with all that is there after a restart, and every change to it calls `changed`, however deep it is."""
+def _watched(value, where: str, row, lent=True):
+    """A copy with all that is there after a restart, and every change to it calls `row`, however deep it is.
+    `lent`: whoever gave it may still have it, and go on changing that."""
     if value is None or isinstance(value, (str, bool, int)) and not isinstance(value, Enum):
         return value
     if isinstance(value, float):
@@ -59,30 +69,264 @@ def _watched(value, where: str, changed):
             raise ValueError(f"{where} cannot be {value}, which is no number")
         return value
     if isinstance(value, (list, tuple)):
-        return _List(value, where, changed)
-    if isinstance(value, Mapping):
-        return _Dict(value, where, changed)
-    # (A place, an item or a player.)
-    return _watched(_plain(value), where, changed)
+        copy = _List(value, where, row, lent)
+    elif isinstance(value, Mapping):
+        copy = _Dict(value, where, row, lent)
+    else:
+        # (A place, an item or a player. A player is kept as they are now, and not followed.)
+        copy = _watched(_plain(value), where, row, lent := lent and not isinstance(value, _people.SOMEBODY))
+    if lent and isinstance(copy, (_List, _Dict)) and not isinstance(value, (tuple, _List, _Dict)):
+        _Lent(value, copy, row)
+    return copy
+
+
+# ----- What somebody has who put it into the storage -----
+# `row = {"wins": 0}; wins[player] = row; row["wins"] = 1`, and `storage["log"] = log; log.append("...")`: what is changed there is
+# what was given, and the storage has a copy, which hears of its changes. So the two are the same for as long as somebody has the
+# first one: the storage looks whether it was changed, and changes it as well.
+
+
+class _Lent:
+    """What `copy`, a part of a row, was made of."""
+
+    __slots__ = ("given", "copy", "row", "is_new")
+
+    def __init__(self, given, copy, row):
+        self.given, self.copy, self.row, self.is_new = given, copy, row, True
+        object.__setattr__(copy, "_from", self)
+        # (Whoever puts the same into a new row again and again leaves none of the old ones here.)
+        others = [other for other in _copies.get(id(given), ()) if other.is_new or other.row.holds(other.copy) or other.drop()]
+        _copies[id(given)] = [*others, self]
+        row.lent[self] = _new[self] = True
+
+    def drop(self) -> int:
+        if self.copy._from is self:
+            object.__setattr__(self.copy, "_from", None)
+        for them in (self.row.lent, _new, _held):
+            them.pop(self, None)
+        if others := [other for other in _copies.pop(id(self.given), ()) if other is not self]:
+            _copies[id(self.given)] = others
+        return 0
+
+    def is_over(self) -> bool:
+        """Whether nobody else has what was given."""
+        return sys.getrefcount(self.given) < _alone + len(_copies[id(self.given)])
+
+    def follow(self) -> int:
+        """Takes over what was changed. How much there was to look at, or 0 once nobody has it any more."""
+        # (Of several copies those that were replaced since are left alone.)
+        if self.copy._from is not self or self.is_new and len(_copies[id(self.given)]) > 1 and not self.row.holds(self.copy):
+            return self.drop()
+        # (Whoever had it may have changed it before they were gone.)
+        is_over = self.is_over()
+        copy, row, (where, _) = self.copy, self.row, self.copy._of
+        parts = _parts(self.given)
+        if isinstance(copy, _List):
+            if len(parts) != len(copy) or not all(map(_is_as, parts, copy)):
+                if not row.holds(copy):
+                    return self.drop()
+                there = [*copy, *[_NONE] * (len(parts) - len(copy))]
+                new = self._made(lambda: [old if _is_as(one, old) else _watched(one, f"{where}[...]", row) for one, old in zip(parts, there)])
+                list.__setitem__(copy, slice(None), new)
+                row()
+        else:
+            other = [name for name, one in parts.items() if name not in copy or not _is_as(one, copy[name])]
+            if other or len(parts) != len(copy):
+                if not row.holds(copy):
+                    return self.drop()
+                new = self._made(lambda: {name: _watched(parts[name], f"{where}[{name!r}]", row) for name in other})
+                for name in [name for name in copy if name not in parts]:
+                    dict.__delitem__(copy, name)
+                dict.update(copy, new)
+                row()
+        return self.drop() if is_over else len(parts) + 1
+
+    def _made(self, make):
+        try:
+            return make()
+        except Exception:
+            # (That is told once.)
+            self.drop()
+            raise
+
+
+_copies: dict[int, list[_Lent]] = {}
+# Those of now, and those that somebody still had later.
+_new: dict[_Lent, bool] = {}
+_held: dict[_Lent, bool] = {}
+_NONE = object()
+
+
+class _Row:
+    """One row of a table, or one thing in the storage."""
+
+    __slots__ = ("of", "key", "value", "lent")
+
+    def __init__(self, of, key: str):
+        self.of, self.key, self.value, self.lent = of, key, _NONE, {}
+
+    def __call__(self):
+        """Something in it was changed. (Who still has one that was deleted or replaced changes nothing.)"""
+        if self.of._rows.get(self.key) is self:
+            self.of._change(self.key)
+
+    def holds(self, part) -> bool:
+        there = [self.value] if self.of._rows.get(self.key) is self else []
+        while there:
+            one = there.pop()
+            if one is part:
+                return True
+            if isinstance(one, _List):
+                there += one
+            elif isinstance(one, _Dict):
+                there += one.values()
+        return False
+
+    def looked(self):
+        """What is in it, for who asks now. (If much of it is held by somebody, that waits until whoever runs now is done.)"""
+        if self.lent and len(self.lent) <= 16 and sum(len(lent.copy) for lent in self.lent) <= 100:
+            for lent in reversed(list(self.lent)):
+                lent.follow()
+        return self.value
+
+    def whole(self):
+        """What is in it, to be kept."""
+        for lent in reversed(list(self.lent)):
+            _seen(lent)
+        return self.value
+
+
+def _parts(given):
+    """What is in it, as its copy has it: a list, or a dict by texts."""
+    if isinstance(given, list):
+        return given
+    if isinstance(given, Mapping):
+        return given if all(type(name) is str for name in given) else {_key(name): given[name] for name in given}
+    return _plain(given)
+
+
+def _is_as(one, copy) -> bool:
+    """Whether something and its copy are the same."""
+    if one is copy:
+        return True
+    if isinstance(one, _people.SOMEBODY):
+        return isinstance(copy, dict) and copy.get("uuid") == one.uuid
+    if isinstance(copy, (_Dict, _List)):
+        return copy._from is not None and copy._from.given is one or isinstance(one, (_Dict, _List, tuple)) and _watched(one, "", None, False) == copy
+    if one is None or isinstance(one, (str, int, float)) and not isinstance(one, Enum):
+        return type(one) is type(copy) and one == copy
+    # (What cannot be kept is told by who makes a copy of it.)
+    return (isinstance(one, Enum) or is_dataclass(one)) and _plain(one) == copy
+
+
+def _catch_up(copy):
+    """Before `copy` is changed: what was done to the other one comes first. (With a great many things in it, only what is seen at once.)"""
+    lent = copy._from
+    if len(copy) <= 100 or len(lent.given) != len(copy) or lent.is_over():
+        lent.follow()
+
+
+def _tell(copy, change):
+    """What was done to `copy` is done to what it was made of as well, if somebody still has that."""
+    if lent := copy._from:
+        try:
+            change(lent.given)
+        except Exception:
+            # (One that is frozen.)
+            lent.drop()
+
+
+def _set(given, name, value):
+    if isinstance(given, Mapping):
+        given[_its_own(given, name)] = value
+    else:
+        setattr(given, name, value)
+
+
+def _its_own(given, name):
+    """What a row calls "5" can be 5 where it was made."""
+    return name if name in given else next((own for own in given if type(own) is not str and _key(own) == name), name)
+
+
+def _original(copy):
+    lent = getattr(copy, "_from", None)
+    return copy if lent is None else lent.given
+
+
+def _seen(lent) -> int:
+    try:
+        looked = lent.follow()
+    except Exception as error:
+        lent.drop()
+        failed("keeping what is in the storage", error)
+        return 1
+    _new.pop(lent, None)
+    lent.is_new = False
+    if looked:
+        _held[lent] = True
+    return looked or 1
+
+
+_debt = 0
+
+
+def _look():
+    """When whoever ran is done: at all that was given since, and at some of what is still held."""
+    global _debt
+    while _new:
+        # (What it is in comes first: once that is gone, it may be, too.)
+        _seen(next(reversed(_new)))
+    if not _held:
+        return
+    _debt = max(_debt - 32, 0)
+    for _ in range(len(_held)):
+        if _debt >= 32 or not _held:
+            break
+        lent = next(iter(_held))
+        del _held[lent]
+        _debt += _seen(lent)
+
+
+def look_at_all():
+    """At all of it: nobody will look later."""
+    for lent in [*reversed(_new), *_held]:
+        _seen(lent)
+
+
+looks.append(_look)
 
 
 class _Dict(Kept):
-    def __init__(self, given, where: str, changed):
+    _from = None
+
+    def __init__(self, given, where: str, row, lent=True):
         super().__init__()
-        object.__setattr__(self, "_of", (where, changed))
+        object.__setattr__(self, "_of", (where, row))
         for name in given:
-            dict.__setitem__(self, _key(name), _watched(given[name], f"{where}[{_key(name)!r}]", changed))
+            dict.__setitem__(self, _key(name), _watched(given[name], f"{where}[{_key(name)!r}]", row, lent))
 
     def __setitem__(self, name, value):
-        name, (where, changed) = _key(name), self._of
-        # (`row["list"] = row["list"]` stays the one there is.)
-        if value is not self.get(name) or value is None:
-            super().__setitem__(name, _watched(value, f"{where}[{name!r}]", changed))
-        changed()
+        name, (where, row) = _key(name), self._of
+        if self._from:
+            _catch_up(self)
+        there = self.get(name)
+        # (`row["list"] = row["list"]` stays the one there is, and so does what was given once more.)
+        if value is None or value is not there and value is not _original(there):
+            super().__setitem__(name, _watched(value, f"{where}[{name!r}]", row))
+        if self._from:
+            _tell(self, lambda given: _set(given, name, _original(self[name]) if value is there else value))
+        row()
+
+    def _without(self, name):
+        if self._from:
+            _tell(self, lambda given: given.pop(_its_own(given, name), None) if isinstance(given, Mapping) else delattr(given, name))
+        self._of[1]()
 
     def __delitem__(self, name):
+        if self._from:
+            _catch_up(self)
         super().__delitem__(_key(name))
-        self._of[1]()
+        self._without(_key(name))
 
     def __missing__(self, name):
         # (`row[5]`, `row[player]`: a text is one already.)
@@ -111,17 +355,23 @@ class _Dict(Kept):
         return Kept, (dict(self),)
 
     def pop(self, name, *otherwise):
+        if self._from:
+            _catch_up(self)
         out = super().pop(_key(name), *otherwise)
-        self._of[1]()
+        self._without(_key(name))
         return out
 
     def popitem(self):
+        if self._from:
+            _catch_up(self)
         out = super().popitem()
-        self._of[1]()
+        self._without(out[0])
         return out
 
     def clear(self):
         super().clear()
+        if self._from:
+            _tell(self, lambda given: given.clear())
         self._of[1]()
 
     def setdefault(self, name, otherwise=None):
@@ -133,19 +383,28 @@ class _Dict(Kept):
 
 
 class _List(list):
-    def __init__(self, given, where: str, changed):
-        self._of = (where, changed)
-        super().__init__(self._all(given))
+    _from = None
 
-    def _all(self, values):
-        return [_watched(value, f"{self._of[0]}[...]", self._of[1]) for value in values]
+    def __init__(self, given, where: str, row, lent=True):
+        self._of = (where, row)
+        super().__init__(self._all(given, lent))
+
+    def _all(self, values, lent=True):
+        return [_watched(value, f"{self._of[0]}[...]", self._of[1], lent) for value in values]
 
     def __setitem__(self, at, value):
+        if self._from:
+            _catch_up(self)
         if isinstance(at, slice):
-            value = self._all(value)
-        elif value is not self[at]:
-            [value] = self._all([value])
+            given = list(value)
+            value = self._all(given)
+        else:
+            given = value
+            if value is not self[at]:
+                value = self[at] if value is _original(self[at]) else self._all([value])[0]
         super().__setitem__(at, value)
+        if self._from:
+            _tell(self, lambda own: own.__setitem__(at, given))
         self._of[1]()
 
     def insert(self, at, value):
@@ -169,7 +428,11 @@ def _then_told(name: str):
     does = getattr(list, name)
 
     def change(self, *args, **more):
+        if self._from:
+            _catch_up(self)
         out = does(self, *args, **more)
+        if self._from:
+            _tell(self, lambda own: own.__setitem__(slice(None), map(_original, self)))
         self._of[1]()
         return self if out is self else out
 
@@ -180,7 +443,11 @@ def _then_told(name: str):
 for _name in ("__delitem__", "__imul__", "pop", "remove", "clear", "sort", "reverse"):
     setattr(_List, _name, _then_told(_name))
 
-_NONE = object()
+# How often something is spoken of that only one `_Lent` has.
+_probe = _Lent.__new__(_Lent)
+_probe.given, _probe.copy = [], _Dict({}, "", None)
+_alone = 0
+_alone = (lambda lent: sys.getrefcount(lent.given))(_probe)
 
 
 class Table(MutableMapping):
@@ -202,19 +469,14 @@ class Table(MutableMapping):
     def _where(self, key: str) -> str:
         return f"{self._name}[{key!r}]"
 
-    def _hold(self, key: str, value):
-        mark = object()
-
-        def changed():
-            # (Who still has one that was deleted or replaced changes nothing.)
-            if self._rows.get(key, (None, None))[0] is mark:
-                self._change(key)
-
-        self._rows[key] = mark, _watched(value, self._where(key), changed)
-        return self._rows[key][1]
+    def _hold(self, key: str, value, lent=False):
+        row = _Row(self, key)
+        row.value = _watched(value, self._where(key), row, lent)
+        self._rows[key] = row
+        return row.value
 
     def _change(self, key: str):
-        if self._rows[key][1] is _NONE:
+        if self._rows[key].value is _NONE:
             self._names().pop(key, None)
         else:
             self._names()[key] = True
@@ -225,7 +487,7 @@ class Table(MutableMapping):
     def _save(self):
         while self._due:
             key, _ = self._due.popitem()
-            value = self._rows[key][1]
+            value = self._rows[key].whole()
             if value is _NONE:
                 del self._rows[key]
                 server.storage_delete(f"{self._name}/{key}")
@@ -238,7 +500,7 @@ class Table(MutableMapping):
     def __getitem__(self, key):
         key = _key(key)
         if key in self._rows:
-            if (value := self._rows[key][1]) is not _NONE:
+            if (value := self._rows[key].looked()) is not _NONE:
                 return value
         elif (self._all is None or key in self._all) and (text := server.storage_get(f"{self._name}/{key}")) is not None:
             return self._hold(key, _read(text))
@@ -250,8 +512,9 @@ class Table(MutableMapping):
     def __setitem__(self, key, value):
         key = _key(key)
         # (`homes[player] = home`, by somebody who has it from here and thinks of saving.)
-        if key not in self._rows or value is not self._rows[key][1]:
-            self._hold(key, value)
+        there = self._rows[key].value if key in self._rows else _NONE
+        if there is _NONE or value is not there and value is not _original(there):
+            self._hold(key, value, True)
         self._change(key)
 
     def setdefault(self, key, otherwise=None):
@@ -263,7 +526,7 @@ class Table(MutableMapping):
         key = _key(key)
         if key not in self:
             raise KeyError(key)
-        self._rows[key] = None, _NONE
+        self._rows[key] = _Row(self, key)
         self._change(key)
 
     def __contains__(self, key) -> bool:
@@ -285,12 +548,24 @@ class Table(MutableMapping):
 _tables = {}
 
 
+def _text(value) -> str:
+    return json.dumps(value, default=_plain, ensure_ascii=False, separators=(",", ":"))
+
+
 class Storage(MutableMapping):
     """Small things to keep, by name, as in a dict: whatever JSON can say, and places, items and the like.
 
-    `storage["round"] = 3`, `storage.get(player.uuid, 0)`, `storage["spawn"] = player.location`. A list or a dict that
-    you change has to be put back to be kept, but for those of a `table`.
+    `storage["round"] = 3`, `storage.get(player.uuid, 0)`, `storage["spawn"] = player.location`. A list or a dict from
+    there keeps itself, like the row of a `table`: `storage.setdefault("wins", {})[player] = 1`.
     """
+
+    def __init__(self):
+        # Lists and dicts that were looked at or put there, and those that were changed since they were kept. (There is one of
+        # each, or what one part of the plugin does to it would be lost to the others.)
+        self._rows = {}
+        self._due = {}
+        # What was put there while the plugin was built.
+        self._begun = {}
 
     def table(self, name: str, fresh=_NONE) -> Table:
         """A table that keeps itself, for the top of a file: what you change in it is there after a restart, without
@@ -307,24 +582,63 @@ class Storage(MutableMapping):
         return _tables[name]
 
     def __getitem__(self, name: str):
+        name = _key(name)
+        if name in self._rows:
+            return self._rows[name].looked()
         kept = server.storage_get(name)
         if kept is None:
             raise KeyError(name)
-        try:
-            return _read(kept)
-        except ValueError:
-            return kept
+        value = _read_any(kept)
+        if not isinstance(value, (dict, list)):
+            return value
+        return self._hold(name, value)
+
+    def _hold(self, name: str, value, lent=False):
+        row = _Row(self, name)
+        row.value = _watched(value, f"storage[{name!r}]", row, lent)
+        self._rows[name] = row
+        return row.value
+
+    def _change(self, name: str):
+        if not server._state["running"]:
+            return
+        if not self._due:
+            loop.call_soon(self._save)
+        self._due[name] = True
+
+    def _save(self):
+        while self._due:
+            name, _ = self._due.popitem()
+            try:
+                server.storage_set(name, _text(self._rows[name].whole()))
+            except server.ServerError as error:
+                failed(f"keeping storage[{name!r}]", error)
 
     def __setitem__(self, name: str, value):
-        server.storage_set(name, json.dumps(value, default=_plain, ensure_ascii=False, separators=(",", ":")))
+        name = _key(name)
+        server.storage_set(name, _text(value))
+        self._due.pop(name, None)
+        # (`storage["wins"] = wins`, by somebody who has it from here and thinks of saving.)
+        there = self._rows[name].value if name in self._rows else None
+        if there is None or value is not there and value is not _original(there):
+            self._rows.pop(name, None)
+            if isinstance(value, (list, tuple, Mapping)) or is_dataclass(value) and isinstance(_plain(value), dict):
+                try:
+                    self._hold(name, value, True)
+                except ValueError:
+                    # (A number that is none: Python's own JSON has it.)
+                    pass
 
     def __delitem__(self, name: str):
+        name = _key(name)
         if server.storage_get(name) is None:
             raise KeyError(name)
+        self._rows.pop(name, None)
+        self._due.pop(name, None)
         server.storage_delete(name)
 
     def __contains__(self, name) -> bool:
-        return server.storage_get(name) is not None
+        return server.storage_get(_key(name)) is not None
 
     def __iter__(self):
         return iter(server.storage_keys(""))
@@ -332,14 +646,56 @@ class Storage(MutableMapping):
     def __len__(self) -> int:
         return len(server.storage_keys(""))
 
+    def setdefault(self, name: str, otherwise=None):
+        if not server._state["running"] and isinstance(otherwise, (dict, list)):
+            # (`lots = storage.setdefault("lots", [])` at the top of a file, where no server is: `begin` finds out what was kept.)
+            if name not in self._begun:
+                self._begun[_key(name)] = self._hold(_key(name), otherwise)
+            return self._begun[name]
+        if name not in self:
+            self[name] = otherwise
+        return self[name]
+
+    def _begin(self):
+        """The plugin runs in a server now: what somebody has since the top of a file becomes what was kept."""
+        for name, given in self._begun.items():
+            text = server.storage_get(name)
+            kept = given if text is None else _read_any(text)
+            if text is None:
+                self._change(name)
+            elif isinstance(kept, dict) and isinstance(given, dict):
+                dict.clear(given)
+                dict.update(given, _watched(kept, given._of[0], self._rows[name]))
+            elif isinstance(kept, list) and isinstance(given, list):
+                list.__setitem__(given, slice(None), _watched(kept, given._of[0], self._rows[name]))
+            else:
+                del self._rows[name]
+        self._begun = {}
+
     def keys(self, prefix: str = ""):
         return server.storage_keys(prefix)
 
     def __repr__(self) -> str:
         return "storage"
 
+    # (`storage.round = 3`)
     def __getattr__(self, name):
+        if not name.startswith("_") and name in self:
+            return self[name]
         raise AttributeError(f"storage has no `{name}`: {_meant.kept['storage']}")
+
+    def __setattr__(self, name, value):
+        if name.startswith("_"):
+            object.__setattr__(self, name, value)
+        elif hasattr(type(self), name):
+            raise TypeError(f"storage.{name} is a function: storage[{name!r}] = ... keeps something by that name")
+        else:
+            self[name] = value
+
+    def __delattr__(self, name):
+        if name.startswith("_") or name not in self:
+            raise AttributeError(f"storage has no `{name}`")
+        del self[name]
 
 
 def _to_db(value):

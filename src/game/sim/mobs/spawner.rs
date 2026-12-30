@@ -730,6 +730,9 @@ impl BlockView for Land<'_> {
         }
         self.with(x, z, |c| c.map_or(crate::data::generated::AIR, |c| c.read().at(x, y, z)))
     }
+    fn tell(&self, x: i32, y: i32, z: i32, f: &dyn Fn(u16) -> bool) -> bool {
+        self.with(x, z, |c| c.map_or_else(|| f(crate::data::generated::AIR), |c| c.read().tell(x, y, z, f)))
+    }
     fn loaded(&self, x: i32, z: i32) -> bool {
         self.with(x, z, |c| c.is_some())
     }

@@ -5,7 +5,9 @@ import * as host from 'flint:script/source'
 import * as sdk from '../sdk/index.js'
 import { endingOf, made, used } from './link.js'
 import { packOf } from './pack.js'
-import { inPlaceOf } from '../sdk/names.js'
+import { besideMain, inPlaceOf } from '../sdk/names.js'
+import { isAnythingEarly } from '../sdk/time.js'
+import { events } from 'flint:tables'
 
 // (The file's name without its ending, which is the plugin's id.)
 const name = host.name()
@@ -64,7 +66,8 @@ function loaded() {
 // (Or it is no script but a pack for Java's game, `plugins/cool.zip`.)
 const pack = host.pack()
 const module = pack ? { default: packOf(JSON.parse(pack)) } : loaded()
-if (!Object.keys(module).length) throw new TypeError('the script exports nothing: it has to `export default { ... }`')
+if (!Object.keys(module).length && !isAnythingEarly()) throw new TypeError('the script exports nothing: it has to `export default { ... }`')
+if (!pack) globalThis.__flint_odd.push(...besideMain(module, events))
 export default module.default ?? module
 
 /** Who it is, where it does not say so itself. */

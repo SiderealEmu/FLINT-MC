@@ -58,6 +58,13 @@ fn placed_coral_is_wet_only_in_water() {
     // The first stands next to the water, so it lives.
     assert_eq!(block(&s, [0, -60, 0]), "brain_coral[waterlogged=false]");
     assert_eq!(block(&s, [3, -60, 0]), "dead_fire_coral_block");
+    // Falling water is full, that does for corals and conduits (and for no other block).
+    for (name, x, wet) in [("horn_coral_fan", -2, true), ("conduit", 0, true), ("oak_slab", 2, false), ("horn_coral", 3, false)] {
+        s.command_setblock([x, -60, 5], if name == "horn_coral" { "water[level=1]" } else { "water[level=8]" });
+        give(&mut s, id, name, 1);
+        s.use_item_on(id, 0, x, -61, 5, 1, [0.5, 1.0, 0.5], false);
+        assert!(block(&s, [x, -60, 5]).contains(&format!("waterlogged={wet}")), "{name}: {}", block(&s, [x, -60, 5]));
+    }
 }
 
 #[test]

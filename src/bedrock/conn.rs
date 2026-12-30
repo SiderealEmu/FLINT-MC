@@ -37,6 +37,7 @@ mod border;
 mod bundle;
 pub(in crate::bedrock) mod cmd;
 mod cmdlist;
+mod come_back;
 mod cracks;
 mod decor;
 mod drawings;
@@ -136,6 +137,13 @@ static VOXEL_SHAPES_RAW: &[u8] = include_bytes!("../../assets/bedrock_voxel_shap
 /// Recorded from Bedrock Dedicated Server 1.26.71.1 with `tools/nethernet_bot blocks`.
 static BLOCK_DEFINITIONS: &[u8] = include_bytes!("../../assets/bedrock_block_definitions.bin");
 
+fn creative_batch(d: &mut Deflater) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.uvar(CREATIVE_CONTENT);
+    b.extend_from_slice(&super::item::creative_content());
+    compress_one(d, &b)
+}
+
 /// Data shared by all Bedrock connections, built once.
 pub struct Shared {
     /// Xbox Live token signing keys (online mode only).
@@ -148,7 +156,8 @@ pub struct Shared {
     /// somebody spoke them.
     item_registries: parking_lot::Mutex<BTreeMap<String, Vec<u8>>>,
     biomes: Vec<u8>,
-    creative: Vec<u8>,
+    /// The creative inventory, with the lines plugins put below items' names (`item_lines::state`).
+    creative: parking_lot::Mutex<(u64, Vec<u8>)>,
     ahead: ahead::Ahead,
 }
 
@@ -161,9 +170,6 @@ impl Shared {
         let mut d = Deflater::new(9);
         let oidc = cfg.online_mode.then(|| Arc::new(super::auth::OidcKeys::new(super::VERSION_NAME)));
         let encrypt_offline = std::env::var("FLINT_TEST_BEDROCK_ENCRYPTION").is_ok_and(|v| v == "1");
-        let mut creative = Vec::new();
-        creative.uvar(CREATIVE_CONTENT);
-        creative.extend_from_slice(&super::item::creative_content());
         // (Everybody gets these too: made now, before somebody waits for them.)
         super::recipes::table();
         Self {
@@ -172,9 +178,18 @@ impl Shared {
             item_registry: item_registry_in(&mut d, "en_us"),
             item_registries: Default::default(),
             biomes: compress_one(&mut d, &biomes),
-            creative: compress_one(&mut d, &creative),
+            creative: parking_lot::Mutex::new((crate::plugin::item_lines::state(), creative_batch(&mut d))),
             ahead: ahead::Ahead::new(cfg.bedrock.quick_join),
         }
+    }
+
+    fn creative(&self) -> Vec<u8> {
+        let state = crate::plugin::item_lines::state();
+        let mut made = self.creative.lock();
+        if made.0 != state {
+            *made = (state, creative_batch(&mut Deflater::new(9)));
+        }
+        made.1.clone()
     }
 
     /// The ItemRegistry batch for a player whose game has this language. (The game takes what
@@ -566,6 +581,10 @@ struct Conn {
     cleanup: Cleanup,
     /// Split screen: which player of the connection this is, and the others sharing it.
     split: split::Split,
+    /// The address its player joined at, and if they were alone on the connection when it was
+    /// last looked whether their game would find back there by itself (come_back.rs).
+    came_by: String,
+    told_alone: Option<bool>,
 }
 
 /// A split-screen sub-client's player before its login: a connection without a transport
@@ -879,6 +898,8 @@ impl Conn {
             cleanup,
             tune,
             split: split::Split::default(),
+            came_by: String::new(),
+            told_alone: None,
         }
     }
 
@@ -966,6 +987,7 @@ impl Conn {
             self.pictures_turn();
             self.pieces_turn()?;
             self.recipes_turn();
+            self.returns_turn();
             self.split_drain();
             self.flush_batch();
             self.flush_net().await?;
@@ -1334,6 +1356,7 @@ impl Conn {
             sub: 0,
         }));
         self.split.playfab_id = id.playfab_id.clone();
+        self.came_by = id.came_by.clone();
         // NetherNet: the login must come from the client that set up this connection (DTLS
         // encrypts it, so there is no Minecraft encryption to stop a replayed login).
         // (Signaling already refused HTTP offers without an identity in online mode.)
@@ -1843,7 +1866,7 @@ impl Conn {
         self.recipes_due.get_or_insert_with(Instant::now);
         self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_PLAYER_SPAWN));
         self.flush_batch();
-        let creative = self.shared.creative.clone();
+        let creative = self.shared.creative();
         self.send_raw_batch(creative);
     }
 
@@ -1876,7 +1899,7 @@ impl Conn {
         // In the game: from here a live update can carry this connection over.
         // Live updates take whole connections: a console's other players go with its first.
         if self.split.sub == 0 {
-            self.reg = Some(crate::upgrade::register(Edition::Bedrock));
+            self.reg = Some(crate::upgrade::register(crate::upgrade::Who::Bedrock { returns: false }));
         }
         self.login = None;
         self.link.logged_in();

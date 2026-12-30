@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 
-from . import _convert
+from . import _convert, _own
 from .types import Content
 
 _said = {}
@@ -30,13 +30,17 @@ def content(*, tags=(), pictures=None, own_body=None, **lists) -> None:
     """Adds things to the game: `content(items=[CustomItem(...)], recipes=[...])`, or `items={"ruby": {...}}`, under
     their names. It can be called several times. What there is, is put together once, when the plugin is built.
 
+    An item can have `on_use`, `on_hit`, `on_eat` and so on, functions that are called when that is done with it; a block
+    `on_use`, `on_hit`, `on_break` and `on_place`; a mob `on_use`, `on_spawn`, `on_damage` and `on_death`.
+
     `tags` puts blocks, items and other things into tags, the game's or your own:
     `tags={"block": {"minecraft:logs": ["my-plugin:log"]}}`.
     """
     for name, more in lists.items():
         if name not in _lists:
-            raise TypeError(f"content() has no {name!r}, only {', '.join([*_lists, 'pictures', 'own_body', 'tags'])}")
-        more = _convert.under_names(_lists[name], more) or more
+            raise TypeError(f"content() has no {name!r}: {_convert.meant_by('Content', name, [*_lists, 'pictures', 'own_body', 'tags'])}")
+        more = _own.without(name, more)
+        more = _convert.under_names(_lists[name], more) or _convert.by_names(_lists[name], more) or more
         _adds.setdefault(name, []).extend([more] if isinstance(more, dict) or not hasattr(more, "__iter__") else more)
     if pictures is not None:
         _adds["pictures"] = pictures

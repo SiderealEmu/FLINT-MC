@@ -2,10 +2,10 @@
 import * as host from 'flint:script/source'
 import * as tables from 'flint:tables'
 import { asks } from '../sdk/globals.js'
-import { missing, onlyTold } from '../sdk/names.js'
+import { missing, onlyTold, undefinedName } from '../sdk/names.js'
 import { text as textOf } from '../sdk/text.js'
 import { lowered } from './lower.js'
-import { nothingThere } from './reads.js'
+import { oddIn } from './odd.js'
 import { typeless } from './typeless.js'
 
 // What a script can import besides others: the same files as a plugin that is built.
@@ -34,15 +34,20 @@ export function made(mains, pathOf, given = []) {
       const { line, column } = error.loc
       throw new SyntaxError(`${file}:${line}:${column + 1}: ${error.message.replace(/ \(\d+:\d+\)$/, '')}`)
     }
-    const { needs, calls, reads, sets, forms, body } = module
+    const { needs, calls, idle, sets, forms, body } = module
+    for (const [line, name, hasMain] of idle) {
+      if (name === 'commands' || Object.hasOwn(tables.told, name)) odd.push(`${file}:${line}: \`${name}\` is nothing to the server: ${hasMain ? 'it belongs in `export default { ... }`' : 'it lacks an `export` before it'}`)
+    }
     for (const [line, of, name] of calls) {
       const why = missing(of, name)
       if (why) odd.push(`${file}:${line}: ${why}`)
     }
-    for (const [line, ...read] of reads) {
-      const why = nothingThere(tables, asks, (of, block) => void blocks.push([`${file}:${line}`, of, block]), ...read)
+    const isThere = name => given.includes(name) || name in globalThis
+    const meant = (name, line) => undefinedName(name) ?? asks(texts[file].split('\n')[line - 1], name)
+    const block = (line, of, id) => void blocks.push([`${file}:${line}`, of, id])
+    for (const [line, why] of oddIn(tables, module, { isThere, meant, asks, block })) {
       // (`player.world.explode()` reads `player.world` as well, and is told of first.)
-      if (why && !odd.some(one => one.startsWith(`${file}:${line}: ${why.split(':')[0]}`))) odd.push(`${file}:${line}: ${why}`)
+      if (!odd.some(one => one.startsWith(`${file}:${line}: ${why.split(':')[0]}`))) odd.push(`${file}:${line}: ${why}`)
     }
     for (const [line, of, name] of sets) {
       const why = onlyTold(of, name)
@@ -114,7 +119,10 @@ export function used({ code, lines }, pathOf, modules, given = []) {
       const take = (needed, names, line) => {
         const found = use(pathOf(path, needed))
         for (const name of names) {
-          if (!(name in found)) throw new SyntaxError(`${path}:${line}: '${needed}' has no \`${name}\``)
+          if (!(name in found)) {
+            const [, why] = (needed === 'flint-plugin' && undefinedName(name)?.match(/: (.*)/)) || []
+            throw new SyntaxError(`${path}:${line}: '${needed}' has no \`${name}\`${why ? `: ${why}` : ''}`)
+          }
           try {
             found[name]
           } catch {

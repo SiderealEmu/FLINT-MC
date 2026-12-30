@@ -243,6 +243,12 @@ public final class Generate {
             hash.add(array ? "java.util.Arrays.hashCode(" + own + ")" : "java.util.Objects.hashCode(" + own + ")");
             text.add("\"" + m.name() + "=\" + " + (type.equals("byte[]") ? "(" + own + " == null ? 0 : " + own + ".length) + \" bytes\"" : array ? "java.util.Arrays.toString(" + own + ")" : own));
         }
+        if (entity) {
+            // (However they were when each of the two was made: `playing.contains(player)`.)
+            same = List.of("uuid.equals(o.uuid)");
+            hash = List.of("uuid.hashCode()");
+            out.append("    /** Whether it is the same ").append(named.name()).append(", however they were when each was made. */\n");
+        }
         out.append("    @Override\n    public boolean equals(Object other) {\n        return other instanceof ").append(name).append(" o\n            && ").append(String.join("\n            && ", same)).append(";\n    }\n\n");
         out.append("    @Override\n    public int hashCode() {\n        int hash = 0;\n");
         hash.forEach(h -> out.append("        hash = hash * 31 + ").append(h).append(";\n"));

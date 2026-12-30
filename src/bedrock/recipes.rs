@@ -113,10 +113,11 @@ fn write_uuid(b: &mut Vec<u8>, s: &str) {
 }
 
 /// The table for the recipe set in use. Recipe sets only change on a data pack reload, so
-/// each one's table is built once and kept (like the sets themselves).
+/// each one's table is built once and kept (like the sets themselves). So is one for each set of lines
+/// that plugins put below the names of what is made: the client goes by them when it stacks items.
 pub fn table() -> &'static Table {
-    static T: Mutex<Vec<(usize, &'static Table)>> = Mutex::new(Vec::new());
-    let set = recipes() as *const _ as usize;
+    static T: Mutex<Vec<((usize, u64), &'static Table)>> = Mutex::new(Vec::new());
+    let set = (recipes() as *const _ as usize, crate::plugin::item_lines::state());
     let mut tables = T.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(&(_, t)) = tables.iter().find(|(s, _)| *s == set) {
         return t;

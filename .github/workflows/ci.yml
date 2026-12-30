@@ -13,8 +13,6 @@ name: CI
 #   waiting run is kept;
 # - When every job of a push to main has passed, its servers replace the development build on
 #   the Releases page.
-# - This commit is a release with only repairs (0.9.1), made beside main: its branch is checked and
-#   built as main is, and "release build" says that every job has passed (draft_release.sh asks for it).
 # - Changes that only touch docs or the branch cleanup skip CI.
 on:
   push:
@@ -37,9 +35,9 @@ concurrency:
 
 env:
   # How the server is built: main and manual runs make the real thing.
-  PROFILE: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/claude/project-thread-szupzj') && 'release' || 'ci' }}
+  PROFILE: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && 'release' || 'ci' }}
   # A branch's quick build has another name, so that nobody runs or measures it by mistake.
-  LINUX_SERVER: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/claude/project-thread-szupzj') && 'flint-linux-x86_64' || 'flint-linux-x86_64-quick-build' }}
+  LINUX_SERVER: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && 'flint-linux-x86_64' || 'flint-linux-x86_64-quick-build' }}
 
   # What `flint --version` names, beside the number.
   FLINT_COMMIT: ${{ github.sha }}
@@ -259,7 +257,7 @@ jobs:
   # The same for ARM and Windows, on main only, each in one job.
   tests-elsewhere:
     name: ${{ matrix.name }} tests
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/claude/project-thread-szupzj'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -304,7 +302,7 @@ jobs:
   # C library it was built with: from ubuntu-latest it started only on Ubuntu 26.04 and the like.
   server:
     name: linux-x86_64 server
-    runs-on: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/claude/project-thread-szupzj') && 'ubuntu-22.04' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && 'ubuntu-22.04' || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -326,7 +324,7 @@ jobs:
         with:
           name: ${{ env.LINUX_SERVER }}
           path: target/${{ env.PROFILE }}/flint
-          retention-days: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/project-thread-szupzj') && 90 || 3 }}
+          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 3 }}
 
   starts:
     name: linux-x86_64 start and live update
@@ -461,7 +459,7 @@ jobs:
   # The release server for ARM and Windows, on main only.
   build:
     name: ${{ matrix.name }} server
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/claude/project-thread-szupzj'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -534,7 +532,7 @@ jobs:
   # the time, and on Linux the server was no slower with it (mobs, making land).
   macos:
     name: macos-arm64 server and tests
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/claude/project-thread-szupzj'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     continue-on-error: true
@@ -551,7 +549,7 @@ jobs:
     name: macos-arm64 server and tests, second try
     needs: [macos]
     if: >-
-      always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/claude/project-thread-szupzj') &&
+      always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
       needs.macos.outputs.found != 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
@@ -567,7 +565,7 @@ jobs:
     name: macos-arm64 server and tests, third try
     needs: [macos, macos-second]
     if: >-
-      always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/claude/project-thread-szupzj') &&
+      always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
       needs.macos.outputs.found != 'true' && needs.macos-second.outputs.found != 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
@@ -583,7 +581,7 @@ jobs:
     name: macos-arm64 server and tests, fourth try
     needs: [macos, macos-second, macos-third]
     if: >-
-      always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/claude/project-thread-szupzj') &&
+      always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
       needs.macos.outputs.found != 'true' && needs.macos-second.outputs.found != 'true' && needs.macos-third.outputs.found != 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
@@ -598,7 +596,7 @@ jobs:
   macos-result:
     name: macos-arm64
     needs: [macos, macos-second, macos-third, macos-fourth]
-    if: always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/claude/project-thread-szupzj')
+    if: always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -611,20 +609,6 @@ jobs:
           if [ "$FOUND" = true ]; then echo "::error::macOS failed: see the macos-arm64 job."; exit 1; fi
           echo "::error::GitHub had no macOS machine, four times: this commit is not tested on macOS."
           exit 1
-
-  release-build:
-    name: release build
-    if: >-
-      always() && github.ref == 'refs/heads/claude/project-thread-szupzj' && github.event_name == 'push' &&
-      needs.tests.result == 'success' && needs.tests-elsewhere.result == 'success' &&
-      needs.server.result == 'success' &&
-      needs.starts.result == 'success' && needs.bedrock.result == 'success' &&
-      needs.build.result == 'success' && needs.macos-result.result == 'success'
-    needs: [tests, tests-elsewhere, server, starts, bedrock, build, macos-result]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - run: echo "Every check has passed on every system."
 
   # The newest build of main that passed everything, as a pre-release that anyone can download.
   # Never from a branch or a pull request, and not when any job failed, was cancelled or skipped.

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .generate import Stubs, asked_of_them, briefly, instead_of, is_there, read_defaults, read_otherwise, tables
-from .reads import brought_in, reads_in
+from .reads import as_values, brought_in, handed_on, reads_in
 from .wit import Api, pascal, read_wit, snake, wit_of
 
 HERE = Path(__file__).resolve().parent
@@ -112,7 +112,10 @@ class Built:
 
 
 # Calls that the SDK has in it for all plugins (one only in what it says), and what one uses of it that needs them.
-BEHIND: dict[str, list[str]] = {"create_world": [], "get_block": [], "http_send": ["fetch"], "inventory": ["equipment"], "player_by_uuid": ["get_player"], "set_inventory": ["clear_inventory"], "set_slot": ["set_equipment"], "show_form": ["ask"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
+LOOKS = ["looking_at", "target_block", "target_entity"]
+STANDS = ["npc(", "hologram("]
+CLICKS = ["click", "clickEvent", "click_event", "hover", "hoverEvent", "hover_event", "MessagePart"]
+BEHIND: dict[str, list[str]] = {"broadcast_parts": CLICKS, "send_parts": CLICKS, "create_world": [], "eye_location": LOOKS, "get_block": ["on_use", "on_interact"], "spawn_npc": ["npc("], "set_equipment": ["npc("], "spawn_entity": ["hologram("], "merge_entity_data": ["hologram("], "set_saved": STANDS, "is_in_play": STANDS, "http_send": ["fetch"], "inventory": ["equipment"], "player_by_uuid": ["get_player"], "raycast": LOOKS, "set_inventory": ["clear_inventory"], "set_slot": ["set_equipment"], "show_form": ["ask"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
 
 
 def named_in(folder: Path) -> Callable[[str], bool]:
@@ -131,6 +134,7 @@ def named_in(folder: Path) -> Callable[[str], bool]:
                 if re.search(r"\b(getattr|vars|dir)\(\s*server\b|\bserver\.__", text):
                     return lambda name: True
                 words.update(re.findall(r"\w+", text))
+                words.update(re.findall(r"(?<!\.)\b(?:npc|hologram)\(", text))
                 asked.update(re.findall(r"\.\s*(\w+)\s*\(", text))  # (`mob.remove()` is `server.remove_entity(mob)`.)
                 if re.search(r"\binteract\([^)]*\bblock\s*=", text):
                     words.add("get_block")  # (Which block that is, is asked of the server: flint_plugin/on.py.)
@@ -181,6 +185,10 @@ def nameless_in(text: str, given: list[str]) -> list[tuple[int, str]]:
     return [(line, name) for name, line in found.items()]
 
 
+#: How much of what is odd in a plugin's files is told where it cannot be built.
+MOST_ODD = 15
+
+
 def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]] | None = None, id: str = "plugin") -> list[str]:
     """What the plugin's files name that there is not, what they call of `server` that is no call of it, and what they
     read that is nowhere, each with its place. What they look for first (`hasattr(server, "new_call")`) is left out.
@@ -190,16 +198,22 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
     theirs = {of: {brief: snake(call.name) for brief, call in asked.items()} for of, asked in asked_of_them(read, defaults()).items()}
 
     there = {snake(call.name) for call in read.functions if is_there(call)}
+    getters = {snake(call.name) for call in read.functions if call.result and not call.params}
     spots, places = runpy.run_path(str(SDK / "_spots.py")), {of: type(of, (), {}) for of in ("Location", "BlockPos")}
     spots["give"](*places.values(), None)
 
     def asked(sort, name, what):
         if sort in places:
             meant_by = spots["OTHERWISE"].get(what.lower().replace("_", ""))
+            # (`block.type`: it is only where one is.)
+            if sort == "BlockPos" and what in ("type", "block", "block_type", "name", "id", "kind", "material", "state", "data"):
+                return f"server.get_block({name}) says what stands there"
             return "" if hasattr(places[sort], what) else meant_by and f"did you mean {name}.{meant_by}?"
+        if sort == "Inventory":
+            return meant["of_inventory"](what, [*theirs["Player"], "clear_inventory"], calls, lambda one: f"{name}.{one}({'' if one == 'clear_inventory' else '...'})")
         if (own := theirs.get(sort)) is None:
             return None
-        if what in own or what in own.values() or what in there or (sort == "Player" and what in ("ask", "open_menu", "clear_inventory")):
+        if what in own or what in own.values() or what in there or (sort == "Player" and what in ("ask", "open_menu", "clear_inventory", *LOOKS)):
             return ""
         briefs = {call: brief for brief, call in own.items()} | {brief: brief for brief in own}
         return meant["hint"](what, own, calls, lambda one: f"{name}.{briefs[one]}(...)" if one in briefs else f"server.{one}")
@@ -207,8 +221,9 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
     classes = {one.name: {way.name for way in one.body if isinstance(way, ast.FunctionDef)} for one in ast.parse((SDK / "_keep.py").read_text("utf-8")).body if isinstance(one, ast.ClassDef)}
     kept = {"db": classes["Database"], "storage": classes["Storage"] | {*dir(MutableMapping)}}
     brought = set()
-    for file in own_files(folder):
-        text = file.read_text("utf-8", "replace")
+    events = [snake(event.name.removeprefix("on-")) for event in read.events]
+    texts = [file.read_text("utf-8", "replace") for file in own_files(folder)]
+    for file, text in zip(own_files(folder), texts):
         try:
             tree = ast.parse(text)
         except (SyntaxError, ValueError):
@@ -221,21 +236,52 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
         for line, name in nameless_in(text, given):
             said = meant["nameless"](name, lines[line - 1], given, known, calls)
             odd.append((file, line, f"there is no {name}" + (f": {said}" if said else "")))
+        # (`def on_join(player): ...`, and nothing above it.)
+        for run in tree.body:
+            if isinstance(run, (ast.FunctionDef, ast.AsyncFunctionDef)) and not run.decorator_list and run.name.startswith("on_") and run.name[3:] in events:
+                if sum(len(re.findall(rf"\b{run.name}\b", one)) for one in texts) == 1:
+                    odd.append((file, run.lineno, f"nobody calls {run.name}: `@on.{run.name[3:]}` above it makes it hear of that event"))
+        # (`import flint_plugin as flint`, and then `flint.run(...)`)
+        whole = {name.asname or name.name for node in nodes if isinstance(node, ast.Import) for name in node.names if name.name == "flint_plugin"}
+        for node in nodes:
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in whole and node.attr not in {*given, "types"} and not (SDK / f"{node.attr}.py").exists() and not node.attr.startswith("_"):
+                said = meant["nameless"](node.attr, "", (), known, calls)
+                odd.append((file, node.lineno, f"flint_plugin has no {node.attr}" + (f": {said}" if said else "")))
         ours = {name.asname or name.name for node in nodes if isinstance(node, ast.ImportFrom) and node.module == "flint_plugin" for name in node.names}
+        # (`from flint_plugin import plugin`)
+        for node in nodes:
+            for name in node.names if isinstance(node, ast.ImportFrom) and node.module == "flint_plugin" and not node.level else ():
+                if name.name not in {*given, "*", "types"} and not (SDK / f"{name.name}.py").exists():
+                    said = meant["nameless"](name.name, "", given, known, calls)
+                    odd.append((file, getattr(name, "lineno", node.lineno), f"flint_plugin has no {name.name}" + (f": {said}" if said else "")))
         # (`db.execute(...)`, as other libraries have it.)
         stored = {node.id for node in nodes if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)} | {node.arg for node in nodes if isinstance(node, ast.arg)}
+        called = {node.func for node in nodes if isinstance(node, ast.Call)}
         for node in nodes:
-            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and (of := node.value.id) in kept and ours & {of, "*"} and of not in stored and node.attr not in kept[of]:
+            # (`@on("join")`)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "on" and ours & {"on", "*"} and "on" not in stored:
+                name = node.args[0].value if node.args and isinstance(node.args[0], ast.Constant) else None
+                name = re.sub("^(on|player)", "", str(name).lower().replace("_", ""))
+                name = next((one for one in events if one.replace("_", "") == name), "join")
+                odd.append((file, node.lineno, f"`on` is no function: `@on.{name}` above a function has it hear of that event"))
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and (of := node.value.id) in kept and ours & {of, "*"} and of not in stored and node.attr not in kept[of] and (of == "db" or node in called):
                 odd.append((file, node.lineno, f"{of} has no `{node.attr}`: {meant['kept'][of]}"))
         theirs = any(isinstance(node, ast.Name) and node.id == "server" and isinstance(node.ctx, ast.Store) or isinstance(node, ast.arg) and node.arg == "server" for node in nodes)
         if theirs or not ours & {"server", "*"}:
             continue
+        # (`for player in server.online_players`)
+        values, handed = as_values(tree), handed_on(tree)
+        for node in nodes:
+            if not isinstance(node, ast.Attribute) or not isinstance(node.value, ast.Name) or node.value.id != "server":
+                continue
+            if (node in values and node.attr in known) or (node in handed and node.attr in getters):
+                odd.append((file, node.lineno, f"server.{node.attr} is a function, and what it gives is server.{node.attr}()"))
         for node in nodes:
             call = node.func if isinstance(node, ast.Call) else None
             if not isinstance(call, ast.Attribute) or not isinstance(call.value, ast.Name) or call.value.id != "server":
                 continue
             if call.attr not in known and not re.search(rf"[\"']{re.escape(call.attr)}[\"']", text):
-                said = meant["hint"](call.attr, known, calls)
+                said = meant["belongs"](call.attr) or meant["hint"](call.attr, known, calls)
                 odd.append((file, node.lineno, f"there is no server.{call.attr}" + (f": {said}" if said else "")))
     # (`item.id == "ruby"`)
     whose = lambda why: re.sub(r"'minecraft:(\w+)'$", lambda one: f"'{id}:{one[1]}'" if one[1] in brought else one[0], why)
@@ -284,7 +330,10 @@ def build(where: str | Path) -> Built:
         out = Path(made, "plugin.wasm")
         run = componentize(read, Path(made, "flint.wit"), "componentize", "flint_plugin._run", "-p", made, "-p", folder, "-o", out)
         if run.returncode or not out.exists():
-            raise Problem(told(run.stderr + run.stdout))
+            # (What stops it is seldom all that is wrong.)
+            why = told(run.stderr + run.stdout)
+            besides = "\n".join(line for line in odd[:MOST_ODD] if line.split(": ")[1] not in why)
+            raise Problem(why + (f"\nWhat is odd in the plugin's files:\n{besides}" if besides else ""))
         return Built(out.read_bytes() + impact, info["id"], folder, read.version, odd)
 
 

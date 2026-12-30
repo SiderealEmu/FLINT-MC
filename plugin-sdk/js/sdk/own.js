@@ -8,6 +8,9 @@ export const short = {
   mobs: { onUse: 'onInteractEntity', onInteract: 'onInteractEntity', onSpawn: 'onEntitySpawn', onDamage: 'onEntityDamage', onDeath: 'onEntityDeath' },
 }
 
+// What else they are called.
+const others = { onclick: ['onUse'], onrightclick: ['onUse'], onleftclick: ['onHit'], onattack: ['onHit'], onconsume: ['onEat'], onbroken: ['onBreak'], ondestroy: ['onBreak'], onmined: ['onBreak'], onmine: ['onBreak'], onhurt: ['onDamage'], onkill: ['onDeath'], ondie: ['onDeath'], onkilled: ['onDeath'], onshoot: ['onRelease'], onplaced: ['onPlace'], onequip: ['onWear'] }
+
 const one = kind => (Array.isArray(kind) && kind[0] === 'option' ? kind[1] : kind)
 
 /**
@@ -33,8 +36,9 @@ const isPlain = value => value !== null && typeof value === 'object' && [Object.
  *
  * @param events `flint:tables`
  * @param blockAt The block at a place.
+ * @param tell Runs what may tell of something wrong, and goes on.
  */
-export function ownOf(content, id, { kinds, told }, blockAt) {
+export function ownOf(content, id, { kinds, told }, blockAt, tell) {
   const heard = new Map()
   const take = (sort, thing, name) => {
     if (!isPlain(thing) || typeof name !== 'string') return thing
@@ -47,7 +51,13 @@ export function ownOf(content, id, { kinds, told }, blockAt) {
       const event = short[sort][key] ?? key
       const [at, how] = (Object.hasOwn(kinds, event) && whereIn(sort, kinds[event], told[event], key)) || []
       const what = `${key} of ${name}`
-      if (how === undefined) throw new TypeError(`content.${sort}: there is no ${what}: ${{ items: 'an item', blocks: 'a block', mobs: 'a mob' }[sort]} can have ${Object.keys(short[sort]).join(', ')} and the events that name one`)
+      if (how === undefined) {
+        const like = others[key.toLowerCase()]?.find(one => Object.hasOwn(short[sort], one))
+        tell(() => {
+          throw new TypeError(`content.${sort}: there is no ${what}: ${like ? `did you mean ${like}? It` : { items: 'an item', blocks: 'a block', mobs: 'a mob' }[sort]} can have ${Object.keys(short[sort]).join(', ')} and the events that name one`)
+        })
+        continue
+      }
       const hand = told[event].indexOf('hand')
       const fits = {
         item: args => args[at]?.id === whole,

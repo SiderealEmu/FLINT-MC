@@ -376,7 +376,9 @@ let key = ItemStack::new("tripwire_hook", 1).named("§6Key").components("{custom
 
 `key.component("custom_data.door")` is `Some("3")` then: a text comes as it is, a number as digits, and more than that as
 JSON. `server::read_data` reads any data of the game's so, a mob's (`Health`) or a sign's (`front_text.messages[0]`).
-In JavaScript and Python components are said as an object or a dict, and `itemData(item).door` and
+In JavaScript and Python the usual ones stand beside the name of the item: `{ id: 'leather_boots', color: '#ff0000', unbreakable: true }`,
+`ItemStack("potion", potion="strength")`. So do `glow`, `maxStackSize`, `customModelData`, `itemModel`, `rarity`, `maxDamage`, `hideTooltip`,
+`profile`, `trim`, `attributes` and `customData` (`max_stack_size` and so on in Python). All others are said as an object or a dict in `components`, and `itemData(item).door` and
 `item_data(item)["door"]` read what is yours. Told back as a whole, the names in it are whole:
 `{"minecraft:custom_data":{door:3}}`. A component the game does not
 know, or one with a value that it cannot read, does nothing: the log says so once, and what may have been meant.
@@ -572,12 +574,21 @@ crafts:
 for item in server::items() {
     // "minecraft:oak_planks", "Oak Planks", 64, Some(CreativeTab::Construction)
     info!("{} is called {}", item.id, item.name);
+    if let Some(food) = item.food {
+        // 5 half drumsticks and a saturation of 6 for bread; other plugins' food has it too.
+        server::set_item_lines(&item.id, &[format!("§7Fills {} of 20", food.nutrition)])?;
+    }
 }
 for recipe in server::recipes_for("gems:wand") {
     // Each ingredient is a list of the items that will do.
     let cells = recipe.ingredients.iter().map(|any| any.first());
 }
 ```
+
+`set_item_lines` puts lines under the name of an item, the game's own or another plugin's, wherever a
+player sees it: colours (`§7`) and icons work in them. They are only in what players are sent. The items
+stay as they are, stack as ever and lose the lines when the plugin stops. Say them in `enable`: who has
+the item already reads new lines when it is sent to them again.
 
 - `items` lists every item once: the game's in the order of the creative inventory, those in
   no tab (command blocks, barriers), then every plugin's own. The list stays the same while

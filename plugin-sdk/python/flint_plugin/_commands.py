@@ -8,7 +8,7 @@ import typing
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 
-from . import _cooldown, server
+from . import _cooldown, _parts, server
 from ._convert import convert, in_ticks
 from ._time import ticks
 from .types import BlockPos, CommandPart, CommandSender, CommandTakes, Dimension, Entity, ItemStack, Location, Player
@@ -64,7 +64,7 @@ class CommandCall:
 
     def reply(self, message: str) -> None:
         """Answers whoever ran it, also later."""
-        if self._now:
+        if self._now and not (self.player and _parts.clickable(message)):
             server.reply(message)
         elif self.player:
             server.send_message(self.player, message)
@@ -198,13 +198,26 @@ def call_name(run) -> str:
     return next(iter(inspect.signature(run).parameters), "call")
 
 
+# What others say for whom something is.
+_levels = {"everyone": 0, "everybody": 0, "all": 0, "true": 0, "op": 2, "ops": 2, "operator": 2, "operators": 2, "admin": 4, "admins": 4, "false": 4}
+
+
 class Command:
-    def __init__(self, run, name=None, *, description=None, usage=None, aliases=(), op_level=0, permission=None, complete=None, forms=None, cooldown=0):
+    def __init__(self, run, name=None, *, description=None, usage=None, aliases=(), op_level=0, op=False, permission=None, default=None, complete=None, forms=None, cooldown=0):
         self.run = run
+        op_level = op_level or (2 if op is True else int(op))
+        # (`permission="staff.mute", default="op"`)
+        if default is not None:
+            word = default if type(default) is int else _levels.get(str(default).lower())
+            if word is None:
+                raise TypeError(f"@command: default is {default!r}, not 'everyone', 'op' or the operator level that has it (0 to 4)")
+            op_level = op_level or word
         # (`permission="op"`: no permission is called so.)
         if permission == "op" or type(permission) is int:
             op_level, permission = op_level or (2 if permission == "op" else permission), None
         self.name = " ".join(name.split()) if name else run.__name__.strip("_").replace("_", "-")
+        if odd := re.match(r"([^<\[]*?)\s*[<\[]", self.name):
+            raise TypeError(f'@command("{name}"): what is typed behind /{odd[1]} are the parameters of its function, such as `def {run.__name__}(player, to: Player, amount: int = 1)`')
         self.cooldown = ticks(cooldown or 0, f"the cooldown of {self.name}")
         #: `home set` is the word `set` of `/home`: the words, and all ways to type them.
         root, *self.words = self.name.split(" ")
@@ -350,8 +363,8 @@ class Command:
     @staticmethod
     def _said(call: CommandCall, result):
         # A text that comes back is the answer, and so are several, each a line.
-        lines = [result] if isinstance(result, str) else result
-        if not isinstance(lines, (list, tuple)) or not all(isinstance(line, str) for line in lines):
+        lines = [result] if isinstance(result, str) or _parts.are_words(result) else result
+        if not isinstance(lines, (list, tuple)) or not all(isinstance(line, str) or _parts.are_words(line) for line in lines):
             return result
         for line in lines:
             call.reply(line)
@@ -401,7 +414,9 @@ def command(
     usage: str | None = None,
     aliases: Sequence[str] = (),
     op_level: int = 0,
+    op: bool = False,
     permission: str | None = None,
+    default: str | int | bool | None = None,
     complete: Callable[[CommandCall], Iterable[str] | None] | None = None,
     forms: str | Iterable[str | Iterable[str | Mapping[str, typing.Any]]] | None = None,
     cooldown: int | str = 0,
@@ -425,6 +440,9 @@ def command(name=None, /, **more):
 
     `@command("home set")` is the word `set` behind `/home`, a command of its own with all that one can have.
 
+    `op=True` is the same as `op_level=2`: for operators. `permission="staff.mute"` is for who has that permission, and
+    `default="op"` (or `"everyone"`, or an operator level) says who has it from the start.
+
     `cooldown="1d"` is how long each player waits until they can use it again. They are told how long that still is. It outlasts a
     restart, and does not begin when the function returns False, refuses or fails. The console never waits.
 
@@ -438,4 +456,9 @@ def command(name=None, /, **more):
         raise TypeError("@command takes the command's name")
     if odd := next((one for one in ("args", "arguments", "params", "options") if one in more), None):
         raise TypeError(f'@command takes no {odd}=...: what is typed behind /{name} are the parameters of its function, such as `def {(name or "pay").split(" ")[-1]}(player, to: Player, amount: int = 1)`')
+    if odd := next((one for one in more if one not in _known), None):
+        raise TypeError(f"@command takes no {odd}=...: what can be named there is {', '.join(_known)}")
     return lambda run: Command(run, name, **more)
+
+
+_known = [*inspect.signature(Command).parameters][2:]

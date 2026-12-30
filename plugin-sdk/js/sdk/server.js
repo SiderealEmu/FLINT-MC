@@ -1,43 +1,94 @@
 // The server's calls, as `server.sendMessage(player, 'hi')`.
 import * as host from 'flint:server'
-import { functions, gives, instead, theirs, types, unnamed } from 'flint:tables'
+import { changesThem, functions, gives, instead, theirs, types, unnamed } from 'flint:tables'
 import { dresser } from './asked.js'
-import { asPlace, convert, converterOfAll, dimensionId, known, plain } from './convert.js'
+import { asPlace, convert, converterOfAll, dimensionId, known } from './convert.js'
+import { asParts, clickable } from './parts.js'
+import { changed } from './people.js'
+import { plain } from './shapes.js'
 import { elsewhere, things } from './names.js'
 import { spotsWith } from './spots.js'
 
-const state = { running: false }
+const state = { running: false, early: false }
 
 /** From here on the plugin runs in a server (and is no longer being built). */
 export const nowRunning = () => void (state.running = true)
 export const isRunning = () => state.running
+/** Whether a script is read just now, at the top of whose file things can be kept already. */
+export const early = is => void (state.early = is)
+export const canKeep = () => state.running || state.early
+export const tooEarly = name =>
+  new Error(
+    `${/^storage[A-Z]/.test(name) ? `storage.${name[7].toLowerCase()}${name.slice(8)}` : `server.${name}`} was called before the plugin runs. Nothing can be before \`enable\`: call it there or in an event${name === 'storageGet' ? ". (At the top can stand `storage.homes ??= {}` and `const homes = storage.table('homes')`)" : ''}`,
+  )
 
 export const server = (things.server = {})
 elsewhere.calls = instead
-const { sorts, dresses, askedByIds } = dresser({ types, theirs, functions }, server, spotsWith(asPlace, dimensionId))
+const { sorts, dresses, askedByIds } = dresser({ types, theirs, functions }, server, {
+  ...spotsWith(asPlace, dimensionId),
+  // (`${pos.dimension}:${pos.x}`)
+  Dimension: Object.create(Object.create(Object.prototype, { toString: { value() { return dimensionId(this) }, writable: true, configurable: true } })),
+})
 for (const sort of Object.values(sorts)) plain.add(sort)
 export { askedByIds, dresses, sorts }
+const changing = new Set(changesThem)
 for (const name in functions) {
   const [call, convertAll, dress] = [host[name], converterOfAll(name, functions[name]), gives[name] && dresses(gives[name])]
   server[name] = (...values) => {
     const given = convertAll(values)
-    if (!state.running) throw new Error(`${/^storage[A-Z]/.test(name) ? `storage.${name[7].toLowerCase()}${name.slice(8)}` : `server.${name}`} was called before the plugin runs. Nothing can be before \`enable\`: call it there or in an event${name === 'storageGet' ? ". (A table can stand at the top: `const homes = storage.table('homes')`)" : ''}`)
+    if (!state.running && !(state.early && /^(storage|db)[A-Z]/.test(name))) throw tooEarly(name)
+    if (changing.has(name)) return changed(values[0], call, given)
     if (!dress) return call(...given)
     const answer = call(...given)
-    if (answer !== undefined) dress(answer)
-    return answer
+    return answer === undefined ? answer : dress(answer)
   }
 }
 // (`server.setTimeOfDay('noon')`: as `/time set` has them.)
 const times = { day: 1000, noon: 6000, sunset: 12000, night: 13000, midnight: 18000, sunrise: 23000 }
 const { setTimeOfDay } = server
 if (setTimeOfDay) server.setTimeOfDay = (...given) => setTimeOfDay(...given.map(time => (Object.hasOwn(times, time) ? times[time] : time)))
+// (`player.sendMessage({ text: '[yes]', click_event: { ... } })`; and a list of texts is so many lines.)
+for (const [say, inParts] of [['sendMessage', 'sendParts'], ['broadcast', 'broadcastParts']]) {
+  const { [say]: plainly, [inParts]: parts } = server
+  if (parts) server[inParts] = (...given) => parts(...given.slice(0, -1), asParts(given.at(-1)))
+  if (!plainly) continue
+  server[say] = (...given) => {
+    if (say === 'broadcast' && given.length > 1) {
+      const node = typeof given[1] === 'string' && given[1].includes('.') ? `'${given[1]}'` : 'node'
+      throw new TypeError(`broadcast takes 1 value, the message, and everybody reads it. For some alone: for (const p of server.onlinePlayers()) if (p.hasPermission(${node})) p.sendMessage(message)`)
+    }
+    const [message, pieces] = [given.at(-1), clickable(given.at(-1))]
+    if (pieces) return server[inParts](...given.slice(0, -1), pieces)
+    if (Array.isArray(message) && message.length && message.every(line => typeof line === 'string')) return message.forEach(line => plainly(...given.slice(0, -1), line))
+    return plainly(...given)
+  }
+}
 // (`server.getPlayer(uuid)`, `server.getPlayer('Steve')`)
 const { getPlayer } = server
 if (getPlayer) {
   server.getPlayer = of => {
     if (typeof of !== 'string') return getPlayer(of)
     return /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(of) ? server.playerByUuid(of) : (server.findPlayer(of) ?? (/^\d+$/.test(of) ? getPlayer(Number(of)) : undefined))
+  }
+}
+// (`other.hidePlayer(player)`, as others have it, would hide the other one from everybody.)
+const { hidePlayer } = server
+if (hidePlayer) {
+  server.hidePlayer = (player, ...seenBy) => {
+    const [from] = seenBy
+    if (typeof from === 'number' || from?.uuid !== undefined || /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(from)) {
+      throw new TypeError('hidePlayer hides the player it is called on, `player.hidePlayer()`, from everybody but who has the permission `seenBy`. For some alone they are out of sight with `player.keepOutOfView([other.uuid])`')
+    }
+    return hidePlayer(player, ...seenBy)
+  }
+}
+// `server.highestBlock(player)`: in the column where they stand.
+const { highestBlock } = server
+if (highestBlock) {
+  server.highestBlock = (...given) => {
+    if (given.length !== 1) return highestBlock(...given)
+    const { dimension, x, z } = convert('BlockPos', given[0], 'highestBlock: pos')
+    return highestBlock(dimension, x, z)
   }
 }
 // What players wear is in their slots.

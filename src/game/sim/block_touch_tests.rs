@@ -301,6 +301,17 @@ fn a_dragon_egg_jumps_away_from_a_hand() {
     let at = find(&s);
     assert!(at.len() == 1 && at[0] != B);
     s.command_setblock(at[0], "air");
+    // One that would have broken it at once mines the air it left: shears wear by that.
+    give(&mut s, id, "shears", 1);
+    for (speed, wear) in [(1, 0), (1024, 1)] {
+        super::trigger_tests::run(&mut s, &format!("attribute @p block_break_speed base set {speed}"));
+        s.command_setblock(B, "dragon_egg");
+        s.dig(id, Dig::Start, B[0], B[1], B[2]);
+        let at = find(&s);
+        assert!(at.len() == 1 && at[0] != B);
+        assert_eq!(s.players[&id].inv.held().damage(), wear);
+        s.command_setblock(at[0], "air");
+    }
     s.command_setblock(B, "dragon_egg");
     s.players.get_mut(&id).unwrap().gamemode = 1;
     s.dig(id, Dig::Start, B[0], B[1], B[2]);

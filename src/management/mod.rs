@@ -16,6 +16,7 @@ pub mod schema;
 mod tls;
 
 use crate::game::GameHandle;
+use crate::net::door::{Door, Ticket};
 use serde_json::Value;
 use std::io;
 use std::net::SocketAddr;
@@ -26,6 +27,9 @@ use tokio::sync::{broadcast, watch};
 
 /// Vanilla's `HANDSHAKE_TIMEOUT_MILLIS`.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Connections that have not shown the secret (yet): from one address, and in all.
+const DOOR_EACH: usize = 16;
+const DOOR_ALL: usize = 128;
 /// Netty's `HttpObjectAggregator` and `WebSocketFrameAggregator` limits.
 const MAX_MESSAGE: usize = 65536;
 /// `ServerActivityMonitor`: at most one activity notification per 30 seconds.
@@ -342,7 +346,8 @@ pub fn valid_secret(s: &str) -> bool {
 pub fn generate_secret() -> String {
     const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     let mut key = [0u8; 40];
-    let _ = getrandom_fill(&mut key);
+    // (A secret that can be guessed is worse than no server.)
+    getrandom_fill(&mut key).expect("the system gives no random numbers");
     key.iter().map(|b| CHARS[*b as usize % CHARS.len()] as char).collect()
 }
 
@@ -373,6 +378,7 @@ pub async fn listen(cfg: &crate::config::Config, game: GameHandle) -> io::Result
     log::info!("Json-RPC Management connection listening on {host}:{}", addr.port());
     let auth = Arc::new(Auth { secret: cfg.management_server_secret.clone(), origins: cfg.management_server_allowed_origins.split(',').map(str::to_string).collect() });
     heartbeat(game.clone());
+    let door = Door::new(DOOR_EACH, DOOR_ALL);
     tokio::spawn(async move {
         let mut gate = crate::upgrade::gate();
         let mut next_id = 0u32;
@@ -384,18 +390,23 @@ pub async fn listen(cfg: &crate::config::Config, game: GameHandle) -> io::Result
                 r = listener.accept() => r,
                 _ = gate.changed() => continue,
             };
-            let Ok((sock, peer)) = accepted else { continue };
+            let Ok((sock, peer)) = accepted else {
+                // (Out of file handles, say: it does not pass at once.)
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            };
+            let Some(ticket) = door.ticket(peer.ip()) else { continue };
             let _ = sock.set_nodelay(true);
             next_id += 1;
             let (id, auth, game, tls) = (next_id, auth.clone(), game.clone(), tls.clone());
             tokio::spawn(async move {
                 let r = match tls {
                     Some(t) => match tokio::time::timeout(HANDSHAKE_TIMEOUT, t.accept(sock)).await {
-                        Ok(Ok(s)) => serve(s, peer, id, &auth, &game).await,
+                        Ok(Ok(s)) => serve(s, peer, ticket, id, &auth, &game).await,
                         Ok(Err(e)) => Err(e),
                         Err(_) => Ok(()),
                     },
-                    None => serve(sock, peer, id, &auth, &game).await,
+                    None => serve(sock, peer, ticket, id, &auth, &game).await,
                 };
                 if let Err(e) = r {
                     log::debug!("Management connection {peer}: {e}");
@@ -507,7 +518,8 @@ fn constant_eq(a: &[u8], b: &[u8]) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-async fn serve<S: AsyncRead + AsyncWrite + Unpin>(mut s: S, peer: SocketAddr, id: u32, auth: &Auth, game: &GameHandle) -> io::Result<()> {
+/// `ticket`: its place among those that have not shown the secret.
+async fn serve<S: AsyncRead + AsyncWrite + Unpin>(mut s: S, peer: SocketAddr, ticket: Ticket, id: u32, auth: &Auth, game: &GameHandle) -> io::Result<()> {
     let mut rest = Vec::new();
     let Ok(head) = tokio::time::timeout(HANDSHAKE_TIMEOUT, read_head(&mut s, &mut rest)).await else { return Ok(()) };
     let Some(req) = head? else { return Ok(()) };
@@ -521,6 +533,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(mut s: S, peer: SocketAddr, id
             return s.shutdown().await;
         }
     };
+    drop(ticket);
     let upgrade = req.header("Upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
     let key = req.header("Sec-WebSocket-Key").map(str::to_string);
     let path = req.path.split('?').next().unwrap_or("");

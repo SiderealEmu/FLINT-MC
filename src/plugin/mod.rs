@@ -51,6 +51,8 @@ pub mod formula;
 pub mod hung;
 pub mod impact;
 pub mod in_hand;
+pub mod item_boards;
+pub mod item_lines;
 pub mod item_looks;
 pub mod item_uses;
 mod java;
@@ -878,6 +880,9 @@ pub trait Host {
     fn set_game_mode(&mut self, id: i32, mode: GameMode);
     fn set_health(&mut self, id: i32, health: f32);
     fn set_food(&mut self, id: i32, food: u8);
+    fn hunger(&self, id: i32) -> Option<Hunger> {
+        None
+    }
     /// (The speed is finite and 0 to 10.)
     fn set_flight(&mut self, id: i32, flight: Flight) {}
     fn flight(&self, id: i32) -> Option<Flight> {
@@ -886,6 +891,12 @@ pub trait Host {
     fn hold_still(&mut self, plugin: &str, id: i32, still: bool) {}
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {}
     fn show_player(&mut self, id: i32) {}
+    fn keep_out_of_view(&mut self, id: i32, of: Vec<String>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn out_of_view_of(&self, id: i32) -> Vec<String> {
+        Vec::new()
+    }
     fn show_own_body(&mut self, id: i32, shown: bool) {}
     fn set_fogs(&mut self, plugin: &str, id: i32, fogs: Vec<String>) {}
     fn set_compass(&mut self, id: i32, target: Option<BlockPos>) {}
@@ -1179,6 +1190,18 @@ pub trait Host {
         Err("not supported".into())
     }
     fn set_entity_name(&mut self, id: i32, name: Option<&str>) {}
+    fn entity_tags(&mut self, id: i32) -> Vec<String> {
+        Vec::new()
+    }
+    fn has_entity_tag(&mut self, id: i32, tag: &str) -> bool {
+        false
+    }
+    fn add_entity_tag(&mut self, id: i32, tag: &str) -> Result<bool, String> {
+        Err("not supported".into())
+    }
+    fn remove_entity_tag(&mut self, id: i32, tag: &str) -> bool {
+        false
+    }
     fn equipment(&mut self, id: i32) -> Vec<Option<ItemStack>> {
         Vec::new()
     }
@@ -1490,6 +1513,12 @@ pub trait Host {
     fn block_data(&mut self, pos: BlockPos) -> Option<String> {
         None
     }
+    fn sign_lines(&mut self, pos: BlockPos, back: bool) -> Option<Vec<String>> {
+        None
+    }
+    fn set_sign_lines(&mut self, pos: BlockPos, lines: &[String], back: bool) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn get_data(&mut self, plugin: &str, on: DataHolder, key: &str) -> Option<String> {
         None
     }
@@ -1545,6 +1574,9 @@ pub trait Host {
         None
     }
     fn is_loaded(&mut self, pos: BlockPos) -> bool {
+        true
+    }
+    fn is_in_play(&mut self, pos: BlockPos) -> bool {
         true
     }
     fn block_hardness(&mut self, block: &str) -> Option<f32> {
@@ -2155,6 +2187,9 @@ pub type Marks = std::collections::BTreeMap<i32, std::collections::BTreeMap<(Str
 #[derive(Default)]
 pub struct Screens {
     pub forms: std::collections::BTreeMap<i32, OpenForm>,
+    /// Who has a screen before them that a plugin draws. Java's game leaves it there when they
+    /// answer, until it is told otherwise.
+    pub drawn: std::collections::BTreeSet<i32>,
     pub menus: std::collections::BTreeMap<i32, OpenMenu>,
     /// Boss bars by (plugin, the plugin's name for the bar): the id clients know the bar
     /// by, and how it looks.

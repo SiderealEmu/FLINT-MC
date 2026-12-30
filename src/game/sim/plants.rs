@@ -354,11 +354,11 @@ impl Turn {
         if kind::of(state) == Kind::Liquid {
             let c = chunk.read();
             let (from, upto) = (crate::world::min_y(), crate::world::min_y() + crate::world::height());
-            return super::fire::lava_rests(p, &mut self.dice_of(p, draws), |q| {
+            return super::fire::lava_rests(p, &mut self.dice_of(p, draws), |q, is| {
                 if q[1] < from || q[1] >= upto {
                     return Some(None);
                 }
-                (ChunkPos::of_block(q[0], q[2]) == ChunkPos::of_block(p[0], p[2])).then(|| Some(c.at(q[0], q[1], q[2])))
+                (ChunkPos::of_block(q[0], q[2]) == ChunkPos::of_block(p[0], p[2])).then(|| Some(c.tell(q[0], q[1], q[2], is)))
             });
         }
         if registry().is_custom(state) || behavior::fluid(state).0 == LAVA {
@@ -373,7 +373,7 @@ impl Turn {
                 let c = chunk.read();
                 let at = |q: P| c.at(q[0], q[1], q[2]);
                 can_stay_alive(state, at(rel(p, UP)), true)
-                    && spreads_to(p, &mut self.dice_of(p, draws)).iter().all(|&t| ChunkPos::of_block(t[0], t[2]) == ChunkPos::of_block(p[0], p[2]) && (kind::block(at(t)) != names().dirt || !takes(state, at(rel(t, UP)))))
+                    && spreads_to(p, &mut self.dice_of(p, draws)).iter().all(|&t| ChunkPos::of_block(t[0], t[2]) == ChunkPos::of_block(p[0], p[2]) && (!c.tell(t[0], t[1], t[2], |s| kind::block(s) == names().dirt) || !takes(state, at(rel(t, UP)))))
             }
             _ => false,
         }
@@ -1516,7 +1516,8 @@ impl Sim {
         let b = kind::block(s);
         let f = fluid::of(s);
         let facing = || kind::get_dir(s, "facing") == Some(d);
-        let next = if is_air(s) || (b == n.water && f.source) {
+        // (`FluidState.isFull`: water that falls is full too.)
+        let next = if is_air(s) || (b == n.water && f.amount == 8) {
             Some(n.buds[0])
         } else if b == n.buds[0] && facing() {
             Some(n.buds[1])
@@ -1738,20 +1739,12 @@ fn can_stay_alive(state: u16, above: u16, snowy: bool) -> bool {
 }
 
 /// `LightEngine.getLightDampeningInto`: 16 when the two faces together close the gap (blocks
-/// that occlude by their shape), else the upper block's own light dampening.
+/// that occlude by their shape, a layer of snow too), else the upper block's own light dampening.
 fn light_dampening_into(from: u16, to: u16, dir: u8) -> i32 {
-    let r = registry();
-    let empty = |s: u16| !r.info(s).has(flag::CAN_OCCLUDE) || !r.info(s).has(flag::SHAPE_OCCLUSION);
-    let simple = r.info(to).dampening as i32;
-    if empty(from) && empty(to) {
-        return simple;
-    }
-    let from_face = !empty(from) && super::fluids::face_full(from, dir);
-    let to_face = !empty(to) && super::fluids::face_full(to, opposite(dir));
-    if from_face || to_face {
+    if crate::world::light::shape_occludes(from, to, dir as usize) {
         16
     } else {
-        simple
+        registry().info(to).dampening as i32
     }
 }
 
