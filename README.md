@@ -5,7 +5,9 @@
   </picture>
 </h1>
 
-**A fast, lightweight Minecraft server written from scratch in Rust. Java and Bedrock players join the same world natively — with vanilla-accurate gameplay, console split-screen, and cross-edition plugins.**
+<h3 align="center">The fastest Minecraft server for Java and Bedrock</h3>
+
+Built from scratch in Rust, Flint lets Java and Bedrock players join the same world natively — with vanilla-accurate gameplay, console split-screen, and cross-edition plugins.
 
 Website: **[flintmc.app](https://flintmc.app)**
 
