@@ -60,7 +60,7 @@ impl Sim {
 
     fn menu_buttons(&mut self, id: i32, title: String, lines: &[String], buttons: Vec<(String, Do)>) {
         let (buttons, does) = buttons.into_iter().unzip();
-        self.menu_page(id, Form::Buttons { title, body: body(lines), buttons, pictures: Vec::new() }, Page::Buttons(does));
+        self.menu_page(id, Form::Buttons { title, body: body(lines), buttons, pictures: Vec::new(), drawn: None }, Page::Buttons(does));
     }
 
     /// Do what a button says. `said`: what there is to tell of what was done before.
@@ -171,7 +171,7 @@ impl Sim {
             Err(why) => self.menu_do(id, then, vec![format!("§c{why}")]),
             Ok(what) => {
                 let form =
-                    Form::Buttons { title: "Plugins".into(), body: format!("{what}..."), buttons: vec!["Do not wait for it".into()], pictures: Vec::new() };
+                    Form::Buttons { title: "Plugins".into(), body: format!("{what}..."), buttons: vec!["Do not wait for it".into()], pictures: Vec::new(), drawn: None };
                 self.menu_page(id, form, Page::Wait { said: Vec::new(), then });
             }
         }

@@ -7,7 +7,7 @@ real devices, and Flint's own extras. Small differences from vanilla are fixed a
 A ticked box means the work is done and on `main`. Items get ticked as work lands, so this page
 always shows where Flint stands.
 
-Last updated: 27 December 2026.
+Last updated: 30 December 2026.
 
 ## Milestones
 
@@ -613,9 +613,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] The official games join and play: Java (26.4.1, and older ones from 1.20 on) and Bedrock on an
   iPhone and an Xbox
 - [ ] Longer play with the official games, above all on Bedrock, and a first try with Bedrock on
-  other consoles. Most tests still use scripted clients.
-- [ ] A check of online mode with a real Java account (a real Xbox has logged in with Microsoft
-  accounts; for Java the tests use a stand-in for Mojang's service)
+  Windows, Android, PlayStation and Switch. Most tests still use scripted clients.
+- [x] A check of online mode with a real Java account (survival, deaths and restart on a Mac; a
+  real Xbox has also logged in with Microsoft accounts)
 - [x] `flint-bench` joins online mode servers with the 26.4 key exchange (X25519 + HKDF-SHA256)
 - [x] Bedrock compared with Mojang's own server: `tools/bedrock_diff` plays the same scripted
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
@@ -1118,6 +1118,10 @@ side ([guide](plugin-sdk/README.md), in chapters).
   ([guide](plugin-sdk/guide/items.md#what-else-an-item-has))
 - [x] Plugins read and write what stands on signs, in colours (`sign-lines`, `set-sign-lines`, API 0.154, [guide](plugin-sdk/guide/blocks.md#signs-of-the-game)),
   and their tests can write on one (`Alex writes "[Shop]" "16 bread"`)
+- [x] Plugins draw over the hearts and the hunger bar, know a player's saturation and what each food gives, and put lines under
+  any item's name (`hearts` and `hunger-bar`, `get-hunger`, `set-item-lines`, API 0.155, [guide](plugin-sdk/guide/screens.md#pictures-and-maps))
+- [x] Plugins draw a form's whole screen for Java themselves, with buttons anywhere and items over it (`button-form.drawn`, `item-board`,
+  API 0.156, [guide](plugin-sdk/guide/screens.md#screens-the-plugin-draws-itself))
 - [x] What a plugin keeps can stand at the top of its file, `storage.homes ??= {}` and `homes = storage.setdefault("homes", {})`, and
   names that nobody made and calls without their brackets are told before it runs
   ([guide](plugin-sdk/js/README.md#keeping-things))
@@ -1240,8 +1244,9 @@ What has been built since the list began, and the ideas that are left (see
 - [x] Multi-core ticking, third part: the overworld, the Nether and the End tick side by side
 - [x] Multi-core ticking, fourth part: mobs think while blocks, growth and spawning have their turns
 - [x] Multi-core ticking, fifth part: parts of one world where players are far apart run side by side
-- [ ] Multi-core ticking for a crowd in one place: the part of its work that still goes one after
-  another ([the design](docs/multicore-ticking.md))
+- [ ] Multi-core ticking for a crowd in one place: speculative second thoughts were tested and left
+  out as too little gain for the complexity, and eight-wide neighbour checks (`src/game/mob/boxes.rs`)
+  were built instead ([what was tried](docs/multicore-ticking.md#a-crowd-in-one-place))
 - [x] Built-in anti-cheat: movement, fights and digging held to the game's own physics, on both
   editions ([how it works](docs/anti-cheat.md))
 - [ ] Anti-cheat: hold it against real Bedrock devices (so far only scripted Bedrock players

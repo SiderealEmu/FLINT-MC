@@ -216,15 +216,23 @@ pub fn public(ip: IpAddr) -> bool {
                 return public_v4(v4);
             }
             let s = v6.segments();
-            // 64:ff9b::/96 carries an IPv4 address in its last 32 bits (NAT64).
-            if s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
-                return public_v4(Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8));
+            let carried = |at: usize| public_v4(Ipv4Addr::from((s[at] as u32) << 16 | s[at + 1] as u32));
+            // 64:ff9b::/96 carries an IPv4 address in its last 32 bits (NAT64), ::/96 did so once.
+            if (s[0] == 0x64 && s[1] == 0xff9b || s[0] == 0 && s[1] == 0) && s[2..6] == [0, 0, 0, 0] {
+                return carried(6);
+            }
+            // 2002::/16 carries it behind these 16 bits (6to4).
+            if s[0] == 0x2002 {
+                return carried(1);
             }
             !(v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
                 || s[0] & 0xfe00 == 0xfc00 // unique local
                 || s[0] & 0xffc0 == 0xfe80 // link-local
+                || s[0] & 0xffc0 == 0xfec0 // site-local, as it was called
+                || (s[0] == 0x64 && s[1] == 0xff9b && s[2] == 1) // a network's own NAT64
+                || (s[0] == 0x2001 && s[1] == 0) // Teredo: whoever is behind some IPv4 address
                 || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
                 || v6 == Ipv6Addr::LOCALHOST)
         }
@@ -600,6 +608,11 @@ mod tests {
             "fd00::1",
             "::ffff:10.0.0.1",
             "64:ff9b::a00:1",
+            "64:ff9b:1::808:808",
+            "::127.0.0.1",
+            "2002:a00:1::1",
+            "2001:0:808:808::1",
+            "fec0::1",
             "::",
         ] {
             assert!(!public(private.parse().unwrap()), "{private} is not out on the internet");

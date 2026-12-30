@@ -117,6 +117,45 @@ tasks::start(async move {
   For a plain list of choices a form (`Form::menu`) is the more comfortable screen on
   a phone.
 
+### Screens the plugin draws itself
+
+A form with buttons can look like anything at all: an open book, a blackboard, a stone with a dial.
+On Bedrock a pack says how forms look (`ui/server_form.json`, one of the plugin's
+[files](sounds.md#any-other-file)). For Java the form brings the screen along:
+
+```rust
+let page = DrawnText::new(300)
+    .piece(DrawnPiece::new("\u{e000}").font("gems:book"))                 // a picture as large as the page
+    .piece(DrawnPiece::new("Rubies").font("gems:book").color("#402010").presses(0).hint("All about them"))
+    .line()
+    .piece(DrawnPiece::new("Mines").font("gems:book").color("#402010").presses(1))
+    .items("gems:shelf", vec!["gems:ruby".into(), "minecraft:diamond_pickaxe".into()])
+    .close(80, vec![DrawnPiece::new("Close the book")]);
+player.show_form(&Form::menu("Gems", "What do you want to know?").button("Rubies").button("Mines").drawn(page))?;
+```
+
+- The screen is a text. A font of the plugin's own (`assets/gems/font/book.json` among its
+  files) has pictures for letters, up to 256 by 256 each, and `space` letters that move the pen to where the next
+  one belongs. A picture may hang below its line, and lines are drawn one after another, so later ones lie
+  over earlier ones.
+- `.presses(n)` makes a piece a button of the form, `.hint(...)` shows something when it is
+  pointed at. The answer is the same `FormResponse::Button(n)` that the others give. For an area
+  without letters in it use a `space` letter as wide as the area, on each line it covers: a line is 9 high. The
+  game looks for them only between the first and the last picture of a line, so give a line without any a clear
+  one as wide as the screen.
+- All lines should be as wide as the screen says, as the game puts each into the middle. Some 400
+  by 200 fit on most screens.
+- `.items(board, items)` lays items over the text, blocks in 3D as in an inventory. Where they lie and how large
+  is said once, with the plugin's content:
+  `.item_board(ItemBoard::new("shelf", 300, 180).place(20, 30, 16.0).place(40, 30, 32.0))`. Any item can lie in any
+  place, also those of other plugins. Each place costs players some of their game's memory (60 about 40 MB), so
+  use one board for many pages. In place of a board `.model("gems:wheel")` shows one look for items of the plugin's
+  own, which can move.
+- It stays until the plugin shows the next one or has answered without, so pages follow each other
+  without a flicker and the mouse stays where it is.
+- Who has not taken the server's pack, plays an older version of Java or is on Bedrock gets the title,
+  the text and the buttons: let them say all that the drawn screen says.
+
 ### Menus to put things into
 
 A menu can have *open* slots, which players use as they do a chest's: a backpack, a trade
@@ -666,6 +705,13 @@ server::give_item(p.id, &item)?;
   `can_show_pictures` says who has it (from a moment after joining on). The corners are
   those of a 16:9 window at the GUI scale the game picks by itself; in a wider window the
   picture stands a little further in.
+- **Over the hearts and the hunger bar:** `ScreenCorner::Hearts` and `ScreenCorner::HungerBar` put a picture of
+  at most 81x9 exactly over these rows, to say more with them (what a food would fill, a poison to come). Signs are 8
+  apart, hearts from the left and drumsticks from the right, and each row takes two pictures. They do not count
+  among the four. The rows are there in survival and adventure mode only, and Java shows a mount's hearts in place
+  of the hunger bar: take the picture away then. On Java these pictures come with the text above the
+  hotbar (`send_action_bar`), which stands beside them if it is in plain English letters; with others the pictures
+  are gone while it shows.
 - The whole picture travels with every change (a map of 64x64 pixels is some 5 to 15 KB
   before packing), so change it a few times a second at most, and draw long runs of one
   colour where you can.

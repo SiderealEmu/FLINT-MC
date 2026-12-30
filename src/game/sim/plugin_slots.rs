@@ -38,6 +38,7 @@ impl Sim {
         if self.plugin_menu(id).is_none_or(|(_, by)| by != plugin) || self.plugin_shop(id) {
             return Err("the plugin is not showing that player a menu".into());
         }
+        let along = self.players.get(&id).and_then(|p| self.goes_along(id, p.menu.kind));
         let Some(p) = self.players.get_mut(&id) else { return Err("that player is not online".into()) };
         let mut rest = ItemStack::EMPTY;
         if p.snap.edition == Edition::Bedrock {
@@ -54,7 +55,7 @@ impl Sim {
         if !pictures.is_empty() {
             p.send(Event::MenuPictures(pictures));
         }
-        p.send(Event::OpenScreen { window, kind, block: None, title: Some(title.clone()), entity: None });
+        p.send(Event::OpenScreen { window, kind, block: None, title: Some(title.clone()), entity: along });
         if let Some(open) = self.plugins.screens.menus.get_mut(&id) {
             (open.window, open.title) = (window, title);
         }

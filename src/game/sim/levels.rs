@@ -644,7 +644,9 @@ impl Sim {
         self.mobs.seen.remove(&id);
         self.mobs.grips.remove(&id);
         self.mobs.shades.forget(id);
-        self.mobs.solids.feet.remove(&id);
+        if self.mobs.solids.feet.remove(&id).is_some_and(|f| f.stands_still()) {
+            self.broadcast(Event::StandsAboard { id, on: false });
+        }
         // (What was over their head stays behind; there is another where they come to.)
         if let Some(p) = self.players.get_mut(&id) {
             p.lid = None;

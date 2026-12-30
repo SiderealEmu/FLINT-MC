@@ -12,7 +12,7 @@ use crate::game::mob::types_gen::{attr, id as ty, meta};
 use crate::game::mob::{self, SpawnReason};
 use crate::game::physics::Aabb;
 use crate::plugin::{self as pl, Ev, Host};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 type P3 = [f64; 3];
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
@@ -496,70 +496,157 @@ fn clicks_reach_its_blocks() {
     assert_eq!(c.pos[1], -60.0);
 }
 
+/// A Bedrock client. The floor it sees is that of two ticks ago, and so is what it hears.
+struct Bedrock {
+    id: i32,
+    raft: i32,
+    rx: Rx,
+    pos: P3,
+    vel: P3,
+    grounded: bool,
+    floor: f64,
+    /// What is under way: the floor, the speeds and the questions of a tick.
+    news: VecDeque<(f64, Vec<P3>, Vec<u32>)>,
+    /// It says what it has seen.
+    answers: bool,
+    aboard: Option<bool>,
+}
+
+impl Bedrock {
+    fn new(s: &mut Sim, raft: i32, at: P3) -> Bedrock {
+        let (id, rx) = join(s, at);
+        s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+        let news = (0..2).map(|_| (at[1], vec![], vec![])).collect();
+        Bedrock { id, raft, rx, pos: at, vel: [0.0; 3], grounded: true, floor: at[1], news, answers: true, aboard: None }
+    }
+
+    /// One tick, in which it hears of so many of the server's.
+    fn step(&mut self, s: &mut Sim, walk: f64, jump: bool, hears: usize) -> Option<(P3, u32)> {
+        use crate::game::mob::vehicle::boat::key;
+        let keys = if jump { key::JUMP } else { 0 } | if walk < 0.0 { key::DOWN } else { 0 };
+        s.players.get_mut(&self.id).unwrap().ride_keys = keys;
+        tick(s);
+        let (mut heard, mut asked) = (Vec::new(), Vec::new());
+        while let Ok(ev) = self.rx.try_recv() {
+            match &*ev {
+                Event::Impulse(v) => heard.push(*v),
+                Event::Stamp(n) => asked.push(*n),
+                Event::StandsAboard { id, on } if *id == self.id => self.aboard = Some(*on),
+                Event::MobsShown(l) => assert!(l.iter().all(|m| m.ty != ty::SHULKER), "crates are for Java"),
+                _ => {}
+            }
+        }
+        self.news.push_back((s.mobs.list[&self.raft].pos[1] + 0.5, heard, asked));
+        for _ in 0..hears.min(self.news.len()) {
+            let (floor, heard, asked) = self.news.pop_front().unwrap();
+            self.floor = floor;
+            if let Some(v) = heard.last() {
+                self.vel = *v;
+            }
+            asked.into_iter().filter(|_| self.answers).for_each(|n| s.saw_tick(self.id, n));
+        }
+        let (pos, vel) = (&mut self.pos, &mut self.vel);
+        if jump && self.grounded {
+            vel[1] = 0.42;
+        }
+        vel[2] += walk * if self.grounded { 0.098 } else { 0.0196 };
+        (0..3).for_each(|i| pos[i] += vel[i]);
+        self.grounded = pos[1] <= self.floor && vel[1] <= 0.0 || pos[1] < self.floor;
+        if self.grounded {
+            (pos[1], vel[1]) = (self.floor, 0.0);
+        }
+        let keeps = if self.grounded { 0.546 } else { 0.91 };
+        *vel = [vel[0] * keeps, (vel[1] - 0.08) * 0.98, vel[2] * keeps];
+        let at = Pos { x: pos[0], y: pos[1], z: pos[2], yaw: 0.0, pitch: 0.0, on_ground: self.grounded };
+        s.moved(self.id, at);
+        s.mobs.solids.feet.get(&self.id).and_then(|f| f.on).map(|o| (o.place(), o.air))
+    }
+}
+
 /// A Bedrock client gets the blocks as solid as boats and is told how fast its player goes:
 /// they stay where they stand on it, or nearly, and can walk and jump.
 #[test]
 fn bedrock_players_go_along() {
     let mut s = world("solid_bedrock");
-    for (v, degrees) in [([0.3, 0.0, 0.0], 0.0), ([0.0, 0.2, 0.0], 0.0), ([0.0, -0.2, 0.0], 0.0), ([0.0; 3], 3.0), ([0.1, 0.1, 0.1], 0.0)] {
+    let ways = [([0.3, 0.0, 0.0], 0.0), ([0.0, 0.2, 0.0], 0.0), ([0.0, -0.2, 0.0], 0.0), ([0.0; 3], 3.0), ([0.1, 0.1, 0.1], 0.0)];
+    // (Those who share a screen are not asked what they have seen.)
+    for ((v, degrees), answers) in ways.into_iter().flat_map(|w| [(w, true), (w, false)]) {
         let start = [0.5, if v[1] < 0.0 { -20.5 } else { -57.5 }, 0.5];
         let raft = raft(&mut s, start, 6);
-        let (id, mut rx) = join(&mut s, [0.5, start[1] + 0.5, 1.5]);
-        s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
-        let (mut pos, mut vel, mut grounded) = ([0.5, start[1] + 0.5, 1.5], [0.0f64; 3], true);
-        // The floor it sees is that of two ticks ago, and so is what it hears.
-        let (mut floors, mut news): (VecDeque<f64>, VecDeque<Vec<P3>>) = ([start[1] + 0.5; 2].into(), [vec![], vec![]].into());
-        let mut step = |s: &mut Sim, walk: f64, jump: bool| {
-            tick(s);
-            let mut heard = Vec::new();
-            while let Ok(ev) = rx.try_recv() {
-                match &*ev {
-                    Event::Impulse(v) => heard.push(*v),
-                    Event::MobsShown(l) => assert!(l.iter().all(|m| m.ty != ty::SHULKER), "crates are for Java"),
-                    _ => {}
-                }
-            }
-            news.push_back(heard);
-            floors.push_back(s.mobs.list[&raft].pos[1] + 0.5);
-            let floor = floors.pop_front().unwrap();
-            if let Some(v) = news.pop_front().unwrap().last() {
-                vel = *v;
-            }
-            if jump && grounded {
-                vel[1] = 0.42;
-            }
-            vel[2] += walk * if grounded { 0.098 } else { 0.0196 };
-            (0..3).for_each(|i| pos[i] += vel[i]);
-            grounded = pos[1] <= floor && vel[1] <= 0.0 || pos[1] < floor;
-            if grounded {
-                (pos[1], vel[1]) = (floor, 0.0);
-            }
-            let keeps = if grounded { 0.546 } else { 0.91 };
-            vel = [vel[0] * keeps, (vel[1] - 0.08) * 0.98, vel[2] * keeps];
-            s.moved(id, Pos { x: pos[0], y: pos[1], z: pos[2], yaw: 0.0, pitch: 0.0, on_ground: grounded });
-            s.mobs.solids.feet.get(&id).and_then(|f| f.on).map(|o| (o.place(), o.air))
-        };
-        let what = format!("{v:?} and {degrees} degrees");
-        (0..10).for_each(|_| _ = step(&mut s, 0.0, false));
-        assert_eq!(s.structure_standing(raft), [id]);
+        let mut c = Bedrock::new(&mut s, raft, [0.5, start[1] + 0.5, 1.5]);
+        c.answers = answers;
+        let what = format!("{v:?} and {degrees} degrees, answers: {answers}");
+        (0..10).for_each(|_| _ = c.step(&mut s, 0.0, false, 1));
+        assert_eq!(s.structure_standing(raft), [c.id]);
+        assert_ne!(c.aboard, Some(true), "it does not move yet");
         go(&mut s, raft, v, degrees);
-        let (early, _) = (0..20).map(|_| step(&mut s, 0.0, false)).last().unwrap().unwrap();
-        let on = (0..40).map(|_| step(&mut s, 0.0, false)).last().unwrap();
+        let (early, _) = (0..20).map(|_| c.step(&mut s, 0.0, false, 1)).last().unwrap().unwrap();
+        let on = (0..40).map(|_| c.step(&mut s, 0.0, false, 1)).last().unwrap();
         let (at, air) = on.unwrap_or_else(|| panic!("fell off: {what}"));
-        // (They are on it where it was when they last heard.)
-        assert!(at[0].abs() < 1.3 && (at[2] - 1.0).abs() < 0.6 && air == 0, "{at:?} {air}: {what}");
+        // (Without answers they are on it where it was when they last heard.)
+        let near = if answers { 0.1 } else { 1.3 };
+        assert!(at[0].abs() < near && (at[2] - 1.0).abs() < near.min(0.6) && air == 0, "{at:?} {air}: {what}");
         // (One that turns has turned on when they hear of it: they slip outwards.)
         assert!((at[0] - early[0]).abs() + (at[2] - early[2]).abs() < if degrees != 0.0 { 0.4 } else { 0.1 }, "{early:?} {at:?}: {what}");
+        assert_eq!(c.aboard == Some(true), v[0] != 0.0 || degrees != 0.0, "legs: {what}");
         if v[1] == 0.0 && degrees == 0.0 {
-            let (a, _) = (0..10).map(|_| step(&mut s, -1.0, false)).last().unwrap().unwrap();
-            let (b, _) = (0..10).map(|_| step(&mut s, -1.0, false)).last().unwrap().unwrap();
+            let (a, _) = (0..10).map(|_| c.step(&mut s, -1.0, false, 1)).last().unwrap().unwrap();
+            assert_eq!(c.aboard, Some(false), "they walk");
+            let (b, _) = (0..10).map(|_| c.step(&mut s, -1.0, false, 1)).last().unwrap().unwrap();
             assert!((a[2] - b[2] - 2.159).abs() < 0.3, "{a:?} {b:?}: {what}");
-            (0..10).for_each(|_| _ = step(&mut s, 0.0, false));
-            let high = (0..12).filter_map(|i| step(&mut s, 0.0, i == 0)).map(|o| o.0[1]).fold(0.0, f64::max);
+            (0..10).for_each(|_| _ = c.step(&mut s, 0.0, false, 1));
+            assert_eq!(c.aboard, Some(true), "they stand again");
+            let high = (0..12).filter_map(|i| c.step(&mut s, 0.0, i == 0, 1)).map(|o| o.0[1]).fold(0.0, f64::max);
             assert!((1.5..2.0).contains(&high), "{high}: {what}");
         }
         assert!(Host::remove_entity(&mut *s, raft));
-        s.players.remove(&id);
+        s.players.remove(&c.id);
+        tick(&mut s);
+    }
+}
+
+/// Of two speeds that come at once a Bedrock client keeps the last: who holds no key is brought back to
+/// their place each time, and stays there when the ship stops.
+#[test]
+fn bedrock_players_do_not_slide_to_the_back() {
+    let mut s = world("solid_bedrock_slide");
+    for (n, (v, degrees)) in [([0.3, 0.0, 0.0], 0.0), ([0.15, 0.0, 0.1], 0.0), ([0.2, 0.0, 0.0], 1.0)].into_iter().enumerate() {
+        let start = [0.5, -57.5, 0.5];
+        let raft = raft(&mut s, start, 6);
+        let mut c = Bedrock::new(&mut s, raft, [0.5, -57.0, 1.5]);
+        (0..10).for_each(|_| _ = c.step(&mut s, 0.0, false, 1));
+        let what = format!("{v:?} and {degrees} degrees");
+        let place = |s: &Sim, c: &Bedrock| {
+            let m = &s.mobs.list[&raft];
+            let d = [0, 1, 2].map(|i| c.pos[i] - m.pos[i]);
+            crate::game::turn::turned(crate::game::turn::undone(crate::game::mob::decor::moving::of(m).unwrap().turn), d)
+        };
+        let was = place(&s, &c);
+        go(&mut s, raft, v, degrees);
+        let (mut far, mut sum) = (0.0f64, 0.0);
+        let mut seed = 7u32 + n as u32;
+        for i in 0..600 {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            // Now none, now all there is.
+            let hears = if (seed >> 16) % 4 == 0 { 0 } else { c.news.len() - 1 };
+            let (at, _) = c.step(&mut s, 0.0, false, hears).unwrap_or_else(|| panic!("fell off after {i}: {what}"));
+            if i > 20 {
+                let off = (at[0] - was[0]).hypot(at[2] - was[2]);
+                (far, sum) = (far.max(off), sum + off);
+            }
+        }
+        // (What they miss of a speed they have back within a few ticks. It used to add up.)
+        assert!(far < 1.6 && sum / 580.0 < 0.4, "{far} away from where they stood, {} on average: {what}", sum / 580.0);
+        go(&mut s, raft, [0.0; 3], 0.0);
+        (0..60).for_each(|_| _ = c.step(&mut s, 0.0, false, 1));
+        let at = place(&s, &c);
+        assert!((at[0] - was[0]).hypot(at[2] - was[2]) < 0.05, "{was:?} {at:?}: {what}");
+        assert_eq!(c.aboard, Some(false), "it has stopped");
+        let still = c.pos;
+        (0..20).for_each(|_| _ = c.step(&mut s, 0.0, false, 1));
+        assert_eq!([0, 2].map(|i| (still[i] * 1e3) as i64), [0, 2].map(|i| (c.pos[i] * 1e3) as i64), "at rest");
+        assert!(Host::remove_entity(&mut *s, raft));
+        s.players.remove(&c.id);
         tick(&mut s);
     }
 }

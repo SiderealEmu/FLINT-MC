@@ -626,7 +626,7 @@ impl Dialog {
             [yes, no] if self.asks && yes.hint.is_none() && no.hint.is_none() => {
                 Form::Confirm { title, body, yes: yes.label.to_bedrock(), no: no.label.to_bedrock() }
             }
-            all => Form::Buttons { title, body, buttons: all.iter().map(Button::words).collect(), pictures: self.pictures() },
+            all => Form::Buttons { title, body, buttons: all.iter().map(Button::words).collect(), pictures: self.pictures(), drawn: None },
         }
     }
 

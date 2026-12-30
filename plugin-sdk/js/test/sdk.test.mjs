@@ -369,7 +369,7 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   assert.deepEqual(say('an effect', (s, p) => s.addEffect(p, 'speed', '10s', 1))[0][2], { id: 'speed', amplifier: 1, duration: 200, particles: true })
   for (const time of ['infinite', Infinity, -1]) assert.equal(say('an effect for ever', (s, p) => s.addEffect(p, 'speed', time))[0][2].duration, -1)
   assert.deepEqual(say('other spellings', (s, p) => (s.setGameMode(p, 'Creative'), s.swingArm(p, 'MAIN_HAND'))).map(c => c[2]), ['creative', 'main-hand'])
-  assert.deepEqual(say('a form', (s, p) => s.showForm(p, { title: 'Hi', buttons: ['a'] }))[0][2], { tag: 'buttons', val: { title: 'Hi', body: '', buttons: ['a'], pictures: [] } })
+  assert.deepEqual(say('a form', (s, p) => s.showForm(p, { title: 'Hi', buttons: ['a'] }))[0][2], { tag: 'buttons', val: { title: 'Hi', body: '', buttons: ['a'], pictures: [], drawn: undefined } })
   const rows = `[{ type: 'label', text: 'Hi' }, { type: 'text', label: 'Who?' }, { type: 'select', label: 'Why?', options: ['Lag', 'Spam'], default: 'Spam' }, { type: 'checkbox', label: 'Alone', default: true }, { type: 'slider', label: 'How?', min: 1, max: 9 }]`
   assert.deepEqual(plain(say('rows of a form', eval(`(s, p) => s.showForm(p, { title: 'Hi', fields: ${rows} })`))[0][2].val.fields), [
     { tag: 'label', val: 'Hi' },
@@ -716,7 +716,7 @@ test('buttons with their pictures, and fields under other names', async () => {
   assert.deepEqual(calls[0], ['showForm', 7, { tag: 'buttons', val: form }])
   assert.deepEqual(calls[1][2].val.pictures, [{ tag: 'item', val: 'bread' }])
   assert.deepEqual(calls.slice(2).map(call => call[2]), [
-    'showForm: form.buttons has "content", which means nothing there: did you mean body? It can have title, body, buttons, pictures',
+    'showForm: form.buttons has "content", which means nothing there: did you mean body? It can have title, body, buttons, pictures, drawn',
     'showForm: form.buttons.buttons[0] has "image", which means nothing there: did you mean picture? It can have text, picture',
     'showForm: form is { title }, not one of buttons, confirm, input (showForm takes player, form)',
     'showForm: form.confirm has "message", which means nothing there: did you mean body? It can have title, body, yes, no',

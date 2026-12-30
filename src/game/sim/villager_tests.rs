@@ -279,6 +279,26 @@ fn villagers_sleep_in_their_beds_at_night_and_get_up_in_the_morning() {
     assert_eq!(free(&t, bed), 0, "and keeps it as its home");
 }
 
+/// One that sleeps when its chunk comes in is shown lying the way its bed does from the first moment,
+/// also far from everybody, where it does not tick (Bedrock players saw it float above the bed).
+#[test]
+fn a_villager_loaded_asleep_is_shown_lying_as_its_bed_does() {
+    let mut t = setup("villager-loaded-asleep", 13000);
+    let bed = [-4, -60, 4];
+    let v = sleeper(&mut t, bed);
+    assert!(run_until(&mut t, 200, |t| asleep(t, v).is_some()), "it never went to bed");
+    let facing = t.mobs.list[&v].data.snapshot().bed_facing;
+    assert!(facing.is_some());
+    let c = crate::game::mob::save::save(&t.mobs.list[&v]);
+    t.mobs.list.remove(&v);
+    let back = t.load_with_passengers(&c).unwrap();
+    let shown = crate::game::mob::track::spawn(&t.mobs.list[&back]);
+    assert_eq!(shown.data.bed_facing, facing);
+    // The same when a command has its data read again.
+    assert!(t.load_mob_nbt(back, &c));
+    assert_eq!(t.mobs.list[&back].data.snapshot().bed_facing, facing);
+}
+
 #[test]
 fn a_sleeping_villager_wakes_when_hurt_or_kicked_out_and_sleeps_on_over_a_save() {
     let mut t = setup("villager-wake", 13000);

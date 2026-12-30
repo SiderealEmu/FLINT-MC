@@ -138,10 +138,6 @@ pub(crate) fn state_string(state: u16) -> String {
     s
 }
 
-fn same_picture(a: &pl::ScreenPicture, b: &pl::ScreenPicture) -> bool {
-    (a.width, a.height, a.corner as u8, a.x, a.y) == (b.width, b.height, b.corner as u8, b.x, b.y) && a.pixels == b.pixels
-}
-
 /// Whoever says 50 for a half is told, once: a bar goes from 0 to 1. (A little more comes of dividing.)
 fn part_of_whole(what: &str, part: f32) {
     if part >= 2.0 {
@@ -472,7 +468,7 @@ fn game_form(f: pl::Form) -> form::Form {
     match f {
         pl::Form::Buttons(b) => {
             let pictures = b.pictures.into_iter().map(|p| p.map(Picture::from)).collect();
-            form::Form::Buttons { title: b.title, body: b.body, buttons: b.buttons, pictures }
+            form::Form::Buttons { title: b.title, body: b.body, buttons: b.buttons, pictures, drawn: b.drawn.map(|d| Box::new(form::Drawn(d))) }
         }
         pl::Form::Confirm(c) => form::Form::Confirm { title: c.title, body: c.body, yes: c.yes, no: c.no },
         pl::Form::Input(i) => form::Form::Input {
@@ -1003,7 +999,7 @@ impl Sim {
         if self.server_menu_paged(id, number, &raw) {
             return;
         }
-        let Some(open) = self.plugins.screens.forms.get(&id) else { return };
+        let Some(open) = self.plugins.screens.forms.get(&id) else { return self.drawn_form_over(id) };
         if open.number != number {
             return;
         }
@@ -1034,6 +1030,18 @@ impl Sim {
         }
         let Some(p) = self.api_player(id) else { return };
         self.with_plugins(|rt, h| rt.on_form_response(h, plugin, &p, number, &answer));
+        // What a plugin draws stays on the screen until something else comes in its place.
+        self.drawn_form_over(id);
+    }
+
+    /// Take the drawn screen away that a player answered, if nothing else was shown since.
+    fn drawn_form_over(&mut self, id: i32) {
+        if !self.plugins.screens.forms.contains_key(&id)
+            && self.plugins.screens.drawn.remove(&id)
+            && let Some(p) = self.players.get(&id)
+        {
+            p.send(Event::CloseForm);
+        }
     }
 
     /// Put a form on a player's screen. Its number.
@@ -1048,7 +1056,11 @@ impl Sim {
         self.plugins.dialogs.open.remove(&id);
         self.plugins.screens.next += 1;
         let number = self.plugins.screens.next;
+        self.plugins.screens.drawn.remove(&id);
         if let Some(p) = self.players.get(&id) {
+            if form.is_drawn() && p.snap.edition == Edition::Java {
+                self.plugins.screens.drawn.insert(id);
+            }
             p.send(Event::Form { id: number, form: form.clone() });
         }
         self.plugins.screens.forms.insert(id, pl::OpenForm { number, plugin: plugin.to_string(), form });
@@ -1065,6 +1077,7 @@ impl Sim {
             return;
         }
         let open = self.plugins.screens.forms.remove(&id).unwrap();
+        self.plugins.screens.drawn.remove(&id);
         if let Some(p) = self.players.get(&id) {
             p.send(Event::CloseForm);
         }
@@ -1203,6 +1216,7 @@ impl Sim {
 
     /// Take everything plugins show off every screen (they are stopping or reloading).
     pub(super) fn plugin_screens_clear(&mut self) {
+        pl::item_lines::gone(None);
         // Item menus first: closing a screen looks at who shows it.
         let menus: Vec<i32> = self.plugins.screens.menus.keys().copied().collect();
         for id in menus {
@@ -1326,6 +1340,7 @@ impl Sim {
         if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty() && sc.marks.is_empty()) {
             sc.menus.remove(&id);
             sc.forms.remove(&id);
+            sc.drawn.remove(&id);
             sc.no_pages(id);
             sc.bars.remove(&id);
             sc.sidebars.remove(&id);
@@ -3137,6 +3152,10 @@ impl pl::Host for Sim {
         }
     }
 
+    fn hunger(&self, id: i32) -> Option<pl::Hunger> {
+        self.players.get(&id).map(|p| pl::Hunger { food: p.food, saturation: p.saturation, exhaustion: p.exhaustion })
+    }
+
     fn add_exhaustion(&mut self, id: i32, amount: f32) {
         if let Some(p) = self.players.get_mut(&id) {
             p.add_exhaustion(amount);
@@ -4688,11 +4707,15 @@ impl pl::Host for Sim {
         }
         let Some(p) = self.players.get(&id) else { return Err("no such player".into()) };
         let shown = self.plugins.screens.pictures.entry(id).or_default();
-        let full = shown.len() >= 4;
+        // (Those over the bars are counted by themselves: a map does not take their place.)
+        let full = match picture.corner {
+            on @ (pl::ScreenCorner::Hearts | pl::ScreenCorner::HungerBar) => shown.values().filter(|p| p.corner == on).count() >= 2,
+            _ => shown.values().filter(|p| !pictures::on_a_bar(p)).count() >= 4,
+        };
         let key = (plugin.to_string(), name.to_string());
         match shown.get(&key) {
-            Some(old) if same_picture(old, picture) => return Ok(()),
-            None if full => return Err("a player has at most 4 pictures on the screen".into()),
+            Some(old) if pl::pictures::same(old, picture) => return Ok(()),
+            None if full => return Err("a player has at most 4 pictures on the screen, and 2 on each bar".into()),
             _ => {}
         }
         shown.insert(key, picture.clone());
@@ -5038,6 +5061,7 @@ impl pl::Host for Sim {
         self.close_screen(id, !java);
         self.plugins.screens.next += 1;
         let number = self.plugins.screens.next;
+        let along = self.goes_along(id, screen.kind);
         let Some(p) = self.players.get_mut(&id) else { return Err("that player is not online".into()) };
         let window = p.next_window();
         screen.window = window;
@@ -5048,7 +5072,7 @@ impl pl::Host for Sim {
         if !pictures.is_empty() {
             p.send(Event::MenuPictures(pictures));
         }
-        p.send(Event::OpenScreen { window, kind, block: None, title: Some(title.clone()), entity: None });
+        p.send(Event::OpenScreen { window, kind, block: None, title: Some(title.clone()), entity: along });
         let hand_over = matches!(menu.keeping, pl::MenuKeeping::HandOver);
         self.plugins.screens.menus.insert(id, pl::OpenMenu { number, plugin: plugin.to_string(), window, hand_over, title });
         self.resync(id);

@@ -51,6 +51,8 @@ pub mod formula;
 pub mod hung;
 pub mod impact;
 pub mod in_hand;
+pub mod item_boards;
+pub mod item_lines;
 pub mod item_looks;
 pub mod item_uses;
 mod java;
@@ -878,6 +880,9 @@ pub trait Host {
     fn set_game_mode(&mut self, id: i32, mode: GameMode);
     fn set_health(&mut self, id: i32, health: f32);
     fn set_food(&mut self, id: i32, food: u8);
+    fn hunger(&self, id: i32) -> Option<Hunger> {
+        None
+    }
     /// (The speed is finite and 0 to 10.)
     fn set_flight(&mut self, id: i32, flight: Flight) {}
     fn flight(&self, id: i32) -> Option<Flight> {
@@ -2182,6 +2187,9 @@ pub type Marks = std::collections::BTreeMap<i32, std::collections::BTreeMap<(Str
 #[derive(Default)]
 pub struct Screens {
     pub forms: std::collections::BTreeMap<i32, OpenForm>,
+    /// Who has a screen before them that a plugin draws. Java's game leaves it there when they
+    /// answer, until it is told otherwise.
+    pub drawn: std::collections::BTreeSet<i32>,
     pub menus: std::collections::BTreeMap<i32, OpenMenu>,
     /// Boss bars by (plugin, the plugin's name for the bar): the id clients know the bar
     /// by, and how it looks.

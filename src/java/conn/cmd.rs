@@ -34,7 +34,7 @@ fn put_number_format(b: &mut Vec<u8>, f: &Option<Tag>) {
     }
 }
 
-fn put_text(b: &mut Vec<u8>, t: &Text) {
+pub(super) fn put_text(b: &mut Vec<u8>, t: &Text) {
     t.write_java(b);
 }
 
@@ -126,6 +126,8 @@ impl Play {
         if overlay {
             self.above_hotbar(text);
         }
+        let with = if overlay { self.with_low(text) } else { None };
+        let text = with.as_ref().unwrap_or(text);
         if self.chat_mode != 2 || overlay {
             self.raw_system_chat(text, overlay);
         }
@@ -411,6 +413,9 @@ impl Play {
                 };
                 if let TitleKind::ActionBar = kind {
                     self.above_hotbar(text);
+                    if let Some(with) = self.with_low(text) {
+                        return self.c.send(id, |b| put_text(b, &with));
+                    }
                 }
                 self.c.send(id, |b| put_text(b, text));
             }
@@ -794,9 +799,11 @@ impl Play {
                 }
             }
             CmdEvent::Pictures(list) => {
-                if let Some(op) = pictures::change(list, self.bossbars.has(&pictures::BAR)) {
+                let top: Vec<_> = list.iter().filter(|p| !pictures::on_a_bar(p)).cloned().collect();
+                if let Some(op) = pictures::change(&top, self.bossbars.has(&pictures::BAR)) {
                     self.change_bar(&pictures::BAR, &op);
                 }
+                self.show_low(list);
             }
             CmdEvent::Fade(_) => {} // Bedrock's
             CmdEvent::FullPicture(p) => self.full_picture(p.as_ref()),

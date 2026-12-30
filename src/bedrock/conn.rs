@@ -56,6 +56,7 @@ mod steps;
 mod survival;
 mod trade;
 mod tune;
+use tune::Asked;
 mod unveil;
 pub use decor::frame_block;
 pub use resume::{Parked, resume_relayed};
@@ -137,6 +138,13 @@ static VOXEL_SHAPES_RAW: &[u8] = include_bytes!("../../assets/bedrock_voxel_shap
 /// Recorded from Bedrock Dedicated Server 1.26.71.1 with `tools/nethernet_bot blocks`.
 static BLOCK_DEFINITIONS: &[u8] = include_bytes!("../../assets/bedrock_block_definitions.bin");
 
+fn creative_batch(d: &mut Deflater) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.uvar(CREATIVE_CONTENT);
+    b.extend_from_slice(&super::item::creative_content());
+    compress_one(d, &b)
+}
+
 /// Data shared by all Bedrock connections, built once.
 pub struct Shared {
     /// Xbox Live token signing keys (online mode only).
@@ -149,7 +157,8 @@ pub struct Shared {
     /// somebody spoke them.
     item_registries: parking_lot::Mutex<BTreeMap<String, Vec<u8>>>,
     biomes: Vec<u8>,
-    creative: Vec<u8>,
+    /// The creative inventory, with the lines plugins put below items' names (`item_lines::state`).
+    creative: parking_lot::Mutex<(u64, Vec<u8>)>,
     ahead: ahead::Ahead,
 }
 
@@ -162,9 +171,6 @@ impl Shared {
         let mut d = Deflater::new(9);
         let oidc = cfg.online_mode.then(|| Arc::new(super::auth::OidcKeys::new(super::VERSION_NAME)));
         let encrypt_offline = std::env::var("FLINT_TEST_BEDROCK_ENCRYPTION").is_ok_and(|v| v == "1");
-        let mut creative = Vec::new();
-        creative.uvar(CREATIVE_CONTENT);
-        creative.extend_from_slice(&super::item::creative_content());
         // (Everybody gets these too: made now, before somebody waits for them.)
         super::recipes::table();
         Self {
@@ -173,9 +179,18 @@ impl Shared {
             item_registry: item_registry_in(&mut d, "en_us"),
             item_registries: Default::default(),
             biomes: compress_one(&mut d, &biomes),
-            creative: compress_one(&mut d, &creative),
+            creative: parking_lot::Mutex::new((crate::plugin::item_lines::state(), creative_batch(&mut d))),
             ahead: ahead::Ahead::new(cfg.bedrock.quick_join),
         }
+    }
+
+    fn creative(&self) -> Vec<u8> {
+        let state = crate::plugin::item_lines::state();
+        let mut made = self.creative.lock();
+        if made.0 != state {
+            *made = (state, creative_batch(&mut Deflater::new(9)));
+        }
+        made.1.clone()
     }
 
     /// The ItemRegistry batch for a player whose game has this language. (The game takes what
@@ -498,7 +513,7 @@ struct Conn {
     tp_wait: Option<(Pos, u8)>,
     /// The latency questions on their way, oldest first: the anti-cheat's with their stamp
     /// (`Event::Fence`), None for the others.
-    pings: std::collections::VecDeque<Option<u32>>,
+    pings: std::collections::VecDeque<Asked>,
     /// The client's ticks as the anti-cheat counts them.
     clock: crate::game::guard::ClientClock,
     /// How often the game put the player somewhere (`Event::places`), as told by its events.
@@ -518,6 +533,10 @@ struct Conn {
     own_swirls: i64,
     /// Whether the client was told last that its own player crawls.
     own_crawl: bool,
+    /// How big the client knows its own player to be (the `scale` attribute).
+    own_scale: f32,
+    /// The client has its player in a bed.
+    abed: bool,
     /// Something of the own body changed before the player was in the world: told once it is.
     own_late: bool,
     jump_effect: Option<(u8, i32, u8, std::time::Instant)>,
@@ -789,6 +808,8 @@ impl Conn {
             jump_effect: None,
             own_swirls: 0,
             own_crawl: false,
+            own_scale: 1.0,
+            abed: false,
             own_late: false,
             air: MAX_AIR,
             look: Default::default(),
@@ -1634,10 +1655,11 @@ impl Conn {
             (Stage::Playing, NETWORK_STACK_LATENCY) => {
                 // (Answers come in the order of the questions.)
                 match self.pings.pop_front() {
-                    Some(Some(stamp)) => {
+                    Some(Asked::Fence(stamp)) => {
                         self.acts_now();
                         self.game.send(ToGame::Fenced { id: self.id, stamp });
                     }
+                    Some(Asked::Stamp(stamp)) => self.game.send(ToGame::Stamp { id: self.id, stamp }),
                     _ if self.fake_chest_answer() => {}
                     _ => self.latency_answer(),
                 }
@@ -1846,7 +1868,7 @@ impl Conn {
         self.recipes_due.get_or_insert_with(Instant::now);
         self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_PLAYER_SPAWN));
         self.flush_batch();
-        let creative = self.shared.creative.clone();
+        let creative = self.shared.creative();
         self.send_raw_batch(creative);
     }
 
@@ -2351,7 +2373,7 @@ impl Conn {
             b.f32_le(p.pos.yaw); // head yaw
             super::item::write_instance(b, &p.equipment[0], 0); // held item
             b.zz32(gm);
-            put_player_metadata(b, p.shown_name.as_ref().unwrap_or(&p.name), &body, p.look.bedrock);
+            put_player_metadata(b, p.shown_name.as_ref().unwrap_or(&p.name), &body, survival::scale_of(p), p.look.bedrock);
             b.uvar(0); // entity properties: ints
             b.uvar(0); // floats
             // Ability data
@@ -3489,6 +3511,9 @@ impl Conn {
             });
         }
         self.own_data();
+        if respawn {
+            self.own_new_body();
+        }
         if Dim::all().any(|d| !d.is_vanilla()) {
             self.tell_last_death(); // it may not count where two are one to the client
         }
@@ -4253,7 +4278,9 @@ impl Conn {
             Event::Attributes { id, list, speed } if *id == self.id => {
                 self.speed_event(*speed, list);
                 self.jump_event(list);
+                self.own_scale_event(list);
             }
+            Event::Attributes { id, list, .. } => self.other_scale_event(*id, list),
             Event::Look { id, look } | Event::LookAgain { id, look } => self.look_event(*id, look.clone()),
             Event::Air { air } => self.air_event(*air),
             Event::Totem { id } => self.totem_event(*id),
@@ -4361,8 +4388,9 @@ impl Conn {
             }
             Event::Impulse(v) => self.velocity_event(self.id, *v),
             Event::Together(list) => list.iter().for_each(|e| self.event(e)),
-            Event::Stamp(_) | Event::ShoveNobody(_) => {} // Java only
-            Event::Fence(n) => self.ask_when_seen(*n),
+            Event::ShoveNobody(_) => {} // Java only
+            Event::Stamp(n) => self.ask_when_seen(Asked::Stamp(*n)),
+            Event::Fence(n) => self.ask_when_seen(Asked::Fence(*n)),
             Event::MountImpulse { id, push: _, vel } | Event::MountVelocity { id, vel } => self.velocity_event(*id, *vel),
             Event::GameEvent { event, value: _ } => self.game_event(*event),
             Event::Cooldown { group, ticks } => {
@@ -4469,6 +4497,7 @@ impl Conn {
                 });
             }
             Event::PlayerMove { id, play } => self.player_move(*id, *play),
+            Event::StandsAboard { id, on } => self.stands_aboard(*id, *on),
             Event::OwnBody { shown } => self.show_own_body(*shown),
             Event::Fogs(fogs) => self.lay_fogs(fogs.clone()),
             Event::ToMod { .. } => {}
@@ -4559,11 +4588,10 @@ fn list_entry(p: &PlayerSnapshot) -> Listed {
 
 /// An empty ItemInstance.
 /// The entity metadata a player body needs: flags, name tag, air and its size.
-fn put_player_metadata(b: &mut Vec<u8>, name: &str, body: &survival::Body, effects: i64) {
-    use survival::{KEY_FLAGS_TWO, KEY_HEIGHT, KEY_WIDTH};
+fn put_player_metadata(b: &mut Vec<u8>, name: &str, body: &survival::Body, scale: f32, effects: i64) {
+    use survival::{KEY_FLAGS_TWO, KEY_HEIGHT, KEY_SCALE, KEY_WIDTH};
     const KEY_NAME: u32 = 4;
     const KEY_AIR: u32 = 7;
-    const KEY_SCALE: u32 = 38;
     const KEY_MAX_AIR: u32 = 42;
     const KEY_ALWAYS_SHOW_NAME: u32 = 81;
     b.uvar(10);
@@ -4574,7 +4602,7 @@ fn put_player_metadata(b: &mut Vec<u8>, name: &str, body: &survival::Body, effec
     meta(b, KEY_AIR, META_T_I16);
     b.i16_le(300);
     meta(b, KEY_SCALE, META_T_F32);
-    b.f32_le(1.0);
+    b.f32_le(scale);
     meta(b, KEY_MAX_AIR, META_T_I16);
     b.i16_le(300);
     meta(b, KEY_WIDTH, META_T_F32);

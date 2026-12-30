@@ -46,7 +46,8 @@ impl Play {
         if self.new_mount.as_ref().is_some_and(|m| self.entities.contains(&m.vehicle) || self.mobs.contains(&m.vehicle))
             && let Some(above) = self.new_mount.take().and_then(|m| m.above)
         {
-            self.raw_system_chat(&above, true);
+            let with = self.with_low(&above);
+            self.raw_system_chat(with.as_ref().unwrap_or(&above), true);
         }
     }
 }

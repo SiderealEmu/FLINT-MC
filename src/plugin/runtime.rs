@@ -50,7 +50,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.154.0";
+pub const API_VERSION: &str = "0.156.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -799,11 +799,18 @@ fn no_sleep(linker: &mut Linker<State>) -> wasmtime::Result<()> {
 /// themselves, but the server would, which keeps files there for them (`storage.json`).
 fn no_links(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     use wasmtime_wasi::p2::bindings::sync::filesystem::types::{Descriptor, ErrorCode};
-    linker.allow_shadowing(true);
     type Asked = (wasmtime::component::Resource<Descriptor>, String, String);
-    linker
-        .instance("wasi:filesystem/types@0.2.12")?
-        .func_wrap("[method]descriptor.symlink-at", |_, _: Asked| Ok((Err::<(), _>(ErrorCode::NotPermitted),)))?;
+    let refuse = |linker: &mut Linker<State>| {
+        let mut files = linker.instance("wasi:filesystem/types@0.2.12")?;
+        files.func_wrap("[method]descriptor.symlink-at", |_, _: Asked| Ok((Err::<(), _>(ErrorCode::NotPermitted),)))
+    };
+    // (There has to be such a call already. If a newer wasmtime has it under another name, this one
+    // would take the place of none, and nobody would notice.)
+    if refuse(linker).is_ok() {
+        wasmtime::bail!("wasmtime's own call that makes links has another name now: see no_links");
+    }
+    linker.allow_shadowing(true);
+    refuse(linker)?;
     linker.allow_shadowing(false);
     Ok(())
 }
@@ -1273,6 +1280,7 @@ impl Runtime {
                 out.blocks.extend(c.blocks.into_iter().map(|b| (p.info.id.clone(), b)));
                 out.icons.extend(c.icons.into_iter().map(|ic| (p.info.id.clone(), ic)));
                 out.menu_pictures.extend(c.menu_pictures.into_iter().map(|m| (p.info.id.clone(), m)));
+                out.item_boards.extend(c.item_boards.into_iter().map(|b| (p.info.id.clone(), b)));
                 out.models.extend(c.models.into_iter().map(|m| (p.info.id.clone(), m)));
                 if out.leaves.is_none() {
                     out.leaves = c.leaves_in_wind.map(|l| (p.info.id.clone(), l));
@@ -4476,6 +4484,14 @@ impl server::Host for State {
 
     fn set_food(&mut self, player: i32, food: u8) {
         self.meeting(player).set_food(player, food.min(20))
+    }
+
+    fn get_hunger(&mut self, player: i32) -> Option<Hunger> {
+        self.meeting(player).hunger(player)
+    }
+
+    fn set_item_lines(&mut self, item: String, lines: Vec<String>) -> Result<(), String> {
+        super::item_lines::set(&self.id, &item, lines)
     }
 
     fn respawn_point(&mut self, player: i32) -> Option<Location> {
