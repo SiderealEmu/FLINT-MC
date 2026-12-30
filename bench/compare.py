@@ -793,21 +793,7 @@ def standing(newest):
 it had the shortest ticks and used the least CPU and memory of all servers that did the whole work. The others were {others}."""
     else:
         text = f'Flint next to {others}, on {where}. The best of each row is bold.'
-    import stress  # (which needs this file, too)
-    limits = []
-    if found := results_of(HOME, 'stress'):
-        lost, scenes = stress.lost(found[0])
-        there = [in_text(s) for s in stress.SERVERS if s in found[0]['results'] and s != 'flint']
-        if lost:
-            who = '; '.join(f"{title} ({'all of them' if len(better) == len(there) else words([in_text(s) for s in better])})" for title, better in lost)
-            limits.append(f'In {len(lost)} of the {scenes} [stress scenes](docs/stress.md), measured with {words(there)}, another server is faster: {who}.')
-    if LIBRARY in home['results']:
-        limits.append('[Minestom](docs/benchmarks.md#next-to-a-library-minestom) has shorter ticks on flat land. It is a library to build a server with, not one to play vanilla on.')
-    out = [textwrap.fill(' '.join(text.split()), 100, break_long_words=False, break_on_hyphens=False)]
-    if limits:
-        out.append("It is our own benchmark, and Flint doesn't win everything:")
-        out.append('\n'.join(textwrap.fill(l, 100, initial_indent='- ', subsequent_indent='  ', break_long_words=False, break_on_hyphens=False) for l in limits))
-    return '\n\n'.join(out)
+    return textwrap.fill(' '.join(text.split()), 100, break_long_words=False, break_on_hyphens=False)
 
 def rivals(doc):
     """The names of the full servers that Flint was measured with."""
