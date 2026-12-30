@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 static RAW: &[u8] = include_bytes!("../../assets/block_sounds.bin");
 
 /// One block sound set. Sound events are Java names without `minecraft:`, "" when absent.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 #[allow(dead_code)] // break, place, hit and fall sounds: for block sounds next
 pub struct BlockSounds {
     pub name: &'static str,

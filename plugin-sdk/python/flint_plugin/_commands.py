@@ -202,6 +202,10 @@ def call_name(run) -> str:
 _levels = {"everyone": 0, "everybody": 0, "all": 0, "true": 0, "op": 2, "ops": 2, "operator": 2, "operators": 2, "admin": 4, "admins": 4, "false": 4}
 
 
+# What somebody calls who runs a command, even if they say that it is a text.
+_runners = {"player", "sender", "call", "who", "source", "ctx", "context", "user", "p", "executor", "caller"}
+
+
 class Command:
     def __init__(self, run, name=None, *, description=None, usage=None, aliases=(), op_level=0, op=False, permission=None, default=None, complete=None, forms=None, cooldown=0):
         self.run = run
@@ -224,7 +228,7 @@ class Command:
         self.ways = [[*self.words[:-1], word] for word in (self.words[-1], *([aliases] if isinstance(aliases, str) else aliases))] if self.words else [[]]
         #: Itself, and all that is behind it.
         self.parts = [self]
-        self.completes = complete
+        self.completes, self.completes_of = complete, {}
         self.__doc__ = run.__doc__
         takes = [*inspect.signature(run, eval_str=True).parameters.values()]
         #: The first is who runs it. (`def rules():` need not know.)
@@ -232,7 +236,10 @@ class Command:
         #: `def heal(player: Player)` is given the player, and nobody else can run it. With `Player | None` they can.
         #: (`def heal(player)` means the same.)
         of = next((Player if first.annotation is _EMPTY and first.name == "player" else first.annotation for first in self.who), None)
-        if _one(of) in (int, float, str, bool) or typing.get_origin(_one(of)) is typing.Literal:
+        if (_one(of) in (int, float, str, bool) or typing.get_origin(_one(of)) is typing.Literal) and self.who[0].name not in _runners:
+            # (`def heal(amount: int = 5)` need not know who runs it either.)
+            self.who, self.params, of = [], takes, None
+        elif _one(of) in (int, float, str, bool):
             raise TypeError(f"the first parameter of a command is who runs it, and `{self.who[0]}` comes after that: `def {run.__name__}(player, {self.who[0]})`")
         self.for_player, self.for_players = _one(of) is Player, of is Player
         self.kinds = [str if p.annotation is _EMPTY else p.annotation for p in self.params]
@@ -269,8 +276,23 @@ class Command:
         server.refuse(f"You may not use /{self.name}")
         return True
 
-    def complete(self, run):
-        """`@home.complete` before a function: it gives the words that could stand where the last of `args` is."""
+    def complete(self, run=None):
+        """`@home.complete` before a function: it gives the words that could stand where the last of `args` is. It may take the
+        `call`, the `player` and what is `typed` so far. `@home.complete("name")` is for one parameter only."""
+        if run is None:
+            return self.complete
+        if isinstance(run, str):
+            of = next((p for p in self.params if run in (p.name, _named(p))), None)
+            if of is None:
+                raise TypeError(f"@{self.run.__name__}.complete({run!r}): what is typed for /{self.name} is {', '.join(p.name for p in self.params) or 'nothing'}")
+
+            def completes(run):
+                self.completes_of[of.name] = run
+                return run
+
+            return completes
+        if not callable(run):
+            raise TypeError(f"@{self.run.__name__}.complete stands above a function that gives the words that could stand there: `def words(call): return [...]`")
         self.completes = run
         return run
 
@@ -390,11 +412,18 @@ class Command:
 
     def candidates(self, call: CommandCall):
         call.args = call.args[len(self.words) :]
-        if self.completes:
-            return self.completes(call)
         at = max(len(call.args) - 1, 0)
-        if self.params and self.params[-1].kind is inspect.Parameter.VAR_POSITIONAL:
+        if self.params and (self.params[-1].kind is inspect.Parameter.VAR_POSITIONAL or self.params[-1].name in self.completes_of):
             at = min(at, len(self.params) - 1)
+        if run := at < len(self.params) and self.completes_of.get(self.params[at].name) or self.completes:
+            # (`def words(): ...`, `def words(text): ...`, `def words(player, typed): ...`)
+            words, given = ("text", "word", "typed", "prefix", "current", "partial", "incomplete"), []
+            for p in inspect.signature(run).parameters.values():
+                for_player = p.name == "player" or p.annotation in (Player, "Player")
+                if for_player and not call.player:
+                    return []
+                given.append((call.args[-1] if call.args else "") if p.name in words else call.player if for_player else call)
+            return run(*given)
         return _choices(self.kinds[at], call.args[at] if at < len(call.args) else "") if at < len(self.params) else []
 
 

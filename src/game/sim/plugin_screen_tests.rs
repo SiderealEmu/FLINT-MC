@@ -112,7 +112,9 @@ fn a_player_has_one_form_and_only_its_answers_count() {
     // A button it has: answered, and that was that.
     s.plugin_form_answer(id, 1, Raw::Bedrock(Some("1".into())));
     assert!(s.plugins.screens.forms.is_empty());
+    // An answer to one that nobody knows: whatever is still on the screen goes. (A drawn one from before a live update is.)
     s.plugin_form_answer(id, 1, Raw::Bedrock(Some("1".into())));
+    assert_eq!(forms(&drain(&mut rx)), ["close"]);
 
     // A new form closes the one before it on the player's screen.
     assert_eq!(s.show_form("menus", id, menu("Second")), Ok(2));

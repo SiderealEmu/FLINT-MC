@@ -308,6 +308,11 @@ pub fn block_problem(elements: &[Element]) -> Option<String> {
             }
         }
     }
+    reach_problem(lo, hi)
+}
+
+/// The same for what reaches from the one corner to the other.
+pub fn reach_problem(lo: [f32; 3], hi: [f32; 3]) -> Option<String> {
     // A hair of room for what turning a box rounds.
     let room = BLOCK_REACH + 0.01;
     let middle = [8.0, 0.0, 8.0];
@@ -623,13 +628,13 @@ fn steps(m: &Model) -> Option<Steps> {
 /// Where a face's picture starts on Bedrock, and how far it goes. On a block (`flipped`) up
 /// and down faces lie the other way round than in Java, on an entity they lie the same way; a
 /// picture turned by half a turn is drawn from its other corner.
-fn lay(at: [f32; 2], size: [f32; 2], flipped: bool, rotation: u16) -> ([f32; 2], [f32; 2]) {
+pub fn lay(at: [f32; 2], size: [f32; 2], flipped: bool, rotation: u16) -> ([f32; 2], [f32; 2]) {
     if flipped != (rotation == 180) { ([at[0] + size[0], at[1] + size[1]], [-size[0], -size[1]]) } else { (at, size) }
 }
 
 /// A face's place in its picture as Bedrock has it, and with a quarter turn as Java says it (which takes a newer format of the
 /// file: `format_of`).
-fn face_of((at, size): ([f32; 2], [f32; 2]), rotation: u16) -> Json {
+pub fn face_of((at, size): ([f32; 2], [f32; 2]), rotation: u16) -> Json {
     let mut out = json!({ "uv": at, "uv_size": size });
     if quarter(rotation) {
         out["uv_rotation"] = json!(rotation);

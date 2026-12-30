@@ -70,6 +70,8 @@ def _own_id():
 def _fits(name, what, wanted):
     """Whether an event is about what somebody wants: `@on.block_break(block="diamond_ore")`."""
     known = _tables.about.get(name, {})
+    if what in ("priority", "order", "ignore_cancelled", "ignore_canceled"):
+        raise TypeError(f"on.{name}({what}=...): there are no priorities, and one Cancel is enough. A plugin that forbids things says `about(asked='first')`, one that only watches `about(asked='last')`")
     if what not in known:
         raise TypeError(f"on.{name} is told of everything: {f'only {", ".join(f"{one}=..." for one in known)} can say of which' if known else 'there is nothing in it to choose by'}")
     wanted = [wanted] if isinstance(wanted, str) else list(wanted)

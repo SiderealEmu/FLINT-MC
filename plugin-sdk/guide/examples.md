@@ -184,7 +184,7 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`museum`](../js/examples/museum.js) is a script too, one for your own server: put the file into the plugins folder, and `/museum`
   leads into halls with all blocks, items and mobs that the other plugins bring. Point at a piece to read its name and id.
 - [`frostfall`](../packs/frostfall.zip) is a [resource pack for Java](packs.md#resource-packs-for-java) that Bedrock players
-  see too: pale planks, snow on the grass, curly sheep that bleat, a chest of blue wood, names in two languages. A
+  see too: pale planks, snow on the grass and on the posts of oak fences, curly sheep that bleat, a chest of blue wood, names in two languages. A
   [data pack is in it as well](packs.md#data-packs-and-packs-that-are-both), with a wand to craft and a journal with buttons
   and fields.
 - [`quiz`](../python/examples/quiz/plugin.py) is written in Python: questions in the chat, a trophy for whoever

@@ -101,6 +101,10 @@ test('what looks wrong in a plugin of plain JavaScript is told as it is built', 
       '3: there is no player.inventory.addItem: did you mean player.giveItem(...)?',
       '4: player.inventory is a function, and what it answers is player.inventory()',
     ])
+    assert.deepEqual(odd('export default {\n  onInteract({ player, pos }) {\n    if (pos) throw refuse(player.name)\n  },\n}'), [
+      '2: there is no event object: each value stands by itself, onInteract(player, hand, item, block) { ... }, and `return false` stops it',
+      '3: there is no refuse here: a command is given it: `({ player, args, reply, refuse }) => ...`',
+    ])
     for (const [code, name] of [['let a: B = c', 'plugin.ts'], ['let let', 'plugin.js']]) assert.deepEqual(odd(code, name), [])
   } finally {
     delete things.server

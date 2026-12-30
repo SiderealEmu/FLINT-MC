@@ -80,8 +80,12 @@ const early = {
 export function askedInVain() {
   for (const [name, error] of asked) if (!begun.has(name)) throw error
 }
+// `db.run('CREATE TABLE ...')` at the top of such a plugin: done as it is enabled, each time.
+const statements = []
+const change = run => (canKeep() ? run() : void statements.push(run))
 /** The plugin runs in a server now. */
 export function nowKept() {
+  for (const run of statements.splice(0)) run()
   const isObject = value => value !== null && typeof value === 'object'
   for (const [name, given] of begun) {
     const now = (asked.has(name) || looked.has(name)) && kept.known(name) ? store.get(name) : undefined
@@ -143,9 +147,12 @@ export const db = {
   /** The first row, or `undefined`. */
   get: (sql, ...values) => db.all(sql, ...values)[0],
   /** Changes something; returns how many rows. */
-  run: (sql, ...values) => Number(server.dbExecute(sql, placed(sql, values))),
+  run(sql, ...values) {
+    const given = placed(sql, values)
+    return change(() => Number(server.dbExecute(sql, given)))
+  },
   /** Several statements at once, such as those that make the tables. */
-  batch: sql => server.dbBatch(sql),
+  batch: sql => change(() => server.dbBatch(sql)),
 }
 Object.assign(things, { storage, db })
 

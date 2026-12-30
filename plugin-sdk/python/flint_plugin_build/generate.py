@@ -182,7 +182,8 @@ def tables(api: Api, defaults: dict, unnamed: Iterable[str] = ()) -> str:
 
 
 def said_otherwise(api: Api, defaults: dict) -> dict[str, dict]:
-    """What people call the fields of a record, with what is right (a name, or a sentence), or with a sample of where it belongs."""
+    """What people call the fields of a record and what a call takes, with what is right (a name, or a sentence), or with a sample of where it belongs."""
+    calls = {f.name for f in api.functions}
 
     def right(own):
         if isinstance(own, str):
@@ -192,9 +193,9 @@ def said_otherwise(api: Api, defaults: dict) -> dict[str, dict]:
         return {re.sub("(?<=[a-z])(?=[A-Z])", "_", key).lower(): right(one) if isinstance(one, (dict, list)) else one for key, one in own.items()}
 
     return {
-        pascal(of): {name.replace("-", ""): right(own) for names, own in fields.items() for name in names.split()}
+        (snake if of in calls else pascal)(of): {name.replace("-", ""): right(own) for names, own in fields.items() for name in names.split()}
         for of, fields in defaults.get("said-otherwise", {}).items()
-        if of in api.types
+        if of in calls or of in api.types
     }
 
 
@@ -488,7 +489,7 @@ class Stubs:
             if f.name == "show-form":
                 parts.append("@overload\ndef show_form(player: HasId, /, **form: Any) -> int: ...\n@overload")
             if f.name == "highest-block":
-                parts.append("@overload\ndef highest_block(pos: BlockPosLike, /) -> int | None: ...\n@overload")
+                parts.append("@overload\ndef highest_block(pos: BlockPosLike, /) -> int | None: ...\n@overload\ndef highest_block(x: float, z: float, /) -> int | None: ...\n@overload")
             if f.name == "set-equipment":
                 parts.append("@overload\ndef set_equipment(id: HasId, slot: Mapping[EquipmentSlotLike, ItemStackLike | str | None], /, *, drop_chance: float | None = None) -> None: ...\n@overload")
                 parts.append(f"def set_equipment(id: HasId, /, *, {WORN}) -> None: ...\n@overload")

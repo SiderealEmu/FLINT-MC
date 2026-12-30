@@ -999,7 +999,14 @@ impl Sim {
         if self.server_menu_paged(id, number, &raw) {
             return;
         }
-        let Some(open) = self.plugins.screens.forms.get(&id) else { return self.drawn_form_over(id) };
+        let Some(open) = self.plugins.screens.forms.get(&id) else {
+            // (It may be one from before a live update, which nobody knows any more. One that is drawn goes only when it is told
+            // to, and no other can be open.)
+            if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java) {
+                self.plugins.screens.drawn.insert(id);
+            }
+            return self.drawn_form_over(id);
+        };
         if open.number != number {
             return;
         }

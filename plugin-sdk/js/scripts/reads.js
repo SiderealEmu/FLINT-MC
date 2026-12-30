@@ -3,7 +3,7 @@
 
 import { briefly } from '../sdk/asked.js'
 import { otherwise, spotsWith } from '../sdk/spots.js'
-import { isInventory, notOfCall, ofInventory } from '../sdk/names.js'
+import { isInventory, isOwn, notOfCall, ofInventory, onlySaid } from '../sdk/names.js'
 
 const isEventName = name => /^(event|evt|ev|e)$/.test(name)
 export const isFunction = node => /Function/.test(node?.type)
@@ -67,9 +67,10 @@ const oneOf = all => (all && !all.one ? { ...all, one: true } : undefined)
 
 /**
  * What `run` reads of `name`, a parameter or what `pattern` makes in it: `[position, path, whether it is called, the texts it is compared with, the table whose
- * row it names]`. Nothing if that is something else further on. `tables`: the names of tables (`storage.table`).
+ * row it names]`. Nothing if that is something else further on, unless it `isKept`: what is put there is always such a thing.
+ * `tables`: the names of tables (`storage.table`).
  */
-function readOf(run, pattern, name, tables) {
+function readOf(run, pattern, name, tables, isKept) {
   const [found, sets] = [[], new Set()]
   let isElse = false
   const makes = one => one !== pattern && (isElse ||= namesIn(one).has(name))
@@ -77,7 +78,7 @@ function readOf(run, pattern, name, tables) {
     if (node.type === 'VariableDeclarator') makes(node.id)
     if (node.type === 'CatchClause' && node.param) makes(node.param)
     if (isFunction(node)) node.params.forEach(makes)
-    if (node.type === 'AssignmentExpression' && node.left.type !== 'MemberExpression') makes(node.left)
+    if (node.type === 'AssignmentExpression' && node.left.type !== 'MemberExpression' && !isKept) makes(node.left)
     const [what, texts] = comparedIn(node)
     const [whose, compared] = pathOf(what)
     if (whose === name) found.push([node.start, compared, false, texts])
@@ -113,6 +114,12 @@ function partsIn(node) {
  */
 export function readsIn(program) {
   const found = []
+  // (`player.mined = 0`: the plugin's own, wherever it is read.)
+  const own = new Set()
+  each(program, node => {
+    const left = node.type === 'AssignmentExpression' && bare(node.left)
+    if (left?.type === 'MemberExpression' && !left.computed && isOwn(left.property.name ?? '')) own.add(left.property.name)
+  })
   // `const homes = storage.table('homes')`
   const tables = new Set()
   each(program, ({ type, id, init }) => {
@@ -121,12 +128,12 @@ export function readsIn(program) {
   each(program, (node, parent) => {
     if (parent?.type === 'CallExpression' && parent.callee === node && node.type === 'MemberExpression' && !node.computed && tables.has(node.object.name)) found.push([node.start, 'Table', node.object.name, [node.property.name]])
   })
-  const follow = (run, param, what, pattern = param) => {
+  const follow = (run, param, what, pattern = param, isKept = false) => {
     const name = param?.type === 'AssignmentPattern' ? param.left.name : param?.name
     // (`onDeath(player, { killer })`)
     const apart = param?.type === 'AssignmentPattern' ? param.left : param
     if (what && apart?.type === 'ObjectPattern') for (const own of apart.properties) if (named(own) !== undefined) found.push([own.start, what, undefined, [named(own)], false])
-    if (name && what) for (const [at, ...read] of readOf(run, pattern, name, tables)) found.push([at, what, name, ...read])
+    if (name && what) for (const [at, ...read] of readOf(run, pattern, name, tables, isKept)) found.push([at, what, name, ...read])
   }
   // Commands, and the words behind them.
   const isSaid = node => !node || typeof node.value === 'string' || (node.type === 'ArrayExpression' ? node.elements.every(isSaid) : node.type === 'ObjectExpression' && node.properties.every(own => own.type === 'Property' && !own.computed && (typeof own.value.value !== 'undefined' || isSaid(own.value))))
@@ -135,7 +142,9 @@ export function readsIn(program) {
     if (command?.type === 'ObjectExpression') {
       const ways = command.properties.find(own => ['forms', 'args'].includes(named(own)))
       const isKnown = command.properties.every(own => own.type === 'Property') && isSaid(ways && bare(ways.value))
-      const says = isKnown ? ways && partsIn(bare(ways.value)) : ['...', ...(ways ? partsIn(bare(ways.value)) : [])]
+      // (What stands above it, `'trust <friend>': { run({ friend }) { ... } }`, is typed as well.)
+      const names = ways ? partsIn(bare(ways.value)) : isKnown ? typed : []
+      const says = isKnown ? names : ['...', ...names]
       // (`'trust <friend:player>': ...`)
       return command.properties.forEach(own => of(bare(own.value), /[<[]/.test(named(own)) ? partsIn(own.key) : says))
     }
@@ -176,6 +185,52 @@ export function readsIn(program) {
     const given = givenBy(node.init, known)
     if (given) known.set(node.id.name, given)
   })
+  // What a plugin keeps: `let boss`, and `this.mob` in a class. Whatever is put there is one thing that the server gives, or nothing.
+  const kept = new Map()
+  const keeps = (name, value) => {
+    value = value && bare(value)
+    if (!value || (value.type === 'Literal' && value.value === null) || (value.type === 'Identifier' && value.name === 'undefined')) return
+    const given = givenBy(value, known)
+    const isSame = !kept.has(name) || (kept.get(name)?.call === given?.call && kept.get(name)?.one === given?.one)
+    kept.set(name, isSame ? given : undefined)
+  }
+  const ofThis = node => (node?.type === 'MemberExpression' && !node.computed && node.object.type === 'ThisExpression' ? `this.${node.property.name}` : undefined)
+  const [lets, others] = [new Set(), new Set()]
+  each(program, node => {
+    if (node.type === 'VariableDeclaration') {
+      for (const { id, init } of node.declarations) {
+        if (id.type === 'Identifier' && !lets.has(id.name)) (lets.add(id.name), keeps(id.name, init))
+        else namesIn(id).forEach(name => others.add(name))
+      }
+    }
+    if (isFunction(node)) node.params.forEach(param => namesIn(param).forEach(name => others.add(name)))
+    if (node.type === 'AssignmentExpression') {
+      const left = bare(node.left)
+      const name = ofThis(left) ?? (left.type === 'Identifier' ? left.name : undefined)
+      if (name) keeps(name, node.operator === '=' || node.operator === '??=' ? node.right : { type: 'Literal', value: 0 })
+      else if (left.type !== 'MemberExpression') namesIn(left).forEach(name => others.add(name))
+    }
+    if (node.type === 'PropertyDefinition' && named(node)) keeps(`this.${named(node)}`, node.value)
+  })
+  for (const { id } of program.body.flatMap(one => (one.type === 'VariableDeclaration' ? one.declarations : []))) {
+    if (id.type === 'Identifier' && times.get(id.name) > 1 && !others.has(id.name) && kept.get(id.name)) follow({ params: [], body: program }, id, kept.get(id.name), id, true)
+  }
+  const keptIn = node => {
+    const path = []
+    let of = bare(node)
+    for (; of?.type === 'MemberExpression' && !of.computed && !ofThis(of); of = bare(of.object)) path.unshift(of.property.name)
+    const name = ofThis(of) ?? (of?.type === 'Identifier' && !others.has(of.name) ? of.name : undefined)
+    return path.length && kept.get(name) ? [name, path] : []
+  }
+  each(program, (node, parent) => {
+    const [name, path] = node.type === 'MemberExpression' ? keptIn(node) : []
+    // (`boss.health = 200`)
+    if (name && parent.type === 'AssignmentExpression' && parent.left === node) return path.length === 1 && found.push([node.start, 'Set', name, path])
+    if (name?.startsWith('this.')) found.push([node.start, kept.get(name), name, path, parent.type === 'CallExpression' && parent.callee === node])
+    const [what, texts] = comparedIn(node)
+    const [whose, compared] = keptIn(what)
+    if (whose?.startsWith('this.')) found.push([node.start, kept.get(whose), whose, compared, false, texts])
+  })
   // It is read there and then, by a name in its block, in a loop, or by what is done with each.
   each(program, (node, parent) => {
     const [what, texts] = comparedIn(node)
@@ -199,7 +254,7 @@ export function readsIn(program) {
     if (/^on[A-Z]/.test(name) && isFunction(value)) value.params.forEach((param, i) => follow(value, param, [name, i]))
     if (name === 'commands') of(value)
   }
-  return found.sort(([a], [b]) => a - b)
+  return found.map(([at, what, name, path, ...read]) => [at, what, name, path, read[0], read[1], read[2], path.find(one => own.has(one))]).sort(([a], [b]) => a - b)
 }
 
 const places = spotsWith()
@@ -216,12 +271,13 @@ const ids = { Entity: 'kind', ItemStack: 'id', Effect: 'id' }
  * `asks(code)`: what somebody meant who wants something of a player that the server has; `block(name, text)`: hears of the
  * blocks that something is compared with.
  */
-export function nothingThere({ types, functions, kinds, told, stops, gives, reads, theirs, there, instead }, asks, block, what, name, path, called, texts, table) {
+export function nothingThere({ types, functions, kinds, told, stops, gives, reads, theirs, there, instead }, asks, block, what, name, path, called, texts, table, own) {
   if (what === 'Table') {
     if (path[0] in {}) return undefined
     const ways = { get: `${name}[key]`, set: `${name}[key] = value`, has: `key in ${name}`, delete: `delete ${name}[key]`, keys: `Object.keys(${name})`, entries: `Object.entries(${name})` }
     return `there is no ${name}.${path[0]}(...): a table is used like an object, ${ways[path[0]] ?? `and Object.values(${name}) are its rows`}`
   }
+  if (what === 'Set') return onlySaid(name, path[0])
   if (what === 'CommandCall' && name === undefined) {
     return `there is no ${path[0]} in a command's call: it has player, args, reply and refuse, and by name what its forms name, as in 'trust <${/^\w+$/.test(path[0]) ? path[0] : 'who'}:player>'`
   }
@@ -265,6 +321,7 @@ export function nothingThere({ types, functions, kinds, told, stops, gives, read
       if (!Object.hasOwn(members, field) && texts) return undefined // (It is told as something that is read.)
       if (!Object.hasOwn(members, field)) {
         if (isEvent && i === 0 && told[what[0]] && isEventName(of) && !told[what[0]][what[1]]?.startsWith(of)) return noEvent()
+        if (own !== undefined && own === field) return undefined
         const said = `there is no ${of}.${field}`
         // (`player.world.createExplosion(...)`: a world is asked nothing, the server is.)
         const asked = i === 0 && called && path.length === 2 && /^(world|level)$/i.test(field) && asks(`${of}.${path[1]}(`)?.split(': did you mean ')[1]
@@ -276,6 +333,8 @@ export function nothingThere({ types, functions, kinds, told, stops, gives, read
         // (`block.type`: it is only where one is.)
         if (kind === 'BlockPos' && /^(type|block|blocktype|name|id|kind|material|state|data)$/.test(word)) return `${said}: server.getBlock(${of}) says what stands there`
         const isLast = path.length === 1
+        // (`server.entitiesNear(at, 10)[0].sendTitle('Hi')`)
+        if (kind === 'Entity' && isAsked(theirs, there, 'Player', field)) return `${said}: only players have it, and server.getPlayer(${of}.id) is the player, if it is one`
         return (i === 0 && asks(`${of}.${field}${called && isLast ? '(' : ''}`, undefined, isLast)) || `${said}: it has ${Object.keys(members).join(', ')}${all}`
       }
       id = field === 'block' || ids[kind] === field

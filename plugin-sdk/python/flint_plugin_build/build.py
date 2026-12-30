@@ -121,7 +121,9 @@ BEHIND: dict[str, list[str]] = {"broadcast_parts": CLICKS, "send_parts": CLICKS,
 def named_in(folder: Path) -> Callable[[str], bool]:
     """Whether the plugin in this folder calls something of the server, by the call's name in Python: its
     file asks for no more than that. Whoever puts names together (`getattr(server, name)`) asks for everything."""
-    own = {name for file in SDK.glob("*.py") for name in re.findall(r"\bserver\.(\w+)\(", file.read_text("utf-8"))}
+    # (What the SDK itself calls. A call that it only speaks of, in a text, is none.)
+    called = (node.func for file in SDK.glob("*.py") for node in ast.walk(ast.parse(file.read_text("utf-8"))) if isinstance(node, ast.Call))
+    own = {name.attr for name in called if isinstance(name, ast.Attribute) and isinstance(name.value, ast.Name) and name.value.id == "server"}
     own |= {"get_entity", "get_player"}  # (An `EntityId` asks them.)
     words: set[str] = set()
     asked: set[str] = set()
@@ -209,6 +211,10 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
             if sort == "BlockPos" and what in ("type", "block", "block_type", "name", "id", "kind", "material", "state", "data"):
                 return f"server.get_block({name}) says what stands there"
             return "" if hasattr(places[sort], what) else meant_by and f"did you mean {name}.{meant_by}?"
+        if sort == "Never":
+            return set(meant["NEVER"])
+        if sort == "Said":
+            return meant["only_said"](what, name)
         if sort == "Inventory":
             return meant["of_inventory"](what, [*theirs["Player"], "clear_inventory"], calls, lambda one: f"{name}.{one}({'' if one == 'clear_inventory' else '...'})")
         if (own := theirs.get(sort)) is None:

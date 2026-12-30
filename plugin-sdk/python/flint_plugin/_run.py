@@ -353,6 +353,7 @@ class _Plugin:
         _begin()
         try:
             _keep.storage._begin()
+            _keep._begin()
             for level, line in _building:
                 server.log(level, line)
             for place, of, block in _flint_project.blocks:

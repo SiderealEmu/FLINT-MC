@@ -3,6 +3,8 @@ written on them, `player.kills = 3`, are as anybody expects. Who is kept for lat
 
 from weakref import ref
 
+from ._meant import only_said
+
 #: What never changes about them, but for the id of a player who left and came back.
 _LASTING = ("id", "uuid", "edition")
 #: How many who are gone are remembered because the plugin wrote something on them: a mob's land may only be asleep.
@@ -46,12 +48,13 @@ class Everybody:
                 "    there = everyone.get(uuid)",
                 "    if there is None or (one := there()) is None:",
                 "        one = make(cls)",
-                "        one._first = id",
+                "        one.__dict__['_first'] = id",
                 "        everyone[uuid] = ref(one)",
                 *(["        held[uuid] = one"] if self.stays else []),
                 "        if len(everyone) > self.most: self.tidy()",
                 "    else: one.__dict__.pop('_last', None)",
-                *[f"    one.{field} = {field}" for field in fields],
+                "    own = one.__dict__",
+                *[f"    own[{field!r}] = {field}" for field in fields],
                 "    told[id] = one",
                 "    return one",
             ]),
@@ -71,6 +74,12 @@ class Everybody:
                 told[one.id] = one
             return own[name]
 
+        def __setattr__(one, name, value):
+            # (`player.kills = 3` is the plugin's own.)
+            if name in self.fields and (name in one.__dict__ or "_last" in one.__dict__):
+                raise AttributeError(only_said(name))
+            object.__setattr__(one, name, value)
+
         def __eq__(self, other):
             if self is other:
                 return True
@@ -82,7 +91,7 @@ class Everybody:
             # (As that of their id: `killer in playing`.)
             return hash(self.__dict__.get("_first", self.id))
 
-        for made in (__new__, __getattr__, __eq__, __hash__):
+        for made in (__new__, __getattr__, __setattr__, __eq__, __hash__):
             made.__qualname__ = f"{cls.__name__}.{made.__name__}"
             setattr(cls, made.__name__, made)
 

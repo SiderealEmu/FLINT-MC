@@ -100,6 +100,7 @@
     "read-building place-building": "load-schematic paste-schematic schematic place-schematic read-schematic load-building",
     "save-template": "save-structure save-schematic create-structure save-region create-template",
     "place-template": "load-structure paste-structure paste-template load-template",
+    "{online-players} are all of them, and `player.location.distance(at)` says how far each is": "nearby-players get-nearby-players players-near near-players players-in-radius players-in-range players-around get-players-near get-players-in-radius nearest-player get-nearest-player closest-player get-closest-player",
     "{online-players} says of everybody where they are: `location.dimension`": "players-in get-players-in players-in-world get-players-in-world world-players",
     "{has-played-before} is false for who comes for the first time": "played-before is-first-join first-join is-first-time first-time is-new is-new-player is-newcomer",
     "{top-statistic} says who has the most of what the game counts": "leaderboard get-leaderboard top-players get-top-players top get-top ranking get-ranking top-statistics",
@@ -164,9 +165,13 @@
     "spawn-particle": "particle particles show-particle spawn-particles play-effect play-particle add-particle send-particle emit-particle create-particle",
     "set-boss-bar": "boss-bar create-boss-bar add-boss-bar show-boss-bar send-boss-bar update-boss-bar add-to-boss-bar set-boss-bar-progress set-boss-bar-title new-boss-bar",
     "remove-boss-bar": "hide-boss-bar clear-boss-bar delete-boss-bar",
+    "clear-sidebar": "remove-sidebar hide-sidebar delete-sidebar reset-sidebar remove-scoreboard clear-scoreboard hide-scoreboard reset-scoreboard",
+    "stop-sound": "stop-sounds stop-all-sounds stop-music",
+    "cancel-task": "stop-task clear-task remove-task cancel-tasks",
+    "close-menu": "close-inventory hide-menu close-gui close-chest close-window close-container",
     "set-sidebar": "sidebar show-sidebar update-sidebar send-sidebar create-sidebar scoreboard set-scoreboard get-scoreboard create-scoreboard update-scoreboard show-scoreboard",
     "set-objective set-score": "create-objective add-objective register-objective new-objective",
-    "set-name-tag set-list-name": "set-prefix set-suffix set-display-name set-custom-name set-player-name set-below-name set-name",
+    "set-name-tag set-list-name": "set-tab-name set-player-list-name set-tab-list-name set-prefix set-suffix set-display-name set-custom-name set-player-name set-below-name set-name",
     "entity-tags": "get-tags get-tag get-scoreboard-tags scoreboard-tags list-tags get-entity-tags",
     "add-entity-tag": "add-tag set-tag add-scoreboard-tag give-tag tag-entity tag-player",
     "remove-entity-tag": "remove-tag remove-scoreboard-tag delete-tag clear-tag take-tag",
@@ -207,7 +212,7 @@
     "break-block": "break-naturally destroy-block mine-block remove-block",
     "fill-blocks": "fill fill-area fill-region set-region set-area fill-cube set-cuboid replace-blocks",
     "highest-block": "get-highest-block get-highest-block-at get-highest-block-y-at get-top-block get-height ground-level surface",
-    "entities-near": "nearby-entities get-nearby-entities get-entities-near get-entities-in-radius entities-in-radius entities-around nearby-players get-nearby-players players-near players-in-radius get-players-near get-nearby-mobs nearby-mobs get-entities-around find-entities get-entities-in-range",
+    "entities-near": "nearby-entities get-nearby-entities get-entities-near get-entities-in-radius entities-in-radius entities-around get-nearby-mobs nearby-mobs get-entities-around find-entities get-entities-in-range",
     "`player.{+target-block}(5)` is the block they look at, `player.{+target-entity}(20)` the mob, and {raycast} finds what else is on a line": "target-block get-target-block get-target-block-exact get-target-entity target-entity looking-at get-looking-at ray-trace ray-trace-blocks ray-trace-entities line-of-sight get-line-of-sight block-in-sight get-block-from-view-direction get-cursor-block",
     "add-effect": "give-effect apply-effect add-potion-effect give-potion-effect apply-potion-effect set-effect potion-effect effect",
     "{add-effect} of `glowing` does it": "set-glowing glow glowing",
@@ -415,7 +420,9 @@
     "toggle-field": { "default value default-value checked": "initial", "name title text question prompt": "label" },
     "dropdown-field": { "default value default-value default-index selected": "initial", "items choices values": "options", "name title text question prompt": "label" },
     "slider-field": { "default value default-value": "initial", "minimum from": "min", "maximum to": "max", "increment": "step", "name title text question prompt": "label" },
-    "item-menu": { "size lines height row": "rows", "name": "title", "contents content slots": "items" },
+    "item-menu": { "size lines height row": "rows", "name": "title", "contents content slots": "items",
+      "editable movable moveable allow-put allow-take allow-move can-take can-put draggable interactive storage save": "`stash` with a name lets players put things in, and keeps them: `stash` can be `player.uuid`, or one name for everybody",
+      "locked readonly read-only cancel cancelled": "nobody can take what a menu shows, unless `open` names the slots" },
     "boss-bar": { "name text message": "title", "percent percentage value health amount": "progress", "overlay segments": "style" },
     "toast": { "text description body subtitle content": "message", "item image picture": "icon", "name": "title" },
     "book": { "text content contents": "pages", "name": "title" },
@@ -438,6 +445,7 @@
       "mining-speed dig-speed efficiency harvest-level mining-level": "a tool digs as fast and as much as its `tier` does",
       "cooldown use-cooldown": "{set-item-cooldown}, said where it is used, has it wait",
       "recipe crafting": "`recipes` beside the `items` say how it is made",
+      "enchantable enchantability enchantment-value": "tools and armour take enchantments by themselves, and with `enchanting` other items do: `like` which item, and with which `value`",
       "creative-tab tab item-group group": "all items of a plugin have a part of the creative inventory to themselves"
     },
     "custom-block": {
@@ -450,6 +458,7 @@
       "tool tool-type": "its `material` says which tool digs it fast, and `needs` which is the least that gets its drops",
       "crop stages ages": "`plant`, `properties` with its ages and `growth` make a plant that grows: see \"Plants and crops\" in the guide",
       "recipe crafting": "`recipes` beside the `blocks` say how it is made",
+      "xp exp experience": "`{!block-drops}` says how much `experience` comes of it",
       "creative-tab tab item-group group": "all blocks of a plugin have a part of the creative inventory to themselves"
     },
     "custom-mob": {
@@ -489,6 +498,7 @@
     "template-placing": { "rotation rotate rotated angle degrees": "turn", "flip mirrored": "mirror" },
     "border": { "diameter width": "size", "damage": "damage-per-block", "warning": "warning-blocks", "buffer": "safe-blocks" },
     "play-sound": { "player viewer": "only", "loudness": "volume" },
+    "spawn-entity": { "type mob entity entity-type": "kind", "nbt tag snbt": "data" },
     "objective": { "display-name title label": "display", "id identifier": "name", "criterion type kind": "criteria", "render-type": "hearts" }
   },
   "times": {

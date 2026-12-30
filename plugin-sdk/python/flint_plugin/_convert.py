@@ -56,7 +56,8 @@ def someone(where, value) -> str:
     uuid = len(value) == 36 and value.count("-") == 4
     if uuid and where.startswith("statistic:"):
         return f"{wanted}: server.statistic_of(uuid, ...) says it of anybody by their UUID"
-    return f"{wanted}: ask server.{('player_by_uuid' if name in people else 'entity_by_uuid') if uuid else 'find_player'}(...) for it"
+    each = f". And {where.split(':')[0]} is for one of them: for player in server.online_players(): ... goes through all" if name in people and not uuid and not where.startswith("get_player") else ""
+    return f"{wanted}: ask server.{('player_by_uuid' if name in people else 'entity_by_uuid') if uuid else 'find_player'}(...) for it{each}"
 
 
 def wrong(where, wanted: str, value):
@@ -1051,6 +1052,12 @@ def _turned(params, values) -> list:
         if one in place and other in thing or one in thing and other in place:
             wrong, right = (i, i + 1) if one in place else (i + 1, i)
             if says(values[wrong]) and not isinstance(values[right], (int, type(None))) and not says(values[right]):
+                values[i : i + 2] = values[i + 1], values[i]
+            break
+    # (`join_team("red", player)`, `send_message("Hi", player)`)
+    for i, (param, *_) in enumerate(params[:-1]):
+        if param in (*people, *entities, "holder"):
+            if says(values[i]) and isinstance(values[i + 1], (raw.Player, raw.Entity)) and params[i + 1][0] not in (*people, *entities):
                 values[i : i + 2] = values[i + 1], values[i]
             break
     return values

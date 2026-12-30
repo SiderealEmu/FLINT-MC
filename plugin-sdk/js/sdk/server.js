@@ -86,6 +86,8 @@ if (hidePlayer) {
 const { highestBlock } = server
 if (highestBlock) {
   server.highestBlock = (...given) => {
+    // (`server.highestBlock(x, z)`: in the overworld, as any place without a dimension.)
+    if (given.length === 2 && given.every(one => typeof one === 'number')) given = [[given[0], 0, given[1]]]
     if (given.length !== 1) return highestBlock(...given)
     const { dimension, x, z } = convert('BlockPos', given[0], 'highestBlock: pos')
     return highestBlock(dimension, x, z)

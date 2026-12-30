@@ -39,6 +39,7 @@ pub mod sounds;
 mod stand;
 pub(crate) mod structure;
 
+pub use custom_blocks::look as block_look;
 pub use conn::{Parked, frame_block, resume_relayed};
 pub(crate) use item::creative as creative_inventory;
 pub(crate) use item::{carried_block, disk_nbt as item_disk_nbt};

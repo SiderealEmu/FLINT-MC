@@ -48,6 +48,7 @@ const FILES: &[(&str, &str)] = files! {
     "sdk/types.d.ts"
     "sdk/waiting.js"
     "sdk/web.js"
+    "sdk/whole.js"
     "sdk/words.js"
     "starter/hello.test"
     "starter/jsconfig.json"

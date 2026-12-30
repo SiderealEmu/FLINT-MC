@@ -122,7 +122,7 @@ pub fn ids(s: &ItemStack) -> (i16, u16, u32) {
     if let Some((c, it)) = content::get().and_then(|c| Some((c, c.of(s)?))) {
         let block = |k: usize| {
             let b = &c.blocks[k];
-            c.state_of(b).and_then(|st| data::java_to_bedrock().get(st as usize).copied()).unwrap_or_else(|| data::bedrock_block_hash(&b.id))
+            c.state_of(b).and_then(|st| data::bedrock_blocks().get(st as usize).copied()).unwrap_or_else(|| data::bedrock_block_hash(&b.id))
         };
         // (A plant's item is one of its own that places the plant: Mojang's server names no
         // block with such a one.)
@@ -210,7 +210,7 @@ fn item_blocks() -> &'static [u32] {
                 match listed {
                     Some(&id) => id,
                     None if info.bedrock_block && info.block != items::NONE => {
-                        data::java_to_bedrock().get(info.block as usize).copied().unwrap_or(0)
+                        data::bedrock_blocks().get(info.block as usize).copied().unwrap_or(0)
                     }
                     None => 0,
                 }
@@ -707,13 +707,27 @@ pub fn registry_body(language: &str) -> Vec<u8> {
     let count = r.uvar().unwrap_or(0);
     let looks = c.item_looks.iter().flat_map(|l| l.items(language));
     let own = c.items.iter().map(|it| (it, c.item_name(it, language))).chain(looks).collect::<Vec<_>>();
+    let blocks = c.block_looks.iter().flat_map(|l| &l.blocks).enumerate();
     let mut b = Vec::with_capacity(vanilla.len() + own.len() * 512);
-    b.uvar(count + own.len() as u32);
+    b.uvar(count + own.len() as u32 + blocks.clone().count() as u32);
     b.bytes(r.rest());
     for (it, name) in own {
         registry_entry(&mut b, it, &name);
     }
+    // (Nobody ever has one, but the game leaves if a block has no item.)
+    for (n, (id, _)) in blocks {
+        block_entry(&mut b, id, content::block_item_id(c.blocks.len() + n));
+    }
     b
+}
+
+/// The entry of a block's item that the game makes from the block.
+fn block_entry(b: &mut Vec<u8>, id: &str, number: i16) {
+    b.str(id);
+    b.i16_le(number);
+    b.bool(false); // not made of components
+    b.zz32(2); // entry version: none
+    crate::nbt::write_bedrock_network(&Compound::new(), b);
 }
 
 /// One plugin item's registry entry: a component-based item laid out as the server's own
@@ -725,12 +739,7 @@ pub fn registry_body(language: &str) -> Vec<u8> {
 /// `minecraft:shelf_mushroom` does.)
 fn registry_entry(b: &mut Vec<u8>, it: &content::Item, name: &str) {
     if it.is_of_block() {
-        b.str(&it.id);
-        b.i16_le(it.bedrock_id);
-        b.bool(false); // not made of components
-        b.zz32(2); // entry version: none
-        crate::nbt::write_bedrock_network(&Compound::new(), b);
-        return;
+        return block_entry(b, &it.id, it.bedrock_id);
     }
     let flag = |v: bool| Tag::Byte(v as i8);
     let value = |v: Tag| {
