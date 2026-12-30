@@ -1235,8 +1235,10 @@ impl Conn {
         self.screen = Some((window, kind));
         // A screen with nothing behind it (a plugin's item menu, a workstation a plugin
         // opened) gets a block of its own to open on.
-        if block.is_none() && entity.is_none() && plugin_menu::fake_block(kind).is_some() {
-            return self.fake_chest_open(window, kind, title, pictures);
+        // (The entity is the player for who is on the move.)
+        let along = entity == Some(self.id);
+        if block.is_none() && (entity.is_none() || along) && plugin_menu::fake_block(kind).is_some() {
+            return self.fake_chest_open(window, kind, title, pictures, along);
         }
         self.fake_chest_restore();
         self.shopkeeper_gone();
@@ -2679,6 +2681,18 @@ impl Conn {
             .as_deref()
             .unwrap_or(crate::plugin::player_moves::bedrock_rest());
         let (packet, body) = super::super::held::animate(id, (name, "flint.player_move"), "");
+        self.send(packet, |b| b.bytes(&body));
+    }
+
+    /// A player stands still on a ship that sails, or does no more: their legs are not to walk because of
+    /// where that takes them.
+    pub(super) fn stands_aboard(&mut self, id: i32, on: bool) {
+        use crate::plugin::player_moves as moves;
+        if self.stage != Stage::Playing || !(id == self.id || self.others.contains_key(&id)) {
+            return;
+        }
+        let name = if on { moves::ABOARD } else { moves::bedrock_rest() };
+        let (packet, body) = super::super::held::animate(id, (name, "flint.aboard"), "");
         self.send(packet, |b| b.bytes(&body));
     }
 

@@ -56,6 +56,7 @@ mod steps;
 mod survival;
 mod trade;
 mod tune;
+use tune::Asked;
 mod unveil;
 pub use decor::frame_block;
 pub use resume::{Parked, resume_relayed};
@@ -512,7 +513,7 @@ struct Conn {
     tp_wait: Option<(Pos, u8)>,
     /// The latency questions on their way, oldest first: the anti-cheat's with their stamp
     /// (`Event::Fence`), None for the others.
-    pings: std::collections::VecDeque<Option<u32>>,
+    pings: std::collections::VecDeque<Asked>,
     /// The client's ticks as the anti-cheat counts them.
     clock: crate::game::guard::ClientClock,
     /// How often the game put the player somewhere (`Event::places`), as told by its events.
@@ -1654,10 +1655,11 @@ impl Conn {
             (Stage::Playing, NETWORK_STACK_LATENCY) => {
                 // (Answers come in the order of the questions.)
                 match self.pings.pop_front() {
-                    Some(Some(stamp)) => {
+                    Some(Asked::Fence(stamp)) => {
                         self.acts_now();
                         self.game.send(ToGame::Fenced { id: self.id, stamp });
                     }
+                    Some(Asked::Stamp(stamp)) => self.game.send(ToGame::Stamp { id: self.id, stamp }),
                     _ if self.fake_chest_answer() => {}
                     _ => self.latency_answer(),
                 }
@@ -4386,8 +4388,9 @@ impl Conn {
             }
             Event::Impulse(v) => self.velocity_event(self.id, *v),
             Event::Together(list) => list.iter().for_each(|e| self.event(e)),
-            Event::Stamp(_) | Event::ShoveNobody(_) => {} // Java only
-            Event::Fence(n) => self.ask_when_seen(*n),
+            Event::ShoveNobody(_) => {} // Java only
+            Event::Stamp(n) => self.ask_when_seen(Asked::Stamp(*n)),
+            Event::Fence(n) => self.ask_when_seen(Asked::Fence(*n)),
             Event::MountImpulse { id, push: _, vel } | Event::MountVelocity { id, vel } => self.velocity_event(*id, *vel),
             Event::GameEvent { event, value: _ } => self.game_event(*event),
             Event::Cooldown { group, ticks } => {
@@ -4494,6 +4497,7 @@ impl Conn {
                 });
             }
             Event::PlayerMove { id, play } => self.player_move(*id, *play),
+            Event::StandsAboard { id, on } => self.stands_aboard(*id, *on),
             Event::OwnBody { shown } => self.show_own_body(*shown),
             Event::Fogs(fogs) => self.lay_fogs(fogs.clone()),
             Event::ToMod { .. } => {}

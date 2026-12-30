@@ -8,6 +8,10 @@
 //! closes. Other players never see the chest. This is the way Geyser shows Java's chest
 //! menus to Bedrock players.
 //!
+//! Who stands on something that moves (a ship of blocks) would leave that chest behind: the game closes the
+//! screen, and the chest hangs in the air where they were. So theirs is the chest of a cart, unseen, that goes along with
+//! them as the passenger of their body (`mobs::chest_along`).
+//!
 //! A book is read the same way, on a lectern: a Bedrock game opens one by itself only from the player's own hand. The
 //! pages lie in what the client is told of the lectern, and as the player turns them it asks for the page.
 //!
@@ -23,6 +27,7 @@
 //! long; a chest or a form waits for the answer (`CLOSING`).
 
 use super::*;
+use crate::bedrock::mobs;
 use crate::data::blocks::registry;
 use crate::game::ItemStack;
 use crate::game::blockfx::components::book_pages;
@@ -47,6 +52,9 @@ const fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
 }
 
+/// A player so far from the block of a screen closed it by going away: the game is not busy.
+const LEFT: f64 = 4.0;
+
 /// The window a client names when it refuses a screen.
 const NO_WINDOW: u8 = 255;
 
@@ -70,6 +78,8 @@ pub(super) fn fake_block(kind: MenuKind) -> Option<&'static str> {
 pub(super) struct FakeChest {
     /// Where the client sees a chest (two for a menu of six rows).
     blocks: Vec<[i32; 3]>,
+    /// The cart that has the chest instead: there is no such block then.
+    cart: Option<i32>,
     window: u8,
     /// The container type its screen has.
     ty: u8,
@@ -103,7 +113,8 @@ pub(super) struct SentForm {
 
 impl Conn {
     /// Open a screen that has no block behind it.
-    pub(super) fn fake_chest_open(&mut self, window: u8, kind: MenuKind, title: Option<&Tag>, pictures: Option<menu_pictures::Shown>) {
+    /// `along`: the player is on the move.
+    pub(super) fn fake_chest_open(&mut self, window: u8, kind: MenuKind, title: Option<&Tag>, pictures: Option<menu_pictures::Shown>, along: bool) {
         self.fake_chest_restore();
         let Some(block) = fake_block(kind) else { return };
         let rows = if let MenuKind::Chest(rows) = kind { rows } else { 0 };
@@ -115,6 +126,17 @@ impl Conn {
             _ => String::new(),
         };
         let name = pictures.map_or_else(|| name.clone(), |shown| menu_pictures::bedrock_title(&name, rows, &shown));
+        if along && rows > 0 {
+            let cart = mobs::menu_actor(self.id);
+            let pos = [self.pos.x as f32, self.pos.y as f32, self.pos.z as f32];
+            let (add, link) = mobs::chest_along(cart, self.id, pos, rows as i32 * 9, &name);
+            self.send(ADD_ACTOR, |b| b.bytes(&add));
+            self.send(SET_ACTOR_LINK, |b| b.bytes(&link));
+            self.screen_block = [x, y, z];
+            self.fake_chest_waits(vec![[x, y, z]], window, survival::container_type(kind), None);
+            self.fake_chest.iter_mut().for_each(|f| f.cart = Some(cart));
+            return;
+        }
         for (i, &[bx, by, bz]) in blocks.iter().enumerate() {
             // Both layers: a chest put where water was would look flooded.
             self.update_block(bx, by, bz, state, true);
@@ -142,6 +164,11 @@ impl Conn {
         self.fake_chest_waits(blocks, window, survival::container_type(kind), None);
     }
 
+    /// The cart whose chest is open, if a plugin's menu has one.
+    pub(super) fn menu_cart(&self) -> Option<i32> {
+        self.fake_chest.as_ref()?.cart
+    }
+
     /// Where a block is told of that only this client sees: above the head, or under the feet at the top of the world.
     fn out_of_sight(&self) -> [i32; 3] {
         let (x, feet, z) = (self.pos.x.floor() as i32, self.pos.y.floor() as i32, self.pos.z.floor() as i32);
@@ -152,9 +179,9 @@ impl Conn {
     /// The screen opens once the client has heard of its block.
     fn fake_chest_waits(&mut self, blocks: Vec<[i32; 3]>, window: u8, ty: u8, book: Option<(Compound, i32)>) {
         let skip = self.tune.probe_out() as u8;
-        self.ask_latency(None);
+        self.ask_latency(Asked::Latency);
         let waiting = Some(Waiting { until: Instant::now() + PATIENCE, skip: Some(skip) });
-        self.fake_chest = Some(FakeChest { blocks, window, ty, book, waiting, content: None, shown: None, refused: 0 });
+        self.fake_chest = Some(FakeChest { blocks, cart: None, window, ty, book, waiting, content: None, shown: None, refused: 0 });
     }
 
     /// Open a written book to read.
@@ -253,7 +280,9 @@ impl Conn {
         if f.waiting.is_some() {
             return true;
         }
-        if f.shown.is_none_or(|t| t.elapsed() > REFUSAL) {
+        let [x, y, z] = f.blocks[0].map(|c| c as f64 + 0.5);
+        let left = f.cart.is_none() && (self.pos.x - x).abs().max((self.pos.y - y).abs()).max((self.pos.z - z).abs()) > LEFT;
+        if left || f.shown.is_none_or(|t| t.elapsed() > REFUSAL) {
             return false;
         }
         let Some(&wait) = AGAIN.get(f.refused) else { return false };
@@ -310,12 +339,12 @@ impl Conn {
         }
         f.shown = Some(Instant::now());
         let content = f.content.clone();
-        let (window, ty, [x, y, z]) = (f.window, f.ty, f.blocks[0]);
+        let (window, ty, [x, y, z], actor) = (f.window, f.ty, f.blocks[0], f.cart.map_or(-1, i64::from));
         self.send(CONTAINER_OPEN, |b| {
             b.u8(window);
             b.u8(ty);
             b.block_pos(x, y, z);
-            b.zz64(-1);
+            b.zz64(actor);
         });
         if let Some(content) = content {
             self.screen_content_event(window, &content);
@@ -346,6 +375,10 @@ impl Conn {
     /// The screen is gone: the client sees the world's own blocks again.
     pub(super) fn fake_chest_restore(&mut self) {
         let Some(f) = self.fake_chest.take() else { return };
+        if let Some(cart) = f.cart {
+            let (id, body) = mobs::remove(cart);
+            return self.send(id, |b| b.bytes(&body));
+        }
         for [x, y, z] in f.blocks {
             if !self.loaded.contains(&ChunkPos::of_block(x, z)) {
                 continue;

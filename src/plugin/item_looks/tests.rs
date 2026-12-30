@@ -64,7 +64,8 @@ fn a_stack_is_sent_as_what_its_pack_shows() {
     let there = |start: &str| own.keys().filter(|f| f.starts_with(start)).count();
     // (Only the box has to be told how it is held, and is there once more for displays, with the same pictures.)
     assert_eq!((there("textures/items/flint_look_icon_"), there("textures/items/flint_look_sheet_"), there("attachables/")), (2, 1, 1));
-    assert_eq!((there("models/entity/"), there("animations/"), there("entity/"), there("render_controllers/")), (2, 2, 1, 1));
+    // (One of the animations is how players stand aboard ships.)
+    assert_eq!((there("models/entity/"), there("animations/"), there("entity/"), there("render_controllers/")), (2, 3, 1, 1));
 }
 
 #[test]

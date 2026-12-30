@@ -5061,6 +5061,7 @@ impl pl::Host for Sim {
         self.close_screen(id, !java);
         self.plugins.screens.next += 1;
         let number = self.plugins.screens.next;
+        let along = self.goes_along(id, screen.kind);
         let Some(p) = self.players.get_mut(&id) else { return Err("that player is not online".into()) };
         let window = p.next_window();
         screen.window = window;
@@ -5071,7 +5072,7 @@ impl pl::Host for Sim {
         if !pictures.is_empty() {
             p.send(Event::MenuPictures(pictures));
         }
-        p.send(Event::OpenScreen { window, kind, block: None, title: Some(title.clone()), entity: None });
+        p.send(Event::OpenScreen { window, kind, block: None, title: Some(title.clone()), entity: along });
         let hand_over = matches!(menu.keeping, pl::MenuKeeping::HandOver);
         self.plugins.screens.menus.insert(id, pl::OpenMenu { number, plugin: plugin.to_string(), window, hand_over, title });
         self.resync(id);
