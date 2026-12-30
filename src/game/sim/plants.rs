@@ -273,7 +273,7 @@ fn random_dir() -> u8 {
 }
 
 /// From this many chunks on the cores go through their random ticks side by side.
-const MANY: usize = if cfg!(test) { 2 } else { 1024 };
+const MANY: usize = if cfg!(test) { 2 } else { 320 };
 /// How many chunks a core takes at a time.
 const PIECE: usize = 16;
 /// The most random ticks a section gets in a tick: sixteen for each of its blocks, after which

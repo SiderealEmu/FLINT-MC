@@ -20,10 +20,12 @@
 use super::super::player_tracking::Bodies;
 use super::*;
 use crate::game::attribute;
+use crate::game::crew::{Later, crew};
 use crate::game::command_out::{CmdEvent, WaypointBatch, WaypointIcon, WaypointKind, WaypointMsg};
 use crate::game::mob::MobType;
 use crate::game::mob::types_gen::attr as mob_attr;
 use crate::world::dim::Dim;
+use parking_lot::Mutex;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeMap, HashMap};
 
@@ -31,6 +33,8 @@ use std::collections::{BTreeMap, HashMap};
 const REALLY_FAR: f64 = 332.0;
 /// Nearer than this a client draws the largest dot.
 const NEAREST: f64 = 128.0;
+/// With fewer players than this on a level the locator bar is not worth a helper.
+const FEW: usize = if cfg!(test) { 2 } else { 24 };
 /// The default style (`WaypointStyleAssets.DEFAULT`).
 const DEFAULT_STYLE: &str = "minecraft:default";
 
@@ -136,8 +140,20 @@ pub(in crate::game::sim) struct Waypoints {
     /// Mobs whose icon `/waypoint modify` changed: they are tracked from then on, also those
     /// that nobody sees for they transmit no farther than 0.
     by_hand: Vec<i32>,
-    /// Each level's connections (vanilla keeps a `ServerWaypointManager` per level).
-    levels: HashMap<Dim, LevelWaypoints>,
+    /// Each level's connections (vanilla keeps a `ServerWaypointManager` per level). To be had from
+    /// `levels()`.
+    settled: HashMap<Dim, LevelWaypoints>,
+    /// The levels another thread is at.
+    away: Vec<Away>,
+    /// What came of those that are back, still to be sent.
+    said: Vec<Outbox>,
+}
+
+/// A level's connections while a helper brings them up to date (`waypoints_begin`).
+struct Away {
+    dim: Dim,
+    work: Arc<Later>,
+    done: Arc<Mutex<Option<(LevelWaypoints, Outbox)>>>,
 }
 
 #[derive(Default)]
@@ -336,13 +352,23 @@ impl Waypoints {
     pub fn by_hand(&self) -> &[i32] {
         &self.by_hand
     }
+    /// All levels' connections, once nobody is at them any more.
+    fn levels(&mut self) -> &mut HashMap<Dim, LevelWaypoints> {
+        for a in std::mem::take(&mut self.away) {
+            a.work.finish(crew());
+            let (level, out) = a.done.lock().take().expect("the work is done");
+            self.settled.insert(a.dim, level);
+            self.said.push(out);
+        }
+        &mut self.settled
+    }
     /// A level ticks on its own for now (apart.rs)...
     pub fn take_level(&mut self, d: Dim) -> LevelWaypoints {
-        self.levels.remove(&d).unwrap_or_default()
+        self.levels().remove(&d).unwrap_or_default()
     }
     /// ...and is back.
     pub fn put_level(&mut self, d: Dim, l: LevelWaypoints) {
-        self.levels.insert(d, l);
+        self.levels().insert(d, l);
     }
 }
 
@@ -755,14 +781,14 @@ impl Sim {
     pub(in crate::game::sim) fn waypoint_team_changed(&mut self, holder: &str) {
         if let Some(p) = self.players.named(holder) {
             let (id, d) = (p.snap.id, p.snap.dim);
-            self.cmd.waypoints.levels.entry(d).or_default().retrack.push(id);
+            self.cmd.waypoints.levels().entry(d).or_default().retrack.push(id);
         }
     }
 
     /// A plugin hid a player from someone, or shows them again.
     pub(in crate::game::sim) fn waypoint_sight_changed(&mut self, id: i32) {
         if let Some(d) = self.players.get(&id).map(|p| p.snap.dim) {
-            let relook = &mut self.cmd.waypoints.levels.entry(d).or_default().relook;
+            let relook = &mut self.cmd.waypoints.levels().entry(d).or_default().relook;
             if !relook.contains(&id) {
                 relook.push(id);
             }
@@ -773,7 +799,7 @@ impl Sim {
     /// its connections: untrack them, as vanilla does when a player leaves a level.
     fn waypoint_leave_levels(&mut self, out: &mut Outbox) {
         let here = self.dim();
-        for (&d, st) in self.cmd.waypoints.levels.iter_mut() {
+        for (&d, st) in self.cmd.waypoints.levels().iter_mut() {
             if d == here {
                 continue;
             }
@@ -791,7 +817,7 @@ impl Sim {
             let mut all = if self.rules.split() && self.knows().is_none() {
                 let here = self.dim();
                 HashMap::from([(here, self.cmd.waypoints.take_level(here))])
-            } else if self.knows().is_some() { HashMap::from([(self.dim(), std::mem::take(&mut self.waypoints_here))]) } else { std::mem::take(&mut self.cmd.waypoints.levels) };
+            } else if self.knows().is_some() { HashMap::from([(self.dim(), std::mem::take(&mut self.waypoints_here))]) } else { std::mem::take(self.cmd.waypoints.levels()) };
             for st in all.values_mut() {
                 st.retain(&mut out, |_| false, |_| true);
             }
@@ -809,12 +835,44 @@ impl Sim {
         self.send_waypoints(out);
     }
 
+    /// The same by a helper, while the players have their turns: `waypoints_told` sends what comes of it.
+    /// (With few players it is done here and now.)
+    pub(in crate::game::sim) fn waypoints_begin(&mut self) {
+        if self.knows().is_some() || !self.rules.bool("locator_bar") || self.players.len() < FEW || crew().helpers() == 0 {
+            return self.tick_waypoints();
+        }
+        let mut out = Outbox::default();
+        self.waypoint_leave_levels(&mut out);
+        self.send_waypoints(out);
+        let (dim, (txs, rxs)) = (self.dim(), self.waypoint_sides());
+        let Some(bodies) = self.bodies().kept() else { return self.tick_waypoints() };
+        let level = self.cmd.waypoints.take_level(dim);
+        let done = Arc::new(Mutex::new(None));
+        let (job, to) = (Mutex::new(Some((level, txs, rxs, bodies))), done.clone());
+        let work = crew().soon(1, move |_| {
+            let Some((mut level, txs, rxs, bodies)) = job.lock().take() else { return };
+            let mut out = Outbox::default();
+            level.update(&txs, &rxs, &bodies, &mut out);
+            *to.lock() = Some((level, out));
+        });
+        self.cmd.waypoints.away.push(Away { dim, work, done });
+    }
+
+    /// What helpers have found out for the locator bars goes out. (Before somebody goes to another level, too:
+    /// their client forgets the bar of this one then.)
+    pub(in crate::game::sim) fn waypoints_told(&mut self) {
+        self.cmd.waypoints.levels();
+        for out in std::mem::take(&mut self.cmd.waypoints.said) {
+            self.send_waypoints(out);
+        }
+    }
+
     /// Before levels tick side by side: whoever has left a level lets go of its connections.
     pub(in crate::game::sim) fn waypoints_before_levels(&mut self) {
         if self.rules.split() || self.rules.bool("locator_bar") {
             let mut out = Outbox::default();
             let players = &self.players;
-            for (&d, st) in self.cmd.waypoints.levels.iter_mut() {
+            for (&d, st) in self.cmd.waypoints.levels().iter_mut() {
                 st.retain(&mut out, |r| players.get(&r).is_some_and(|p| p.snap.dim == d), |t| !players.get(&t).is_some_and(|p| p.snap.dim != d));
             }
             self.send_waypoints(out);
@@ -908,7 +966,7 @@ impl Sim {
             }
         }
         let d = self.players.get(&id).map_or(self.dim(), |p| p.snap.dim);
-        self.cmd.waypoints.levels.entry(d).or_default().remake.push(id);
+        self.cmd.waypoints.levels().entry(d).or_default().remake.push(id);
     }
 
     /// `/waypoint list`.
@@ -1031,7 +1089,13 @@ mod tests {
                 }
             }
             t.track_players();
-            t.tick_waypoints();
+            // By a helper every other time: who moves before it is told changes nothing of what it says.
+            if tick % 2 == 0 {
+                t.waypoints_begin();
+                t.waypoints_told();
+            } else {
+                t.tick_waypoints();
+            }
             for (&id, (q, shown)) in rx.iter_mut() {
                 while let Ok(e) = q.try_recv() {
                     let Event::Cmd(c) = &*e else { continue };

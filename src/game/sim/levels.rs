@@ -638,6 +638,7 @@ impl Sim {
         if from == to {
             return;
         }
+        self.waypoints_told();
         // Leave the old level (and whatever the player rode there).
         self.remove_vehicle(id);
         self.close_screen(id, true);
