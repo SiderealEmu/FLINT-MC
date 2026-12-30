@@ -886,7 +886,6 @@ pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, n
 #[derive(Clone, Debug, Default)]
 pub struct BiomeData {
     pub temperature: f32,
-    pub downfall: f32,
     pub precipitation: bool,
     pub frozen: bool,
     pub carvers: Vec<String>,
@@ -924,7 +923,6 @@ impl BiomeData {
     pub fn climate_of(j: &serde_json::Value) -> BiomeData {
         BiomeData {
             temperature: j.get("temperature").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32,
-            downfall: j.get("downfall").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32,
             precipitation: j.get("has_precipitation").and_then(|v| v.as_bool()).unwrap_or(true),
             frozen: j.get("temperature_modifier").and_then(|v| v.as_str()) == Some("frozen"),
             ..Default::default()

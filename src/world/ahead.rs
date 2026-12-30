@@ -15,7 +15,7 @@ use super::border::Edges;
 use super::pipeline::MISSING;
 use super::{Chunk, ChunkPos, LiveChunk, World, Worlds, disk, old, region, ticks};
 use crate::game::Control;
-use crate::nbt::{self, Tag};
+use crate::nbt::Tag;
 use crate::net::deflate::{keep_buffer, take_buffer};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -277,6 +277,7 @@ impl Maker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nbt;
     use crate::world::GenOptions;
     use std::collections::HashSet;
 

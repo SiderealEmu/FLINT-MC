@@ -43,7 +43,7 @@ fn a_dimension_has_rules_of_its_own() {
     let mut s = sim("own_rules");
     let (a, mut above) = join(&mut s, [0.5, -60.0, 0.5]);
     let (b, mut below) = join(&mut s, [0.5, -60.0, 0.5]);
-    s.teleport(b, at(Dimension::Nether));
+    s.teleport(b, at(Dimension::Nether)).unwrap();
     (heard(&mut above), heard(&mut below));
     let everywhere = [None, Some(Dimension::Overworld), NETHER, Some(Dimension::TheEnd)];
     let rule = |s: &TestSim, name: &str| everywhere.map(|d| Host::game_rule(&**s, name, d).unwrap());
@@ -75,9 +75,9 @@ fn a_dimension_has_rules_of_its_own() {
     assert!(!s.rules.bool("keep_inventory") && s.rules.bool("pvp"));
     let (c, mut third) = join(&mut s, [0.5, -60.0, 0.5]);
     heard(&mut third);
-    s.teleport(c, at(Dimension::Nether));
+    s.teleport(c, at(Dimension::Nether)).unwrap();
     assert_eq!(heard(&mut third), [("keep_inventory".into(), 1), ("pvp".into(), 0)]);
-    s.teleport(c, at(Dimension::Overworld));
+    s.teleport(c, at(Dimension::Overworld)).unwrap();
     assert_eq!(heard(&mut third), [("keep_inventory".into(), 0), ("pvp".into(), 1)]);
 
     // `/gamerule` is about the server, also for who is in there.
@@ -111,7 +111,7 @@ fn a_dimension_is_as_hard_as_it_is_told_to_be() {
     s.set_difficulty_of_all(2);
     let (_a, mut above) = join(&mut s, [0.5, -60.0, 0.5]);
     let (b, mut below) = join(&mut s, [0.5, -60.0, 0.5]);
-    s.teleport(b, at(Dimension::Nether));
+    s.teleport(b, at(Dimension::Nether)).unwrap();
     (heard(&mut above), heard(&mut below));
     s.set_difficulty(Some(Difficulty::Peaceful), NETHER).unwrap();
     assert_eq!((heard(&mut above), heard(&mut below)), (vec![], said("difficulty", 0)));
@@ -122,9 +122,9 @@ fn a_dimension_is_as_hard_as_it_is_told_to_be() {
     assert_eq!((heard(&mut above), heard(&mut below)), (said("difficulty", 3), vec![]));
     assert_eq!(hard(&mut s), [3, 0, 3]);
     assert_eq!([None, NETHER].map(|d| s.difficulty(d)), [Difficulty::Hard, Difficulty::Peaceful]);
-    s.teleport(b, at(Dimension::Overworld));
+    s.teleport(b, at(Dimension::Overworld)).unwrap();
     assert_eq!(heard(&mut below), said("difficulty", 3));
-    s.teleport(b, at(Dimension::Nether));
+    s.teleport(b, at(Dimension::Nether)).unwrap();
     assert_eq!(heard(&mut below), said("difficulty", 0));
     s.set_difficulty(None, NETHER).unwrap();
     assert_eq!(heard(&mut below), said("difficulty", 3));
@@ -173,7 +173,7 @@ fn a_world_has_its_own_noon_and_rain() {
     s.set_time_of_day(Some(1000), None).unwrap();
     Host::set_weather(&mut *s, Some(Weather::Clear), None, None).unwrap();
     let (p, mut told) = join(&mut s, [0.5, -60.0, 0.5]);
-    s.teleport(p, at(d));
+    s.teleport(p, at(d)).unwrap();
     ticks(&mut s, 3);
     assert_eq!((s.time_of_day(None), s.time_of_day(there)), (1003, 1003));
 

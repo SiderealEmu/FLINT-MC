@@ -226,7 +226,7 @@ fn modifiers(l: Tag) -> Tag {
         }
     };
     for m in elements(l) {
-        let Tag::Compound(mut m) = m else { continue };
+        let Tag::Compound(m) = m else { continue };
         let uuid = match m.get("uuid") {
             Some(Tag::IntArray(a)) if a.len() == 4 => Some(a.iter().fold(0u128, |n, &i| n << 32 | i as u32 as u128)),
             _ => None,

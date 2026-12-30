@@ -175,11 +175,11 @@ pub struct Player {
     /// `spawnExtraParticlesOnFall`: the landing after a mace smash throws up dust.
     pub smash_landing: bool,
     /// Frost Walker and Soul Speed (sim/enchant_effects.rs).
-    pub boots: super::sim::enchant_effects::Boots,
+    pub(crate) boots: super::sim::enchant_effects::Boots,
     /// What the data packs' enchantments on this player are at (sim/enchant_fx.rs).
     pub fx: Option<Box<super::enchant_fx::Worn>>,
     /// The spear's jab and charge (sim/spear.rs).
-    pub spear: super::sim::spear::SpearState,
+    pub(crate) spear: super::sim::spear::SpearState,
     /// The mob this player rides (sim/riding.rs).
     pub vehicle: Option<i32>,
     /// What the client knows of the mount's effects (sim/rider_news.rs).

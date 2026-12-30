@@ -13,6 +13,7 @@ pub mod bricks;
 pub mod building;
 pub mod chunk;
 pub mod copy;
+pub mod crossing;
 pub mod datafix;
 pub mod dim;
 pub mod dimgen;
@@ -810,6 +811,44 @@ pub(crate) fn update_level_dat(dir: &Path, f: impl FnOnce(&mut Compound)) -> io:
     write_gzip_nbt(&path, &level)
 }
 
+/// The files a world begins with. `all_new`: all its land will be made here, by the rules of today.
+pub(crate) fn begin(dir: &Path, opts: &GenOptions, all_new: bool) -> io::Result<()> {
+    std::fs::create_dir_all(dir.join("data/minecraft"))?;
+    let mut level = new_level();
+    if let Some(Tag::Compound(data)) = level.get_mut("Data") {
+        let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "world".into());
+        data.insert("LevelName", Tag::String(name));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+        data.insert("LastPlayed", Tag::Long(now));
+        // A new world starts at game time 0 (the template was saved a little later).
+        data.insert("Time", Tag::Long(0));
+        // Until its spawn is found (vanilla looks again when it was stopped before).
+        data.insert("initialized", Tag::Byte(0));
+        if all_new {
+            data.insert(past::ALL_NEW, Tag::Byte(1));
+        }
+    }
+    let mut ws = {
+        let mut out = Vec::new();
+        flate2::read::GzDecoder::new(NEW_WORLD_GEN).read_to_end(&mut out)?;
+        nbt::read_root(&out).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
+    };
+    if let Some(Tag::Compound(data)) = ws.get_mut("data") {
+        let preset = dimgen::preset_id(&opts.level_type);
+        let dims = dimgen::new_dimensions(&preset, opts.generator_settings.as_ref()).map_err(io::Error::other)?;
+        data.insert("dimensions", Tag::Compound(dims));
+        // A superflat world has a seed too (slime chunks, where structures go); an
+        // unset one stays the template's, as nothing random shows in most of them.
+        if preset != "flat" || !opts.seed.trim().is_empty() {
+            data.insert("seed", Tag::Long(parse_seed(&opts.seed)));
+        }
+        data.insert("generate_structures", Tag::Byte(opts.structures as i8));
+    }
+    write_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"), &ws)?;
+    // (Last: with it, there is a world here.)
+    write_gzip_nbt(&dir.join("level.dat"), &level)
+}
+
 impl World {
     /// Open the world in `dir`, creating a new superflat world there if none exists.
     /// `java_threshold`: the Java compression threshold (-1 = compression off).
@@ -832,38 +871,7 @@ impl World {
         find_level_dat(dir)?;
         let mut created = false;
         if !level_path.exists() {
-            std::fs::create_dir_all(dir.join("data/minecraft"))?;
-            let mut level = new_level();
-            if let Some(Tag::Compound(data)) = level.get_mut("Data") {
-                let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "world".into());
-                data.insert("LevelName", Tag::String(name));
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
-                data.insert("LastPlayed", Tag::Long(now));
-                // A new world starts at game time 0 (the template was saved a little later).
-                data.insert("Time", Tag::Long(0));
-                // Until its spawn is found (vanilla looks again when it was stopped before).
-                data.insert("initialized", Tag::Byte(0));
-                data.insert(past::ALL_NEW, Tag::Byte(1));
-            }
-            let mut ws = {
-                let mut out = Vec::new();
-                flate2::read::GzDecoder::new(NEW_WORLD_GEN).read_to_end(&mut out)?;
-                nbt::read_root(&out).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
-            };
-            if let Some(Tag::Compound(data)) = ws.get_mut("data") {
-                let preset = dimgen::preset_id(&opts.level_type);
-                let dims = dimgen::new_dimensions(&preset, opts.generator_settings.as_ref()).map_err(io::Error::other)?;
-                data.insert("dimensions", Tag::Compound(dims));
-                // A superflat world has a seed too (slime chunks, where structures go); an
-                // unset one stays the template's, as nothing random shows in most of them.
-                if preset != "flat" || !opts.seed.trim().is_empty() {
-                    data.insert("seed", Tag::Long(parse_seed(&opts.seed)));
-                }
-                data.insert("generate_structures", Tag::Byte(opts.structures as i8));
-            }
-            write_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"), &ws)?;
-            // (Last: with it, there is a world here.)
-            write_gzip_nbt(&level_path, &level)?;
+            begin(dir, opts, true)?;
             created = true;
         }
         let prepared = match prepared {
@@ -3491,10 +3499,10 @@ impl Worlds {
         opening.store(true, Ordering::Release);
         *self.others[d.index() - 1].failed.lock() = None;
         let copies: Vec<usize> = source.iter().flat_map(|s| [s.from, d]).filter(|&d| d != dim::Dim::Overworld).map(|d| d.index() - 1).collect();
-        copies.iter().for_each(|&i| drop(self.others[i].copies.fetch_add(1, Ordering::AcqRel)));
+        copies.iter().for_each(|&i| _ = self.others[i].copies.fetch_add(1, Ordering::AcqRel));
         let copying = source.is_some();
         let undo = copies.clone();
-        let done = |w: &Worlds, copies: &[usize]| copies.iter().for_each(|&i| drop(w.others[i].copies.fetch_sub(1, Ordering::AcqRel)));
+        let done = |w: &Worlds, copies: &[usize]| copies.iter().for_each(|&i| _ = w.others[i].copies.fetch_sub(1, Ordering::AcqRel));
         let (held, begun) = std::sync::mpsc::channel();
         let opens = std::thread::Builder::new().name("open-world".into()).spawn(move || {
             let place = &worlds.others[d.index() - 1];
@@ -3851,7 +3859,7 @@ mod tests {
         let blocks = |w: &World, p| w.read_chunk(p, |c| (0..height()).flat_map(|y| (0..256).map(move |i| (y, i))).map(|(y, i)| c.get(i & 15, y, i >> 4)).collect::<Vec<_>>());
         let was = blocks(&w, broken);
         w.save_all();
-        (0..3).for_each(|_| drop(w.unload_idle(0)));
+        (0..3).for_each(|_| _ = w.unload_idle(0));
         let raw = w.store.lock().read_raw(broken.x, broken.z).unwrap().unwrap();
         let mut c = nbt::read_root(&raw.unpack().unwrap()).unwrap();
         let Some(Tag::List(_, sections)) = c.get_mut("sections") else { panic!("it has sections") };
@@ -3864,7 +3872,7 @@ mod tests {
         assert_eq!(old::how_far(&bytes), Some(old::Done::Full));
         w.store.lock().write(broken.x, broken.z, &bytes).unwrap();
         assert!(blocks(&w, beside).contains(&ids::GRASS_BLOCK));
-        (0..3).for_each(|_| drop(w.unload_idle(0)));
+        (0..3).for_each(|_| _ = w.unload_idle(0));
         assert!(blocks(&w, broken) == was);
         let _ = std::fs::remove_dir_all(&dir);
     }

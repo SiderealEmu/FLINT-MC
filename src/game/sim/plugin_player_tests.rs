@@ -276,7 +276,7 @@ fn the_locator_bar_does_not_give_hidden_players_away() {
     }
     let uuid = s.players[&a].snap.uuid;
     // What a client is told of the hidden one: 0 track, 1 untrack, 2 update. Nobody moves.
-    let mut bar = |s: &mut Sim, rx: &mut Rx| -> Vec<u8> {
+    let bar = |s: &mut Sim, rx: &mut Rx| -> Vec<u8> {
         s.tick_waypoints();
         let mut ops = Vec::new();
         for e in drain(rx) {

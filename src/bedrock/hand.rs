@@ -30,7 +30,6 @@ use super::held::{Drawn, add, angles, apply, diag, drawn, num, rot_z, transpose}
 use crate::data::items::ITEMS;
 use crate::game::ItemStack;
 use crate::game::mob::data::Synced;
-use crate::game::mob::types_gen::meta as m;
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::Put;
 use serde_json::{Value as Json, json};
@@ -582,7 +581,7 @@ mod tests {
     use super::super::molang::Actor;
     use super::*;
     use crate::game::mob::data::Value;
-    use crate::game::mob::types_gen::id as ty;
+    use crate::game::mob::types_gen::{id as ty, meta as m};
 
     const ONE: M3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 

@@ -41,9 +41,11 @@ pub(crate) mod structure;
 
 pub use custom_blocks::look as block_look;
 pub use conn::{Parked, frame_block, resume_relayed};
+pub(crate) use conn::painting_title;
+pub(crate) use mobs::{STAND_POSES, y_offset as mob_y_offset, yaw_offset as mob_yaw_offset};
 pub(crate) use item::creative as creative_inventory;
 pub(crate) use item::{carried_block, disk_nbt as item_disk_nbt};
-pub(crate) use item::from_disk as item_from_disk;
+pub(crate) use item::{from_disk as item_from_disk, saved::map_number, saved::sherds as item_sherds, saved_nbt as item_saved_nbt};
 pub(crate) use item::le;
 pub(crate) use item::potion_of;
 #[cfg(test)]

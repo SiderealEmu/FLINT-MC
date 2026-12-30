@@ -298,7 +298,7 @@ impl Sim {
         let (d, world) = (self.dim(), self.world.clone());
         let g = self.gateway_mut(entry).clone();
         let mut s = Snap::new(&world);
-        let mut around = |s: &mut Snap, p: P| {
+        let around = |s: &mut Snap, p: P| {
             for cp in crate::world::ready::around(ChunkPos::of_block(p[0], p[2]), 1) {
                 s.chunk(cp);
             }

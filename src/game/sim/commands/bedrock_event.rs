@@ -272,7 +272,7 @@ mod tests {
     #[test]
     fn mobs_are_stirred_by_a_line() {
         let mut s = sim("event-line");
-        let mut summon = |s: &mut Sim, name: &str| s.add_mob(Mob::new(mob::types::by_name(name).unwrap(), 0, [8.5, -60.0, 8.5], mob::SpawnReason::Command));
+        let summon = |s: &mut Sim, name: &str| s.add_mob(Mob::new(mob::types::by_name(name).unwrap(), 0, [8.5, -60.0, 8.5], mob::SpawnReason::Command));
         let (creeper, pig) = (summon(&mut s, "creeper"), summon(&mut s, "pig"));
         let say = |s: &mut Sim, line: &str| s.console_command(line, false);
         assert_eq!(
@@ -304,7 +304,7 @@ mod tests {
         s.console_command("time set midnight", false);
         let (_, mut p) = crate::game::sim::environment_tests::join(&mut s, [8.5, -60.0, 14.5]);
         s.console_command("gamemode creative @a", false);
-        let mut summon = |s: &mut Sim, name: &str| s.add_mob(Mob::new(mob::types::by_name(name).unwrap(), 0, [8.5, -60.0, 8.5], mob::SpawnReason::Command));
+        let summon = |s: &mut Sim, name: &str| s.add_mob(Mob::new(mob::types::by_name(name).unwrap(), 0, [8.5, -60.0, 8.5], mob::SpawnReason::Command));
         summon(&mut s, "zombie");
         s.console_command("event entity @e[type=zombie] minecraft:convert_to_drowned", false);
         let there = |s: &Sim| s.mobs.list.values().filter(|m| !m.removed).map(|m| m.t.name).collect::<Vec<_>>();

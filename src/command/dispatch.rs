@@ -585,7 +585,6 @@ mod tests {
     }
     #[test]
     fn dispatches() {
-        let t = tree();
         let st = p("gamemode creative @a", 4).unwrap();
         assert_eq!(st.len(), 1);
         assert_eq!(st[0].command(), "gamemode");

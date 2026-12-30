@@ -43,6 +43,7 @@ pub struct Rail {
 }
 
 /// `RailShape`, in vanilla's order.
+#[allow(dead_code)] // all of them, the curves too
 pub mod shape {
     pub const NORTH_SOUTH: usize = 0;
     pub const EAST_WEST: usize = 1;

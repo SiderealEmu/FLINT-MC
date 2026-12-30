@@ -4,7 +4,7 @@ use crate::game::mob::scene::Kinds;
 use super::super::goal::{Goal, adjusted, flag, reduced};
 use super::super::path::Path;
 use super::super::scene::Ent;
-use super::super::{Action, Cx, Mob};
+use super::super::{Cx, Mob};
 use super::{Targeting, line_of_sight, nav, nav_of, pos};
 use crate::goal_any;
 
@@ -337,9 +337,6 @@ impl AvoidEntity {
     }
     fn allowed(&self, m: &Mob) -> bool {
         self.only_if.is_none_or(|f| f(m))
-    }
-    pub fn avoiding(&self) -> Option<i32> {
-        self.avoid
     }
 }
 

@@ -53,7 +53,7 @@ fn distances_change_while_players_are_there() {
         std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| if let Event::Distances { view, sim, own: None } = *e { Some((view, sim)) } else { None }).collect::<Vec<_>>()
     };
     assert_eq!(told(&mut ra), []);
-    let mut set = |s: &mut Sim, name: &str, v: i32| s.management(&format!("serversettings/{name}_distance/set"), Some(serde_json::json!(v)), 1).unwrap();
+    let set = |s: &mut Sim, name: &str, v: i32| s.management(&format!("serversettings/{name}_distance/set"), Some(serde_json::json!(v)), 1).unwrap();
     assert_eq!(set(&mut s, "view", 12), "12");
     assert_eq!(set(&mut s, "simulation", 40), "40");
     // What was asked for is what is told back; the game keeps within its limits.

@@ -42,6 +42,7 @@ impl BlockEvents {
         Some(e)
     }
 
+    #[cfg(test)]
     pub fn contains(&self, e: &BlockEvent) -> bool {
         if self.known.is_empty() { self.list.contains(e) } else { self.known.contains(e) }
     }

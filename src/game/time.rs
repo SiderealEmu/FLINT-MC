@@ -685,7 +685,7 @@ mod tests {
         assert_eq!((t.day_time(), t.weather.rain_time), (13000, 77));
         assert!(t.weather.raining && t.is_raining());
         t.set_rate(THE_END, 0.25, true);
-        t.save(&dir, 600, |d| drop(d.insert("GameType", Tag::Int(2)))).unwrap();
+        t.save(&dir, 600, |d| _ = d.insert("GameType", Tag::Int(2))).unwrap();
         let u = Time::load(&dir);
         assert_eq!((&u.clocks, u.weather), (&t.clocks, t.weather));
         let level = crate::world::read_gzip_nbt(&dir.join("level.dat")).unwrap();

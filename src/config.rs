@@ -1389,6 +1389,9 @@ impl Config {
                 let mut cfg = Self::parse(&moved.text)?;
                 (cfg.remarks, cfg.news) = (moved.remarks, moved.news);
                 cfg.remarks.extend(vanilla::beside(theirs.parent().unwrap_or(Path::new("."))));
+                if theirs.with_file_name("allowlist.json").exists() {
+                    cfg.news.extend(vanilla::lists_of_bedrock(theirs.parent().unwrap_or(Path::new("."))));
+                }
                 if let Err(e) = vanilla::write(path, &theirs, &moved.text) {
                     cfg.remarks.push(format!("Could not write {}, so the settings are read from {} at every start: {e}", path.display(), vanilla::FILE));
                 }

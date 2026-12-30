@@ -98,7 +98,7 @@ fn a_leap_draws_breath_for_ten_ticks_and_ends_in_a_shot() {
     let mut t = quiet("breeze-leap");
     let (_p, mut rx) = victim(&mut t, [0.5, -60.0, 0.5]);
     let b = breeze(&mut t, [0.5, -60.0, 9.5], "{}");
-    let mut wait = |t: &mut TestSim, want: i32, max: u32| (1..=max).find(|_| (run(t, 1), at(t, b).pose() == want).1);
+    let wait = |t: &mut TestSim, want: i32, max: u32| (1..=max).find(|_| (run(t, 1), at(t, b).pose() == want).1);
     // A breath now and then comes to nothing: no arc leads there any more.
     let (to, n) = (0..10)
         .find_map(|_| {

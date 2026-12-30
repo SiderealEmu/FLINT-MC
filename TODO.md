@@ -348,6 +348,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   their places
 - [x] The options of vanilla's server: `--port`, `--world`, `--universe`, `--bonusChest`, `--demo`, `--forceUpgrade`,
   `--eraseCache`, `--recreateRegionFiles`, `--initSettings`, `--pidFile`, `--safeMode` (`tools/parity/start_options.py`)
+- [x] A Bedrock world (`--import` with a folder or a `.mcworld`, or the first start in the folder of Mojang's Bedrock
+  server) becomes a world of Java's form: land, biomes, what chests hold, mobs, players, maps, seed, rules, time;
+  the Bedrock world is only read
+  - [ ] Its scoreboards and the structures saved in it
+  - [ ] The other way: a world of Flint's written as a Bedrock world
 - [x] Chunks saved without light (worlds of older versions, Paper's) get it across the borders of chunks as well
 - [x] The seam between chunks of an old world and new land next to them is smoothed as in vanilla
   (terrain blending), and structures that began in old land go on there (`tools/parity/seam.py`)

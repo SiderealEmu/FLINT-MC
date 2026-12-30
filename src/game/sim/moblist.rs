@@ -225,6 +225,7 @@ macro_rules! logged {
                     }
                 }
             }
+            #[cfg(test)]
             pub fn clear(&mut self) {
                 self.wake_all();
                 self.swept += 1;
@@ -233,6 +234,7 @@ macro_rules! logged {
                 self.settle_all();
             }
             /// To change them in ways that move nobody.
+            #[allow(dead_code)] // not every list needs it
             pub fn still_mut(&mut self) -> $kind::ValuesMut<'_, i32, $of> {
                 self.wake_all();
                 self.swept += 1;
@@ -510,6 +512,7 @@ macro_rules! logged {
             /// Calls `f` with those whose box touches `area`, in no order and without some that are further
             /// from `from` than `far` says by then (squared). False if nobody was looked at, because those
             /// with the tag or of the types are so few that another search is as good.
+            #[allow(dead_code)] // not every list needs it
             pub fn each_nearer<'a>(&'a self, area: &Aabb, tag: Option<&str>, tys: Option<&[u16]>, from: [f64; 3], far: &std::cell::Cell<f64>, mut f: impl FnMut(&'a $of)) -> bool {
                 if self.few(area, tag, tys) {
                     return false;

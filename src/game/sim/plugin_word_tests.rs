@@ -77,7 +77,7 @@ fn owners_say_things_about_groups_and_players() {
     let (mut s, [(anna, _ra), (bodo, _rb)]) = world("words_groups", &[]).unwrap();
     s.plugins.enabled = true;
     s.plugins.perms = Permissions::load(s.cmd.admin.dir());
-    let mut perm = |s: &mut Sim, line: &str| s.console_command(&format!("perm {line}"), false).join("\n");
+    let perm = |s: &mut Sim, line: &str| s.console_command(&format!("perm {line}"), false).join("\n");
     assert!(perm(&mut s, "group vip set prefix \"&6[VIP] \"").contains("The prefix of group vip is"));
     perm(&mut s, "group default set prefix &7");
     perm(&mut s, "player Anna group add vip");

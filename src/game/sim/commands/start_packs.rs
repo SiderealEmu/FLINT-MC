@@ -723,7 +723,7 @@ mod tests {
         assert!(plain.is_in(&mine) && DamageKind::Drown.is_in(&mine) && !frost.is_in(&mine));
 
         // `/damage` on somebody in armour, then a blow with a stick that deals it.
-        let mut left = |s: &mut Sim, kind: &str| {
+        let left = |s: &mut Sim, kind: &str| {
             s.mobs.list.clear();
             run(s, "summon husk 0.5 -60 2.5 {Tags:[t],NoAI:1b,Health:100f,attributes:[{id:max_health,base:100},{id:armor,base:20},{id:armor_toughness,base:20}]}");
             run(s, &format!("damage @e[tag=t,limit=1] 10 {kind}"));

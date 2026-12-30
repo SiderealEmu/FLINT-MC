@@ -218,7 +218,7 @@ fn arrows_and_blocks_on_their_way() {
 fn moving_blocks_are_no_way_out() {
     let mut s = level("pistons-out");
     let mover = |off| crate::world::movers::Mover { way: Some(5), still: None, moving: Some((st("stone", &[]), 5, off)), holds: None };
-    let mut way = |s: &mut Sim, off| {
+    let way = |s: &mut Sim, off| {
         put(s, [0, -57, 0], "stone");
         s.world.here().movers.put([1, -57, 0], mover(off));
         // Nearest to the east side, then to the top.

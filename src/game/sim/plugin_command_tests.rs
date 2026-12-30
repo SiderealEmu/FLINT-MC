@@ -58,12 +58,12 @@ fn a_command_run_quietly() {
     assert_eq!(run("setblock 1 -60 1 stone"), r#"Ok(["Changed the block at 1, -60, 1"])"#);
     assert_eq!(run("setblock 1 -60 1 stone"), r#"Err(Error { kind: ErrorKind::Other, message: "Could not set the block" })"#);
     assert_eq!(run("execute if block 1 -60 1 stone"), r#"Ok(["Test passed"])"#);
-    assert_eq!(run("execute if block 1 -60 1 dirt"), r#"Err("Test failed")"#);
-    assert!(run("nonsense").starts_with(r#"Err("Unknown or incomplete command"#));
+    assert_eq!(run("execute if block 1 -60 1 dirt"), r#"Err(Error { kind: ErrorKind::Other, message: "Test failed" })"#);
+    assert!(run("nonsense").starts_with(r#"Err(Error { kind: ErrorKind::Other, message: "Unknown or incomplete command"#));
     // The game says nothing of what goes wrong behind `execute as`, but the plugin should know.
     assert_eq!(run("execute as @a at @s run setblock 1 -60 1 stone"), r#"Err(Error { kind: ErrorKind::Other, message: "Could not set the block" })"#);
     assert_eq!(run("execute as @a at @s run setblock 2 -60 1 stone"), r#"Ok(["Changed the block at 2, -60, 1"])"#);
-    assert_eq!(run("execute as @e[type=cow] run say moo"), r#"Err("nothing came of it")"#);
+    assert_eq!(run("execute as @e[type=cow] run say moo"), r#"Err(Error { kind: ErrorKind::Other, message: "nothing came of it" })"#);
     // Commands of plugins run once this call is over, those of the server at once.
     assert_eq!(run("circle 1"), "Ok([])");
     // One that is not quiet is told to operators as ever, also after a quiet one.

@@ -214,7 +214,6 @@ fn it_breaks_through_shields() {
     run(&mut t, 6);
     assert!(t.is_blocking(p));
     t.with_mob(w, |m, cx| m.b.do_hurt_target(m, cx, p));
-    let shield = t.players[&p].inv.slots[inventory::OFFHAND].id;
     assert_eq!(t.players[&p].health, 20.0);
     assert!(!t.is_blocking(p));
     assert_eq!(t.item_cooldowns.get(&(p, "shield".into())).map(|until| until - t.tick), Some(100));

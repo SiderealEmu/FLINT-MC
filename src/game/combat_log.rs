@@ -170,6 +170,7 @@ fn localized(e: &Entry, victim: Text, credit: Option<Text>) -> Text {
 
 /// The entity type that deals a kind of damage directly, for when the Sim doesn't say
 /// which one did (it had already left: TNT, a flying projectile).
+#[allow(non_upper_case_globals)] // the kinds are named as vanilla names them
 pub fn usual_direct(k: DamageKind) -> Option<&'static str> {
     use super::damage::kinds::*;
     Some(match k {

@@ -5,7 +5,6 @@
 use crate::data::frozen::Texts;
 use crate::nbt::{Compound, Tag};
 use crate::plugin::fonts::{self, Fonts};
-use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 /// Vanilla's English text for the translation keys commands use (from Mojang's server jar on
@@ -688,11 +687,6 @@ const BEDROCK_RGB: [(char, u32); 12] = [
     ('u', 0x9a5cc6),
     ('v', 0xeb7114),
 ];
-
-/// Of the codes that both editions know, the one nearest to a `#rrggbb` colour.
-pub fn nearest_code(hex: &str) -> Option<char> {
-    Some(nearest(rgb(hex)?, Codes::Java))
-}
 
 /// What a colour written `#rrggbb` is.
 fn rgb(hex: &str) -> Option<u32> {

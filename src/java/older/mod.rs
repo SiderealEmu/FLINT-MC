@@ -26,7 +26,9 @@ mod turn;
 mod tests;
 
 pub use said::PICK_SLOT;
-pub use tables::{Phase, Tables, of, protocols};
+#[cfg(test)]
+pub use tables::protocols;
+pub use tables::{Phase, Tables, of};
 
 use crate::java::packets::cb;
 use crate::nbt::Tag;

@@ -9,7 +9,6 @@ use super::repaint::{self, Bedrocks, FLIPBOOKS};
 use super::samples::game_file;
 use super::{PackEdition, PackFile, PictureMoves, WorldFile, WorldFileMode};
 use crate::game::sim::packmeta;
-use crate::skin::image::Image;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

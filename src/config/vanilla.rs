@@ -239,6 +239,73 @@ fn toml(value: &str, kind: Kind) -> Option<String> {
     }
 }
 
+/// What of the settings of Mojang's server for Bedrock is a setting here.
+const OF_BEDROCK: [(&str, &str, Kind); 9] = [
+    ("server-name", "motd", Text),
+    ("gamemode", "gamemode", Name(&["survival", "creative", "adventure", "spectator"])),
+    ("force-gamemode", "force_gamemode", Bool),
+    ("difficulty", "difficulty", Name(&["peaceful", "easy", "normal", "hard"])),
+    ("allow-list", "white_list", Bool),
+    ("max-players", "max_players", Number),
+    ("online-mode", "online_mode", Bool),
+    ("player-idle-timeout", "player_idle_timeout", Number),
+    ("level-seed", "seed", Text),
+];
+
+/// flint.toml for the folder of a Bedrock Dedicated Server. Its world is made one of Java's form when it is
+/// opened (`world::crossing`).
+fn of_bedrock<'a>(get: &dyn Fn(&str) -> Option<&'a str>) -> Moved {
+    let mut out = Moved { text: DEFAULT_FILE.into(), news: Vec::new(), remarks: Vec::new() };
+    let mut taken = Vec::new();
+    let world = get("level-name").filter(|n| !n.is_empty()).unwrap_or("Bedrock level");
+    let port = get("server-port").and_then(|p| p.parse::<u16>().ok()).unwrap_or(19132);
+    let more = [("level-name", "", "world", Some(toml_string(&format!("worlds/{world}")))), ("server-port", "bedrock", "bind", Some(toml_string(&format!("0.0.0.0:{port}"))))];
+    let same = OF_BEDROCK.into_iter().filter_map(|(key, name, kind)| Some((key, "", name, toml(get(key)?, kind))));
+    for (from, section, key, value) in same.chain(more) {
+        match value.map(|v| set_in(&out.text, section, key, &v)).filter(|t| Config::parse(t).is_ok()) {
+            Some(text) if text == out.text => {}
+            Some(text) => {
+                out.text = text;
+                taken.push(from);
+            }
+            None => out.remarks.push(format!("{FILE}: {from}={} says nothing to Flint, so {key} in flint.toml is the usual", get(from).unwrap_or_default())),
+        }
+    }
+    out.news.push(format!("Found the settings of a Bedrock Dedicated Server in {FILE}. In flint.toml now: {}. From now on only flint.toml counts", taken.join(", ")));
+    out
+}
+
+/// Who may join a Bedrock Dedicated Server, and who its operators are, as this server's lists. A list that is
+/// there already stays.
+pub fn lists_of_bedrock(dir: &Path) -> Vec<String> {
+    use serde_json::{Value, json};
+    let read = |file: &str| -> Vec<Value> { std::fs::read(dir.join(file)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() };
+    let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string);
+    let id = |xuid: &str| crate::bedrock::auth::uuid_from_xuid(xuid).to_string();
+    let allowed = read("allowlist.json");
+    let named = |xuid: &str| allowed.iter().find(|a| text(a, "xuid").as_deref() == Some(xuid)).and_then(|a| text(a, "name")).unwrap_or_default();
+    let mut out = Vec::new();
+    // (Bedrock's server learns their number when they first join.)
+    let (known, new): (Vec<_>, Vec<_>) = allowed.iter().partition(|a| text(a, "xuid").is_some());
+    let white = known.iter().filter_map(|a| Some(json!({"uuid": id(&text(a, "xuid")?), "name": text(a, "name").unwrap_or_default()}))).collect::<Vec<_>>();
+    let operator = |p: &Value| text(p, "xuid").filter(|_| text(p, "permission").as_deref() == Some("operator"));
+    let ops = read("permissions.json").iter().filter_map(operator).map(|x| json!({"uuid": id(&x), "name": named(&x), "level": 4, "bypassesPlayerLimit": false})).collect::<Vec<_>>();
+    for (file, list, what) in [("whitelist.json", white, "allowlist.json"), ("ops.json", ops, "permissions.json")] {
+        if list.is_empty() || dir.join(file).exists() {
+            continue;
+        }
+        match std::fs::write(dir.join(file), serde_json::to_vec_pretty(&list).unwrap_or_default()) {
+            Ok(()) => out.push(format!("{} players of {what} are in {file} now", list.len())),
+            Err(e) => out.push(format!("Could not write {file}: {e}")),
+        }
+    }
+    if !new.is_empty() {
+        let names: Vec<_> = new.iter().filter_map(|a| text(a, "name")).collect();
+        out.push(format!("allowlist.json has players who were never on that server, and says no more than their names: {}. Let them in with /whitelist add", names.join(", ")));
+    }
+    out
+}
+
 /// flint.toml for a folder that has a `server.properties` with these bytes.
 pub fn take_over(bytes: &[u8]) -> Moved {
     // (As vanilla does it: older versions wrote ISO-8859-1.)
@@ -246,8 +313,7 @@ pub fn take_over(bytes: &[u8]) -> Moved {
     let has = entries(text.strip_prefix('\u{feff}').unwrap_or(&text));
     let get = |key: &str| has.get(key).map(String::as_str);
     if get("server-portv6").is_some() {
-        let said = format!("{FILE} is the one of a Bedrock Dedicated Server. Flint cannot take over its settings, nor its world");
-        return Moved { text: DEFAULT_FILE.into(), news: Vec::new(), remarks: vec![said] };
+        return of_bedrock(&get);
     }
     let mut out = Moved { text: DEFAULT_FILE.into(), news: Vec::new(), remarks: Vec::new() };
     let mut taken = Vec::new();
@@ -433,7 +499,28 @@ mod tests {
         assert!(m.remarks[0].contains("max-players=many") && m.remarks[1].contains("difficulty=Hard") && m.remarks[2].contains("gamerule allow_entering_nether_using_portals false") && m.remarks[3].ends_with("does not know sparkles"));
         // Mojang's server for Bedrock has a file of this name, too
         let (cfg, m) = moved("server-name=Dedicated Server\nserver-port=19132\nserver-portv6=19133\nallow-list=true");
-        assert!(cfg.java.bind == "0.0.0.0:25565" && m.news.is_empty() && m.remarks[0].contains("Bedrock Dedicated Server"));
+        assert_eq!((&*cfg.java.bind, &*cfg.bedrock.bind, &*cfg.world, &*cfg.motd, cfg.white_list), ("0.0.0.0:25565", "0.0.0.0:19132", "worlds/Bedrock level", "Dedicated Server", true));
+        assert!(m.remarks.is_empty() && m.news[0].contains("Bedrock Dedicated Server"));
+        let (cfg, m) = moved("server-name=Ours\nserver-port=19140\nserver-portv6=19133\nlevel-name=my world\ngamemode=creative\ndifficulty=hard\nmax-players=7\nplayer-idle-timeout=30\nlevel-seed=");
+        assert_eq!((&*cfg.bedrock.bind, &*cfg.world, &*cfg.gamemode, &*cfg.difficulty, cfg.max_players), ("0.0.0.0:19140", "worlds/my world", "creative", "hard", 7));
+        assert!(m.remarks.is_empty(), "{:?}", m.remarks);
+    }
+
+    #[test]
+    fn who_may_join_a_bedrock_server_may_join_this_one() {
+        let dir = std::env::temp_dir().join(format!("flint-bds-lists-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("allowlist.json"), r#"[{"ignoresPlayerLimit":false,"name":"Steve","xuid":"2535400000000001"},{"ignoresPlayerLimit":false,"name":"Alex"}]"#).unwrap();
+        std::fs::write(dir.join("permissions.json"), r#"[{"permission":"operator","xuid":"2535400000000001"},{"permission":"member","xuid":"2535400000000002"}]"#).unwrap();
+        let said = lists_of_bedrock(&dir);
+        assert!(said.len() == 3 && said[2].contains("Alex"), "{said:?}");
+        let id = crate::bedrock::auth::uuid_from_xuid("2535400000000001").to_string();
+        for file in ["whitelist.json", "ops.json"] {
+            let list: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(dir.join(file)).unwrap()).unwrap();
+            assert!(list.len() == 1 && list[0]["uuid"] == *id && list[0]["name"] == "Steve", "{list:?}");
+        }
+        assert_eq!(lists_of_bedrock(&dir).len(), 1, "written once");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

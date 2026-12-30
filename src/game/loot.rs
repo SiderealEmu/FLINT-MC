@@ -505,12 +505,14 @@ fn split_stack(r: Rolled, keep_empty: bool, out: &mut Vec<ItemStack>) {
 }
 
 /// What a block drops when broken (with `tool`, or by hand).
+#[cfg(test)]
 pub fn block_drops(state: u16, tool: Option<&ItemStack>) -> Vec<ItemStack> {
     block_drops_by(state, tool, None, None, Rand::default())
 }
 
 /// What a block drops when an entity breaks it (`this`: the player mining it, the
 /// projectile that broke it). Chorus flowers and snow drop only then.
+#[cfg(test)]
 pub fn block_drops_by(state: u16, tool: Option<&ItemStack>, block_entity: Option<&Compound>, this: Option<&This>, random: Rand) -> Vec<ItemStack> {
     let reg = blocks::registry();
     let table = items::block_extra(reg.block_index(state)).loot;
@@ -704,10 +706,6 @@ fn block_is(block: u16, name: &str) -> bool {
     }
     let reg = blocks::registry();
     reg.block(name).is_some_and(|b| reg.block_index(b.default) == block)
-}
-
-fn item_in_tag(item: u16, tag: &str) -> bool {
-    items::tags().item(tag).is_some_and(|b| b.contains(item))
 }
 
 fn state_matches(state: u16, props: &Value) -> bool {

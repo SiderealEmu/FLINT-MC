@@ -1,7 +1,6 @@
 //! Hidden rock that players are sent as plain rock (`world/buried.rs`) is never seen by anybody.
 
 use super::redstone_tests::{TestSim, sim, st};
-use super::update::*;
 use super::*;
 use crate::world::buried::{Bared, Hiding, rock};
 use crate::world::chunk::Chunk;

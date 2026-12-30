@@ -303,7 +303,7 @@ fn riders_go_where_a_plugin_moves_their_seat() {
     s.mount(pig, seat).unwrap();
     assert_eq!((s.vehicle(pig), s.passengers(seat)), (Some(seat), vec![pig]));
     let to = pl::Location { dimension: pl::Dimension::Overworld, x: 10.5, y: -50.0, z: 0.5, yaw: 45.0, pitch: 0.0 };
-    Host::teleport(&mut *s, seat, to);
+    Host::teleport(&mut *s, seat, to).unwrap();
     assert_eq!(s.mobs.list[&pig].pos, [10.5, -50.0, 0.5], "on the seat, wherever it was");
     assert!(s.dismount(pig));
     assert_eq!((s.vehicle(pig), s.passengers(seat).len()), (None, 0));

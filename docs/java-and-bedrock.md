@@ -67,7 +67,7 @@ Individual rules can also be mixed — see [Combat & reach](combat.md).
 - **View distance:** Capped by each client's slider (32 chunks on Java, up to 96 on Bedrock PC, 16–36 on consoles).
 - **Consoles & split-screen:** Consoles join via LAN or a [helper app](consoles.md) and support up to 4-player split-screen.
 - **Ops / whitelist:** Java names resolve via Mojang anytime; Bedrock players must try joining once first (**Client limit** — no public Bedrock username lookup).
-- **Worlds & mods:** Opens Java 1.18+ worlds (not Bedrock worlds). Java supports client mods including Flint's optional [companion mod](../companion/README.md).
+- **Worlds & mods:** Opens Java 1.18+ worlds, and [makes one out of a Bedrock world](getting-started.md#bring-a-bedrock-world). Java supports client mods including Flint's optional [companion mod](../companion/README.md).
 - **Anti-cheat:** Enforced on Java; log-only (`watch`) by default on Bedrock until verified on more real devices (**Planned** — override with `[anticheat] bedrock = "correct"`).
 
 ## On Servers With Plugins

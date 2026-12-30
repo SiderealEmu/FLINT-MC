@@ -946,7 +946,7 @@ impl Sim {
                 self.mobs.poi.load_column(l.cx, l.cz, l.poi.as_ref(), None);
             }
             let mut had = !l.entities.is_empty();
-            let mut list = l.entities;
+            let list = l.entities;
             // Entities world generation placed (end crystals, structure mobs), once; a fresh
             // chunk also gets vanilla's chunk generation animals.
             let generated = self.world.take_generated_entities(ChunkPos { x: l.cx, z: l.cz });
@@ -2462,6 +2462,7 @@ impl Sim {
 
     /// A player's right click on a mob (vanilla `ServerGamePacketListenerImpl.handleInteract`
     /// and `Player.interactOn`).
+    #[cfg(test)]
     pub(super) fn interact_mob(&mut self, id: i32, target: i32, hand: u8) {
         self.interact_mob_at(id, target, hand, [0.0; 3])
     }

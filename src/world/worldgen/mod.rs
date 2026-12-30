@@ -72,7 +72,7 @@ pub fn check_packs() -> Vec<(&'static str, String, String)> {
     if ids("worldgen/material_rule").next().is_some() || ids("worldgen/material_condition").next().is_some() {
         match terrain::Generator::new("overworld", fixed(), 0, super::min_y(), super::height()) {
             Ok(g) => {
-                let mut rule = |v: Value| {
+                let rule = |v: Value| {
                     let mut l = df::Loader::default();
                     material::Rules::new(&g.rs, &mut l, &v, g.settings.sea_level, g.settings.anchors()).map(|_| ())
                 };
