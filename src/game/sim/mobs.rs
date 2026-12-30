@@ -1559,8 +1559,12 @@ impl Sim {
     }
 
     fn steerers_look(&mut self) {
-        for p in self.players.values_mut() {
-            p.boarding_cooldown = (p.boarding_cooldown - 1).max(0);
+        // (Only who has to wait is touched: the picture of the others stays as it is.)
+        let waiting: Vec<i32> = self.players.values().filter(|p| p.boarding_cooldown > 0).map(|p| p.snap.id).collect();
+        for id in waiting {
+            if let Some(p) = self.players.get_mut(&id) {
+                p.boarding_cooldown -= 1;
+            }
         }
         // A saddle put on or taken off, a stick in the hand: who steers may change any time.
         let ridden: Vec<i32> = self.players.values().filter_map(|p| p.vehicle).collect();
@@ -2921,7 +2925,7 @@ impl Sim {
         // What is shown: to whom, and are they on Java. Who stands together sees the same at once.
         let mut shown: Vec<(Vec<i32>, bool, Vec<i32>)> = Vec::new();
         let mut hidden: Vec<(i32, Vec<i32>)> = Vec::new();
-        let mut now = Vec::new();
+        let (mut now, mut ranges) = (Vec::new(), Ranges::default());
         let far_out: Vec<i32> = self.shown_on_bedrock(&players).map_or_else(Vec::new, |on| marks.iter().filter(|m| !on.contains(m.chunk)).map(|m| m.id).collect());
         for w in &players {
             let seen = self.mobs.seen.entry(w.id).or_default();
@@ -2937,7 +2941,7 @@ impl Sim {
                 kept.sort_unstable();
                 kept.dedup();
             }
-            w.look(&marks, seen, &kept, &mut now, &mut new, &mut lost);
+            w.look(&marks, seen, &kept, &mut ranges, &mut now, &mut new, &mut lost);
             std::mem::swap(seen, &mut now);
             if !new.is_empty() {
                 match shown.iter_mut().find(|(ids, java, _)| *java == w.java && *ids == new) {
@@ -3148,35 +3152,67 @@ impl Watcher {
     /// Go through all mobs (`marks`) and those this player saw (`seen`), both lowest id first:
     /// which are in sight `now`, which of them are `new`, and which are `lost`. Those in `kept`
     /// (lowest id first too) are kept from this player.
-    fn look(&self, marks: &[Mark], seen: &[i32], kept: &[i32], now: &mut Vec<i32>, new: &mut Vec<i32>, lost: &mut Vec<i32>) {
+    fn look(&self, marks: &[Mark], seen: &[i32], kept: &[i32], ranges: &mut Ranges, now: &mut Vec<i32>, new: &mut Vec<i32>, lost: &mut Vec<i32>) {
+        ranges.are_of(self);
+        // (Written down either way, and written over if it is out of sight: whether a mob is in sight
+        // is no better than a coin for the processor to guess.)
         now.clear();
-        let mut old = seen.iter().copied().peekable();
-        // Few kinds of mob have a range of their own: keep the last one worked out.
-        let (mut tracking, mut range_sqr) = (0, -1.0);
+        now.resize(marks.len(), 0);
+        let mut n = 0;
         for m in marks {
-            // Nearly all mobs are out of sight and were before.
-            if !self.in_chunks(m) && old.peek().is_none_or(|&o| o > m.id) {
-                continue;
-            }
-            while let Some(o) = old.next_if(|&o| o < m.id) {
+            now[n] = m.id;
+            n += (self.in_chunks(m) & (self.dist_sqr(m) <= ranges.sqr(self, m.tracking))) as usize;
+        }
+        now.truncate(n);
+        if !kept.is_empty() {
+            now.retain(|id| kept.binary_search(id).is_err());
+        }
+        // In nearly all ticks nothing comes or goes.
+        if now[..] == *seen {
+            return;
+        }
+        let mut old = seen.iter().copied().peekable();
+        for &id in &*now {
+            while let Some(o) = old.next_if(|&o| o < id) {
                 lost.push(o);
             }
-            let had = old.next_if_eq(&m.id).is_some();
-            if m.tracking != tracking {
-                tracking = m.tracking;
-                // Markers are for the server alone (a tracking range of nothing).
-                range_sqr = if tracking <= 0 { -1.0 } else { self.reach(tracking).powi(2) };
-            }
-            if self.in_chunks(m) && self.dist_sqr(m) <= range_sqr && (kept.is_empty() || kept.binary_search(&m.id).is_err()) {
-                now.push(m.id);
-                if !had {
-                    new.push(m.id);
-                }
-            } else if had {
-                lost.push(m.id);
+            if old.next_if_eq(&id).is_none() {
+                new.push(id);
             }
         }
         lost.extend(old);
+    }
+}
+
+/// How far (squared) one player sees what is tracked so many chunks far. Kept from one player to the
+/// next: most have the same settings.
+struct Ranges {
+    /// The view and the percentage these are of.
+    of: Option<(i32, i32)>,
+    sqr: [f64; 33],
+}
+
+impl Default for Ranges {
+    fn default() -> Ranges {
+        Ranges { of: None, sqr: [-1.0; 33] }
+    }
+}
+
+impl Ranges {
+    fn are_of(&mut self, w: &Watcher) {
+        let of = Some((w.view, w.range_pct));
+        if self.of != of {
+            self.of = of;
+            self.sqr = std::array::from_fn(|t| Self::work_out(w, t as i32));
+        }
+    }
+    fn work_out(w: &Watcher, tracking: i32) -> f64 {
+        // Markers are for the server alone (a tracking range of nothing).
+        if tracking <= 0 { -1.0 } else { w.reach(tracking).powi(2) }
+    }
+    #[inline]
+    fn sqr(&self, w: &Watcher, tracking: i32) -> f64 {
+        self.sqr.get(tracking as usize).copied().unwrap_or_else(|| Self::work_out(w, tracking))
     }
 }
 
@@ -3203,18 +3239,18 @@ mod look_tests {
     /// One walk through both lists finds the same as asking about every mob on its own.
     #[test]
     fn a_look_finds_what_changed() {
-        let mut r = fastrand::Rng::with_seed(5);
+        let (mut r, mut ranges) = (fastrand::Rng::with_seed(5), Ranges::default());
         for _ in 0..300 {
             let at = |r: &mut fastrand::Rng| [(r.f64() - 0.5) * 300.0, 64.0, (r.f64() - 0.5) * 300.0];
             let pos = at(&mut r);
             let w = Watcher { id: 1, java: true, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view: r.i32(2..12), range_pct: [100, 50, 250][r.usize(..3)], uuid: Uuid::nil() };
             let ids: Vec<i32> = (0..60).filter(|_| r.bool()).collect();
-            let mobs: Vec<(i32, [f64; 3], i32)> = ids.into_iter().map(|id| (id, at(&mut r), [0, 4, 5, 8, 10, 32][r.usize(..6)])).collect();
+            let mobs: Vec<(i32, [f64; 3], i32)> = ids.into_iter().map(|id| (id, at(&mut r), [0, 4, 5, 8, 10, 32, 40][r.usize(..7)])).collect();
             let seen: Vec<i32> = (0..70).filter(|_| r.bool()).collect();
             let marks: Vec<Mark> = mobs.iter().map(|&(id, p, t)| Mark::new(id, p, t)).collect();
             let (mut now, mut new, mut lost) = (vec![9], Vec::new(), Vec::new());
             let kept: Vec<i32> = (0..60).filter(|_| r.u8(..8) == 0).collect();
-            w.look(&marks, &seen, &kept, &mut now, &mut new, &mut lost);
+            w.look(&marks, &seen, &kept, &mut ranges, &mut now, &mut new, &mut lost);
             let want: Vec<i32> = mobs.iter().filter(|m| w.sees(m.2, m.1) && !kept.contains(&m.0)).map(|m| m.0).collect();
             assert_eq!(now, want);
             assert_eq!(new, want.iter().copied().filter(|i| !seen.contains(i)).collect::<Vec<_>>());

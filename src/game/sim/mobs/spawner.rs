@@ -27,6 +27,7 @@ use crate::world::border::Edges;
 use crate::world::{ChunkPos, Ear, LiveChunk, World, dim::Dim};
 use crate::world::worldgen::rand::Random;
 use crate::world::worldgen::structure;
+use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
@@ -91,7 +92,7 @@ enum Then {
 }
 
 /// From this many chunks on the cores look side by side.
-const MANY: usize = if cfg!(test) { 2 } else { 1024 };
+const MANY: usize = if cfg!(test) { 2 } else { 320 };
 /// How many a core takes at a time.
 const PIECE: usize = 16;
 
@@ -255,12 +256,19 @@ impl Sim {
             };
             counted.push((m.t.category, p, charge));
         });
+        // (Who is near is asked once for all mobs of a chunk.)
+        let mut by_chunk: FxHashMap<(i32, i32), [i32; 8]> = FxHashMap::default();
         for (cat, p, charge) in counted_mobs {
             if let Some(charge) = charge {
                 st.add_charge(p, charge);
             }
-            st.add_local((p[0] >> 4, p[2] >> 4), cat);
+            by_chunk.entry((p[0] >> 4, p[2] >> 4)).or_default()[cat.index()] += 1;
             st.counts[cat.index()] += 1;
+        }
+        for (c, there) in by_chunk {
+            for i in State::players_near(&players, c) {
+                st.local[i].iter_mut().zip(there).for_each(|(n, more)| *n += more);
+            }
         }
         // The whole level has one limit, whichever area they are in (areas.rs).
         self.mobs.counted = Census { mobs: st.counts, chunks: st.chunk_count };

@@ -156,7 +156,7 @@ impl Worth {
     }
 
     /// Mobs' turns shorter than this on one core are left to it.
-    const LEAST_NS: u64 = 4_000_000;
+    const LEAST_NS: u64 = 500_000;
     /// Turns that take this long on one core are a good part of the 50 ms a tick has.
     const LONG_NS: u64 = 12_000_000;
     /// Both ways take turns, so that whatever else the computer is at slows both down.
