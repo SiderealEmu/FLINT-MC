@@ -513,7 +513,7 @@ pub(super) struct Sides {
     pub restless: bool,
     /// The same for areas, when plugins look at whole levels in most ticks and they have to be put together.
     looked: Spells,
-    /// How much sooner (ms) the last tick in areas was done than their turns one after another would
+    /// How much sooner (ms) a tick in areas was done lately than their turns one after another would
     /// have been.
     saves: f32,
     /// How often plugins looked at whole levels in this tick (or would have, had they been in
@@ -526,7 +526,7 @@ impl Sides {
     /// Areas were put together for a plugin in this tick, which took so long (ms).
     pub fn looked_at(&mut self, tick: u64, took: f32) {
         // (To take them apart again takes as long.)
-        self.looked.tick(tick, if self.saves > 0.0 { 2.0 * took / self.saves } else { 1.0 });
+        self.looked.tick(tick, if self.saves > 0.0 { 2.0 * took / self.saves } else { 1.0 }, HALF);
     }
 
     /// Whether plugins look at the levels so often that areas are not worth it right now.
@@ -550,14 +550,18 @@ struct Spells {
 /// More than this is too much: ticks in which areas wait for each other all the time take
 /// twice as long as those of a whole level, whose mobs think on every core.
 const TOO_MUCH: f32 = 0.2;
+/// Where it is known how much was gained and how much of that is lost again: areas are worth it as long
+/// as a good part is left.
+const HALF: f32 = 0.5;
 
 impl Spells {
-    /// So much was lost in this tick.
-    fn tick(&mut self, tick: u64, lost: f32) {
+    /// So much was lost in this tick; `most`: more than this is too much.
+    fn tick(&mut self, tick: u64, lost: f32, most: f32) {
         // (Ticks nobody spoke of had nothing in the way.)
         self.lost = self.lost * (31.0f32 / 32.0).powi((tick - self.newest).min(1000) as i32) + lost.min(1.0) / 32.0;
         self.newest = tick;
-        if self.lost > TOO_MUCH {
+        if self.lost > most {
+            if std::env::var_os("SPELLS").is_some() { eprintln!("SPELL {tick} lost {} most {most} long {}", self.lost, self.long); }
             // (Again soon after the last time.)
             self.long = if tick < self.until + 200 { (self.long * 2).clamp(80, 640) } else { 80 };
             self.until = tick + self.long;
@@ -691,11 +695,13 @@ impl Sim {
         if waited > 0.0 {
             // (Of what as many cores could have done meanwhile.)
             let cores = parts.len().min(crew().helpers() + 1) as f32;
-            sides.rest.tick(self.tick, waited / (began.elapsed().as_secs_f32() * cores).max(1e-6));
+            sides.rest.tick(self.tick, waited / (began.elapsed().as_secs_f32() * cores).max(1e-6), TOO_MUCH);
         }
         if !split.is_empty() {
             let turns: f32 = relay.sims.iter().filter_map(|s| s.lock().as_ref().map(|s| s.apart_took)).sum();
-            sides.saves = turns - (waited + began.elapsed().as_secs_f32()) * 1000.0;
+            let saves = turns - (waited + began.elapsed().as_secs_f32()) * 1000.0;
+            // (One tick says little: any of them can meet with something slow.)
+            sides.saves = if sides.saves == 0.0 { saves } else { sides.saves + (saves - sides.saves) / 8.0 };
         }
         for piece in s.pieces.iter_mut().filter_map(Option::take) {
             self.put_in(piece);
