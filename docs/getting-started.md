@@ -154,6 +154,18 @@ Carried over: all explored land in the three dimensions with its biomes, the con
 
 Not carried over: scoreboards, add-ons and what they added, villages' reputation and raids in progress, structure blocks' saved structures, statistics and achievements, and blocks and mobs only Bedrock has (Flint lists them at the end). Land last saved by a Bedrock from before 2018 comes out empty: open the world in today's game and visit it first. Bedrock players are known by their Xbox account; whoever goes on in Java Edition gets their things by [linking the two accounts](cross-save.md).
 
+### Take your world to Bedrock <a id="take-your-world-to-bedrock"></a>
+
+The other way works as well. With the server stopped:
+
+```sh
+./flint --export-bedrock "My World.mcworld" --owner Steve
+```
+
+Flint writes its world as a Bedrock world and leaves its own as it is. Open the `.mcworld` file on a phone, console or PC to import it into the game. For a Bedrock Dedicated Server name a folder instead (`--export-bedrock "worlds/Bedrock level"`): it is ready to go under `worlds`. `--owner` is the player whose place, items and pets whoever opens the world in the game gets; if only one player has ever been in the world, it is them.
+
+It carries over what the import does, in the other direction. Bedrock knows players by their Xbox account: Bedrock players, and Java players who [linked theirs](cross-save.md), find their things again on a Bedrock server, other Java players start anew. Not in the Bedrock world are blocks above the Nether's roof (Bedrock's Nether is 128 high), display entities and markers, plugins' data and advancements; Flint lists what it had to leave out. New land comes from the same seed, but is not blended into the old at the edges.
+
 ### Migrate from Vanilla, Paper, or Spigot <a id="move-here-from-another-server"></a>
 
 1. Stop your old server and copy its entire directory.

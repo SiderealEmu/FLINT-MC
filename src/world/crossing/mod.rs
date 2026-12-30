@@ -3,6 +3,7 @@
 //! its name when it is done, so that half a world is never there.
 
 mod chunks;
+pub mod export;
 mod land;
 mod level;
 mod leveldb;
@@ -58,12 +59,7 @@ impl News {
     /// The same for people.
     pub fn lines(&self) -> Vec<String> {
         let mut out = vec![format!("{} chunks, {} mobs and other things, {} players and {} maps are taken over.", self.chunks, self.entities, self.players, self.maps)];
-        let list = |all: &BTreeMap<String, u64>| {
-            let mut all: Vec<_> = all.iter().collect();
-            all.sort_by_key(|(_, n)| std::cmp::Reverse(**n));
-            let more = if all.len() > 20 { format!(" and {} more kinds", all.len() - 20) } else { String::new() };
-            all.iter().take(20).map(|(k, n)| format!("{k} ({n})")).collect::<Vec<_>>().join(", ") + &more
-        };
+        let list = most_of;
         if !self.unknown.is_empty() {
             out.push(format!("Blocks Java does not have are air now: {}.", list(&self.unknown)));
         }
@@ -82,6 +78,14 @@ impl News {
         out.extend(self.remarks.iter().cloned());
         out
     }
+}
+
+/// What there is most of, by name.
+fn most_of(all: &BTreeMap<String, u64>) -> String {
+    let mut all: Vec<_> = all.iter().collect();
+    all.sort_by_key(|(_, n)| std::cmp::Reverse(**n));
+    let more = if all.len() > 20 { format!(" and {} more kinds", all.len() - 20) } else { String::new() };
+    all.iter().take(20).map(|(k, n)| format!("{k} ({n})")).collect::<Vec<_>>().join(", ") + &more
 }
 
 /// Whether the world in `dir` is one of Bedrock's.

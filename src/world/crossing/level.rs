@@ -23,7 +23,7 @@ pub fn read(dir: &Path) -> io::Result<Compound> {
 }
 
 /// Bedrock's rules by Java's names; what they are if nobody ever changed them, where the two differ.
-const RULES: [(&str, &str); 31] = [
+pub const RULES: [(&str, &str); 31] = [
     ("commandblockoutput", "command_block_output"),
     ("commandblocksenabled", "command_blocks_work"),
     ("dodaylightcycle", "advance_time"),

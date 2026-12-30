@@ -49,7 +49,11 @@ pub fn all(db: &Db, keys: &[Vec<u8>]) -> Vec<Person> {
         let who = if key.as_bytes() == ALONE { None } else { Some(names.get(&key).copied().or_else(own)?) };
         Some(Person { who, id: told.long("UniqueID"), told })
     };
-    found.into_iter().filter_map(person).collect()
+    let mut all: Vec<Person> = found.into_iter().filter_map(person).collect();
+    // (A world that Flint wrote has its owner twice: as who plays it alone, and by name.)
+    let named: Vec<i64> = all.iter().filter(|p| p.who.is_some()).filter_map(|p| p.id).collect();
+    all.retain(|p| p.who.is_some() || !p.id.is_some_and(|id| named.contains(&id)));
+    all
 }
 
 /// A player as Java saves them.

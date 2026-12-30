@@ -12,14 +12,14 @@ use crate::world::dim::Dim;
 use crate::world::region::RegionStore;
 use leveldb::Maker;
 
-fn folder(name: &str) -> PathBuf {
+pub fn folder(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("flint-crossing-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
-fn nbt(s: &str) -> Compound {
+pub fn nbt(s: &str) -> Compound {
     match snbt::parse_str(s).unwrap() {
         Tag::Compound(c) => c,
         _ => panic!("{s}"),
@@ -61,23 +61,23 @@ fn section(y: i8, at: impl Fn(usize, usize, usize) -> u16) -> Vec<u8> {
     out
 }
 
-fn chunk_of(world: &Path, dim: Dim, x: i32, z: i32) -> (Compound, Chunk) {
+pub fn chunk_of(world: &Path, dim: Dim, x: i32, z: i32) -> (Compound, Chunk) {
     let raw = RegionStore::new(dim.folder(world).join("region")).read_raw(x, z).unwrap().unwrap().unpack().unwrap();
     let c = crate::nbt::read_root(&raw).unwrap();
     let chunk = Chunk::from_nbt_in(&c, dim).unwrap();
     (c, chunk)
 }
 
-fn lives_in(world: &Path, dim: Dim, x: i32, z: i32) -> Vec<Compound> {
+pub fn lives_in(world: &Path, dim: Dim, x: i32, z: i32) -> Vec<Compound> {
     let Some(raw) = RegionStore::new(dim.folder(world).join("entities")).read_raw(x, z).unwrap() else { return Vec::new() };
     let c = crate::nbt::read_root(&raw.unpack().unwrap()).unwrap();
     c.list("Entities").unwrap().iter().map(|t| t.as_compound().unwrap().clone()).collect()
 }
 
-const FRIEND: &str = "8f0c2a52-6c0f-3b7e-9a54-1f2e3d4c5b6a";
+pub const FRIEND: &str = "8f0c2a52-6c0f-3b7e-9a54-1f2e3d4c5b6a";
 
 /// Writes the world: a chunk at 2, -3 with a neighbour, one in the Nether, two players.
-fn write(dir: &Path) {
+pub fn write(dir: &Path) {
     let level = nbt("{RandomSeed:-77L,LevelName:'Our place',Generator:1,SpawnX:40,SpawnY:70,SpawnZ:-40,Time:13000L,currentTick:99000L,Difficulty:3,GameType:0,\
         rainLevel:1.0f,rainTime:500,lightningLevel:0.0f,lightningTime:9000,keepinventory:1b,randomtickspeed:2,dofiretick:0b}");
     let raw = bytes(&level);

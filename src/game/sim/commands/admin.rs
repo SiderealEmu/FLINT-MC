@@ -206,7 +206,7 @@ fn ban_from(v: &Value, key: &str) -> Option<BanEntry> {
 }
 
 /// Where the lists are: the server's working directory.
-pub(in crate::game) fn admin_dir(world: &Path) -> PathBuf {
+pub(crate) fn admin_dir(world: &Path) -> PathBuf {
     // Tests keep their files inside their own world folder.
     if cfg!(test) { world.to_path_buf() } else { std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")) }
 }
