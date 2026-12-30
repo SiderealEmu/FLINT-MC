@@ -790,8 +790,9 @@ fn structures_that_rush_arrive_on_others() {
             (s.s.simulation_distance, s.s.view_distance) = (3, 5);
             s.rules.set("spawn_mobs", 0);
             s.next_id = 5000;
-            let _told: Vec<(i32, Rx)> = [0.5, 1200.5].map(|x| join(&mut s, Dim::Overworld, [x, -60.0, 0.5])).into();
-            for (x, z) in [0, 74].into_iter().flat_map(|c| (-1..=2).flat_map(move |x| (-1..=1).map(move |z| (c + x, z)))) {
+            // (Somebody halfway: where nobody is, it would be put away.)
+            let _told: Vec<(i32, Rx)> = [0.5, 1200.5, 597.5].map(|x| join(&mut s, Dim::Overworld, [x, -60.0, 8.5])).into();
+            for (x, z) in [0, 74, 37].into_iter().flat_map(|c| (-1..=2).flat_map(move |x| (-1..=1).map(move |z| (c + x, z)))) {
                 while !s.world.load_if_ready(crate::world::ChunkPos { x, z }) {
                     std::thread::sleep(std::time::Duration::from_millis(1));
                 }
@@ -806,10 +807,6 @@ fn structures_that_rush_arrive_on_others() {
                 s.run_tick();
             }
             assert_eq!(s.scattered(Dim::Overworld), !whole);
-            // (It waits before land that is not there. This is halfway.)
-            while !s.world.load_if_ready(crate::world::ChunkPos { x: 37, z: 0 }) {
-                std::thread::sleep(std::time::Duration::from_millis(1));
-            }
             // As the runtime says it for one that has time.
             s.about_to_touch(id);
             Host::move_structure(&mut *s, id, Vec3 { x: 1190.5, y: -59.5, z: 0.5 }, Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, ticks).unwrap();
