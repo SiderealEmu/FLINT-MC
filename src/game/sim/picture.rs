@@ -367,7 +367,7 @@ mod tests {
                     8 => _ = s.start_riding(a, b, true),
                     9 => _ = s.with_mob(a, |m, _| m.solid = !m.solid),
                     // Solid structures come, move, turn and let everybody through again.
-                    10 => _ = super::super::structure_solid_tests::raft(&mut s, to, 1),
+                    10 => _ = super::super::structure_solid_tests::raft(&mut s, [to[0] / 2.0, to[1], to[2] / 2.0], 1),
                     11 => {
                         let on = rng.int(2) == 0;
                         if let Some(&raft) = s.mobs.moving.keys().nth(rng.int(3) as usize) {
