@@ -51,7 +51,7 @@ use super::pieces;
 use super::languages::{Line, Names};
 use super::leaves::Leaves;
 use super::plants::Plants;
-use super::item_looks;
+use super::{block_looks, item_looks};
 use super::pack_files::{self, Extra};
 use super::player_moves::{self, Move};
 use super::arts::{self, Painting};
@@ -593,6 +593,7 @@ pub struct Registry {
     own_spawns: OnceLock<Option<Vec<spawn::Told>>>,
     /// The items of resource packs of Java's that look like none of the game's.
     pub item_looks: Option<item_looks::Looks>,
+    pub block_looks: Option<block_looks::Looks>,
     mob_settings: crate::world::dimtype::PerType<Biomes>,
     by_id: HashMap<String, usize>,
     block_by_id: HashMap<String, usize>,
@@ -1778,7 +1779,7 @@ pub const FIRST_BLOCK_ID: i32 = 10_000;
 /// The Bedrock item id of the plugin block at `k`. The game finds a block's item by the
 /// block's number, not by its name: every block above 255 has the item `255 - block_id`.
 /// A client that is told of a block and finds no item there leaves while it joins.
-fn block_item_id(k: usize) -> i16 {
+pub fn block_item_id(k: usize) -> i16 {
     (255 - FIRST_BLOCK_ID - k as i32) as i16
 }
 
@@ -2048,6 +2049,7 @@ impl Registry {
         let crack_tints = crack_tints(&blocks, &block_textures, &models);
         let coats = coats::make(&mut extra);
         let fonts = fonts::make(&mut extra, FIRST_ICON..FIRST_ICON + icons.len() as u32, &in_texts, &item_looks::games());
+        let block_looks = block_looks::make(&mut extra, FIRST_BLOCK_ID + blocks.len() as i32);
         let sent = !(items.is_empty() && icons.is_empty() && models.is_empty() && views.is_empty() && extra.bedrock.is_empty());
         let item_looks = item_looks::make(&mut extra, &skins, first_bedrock_id as i32 + items.len() as i32, sent);
         if bare && views.is_empty() && item_looks.is_none() && extra.is_empty() {
@@ -2097,6 +2099,7 @@ impl Registry {
             names: translated,
             own_spawns: OnceLock::new(),
             item_looks,
+            block_looks,
             mob_settings: crate::world::dimtype::PerType::new(),
             by_id,
             block_by_id,
@@ -2542,6 +2545,7 @@ impl Registry {
     /// plugins declared it in does not count.
     pub fn same_as(&self, other: &Registry) -> bool {
         self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts() && self.mobs == other.mobs && self.fonts == other.fonts && self.mob_changes == other.mob_changes && self.extra.look == other.extra.look && self.moves == other.moves && self.skins == other.skins && self.paintings == other.paintings && self.particles == other.particles
+            && self.block_looks == other.block_looks
     }
 
     /// What is not in the packs: how blocks and items behave.

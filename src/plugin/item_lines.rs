@@ -19,6 +19,12 @@ const LONGEST: usize = 128;
 static LINES: RwLock<Lines> = RwLock::new(BTreeMap::new());
 /// Whether there are any: most servers have none, and every stack that is sent asks.
 static ANY: AtomicBool = AtomicBool::new(false);
+/// What the lines of items were before, the newest last: a stack that somebody in creative mode holds since then comes back with
+/// those.
+static BEFORE: RwLock<BTreeMap<String, Vec<Vec<String>>>> = RwLock::new(BTreeMap::new());
+/// So many are known of each item, and of so many items.
+const MOST_BEFORE: usize = 16;
+const MOST_ITEMS_BEFORE: usize = 4096;
 /// Another number for other lines; 0 for none.
 static STATE: AtomicU64 = AtomicU64::new(0);
 
@@ -34,6 +40,20 @@ fn changed(all: &Lines) {
     };
     STATE.store(state, Ordering::Release);
     ANY.store(!all.is_empty(), Ordering::Release);
+}
+
+/// Keep in mind what an item's lines are, which are about to change.
+fn note(item: &str, of: &BTreeMap<String, Vec<String>>) {
+    let lines: Vec<String> = of.values().flatten().cloned().collect();
+    let mut before = BEFORE.write();
+    if lines.is_empty() || before.len() >= MOST_ITEMS_BEFORE && !before.contains_key(item) {
+        return;
+    }
+    let all = before.entry(item.to_string()).or_default();
+    all.retain(|have| *have != lines);
+    all.push(lines);
+    let more = all.len().saturating_sub(MOST_BEFORE);
+    all.drain(..more);
 }
 
 /// Which lines there are, for what is made once and has them in it (Bedrock's recipes and creative inventory). The
@@ -56,6 +76,9 @@ pub fn set(plugin: &str, item: &str, lines: Vec<String>) -> Result<(), String> {
     }
     let item = content::cooldown_named(item).ok_or_else(|| format!("there is no item \"{item}\""))?;
     let mut all = LINES.write();
+    if let Some(of) = all.get(&*item).filter(|of| of.get(plugin) != Some(&lines)) {
+        note(&item, of);
+    }
     if lines.is_empty() {
         if let Some(of) = all.get_mut(&*item) {
             of.remove(plugin);
@@ -74,6 +97,7 @@ pub fn gone(plugin: Option<&str>) {
         return;
     }
     let mut all = LINES.write();
+    all.iter().filter(|(_, of)| plugin.is_none_or(|p| of.contains_key(p))).for_each(|(item, of)| note(item, of));
     match plugin {
         Some(p) => all.values_mut().for_each(|of| drop(of.remove(p))),
         None => all.clear(),
@@ -137,17 +161,18 @@ fn object(text: &Tag) -> Tag {
     Tag::Compound(c)
 }
 
-/// Take them off a stack a Java client sent back.
+/// Take them off a stack a Java client sent back: those of now, or those that were there when it was sent the stack.
 pub fn without_lines(s: &mut ItemStack) {
-    let lines = of(s);
-    if lines.is_empty() {
-        return;
-    }
     let Some(Tag::List(kind, l)) = s.component("lore") else { return };
-    let Some(own) = l.len().checked_sub(lines.len()) else { return };
-    if !java(lines).zip(&l[own..]).all(|(a, b)| crate::looks::java::same_text(&a, b)) {
-        return;
-    }
+    let ends_with = |lines: &[String]| {
+        let own = l.len().checked_sub(lines.len()).filter(|_| !lines.is_empty())?;
+        java(lines.to_vec()).zip(&l[own..]).all(|(a, b)| crate::looks::java::same_text(&a, b)).then_some(own)
+    };
+    // (Asked for before `BEFORE` is held: `set` takes the two in this order as well.)
+    let now = ends_with(&of(s));
+    let before = BEFORE.read().get(key(s)).into_iter().flatten().filter_map(|lines| ends_with(lines)).min();
+    // (Of two that fit the longer one: the other may be the end of it.)
+    let Some(own) = now.into_iter().chain(before).min() else { return };
     match own {
         0 => s.remove_component("lore"),
         n => {
@@ -199,5 +224,38 @@ mod tests {
         assert_eq!(bedrock(&bait), ["§r§7Three"]);
         set("b", "tropical_fish", Vec::new()).unwrap();
         assert_eq!(told(&bait), bait);
+    }
+
+    /// A stack that was sent with lines that are others by now, or gone, does not keep them.
+    #[test]
+    fn lines_of_before_are_taken_off_too() {
+        let stew = ItemStack::new(item_id("beetroot_soup").unwrap(), 1);
+        let mut named = stew.clone();
+        named.set_component("lore", Tag::List(8, vec![Tag::String("Mine".into())]));
+        let mut sent = Vec::new();
+        for price in 0..3 {
+            set("shop", "beetroot_soup", vec!["For sale".into(), format!("Costs {price}")]).unwrap();
+            sent.extend([(with_lines(&stew).unwrap(), 0), (with_lines(&named).unwrap(), 1)]);
+        }
+        set("shop", "beetroot_soup", vec!["Costs 2".into()]).unwrap();
+        for gone_too in [false, true] {
+            for (stack, own) in &sent {
+                let mut back = stack.clone();
+                without_lines(&mut back);
+                assert_eq!(lines(&back), *own);
+            }
+            if !gone_too {
+                gone(Some("shop"));
+            }
+        }
+        // What somebody wrote stays.
+        let mut other = named.clone();
+        without_lines(&mut other);
+        assert_eq!(other, named);
+        for n in 0..100 {
+            set("shop", "beetroot_soup", vec![n.to_string()]).unwrap();
+        }
+        set("shop", "beetroot_soup", Vec::new()).unwrap();
+        assert_eq!(BEFORE.read()["beetroot_soup"].len(), MOST_BEFORE);
     }
 }

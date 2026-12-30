@@ -17,7 +17,7 @@ use crate::nbt::{Compound, Tag};
 use crate::net::buf::{DResult, Put, Reader};
 use crate::net::deflate::Deflater;
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Most variants sent for one Java recipe.
 const MAX_VARIANTS: usize = 500;
@@ -27,9 +27,6 @@ const MAX_VARIANTS: usize = 500;
 const MAX_MIXES: usize = 32;
 
 pub struct Table {
-    /// The CraftingData packet as a batch, compressed (a tenth of it), as all joining players
-    /// get it.
-    pub batch: Vec<u8>,
     /// Network id - 1 -> Java recipe index.
     net: Vec<u16>,
     /// What the entries of the recipes a player has to learn are called, by Java recipe index.
@@ -112,21 +109,55 @@ fn write_uuid(b: &mut Vec<u8>, s: &str) {
     b.extend(bytes[8..].iter().rev());
 }
 
-/// The table for the recipe set in use. Recipe sets only change on a data pack reload, so
-/// each one's table is built once and kept (like the sets themselves). So is one for each set of lines
-/// that plugins put below the names of what is made: the client goes by them when it stacks items.
-pub fn table() -> &'static Table {
-    static T: Mutex<Vec<((usize, u64), &'static Table)>> = Mutex::new(Vec::new());
-    let set = (recipes() as *const _ as usize, crate::plugin::item_lines::state());
-    let mut tables = T.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(&(_, t)) = tables.iter().find(|(s, _)| *s == set) {
-        return t;
+/// Which recipes there are, and which lines plugins put below the names of what is made: the client goes by them when it
+/// stacks items.
+pub type Set = (usize, u64);
+
+/// The CraftingData packet as a batch, compressed (a tenth of it), as all joining players get it.
+type Batch = Arc<Vec<u8>>;
+
+#[derive(Default)]
+struct Made {
+    /// Recipe sets only change on a data pack reload, so each one's table is built once and kept (like the sets themselves).
+    tables: Vec<(usize, &'static Table)>,
+    /// Lines may change all the time (prices), so of these only the newest is kept.
+    batch: Option<(Set, Batch)>,
+}
+
+static MADE: Mutex<Made> = Mutex::new(Made { tables: Vec::new(), batch: None });
+
+impl Made {
+    /// Make what is not there of the recipes in use: their table, and with `batch` the packet.
+    fn now(&mut self, batch: bool) -> (Set, &'static Table) {
+        let set = (recipes() as *const _ as usize, crate::plugin::item_lines::state());
+        let have = self.tables.iter().find(|(s, _)| *s == set.0).map(|(_, t)| *t);
+        if let Some(t) = have.filter(|_| !batch || self.batch.as_ref().is_some_and(|b| b.0 == set)) {
+            return (set, t);
+        }
+        // (One for every player.)
+        let _reader = crate::text::read_by(None);
+        let (table, packet) = build();
+        self.batch = Some((set, Arc::new(packet)));
+        let t = have.unwrap_or_else(|| {
+            let t: &'static Table = Box::leak(Box::new(table));
+            self.tables.push((set.0, t));
+            t
+        });
+        (set, t)
     }
-    // (One for every player.)
-    let _reader = crate::text::read_by(None);
-    let t: &'static Table = Box::leak(Box::new(build()));
-    tables.push((set, t));
-    t
+}
+
+/// The table for the recipe set in use.
+pub fn table() -> &'static Table {
+    MADE.lock().unwrap_or_else(|e| e.into_inner()).now(false).1
+}
+
+/// The packet with all recipes, and what it was made of.
+pub fn batch() -> (Set, Batch) {
+    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    let (set, _) = made.now(true);
+    let batch = made.batch.as_ref().map(|b| b.1.clone()).unwrap_or_default();
+    (set, batch)
 }
 
 /// The meta of an ingredient that takes its item with any.
@@ -395,7 +426,7 @@ fn write_recipe(b: &mut Vec<u8>, e: &Entry, shape: Option<(u8, u8)>, input: &[De
     b.uvar(e.net);
 }
 
-fn build() -> Table {
+fn build() -> (Table, Vec<u8>) {
     let r = recipes();
     let mut tags = HashMap::new();
     for line in include_str!("../../assets/bedrock_item_tags.txt").lines() {
@@ -639,7 +670,7 @@ fn build() -> Table {
     );
     bld.net.shrink_to_fit();
     bld.locked.shrink_to_fit();
-    Table { batch: super::conn::compress_one(&mut Deflater::new(9), &p), net: bld.net, locked: bld.locked }
+    (Table { net: bld.net, locked: bld.locked }, super::conn::compress_one(&mut Deflater::new(9), &p))
 }
 
 #[cfg(test)]
@@ -649,14 +680,15 @@ mod tests {
     #[test]
     fn crafting_data() {
         let t = table();
-        eprintln!("{} bedrock recipes, {} bytes", t.net.len(), t.batch.len());
+        let packet = batch().1;
+        eprintln!("{} bedrock recipes, {} bytes", t.net.len(), packet.len());
         assert!(t.net.len() > 1500, "{} recipes", t.net.len());
         let r = recipes();
         let planks = r.by_key["minecraft:crafting_table"];
         assert!(t.net.contains(&planks));
         // The crafting table uses the planks tag rather than one entry per wood.
         assert_eq!(t.net.iter().filter(|&&x| x == planks).count(), 1);
-        assert!(t.batch.len() > 20_000);
+        assert!(packet.len() > 20_000);
     }
 
     /// The book hides what is to be learned, and is told of it by the names the entries came with.
@@ -719,5 +751,20 @@ mod tests {
         assert!(std::ptr::eq(table(), t), "built once");
         install(None);
         assert!(std::ptr::eq(table(), vanilla));
+    }
+
+    /// Lines below names change the packet and nothing else, and those of before are not kept.
+    #[test]
+    fn other_lines_make_another_packet_and_no_other_table() {
+        use crate::plugin::item_lines::set;
+        // (No other test has to do with this item's lines.)
+        let (before, table_before) = (batch(), table());
+        for price in 0..3 {
+            set("prices", "minecraft:rabbit_stew", vec![format!("Costs {price}")]).unwrap();
+            let now = batch();
+            assert!(std::ptr::eq(table(), table_before));
+            assert!(now.0 != before.0 && now.1 != before.1);
+        }
+        set("prices", "minecraft:rabbit_stew", Vec::new()).unwrap();
     }
 }

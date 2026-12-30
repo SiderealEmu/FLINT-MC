@@ -487,6 +487,10 @@ pub fn bedrock_moving_block(pos: [i32; 3], moved: u16, piston: [i32; 3], expandi
 
 pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16, be: Option<&crate::nbt::Compound>) -> Option<crate::nbt::Compound> {
     use crate::nbt::Tag;
+    // (With a look of a resource pack it is a block that has none: a pot with its flower is one model.)
+    if crate::plugin::block_looks::has(state) {
+        return None;
+    }
     let name = registry().block_of(state).name;
     if name == "campfire" || name == "soul_campfire" {
         return be.map(|be| bedrock_campfire(x, y, z, be));

@@ -172,7 +172,7 @@ impl Shared {
         let oidc = cfg.online_mode.then(|| Arc::new(super::auth::OidcKeys::new(super::VERSION_NAME)));
         let encrypt_offline = std::env::var("FLINT_TEST_BEDROCK_ENCRYPTION").is_ok_and(|v| v == "1");
         // (Everybody gets these too: made now, before somebody waits for them.)
-        super::recipes::table();
+        super::recipes::batch();
         Self {
             oidc,
             encrypt_offline,
@@ -559,8 +559,8 @@ struct Conn {
     told: bool,
     /// The recipes wait for the land around the player (`ahead`), since when.
     recipes_due: Option<Instant>,
-    /// The recipe table the client has (`recipes::table`), once it has one.
-    recipes_sent: usize,
+    /// Which recipes the client has (`recipes::batch`), once it has some.
+    recipes_sent: Option<super::recipes::Set>,
     /// The recipes its player knew when it joined, until the client is told of them (`recipe_words`),
     known_recipes: Vec<u16>,
     /// and those learned since that it is not told of yet.
@@ -885,7 +885,7 @@ impl Conn {
             ahead: false,
             told: false,
             recipes_due: None,
-            recipes_sent: 0,
+            recipes_sent: None,
             known_recipes: Vec::new(),
             learned: Vec::new(),
             login: None,
@@ -1874,9 +1874,9 @@ impl Conn {
 
     /// All recipes, and which of them the player knows.
     fn recipe_words(&mut self) {
-        let table = super::recipes::table();
-        self.recipes_sent = table as *const _ as usize;
-        self.send_raw_batch(table.batch.clone());
+        let (set, batch) = super::recipes::batch();
+        self.recipes_sent = Some(set);
+        self.send_raw_batch(batch.to_vec());
         let known = std::mem::take(&mut self.known_recipes);
         self.send(UNLOCKED_RECIPES, |b| super::recipes::put_unlocked(b, Unlock::All, &known));
         self.recipes_due = None;
@@ -3871,10 +3871,10 @@ impl Conn {
             // A data pack reload changed the recipes: the new table replaces the old one (the
             // packet clears the client's recipes first). Before the spawn, the spawn sends it.
             Event::UpdateRecipes if self.spawn_sent && self.recipes_due.is_none() => {
-                let table = super::recipes::table();
-                if self.recipes_sent != table as *const _ as usize {
-                    self.recipes_sent = table as *const _ as usize;
-                    self.send_raw_batch(table.batch.clone());
+                let (set, batch) = super::recipes::batch();
+                if self.recipes_sent != Some(set) {
+                    self.recipes_sent = Some(set);
+                    self.send_raw_batch(batch.to_vec());
                 }
             }
             Event::RecipeBook { recipes, .. } => {

@@ -20,6 +20,7 @@
 mod alarms;
 pub mod arts;
 pub mod beds;
+pub mod block_looks;
 pub(crate) mod biome_looks;
 pub mod buildings;
 pub mod changes;

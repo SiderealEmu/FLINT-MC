@@ -1,6 +1,6 @@
 //! Pictures out of Mojang's client jar: the skins Java clients have built in, and any other
 //! texture a player profile names; and the game's models, for the resource packs that make theirs
-//! from them, and what its items look like. The jar has 41 MB and one picture about one KB, so only the jar's table of contents
+//! from them, and what its items and blocks look like. The jar has 41 MB and one picture about one KB, so only the jar's table of contents
 //! (3.5 MB, once) and what is asked for are fetched, straight from Mojang, and kept in the cache
 //! next to the server jar's data. `FLINT_CLIENT_JAR` names a jar to read them from instead.
 
@@ -26,6 +26,7 @@ struct Kind {
 const TEXTURES: Kind = Kind { root: "assets/minecraft/textures/", end: ".png", index: "client-textures.txt", all: "" };
 const MODELS: Kind = Kind { root: "assets/minecraft/models/", end: ".json", index: "client-models.txt", all: "client-models.jsonl" };
 const ITEMS: Kind = Kind { root: "assets/minecraft/items/", end: ".json", index: "client-items.txt", all: "client-items.jsonl" };
+const BLOCKS: Kind = Kind { root: "assets/minecraft/blockstates/", end: ".json", index: "client-blocks.txt", all: "client-blocks.jsonl" };
 /// More than any texture or model in the jar takes.
 const MAX_SIZE: u64 = 4 << 20;
 /// Files that lie no further apart than this are fetched in one go, with what is between them.
@@ -92,6 +93,11 @@ pub fn items() -> Result<Vec<(String, String)>, String> {
     ITEMS.all()
 }
 
+/// And of what says how its blocks look: by the block's name (`note_block`), which models each of its states has.
+pub fn blocks() -> Result<Vec<(String, String)>, String> {
+    BLOCKS.all()
+}
+
 impl Kind {
     fn all(&self) -> Result<Vec<(String, String)>, String> {
         if let Some(jar) = own_jar() {
@@ -131,7 +137,7 @@ fn index(of: &Kind) -> Result<String, String> {
     log::info!("Reading what pictures and models Minecraft {VERSION} has from Mojang (3.5 MB, once)");
     let end = range(CONTENTS_AT, JAR_SIZE)?;
     fs::create_dir_all(dir()).map_err(|e| e.to_string())?;
-    for kind in [&TEXTURES, &MODELS, &ITEMS] {
+    for kind in [&TEXTURES, &MODELS, &ITEMS, &BLOCKS] {
         write_atomic(&dir().join(kind.index), index_of(&end, CONTENTS_AT, kind)?.as_bytes())?;
     }
     read(of).map_err(|e| e.to_string())

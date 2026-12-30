@@ -252,7 +252,7 @@ fn stands_in_hand(item: &ItemStack) -> Option<M3> {
     let reg = blocks::registry();
     let Some(block) = block else { return Some(ONE) };
     let def = reg.block_of(block);
-    let state = (def.base..def.base + def.state_count()).find(|s| crate::data::java_to_bedrock()[*s as usize] == id);
+    let state = (def.base..def.base + def.state_count()).find(|s| crate::data::bedrock_blocks()[*s as usize] == id);
     Some(state.map_or(ONE, |s| stands(|p| reg.prop(s, p))))
 }
 

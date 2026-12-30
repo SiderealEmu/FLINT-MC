@@ -131,7 +131,7 @@ fn is_for(about: &Value, format: u64) -> bool {
 }
 
 /// How a picture moves by its `.mcmeta`. None: it stands still.
-fn moves(meta: &Value) -> Option<PictureMoves> {
+pub(super) fn moves(meta: &Value) -> Option<PictureMoves> {
     let about = meta.get("animation")?;
     let ticks = about["frametime"].as_u64().unwrap_or(1).clamp(1, 32_767);
     let mut order = Vec::new();
@@ -237,9 +237,6 @@ pub fn read(names: &[String], read: &Files) -> Result<Made, String> {
 
     sounds(&all, &have, &value, &mut made);
     made.items = all.keys().filter(|p| super::item_looks::is_told_of(p)).count();
-    if all.keys().any(|p| p.starts_with("minecraft/models/block/") || p.starts_with("minecraft/blockstates/")) {
-        made.notes.insert("other shapes for the game's own blocks (models/block/, blockstates/) are for Java players only".into());
-    }
     Ok(made)
 }
 

@@ -263,8 +263,18 @@ pub static BEDROCK_ITEM_REGISTRY: &[u8] = include_bytes!("../../assets/bedrock_i
 
 static J2B_RAW: &[u8] = include_bytes!("../../assets/java_to_bedrock_blocks.bin");
 
-/// Java block state id -> Bedrock network block hash.
+/// Java block state id -> Bedrock network block hash, as Bedrock's players are told of blocks: with those that resource packs
+/// give a look of their own (`plugin::block_looks`).
+#[inline]
 pub fn java_to_bedrock() -> &'static [u32] {
+    match crate::plugin::content::get().and_then(|c| c.block_looks.as_ref()) {
+        Some(looks) => &looks.ids,
+        None => bedrock_blocks(),
+    }
+}
+
+/// The same with each of the game's own blocks as itself: for what goes by the block's name, such as items and files.
+pub fn bedrock_blocks() -> &'static [u32] {
     static T: OnceLock<Vec<u32>> = OnceLock::new();
     T.get_or_init(|| {
         let mut t: Vec<u32> = J2B_RAW.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
@@ -314,13 +324,13 @@ pub fn bedrock_state_hash(id: &str, states: &[(&str, &str)]) -> u32 {
     d.iter().fold(0x811c_9dc5u32, |h, &b| (h ^ b as u32).wrapping_mul(0x0100_0193))
 }
 
-/// Bedrock network block hash -> Java block state id (first match wins).
+/// Bedrock network block hash -> Java block state id (first match wins; not for those of looks).
 #[allow(dead_code)] // for Bedrock pick-block and structure blocks
 pub fn bedrock_to_java(hash: u32) -> Option<u16> {
     static T: OnceLock<std::collections::HashMap<u32, u16>> = OnceLock::new();
     T.get_or_init(|| {
         let mut m = std::collections::HashMap::with_capacity(32768);
-        for (j, &b) in java_to_bedrock().iter().enumerate() {
+        for (j, &b) in bedrock_blocks().iter().enumerate() {
             m.entry(b).or_insert(j as u16);
         }
         m

@@ -4,7 +4,7 @@ use super::{Building, NONE, empty, old, settle, whole};
 use crate::bedrock::{item_disk_nbt, item_from_disk, le};
 use crate::data::blocks::registry;
 use crate::data::generated::DATA_VERSION;
-use crate::data::{bedrock_states, java_to_bedrock};
+use crate::data::{bedrock_states, bedrock_blocks};
 use crate::game::banner::{self, DYES};
 use crate::game::mob::{own, types};
 use crate::nbt::{Compound, Tag};
@@ -28,7 +28,7 @@ fn plain() -> &'static HashMap<u32, u16> {
     T.get_or_init(|| {
         let r = registry();
         let mut t: HashMap<u32, (usize, u16)> = HashMap::new();
-        for (s, &id) in java_to_bedrock().iter().enumerate() {
+        for (s, &id) in bedrock_blocks().iter().enumerate() {
             let s = s as u16;
             let usual = r.props(s).zip(r.props(r.block_of(s).default)).filter(|(a, b)| a == b).count();
             let other = r.props(s).count() - usual;
@@ -64,7 +64,7 @@ pub(super) fn state(c: &Compound) -> Result<u16, String> {
     if let Some(was) = old::bedrock(name, &props) {
         let (name, props) = old::split(was);
         if let Some(s) = r.state(name, |k| props.iter().find(|p| p.0 == k).map(|p| p.1)) {
-            return Ok(java(java_to_bedrock()[s as usize]).unwrap_or(s));
+            return Ok(java(bedrock_blocks()[s as usize]).unwrap_or(s));
         }
     }
     now.and_then(|n| java(n.0)).ok_or_else(|| full.to_string())
