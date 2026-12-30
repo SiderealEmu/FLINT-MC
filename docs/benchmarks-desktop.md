@@ -118,8 +118,8 @@ game meanwhile, mobs included.
 What a table does not show, it says nothing about. Missing for Minecraft 26.4.1:
 
 - **Folia:** no build for 26.4.1 yet.
-- **Leaf, Pufferfish, Leaves, Gale, DivineMC** (made from Paper) and **Luminol** (made from Folia): none has
-  a build for 26.4 yet.
+- **Leaf, Pufferfish, Leaves, Gale, DivineMC** (made from Paper) and **Luminol** (made from Folia): none had a
+  build for 26.4 on December 24, 2026.
 - **Horizon** (made from Purpur by one person) has a build; the servers it is made from stand for it.
 - **SteelMC** (written in Rust, like Flint): its newest build is for 26.3, and it says itself that
   survival mode is not finished.

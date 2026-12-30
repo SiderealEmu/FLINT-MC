@@ -731,8 +731,8 @@ FULL = [
 LIBRARY_ROWS = [('Starting up, new superflat world', 'start-flat', 'startup_s', 's'), ('Memory with nobody online', 'start-flat', 'ram_mb', 'MB')] + [
     (f'{a}, {what}', name, b, c) for name, what in (('walk100', '100 players walking'), ('run50', '50 players running apart')) for a, b, c in LOAD]
 # Servers that people ask about and that are not measured. (Looked up on December 24, 2026.)
-NOT_HERE = """- **Leaf, Pufferfish, Leaves, Gale, DivineMC** (made from Paper) and **Luminol** (made from Folia): none has
-  a build for 26.4 yet.
+NOT_HERE = """- **Leaf, Pufferfish, Leaves, Gale, DivineMC** (made from Paper) and **Luminol** (made from Folia): none had a
+  build for 26.4 on December 24, 2026.
 - **Horizon** (made from Purpur by one person) has a build; the servers it is made from stand for it.
 - **SteelMC** (written in Rust, like Flint): its newest build is for 26.3, and it says itself that
   survival mode is not finished.

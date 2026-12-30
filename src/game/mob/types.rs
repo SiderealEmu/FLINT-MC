@@ -159,9 +159,13 @@ pub fn by_name(name: &str) -> Option<u16> {
     m.get(name.strip_prefix("minecraft:").unwrap_or(name)).copied()
 }
 
-/// The first type that is shown as this actor on Bedrock ("minecraft:zombie").
+/// The type that is this actor on Bedrock ("minecraft:zombie"): the one of the same name, if others are shown
+/// as it, too (a giant), or else the first of them.
 pub fn by_bedrock(identifier: &str) -> Option<&'static MobType> {
-    TYPES.iter().find(|t| t.bedrock == identifier && !identifier.is_empty())
+    let mut all = TYPES.iter().filter(|t| t.bedrock == identifier && !identifier.is_empty());
+    let first = all.next()?;
+    let name = identifier.trim_start_matches("minecraft:");
+    Some(std::iter::once(first).chain(all).find(|t| t.name == name).unwrap_or(first))
 }
 
 /// Members of one of vanilla's entity type tags ("undead", "skeletons"...) as the data packs

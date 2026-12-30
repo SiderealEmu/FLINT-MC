@@ -15,6 +15,7 @@ use crate::text::{Style, Text};
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
+pub mod saved;
 mod tooltip;
 pub mod wings;
 
@@ -687,13 +688,35 @@ pub fn from_disk(c: &Compound) -> ItemStack {
             ItemStack::new(id, count)
         }
     };
+    saved::numbered(&mut s, name, c.int("Damage").unwrap_or(0));
     if let Some(tag) = c.compound("tag") {
         take_user_nbt(&mut s, tag);
-        if let Some(n) = tag.compound("display").and_then(|d| d.str("Name")) {
-            s.set_component("custom_name", Tag::String(n.into()));
-        }
+        saved::take(&mut s, tag);
     }
     s
+}
+
+/// [`disk_nbt`] with what is in the stack: a shulker box's items, a bundle's.
+pub fn saved_nbt(s: &ItemStack) -> Option<Compound> {
+    let mut c = disk_nbt(s)?;
+    let one = |s: &ItemStack, slot: usize| {
+        let mut c = saved_nbt(s)?;
+        c.insert("Slot", Tag::Byte(slot as i8));
+        Some(Tag::Compound(c))
+    };
+    let mut put = |key: &str, all: Vec<Tag>| {
+        if all.is_empty() {
+            return;
+        }
+        let mut tag = c.compound("tag").cloned().unwrap_or_default();
+        tag.insert(key, Tag::List(10, all));
+        c.insert("tag", Tag::Compound(tag));
+    };
+    let held = crate::game::container::items_from_component(s.component("container"), 64);
+    put("Items", held.iter().enumerate().filter_map(|(i, s)| one(s, i)).collect());
+    let held: Vec<ItemStack> = s.component("bundle_contents").and_then(Tag::as_list).unwrap_or(&[]).iter().filter_map(Tag::as_compound).map(ItemStack::from_nbt).collect();
+    put("storage_item_component_content", held.iter().enumerate().filter_map(|(i, s)| one(s, i)).collect());
+    Some(c)
 }
 
 // ---------- plugin items ----------

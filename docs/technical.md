@@ -26,19 +26,17 @@ On a desktop computer: 6 cores, 12 threads (AMD Ryzen 5 5500), 31 GB of memory. 
 | CPU with 10 players flying over new land | **156 %** | 390 % | 311 % | 230 % | 223 % | 243 % | 165 % |
 
 <details>
-<summary>On a virtual machine in the cloud: 4 vCPUs (Intel(R) Xeon(R) Processor @ 2.80GHz), 16 GB of memory. Measured on December 24, 2026.</summary>
+<summary>On a virtual machine in the cloud: 4 vCPUs (Intel(R) Xeon(R) Processor @ 2.10GHz), 16 GB of memory. Measured on December 30, 2026.</summary>
 
 | | Flint | Vanilla | Fabric with mods | Paper | Purpur | Canvas | Pumpkin |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Starting up with a new world | **0.06 s** | 18.0 s | 24.4 s | 20.9 s | 25.9 s | 22.3 s | 0.23 s |
-| Until the first player is in the new world | **0.68 s** | 21.4 s | 29.9 s | 27.3 s | 31.6 s | 32.0 s | 1.5 s |
-| Memory with nobody online | **57 MB** | 1,092 MB | 1,171 MB | 1,388 MB | 1,439 MB | 1,416 MB | 77 MB |
-| CPU with 100 players | **38 %** | 316 % | 357 % | 309 % | 303 % | 343 % | 284 % |
-| Memory with 100 players | **126 MB** | 1,476 MB | 2,591 MB | 1,875 MB | 1,714 MB | 2,404 MB | 620 MB |
-| Time per game tick with 100 players | **8.8 ms** | 89.7 ms | 199 ms | 121 ms | 109 ms | 280 ms | 76.6 ms |
-| CPU with 10 players flying over new land | **241 %** | 337 % | 345 % | 202 % (land missing) | 206 % (land missing) | 198 % (land missing) | 277 % |
-
-"Land missing": the server sent flying players less than half of the land that came into view.
+| Starting up with a new world | **0.04 s** | 10.7 s | 16.7 s | 14.8 s | 15.0 s | 14.5 s | 0.05 s |
+| Until the first player is in the new world | **0.25 s** | 14.8 s | 18.3 s | 18.0 s | 18.2 s | 20.5 s | 0.77 s |
+| Memory with nobody online | **26 MB** | 1,086 MB | 1,174 MB | 1,396 MB | 1,420 MB | 1,380 MB | 87 MB |
+| CPU with 100 players | **27 %** | 329 % | 354 % | 319 % | 314 % | 326 % | 170 % |
+| Memory with 100 players | **101 MB** | 1,529 MB | 2,528 MB | 1,832 MB | 1,911 MB | 2,501 MB | 532 MB |
+| Time per game tick with 100 players | **5.9 ms** | 73.6 ms | 57.4 ms | 64.9 ms | 47.3 ms | 75.3 ms | 38.9 ms |
+| CPU with 10 players flying over new land | **96 %** | 307 % | 342 % | 210 % | 217 % | 220 % | 226 % |
 
 </details>
 <!-- benchmark:end -->
@@ -80,7 +78,7 @@ Flint is built in Rust with `mimalloc`, fat LTO, and `panic = "abort"`, keeping 
 Flint implements full vanilla Java Edition 26.4.1 server gameplay across both Java and Bedrock clients:
 
 - **Cross-edition networking:** Java 1.20–26.4.1 (online/offline mode, AES-CFB8 encryption, X25519 + HKDF-SHA256 key exchange, signed chat, LAN multicast on UDP 4445) and Bedrock 1.26.71 (NetherNet WebRTC + HTTP/HTTPS signaling on TCP/UDP 19132, RakNet fallback, LAN discovery on UDP 7551, split-screen sub-clients, touch interaction prompts). All 37,840 Java block states map to Bedrock states.
-- **Worlds, migration & crash safety:** Reads and writes vanilla 26.4.1 Anvil worlds with `session.lock`, upgrades Java 1.18+ worlds automatically (`src/world/datafix/`), imports Paper/Spigot world layouts (`world_nether`, `world_the_end`) and `server.properties`, and supports vanilla terrain blending at old-to-new chunk borders. All file and region writes are atomic (`src/files.rs`, `src/world/region.rs`), with background serialization so autosaves hold the tick for ~10 ms instead of 300+ ms.
+- **Worlds, migration & crash safety:** Reads and writes vanilla 26.4.1 Anvil worlds with `session.lock`, upgrades Java 1.18+ worlds automatically (`src/world/datafix/`), imports Paper/Spigot world layouts (`world_nether`, `world_the_end`) and `server.properties`, makes Java-form worlds out of Bedrock ones without touching them (`src/world/crossing/`, with its own reader of Bedrock's LevelDB), and supports vanilla terrain blending at old-to-new chunk borders. All file and region writes are atomic (`src/files.rs`, `src/world/region.rs`), with background serialization so autosaves hold the tick for ~10 ms instead of 300+ ms.
 - **Gameplay parity:** Full Overworld/Nether/End generation and structures, all mobs and AI (villagers, raids, trials, warden, creaking, happy ghasts, nautiluses, copper golems, sulfur cubes, frostbites, ender dragon, wither), redstone, fluids, sculk vibrations, enchanting/brewing/crafting/workstations (all 1,815 vanilla recipes and 1,686 items), server-authoritative Bedrock inventory, advancements, statistics, loot tables, every vanilla command, and data packs (all 1,148 Modrinth 26.4.1 data packs load cleanly).
 - **Built-in server tooling:** [Live zero-downtime updates](live-updates.md), [incremental live backups](backups.md), [SQLite block/container history & rollbacks](rollbacks.md), [server-side replays & live spectating](replays.md), [unified Java/Bedrock combat rules & resource packs](combat.md), [cross-edition skins](skins.md), [cross-save account linking](cross-save.md), [physics-based anti-cheat](anti-cheat.md), RCON, GS4 Query, and vanilla's JSON-RPC WebSocket management server (`src/management/`).
 - **Sandboxed WebAssembly plugin runtime (`src/plugin/`):** Powered by Wasmtime (Cranelift AOT compiled and cached in `cache/plugins/`). Supports Rust, Java/Kotlin (TeaVM), JavaScript/TypeScript (compiled or zero-build single-file scripts via QuickJS-ng), Python, Go, and C# (.NET/Mono), plus Java resource/data pack `.zip` translation for Bedrock. Plugins built for older API versions (since 0.51) are automatically wrapped with generated compatibility adapters (`src/plugin/older.rs`).
@@ -281,7 +279,7 @@ cache = "cache/skins"
 
 ### Command-Line Options <a id="options-at-the-start"></a>
 
-Run `flint --help` for the full list. In addition to Flint's own subcommands (`--version`, `--check-plugins`, `--measure`, `--backups`, `--backup`, `--restore`, `--new-plugin`, `--test-plugin`), Flint parses every standard vanilla server flag (`src/start.rs`) with single/double dashes, `=` or space separators, and unambiguous prefixes so existing start scripts and hosting panels work unchanged:
+Run `flint --help` for the full list. In addition to Flint's own subcommands (`--version`, `--check-plugins`, `--measure`, `--backups`, `--backup`, `--restore`, `--import`, `--new-plugin`, `--test-plugin`), Flint parses every standard vanilla server flag (`src/start.rs`) with single/double dashes, `=` or space separators, and unambiguous prefixes so existing start scripts and hosting panels work unchanged:
 
 - `--port`, `--world`, `--universe` — override `flint.toml` for the current run.
 - `--forceUpgrade` — upgrade every chunk of an older world across all cores before startup; `--eraseCache` also clears cached heightmaps and lighting; `--recreateRegionFiles` rewrites region files cleanly without fragmentation using `region_file_compression` (`src/world/optimize.rs`).

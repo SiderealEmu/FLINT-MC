@@ -684,6 +684,7 @@ mod goat_tests;
 #[cfg(test)]
 mod water_mob_tests;
 mod redstone;
+pub(crate) use redstone::note_block_beside;
 mod dust;
 mod ties;
 #[cfg(test)]
@@ -3334,6 +3335,8 @@ impl Sim {
 
     #[allow(clippy::too_many_arguments)]
     fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>>) {
+        // (Who played a Bedrock world alone has no name in it.)
+        let saved = saved.or_else(|| crate::world::crossing::claim(&self.world.dir, &name, self.cmd.admin.is_op(uuid, &name)));
         // Vanilla reports activity when the session server confirms a login (online mode).
         if resume.is_none() && self.cmd.admin.settings.online_mode {
             self.cmd.control.notify().login_activity();

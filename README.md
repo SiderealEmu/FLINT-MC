@@ -35,7 +35,7 @@ Flint compiles to a single native binary (under 100 MB) for Windows, macOS, and 
 - **Built-in anti-X-ray & smaller chunks:** Completely buried blocks are masked as plain stone before chunk packets go out, cutting chunk bandwidth by ~33 % on Java and ~40 % on Bedrock while blocking X-ray resource packs and mods ([details](docs/technical.md#why-it-is-cheap)).
 - **Idle chunk pre-generation:** Optionally pre-generate chunks around spawn in the background when the server is quiet, pausing automatically whenever players need the CPU ([details](docs/technical.md#land-made-ahead)).
 - **Deterministic multi-core ticking:** Mob AI, redstone, fluids, all three dimensions, and distant areas within the same world tick across multiple CPU cores while producing the exact same result as single-threaded vanilla. On a 6-core / 12-thread desktop (Ryzen 5 5500), a tick with 100 spread-out scripted players dropped from 84 ms on 1 thread to 44 ms on 4 threads and 33 ms on 12 (staying well under the 50 ms budget for 20 TPS) ([architecture](docs/multicore-ticking.md), [benchmarks](docs/multicore-ticking.md#how-far-it-goes-with-more-cores)).
-- **Vanilla world & script compatibility:** Open existing vanilla Java worlds (1.18+) and take them back to vanilla 26.4.1 anytime (Bedrock worlds are not supported). Older worlds are upgraded using vanilla's datafix rules. Drop Flint into an existing vanilla, Paper, or Spigot directory and it [imports `server.properties`](docs/getting-started.md#move-here-from-another-server), accepts standard vanilla CLI flags (`--nogui`, `--port`, `--world`), and supports RCON and Query.
+- **Vanilla world & script compatibility:** Open existing vanilla Java worlds (1.18+) and take them back to vanilla 26.4.1 anytime. [Bedrock worlds](docs/getting-started.md#bring-a-bedrock-world) (`.mcworld` files or a Bedrock Dedicated Server's folder) are turned into one, and the original is left as it is. Older worlds are upgraded using vanilla's datafix rules. Drop Flint into an existing vanilla, Paper, or Spigot directory and it [imports `server.properties`](docs/getting-started.md#move-here-from-another-server), accepts standard vanilla CLI flags (`--nogui`, `--port`, `--world`), and supports RCON and Query.
 - **Crash-safe persistence:** Atomic writes and copy-on-write region updates protect worlds against crashes, power loss, and full disks — verified by fuzz-killing the server at random points during saves.
 - **Zero-downtime live updates:** Replace the Flint binary and run `upgrade` (or enable automatic file watching) to hand active Java and Bedrock connections over to the new process without disconnecting players ([details](docs/live-updates.md)).
 - **Live incremental backups:** Run `/backup now` while players stay online, schedule automatic backups in `flint.toml`, and run `/backup restore` to roll the whole world back without kicking anyone ([details](docs/backups.md)).
@@ -82,19 +82,17 @@ On a desktop computer: 6 cores, 12 threads (AMD Ryzen 5 5500), 31 GB of memory. 
 | CPU with 10 players flying over new land | **156 %** | 390 % | 311 % | 230 % | 223 % | 243 % | 165 % |
 
 <details>
-<summary>On a virtual machine in the cloud: 4 vCPUs (Intel(R) Xeon(R) Processor @ 2.80GHz), 16 GB of memory. Measured on December 24, 2026.</summary>
+<summary>On a virtual machine in the cloud: 4 vCPUs (Intel(R) Xeon(R) Processor @ 2.10GHz), 16 GB of memory. Measured on December 30, 2026.</summary>
 
 | | Flint | Vanilla | Fabric with mods | Paper | Purpur | Canvas | Pumpkin |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Starting up with a new world | **0.06 s** | 18.0 s | 24.4 s | 20.9 s | 25.9 s | 22.3 s | 0.23 s |
-| Until the first player is in the new world | **0.68 s** | 21.4 s | 29.9 s | 27.3 s | 31.6 s | 32.0 s | 1.5 s |
-| Memory with nobody online | **57 MB** | 1,092 MB | 1,171 MB | 1,388 MB | 1,439 MB | 1,416 MB | 77 MB |
-| CPU with 100 players | **38 %** | 316 % | 357 % | 309 % | 303 % | 343 % | 284 % |
-| Memory with 100 players | **126 MB** | 1,476 MB | 2,591 MB | 1,875 MB | 1,714 MB | 2,404 MB | 620 MB |
-| Time per game tick with 100 players | **8.8 ms** | 89.7 ms | 199 ms | 121 ms | 109 ms | 280 ms | 76.6 ms |
-| CPU with 10 players flying over new land | **241 %** | 337 % | 345 % | 202 % (land missing) | 206 % (land missing) | 198 % (land missing) | 277 % |
-
-"Land missing": the server sent flying players less than half of the land that came into view.
+| Starting up with a new world | **0.04 s** | 10.7 s | 16.7 s | 14.8 s | 15.0 s | 14.5 s | 0.05 s |
+| Until the first player is in the new world | **0.25 s** | 14.8 s | 18.3 s | 18.0 s | 18.2 s | 20.5 s | 0.77 s |
+| Memory with nobody online | **26 MB** | 1,086 MB | 1,174 MB | 1,396 MB | 1,420 MB | 1,380 MB | 87 MB |
+| CPU with 100 players | **27 %** | 329 % | 354 % | 319 % | 314 % | 326 % | 170 % |
+| Memory with 100 players | **101 MB** | 1,529 MB | 2,528 MB | 1,832 MB | 1,911 MB | 2,501 MB | 532 MB |
+| Time per game tick with 100 players | **5.9 ms** | 73.6 ms | 57.4 ms | 64.9 ms | 47.3 ms | 75.3 ms | 38.9 ms |
+| CPU with 10 players flying over new land | **96 %** | 307 % | 342 % | 210 % | 217 % | 220 % | 226 % |
 
 </details>
 

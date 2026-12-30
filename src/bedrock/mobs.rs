@@ -793,7 +793,7 @@ pub(super) fn stand_height(d: &Synced) -> f64 {
 
 /// Bedrock's armor stand poses, by their number: the head, the body, the left and the right
 /// arm, the left and the right leg, in the angles Java's poses have too.
-const STAND_POSES: [[[f32; 3]; 6]; 13] = [
+pub(crate) const STAND_POSES: [[[f32; 3]; 6]; 13] = [
     [[0.0; 3], [0.0; 3], [-10.0, 0.0, -10.0], [-15.0, 0.0, 10.0], [-1.0, 0.0, -1.0], [1.0, 0.0, 1.0]],
     [[0.0; 3]; 6],
     [[15.0, 0.0, 0.0], [0.0, 0.0, 2.0], [-30.0, 15.0, 15.0], [-60.0, -20.0, -10.0], [-1.0, 0.0, -1.0], [1.0, 0.0, 1.0]],
