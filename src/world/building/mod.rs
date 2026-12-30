@@ -6,6 +6,7 @@
 pub(in crate::world) mod bedrock;
 mod before;
 pub(in crate::world) mod being;
+pub mod being_there;
 mod java;
 mod old;
 pub(in crate::world) mod settle;

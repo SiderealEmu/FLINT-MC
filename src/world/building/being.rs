@@ -22,7 +22,7 @@ pub const FROGS: [&str; 3] = ["temperate", "cold", "warm"];
 /// The numbers of an axolotl's colours are Java's but for two that are the other way round.
 pub const AXOLOTLS: [i32; 5] = [0, 3, 2, 1, 4];
 pub const WEATHERED: [&str; 4] = ["unoxidized", "exposed", "weathered", "oxidized"];
-const WOODS: [&str; 11] = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "bamboo", "cherry", "pale_oak", "poplar"];
+pub const WOODS: [&str; 11] = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "bamboo", "cherry", "pale_oak", "poplar"];
 
 /// Java's name of an effect by its number there.
 pub fn effect(id: i64) -> Option<&'static str> {

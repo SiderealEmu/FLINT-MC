@@ -42,6 +42,20 @@ fn plain() -> &'static HashMap<u32, u16> {
     })
 }
 
+/// Where the skin of a big mushroom's cap is, by `huge_mushroom_bits`.
+const CAPS: [&[&str]; 10] = [
+    &[],
+    &["up", "north", "west"],
+    &["up", "north"],
+    &["up", "north", "east"],
+    &["up", "west"],
+    &["up"],
+    &["up", "east"],
+    &["up", "south", "west"],
+    &["up", "south"],
+    &["up", "south", "east"],
+];
+
 pub fn state(c: &Compound) -> Result<u16, String> {
     let full = c.str("name").unwrap_or("?");
     let name = full.strip_prefix("minecraft:").unwrap_or(full);
@@ -56,10 +70,19 @@ pub fn state(c: &Compound) -> Result<u16, String> {
     if let Some(own) = r.block(name).filter(|b| b.name.contains(':')) {
         return Ok(own.state(|k| props.iter().find(|p| p.0.strip_prefix("flint:") == Some(k)).map(|p| p.1)));
     }
+    // Sixteen looks of a mushroom's cap there, sixty-four here: those whose skin is where it is there.
+    let bits = props.iter().find(|p| p.0 == "huge_mushroom_bits").and_then(|p| p.1.parse::<usize>().ok());
+    if let Some(sides) = bits.filter(|_| name.ends_with("_mushroom_block")).and_then(|n| CAPS.get(n))
+        && let Some(s) = r.state(name, |k| Some(if sides.contains(&k) { "true" } else { "false" }))
+    {
+        return Ok(s);
+    }
     let java = |id: u32| plain().get(&id).copied();
     let now = bedrock_states::closest(&format!("minecraft:{name}"), &props);
     if let Some(s) = now.filter(|n| n.1).and_then(|n| java(n.0)) {
-        return Ok(s);
+        // (A vine that hangs on no side hangs from above.)
+        let hangs = name == "vine" && props.iter().any(|p| p == &("vine_direction_bits", "0"));
+        return Ok(if hangs { with_prop(s, "up", "true") } else { s });
     }
     if let Some(was) = old::bedrock(name, &props) {
         let (name, props) = old::split(was);
@@ -551,6 +574,31 @@ pub fn write(b: &Building) -> Vec<u8> {
     out
 }
 
+/// A frame as the block it is on Bedrock, and what is kept beside that.
+pub fn frame_there(e: &Compound, at: [i32; 3]) -> (Compound, Compound) {
+    let glows = e.str("id") == Some("minecraft:glow_item_frame");
+    let item = e.compound("Item").map(crate::game::item::ItemStack::from_nbt).filter(|s| !s.is_empty());
+    let mut states = Compound::new();
+    states.insert("facing_direction", Tag::Int(e.int("Facing").unwrap_or(2) as i32));
+    states.insert("item_frame_map_bit", Tag::Byte(item.as_ref().is_some_and(|s| s.info().name == "filled_map") as i8));
+    states.insert("item_frame_photo_bit", Tag::Byte(0));
+    let mut block = Compound::new();
+    block.insert("name", Tag::String(if glows { "minecraft:glow_frame" } else { "minecraft:frame" }.into()));
+    block.insert("states", Tag::Compound(states));
+    block.insert("version", Tag::Int(bedrock_states::VERSION));
+    let mut actor = Compound::new();
+    actor.insert("id", Tag::String(if glows { "GlowItemFrame" } else { "ItemFrame" }.into()));
+    for (k, v) in ["x", "y", "z"].into_iter().zip(at) {
+        actor.insert(k, Tag::Int(v));
+    }
+    if let Some(item) = item.as_ref().and_then(item_disk_nbt) {
+        actor.insert("Item", Tag::Compound(item));
+        actor.insert("ItemRotation", Tag::Float(e.int("ItemRotation").unwrap_or(0) as f32 * 45.0));
+        actor.insert("ItemDropChance", Tag::Float(1.0));
+    }
+    (block, actor)
+}
+
 /// Puts frames into a structure as the blocks they are there, where nothing else stands.
 fn frames(b: &Building, c: &mut Compound) {
     let Some(inner) = c.get_mut("structure").and_then(|t| if let Tag::Compound(c) = t { Some(c) } else { None }) else { return };
@@ -558,22 +606,12 @@ fn frames(b: &Building, c: &mut Compound) {
     let [_, h, d] = b.size.map(|v| v as usize);
     let mut put: Vec<(usize, usize)> = Vec::new();
     for e in b.living() {
-        let glows = match e.nbt.str("id") {
-            Some("minecraft:item_frame") => false,
-            Some("minecraft:glow_item_frame") => true,
-            _ => continue,
-        };
+        if !matches!(e.nbt.str("id"), Some("minecraft:item_frame" | "minecraft:glow_item_frame")) {
+            continue;
+        }
         let at = [e.block_pos.x, e.block_pos.y, e.block_pos.z];
         let Some(cell) = b.place(at).filter(|&i| b.cells[i] == NONE || b.cells[i] == 0) else { continue };
-        let item = e.nbt.compound("Item").map(crate::game::item::ItemStack::from_nbt).filter(|s| !s.is_empty());
-        let mut states = Compound::new();
-        states.insert("facing_direction", Tag::Int(e.nbt.int("Facing").unwrap_or(2) as i32));
-        states.insert("item_frame_map_bit", Tag::Byte(item.as_ref().is_some_and(|s| s.info().name == "filled_map") as i8));
-        states.insert("item_frame_photo_bit", Tag::Byte(0));
-        let mut block = Compound::new();
-        block.insert("name", Tag::String(if glows { "minecraft:glow_frame" } else { "minecraft:frame" }.into()));
-        block.insert("states", Tag::Compound(states));
-        block.insert("version", Tag::Int(bedrock_states::VERSION));
+        let (block, actor) = frame_there(&e.nbt, at);
         let block = Tag::Compound(block);
         let n = list.iter().position(|b| *b == block).unwrap_or_else(|| {
             list.push(block);
@@ -581,16 +619,6 @@ fn frames(b: &Building, c: &mut Compound) {
         });
         let i = ((at[0] as usize) * h + at[1] as usize) * d + at[2] as usize;
         put.push((i, n));
-        let mut actor = Compound::new();
-        actor.insert("id", Tag::String(if glows { "GlowItemFrame" } else { "ItemFrame" }.into()));
-        for (k, v) in ["x", "y", "z"].into_iter().zip(at) {
-            actor.insert(k, Tag::Int(v));
-        }
-        if let Some(item) = item.as_ref().and_then(item_disk_nbt) {
-            actor.insert("Item", Tag::Compound(item));
-            actor.insert("ItemRotation", Tag::Float(e.nbt.int("ItemRotation").unwrap_or(0) as f32 * 45.0));
-            actor.insert("ItemDropChance", Tag::Float(1.0));
-        }
         let mut one = Compound::new();
         one.insert("block_entity_data", Tag::Compound(actor));
         data.push((i.to_string(), Tag::Compound(one)));

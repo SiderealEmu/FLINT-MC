@@ -22,7 +22,7 @@ use crate::plugin::HealCause;
 use crate::text::Text;
 use crate::world::{ChunkPos, Near, World};
 use containers::{Clock, Containers};
-pub(super) use commands::admin::admin_dir;
+pub(crate) use commands::admin::admin_dir;
 pub(crate) use commands::admin::{date_secs, date_text, now_secs};
 use rustc_hash::FxHashSet;
 use std::collections::{HashMap, HashSet, VecDeque};

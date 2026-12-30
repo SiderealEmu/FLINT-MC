@@ -453,7 +453,7 @@ pub fn parse_seed(s: &str) -> i64 {
     s.encode_utf16().fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(c as i32)) as i64
 }
 
-fn gen_settings_of(dir: &Path) -> Option<Compound> {
+pub(crate) fn gen_settings_of(dir: &Path) -> Option<Compound> {
     read_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"))
         .ok()
         .or_else(|| read_gzip_nbt(&dir.join("level.dat")).ok().and_then(|l| l.compound("Data")?.compound("WorldGenSettings").cloned()))

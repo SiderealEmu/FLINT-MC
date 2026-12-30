@@ -247,7 +247,18 @@ pub fn chunk(b: &mut Building, beside: [Option<&[u16]>; 9]) {
     }
     if leaves {
         let near = |b: &Building, x: i32, y: i32, z: i32| there(b, x, y, z);
-        far_leaves(b, height, near);
+        // Where there is no land yet, a trunk may still come.
+        let open = |x: i32, z: i32| (-1i32..=1).any(|d| (-1i32..=1).any(|e| beside[((e + 1) * 3 + d + 1) as usize].is_none() && (d, e) != (0, 0) && steps_to(x, d) + steps_to(z, e) < LEAVES));
+        far_leaves(b, height, near, open);
+    }
+}
+
+/// How many steps it is from `v` in a chunk to the chunk `d` beside it.
+fn steps_to(v: i32, d: i32) -> i32 {
+    match d {
+        -1 => v + 1,
+        1 => 16 - v,
+        _ => 0,
     }
 }
 
@@ -266,8 +277,9 @@ fn chorus(s: u16, beside: impl Fn((i32, i32, i32)) -> u16) -> u16 {
     out
 }
 
-/// Tells every leaf of the chunk how far it is from the next trunk.
-fn far_leaves(b: &mut Building, height: i32, there: impl Fn(&Building, i32, i32, i32) -> u16) {
+/// Tells every leaf of the chunk how far it is from the next trunk. `open`: whether there may be one that nobody
+/// knows of, so that the leaves there have to stay.
+fn far_leaves(b: &mut Building, height: i32, there: impl Fn(&Building, i32, i32, i32) -> u16, open: impl Fn(i32, i32) -> bool) {
     let wide = 16 + 2 * LEAVES;
     let (low, high) = {
         let of = |i: usize| (i >> 8) as i32;
@@ -313,7 +325,9 @@ fn far_leaves(b: &mut Building, height: i32, there: impl Fn(&Building, i32, i32,
     for i in 0..b.cells.len() {
         let s = b.cells[i];
         if s != 0 && s != NONE && is_leaves(s) {
-            let d = far[at(i as i32 & 15, i as i32 >> 8, i as i32 >> 4 & 15)].min(LEAVES as u8);
+            let (x, z) = (i as i32 & 15, i as i32 >> 4 & 15);
+            let most = if open(x, z) { LEAVES - 1 } else { LEAVES };
+            let d = far[at(x, i as i32 >> 8, z)].min(most as u8);
             b.cells[i] = with_prop(s, "distance", WORDS[d as usize]);
         }
     }

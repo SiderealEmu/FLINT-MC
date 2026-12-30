@@ -1,6 +1,7 @@
 //! `flint --import`, and a world of Bedrock's that lies where the server's world should be.
 
 use super::{HALF, beside, is_bedrock, take, workshop};
+use crate::game::links::Links;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -39,6 +40,36 @@ pub fn run(w: Wanted, world: &Path) -> Result<String, String> {
     if w.to.is_some() {
         said.push(format!("(The server's own world is {}: name the new one in flint.toml to play it.)", world.display()));
     }
+    Ok(said.join("\n"))
+}
+
+/// `--export-bedrock <where> [--owner name]`: the server's world as a Bedrock world.
+#[derive(Debug, PartialEq)]
+pub struct Export {
+    pub to: PathBuf,
+    pub owner: Option<String>,
+}
+
+pub fn take_export_args(args: &mut Vec<String>) -> Option<Result<Export, String>> {
+    let at = args.iter().position(|a| a == "--export-bedrock")?;
+    args.remove(at);
+    let next = |at: usize, args: &mut Vec<String>| (args.len() > at && !args[at].starts_with("--")).then(|| args.remove(at));
+    let to = next(at, args);
+    let owner = args.iter().position(|a| a == "--owner").map(|at| {
+        args.remove(at);
+        next(at, args).ok_or("--owner <name>: which one?")
+    });
+    Some((|| {
+        let to = to.ok_or("--export-bedrock <where>: to which place? A folder, or a file that ends in .mcworld")?;
+        Ok(Export { to: to.into(), owner: owner.transpose()? })
+    })())
+}
+
+pub fn export(w: Export, world: &Path) -> Result<String, String> {
+    let links = Links::default();
+    links.load(&crate::game::sim::admin_dir(world), true);
+    let mut said = super::export::give(world, &w.to, w.owner.as_deref(), &links).map_err(|e| e.to_string())?.lines();
+    said.push(format!("The Bedrock world is in {}. {} is as it was.", w.to.display(), world.display()));
     Ok(said.join("\n"))
 }
 

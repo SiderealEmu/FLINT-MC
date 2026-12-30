@@ -40,6 +40,9 @@ flint [flint.toml] --restore <number>  takes the world back to a backup, and end
 flint [flint.toml] --import <world>    makes the server's world out of a Bedrock world (its folder, or a .mcworld file),
                                        which stays as it is, and ends; with --to <folder> it is made there, and
                                        --owner <name> says who played that world alone
+flint [flint.toml] --export-bedrock <to>
+                                       writes the server's world as a Bedrock world into a new folder, or a file if it
+                                       ends in .mcworld, and ends; --owner <name> says whose place whoever opens it gets
 flint --new-plugin <folder> [language] makes a folder to write a plugin in, in rust (if no language is named), java,
                                        kotlin, js, ts, python, go or csharp; once more: renews the SDK in it
 flint --new-plugin <name>.js           makes a script (or .ts), a plugin that is one file and runs without being built
