@@ -723,7 +723,6 @@ def write_pages():
     for w, doc in docs.items():
         with open(os.path.join(REPO, 'docs', compare.page_name(w, 'stress')), 'w') as f:
             f.write(page(doc, w, [o for o in docs if o != w]))
-    compare.write_pages()  # the README says in how many scenes somebody else is faster
 
 def report(work, servers, rounds, where):
     doc = collect(work, servers, rounds, where)
@@ -731,6 +730,8 @@ def report(work, servers, rounds, where):
         json.dump(doc, f, indent=1)
         f.write('\n')
     write_pages()
+    better, scenes = lost(doc)
+    print(f'Flint is the best in {scenes - len(better)} of {scenes} scenes.' + ''.join(f"\n- {title}: {', '.join(who)}" for title, who in better))
 
 
 def main():

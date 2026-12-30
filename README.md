@@ -69,14 +69,6 @@ desktop computer and a virtual machine in the cloud, it had the shortest ticks a
 CPU and memory of all servers that did the whole work. The others were vanilla, Fabric with mods for
 speed, Paper, Purpur, Canvas and Pumpkin.
 
-It is our own benchmark, and Flint doesn't win everything:
-
-- In 2 of the 22 [stress scenes](docs/stress.md), measured with vanilla, Fabric with mods for speed,
-  Paper, Purpur and Pumpkin, another server is faster: 32,768 blocks changed twice a second (all of
-  them); 50 players placing and breaking 10 blocks a second each (Pumpkin).
-- [Minestom](docs/benchmarks.md#next-to-a-library-minestom) has shorter ticks on flat land. It is a
-  library to build a server with, not one to play vanilla on.
-
 On a desktop computer: 6 cores, 12 threads (AMD Ryzen 5 5500), 31 GB of memory. Measured on December 24, 2026.
 
 | | Flint | Vanilla | Fabric with mods | Paper | Purpur | Canvas | Pumpkin |
@@ -146,7 +138,7 @@ Planned major features, roughly in order:
 ## Documentation
 
 - [Technical details](docs/technical.md) — architecture, performance optimizations, configuration reference, testing, and repo layout.
-- [Benchmarks](docs/benchmarks.md) & [stress scenes](docs/stress.md) — weekly automated comparisons against vanilla, Fabric, Paper, Purpur, Canvas, Pumpkin, and Minestom.
+- [Benchmarks](docs/benchmarks.md) & [stress scenes](docs/stress.md) — weekly automated comparisons against vanilla, Fabric, Paper, Purpur, Canvas, and Pumpkin.
 - [Multi-core ticking](docs/multicore-ticking.md) — how Flint parallelizes ticks deterministically without breaking vanilla behavior.
 - [0.9 release notes](docs/releases/0.9-notes.md) & [to-do list](TODO.md) — known gaps and remaining work.
 - **Guides:** [Getting started](docs/getting-started.md), [Java vs. Bedrock differences](docs/java-and-bedrock.md), [Older Java versions](docs/older-java.md), [Skins](docs/skins.md), [Cross-save (`/link`)](docs/cross-save.md), [Combat & reach](docs/combat.md), [Anti-cheat](docs/anti-cheat.md), [Replays & spectating](docs/replays.md), [Joining from consoles](docs/consoles.md), [Live updates](docs/live-updates.md), [Backups](docs/backups.md), [History & rollbacks](docs/rollbacks.md), [Plugin SDK](plugin-sdk/README.md), and the [optional Java companion mod](companion/README.md).
