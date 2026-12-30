@@ -3,11 +3,9 @@ name: Release
 # A release comes out when a change to main says so in docs/releases/publish: one line with the
 # version and the full commit it is made from, such as "0.9.1 4aded8ab...". That change has nothing
 # else in it, comes from the owner's account, and is only made once the owner has said yes to this
-# version. (Its merge must not say "[skip ci]", or nothing starts.) First everything is tried, then
-# the draft is made, compared with what was checked, and published (scripts/draft_release.sh).
-# If something is wrong it stops, and nothing is out.
-# The tag is set before that change is merged: git push origin <commit>:refs/tags/v0.9.1 . (GitHub lets no
-# workflow set a tag on a commit whose workflow files are not those of now.)
+# version. (Its merge must not say "[skip ci]", or nothing starts.) The commit needs main's workflow
+# files. First everything is tried, then the draft is made, compared with what was checked, and
+# published (scripts/draft_release.sh). If something is wrong it stops, and nothing is out.
 #
 # Started by hand (Actions, "Release", "Run workflow") it only tries, or makes a draft for the owner to
 # publish on the Releases page; until then nobody else sees it and there is no tag.
@@ -83,12 +81,11 @@ jobs:
         env:
           VERSION: ${{ steps.what.outputs.version }}
           COMMIT: ${{ steps.what.outputs.commit }}
-          PUBLISH_COMMIT: ${{ steps.what.outputs.commit }}
           DRY_RUN: 1
+          PUBLISH: 1
       - name: Publish it
         run: .github/scripts/draft_release.sh "$VERSION" "$COMMIT"
         env:
           VERSION: ${{ steps.what.outputs.version }}
           COMMIT: ${{ steps.what.outputs.commit }}
-          PUBLISH_COMMIT: ${{ steps.what.outputs.commit }}
           PUBLISH: 1

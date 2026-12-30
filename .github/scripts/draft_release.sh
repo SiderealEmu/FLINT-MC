@@ -14,8 +14,8 @@
 # Needs GH_TOKEN (contents: write, and actions: read for a commit) and GITHUB_REPOSITORY, on Linux
 # with an x86-64 processor. For a commit also Rust and all of main's history.
 # DRY_RUN=1 does all of it but the draft, and prints the notes.
-# PUBLISH_COMMIT=<full commit> allows for the tag to be there already, if it names that commit.
-# PUBLISH=1 also publishes the draft, once GitHub is seen to hold the files that were checked.
+# PUBLISH=1 also publishes the draft, once GitHub is seen to hold the files that were checked. GitHub
+# lets no workflow set a tag on a commit whose workflow files are not main's, so that is looked at first.
 set -euo pipefail
 version="${1:-}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Which version? Like this: $0 0.9.0"; exit 1; }
@@ -28,8 +28,7 @@ api() { gh api "repos/$GITHUB_REPOSITORY/$1" "${@:2}"; }
 stop() { echo "::error::$*"; exit 1; }
 
 [ -f "$notes" ] || stop "There is no $notes."
-there="$(api "git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")"
-[ -z "$there" ] || [[ -n "${PUBLISH_COMMIT:-}" && "$there" == "$PUBLISH_COMMIT" ]] || stop "The tag $tag is there already."
+[ -z "$(api "git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"refs/tags/$tag\") | .ref")" ] || stop "The tag $tag is there already."
 [ -z "$(api 'releases?per_page=100' --jq ".[] | select(.tag_name == \"$tag\") | .html_url")" ] || stop "There is a release or a draft of $tag already."
 
 work="$(mktemp -d)"
@@ -47,6 +46,8 @@ else
   # An earlier one: what the run of main has kept that published it.
   commit="$(git rev-parse --verify -q "$wanted^{commit}")" || stop "There is no commit $wanted."
   git merge-base --is-ancestor "$commit" HEAD || stop "$wanted is not a commit of main."
+  [ -z "${PUBLISH:-}" ] || git diff --quiet "$commit" HEAD -- .github/workflows \
+    || stop "The workflow files of $wanted are not main's: GitHub would not let this publish it."
   run=
   for id in $(api "actions/workflows/ci.yml/runs?head_sha=$commit&event=push" --jq '.workflow_runs[].id'); do
     [ "$(api "actions/runs/$id/jobs?per_page=100" --jq 'any(.jobs[]; (.name == "development build" or .name == "release build") and .conclusion == "success")')" != true ] || run=$id
