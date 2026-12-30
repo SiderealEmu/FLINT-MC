@@ -451,7 +451,10 @@ pub fn tell(b: &mut Building, cell: usize, a: &Compound) {
             }
         }
         "TrialSpawner" => {
-            if let Some(kind) = trial(a) {
+            if let Some(named) = a.str("normal_config").zip(a.str("ominous_config")) {
+                c.insert("normal_config", Tag::String(named.0.into()));
+                c.insert("ominous_config", Tag::String(named.1.into()));
+            } else if let Some(kind) = trial(a) {
                 c.insert("normal_config", Tag::String(format!("minecraft:trial_chamber/{kind}/normal")));
                 c.insert("ominous_config", Tag::String(format!("minecraft:trial_chamber/{kind}/ominous")));
             }
@@ -473,32 +476,65 @@ pub fn tell(b: &mut Building, cell: usize, a: &Compound) {
         Some(l) if !l.is_empty() => c.insert("Items", items(l, |i| i)),
         _ => {}
     }
-    // What a chest gives when it is first opened: `loot_tables/chests/desert_pyramid.json`, or by Java's name for it.
-    if let Some(table) = a.str("LootTable").filter(|t| !t.is_empty()) {
-        c.insert("LootTable", Tag::String(loot_table(table)));
-        c.insert("LootTableSeed", Tag::Long(a.int("LootTableSeed").unwrap_or(0)));
-    }
+    treasure(a, &mut c);
     if let Some(n) = a.str("CustomName").filter(|n| !n.is_empty()) {
         c.insert("CustomName", Tag::String(n.into()));
     }
     b.hold(cell, c, DATA_VERSION);
 }
 
+/// The loot tables that are not called the same: Java's names and Bedrock's. (Who looks for one takes the first.)
+const LOOT: [(&str, &str); 15] = [
+    ("chests/buried_treasure", "chests/buriedtreasure"),
+    ("chests/jungle_temple_dispenser", "chests/dispenser_trap"),
+    ("chests/shipwreck_map", "chests/shipwreck"),
+    ("chests/shipwreck_supply", "chests/shipwrecksupply"),
+    ("chests/shipwreck_treasure", "chests/shipwrecktreasure"),
+    ("chests/village/village_fisher", "chests/village/village_plains_house"),
+    ("chests/village/village_weaponsmith", "chests/village_blacksmith"),
+    ("chests/village/village_plains_house", "chests/village_two_room_house"),
+    ("chests/simple_dungeon", "chests/monster_room"),
+    ("archaeology/desert_pyramid", "entities/desert_pyramid_brushable_block"),
+    ("archaeology/desert_well", "entities/desert_well_brushable_block"),
+    ("archaeology/ocean_ruin_cold", "entities/cold_ocean_ruins_brushable_block"),
+    ("archaeology/ocean_ruin_warm", "entities/warm_ocean_ruins_brushable_block"),
+    ("archaeology/trail_ruins_common", "entities/trail_ruins_brushable_block_common"),
+    ("archaeology/trail_ruins_rare", "entities/trail_ruins_brushable_block_rare"),
+];
+
 /// A loot table by its name here.
 fn loot_table(theirs: &str) -> String {
     let table = theirs.strip_prefix("loot_tables/").and_then(|t| t.strip_suffix(".json")).unwrap_or(theirs).to_ascii_lowercase();
-    // (What is in suspicious sand lies elsewhere and is called otherwise there.)
-    let dug = match table.strip_prefix("entities/").unwrap_or("") {
-        "desert_pyramid_brushable_block" => "desert_pyramid",
-        "desert_well_brushable_block" => "desert_well",
-        "cold_ocean_ruins_brushable_block" => "ocean_ruin_cold",
-        "warm_ocean_ruins_brushable_block" => "ocean_ruin_warm",
-        "trail_ruins_brushable_block_common" => "trail_ruins_common",
-        "trail_ruins_brushable_block_rare" => "trail_ruins_rare",
-        _ if table.contains(':') => return table,
-        _ => return format!("minecraft:{table}"),
-    };
-    format!("minecraft:archaeology/{dug}")
+    // (Village houses have their name in both.)
+    match LOOT.iter().find(|l| l.1 == table && table != "chests/village/village_plains_house") {
+        Some(l) => format!("minecraft:{}", l.0),
+        None if table.contains(':') => table,
+        None => format!("minecraft:{table}"),
+    }
+}
+
+/// And by its file there.
+pub fn loot_table_there(ours: &str) -> String {
+    let table = ours.trim_start_matches("minecraft:");
+    // (Those that are called the same are the newer ones of two.)
+    let of = LOOT.iter().find(|l| l.0 == table && !matches!(table, "chests/village/village_weaponsmith" | "chests/village/village_plains_house" | "chests/simple_dungeon"));
+    format!("loot_tables/{}.json", of.map_or(table, |l| l.1))
+}
+
+/// What something gives when it is first opened (`loot_tables/chests/desert_pyramid.json`, or by Java's name for it), into `c`.
+pub fn treasure(a: &Compound, c: &mut Compound) {
+    if let Some(table) = a.str("LootTable").filter(|t| !t.is_empty()) {
+        c.insert("LootTable", Tag::String(loot_table(table)));
+        c.insert("LootTableSeed", Tag::Long(a.int("LootTableSeed").unwrap_or(0)));
+    }
+}
+
+/// The other way.
+pub fn treasure_there(be: &Compound, c: &mut Compound) {
+    if let Some(table) = be.str("LootTable").filter(|t| !t.is_empty()) {
+        c.insert("LootTable", Tag::String(loot_table_there(table)));
+        c.insert("LootTableSeed", Tag::Int(be.int("LootTableSeed").unwrap_or(0) as i32));
+    }
 }
 
 /// What a trial spawner makes, by the mob that is named in its data: Java has a name for each kind.

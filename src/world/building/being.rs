@@ -43,12 +43,34 @@ pub fn boat(id: &str, e: &Compound) -> Option<(&'static MobType, Compound)> {
     Some((types::get(ty), c))
 }
 
-/// Its health, if it says it.
-fn health(e: &Compound) -> Option<f32> {
-    let all = e.list("Attributes")?.iter().filter_map(Tag::as_compound);
-    let of = all.into_iter().find(|a| a.str("Name").is_some_and(|n| n.trim_start_matches("minecraft:") == "health"))?;
-    of.float("Current").map(|v| v as f32)
+/// One of its attributes (`health`, `movement`…): what it is now, and what it goes back to. As it is now
+/// is left out if that is the same.
+pub fn attribute(e: &Compound, name: &str) -> Option<(f32, Option<f32>)> {
+    let mut all = e.list("Attributes")?.iter().filter_map(Tag::as_compound);
+    let of = all.find(|a| a.str("Name").is_some_and(|n| n.trim_start_matches("minecraft:") == name))?;
+    let base = of.float("Base").map(|v| v as f32);
+    Some((of.float("Current").map(|v| v as f32).or(base)?, base))
 }
+
+/// Whether every one of them has a speed and a leap of its own.
+pub fn own_paces(ty: &MobType) -> bool {
+    matches!(ty.name, "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse")
+}
+
+/// What it has of its own: how healthy it can be and, if it is a horse, how fast it is and how far it jumps.
+fn own_attributes(ty: &MobType, e: &Compound) -> Tag {
+    let many = if own_paces(ty) { 3 } else { 1 };
+    let one = |(theirs, ours): (&str, &str)| {
+        let mut c = Compound::new();
+        c.insert("id", Tag::String(full(ours)));
+        c.insert("base", Tag::Double(attribute(e, theirs)?.1? as f64));
+        Some(Tag::Compound(c))
+    };
+    Tag::List(10, HORSES_OWN.into_iter().take(many).filter_map(one).collect())
+}
+
+/// Bedrock's names of attributes that every horse has its own of, and Java's.
+pub const HORSES_OWN: [(&str, &str); 3] = [("health", "max_health"), ("movement", "movement_speed"), ("horse.jump_strength", "jump_strength")];
 
 /// The stacks of a list, those that are none among them.
 fn stacks(e: &Compound, key: &str) -> Vec<ItemStack> {
@@ -90,7 +112,7 @@ fn active_effects(e: &Compound) -> Option<Tag> {
 
 /// What every living thing has.
 pub fn body(e: &Compound, c: &mut Compound) {
-    if let Some(h) = health(e) {
+    if let Some((h, _)) = attribute(e, "health") {
         c.insert("Health", Tag::Float(h));
     }
     if let Some(all) = active_effects(e) {
@@ -189,6 +211,11 @@ pub fn tell(ty: &'static MobType, e: &Compound, c: &mut Compound) -> bool {
         if ty.is_a(base::ANIMAL) {
             c.insert("InLove", Tag::Int(number("InLove").clamp(0, 600)));
         }
+        // (A wither is twice as tough there.)
+        let usual = ty.attr(crate::game::attribute::MAX_HEALTH).unwrap_or(20.0) as f32;
+        if ty.is_a(base::ABSTRACTHORSE) || ty.name != "wither" && attribute(e, "health").is_some_and(|h| h.1.is_some_and(|most| most != usual)) {
+            c.insert("attributes", own_attributes(ty, e));
+        }
     }
     let dyed = || Tag::Byte(number("Color").clamp(0, 15) as i8);
     match ty.name {
@@ -283,7 +310,7 @@ pub fn tell(ty: &'static MobType, e: &Compound, c: &mut Compound) -> bool {
         "slime" | "magma_cube" | "sulfur_cube" => c.insert("Size", Tag::Int(e.int("Variant").or_else(|| e.int("Size")).unwrap_or(1).clamp(1, 127) as i32 - 1)),
         "creeper" => c.insert("powered", byte(made_of("minecraft:charged_creeper"))),
         "iron_golem" => c.insert("PlayerCreated", byte(made_of("minecraft:player_created"))),
-        "ocelot" => c.insert("Trusting", byte(e.flag("IsTrusting"))),
+        "ocelot" => c.insert("Trusting", byte(e.flag("IsTrusting") || made_of("minecraft:ocelot_trusting"))),
         "copper_golem" => {
             let is = property("minecraft:oxidation_level").and_then(Tag::as_str).and_then(|v| WEATHERED.iter().position(|w| *w == v)).unwrap_or(0);
             c.insert("weather_state", Tag::String(["unaffected", "exposed", "weathered", "oxidized"][is].into()));
@@ -299,6 +326,7 @@ pub fn tell(ty: &'static MobType, e: &Compound, c: &mut Compound) -> bool {
         _ if ty.is_a(base::PROJECTILE) => return false,
         _ => {}
     }
+    super::bedrock::treasure(e, c);
     debug_assert_eq!(DYES.len(), 16);
     true
 }
