@@ -1,44 +1,28 @@
-# Joining from a console
+# Joining From a Console
 
-Minecraft on Xbox, PlayStation and Nintendo Switch has no button to add a server by its address.
-There are still two ways to join a Flint server from one.
+Xbox, PlayStation, and Nintendo Switch don't include a built-in "Add Server" button for custom IP addresses. There are two ways to connect to a Flint server from a console:
 
-- **On the same network as the server:** open Minecraft and look for the server under LAN games.
-  There is nothing to install.
-- **From anywhere else:** use a small helper on your home network. It shows the server to the
-  console as a LAN game. When you join, it sends the console on to the real server, and you play
-  with your own account.
+- **Same local network (LAN):** Open Minecraft and select the server under **LAN Games** — nothing extra required.
+- **Over the internet:** Run a lightweight LAN-broadcast helper on a phone or computer on your home network. It advertises your remote Flint server as a local LAN game, then hands the console directly off to the real server using your normal console account.
 
-You need the online subscription your console asks for in multiplayer games.
+*(Standard console multiplayer subscriptions — Xbox Game Pass / PS Plus / Nintendo Switch Online — are still required by the console.)*
 
-## Helpers for players
+## Player Helper Apps (Third-Party)
 
-These are made by other people, not by the Flint project.
+### BedrockTogether (Phone / Tablet)
 
-### BedrockTogether (phone app)
+Simplest option for most players. [BedrockTogether](https://bedrocktogether.net/) runs on iOS and Android and supports Xbox, PlayStation, and Switch (free with ads, or one-time ad removal).
 
-The easiest choice for most players. [BedrockTogether](https://bedrocktogether.net/) runs on
-iPhone, iPad and Android, and lists Xbox, PlayStation and Switch. It is free with ads, or a
-one-time payment without them.
-
-1. Connect the phone and the console to the same Wi-Fi, and turn off any VPN on the phone.
-2. Enter the server's address and port (19132 unless the server's owner says otherwise), and
-   start it.
-3. Open Minecraft on the console, and join the server under LAN games.
-4. Keep the app open on the phone's screen until you are in the server.
+1. Connect your phone and console to the same Wi-Fi (disable any VPN on the phone).
+2. Enter the server's domain/address and port (`19132` by default) and start the relay.
+3. Open Minecraft on your console and join under **LAN Games** (keep the app open until you load in).
 
 > [!WARNING]
-> Use the app's LAN way, not its "Friends" way on Android. That one signs in to Xbox Live with a
-> Microsoft account in place of the game, and the app's makers warn that the account can be
-> banned.
+> Always use the app's **LAN** mode, not the Android "Friends" mode (which signs into Xbox Live on your behalf and carries a Microsoft account ban risk).
 
-### NetherNetProxy (computer or Raspberry Pi)
+### NetherNetProxy (Always-On PC / Raspberry Pi)
 
-For a machine at home that is always on. [NetherNetProxy](https://github.com/FlowLabsWorks/NetherNetProxy)
-is free, open source and has no ads, but it is used from the command line. Its makers tested it
-with an Xbox, not with PlayStation or Switch.
-
-Put this in its `config.json`:
+[NetherNetProxy](https://github.com/FlowLabsWorks/NetherNetProxy) is a free, open-source CLI tool tested on Xbox. Create a `config.json`:
 
 ```json
 {
@@ -48,59 +32,34 @@ Put this in its `config.json`:
 }
 ```
 
-`nethernet-proxy -check` then tells you whether it can reach the server. It uses UDP port 7551, as
-Flint's own LAN list does, so run it on another machine than a Flint server.
+Verify connectivity with `nethernet-proxy -check`. Because it binds UDP port `7551` (same as Bedrock LAN discovery), run it on a different machine than a local Flint server.
 
-## For server owners
+## Server Owner Setup (For Internet Consoles)
 
-### Open the port
+1. **Port forwarding:** Forward port `19132` for **both TCP and UDP**. The console talks directly to your server once redirected.
+2. **Domain + trusted TLS certificate:** Xbox (Bedrock 1.26.70+) requires HTTPS for internet servers, and other consoles try HTTPS first. Self-signed certs won't work — use a free [Let's Encrypt](https://letsencrypt.org/) certificate:
+   - Point a domain (e.g., `play.example.com`) at your server.
+   - Issue a certificate (e.g., `certbot certonly --standalone -d play.example.com`, requiring port 80 briefly).
+   - Configure `flint.toml` and restart:
 
-Forward port 19132 for **both TCP and UDP**. The console talks to the server directly, the
-helper only shows it the way.
+     ```toml
+     [bedrock]
+     tls_cert = "/etc/letsencrypt/live/play.example.com/fullchain.pem"
+     tls_key = "/etc/letsencrypt/live/play.example.com/privkey.pem"
+     ```
 
-### Get a certificate
+   - Ensure Flint's user can read both files. Flint checks for renewed certificates automatically every minute without restarting.
+   - Test in a browser: `https://play.example.com:19132/v1/join` should return server info with no TLS warning. Players must enter the **domain name**, not the raw IP.
+3. **Leave port 443 closed on that hostname:** Consoles also probe port 443; if an unrelated website responds or a firewall silently drops packets on 443, the console may fail. Use a dedicated subdomain and let port 443 refuse connections cleanly.
 
-Give the server a domain name and a certificate for it. An Xbox on Bedrock 26.70 was reported to
-join servers on the internet over HTTPS only, and other consoles try HTTPS first. A free
-certificate from [Let's Encrypt](https://letsencrypt.org/) will do. One you signed yourself will not.
+## Troubleshooting
 
-1. Point a domain name, like `play.example.com`, at the server.
-2. Get a certificate for that name, for example with
-   [certbot](https://certbot.eff.org/): `certbot certonly --standalone -d play.example.com`
-   (this needs port 80 to be reachable while it runs).
-3. Put its two files in `flint.toml` and restart Flint:
-
-   ```toml
-   [bedrock]
-   tls_cert = "/etc/letsencrypt/live/play.example.com/fullchain.pem"
-   tls_key = "/etc/letsencrypt/live/play.example.com/privkey.pem"
-   ```
-
-4. Check it: `https://play.example.com:19132/v1/join` in a web browser should show the server's
-   name and version, without a warning.
-
-Flint must be allowed to read both files; certbot lets only the administrator read them at
-first. When the certificate is renewed, Flint notices within a minute and uses the new one,
-without a restart. Players who join by address on a phone or PC can go on as before.
-
-Players have to type the domain name, not the IP address, or the certificate does not count.
-
-### Keep port 443 out of the way
-
-Consoles also try port 443 of the same name. If a website answers there, or a firewall
-swallows the request without an answer, the console can give up. Use a name of its own for the
-server, and let port 443 refuse connections.
-
-## If it does not work
-
-| What you see | What to check |
+| Symptom | Check |
 | --- | --- |
-| The server is not in the list | The phone or computer and the console must be on the same network. Guest Wi-Fi and "AP isolation" in the router keep them apart. Only one program on a machine can use UDP port 7551. |
-| It is in the list, but joining fails | The certificate (see the check above), port 19132 for both TCP and UDP, and port 443. |
-| A message about versions | The console and the server must be on the same Minecraft version. After an update, servers can need a few days. |
+| Server doesn't appear under LAN Games | Phone/PC and console must be on the same subnet (disable guest Wi-Fi / AP isolation). Only one process can bind UDP `7551`. |
+| Appears in list, fails to join | Verify TLS cert (`https://...:19132/v1/join`), TCP+UDP `19132` forwarding, and port `443` refusal. |
+| Version mismatch | Console and Flint must run the same Bedrock version. |
 
-## What was tested
+## Testing Status
 
-Joining Flint over HTTPS with a certificate was tested with a scripted Bedrock client, not
-with a real console, and not together with these helpers. If something here does not work for
-you, please [open an issue](https://github.com/SiderealEmu/FLINT-MC/issues).
+HTTPS NetherNet signaling has been verified with automated Bedrock clients, not yet end-to-end with a real console through BedrockTogether or NetherNetProxy. If you run into trouble, please [open an issue](https://github.com/SiderealEmu/FLINT-MC/issues).

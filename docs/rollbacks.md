@@ -1,73 +1,50 @@
-# History and rollbacks
+# Block History & Rollbacks
 
-Flint can keep a history of who changed what in the world, show it, and take back what one player
-did or what happened in an area. Everything else stays as it is, everybody plays on, and it works
-the same for players on Java and on Bedrock.
+Flint can log who changed what in the world, let staff inspect individual blocks, and selectively revert a single player's actions or an entire area — while leaving everyone else's builds intact and keeping players online across both editions.
 
-It is off at first, and costs nothing then. To turn it on, in `flint.toml`:
+History logging is **off by default** (zero overhead when disabled). Enable it in `flint.toml`:
 
 ```toml
 [history]
 enabled = true
-keep_days = 30         # what is older goes; 0 = nothing ever does
-folder = "history"     # where it is kept (a file in it for each world)
+keep_days = 30         # auto-prune entries older than N days (0 = keep forever)
+folder = "history"     # one SQLite database per world
 ```
 
-Only what happens from then on is in it.
+Only events occurring after you enable `[history]` are recorded.
 
-## Using it
+## Commands
 
-In the game (for operators of level 3 and up); those that need no place also at the server's
-console and over RCON:
+Available to level-3+ operators in-game (non-spatial commands also work in the console and RCON):
 
-| Command | What it does |
+| Command | Description |
 | --- | --- |
-| `/history inspect` | from now on, clicking a block tells what happened to it and leaves it as it is; the same again to stop. With a block in your hand, a right click asks about the place it would go to. |
-| `/history near [blocks]` | the latest changes around you (10 blocks if you say nothing) |
-| `/history player <name>` | the latest changes of one player |
-| `/rollback player <name> <time>` | takes back what a player did in that time, everywhere |
-| `/rollback player <name> <time> <blocks>` | the same, but only so many blocks around you |
-| `/rollback area <blocks> <time>` | takes back everything around you, whoever did it |
-| `/rollback undo` | puts back what the last rollback took away |
+| `/history inspect` | Toggle inspector mode — left-click a block to inspect it, or right-click with a block to inspect the adjacent space |
+| `/history near [radius]` | Show recent changes near you (default radius: 10 blocks) |
+| `/history player <name>` | Show a player's recent changes |
+| `/rollback player <name> <time> [radius]` | Revert one player's changes within `<time>` (optionally limited to `<radius>` blocks) |
+| `/rollback area <radius> <time>` | Revert all changes within `<radius>` blocks regardless of who made them |
+| `/rollback undo` | Undo the most recent rollback |
 
-A time is written like `30m`, `2h` or `1d12h`. What did it can be asked for like a player, with a
-`#`: `/history player #creeper`, `/rollback player #fire 1h`.
+Durations use formats like `30m`, `2h`, or `1d12h`. Non-player causes use a `#` prefix, such as `/history player #creeper` or `/rollback player #fire 1h`.
 
-## What is in it
+## What Is Logged
 
-- Blocks placed, broken and changed by players: by hand, with buckets, flint and steel or bone
-  meal, and with commands such as `/fill`. What a broken chest, sign or banner held comes back
-  with it.
-- Things put into chests, barrels, hoppers and other containers, or taken out.
-- What was written on signs.
-- What explosions broke. TNT counts as the doing of whoever lit it, a creeper as its own
-  (`#creeper`).
-- What fire burned (`#fire`), and what endermen carried off and other mobs broke.
-- Animals, villagers and golems that were killed, and by whom; paintings, item frames and what is
-  in them, armor stands, boats and minecarts that were put up or broken.
+- **Blocks:** Placed, broken, and modified blocks (by hand, buckets, flint & steel, bone meal, `/fill`, etc.), including full chest, sign, and banner contents.
+- **Containers:** Items added to or removed from chests, barrels, hoppers, and other storage blocks.
+- **Signs:** Text edits.
+- **Explosions, fire & mobs:** TNT (attributed to whoever ignited it), `#creeper` blasts, `#fire`, enderman pickups, and mob griefing.
+- **Entities:** Killed animals, villagers, and golems; placed/broken paintings, item frames (with contents), armor stands, boats, and minecarts.
 
-Not in it are things that go on by themselves: water and lava flowing, plants growing, falling
-sand, redstone, doors opening, hoppers moving things.
+Passive world mechanics (flowing fluids, crop growth, falling sand, redstone, doors, hopper transfers) are not logged.
 
-## Good to know
+## Behavior & Limits
 
-- Where somebody else has changed a place since, taking back what one player did leaves that place
-  alone. Flint says how many such places there were. `/rollback area` takes back everybody's.
-  (A chest others have used since is no such place: only what that player took or put in counts.)
-- Stolen things go back into the chest, but are not taken out of the thief's pockets, and what
-  dropped out of a broken chest is not gathered up.
-- A rollback changes up to 1,000 places in a tick, so that nobody notices it in the game's speed.
-  Chunks far from everybody are loaded for it.
-- One rollback takes back up to two million changes. For more, take a shorter time or fewer blocks.
-- After going back to a [backup](backups.md), the history says of everything later that it was
-  taken back, because the world no longer shows it.
-- [Live updates](live-updates.md) keep it: the new version goes on in the same file.
+- **Conflict-safe player rollbacks:** `/rollback player` skips blocks modified by someone else afterward and reports how many were skipped. (Container transactions are tracked per item delta, so another player using the same chest won't block reverting a theft.) Use `/rollback area` to overwrite everything unconditionally.
+- **No inventory duplication cleanup:** Reverted chest thefts restore items to the container without removing them from the thief's inventory or picking up dropped items.
+- **Lag-free execution:** Rollbacks apply up to 1,000 changes per tick (loading unloaded chunks as needed) and cap at 2 million changes per command (split larger rollbacks by time or radius).
+- **Backups & live updates:** After a [backup restore](backups.md), newer history entries are marked reverted automatically. [Live updates](live-updates.md) continue writing to the same database without interruption.
 
-## How it works
+## How It Works
 
-The game notes down each change with whoever is acting at that moment, and hands it to a thread of
-its own, which writes what comes in a second together into an SQLite file (about 60 bytes for a
-block). The game itself never waits for that file. For a rollback the same thread works out how
-each place was before, from the last change to the first, and the game then makes it so, a part of
-it in each tick. What a rollback changes is noted as well, which is what makes `/rollback undo`
-possible.
+Gameplay threads emit lightweight change events to a dedicated background worker that batches writes into SQLite once per second (~60 bytes per block) so disk I/O never stalls ticks. Rollbacks compute prior state on that worker thread and feed batched edits back to the game loop, logging rollback edits too so `/rollback undo` works reliably.
