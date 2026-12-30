@@ -38,7 +38,7 @@ fn world(name: &str) -> (TestSim, (i32, Rx), Rx, (i32, Rx)) {
     let bodo = &mut s.players.get_mut(&b.0).unwrap().snap;
     (bodo.edition, bodo.skin) = (Edition::Bedrock, Some(crate::bedrock::skin::SkinData::new(&[7, 7])));
     s.run_tick();
-    [&mut a.1, &mut v.1, &mut b.1].map(drain);
+    let _ = [&mut a.1, &mut v.1, &mut b.1].map(drain);
     (s, a, v.1, b)
 }
 

@@ -7,7 +7,7 @@ use super::item::ItemStack;
 use crate::nbt::Tag;
 use crate::text::Text;
 use parking_lot::RwLock;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
 /// `AdvancementType`: task, challenge or goal (its network id).

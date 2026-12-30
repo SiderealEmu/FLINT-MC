@@ -101,6 +101,7 @@ pub fn ensure() -> Result<(), String> {
 /// for each of the many small files takes far longer than the files do.
 fn get(url: &str, seconds: u64) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
     static AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
+        #[allow(deprecated)] // ring has no post-quantum key exchange; fine for these requests
         let _ = rustls::crypto::ring::default_provider().install_default();
         ureq::Agent::new_with_defaults()
     });

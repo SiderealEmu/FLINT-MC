@@ -588,7 +588,7 @@ mod tests {
                 }
                 for (s, want) in want.as_chunks::<4096>().0.iter().enumerate() {
                     let mut kinds = BTreeSet::new();
-                    b.each_of(s, |b| drop(kinds.insert(b)));
+                    b.each_of(s, |b| _ = kinds.insert(b));
                     assert_eq!(kinds, want.iter().copied().collect(), "round {round}: section {s}");
                     let done = b.section(s);
                     assert!((0..4096).all(|i| done.get(i) == want[i] as u16), "round {round}: section {s} when it is done");

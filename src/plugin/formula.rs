@@ -289,6 +289,7 @@ impl Steps {
     }
 
     /// What it always comes to, if that is one number.
+    #[cfg(test)]
     pub fn always(&self) -> Option<f32> {
         match self.0.as_slice() {
             [Step::Number(None, Node::Number(n)) | Step::Return(Node::Number(n))] => Some(*n),

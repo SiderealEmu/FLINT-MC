@@ -1476,8 +1476,6 @@ pub enum ToGame {
     CartCommand { id: i32, entity: i32, command: String, track_output: bool },
     /// The inventory key while riding something with a screen of its own (chest boats).
     VehicleInventory { id: i32 },
-    /// Save everyone (shutdown); replies when done.
-    Save { reply: oneshot::Sender<()> },
     /// Hand over everything as it is right now, for a backup. `dirs`: all folders of region files.
     Hold { dirs: Vec<std::path::PathBuf>, reply: oneshot::Sender<crate::backup::take::Moment> },
     /// From now on note down who changes what (`crate::history`).
@@ -1639,7 +1637,7 @@ impl ToGame {
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::Ask { id, .. } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::ExportStructure { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
-            ToGame::Join { .. } | ToGame::Admit { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Hold { .. } | ToGame::KeepHistory(_) | ToGame::Tell { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Complete { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } | ToGame::Filtered { .. } | ToGame::Speaks { .. } | ToGame::PlaysOn { .. } | ToGame::MenuFor { .. } | ToGame::ExpectBack { .. } | ToGame::NotBack { .. } => None,
+            ToGame::Join { .. } | ToGame::Admit { .. } | ToGame::SetSkin { .. } | ToGame::Hold { .. } | ToGame::KeepHistory(_) | ToGame::Tell { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Complete { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } | ToGame::Filtered { .. } | ToGame::Speaks { .. } | ToGame::PlaysOn { .. } | ToGame::MenuFor { .. } | ToGame::ExpectBack { .. } | ToGame::NotBack { .. } => None,
             ToGame::HasPack { id } | ToGame::HasLook { id } | ToGame::MenuPick { id, .. } | ToGame::MenuPage { id } | ToGame::TextFiltering { id, .. } | ToGame::DebugSubscriptions { id, .. } => Some(*id),
         }
     }
@@ -2019,12 +2017,6 @@ impl GameHandle {
         let (reply, rx) = oneshot::channel();
         self.send(ToGame::Management { method, param, conn, reply });
         rx.await.unwrap_or(Err(crate::management::RpcError::Internal(Some("The server is shutting down".into()))))
-    }
-    /// Save all players' data.
-    pub async fn save(&self) {
-        let (reply, rx) = oneshot::channel();
-        self.send(ToGame::Save { reply });
-        let _ = rx.await;
     }
     /// Stop the game thread and save everything (on shutdown).
     pub async fn stop(&self) {

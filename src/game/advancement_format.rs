@@ -3,7 +3,7 @@
 //! `codec::read`.
 
 use super::codec::{C, C::*, D, F::*, Read, also, at, field_with, read};
-use super::component_format::{BOUNDS, DOUBLE_BOUNDS, STATE, item_like, kept, test};
+use super::component_format::{BOUNDS, DOUBLE_BOUNDS, STATE, kept, test};
 use super::loot_format::{A_CONDITION, A_TABLE, ITEM_TEST, KEPT_TEXT};
 use super::recipe_format::ITEM_MADE;
 use super::predicate::show;

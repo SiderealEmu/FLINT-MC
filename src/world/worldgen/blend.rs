@@ -179,7 +179,7 @@ impl Rim {
             y -= 1;
             if y >= self.min_y() && ground.solid[land.block(x, y, z) as usize] { 1.0f32 } else { -1.0 }
         };
-        let mut seven = |one: &mut dyn FnMut() -> f32| (0..7).fold(0.0f32, |sum, _| sum + one());
+        let seven = |one: &mut dyn FnMut() -> f32| (0..7).fold(0.0f32, |sum, _| sum + one());
         let count = (self.max_section - self.min_section) as usize * 2;
         let mut out = vec![-1.0f32; count];
         let mut last = seven(&mut one);

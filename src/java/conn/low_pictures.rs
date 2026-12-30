@@ -7,7 +7,6 @@
 use super::Play;
 use crate::java::packets::cb;
 use crate::nbt::Tag;
-use crate::net::buf::Put;
 use crate::plugin::ScreenPicture;
 use crate::plugin::pictures;
 use crate::text::Text;

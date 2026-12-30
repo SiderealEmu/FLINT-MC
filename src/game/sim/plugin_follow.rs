@@ -3,7 +3,7 @@
 use super::plugins::{api_pos, state_string};
 use super::*;
 use crate::plugin::follow::{MOST, Told};
-use crate::plugin::{self as pl, BlockNews};
+use crate::plugin::{self as pl};
 use crate::world::follow::{States, find};
 use std::collections::BTreeSet;
 

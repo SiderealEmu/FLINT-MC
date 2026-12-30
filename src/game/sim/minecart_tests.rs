@@ -864,7 +864,7 @@ fn yard(seed: u64, apart: bool) -> (Vec<String>, u32) {
     let rail = ["rail", "powered_rail", "powered_rail", "detector_rail", "activator_rail"];
     let shapes = mc::shape::NAMES;
     let there = ["water", "cobweb", "stone", "slime_block", "ice", "honey_block", "soul_sand", "cactus", "oak_slab", "short_grass", "stone_pressure_plate", "hopper", "lava", "hay_block"];
-    let mut line = |s: &mut Sim, rng: &mut Rng| {
+    let line = |s: &mut Sim, rng: &mut Rng| {
         // A line of rails, now and then with a bend, a slope or something in it.
         let (x, z, y, along) = (rng.int(20), rng.int(20), -60 + rng.int(3), rng.int(2));
         for i in 0..rng.int(14) {
@@ -892,7 +892,7 @@ fn yard(seed: u64, apart: bool) -> (Vec<String>, u32) {
         s.set_block_flags(at, b, 2 | 16);
     }
     let kinds = ["minecart", "minecart", "minecart", "chest_minecart", "hopper_minecart", "furnace_minecart", "tnt_minecart", "command_block_minecart", "spawner_minecart", "pig", "zombie", "oak_boat", "armor_stand", "iron_golem"];
-    let mut come = |s: &mut Sim, rng: &mut Rng, n: i32| {
+    let come = |s: &mut Sim, rng: &mut Rng, n: i32| {
         for _ in 0..n {
             let kind = kinds[rng.int(kinds.len() as i32) as usize];
             let at = [rng.int(24) as f64 + 0.5, GROUND + rng.int(4) as f64 * 0.5, rng.int(24) as f64 + 0.5];

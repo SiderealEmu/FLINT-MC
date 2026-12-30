@@ -407,7 +407,7 @@ impl<'r> State<'r> {
     /// The lowest and the highest block of the column that may have an ore vein of a density.
     fn vein_ends(&mut self, density: usize) -> (i32, i32) {
         const ALL: (i32, i32) = (i32::MIN, i32::MAX);
-        let Some((column, of, ends)) = self.vein_ends.iter_mut().find(|(_, of, _)| *of == density) else {
+        let Some((column, _, ends)) = self.vein_ends.iter_mut().find(|(_, of, _)| *of == density) else {
             self.vein_ends.push((self.update_xz - 1, density, ALL));
             return self.vein_ends(density);
         };

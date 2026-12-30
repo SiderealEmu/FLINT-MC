@@ -180,7 +180,6 @@ impl Sim {
             // Its answer to the teleport, besides the moves that are its ticks.
             p.guard.took_no_time();
         }
-        let Some(p) = self.players.get(&id) else { return true };
         if !looks || may.free || anew && ticks > 1 {
             let Some(p) = self.players.get_mut(&id) else { return true };
             let g = &mut p.guard;

@@ -14,7 +14,7 @@ use crate::world::dim::Dim;
 use crate::world::worldgen::feature::level::P as GP;
 use crate::world::worldgen::structure::piece::{Mirror, Rotation};
 use crate::world::worldgen::structure::template;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::OnceLock;
 use std::time::Instant;
 

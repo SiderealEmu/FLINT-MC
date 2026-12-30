@@ -1463,7 +1463,7 @@ impl View<'_> {
                     }
                     return drops;
                 }
-                if self.bundle_click(i, button, &mut drops) {
+                if self.bundle_click(i, button) {
                     self.clicked_on(i);
                     return drops;
                 }
@@ -2511,7 +2511,7 @@ mod tests {
                 let own = kind.own_count();
                 let mut menu = Menu::storage(kind, 1, [0, 0, 0], vec![Store::Block([0, 0, 0])]);
                 let mut v = View::new(&mut inv, &mut cont, &mut menu, false);
-                let mut slot = |n: &mut dyn FnMut(usize) -> usize| match n(8) {
+                let slot = |n: &mut dyn FnMut(usize) -> usize| match n(8) {
                     0 => ReqSlot::Cursor,
                     1 => ReqSlot::Created,
                     2..=4 => ReqSlot::Menu(n(own) as u8),

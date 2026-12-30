@@ -1,16 +1,16 @@
 use super::*;
 use p384::elliptic_curve::common::getrandom::SysRng;
 use rsa::pkcs8::EncodePublicKey;
-use rsa::{Pkcs1v15Sign, RsaPrivateKey};
+use rsa::{Pkcs1v15Sign, PrivateKey};
 use sha1::Digest;
 use std::sync::OnceLock;
 
 const NOW: i64 = 1_800_000_000_000;
 
 /// One RSA key for all tests (making one takes a while), playing Mojang and the player.
-fn rsa_key() -> &'static RsaPrivateKey {
-    static KEY: OnceLock<RsaPrivateKey> = OnceLock::new();
-    KEY.get_or_init(|| RsaPrivateKey::new(&mut SysRng, 2048).unwrap())
+fn rsa_key() -> &'static PrivateKey {
+    static KEY: OnceLock<PrivateKey> = OnceLock::new();
+    KEY.get_or_init(|| PrivateKey::new(&mut SysRng, 2048).unwrap())
 }
 
 /// The DigestInfo header of each hash, as `SHA1withRSA` and `SHA256withRSA` sign it.

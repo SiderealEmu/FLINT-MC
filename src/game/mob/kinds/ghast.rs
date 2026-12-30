@@ -53,6 +53,7 @@ pub fn explosion_power(m: &Mob) -> i32 {
 }
 
 /// `isCharging`: its mouth is open, the fireball is coming.
+#[cfg(test)]
 pub fn is_charging(m: &Mob) -> bool {
     m.data.bool(meta::GHAST_IS_CHARGING)
 }

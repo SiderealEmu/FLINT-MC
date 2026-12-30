@@ -172,10 +172,6 @@ pub fn pathfindable_land(state: u16) -> bool {
 pub fn pathfindable_water(state: u16) -> bool {
     flags(state) & 2 != 0
 }
-#[inline]
-pub fn pathfindable_air(state: u16) -> bool {
-    flags(state) & 4 != 0
-}
 
 /// Which kind of mob `isValidSpawn` is asked about (it differs per block).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

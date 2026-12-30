@@ -252,10 +252,10 @@ mod tests {
         }
         // From the west to the east side, one that ends in the rock, and one from below upwards
         // that comes out to the north.
-        (0..16).for_each(|x| drop(c.set(x, 20, 8, 0)));
-        (0..9).for_each(|x| drop(c.set(x, 40, 8, 0)));
-        (48..56).for_each(|y| drop(c.set(3, y, 5, 0)));
-        (0..6).for_each(|z| drop(c.set(3, 55, z, 0)));
+        (0..16).for_each(|x| _ = c.set(x, 20, 8, 0));
+        (0..9).for_each(|x| _ = c.set(x, 40, 8, 0));
+        (48..56).for_each(|y| _ = c.set(3, y, 5, 0));
+        (0..6).for_each(|z| _ = c.set(3, 55, z, 0));
         let w = ways(&c);
         assert_eq!(&w[..5], &[0, way(0, 1), 0, way(2, 4), (1 << 15) - 1]);
         let mut all: Vec<u16> = (0..6).flat_map(|a| (a + 1..6).map(move |b| way(a, b))).collect();

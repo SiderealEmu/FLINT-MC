@@ -156,10 +156,6 @@ enum Target {
 }
 
 impl Target {
-    fn id(&self) -> i32 {
-        let (Target::Player(id) | Target::Mob(id) | Target::Simple(id)) = *self;
-        id
-    }
 }
 
 /// `ExplosionDamageCalculator.getBlockExplosionResistance`: none for air without fluid.

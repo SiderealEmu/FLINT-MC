@@ -681,7 +681,6 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
     let range = c.dim.bedrock_range();
     let first = range.start;
     let count = c.highest_non_empty_section().map(|s| (s as i32 + 1 - first as i32).clamp(0, range.len() as i32) as u32).unwrap_or(0);
-    let ys = super::min_y() + first as i32 * 16..super::min_y() + range.end as i32 * 16;
     let mut out = take_buffer();
     for si in first..first + count as usize {
         let s = &c.sections[si];

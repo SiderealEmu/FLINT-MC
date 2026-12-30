@@ -75,7 +75,7 @@ fn mobs_leave_unnoticed_players_alone() {
     s.set_unnoticed_by(a, Onlookers::MOBS);
     assert!(mobs::player_ent(&s.players[&a], 0).has(Ent::SPECTATOR));
     let zombie = summon(&mut s, "zombie", [6.5, -60.0, 0.5], "NoAI:0b");
-    let mut hunts = |s: &mut TestSim, ticks: usize| {
+    let hunts = |s: &mut TestSim, ticks: usize| {
         for _ in 0..ticks {
             s.tick += 1;
             s.tick_mobs();

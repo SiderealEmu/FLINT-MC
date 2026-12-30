@@ -1029,7 +1029,7 @@ mod tests {
         let item = body[1].as_compound().unwrap().compound("item").unwrap();
         assert_eq!(item.compound("components").unwrap().get("minecraft:item_model"), Some(&text("kits:wheel")));
 
-        let mut wrong = |change: &dyn Fn(&mut DrawnText)| {
+        let wrong = |change: &dyn Fn(&mut DrawnText)| {
             let mut d = d.clone();
             change(&mut d);
             with_drawn(d).check().unwrap_err()

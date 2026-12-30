@@ -53,6 +53,7 @@ impl Marked {
         new
     }
 
+    #[cfg(test)]
     #[inline]
     pub fn contains(&self, p: &P) -> bool {
         let (section, word, bit) = split(*p);

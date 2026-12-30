@@ -817,7 +817,7 @@ mod tests {
         let bytes = std::fs::read(&log).unwrap();
         std::fs::write(&log, &bytes[..bytes.len() - 2]).unwrap();
         let db = Db::read(&dir, &mut quiet()).unwrap();
-        let mut get = |k: &str| db.get(k.as_bytes(), &mut Cache::default()).unwrap();
+        let get = |k: &str| db.get(k.as_bytes(), &mut Cache::default()).unwrap();
         assert_eq!((get("a"), get("b"), get("c"), get("d")), (Some(b"new".to_vec()), None, Some(b"old".to_vec()), Some(long)));
         let _ = std::fs::remove_dir_all(&dir);
     }

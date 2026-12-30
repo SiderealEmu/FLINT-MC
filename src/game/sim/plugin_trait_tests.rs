@@ -5,7 +5,6 @@
 use super::environment_tests::join;
 use super::interact_tests::{block, click, survival};
 use super::redstone_tests::{TestSim, sim, st};
-use super::update::*;
 use super::*;
 use crate::game::machine::Machine;
 use crate::game::recipe::recipes;
@@ -69,7 +68,7 @@ fn told(s: &ItemStack) -> (String, u8, u16) {
 #[test]
 fn plugin_items_burn_as_long_as_they_say() {
     let _content = gems();
-    let mut lit = |what: ItemStack, block: &str| {
+    let lit = |what: ItemStack, block: &str| {
         let mut furnace = Machine::load(block, &mut Compound::new()).unwrap();
         let mut slots = vec![vanilla("raw_iron", 8), what, ItemStack::EMPTY];
         furnace.slot_set(0, &ItemStack::EMPTY, &slots[0].clone());
