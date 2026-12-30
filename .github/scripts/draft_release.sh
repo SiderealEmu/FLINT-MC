@@ -14,6 +14,8 @@
 # Needs GH_TOKEN (contents: write, and actions: read for a commit) and GITHUB_REPOSITORY, on Linux
 # with an x86-64 processor. For a commit also Rust and all of main's history.
 # DRY_RUN=1 does all of it but the draft, and prints the notes.
+# PUBLISH_COMMIT=<full commit> allows for the tag to be there already, if it names that commit.
+# PUBLISH=1 also publishes the draft, once GitHub is seen to hold the files that were checked.
 set -euo pipefail
 version="${1:-}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Which version? Like this: $0 0.9.0"; exit 1; }
@@ -26,7 +28,8 @@ api() { gh api "repos/$GITHUB_REPOSITORY/$1" "${@:2}"; }
 stop() { echo "::error::$*"; exit 1; }
 
 [ -f "$notes" ] || stop "There is no $notes."
-[ -z "$(api "git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"refs/tags/$tag\") | .ref")" ] || stop "The tag $tag is there already."
+there="$(api "git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")"
+[ -z "$there" ] || [[ -n "${PUBLISH_COMMIT:-}" && "$there" == "$PUBLISH_COMMIT" ]] || stop "The tag $tag is there already."
 [ -z "$(api 'releases?per_page=100' --jq ".[] | select(.tag_name == \"$tag\") | .html_url")" ] || stop "There is a release or a draft of $tag already."
 
 work="$(mktemp -d)"
@@ -125,4 +128,11 @@ gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --latest --target "
   --title "$title" --notes-file "$work/notes.md" "$work"/files/*
 # What GitHub holds must be what was checked.
 gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.digest) \(.name)"' | sort | diff "$work/held" -
-echo "The draft of $title is on $page/releases. It is out once somebody presses Publish there."
+if [ -z "${PUBLISH:-}" ]; then
+  echo "The draft of $title is on $page/releases. It is out once somebody presses Publish there."
+  exit 0
+fi
+gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+[ "$(api "git/ref/tags/$tag" --jq .object.sha)" = "$commit" ] || stop "$title is out, but the tag $tag does not name $commit."
+[ "$(api releases/latest --jq .tag_name)" = "$tag" ] || stop "$title is out, but it is not the latest release."
+echo "$title is out: $page/releases/tag/$tag"
