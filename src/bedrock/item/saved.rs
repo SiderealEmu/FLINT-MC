@@ -1,7 +1,7 @@
 //! What a stack that Bedrock saved carries beside its wear and its enchantments, as Java's
 //! components: the other way of `user_nbt`.
 
-use super::{DYE_COLOR, GOAT_HORNS, MATERIALS, PATTERNS, POTIONS, STEWS, from_disk, potion_contents, strip};
+use super::{GOAT_HORNS, MATERIALS, PATTERNS, POTIONS, STEWS, from_disk, potion_contents, strip};
 use crate::data::items::item_id;
 use crate::game::ItemStack;
 use crate::game::banner::{self, DYES};
@@ -241,6 +241,6 @@ mod tests {
             let back = from_disk(&there);
             assert_eq!(back.to_nbt(), was.to_nbt(), "{there:?}");
         }
-        assert_eq!(DYE_COLOR.len(), 16);
+        assert_eq!(super::super::DYE_COLOR.len(), 16);
     }
 }
