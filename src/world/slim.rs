@@ -43,6 +43,12 @@ impl<T> Slim<T> {
         Slim(unsafe { NonNull::new_unchecked(std::ptr::without_provenance_mut(bits)) }, PhantomData)
     }
 
+    /// Whether both are the same number, or the same place in memory.
+    #[inline(always)]
+    pub fn same(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+
     pub fn plain(v: T) -> Self {
         const { assert!(align_of::<T>() > TAG, "the tag needs these bits") };
         let p = Box::into_raw(Box::new(v)).cast::<u8>();

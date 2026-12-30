@@ -40,55 +40,205 @@ pub fn min_section() -> i32 {
     super::min_y() >> 4
 }
 
-/// The sections of vanilla's overworld, and the light sections: what a chunk holds in place.
+/// The sections of vanilla's overworld, and the light sections.
 const USUAL: usize = 24;
 const USUAL_LIGHT: usize = USUAL + 2;
 
-/// What a chunk has one of per section, from the bottom up. The first `N` lie in the chunk
-/// itself: all there are, unless a data pack's dimension reaches beyond the heights of
-/// vanilla's overworld. The rest is elsewhere.
-#[derive(Clone, Debug)]
-pub struct Stack<T, const N: usize> {
-    low: [T; N],
+/// What a chunk has one of per section, from the bottom up.
+///
+/// Most of them say the same: the air above the land, the open sky, the dark of the rock. One by one they
+/// were 1.1 KB a chunk, beside 5 KB for all that is in it. So each of the first `N` places (all there are,
+/// unless a data pack's dimension reaches beyond the heights of vanilla's overworld) has only the number of
+/// what is there, and what is alike is there once ([`Stack::gather`]). Whoever writes to a place gets it
+/// for that place alone first. The first `K` different ones lie in the chunk itself, and those
+/// that do not fit lie elsewhere: reading one is a look at its number more than in a plain row.
+#[derive(Clone)]
+pub struct Stack<T, const N: usize, const K: usize> {
+    /// For each place which it is: one of `few`, or from `K` on of `more`.
+    which: [u8; N],
+    /// How many places there are beyond `N`.
+    tall: u8,
+    /// (Those that no place has are `T::nothing`, or what was there last.)
+    few: [T; K],
+    /// First those of the places beyond `N`, each its own, then what `few` has no room for.
     more: Box<[T]>,
 }
 
-impl<T, const N: usize> Stack<T, N> {
-    /// `n` of them (at least `N`), each made by `f`.
+/// (As the row it is, so that two that say the same read the same.)
+impl<T: Entry + std::fmt::Debug, const N: usize, const K: usize> std::fmt::Debug for Stack<T, N, K> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+/// What can lie in a `Stack`.
+pub trait Entry: Clone {
+    /// Something that takes no memory elsewhere.
+    fn nothing() -> Self;
+    /// Whether both are the same number, or the same piece of memory.
+    fn same(&self, other: &Self) -> bool;
+}
+
+impl Entry for Light {
+    fn nothing() -> Self {
+        Light::one(0)
+    }
+    #[inline]
+    fn same(&self, other: &Self) -> bool {
+        self.0.same(&other.0)
+    }
+}
+
+impl Entry for Section {
+    fn nothing() -> Self {
+        Section::empty(0)
+    }
+    #[inline]
+    fn same(&self, other: &Self) -> bool {
+        self.blocks.0.same(&other.blocks.0) && self.biomes.0.same(&other.biomes.0) && (self.non_air, self.fluids, self.ticking) == (other.non_air, other.fluids, other.ticking)
+    }
+}
+
+impl<T: Entry, const N: usize, const K: usize> Stack<T, N, K> {
+    /// `n` of them (at least `N`), each made by `f`, which makes the same every time: a number.
     fn new(n: usize, f: impl Fn() -> T) -> Self {
-        Self { low: std::array::from_fn(|_| f()), more: (N..n).map(|_| f()).collect() }
+        let tall = u8::try_from(n - N).expect("vanilla has no dimension that is so tall");
+        Self { which: [0; N], tall, few: std::array::from_fn(|_| f()), more: (N..n).map(|_| f()).collect() }
     }
     pub fn len(&self) -> usize {
-        N + self.more.len()
+        N + self.tall as usize
     }
     #[inline]
     pub fn get(&self, i: usize) -> Option<&T> {
-        self.low.get(i).or_else(|| self.more.get(i.wrapping_sub(N)))
+        (i < self.len()).then(|| &self[i])
     }
-    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &T> {
-        self.low.iter().chain(self.more.iter())
-    }
-    pub fn iter_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut T> {
-        self.low.iter_mut().chain(self.more.iter_mut())
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &T> + ExactSizeIterator {
+        (0..self.len()).map(|i| &self[i])
     }
     /// Those of `r`, from the bottom up.
     pub fn range(&self, r: std::ops::Range<usize>) -> impl DoubleEndedIterator<Item = &T> + Clone {
         r.map(|i| &self[i])
     }
-}
 
-impl<T, const N: usize> std::ops::Index<usize> for Stack<T, N> {
-    type Output = T;
+    /// Where the value of a place lies: in `few`, or `K` further in `more`.
     #[inline]
-    fn index(&self, i: usize) -> &T {
-        if i < N { &self.low[i] } else { &self.more[i - N] }
+    fn slot(&self, i: usize) -> usize {
+        match self.which.get(i) {
+            Some(&w) => w as usize,
+            None => {
+                assert!(i < self.len(), "there is no section {i}");
+                i - N + K
+            }
+        }
+    }
+
+    /// All of them, from the bottom up, each its own from now on.
+    pub fn iter_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut T> {
+        // (In their order: the first `K` places in `few`, the other ones behind the tall ones.)
+        let tall = self.tall as usize;
+        let own = |i: usize| if i < K { i } else { i + tall };
+        if (0..N).any(|i| self.which[i] as usize != own(i)) || self.more.len() != tall + (N - K) {
+            let more = self.more[..tall].iter().cloned().chain((K..N).map(|i| self[i].clone())).collect();
+            let few = std::array::from_fn(|i| self[i].clone());
+            (self.few, self.more) = (few, more);
+            self.which = std::array::from_fn(|i| own(i) as u8);
+        }
+        let (tall, rest) = self.more.split_at_mut(tall);
+        self.few.iter_mut().chain(rest).chain(tall)
+    }
+
+    /// Those that differ, in some order, and the lowest place that has it. What is changed in one is so in all
+    /// places that have it.
+    fn each_mut(&mut self) -> impl Iterator<Item = (usize, &mut T)> {
+        let (which, tall) = (self.which, self.tall as usize);
+        let lowest = move |slot: usize| if (K..K + tall).contains(&slot) { Some(slot - K + N) } else { which.iter().position(|w| *w as usize == slot) };
+        self.few.iter_mut().chain(self.more.iter_mut()).enumerate().filter_map(move |(slot, v)| Some((lowest(slot)?, v)))
+    }
+
+    /// Keep what is alike only once.
+    fn gather(&mut self) {
+        let tall = self.tall as usize;
+        // Of each place the lowest one that has the same.
+        let mut first = [0u8; N];
+        let mut n = 0;
+        for i in 0..N {
+            // (Mostly it is as the one below.)
+            let same = (0..i).rev().filter(|&b| first[b] as usize == b).find(|&b| self.which[b] == self.which[i] || self[b].same(&self[i]));
+            first[i] = same.unwrap_or(i) as u8;
+            n += same.is_none() as usize;
+        }
+        if n == self.few.len().min(n) + (self.more.len() - tall) {
+            return;
+        }
+        let mut which = [0; N];
+        let mut all = Vec::with_capacity(n);
+        for i in 0..N {
+            which[i] = match first[i] as usize {
+                b if b < i => which[b],
+                _ => {
+                    all.push(std::mem::replace(self.at_mut(self.which[i] as usize), T::nothing()));
+                    (if all.len() <= K { all.len() - 1 } else { all.len() - 1 + tall }) as u8
+                }
+            };
+        }
+        let mut all = all.into_iter();
+        let few = std::array::from_fn(|_| all.next().unwrap_or_else(T::nothing));
+        let more = std::mem::take(&mut self.more).into_iter().take(tall).chain(all).collect();
+        *self = Self { which, tall: self.tall, few, more };
     }
 }
 
-impl<T, const N: usize> std::ops::IndexMut<usize> for Stack<T, N> {
+impl<T: Entry, const N: usize, const K: usize> std::ops::Index<usize> for Stack<T, N, K> {
+    type Output = T;
+    #[inline]
+    fn index(&self, i: usize) -> &T {
+        let slot = self.slot(i);
+        if slot < K { &self.few[slot] } else { &self.more[slot - K] }
+    }
+}
+
+impl<T: Entry, const N: usize, const K: usize> std::ops::IndexMut<usize> for Stack<T, N, K> {
     #[inline]
     fn index_mut(&mut self, i: usize) -> &mut T {
-        if i < N { &mut self.low[i] } else { &mut self.more[i - N] }
+        let mut slot = self.slot(i);
+        if i < N && self.which.iter().filter(|w| **w as usize == slot).count() > 1 {
+            slot = self.part(i);
+        }
+        self.at_mut(slot)
+    }
+}
+
+impl<T: Entry, const N: usize, const K: usize> Stack<T, N, K> {
+    #[inline]
+    fn at_mut(&mut self, slot: usize) -> &mut T {
+        if slot < K { &mut self.few[slot] } else { &mut self.more[slot - K] }
+    }
+
+    /// Give a place its own of what it has together with others. Where it lies now.
+    #[cold]
+    fn part(&mut self, i: usize) -> usize {
+        let own = self[i].clone();
+        let tall = self.tall as usize;
+        let slot = match (0..K).chain(K + tall..K + self.more.len()).find(|&s| !self.which.contains(&(s as u8))) {
+            Some(s) if s < K => {
+                self.few[s] = own;
+                s
+            }
+            Some(s) => {
+                self.more[s - K] = own;
+                s
+            }
+            None => {
+                // (Who writes to one more will write to others: room for some.)
+                let more = std::mem::take(&mut self.more);
+                let slot = K + more.len();
+                let room = (N - K + tall).min(more.len() + 4);
+                self.more = more.into_iter().chain([own]).chain(std::iter::repeat_with(T::nothing)).take(room).collect();
+                slot
+            }
+        };
+        self.which[i] = slot as u8;
+        slot
     }
 }
 
@@ -1052,9 +1202,9 @@ impl Section {
 
 #[derive(Clone, Debug)]
 pub struct Chunk {
-    pub sections: Stack<Section, USUAL>,
-    pub sky: Stack<Light, USUAL_LIGHT>,
-    pub block_light: Stack<Light, USUAL_LIGHT>,
+    pub sections: Stack<Section, USUAL, 11>,
+    pub sky: Stack<Light, USUAL_LIGHT, 6>,
+    pub block_light: Stack<Light, USUAL_LIGHT, 6>,
     /// Per column: (height of the first free block above the top match) - `world::min_y()`
     /// (`top` has the height itself).
     pub heightmaps: Heights,
@@ -1164,13 +1314,21 @@ impl Chunk {
         if self.values().any(|v| v.raw().is_none()) {
             self.move_together(at, Yard::new);
         }
+        self.gather();
+    }
+
+    /// Keep once what is alike in several sections.
+    pub(super) fn gather(&mut self) {
+        self.sections.gather();
+        self.sky.gather();
+        self.block_light.gather();
     }
 
     /// Of a chunk around which the game goes on, but in which nobody has changed anything for a while:
     /// what its rock is made of goes behind a `Veil`. Nothing about the chunk is another for it.
     pub fn veil(&mut self, at: Spot) {
         let mut new = false;
-        for s in self.sections.iter_mut() {
+        for (_, s) in self.sections.each_mut() {
             if let Seen::Cubes(b) = s.blocks.0.see()
                 && let Some(v) = Veil::new(b)
             {
@@ -1180,6 +1338,7 @@ impl Chunk {
         }
         if new {
             self.move_together(Some(at), Yard::close_by);
+            self.gather();
         }
     }
 
@@ -1189,7 +1348,7 @@ impl Chunk {
             return self;
         }
         let mut c = Arc::unwrap_or_clone(self);
-        for s in c.sections.iter_mut() {
+        for (_, s) in c.sections.each_mut() {
             if let Some(v) = s.blocks.veil() {
                 s.blocks = Blocks::cubes(v.glance());
             }
@@ -1199,7 +1358,7 @@ impl Chunk {
 
     /// Which rock somebody had to know is only packed again, if nobody has asked for it since the last time.
     pub fn close_veils(&mut self) {
-        self.sections.iter_mut().filter_map(|s| s.blocks.0.veil_mut()).for_each(Veil::close);
+        self.sections.each_mut().filter_map(|(_, s)| s.blocks.0.veil_mut()).for_each(Veil::close);
     }
 
     /// Of a chunk that has been as it is for a while, and will most likely stay so: if much of the memory around
@@ -1263,19 +1422,19 @@ impl Chunk {
         });
     }
 
-    /// All there is of a chunk that can be laid out in cubes, or is.
+    /// All there is of a chunk that can be laid out in cubes, or is. (What several sections have, once.)
     fn values(&mut self) -> impl Iterator<Item = Laid<'_>> {
         let many = |v: &Laid| !matches!(v, Laid::Blocks(b) | Laid::Biomes(b, _) if matches!(b.look(), Inside::One(_)));
-        let blocks_and_biomes = self.sections.iter_mut().zip(0..).flat_map(|(s, i)| {
+        let blocks_and_biomes = self.sections.each_mut().flat_map(|(i, s)| {
             let blocks = if matches!(s.blocks.0.see(), Seen::Veiled(_)) {
                 s.blocks.0.veil_mut().expect("it is one").pieces().map(|b| Some(Laid::Piece(b)))
             } else {
                 [Some(Laid::Blocks(&mut s.blocks)), None]
             };
-            blocks.into_iter().flatten().chain([Laid::Biomes(&mut s.biomes, i)])
+            blocks.into_iter().flatten().chain([Laid::Biomes(&mut s.biomes, i as i32)])
         });
         let blocks_and_biomes = blocks_and_biomes.filter(many);
-        let light = self.sky.iter_mut().chain(self.block_light.iter_mut()).filter(|l| l.uniform().is_none());
+        let light = self.sky.each_mut().chain(self.block_light.each_mut()).map(|(_, l)| l).filter(|l| l.uniform().is_none());
         blocks_and_biomes.chain(light.map(Laid::Light)).chain([Laid::Heights(&mut self.heightmaps)])
     }
 
@@ -1856,5 +2015,89 @@ mod ticking_tests {
             }
         }
     }
-}
 
+    /// A `Stack` is a plain row to everybody, whatever it keeps once, and what is alike it does keep once.
+    #[test]
+    fn a_stack_is_a_row() {
+        let mut rng = fastrand::Rng::with_seed(23);
+        for tall in [0, 1, 8, 230] {
+            for round in 0..60 {
+                let n = 26 + tall;
+                let mut stack = Stack::<Light, 26, 5>::new(n, || Light::one(3));
+                let mut row = vec![3u8; n];
+                // (Few kinds, so that they fit in place, or many.)
+                let kinds = if round % 2 == 0 { 4 } else { 16 };
+                let mut before = None;
+                for _ in 0..200 {
+                    let i = rng.usize(..n);
+                    match rng.u32(..20) {
+                        0 => {
+                            stack.gather();
+                            let mut of: Vec<_> = row[..26].to_vec();
+                            of.sort_unstable();
+                            of.dedup();
+                            // (Unless it would be no smaller.)
+                            assert!(stack.more.len() - tall <= of.len().saturating_sub(5), "{of:?} {stack:?}");
+                        }
+                        1 => {
+                            stack.iter_mut().zip(&mut row).enumerate().filter(|(j, _)| j % 7 == i % 7).for_each(|(_, (a, b))| {
+                                assert_eq!(a.uniform(), Some(*b));
+                                *b = (*b + 1) % kinds;
+                                *a = Light::one(*b);
+                            });
+                        }
+                        2 => {
+                            // Every value once or more often, and never one that no place has.
+                            let mut seen = vec![];
+                            for (j, l) in stack.each_mut() {
+                                assert_eq!(l.uniform(), Some(row[j]));
+                                *l = Light::one((row[j] + 1) % kinds);
+                                seen.push(row[j]);
+                            }
+                            assert!(row.iter().all(|v| seen.contains(v)));
+                            row.iter_mut().for_each(|v| *v = (*v + 1) % kinds);
+                        }
+                        3 => before = Some((stack.clone(), row.clone())),
+                        _ => {
+                            row[i] = rng.u8(..kinds);
+                            stack[i] = Light::one(row[i]);
+                        }
+                    }
+                    let all = |s: &Stack<Light, 26, 5>| s.iter().map(|l| l.uniform().unwrap()).collect::<Vec<_>>();
+                    assert_eq!(all(&stack), row);
+                    assert_eq!((stack.len(), stack.get(n).is_none()), (n, true));
+                    // What was written since is not in a copy.
+                    if let Some((stack, row)) = &before {
+                        assert_eq!(all(stack), *row);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Writing to one of several sections that share their memory changes that one only.
+    #[test]
+    fn sections_that_are_alike_are_there_once() {
+        let mut c = Chunk::empty(2);
+        c.settle(None);
+        let kept = |c: &Chunk| c.sections.which.iter().collect::<std::collections::BTreeSet<_>>().len();
+        assert_eq!((kept(&c), c.sections.more.len(), c.sky.more.len()), (1, c.sections.tall as usize, c.sky.tall as usize));
+        c.set(3, 100, 4, ids::STONE);
+        assert_eq!((kept(&c), c.sections[6].non_air), (2, 1));
+        for y in 0..super::super::height() {
+            assert_eq!(c.get(3, y, 4), if y == 100 { ids::STONE } else { ids::AIR }, "{y}");
+        }
+        let copy = c.clone();
+        c.set(3, 100, 4, ids::AIR);
+        c.block_light[9].set(77, 5);
+        assert_eq!((copy.get(3, 100, 4), c.get(3, 100, 4)), (ids::STONE, ids::AIR));
+        assert_eq!((c.block_light[9].get(77), c.block_light[8].get(77), copy.block_light[9].get(77)), (5, 0, 0));
+        // Many of them, each another, and all alike again.
+        for y in 0..20 {
+            c.set(0, y * 16, 0, ids::STONE + y as u16);
+        }
+        c.settle(None);
+        assert_eq!(kept(&c), 21);
+        (0..20).for_each(|y| assert_eq!(c.get(0, y * 16, 0), ids::STONE + y as u16));
+    }
+}

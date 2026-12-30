@@ -525,6 +525,7 @@ impl Stowed {
         }
         c.missing = self.missing.clone();
         c.fresh = self.fresh.clone();
+        c.gather();
         c
     }
 }
@@ -724,7 +725,7 @@ mod tests {
     /// There are hundreds around each player.
     #[test]
     fn a_chunk_without_its_blocks_is_small() {
-        assert!(size_of::<Chunk>() <= 1152, "{}", size_of::<Chunk>());
+        assert!(size_of::<Chunk>() <= 640, "{}", size_of::<Chunk>());
         // What lies in the yard is there once for all copies, and most have the same `extra`.
         let mut c = mixed_up(&mut fastrand::Rng::with_seed(3), Dim::Overworld);
         c.extra = chunk::flat_template().extra;
