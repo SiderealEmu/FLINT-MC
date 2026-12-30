@@ -59,6 +59,7 @@ mod tune;
 use tune::Asked;
 mod unveil;
 pub use decor::frame_block;
+pub(crate) use decor::motive as painting_title;
 pub use resume::{Parked, resume_relayed};
 use survival::{MAX_AIR, TRACKED, meta};
 
