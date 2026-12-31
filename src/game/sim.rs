@@ -3933,6 +3933,10 @@ impl Sim {
             self.sleep_level_tick();
         }
         self.tick_cameras();
+        #[cfg(test)]
+        if let Some(f) = self.looks.at_turn {
+            f(self);
+        }
         // Scheduled block and fluid ticks, then block events.
         if runs {
             self.tick_level();

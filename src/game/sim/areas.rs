@@ -225,6 +225,9 @@ pub(super) struct Looks {
     /// Between two ticks: a plugin asks about everybody in a level, and whoever answers goes through
     /// its areas one by one. So `enter` leaves the areas of all levels alone.
     over: bool,
+    /// Tests: what a plugin does when a level or an area begins its tick.
+    #[cfg(test)]
+    pub at_turn: Option<fn(&mut Sim)>,
 }
 
 /// Mobs of other areas, as natural spawning counts them (`mobs/spawner.rs`).
@@ -813,12 +816,20 @@ impl Sim {
         }
     }
 
+    /// In the middle of a tick, with the whole server at hand: whether a player is in another area of the
+    /// level this simulation has an area of. That one is not entered: whoever is around them would not hear of
+    /// what is done to them.
+    fn next_door(&self, id: i32) -> bool {
+        let Some(d) = self.apart.as_ref().and_then(|a| a.area_of()) else { return false };
+        self.players.get_near(&id).is_some_and(|p| p.snap.dim == d && p.area != self.area_here(d))
+    }
+
     /// Go to the area an entity is in, to do something with it that nothing else feels. False: it is
     /// not there, or in a tick it may be with others.
     pub(super) fn goes_to(&mut self, id: i32) -> bool {
         let has = |mobs: &moblist::MobList, light: &moblist::LightList| light.contains_key(&id) || mobs.get(&id).is_some_and(|m| !m.removed);
         if self.apart.is_some() {
-            return self.players.get_near(&id).is_some() || has(&self.mobs.list, &self.entities);
+            return self.players.get_near(&id).is_some() && !self.next_door(id) || has(&self.mobs.list, &self.entities);
         }
         if self.players.get_near(&id).is_some() {
             self.enter_player(id);

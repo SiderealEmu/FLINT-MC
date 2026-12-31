@@ -819,6 +819,88 @@ fn what_plugins_show_keeps_the_areas() {
     assert_eq!(end[0], end[1]);
 }
 
+/// In the middle of a tick, once it has everybody at hand, a plugin does something to a player in another area of the
+/// level: the players around them see and hear it, whichever area has its turn.
+#[test]
+fn what_plugins_do_to_players_in_other_areas_is_felt_there() {
+    use crate::plugin::{Dimension, Host, ItemStack, Location, Shot, Vec3};
+    use std::sync::Mutex;
+    /// In which tick somebody has whom do what to whom, and whether the level is put together for it.
+    static WHAT: Mutex<(u64, i32, i32, bool)> = Mutex::new((0, 0, 0, false));
+    fn at_turn(s: &mut Sim) {
+        let (tick, by, whom, whole) = *WHAT.lock().unwrap();
+        if s.tick != tick || !s.mobs.list.contains_key(&by) {
+            return;
+        }
+        assert!(s.apart.is_some(), "the areas tick side by side");
+        let place = s.place();
+        s.plugins_may_look(|s| {
+            let about = |s: &mut Sim, other: Option<i32>| {
+                // (As after a question about the server.)
+                s.about_to_ask();
+                match other {
+                    _ if whole => s.about_to_look(),
+                    Some(other) => s.about_to_touch_both(whom, other),
+                    None => s.about_to_touch(whom),
+                }
+            };
+            about(s, Some(by));
+            assert!(Host::damage(s, whom, 3.0, Some(by), None).unwrap());
+            about(s, None);
+            let up = Some(Vec3 { x: 0.0, y: 1.0, z: 0.0 });
+            Host::shoot(s, whom, &Shot { kind: "minecraft:snowball".into(), speed: 0.5, spread: 0.0, direction: up, damage: None, critical: false, item: None, pickup: false }).unwrap();
+            about(s, None);
+            // (More than anybody has room for.)
+            let stone = ItemStack { id: "minecraft:stone".into(), count: 255, name: None, lore: vec![], enchantments: vec![], damage: 0, components: None };
+            (0..10).for_each(|_| Host::give_item(s, whom, &stone).unwrap());
+            s.has_looked();
+            if s.place() != place {
+                s.go_back(place);
+            }
+        });
+    }
+    // (Whoever does it has its turn before the other area, or after it.)
+    for (at, whom) in [(6.5, 2), (1206.5, 0)] {
+        let [whole, light] = [true, false].map(|whole| {
+            let mut s = sim("areas-next-door");
+            s.sides.split_small = true;
+            (s.s.simulation_distance, s.s.view_distance) = (3, 5);
+            s.rules.set("spawn_mobs", 0);
+            s.next_id = 5000;
+            let mut told: Vec<(i32, Rx)> = [0.5, 4.5, 1200.5, 1204.5].map(|x| join(&mut s, Dim::Overworld, [x, -60.0, 0.5])).into();
+            let to = Location { dimension: Dimension::Overworld, x: at, y: -60.0, z: 8.5, yaw: 0.0, pitch: 0.0 };
+            let cow = Host::spawn_entity(&mut *s, "minecraft:cow", to, Some("{NoAI:1b,Silent:1b,PersistenceRequired:1b}")).unwrap();
+            // (Until nobody is safe any more because they have just come.)
+            for _ in 0..80 {
+                s.run_tick();
+            }
+            told.iter_mut().for_each(|(_, rx)| while rx.try_recv().is_ok() {});
+            *WHAT.lock().unwrap() = (s.tick + 1, cow, told[whom].0, whole);
+            s.looks.at_turn = Some(at_turn);
+            let mut heard = Vec::new();
+            for t in 0..3 {
+                s.run_tick();
+                assert!(s.scattered(Dim::Overworld));
+                for (i, (_, rx)) in told.iter_mut().enumerate() {
+                    while let Ok(e) = rx.try_recv() {
+                        let e = match &*e {
+                            Event::Hurt { id, .. } => format!("hurt {id}"),
+                            Event::MobSound { java, .. } => format!("sound {java}"),
+                            Event::MobsShown(all) => format!("{} shown", all.len()),
+                            Event::EntitySpawned(_) => "an item".into(),
+                            _ => continue,
+                        };
+                        heard.push(format!("{t} {i} {e}"));
+                    }
+                }
+            }
+            heard
+        });
+        assert!(["hurt", "sound", "shown", "item"].iter().all(|w| light.iter().any(|l| l.contains(w))), "{light:?}");
+        assert_eq!(whole, light);
+    }
+}
+
 /// Moving structures go with their areas; players in others see them from afar as before.
 #[test]
 fn structures_leave_the_areas_as_they_are() {

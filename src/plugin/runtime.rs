@@ -4675,7 +4675,8 @@ impl server::Host for State {
     }
 
     fn give_item(&mut self, player: i32, item: ItemStack) -> Result<(), Error> {
-        Ok(self.meeting(player).give_item(player, &item)?)
+        // (What they have no room for falls to the ground, and those around them hear it.)
+        Ok(self.touching(player).give_item(player, &item)?)
     }
 
     fn take_item(&mut self, player: i32, id: String, count: u32) -> u32 {
@@ -4723,7 +4724,7 @@ impl server::Host for State {
     }
 
     fn set_held_slot(&mut self, player: i32, slot: u32) -> Result<(), Error> {
-        Ok(self.meeting(player).set_held_slot(player, slot)?)
+        Ok(self.touching(player).set_held_slot(player, slot)?)
     }
 
     fn ender_chest(&mut self, player: i32) -> Vec<Option<ItemStack>> {

@@ -796,6 +796,7 @@ impl Sim {
         {
             self.land.all_wait = of.land.all_wait;
             self.land.looks_up_at_once = of.land.looks_up_at_once;
+            self.looks.at_turn = of.looks.at_turn;
         }
     }
 
