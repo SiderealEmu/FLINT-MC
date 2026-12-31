@@ -1147,4 +1147,26 @@ fn questions_about_a_place_keep_the_areas() {
         }
         assert_eq!(s.scattered(Dim::Overworld), stays, "{line}");
     }
+    // What the land is like where each player stands, in all levels.
+    let _there = join(&mut s, Dim::Nether, [0.5, 70.0, 0.5]);
+    for (line, many, stays) in [
+        ("execute at @a if predicate {type:\"minecraft:location_check\",predicate:{biomes:\"minecraft:plains\"}}", 2, true),
+        ("execute at @a if predicate {type:location_check,predicate:{biomes:plains,position:{x:{min:1000}}}}", 1, true),
+        ("execute at @a[x=0] unless predicate {type:location_check,predicate:{dimension:the_nether}}", 2, true),
+        ("execute at @a if predicate {type:location_check,predicate:{structures:\"#village\"}}", 0, true),
+        ("execute at @a unless predicate {type:location_check,predicate:{dimension:overworld}}", 1, true),
+        ("execute at @a if predicate {type:location_check,offsetX:600,predicate:{biomes:plains}}", 0, false),
+        ("execute at @a if predicate {type:location_check,predicate:{block:{blocks:air}}}", 2, false),
+        ("execute at @e[type=armor_stand] if predicate {type:location_check,predicate:{biomes:plains}}", 3, false),
+        ("execute at @a if predicate {type:location_check,predicate:{biomes:plains}} run say here", 0, false),
+    ] {
+        split(&mut s);
+        s.about_to_run(line);
+        let said = Host::run_command(&mut *s, line);
+        s.has_looked();
+        assert_eq!(s.scattered(Dim::Overworld), stays, "{line}");
+        assert_eq!(said.iter().filter(|l| l.contains("passed")).count(), many, "{line}: {said:?}");
+        s.all_whole();
+        assert_eq!(said, Host::run_command(&mut *s, line), "{line}");
+    }
 }
