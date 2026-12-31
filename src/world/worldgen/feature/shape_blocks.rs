@@ -14,6 +14,12 @@ fn class(s: u16) -> &'static str {
     block_extra(block_of(s)).class
 }
 
+/// Whether the shape of such a block depends on a tick that waits for it (dripstone and the like, which hangs
+/// on until it falls).
+pub fn asks_for_ticks(s: u16) -> bool {
+    matches!(class(s), "PointedDripstoneBlock" | "SulfurSpikeBlock" | "IcicleBlock")
+}
+
 fn water_tick(l: &mut Region, p: P, s: u16) {
     if !facts().fluid(s).is_empty() && prop_bool(s, "waterlogged") {
         l.schedule_fluid_tick(p, blocks().s_water, WATER_DELAY);
@@ -679,6 +685,7 @@ pub fn update(l: &mut Region, s: u16, p: P, d: Dir, n: u16) -> Option<u16> {
                 return Some(s);
             }
             let tip = tip_dir(s);
+            // (Another kind of block that asks for its tick: into `asks_for_ticks`.)
             if tip == Dir::Down && l.has_block_tick(p, block_of(s)) {
                 return Some(s);
             }

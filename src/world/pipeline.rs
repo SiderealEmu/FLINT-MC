@@ -421,8 +421,11 @@ impl Pipeline {
             self.generator.build_coarse(protos, &refs);
         }
         let refs = refs.first().filter(|_| !coarse).map_or(&[][..], |(_, r)| r);
-        let protos = protos.iter_mut().map(|b| &mut **b).collect();
-        if self.whole { self.generator.decorate(protos, Some(refs)) } else { self.generator.decorate_far(protos, Some(refs)) }
+        let all = protos.iter_mut().map(|b| &mut **b).collect();
+        if self.whole { self.generator.decorate(all, Some(refs)) } else { self.generator.decorate_far(all, Some(refs)) }
+        for p in protos {
+            p.extra.never_ticks();
+        }
     }
 
     fn start(generator: Generator, threads: usize, structures: bool, dim: super::dim::Dim, real: Option<Arc<Pipeline>>, ready: tokio::sync::broadcast::Sender<ChunkPos>, scouting: bool) -> Arc<Self> {
@@ -1206,6 +1209,7 @@ impl Pipeline {
                         // ticks and post-processing marks of generation are dropped.
                         // (Its heightmaps are `to_chunk`'s: nothing changed it since.)
                         c.extra = Default::default();
+                        c.fresh = None;
                         light::relight_chunk_standalone(c);
                         for l in c.sky.iter_mut().chain(c.block_light.iter_mut()) {
                             l.normalize();
