@@ -689,7 +689,8 @@ pub struct JavaConfig {
     pub oldest_version: String,
     /// Tell players of the world without waiting for answers that are known (java/conn/ahead.rs).
     pub quick_join: bool,
-    /// Send one biome in place of several high above the land (`world/high_air.rs`).
+    /// Send one biome in place of several high above the land (`world/high_air.rs`), and in far terrain wherever
+    /// nothing has a colour of them (`world/tinted.rs`).
     pub plain_high_air: bool,
     /// Mojang session server (only changed for testing).
     pub session_server: String,
@@ -1067,8 +1068,9 @@ oldest_version = "1.20"
 # trips there and back, so who is far away is in sooner. A proxy or bot that cannot take that
 # is noticed when it fails to join, and is asked step by step from then on.
 quick_join = true
-# Where biomes meet high above the land is only told to players who get up there: land where
-# biomes meet is up to a tenth smaller to send, and nobody sees a difference.
+# Where biomes meet high above the land is only told to players who get up there, and in far
+# terrain only where grass, leaves or water take their colour from it: land where biomes meet
+# is a tenth to a fifth smaller to send, and nobody sees a difference.
 plain_high_air = true
 
 [bedrock]

@@ -568,12 +568,22 @@ impl World {
         }
     }
 
+    /// A surface chunk as it goes out to Java (None: as it is), and from which height on it has one biome
+    /// in place of several (`high_air`).
+    fn for_java(&self, chunk: &Chunk) -> (Option<Chunk>, i32) {
+        if !self.has_plain_air() {
+            return (None, super::high_air::NOWHERE);
+        }
+        let (out, plain_from) = super::high_air::leave_out(chunk, None);
+        (super::tinted::leave_out(chunk, out), plain_from)
+    }
+
     /// Make the packets of a surface chunk that are not there. `chunk`: what is in it.
     fn encode_far(&self, f: &FarChunk, chunk: &Chunk, pos: ChunkPos, java: bool, bedrock: bool) {
         // (Made anew if biomes put on another look meanwhile.)
         let looks = crate::data::biome_looks::changes();
         if java && f.java.read().is_none() {
-            let (out, plain_from) = if self.has_plain_air() { super::high_air::leave_out(chunk, None) } else { (None, super::high_air::NOWHERE) };
+            let (out, plain_from) = self.for_java(chunk);
             let e = Arc::new(JavaChunk { plain_from, ..JavaChunk::build(out.as_ref().unwrap_or(chunk), self.compression_level, true, self.java_raw_below) });
             let mut place = f.java.write();
             *place = (looks == crate::data::biome_looks::changes()).then_some(e);
@@ -726,6 +736,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 2, far: Some(FarOptions { real_distance: 2, view_distance: 6 }), generator_settings: None };
         let w = World::open_with(&dir, 1, 256, &opts).unwrap();
+        w.plain_high_air(true);
         let center = ChunkPos { x: 40, z: -30 };
         // (Where another test gives a biome another look meanwhile, packets go and are made anew.)
         let looks = crate::data::biome_looks::changes();
@@ -754,7 +765,7 @@ mod tests {
             let sent = f.java.read().clone();
             assert!(sent.is_some() || !calm(), "{p:?}");
             let c = f.chunk.glance();
-            let (out, plain_from) = if w.has_plain_air() { crate::world::high_air::leave_out(&c, None) } else { (None, crate::world::high_air::NOWHERE) };
+            let (out, plain_from) = w.for_java(&c);
             let e = JavaChunk::build(out.as_ref().unwrap_or(&c), w.compression_level, true, w.java_raw_below);
             if let Some(sent) = sent.filter(|_| calm()) {
                 assert_eq!((sent.plain_from, sent.spliced.len, sent.spliced.adler), (plain_from, e.spliced.len, e.spliced.adler), "{p:?}");
