@@ -13,7 +13,7 @@ use crate::game::player::PlayedOn;
 use crate::game::{BedrockProfile, Crossing, Dig, Edition, EntitySnapshot, Event, GameHandle, ItemStack, PlayerSnapshot, Pos, ToGame};
 use crate::net::pace::Pace;
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
-use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, stored_block, with_deflater};
+use crate::net::deflate::{Deflater, FINAL_BLOCK, Stream, inflate, press, raw_splice, stored_block};
 use crate::net::pieces::Pieces;
 use crate::looks::SwordPlace;
 use crate::plugin::Controls;
@@ -1231,8 +1231,7 @@ impl Conn {
         if self.compression {
             if self.batch.len() >= self.cfg.bedrock.compression_threshold as usize {
                 out.push(0x00);
-                let batch = &self.batch;
-                with_deflater(self.level, |d| d.raw(batch, &mut out));
+                press(Stream::Raw, self.level, &self.batch, &mut out);
             } else {
                 out.push(0xff);
                 out.extend_from_slice(&self.batch);
@@ -1262,7 +1261,7 @@ impl Conn {
             0 => {}
             // (A few packets are not worth compressing.)
             1..STORED_BELOW => stored_block(&self.batch, out),
-            _ => with_deflater(self.level, |d| d.part(&self.batch, out)),
+            _ => press(Stream::Part, self.level, &self.batch, out),
         }
         self.clear_batch();
     }

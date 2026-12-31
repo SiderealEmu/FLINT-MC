@@ -167,6 +167,30 @@ pub fn with_deflater<R>(level: u32, f: impl FnOnce(&mut Deflater) -> R) -> R {
     DEFLATERS[level.min(9) as usize].with(|| Deflater::new(level), f)
 }
 
+/// What [`press`] makes.
+#[derive(Clone, Copy)]
+pub enum Stream {
+    /// A complete zlib stream (Java packets).
+    Zlib,
+    /// A complete raw deflate stream (Bedrock batches).
+    Raw,
+    /// Raw deflate blocks with more to come ([`Deflater::part`]).
+    Part,
+}
+
+/// Appends `packet`, compressed at `level`: for what one connection sends and others may, too. If
+/// one of them has just done so, its work is used again.
+pub fn press(stream: Stream, level: u32, packet: &[u8], out: &mut Vec<u8>) {
+    let level = level.min(9);
+    super::lately::pressed(stream as u8 * 10 + level as u8, packet, out, |out| {
+        with_deflater(level, |d| match stream {
+            Stream::Zlib => d.zlib(packet, out),
+            Stream::Raw => d.raw(packet, out),
+            Stream::Part => d.part(packet, out),
+        })
+    })
+}
+
 /// Run `f` with what unpacks a zlib (`zlib = true`) or raw deflate stream, ready for a new one.
 pub fn with_inflater<R>(zlib: bool, f: impl FnOnce(&mut Decompress) -> R) -> R {
     INFLATERS[zlib as usize].with(

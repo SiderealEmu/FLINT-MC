@@ -39,7 +39,7 @@ mod mapped;
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 mod stretch;
 pub use cold::{Cold, lie_in};
-pub use kept::{Kept, put_away};
+pub use kept::{Kept, PutAway, know, put_away, round};
 pub use mapped::let_go;
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 pub use stretch::Stretch;
