@@ -551,9 +551,10 @@ impl Time {
     }
 }
 
-/// Bedrock's time (SetTime): the overworld clock, kept within 8 days so every moon phase shows.
+/// Bedrock's time (SetTime): the overworld clock, kept within 8 days so every moon phase shows. It is
+/// below 0 for a player who is some days behind (`OwnTime::Ahead`) once the world's clock is set back.
 pub fn bedrock_time(day_time: i64) -> i32 {
-    (day_time.unsigned_abs() % (DAY as u64 * 8)) as i32
+    day_time.rem_euclid(DAY * 8) as i32
 }
 
 #[cfg(test)]
@@ -652,6 +653,7 @@ mod tests {
     #[test]
     fn bedrocks_time() {
         assert_eq!(bedrock_time(24000 * 8 + 5), 5);
+        assert_eq!(bedrock_time(1000 - 24000 * 6), 24000 * 2 + 1000, "a morning stays one");
     }
 
     #[test]

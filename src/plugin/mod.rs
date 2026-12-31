@@ -134,6 +134,8 @@ pub mod zip;
 pub use evs::Evs;
 pub use runtime::{API_VERSION, Again, Fresh, Ready, Renewal, Runtime, Sight, Standing, count_ticks, next_tick};
 #[cfg(test)]
+mod one_piece_tests;
+#[cfg(test)]
 pub(crate) use runtime::tests as runtime_tests;
 #[cfg(test)]
 pub(crate) use scripts::tests::can_run as scripts_run_here;
@@ -1754,6 +1756,9 @@ pub trait Host {
     }
     /// (Of these, those with a dimension are about what it has for itself, wherever it has that.)
     fn time_of_day(&self, dimension: Option<Dimension>) -> u32 {
+        0
+    }
+    fn day(&self, dimension: Option<Dimension>) -> u64 {
         0
     }
     fn set_time_of_day(&mut self, ticks: Option<u32>, dimension: Option<Dimension>) -> Result<(), String> {
