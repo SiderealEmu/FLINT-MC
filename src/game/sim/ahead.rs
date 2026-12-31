@@ -37,6 +37,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Fewer mobs than this are not worth waking anybody for. (Tests want to see it at work.)
 const LEAST: usize = if cfg!(test) { 1 } else { 32 };
+/// For so many more thoughts another helper is woken.
+const THOUGHTS_EACH: usize = 16;
 /// The most that are thought ahead at once.
 const MOST: usize = 8192;
 /// So many in vain in a row, and the others are thought again.
@@ -373,11 +375,13 @@ impl Ahead {
             return;
         }
         let was_new = jobs.iter().filter(|j| j.new).count();
+        let jobs_left = jobs.len() - was_new;
         let held = AtomicUsize::new(0);
         {
             let scene = &*scene;
             let shares = Shares::new(crew.helpers() + 1, &mut jobs, |j| j.id);
-            crew.run(&|me| {
+            // (To see that a thought still holds is a small part of thinking.)
+            crew.run_by(1 + (jobs_left + was_new / 16) / THOUGHTS_EACH, &|me| {
                 let (region, mut known) = (Region::new(look.world), Known::default());
                 shares.work(me, |_, piece| {
                     for j in piece {

@@ -8,6 +8,10 @@
 //! (`sim/apart.rs`), each is a piece of one long job, and the mobs of each are thought ahead in
 //! jobs that whoever is free takes part in.
 //!
+//! Waking a thread takes the one that wakes it and the one that wakes some microseconds each, and a
+//! core that slept finds nothing in its cache. So for little work only as many are woken as it is
+//! worth (`Crew::run_by`), and always the first ones: they find what they looked at last time.
+//!
 //! What is left of their time, while the game's thread does what has to be done one after another
 //! and until the next tick, goes to work that can be done early (`Crew::later`).
 
@@ -43,6 +47,8 @@ struct State {
     number: u64,
     /// Work for when there is no job.
     later: VecDeque<Arc<Later>>,
+    /// The helpers that wait for work, a bit for each one's number.
+    asleep: u128,
 }
 
 impl State {
@@ -54,6 +60,17 @@ impl State {
         Some((s.number, s.job?, s.family))
     }
 
+    /// Up to `most` helpers that are to be woken, those with the lowest numbers.
+    fn rouse(&mut self, most: usize) -> u128 {
+        let mut left = self.asleep;
+        for _ in 0..most {
+            left &= left.wrapping_sub(1);
+        }
+        let woken = self.asleep & !left;
+        self.asleep = left;
+        woken
+    }
+
     fn slot(&mut self, number: u64) -> Option<&mut Slot> {
         self.slots.iter_mut().find(|s| s.number == number)
     }
@@ -62,7 +79,8 @@ impl State {
 #[derive(Default)]
 struct Shared {
     state: Mutex<State>,
-    go: Condvar,
+    /// What each helper waits for, by its number less one.
+    go: Vec<Condvar>,
     done: Condvar,
 }
 
@@ -88,9 +106,10 @@ pub struct Crew {
 
 impl Crew {
     fn new(helpers: usize) -> Crew {
-        let shared: &'static Shared = Box::leak(Box::default());
+        let helpers = helpers.min(127);
+        let shared: &'static Shared = Box::leak(Box::new(Shared { go: (0..helpers).map(|_| Condvar::new()).collect(), ..Default::default() }));
         // (As much stack as the game's own thread has: they do the same work. Only what is used takes memory.)
-        let started = (1..=helpers.min(127)).take_while(|&i| std::thread::Builder::new().name(format!("flint-tick-{i}")).stack_size(8 << 20).spawn(move || help(shared, i)).is_ok());
+        let started = (1..=helpers).take_while(|&i| std::thread::Builder::new().name(format!("flint-tick-{i}")).stack_size(8 << 20).spawn(move || help(shared, i)).is_ok());
         Crew { helpers: started.count(), shared }
     }
 
@@ -101,16 +120,22 @@ impl Crew {
 
     /// Have `piece` called for 0 up to `pieces` by the helpers when they have time.
     /// `Later::finish` sees to it that they are through.
+    /// (There is time until the next tick: a few helpers do it, unless it is very much.)
     pub fn later(&self, pieces: usize, piece: impl Fn(usize) + Send + Sync + 'static) -> Arc<Later> {
-        self.put_in(pieces, piece, false)
+        self.put_in(pieces, piece, false, pieces.div_ceil(AT_LEISURE))
     }
 
     /// The same for what will be needed before all the rest of that.
     pub fn soon(&self, pieces: usize, piece: impl Fn(usize) + Send + Sync + 'static) -> Arc<Later> {
-        self.put_in(pieces, piece, true)
+        self.soon_by(pieces, pieces, piece)
     }
 
-    fn put_in(&self, pieces: usize, piece: impl Fn(usize) + Send + Sync + 'static, first: bool) -> Arc<Later> {
+    /// The same, for no more than so many helpers.
+    pub fn soon_by(&self, most: usize, pieces: usize, piece: impl Fn(usize) + Send + Sync + 'static) -> Arc<Later> {
+        self.put_in(pieces, piece, true, most.min(pieces))
+    }
+
+    fn put_in(&self, pieces: usize, piece: impl Fn(usize) + Send + Sync + 'static, first: bool, wake: usize) -> Arc<Later> {
         let work = Arc::new(Later { piece: Box::new(piece), pieces, next: AtomicUsize::new(0), done: AtomicUsize::new(0), broken: AtomicBool::new(false) });
         if self.helpers > 0 && pieces > 0 {
             let mut s = self.shared.state.lock();
@@ -119,8 +144,9 @@ impl Crew {
             } else {
                 s.later.push_back(work.clone());
             }
+            let woken = s.rouse(wake);
             drop(s);
-            self.shared.go.notify_all();
+            self.shared.wake(woken);
         }
         work
     }
@@ -128,15 +154,20 @@ impl Crew {
     /// `f` on this thread and on every helper that is free, until all of them are through. Each
     /// is called with its thread's number: 0 for one outside the crew, and up to `helpers`.
     pub fn run(&self, f: &(dyn Fn(usize) + Sync)) {
-        self.run_job(f, false);
+        self.run_job(f, false, self.helpers);
+    }
+
+    /// The same for work that is worth so many threads, this one among them. (Others may take part, if they are awake.)
+    pub fn run_by(&self, threads: usize, f: &(dyn Fn(usize) + Sync)) {
+        self.run_job(f, false, threads.saturating_sub(1));
     }
 
     /// The same for few pieces that take long, and have jobs of their own.
     pub fn run_long(&self, f: &(dyn Fn(usize) + Sync)) {
-        self.run_job(f, true);
+        self.run_job(f, true, self.helpers);
     }
 
-    fn run_job(&self, f: &(dyn Fn(usize) + Sync), long: bool) {
+    fn run_job(&self, f: &(dyn Fn(usize) + Sync), long: bool, wake: usize) {
         let me = ME.get();
         if self.helpers == 0 {
             return f(me);
@@ -146,14 +177,14 @@ impl Crew {
         // and `busy` waited for before this returns, also when `f` panics.
         let job: Job = unsafe { std::mem::transmute::<&(dyn Fn(usize) + Sync), Job>(f) };
         let family = family();
-        let number = {
+        let (number, woken) = {
             let mut s = self.shared.state.lock();
             s.number += 1;
             let number = s.number;
             s.slots.push(Slot { number, job: Some(job), family, long, joined: 1 << me, busy: 0, panic: None });
-            number
+            (number, s.rouse(wake))
         };
-        self.shared.go.notify_all();
+        self.shared.wake(woken);
         self.shared.done.notify_all();
         let mine = catch_unwind(AssertUnwindSafe(|| f(me)));
         let mut s = self.shared.state.lock();
@@ -178,6 +209,13 @@ impl Crew {
 }
 
 impl Shared {
+    fn wake(&self, mut who: u128) {
+        while who != 0 {
+            self.go[who.trailing_zeros() as usize - 1].notify_one();
+            who &= who - 1;
+        }
+    }
+
     fn take_part<'a>(&'a self, s: MutexGuard<'a, State>, (number, job, _): (u64, Job, u64), me: usize) -> MutexGuard<'a, State> {
         drop(s);
         let r = catch_unwind(AssertUnwindSafe(|| job(me)));
@@ -194,6 +232,9 @@ impl Shared {
         s
     }
 }
+
+/// So many pieces of what has time a helper does before it is worth waking another.
+const AT_LEISURE: usize = 24;
 
 /// Work in pieces that somebody will need later on. The helpers do it whenever there is no job, one
 /// piece at a time, so that a job has to wait for a piece at the most.
@@ -225,7 +266,7 @@ impl Later {
     /// Now it is needed: everybody does what is left of it.
     pub fn finish(&self, crew: &Crew) {
         if self.next.load(Ordering::Relaxed) < self.pieces {
-            crew.run(&|_| while self.go_on() {});
+            crew.run_by(self.pieces - self.next.load(Ordering::Relaxed).min(self.pieces), &|_| while self.go_on() {});
         }
         // (Somebody may still be at the last pieces.)
         let mut asked = 0;
@@ -252,7 +293,10 @@ fn help(shared: &Shared, me: usize) {
             continue;
         }
         let Some(work) = s.later.front().cloned() else {
-            shared.go.wait(&mut s);
+            s.asleep |= 1 << me;
+            shared.go[me - 1].wait(&mut s);
+            // (It may wake by itself.)
+            s.asleep &= !(1 << me);
             continue;
         };
         drop(s);
@@ -357,7 +401,7 @@ pub fn map<T: Sync, R: Send>(items: &[T], piece: usize, f: impl Fn(&T) -> R + Sy
         return items.iter().map(f).collect();
     }
     let (next, done) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
-    crew().run(&|me| {
+    crew().run_by(items.len().div_ceil(piece), &|me| {
         let since = std::time::Instant::now();
         loop {
             let at = next.fetch_add(piece, Ordering::Relaxed);
@@ -439,6 +483,54 @@ mod tests {
         // They sleep when there is nothing left.
         std::thread::sleep(std::time::Duration::from_millis(20));
         assert!(crew.shared.state.lock().later.is_empty());
+    }
+
+    #[test]
+    fn only_as_many_are_woken_as_asked_for() {
+        let crew = Crew::new(5);
+        let all_asleep = || {
+            for _ in 0..5000 {
+                if crew.shared.state.lock().asleep == 0b111110 {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            panic!("somebody does not go to sleep");
+        };
+        all_asleep();
+        {
+            let mut s = crew.shared.state.lock();
+            assert_eq!((s.rouse(0), s.rouse(2), s.rouse(1), s.rouse(9), s.rouse(3)), (0, 0b110, 0b1000, 0b110000, 0));
+            s.asleep = 0b111110;
+        }
+        for threads in 1..=6 {
+            all_asleep();
+            // Long enough that whoever is woken gets there.
+            let seen = AtomicUsize::new(0);
+            crew.run_by(threads, &|me| {
+                seen.fetch_or(1 << me, Ordering::Relaxed);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            });
+            assert_eq!(seen.into_inner() & !((1 << threads) - 1), 0, "more than {threads} were woken");
+        }
+        // Whatever comes together, all of it is done.
+        for round in 0..2000usize {
+            let sum = Arc::new(AtomicUsize::new(0));
+            let add = |sum: &Arc<AtomicUsize>| {
+                let sum = sum.clone();
+                move |_| _ = sum.fetch_add(1, Ordering::Relaxed)
+            };
+            let (late, soon) = (crew.later(round % 60, add(&sum)), crew.soon_by(round % 4, 10, add(&sum)));
+            let next = AtomicUsize::new(0);
+            crew.run_by(round % 7, &|_| {
+                while next.fetch_add(1, Ordering::Relaxed) < 20 {
+                    sum.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+            soon.finish(&crew);
+            late.finish(&crew);
+            assert_eq!(sum.load(Ordering::Relaxed), round % 60 + 10 + 20, "round {round}");
+        }
     }
 
     #[test]
