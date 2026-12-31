@@ -24,7 +24,7 @@ Flint compiles to a single native binary (under 100 MB) for Windows, macOS, and 
 
 - **Native cross-play:** Java and Bedrock players share one world, see [each other's skins](docs/skins.md), chat, build, and fight under a [single unified combat ruleset](docs/combat.md) (Java or Bedrock rules, configured by the server).
 - **Backwards-compatible Java support:** Players on older Java versions (1.20 through 26.4.1) can join directly with no proxy or ViaVersion plugin. Newer blocks, items, and mobs map to the closest equivalent their client supports, and plugin-added content renders for them too ([details](docs/older-java.md)).
-- **Console split-screen:** Up to four players can join from a single console in split-screen, each with their own inventory, chunks, and player state.
+- **Console split-screen:** Up to four players can join from one console, signed in or as guests, each with their own inventory, chunks, and player state. Flint is the only custom Bedrock server we've found that documents support for both.
 - **Cross-edition save linking:** Run `/link` to tie your Java and Bedrock accounts together so you keep one shared inventory, location, and progression across both editions ([how it works](docs/cross-save.md)).
 - **Extended view distance (far terrain):** Enable [far terrain](docs/technical.md#far-terrain) to stream lightweight surface-only chunks beyond simulation distance — up to each client's maximum render distance (96 chunks on Bedrock PC, 32 on Java) with no client mods.
 - **Adaptive per-player networking:** Each player gets their requested render distance, faster joins, and automatic detail scaling if their connection or device starts falling behind ([details](docs/technical.md#device-aware-tuning)).
