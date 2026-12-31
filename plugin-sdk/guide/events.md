@@ -810,7 +810,7 @@ when it happens too often. So for what a plugin does all the time:
 
 | Needs the whole world | Do this instead |
 | --- | --- |
-| `run_command`, `run_quietly`, `run_command_as` | the call for it: `set_block`, `give_item`, `add_effect`, `teleport`, `play_sound`... These commands stop nobody: `execute if entity @e[...]` that only counts, `summon` of an item, an experience orb, TNT or a falling block, `advancement grant <name> only <id>` when it gives nothing |
+| `run_command`, `run_quietly`, `run_command_as` | the call for it: `set_block`, `give_item`, `add_effect`, `teleport`, `play_sound`... These commands stop nobody: `execute if entity @e[...]` that only counts, `execute at @a if predicate {...}` with a `location_check` of nothing but `structures`, `biomes`, `dimension` or `position`, `summon` of an item, an experience orb, TNT or a falling block, `advancement grant <name> only <id>` when it gives nothing |
 | `place_template`, `place_building` and the other calls that build, `set_biome`, `explode` with somebody behind it | `set_block`, `set_blocks` and `fill_blocks` (no more than a few hundred blocks wide) stop nobody; what is large, once and not again and again. `explode` with nobody behind it stops nobody |
 | `spawn_structure`, `lift_structure`, `land_structure`, and `move_structure` with 0 ticks | `move_structure` with 1 tick or more for one that moves |
 | `spawn_entity` of an item, an experience orb, TNT or a falling block outside the overworld, or with `UUID` or `Passengers` in its data | `drop_item` for items; all other entities stop nobody |
