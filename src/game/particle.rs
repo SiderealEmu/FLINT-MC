@@ -53,6 +53,62 @@ impl Particle {
     }
 }
 
+/// Bedrock's dust in whatever colour it is given: the picture of its redstone dust, which is red.
+const DUST: &str = "minecraft:falling_dust";
+
+/// A Bedrock particle whose colour is up to whoever shows it. Told none, clients draw it black.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Coloured {
+    pub bedrock: &'static str,
+    /// The variable it takes the colour from.
+    pub variable: &'static str,
+    /// Red, green and blue, 0 to 1.
+    pub rgb: [f32; 3],
+}
+
+impl Particle {
+    /// The colour one of these has on Java, if Bedrock's has to be told. Some are one of two by
+    /// chance, so each is to be asked for. `along_x`: its speed as Java is told it, a note's pitch.
+    pub fn coloured(&self, along_x: f32) -> Option<Coloured> {
+        let either = |a: [f32; 3], b: [f32; 3]| if fastrand::bool() { a } else { b };
+        let bright = |rgb: [f32; 3]| {
+            let all = fastrand::f32() * 0.4 + 0.6;
+            rgb.map(|v| v * all * (fastrand::f32() * 0.2 + 0.8))
+        };
+        let (bedrock, variable, rgb) = match name(self.ty) {
+            // (`GlowParticle` and its providers.)
+            "wax_on" => (self.bedrock, "color", [0.91, 0.55, 0.08]),
+            "wax_off" => (self.bedrock, "color", [1.0, 0.9, 1.0]),
+            "scrape" => (self.bedrock, "color", either([0.29, 0.58, 0.51], [0.43, 0.77, 0.62])),
+            "glow" => (self.bedrock, "color", either([0.6, 1.0, 0.8], [0.08, 0.4, 0.4])),
+            "firework" => (self.bedrock, "color", [1.0; 3]),
+            // (`NoteParticle`.)
+            "note" => (self.bedrock, "note_color", [0.0, 1.0, 2.0].map(|third| (((along_x + third / 3.0) * std::f32::consts::TAU).sin() * 0.65 + 0.35).max(0.0))),
+            // (`DustParticleBase`.) Redstone's own is red without being told.
+            "dust" | "dust_color_transition" => {
+                let [from, to] = self.dust()?;
+                if [from, to] == [[1.0, 0.0, 0.0]; 2] {
+                    return None;
+                }
+                // Bedrock's keeps one colour: each has one on the way from the first to the second.
+                let t = fastrand::f32();
+                (DUST, "color", bright([0, 1, 2].map(|i| from[i] + (to[i] - from[i]) * t)))
+            }
+            _ => return None,
+        };
+        Some(Coloured { bedrock, variable, rgb })
+    }
+
+    /// The first and the last colour of dust.
+    fn dust(&self) -> Option<[[f32; 3]; 2]> {
+        let mut r = crate::net::buf::Reader::new(&self.java);
+        r.var().ok()?;
+        let mut next = || r.i32_be().ok().map(|c| [16, 8, 0].map(|by| (c >> by & 0xFF) as f32 / 255.0));
+        let from = next()?;
+        Some([from, if name(self.ty) == "dust" { from } else { next()? }])
+    }
+}
+
 /// Whether what Java clients are told is crumbs of air, which they draw as nothing
 /// (`TerrainParticle.createTerrainParticle`).
 pub fn shows_nothing(java: &[u8]) -> bool {
@@ -474,5 +530,31 @@ mod crumb_tests {
         assert_eq!(asked("item_slime", "{}").crumbs_of(), Some(Of::Item(id("slime_ball"))));
         assert_eq!(asked("flame", "{}").bedrock, "minecraft:basic_flame_particle");
         assert_eq!(of_block(1).bedrock, "", "the game tells Bedrock itself");
+    }
+
+    #[test]
+    fn no_particle_is_black_on_bedrock_for_want_of_a_colour() {
+        // Those of Bedrock's own that take their colour from a variable nothing else sets (its
+        // resource pack, 1.26.71).
+        let asks = [("minecraft:wax_particle", "color"), ("minecraft:glow_particle", "color"), ("minecraft:sparkler_emitter", "color"), ("minecraft:note_particle", "note_color")];
+        for (ty, name) in BEDROCK.iter().enumerate().filter(|(ty, _)| !NAMES[*ty].starts_with("dust")) {
+            let one = Particle { ty: ty as u16, java: vec![], bedrock: name, always: false };
+            let told = one.coloured(0.0).map(|c| (c.bedrock, c.variable));
+            assert_eq!(told, asks.iter().find(|a| a.0 == *name).copied(), "{}", NAMES[ty]);
+            assert!(one.coloured(0.0).is_none_or(|c| c.rgb.iter().any(|v| *v > 0.3)), "{}", NAMES[ty]);
+        }
+        let asked = |n: &str, opts: &str, along_x: f32| {
+            let opts = crate::command::snbt::parse_str(opts).ok().unwrap();
+            parse(by_name(&format!("minecraft:{n}")).unwrap(), opts.as_compound()).unwrap().coloured(along_x)
+        };
+        // A note's colour is its pitch: green for the lowest, and blue eight steps on.
+        let note = |pitch: f32| asked("note", "{}", pitch / 24.0).unwrap().rgb.map(|v| (v * 100.0).round());
+        assert_eq!((note(0.0), note(16.0)), ([35.0, 91.0, 0.0], [0.0, 35.0, 91.0]));
+        // Dust is as bright as chance has it, but keeps its colour; redstone's own is red already.
+        assert_eq!(asked("dust", "{color:[1.0,0.0,0.0],scale:1.0}", 0.0), None);
+        let blue = asked("dust", "{color:[0.0,0.0,1.0],scale:1.0}", 0.0).unwrap();
+        assert!(blue.bedrock == DUST && blue.rgb[..2] == [0.0; 2] && (0.47..=1.0).contains(&blue.rgb[2]), "{blue:?}");
+        let both = asked("dust_color_transition", "{from_color:[0.0,1.0,0.0],to_color:[0.0,1.0,1.0],scale:1.0}", 0.0).unwrap();
+        assert!(both.rgb[0] == 0.0 && both.rgb[1] > 0.4, "{both:?}");
     }
 }
