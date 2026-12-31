@@ -90,8 +90,10 @@ pub async fn serve(mut sock: TcpStream) -> io::Result<()> {
 /// A pack, a piece at a time.
 async fn send(sock: &mut TcpStream, zip: &Cold) -> io::Result<()> {
     const PIECE: usize = 64 << 10;
+    let mut line = crate::net::line::Line::default();
     for from in (0..zip.len()).step_by(PIECE) {
         sock.write_all(&zip.part(from, PIECE)?).await?;
+        line.busy(sock, "A player");
     }
     Ok(())
 }
