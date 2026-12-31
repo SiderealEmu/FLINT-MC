@@ -8,7 +8,9 @@ package main
 //
 //	nethernet_bot farwalk raknet:HOST:19132 HOST:25575 [view, default 32] [blocks to walk, default 160] [blocks a second, default 10] [real distance, default 10] [height, default 100]
 //
-// The server is the one `far` needs, with a [far_terrain] view_distance of at least VIEW.
+// The server is the one `far` needs, with a [far_terrain] view_distance of at least VIEW. It also
+// needs plain_buried_rock = false: rock that nobody can see is sent as plain rock otherwise, to the
+// second player more of it than to the first.
 
 import (
 	"bytes"

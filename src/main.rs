@@ -344,7 +344,7 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
         level_type: cfg.level_type.clone(),
         seed: cfg.seed.clone(),
         threads: cfg.generation_threads,
-        far: cfg.far_terrain.options(),
+        far: cfg.far(),
         generator_settings: Some(generator_settings),
     };
     if start.demo {
@@ -404,6 +404,8 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
             return 1;
         }
     };
+    // (Whoever asks the settings hears how far players see in this world.)
+    cfg.far_terrain.enabled &= world.far_options().is_some();
     world.bury(cfg.plain_buried_rock);
     world.plain_high_air(cfg.java.plain_high_air);
     // A new world's spawn is looked for while the rest starts; the game waits for it.
@@ -433,7 +435,7 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
     });
     let settings = game::Settings {
         max_players: cfg.max_players,
-        view_distance: cfg.real_view() as i32,
+        view_distance: cfg.view_distance as i32,
         simulation_distance: cfg.simulation_distance.clamp(2, cfg.real_view().max(2)) as i32,
         gamemode: cfg.gamemode_id(),
         difficulty: cfg.difficulty_id(),

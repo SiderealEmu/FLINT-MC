@@ -707,9 +707,9 @@ impl Sim {
     /// client that has not said yet how far it looks.
     pub(in crate::game::sim) fn chunk_view(&self, p: &Player) -> Option<i32> {
         match (p.view, p.snap.edition) {
-            (v, _) if v > 0 => Some(v.min(self.s.view_distance)),
-            (_, Edition::Bedrock) if p.chunk_radius > 0 => Some(p.chunk_radius.min(self.s.view_distance)),
-            (_, Edition::Bedrock) => Some(self.s.view_distance),
+            (v, _) if v > 0 => Some(v.min(self.view_in(&self.world))),
+            (_, Edition::Bedrock) if p.chunk_radius > 0 => Some(p.chunk_radius.min(self.view_in(&self.world))),
+            (_, Edition::Bedrock) => Some(self.view_in(&self.world)),
             _ => None,
         }
     }

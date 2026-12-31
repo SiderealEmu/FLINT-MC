@@ -226,6 +226,8 @@ pub(super) struct CmdState {
     pub control: Arc<Control>,
     /// The view and simulation distances set since the start, as they were asked for.
     pub distances: Option<[i32; 2]>,
+    /// The view distance of the two, if that was among what was set.
+    pub view_set: Option<i32>,
     /// Feedback for the console or RCON command being run.
     pub out: Vec<String>,
     /// That command was typed on the console: its feedback goes to the log at once, so that it
@@ -417,6 +419,7 @@ impl CmdState {
             admin,
             control,
             distances: None,
+            view_set: None,
             out: Vec::new(),
             typed: false,
             failed: false,

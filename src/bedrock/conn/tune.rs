@@ -134,9 +134,9 @@ impl Conn {
     }
 
     /// The server's view distance is another one now, or a plugin has one of this player's own.
-    pub(super) fn new_view_distance(&mut self, view: i32, own: Option<i32>) {
+    pub(super) fn new_view_distance(&mut self, view: i32, own: Option<i32>, set: Option<i32>) {
         self.server_view = own.unwrap_or(view);
-        self.tune.tuner.server_view(view, own);
+        self.tune.tuner.server_view(view, own, set);
         self.set_radius(self.tune.tuner.view(), false);
     }
 
