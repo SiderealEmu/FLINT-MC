@@ -56,7 +56,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.158.0;
+package flint:plugin@0.159.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -651,6 +651,9 @@ interface types {
         fluid,
         biome,
         damage-type,
+        /// The kinds of structures that the land is made with: `minecraft:village` has the villages of
+        /// all biomes. With `structures-at`: whether somebody is in any village.
+        structure,
     }
 
     /// The tabs of the creative inventory, as Bedrock has them (`server.items`).
@@ -3122,6 +3125,16 @@ interface types {
         multiply,
     }
 
+    /// What something adds to an attribute of a player or a mob, beside its base value: a plugin
+    /// (`server.add-bonus`), an item, an effect, sprinting, `/attribute`.
+    record attribute-bonus {
+        /// Whose and what it is: `create:grip`, `minecraft:effect.speed`. An attribute has one of each.
+        id: string,
+        change: attribute-change,
+        /// By how much. Less than 0 takes away.
+        amount: f64,
+    }
+
     record enchantment-attribute {
         /// `minecraft:jump_strength`.
         attribute: string,
@@ -5212,7 +5225,7 @@ interface types {
 /// A call that asks for something is called by what it gives (`block`, `inventory`). Only where a type
 /// has that name already stands a `get-` before it (`get-player`, `get-weather`).
 interface server {
-    use types.{error, viewers, difficulty, body-pose, hunger, spawn-group, spawning, found-way, dragon-state, biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, ranked, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, point-of-interest, advancement, advancement-progress, known-command};
+    use types.{error, viewers, difficulty, body-pose, hunger, spawn-group, spawning, found-way, dragon-state, biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, attribute-bonus, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, ranked, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, point-of-interest, advancement, advancement-progress, known-command};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -6142,6 +6155,9 @@ interface server {
     /// `@p`, a name or a UUID. It is read at `at`; `by` is who `@s` is, if anybody. Players are
     /// among them. Fails if the selector is not a right one.
     select: func(selector: string, at: location, by: option<s32>) -> result<list<entity>, error>;
+    /// How many `select` would find. Where only that matters, this is the lighter way: nothing is
+    /// told of each of them.
+    count-entities: func(selector: string, at: location, by: option<s32>) -> result<u32, error>;
     /// Why a mob is in the world, by the game's own names: `natural`, `chunk_generation`,
     /// `spawner`, `trial_spawner`, `structure`, `breeding`, `mob_summoned`, `jockey`,
     /// `event`, `conversion`, `reinforcement`, `triggered`, `bucket`, `spawn_item_use` (a
@@ -6206,7 +6222,8 @@ interface server {
     set-equipment: func(id: s32, slot: equipment-slot, item: option<item-stack>, drop-chance: option<f32>) -> result<_, error>;
     /// Spawn an entity (`minecraft:zombie`, or a plugin's own mob, `gems:ruby_knight`), with
     /// vanilla entity data as SNBT if wanted (`{NoAI:1b,CustomName:"Bob"}`), or in plain words
-    /// (`{name:"Bob",health:40,ai:false}`: the guide has them all). Returns its id.
+    /// (`{name:"Bob",health:40,ai:false}`: the guide has them all). `saved:false` and
+    /// `seenBy:["<uuid>"]` in there are `set-saved` and `set-seen-by` in the same call. Returns its id.
     spawn-entity: func(kind: string, at: location, data: option<string>) -> result<s32, error>;
     /// Drop an item stack into the world. Returns the item entity's id.
     drop-item: func(item: item-stack, at: location) -> result<s32, error>;
@@ -6331,6 +6348,21 @@ interface server {
     /// Set an attribute's base value, before what they wear and effects are counted in. The
     /// world keeps it. Fails for an unknown attribute or one the entity does not have.
     set-attribute: func(entity: s32, name: string, base: f64) -> result<_, error>;
+    /// Add to an attribute of a player or a mob, or take from it, for as long as there is a reason: more
+    /// reach while they hold a tool of yours, less weight on a ship. Unlike with `set-attribute`, plugins do
+    /// not get in each other's way, and nobody has to know what it was before. `bonus.id` is a name of
+    /// your own (`grip` is `create:grip` for the plugin `create`); one with the same id takes its place.
+    /// It stays when they die, and is gone with `remove-bonus`, when a player leaves, when a mob's
+    /// chunk is no longer loaded, or when your plugin stops: the world does not keep it. More
+    /// `minecraft:max_health` given in `on-join` is there in time, so nobody loses the health
+    /// they left with. At most 64 of a plugin's on one player or mob. Fails for an unknown attribute or one the entity
+    /// does not have.
+    add-bonus: func(entity: s32, attribute: string, bonus: attribute-bonus) -> result<_, error>;
+    /// Take one of your plugin's bonuses away again, also one that `/attribute` gave under its id. False:
+    /// there was none.
+    remove-bonus: func(entity: s32, attribute: string, id: string) -> result<bool, error>;
+    /// All that adds to an attribute now, whoever it is from. Empty for what has no such attribute.
+    bonuses: func(entity: s32, attribute: string) -> list<attribute-bonus>;
     /// Give an entity a name shown above it, or take it away.
     set-entity-name: func(id: s32, name: option<string>) -> result<_, error>;
     /// The game's own tags of an entity or a player (`/tag`), by which commands and data packs find

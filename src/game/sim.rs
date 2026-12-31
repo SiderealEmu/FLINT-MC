@@ -175,6 +175,9 @@ mod plugin_effect_tests;
 mod plugin_belongings;
 mod plugin_tops;
 pub(crate) use plugin_belongings::read_data;
+mod plugin_bonuses;
+#[cfg(test)]
+mod plugin_bonus_tests;
 mod plugin_fallen;
 #[cfg(test)]
 mod plugin_fallen_tests;

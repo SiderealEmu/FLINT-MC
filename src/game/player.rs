@@ -301,6 +301,8 @@ pub struct Player {
     /// What the attributes count as worn (`lastEquipmentItems`, in the order of `equipment`).
     pub worn: [ItemStack; 8],
     pub attr_values: [f64; super::attribute::COUNT],
+    /// What plugins add to them for the moment (`add-bonus`): the attribute, and what it is.
+    pub bonuses: Vec<(u8, super::attribute::Modifier)>,
     /// The scale the player's box has: the attribute as it was when the last turn ended
     /// (`refreshDimensions`).
     pub scale_now: f64,
@@ -769,6 +771,7 @@ impl Player {
             attrs: Vec::new(),
             attrs_used: 0,
             attr_values: super::attribute::values(&[]),
+            bonuses: Vec::new(),
             scale_now: 1.0,
             attrs_sent: Vec::new(),
             attrs_changed: false,

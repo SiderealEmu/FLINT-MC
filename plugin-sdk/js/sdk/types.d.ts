@@ -234,7 +234,7 @@ export type PluginSetting = PluginSettingTakes & {
   about?: string
 }
 
-export type TagsKind = 'block' | 'item' | 'entity-type' | 'fluid' | 'biome' | 'damage-type'
+export type TagsKind = 'block' | 'item' | 'entity-type' | 'fluid' | 'biome' | 'damage-type' | 'structure'
 /** What the plugin adds to the game. It is put together once, when the plugin is built. */
 export interface Adds extends Partial<Content> {
   /** Puts blocks, items and other things into tags: the game's or your own. */

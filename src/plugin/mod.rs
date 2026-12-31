@@ -952,6 +952,10 @@ pub trait Host {
     fn set_saved(&mut self, id: i32, saved: bool) -> Result<(), String> {
         Err("not supported".into())
     }
+    /// Of an entity that is in the active area.
+    fn is_saved(&self, id: i32) -> bool {
+        true
+    }
     fn entity_by_uuid(&mut self, uuid: &str) -> Option<Entity> {
         None
     }
@@ -1192,6 +1196,10 @@ pub trait Host {
     fn select(&mut self, selector: &str, at: Location, by: Option<i32>) -> Result<Vec<Entity>, String> {
         Err("not supported".into())
     }
+    /// How many `select` would find.
+    fn count_entities(&mut self, selector: &str, at: Location, by: Option<i32>) -> Result<u32, String> {
+        Err("not supported".into())
+    }
     fn spawn_entity(&mut self, kind: &str, at: Location, data: Option<&str>) -> Result<i32, String> {
         Err("not supported".into())
     }
@@ -1367,6 +1375,16 @@ pub trait Host {
     }
     fn set_attribute(&mut self, entity: i32, name: &str, base: f64) -> Result<(), String> {
         Err("not supported".into())
+    }
+    /// The bonus has its whole name, `create:grip`.
+    fn add_bonus(&mut self, entity: i32, attribute: &str, bonus: &AttributeBonus) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn remove_bonus(&mut self, entity: i32, attribute: &str, id: &str) -> Result<bool, String> {
+        Err("not supported".into())
+    }
+    fn bonuses(&mut self, entity: i32, attribute: &str) -> Vec<AttributeBonus> {
+        Vec::new()
     }
     fn velocity(&mut self, id: i32) -> Option<Vec3> {
         None

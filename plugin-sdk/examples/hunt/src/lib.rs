@@ -4,10 +4,10 @@
 //! `/hunt` puts five blocks of gold round the player, which are only there on this player's
 //! screen (`Player::show_block`), each with a light over it that is only there for them as well
 //! (`Player::show_lights`), so that it is found at night, too. And words that float over the middle and that only they read
-//! (`Entity::show_only_to`). A click on a block of gold finds it (`on_shown_block_click`), and the
+//! (`seenBy` in their data). A click on a block of gold finds it (`on_shown_block_click`), and the
 //! words count along. Whoever has found all gets a gold ingot. `/hunt stop` ends it.
 //!
-//! The words are not kept with the world (`Entity::set_saved`), so none are left behind whatever
+//! The words are not kept with the world (`saved: false`), so none are left behind whatever
 //! happens. Where the player went far away meanwhile they are put up again.
 
 use flint_plugin::color;
@@ -32,14 +32,13 @@ impl Hunt {
     /// Light up what is left, and have the words say how much that is.
     fn tell(&mut self, p: &Player) -> Result<(), String> {
         p.show_lights(self.left.iter().map(|gold| (gold.offset(0, 1, 0), LIGHT)))?;
-        let text = format!("{{billboard:\"center\",text:\"{}\"}}", count(self.left.len()));
+        let text = count(self.left.len());
         if let Some(words) = server::entity_by_uuid(&self.words) {
-            return Ok(server::merge_entity_data(words.id, &text)?);
+            return Ok(server::merge_entity_data(words.id, &format!("{{text:'{text}'}}"))?);
         }
-        let words = server::spawn_entity("minecraft:text_display", self.over, Some(&text))?;
+        let words = format!("{{billboard:'center',text:'{text}',saved:false,seenBy:['{}']}}", p.uuid);
+        let words = server::spawn_entity("minecraft:text_display", self.over, Some(&words))?;
         let words = server::get_entity(words).ok_or("the words are gone")?;
-        words.show_only_to(&[&p.uuid])?;
-        words.set_saved(false)?;
         self.words = words.uuid;
         Ok(())
     }
