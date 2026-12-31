@@ -32,6 +32,8 @@ pub(super) struct Deal<'a> {
     pub land: &'a dyn Fn((i32, i32)) -> Option<usize>,
     /// The entities and players that go somewhere else.
     pub who: FxHashMap<i32, usize>,
+    /// Everything and everybody goes there (and `land` and `who` say nothing else).
+    pub all: Option<usize>,
 }
 
 impl Deal<'_> {
@@ -42,7 +44,7 @@ impl Deal<'_> {
 
     #[inline]
     pub fn one(&self, id: i32) -> Option<usize> {
-        self.who.get(&id).copied()
+        self.all.or_else(|| self.who.get(&id).copied())
     }
 
     /// What of a map is about places.
@@ -52,6 +54,15 @@ impl Deal<'_> {
 
     /// The same for a map by something else.
     pub fn keyed<K: Eq + Hash, V, S: BuildHasher>(&self, from: &mut HashMap<K, V, S>, whose: impl Fn(&K) -> Option<usize>, to: &mut Levels, there: fn(&mut Level) -> &mut HashMap<K, V, S>) {
+        if let Some(a) = self.all {
+            let there = there(here(to, a));
+            if there.is_empty() {
+                std::mem::swap(there, from);
+            } else {
+                there.extend(from.drain());
+            }
+            return;
+        }
         for (k, v) in from.extract_if(|k, _| whose(k).is_some()) {
             let a = whose(&k).expect("it goes");
             there(here(to, a)).insert(k, v);
@@ -93,12 +104,46 @@ pub(super) fn here(to: &mut Levels, a: usize) -> &mut Level {
 
 impl Level {
     /// Everything on land that others have from now on, and everybody there, goes to them. `land`
-    /// says who has a chunk; `players` are those who go along, with where they go.
-    pub(super) fn hand_over(&mut self, land: &dyn Fn((i32, i32)) -> Option<usize>, players: &[(i32, usize)], to: &mut Levels) {
-        let mut deal = Deal { land, who: players.iter().copied().collect() };
+    /// says who has a chunk; `players` are those who go along, with where they go. `all`: nothing
+    /// stays here, and that is where it goes.
+    pub(super) fn hand_over(&mut self, land: &dyn Fn((i32, i32)) -> Option<usize>, players: &[(i32, usize)], all: Option<usize>, to: &mut Levels) {
+        let mut deal = Deal { land, who: players.iter().copied().collect(), all };
+        match all {
+            Some(a) => {
+                let there = here(to, a);
+                there.mobs.list.adopt(self.mobs.list.hand_all());
+                there.entities.adopt(self.entities.hand_all());
+            }
+            None => self.hand_over_entities(&mut deal, to),
+        }
+        let deal = &deal;
+        self.containers.hand_over(deal, to);
+        deal.map(&mut self.openers, to, |l| &mut l.openers);
+        self.tickers.hand_over(deal, to);
+        self.containers.in_order(&self.tickers);
+        self.ticking.retain(|p| deal.at(*p).map(|a| here(to, a).ticking.insert(*p)).is_none());
+        self.eng.hand_over(deal, to);
+        self.mobs.hand_over(deal, to);
+        self.bx.hand_over(deal, to);
+        if let Some(a) = land((0, 0))
+            && self.fight.is_some()
+        {
+            here(to, a).fight = self.fight.take();
+        }
+        for l in to.iter_mut().flatten() {
+            l.any_moved |= self.any_moved;
+            l.look_again();
+        }
+        self.look_again();
+    }
+
+    /// Those on land that others have go to them, and are noted in `deal`.
+    fn hand_over_entities(&mut self, deal: &mut Deal, to: &mut Levels) {
+        let land = deal.land;
         // Whoever sits on something goes where that goes, whatever chunk they are in.
         let chunk = |p: [f64; 3]| (p[0].floor() as i32 >> 4, p[2].floor() as i32 >> 4);
         let mut seated: Vec<(i32, i32)> = Vec::new();
+        deal.who.reserve(self.mobs.list.len() + self.entities.len());
         for (&id, m) in self.mobs.list.iter() {
             match m.vehicle {
                 Some(v) => seated.push((id, v)),
@@ -132,25 +177,6 @@ impl Level {
             there.mobs.list.adopt(self.mobs.list.hand_out(of()));
             there.entities.adopt(self.entities.hand_out(of()));
         }
-        let deal = &deal;
-        self.containers.hand_over(deal, to);
-        deal.map(&mut self.openers, to, |l| &mut l.openers);
-        self.tickers.hand_over(deal, to);
-        self.containers.in_order(&self.tickers);
-        self.ticking.retain(|p| deal.at(*p).map(|a| here(to, a).ticking.insert(*p)).is_none());
-        self.eng.hand_over(deal, to);
-        self.mobs.hand_over(deal, to);
-        self.bx.hand_over(deal, to);
-        if let Some(a) = land((0, 0))
-            && self.fight.is_some()
-        {
-            here(to, a).fight = self.fight.take();
-        }
-        for l in to.iter_mut().flatten() {
-            l.any_moved |= self.any_moved;
-            l.look_again();
-        }
-        self.look_again();
     }
 
     /// Nothing that was worked out about who and what is here holds any more.
@@ -196,6 +222,9 @@ pub(super) struct Looks {
     /// Between two ticks: what a plugin does right now has to do with the active area of this level
     /// and nothing else, so `enter` leaves the areas alone.
     stay: Option<Dim>,
+    /// Between two ticks: a plugin asks about everybody in a level, and whoever answers goes through
+    /// its areas one by one. So `enter` leaves the areas of all levels alone.
+    over: bool,
 }
 
 /// Mobs of other areas, as natural spawning counts them (`mobs/spawner.rs`).
@@ -327,7 +356,7 @@ impl Areas {
         let split = self.split.clone();
         let land = |c: (i32, i32)| Some(split.area(ChunkPos { x: c.0, z: c.1 })).filter(|&a| a > 0);
         let away: Vec<_> = players.iter().copied().filter(|p| p.1 > 0).collect();
-        all.hand_over(&land, &away, &mut self.parts);
+        all.hand_over(&land, &away, None, &mut self.parts);
         forced.hand_over(land, &mut self.forced);
         all.world.clone_from(&self.worlds[0]);
         self.whole.count_anew();
@@ -378,7 +407,7 @@ impl Areas {
         let mut forced = std::mem::take(&mut self.forced[0]);
         for a in 1..self.parts.len() {
             let mut l = self.parts[a].take().expect("nobody has its turn");
-            l.hand_over(&|_| Some(0), players, std::slice::from_mut(&mut all));
+            l.hand_over(&|_| Some(0), players, Some(0), std::slice::from_mut(&mut all));
             here(std::slice::from_mut(&mut all), 0).after(&mut l);
             self.parts[a] = Some(l);
             self.forced[a].hand_over(|_| Some(0), std::slice::from_mut(&mut forced));
@@ -429,12 +458,29 @@ impl Sim {
         if self.sides.whole || self.sides.looked_at_often(self.tick) || self.plugins_look_all_the_time() || self.replays.stages.contains(&d) {
             return false;
         }
-        let first = if d == self.dim() { Some(&self.mobs) } else { self.levels[d.index()].as_ref().map(|l| &l.mobs) };
-        let Some(first) = first else { return false };
         // (Once it is split a few less will do.)
         let least = if self.areas[d.index()].is_some() { LEAST_MOBS / 2 } else { LEAST_MOBS };
-        let mobs: Vec<&mobs::Mobs> = std::iter::once(first).chain(self.other_parts(d).map(|l| &l.mobs)).collect();
-        (self.sides.split_small || mobs.iter().map(|m| m.list.len()).sum::<usize>() >= least) && mobs.iter().all(|m| m.stands_still())
+        let mobs: Vec<&mobs::Mobs> = self.mobs_of(d).collect();
+        !mobs.is_empty() && (self.sides.split_small || mobs.iter().map(|m| m.list.len()).sum::<usize>() >= least) && mobs.iter().all(|m| m.shades.were_read())
+    }
+
+    /// Whether each moving structure of a level has all the land it can touch in one area, as those
+    /// are to be. (It stops who runs into it and takes along who stands on it, far from its middle.) One
+    /// that a plugin sends a long way in the next tick may arrive on anybody's land.
+    pub(super) fn structures_fit(&self, d: Dim, area: impl Fn(ChunkPos) -> usize) -> bool {
+        // (So far what comes near it may come in a tick.)
+        const AROUND: f64 = 16.0;
+        self.mobs_of(d).all(|mobs| {
+            mobs.moving.keys().filter_map(|id| mobs.list.get(id)).all(|m| {
+                let Some(s) = mob::decor::moving::of(m) else { return true };
+                let far = s.radius() + AROUND;
+                let chunk = |v: f64| (v / 16.0).floor() as i32;
+                let of = |v: f64| (chunk(v - far).div_euclid(TILE), chunk(v + far).div_euclid(TILE));
+                let mut land = Tiles { x: of(m.pos[0]), z: of(m.pos[2]) }.each().map(&area);
+                let first = land.next();
+                !mob::decor::moving::rushes(m.pos, mob::decor::moving::next_pos(m)) && !mobs.solids.leapt(m.id, m.pos) && land.all(|a| Some(a) == first)
+            })
+        })
     }
 
     fn reach_of_players(&self) -> Reach {
@@ -477,7 +523,7 @@ impl Sim {
                 }
             }
         }
-        if same && self.all_at_home(d) {
+        if same && self.all_at_home(d) && self.structures_fit(d, |t| self.areas[i].as_ref().map_or(0, |a| a.split.area(ChunkPos { x: t.x * TILE, z: t.z * TILE }))) {
             return;
         }
         for &(id, c) in &players {
@@ -495,6 +541,9 @@ impl Sim {
             return self.make_whole(d);
         }
         let tiles = number(islands, self.areas[i].as_ref().map(|a| &*a.split));
+        if !self.structures_fit(d, |t| tiles.get(&t).map_or(0, |&a| a as usize)) {
+            return self.make_whole(d);
+        }
         let areas = tiles.values().copied().max().unwrap_or(0) as usize;
         // Who sees land that is not theirs.
         let mut onlookers = vec![Vec::new(); areas + 1];
@@ -573,6 +622,12 @@ impl Sim {
     /// The parts of a level that are not where the level itself would be.
     fn other_parts(&self, d: Dim) -> impl Iterator<Item = &Level> {
         self.areas.get(d.index()).and_then(|a| a.as_ref()).filter(|a| a.here.is_some()).into_iter().flat_map(|a| a.parts.iter().flatten()).map(|l| &**l)
+    }
+
+    /// The mobs of a level, by the areas it is in just now. (None: it is not open.)
+    pub(super) fn mobs_of(&self, d: Dim) -> impl Iterator<Item = &mobs::Mobs> {
+        let first = if d == self.dim() { Some(&self.mobs) } else { self.levels[d.index()].as_ref().map(|l| &l.mobs) };
+        first.into_iter().chain(self.other_parts(d).map(|l| &l.mobs))
     }
 
     /// Every level that is open but not the active one, whole or in parts, with those parts of the
@@ -698,7 +753,7 @@ impl Sim {
     fn plugins_look_all_the_time(&self) -> bool {
         let p = &self.plugins;
         let still = p.disguises.is_empty() && p.screens.marks.is_empty() && p.screens.scenes.is_empty() && p.playing.is_empty() && p.cracks.is_empty() && p.contents.is_empty();
-        p.running() && (!still || self.world.follow.any())
+        p.running() && !still
     }
 
     /// A plugin is about to look at what is in a level: all of them are whole for that until the
@@ -720,13 +775,25 @@ impl Sim {
         if !Dim::all().any(|d| self.scattered(d)) {
             return;
         }
+        let began = std::time::Instant::now();
         self.all_whole();
-        self.sides.looked_at(self.tick);
+        self.sides.looked_at(self.tick, began.elapsed().as_secs_f32() * 1000.0);
     }
 
     /// Say that what comes has to do with nothing but the active area of this level.
     pub(super) fn stay_in(&mut self, d: Option<Dim>) {
-        self.looks.stay = d;
+        (self.looks.stay, self.looks.over) = (d, false);
+    }
+
+    /// Say that what comes only looks, and that it does so in each area of a level (`in_each_area`).
+    pub(super) fn look_over(&mut self) {
+        debug_assert!(self.apart.is_none());
+        (self.looks.stay, self.looks.over) = (None, true);
+    }
+
+    #[inline]
+    pub(super) fn looks_over(&self) -> bool {
+        self.looks.over && self.apart.is_none()
     }
 
     pub(super) fn stays_in(&self, d: Dim) -> bool {
@@ -786,8 +853,7 @@ impl Sim {
     pub(super) fn all_structures(&self) -> Vec<i32> {
         let mut ids = Vec::new();
         for d in self.open_levels() {
-            let first = if d == self.dim() { Some(&self.mobs) } else { self.levels[d.index()].as_ref().map(|l| &l.mobs) };
-            for mobs in first.into_iter().chain(self.other_parts(d).map(|l| &l.mobs)) {
+            for mobs in self.mobs_of(d) {
                 ids.extend(mobs.moving.keys().copied().filter(|id| mobs.list.get(id).is_some_and(|m| !m.removed)));
             }
         }

@@ -3665,7 +3665,7 @@ impl State {
         match on {
             DataHolder::Block(pos) => self.beside(pos),
             DataHolder::Entity(id) => self.touching(id),
-            DataHolder::Structure(_) => self.host(),
+            DataHolder::Structure(pos) => self.touching(pos.structure),
         }
     }
 
@@ -3794,6 +3794,16 @@ impl State {
     fn build<R>(&mut self, work: impl FnOnce(&mut dyn Host) -> R) -> R {
         let began = Instant::now();
         let r = work(self.host());
+        self.not_mine(began);
+        r
+    }
+
+    /// The same for a command: many plugins count with one what is near a place.
+    fn commanding<R>(&mut self, line: &str, work: impl FnOnce(&mut dyn Host) -> R) -> R {
+        let began = Instant::now();
+        let h = self.host.get();
+        h.about_to_run(line);
+        let r = work(h);
         self.not_mine(began);
         r
     }
@@ -4366,14 +4376,14 @@ impl server::Host for State {
 
     fn set_player_time(&mut self, player: i32, time: Option<PlayerTime>) -> Result<(), Error> {
         self.here(player)?;
-        self.host().set_player_time(player, time);
+        self.meeting(player).set_player_time(player, time);
         self.did(Deed::Time(player), time.is_some());
         Ok(())
     }
 
     fn set_player_weather(&mut self, player: i32, weather: Option<Weather>) -> Result<(), Error> {
         self.here(player)?;
-        self.host().set_player_weather(player, weather);
+        self.meeting(player).set_player_weather(player, weather);
         self.did(Deed::Weather(player), weather.is_some());
         Ok(())
     }
@@ -4384,7 +4394,7 @@ impl server::Host for State {
         if n == OVERWORLD {
             return Err("the time of day is `set-player-time`".into());
         }
-        self.host().set_player_clock(player, n, time);
+        self.meeting(player).set_player_clock(player, n, time);
         self.did(Deed::Clock(player, n), time.is_some());
         Ok(())
     }
@@ -4403,7 +4413,7 @@ impl server::Host for State {
             }
         }
         let plugin = self.id.clone();
-        self.host().set_weather_areas(&plugin, dimension, areas);
+        self.lightly().set_weather_areas(&plugin, dimension, areas);
         Ok(())
     }
 
@@ -4419,14 +4429,14 @@ impl server::Host for State {
 
     fn set_list_name(&mut self, player: i32, name: Option<String>) -> Result<(), Error> {
         self.here(player)?;
-        self.host().set_list_name(player, name.as_deref());
+        self.lightly().set_list_name(player, name.as_deref());
         self.did(Deed::ListName(player), name.is_some());
         Ok(())
     }
 
     fn set_list_order(&mut self, player: i32, order: i32) -> Result<(), Error> {
         self.here(player)?;
-        self.host().set_list_order(player, order);
+        self.lightly().set_list_order(player, order);
         self.did(Deed::ListOrder(player), order != 0);
         Ok(())
     }
@@ -4738,7 +4748,9 @@ impl server::Host for State {
     }
 
     fn entities(&mut self, dimension: Dimension) -> Vec<Entity> {
-        self.host().entities(dimension)
+        let host = self.host.get();
+        host.about_to_list();
+        host.entities(dimension)
     }
 
     fn entities_near(&mut self, center: Location, radius: f64) -> Vec<Entity> {
@@ -4928,7 +4940,9 @@ impl server::Host for State {
         if !sane(at) {
             return Err("that is no place in a world".into());
         }
-        Ok(self.host().select(&selector, at, by)?)
+        let h = self.host.get();
+        h.about_to_select(&selector, at);
+        Ok(h.select(&selector, at, by)?)
     }
 
     fn spawn_reason(&mut self, id: i32) -> Option<String> {
@@ -5005,7 +5019,7 @@ impl server::Host for State {
     }
 
     fn set_fighter(&mut self, id: i32, fighter: Option<Fighter>) -> Result<(), Error> {
-        Ok(self.host().set_fighter(id, fighter.as_ref())?)
+        Ok(self.touching(id).set_fighter(id, fighter.as_ref())?)
     }
 
     fn get_fighter(&mut self, id: i32) -> Option<Fighter> {
@@ -5237,14 +5251,16 @@ impl server::Host for State {
         }
         // As fast as anything a player can follow, and no more than half round in a tick.
         let velocity = Vec3 { x: v.x.clamp(-10.0, 10.0), y: v.y.clamp(-10.0, 10.0), z: v.z.clamp(-10.0, 10.0) };
-        Ok(self.host().drive_structure(id, StructureMotion { velocity, axis: a, degrees: degrees.clamp(-180.0, 180.0) })?)
+        Ok(self.touching(id).drive_structure(id, StructureMotion { velocity, axis: a, degrees: degrees.clamp(-180.0, 180.0) })?)
     }
 
     fn move_structure(&mut self, id: i32, to: Vec3, turn: Turn, ticks: u32) -> Result<(), Error> {
         if ![to.x, to.y, to.z, turn.x, turn.y, turn.z, turn.w].iter().all(|v| v.is_finite()) {
             return Err("not a position".into());
         }
-        Ok(self.host().move_structure(id, to, turn, ticks)?)
+        // (Who is put somewhere at once may leave the land of others behind.)
+        let host = if ticks > 0 { self.touching(id) } else { self.host() };
+        Ok(host.move_structure(id, to, turn, ticks)?)
     }
 
     fn land_structure(&mut self, id: i32) -> Result<(), Error> {
@@ -5264,19 +5280,19 @@ impl server::Host for State {
     }
 
     fn set_structure_clicks(&mut self, id: i32, blocks: StructureClicks) -> Result<(), Error> {
-        Ok(self.host().set_structure_clicks(id, &blocks)?)
+        Ok(self.touching(id).set_structure_clicks(id, &blocks)?)
     }
 
     fn set_structure_solid(&mut self, id: i32, solid: bool) -> Result<(), Error> {
-        Ok(self.host().set_structure_solid(id, solid)?)
+        Ok(self.touching(id).set_structure_solid(id, solid)?)
     }
 
     fn set_structure_hoppers(&mut self, id: i32, reach: bool) -> Result<(), Error> {
-        Ok(self.host().set_structure_hoppers(id, reach)?)
+        Ok(self.touching(id).set_structure_hoppers(id, reach)?)
     }
 
     fn structure_standing(&mut self, id: i32) -> Vec<i32> {
-        self.host().structure_standing(id)
+        self.touching(id).structure_standing(id)
     }
 
     fn raycast_structures(&mut self, start: Location, direction: Vec3, distance: f64) -> Option<StructureHit> {
@@ -5284,46 +5300,52 @@ impl server::Host for State {
         if !sane(start) || !numbers || distance <= 0.0 {
             return None;
         }
-        self.host().raycast_structures(start, direction, distance.min(RAY_MAX))
+        // (Each has all of itself in one area: whoever is on the way there is in this one.)
+        let far = distance.min(RAY_MAX);
+        let long = direction.x.hypot(direction.y).hypot(direction.z).max(1.0e-9);
+        let [x, z] = [start.x + direction.x / long * far, start.z + direction.z / long * far];
+        let h = self.host.get();
+        h.about_to_look_around(start.dimension, [start.x.min(x), start.z.min(z)], [start.x.max(x), start.z.max(z)]);
+        h.raycast_structures(start, direction, far)
     }
 
     fn structure_point(&mut self, id: i32, point: Vec3) -> Option<Vec3> {
         if ![point.x, point.y, point.z].iter().all(|c| c.is_finite()) {
             return None;
         }
-        self.host().structure_point(id, point)
+        self.touching(id).structure_point(id, point)
     }
 
     fn structure_block_at(&mut self, pos: StructurePos) -> Option<String> {
-        self.host().structure_block_at(pos)
+        self.touching(pos.structure).structure_block_at(pos)
     }
 
     fn set_structure_block(&mut self, pos: StructurePos, block: Option<String>) -> Result<(), Error> {
-        Ok(self.host().set_structure_block(pos, block.as_deref())?)
+        Ok(self.touching(pos.structure).set_structure_block(pos, block.as_deref())?)
     }
 
     fn structure_container(&mut self, pos: StructurePos) -> Option<Vec<Option<ItemStack>>> {
-        self.host().structure_container(pos)
+        self.touching(pos.structure).structure_container(pos)
     }
 
     fn set_structure_slot(&mut self, pos: StructurePos, slot: u32, item: Option<ItemStack>) -> Result<(), Error> {
-        Ok(self.host().set_structure_slot(pos, slot, item.as_ref())?)
+        Ok(self.touching(pos.structure).set_structure_slot(pos, slot, item.as_ref())?)
     }
 
     fn structure_insert(&mut self, pos: StructurePos, item: ItemStack, side: Option<Direction>) -> Result<Option<ItemStack>, Error> {
-        Ok(self.host().structure_insert(pos, &item, side)?)
+        Ok(self.touching(pos.structure).structure_insert(pos, &item, side)?)
     }
 
     fn structure_extract(&mut self, pos: StructurePos, id: Option<String>, count: u8, side: Option<Direction>) -> Result<Option<ItemStack>, Error> {
-        Ok(self.host().structure_extract(pos, id.as_deref(), count, side)?)
+        Ok(self.touching(pos.structure).structure_extract(pos, id.as_deref(), count, side)?)
     }
 
     fn structure_data(&mut self, pos: StructurePos) -> Option<String> {
-        self.host().structure_data(pos)
+        self.touching(pos.structure).structure_data(pos)
     }
 
     fn merge_structure_data(&mut self, pos: StructurePos, data: String) -> Result<(), Error> {
-        Ok(self.host().merge_structure_data(pos, &data)?)
+        Ok(self.touching(pos.structure).merge_structure_data(pos, &data)?)
     }
 
     fn get_fluid(&mut self, pos: BlockPos) -> Option<Fluid> {
@@ -5934,7 +5956,7 @@ impl server::Host for State {
 
     fn strike_lightning(&mut self, at: Location, effect_only: bool) -> Result<(), Error> {
         a_place(at)?;
-        Ok(self.host().strike_lightning(at, effect_only)?)
+        Ok(self.around(at.dimension, [at.x, at.z], 16.0).strike_lightning(at, effect_only)?)
     }
 
     fn play_sound(&mut self, sound: String, at: Location, volume: f32, pitch: f32, only: Option<Vec<i32>>) -> Result<(), Error> {
@@ -6128,7 +6150,7 @@ impl server::Host for State {
     fn run_command(&mut self, line: String) -> Vec<String> {
         match self.may(Power::Commands) {
             Ok(()) => {
-                let out = self.build(|h| h.run_command(&line));
+                let out = self.commanding(&line, |h| h.run_command(&line));
                 // (Few look at what came back, and a command that is none is always a mistake.)
                 if let [why, .., at] = &out[..]
                     && at.ends_with("<--[HERE]")
@@ -6143,7 +6165,7 @@ impl server::Host for State {
 
     fn run_quietly(&mut self, line: String) -> Result<Vec<String>, Error> {
         self.may(Power::Commands)?;
-        Ok(self.build(|h| h.run_quietly(&line))?)
+        Ok(self.commanding(&line, |h| h.run_quietly(&line))?)
     }
 
     fn run_command_as(&mut self, player: i32, line: String) -> Result<(), Error> {

@@ -750,11 +750,17 @@ pub trait Host {
     fn about_to_touch(&mut self, _entity: i32) {}
     /// It puts an entity somewhere else.
     fn about_to_move(&mut self, _entity: i32, _to: Location) {}
+    /// About everybody in a world.
+    fn about_to_list(&mut self) {}
     /// About nothing but the block at a place.
     fn about_to_see(&mut self, _d: Dimension, _x: i32, _z: i32) {}
     /// About what is between two places (x and z), or it does something that nobody farther away
     /// feels.
     fn about_to_look_around(&mut self, _d: Dimension, _from: [f64; 2], _to: [f64; 2]) {}
+    /// About those that a selector means, from a place.
+    fn about_to_select(&mut self, _selector: &str, _at: Location) {}
+    /// A command is about to do what it does.
+    fn about_to_run(&mut self, _line: &str) {}
     /// It has something for all who are between two places.
     fn about_to_tell(&mut self, _d: Dimension, _from: [f64; 2], _to: [f64; 2]) {}
     /// The plugin is done.

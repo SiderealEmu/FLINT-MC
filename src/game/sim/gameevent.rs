@@ -23,6 +23,7 @@ use crate::game::command_out::CmdEvent;
 use crate::game::mob::decor::stand;
 use crate::game::vibration::{Data, Info, Source, UseSeen, User};
 use crate::nbt::{Compound, Tag};
+use rustc_hash::FxHashMap;
 
 /// `GameEvent.Context`: who caused the event and which block state it is about.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -141,9 +142,9 @@ pub struct Listeners {
     #[cfg(test)]
     pub told: Option<Vec<&'static str>>,
     /// Listening block entities in ticking chunks.
-    pub blocks: HashMap<P, Listener>,
+    pub blocks: FxHashMap<P, Listener>,
     /// Their positions by chunk, for the dispatcher.
-    by_chunk: HashMap<(i32, i32), Vec<P>>,
+    by_chunk: FxHashMap<(i32, i32), Vec<P>>,
     /// The ones with work to do each tick: a vibration heard or travelling, sculk charges.
     active: Vec<P>,
     /// Mobs with a vibration system (`Behavior::vibration_user`), by id.
@@ -559,7 +560,11 @@ impl Sim {
     }
 
     fn source_info(&self, id: i32) -> Option<SourceInfo> {
-        if let Some(p) = self.players.get(&id) {
+        // (A noise takes a while: by then they may be in another level, where nobody finds them.)
+        if let Some(p) = self.players.get_near(&id) {
+            if p.snap.dim != self.dim() {
+                return None;
+            }
             return Some(SourceInfo { spectator: !p.stirs_blocks(), careful: p.env.sneaking, dampens: false });
         }
         if let Some(m) = self.mobs.list.get(&id) {

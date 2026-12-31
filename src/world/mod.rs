@@ -2643,7 +2643,7 @@ impl World {
         self.changed(&live);
         tracks.touch(center, &live);
         self.changes.mark(center);
-        self.follow.changed([x, y, z], prev, state);
+        self.follow.changed(|| self.area().unwrap_or(0), [x, y, z], prev, state);
         self.after_set(x, y, z, prev, state);
         Some(prev)
     }

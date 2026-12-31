@@ -198,7 +198,7 @@ macro_rules! logged {
             /// into a section: `adopt` them there.
             pub fn hand_out(&mut self, ids: impl Iterator<Item = i32>) -> Vec<$of> {
                 self.settle();
-                let mut out = Vec::new();
+                let mut out = Vec::with_capacity(ids.size_hint().0.min(self.map.len()));
                 for id in ids {
                     self.touched.one(id);
                     self.wake(id);
@@ -210,6 +210,14 @@ macro_rules! logged {
                 let map = &self.map;
                 self.sections.sweep(|id| map.contains_key(&id));
                 out
+            }
+            /// The same with all of them, in no order.
+            pub fn hand_all(&mut self) -> Vec<$of> {
+                self.settle();
+                self.wake_all();
+                self.touched.all();
+                self.sections.gives_all();
+                std::mem::take(self.own()).into_values().collect()
             }
             /// They come from another list of the same level.
             pub fn adopt(&mut self, all: Vec<$of>) {

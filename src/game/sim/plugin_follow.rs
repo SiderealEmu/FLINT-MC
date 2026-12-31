@@ -34,36 +34,32 @@ impl Sim {
             let all = self.plugins.follows.all();
             self.world.follow.follow(&all);
         }
-        let back = self.dim();
         let open = self.open_levels();
         self.plugins.follows.elsewhere(&open).into_iter().for_each(|at| self.plugins.follows.away(at));
         for dim in open {
-            // (Most of the time there is nothing new, and no level to go to.)
-            if !anew && dim != self.dim() && !self.worlds.opened(dim).is_some_and(|w| w.follow.some()) {
-                continue;
+            // (Most of the time there is nothing new. A level that is in areas stays in them.)
+            if anew || self.worlds.opened(dim).is_some_and(|w| w.follow.some()) {
+                self.follow_in_level(dim, anew);
             }
-            self.enter(dim);
-            self.follow_in_level(anew);
         }
-        self.enter(back);
         self.plugins.follows.news()
     }
 
-    /// Bring what is known of this level's followed blocks up to date: what was noted, or everything.
-    fn follow_in_level(&mut self, anew: bool) {
-        let dim = self.dim();
-        let noted = self.world.follow.take();
+    /// Bring what is known of a level's followed blocks up to date: what was noted, or everything.
+    fn follow_in_level(&mut self, dim: Dim, anew: bool) {
+        let world = self.worlds.get(dim);
+        let noted = world.follow.take();
         if !self.plugins.follows.any() {
             return;
         }
         let mut chunks: BTreeSet<(i32, i32)> = noted.chunks.into_iter().collect();
         if anew {
-            chunks.extend(self.mobs.chunks_in_play());
+            chunks.extend(self.mobs_of(dim).flat_map(|m| m.chunks_in_play()));
         }
         let all = self.plugins.follows.all_states();
         for (x, z) in chunks {
-            let found = self.world.with_loaded_chunk(ChunkPos { x, z }, |c| find(c, [x, z], &all, MOST));
-            match found.filter(|_| self.mobs.in_play((x, z))) {
+            let found = world.with_loaded_chunk(ChunkPos { x, z }, |c| find(c, [x, z], &all, MOST));
+            match found.filter(|_| self.is_chunk_in_play(dim, (x, z))) {
                 Some(found) => self.plugins.follows.chunk((dim, x, z), found),
                 None => self.plugins.follows.away((dim, x, z)),
             }
@@ -72,12 +68,17 @@ impl Sim {
             }
         }
         for p in noted.places {
-            if self.mobs.in_play((p[0] >> 4, p[2] >> 4)) {
-                let state = Some(self.bs(p)).filter(|&s| all.has(s));
+            if self.is_chunk_in_play(dim, (p[0] >> 4, p[2] >> 4)) {
+                let state = Some(world.get_block(p[0], p[1], p[2])).filter(|&s| all.has(s));
                 self.plugins.follows.place(dim, p, state);
             }
         }
         self.too_much_to_follow();
+    }
+
+    /// Whether mobs see this chunk of a level as in play, whichever area has it.
+    fn is_chunk_in_play(&self, dim: Dim, chunk: (i32, i32)) -> bool {
+        self.mobs_of(dim).any(|m| m.in_play(chunk))
     }
 
     /// Whoever follows more than anybody may is told of nothing any more. The others go on, with

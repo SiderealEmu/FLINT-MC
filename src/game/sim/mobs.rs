@@ -169,6 +169,7 @@ impl Mobs {
         for (id, n) in self.moving.extract_if(.., |id, _| of(id).is_some()) {
             areas::here(to, of(&id).expect("it goes")).mobs.moving.insert(id, n);
         }
+        self.solids.hand_over(deal, to);
         for (id, n) in self.bodies.extract_if(.., |id, _| of(id).is_some()) {
             areas::here(to, of(&id).expect("it goes")).mobs.bodies.insert(id, n);
         }
@@ -228,6 +229,7 @@ impl Mobs {
     /// count.
     pub(super) fn follows(&mut self, of: &mut Mobs) {
         self.raids.counts_on(&of.raids);
+        of.shades.follow(&self.shades);
         if !of.no_visitors {
             of.lend_visitors(self);
         }
@@ -239,15 +241,15 @@ impl Mobs {
         self.scoreless.extend(of.scoreless.drain());
         self.framed.append(&mut of.framed);
         self.raids.after(&mut of.raids);
+        self.shades.after(&mut of.shades);
         if !of.no_visitors {
             of.lend_visitors(self);
         }
         of.store = None;
     }
 
-    /// Nothing is here that goes for a whole level at once: structures that move.
-    pub(super) fn stands_still(&self) -> bool {
-        self.moving.is_empty() && self.solids.is_empty() && self.shades.none()
+    pub(super) fn entities_loaded(&self, chunk: (i32, i32)) -> bool {
+        matches!(self.chunks.get(&chunk), Some(Saved::Loaded { .. }))
     }
 
     #[cfg(test)]
@@ -907,7 +909,7 @@ impl Sim {
     /// Whether the entities of a chunk of the active level are in the world. They come a few ticks
     /// after its blocks.
     pub(super) fn entities_loaded(&self, chunk: (i32, i32)) -> bool {
-        matches!(self.mobs.chunks.get(&chunk), Some(Saved::Loaded { .. }))
+        self.mobs.entities_loaded(chunk)
     }
 
     /// Bring saved entities in around players and put away those far from everyone
@@ -3015,7 +3017,9 @@ impl Sim {
         self.track_grips();
         self.track_solids();
         self.keep_flat();
-        self.shade_structures(&players);
+        if !self.apart.as_ref().is_some_and(|a| a.in_areas()) {
+            self.shade_structures(&players);
+        }
         self.tell_minds();
         self.track_boss_bars();
         self.some_lie_down(&may_rest);
