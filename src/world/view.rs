@@ -30,13 +30,18 @@ pub struct View {
     pub far: i32,
     /// When a player in a hurry came into the chunk they are in (`Viewer::hurries`).
     pub hurried: Option<Instant>,
+    /// How many chunks the player went lately, and which way (up to `LATELY`).
+    pub way: [i32; 2],
 }
+
+/// So many chunks tell where somebody goes who does not go straight along them.
+const LATELY: i32 = 16;
 
 impl View {
     /// What a Java player with this view distance has: one chunk further than it, as the client
     /// only draws a chunk that has its neighbours, with the corners rounded off.
     pub fn java(center: ChunkPos, radius: i32) -> View {
-        View { center, radius, java: true, far: radius, hurried: None }
+        View { center, radius, java: true, far: radius, hurried: None, way: [0; 2] }
     }
 
     /// The same view for a player who sees `far` chunks, those past `radius` from afar.
@@ -47,6 +52,16 @@ impl View {
     /// Whether the player crosses the land faster than it may be made.
     pub fn hurries(&self) -> bool {
         self.hurried.is_some_and(|t| t.elapsed() < HURRY)
+    }
+
+    /// Whether the player will come near `p` if they go on as they went: it, or a chunk beside it, will
+    /// be shown as it really is.
+    pub fn makes_for(&self, p: ChunkPos) -> bool {
+        let [wx, wz] = self.way.map(i64::from);
+        let (dx, dz) = ((p.x - self.center.x) as i64, (p.z - self.center.z) as i64);
+        let went = wx * wx + wz * wz;
+        // (A few chunks may be there and back.)
+        went >= 16 && dx * wx + dz * wz > 0 && (dx * wz - dz * wx).pow(2) <= (self.radius as i64 + 3).pow(2) * went
     }
 
     /// Whether `p` is in the view or at most `margin` chunks outside it.
@@ -123,6 +138,8 @@ pub struct Viewer {
     center: Option<(ChunkPos, Instant)>,
     /// They came into it soon after they had come into the one before.
     fast: bool,
+    /// Where they were lately (`View::way`).
+    from: Option<ChunkPos>,
 }
 
 /// Who is in the next chunk within this time is in a hurry: 16 blocks a second, which is faster
@@ -139,7 +156,7 @@ impl Viewer {
     /// `look` for a player who is shown chunks as far as `far`, those past `radius` as they
     /// look from afar.
     pub fn look_far(&mut self, world: &Arc<World>, center: ChunkPos, radius: i32, far: i32) {
-        self.see(world, View { center, radius, java: false, far, hurried: None }.seeing(far));
+        self.see(world, View { center, radius, java: false, far, hurried: None, way: [0; 2] }.seeing(far));
     }
 
     /// Whether the player crosses the land faster than it may be made: what they pass is better
@@ -165,10 +182,17 @@ impl Viewer {
                 let step = (c.x - view.center.x).abs().max((c.z - view.center.z).abs());
                 self.fast = step <= 4 && now.duration_since(since) < HURRY;
                 self.center = Some((view.center, now));
+                self.from = self.from.filter(|_| step <= 4);
             }
             None => self.center = Some((view.center, now)),
         }
-        let view = View { hurried: self.center.filter(|_| self.fast).map(|(_, since)| since), ..view };
+        let from = self.from.get_or_insert(view.center);
+        let mut way = [view.center.x - from.x, view.center.z - from.z];
+        if way.iter().any(|w| w.abs() > LATELY) {
+            way = way.map(|w| w / 2);
+            *from = ChunkPos { x: view.center.x - way[0], z: view.center.z - way[1] };
+        }
+        let view = View { hurried: self.center.filter(|_| self.fast).map(|(_, since)| since), way, ..view };
         if let Some((w, id)) = &self.at {
             if Arc::ptr_eq(w, world) {
                 world.views.0.lock().1.insert(*id, view);
@@ -221,6 +245,22 @@ mod tests {
         let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads, far: None, generator_settings: None };
         let w = World::open_with(&dir, 1, 256, &opts).unwrap();
         Some((dir, w))
+    }
+
+    /// Who flies on comes near what lies ahead, not what they pass or leave behind.
+    #[test]
+    fn who_goes_on_comes_near_what_is_ahead() {
+        let mut v = View::java(ChunkPos { x: 100, z: 50 }, 10);
+        let at = |x, z| ChunkPos { x: 100 + x, z: 50 + z };
+        assert!(!v.makes_for(at(20, 0)), "they stand");
+        v.way = [2, 1];
+        assert!(!v.makes_for(at(20, 0)), "they walk about");
+        v.way = [16, 0];
+        assert!(v.makes_for(at(30, 0)) && v.makes_for(at(30, 13)) && v.makes_for(at(30, -13)));
+        assert!(!v.makes_for(at(30, 14)) && !v.makes_for(at(-20, 0)) && !v.makes_for(at(0, 20)));
+        v.way = [-9, 9];
+        assert!(v.makes_for(at(-20, 20)) && v.makes_for(at(-29, 11)));
+        assert!(!v.makes_for(at(-30, 10)) && !v.makes_for(at(20, 20)) && !v.makes_for(at(20, -20)));
     }
 
     /// Counted on a vanilla server for view distances 3, 6 and 10.

@@ -81,6 +81,11 @@ impl Keep {
         Keep { what: RwLock::new(What::Open(chunk)), looked: AtomicBool::new(true) }
     }
 
+    /// One that nobody has looked into yet.
+    pub(super) fn stowed_away(s: Stowed) -> Keep {
+        Keep { what: RwLock::new(What::Stowed(s)), looked: AtomicBool::new(false) }
+    }
+
     /// Somebody needs the chunk where it is, also without reading it.
     #[inline]
     pub fn look(&self) {
@@ -120,6 +125,24 @@ impl Keep {
         match &*self.what.read() {
             What::Open(c) => c.clone(),
             What::Stowed(s) => Arc::new(s.unpack()),
+        }
+    }
+
+    /// `glance` where others are about to look into the chunk too: only the first has to unpack one
+    /// that was packed harder.
+    pub fn glance_first(&self) -> Arc<Chunk> {
+        match &*self.what.read() {
+            What::Open(c) => c.clone(),
+            What::Stowed(s) => Arc::new(s.read(&s.body.unpack_first())),
+        }
+    }
+
+    /// How many sections there are up to the highest with a block in it, without unpacking one that is
+    /// stowed away.
+    pub fn filled(&self) -> usize {
+        match &*self.what.read() {
+            What::Open(c) => filled(c),
+            What::Stowed(s) => s.filled as usize,
         }
     }
 
@@ -277,9 +300,10 @@ impl Made {
             Made::Filed(_) => unreachable!("it was read"),
         }
     }
-    pub(super) fn packed(&self) -> Option<Small> {
+    /// What it is stowed away in, unless somebody else keeps that same piece.
+    pub(super) fn packed_alone(&self) -> Option<Small> {
         match self {
-            Made::Stowed(s) => Some(s.body.clone()),
+            Made::Stowed(s) if Arc::strong_count(&s.body.0) == 1 => Some(s.body.clone()),
             _ => None,
         }
     }
@@ -329,8 +353,12 @@ impl Small {
 
     /// `sections`: how many the chunk has that was written down, or 0 for anything else.
     fn of(raw: &[u8], sections: usize) -> Small {
+        Self::with(Self::quick(raw), sections)
+    }
+
+    fn with(body: Body, sections: usize) -> Small {
         let sections = u8::try_from(sections).unwrap_or(0);
-        Small(Arc::new(Piece { body: RwLock::new(Self::quick(raw)), sections, rests: AtomicU8::new(0) }))
+        Small(Arc::new(Piece { body: RwLock::new(body), sections, rests: AtomicU8::new(0) }))
     }
 
     fn quick(raw: &[u8]) -> Body {
@@ -402,6 +430,17 @@ impl Small {
         self.hard(&away.surely())
     }
 
+    /// `unpack` for the first of several who look into it now: the others find it as quick to unpack
+    /// as it was before `harden`.
+    fn unpack_first(&self) -> Vec<u8> {
+        let raw = self.unpack();
+        if !matches!(*self.0.body.read(), Body::Quick(..)) {
+            let quick = Self::quick(&raw);
+            *self.0.body.write() = quick;
+        }
+        raw
+    }
+
     fn hard(&self, body: &[u8]) -> Vec<u8> {
         if self.0.sections > 0 {
             return tight::unpack(body, self.0.sections as usize);
@@ -429,11 +468,18 @@ fn unquick(body: &[u8], len: u32) -> Vec<u8> {
     lz4_flex::block::decompress(body, len as usize).expect("it was packed by us")
 }
 
+/// How many sections there are up to the highest with a block in it.
+fn filled(c: &Chunk) -> usize {
+    c.highest_non_empty_section().map_or(0, |s| s + 1)
+}
+
 /// A chunk written down in one piece.
 #[derive(Clone)]
 pub struct Stowed {
     body: Small,
     dim: Dim,
+    /// `Keep::filled`.
+    filled: u8,
     missing: Option<Box<Missing>>,
     fresh: Option<Arc<Fresh>>,
 }
@@ -441,11 +487,20 @@ pub struct Stowed {
 impl Stowed {
     /// None if something in it would not come out as it is.
     pub(super) fn pack(c: &Chunk) -> Option<Stowed> {
+        Self::pack_by(c, Small::of)
+    }
+
+    /// The same for one that will hardly be unpacked again, as `harden` would leave it.
+    pub(super) fn pack_hard(c: &Chunk) -> Option<Stowed> {
+        Self::pack_by(c, |raw, sections| Small::with(Body::Hard(tight::pack(raw, sections, raw.len())), sections))
+    }
+
+    fn pack_by(c: &Chunk, small: impl Fn(&[u8], usize) -> Small) -> Option<Stowed> {
         let mut out = take_buffer();
         Self::write(c, &mut out)?;
-        let body = Small::of(&out, c.sections.len());
+        let body = small(&out, c.sections.len());
         keep_buffer(out);
-        Some(Stowed { body, dim: c.dim, missing: c.missing.clone(), fresh: c.fresh.clone() })
+        Some(Stowed { body, dim: c.dim, filled: filled(c) as u8, missing: c.missing.clone(), fresh: c.fresh.clone() })
     }
 
     /// All that is written down. (`tight` reads it part by part.)
@@ -497,8 +552,11 @@ impl Stowed {
     }
 
     pub(super) fn unpack(&self) -> Chunk {
-        let raw = self.body.unpack();
-        let mut r = Reader::new(&raw);
+        self.read(&self.body.unpack())
+    }
+
+    fn read(&self, raw: &[u8]) -> Chunk {
+        let mut r = Reader::new(raw);
         r.yard = Some(r.u32() as usize).filter(|n| *n > 0).map(Yard::new);
         let mut c = Chunk::empty_in(0, self.dim);
         for s in c.sections.iter_mut() {
@@ -746,7 +804,13 @@ mod tests {
             let c = mixed_up(&mut rng, [Dim::Overworld, Dim::Nether, Dim::End][i % 3]);
             let s = Stowed::pack(&c).expect("nothing in it that files could not hold");
             assert_eq!(whole(&s.unpack()), whole(&c));
-            // Also when it is packed harder.
+            assert_eq!(s.filled as usize, c.highest_non_empty_section().map_or(0, |s| s + 1));
+            // Also when it is packed harder, and by the first of several who look into it then.
+            let hard = Stowed::pack_hard(&c).unwrap();
+            assert!(matches!(*hard.body.0.body.read(), Body::Hard(_)) && !hard.body.harden(false));
+            assert_eq!(whole(&hard.read(&hard.body.unpack_first())), whole(&c));
+            assert!(matches!(*hard.body.0.body.read(), Body::Quick(..)));
+            assert_eq!(whole(&hard.unpack()), whole(&c));
             let (copy, quick) = (s.clone(), s.body.size());
             assert!(s.body.harden(false) && !copy.body.harden(false), "it is one piece");
             assert!(!copy.body.is_away() && copy.body.size() <= quick + 64);
