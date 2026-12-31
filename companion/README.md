@@ -19,6 +19,8 @@ plugins add, through the resource pack the server sends. With the mod, those blo
   their light);
 - see-through blocks let no leaves fall and drip no rain (without the mod the game takes
   them for leaves);
+- blocks whose edges go **round several blocks**, such as a frame round a whole pane of glass, are
+  drawn with them (`flint:edges` in a model; the game alone leaves these edges out);
 - players move in the **animations** the server's plugins have for them, such as a blow with a
   great sword or a roll, on others and on the player's own body and hand (without the mod the game
   shows the nearest movement it knows);
