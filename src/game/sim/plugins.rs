@@ -2368,15 +2368,13 @@ impl Sim {
     }
 
     fn plugin_contents_tick(&mut self) {
-        let back = self.dim();
+        let back = self.place();
         let open = self.open_levels();
         for (dim, p) in std::mem::take(&mut self.plugins.contents) {
             if !open.contains(&dim) {
                 continue;
             }
-            if self.dim() != dim {
-                self.enter(dim);
-            }
+            self.enter_around(dim, p, 1.0);
             if !self.world.is_loaded(ChunkPos::of_block(p[0], p[2])) {
                 continue;
             }
@@ -2389,8 +2387,8 @@ impl Sim {
             self.with_plugins(|rt, h| rt.on_contents_change(h, pos, &block));
         }
         self.flush();
-        if self.dim() != back {
-            self.enter(back);
+        if self.place() != back {
+            self.go_back(back);
         }
     }
 
@@ -2526,6 +2524,10 @@ impl pl::Host for Sim {
     }
     fn about_to_touch(&mut self, entity: i32) {
         self.stay_in(None);
+        // (What is hitting something is in no list, wherever one looks. What it keeps is at hand.)
+        if self.plugins.hitting.as_ref().is_some_and(|(id, _)| *id == entity) {
+            return;
+        }
         match (self.goes_to(entity), self.apart.is_some()) {
             // (Between two ticks it is nowhere if it was not found.)
             (true, false) => self.stay_in(Some(self.dim())),
@@ -5651,7 +5653,7 @@ impl Sim {
             (None, None) => return pl::ShotOutcome::Hits,
         };
         let projectile = self.api_mob(m);
-        self.plugins.hitting = m.custom_data.as_deref().map(|d| (m.id, d.clone()));
+        self.plugins.hitting = Some((m.id, m.custom_data.as_deref().cloned().unwrap_or_default()));
         let goes = self.with_plugins(|rt, h| rt.on_projectile_hit(h, &projectile, shooter, &hit)).unwrap_or(pl::ShotOutcome::Hits);
         self.plugins.hitting = None;
         goes
