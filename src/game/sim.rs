@@ -4201,10 +4201,7 @@ impl Sim {
         self.tickers.set(list);
         self.containers.in_order(&self.tickers);
         if self.tickers.watched_too_many() {
-            self.world.unwatch_blocks();
-            for pos in self.tickers.sleepers() {
-                self.wake_machine(&pos);
-            }
+            self.watch_anew();
         }
         self.ticking = active;
         for pos in lost {
@@ -4428,15 +4425,22 @@ impl Sim {
         self.tickers.wake(pos);
     }
 
+    /// The world forgets which blocks were watched: whoever rests by some has a turn, and says so again.
+    fn watch_anew(&mut self) {
+        self.world.unwatch_blocks();
+        for pos in self.tickers.sleepers() {
+            self.wake_machine(&pos);
+        }
+        self.wake_all_beside();
+    }
+
     /// Those that rest beside a block or a container that has changed have a turn again.
     fn wake_sleepers(&mut self) {
         for p in self.containers.news() {
             self.wake_machine(&p);
             self.tickers.changed(&p);
         }
-        for p in self.world.watched_changes() {
-            self.tickers.changed(&p);
-        }
+        self.wake_by_blocks();
     }
 
     /// The same for hoppers with an item on them or the chest of a vehicle beside them.

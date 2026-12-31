@@ -184,6 +184,7 @@ impl Sim {
 
     /// Everything may be about to look different (data packs are read anew).
     pub(super) fn forget_scene(&mut self) {
+        self.wake_all_beside();
         self.mobs.kept = None;
         self.mobs.list.touched.all();
         self.scene_rests();

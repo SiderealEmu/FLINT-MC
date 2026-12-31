@@ -73,6 +73,12 @@ pub fn goes_alone(ty: u16) -> bool {
     matches!(ty, id::ITEM_DISPLAY | id::BLOCK_DISPLAY)
 }
 
+/// How many of the next ticks have nothing to say here, if nothing happens to the mob.
+pub fn silent(m: &Mob) -> i32 {
+    let (far, every) = (&m.tracker.far, EVERY as i32);
+    if far.due || far.air { (-m.tracker.ticks).rem_euclid(every) } else { i32::MAX }
+}
+
 /// After what a mob had to say in a tick went to `out`, from `first` on.
 pub fn tick(m: &mut Mob, out: &mut Vec<MobUpdate>, first: usize) {
     if goes_alone(m.ty) {
