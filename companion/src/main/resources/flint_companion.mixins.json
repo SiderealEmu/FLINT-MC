@@ -15,8 +15,11 @@
     "LevelExtractorMixin",
     "LoadingScreenMixin",
     "MinecraftMixin",
+    "ModelPartMixin",
+    "ModelReaderMixin",
     "PayloadCodecMixin",
-    "PayloadsMixin"
+    "PayloadsMixin",
+    "SingleVariantMixin"
   ],
   "injectors": {
     "defaultRequire": 1

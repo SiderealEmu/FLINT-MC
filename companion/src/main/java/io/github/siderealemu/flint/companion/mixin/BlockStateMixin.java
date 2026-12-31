@@ -1,17 +1,22 @@
 package io.github.siderealemu.flint.companion.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import io.github.siderealemu.flint.companion.Edges;
 import io.github.siderealemu.flint.companion.FlintBlock;
 import io.github.siderealemu.flint.companion.StateAccess;
 import java.util.Optional;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.block.sounds.BlockSoundSet;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * A state that carries a plugin block answers with that block's hardness, tool
@@ -80,5 +85,11 @@ public abstract class BlockStateMixin implements StateAccess {
     private boolean flint$reachesOut(boolean original) {
         FlintBlock block = flint$block;
         return block != null && block.collision() != null ? !block.collision().isEmpty() && block.collision().max(Direction.Axis.Y) > 1.0 : original;
+    }
+
+    /** (Whatever draws the land asks for a block's seed right before its model, on the same thread.) */
+    @Inject(method = "getSeed(Lnet/minecraft/core/BlockPos;)J", at = @At("HEAD"))
+    private void flint$drawing(BlockPos pos, CallbackInfoReturnable<Long> cir) {
+        Edges.drawing((BlockState) (Object) this, pos);
     }
 }
