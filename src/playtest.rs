@@ -131,6 +131,7 @@ pub fn settle(cfg: &mut Config, part: &mut Part) {
     (cfg.enable_query, cfg.management_server_enabled, cfg.upgrade.watch) = (false, false, false);
     // (The players of a test walk as they are told, not by a game's physics.)
     cfg.anticheat.enabled = false;
+    cfg.bstats.enabled = false;
     cfg.world = "world".into();
     cfg.plugins.enabled = true;
     cfg.plugins.folder = "plugins".into();

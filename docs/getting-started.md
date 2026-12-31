@@ -132,6 +132,10 @@ Stop the server, edit `flint.toml` in any text editor, save, and restart. Every 
 
 Keep `online_mode = true` so accounts are verified with Mojang and Xbox Live. Flint checks `flint.toml` on startup and warns about typos or unknown keys. See the [full configuration reference](technical.md#configuration-flinttoml) for every option.
 
+### The server count
+
+Every half hour, Flint tells [bStats](https://bstats.org) that your server is running, so that we can see how many servers use Flint. It sends a random ID, the number of players online, Flint's version, and your operating system, processor type and core count. bStats works out the country from the address the message comes from. Player names, their IP addresses, chat and your world are never sent. To turn it off, set `enabled = false` under `[bstats]` in `flint.toml`. [More about it](technical.md#bstats).
+
 ### Use an existing world
 
 Copy a Java Edition world folder (1.18 or newer) into your Flint folder and set `world = "folder-name"` in `flint.toml`. **Work on a copy** — older Minecraft versions won't be able to open the world once upgraded to 26.4.1.

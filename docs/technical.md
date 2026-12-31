@@ -275,6 +275,10 @@ mineskin_key = ""         # MineSkin API key for signing Bedrock skins
 geyser_lookup = true      # fallback lookup against api.geysermc.org
 offline_lookup = false    # lookup Java skins by username when online_mode = false
 cache = "cache/skins"
+
+[bstats]                  # anonymous server count (see "Server count" below)
+enabled = true
+log_reports = false       # write each report into the log
 ```
 
 ### Command-Line Options <a id="options-at-the-start"></a>
@@ -284,6 +288,16 @@ Run `flint --help` for the full list. In addition to Flint's own subcommands (`-
 - `--port`, `--world`, `--universe` — override `flint.toml` for the current run.
 - `--forceUpgrade` — upgrade every chunk of an older world across all cores before startup; `--eraseCache` also clears cached heightmaps and lighting; `--recreateRegionFiles` rewrites region files cleanly without fragmentation using `region_file_compression` (`src/world/optimize.rs`).
 - `--bonusChest`, `--demo`, `--safeMode`, `--initSettings` (writes `flint.toml` and exits), `--pidFile`, `--nogui`. (`--serverId` and `--jfrProfile` are accepted with an informational notice.)
+
+### Server Count (bStats) <a id="bstats"></a>
+
+Flint uses [bStats](https://bstats.org) to count how many servers run it (`src/bstats.rs`). This is on by default, and a server says so in its log the first time. To turn it off, set `enabled = false` under `[bstats]` in `flint.toml` and restart, or set `DO_NOT_TRACK=1` in the environment.
+
+Each report holds a random ID made for this server, the number of players online, Flint's version, and the operating system, its version, the processor architecture and the number of cores. It holds no player names, IP addresses, chat, world data or settings. bStats works out the country from the address the report comes from, and shows the totals to everybody. To see exactly what is sent, set `log_reports = true`.
+
+The first report goes out 3 to 6 minutes after the start, the second up to 30 minutes later, and then one every 30 minutes. A report that fails is dropped. The ID is kept in `bstats-id.txt` in the server's folder; if you copy that folder to run a second server, delete the file in the copy.
+
+Builds you compile yourself never report, and neither do servers started by `--test-plugin` or where the environment variable `CI` is set, so that test servers aren't counted.
 
 ### Hardware Auto-Tuning <a id="fitting-the-machine"></a>
 
@@ -344,7 +358,7 @@ Flint relies heavily on differential testing against Mojang's official servers r
 
 ```text
 src/
-  main.rs, config.rs, config/, start.rs, logger.rs, logfile.rs, files.rs, rcon.rs, query.rs
+  main.rs, config.rs, config/, start.rs, logger.rs, logfile.rs, files.rs, rcon.rs, query.rs, bstats.rs
   watchdog.rs, wall.rs
   terminal/          interactive console editor, Tab completion, command history
   command/           vanilla command tree, Brigadier parser, selectors, SNBT

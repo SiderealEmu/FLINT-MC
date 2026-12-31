@@ -193,6 +193,7 @@ pub struct Config {
     pub history: crate::history::Settings,
     pub skins: SkinsConfig,
     pub looks: LooksConfig,
+    pub bstats: crate::bstats::Settings,
     /// What the file says that Flint knows nothing of, to be told at the start.
     #[serde(skip)]
     pub remarks: Vec<String>,
@@ -799,6 +800,7 @@ impl Default for Config {
             history: Default::default(),
             skins: SkinsConfig::default(),
             looks: LooksConfig::default(),
+            bstats: Default::default(),
             remarks: Vec::new(),
             news: Vec::new(),
             left: Left::default(),
@@ -1340,6 +1342,16 @@ geyser_lookup = true
 offline_lookup = false
 # Folder for downloaded and signed skins.
 cache = "cache/skins"
+
+# How many servers run Flint: every half hour this one tells bStats (https://bstats.org) that it is
+# there, with a random number of its own, how many players are online, Flint's version, and the
+# machine's system, architecture and number of cores. bStats notes the country it comes from. No
+# names, addresses, chat or anything of the world, and everybody can see the sums there.
+[bstats]
+# false: nothing is sent.
+enabled = true
+# Write each report into the log, to see what is sent.
+log_reports = false
 "#;
 
 /// A comma-separated list of ids (vanilla's trimming splitter); empty entries are dropped.

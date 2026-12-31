@@ -342,6 +342,9 @@ allow_flight = true
 max_tick_time = 0
 fit_to_machine = false
 
+[bstats]
+enabled = false
+
 [tuning]
 adaptive = false
 

@@ -22,6 +22,68 @@ pub fn processor() -> String {
     if name.is_empty() { format!("{} processor", std::env::consts::ARCH) } else { name }
 }
 
+/// The operating system and its version, by the names Java has for them ("Windows 11", "Mac OS X").
+/// Of Linux it is the kernel's number alone: what follows it can be anything its maker likes.
+pub fn system() -> (String, String) {
+    let (name, version) = running().unwrap_or_else(|| (std::env::consts::OS.into(), String::new()));
+    let number: String = version.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    (name, number.trim_end_matches('.').to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn running() -> Option<(String, String)> {
+    Some(("Linux".into(), std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default()))
+}
+
+#[cfg(target_os = "macos")]
+fn running() -> Option<(String, String)> {
+    let mut text = [0u8; 64];
+    let len = asked(c"kern.osproductversion", &mut text).unwrap_or(0);
+    Some(("Mac OS X".into(), String::from_utf8_lossy(&text[..len]).into_owned()))
+}
+
+#[cfg(windows)]
+fn running() -> Option<(String, String)> {
+    /// OSVERSIONINFOEXW.
+    #[repr(C)]
+    struct Version {
+        length: u32,
+        major: u32,
+        minor: u32,
+        build: u32,
+        platform: u32,
+        pack: [u16; 128],
+        pack_number: [u16; 2],
+        suite: u16,
+        product: u8,
+        reserved: u8,
+    }
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn RtlGetVersion(v: *mut Version) -> i32;
+    }
+    let mut v = Version { length: size_of::<Version>() as u32, major: 0, minor: 0, build: 0, platform: 0, pack: [0; 128], pack_number: [0; 2], suite: 0, product: 0, reserved: 0 };
+    // SAFETY: `v` is what the function fills in, and says how long it is.
+    if unsafe { RtlGetVersion(&mut v) } != 0 {
+        return None;
+    }
+    // (1: a workstation. Both kinds call themselves 10.0; the build tells which it is.)
+    let name = match (v.product == 1, v.build) {
+        (true, 22000..) => "Windows 11",
+        (true, _) => "Windows 10",
+        (false, 26100..) => "Windows Server 2025",
+        (false, 20348..) => "Windows Server 2022",
+        (false, 17763..) => "Windows Server 2019",
+        (false, _) => "Windows Server 2016",
+    };
+    Some((name.into(), format!("{}.{}", v.major, v.minor)))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn running() -> Option<(String, String)> {
+    None
+}
+
 #[cfg(target_os = "linux")]
 fn installed() -> Option<u64> {
     let info = std::fs::read_to_string("/proc/meminfo").ok()?;
@@ -148,6 +210,9 @@ mod tests {
         assert!(cores() >= 1);
         assert!(memory_mb().is_some_and(|m| m > 100), "{:?}", memory_mb());
         assert!(!processor().is_empty());
+        let (name, version) = system();
+        assert!(!name.is_empty() && version.starts_with(|c: char| c.is_ascii_digit()), "{name} {version}");
+        assert!(version.chars().all(|c| c.is_ascii_digit() || c == '.'), "{version}");
     }
 
     #[test]

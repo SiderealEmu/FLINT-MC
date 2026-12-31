@@ -26,6 +26,7 @@ static USE_SMALL_PAGES: extern "C" fn() = {
 
 mod backup;
 mod bedrock;
+mod bstats;
 mod command;
 mod config;
 mod data;
@@ -691,6 +692,7 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
         }
     }
     own_code::read_ahead();
+    let reports = bstats::start(&cfg, game.online.clone());
     // (A server that took over: once it has the world for good.)
     if let Some(h) = &history {
         h.begin(backup::came_from(&cfg.backup, std::path::Path::new(&cfg.world)));
@@ -777,6 +779,9 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
         None => true,
     };
     if handed {
+        if let Some(r) = reports {
+            r.abort();
+        }
         if let Some(by) = stop {
             let _ = stop_tx.send(by);
         }
