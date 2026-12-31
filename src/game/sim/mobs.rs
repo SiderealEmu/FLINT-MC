@@ -2587,6 +2587,7 @@ impl Sim {
         match r {
             Interact::Pass => return,
             Interact::Silent => {
+                self.click.done = true;
                 self.adv_interacted(id, target, owner_before, pe.uuid, &item);
                 self.interaction_clicked(id, target);
                 return;
@@ -2644,6 +2645,7 @@ impl Sim {
             self.run_mob_actions(&env, &region, out);
         }
         self.adv_interacted(id, target, owner_before, pe.uuid, if bare { &ItemStack::EMPTY } else { &item });
+        self.click.done = true;
         if java {
             if unforeseen {
                 self.swing_server(id);

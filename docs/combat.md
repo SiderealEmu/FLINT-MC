@@ -45,6 +45,7 @@ Shared across both rulesets: armor/toughness formula, Fire Aspect, durability we
 Bedrock Edition only lets shields, totems, arrows, maps, fireworks and nautilus shells into the off hand. With `bedrock_offhand = "java"` Flint turns on the game's own "Off-hand Parity" (an experiment Mojang added in 1.26.70), and Bedrock players get what Java players have:
 
 - Any item can be moved into the off hand's slot in the inventory, and blocks, food and tools are used from there.
+- As on Java, the button that uses things tries the main hand first, and the off hand only if that did nothing: a crafting table opens and the torch in the other hand is not placed.
 - A button swaps the two hands: F on a keyboard, the left face button on a controller (X on an Xbox).
 - With Java's look on (`[looks]`), the empty slot shows a hand and not a shield.
 

@@ -1123,17 +1123,21 @@ impl Conn {
         let _block = r.uvar()?;
         let _prediction = r.u8()?;
         let _cooldown = r.u8()?;
-        if !(0..9).contains(&slot) {
-            return Ok(());
+        let hand = hand.min(1);
+        // (With the off hand the slot in the hotbar means nothing.)
+        if hand == 0 {
+            if !(0..9).contains(&slot) {
+                return Ok(());
+            }
+            self.game.send(ToGame::SelectSlot { id: self.id, slot: slot as u8 });
         }
-        self.game.send(ToGame::SelectSlot { id: self.id, slot: slot as u8 });
         // A click on an item frame's block is a click on the frame.
-        if action == 0 && self.frame_click((x, y, z)) {
+        if action == 0 && self.frame_click((x, y, z), hand) {
             return Ok(());
         }
         match action {
-            0 if face <= 5 => self.game.send(ToGame::UseItemOn { id: self.id, hand: hand.min(1), x, y, z, face, cursor, sneaking: self.sneaking, seq: 0 }),
-            1 => self.game.send(ToGame::UseItem { id: self.id, hand: hand.min(1), seq: 0 }),
+            0 if face <= 5 => self.game.send(ToGame::UseItemOn { id: self.id, hand, x, y, z, face, cursor, sneaking: self.sneaking, seq: 0 }),
+            1 => self.game.send(ToGame::UseItem { id: self.id, hand, seq: 0 }),
             // "Use as attack": a spear's jab.
             3 => self.game.send(ToGame::Stab { id: self.id }),
             _ => {}

@@ -1466,6 +1466,7 @@ impl Sim {
             })
             .unwrap_or(true);
         if !ok {
+            self.click.refused = true;
             if let Some(b) = block {
                 self.restore_blocks(id, &Self::around(b));
             }
@@ -1672,6 +1673,7 @@ impl Sim {
         let (Some(p), Some(e)) = (self.api_player(id), self.api_entity(target)) else { return true };
         let ok = self.with_plugins(|rt, h| rt.on_interact_entity(h, &p, &e, api_hand(hand))).unwrap_or(true);
         if !ok {
+            self.click.refused = true;
             // Their client may have used up the item it clicked with.
             if let Some(p) = self.players.get_mut(&id) {
                 let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
