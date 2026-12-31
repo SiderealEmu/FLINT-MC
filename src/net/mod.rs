@@ -3,6 +3,7 @@ pub mod buf;
 pub mod deflate;
 pub mod door;
 mod lately;
+pub mod line;
 pub mod pace;
 pub mod pack;
 pub mod pieces;

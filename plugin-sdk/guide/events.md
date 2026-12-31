@@ -790,3 +790,43 @@ fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) 
   with it, at a reload too.
 - The example `survey` counts every block of the land around a player with them. Tested with
   scripted clients of both editions.
+
+## Players far apart, on several cores
+
+Players who are far from each other have nothing to do with each other for a while. Flint cuts a world into
+areas then, and several cores work on them at the same time. You need not do anything for that, and what your
+plugin does stays in order, as if there were one core.
+
+**Most calls have to do with one area or none and stop nobody:** nearly all that is about one player, one entity, one
+block or what is up to so far from a place, such as `get_player`, `give_item`, `set_block`, `entities_near`,
+`raycast`, `drop_item`, `play_sound`, `spawn_particle`. `entities` and `select` ask one area after the other: that
+takes longer the more entities there are in the world, but it does not put the areas together.
+
+**Some calls need the whole world in one piece.** All areas are put together for them and cut again in the next
+tick, which takes a busy server tens of milliseconds, whatever the call itself does. Now and then that is no
+matter: when somebody types a command, at the start, every few minutes. In every tick, or every second,
+it is what makes a server with your plugin slow, and Flint leaves the world in one piece for a while
+when it happens too often. So for what a plugin does all the time:
+
+| Needs the whole world | Do this instead |
+| --- | --- |
+| `run_command`, `run_quietly`, `run_command_as` | the call for it: `set_block`, `give_item`, `add_effect`, `teleport`, `play_sound`... These commands stop nobody: `execute if entity @e[...]` that only counts, `summon` of an item, an experience orb, TNT or a falling block, `advancement grant <name> only <id>` when it gives nothing |
+| `fill_blocks`, `set_blocks`, `place_template`, `place_building` and the other calls that build, `set_biome`, `explode` | `set_block` for a few blocks; what is large, once and not again and again |
+| `spawn_structure`, `lift_structure`, `land_structure`, and `move_structure` with 0 ticks | `move_structure` with 1 tick or more for one that moves |
+| `spawn_entity` of an item, an experience orb, TNT or a falling block | `drop_item` for items; all other entities stop nobody |
+| `teleport` of a player, or of anything over a long way | `set_velocity` or `walk_to` for what is to go somewhere near |
+| `damage` with an attacker | `damage` without one, where nobody is to blame |
+| `load_chunk`, `hold_chunks`, `release_chunks`, `follow_blocks` | once for a place, not each time you look at it |
+| `set_score` and the other calls for scores, teams and groups | only when the number is another one than before. A sidebar that each player has of their own (`set_sidebar`) stops nobody |
+| `show_menu`, `show_form`, `close_menu` | open a menu once, and change what is in it with `set_menu_item` and `set_menu_title` |
+| `set_name_tag`, `set_game_mode`, `set_flight`, `hide_player`, `show_player` | only when it changes |
+| `statistic_of`, `get_known_player`, `known_players`, `get_away_player`, `bans` and the like | ask once and keep the answer; `statistic` for somebody who is online |
+| `set_time_of_day`, `set_weather`, `set_game_rule`, `set_border` | once; for one player's eyes `set_player_time`, `set_player_weather` and `set_player_clock` |
+
+**Some things keep the world in one piece for as long as they last:** a [disguise](players.md#disguises), a
+[mark on the locator bar](screens.md#marks-on-the-locator-bar), a [scene](screens.md#scenes-the-camera-and-the-dark), an
+[animation of a player](players.md#animations-for-players), cracks in a block that a plugin shows. Take them away when
+nobody needs them any more.
+
+An `on_block_change` that hears of every change makes the areas wait for each other too: say [which ones you
+need](#only-the-changes-you-need), with `afterwards()` where you only want to know.
