@@ -236,6 +236,12 @@ fn plants_that_need_a_place_are_not_put_anywhere() {
     s.command_setblock(top, "air");
     place_at(&mut s, id, "weeping_vines", B, 1);
     assert_eq!(block(&s, top), "air");
+    // A vine that has all the sides there are takes no other: nothing is used up.
+    for left in [1, 2] {
+        place_at(&mut s, id, "vine", B, 5);
+        assert!(block(&s, [1, -60, 0]).contains("east=false,north=false,south=false,up=false,west=true"));
+        assert_eq!(held(&s, id), ("vine", left));
+    }
 }
 
 #[test]

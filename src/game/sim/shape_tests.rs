@@ -92,6 +92,7 @@ fn things_lean_on_a_piston_that_pulls_back() {
         s.set_block_flags(at([0, 1, 1]), ids::AIR, fl::ALL);
         s.neighbor_changed(at([0, 1, 0]), 0);
         assert_eq!(name(&s, [0, 1, 0]), above);
+        assert!(s.snow_survives(at([0, 1, 0])), "snow falls onto it too");
         s.run(4);
         assert_eq!((name(&s, [0, 0, 0]), name(&s, [0, 1, 0])), ("piston", above));
     }
