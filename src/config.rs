@@ -293,11 +293,13 @@ pub struct CombatConfig {
     pub block_reach_buffer: f64,
     /// How Bedrock players see the attack cooldown: "actionbar", "title" or "off".
     pub bedrock_cooldown_indicator: String,
+    /// What Bedrock players may hold in the off hand: "java" (anything) or "bedrock".
+    pub bedrock_offhand: String,
 }
 
 impl Default for CombatConfig {
     fn default() -> Self {
-        Self { rules: "java".into(), attack_cooldown: None, sweep_attacks: None, weapon_damage: None, critical_hits: None, knockback: None, entity_reach_buffer: 3.0, block_reach_buffer: 1.0, bedrock_cooldown_indicator: "actionbar".into() }
+        Self { rules: "java".into(), attack_cooldown: None, sweep_attacks: None, weapon_damage: None, critical_hits: None, knockback: None, entity_reach_buffer: 3.0, block_reach_buffer: 1.0, bedrock_cooldown_indicator: "actionbar".into(), bedrock_offhand: "bedrock".into() }
     }
 }
 
@@ -342,6 +344,7 @@ impl CombatConfig {
             "off" | "none" | "false" => Indicator::Off,
             other => return Err(format!("[combat] bedrock_cooldown_indicator = \"{other}\": expected \"actionbar\", \"title\" or \"off\"")),
         };
+        r.any_offhand = flavor("bedrock_offhand", &self.bedrock_offhand)? == Flavor::Java;
         Ok(r)
     }
 }
@@ -1267,6 +1270,13 @@ block_reach_buffer = 1.0
 # see Java's sword fill up (see [looks]). Without that pack, Flint draws dots: "actionbar"
 # (above the hotbar) or "title" (under the crosshair). "off": neither the sword nor the dots.
 bedrock_cooldown_indicator = "actionbar"
+# What Bedrock players can put into the off hand (the shield slot of the inventory):
+#   "bedrock" - what Bedrock Edition lets them: shields, totems, arrows, maps, fireworks.
+#   "java"    - anything, as on Java Edition, by moving it into the slot in the inventory. Blocks
+#               can be placed and items used from there, and the button that swaps the two hands
+#               works (F on a keyboard; on a controller the left face button: X on an Xbox).
+# "java" turns on "Off-hand Parity", which Mojang calls an experiment. The change takes a restart.
+bedrock_offhand = "bedrock"
 
 # Looks across editions: a small resource pack gives one edition's players the other's look,
 # so that what they see fits the rules above. It is made on this server from Mojang's own
@@ -1499,6 +1509,16 @@ mod tests {
         assert_eq!(read("[combat]\nrules = \"bedrock\"\n[looks]\nstyle = \"java\"\nattack_indicator = \"hotbar\""), Ok((Some(Style::Java), SwordPlace::Hotbar)));
         assert_eq!(read("[looks]\nstyle = \"off\"").unwrap().0, None);
         assert!(read("[looks]\nstyle = \"pocket\"").is_err() && read("[looks]\nattack_indicator = \"left\"").is_err());
+    }
+
+    #[test]
+    fn anything_goes_into_the_off_hand_only_when_asked_for() {
+        let read = |text: &str| toml::from_str::<Config>(text).unwrap().combat.rules().map(|r| r.any_offhand);
+        for text in ["", DEFAULT_FILE, "[combat]\nrules = \"java\"", "[combat]\nbedrock_offhand = \"bedrock\""] {
+            assert_eq!(read(text), Ok(false));
+        }
+        assert_eq!(read("[combat]\nrules = \"bedrock\"\nbedrock_offhand = \"Java\""), Ok(true));
+        assert!(read("[combat]\nbedrock_offhand = \"any\"").is_err());
     }
 
     #[test]

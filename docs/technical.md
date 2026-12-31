@@ -182,6 +182,7 @@ rules = "java"            # java | bedrock (individual rules can also be overrid
 entity_reach_buffer = 3.0 # extra reach tolerance for latency (blocks)
 block_reach_buffer = 1.0
 bedrock_cooldown_indicator = "actionbar" # fallback when pack is declined: actionbar | title | off
+bedrock_offhand = "bedrock"  # "java": Bedrock players hold anything in the off hand
 
 [anticheat]               # physics-based anti-cheat (docs/anti-cheat.md)
 enabled = true

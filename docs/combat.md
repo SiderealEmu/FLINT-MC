@@ -16,6 +16,7 @@ rules = "java"                 # "java" (default) or "bedrock"
 entity_reach_buffer = 3.0      # latency reach buffer for entity hits (blocks)
 block_reach_buffer = 1.0       # latency reach buffer for block interaction (blocks)
 bedrock_cooldown_indicator = "actionbar"   # fallback without pack: "actionbar", "title", or "off"
+bedrock_offhand = "bedrock"    # "java": Bedrock players hold anything in the off hand (see below)
 
 [looks]
 style = "rules"                # resource pack UI/visuals: "rules", "java", "bedrock", or "off"
@@ -38,6 +39,16 @@ attack_indicator = "auto"      # Bedrock placement under Java rules: "auto", "cr
 | **Shield block** | No attacker recoil | Knocks attacker back (0.6 horizontal, 0.4 upward) |
 
 Shared across both rulesets: armor/toughness formula, Fire Aspect, durability wear, 5-tick shield raise delay, 5-second axe shield disable, spear jab/charge (including spear-charging mobs), mace smash, difficulty scaling for mob-to-player damage, and reach checks.
+
+## The Off Hand on Bedrock
+
+Bedrock Edition only lets shields, totems, arrows, maps, fireworks and nautilus shells into the off hand. With `bedrock_offhand = "java"` Flint turns on the game's own "Off-hand Parity" (an experiment Mojang added in 1.26.70), and Bedrock players get what Java players have:
+
+- Any item can be moved into the off hand's slot in the inventory, and blocks, food and tools are used from there.
+- A button swaps the two hands: F on a keyboard, the left face button on a controller (X on an Xbox).
+- With Java's look on (`[looks]`), the empty slot shows a hand and not a shield.
+
+It is off by default because Mojang still calls it an experiment. The setting is read at the start of the server.
 
 ## Server-Side Player Motion & Knockback
 

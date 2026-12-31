@@ -145,15 +145,25 @@ impl Sim {
         Ok(())
     }
 
-    /// What a tap on `target` with the main hand would do, as Bedrock's button names it
-    /// (empty: nothing, no button).
+    /// What a tap on `target` would do, as Bedrock's button names it (empty: nothing, no button):
+    /// with the main hand, or else with the off hand, where Bedrock players may use it.
     pub(super) fn interact_text(&self, id: i32, target: i32) -> &'static str {
+        let Some(p) = self.players.get(&id) else { return "" };
+        let main = self.interact_text_with(id, target, p.inv.selected);
+        if main.is_empty() && self.s.combat.any_offhand && !p.inv.slots[inventory::OFFHAND].is_empty() {
+            return self.interact_text_with(id, target, inventory::OFFHAND);
+        }
+        main
+    }
+
+    /// The same for what lies in one slot of the player's.
+    fn interact_text_with(&self, id: i32, target: i32, slot: usize) -> &'static str {
         let Some(p) = self.players.get(&id) else { return "" };
         if target == 0 || p.dead || p.gamemode == 3 {
             return "";
         }
         let Some(m) = self.mobs.list.get(&target).filter(|m| !m.removed && !m.dead) else { return "" };
-        let item = &p.inv.slots[p.inv.selected];
+        let item = &p.inv.slots[slot];
         let sneaking = p.env.sneaking;
         let uuid = p.snap.uuid;
         // Entity.interact: leads come first.

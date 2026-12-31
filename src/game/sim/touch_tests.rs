@@ -156,3 +156,18 @@ fn the_button_offers_an_owner_the_collar_and_the_armour() {
         s.mobs.list.remove(&target);
     }
 }
+
+/// With `[combat] bedrock_offhand = "java"`: what the off hand would do, where the main hand does nothing.
+#[test]
+fn the_button_asks_the_off_hand_too() {
+    let mut t = sim("touch_offhand");
+    let s = &mut *t;
+    let (id, _rx) = join(s, [8.5, -60.0, 8.5]);
+    let cow = s.summon_nbt("cow", [10.5, -60.0, 8.5], &nbt("{NoAI:1b}")).unwrap();
+    s.players.get_mut(&id).unwrap().inv.slots[inventory::OFFHAND] = ItemStack::new(crate::data::items::item_id("wheat").unwrap(), 2);
+    assert_eq!(s.interact_text(id, cow), "");
+    s.s.combat.any_offhand = true;
+    assert_eq!(s.interact_text(id, cow), "action.interact.feed");
+    hold(s, id, "bucket");
+    assert_eq!(s.interact_text(id, cow), "action.interact.milk");
+}

@@ -61,6 +61,7 @@ Individual rules can also be mixed — see [Combat & reach](combat.md).
 
 ### Audio, Skins & Joining
 
+- **Off hand:** Java players hold anything in it. Bedrock players hold what their game lets them (shields, totems, arrows, maps, fireworks), or anything with [`bedrock_offhand = "java"`](combat.md#the-off-hand-on-bedrock).
 - **Audio:** Containers (chests/barrels/shulkers) play sounds as the lid animates on Bedrock vs. immediately on Java, and sound falloff/assets follow each client's native sound definitions (**Client limit**).
 - **Skins:** Bedrock sees Java skins and capes natively. Java sees Bedrock skins once the server configures a free [MineSkin API key](skins.md#setting-it-up) (character-creator 3D models are flattened to the standard Steve/Alex model; Bedrock capes can't render on Java — **Client limit**).
 - **Versions & ports:** Java **1.20 – 26.4.1** on TCP `25565` (older Java clients see newer blocks, mobs, and [plugin additions](older-java.md#what-plugins-add) mapped as closely as their client allows); Bedrock **1.26.71** on TCP+UDP `19132`.

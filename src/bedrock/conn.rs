@@ -271,6 +271,8 @@ struct Conn {
     sock: Option<Arc<UdpSocket>>,
     link: Link,
     cfg: Arc<Config>,
+    /// The player asked to swap the two hands and has not been told yet what they hold now.
+    hands_swap: bool,
     /// The server's view distance as it is now.
     server_view: i32,
     /// Where a plugin has the compass point, instead of to the world spawn.
@@ -709,15 +711,21 @@ fn raw_stick(r: &mut Reader) -> DResult<[f32; 2]> {
     Ok([r.f32_le()?, r.f32_le()?])
 }
 
-/// The experiments that are on, and whether any ever was: none, but for blocks that need one.
-fn put_experiments(b: &mut Vec<u8>) {
-    let needed = super::custom_blocks::needs_experiment();
-    b.u32_le(needed as u32);
-    if needed {
-        b.str(super::custom_blocks::EXPERIMENT);
+/// The experiment (1.26.70) with which the game lets anything into the off hand, uses it from there
+/// and swaps the two hands. Without it Mojang's server refuses all of that, and so does the game.
+const OFFHAND_PARITY: &str = "offhand_parity";
+
+/// The experiments that are on, and whether any ever was: none, but for blocks that need one and
+/// for `[combat] bedrock_offhand`.
+fn put_experiments(b: &mut Vec<u8>, any_offhand: bool) {
+    let blocks = super::custom_blocks::needs_experiment().then_some(super::custom_blocks::EXPERIMENT);
+    let on = blocks.into_iter().chain(any_offhand.then_some(OFFHAND_PARITY));
+    b.u32_le(on.clone().count() as u32);
+    for name in on.clone() {
+        b.str(name);
         b.bool(true);
     }
-    b.bool(needed);
+    b.bool(on.count() > 0);
 }
 
 impl Conn {
@@ -733,6 +741,7 @@ impl Conn {
             sock,
             link,
             cfg,
+            hands_swap: false,
             server_view: radius,
             own_compass: None,
             game,
@@ -1463,10 +1472,16 @@ impl Conn {
         self.own_hull = super::hull::offered() && plugins;
     }
 
+    /// Whether this server lets Bedrock players hold anything in the off hand.
+    fn any_offhand(&self) -> bool {
+        self.cfg.combat.rules().is_ok_and(|r| r.any_offhand)
+    }
+
     /// ResourcePackStack: the packs the client applies, in order, which ends the pack
     /// exchange.
     fn pack_stack(&mut self) {
         let (packs, required) = self.packs();
+        let any_offhand = self.any_offhand();
         self.send(RESOURCE_PACK_STACK, |b| {
             b.bool(required);
             b.uvar(packs.len() as u32);
@@ -1476,7 +1491,7 @@ impl Conn {
                 b.str(""); // sub-pack
             }
             b.str("*"); // base game version: any, as Mojang's server sends
-            put_experiments(b);
+            put_experiments(b, any_offhand);
             b.u8(0); // editor pack types
         });
     }
@@ -1959,6 +1974,7 @@ impl Conn {
         if let Some(day) = rules.iter_mut().find(|r| r.0 == super::rules::DAY) {
             day.1 = super::rules::Rule::Bool(day_cycle);
         }
+        let any_offhand = self.any_offhand();
         let newcomers = game_type(join.default_gamemode);
         self.default_gamemode = join.default_gamemode;
         self.send(START_GAME, |b| {
@@ -1998,7 +2014,7 @@ impl Conn {
             // Game rules: every rule Mojang's server lists, so the client never falls back
             // on a default of its own. Coordinates show as on Java's F3 screen.
             super::rules::put(b, &rules);
-            put_experiments(b);
+            put_experiments(b, any_offhand);
             b.bool(false); // bonus chest
             b.bool(false); // start with map
             b.u8(1); // permissions: member
@@ -3215,6 +3231,7 @@ impl Conn {
                 self.game.send(ToGame::Swing { id: self.id, reset: true });
             }
             if has(INPUT_SWAP_OFFHAND) {
+                self.hands_swap = true;
                 self.game.send(ToGame::SwapHands { id: self.id });
             }
         }

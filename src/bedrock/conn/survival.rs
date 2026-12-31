@@ -615,11 +615,33 @@ impl Conn {
             for (i, s) in slots {
                 self.inventory_slot(*i as usize, s);
             }
+            self.hands_swapped(slots);
         }
         if let Some(c) = cursor {
             self.inventory_slot(CURSOR, c);
         }
         self.bundle_flush();
+    }
+
+    /// Mojang's server tells who swaps the two hands what each holds now, after the slots.
+    fn hands_swapped(&mut self, slots: &[(u8, ItemStack)]) {
+        if !self.hands_swap || !slots.iter().any(|(i, _)| *i as usize == inventory::OFFHAND) {
+            return;
+        }
+        self.hands_swap = false;
+        let hotbar = self.hotbar;
+        let hands = [(hotbar as usize, hotbar, 0), (inventory::OFFHAND, 1, WINDOW_OFFHAND as u8)];
+        for (i, slot, window) in hands {
+            let stack = self.inv[i].0.clone();
+            let id = self.id as u64;
+            self.send(MOB_EQUIPMENT, |b| {
+                b.uvar64(id);
+                item::write_instance(b, &stack, 0);
+                b.u8(slot);
+                b.u8(hotbar);
+                b.u8(window);
+            });
+        }
     }
 
     fn inventory_content(&mut self, window: u32, items: &[(ItemStack, i32)]) {
@@ -1048,7 +1070,7 @@ impl Conn {
                 let target = self.entity_of(r.uvar64()? as i32);
                 let action = r.zz32()?;
                 let slot = r.zz32()?;
-                r.u8()?; // hand
+                let hand = r.u8()?.min(1);
                 item::read_instance(r)?;
                 // The player's position, then the point clicked in world coordinates
                 // (armor stands tell their parts apart by its height above their feet).
@@ -1070,7 +1092,7 @@ impl Conn {
                     self.game.send(ToGame::Attack { id: self.id, target });
                 }
                 if action == 0 && target != self.id {
-                    self.game.send(ToGame::InteractEntity { id: self.id, target, hand: 0, at });
+                    self.game.send(ToGame::InteractEntity { id: self.id, target, hand, at });
                 }
                 Ok(())
             }
