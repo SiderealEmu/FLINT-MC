@@ -1996,16 +1996,19 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         out.put(key::CLOUD_CHANGE_RATE, META_T_F32, |b| b.f32_le(f32::from_bits(1)));
         out.put(key::CLOUD_CHANGE_ON_PICKUP, META_T_F32, |b| b.f32_le(f32::from_bits(1)));
         let particle = match d.get(m::AREA_EFFECT_CLOUD_PARTICLE) {
-            Value::Particle(p) => Some((p.ty, p.color)),
-            // (It carries something Bedrock's has no room for.)
-            Value::ParticleWith(all) => crate::net::buf::Reader::new(all).var().ok().map(|ty| (ty, -1)),
+            Value::Particle(p) => Some((p.ty, crate::game::effect::particle_has_color(p.ty as u16).then_some(p.color))),
+            // (Of what else one carries, Bedrock's has room for a colour.)
+            Value::ParticleWith(all) => {
+                let mut r = crate::net::buf::Reader::new(all);
+                r.var().ok().map(|ty| (ty, if cloud_colour(ty) { r.i32_be().ok() } else { None }))
+            }
             _ => None,
         };
         if let Some((ty, c)) = particle {
             if let Some(bp) = cloud_particle(ty) {
                 out.put(key::CLOUD_PARTICLE, META_T_I32, |b| b.zz32(bp));
             }
-            if crate::game::effect::particle_has_color(ty as u16) {
+            if let Some(c) = c {
                 out.put(key::EFFECT_COLOR, META_T_I32, |b| b.zz32(c));
             }
         }
@@ -2214,24 +2217,31 @@ fn in_bed(d: &Synced) -> Option<([f64; 3], f32)> {
     Some(([x + 0.5 + dx * 0.62, y + 0.6, z + 0.5 + dz * 0.62], yaw))
 }
 
-/// The Bedrock particle type a cloud shows for a Java particle (Geyser's particle mappings;
-/// gophertunnel `ParticleType` numbers).
+/// The number of the Bedrock particle a cloud shows for a Java particle. (The kinds are Geyser's
+/// particle mappings. The numbers move when Bedrock gets new particles: BDS 1.26.71 has 35 for a
+/// lingering potion's.)
 fn cloud_particle(java: i32) -> Option<i32> {
     Some(match crate::game::particle::name(java as u16) {
-        "entity_effect" | "effect" => 32, // mob_spell
-        "instant_effect" => 34,           // mob_spell_instantaneous
-        "witch" => 43,                    // witch_spell
-        "dragon_breath" => 47,
+        "entity_effect" | "effect" => 35, // mob_spell_ambient
+        "instant_effect" => 36,           // mob_spell_instantaneous
+        "dust" | "dust_color_transition" => 33, // falling_dust
+        "witch" => 45,                    // witch_spell
+        "dragon_breath" => 49,
         "smoke" => 5,
-        "large_smoke" => 10,
+        "large_smoke" => 11,
         "flame" => 8,
-        "heart" => 18,
-        "portal" => 21,
-        "note" => 42,
-        "end_rod" => 46,
-        "totem_of_undying" => 49,
+        "heart" => 20,
+        "portal" => 23,
+        "note" => 44,
+        "end_rod" => 48,
+        "totem_of_undying" => 51,
         _ => return None,
     })
+}
+
+/// Whether the first thing one of these carries is its colour.
+fn cloud_colour(java: i32) -> bool {
+    matches!(crate::game::particle::name(java as u16), "effect" | "instant_effect" | "dust" | "dust_color_transition")
 }
 
 /// Geyser's `Potion.toTippedArrowId`: a Java arrow colour to the Bedrock tipped arrow
@@ -3793,6 +3803,30 @@ mod tests {
             spawn_data: 0,
             leash: None,
         }
+    }
+
+    #[test]
+    fn a_cloud_has_the_particle_and_the_colour_bedrock_knows() {
+        use crate::game::mob::data::Particle;
+        use crate::game::particle::{by_name, parse};
+        let told = |v: Value| {
+            let mut d = Synced::new(ty::AREA_EFFECT_CLOUD);
+            d.vals[m::AREA_EFFECT_CLOUD_PARTICLE as usize] = v;
+            let all = metadata(&d, 9, [0.0; 2]);
+            [key::CLOUD_PARTICLE, key::EFFECT_COLOR].map(|k| all.entries.iter().find(|e| e.0 == k).map(|e| crate::net::buf::Reader::new(&all.values[e.2.clone()]).zz32().unwrap()))
+        };
+        let ty = |n: &str| by_name(&format!("minecraft:{n}")).unwrap();
+        // BDS 1.26.71: a lingering water bottle's.
+        let water = 0xff385dc6u32 as i32;
+        assert_eq!(told(Value::Particle(Particle { ty: ty("entity_effect") as i32, color: water })), [Some(35), Some(water)]);
+        assert_eq!(told(Value::Particle(Particle { ty: ty("flame") as i32, color: 0 })), [Some(8), None]);
+        let with = |n: &str, options: &str| {
+            let options = crate::command::snbt::parse_str(options).ok().unwrap();
+            told(Value::ParticleWith(parse(ty(n), options.as_compound()).unwrap().java.into()))
+        };
+        assert_eq!(with("dust", "{color:[0.0,0.0,1.0],scale:1.0}"), [Some(33), Some(0xff0000ffu32 as i32)]);
+        assert_eq!(with("instant_effect", "{color:[1.0,0.0,0.0]}"), [Some(36), Some(0xffff0000u32 as i32)]);
+        assert_eq!(with("block", "{block_state:\"minecraft:stone\"}"), [None, None]);
     }
 
     fn near(a: Option<[f32; 3]>, b: [f32; 3]) -> bool {
