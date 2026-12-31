@@ -2491,6 +2491,18 @@ impl Sim {
     }
 }
 
+impl Sim {
+    /// A plugin is about to look at everybody in a level, which can be done one area after the other
+    /// (`in_turn`), or not. (In a tick others have theirs right now.)
+    fn about_to_ask_of_all(&mut self, in_turn: bool) {
+        if in_turn && self.apart.is_none() {
+            self.look_over();
+        } else {
+            pl::Host::about_to_look(self);
+        }
+    }
+}
+
 /// What plugins may do, done the way the game's own commands do it.
 impl pl::Host for Sim {
     fn did(&mut self, plugin: &str, what: pl::deeds::Deed, done: bool) {
@@ -2526,12 +2538,16 @@ impl pl::Host for Sim {
         // (Players are told all kinds of things on a journey, and riders come along.)
         let alone = |s: &Sim| !s.players.contains_key(&entity) && s.riders(entity).is_empty();
         let (d, there) = (game_dim(to.dimension), [to.x, to.z]);
+        let found = self.goes_to(entity);
         if self.apart.is_some() {
-            if self.goes_to(entity) && alone(self) && self.goes_between(d, there, there) {
+            if found && alone(self) && self.goes_between(d, there, there) {
                 self.stay_in(Some(d));
                 return;
             }
-        } else if self.goes_to(entity) && alone(self) && self.dim() == d {
+        } else if !found {
+            // (It is nowhere any more, and nobody goes anywhere.)
+            return;
+        } else if alone(self) && self.dim() == d {
             let from = self.place();
             if self.goes_between(d, there, there) && self.place() == from {
                 self.stay_in(Some(d));
@@ -2552,15 +2568,36 @@ impl pl::Host for Sim {
     fn about_to_select(&mut self, selector: &str, at: pl::Location) {
         match commands::select::only_between(selector, [Some(at.x), Some(at.y), Some(at.z)]) {
             Some((from, to)) => self.about_to_look_around(at.dimension, from, to),
-            None => self.about_to_look(),
+            None => self.about_to_ask_of_all(commands::select::anywhere(selector)),
         }
     }
     fn about_to_run(&mut self, line: &str) {
+        use commands::select::{Asks, asks};
         // (The server's own commands begin in the overworld: it is entered whatever comes next.)
-        match commands::select::only_asks(line) {
-            Some((from, to)) => self.about_to_look_around(pl::Dimension::Overworld, from, to),
-            None => self.about_to_look(),
+        match asks(line) {
+            Asks::Between(from, to) => self.about_to_look_around(pl::Dimension::Overworld, from, to),
+            Asks::Near(from, to) => {
+                self.stay_in(None);
+                if self.goes_between(Dim::Overworld, from, to) {
+                    self.stay_in(Some(Dim::Overworld));
+                } else {
+                    self.about_to_ask_of_all(true);
+                }
+            }
+            Asks::OfAll => self.about_to_ask_of_all(true),
+            Asks::Grant(name, advancement) if self.apart.is_none() && self.gives_to_one_only(advancement) => {
+                self.stay_in(None);
+                if let Some(id) = self.player_by_name(name) {
+                    self.enter_player(id);
+                    self.stay_in(Some(self.dim()));
+                }
+            }
+            Asks::Grant(..) => self.about_to_look(),
+            Asks::Whatever => self.about_to_look(),
         }
+    }
+    fn about_to_list(&mut self) {
+        self.about_to_ask_of_all(true);
     }
     fn about_to_tell(&mut self, d: pl::Dimension, from: [f64; 2], to: [f64; 2]) {
         self.stay_in(None);
@@ -3527,7 +3564,12 @@ impl pl::Host for Sim {
         if !self.plug_peek(dimension) {
             return Vec::new();
         }
-        self.all_ids(false).into_iter().filter_map(|id| self.api_entity(id)).collect()
+        let d = self.dim();
+        let mut all = Vec::new();
+        self.in_each_area(d, |s| all.extend(s.placed_ids(false).into_iter().filter_map(|(place, id)| Some((place, s.api_entity(id)?)))));
+        self.stay_in(None);
+        all.sort_by_key(|e| e.0);
+        all.into_iter().map(|e| e.1).collect()
     }
 
     fn entities_near(&mut self, center: pl::Location, radius: f64) -> Vec<pl::Entity> {
@@ -3542,6 +3584,11 @@ impl pl::Host for Sim {
             return Ok(Vec::new());
         }
         let ids = self.selected(selector, [at.x, at.y, at.z], [at.yaw, at.pitch], by).map_err(|e| e.msg().to_plain())?;
+        if self.looks_over() {
+            let found = ids.into_iter().filter_map(|id| if self.goes_to(id) { self.api_entity(id) } else { None }).collect();
+            self.stay_in(None);
+            return Ok(found);
+        }
         Ok(ids.into_iter().filter_map(|id| self.in_ent_level(id, |s| s.api_entity(id))).collect())
     }
 
@@ -5423,11 +5470,15 @@ impl pl::Host for Sim {
     // ---------- commands ----------
 
     fn run_command(&mut self, line: &str) -> Vec<String> {
-        self.plug_command(line)
+        let out = self.plug_command(line);
+        self.stay_in(None);
+        out
     }
 
     fn run_quietly(&mut self, line: &str) -> Result<Vec<String>, String> {
-        self.plug_quiet_command(line)
+        let out = self.plug_quiet_command(line);
+        self.stay_in(None);
+        out
     }
 
     fn run_command_as(&mut self, id: i32, line: &str) {

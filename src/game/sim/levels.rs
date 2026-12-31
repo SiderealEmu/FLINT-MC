@@ -455,6 +455,11 @@ impl Sim {
     #[track_caller]
     pub(super) fn enter(&mut self, d: Dim) {
         let from = self.dim();
+        if self.looks_over()
+            && let Some(a) = self.areas.get(d.index()).and_then(|a| a.as_ref()?.here)
+        {
+            return self.enter_area(d, a);
+        }
         if from == d {
             if self.apart.is_none() && self.scattered(d) && !self.stays_in(d) {
                 self.be_whole(d);

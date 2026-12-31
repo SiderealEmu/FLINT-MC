@@ -4429,14 +4429,14 @@ impl server::Host for State {
 
     fn set_list_name(&mut self, player: i32, name: Option<String>) -> Result<(), Error> {
         self.here(player)?;
-        self.host().set_list_name(player, name.as_deref());
+        self.lightly().set_list_name(player, name.as_deref());
         self.did(Deed::ListName(player), name.is_some());
         Ok(())
     }
 
     fn set_list_order(&mut self, player: i32, order: i32) -> Result<(), Error> {
         self.here(player)?;
-        self.host().set_list_order(player, order);
+        self.lightly().set_list_order(player, order);
         self.did(Deed::ListOrder(player), order != 0);
         Ok(())
     }
@@ -4748,7 +4748,9 @@ impl server::Host for State {
     }
 
     fn entities(&mut self, dimension: Dimension) -> Vec<Entity> {
-        self.host().entities(dimension)
+        let host = self.host.get();
+        host.about_to_list();
+        host.entities(dimension)
     }
 
     fn entities_near(&mut self, center: Location, radius: f64) -> Vec<Entity> {
@@ -5017,7 +5019,7 @@ impl server::Host for State {
     }
 
     fn set_fighter(&mut self, id: i32, fighter: Option<Fighter>) -> Result<(), Error> {
-        Ok(self.host().set_fighter(id, fighter.as_ref())?)
+        Ok(self.touching(id).set_fighter(id, fighter.as_ref())?)
     }
 
     fn get_fighter(&mut self, id: i32) -> Option<Fighter> {
@@ -5954,7 +5956,7 @@ impl server::Host for State {
 
     fn strike_lightning(&mut self, at: Location, effect_only: bool) -> Result<(), Error> {
         a_place(at)?;
-        Ok(self.host().strike_lightning(at, effect_only)?)
+        Ok(self.around(at.dimension, [at.x, at.z], 16.0).strike_lightning(at, effect_only)?)
     }
 
     fn play_sound(&mut self, sound: String, at: Location, volume: f32, pitch: f32, only: Option<Vec<i32>>) -> Result<(), Error> {

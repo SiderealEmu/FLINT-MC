@@ -750,6 +750,8 @@ pub trait Host {
     fn about_to_touch(&mut self, _entity: i32) {}
     /// It puts an entity somewhere else.
     fn about_to_move(&mut self, _entity: i32, _to: Location) {}
+    /// About everybody in a world.
+    fn about_to_list(&mut self) {}
     /// About nothing but the block at a place.
     fn about_to_see(&mut self, _d: Dimension, _x: i32, _z: i32) {}
     /// About what is between two places (x and z), or it does something that nobody farther away

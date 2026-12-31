@@ -23,6 +23,7 @@ use crate::game::command_out::CmdEvent;
 use crate::game::mob::decor::stand;
 use crate::game::vibration::{Data, Info, Source, UseSeen, User};
 use crate::nbt::{Compound, Tag};
+use rustc_hash::FxHashMap;
 
 /// `GameEvent.Context`: who caused the event and which block state it is about.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -141,9 +142,9 @@ pub struct Listeners {
     #[cfg(test)]
     pub told: Option<Vec<&'static str>>,
     /// Listening block entities in ticking chunks.
-    pub blocks: HashMap<P, Listener>,
+    pub blocks: FxHashMap<P, Listener>,
     /// Their positions by chunk, for the dispatcher.
-    by_chunk: HashMap<(i32, i32), Vec<P>>,
+    by_chunk: FxHashMap<(i32, i32), Vec<P>>,
     /// The ones with work to do each tick: a vibration heard or travelling, sculk charges.
     active: Vec<P>,
     /// Mobs with a vibration system (`Behavior::vibration_user`), by id.

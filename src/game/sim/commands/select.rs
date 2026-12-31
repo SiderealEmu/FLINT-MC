@@ -186,11 +186,16 @@ impl Sim {
 
     /// The ids of the same.
     pub(in crate::game::sim) fn all_ids(&self, every_dim: bool) -> Vec<i32> {
+        self.placed_ids(every_dim).into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// The same with what they are in order by.
+    pub(in crate::game::sim) fn placed_ids(&self, every_dim: bool) -> Vec<((i32, u32), i32)> {
         let mut ids: Vec<((i32, u32), i32)> = if every_dim { self.players.all().map(|p| (p.online_place(), p.snap.id)).collect() } else { self.players.values().map(|p| (p.level_place(), p.snap.id)).collect() };
         ids.extend(self.entities.keys().map(|&id| ((id, 0), id)));
         ids.extend(self.mobs.list.iter().filter(|(_, m)| !m.removed).map(|(&id, _)| ((id, 0), id)));
         ids.sort_unstable();
-        ids.into_iter().map(|(_, id)| id).collect()
+        ids
     }
 
     /// Those of the active level that stand no farther than `radius` from a place, in the same
@@ -568,7 +573,7 @@ impl Sim {
 
     /// Whether anybody but players may have a tag in a level.
     fn tag_there(&self, d: Dim, tag: &str) -> bool {
-        if d == self.dim() {
+        if d == self.dim() && !self.looks_over() {
             return self.mobs.list.may_have_tag(tag) || self.entities.may_have_tag(tag);
         }
         self.scattered(d) || self.levels[d.index()].as_ref().is_some_and(|l| l.mobs.list.may_have_tag(tag) || l.entities.may_have_tag(tag))
@@ -592,6 +597,21 @@ impl Sim {
 
     /// `find_here`, or what is kept of the last times (roster.rs).
     fn find(&mut self, look: &Look, every_dim: bool, found: &mut Vec<Hit>) {
+        if self.looks_over() && self.scattered(self.dim()) && !every_dim {
+            // Each area's own, put in the order they have in the whole level.
+            let (at, room) = (self.place(), look.limit - found.len());
+            let mut all: Vec<((i32, u32), Hit)> = Vec::new();
+            self.in_each_area(at.0, |s| {
+                // (The chunk asked for last was another area's.)
+                look.land.set(NOWHERE);
+                let mut some = Vec::new();
+                s.find_here(look, false, &mut some);
+                all.extend(some.into_iter().map(|h| (s.seen(h.id).map_or((h.id, 0), |e| e.place()), h)));
+            });
+            self.go_back(at);
+            all.sort_by_key(|h| h.0);
+            return found.extend(all.into_iter().take(room).map(|h| h.1));
+        }
         #[cfg(test)]
         let before = found.clone();
         // (What is kept is of a whole level.)
@@ -1570,13 +1590,60 @@ pub(in crate::game::sim) fn only_between(selector: &str, from: [Option<f64>; 3])
     from.iter().chain(&to).all(|v| v.abs() < 3.0e7).then_some((from, to))
 }
 
-/// The same for a command of the server's that does nothing but ask whether there is an entity in the
-/// overworld: `execute [in minecraft:overworld] if entity @e[x=.., z=.., distance=..]`.
-pub(in crate::game::sim) fn only_asks(line: &str) -> Option<([f64; 2], [f64; 2])> {
-    let rest = line.strip_prefix('/').unwrap_or(line).strip_prefix("execute ")?;
-    let rest = rest.strip_prefix("in minecraft:overworld ").or(rest.strip_prefix("in overworld ")).unwrap_or(rest);
-    let selector = rest.strip_prefix("if entity ").or(rest.strip_prefix("unless entity "))?;
-    only_between(selector, [None; 3])
+/// Whether a selector is about everybody in a level, or in all of them, and can be answered by looking
+/// at one area after the other.
+pub(in crate::game::sim) fn anywhere(selector: &str) -> bool {
+    let mut r = crate::command::reader::Reader::new(selector);
+    let Ok(sel) = crate::command::selector::parse(&mut r, true) else { return false };
+    let of_all = !sel.current && matches!(sel.target, Target::Selector(_)) && sel_aabb(&sel, [0.0; 3]).is_none();
+    // (A predicate may ask about anything.)
+    !r.can_read() && of_all && !sel.filters.iter().any(|f| matches!(f, Filter::Predicate(..)))
+}
+
+/// What a command of the server's has to do with, if that is known before it runs.
+#[derive(Debug, PartialEq)]
+pub(in crate::game::sim) enum Asks<'a> {
+    /// What is between two places (x and z) of the overworld, and nothing else feels it.
+    Between([f64; 2], [f64; 2]),
+    /// The same, but it only asks whether anybody is there.
+    Near([f64; 2], [f64; 2]),
+    /// It looks at everybody (`anywhere`), or at nobody at all.
+    OfAll,
+    /// One player gets an advancement.
+    Grant(&'a str, &'a str),
+    Whatever,
+}
+
+/// The commands that plugins run all the time: is there such an entity, let a block fly, give somebody
+/// an advancement.
+pub(in crate::game::sim) fn asks(line: &str) -> Asks<'_> {
+    let line = line.strip_prefix('/').unwrap_or(line);
+    if line == "difficulty" {
+        return Asks::OfAll;
+    }
+    if let Some(rest) = line.strip_prefix("advancement grant ") {
+        let words: Vec<&str> = rest.split(' ').collect();
+        return if let [name, "only", what] = words[..] && !name.starts_with('@') { Asks::Grant(name, what) } else { Asks::Whatever };
+    }
+    let in_it = line.strip_prefix("execute ").map(|r| r.strip_prefix("in minecraft:overworld ").or(r.strip_prefix("in overworld ")).unwrap_or(r));
+    if let Some(selector) = in_it.and_then(|r| r.strip_prefix("if entity ").or(r.strip_prefix("unless entity "))) {
+        return match only_between(selector, [None; 3]) {
+            Some((from, to)) => Asks::Near(from, to),
+            None if anywhere(selector) => Asks::OfAll,
+            None => Asks::Whatever,
+        };
+    }
+    in_it.map_or(Some(line), |r| r.strip_prefix("run ")).and_then(summons).map_or(Asks::Whatever, |at| Asks::Between(at, at))
+}
+
+/// Where a `summon` puts an item, an orb, lit TNT or a falling block that is new and has no riders.
+fn summons(line: &str) -> Option<[f64; 2]> {
+    let mut words = line.strip_prefix("summon ")?.splitn(5, ' ');
+    let kind = words.next()?;
+    let light = matches!(kind.strip_prefix("minecraft:").unwrap_or(kind), "item" | "experience_orb" | "tnt" | "falling_block");
+    let [x, _, z] = [words.next()?, words.next()?, words.next()?].map(|w| w.parse::<f64>().ok().filter(|v| v.abs() < 3.0e7));
+    let data = words.next().unwrap_or_default();
+    (light && !data.contains("UUID") && !data.contains("Passengers")).then_some([x?, z?])
 }
 
 /// Whether vanilla's search of a box ends in an error. It goes through the chunk sections of the box

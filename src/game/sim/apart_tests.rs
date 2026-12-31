@@ -855,20 +855,44 @@ fn questions_about_a_place_keep_the_areas() {
         (0.5, "@e[type=armor_stand,x=1200,distance=..9.0]", 1, true),
         // (Somewhere between the areas there is an edge.)
         (600.5, "@e[type=armor_stand,distance=..700]", 3, false),
-        (0.5, "@e[type=armor_stand]", 3, false),
+        // (And these ask one area after the other.)
+        (0.5, "@e[type=armor_stand]", 3, true),
+        (0.5, "@e[type=armor_stand,limit=2]", 2, true),
+        (700.5, "@e[type=armor_stand,sort=nearest,limit=1]", 1, true),
+        (0.5, "@e", 5, true),
+        (0.5, "@a", 2, true),
+        (0.5, "@s", 0, false),
     ] {
         split(&mut s);
         s.about_to_select(selector, to(x));
-        assert_eq!(Host::select(&mut *s, selector, to(x), None).unwrap().len(), many, "{selector}");
+        let ids = |s: &mut Sim| Host::select(s, selector, to(x), None).unwrap().iter().map(|e| (e.id, e.location.x.to_bits())).collect::<Vec<_>>();
+        let found = ids(&mut s);
         s.has_looked();
-        assert_eq!(s.scattered(Dim::Overworld), stays, "{selector}");
+        assert_eq!((found.len(), s.scattered(Dim::Overworld)), (many, stays), "{selector}");
+        s.all_whole();
+        assert_eq!(found, ids(&mut s), "{selector}");
     }
+    split(&mut s);
+    s.about_to_list();
+    let ids = |s: &mut Sim| Host::entities(s, Dimension::Overworld).iter().map(|e| e.id).collect::<Vec<_>>();
+    let found = ids(&mut s);
+    s.has_looked();
+    assert!(found.len() == 5 && s.scattered(Dim::Overworld));
+    s.all_whole();
+    assert_eq!(found, ids(&mut s));
     for (line, many, stays) in [
         ("execute if entity @e[type=armor_stand,x=4,y=-60,z=8,distance=..9]", 2, true),
         ("execute in minecraft:overworld if entity @e[type=armor_stand,x=1200,y=-60,z=8,distance=..9]", 1, true),
         ("execute if entity @e[type=armor_stand,x=1200,y=-60,z=8,distance=..9] run say hello", 0, false),
         ("execute if entity @e[type=armor_stand,distance=..9]", 0, false),
-        ("execute if entity @e[type=armor_stand]", 3, false),
+        ("execute if entity @e[type=armor_stand]", 3, true),
+        ("execute if entity @e[type=armor_stand,x=600,y=-60,z=8,distance=..700]", 3, true),
+        ("execute unless entity @e[type=pig]", 0, true),
+        ("execute as @e[type=armor_stand] if entity @s", 0, false),
+        ("difficulty", 0, true),
+        ("advancement grant p1000 only story/root", 0, true),
+        ("summon minecraft:falling_block 1200.5 -50 0.5 {Time:1}", 0, true),
+        ("execute in minecraft:overworld run summon item 0.5 -50 0.5 {Item:{id:stone},Passengers:[]}", 0, false),
     ] {
         split(&mut s);
         // (They are kept from the third time on in a level that is whole: never in an area.)

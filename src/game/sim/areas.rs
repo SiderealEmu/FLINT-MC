@@ -32,6 +32,8 @@ pub(super) struct Deal<'a> {
     pub land: &'a dyn Fn((i32, i32)) -> Option<usize>,
     /// The entities and players that go somewhere else.
     pub who: FxHashMap<i32, usize>,
+    /// Everything and everybody goes there (and `land` and `who` say nothing else).
+    pub all: Option<usize>,
 }
 
 impl Deal<'_> {
@@ -42,7 +44,7 @@ impl Deal<'_> {
 
     #[inline]
     pub fn one(&self, id: i32) -> Option<usize> {
-        self.who.get(&id).copied()
+        self.all.or_else(|| self.who.get(&id).copied())
     }
 
     /// What of a map is about places.
@@ -52,6 +54,15 @@ impl Deal<'_> {
 
     /// The same for a map by something else.
     pub fn keyed<K: Eq + Hash, V, S: BuildHasher>(&self, from: &mut HashMap<K, V, S>, whose: impl Fn(&K) -> Option<usize>, to: &mut Levels, there: fn(&mut Level) -> &mut HashMap<K, V, S>) {
+        if let Some(a) = self.all {
+            let there = there(here(to, a));
+            if there.is_empty() {
+                std::mem::swap(there, from);
+            } else {
+                there.extend(from.drain());
+            }
+            return;
+        }
         for (k, v) in from.extract_if(|k, _| whose(k).is_some()) {
             let a = whose(&k).expect("it goes");
             there(here(to, a)).insert(k, v);
@@ -93,12 +104,46 @@ pub(super) fn here(to: &mut Levels, a: usize) -> &mut Level {
 
 impl Level {
     /// Everything on land that others have from now on, and everybody there, goes to them. `land`
-    /// says who has a chunk; `players` are those who go along, with where they go.
-    pub(super) fn hand_over(&mut self, land: &dyn Fn((i32, i32)) -> Option<usize>, players: &[(i32, usize)], to: &mut Levels) {
-        let mut deal = Deal { land, who: players.iter().copied().collect() };
+    /// says who has a chunk; `players` are those who go along, with where they go. `all`: nothing
+    /// stays here, and that is where it goes.
+    pub(super) fn hand_over(&mut self, land: &dyn Fn((i32, i32)) -> Option<usize>, players: &[(i32, usize)], all: Option<usize>, to: &mut Levels) {
+        let mut deal = Deal { land, who: players.iter().copied().collect(), all };
+        match all {
+            Some(a) => {
+                let there = here(to, a);
+                there.mobs.list.adopt(self.mobs.list.hand_all());
+                there.entities.adopt(self.entities.hand_all());
+            }
+            None => self.hand_over_entities(&mut deal, to),
+        }
+        let deal = &deal;
+        self.containers.hand_over(deal, to);
+        deal.map(&mut self.openers, to, |l| &mut l.openers);
+        self.tickers.hand_over(deal, to);
+        self.containers.in_order(&self.tickers);
+        self.ticking.retain(|p| deal.at(*p).map(|a| here(to, a).ticking.insert(*p)).is_none());
+        self.eng.hand_over(deal, to);
+        self.mobs.hand_over(deal, to);
+        self.bx.hand_over(deal, to);
+        if let Some(a) = land((0, 0))
+            && self.fight.is_some()
+        {
+            here(to, a).fight = self.fight.take();
+        }
+        for l in to.iter_mut().flatten() {
+            l.any_moved |= self.any_moved;
+            l.look_again();
+        }
+        self.look_again();
+    }
+
+    /// Those on land that others have go to them, and are noted in `deal`.
+    fn hand_over_entities(&mut self, deal: &mut Deal, to: &mut Levels) {
+        let land = deal.land;
         // Whoever sits on something goes where that goes, whatever chunk they are in.
         let chunk = |p: [f64; 3]| (p[0].floor() as i32 >> 4, p[2].floor() as i32 >> 4);
         let mut seated: Vec<(i32, i32)> = Vec::new();
+        deal.who.reserve(self.mobs.list.len() + self.entities.len());
         for (&id, m) in self.mobs.list.iter() {
             match m.vehicle {
                 Some(v) => seated.push((id, v)),
@@ -132,25 +177,6 @@ impl Level {
             there.mobs.list.adopt(self.mobs.list.hand_out(of()));
             there.entities.adopt(self.entities.hand_out(of()));
         }
-        let deal = &deal;
-        self.containers.hand_over(deal, to);
-        deal.map(&mut self.openers, to, |l| &mut l.openers);
-        self.tickers.hand_over(deal, to);
-        self.containers.in_order(&self.tickers);
-        self.ticking.retain(|p| deal.at(*p).map(|a| here(to, a).ticking.insert(*p)).is_none());
-        self.eng.hand_over(deal, to);
-        self.mobs.hand_over(deal, to);
-        self.bx.hand_over(deal, to);
-        if let Some(a) = land((0, 0))
-            && self.fight.is_some()
-        {
-            here(to, a).fight = self.fight.take();
-        }
-        for l in to.iter_mut().flatten() {
-            l.any_moved |= self.any_moved;
-            l.look_again();
-        }
-        self.look_again();
     }
 
     /// Nothing that was worked out about who and what is here holds any more.
@@ -196,6 +222,9 @@ pub(super) struct Looks {
     /// Between two ticks: what a plugin does right now has to do with the active area of this level
     /// and nothing else, so `enter` leaves the areas alone.
     stay: Option<Dim>,
+    /// Between two ticks: a plugin asks about everybody in a level, and whoever answers goes through
+    /// its areas one by one. So `enter` leaves the areas of all levels alone.
+    over: bool,
 }
 
 /// Mobs of other areas, as natural spawning counts them (`mobs/spawner.rs`).
@@ -327,7 +356,7 @@ impl Areas {
         let split = self.split.clone();
         let land = |c: (i32, i32)| Some(split.area(ChunkPos { x: c.0, z: c.1 })).filter(|&a| a > 0);
         let away: Vec<_> = players.iter().copied().filter(|p| p.1 > 0).collect();
-        all.hand_over(&land, &away, &mut self.parts);
+        all.hand_over(&land, &away, None, &mut self.parts);
         forced.hand_over(land, &mut self.forced);
         all.world.clone_from(&self.worlds[0]);
         self.whole.count_anew();
@@ -378,7 +407,7 @@ impl Areas {
         let mut forced = std::mem::take(&mut self.forced[0]);
         for a in 1..self.parts.len() {
             let mut l = self.parts[a].take().expect("nobody has its turn");
-            l.hand_over(&|_| Some(0), players, std::slice::from_mut(&mut all));
+            l.hand_over(&|_| Some(0), players, Some(0), std::slice::from_mut(&mut all));
             here(std::slice::from_mut(&mut all), 0).after(&mut l);
             self.parts[a] = Some(l);
             self.forced[a].hand_over(|_| Some(0), std::slice::from_mut(&mut forced));
@@ -753,7 +782,18 @@ impl Sim {
 
     /// Say that what comes has to do with nothing but the active area of this level.
     pub(super) fn stay_in(&mut self, d: Option<Dim>) {
-        self.looks.stay = d;
+        (self.looks.stay, self.looks.over) = (d, false);
+    }
+
+    /// Say that what comes only looks, and that it does so in each area of a level (`in_each_area`).
+    pub(super) fn look_over(&mut self) {
+        debug_assert!(self.apart.is_none());
+        (self.looks.stay, self.looks.over) = (None, true);
+    }
+
+    #[inline]
+    pub(super) fn looks_over(&self) -> bool {
+        self.looks.over && self.apart.is_none()
     }
 
     pub(super) fn stays_in(&self, d: Dim) -> bool {

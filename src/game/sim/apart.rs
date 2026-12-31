@@ -561,7 +561,6 @@ impl Spells {
         self.lost = self.lost * (31.0f32 / 32.0).powi((tick - self.newest).min(1000) as i32) + lost.min(1.0) / 32.0;
         self.newest = tick;
         if self.lost > most {
-            if std::env::var_os("SPELLS").is_some() { eprintln!("SPELL {tick} lost {} most {most} long {}", self.lost, self.long); }
             // (Again soon after the last time.)
             self.long = if tick < self.until + 200 { (self.long * 2).clamp(80, 640) } else { 80 };
             self.until = tick + self.long;
