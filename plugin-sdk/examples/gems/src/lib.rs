@@ -1177,8 +1177,8 @@ impl Plugin for Gems {
                     server::reply("§cThat takes a ruby knight and another mob near you");
                     return Outcome::Allow;
                 };
-                let strength = server::attribute(knight.id, "minecraft:attack_damage").unwrap_or(4.0);
-                let set = server::set_attribute(knight.id, "minecraft:attack_damage", strength * 2.0)
+                let set = knight
+                    .add_bonus("minecraft:attack_damage", "duel", AttributeChange::Multiply, 1.0)
                     .and_then(|_| server::set_attack_target(knight.id, Some(foe.id)));
                 match set {
                     Ok(()) => server::reply(&format!("§dThe knight goes after {} (entity {})", foe.kind, foe.id)),

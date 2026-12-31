@@ -377,6 +377,9 @@ fn modifiers(p: &Player, mut out: impl FnMut(u8, String, f64, u8)) {
             out(attr, format!("minecraft:{id}"), amount * (e.amplifier as f64 + 1.0), op);
         }
     }
+    for (a, m) in &p.bonuses {
+        out(*a, m.id.clone(), m.amount, m.op);
+    }
     if p.boots.soul_speed > 0 {
         for (a, amount) in soul_speed(p.boots.soul_speed) {
             out(a, "minecraft:enchantment.soul_speed/feet".into(), amount, 0);

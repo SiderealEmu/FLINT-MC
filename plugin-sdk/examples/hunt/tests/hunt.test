@@ -35,3 +35,9 @@ test Nothing is left of whoever goes
   check entity @e[type=text_display]
   Alex leaves
   check not entity @e[type=text_display]
+
+test The words go with the plugin
+  Alex runs /hunt
+  check entity @e[type=text_display]
+  console runs /plugins off hunt
+  check not entity @e[type=text_display]

@@ -121,7 +121,7 @@ if (plugin.settings && Object.getOwnPropertyDescriptor(plugin, 'settings')?.writ
 const begins = Object.getPrototypeOf(plugin.storage ?? 0) === Object.prototype && plugin.storage !== storage ? plugin.storage : {}
 if (plugin.storage === begins && Object.getOwnPropertyDescriptor(plugin, 'storage')?.writable && !Object.isFrozen(plugin)) plugin.storage = storage
 
-const folders = { block: 'block', item: 'item', 'entity-type': 'entity_type', fluid: 'fluid', biome: 'worldgen/biome', 'damage-type': 'damage_type' }
+const folders = { block: 'block', item: 'item', 'entity-type': 'entity_type', fluid: 'fluid', biome: 'worldgen/biome', 'damage-type': 'damage_type', structure: 'worldgen/structure' }
 function tagFile({ kind, tag, members }, i) {
   if (!Object.hasOwn(folders, kind)) throw new TypeError(`content.tags[${i}].kind has to be one of ${Object.keys(folders).join(', ')}`)
   const [, namespace = 'minecraft', name] = /^#?(?:([^:]*):)?(.*)$/.exec(tag)

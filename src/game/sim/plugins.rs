@@ -3056,6 +3056,14 @@ impl pl::Host for Sim {
         self.plug_set_saved(id, saved)
     }
 
+    fn is_saved(&self, id: i32) -> bool {
+        match (self.mobs.list.get(&id), self.entities.get(&id)) {
+            (Some(m), _) => !m.unsaved,
+            (None, Some(e)) => !e.unsaved(),
+            _ => true,
+        }
+    }
+
     fn seen_by(&mut self, id: i32) -> Option<Vec<String>> {
         self.plug_seen_by(id)
     }
@@ -3617,13 +3625,26 @@ impl pl::Host for Sim {
         if !self.plug_peek(at.dimension) {
             return Ok(Vec::new());
         }
-        let ids = self.selected(selector, [at.x, at.y, at.z], [at.yaw, at.pitch], by).map_err(|e| e.msg().to_plain())?;
+        let ids = self.selected(selector, [at.x, at.y, at.z], [at.yaw, at.pitch], by).map_err(|e| e.msg().to_plain());
         if self.looks_over() {
-            let found = ids.into_iter().filter_map(|id| if self.goes_to(id) { self.api_entity(id) } else { None }).collect();
+            // (Also where it is no right selector.)
+            let found = ids.map(|ids| ids.into_iter().filter_map(|id| if self.goes_to(id) { self.api_entity(id) } else { None }).collect());
             self.stay_in(None);
-            return Ok(found);
+            return found;
         }
+        let ids = ids?;
         Ok(ids.into_iter().filter_map(|id| self.in_ent_level(id, |s| s.api_entity(id))).collect())
+    }
+
+    fn count_entities(&mut self, selector: &str, at: pl::Location, by: Option<i32>) -> Result<u32, String> {
+        if !self.plug_peek(at.dimension) {
+            return Ok(0);
+        }
+        let found = self.selected(selector, [at.x, at.y, at.z], [at.yaw, at.pitch], by);
+        if self.looks_over() {
+            self.stay_in(None);
+        }
+        Ok(found.map_err(|e| e.msg().to_plain())?.len() as u32)
     }
 
     fn spawn_entity(&mut self, kind: &str, at: pl::Location, data: Option<&str>) -> Result<i32, String> {
@@ -3647,7 +3668,10 @@ impl pl::Host for Sim {
             let out = self.plug_quiet_command(&format!("execute in {} run summon minecraft:{short} {} {} {}{data}", dim.key(), at.x, at.y, at.z));
             self.enter(dim);
             return match self.entities.keys().copied().max() {
-                Some(id) if id > before => Ok(id),
+                Some(id) if id > before => {
+                    self.has_besides(id, &besides);
+                    Ok(id)
+                }
                 _ => Err(out.map_or_else(|e| e, |o| o.join(" "))),
             };
         }
@@ -3719,6 +3743,7 @@ impl pl::Host for Sim {
         let besides = in_the_games_words(kind, &mut patch)?;
         // Displays are moved often, many at a time: that needs none of the rest of them.
         if let Some(e) = self.mobs.list.get_mut(&id) && shown::glide(e, &patch) {
+            self.has_besides(id, &besides);
             return Ok(());
         }
         let mut root = self.ent_nbt(id).ok_or(pl::fails::NO_ENTITY)?;
@@ -4014,6 +4039,24 @@ impl pl::Host for Sim {
             return Err(pl::fails::NO_ENTITY.into());
         }
         self.set_attr_base(id, name, base)
+    }
+
+    fn add_bonus(&mut self, id: i32, attribute: &str, bonus: &pl::AttributeBonus) -> Result<(), String> {
+        if !self.plug_find(id) {
+            return Err(pl::fails::NO_ENTITY.into());
+        }
+        self.plug_add_bonus(id, attribute, bonus)
+    }
+
+    fn remove_bonus(&mut self, id: i32, attribute: &str, bonus: &str) -> Result<bool, String> {
+        if !self.plug_find(id) {
+            return Err(pl::fails::NO_ENTITY.into());
+        }
+        self.plug_remove_bonus(id, attribute, bonus)
+    }
+
+    fn bonuses(&mut self, id: i32, attribute: &str) -> Vec<pl::AttributeBonus> {
+        if self.plug_find(id) { self.plug_bonuses(id, attribute) } else { Vec::new() }
     }
 
     fn velocity(&mut self, id: i32) -> Option<pl::Vec3> {

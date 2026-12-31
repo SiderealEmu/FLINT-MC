@@ -399,18 +399,19 @@ Blocks and entities can be on one player's screen and on nobody else's: the outl
 they are about to build, a path to follow, words that float for them, a find that is only
 theirs.
 
-<!-- code: let outline: Vec<BlockPos>; let over: Location; self.words: String -->
+<!-- code: let outline: Vec<BlockPos>; let over: Location; let friend: Player; self.words: String -->
 ```rust
 p.show_block(pos, Some("minecraft:gold_block"))?;        // nothing in the world changes
 p.show_blocks(outline, Some("minecraft:lime_stained_glass"))?;
 p.show_block(pos, None)?;                                // the real one again
 p.show_real_blocks();                                    // everywhere
 
-let words = server::spawn_entity("minecraft:text_display", over, Some("{billboard:\"center\",text:\"Yours\"}"))?;
+// (`saved: false`: not left behind in the world.)
+let data = format!("{{billboard:'center',text:'Yours',saved:false,seenBy:['{}']}}", p.uuid);
+let words = server::spawn_entity("minecraft:text_display", over, Some(&data))?;
 let words = server::get_entity(words).ok_or("gone")?;
-words.show_only_to(&[&p.uuid])?;
-words.set_saved(false)?;                                 // not left behind in the world
-self.words = words.uuid;                                 // server::entity_by_uuid finds it again
+self.words = words.uuid.clone();                         // server::entity_by_uuid finds it again
+words.show_only_to(&[&p.uuid, &friend.uuid])?;           // later somebody else sees it, too
 ```
 
 ```rust

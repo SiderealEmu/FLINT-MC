@@ -1206,6 +1206,8 @@ side ([guide](../plugin-sdk/README.md), in chapters).
   explosions with somebody to blame.
 - [x] What a plugin asks for fails in one way in all six languages, with a kind it can go by; events that nobody can call off want
   no answer; a dimension's number stays its own for good.
+- [x] Attributes for a while, for plugins (`add_bonus`), entities counted without a command, floating words that are made whole in one
+  call. Tested with scripted clients of both editions.
 
 ## Performance
 

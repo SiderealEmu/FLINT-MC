@@ -84,6 +84,7 @@ impl Sim {
         if !entities.is_empty() {
             self.plugin_entities_go(|id| entities.contains(&id));
         }
+        self.plug_bonuses_go(plugin);
         self.go_back(place);
     }
 

@@ -8,7 +8,7 @@ from .types import Content
 _said = {}
 _adds = {}
 _folder = ["."]
-_TAGS = {"block": "block", "item": "item", "entity-type": "entity_type", "fluid": "fluid", "biome": "worldgen/biome", "damage-type": "damage_type"}
+_TAGS = {"block": "block", "item": "item", "entity-type": "entity_type", "fluid": "fluid", "biome": "worldgen/biome", "damage-type": "damage_type", "structure": "worldgen/structure"}
 _lists = {name: kind[1] for name, kind, *_ in _convert.tables.types["Content"][1] if kind[0] == "list"}
 
 
