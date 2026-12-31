@@ -2140,6 +2140,9 @@ impl Play {
                     }
                 }
                 _ = keepalive.tick() => {
+                    if let Sock::Tcp(s) = &self.c.sock {
+                        crate::net::line::look_after(s, &self.name);
+                    }
                     if let Some(a) = &self.arriving {
                         // It hears nothing before it has answered.
                         if a.since.elapsed() >= ahead::PATIENCE {
